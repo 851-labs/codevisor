@@ -1,12 +1,5 @@
 import Foundation
 
-protocol MacHostHandler: Sendable {
-  init(dataDirectory: URL)
-  func handle(_ message: Data) async throws -> Data
-  func disconnected(sessionIDs: Set<String>) async
-  func stop() async
-}
-
 struct MacHostFailure: LocalizedError {
   let message: String
   let code: String?

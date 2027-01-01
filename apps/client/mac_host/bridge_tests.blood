@@ -1,0 +1,10 @@
+namespace client.mac_host
+
+test "Computer Use keeps the socket identity distinct from the reply ticket" {
+    let bytes: Vec<u8> = [0,0,0,0,0,0,0,9,0,0,0,0,0,0,1,1,123,125]
+    assert unpack(bytes) is .Some(.Request { peer: 9, ticket: 257, json }) && json == "{}"
+    assert unpack(bytes[0..15]) is .None
+    bytes[14] = 0
+    bytes[15] = 0
+    assert unpack(bytes[0..16]) is .Some(.Disconnected(9))
+}

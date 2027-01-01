@@ -1,0 +1,51 @@
+namespace client.mac_host
+
+pub shareable extern service Native {
+    fn call(op: u64, ticket: u64, input: [u8], mut output: [u8]) -> u64 = "cv_mac_host_call"
+}
+
+pub enum Lane { ComputerUse, ScreenSharing }
+pub enum Event { Request { peer: u64, ticket: u64, json: str }, Disconnected(u64) }
+pub enum Reply { Result(str), Failure { message: str, code: str } }
+
+pub fn start(data_directory: str) -> bool needs { Native } {
+    let empty: Vec<u8> = []
+    Native.call(0, 0, std.bytes.of_str(data_directory), mut empty) == 1
+}
+pub fn stop() needs { Native } {
+    let empty: Vec<u8> = []
+    let _ = Native.call(1, 0, [], mut empty)
+}
+
+/// One consumer per lane. A peer can disappear between sizing and draining the head.
+pub fn take(lane: Lane) -> Option<Event> needs { Native } {
+    let op = if lane is .ComputerUse { 2u64 } else { 3u64 }
+    let bytes: Vec<u8> = []
+    let size = Native.call(op, 0, [], mut bytes)
+    if size < 16 || size > 8388624 { return .None }
+    bytes.resize_u8(size, 0)
+    if Native.call(op, 0, [], mut bytes) != size { return .None }
+    unpack(bytes)
+}
+
+priv fn unpack(bytes: [u8]) -> Option<Event> {
+    let reader = std.bytes.Reader.new(bytes)
+    let peer = reader.u64_be() ?? return .None
+    let ticket = reader.u64_be() ?? return .None
+    if ticket == 0 { return .Some(.Disconnected(peer)) }
+    let json = std.bytes.to_str(bytes[16..]) ?? return .None
+    .Some(.Request { peer, ticket, json: move json })
+}
+
+@derive(std.Json) priv struct Failure { message: str, code: str }
+
+pub fn respond(ticket: u64, move reply: Reply) -> bool needs { Native } {
+    let empty: Vec<u8> = []
+    match move reply {
+        .Result(json) => Native.call(4, ticket, std.bytes.of_str(json), mut empty) == 1
+        .Failure { message, code } => {
+            let text = std.json.encode(Failure { message: move message, code: move code })
+            Native.call(5, ticket, std.bytes.of_str(text), mut empty) == 1
+        }
+    }
+}

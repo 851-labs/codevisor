@@ -1,0 +1,34 @@
+import Foundation
+
+@_cdecl("cv_mac_bridge_v1")
+public func macBridgeCall(
+  _ op: UInt64, _ ticket: UInt64, _ input: UnsafePointer<UInt8>?, _ count: UInt64,
+  _ output: UnsafeMutablePointer<UInt8>?, _ capacity: UInt64
+) -> UInt64 {
+  #if CODEVISOR_COMPUTER_USE
+    if (100...199).contains(op) {
+      return computerUseCall(op, ticket, input, count, output, capacity)
+    }
+  #endif
+  guard count <= 32 * 1024 * 1024, capacity <= 8 * 1024 * 1024 + 16,
+    input != nil || count == 0, output != nil || capacity == 0
+  else { return 0 }
+  let bridge = Companion.shared
+  return bridge.serial.sync {
+    if op == 1 {
+      bridge.stop()
+      return 1
+    }
+    if let lane = BridgeLane(rawValue: op) {
+      return bridge.take(lane, into: UnsafeMutableRawBufferPointer(start: output, count: Int(capacity)))
+    }
+    let bytes = Data(UnsafeBufferPointer(start: input, count: Int(count)))
+    if op == 0, let path = String(data: bytes, encoding: .utf8) {
+      return bridge.start(directory: path) ? 1 : 0
+    }
+    if op == 4 || op == 5 {
+      return bridge.reply(ticket, data: bytes, failed: op == 5) ? 1 : 0
+    }
+    return 0
+  }
+}
