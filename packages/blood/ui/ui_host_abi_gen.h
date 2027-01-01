@@ -254,6 +254,7 @@ extern uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads_ptr,
 extern uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token);
 extern uint64_t blood_ui_font(uint64_t host, uint64_t face, const uint8_t *spec_ptr, uint64_t spec_len, uint64_t weight);
 extern uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text_ptr, uint64_t text_len, float size_pt, uint64_t face, const uint64_t *bytes_ptr, uint64_t bytes_len, float *out_ptr, uint64_t out_len);
+extern uint64_t blood_ui_clipboard_shareable(uint64_t host);
 extern uint64_t blood_ui_clipboard_revision(uint64_t host);
 extern uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out_ptr, uint64_t out_len);
 extern uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text_ptr, uint64_t text_len);

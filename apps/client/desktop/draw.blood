@@ -117,10 +117,14 @@ priv fn State.actions(s: State, room: ui.Size, p: kit.Palette, mut v: ui.View<Ms
         kit.checkbox(mut v, "dynamic", "Auto Fit", checked, kit.CheckboxStyle {}, p, .Dynamic)
         kit.button(mut v, "send", "Send Clipboard", button, p, .Send)
     }
+    if s.transport is .Vnc && s.connection.accepts_input() {
+        let state: kit.CheckState = if s.copies is .Sharing(_, _) { .On } else { .Off }
+        kit.checkbox(mut v, "copies", "Shared Clipboard", state, kit.CheckboxStyle {}, p, .Copies)
+    }
     if s.clipboard is .Some(_) || (s.transport is .Native(_) && s.connection.accepts_input()) {
         kit.button(mut v, "get", "Get Clipboard", button, p, .Get)
         if s.transport is .Native(_) {
-            let state: kit.CheckState = if s.receive_copies { .On } else { .Off }
+            let state: kit.CheckState = if s.copies is .Receiving { .On } else { .Off }
             kit.checkbox(mut v, "copies", "Receive Copies", state, kit.CheckboxStyle {}, p, .Copies)
         }
     }

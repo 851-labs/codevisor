@@ -1248,7 +1248,7 @@ test "the Machine inspector checks the desktop, previews without control and ope
     }
 }
 
-test "reopening the same machine raises its window and closing a parked window leaves the other viewer active" {
+test "reopening a machine raises its window and closing a Mac leaves the Linux viewer active" {
     let d = open_window(1280.0, desktop_sample(.LinuxSetup))
     let a = client.workspaces.MachineId { text: "first" }
     let b = client.workspaces.MachineId { text: "second" }
@@ -1256,13 +1256,22 @@ test "reopening the same machine raises its window and closing a parked window l
     d.page.state.open_viewer(a, "First", .Vnc)
     assert d.page.state.windows.viewers.len() == 1 && d.page.state.windows.viewers[0].raised == 2
     d.page.state.open_viewer(b, "Second", .Native(""))
-    assert d.page.state.screen() is .Some(.Window(2))
-    d.send_msg(.Viewer(1, .Resume))
-    assert d.page.state.screen() is .Some(.Window(1))
-    d.send_msg(.Viewer(2, .Close))
-    assert d.page.state.screen_window() is .Viewer(1)
-    d.send_msg(.Viewer(1, .Close))
+    let first = d.page.state.windows.viewers[0].id
+    let .Some(.Window(mac)) = d.page.state.screen() else { return assert false }
+    assert d.page.state.vnc_windows() == [first]
+    d.send_msg(.Viewer(mac, .Close))
+    assert d.page.state.vnc_viewer(first)
     assert d.page.state.screen_window() is .Main
+    d.page.state.open_viewer(b, "Second", .Vnc)
+    let second = d.page.state.windows.viewers[1].id
+    assert mac != second && first != second
+    assert d.page.state.vnc_windows() == [first, second]
+    d.send_msg(.Viewer(first, .Input(.Stop)))
+    assert d.page.state.vnc_windows() == [second]
+    d.send_msg(.Viewer(first, .Resume))
+    assert d.page.state.vnc_windows() == [first, second]
+    d.send_msg(.Viewer(first, .Close))
+    assert d.page.state.vnc_windows() == [second]
 }
 
 test "Desktop Setup reveals the Machine card and cancel leaves the desktop running" {

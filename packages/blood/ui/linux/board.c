@@ -90,6 +90,10 @@ static uint64_t write_text(uint64_t host, Board board, const uint8_t *text, uint
     cargo_free(cargo);
     return 0;
 }
+uint64_t blood_ui_clipboard_shareable(uint64_t host) {
+    BORROW(w, host);
+    return w && source_shareable(board_source(w, BOARD_CLIPBOARD));
+}
 uint64_t blood_ui_clipboard_revision(uint64_t host) {
     BORROW(w, host);
     if (!w) return 0;

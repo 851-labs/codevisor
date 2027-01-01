@@ -161,21 +161,21 @@ test "Automatic receipt is a local choice scoped to one native grant" {
     let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
     let _ = s.take_requests()
     send(mut s, .Copies)
-    assert !s.receive_copies && s.take_requests().is_empty()
+    assert !(s.copies is .Receiving) && s.take_requests().is_empty()
     send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
     send(mut s, .Copies)
     let jobs = s.take_requests()
-    assert s.receive_copies && jobs.len() == 1 && jobs[0] is .ReceiveCopies(true)
+    assert s.copies is .Receiving && jobs.len() == 1 && jobs[0] is .ReceiveCopies(true)
     send(mut s, .CopiesUnavailable)
-    assert !s.receive_copies
+    assert !(s.copies is .Receiving)
     send(mut s, .Copies)
     send(mut s, .Mode(0))
-    assert !s.receive_copies
+    assert !(s.copies is .Receiving)
     send(mut s, .Connection(.Live { control: .Granted, since_ms: 1, tries: 0 }))
-    assert !s.receive_copies
+    assert !(s.copies is .Receiving)
     send(mut s, .Copies)
     send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 10 }))
-    assert !s.receive_copies
+    assert !(s.copies is .Receiving)
 }
 
 test "a hidden tab drops queued input and releases held keys and drags before control" {
@@ -192,4 +192,73 @@ test "a hidden tab drops queued input and releases held keys and drags before co
     assert batch.requests[2] is .Release
     assert !s.connection.accepts_input() && s.hidden_batch().requests.is_empty()
     assert s.batch().receipt
+}
+
+test "a saved mode asks once at open and never grants itself control or sends clipboard contents" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native(""))
+    let _ = s.take_requests()
+    send(mut s, .Restore(Choices { machine: "studio", view_only: .Some(false), receive_copies: .Some(true) }))
+    send(mut s, .Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
+    let control = s.take_requests()
+    assert control.len() == 1 && control[0] is .Control
+    assert !s.connection.accepts_input() && !(s.copies is .Receiving)
+    send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
+    let jobs = s.take_requests()
+    assert jobs.len() == 1 && jobs[0] is .ReceiveCopies(true)
+    send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 12 }))
+    send(mut s, .Connection(.Live { control: .ViewOnly, tries: 1, since_ms: 12 }))
+    assert s.take_requests().is_empty() && !s.connection.accepts_input() && !(s.copies is .Receiving)
+}
+
+test "a refused control request leaves the previous preference alone" {
+    let s = State.new()
+    let _ = s.take_requests()
+    send(mut s, .Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
+    let _ = s.batch()
+    send(mut s, .Mode(1))
+    send(mut s, .Connection(.Live { control: .Requesting, tries: 0, since_ms: 0 }))
+    send(mut s, .Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
+    assert s.batch().edits.is_empty()
+    send(mut s, .Mode(1))
+    send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
+    let edits = s.batch().edits
+    assert edits.len() == 1 && edits[0] is .ViewOnly(false)
+}
+
+test "Linux sharing needs separate consent, skips the baseline and consumes an echo once" {
+    let s = State.new()
+    let _ = s.take_requests()
+    send(mut s, .Restore(Choices { machine: "local", receive_copies: .Some(true) }))
+    send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
+    assert s.batch().subscription is .Off
+    send(mut s, .Copies)
+    let b = s.batch()
+    assert b.subscription is .Baseline && b.requests.is_empty() && b.edits[0] is .ShareText(true)
+    send(mut s, .Board(.Seen(10)))
+    send(mut s, .Board(.Sending(11, "draft")))
+    send(mut s, .RemoteCopy("draft"))
+    assert s.batch().subscription is .Watching(11)
+    send(mut s, .RemoteCopy("new draft"))
+    assert s.batch().subscription is .Baseline
+    send(mut s, .Board(.Seen(12)))
+    send(mut s, .Board(.Blur))
+    assert s.batch().subscription is .Baseline
+    send(mut s, .Mode(0))
+    send(mut s, .Board(.Seen(13)))
+    assert s.batch().subscription is .Off
+}
+
+test "Linux sharing waits for a new grant, stops on hide and stays off after reconnect" {
+    let s = State.new()
+    send(mut s, .Restore(Choices { machine: "local", share_text: .Some(true) }))
+    send(mut s, .Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
+    assert s.batch().subscription is .Off
+    send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
+    assert s.batch().subscription is .Baseline
+    assert s.hidden_batch().subscription is .Off
+    send(mut s, .Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
+    assert s.batch().subscription is .Off
+    send(mut s, .Copies)
+    send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 12 }))
+    assert s.batch().subscription is .Off
 }

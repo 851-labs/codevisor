@@ -87,7 +87,7 @@ pub fn main() -> u8 {
                     simulators.capture.Live(workers.shots)
                     simulators.media.Live(workers.video_starts, workers.video_link)
                     desktop_setup.live.Live(workers.setup)
-                    desktops.live.Live(workers.desktops)
+                    desktops.live.Live(workers.viewer_starts, workers.viewer_links, workers.desktops)
                     console.LiveTerminals(workers.terminals)
                     computer.live.Live(workers.previews)
                     control.live.Live(workers.control_line)
@@ -201,8 +201,10 @@ priv fn App.run_turn(
     } {
     if a.window.listens(id) { let _ = a.hear_without_main(sh.host_handle(), mut w) }
     if id is .Pane(_) { return (true, 0) }
-    if id is .Viewer(_) {
-        if a.window.screen_window() == id { a.update_screen(mut sh, mut w, t) }
+    desktops.Desktops.keep_windows(a.window.vnc_windows())
+    if id is .Viewer(n) {
+        if a.window.vnc_viewer(n) { a.transfer_screen(.Window(n), mut sh, mut w, t) }
+        else if a.window.screen_window() == id { a.update_screen(mut sh, mut w, t) }
         return (true, 0)
     }
     provide { LiveDesktop(sh.host_handle()) } { a.window.update_desktop() }

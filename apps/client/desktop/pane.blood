@@ -71,6 +71,7 @@ pub fn Pane.draw(s: Pane, size: ui.Size, p: kit.Palette, mut v: ui.View<PaneMsg>
 pub struct Batch {
     pub machine: str, pub edits: Vec<Edit>
     pub transport: Transport
+    pub subscription: Subscription
     pub receipt: bool
     pub requests: Vec<client.desktops.Request>
     pub controls: Vec<client.mac_viewer.controls.Request>
@@ -78,8 +79,14 @@ pub struct Batch {
 pub fn State.batch(mut s: State) -> Batch {
     let controls = s.controls.take_requests()
     for control in controls { if control is .Sound(volume) { s.edits.push(.Sound(volume)) } }
+    let subscription: Subscription = if s.copies is .Sharing(_, watch) && s.connection.accepts_input() {
+        match watch {
+            .Baseline => .Baseline
+            .Ready(version) | .Sent(version, _) => .Watching(version)
+        }
+    } else { .Off }
     Batch {
-        transport: s.transport.clone(), receipt: s.needs_receipt()
+        subscription, transport: s.transport.clone(), receipt: s.needs_receipt()
         requests: s.take_requests(), controls: move controls
         machine: s.machine.text.clone(), edits: std.mem.take(mut s.edits)
     }
@@ -89,7 +96,8 @@ pub fn State.batch(mut s: State) -> Batch {
 pub fn State.preview<Msg: std.Clone>(
     s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>, move retry: Msg
 ) {
-    let h = std.num.max(120.0, w * 9.0 / 16.0)
+    let aspect = if s.preferred_size is .Some(size) { size.aspect() } else { 1.6 }
+    let h = w / aspect
     let room = ui.Size { w, h }
     let b = ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center }
     v.col("preview", b) { mut v =>

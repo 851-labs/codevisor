@@ -35,6 +35,15 @@ priv fn State.cards(s: State, p: kit.Palette, mut v: ui.View<kit.PopoverMsg>) {
     kit.card(mut v, "connection", card(), p) { mut v =>
         let engine = if s.transport is .Vnc { "VNC" } else { "Codevisor v2" }
         detail(mut v, p, "Engine", engine)
+        if s.last_connected is .Some(ms) && ms > 0 && ms < 9_000_000_000_000 {
+            let time = std.time.at_offset(std.time.Timestamp { ns: ms * 1_000_000 }, 0)
+            let day = time.date.day.to_u64()
+            let month = std.time.month_short(time.date.month)
+            let hour = time.time.hour.to_u64()
+            let m = time.time.minute.to_u64()
+            let minute = if m < 10 { "0$m" } else { "$m" }
+            detail(mut v, p, "Last connected", "$month $day, $hour:$minute UTC")
+        }
         if s.controls.diagnostics is .Some(d) {
             if d.relay is .Some(relay) { detail(mut v, p, "Route", if relay { "Relay" } else { "Direct" }) }
             if d.rtt is .Some(ms) { detail(mut v, p, "Round trip", "$ms ms") }
