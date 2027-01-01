@@ -30,10 +30,10 @@ pub fn State.ask_upload(s: State, known: client.workspaces.Snapshot) -> Option<M
     if s.first is .Some(page) { return .Some(.FollowUp(page.editor.ask_upload(s.host(known)?.id)?)) }
     let active = s.progress is .Editing | .Preparing(_)
     if !active { return .None }
-    if move s.composer.ask_files() is .Some(m) { return .Some(.Compose(move m)) }
-    let host = s.host(known)?
-    if !(host.reach is .Online(_)) { return .None }
-    let msg = s.composer.ask_upload(host.id)?
+    let host = s.host(known)
+    let msg = if host is .Some(one) && one.reach is .Online(_) { s.composer.ask_upload(one.id)? } else {
+        s.composer.ask_files()?
+    }
     if s.progress is .Preparing(_) && msg is .File(.Connect(_)) { return .None }
     .Some(.Compose(move msg))
 }

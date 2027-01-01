@@ -161,7 +161,6 @@ pub fn State.ask_files(s: State) -> Option<Msg> needs { client.uploads.Uploads, 
 pub fn State.ask_upload(s: State, machine: client.workspaces.MachineId) -> Option<Msg> needs {
     client.uploads.Uploads, client.media.Library
 } {
-    if move s.ask_files() is .Some(m) { return .Some(move m) }
     if !(s.host is .Connected(at) && at == machine) { return .Some(.File(.Connect(machine.clone()))) }
     for f in s.files {
         match f.stage {
@@ -174,7 +173,8 @@ pub fn State.ask_upload(s: State, machine: client.workspaces.MachineId) -> Optio
         let request = client.uploads.Uploads.start(machine, f.source[5..].clone(), f.name.clone())
         return .Some(.File(.Started(f.id, machine.clone(), request)))
     }
-    .None
+    // A picture of it doesn't hold up the file.
+    s.ask_files()
 }
 
 pub fn State.accepts_upload(s: State, e: client.uploads.Event) -> bool {

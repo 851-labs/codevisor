@@ -443,7 +443,7 @@ test "pasted files block Return until the current machine has them and can be se
         let .Some(first_msg) = d.page.state.ask_upload(first) else { assert false; return }
         d.send_msg(first_msg)
         assert d.page.state.ask_upload(first) is .None
-        // The machine, then the end of the upload to the first one, and the upload to this one.
+        // The machine, the upload to this one, and the end of the one to the first.
         for _ in 0..3 {
             let .Some(next) = d.page.state.ask_upload(second) else { assert false; return }
             d.send_msg(next)
