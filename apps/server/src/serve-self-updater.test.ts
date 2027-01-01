@@ -103,6 +103,7 @@ describe("makeSelfUpdater release resolution", () => {
       currentBuildNumber: 659,
       db,
       dataDir,
+      databasePath: join(dataDir, "codevisor-server.sqlite"),
       serveArgs: [],
       fetch
     })

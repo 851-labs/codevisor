@@ -1,0 +1,211 @@
+import assert from "node:assert/strict"
+import { execFileSync, spawn } from "node:child_process"
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from "node:fs"
+import { createServer } from "node:net"
+import { homedir, tmpdir } from "node:os"
+import { join } from "node:path"
+import { after, before, test } from "node:test"
+import { setTimeout as wait } from "node:timers/promises"
+
+const { OLD_SERVER, NEW_SERVER, FEED_FOLDER, FEED_AUTHORITY } = process.env
+const skip =
+  OLD_SERVER && NEW_SERVER && FEED_FOLDER && FEED_AUTHORITY
+    ? false
+    : "needs two built servers and the made-up feed, see README.md"
+const isService = process.platform === "linux"
+const unit = "codevisor-server.service"
+const unitFile = join(homedir(), ".config/systemd/user", unit)
+const root = skip ? "" : realpathSync(mkdtempSync(join(tmpdir(), "codevisor-crossing-")))
+const installed = join(root, "codevisor")
+const data = join(root, ".codevisor/data")
+const update = join(data, "update")
+const record = join(update, "update.json")
+const target = `${process.platform}-${process.arch}`
+let port
+
+before(async () => {
+  if (skip) return
+  if (isService && existsSync(unitFile)) throw new Error("This machine has a Codevisor of its own")
+  mkdirSync(data, { recursive: true })
+  cpSync(OLD_SERVER, installed, { recursive: true, verbatimSymlinks: true })
+  port = await freePort()
+  startOld()
+  await answersAs("1.0.0")
+  await ask("/v1/projects", { name: "Garden", folderPath: root })
+})
+
+after(async () => {
+  if (skip) return
+  if (isService) {
+    systemctl("stop", unit)
+    rmSync(unitFile, { force: true })
+    systemctl("daemon-reload")
+  } else await endServer()
+  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+})
+
+test(
+  "the TypeScript server becomes the Blood server, with everything in it",
+  { skip },
+  async () => {
+    publish("2.0.0", 8, NEW_SERVER)
+    const asked = Date.now()
+    await ask("/v1/update/apply?channel=stable", {})
+    await answersAs("2.0.0")
+    await becomes((state) => state === "healthy")
+    console.log(`Healthy after ${Date.now() - asked} ms`)
+    assert.equal(await hasProject(), true)
+    assert.equal(buildIn(installed), 8)
+    assert.equal(buildIn(`${installed}.previous`), 7)
+  }
+)
+
+test("somebody goes back, and keeps what the Blood server wrote", { skip }, async () => {
+  await ask("/v1/projects", { name: "Orchard", folderPath: data })
+  const asked = Date.now()
+  execFileSync(join(update, "codevisor-update"), ["restore", record], { stdio: "ignore" })
+  await answersAs("1.0.0")
+  console.log(`Back after ${Date.now() - asked} ms`)
+  assert.equal(await hasProject("Orchard"), true)
+  assert.equal(buildIn(installed), 7)
+})
+
+test("a version that doesn't start gives its place back", { skip }, async () => {
+  publish("3.0.0", 9, brokenServer())
+  const asked = Date.now()
+  await ask("/v1/update/apply?channel=stable", {})
+  await becomes((state) => state.restored?.why === "crashed")
+  await answersAs("1.0.0")
+  console.log(`Back after ${Date.now() - asked} ms`)
+  assert.equal(await hasProject("Orchard"), true)
+
+  const info = await ask("/v1/update?refresh=1&channel=stable")
+  assert.equal(info.updateAvailable, false)
+  assert.match(info.lastApply.message, /did not work on this machine/)
+  assert.ok(!existsSync(join(update, "codevisor-server.sqlite")), "The copy is still there")
+})
+
+function publish(version, build, folder) {
+  const name = `codevisor-server-${build}.tar.gz`
+  const archive = join(FEED_FOLDER, name)
+  writeFileSync(join(folder, "BUILD.json"), JSON.stringify({ version, buildNumber: build }))
+  execFileSync("tar", ["-C", folder, "-czf", archive, "."])
+  const archiveURL = `https://updates.codevisor.dev/rehearsal/${name}`
+  const manifest = { version, buildNumber: build, targets: { [target]: { archiveURL } } }
+  writeFileSync(join(FEED_FOLDER, "server.json"), JSON.stringify(manifest))
+}
+
+function brokenServer() {
+  const folder = join(root, "broken")
+  cpSync(NEW_SERVER, folder, { recursive: true, verbatimSymlinks: true })
+  const program = join(folder, "bin/codevisor-server")
+  rmSync(program)
+  writeFileSync(program, "#!/bin/sh\nexit 1\n")
+  chmodSync(program, 0o755)
+  return folder
+}
+
+function serverWords() {
+  const database = join(data, "codevisor-server.sqlite")
+  const words = ["serve", "--host", "127.0.0.1", "--port", String(port), "--auth", "none"]
+  return [join(installed, "bin/codevisor-server"), ...words, "--db", database]
+}
+
+function serverEnvironment() {
+  return { HOME: root, NODE_EXTRA_CA_CERTS: FEED_AUTHORITY }
+}
+
+function startOld() {
+  if (!isService) {
+    const [program, ...words] = serverWords()
+    const env = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", ...serverEnvironment() }
+    spawn(program, words, { detached: true, env, stdio: "ignore" }).unref()
+    return
+  }
+  const given = Object.entries(serverEnvironment()).map(([name, value]) => `${name}=${value}`)
+  const service = [
+    "[Service]",
+    `ExecStart=${serverWords().join(" ")}`,
+    ...given.map((each) => `Environment=${each}`),
+    "Restart=on-failure",
+    "RestartSec=2"
+  ]
+  mkdirSync(join(homedir(), ".config/systemd/user"), { recursive: true })
+  writeFileSync(unitFile, `${service.join("\n")}\n`)
+  systemctl("daemon-reload")
+  systemctl("start", unit)
+}
+
+function systemctl(...words) {
+  execFileSync("systemctl", ["--user", ...words], { stdio: "inherit" })
+}
+
+async function endServer() {
+  const { processId } = await health()
+  if (processId !== undefined) process.kill(processId)
+  for (let left = 100; left > 0 && (await health()).processId !== undefined; left--) await wait(100)
+}
+
+async function freePort() {
+  const listener = createServer().listen(0, "127.0.0.1")
+  await new Promise((resolve) => listener.once("listening", resolve))
+  const { port: free } = listener.address()
+  await new Promise((resolve) => listener.close(resolve))
+  return free
+}
+
+async function ask(path, body) {
+  const answer = await fetch(`http://127.0.0.1:${port}${path}`, {
+    ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
+    headers: { "content-type": "application/json" }
+  })
+  const text = await answer.text()
+  assert.ok(answer.ok, `${path} answered ${answer.status}: ${text}`)
+  return JSON.parse(text)
+}
+
+async function health() {
+  return ask("/v1/health").catch(() => ({}))
+}
+
+async function hasProject(name = "Garden") {
+  const projects = await ask("/v1/projects")
+  return projects.some((project) => project.name === name)
+}
+
+function buildIn(folder) {
+  return JSON.parse(readFileSync(join(folder, "BUILD.json"), "utf8")).buildNumber
+}
+
+async function answersAs(version) {
+  let last = {}
+  for (let left = 900; left > 0; left--) {
+    last = await health()
+    if (last.version === version && last.database === "ready") return
+    await wait(100)
+  }
+  assert.fail(`It answers ${JSON.stringify(last)}, not as ${version}. ${recordText()}`)
+}
+
+async function becomes(isIt) {
+  for (let left = 900; left > 0; left--) {
+    const text = recordText()
+    if (text.startsWith("{") && isIt(JSON.parse(text).state)) return
+    await wait(100)
+  }
+  assert.fail(`It stays ${recordText()}`)
+}
+
+function recordText() {
+  return existsSync(record) ? readFileSync(record, "utf8") : "There is no record"
+}

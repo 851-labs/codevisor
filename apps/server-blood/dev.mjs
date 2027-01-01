@@ -101,17 +101,19 @@ async function nativeEnvironment() {
   return {
     ...process.env,
     ...blooded,
-    ...(process.platform === "linux" ? portable(compiler) : {}),
+    ...(await portableOnLinux(compiler)),
     LIBRARY_PATH: libraries.filter(Boolean).join(":")
   }
+}
+
+async function portableOnLinux(compiler) {
+  if (process.platform !== "linux") return {}
+  const { portable } = await import("./native/linux-compiler.mjs")
+  return portable(compiler)
 }
 
 async function cCompiler() {
   if (process.platform !== "linux") return "cc"
   const { linuxCompiler } = await import("./native/linux-compiler.mjs")
   return linuxCompiler(output)
-}
-
-function portable(compiler) {
-  return { BLOOD_CC: compiler, BLOOD_NO_RELR: "1", BLOOD_CPU: process.env.BLOOD_CPU ?? "generic" }
 }

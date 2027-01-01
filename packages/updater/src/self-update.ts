@@ -40,14 +40,15 @@ export const planRestart = (env: NodeJS.ProcessEnv, effectiveUid: number): Resta
   }
 }
 
-export const installRuntime = async (options: {
+export const stagedRuntime = (installRoot: string): string => `${installRoot}.next`
+
+export const stageRuntime = async (options: {
   readonly installRoot: string
   readonly extract: (destination: string) => Promise<void>
   readonly fs?: InstallFsOperations
-}): Promise<void> => {
+}): Promise<string> => {
   const fs = options.fs ?? defaultInstallFsOperations
-  const next = `${options.installRoot}.next`
-  const previous = `${options.installRoot}.previous`
+  const next = stagedRuntime(options.installRoot)
 
   fs.removeRecursive(next)
   fs.makeDirectory(next)
@@ -57,13 +58,21 @@ export const installRuntime = async (options: {
     fs.removeRecursive(next)
     throw error
   }
+  return next
+}
+
+export const replaceRuntime = (
+  installRoot: string,
+  fs: InstallFsOperations = defaultInstallFsOperations
+): void => {
+  const previous = `${installRoot}.previous`
 
   fs.removeRecursive(previous)
-  fs.rename(options.installRoot, previous)
+  fs.rename(installRoot, previous)
   try {
-    fs.rename(next, options.installRoot)
+    fs.rename(stagedRuntime(installRoot), installRoot)
   } catch (error) {
-    fs.rename(previous, options.installRoot)
+    fs.rename(previous, installRoot)
     throw error
   }
   fs.removeRecursive(previous)

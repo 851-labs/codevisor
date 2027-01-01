@@ -5,11 +5,16 @@ import { pipeline } from "node:stream/promises"
 
 import type { UpdateApplyState, UpdateInfo } from "@codevisor/api"
 import type { CodevisorDatabaseService } from "@codevisor/db"
-import { installRuntime, planRestart, resolveInstallRoot } from "@codevisor/updater"
 import {
   channelFromSyncedValue,
   explainDiskFull,
+  guardIn,
+  handToGuard,
+  planRestart,
+  replaceRuntime,
+  resolveInstallRoot,
   serverUpdateCache,
+  stageRuntime,
   DEFAULT_GITHUB_REPOSITORY,
   DEFAULT_LEGACY_RELEASE_BASE_URL,
   DEFAULT_SPARKLE_FEED_URL,
@@ -28,11 +33,16 @@ import { Effect } from "effect"
 import { processShutdown } from "./infra/shutdown-hooks.js"
 import { failedApply, handOffToHostApp, latestApplyState } from "./serve-app-handoff.js"
 import { SERVER_PROCESS_TITLE, SERVER_UPDATE_CHECK_TTL_MS } from "./serve-boot.js"
+import { guardedFailure, isRuledOut } from "./serve-update-guard.js"
 import type { CodevisorServerUpdater } from "./server.js"
 import { windowsRelease, windowsReleaseDirectory, windowsTarget } from "./windows-release.js"
 import { installWindowsUpdate, startWindowsUpdate } from "./windows-update.js"
 
 const APP_UPDATE_HANDOFF_EXIT_CODE = 85
+
+type StagedRelease =
+  | { readonly kind: "ready"; readonly runtimeRoot: string }
+  | { readonly kind: "guarded"; readonly guard: string; readonly installRoot: string }
 
 const startDetachedHandoff = (
   command: string,
@@ -84,6 +94,7 @@ export const makeSelfUpdater = (options: {
   readonly currentBuildNumber?: number | undefined
   readonly db: CodevisorDatabaseService
   readonly dataDir: string
+  readonly databasePath: string
   readonly serveArgs: ReadonlyArray<string>
   readonly fetch?: typeof globalThis.fetch | undefined
 }): CodevisorServerUpdater => {
@@ -116,7 +127,9 @@ export const makeSelfUpdater = (options: {
     return fileChannel ?? (await syncedChannel()) ?? requested
   }
 
-  let lastFailure: UpdateApplyState | undefined
+  let lastFailure: UpdateApplyState | undefined = appHosted()
+    ? undefined
+    : guardedFailure(options.dataDir, options.currentBuildNumber)
 
   const withApplyState = (info: UpdateInfo): UpdateInfo => {
     const reported = appHosted() ? readAppUpdateApplyState(options.dataDir) : undefined
@@ -176,6 +189,7 @@ export const makeSelfUpdater = (options: {
       latestVersion: release?.version ?? options.currentVersion,
       updateAvailable:
         release !== undefined &&
+        !isRuledOut(options.dataDir, release) &&
         isNewerRelease(release, {
           version: options.currentVersion,
           buildNumber: options.currentBuildNumber
@@ -229,8 +243,9 @@ export const makeSelfUpdater = (options: {
     const target = requireReleaseTarget()
     const release = await releaseFor(channel, target, info.latestVersion)
     const installRoot = target === windowsTarget ? undefined : resolveInstallRoot(process.argv[1])
-    const runtimeRoot = await stageRelease(release, target, installRoot)
-    await restartInto(release.version, runtimeRoot, installRoot)
+    const staged = await stageRelease(release, target, installRoot)
+    if (staged.kind === "guarded") await leaveToGuard(release, staged)
+    else await restartInto(release.version, staged.runtimeRoot, installRoot)
     return true
   }
 
@@ -263,7 +278,7 @@ export const makeSelfUpdater = (options: {
     release: ServerRelease,
     target: string,
     installRoot: string | undefined
-  ): Promise<string> => {
+  ): Promise<StagedRelease> => {
     if (target === windowsTarget && !windowsRelease(release))
       throw new Error(
         "The Windows server release is missing its build number or verified download links"
@@ -284,21 +299,25 @@ export const makeSelfUpdater = (options: {
     target: string,
     installRoot: string | undefined,
     updateDir: string
-  ): Promise<string> => {
+  ): Promise<StagedRelease> => {
     const archivePath = join(updateDir, `codevisor-server-${target}.tar.gz`)
     mkdirSync(updateDir, { recursive: true })
     await downloadArchive(release, archivePath)
     await verifyChecksum(release, archivePath)
     if (target === windowsTarget)
-      return installWindowsUpdate(updateDir, archivePath, release.buildNumber)
-    if (installRoot === undefined) return extractRuntime(archivePath, join(updateDir, "runtime"))
+      return ready(await installWindowsUpdate(updateDir, archivePath, release.buildNumber))
+    if (installRoot === undefined)
+      return ready(await extractRuntime(archivePath, join(updateDir, "runtime")))
 
-    await installRuntime({
+    const next = await stageRuntime({
       installRoot,
       extract: (destination) => extractArchive(archivePath, destination)
     })
     await reportPrune(updates.discard(release.version))
-    return installRoot
+    const guard = guardIn(next)
+    if (guard !== undefined) return { kind: "guarded", guard, installRoot }
+    replaceRuntime(installRoot)
+    return ready(installRoot)
   }
 
   const downloadArchive = async (release: ServerRelease, archivePath: string): Promise<void> => {
@@ -342,6 +361,26 @@ export const makeSelfUpdater = (options: {
     }
   }
 
+  const leaveToGuard = async (
+    release: ServerRelease,
+    { guard, installRoot }: Extract<StagedRelease, { kind: "guarded" }>
+  ): Promise<void> => {
+    if (release.buildNumber === undefined || options.currentBuildNumber === undefined)
+      throw new Error("This update needs the build numbers of both versions")
+    await handToGuard({
+      guard,
+      installRoot,
+      dataDir: options.dataDir,
+      databasePath: options.databasePath,
+      oldBuild: options.currentBuildNumber,
+      newBuild: release.buildNumber,
+      restart: planRestart(process.env, process.geteuid?.() ?? 0),
+      serveArgs: options.serveArgs
+    })
+    console.log(`Leaving Codevisor server ${release.version} to the update guard`)
+    setTimeout(() => void processShutdown.exit(0), 300)
+  }
+
   const restartInto = async (
     version: string,
     runtimeRoot: string,
@@ -383,6 +422,8 @@ export const makeSelfUpdater = (options: {
 
   return { check, apply }
 }
+
+const ready = (runtimeRoot: string): StagedRelease => ({ kind: "ready", runtimeRoot })
 
 const requireReleaseTarget = (): string => {
   const target = releaseTarget()
