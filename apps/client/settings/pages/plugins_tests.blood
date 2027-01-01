@@ -8,11 +8,11 @@ test "only a new account finishes Add Account and the first timeout cannot end a
     p.learn(.Started(first, .SignIn("notes", .Add(["existing"], fields.clone()))))
     p.learn(.Answer(client.workspaces.PluginEvent { id: first, answer: .Ok(.Browser) }))
     p.learn(.Timeout(first))
-    assert p.screen is .SignIn(_, _, .Expired)
+    assert p.screen is .SignIn(_, _, .Expired, _)
     p.learn(.Started(retry, .SignIn("notes", .Add(["existing"], fields.clone()))))
     p.learn(.Answer(client.workspaces.PluginEvent { id: retry, answer: .Ok(.Browser) }))
     p.learn(.Timeout(first))
-    assert p.screen is .SignIn(_, _, .Waiting(id)) && id == retry
+    assert p.screen is .SignIn(_, _, .Waiting(id), _) && id == retry
     let check = core.RequestId.new(3)
     p.learn(.Started(check, .Accounts("notes")))
     let account = api.PluginAccount {
@@ -22,7 +22,7 @@ test "only a new account finishes Add Account and the first timeout cannot end a
     p.learn(.Answer(client.workspaces.PluginEvent {
         id: check, answer: .Ok(.Accounts(api.PluginAccountsResponse { accounts: [account.clone()] }))
     }))
-    assert p.screen is .SignIn(_, .Add(_, body), .Pending(attempt)) && attempt == retry && body == fields
+    assert p.screen is .SignIn(_, .Add(_, body), .Pending(attempt), _) && attempt == retry && body == fields
     p.observe(.Machines([]))
     assert p.task is .Queued(.Accounts(server)) && server == "notes"
     account.id = "added"
@@ -72,7 +72,7 @@ test "an older server returning the same account ID with a new identity asks bef
     let p = Plugins.new()
     let id = core.RequestId.new(1)
     let fields = api.SavePluginAccountRequest { values: std.Map.new() }
-    p.screen = .SignIn("notes", .Again("slot", "First", fields), .Waiting(id))
+    p.screen = .SignIn("notes", .Again("slot", "First", fields), .Waiting(id), .Browser)
     p.learn(.Started(id, .Accounts("notes")))
     let account = api.PluginAccount {
         id: "slot", plugin: "notes", identity: .Some("Second"), method: .Oauth2, values: std.Map.new()
@@ -81,7 +81,7 @@ test "an older server returning the same account ID with a new identity asks bef
     p.learn(.Answer(client.workspaces.PluginEvent {
         id, answer: .Ok(.Accounts(api.PluginAccountsResponse { accounts: [account] }))
     }))
-    assert p.screen is .SignIn(_, _, .Mismatch(wanted, actual)) && wanted == "First" && actual == "Second"
+    assert p.screen is .SignIn(_, _, .Mismatch(wanted, actual), _) && wanted == "First" && actual == "Second"
     p.on(.Ask(.Accounts("notes")))
     assert p.task is .Queued(.Accounts(_)) && p.screen is .Server(_)
 }
@@ -313,4 +313,47 @@ test "guided accounts do not provision webhook URLs a second time" {
     p.screen = .Accounts("library", [], .Checking(id))
     p.learn(.Answer(client.workspaces.PluginEvent { id, answer: .Ok(.Details(entry)) }))
     assert p.screen is .Accounts(_, _, .None)
+}
+
+test "checking an existing account requires a change and a browser retry returns to the public form" {
+    let a = api.PluginAccount {
+        id: "one", plugin: "notes", method: .Oauth2, identity: .Some("Studio"), status: .Ok
+        created_at: "", values: std.Map.new(), secrets_set: []
+    }
+    let spec = api.PluginAccountSpec {
+        label: "Notes", oauth: .Some(api.PluginOAuthSpec {
+            provider: "sample", authorize_url: "", token_url: "", scopes: [], client: .Byo
+        }), fields: [api.ConfigField { key: "token", type_: .Secret, label: "Token", required: true }]
+    }
+    let p = Plugins.new()
+    let d = account_draft("notes", .Existing(a.clone()), spec)
+    d.label = "Review"
+    p.screen = .Account(d)
+    p.act(.Submit, ["credential-token"])
+    let .Queued(q) = p.task else { return assert false }
+    let login = q.clone()
+    let id = core.RequestId.new(5)
+    p.learn(.Started(id, login.clone()))
+    p.learn(.Answer(client.workspaces.PluginEvent { id, answer: .Ok(.Browser) }))
+    let check = core.RequestId.new(6)
+    p.learn(.Started(check, .Accounts("notes")))
+    p.learn(.Answer(client.workspaces.PluginEvent {
+        id: check, answer: .Ok(.Accounts(api.PluginAccountsResponse { accounts: [a.clone()] }))
+    }))
+    assert p.screen is .SignIn(_, _, .Pending(_), .Form(_))
+    p.learn(.Timeout(id))
+    p.on(.Ask(login))
+    assert p.screen is .Account(draft) && draft.label == "Review"
+    p.on(.Submit)
+    assert p.task is .Invalid(message) && message.contains("Token")
+    p.act(.Submit, ["credential-token"])
+    let .Queued(retry) = p.task else { return assert false }
+    p.learn(.Started(id, retry.clone()))
+    p.learn(.Answer(client.workspaces.PluginEvent { id, answer: .Ok(.Browser) }))
+    p.learn(.Started(check, .Accounts("notes")))
+    a.label = .Some("Review")
+    p.learn(.Answer(client.workspaces.PluginEvent {
+        id: check, answer: .Ok(.Accounts(api.PluginAccountsResponse { accounts: [a] }))
+    }))
+    assert p.screen is .Accounts(_, _, _)
 }

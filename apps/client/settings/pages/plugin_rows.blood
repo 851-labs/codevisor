@@ -53,29 +53,30 @@ priv fn plugin_body(
     p: Plugins, machine: client.workspaces.Machine, machines: Vec<client.workspaces.Machine>
 ) -> client.settings.rows.Page<Msg> {
     match p.screen {
-        .SignIn(id, login, progress) => {
+        .SignIn(id, login, progress, resume) => {
             let title = match progress {
                 .Mismatch(_, _) => "Different account connected"
                 .Waiting(_) => "Waiting for the browser"
                 .Expired => "Sign-in timed out"
-                .Pending(_) => "The requested account hasn’t connected"
+                .Pending(_) => "New sign-in not confirmed yet"
             }
             let help = if progress is .Mismatch(wanted, actual) {
                 "You asked for $wanted. The server connected $actual. Try again as $wanted or review the accounts?"
             } else if login is .Again(_, name, _) {
                 "Sign in as $name in your browser. If you closed the page, try again."
             } else { "Finish in your browser and check the account here. If you closed the page, try again." }
+            let retry = if resume is .Form(_) { "Review and Try Again" } else { "Try Again" }
             let group = section("Sign In", [
                 client.settings.rows.Row.value<Msg>("progress", title, "").about(help)
             ])
             group.buttons = [
                 plug_button("Cancel", .CancelLogin), plug_button("Check Account", .Check)
-                plug_button("Try Again", .Ask(.SignIn(id.clone(), login.clone())))
+                plug_button(retry, .Ask(.SignIn(id.clone(), login.clone())))
             ]
             if progress is .Mismatch(_, _) {
                 group.buttons = [
                     plug_button("Review Accounts", .Ask(.Accounts(id.clone())))
-                    plug_button("Try Again", .Ask(.SignIn(id.clone(), login.clone())))
+                    plug_button(retry, .Ask(.SignIn(id.clone(), login.clone())))
                 ]
             }
             page_of([group])
@@ -295,4 +296,34 @@ priv fn chrome_row(chrome: client.workspaces.Chrome, id: str) -> client.settings
         }
     }
     row("chrome", "Google Chrome", .Buttons { status, buttons })
+}
+
+fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
+    match a {
+        .CopyUrl(url) => { cmds.copy_text(url.clone()); [] }
+        .ReloadHooks => [.Plugin(.ReloadHooks)]
+        .Answer(key) => [.Plugin(.Write(key.clone(), client.settings.asked.answer(given)))]
+        .Field(field) => [.Plugin(.Set(field, given.text()))]
+        .Keep(name, _) => [.Plugin(.Keep(name.clone(), given.is_on()))]
+        .Toggle(id) => [.Plugin(.Ask(.Enable(id.clone(), given.is_on())))]
+        .Confirm(q) => {
+            let title = if q is .Disconnect(_) {
+                "Sign out?"
+            } else if q is .RemoveAccount(_, _) {
+                "Remove account?"
+            } else if q is .Unsubscribe(_) { "Remove automation?" } else { "Remove plugin?" }
+            let text = if q is .Disconnect(_) { "Reconnect to use this server again." } else if q is .Unsubscribe(_) { "This automation will no longer run." } else {
+                "This removes it from all your machines."
+            }
+            let alert = ui.Alert.new<Msg>(title, text)
+            alert.button(
+                if q is .Disconnect(_) { "Sign Out" } else { "Remove" }, .Destructive, .Plugin(.Ask(q.clone()))
+            )
+            alert.cancel("Cancel")
+            cmds.alert(move alert)
+            []
+        }
+        .AddName | .DropName(_) | .Check | .CancelLogin | .Ask(_) | .Home | .Inspect(_) | .Open(_) | .Add | .Set(_, _)
+        | .Retry | .Earlier(_) | .Write(_, _) | .Configure(_, _) | .Edit(_) | .Submit => [.Plugin(a.clone())]
+    }
 }

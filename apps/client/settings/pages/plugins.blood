@@ -11,12 +11,13 @@ enum TargetMachine { First, Chosen(client.workspaces.MachineId) }
 enum PluginScreen {
     Chrome(str, client.workspaces.Chrome)
     Account(AccountDraft)
-    SignIn(str, client.workspaces.Login, Progress)
+    SignIn(str, client.workspaces.Login, Progress, Resume)
     Installed, Server(str), Catalog(str, Vec<api.PluginCatalogEntry>), Entry(api.PluginCatalogEntry, InstallChoice)
     Tools(str, Vec<api.McpTool>), Accounts(str, Vec<api.PluginAccount>, Hooks)
     Events(Vec<api.PluginEventSubscription>), Add(client.workspaces.ServerDraft)
 }
 enum InstallChoice { Inspect, Choose(api.PluginCatalogSignInOauth) }
+enum Resume { Browser, Form(AccountDraft) }
 enum Progress { Waiting(core.RequestId), Pending(core.RequestId), Expired, Mismatch(str, str) }
 enum PluginTask {
     Needed, Ready, Queued(client.workspaces.PluginRequest)
@@ -95,8 +96,8 @@ pub fn Plugins.observe(mut p: Plugins, update: client.workspaces.MachineUpdate) 
         .Events(_) => .Queued(.Subscriptions)
         .Accounts(id, _, _) => .Queued(.Accounts(id.clone()))
         .Tools(id, _) => .Queued(.Tools(id.clone()))
-        .SignIn(id, login, .Waiting(_)) | .SignIn(id, login, .Pending(_)) => check_login(id, login)
-        .SignIn(_, _, _) => .Ready
+        .SignIn(id, login, .Waiting(_), _) | .SignIn(id, login, .Pending(_), _) => check_login(id, login)
+        .SignIn(_, _, _, _) => .Ready
         .Server(id) | .Chrome(id, _) => .Queued(.Status(id.clone()))
         .Installed => .Needed
         .Account(_) | .Catalog(_, _) | .Entry(_, _) | .Add(_) => .Ready
@@ -114,9 +115,9 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
         }
         .Timeout(id) => {
             if p.task is .Waiting(_, .SignIn(_, _)) | .Queued(.SignIn(_, _)) { return }
-            if p.screen is .SignIn(server, login, progress) &&
+            if p.screen is .SignIn(server, login, progress, resume) &&
                 (progress is .Waiting(current) | .Pending(current)) && current == id {
-                p.screen = .SignIn(server.clone(), login.clone(), .Expired)
+                p.screen = .SignIn(server.clone(), login.clone(), .Expired, resume.clone())
                 p.task = .Ready
             }
             return
@@ -164,10 +165,11 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
         }
         .Ok(.Saved) => if q is .SaveAccount(server, _, _) { p.task = .Queued(.Accounts(server.clone())) }
         .Ok(.Browser) => if q is .SignIn(server, login) {
-            p.screen = .SignIn(server.clone(), login.clone(), .Waiting(id))
+            let resume: Resume = if p.screen is .Account(d) { .Form(d.clone()) } else { .Browser }
+            p.screen = .SignIn(server.clone(), login.clone(), .Waiting(id), resume)
         }
         .Ok(.Servers(servers)) => {
-            if p.screen is .SignIn(server, .Server, _) && servers.any({ s =>
+            if p.screen is .SignIn(server, .Server, _, _) && servers.any({ s =>
                 s.id == server && s.connection_state is .Connected
             }) { p.screen = .Server(server.clone()) }
             p.servers = move servers
@@ -202,13 +204,14 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
         }
         .Ok(.Tools(items)) => if q is .Tools(server) { p.screen = .Tools(server.clone(), items) }
         .Ok(.Accounts(list)) => if q is .Accounts(server) {
-            if p.screen is .SignIn(_, login, progress) {
+            if p.screen is .SignIn(_, login, progress, resume) {
                 if login is .Again(expected, wanted, _) {
                     for a in list.accounts {
                         if a.id != expected || !(a.status is .Ok) { continue }
                         let actual = a.identity ?? "Unknown account"
                         if actual != wanted {
-                            p.screen = .SignIn(server.clone(), login.clone(), .Mismatch(wanted.clone(), actual.clone()))
+                            let conflict = Progress.Mismatch(wanted.clone(), actual.clone())
+                            p.screen = .SignIn(server.clone(), login.clone(), conflict, resume.clone())
                             return
                         }
                     }
@@ -217,13 +220,13 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
                     if !(a.status is .Ok) { return false }
                     match login {
                         .Add(before, _) => !before.contains(a.id)
-                        .Again(expected, _, _) => expected == a.id
+                        .Again(expected, _, _) => expected == a.id && resume.changed(a)
                         .Server => false
                     }
                 }
                 if !connected {
                     if progress is .Waiting(attempt) {
-                        p.screen = .SignIn(server.clone(), login.clone(), .Pending(attempt))
+                        p.screen = .SignIn(server.clone(), login.clone(), .Pending(attempt), resume.clone())
                     }
                     return
                 }
@@ -273,8 +276,8 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
     }
     p.task = .Ready
     match move a {
-        .Check => if p.screen is .SignIn(id, login, _) { p.task = check_login(id, login) }
-        .CancelLogin => if p.screen is .SignIn(id, _, _) { p.screen = .Server(id.clone()) }
+        .Check => if p.screen is .SignIn(id, login, _, _) { p.task = check_login(id, login) }
+        .CancelLogin => if p.screen is .SignIn(id, _, _, _) { p.screen = .Server(id.clone()) }
         .Home => {
             if p.target is .Chosen(_) && p.servers.is_empty() { p.target = .First }
             p.screen = .Installed
@@ -286,7 +289,13 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
         }
         .Inspect(id) => p.task = .Queued(.Details(id))
         .Ask(q) => {
-            if q is .Accounts(id) && p.screen is .SignIn(_, _, .Mismatch(_, _)) { p.screen = .Server(id.clone()) }
+            if q is .Accounts(id) && p.screen is .SignIn(_, _, .Mismatch(_, _), _) {
+                p.screen = .Server(id.clone())
+            }
+            if q is .SignIn(_, _) && p.screen is .SignIn(_, _, _, .Form(d)) {
+                p.screen = .Account(d.clone())
+                return
+            }
             p.task = .Queued(q)
         }
         .Edit(id) => for server in p.servers {
@@ -346,36 +355,6 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
         .Field(_) | .Toggle(_) | .Confirm(_) | .Retry => {}
     }
 }
-fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
-    match a {
-        .CopyUrl(url) => { cmds.copy_text(url.clone()); [] }
-        .ReloadHooks => [.Plugin(.ReloadHooks)]
-        .Answer(key) => [.Plugin(.Write(key.clone(), client.settings.asked.answer(given)))]
-        .Field(field) => [.Plugin(.Set(field, given.text()))]
-        .Keep(name, _) => [.Plugin(.Keep(name.clone(), given.is_on()))]
-        .Toggle(id) => [.Plugin(.Ask(.Enable(id.clone(), given.is_on())))]
-        .Confirm(q) => {
-            let title = if q is .Disconnect(_) {
-                "Sign out?"
-            } else if q is .RemoveAccount(_, _) {
-                "Remove account?"
-            } else if q is .Unsubscribe(_) { "Remove automation?" } else { "Remove plugin?" }
-            let text = if q is .Disconnect(_) { "Reconnect to use this server again." } else if q is .Unsubscribe(_) { "This automation will no longer run." } else {
-                "This removes it from all your machines."
-            }
-            let alert = ui.Alert.new<Msg>(title, text)
-            alert.button(
-                if q is .Disconnect(_) { "Sign Out" } else { "Remove" }, .Destructive, .Plugin(.Ask(q.clone()))
-            )
-            alert.cancel("Cancel")
-            cmds.alert(move alert)
-            []
-        }
-        .AddName | .DropName(_) | .Check | .CancelLogin | .Ask(_) | .Home | .Inspect(_) | .Open(_) | .Add | .Set(_, _)
-        | .Retry | .Earlier(_) | .Write(_, _) | .Configure(_, _) | .Edit(_) | .Submit => [.Plugin(a.clone())]
-    }
-}
-
 priv fn check_login(id: str, login: client.workspaces.Login) -> PluginTask {
     if login is .Server { .Queued(.Servers) } else { .Queued(.Accounts(id.clone())) }
 }
