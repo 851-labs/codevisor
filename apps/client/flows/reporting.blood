@@ -66,7 +66,9 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<ReportJob, Replay>, folder: 
             .Problem(.Server(_)) | .Server(_, .Offline(_)) => .Some(.ServerStart)
             .Problem(.Upgrade(_)) => .Some(.Upgrade)
             .Problem(.FirstRun(_)) => .Some(.Setup)
-            _ => .None
+            .Ready | .Opening | .Reading | .Updating(_) | .Server(_, .Starting | .Slow)
+            | .Health(_, _, _) | .Checking | .Asking(_) | .Setup(_, _) | .Saving | .Writing
+            | .Problem(.LocalData(_) | .Save(_)) => .None
         }
         if failed is .Some(kind) && errors.live.failure(kind) is .Some(issue) {
             a.recorder = .Recording(.Pending(issue.clone()))

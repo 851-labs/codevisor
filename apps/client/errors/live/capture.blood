@@ -21,6 +21,7 @@ pub fn package_build(mut b: Build) needs { Native } {
     if n == 0 { return }
     b.number = 0
     if n >= 256 { return }
+    // Invalid package metadata leaves build zero, so the trial stays off and no report can be misattributed.
     let p = std.json.decode<Packaged>(std.text.from_utf8_lossy(bytes[0..n])) ?? return
     if server_release(p.version) == 0 { return }
     b.number = std.num.parse_u64(p.number) ?? return
