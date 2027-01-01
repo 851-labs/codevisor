@@ -1,9 +1,11 @@
 namespace client.editor
 
 priv const BAR_HEIGHT: f32 = 30.0
-priv const GUTTER: f32 = 58.0
+priv const GUTTER: f32 = 45.0
+const LINE_HEIGHT: f32 = 16.0
 
 priv fn State.status(s: State) -> str {
+    if s.link is .Failed && s.panel is .Preview(_) { return "Couldn’t open link" }
     match s.sync {
         .Opening | .Reading(_) | .Unavailable(_) | .OpenOffline(_) | .Writing(_, .Quiet(_)) => ""
         .ReadOnly => "Read-only"
@@ -11,10 +13,12 @@ priv fn State.status(s: State) -> str {
         .Checking(_, .Visible(_)) => "Comparing with disk…"
         .Writing(_, .Visible(_)) => "Saving…"
         .Current | .Draft | .Saving(_) => "", .Offline => "Offline · local draft"
-        .Failed(reason) => reason.clone(), .Conflict(_) => "Changed on disk"
+        .Failed(reason) => reason.clone(), .Conflict(_) => "Changed on disk", .Inspecting(_, _) => "On the machine"
     }
 }
-pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+pub fn State.draw(
+    s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, placement: client.workspaces.PaneBar = .Pane
+) {
     v.col("document", ui.Box { h: .Fill }) { mut v =>
         match s.sync {
             .Opening | .Reading(.Quiet(_)) => {}
@@ -28,13 +32,15 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                 kit.empty_state(mut v, "error", kit.EmptyState { title: reason.clone() }, p, .None, .None)
             }
             .Current | .Draft | .Saving(_) | .Writing(_, _) | .Failed(_) | .Offline | .Conflict(_)
-            | .ReadOnly | .CheckDisk(_) | .Checking(_, _) => {
-                s.draw_document(size, p, mut v)
+            | .ReadOnly | .Inspecting(_, _) | .CheckDisk(_) | .Checking(_, _) => {
+                s.draw_document(size, placement, p, mut v)
             }
         }
     }
 }
-priv fn State.draw_document(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn State.draw_document(
+    s: State, size: ui.Size, placement: client.workspaces.PaneBar, p: kit.Palette, mut v: ui.View<Msg>
+) {
     let pad = ui.Insets { left: kit.SPACE_M, right: kit.SPACE_M }
     let bar = ui.Box { h: .Fixed(BAR_HEIGHT), gap: kit.SPACE_S, align: .Center, pad }
     let button = kit.Button { size: .Small }
@@ -42,37 +48,56 @@ priv fn State.draw_document(s: State, size: ui.Size, p: kit.Palette, mut v: ui.V
     let query = kit.find_field_id(v.scope_id().child("inset").child("search").child("bar"))
     let line = kit.field_id(v.scope_id().child("actions").child("line"))
     if source != s.source || query != s.query { v.tell_first(.Mounted(source, query, line)) }
-    v.row("actions", bar) { mut v =>
-        let look = ui.Style { font: p.font(.Body), color: .Some(p.secondary) }
-        if s.panel is .Line(n) {
-            v.key(.Enter, ui.Mods {}, .Go)
-            v.key(.Escape, ui.Mods {}, .CancelJump)
-            v.text("state", "Go to line", v.style(look))
-            kit.text_field(mut v, "line", "Line number", n, kit.TextField { w: 90.0 }, p, { move t => .Number(move t) })
-            kit.button(mut v, "go", "Go", button, p, .Go)
-        } else if s.sync is .Conflict(_) {
-            if size.w > 420.0 { v.text("state", s.status(), v.style(look)) }
-            kit.button(mut v, "keep", "Keep My Edits", button, p, .Keep)
-            kit.button(mut v, "use", "Use Machine Version", button, p, .Adopt)
-        } else {
-            let icon = v.open_stack("icon", ui.Box { w: .Fixed(18.0), h: .Fixed(BAR_HEIGHT) })
-            let symbol = client.icons.for_file(s.path)
-            kit.draw_icon(mut v, "kind", symbol, kit.IconStyle { x: 9.0, pt: 13.0, color: p.secondary }, p)
-            v.end(move icon)
-            let row = s.buffer.line_of(s.carets[0].head)
-            let path = s.path.clone()
-            if s.colors.nearby_symbol(s.buffer, row) is .Some(name) { path.push("    ›    $name") }
-            let state = s.status()
-            let room = std.num.max(48.0, size.w - 58.0 - v.measure_text(state, p.font(.Body)))
-            v.text("path", kit.truncate(mut v, path, p.font(.Body), room, .Middle), v.style(look))
-            if !state.is_empty() { v.text("state", state, v.style(look)) }
-        }
-    }
-    let height = size.h - BAR_HEIGHT
-    if s.sync is .Conflict(doc) {
-        let look = ui.Style { font: kit.cells.font(), color: .Some(p.secondary) }
-        v.text_box("machine", "On the machine   ${doc.content}", .Fill, .Fixed(BAR_HEIGHT), v.style(look))
+    let height = size.h
+    if placement is .Pane || !s.status().is_empty() || s.panel is .Line(_) {
         height -= BAR_HEIGHT
+        v.row("actions", bar) { mut v =>
+            let look = ui.Style { font: p.font(.Body), color: .Some(p.secondary) }
+            if s.panel is .Line(n) {
+                v.key(.Enter, ui.Mods {}, .Go)
+                v.key(.Escape, ui.Mods {}, .CancelJump)
+                v.text("state", "Go to line", v.style(look))
+                let field = kit.TextField { w: 90.0 }
+                kit.text_field(mut v, "line", "Line number", n, field, p, { move t => .Number(move t) })
+                kit.button(mut v, "go", "Go", button, p, .Go)
+            } else if s.sync is .Conflict(doc) | .Inspecting(doc, _) {
+                if size.w > 520.0 || size.w < 450.0 { v.text("state", s.status(), v.style(look)) }
+                if size.w < 450.0 {
+                    kit.button(mut v, "resolve", "Review…", button, p, .Actions)
+                    return
+                }
+                let label = if s.sync is .Conflict(_) { "View Machine Version" } else { "View My Edits" }
+                kit.button(mut v, "inspect", label, button, p, .Inspect)
+                if doc.writable { kit.button(mut v, "keep", "Keep My Edits", button, p, .Keep) }
+                kit.button(mut v, "use", "Use Machine Version", button, p, .Adopt)
+            } else {
+                let icon = v.open_stack("icon", ui.Box { w: .Fixed(18.0), h: .Fixed(BAR_HEIGHT) })
+                let symbol = client.icons.for_file(s.path)
+                kit.draw_icon(mut v, "kind", symbol, kit.IconStyle { x: 9.0, pt: 13.0, color: p.secondary }, p)
+                v.end(move icon)
+                let row = s.buffer.line_of(s.carets[0].head)
+                let path = s.path.clone()
+                if s.colors.nearby_symbol(s.buffer, row) is .Some(name) { path.push("    ›    $name") }
+                let state = s.status()
+                let room = std.num.max(48.0, size.w - 152.0 - v.measure_text(state, p.font(.Body)))
+                v.text("path", kit.truncate(mut v, path, p.font(.Body), room, .Middle), v.style(look))
+                if !state.is_empty() { v.text("state", state, v.style(look)) }
+                if placement is .Pane { s.controls(p, mut v) }
+            }
+        }
+    } else {
+        let spacer = v.open_stack("margin", ui.Box { h: .Fixed(16.0) })
+        v.end(move spacer)
+        height -= 16.0
+    }
+    if s.panel is .Preview(page) && !(s.sync is .Conflict(_)) {
+        draw_preview(page, size.w, p, mut v)
+        return
+    }
+    if s.sync is .Inspecting(_, page) {
+        v.key(.Escape, ui.Mods {}, .Inspect)
+        draw_preview(page, size.w, p, mut v)
+        return
     }
     if s.panel is .Find(items) {
         let c = s.carets[0]
@@ -92,7 +117,7 @@ priv fn State.draw_document(s: State, size: ui.Size, p: kit.Palette, mut v: ui.V
     s.draw_text(ui.Rect.new(0.0, 0.0, size.w, std.num.max(1.0, height)), p, mut v)
 }
 priv fn State.draw_text(s: State, area: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>) {
-    let h = kit.cells.CODE_LINE_HEIGHT
+    let h = LINE_HEIGHT
     let count = s.buffer.line_count()
     let content = count.to_f32() * h
     if s.scroll.viewport_len != area.h || s.scroll.content_len != content {
@@ -102,8 +127,9 @@ priv fn State.draw_text(s: State, area: ui.Rect, p: kit.Palette, mut v: ui.View<
     if s.scroll.is_animating(v.now_ns) { v.keep_moving() }
     let first = (std.num.max(0.0, offset) / h).to_u64()
     let end = std.num.min(count, first + (area.h / h).to_u64() + 2)
-    let width = kit.cells.CodeFont {}.char_width(mut v)
-    let seen = kit.cells.Viewport { scroll_x: s.left, w: area.w - GUTTER, char_width: width, tab_width: 4 }
+    let face = kit.cells.CodeFont { size: 13.0, line_height: LINE_HEIGHT }
+    let width = face.char_width(mut v)
+    let seen = kit.cells.Viewport { scroll_x: s.left, w: area.w - GUTTER, char_width: width, tab_width: 4, face }
     let style = v.style(ui.Style { clip_children: true })
     let id = v.scope_id().child("source")
     let focused = v.is_focused(id) && p.is_active
@@ -111,13 +137,13 @@ priv fn State.draw_text(s: State, area: ui.Rect, p: kit.Palette, mut v: ui.View<
     let group = v.open_stack("source", ui.Box { w: .Fill, h: .Fixed(area.h), style })
     s.colors.each_to(s.buffer, first, end) { i, line, spans =>
         let y = i.to_f32() * h - offset
-        if i == current && p.is_active {
+        if i == current && focused {
             let at = ui.Rect.new(0.0, y, area.w, h)
-            let _ = v.paint_rect(ui.PaintRect { at, fill: p.label.scale_alpha(if focused { 0.055 } else { 0.03 }) })
+            let _ = v.paint_rect(ui.PaintRect { at, fill: p.label.scale_alpha(0.055) })
         }
-        let color = if i == current && p.is_active { p.label } else { p.secondary }
+        let color = if i == current && focused { p.label } else { p.secondary }
         let gutter = kit.GutterRow {
-            y, w: GUTTER, h, pad: kit.SPACE_M, number: .Some(i + 1), font: kit.cells.font(), color
+            y, w: GUTTER, h, pad: 19.0, number: .Some(i + 1), font: ui.Font.sized(11.0, ui.FACE_MONO), color
         }
         kit.gutter_row(mut v, gutter, p)
         let row = SourceRow { start: s.buffer.line_start(i), y, seen, focused }
@@ -146,7 +172,7 @@ priv fn State.draw_line(
     let part = kit.cells.LineLayout.of(line, .None, 4).visible_part(0, seen)
     let run = kit.cells.TextRun.layout(mut v, line[part.from.byte..part.to], part, spans, seen)
     let left = GUTTER - s.left
-    let h = kit.cells.CODE_LINE_HEIGHT
+    let h = LINE_HEIGHT
     let indent: u64 = 0
     for i in 0..line.len() {
         if line.byte(i) == 32 { indent += 1 } else if line.byte(i) == 9 { indent += 4 - indent % 4 } else { break }
@@ -174,12 +200,12 @@ priv fn State.draw_line(
         let a = std.num.max(GUTTER, left + run.x_of(c.lo().saturating_sub(start)))
         let b = left + run.x_of(c.hi() - start)
         if !c.is_empty() && b >= a {
-            let at = ui.Rect.new(a, y, std.num.max(b - a, 1.0), kit.cells.CODE_LINE_HEIGHT)
+            let at = ui.Rect.new(a, y, std.num.max(b - a, 1.0), LINE_HEIGHT)
             let fill = if focused { p.accent.scale_alpha(0.24) } else { p.label.scale_alpha(0.14) }
             let _ = v.paint_rect(ui.PaintRect { at, fill })
         }
         if focused && c.head >= start && c.head <= start + line.len() {
-            let at = ui.Rect.new(left + run.x_of(c.head - start), y, 1.5, kit.cells.CODE_LINE_HEIGHT)
+            let at = ui.Rect.new(left + run.x_of(c.head - start), y, 1.5, LINE_HEIGHT)
             let _ = v.paint_rect(ui.PaintRect { at, fill: p.accent })
         }
     }
@@ -191,7 +217,7 @@ priv fn State.input(s: State, move e: ui.InputEvent, seen: kit.cells.Viewport, o
     let mods = e.mods
     match move e.kind {
         .Down { button: .Left, .. } => {
-            let row = (std.num.max(e.y + offset, 0.0) / kit.cells.CODE_LINE_HEIGHT).to_u64()
+            let row = (std.num.max(e.y + offset, 0.0) / LINE_HEIGHT).to_u64()
             let i = std.num.min(row, s.buffer.line_count() - 1)
             let line = s.buffer.line(i)
             let layout = kit.cells.LineLayout.of(line, .None, 4)

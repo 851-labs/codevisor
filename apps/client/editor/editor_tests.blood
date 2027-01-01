@@ -203,3 +203,46 @@ test "the keys for copying and cutting reach the clipboard" {
     d.key(.Char { ch: 'x' }, command)
     assert d.scene.clipboard == "one two" && d.page.state.buffer.len() == 0
 }
+
+test "a link through a slow read waits for viewport sizing and then reveals its line only once" {
+    let s = State.new("notes.md")
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(9)
+    s.on(.Started(id), mut c)
+    s.show_lines(kit.markdown.SourceLines { path_end: 8, first: 4, last: 4 })
+    s.on(.Slow(id), mut c)
+    s.on(.Event(.Read(id, .Ok(.Open(document("a\nb\nc\nd\ne"))))), mut c)
+    s.on(.Scroll(.Sized { viewport_len: 32.0, content_len: 80.0 }), mut c)
+    assert s.carets[0].head == 6 && s.scroll.target() > 16.0
+    s.on(.Place(0, ui.Mods {}), mut c)
+    s.on(.Scroll(.Sized { viewport_len: 48.0, content_len: 80.0 }), mut c)
+    assert s.carets[0].head == 0
+}
+test "a queued save captures typing before dispatch and reload offers a choice over dirty text" {
+    let s = State.new("notes.md")
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(1)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Read(id, .Ok(.Open(document("base"))))), mut c)
+    s.on(.Insert("A"), mut c)
+    s.on(.Save, mut c)
+    s.on(.Insert("B"), mut c)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Written(id, .Ok(.Saved("new")))), mut c)
+    assert !s.has_edits() && s.buffer.to_str() == "ABbase"
+    s.on(.Insert("C"), mut c)
+    s.on(.TogglePreview, mut c)
+    assert s.panel is .Preview(_)
+    s.on(.TogglePreview, mut c)
+    s.on(.Reload, mut c)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Read(id, .Ok(.Open(document("different"))))), mut c)
+    assert s.sync is .Conflict(_) && s.buffer.to_str() == "ABCbase"
+    s.on(.Inspect, mut c)
+    assert s.sync is .Inspecting(disk, _) && disk.content == "different"
+    s.on(.Insert("wrong"), mut c)
+    s.on(.Inspect, mut c)
+    assert s.sync is .Conflict(_) && s.buffer.to_str() == "ABCbase"
+    s.on(.Adopt, mut c)
+    assert !s.has_edits() && s.buffer.to_str() == "different"
+}

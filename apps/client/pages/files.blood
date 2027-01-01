@@ -1,0 +1,35 @@
+namespace client.pages
+
+/// Only an untouched single pane can be reused for the next preview.
+pub fn State.open_file(mut s: State, path: str, permanent: bool) {
+    for i in 0..s.tabs.len() {
+        let t = s.tabs[i]
+        if t.leaves.find_index({ l => l.content.file() is .Some(name) && name == path }) is .Some(j) {
+            let pane = t.leaves[j].pane
+            let _ = s.tabs[i].panes.tree.focus_on(pane)
+            if permanent { s.tabs[i].lifetime = .Permanent }
+            let _ = s.select(i)
+            return
+        }
+    }
+    let preview = s.tabs.find_index({ t => t.lifetime is .Preview && t.leaves.len() == 1 })
+    if !permanent && preview is .Some(i) { s.selected = i } else { s.open_tab() }
+    let i = s.selected
+    let tab = Tab.new(s.tabs[i].id, path, .File { path: path.clone() })
+    s.recent.retain { entry => !(entry.descriptor is .File { path: file } && file == path) }
+    if s.closed.find_index({ e => e.file() is .Some(name) && name == path }) is .Some(j) {
+        tab.leaves[0].content = s.closed.remove(j) catch { std.NotFound => return }
+    }
+    if !permanent && !tab.leaves[0].content.has_edits() { tab.lifetime = .Preview }
+    s.tabs[i] = move tab
+    s.refresh_strip()
+}
+
+/// Interpret fragments only on links. A file picked in the tree can literally end in "#L2".
+fn State.open_link(mut s: State, link: str) {
+    if kit.markdown.source_lines(link) is .Some(lines) {
+        s.open_file(link[..lines.path_end].clone(), false)
+        let index = s.tabs[s.selected].focused_leaf()
+        s.tabs[s.selected].leaves[index].content.show_lines(lines)
+    } else { s.open_file(link, false) }
+}

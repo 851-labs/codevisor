@@ -23,7 +23,8 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
     ShowUnchanged, Upload
     Code, Image, Scope, Comment, Function, Dismiss, Send, Stop, Failed, Waiting
     Goal, Queued, SendNow, SaveQueued
-    VideoFile, AudioFile, FileMenu, PreviousItem, NextItem, Markup, UndoMark, RedoMark, CopyOriginal, Download
+    VideoFile, AudioFile, FileMenu, ShowPreview, ShowEditor
+    PreviousItem, NextItem, Markup, UndoMark, RedoMark, CopyOriginal, Download
     TaskList, Done, Warning, Again, Remove, Add, PlaySound, Key, SkillBook, SkillActions
     /// The pages of the settings.
     General, Appearance, Notifications, Shortcuts, Plugins, Skills, Developer
@@ -79,6 +80,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .Code => .Code, .Image => .Image, .Comment => .Chat, .Function => .Function, .Dismiss => .Close
         .Send => .Send, .Stop => .Stop, .Failed => .Alert, .Waiting => .Waiting
         .SaveQueued => .Complete, .Goal => .Goal, .Queued => .Queued, .SendNow => .SendNow
+        .ShowPreview => .Preview, .ShowEditor => .Edit
         .VideoFile => .Video, .AudioFile => .VolumeHigh, .FileMenu => .More
         .PreviousItem => .Back, .NextItem => .Forward, .Markup => .Edit, .UndoMark => .Undo, .RedoMark => .Redo
         .CopyOriginal => .Copy, .Download => .Download

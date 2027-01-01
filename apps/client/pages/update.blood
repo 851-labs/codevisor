@@ -204,12 +204,12 @@ priv fn State.on_content(
             if !s.change_content(i, j, title, content, before != edited) { return .None }
         }
         .Some(.Preview(files, at, me)) => return .Some(.Preview(move files, at, me))
+        .Some(.NewTab) => {
+            s.open_tab()
+            s.enter(mut cmds)
+        }
         .Some(.OpenFile(path)) => {
-            if kit.markdown.source_lines(path) is .Some(lines) {
-                s.open_file(path[..lines.path_end].clone(), false)
-                let index = s.tabs[s.selected].focused_leaf()
-                s.tabs[s.selected].leaves[index].content.show_lines(lines)
-            } else { s.open_file(path, false) }
+            s.open_link(path)
             s.enter(mut cmds)
         }
         .None => if before == edited { return .None }
@@ -286,7 +286,7 @@ pub fn State.run(mut s: State, a: Action, mut cmds: ui.Cmds<Msg>) -> Option<Out>
 priv fn State.command(mut s: State, c: kit.dock.PaneCommand, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     s.on(.Panes(.Command(c)), mut cmds)
 }
-priv fn State.select(mut s: State, i: u64) -> Option<Out> {
+fn State.select(mut s: State, i: u64) -> Option<Out> {
     s.selected = i
     s.refresh_strip()
     .None
@@ -306,7 +306,9 @@ pub fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>) -> Ve
                 } else { l.content.accepts(e) }
             }) is .Some(i) {
                 let event = events.remove(i) catch { std.NotFound => continue }
-                let msg: client.contents.Msg = if l.content is .Side(_) {
+                let msg: client.contents.Msg = if l.content is .Editor(_) && event is .Browser(answer) {
+                    .Editor(.Browser(answer))
+                } else if l.content is .Side(_) {
                     match move event {
                         .Upload(e) => .Side(.Compose(.Uploaded(move e)))
                         .Model(e) => .Side(.Compose(.Model(move e)))
@@ -325,31 +327,6 @@ pub fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>) -> Ve
         }
     }
     out
-}
-
-/// Only an untouched single pane can be reused for the next preview.
-pub fn State.open_file(mut s: State, path: str, permanent: bool) {
-    for i in 0..s.tabs.len() {
-        let t = s.tabs[i]
-        if t.leaves.find_index({ l => l.content.file() is .Some(name) && name == path }) is .Some(j) {
-            let pane = t.leaves[j].pane
-            let _ = s.tabs[i].panes.tree.focus_on(pane)
-            if permanent { s.tabs[i].lifetime = .Permanent }
-            let _ = s.select(i)
-            return
-        }
-    }
-    let preview = s.tabs.find_index({ t => t.lifetime is .Preview && t.leaves.len() == 1 })
-    if !permanent && preview is .Some(i) { s.selected = i } else { s.open_tab() }
-    let i = s.selected
-    let tab = Tab.new(s.tabs[i].id, path, .File { path: path.clone() })
-    s.recent.retain { entry => !(entry.descriptor is .File { path: file } && file == path) }
-    if s.closed.find_index({ e => e.file() is .Some(name) && name == path }) is .Some(j) {
-        tab.leaves[0].content = s.closed.remove(j) catch { std.NotFound => return }
-    }
-    if !permanent && !tab.leaves[0].content.has_edits() { tab.lifetime = .Preview }
-    s.tabs[i] = move tab
-    s.refresh_strip()
 }
 
 fn State.remember(mut s: State, move content: client.contents.State) {

@@ -39,7 +39,7 @@ pub enum Out {
     /// The pane shows something else from now on.
     Becomes { title: str, content: client.workspaces.TabContent }
     /// A file of the workspace, in a tab of its own.
-    OpenFile(str)
+    OpenFile(str), NewTab
     Preview(Vec<client.chats.Attachment>, i64, ui.Id)
 }
 
@@ -160,6 +160,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s = .Shell(move part)
             .Some(.Becomes { title, content: .Terminal })
         }
+        (.Editor(part), .Editor(.OpenFile)) => {
+            s = .Editor(move part)
+            .Some(.OpenFile("/"))
+        }
+        (.Editor(part), .Editor(.NewTab)) => { s = .Editor(move part); .Some(.NewTab) }
         (.Editor(part), .Editor(m)) => {
             cmds.scope({ (move m: client.editor.Msg) -> Msg => .Editor(move m) }) { mut c => part.on(move m, mut c) }
             s = .Editor(move part)
@@ -182,7 +187,7 @@ pub fn State.accepts(s: State, event: PaneEvent) -> bool {
     match event {
         .Files(e) => s is .Picker(part) && part.accepts(e.id())
         .Found(e) => s is .Chat(part) && part.awaits_find(e)
-        .Browser(e) => s is .Chat(part) && part.awaits_browser(e)
+        .Browser(e) => s is .Chat(part) && part.awaits_browser(e) || s is .Editor(ed) && ed.opening(e.id())
         .Image(e) => s is .Chat(part) && part.expects_image(e.id)
         .Body(e) => s is .Chat(part) && part.accepts_body(e.id)
         .Upload(e) => s is .Chat(part) && part.accepts_upload(e)
@@ -259,6 +264,7 @@ pub fn State.ask(
         return .Some(.Shell(move m))
     }
     if s is .Editor(e) {
+        if e.link_request() is .Some(url) { return .Some(.Editor(.Opening(client.links.Browser.open(url)))) }
         let m = e.ask(space) ?? return .None
         return .Some(.Editor(move m))
     }

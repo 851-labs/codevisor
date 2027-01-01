@@ -3,7 +3,7 @@ namespace client.contents
 
 pub fn State.draw(
     s: State, title: str, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
-    header: f32 = 0.0, placement: client.workspaces.ReviewBar = .Pane
+    header: f32 = 0.0, placement: client.workspaces.PaneBar = .Pane
 ) {
     match s {
         .Simulator(part) => v.scope("simulator", { (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut v =>
@@ -25,7 +25,7 @@ pub fn State.draw(
             part.draw(size, p, mut v)
         }
         .Editor(part) => v.scope("editor", { (move m: client.editor.Msg) -> Msg => .Editor(move m) }) { mut v =>
-            part.draw(size, p, mut v)
+            part.draw(size, p, mut v, placement)
         }
         .Review(part) => v.scope("review", { (move m: client.review.Msg) -> Msg => .Review(move m) }) { mut v =>
             part.draw(keys, size, p, mut v, placement)
@@ -68,7 +68,14 @@ pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     }
 }
 
-pub fn State.review_controls(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+pub fn State.pane_controls(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s is .Editor(editor) {
+        v.row("file", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
+            v.scope("actions", { (move m: client.editor.Msg) -> Msg => .Editor(move m) }) { mut v =>
+                editor.controls(p, mut v)
+            }
+        }
+    }
     if s is .Review(part) {
         v.scope("review", { (move m: client.review.Msg) -> Msg => .Review(move m) }) { mut v =>
             part.controls(keys, size, p, mut v)

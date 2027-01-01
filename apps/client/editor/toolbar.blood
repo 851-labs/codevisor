@@ -1,0 +1,79 @@
+namespace client.editor
+
+enum Link { Idle, Requested(str), Opening(core.RequestId), Failed }
+fn State.can_preview(s: State) -> bool {
+    if s.sync is .Conflict(_) | .Inspecting(_, _) { return false }
+    let path = std.text.lower(s.path)
+    path.ends_with(".md") || path.ends_with(".markdown")
+}
+pub fn State.controls(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let actions: Vec<kit.ToolbarAction> = []
+    if s.can_preview() {
+        let preview = s.panel is .Preview(_)
+        let icon = if preview { client.icons.Icon.ShowEditor } else { client.icons.Icon.ShowPreview }
+        let label = if preview { "Show Editor" } else { "Show Preview" }
+        actions.push(kit.ToolbarAction { label, symbol: icon.symbol() })
+    }
+    actions.push(kit.ToolbarAction { label: "File Actions", symbol: client.icons.Icon.FileMenu.symbol() })
+    let last = actions.len() - 1
+    kit.toolbar_group(mut v, "tools", "File", actions, kit.ToolbarGroup {}, p) { i =>
+        if i == last { .Actions } else { .TogglePreview }
+    }
+}
+fn State.menu(s: State, mut cmds: ui.Cmds<Msg>) {
+    let menu = ui.Menu.new<Msg>()
+    menu.item("Open File", .OpenFile)
+    if s.can_preview() {
+        menu.item(if s.panel is .Preview(_) { "Show Editor" } else { "Show Preview" }, .TogglePreview)
+    }
+    menu.line()
+    if s.sync is .Conflict(doc) | .Inspecting(doc, _) {
+        menu.item(if s.sync is .Conflict(_) { "View Machine Version" } else { "View My Edits" }, .Inspect)
+        if doc.writable { menu.item("Keep My Edits", .Keep) }
+        menu.item("Use Machine Version", .Adopt)
+    } else {
+        menu.item("Find…", .ShowFind)
+        menu.item("Go to Line…", .Jump)
+        menu.line()
+        if s.sync is .Current | .Draft | .Failed(_) | .Offline | .ReadOnly {
+            menu.item("Reload from Machine", .Reload)
+        }
+    }
+    menu.line()
+    menu.item("New Tab", .NewTab)
+    cmds.pop_up(move menu)
+}
+pub fn State.link_request(s: State) -> Option<str> {
+    if s.link is .Requested(url) { return .Some(url.clone()) }
+    .None
+}
+pub fn State.opening(s: State, id: core.RequestId) -> bool {
+    s.link is .Opening(sent) && id == sent
+}
+fn State.preview(mut s: State, move msg: kit.markdown.Msg, mut cmds: ui.Cmds<Msg>) {
+    if s.sync is .Inspecting(_, _) {
+        let old = std.mem.replace(mut s.sync, .Current)
+        let .Inspecting(doc, page) = move old else { return }
+        let _ = cmds.scope({ (move m: kit.markdown.Msg) -> Msg => .Rendered(move m) }) { mut c =>
+            page.on(move msg, mut c)
+        }
+        s.sync = .Inspecting(move doc, move page)
+        return
+    }
+    if !(s.panel is .Preview(_)) { return }
+    let old = std.mem.replace(mut s.panel, .Closed)
+    let .Preview(page) = move old else { return }
+    let out = cmds.scope({ (move m: kit.markdown.Msg) -> Msg => .Rendered(move m) }) { mut c =>
+        page.on(move msg, mut c)
+    }
+    if out is .Some(.Open(url)) { s.link = .Requested(url.clone()) }
+    s.panel = .Preview(move page)
+}
+fn draw_preview(page: kit.markdown.State, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let pad = ui.Insets.all(kit.SPACE_L)
+    kit.scroll.area(mut v, "page", p, ui.Box { h: .Fill }, kit.scroll.ScrollAreaStyle { pad }) { mut v =>
+        v.scope("markdown", { (move m: kit.markdown.Msg) -> Msg => .Rendered(move m) }) { mut v =>
+            let _ = page.draw(p, mut v, "Preview", std.num.max(1.0, width - kit.SPACE_L * 2.0))
+        }
+    }
+}

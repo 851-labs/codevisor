@@ -71,7 +71,7 @@ pub fn State.controls(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit
 }
 pub fn State.draw(
     s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>,
-    placement: client.workspaces.ReviewBar = .Pane
+    placement: client.workspaces.PaneBar = .Pane
 ) {
     if !(s.branches is .Closed) { s.draw_branches(size, p, mut v); return }
     v.col("comparison", ui.Box { h: .Fill }) { mut v =>

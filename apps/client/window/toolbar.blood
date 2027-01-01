@@ -59,14 +59,14 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
     if room < MIN_TITLE_WIDTH { return }
     let menu = Msg.Page(s.pages[i].id().to_owned(), .TabMenu(s.pages[i].selected_id().to_owned()))
     let page = s.pages[i]
-    let placement = page.review_bar(w - f.left - f.right)
-    let title = if placement is .Window { 100.0 } else { room }
+    let placement = page.pane_bar(w - f.left - f.right)
+    let title = if placement is .Window(limit) { std.num.min(limit, room - 100.0) } else { room }
     kit.toolbar_title(mut v, "title", page.title().to_owned(), x, title, p, .Some(move menu))
-    if placement is .Window {
+    if placement is .Window(_) {
         let bounds = ui.Rect.new(x + title, y, room - title, side)
         kit.place(mut v, "comparison", bounds) { mut v =>
             v.scope("tools", { (move m: client.pages.Msg) -> Msg => .Page(page.id().to_owned(), move m) }) { mut v =>
-                page.review_controls(s.commands.keymap, ui.Size { w: bounds.w, h: side }, p, mut v)
+                page.pane_controls(s.commands.keymap, ui.Size { w: bounds.w, h: side }, p, mut v)
             }
         }
     }
