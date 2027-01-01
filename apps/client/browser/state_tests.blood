@@ -295,3 +295,21 @@ test "Stay keeps the same child and Leave waits for Chromium to confirm the clos
     s.receive(event(1, .Closed))
     assert s.accepted_close() == .Some(page) && s.accepted_close().is_none()
 }
+
+test "a page says before a quit whether something would be lost, and can be closed all the same" {
+    let page = webview.Page { slot: 42 }
+    let s = opened()
+    s.load = .Frozen(page)
+    assert s.ask_before_quit() && s.is_asked() && s.load is .Ready(_)
+    assert s.commands.len() == 2 && s.commands[0] == .Thaw && s.commands[1] is .Check(_)
+    s.checked(page, webview.Activity { id: 1, safe: false })
+    assert !s.is_asked() && s.take_objection() == .Some("google.com") && s.take_objection() is .None
+    assert s.ask_before_quit()
+    s.checked(page, webview.Activity { id: 1, safe: false })
+    assert s.is_asked()
+    s.checked(page, webview.Activity { id: 2, safe: false, known: false })
+    assert !s.is_asked() && s.take_objection() is .None && s.ask_before_quit()
+    assert s.request_close() == .Some(page) && !s.is_asked()
+    let gone = State.new("")
+    assert !gone.ask_before_quit() && gone.take_objection() is .None
+}

@@ -420,10 +420,13 @@ static void watchPressure(void) {
     dispatch_resume(pressure);
 }
 
-static void activityResult(NSNumber *slot, BOOL safe) {
+// Without a value the page could not be asked.
+static void activityResult(NSNumber *slot, id value) {
     NSDictionary *request = activity[slot];
     if (!request) return;
-    updateSlot(slot)[@"activity"] = @{@"id":request[@"id"], @"safe":@(safe)};
+    updateSlot(slot)[@"activity"] = @{
+        @"id":request[@"id"], @"safe":@([value isEqual:@YES]), @"known":@([value isKindOfClass:NSNumber.class])
+    };
     [activity removeObjectForKey:slot];
 }
 static BOOL sendMethod(cef_browser_host_t *host, int identifier, NSString *method, NSDictionary *params) {
@@ -445,8 +448,9 @@ static void inspect(cef_browser_t *b, NSNumber *slot, int action, const uint8_t 
         int identifier = ++sequence;
         activity[slot] = @{@"id":check[@"id"], @"call":@(identifier)};
         NSDictionary *params = @{@"expression":check[@"expression"], @"returnByValue":@YES};
-        if (host->has_dev_tools(host) || !registrations[slot] ||
-            !sendMethod(host, identifier, @"Runtime.evaluate", params)) activityResult(slot, NO);
+        BOOL inspected = host->has_dev_tools(host) && ![check[@"inspected"] boolValue];
+        if (inspected || !registrations[slot] ||
+            !sendMethod(host, identifier, @"Runtime.evaluate", params)) activityResult(slot, nil);
     } else {
         sendMethod(host, ++sequence, @"Page.setWebLifecycleState", @{@"state":action == 24 ? @"frozen" : @"active"});
     }
@@ -504,7 +508,7 @@ static void result(cef_dev_tools_message_observer_t *self, cef_browser_t *b, int
     if ([activity[slot][@"call"] isEqual:@(identifier)]) {
         NSData *data = [NSData dataWithBytes:bytes length:size];
         NSDictionary *json = success ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
-        activityResult(slot, [json[@"result"][@"value"] isEqual:@YES]);
+        activityResult(slot, json[@"result"][@"value"]);
         return;
     }
     if (![requests[slot] isEqual:@(identifier)]) return;

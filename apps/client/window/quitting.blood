@@ -2,11 +2,18 @@
 namespace client.window
 
 /// How far quitting is, once nobody has to be asked any more.
-@derive(Copy, Eq) enum Quitting { No, SavingSettings }
+@derive(Copy, Eq) enum Quitting {
+    No
+    /// Pages on the web say whether something would be lost, until then at the latest.
+    AskingPages { until_ns: u64 }
+    SavingSettings
+}
 
 pub enum QuitMsg {
     /// Without a question: the person said so, or the system did.
     Begin
+    /// A page may be busy, or hang.
+    StopAskingPages
     /// The settings could not be saved in time.
     GiveUpSaving
     /// The box beside the question was ticked.
@@ -15,16 +22,52 @@ pub enum QuitMsg {
 
 /// A store that doesn't answer can't keep the app from ending.
 priv const LONGEST_SAVE: std.time.Duration = std.time.millis(3000)
+/// Nor can a page that hangs. Most answer before the next frame.
+priv const LONGEST_ANSWER: std.time.Duration = std.time.millis(1000)
 
 /// The person wants to quit. What the system or a tool quits comes as `QuitMsg.Begin` and asks nobody.
 fn State.ask_to_quit(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    let asks = s.controls_workspace() && s.chosen.preferences.is_on(.AskBeforeQuitting) && s.can_ask()
-    if !asks { return s.quit(mut cmds) }
-    let alert = ui.Alert.new<Msg>("Are you sure you want to quit?", "")
-    alert.button("Quit", .Normal, .Quitting(.Begin))
+    if !s.controls_workspace() { return s.quit(mut cmds) }
+    if s.quitting is .AskingPages { .. } { return }
+    let waits = false
+    for page in mut s.pages { if page.ask_before_quit() { waits = true } }
+    if !waits { return s.ask_person(mut cmds) }
+    s.quitting = .AskingPages { until_ns: cmds.now() + LONGEST_ANSWER.ns.to_u64() }
+    cmds.after(LONGEST_ANSWER, .Quitting(.StopAskingPages))
+}
+/// Goes on once the last page has answered.
+fn State.hear_pages(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.quitting is .AskingPages { .. } && !s.pages.any({ page => page.is_asked() }) { s.ask_person(mut cmds) }
+}
+/// One question for all there is to say, and none if there is nothing.
+priv fn State.ask_person(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.quitting = .No
+    let sites: Vec<str> = []
+    for page in mut s.pages {
+        for site in move page.take_objections() { if !sites.contains(site) { sites.push(move site) } }
+    }
+    let asks = s.chosen.preferences.is_on(.AskBeforeQuitting) && s.can_ask()
+    if sites.is_empty() && !asks { return s.quit(mut cmds) }
+    if !s.can_ask() {
+        // Something would be lost, so the window comes back for the question.
+        s.show_window()
+        s.windows.between.later.push((.Main, .Run(Command.Quit.id())))
+        return
+    }
+    let alert = ui.Alert.new<Msg>("Are you sure you want to quit?", what_is_lost(sites))
+    alert.button("Quit", if sites.is_empty() { .Normal } else { .Destructive }, .Quitting(.Begin))
     alert.cancel("Cancel")
-    alert.box("Do not ask me again", .Quitting(.StopAsking))
+    // Ticked or not, something that would be lost is always asked about.
+    if sites.is_empty() { alert.box("Do not ask me again", .Quitting(.StopAsking)) }
     cmds.alert(move alert)
+}
+priv fn what_is_lost(sites: [str]) -> str {
+    match sites.len() {
+        0 => ""
+        1 => "Changes you made on ${sites[0]} may not be saved."
+        2 => "Changes you made on ${sites[0]} and ${sites[1]} may not be saved."
+        n => "Changes you made on ${sites[0]}, ${sites[1]} and ${n - 2} more may not be saved."
+    }
 }
 /// Only a Mac shows a question without a window. Elsewhere Quit in the icon's menu then counts at once: there is no
 /// window that a stray key could close.
@@ -35,6 +78,10 @@ priv fn State.can_ask(s: State) -> bool {
 fn State.on_quitting(mut s: State, m: QuitMsg, mut cmds: ui.Cmds<Msg>) {
     match m {
         .Begin => s.quit(mut cmds)
+        // An earlier question may have left its timer.
+        .StopAskingPages => if s.quitting is .AskingPages { until_ns } && cmds.now() >= until_ns {
+            s.ask_person(mut cmds)
+        }
         .GiveUpSaving => cmds.quit()
         .StopAsking => s.choose(.AskBeforeQuitting, .On(false))
     }

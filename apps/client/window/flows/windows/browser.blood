@@ -16,6 +16,15 @@ pub fn State.browser_turn(mut s: State, mut window: webview.Window, host: u64)
     changed
 }
 
+/// After a turn in which a page said something.
+fn State.on_browser_changed(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    for i in 0..s.pages.len() {
+        let id = s.pages[i].id().to_owned()
+        for m in move s.pages[i].take_closes() { s.handle(.Page(id.clone(), move m), mut cmds) }
+    }
+    s.hear_pages(mut cmds)
+}
+
 /// Unopened workspaces have sidebar rows but no page controllers. Only restore images for their browser tabs.
 priv fn State.sidebar_icons(mut s: State, mut window: webview.Window) -> bool needs { webview.Pages } {
     let changed = false

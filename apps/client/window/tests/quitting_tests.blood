@@ -1,0 +1,119 @@
+/// Quitting while a page on the web has something that would be lost.
+namespace client.window
+
+/// Chromium without one. Each page that is asked before the app ends answers as `kind` says.
+@derive(Copy, Eq) priv enum Kind { Agrees, Objects, Hangs }
+priv struct Asked { opened: Vec<webview.Page> = [], answers: Vec<(webview.Page, webview.Activity)> = [] }
+priv layer Chromium(kind: Kind): webview.Pages {
+    let all: std.sync.Mutex<Asked> = std.sync.Mutex.new(Asked {})
+    fn start() -> bool { true }
+    fn stop() {}
+    fn open(_host: u64, page: webview.Page, _address: str, _proxy: str) -> bool {
+        all.with { mut a => a.opened.push(page) }
+        true
+    }
+    fn navigate(_page: webview.Page, _action: webview.Navigation) {}
+    fn command(page: webview.Page, command: webview.Command) {
+        if kind is .Hangs { return }
+        if command is .Check(check) {
+            all.with { mut a => a.answers.push((page, webview.Activity { id: check.id, safe: kind is .Agrees })) }
+        }
+    }
+    fn capture(_page: webview.Page) {}
+    fn picture(_host: u64, _page: webview.Page, _old: ui.ImageId) -> Option<webview.Picture> { .None }
+    fn icon(_host: u64, _icon: webview.Icon, _old: ui.ImageId) -> ui.ImageId { ui.ImageId.none() }
+    fn release(_host: u64, _image: ui.ImageId) {}
+    fn focus(_page: webview.Page) {}
+    fn transfer(_page: webview.Page, _from: u64, _to: u64) -> bool { true }
+    fn close(_host: u64, _page: webview.Page) {}
+    fn take(page: webview.Page, generation: u64, address: str) -> Vec<webview.Event> {
+        all.with { mut a =>
+            let out: Vec<webview.Event> = []
+            if a.opened.contains(page) {
+                a.opened.retain { one => one != page }
+                out.push(webview.Event { page, generation: 1, change: .Started(address.clone()) })
+            }
+            for one in a.answers {
+                if one.0 == page { out.push(webview.Event { page, generation, change: .Activity(one.1.clone()) }) }
+            }
+            a.answers.retain { one => one.0 != page }
+            out
+        }
+    }
+}
+
+/// What the person is asked after Quit, with the page of the samples open. `asks` is the setting.
+priv fn asked_at_quit(kind: Kind, asks: bool) -> str {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Learned(.Preference(.Loaded([(.AskBeforeQuitting, .On(asks))]))))
+    open_workspace(mut d, "Add skin tones to the picker")
+    d.send_msg(.Run("tab.select-9"))
+    let web = webview.Window.new()
+    provide { client.samples.Pages, Chromium(kind) } {
+        for _ in 0..4 { if d.page.state.browser_turn(mut web, 1) { d.send_msg(.BrowserChanged) } }
+        d.send_msg(.Run("quit"))
+        assert d.alert() is .None && !d.scene.is_quitting()
+        // Asking once more changes nothing.
+        d.send_msg(.Run("quit"))
+        for _ in 0..2 { if d.page.state.browser_turn(mut web, 1) { d.send_msg(.BrowserChanged) } }
+    }
+    if kind is .Hangs {
+        d.advance_ms(600)
+        assert d.alert() is .None && !d.scene.is_quitting()
+        d.advance_ms(500)
+    }
+    if d.alert() is .None {
+        // Nothing answers here whether a setting was saved.
+        d.advance_ms(3100)
+        return if d.scene.is_quitting() { "quit" } else { "nothing" }
+    }
+    let .Some(.Alert { title, text, .. }) = d.alert() else { return "nothing" }
+    assert title == "Are you sure you want to quit?"
+    d.answer_alert("Cancel")
+    assert !d.scene.is_quitting() && d.page.state.quitting == .No
+    text.clone()
+}
+
+test "a page with unsaved work is named before the app quits, also when nobody wants to be asked" {
+    let named = "Changes you made on localhost:3000 may not be saved."
+    for asks in [true, false] { assert asked_at_quit(.Objects, asks) == named }
+}
+test "pages that agree or hang don't keep the app" {
+    for kind in [Kind.Agrees, .Hangs] {
+        assert asked_at_quit(kind, true) == ""
+        assert asked_at_quit(kind, false) == "quit"
+    }
+}
+test "without a window on Linux, unsaved work brings it back for the question" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.page.state.chosen.device.facts.system = .Linux
+    open_workspace(mut d, "Add skin tones to the picker")
+    d.send_msg(.Run("tab.select-9"))
+    let web = webview.Window.new()
+    provide { client.samples.Pages, Chromium(.Objects) } {
+        for _ in 0..4 { if d.page.state.browser_turn(mut web, 1) { d.send_msg(.BrowserChanged) } }
+        d.send_msg(.Run("window.close"))
+        assert !d.page.state.is_open()
+        d.send_msg(.Run("quit"))
+        for _ in 0..4 {
+            if d.page.state.browser_turn(mut web, 1) { d.send_msg(.BrowserChanged) }
+            for m in move d.page.state.take_later(.Main) { d.send_msg(m) }
+        }
+    }
+    assert d.page.state.is_open() && !d.scene.is_quitting()
+    assert d.alert() is .Some(.Alert { text, .. }) && text.contains("localhost:3000")
+}
+test "the system quits without asking the pages" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    d.send_msg(.Run("tab.select-9"))
+    d.send_msg(.Quitting(.Begin))
+    assert d.alert() is .None && !(d.page.state.quitting is .AskingPages { .. })
+    d.advance_ms(3100)
+    assert d.scene.is_quitting()
+}
+test "the question names two sites and counts the rest" {
+    assert what_is_lost(["a.org", "b.org"]) == "Changes you made on a.org and b.org may not be saved."
+    let four = "Changes you made on a.org, b.org and 2 more may not be saved."
+    assert what_is_lost(["a.org", "b.org", "c.org", "d.org"]) == four
+}

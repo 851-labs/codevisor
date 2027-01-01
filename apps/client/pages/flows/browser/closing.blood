@@ -25,3 +25,29 @@ pub fn State.take_closes(mut s: State) -> Vec<Msg> {
     for answer in move std.mem.take(mut s.accepted) { actions.push(.Confirm(move answer)) }
     move actions
 }
+
+priv fn State.each_browser(mut s: State, visit: (mut client.browser.State) -> ()) {
+    for i in s.browser_tabs {
+        for leaf in mut s.tabs[i].leaves {
+            if !(leaf.content is .Browser(_)) { continue }
+            let .Browser(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
+            visit(mut part)
+            leaf.content = .Browser(move part)
+        }
+    }
+}
+/// Asks every page on the web whether something would be lost if the app ended. False if there is none to ask.
+pub fn State.ask_before_quit(mut s: State) -> bool {
+    let waits = false
+    s.each_browser { mut part => if part.ask_before_quit() { waits = true } }
+    waits
+}
+pub fn State.is_asked(s: State) -> bool {
+    s.browser_tabs.any({ i => s.tabs[i].leaves.any({ leaf => leaf.content is .Browser(part) && part.is_asked() }) })
+}
+/// The sites where something would be lost.
+pub fn State.take_objections(mut s: State) -> Vec<str> {
+    let sites: Vec<str> = []
+    s.each_browser { mut part => if move part.take_objection() is .Some(site) { sites.push(move site) } }
+    sites
+}

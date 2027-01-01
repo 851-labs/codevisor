@@ -57,6 +57,10 @@ fn State.inspect_hidden(mut s: State, page: webview.Page) {
 }
 
 fn State.checked(mut s: State, page: webview.Page, a: webview.Activity) {
+    if s.exit is .Asked(id) && a.id == id {
+        s.exit = if a.safe || !a.known { .Idle } else { .Objects }
+        return
+    }
     let .Checking(_, id, purpose) = s.load else { return }
     if a.id != id { return }
     if !a.safe || s.protected_page() || s.next.is_some() {
