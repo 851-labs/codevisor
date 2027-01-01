@@ -15,7 +15,9 @@ enum Phase {
 }
 @derive(Copy) enum Aim { Jump(transcript.RowId, u64), Nearest, Keep(transcript.RowId, u64), Passive }
 
-pub fn State.ask_find(s: State, machine: Option<client.workspaces.MachineId> = .None) -> Option<Msg> needs { client.find.Search } {
+pub fn State.ask_find(s: State, machine: Option<client.workspaces.MachineId> = .None) -> Option<Msg> needs {
+    client.find.Search
+} {
     if s.original is .Requested(q, from) {
         let job = client.find.Query { goal: .Original, needle: q.text.clone(), entries: s.entries(from, .Original) }
         return .Some(.Locating(client.find.Search.look(move job)))
@@ -23,10 +25,13 @@ pub fn State.ask_find(s: State, machine: Option<client.workspaces.MachineId> = .
     let .Open(r) = s.search else { return .None }
     let .Queued(from) = r.phase else { return .None }
     let entries = s.entries(from, .Matches)
+    if machine is .Some(at) { s.include_bodies(mut entries, at) }
     let history: Option<client.find.History> = .None
     if from == 0 && r.history is .Unknown && machine is .Some(at) && s.known.has_earlier && !s.known.items.is_empty() {
+        let first = s.known.items[0]
+        let before = if first is .Prompt(p) { (p.item_id ?? p.id).clone() } else { first.id().to_owned() }
         history = .Some(client.find.History {
-            machine: at.clone(), chat: s.chat.text.clone(), before: s.known.items[0].id().to_owned()
+            machine: at.clone(), chat: s.chat.text.clone(), before: move before
         })
     }
     let q = client.find.Query { needle: s.find.to_query().text, entries: move entries, history }
@@ -151,7 +156,13 @@ priv fn State.display_hit(mut s: State, move r: Results, reveal: bool) {
     s.transcript.highlight = .None
     if r.current is .Some(i) {
         let h = r.hits[i]
-        r.aim = .Keep(s.transcript.rows[h.row].id, h.ordinal)
+        let id = s.transcript.rows[h.row].id
+        if reveal && s.expand_result(h.row) {
+            r.aim = .Jump(id, h.ordinal)
+            s.search = .Open(move r)
+            return
+        }
+        r.aim = .Keep(id, h.ordinal)
         s.transcript.mark(h.row, h.lo, h.hi, reveal)
     }
     s.search = .Open(move r)
@@ -185,7 +196,8 @@ fn State.on_find(mut s: State, move m: kit.FindMsg, mut cmds: ui.Cmds<Msg>) {
 fn Results.status(r: Results) -> kit.FindResult {
     if r.phase is .Failed { return .Error("Couldn’t search this chat. Try again.") }
     if r.phase is .Paging(_, _, _) || r.hits.is_empty() && !(r.phase is .Ready) { return .None }
-    .Matches { index: if r.current is .Some(i) { r.history.count() + i + 1 } else { 0 }, count: r.history.count() + r.hits.len() }
+    let index = if r.current is .Some(i) { r.history.count() + i + 1 } else { 0 }
+    .Matches { index, count: r.history.count() + r.hits.len() }
 }
 fn State.draw_find(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let field = kit.find_field_id(v.scope_id().child("find").child("at").child("search").child("bar"))

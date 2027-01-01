@@ -132,3 +132,26 @@ test "find counts an unseen reply and reaches its last occurrence through interv
         assert d.page.state.transcript.highlight is .Match(h) && h.lo == 5 && h.hi == 9
     }
 }
+
+test "find opens a matching message past the preview and highlights the full text" {
+    provide { client.samples.Chats, client.samples.Search, client.samples.Bodies } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let machine = client.workspaces.MachineId { text: "laptop" }
+        let body = client.chats.Body { item: "t", key: "message:m", field: "text", bytes: 106, revision: 1 }
+        let prompt = client.chats.Prompt { id: "p", text: "Cache", more: .Some(body) }
+        say(mut d, .Whole(client.chats.Chat { items: [.Prompt(prompt)] }))
+        d.send_msg(.ShowFind)
+        d.draw_frames(2)
+        d.type_text("second")
+        let .Some(m) = d.page.state.ask_find(.Some(machine.clone())) else { return assert false }
+        d.send_msg(m)
+        for a in move client.find.Search.take_events() { d.send_msg(.Found(move a)) }
+        for _ in 0..2 {
+            let .Some(page) = d.page.state.ask_body(machine) else { return assert false }
+            d.send_msg(page)
+            for e in move client.chats.Bodies.take_events() { d.send_msg(.Body(move e)) }
+        }
+        answers(mut d)
+        assert d.page.state.transcript.highlight is .Match(h) && h.lo > 5 && h.hi == h.lo + 6
+    }
+}

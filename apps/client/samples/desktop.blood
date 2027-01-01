@@ -27,6 +27,12 @@ pub layer Search: client.find.Search {
         searches.with { mut d =>
             d.count += 1
             let id = core.RequestId.new(d.count)
+            for entry in mut job.entries {
+                if entry.more is .Some(_) {
+                    let text = "Cache miss. Expected a cache hit on the second request."
+                    entry.source = if entry.source is .Prompt(_) { .Prompt(text) } else { .Reply(text) }
+                }
+            }
             let result = job.run(id)
             if job.history is .Some(_) && result is .Found(_, hits) {
                 let source: client.find.Source = .Reply(SEARCH.clone())

@@ -10,8 +10,10 @@ pub layer Live(line: view worker.ClientEnd<Job, client.find.Answer>): client.fin
     }
     fn take_events() -> Vec<client.find.Answer> { line.take_events() }
 }
-pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.find.Answer>>) needs { worker.Wake, client.calls.Addresses, api.Transport } {
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.find.Answer>>) needs {
+    worker.Wake, client.calls.Addresses, api.Transport
+} {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
-    while line.next() is .Some(job) { line.post(search(job.query, job.id)) }
+    while line.next() is .Some(job) { line.post(search(move job.query, job.id)) }
 }

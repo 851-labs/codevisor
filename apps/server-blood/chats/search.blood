@@ -24,7 +24,7 @@ pub fn search_history(mut db: server.db.Database, chat: str, query: str, before:
             let row = rows[i]
             cursor = .Some(row.position)
             let prompt = row.role == "user"
-            let id = if prompt { row.message_id ?? row.id } else { row.id }
+            let id = if prompt { (row.message_id ?? row.id).clone() } else { row.id.clone() }
             let source = if prompt {
                 if db.text(FIRST_TEXT_ENTRY, [sql.text(row.id)])? is .Some(key) {
                     read_text(mut db, row.id, key)?

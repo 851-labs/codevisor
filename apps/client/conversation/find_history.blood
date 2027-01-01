@@ -53,3 +53,50 @@ fn State.prepend_find(mut s: State) {
     s.search = .Open(move r)
     s.refresh_find(0)
 }
+
+/// Message disclosures immediately precede their text. Tool details and intermediate notes stay folded.
+fn State.include_bodies(s: State, mut entries: Vec<client.find.Entry>, machine: client.workspaces.MachineId) {
+    if entries.is_empty() { return }
+    if entries.len() == 1 && entries[0].row > 0
+        && !(s.transcript.rows[entries[0].row - 1].shape is .Work) { return }
+    let bodies: Map<transcript.RowId, client.chats.Body> = Map.new()
+    for item in s.known.items {
+        if item is .Prompt(p) && p.more is .Some(body) { bodies.insert(body_id(body), body.clone()) }
+        if item is .Turn(t) {
+            for part in t.parts {
+                if part is .Said(m) && m.more is .Some(body) { bodies.insert(body_id(body), body.clone()) }
+            }
+        }
+    }
+    for entry in mut entries {
+        if entry.row == 0 { continue }
+        let id = s.transcript.rows[entry.row - 1].id
+        if bodies.lookup(id) is .Some(body) && !s.transcript.step_is_open(id) {
+            entry.more = .Some(client.find.More {
+                machine: machine.clone(), chat: s.chat.text.clone(), body: body.clone()
+            })
+        }
+    }
+}
+
+/// Expand only the chosen message. The normal body reader rechecks Find when all its pages have arrived.
+fn State.expand_result(mut s: State, row: u64) -> bool {
+    if row == 0 { return false }
+    let control = s.transcript.rows[row - 1]
+    if !(control.shape is .Work) || s.transcript.step_is_open(control.id) { return false }
+    if !s.known.items.any({ i => message_control_of(i, control.id) }) { return false }
+    let id = control.id
+    s.transcript.set_expanded(id, true)
+    s.open_body(id)
+    true
+}
+
+priv fn message_control_of(item: client.chats.Item, id: transcript.RowId) -> bool {
+    if item is .Prompt(p) { return p.more is .Some(body) && body_id(body) == id }
+    if item is .Turn(t) {
+        for part in t.parts {
+            if part is .Said(m) && m.more is .Some(body) && body_id(body) == id { return true }
+        }
+    }
+    false
+}
