@@ -17,6 +17,7 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
             if item == before { continue }
             // Promotion may reach navigation before the POST reply hands the prompt to delivery.
             if s.tabs[i].leaves[j].content is .Side(draft) && draft.pending() { continue }
+            if item.content is .File { path } && s.edits.observe_file(item.id.text, path) { continue }
             if item.content is .Simulator { udid } {
                 if s.edits.observe_device(item.id.text, udid) { continue }
                 if s.tabs[i].leaves[j].descriptor == item.content {
@@ -89,7 +90,7 @@ fn Origin.matches(o: Origin, key: str) -> bool {
         .Local => false
     }
 }
-priv fn State.locate(s: State, key: str) -> Option<(u64, u64)> {
+fn State.locate(s: State, key: str) -> Option<(u64, u64)> {
     for i in 0..s.tabs.len() {
         if s.tabs[i].leaves.find_index({ l => l.origin.matches(key) }) is .Some(j) { return .Some((i, j)) }
     }
@@ -114,7 +115,8 @@ fn State.next_change(s: State) -> NextWrite {
         if !(tab.lifetime is .Permanent) { continue }
         for j in 0..tab.leaves.len() {
             let l = tab.leaves[j]
-            if l.descriptor is .Empty | .NewChat { continue }
+            // The server replaces an older pane for the same resource. Two pickers would both claim "/".
+            if l.descriptor is .Empty | .NewChat || l.content is .Picker(_) { continue }
             if l.origin is .Local | .Retry(_) { return .Open(i, j) }
         }
     }
@@ -171,6 +173,10 @@ fn State.written(mut s: State, a: client.pane_sync.Answer, mut cmds: ui.Cmds<Msg
     if a.workspace != s.id { return }
     if s.edits.answer(a) is .Some((key, edit, reason)) {
         match edit {
+            .File(_, _) => if s.locate(key) is .Some((i, j)) {
+                // Keep the open document, including edits. A denied patch must not overwrite it with a picker.
+                s.tabs[i].leaves[j].origin = .Failed { id: key.clone(), reason: reason.clone() }
+            }
             .Simulator(_) => if s.locate(key) is .Some((i, j)) {
                 for tab in s.remote {
                     if tab.id.text != key { continue }
@@ -229,7 +235,8 @@ fn State.written(mut s: State, a: client.pane_sync.Answer, mut cmds: ui.Cmds<Msg
                     alert.cancel("Keep Open")
                     cmds.alert(move alert)
                     leaf.origin = .Failed { id: id.clone(), reason: why.message() }
-                } else { leaf.origin = .Shared(id.clone()) }
+                }
+                // Acknowledgement can precede navigation. Keep the PUT recoverable until the pane appears.
                 return
             }
         }

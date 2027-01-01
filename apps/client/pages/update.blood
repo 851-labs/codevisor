@@ -144,6 +144,10 @@ priv fn State.on_content(
     let (i, j) = s.locate_content(tab, pane) ?? return .None
     let tab = s.tabs[i].id.text.clone()
     let pane = s.tabs[i].leaves[j].pane
+    // Loading a file removes the picker before its source field exists.
+    if m is .Editor(.Mounted(source, _, _)) && i == s.selected && j == s.tabs[i].focused_leaf() {
+        cmds.focus(source)
+    }
     // A window of its own has no region around it.
     if s.window_of(tab, pane).is_some() {
         if m is .NewTab(.Mounted(id)) | .Picker(.Mounted(id)) { cmds.focus(id) }
@@ -170,6 +174,10 @@ priv fn State.on_content(
         .Some(.Reserve(key)) => s.tabs[i].leaves[j].origin = .Shared(key.clone())
         .Some(.Becomes { title, content }) => {
             s.tabs[i].lifetime = .Permanent
+            if content is .File { path } && !path.ends_with("/") && s.reuse_editor(i, j, path) {
+                s.go_to_pane(s.selected, s.tabs[s.selected].panes.focused(), mut cmds)
+                return .None
+            }
             if !s.change_content(i, j, title, content, before != edited) { return .None }
         }
         .Some(.Progress(chat, panel)) => return .Some(.Progress(move chat, panel))
