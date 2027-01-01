@@ -33,6 +33,10 @@ async function buildPrograms(options) {
   const isRelease = options.includes("--release")
   const names = options.filter((option) => !option.startsWith("--"))
   const programs = names.length > 0 ? names : Object.keys(PROGRAMS)
+  if (process.platform === "win32") {
+    const { copyWindowsRuntime } = await import("./native/windows/library.mjs")
+    copyWindowsRuntime(join(output, "bin"))
+  }
   if (process.platform === "win32" && programs.includes("codevisor-server")) {
     const { buildBrowserHost, buildDesktop } =
       await import("../../scripts/windows-helper-compiler.mjs")
