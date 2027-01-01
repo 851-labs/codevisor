@@ -162,6 +162,12 @@ priv const APPLIED_HERE: [client.preferences.Setting; 14] = [
     .SidebarArchive, .SidebarList, .SidebarPinned, .FavoriteModels
 ]
 fn State.refresh_settings(mut s: State, now: u64) {
+    let visible = s.settings is .Some(page) && page.place() is .Sandboxes
+    if s.chosen.sandboxes.restored(s.known, visible) is .Some(id) {
+        s.settings = .None
+        s.open(id, now)
+        return
+    }
     let .Some(settings) = std.mem.take(mut s.settings) else { return }
     settings.refresh(s.known_to_settings(), now)
     s.settings = .Some(move settings)
@@ -200,7 +206,7 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
             if listed { s.project_headings(cmds.now()) }
         }
         .Sandbox(update) => {
-            if update is .Answer(a) && a.reply is .Snapshot(_) { s.draft.reload_sandboxes() }
+            if update is .Answer(a) && a.reply is .Snapshot(_) | .Restored(_, _) { s.draft.reload_sandboxes() }
             if update is .Answer(a) && s.chosen.archive.receive(a) {
                 if a.reply is .Snapshot(_) {
                     s.chosen.sandboxes.published()

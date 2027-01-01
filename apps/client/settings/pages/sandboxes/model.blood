@@ -10,6 +10,7 @@ pub struct Sandboxes {
 pub fn Sandboxes.new() -> Sandboxes { Sandboxes {} }
 enum Advanced { Collapsed, Expanded(str) }
 enum Change {
+    Opening(client.sandboxes.Workspace)
     Initial, Ready, Invalid(str)
     Queued(client.sandboxes.Operation, client.sandboxes.Account)
     Waiting(core.RequestId, client.sandboxes.Operation, client.sandboxes.Account)
@@ -48,7 +49,7 @@ pub fn Sandboxes.news(s: Sandboxes, open: bool) -> Vec<SandboxUpdate> needs { cl
             (client.sandboxes.Operation.Load, s.account.clone())
         }
         .Queued(op, before) => (op.clone(), before.clone())
-        .Ready | .Failed(_, _) | .Waiting(_, _, _) | .Invalid(_) => return events
+        .Opening(_) | .Ready | .Failed(_, _) | .Waiting(_, _, _) | .Invalid(_) => return events
     }
     events.push(.Started(client.sandboxes.SandboxSettings.request(op), move op, move before))
     events
@@ -64,6 +65,11 @@ pub fn Sandboxes.learn(mut s: Sandboxes, move update: SandboxUpdate) {
             let .Waiting(id, op, before) = s.change else { return }
             if event.id != id { return }
             match move event.reply {
+                .Restored(account, space) => if op is .Restore(_, _) {
+                    s.account = move account
+                    s.screen = .Backups
+                    s.change = .Opening(move space)
+                }
                 .Snapshot(account) => {
                     s.account = move account
                     match op {
@@ -109,7 +115,8 @@ pub fn Sandboxes.on(mut s: Sandboxes, move action: SandboxAction) {
         s.advanced = if s.advanced is .Expanded(old) && old == id { .Collapsed } else { .Expanded(id.clone()) }
         return
     }
-    if s.change is .Waiting(_, _, _) | .Queued(_, _) { return }
+    if s.change is .Opening(_) && action is .Cancel { s.change = .Ready; return }
+    if s.change is .Opening(_) | .Waiting(_, _, _) | .Queued(_, _) { return }
     if action is .Again && s.change is .Failed(op, _) { s.queue(op.clone()); return }
     s.change = .Ready
     s.serial += 1

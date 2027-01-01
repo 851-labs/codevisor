@@ -1,0 +1,36 @@
+namespace client.new_chat
+
+/// A reservation has no chat ID until the machine joins. Keep this editor apart
+/// from the original message so Retry Setup always has the same payload.
+fn State.write_reply(mut s: State, move m: client.composer.Msg, mut c: ui.Cmds<Msg>) -> Option<Out> {
+    if m is .Mounted { field } { c.focus(field) }
+    let out = c.scope({ (move m: client.composer.Msg) -> Msg => .FollowUp(move m) }) { mut cmds =>
+        s.sandbox_reply.on(move m, .Blocked(.Connecting), mut cmds)
+    }
+    if move out is .Some(.Preview(g)) { return .Some(.Preview(move g)) }
+    .None
+}
+
+pub fn State.save_reply(
+    mut s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId,
+    mut book: client.composer.DraftBook
+) {
+    let active = s.progress is .Remote(_, _, id) | .Unlinked(_, _, id) && id == chat
+    if !active { return }
+    s.sandbox_reply.chat_draft(machine.text, chat.text, mut book)
+    s.sandbox_reply = client.composer.State.new()
+}
+
+fn State.reply_editor(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let w = s.landing.page.reading_width(size.w)
+    let layout = client.composer.Layout.new(s.sandbox_reply, w, p, mut v)
+    let height = layout.height()
+    v.spacer("space", .Fill, .Fill)
+    let frame = ui.Box { w: .Fixed(w), h: .Fixed(height + kit.SPACE_L), pad: ui.Insets { bottom: kit.SPACE_L } }
+    v.stack("editor", frame) { mut v =>
+        v.scope("follow up", { (move m: client.composer.Msg) -> Msg => .FollowUp(move m) }) { mut v =>
+            s.sandbox_reply.draw(layout, height, .Blocked(.Connecting), p, mut v)
+            s.sandbox_reply.draw_tips(p, mut v)
+        }
+    }
+}

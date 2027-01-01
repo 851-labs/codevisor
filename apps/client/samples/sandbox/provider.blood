@@ -3,6 +3,8 @@ namespace client.samples
 
 pub service Catalog {
     fn profiles() -> Vec<api.SandboxProfile>
+    fn session(chat: str) -> Option<client.models.Session>
+    fn select(chat: str, option: client.models.OptionId, value: str)
     fn bot(profile: str, title: str) -> client.sandboxes.Reservation
 }
 pub layer Sandboxes:
@@ -11,6 +13,12 @@ pub layer Sandboxes:
     let store: std.sync.Mutex<Orchard> = std.sync.Mutex.new(Orchard {})
     fn startup(profile: str) -> client.sandboxes.Startup {
         store.with { mut s => s.startup(profile) }
+    }
+    fn session(chat: str) -> Option<client.models.Session> {
+        store.with { mut s => s.sessions.lookup(chat) }
+    }
+    fn select(chat: str, option: client.models.OptionId, value: str) {
+        store.with { mut s => s.select(chat, option, value) }
     }
     fn profiles() -> Vec<api.SandboxProfile> {
         store.with { mut s =>
@@ -44,6 +52,7 @@ pub layer Sandboxes:
             let id = core.RequestId.new(s.serial)
             if initial is .Some(account) { s.account = account.clone() }
             let reply = s.change(operation)
+            if reply is .Snapshot(_) { s.keep_selection(operation) }
             if operation is .Pause(_) | .Wake(_) && reply is .Snapshot(_) { updates.push(s.roster()) }
             if operation is .Delete(key) && reply is .Snapshot(_) { removed.push(key.clone()) }
             if operation is .Restore(key, _) | .Share(key, _) && reply is .Snapshot(_) {
@@ -103,11 +112,19 @@ pub layer Sandboxes:
                     if s.machines.find_index({ m => m.id == box }) is .Some(i)
                         && s.machines[i].visibility is .Private && s.machines[i].use is .Chat(agent) {
                         prompts.push((space.chat.clone(), agent.prompt.clone()))
+                        let start = agent.clone()
+                        s.remember(space.chat, start)
                     }
                     s.publish(box, space, mut updates)
                     if s.machines.find({ m => m.id == box }) is .Some(m) && m.use is .Restore(key, title) {
                         restored.push((key.clone(), space.chat.clone(), title.clone()))
-                        s.answers.push(client.sandboxes.Answer { id: e.id, reply: .Snapshot(s.account.clone()) })
+                        if s.sessions.lookup(key) is .Some(saved) {
+                            saved.agent_session_id = .Some("example-${space.chat}")
+                            let _ = s.sessions.insert(space.chat.clone(), move saved)
+                        }
+                        s.answers.push(client.sandboxes.Answer {
+                            id: e.id, reply: .Restored(s.account.clone(), space.clone())
+                        })
                     }
 
                 }
@@ -128,6 +145,7 @@ struct Orchard {
     serial: u64 = 0
     events: Vec<client.sandboxes.Event> = []
     machines: Vec<Instance> = []
+    sessions: Map<str, client.models.Session> = Map.new<str, client.models.Session>()
 }
 struct Instance {
     id: str

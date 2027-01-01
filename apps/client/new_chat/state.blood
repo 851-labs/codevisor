@@ -70,6 +70,7 @@ pub struct State {
     priv profiles: Profiles = .Initial
     priv place: Place = .Host
     priv first: Option<StartingChat> = .None
+    priv sandbox_reply: client.composer.State = client.composer.State.new()
     priv progress: Progress = .Editing
     priv machines: kit.ComboBox = kit.ComboBox.new()
     priv projects: kit.ComboBox = kit.ComboBox.new()

@@ -1,0 +1,65 @@
+namespace client.samples
+
+pub layer Models: client.models.Models needs { Catalog } {
+    let desk: std.sync.Mutex<ModelDesk> = std.sync.Mutex.new(ModelDesk {})
+    fn ask(_machine: client.workspaces.MachineId, request: client.models.Request) -> core.RequestId {
+        let selected: Option<client.models.Session> = if request is .Session(chat) {
+            Catalog.session(chat)
+        } else { .None }
+        if request is .Choose { chat, option, value } { Catalog.select(chat, option, value) }
+        desk.with { mut d =>
+            d.serial += 1
+            let id = core.RequestId.new(d.serial)
+            let answer: client.models.Answer = match request {
+                .Fork(machine, chat) => .Forked(machine.clone(), chat.clone(),
+                    .Err(.Refused { status: 409, message: "Sample chats can’t be forked" }))
+                .Goal(_, _) => .Goal(.Ok(()))
+                .Skills(_) => .Skills(.Ok(api.ComposerSkills { skills: [
+                    api.ComposerSkill { name: "review", description: .Some("Review the current changes"), builtin: false }
+                    api.ComposerSkill { name: "test", description: .Some("Check the tests"), builtin: false }
+                ] }))
+                .Session(_) => .Session(.Ok(selected.clone() ?? client.models.Session {
+                    harness_id: "claude-code", agent_session_id: .Some("example")
+                }))
+                .Catalog { harness, .. } => .Catalog(.Ok([client.models.Harness {
+                    goals: .Supported
+                    skills: .Some(api.SessionSkills { invocation_prefix: "/", commands: .Some(["compact", "fork"]), skills: [] })
+                    id: "claude-code", title: "Claude Code", account: .Some("default")
+                    accounts: [
+                        client.models.Account { id: "default", name: "Default", available: true }
+                        client.models.Account { id: "work", name: "Work", available: true }
+                    ]
+                    options: [
+                        client.models.Parameter {
+                            id: .Config("model"), title: "Model"
+                            current: if harness is .Some(_) { "claude-sonnet-5-6" } else { "" }, choices: [
+                                client.models.Choice { value: "claude-sonnet-5-6", title: "Sonnet 5.6" }
+                                client.models.Choice { value: "haiku", title: "Haiku" }
+                            ]
+                        }
+                        client.models.Parameter {
+                            id: .Config("effort"), title: "Effort", current: "high", choices: [
+                                client.models.Choice { value: "medium", title: "Medium" }
+                                client.models.Choice { value: "high", title: "High" }
+                            ]
+                        }
+                    ]
+                }, client.models.Harness {
+                    id: "local", title: "Local", options: [
+                        client.models.Parameter {
+                            id: .Config("model"), title: "Model", current: "small", choices: [
+                                client.models.Choice { value: "small", title: "Small" }
+                                client.models.Choice { value: "large", title: "Large" }
+                            ]
+                        }
+                    ]
+                }]))
+                .Choose { .. } => .Chosen(.Ok(.Accepted))
+            }
+            d.events.push(client.models.Event { id, answer: move answer })
+            id
+        }
+    }
+    fn take_events() -> Vec<client.models.Event> { desk.with { mut d => std.mem.take(mut d.events) } }
+}
+priv struct ModelDesk { serial: u64 = 0, events: Vec<client.models.Event> = [] }

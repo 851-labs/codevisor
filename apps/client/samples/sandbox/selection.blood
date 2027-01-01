@@ -1,0 +1,33 @@
+namespace client.samples
+
+fn Orchard.remember(mut s: Orchard, chat: str, agent: api.SandboxAgentStart) {
+    let session = client.models.Session {
+        harness_id: agent.harness.clone(), agent_session_id: .Some("example-$chat")
+    }
+    let _ = s.sessions.insert(chat.clone(), move session)
+    if agent.model is .Some(model) { s.select(chat, .Config("model"), model) }
+}
+
+fn Orchard.select(mut s: Orchard, chat: str, option: client.models.OptionId, value: str) {
+    let .Some(session) = s.sessions.lookup(chat) else { return }
+    match option {
+        .Mode => session.current_mode_id = .Some(value.clone())
+        .Config(key) => {
+            let config = session.config_selections.clone() ?? Map.new<str, str>()
+            let _ = config.insert(key.clone(), value.clone())
+            session.config_selections = .Some(move config)
+        }
+    }
+    let _ = s.sessions.insert(chat.clone(), move session)
+}
+
+fn Orchard.keep_selection(mut s: Orchard, op: client.sandboxes.Operation) {
+    if op is .Delete(key) { let _ = s.sessions.remove(key) }
+    if op is .Archive(box) | .Destroy(box) {
+        let chat = "chat-$box"
+        if op is .Archive(_) && s.sessions.lookup(chat) is .Some(saved) {
+            let _ = s.sessions.insert("backup-$box", move saved)
+        }
+        let _ = s.sessions.remove(chat)
+    }
+}

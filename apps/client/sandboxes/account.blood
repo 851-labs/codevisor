@@ -68,7 +68,9 @@ pub enum Operation {
     ArchiveCheck(str), Archive(str), Destroy(str)
     Restore(str, str), Share(str, str), Delete(str)
 }
-pub enum Reply { Snapshot(Account), Checked(Backup), PowerChanged(str, Power), Failed(str) }
+pub enum Reply {
+    Snapshot(Account), Restored(Account, Workspace), Checked(Backup), PowerChanged(str, Power), Failed(str)
+}
 pub struct Answer { pub id: core.RequestId, pub reply: Reply }
 pub service SandboxSettings {
     fn request(operation: Operation) -> core.RequestId
