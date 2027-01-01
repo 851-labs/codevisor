@@ -287,3 +287,10 @@ priv fn PictureCheck.approved(mut a: PictureCheck) -> Vec<str> needs { std.sys.F
         }
     }
 }
+
+/// Layout is in points. The host reads a rectangle in backing pixels.
+fn backing_rect(part: Option<ui.Rect>, scale: ui.BackingScale) -> Option<ui.Rect> {
+    let r = part?
+    if scale is .Retina2x { return .Some(ui.Rect.new(r.x * 2.0, r.y * 2.0, r.w * 2.0, r.h * 2.0)) }
+    .Some(r)
+}

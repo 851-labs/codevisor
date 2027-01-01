@@ -193,3 +193,26 @@ pub fn State.take_sandbox_archive(mut s: State, known: client.workspaces.Snapsho
     }
     .None
 }
+
+const SETUP_ROW: str = "sandbox-setup"
+
+pub fn State.pending_setup(mut s: State, move row: Option<(str, str)>) -> bool {
+    if s.pending_sandbox == row { return false }
+    s.pending_sandbox = move row
+    true
+}
+fn State.selected_row(s: State, selection: Selection) -> str {
+    if selection is .NewChat && s.pending_sandbox.is_some() && !s.folded.contains(s.grouping().heading()) {
+        return SETUP_ROW.clone()
+    }
+    selection.row_id()
+}
+fn State.add_setup(s: State, mut out: Vec<kit.navigation.Item>) {
+    if s.pending_sandbox is .Some(item) {
+        let row = kit.navigation.Item.new(SETUP_ROW, item.0, client.icons.Icon.Sandbox.symbol())
+        row.height = TWO_LINES
+        row.subtitle = item.1.clone()
+        row.accessibility_label = "${item.0}, ${item.1}"
+        out.push(move row)
+    }
+}
