@@ -16,7 +16,9 @@ const [blood, reach, ...given] = process.argv.slice(2)
 const paths = given.filter((word) => /^\.?\/?(apps\/client|packages\/blood)(\/|$)/.test(word) && existsSync(word))
 const options = given.filter((word) => !paths.includes(word))
 const isSelected = selectionOf(options)
+let stoppedBy
 process.exitCode = await runAll()
+if (stoppedBy !== undefined) process.kill(process.pid, stoppedBy)
 
 async function runAll() {
   const all = groupsOf(filesWithTests(paths).filter((file) => file.tests.some(isSelected)))
@@ -34,7 +36,7 @@ async function runGroups(ahead) {
   const reruns = []
   let status = 0
   let done = 0
-  while (ahead.length > 0) {
+  while (ahead.length > 0 && stoppedBy === undefined) {
     const group = ahead.shift()
     const names = group.map((file) => file.path)
     console.log(`Group ${done + 1} of ${done + 1 + ahead.length}: ${names.length} files`)
@@ -74,7 +76,10 @@ function run(names, mostGigabytes, stdout) {
     output.push(chunk)
     process.stdout.write(chunk)
   })
-  const pass = (signal) => child.kill(signal)
+  const pass = (signal) => {
+    stoppedBy = signal
+    child.kill(signal)
+  }
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, pass)
   let wasTooLarge = false
   const guard = setInterval(() => {
