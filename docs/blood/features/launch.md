@@ -19,6 +19,12 @@ GET `/v1/first-run`, POST `/v1/first-run/folders/{folder}` and `/v1/first-run/cl
 
 - [x] See the native Mac window buttons on the first launch screen and open New Chat with Get Started on a fresh profile.
 
+## Verified on Linux
+
+Two scratch servers exercised slow and unavailable local startup. While the local server was paused, setup blocked typing and the Settings shortcut. Continue Anyway selected the other machine with no project. The late local response did not replace the remote workspace. With the local data folder empty, the remote chat still opened and the folder stayed empty. Restoring the local server let Try Again proceed. A fresh server on relaunch still offered setup.
+
+The progress card uses Swift’s 440-point maximum width and 18-point indicators. Harnesses and recent projects use the longest list that fits, then a short list with the remaining count or just the total. The model check uses the live catalog and reports status without listing model names. The compiled mark keeps the icon visible when the app starts outside its source directory.
+
 ## Left
 
 - [ ] (M) Open an installed Swift profile directly in my workspace after upgrading and after another restart, without repeating setup or any settled permission choices. (waits for client-mac)
@@ -26,7 +32,6 @@ GET `/v1/first-run`, POST `/v1/first-run/folders/{folder}` and `/v1/first-run/cl
 - [ ] (M) Start fresh using Get Started, Return or keypad Enter. See the same landing screen and progress layout as Swift in both themes and skip setup after relaunch.
 - [ ] (M) See real harnesses, recent projects and models appear in order, including empty, skipped, failed or delayed steps. Scroll long lists and enter my workspace only once.
 - [ ] (M) See which projects need the same folder, allow access or choose Not Now, wait for the Mac prompt and keep the answer after restart, including denial. (waits for client-mac)
-- [ ] (M) Continue with remote machines when the local server is slow or down. Create no local project without access and retry local setup on the next launch.
 - [ ] (M) Distinguish opening local data, starting the server and upgrading data. See real upgrade progress and keep the migration record and logs available for an issue report. (waits for app-life)
 - [ ] (M) Recover from local data, update and server errors with the right retry, data folder, report or continue action. Scroll the full error and retry a failed handoff.
 - [ ] (M) See what signing out of Claude Code would mean, transfer the login or choose Sign In or Not Now, and see progress without being asked twice.
