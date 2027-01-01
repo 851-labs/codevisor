@@ -10,7 +10,7 @@ pub fn State.sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Ms
                     let pose: client.mascot.Activity = if item.preview is .Some(.Typing) {
                         if motion && !s.sheet_open() { .Working } else { .StillWorking }
                     } else if !open && s.asleep.contains(item.id) { .Asleep } else { .Idle }
-                    client.mascot.draw(mut v, b.mascot, at.w, pose)
+                    client.mascot.draw(mut v, b.mascot, at.w, pose, .Figure)
                 }
             }
         }
@@ -69,7 +69,7 @@ pub fn badge<Message>(
 ) {
     let style = client.mascot.portrait_style(at.w)
     kit.place_styled(mut v, key, at, style) { mut v =>
-        client.mascot.draw(mut v, look, at.w, pose, .Portrait)
+        client.mascot.draw(mut v, look, at.w, pose, .Avatar)
     }
 }
 

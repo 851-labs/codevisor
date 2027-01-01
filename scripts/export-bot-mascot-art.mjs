@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url"
 import { botMascotChoices } from "../apps/server/src/routes/bot-mascot-choices.ts"
 import { mascotRiveValues } from "../apps/server/src/routes/bot-mascot-rive.ts"
 import { FIGURE_VIEW_BOX, portraitViewBox } from "../packages/bot-mascot/src/index.ts"
+import { mascotTables } from "../packages/bot-mascot/src/mesh/tables.ts"
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const mascotPackage = join(root, "packages/bot-mascot")
@@ -19,6 +20,7 @@ const bundledOptions = join(
   root,
   "packages/swift/CodevisorCore/Sources/CodevisorCore/Bots/Generated/BundledBotMascotOptions.swift"
 )
+const clientShapes = join(root, "apps/client/mascot/generated/shapes.blood")
 const looks = [
   { color: "ruby", hat: "none", hatColor: "auto", eyewear: "none", eyewearColor: "auto" },
   { color: "sunny", hat: "crown", hatColor: "auto", eyewear: "specs", eyewearColor: "auto" },
@@ -37,7 +39,8 @@ const art = () => {
     "rive-colors.json": colors,
     version: Buffer.from(`${version}\n`),
     [fixture]: Buffer.from(`${JSON.stringify(appFixture(), null, 2)}\n`),
-    [bundledOptions]: Buffer.from(swiftOptions(botMascotChoices()))
+    [bundledOptions]: Buffer.from(swiftOptions(botMascotChoices())),
+    [clientShapes]: Buffer.from(mascotTables())
   }
 }
 

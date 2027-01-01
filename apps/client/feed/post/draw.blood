@@ -181,7 +181,7 @@ priv fn PostLayout.draw_header<M: std.Clone>(
 pub fn draw_avatar<M>(mut v: ui.View<M>, at: ui.Rect, face: client.feed.posts.Face, p: kit.Palette) {
     if face is .Mascot(look) {
         kit.place_styled(mut v, "avatar", at, client.mascot.portrait_style(at.w)) { mut v =>
-            client.mascot.draw(mut v, look, at.w, .Idle, .Portrait)
+            client.mascot.draw(mut v, look, at.w, .Idle, .Avatar)
         }
         v.decorative()
         return
