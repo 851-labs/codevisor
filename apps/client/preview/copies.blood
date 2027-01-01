@@ -7,7 +7,7 @@ enum Save {
 }
 fn Save.busy(s: Save) -> bool { s is .Choosing(_, _) | .Submit(_) | .Writing(_, _) | .Prepared(_, _) }
 priv fn Gallery.copy_request(g: Gallery) -> Option<(str, client.media.Representation)> {
-    if g.stage is .Movie(video, _) { return .Some((video.path.clone(), .Original)) }
+    if g.stage is .Movie(video, _, _) { return .Some((video.path.clone(), .Original)) }
     if g.stage is .Unsupported(path) { return .Some((path.clone(), .Original)) }
     if g.stage is .Reading(doc) { return .Some((doc.path.clone(), .Original)) }
     if g.stage is .Unreadable(path, _) | .Image(_, _, .Inspect, .Pdf(path, _, _)) {

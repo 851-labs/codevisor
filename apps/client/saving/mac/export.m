@@ -79,3 +79,13 @@ uint64_t cv_markup_width(uint64_t handle) {
 uint64_t cv_markup_height(uint64_t handle) {
     return CGBitmapContextGetHeight((CGContextRef)(uintptr_t)handle);
 }
+
+uint64_t cv_markup_frame(uint64_t w, uint64_t h, const uint8_t *bgra, uint64_t len) {
+    if (!bgra || !w || !h || w > 8192 || h > 8192 || len != w * h * 4) return 0;
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, space,
+        (CGBitmapInfo)kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(space);
+    if (ctx) memcpy(CGBitmapContextGetData(ctx), bgra, len);
+    return (uintptr_t)ctx;
+}

@@ -12,7 +12,9 @@ pub enum Destination { Picked(str), Downloads(str), Reveal, Panel(Panel, str), A
 pub struct Export { pub source: str, pub content: Representation, pub to: Destination }
 pub enum ResultOfSave { Saved(str), Failed(str) }
 pub struct Saved { pub id: core.RequestId, pub result: ResultOfSave }
+pub struct Frame { pub width: u64, pub height: u64, pub pixels: Vec<u8> }
 pub service Exports {
+    fn capture(move frame: Frame) -> core.RequestId
     fn save(request: Export) -> core.RequestId
     fn take_results() -> Vec<Saved>
 }

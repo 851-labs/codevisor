@@ -17,13 +17,15 @@ pub extern service Native {
 pub struct Output { priv file: Option<Session> = .None }
 @derive(Eq, Copy) enum Playback { Play, Pause }
 @derive(Eq, Copy) enum Audio { Muted, Audible }
+enum Presented { Empty, Buffer(u64), Pixels(u64, u64) }
 struct Session {
+    shown: Presented = .Empty
     handle: u64, path: str, transport: Playback = .Pause, audio: Audio = .Audible, seek: u64 = 0
     pixels: Vec<u8> = []
 }
 pub fn Output.new() -> Output { Output {} }
 pub fn Output.close(mut o: Output) needs { Native } {
-    if move std.mem.take(mut o.file) is .Some(file) { Native.close(file.handle) }
+    if move std.mem.take(mut o.file) is .Some(file) { file.clear_frame(); Native.close(file.handle) }
 }
 pub fn Output.clear(mut o: Output, mut w: ui.Window) needs { Native, ui.WindowHost } {
     if o.file is .None { return }
@@ -43,7 +45,7 @@ pub fn Output.update(
     }
     let .Some(file) = std.mem.take(mut o.file) else { return false }
     let changed = file.advance(mut player, mut w, silent)
-    if player.phase_of(file.path) is .Failed { Native.close(file.handle) }
+    if player.phase_of(file.path) is .Failed { file.clear_frame(); Native.close(file.handle) }
     else { o.file = .Some(move file) }
     changed
 }
@@ -58,6 +60,7 @@ priv fn Session.advance(
         Native.play(s.handle, transport is .Play)
     }
     if player.target() is .Some((n, target)) && n != s.seek {
+        s.clear_frame()
         s.seek = n
         match target {
             .Time(seconds) => Native.seek(s.handle, seconds)
@@ -75,19 +78,52 @@ priv fn Session.advance(
     if status & 3 != 1 { return changed }
     let frame = Native.take_frame(s.handle)
     if frame == 0 { return changed }
-    defer Native.release_frame(frame)
+    s.clear_frame()
     if s.present(frame, mut w) { player.receive_frame() }
     else { player.fail() }
+    if !(s.shown is .Buffer(_)) { Native.release_frame(frame) }
+    if status & 4 != 0 { s.clear_frame() }
     true
 }
 
 priv fn Session.present(mut s: Session, frame: u64, mut w: ui.Window)
     -> bool needs { Native, ui.WindowHost, ui.MacUnsafeHost } {
     let .Some(slot) = ui.ExternalSlot.new(kit.video.FRAME_SLOT) else { return false }
-    if w.bind_external(slot, .PixelBuffer, frame, false) { return true }
+    if w.bind_external(slot, .PixelBuffer, frame, false) {
+        s.shown = .Buffer(frame)
+        return true
+    }
     let dimensions = Native.size(frame)
     let (width, height) = (dimensions >> 32, dimensions & 0xffffffff)
     if width == 0 || height == 0 || width > 8192 || height > 8192 || width * height > 16777216 { return false }
     s.pixels.resize_u8(width * height * 4, 0)
-    Native.pixels(frame, mut s.pixels) == 1 && w.upload_external(slot, s.pixels, width, height, .Bgra8)
+    if Native.pixels(frame, mut s.pixels) != 1 || !w.upload_external(slot, s.pixels, width, height, .Bgra8) {
+        return false
+    }
+    s.shown = .Pixels(width, height)
+    true
+}
+
+priv fn Session.clear_frame(mut s: Session) needs { Native } {
+    if s.shown is .Buffer(frame) { Native.release_frame(frame) }
+    s.shown = .Empty
+}
+
+/// Take exactly the presented frame. During a seek the previous image is no longer a valid capture.
+pub fn Output.snapshot(o: Output, path: str) -> Option<(u64, u64, Vec<u8>)> needs { Native } {
+    let .Some(s) = o.file else { return .None }
+    if s.path != path { return .None }
+    match s.shown {
+        .Empty => .None
+        .Pixels(w, h) => .Some((w, h, s.pixels.clone()))
+        .Buffer(frame) => {
+            let size = Native.size(frame)
+            let (w, h) = (size >> 32, size & 0xffffffff)
+            if w == 0 || h == 0 || w > 8192 || h > 8192 || w * h > 16777216 { return .None }
+            let pixels: Vec<u8> = []
+            pixels.resize_u8(w * h * 4, 0)
+            if Native.pixels(frame, mut pixels) != 1 { return .None }
+            .Some((w, h, move pixels))
+        }
+    }
 }
