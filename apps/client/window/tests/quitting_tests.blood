@@ -126,6 +126,13 @@ test "without a window on Linux, unsaved work brings it back for the question" {
     assert d.page.state.is_open() && !d.scene.is_quitting()
     assert d.alert() is .Some(.Alert { text, .. }) && text.contains("localhost:3000")
 }
+test "on Windows the main window comes forward with the question, as another one may be over it" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.page.state.chosen.device.facts.system = .Windows
+    assert d.page.state.windows.main == .Front(0)
+    d.send_msg(.Run("quit"))
+    assert d.alert().is_some() && d.page.state.windows.main == .Front(1)
+}
 test "the system quits without asking the pages" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Add skin tones to the picker")

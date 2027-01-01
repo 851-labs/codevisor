@@ -54,6 +54,8 @@ priv fn State.ask_person(mut s: State, mut cmds: ui.Cmds<Msg>) {
         s.windows.between.later.push((.Main, .Run(Command.Quit.id())))
         return
     }
+    // Elsewhere than on a Mac the question is drawn in the main window, which may be behind the one that was asked.
+    if !(s.chosen.device.facts.system is .Mac) && s.is_open() { s.show_window() }
     let alert = ui.Alert.new<Msg>("Are you sure you want to quit?", what_is_lost(sites))
     alert.button("Quit", if sites.is_empty() { .Normal } else { .Destructive }, .Quitting(.Begin))
     alert.cancel("Cancel")
