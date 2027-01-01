@@ -144,3 +144,16 @@ test "going back to a field in a sheet preserves the original focus on close" {
     d.key(.Escape)
     assert d.focused_name().starts_with("Open")
 }
+
+test "light falls on the top edge of a setup" {
+    let d = opened(kit.Dialog { header: .Setup, title: "Sign In", w: kit.SETUP_WIDTH })
+    let window = ui.Window.headless(.Light)
+    d.scene.invalidate()
+    let _ = d.scene.step(d.page, mut window, ui.OutlineText {})
+    let tops: Vec<f32> = []
+    for q in window.core.fb.quads {
+        let r = std.simd.f32x4.to_array(q.rect)
+        if r[2] == 460.0 { tops.push(r[1]) }
+    }
+    assert tops.len() == 2 && tops[1] == tops[0] + 1.0
+}
