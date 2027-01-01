@@ -25,6 +25,11 @@ static bool open_surface(UiRenderer *r, UiSurfaceKind kind) {
     r->solid_alpha = has_alpha(caps.alphaModes, caps.alphaModeCount, WGPUCompositeAlphaMode_Opaque) ? WGPUCompositeAlphaMode_Opaque : WGPUCompositeAlphaMode_Auto;
     r->clear_alpha = has_alpha(caps.alphaModes, caps.alphaModeCount, WGPUCompositeAlphaMode_Premultiplied) ? WGPUCompositeAlphaMode_Premultiplied
         : has_alpha(caps.alphaModes, caps.alphaModeCount, WGPUCompositeAlphaMode_Inherit) ? WGPUCompositeAlphaMode_Inherit : r->solid_alpha;
+    // Without a GPU reading a texture is what costs most, and copying all of it is ten times as fast as drawing it.
+    // wgpu says CopySrc for a window that can be copied into as well. Vulkan's and Direct3D's software drivers let us do
+    // both, and OpenGL neither. Asking for what isn't there ends the program.
+    const bool can_copy = (caps.usages & (WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc)) != 0u;
+    r->copies = can_copy && r->gpu->info.kind == UI_GPU_SOFTWARE && r->surface_format == TARGET_FORMAT;
     wgpuSurfaceCapabilitiesFreeMembers(caps);
     if (!r->surface_format) fprintf(stderr, "ui renderer: the window has no format that fits\n");
     return r->surface_format != WGPUTextureFormat_Undefined;
@@ -40,6 +45,7 @@ static bool configure(UiRenderer *r, WGPUCompositeAlphaMode alpha) {
     desc.height = r->extent.height_px + 2u * r->extent.margin_px;
     desc.alphaMode = alpha;
     desc.presentMode = r->present_mode;
+    if (r->copies) desc.usage |= WGPUTextureUsage_CopyDst;
     wgpuSurfaceConfigure(r->surface, &desc);
     r->alpha = alpha;
     r->configured = !r->gpu->failed;
@@ -71,6 +77,29 @@ static WGPUTexture next_texture(UiRenderer *r, WGPUCompositeAlphaMode alpha) {
     return NULL;
 }
 
+// Only the edge of a window has corners, light and a shadow. The rest is as it was drawn.
+static void show_copied(Frame *f, WGPUTexture shown, WGPUTextureView view, const DrawData *data) {
+    UiRenderer *r = f->r;
+    const uint32_t margin = r->extent.margin_px, w = r->target.w, h = r->target.h;
+    const bool bare = !(data->look[0] > 0.0f) && !margin;
+    const uint32_t edge = bare ? 0u : (uint32_t)ceilf(corner_room(data->look[0] * r->extent.scale, 1.0f)) + 3u;
+    if (w <= 2u * edge || h <= 2u * edge) {
+        fill(f, view, PIPE_SHOW, r->target.view, data, sizeof(*data));
+        return;
+    }
+    const Plain p = { .inside = { margin + edge, margin + edge, w - 2u * edge, h - 2u * edge }, .whole = { 0, 0, w + 2u * margin, h + 2u * margin } };
+    WGPURenderPassEncoder e = bare ? NULL : fill_pass(f, view, true, PIPE_SHOW, r->target.view, data, sizeof(*data));
+    if (e) {
+        Pixels sides[4];
+        for (uint32_t k = 0, n = around(&p, sides); k < n; k++) {
+            only_in(e, sides[k]);
+            draw(r, e, 3, 1, 0);
+        }
+        end_pass(&e);
+    }
+    copy_from_target(f, shown, edge, edge, p.inside.x, p.inside.y, p.inside.w, p.inside.h);
+}
+
 // Draws the finished frame onto the next picture of the window. The caller presents and releases that.
 static WGPUTexture show_frame(Frame *f, const UiFrame *frame, uint64_t *waited) {
     UiRenderer *r = f->r;
@@ -85,7 +114,8 @@ static WGPUTexture show_frame(Frame *f, const UiFrame *frame, uint64_t *waited) 
     }
     WGPUTextureView view = wgpuTextureCreateView(shown, NULL);
     DrawData data = { .look = { frame->corner_radius, (float)r->extent.margin_px, frame->shadow, frame->dark_frame ? 1.0f : 0.0f } };
-    if (view) fill(f, view, PIPE_SHOW, r->target.view, &data, sizeof(data));
+    if (view && r->copies) show_copied(f, shown, view, &data);
+    else if (view) fill(f, view, PIPE_SHOW, r->target.view, &data, sizeof(data));
     if (view) wgpuTextureViewRelease(view);
     return shown;
 }

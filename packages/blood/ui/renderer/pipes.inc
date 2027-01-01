@@ -8,6 +8,8 @@
 static WGPURenderPipeline make_pipe(Gpu *g, Pipe which) {
     static const struct { const char *vs, *fs; uint8_t layout; bool strip; } parts[PIPE_COUNT] = {
         [PIPE_QUAD]        = { "quad_vs", "quad_fs", 0, false },
+        [PIPE_PLAIN]       = { "plain_vs", "plain_fs", 0, false },
+        [PIPE_PLAIN_OVER]  = { "plain_vs", "plain_fs", 0, false },
         [PIPE_TRI]         = { "tri_vs", "tri_fs", 0, false },
         [PIPE_GLYPH]       = { "glyph_vs", "glyph_fs", 1, false },
         [PIPE_GLYPH_COLOR] = { "glyph_vs", "color_glyph_fs", 1, false },
@@ -36,6 +38,7 @@ static WGPURenderPipeline make_pipe(Gpu *g, Pipe which) {
     case PIPE_LOOK: target.format = WGPUTextureFormat_RGBA8Unorm; break;
     case PIPE_FILM_FIRST: case PIPE_FILM: case PIPE_FILM_WIDE: target.format = WGPUTextureFormat_RGBA16Float; break;
     case PIPE_SHOW: target.format = g->show_format; break;
+    case PIPE_PLAIN: break;
     default: {
         // Premultiplied source-over with the mask of QuadFOut: glass keeps a part of what is under it.
         bool dual = which == PIPE_QUAD || which == PIPE_GLASS || which == PIPE_GLASS_SINGLE;
@@ -109,18 +112,23 @@ static void on_scope(WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStr
     *(bool *)out = status == WGPUPopErrorScopeStatus_Success && type == WGPUErrorType_NoError;
 }
 
-// Some drivers offer all that we ask for, and then can't compile it: OpenGL by NVIDIA has no instances in buffers.
-static bool takes_shaders(Gpu *g) {
-    if (g->backend == WGPUInstanceBackend_Vulkan || g->backend == WGPUInstanceBackend_DX12) return true;
-    bool takes = false;
-    wgpuDevicePushErrorScope(g->device, WGPUErrorFilter_Validation);
-    (void)pipe(g, PIPE_QUAD);
+// Ends the error scope that was pushed, and says whether everything in it went well.
+static bool scope_was_good(Gpu *g) {
+    bool good = false;
     WGPUPopErrorScopeCallbackInfo done = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
     done.mode = WGPUCallbackMode_AllowSpontaneous;
     done.callback = on_scope;
-    done.userdata1 = &takes;
+    done.userdata1 = &good;
     wgpuDevicePopErrorScope(g->device, done);
-    return takes;
+    return good;
+}
+
+// Some drivers offer all that we ask for, and then can't compile it: OpenGL by NVIDIA has no instances in buffers.
+static bool takes_shaders(Gpu *g) {
+    if (g->backend == WGPUInstanceBackend_Vulkan || g->backend == WGPUInstanceBackend_DX12) return true;
+    wgpuDevicePushErrorScope(g->device, WGPUErrorFilter_Validation);
+    (void)pipe(g, PIPE_QUAD);
+    return scope_was_good(g);
 }
 
 // Only for one that nobody makes ahead.
@@ -134,14 +142,14 @@ static void drop_pipe(Gpu *g, Pipe which) {
 static void make_pipes_ahead(Gpu *g) { (void)g; }
 static void stop_makers(Gpu *g) { (void)g; }
 #else
-// The seven that every window has come first. Without a GPU each takes megabytes, and the others are made when a frame
+// The eight that every window has come first. Without a GPU each takes megabytes, and the others are made when a frame
 // needs them. PIPE_SHOW isn't here, because a window has to say first which format it takes.
 static const Pipe ahead[] = {
-    PIPE_GLASS_SINGLE, PIPE_QUAD, PIPE_GLYPH, PIPE_GLYPH_LESS, PIPE_LOOK, PIPE_BLUR, PIPE_BLUR_FIRST,
-    PIPE_STROKE, PIPE_IMAGE, PIPE_GLYPH_COLOR, PIPE_GLASS, PIPE_EDGE, PIPE_EDGE_LESS, PIPE_TRI, PIPE_FILM_FIRST, PIPE_FILM, PIPE_FILM_WIDE,
+    PIPE_GLASS_SINGLE, PIPE_QUAD, PIPE_PLAIN, PIPE_GLYPH, PIPE_GLYPH_LESS, PIPE_LOOK, PIPE_BLUR, PIPE_BLUR_FIRST,
+    PIPE_STROKE, PIPE_IMAGE, PIPE_GLYPH_COLOR, PIPE_PLAIN_OVER, PIPE_GLASS, PIPE_EDGE, PIPE_EDGE_LESS, PIPE_TRI, PIPE_FILM_FIRST, PIPE_FILM, PIPE_FILM_WIDE,
 };
 #define AHEAD_N (sizeof ahead / sizeof *ahead)
-#define AHEAD_IN_SOFTWARE 7u
+#define AHEAD_IN_SOFTWARE 8u
 
 static void *make_ahead(void *gpu) {
     Gpu *g = gpu;

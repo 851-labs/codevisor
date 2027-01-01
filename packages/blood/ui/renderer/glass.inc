@@ -294,11 +294,11 @@ static void fill(Frame *f, WGPUTextureView to, Pipe which, WGPUTextureView from,
     end_pass(&e);
 }
 
-static void copy_from_target(Frame *f, const Texture *to, uint32_t x, uint32_t y, uint32_t to_x, uint32_t to_y, uint32_t w, uint32_t h) {
+static void copy_from_target(Frame *f, WGPUTexture to, uint32_t x, uint32_t y, uint32_t to_x, uint32_t to_y, uint32_t w, uint32_t h) {
     WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT, dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
     src.texture = f->r->target.tex;
     src.origin = (WGPUOrigin3D){ x, y, 0 };
-    dst.texture = to->tex;
+    dst.texture = to;
     dst.origin = (WGPUOrigin3D){ to_x, to_y, 0 };
     WGPUExtent3D size = { w, h, 1 };
     wgpuCommandEncoderCopyTextureToTexture(f->enc, &src, &dst, &size);
@@ -328,7 +328,7 @@ static void glass_sharp(Frame *f, GlassCut *cut, uint32_t from, uint32_t to) {
     }
     Pixels px = pixels_of(r, box);
     if (!px.w || !make_texture(r, &cut->sharp, px.w, px.h, 1u, TARGET_FORMAT, WGPUTextureUsage_CopyDst | WGPUTextureUsage_TextureBinding)) return;
-    copy_from_target(f, &cut->sharp, px.x, px.y, 0, 0, px.w, px.h);
+    copy_from_target(f, cut->sharp.tex, px.x, px.y, 0, 0, px.w, px.h);
     const float w = (float)px.w, h = (float)px.h;
     cut->sharp_at[0] = (float)px.x / w;
     cut->sharp_at[1] = (float)px.y / h;
@@ -625,7 +625,7 @@ static uint32_t copy_under(Frame *f, const Piece *pieces, uint32_t at, uint32_t 
         for (uint32_t k = at; k < end && !over; k++) over = boxes_meet(pieces[k].box, pieces[end].box);
         if (over) break;
         Pixels px = pixels_of(r, pieces[end].box);
-        if (px.w) copy_from_target(f, &r->glass.under, px.x, px.y, px.x, px.y, px.w, px.h);
+        if (px.w) copy_from_target(f, r->glass.under.tex, px.x, px.y, px.x, px.y, px.w, px.h);
     }
     return end;
 }

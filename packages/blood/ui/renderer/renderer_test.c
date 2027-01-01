@@ -125,6 +125,65 @@ static void test_clips(UiRenderer *r) {
     EXPECT(60, 60, 255, 0, 0, 0);
     EXPECT(42, 42, 255, 255, 255, 0);
     EXPECT(30, 30, 255, 255, 255, 0);
+    // A corner that only begins to open changes nothing but itself.
+    clip.radii = (blood_f32x4){ 0.1f, 0, 0, 0 };
+    draw(r, &frame, NULL);
+    EXPECT(60, 60, 255, 0, 0, 0);
+}
+
+static float some(float from, float to) {
+    static uint32_t seed = 7;
+    seed = seed * 1664525u + 1013904223u;
+    return from + (to - from) * (float)(seed >> 8) / 16777216.0f;
+}
+
+static bool now_and_then(void) { return some(0, 1) < 0.4f; }
+
+// Anything that one color can fill, often larger than the window.
+static QuadInst some_area(uint32_t clip_n) {
+    QuadInst q = quad(some(-60, 200), some(-60, 140), some(20, 400), some(20, 300), some(0, 1), some(0, 1), some(0, 1), 0);
+    if (now_and_then()) for (uint32_t k = 0; k < 2u; k++) q.rect[k] = (float)(int)q.rect[k];
+    if (now_and_then()) q.fill *= (_Float16)some(0, 1);
+    if (now_and_then()) q.radii = half(some(0, 60), some(0, 60), 0, some(0, 200));
+    if (now_and_then()) q.flags |= 1u;
+    if (now_and_then()) {
+        q.border = half(some(0, 6), 0, 0, 0);
+        q.second_ink = half(0, some(0, 0.5f), 0, 0.5f);
+    }
+    if (now_and_then()) q.flags |= UI_FLAG_CLIP_INDEX | (uint32_t)some(0, (float)clip_n) << 16;
+    else if (now_and_then()) for (uint32_t k = 0; k < 4u; k++) q.clip[k] = some(5, 250);
+    return q;
+}
+
+// Large areas take a shorter way (plain.inc). No kind has the number 1, and the shaders draw that as a rect, in full.
+static void test_plain_areas(UiRenderer *r) {
+    ClipRect clips[8] = { 0 };
+    for (uint32_t i = 0; i < 7u; i++) {
+        for (uint32_t k = 0; k < 4u; k++) {
+            clips[i].rect[k] = some(k < 2u ? -20 : 60, k < 2u ? 60 : 320);
+            if (i > 1u) clips[i].radii[k] = some(0, 40);
+            if (i > 3u && now_and_then()) clips[i].bend[k] = (float)(int)(64.0f * some(0, 50)) + some(0, 0.99f);
+        }
+        if (i > 4u) for (uint32_t k = 0; k < 4u; k++) clips[i].fade[k] = some(0, 40) + (k == 2u ? 200.0f : 0.0f);
+    }
+    for (uint32_t round = 0; round < 60u; round++) {
+        QuadInst quads[6];
+        const uint32_t n = round < 30u ? 1u : 6u;
+        for (uint32_t i = 0; i < n; i++) quads[i] = some_area(8);
+        UiFrame frame = { .quads = quads, .quad_count = n, .clips = clips, .clip_count = 8 };
+        draw(r, &frame, NULL);
+        memcpy(other, pixels, sizeof(pixels));
+        for (uint32_t i = 0; i < n; i++) quads[i].kind = 1u;
+        draw(r, &frame, NULL);
+        uint32_t differ = 0, first = 0;
+        for (uint32_t i = 0; i < PX_W * PX_H * 4u; i++) if (abs(pixels[i] - other[i]) > 0 && !differ++) first = i / 4u;
+        CHECK(!differ, "round %u of plain areas: %u differ, first at pixel %u,%u", round, differ, first % PX_W, first / PX_W);
+    }
+    QuadInst raised = quad(60, 60, 200, 100, 1, 1, 1, 0);
+    raised.shadow = half(12, 4, 0, 0.5f);
+    draw_quads(r, &raised, 1);
+    EXPECT(160, 110, 255, 255, 255, 0);
+    CHECK(at(160, 163).r < 220, "the shadow under a large area is missing");
 }
 
 static void test_shapes(UiRenderer *r) {
@@ -473,7 +532,8 @@ int main(int count, char **args) {
         show_all(r, args[1]);
     } else {
         void (*const tests[])(UiRenderer *) = {
-            test_quads, test_clips, test_shapes, test_images, test_glyphs, test_glass, test_glass_over_glass, test_overlay, test_watched, test_too_much_glass,
+            test_quads, test_clips, test_plain_areas, test_shapes, test_images, test_glyphs, test_glass,
+            test_glass_over_glass, test_overlay, test_watched, test_too_much_glass,
             test_window, test_cost, test_two_windows,
         };
         for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) tests[i](r);

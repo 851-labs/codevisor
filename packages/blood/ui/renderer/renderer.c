@@ -117,6 +117,7 @@ struct UiRenderer {
     WGPUCompositeAlphaMode solid_alpha, clear_alpha, alpha;
     WGPUPresentMode        present_mode;
     bool                   configured;
+    bool                   copies; // It shows a frame by copying it.
     UiExtent               extent;
     float                  width, height; // in points
     Texture                target, page;
@@ -772,7 +773,8 @@ static void draw_instances(Frame *f, Pipe which, const Instances *s, WGPUBindGro
     wgpuRenderPassEncoderSetPipeline(pass, pipe(f->r->gpu, which));
     wgpuRenderPassEncoderSetBindGroup(pass, 1, s->group, 0, NULL);
     if (textures) wgpuRenderPassEncoderSetBindGroup(pass, 2, textures, 0, NULL);
-    draw(f->r, pass, 6, end - start, start);
+    // Two triangles for each, but for these one that is larger than the window.
+    draw(f->r, pass, which == PIPE_PLAIN || which == PIPE_PLAIN_OVER ? 3u : 6u, end - start, start);
 }
 
 static void draw_images(Frame *f, uint32_t start, uint32_t end) {
@@ -807,6 +809,7 @@ static void draw_glyphs(Frame *f, uint32_t start, uint32_t end) {
 static void take_looks(UiRenderer *r);
 #include "glass.inc"
 #include "looks.inc"
+#include "plain.inc"
 
 static void draw_layer(Frame *f, const Layer *l, uint32_t start, uint32_t end) {
     const QuadInst *quads = f->r->quads.items;
@@ -820,7 +823,7 @@ static void draw_layer(Frame *f, const Layer *l, uint32_t start, uint32_t end) {
         if (b >= end) break;
         if (b < start) { q.start = q_end; t.start = t_end; i.start = i_end; s.start = s_end; continue; }
         draw_glass(f, q.start, q_end, (Under){ q.start, t.start, i.start, s.start, l->glyphs[b].start });
-        draw_instances(f, PIPE_QUAD, &f->r->quads, NULL, q.start, q_end);
+        draw_quads(f, q.start, q_end);
         draw_instances(f, PIPE_TRI, &f->r->tris, NULL, t.start, t_end);
         draw_images(f, i.start, i_end);
         draw_instances(f, PIPE_STROKE, &f->r->strokes, NULL, s.start, s_end);
@@ -896,7 +899,7 @@ static uint32_t draw_page(Frame *f, const Layer layers[2]) {
     if (key && make_texture(r, &r->page, r->target.w, r->target.h, 1, TARGET_FORMAT,
             WGPUTextureUsage_CopySrc | WGPUTextureUsage_CopyDst | WGPUTextureUsage_TextureBinding)) {
         end_pass(&f->pass);
-        copy_from_target(f, &r->page, 0, 0, 0, 0, r->target.w, r->target.h);
+        copy_from_target(f, r->page.tex, 0, 0, 0, 0, r->target.w, r->target.h);
         r->page_key = key;
         r->page_cuts = f->cuts;
         r->page_lenses = f->lenses;

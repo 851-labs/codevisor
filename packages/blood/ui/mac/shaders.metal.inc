@@ -121,12 +121,14 @@ static inline float corner_edge(float2 q, float r, float circle) {
 
 // The same for what a box clips. `v` is how far inside the point is from both sides of the clip, `r` the radius there.
 // `bend` is `squircle_bend` of the box itself: its radius in 64ths of a point, and `circle` as the fraction. What its
-// radius is larger is the border between them, so the clip ends where the border does.
+// radius is larger is the border between them, so the clip ends where the border does. Away from the corner only the sides
+// decide. Saying -r there would make everything see-through while a radius of less than a pixel grows.
+constant float FAR_FROM_CORNER = -1e9f;
 static inline float clip_corner(float2 v, float r, float bend) {
-    if (!(bend > 0.0f)) return (v.x < r && v.y < r) ? length(r - v) - r : -r;
+    if (!(bend > 0.0f)) return (v.x < r && v.y < r) ? length(r - v) - r : FAR_FROM_CORNER;
     float whole = floor(bend), own = whole / 64.0f, border = max(own - r, 0.0f);
     float2 q = -v - border;
-    if (min(v.x, v.y) + border >= own * SMOOTH_REACH) return -r;
+    if (min(v.x, v.y) + border >= own * SMOOTH_REACH) return FAR_FROM_CORNER;
     return corner_edge(q, own, bend - whole) + border;
 }
 
