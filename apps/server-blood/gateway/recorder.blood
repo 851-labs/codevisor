@@ -10,8 +10,7 @@ priv struct Record {
     status: Option<str> = .None,
     calls: Vec<server.values.Value> = [],
     apps: Vec<server.values.Value> = [],
-    icon: Option<server.values.Value> = .None,
-    active_icon: Option<server.values.Value> = .None,
+    icons: Icons = .Untouched,
     files_shown: u64 = 0,
     phase: Publication = .New,
 }
@@ -49,13 +48,7 @@ pub fn Recorder.status(recorder: Recorder, app: server.app.App, text: str) needs
 }
 
 pub fn Recorder.touch(recorder: Recorder, app: server.app.App, icon: server.values.Value) needs { server.app.AppHost } {
-    recorder.change(app, { mut record =>
-        let named = if record.icon is .Some(known) { if is_bare_surface(known, icon) { icon.clone() } else { known.clone() } } else { icon.clone() }
-        if is_icon(record.icon, named) && is_icon(record.active_icon, icon) { return false }
-        record.icon = .Some(named)
-        record.active_icon = .Some(icon.clone())
-        true
-    })
+    recorder.change(app, { mut record => record.icons.touch(icon) })
 }
 
 pub fn Recorder.call(recorder: Recorder, app: server.app.App, call: server.values.Value) needs { server.app.AppHost } {
@@ -152,12 +145,49 @@ priv fn Record.execution(record: Record) -> Option<server.values.Value> {
         .with_some_text("status", record.status)
         .with("calls", server.values.list(record.calls.clone()))
     if record.apps.len() > 0 { execution.put("apps", server.values.list(record.apps.clone())) }
-    .Some(execution.with_some("icon", record.icon.clone()).with_some("activeIcon", record.active_icon.clone()))
+    .Some(record.icons.show(execution))
 }
 
-priv fn is_icon(known: Option<server.values.Value>, icon: server.values.Value) -> bool { if known is .Some(value) { value.same_as(icon) } else { false } }
+priv enum Icons { Untouched, Touched { primary: server.values.Value, active: server.values.Value } }
+
+priv fn Icons.touch(mut icons: Icons, icon: server.values.Value) -> bool {
+    let named = match icons {
+        .Untouched => icon.clone(),
+        .Touched { primary, active } => {
+            if is_bare_surface(primary, icon) { icon.clone() } else {
+                if active.same_as(icon) { return false }
+                primary.clone()
+            }
+        },
+    }
+    icons = .Touched { primary: named, active: icon.clone() }
+    true
+}
+
+priv fn Icons.show(icons: Icons, execution: server.values.Value) -> server.values.Value {
+    match icons {
+        .Untouched => execution.clone(),
+        .Touched { primary, active } => execution.clone().with("icon", primary.clone()).with("activeIcon", active.clone()),
+    }
+}
 
 priv fn is_bare_surface(icon: server.values.Value, next: server.values.Value) -> bool {
     if !icon.is_text("kind", "builtin") { return false }
     (icon.is_text("id", "browser") && next.is_text("kind", "site")) || (icon.is_text("id", "computer") && next.is_text("kind", "app"))
+}
+
+test "the first site replaces a generic browser while later sites only change the active icon" {
+    let icons: Icons = .Untouched
+    assert !icons.show(server.values.object()).has("icon")
+    let browser = server.values.object().with_text("kind", "builtin").with_text("id", "browser")
+    let site = server.values.object().with_text("kind", "site").with_text("id", "one")
+    let other = site.clone().with_text("id", "two")
+    assert icons.touch(browser)
+    assert !icons.touch(browser)
+    assert icons.touch(site)
+    assert icons.touch(other)
+    assert !icons.touch(other)
+    let shown = icons.show(server.values.object())
+    assert shown.record("icon").same_as(site)
+    assert shown.record("activeIcon").same_as(other)
 }
