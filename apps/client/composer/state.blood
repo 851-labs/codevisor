@@ -4,6 +4,7 @@ namespace client.composer
 enum Preview { Small, Large }
 
 pub struct State {
+    priv restored: Option<SavedSelection> = .None
     priv purpose: Purpose = .Message
     priv goal: GoalState = .Known(.None)
     priv suggestions: Suggestions = .Closed
