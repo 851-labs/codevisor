@@ -85,18 +85,22 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
             o.title = "${f.action.title()} failed"
             o.text = reason.clone()
             o.confirm_title = "Try Again"
+            if f.action is .Edit { o.can_confirm = f.valid() && !s.projects.changing() }
         }
     }
     if s.editor is .Loading(f) | .Editing(f) && f.action is .New && !(f.appearance is .Customizing(_, _)) {
         o.focus = ["setup", "identity", "name", "line", "trailing", "value", "field"]
     }
-    let side = if s.editor is .Editing(f) | .Loading(f) && !(f.appearance is .Customizing(_, _)) {
-        72.0
-    } else { 0.0 }
+    let side = match s.editor {
+        .Editing(f) | .Loading(f) => if f.appearance is .Customizing(_, _) { 0.0 } else { 72.0 }
+        .Failed(f, _) => if f.action is .Edit { 72.0 } else { 0.0 }
+        .Closed | .Target | .Confirm(_) | .Queued(_) | .Saving(_, _) => 0.0
+    }
     kit.dialog_with_icon(mut v, "editor", s.sheet, o, p, { m => .Sheet(m) }, side, { mut v, size =>
-        if s.editor is .Editing(f) | .Loading(f) { f.portrait(size, p, mut v) }
+        if s.editor is .Editing(f) | .Loading(f) | .Failed(f, _) && side > 0.0 { f.portrait(size, p, mut v) }
     }) { mut v, w =>
-        if s.editor is .Loading(f) && f.action is .New { f.identity(known, w, p, mut v) }
+        if s.editor is .Loading(f) { f.identity(known, w, p, mut v) }
+        if s.editor is .Failed(f, _) && f.action is .Edit { f.identity(known, w, p, mut v) }
         if s.editor is .Editing(f) {
             if f.appearance is .Customizing(_, category) { f.customize(category, w, p, mut v) }
             else {

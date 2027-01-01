@@ -27,9 +27,7 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 
 ## Left
 
-- [ ] (M) Choose a machine, signed-in harness and model, including while choices load or none are available.
-- [ ] (M) Set and change the instructions my bot follows.
-- [ ] (M) Rename my bot even when its harness is offline and keep my edits if saving fails.
+- [ ] (M) Change an existing bot’s session model and effort from Edit Bot.
 - [ ] (M) Choose whether to move my agents when I fork a bot.
 - [ ] (S) See what deleting a bot loses, including unpushed work, and recover if deletion fails.
 - [ ] (M) Inspect a hosted agent while its project loads and return to the same split when it closes, disappears or is archived.
@@ -41,7 +39,7 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 
 On Linux a scratch server exercised creating a bot without projects, saving model options, renaming it and changing its hat, forking with a different model, archiving and restoring it, reopening the last bot, switching with the keyboard and returning to an open thread. The same run covered pinning, grouping, reordering, sending, stopping and reading. A reply sent through the server’s session messages route appeared as unread and cleared on opening. The preview prefers the most recent bot reply, even after a newer outgoing message. Before the first reply, a saved public question or attachment name takes the place of “No messages yet”. On Linux the same single question appeared in the sidebar and conversation after restarting at 900 points wide.
 
-Dragging a bot between groups persisted after restart. The server returned the selected face, hat, glasses and colors after a save, and the accessories were gone after choosing None. Cancel restored the earlier selections. A reply with a picture loaded a thumbnail and opened the window’s Preview. A refresh after 52 messages caught up across a missing page while keeping the older cached rows. Refused moves and retrying failed saves still need fault testing.
+Dragging a bot between groups persisted after restart. The server returned the selected face, hat, glasses and colors after a save, and the accessories were gone after choosing None. Cancel restored the earlier selections. A reply with a picture loaded a thumbnail and opened the window’s Preview. A refresh after 52 messages caught up across a missing page while keeping the older cached rows. Refused moves still need fault testing.
 
 On a scratch server, requests for input and approval and a failed turn each changed the sidebar as the events arrived. With reduced motion, two captures of a working face were identical. Resizing a split, entering a thread and returning preserved the divider position. Moving the second pane kept the chat open. Renaming the bot updated its pane title without losing the draft or the neighboring tab. The hosted agent case has only run in tests.
 
@@ -59,6 +57,10 @@ Swift comparisons cover the list, conversation, split, thread, New Bot, Edit Bot
 [All areas](README.md)
 
 ## Blood client notes
+
+New Bot groups models by signed-in harness and starts with its current model. On Linux the scratch server stored a different model chosen with the keyboard. With its test harness disabled, New Bot showed the empty state and Edit Bot still saved a new name. Rechecking availability kept the draft while the harness came back. Disconnecting during a rename left the name editable. One click on Try Again saved the corrected name after reconnecting.
+
+To change a bot’s instructions, split the conversation, choose File and open AGENTS.md. Edit the Notes section below the server-managed instructions. Two successive edits saved to the scratch bot’s own workspace. Swift also uses the workspace file. Its editor can additionally change an existing session’s model where a controller is available.
 
 The shared transcript draws outgoing messages in the accent color and replies in bubbles. Both direct conversations and threads show local time on the first message and after gaps over fifteen minutes. A scratch server delivered a reply after an eighteen-minute gap. Its timestamp and both sides of the conversation stayed in place after splitting. The comparison sample keeps the bot working to cover the animated face and stop control.
 
