@@ -43,6 +43,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                 let n = hits.len()
                 v.text("count", if n == 0 { "No matches" } else { "${index + 1} of $n" }, style)
                 kit.button(mut v, "done", "Done", small, p, .Done)
+                v.key_first(.Char('g'), ui.Mods { cmd: true }, .Step(false))
+                v.key_first(.Char('g'), ui.Mods { cmd: true, shift: true }, .Step(true))
                 v.key_first(.Enter, ui.Mods {}, .Step(false))
                 v.key_first(.Enter, ui.Mods { shift: true }, .Step(true))
                 v.key_first(.Escape, ui.Mods {}, .Done)
@@ -98,7 +100,7 @@ priv fn State.input(s: State, move e: ui.InputEvent, width: f32) -> ui.Reply<Msg
         .Composing { text, .. } => .Send(.Marked(text.clone()))
         .Focus => .Send(.Presence(.Focused)), .Blur => .Send(.Presence(.Visible))
         .Key { key, repeat } => {
-            if key is .Hotkey { .. } | .Command { .. } { return .Pass }
+            if key is .F { n: 6 } | .Hotkey { .. } | .Command { .. } { return .Pass }
             if mods.cmd {
                 if key is .Char { ch: 'f' } { return .Send(.Find) }
                 if key is .Char { ch: 'c' } { return .Send(.Copy) }

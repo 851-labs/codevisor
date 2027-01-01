@@ -27,13 +27,13 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Event(event) => s.receive(move event, mut cmds)
         .Flush(ticket) => if s.display is .Held(id) && id == ticket { s.display = .Current; s.refresh() }
         .Restart => {
-            let id = match s.connection {
-                .Ended(id, _) => id.clone(), .Live(v) => v.id.clone()
+            let intent: client.workspaces.Attach = match s.connection {
+                .Ended(_, _) => .Open, .Live(v) => .Replace(v.id.clone())
                 .Opening(_) | .Resuming(_) | .Disconnected(_) | .Archived | .Failed(_)
                 | .Offline(_) | .Attaching(_, _) | .Restoring(_, _) => return
             }
             s.epoch += 1
-            s.connection = .Opening(.Replace(id))
+            s.connection = .Opening(move intent)
             s.panel_reset()
             cmds.focus(s.surface)
         }
