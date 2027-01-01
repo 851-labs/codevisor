@@ -21,7 +21,7 @@ test "relaunch retains a missing archive through catch-up and ignores another ma
     restored.hear_machines([.Workspaces { machine: other, workspaces: [], archived: [] }], 4)
     assert restored.history.restore is .Waiting(_, _)
     restored.hear_machines([.Workspaces { machine, workspaces: [], archived: [w.clone()] }], 5)
-    assert restored.shown == .Archived(w.id.clone()) && restored.history.back.is_empty()
+    assert restored.shown == .Archived(w.id.clone()) && restored.history.trail.steps(true) == 0
 }
 
 test "manual navigation cancels a late restore and a definitive removal clears the saved page" {
@@ -53,7 +53,7 @@ test "the cached Code page survives a launch in Bots, without restoring travel h
     after.restore_sidebar(before.saved_sidebar())
     after.choose(.SidebarMode, .Text("chat"))
     assert after.side is .Bots && after.shown == .Workspace(id)
-    assert after.history.back.is_empty() && after.history.forward.is_empty()
+    assert after.history.trail.steps(true) == 0 && after.history.trail.steps(false) == 0
 }
 
 test "only deliberate collapse survives narrow windows and an unreadable cache leaves the defaults" {

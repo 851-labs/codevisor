@@ -758,7 +758,7 @@ test "back and forward cross modes and a fresh selection discards forward histor
     assert d.page.state.side is .Bots
     press(mut d, .Back)
     press(mut d, .NewChat)
-    assert d.page.state.history.forward.is_empty()
+    assert d.page.state.history.trail.steps(false) == 0
     press(mut d, .Back)
     assert d.page.state.title() == "Add skin tones to the picker"
 }
@@ -1052,12 +1052,12 @@ test "the New Chat action on a project heading targets its machine and server pr
     let d = open_window(1280.0, client.samples.snapshot())
     d.click("Add skin tones to the picker, unread")
     rest(mut d)
-    let count = d.page.state.history.back.len()
+    let count = d.page.state.history.trail.steps(true)
     d.send_msg(.Sidebar(.Group(.Project)))
     rest(mut d)
     d.send_msg(.Sidebar(.StartIn("repository:emojis")))
     rest(mut d)
-    assert d.page.state.history.back.len() == count + 1
+    assert d.page.state.history.trail.steps(true) == count + 1
     assert d.page.state.last_target() is .Some(target)
         && target.machine == "laptop" && target.project == .Some("emojis")
 }
