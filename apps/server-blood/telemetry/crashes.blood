@@ -8,8 +8,10 @@ priv const MARK: str = "blood trap: "
 priv const TRAP: str = r"^blood trap: (\S+) in (\S+) at (\S+):(\d+)(?:: (.*))?$"
 priv const FRAME: str = r"^\s+#\d+ (\S+) \("
 
+pub fn server_log(logs: str) -> str { server.files.join(logs, LOG) }
+
 pub fn crash_in_log(logs: str) -> Option<Crash> needs { std.sys.Fs } {
-    let path = server.files.join(logs, LOG)
+    let path = server_log(logs)
     let .Ok(info) = try server.files.target_info(path) else { return .None }
     let .Ok(bytes) = try server.files.bytes_at(path, info.len.saturating_sub(LOOK_BYTES), LOOK_BYTES) else { return .None }
     crash_in(std.text.from_utf8_lossy(bytes))

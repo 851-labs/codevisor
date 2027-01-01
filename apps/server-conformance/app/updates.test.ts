@@ -79,7 +79,7 @@ const releaseSite = async (
   checksum: (archive: Buffer) => string
 ): Promise<string> => {
   const next = join(home, "next")
-  installRuntime(next, VERSION, `printf '%s\\n' "$@" > "${home}/started"`)
+  installRuntime(next, VERSION, `printf '%s\\n' "$@" > "${home}/started"; echo "up again"`)
   execFileSync("tar", ["-czf", join(home, "next.tar.gz"), "-C", next, "."])
   const archive = readFileSync(join(home, "next.tar.gz"))
   const target = { archiveURL: "", checksumURL: "" }
@@ -203,6 +203,11 @@ describe("server updates without an app", () => {
     })
     await vi.waitFor(
       () => expect(readFileSync(join(home, "started"), "utf8")).toBe("serve\n--port\n1234\n"),
+      SLOW
+    )
+    await vi.waitFor(
+      () =>
+        expect(readFileSync(join(stand.data, "logs/server.log"), "utf8")).toContain("up again\n"),
       SLOW
     )
     expect(readFileSync(join(root, "VERSION"), "utf8")).toBe(VERSION)
