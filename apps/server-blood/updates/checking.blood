@@ -1,6 +1,6 @@
 namespace server.updates
 
-struct Known { at_ms: f64, info: server.values.Value, release: Option<Release> }
+struct Known { at_ms: f64, info: server.values.Value }
 
 pub linear struct Desk { priv state: std.sync.Shared<std.sync.Mutex<Remembered>> }
 
@@ -24,8 +24,8 @@ pub fn check(app: server.app.App, wanted: str, is_forced: bool) -> server.values
 fn checked(app: server.app.App, wanted: str, is_forced: bool) -> Known needs { server.app.AppHost } {
     let channel = chosen_channel(app, wanted)
     if !is_forced && app.updates.known(channel) is .Some(known) && server.text.now_ms() - known.at_ms < LASTS_MS { return known.clone() }
-    let release = newest_release(app, channel)
-    let known = Known { at_ms: server.text.now_ms(), info: info_about(app.settings, channel, release), release: release.clone() }
+    let release: Option<Release> = if updater_of(app) is .Some(updater) { updater.look(channel) } else { .None }
+    let known = Known { at_ms: server.text.now_ms(), info: info_about(app.settings, channel, release) }
     let _: Option<()> = try app.with_store({ mut store => server.settings.save_app_update(mut store.db, known.info)? })
     app.updates.remember(channel, known)
     known
@@ -55,20 +55,30 @@ pub fn synced_channel(app: server.app.App) -> Option<str> needs { server.app.App
     .None
 }
 
-fn server_sources(app: server.app.App) -> Option<Sources> {
+/// Nothing for a server that came without the updater, as one that a developer built.
+fn updater_of(app: server.app.App) -> Option<Updater> needs { std.sys.Fs } {
     let given = options(app)
-    .Some(Sources { manifests: given.owned("manifestBaseUrl") ?? DEFAULT_MANIFESTS.clone(), repository: given.owned("repository") ?? DEFAULT_REPOSITORY.clone(), legacy: given.owned("legacyBaseUrl") ?? DEFAULT_LEGACY.clone(), target: release_target()?, build: own_build(app.settings) })
+    .Some(Updater {
+        program: given.filled("updateProgram")?, key: given.filled("updateKey")?, build: own_build(app.settings)?,
+        system: system_name(std.os.target(), is_app_hosted(app))?,
+        fetched: if std.os.target() == .Windows { server.files.join(versions_folder(app.settings.data), "fetched") } else {
+            "${install_root(given.said("program")) ?? server.files.join(app.settings.data, FOLDER)}.fetched"
+        },
+        folder: server.boot.update_folder(app.settings.data, app.settings.is_app_owned),
+    })
 }
 
-pub fn release_target() -> Option<str> {
-    let platform = match std.os.target() {
-        .MacOs => "darwin",
+/// A server beside an app gets its newer versions with the app. The packages of a server have the names that their archives
+/// always had.
+fn system_name(system: std.os.Target, is_app: bool) -> Option<str> {
+    let processor = if std.os.host_cpu() == .X86_64 { "x64" } else { "arm64" }
+    let name = match system {
+        .MacOs => if is_app { "macos" } else { "darwin" },
         .Linux => "linux",
-        .Windows => return if std.os.host_cpu() == .X86_64 { .Some(WINDOWS_TARGET.clone()) } else { .None },
+        .Windows => "windows",
         _ => return .None,
     }
-    let processor = if std.os.host_cpu() == .X86_64 { "x64" } else { "arm64" }
-    .Some("$platform-$processor")
+    .Some("$name-$processor-${if is_app { "app" } else { "server" }}")
 }
 
 fn Desk.fail(desk: Desk, failure: Option<server.values.Value>) { desk.state.with_mutex({ mut state => { state.failure = failure.clone() } }) }
@@ -81,15 +91,6 @@ priv fn Desk.known(desk: Desk, channel: str) -> Option<Known> { desk.state.with_
 
 priv fn Desk.remember(desk: Desk, channel: str, known: Known) { desk.state.with_mutex({ mut state => { state.checks.insert(channel.clone(), known.clone()) } }) }
 
-priv fn newest_release(app: server.app.App, channel: str) -> Option<Release> needs { server.app.AppHost } {
-    let sources = server_sources(app)?
-    if is_app_hosted(app) {
-        let release = latest_app_release(machine_feed(app.settings.data) ?? DEFAULT_FEED.clone(), channel)
-        if release is .Some(_) { return release }
-    }
-    latest_server_release(channel, sources)
-}
-
 priv fn own_build(settings: server.app.Settings) -> Option<u64> {
     if settings.build_number is .Some(number) { Option<u64>.Some(number.to_u64()) } else { Option<u64>.None }
 }
@@ -99,20 +100,26 @@ priv fn info_about(settings: server.app.Settings, channel: str, release: Option<
     let info = server.values.object()
         .with_text("currentVersion", settings.version)
         .with_text("latestVersion", if release is .Some(known) { known.version } else { settings.version })
-        .with_flag("updateAvailable", if release is .Some(known) { known.is_newer_than(settings.version, build) } else { false })
+        .with_flag("updateAvailable", release is .Some(_))
         .with_text("channel", channel)
         .with_text("checkedAt", server.db.now())
         .with_text("migrationState", "idle")
     if build is .Some(number) { info.put("currentBuildNumber", server.values.number(number)) }
-    if release is .Some(known) { if known.build is .Some(number) { info.put("latestBuildNumber", server.values.number(number)) } }
+    if release is .Some(known) { info.put("latestBuildNumber", server.values.number(known.build)) }
     info
 }
 
 priv fn with_apply_state(app: server.app.App, info: server.values.Value) -> server.values.Value needs { std.sys.Fs, std.sys.Clock } {
-    let reported = if is_app_hosted(app) { reported_apply(app.settings.data) } else { Option<server.values.Value>.None }
+    let reported = if is_app_hosted(app) { reported_apply(app.settings.data) } else { last_change(app) }
     let failed = app.updates.state.with_mutex({ mut state => state.failure.clone() })
     let latest = later_state(reported, failed)
     if latest is .Some(state) { info.clone().with("lastApply", state.clone()) } else { info.clone() }
+}
+
+/// What the guard says about the last update, until the next one begins.
+priv fn last_change(app: server.app.App) -> Option<server.values.Value> needs { std.sys.Fs } {
+    if app.updates.state.with_mutex({ mut state => state.is_applying }) { return .None }
+    updater_of(app)?.failure()
 }
 
 priv fn later_state(reported: Option<server.values.Value>, failed: Option<server.values.Value>) -> Option<server.values.Value> {

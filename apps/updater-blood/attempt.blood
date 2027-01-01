@@ -7,8 +7,8 @@ pub enum Runs {
     @std.Json(rename_all: "snake_case") App { agent: str }
     /// A service of systemd. The person's own manager runs it, unless `is_system`.
     Unit { name: str, is_system: bool }
-    /// A program inside the folder.
-    Program { path: str, args: Vec<str> }
+    /// A program inside the folder. What it says goes to the end of the file `log`.
+    Program { path: str, args: Vec<str>, log: Option<str> }
     /// An app of a Linux desktop, which starts its server itself. `server_unit` is the person's service that the server
     /// runs in, if it has one. Without the guard's word systemd would start the server again in the middle of a change.
     Desktop { path: str, args: Vec<str>, server_unit: Option<str> }

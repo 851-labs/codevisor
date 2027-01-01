@@ -28,7 +28,7 @@ pub fn first_start(places: Places, build: server.values.Value, is_app_owned: boo
 }
 
 /// A server of the Mac app shares the folder that the app updates in. Another one may have a disk only for its data.
-priv fn update_folder(data: str, is_app_owned: bool) -> str {
+pub fn update_folder(data: str, is_app_owned: bool) -> str {
     server.files.join(if is_app_owned { server.files.folder_of(data) } else { data.clone() }, "update")
 }
 

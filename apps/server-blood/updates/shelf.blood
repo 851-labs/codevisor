@@ -1,52 +1,23 @@
 namespace server.updates
 
-priv const FOLDER: str = "server-updates"
-priv const GIGABYTE: u64 = 1073741824
-priv const USUAL_ARCHIVE: u64 = 536870912
-priv const ROOM_FACTOR: u64 = 5
+/// Where Windows has its versions. On other systems the server in TypeScript left what it had downloaded here.
+const FOLDER: str = "server-updates"
 
-pub fn tidy(app: server.app.App) needs { server.app.AppHost } { if std.os.target() != .Windows && is_offered(app) { remove_other_versions(app, "") } }
-
-fn version_folder(app: server.app.App, version: str) -> str { server.files.join(shelf_of(app), version) }
-
-fn shelf_of(app: server.app.App) -> str { server.files.join(app.settings.data, FOLDER) }
-
-fn remove_other_versions(app: server.app.App, kept: str) needs { server.app.AppHost } { for entry in entries_on_shelf(app) { if entry != kept { discard(app, entry) } } }
-
-fn discard(app: server.app.App, version: str) needs { server.app.AppHost } {
-    let path = version_folder(app, version)
-    if !server.files.exists_itself(path) || is_running_from(app, path) { return }
-    server.files.remove_tree_quietly(path)
-    if server.files.exists_itself(path) { return std.sys.Stdio.eprintln("Could not remove the server update $version") }
-    std.sys.Stdio.eprintln("Removed old Codevisor server updates: $version")
-}
-
-fn check_room(data: str, archive: Option<u64>) needs { server.files.Access } fails { server.thrown.Thrown } {
-    let needed = (archive ?? USUAL_ARCHIVE) * ROOM_FACTOR + GIGABYTE
-    let free = server.files.free_bytes(data)
-    if free >= needed { return }
-    fail server.thrown.Thrown.plain("Not enough free disk space to update the Codevisor server: it needs ${gigabytes(needed)} free in $data, but only ${gigabytes(free)} is available. Free up space, then try the update again.")
-}
-
-fn explained(thrown: server.thrown.Thrown, folder: str) -> server.thrown.Thrown {
-    if !thrown.is_code("ENOSPC") { return thrown.clone() }
-    server.thrown.Thrown.plain("The disk is full, so the Codevisor server update couldn't be saved in $folder. Free up space, then try the update again.")
-}
-
-priv fn entries_on_shelf(app: server.app.App) -> Vec<str> needs { std.sys.Fs } {
-    let .Ok(entries) = try server.files.entries_of(shelf_of(app)) else { return [] }
-    let names = [entry.name.clone() for entry in entries]
-    names.sort()
-    names
+pub fn tidy(app: server.app.App) needs { server.app.AppHost } {
+    if std.os.target() == .Windows || !is_offered(app) { return }
+    let shelf = server.files.join(app.settings.data, FOLDER)
+    let .Ok(entries) = try server.files.entries_of(shelf) else { return }
+    for entry in entries {
+        let path = server.files.join(shelf, entry.name)
+        if is_running_from(app, path) { continue }
+        server.files.remove_tree_quietly(path)
+        let has_gone = !server.files.exists_itself(path)
+        std.sys.Stdio.eprintln(if has_gone { "Removed old Codevisor server updates: ${entry.name}" } else { "Could not remove the server update ${entry.name}" })
+    }
 }
 
 priv fn is_running_from(app: server.app.App, folder: str) -> bool needs { std.sys.Fs } {
     let program = options(app).said("program")
     if program == "" { return false }
     program.starts_with("$folder/") || server.files.canonical_or_same(program).starts_with("${server.files.canonical_or_same(folder)}/")
-}
-
-priv fn gigabytes(bytes: u64) -> str {
-    let tenths = (bytes * 10 + GIGABYTE / 2) / GIGABYTE
-    "${tenths / 10}.${tenths % 10} GB"
 }

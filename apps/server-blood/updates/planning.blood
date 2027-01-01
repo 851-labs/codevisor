@@ -1,0 +1,89 @@
+/// What the guard has to know to replace this server.
+namespace server.updates
+
+priv const PROGRAM: str = "bin/codevisor-server"
+priv const DATABASE_COPY: str = "codevisor-server.sqlite"
+priv const UNIT: str = "codevisor-server.service"
+priv const OWN_GROUPS: str = "/proc/self/cgroup"
+
+/// Who starts this server.
+enum Starter {
+    /// systemd, for this person or for the whole machine.
+    Service { is_system: bool }
+    /// Nobody, so the guard does. What the server says goes to the end of `log`.
+    Guard { log: str }
+    /// The launcher on Windows. Each version has a folder there, and a file has the number of the one that starts.
+    Launcher
+}
+
+/// This server as it is installed.
+struct Installation { root: str, data: str, database: str, serve_args: Vec<str>, starter: Starter, process: u64 }
+
+/// Where the versions of Windows are. The launcher looks there too.
+fn versions_folder(data: str) -> str { server.files.join(data, FOLDER) }
+
+/// `plan.json`, as `updater.Attempt` reads it.
+fn Updater.plan(updater: Updater, here: Installation, release: Release) -> server.values.Value {
+    let database = server.values.object()
+        .with_text("path", here.database)
+        .with_text("copy", server.files.join(updater.folder, DATABASE_COPY))
+        .with_flag("existed", false)
+    server.values.object()
+        .with_number("old_build", updater.build)
+        .with_number("new_build", release.build)
+        .with("place", here.place(updater.build))
+        .with_text("staged", release.folder)
+        .with_text("kept", if here.starter is .Launcher { here.root } else { "${here.root}.previous" })
+        .with("databases", server.values.list([database]))
+        .with_text("report", server.files.join(updater.folder, "first-launch.json"))
+        .with("runs", here.runs())
+        .with_number("old_process", here.process)
+        .with_text("state", "waiting_for_exit")
+        .with_number("begun_ms", 0)
+        .with_number("since_ms", 0)
+}
+
+priv fn Installation.place(here: Installation, build: u64) -> server.values.Value {
+    if here.starter is .Launcher {
+        let versions = versions_folder(here.data)
+        // The first version stays for good. When another one runs, the guard doesn't need to know where the first one is.
+        let is_first = here.root != server.files.join(versions, "windows-$build")
+        let pointer = server.values.object()
+            .with_text("path", server.files.join(here.data, "windows-build"))
+            .with_text("versions", versions)
+            .with_text("installed", if is_first { here.root } else { versions })
+        return server.values.object().with("pointer", pointer)
+    }
+    server.values.object().with("folder", server.values.object().with_text("path", here.root))
+}
+
+priv fn Installation.runs(here: Installation) -> server.values.Value {
+    let words: Vec<str> = []
+    let program = match here.starter {
+        .Service { is_system } => return server.values.object().with("unit", server.values.object().with_text("name", UNIT).with_flag("is_system", is_system)),
+        .Guard { .. } => PROGRAM.clone(),
+        .Launcher => {
+            words.append_cloned([server.files.join(here.root, WINDOWS_LAUNCHER), "main"])
+            WINDOWS_NODE.clone()
+        },
+    }
+    words.push("serve")
+    words.append_cloned(here.serve_args)
+    let start = server.values.object().with_text("path", program).with("args", server.values.texts(words))
+    if here.starter is .Guard { log } { start.put("log", server.values.text(log)) }
+    server.values.object().with("program", start)
+}
+
+/// The folder that this program is installed in, or nothing for one that a developer built.
+fn install_root(program: str) -> Option<str> needs { std.sys.Fs } {
+    let root = server.files.folder_of(server.files.folder_of(program))
+    if server.files.exists(server.files.join(root, "VERSION")) { .Some(root) } else { .None }
+}
+
+fn starter_of(logs: str) -> Starter needs { server.app.AppHost } {
+    if std.os.target() == .Windows { return .Launcher }
+    if is_in_unit(server.files.text_of(OWN_GROUPS) ?? "") { return Starter.Service { is_system: server.environment.account_id() == 0 } }
+    Starter.Guard { log: server.telemetry.server_log(logs) }
+}
+
+fn is_in_unit(groups: str) -> bool { std.text.split(groups, "\n").any({ group => group.ends_with("/$UNIT") }) }
