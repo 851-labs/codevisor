@@ -44,15 +44,14 @@ fn State.record(mut s: State, move old: Destination) {
     s.history.trail.leave(move old)
 }
 
-fn State.travel(mut s: State, back: bool, mut cmds: ui.Cmds<Msg>) {
-    let now = cmds.now()
+fn State.travel(mut s: State, back: bool, now: u64) -> Option<client.notifications.Target> {
     let current = s.destination()
     let trail = std.mem.replace(mut s.history.trail, kit.Trail.new())
     let target = trail.go(current, back, { place => s.can_visit(place) })
     s.history.trail = move trail
-    let to = target ?? return
+    let to = target ?? return .None
     match move to {
-        .AgentChat(machine, chat) => { let _ = s.open_chat(client.notifications.Target { machine, chat }, mut cmds) }
+        .AgentChat(machine, chat) => return .Some(client.notifications.Target { machine, chat })
         .Code(.Archived(id)) => { s.side = .Code; s.show(.Archived(move id), now) }
         .Code(.Workspace(id)) => s.open(id, now)
         .Code(.NewChat) => { s.side = .Code; s.show(.NewChat, now) }
@@ -64,6 +63,7 @@ fn State.travel(mut s: State, back: bool, mut cmds: ui.Cmds<Msg>) {
             if key is .Some(id) { s.bots.reopen(id, s.known, now) }
         }
     }
+    .None
 }
 
 /// Shows the chat of a notice, as soon as it is known where it is.

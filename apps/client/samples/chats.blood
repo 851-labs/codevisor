@@ -165,6 +165,7 @@ fn turn(id: str, messages: Vec<str>, progress: client.chats.Progress) -> client.
 }
 /// What was said in the chat with this id, from `snapshot`.
 pub fn sample_chat(id: str) -> client.chats.Chat {
+    if id == "check-totals-chat" { return delegated_totals() }
     if id == "review-the-palette-chat" { return setup_chat() }
     if id.starts_with("draft-") { return client.chats.Chat {} }
     if id.starts_with("earlier-work") { return long_chat(LONG_CHAT_TURNS) }
@@ -345,5 +346,32 @@ priv fn submit_prompt(
             d.tell_queue(chat, move all)
         } else { d.deliver(chat, move prompt) }
         id
+    }
+}
+
+priv fn delegated_totals() -> client.chats.Chat {
+    client.chats.Chat {
+        items: [prompt("ask", "Chart token spend per model."), .Turn(client.chats.Turn {
+            id: "work", elapsed: .Fixed(134), progress: .Running(.Working("Waiting for Check usage totals"))
+            parts: [
+                .Said(client.chats.Message { id: "intro", text: "I’ll find where usage is recorded." })
+                .Did(client.chats.Step {
+                    id: "search", title: "Search for token counts", kind: .Search, stage: .Done { exit: .None }
+                })
+                .Did(client.chats.Step {
+                    id: "read", title: "Read the chart guide", kind: .Read, stage: .Done { exit: .None }
+                })
+                .Said(client.chats.Message {
+                    id: "found", text: "I found both input and output counts. I’ll group them by model."
+                })
+                .Did(client.chats.Step {
+                    id: "totals", title: "Check usage totals", kind: .Agent, stage: .Running
+                    summary: r#"{"description":"Check usage totals","prompt":"Check the totals for each model."}"#
+                    replies: [client.chats.AgentMessage {
+                        generation: 1, message: client.chats.Message { id: "reply", text: "I’ll check each sum." }
+                    }]
+                })
+            ]
+        })]
     }
 }

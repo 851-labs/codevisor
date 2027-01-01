@@ -179,13 +179,16 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             }
             if toggle is .Some(_) { s.drop_hidden(now) }
             if out is .Some(.AddToChat) { s.add_quote(mut cmds); return .None }
+            if out is .Some(.RunMenu(link)) {
+                let menu = ui.Menu.new<Msg>()
+                menu.item("Open in Split View", .OpenRun(link.id.clone(), link.title.clone(), .Split))
+                menu.item("Open in New Tab", .OpenRun(link.id.clone(), link.title.clone(), .Tab))
+                cmds.context_menu(move menu)
+                return .None
+            }
             if out is .Some(.OpenSubagent(link)) {
-                if link.kind is .Run {
-                    let menu = ui.Menu.new<Msg>()
-                    menu.item("Open in Split View", .OpenRun(link.id.clone(), link.title.clone(), .Split))
-                    menu.item("Open in New Tab", .OpenRun(link.id.clone(), link.title.clone(), .Tab))
-                    cmds.context_menu(move menu)
-                } else if s.children.destination(link.id) is .Some(target) { cmds.send(move target) }
+                if link.kind is .Run(_) { cmds.send(.OpenRun(link.id.clone(), link.title.clone(), .Split)) }
+                else if s.children.destination(link.id) is .Some(target) { cmds.send(move target) }
                 else { s.original = .ChildMissing }
                 return .None
             }

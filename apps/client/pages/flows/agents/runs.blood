@@ -105,7 +105,8 @@ test "agent viewers split, replace only their own neighbor, reuse and restore by
         id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch"
         machine: client.workspaces.MachineId { text: "local" }
         tabs: [client.workspaces.Tab {
-            title: "Build", id: client.workspaces.TabId { text: "parent" }, content: .Chat { id: chat, attention: .None }
+            title: "Build", id: client.workspaces.TabId { text: "parent" }
+            content: .Chat { id: chat, attention: .None }
         }]
     }
     let s = State.new(w)

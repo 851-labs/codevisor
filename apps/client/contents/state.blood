@@ -209,6 +209,7 @@ pub fn State.accepts(s: State, event: PaneEvent) -> bool {
         .Browser(e) => s is .Chat(part) && part.awaits_browser(e) || s is .Editor(ed) && ed.opening(e.id())
         .Image(e) => s is .Chat(part) && part.expects_image(e.id)
         .Body(e) => s is .Chat(part) && part.accepts_body(e.id)
+            || s is .Run(.Reading(reader, _)) && reader.accepts_body(e.id)
         .Upload(e) => s is .Chat(part) && part.accepts_upload(e)
         .Answered(e) => s is .Chat(part) && part.accepts_answer(e)
         .Model(e) => s is .Chat(part) && part.accepts_model(e)
@@ -250,6 +251,9 @@ pub fn State.ask(
 } {
     if s is .Side(part) { return .Some(.Side(part.ask(space, shows)?)) }
     if shows && s is .NewTab(part) && part.options != options { return .Some(.NewTab(.Options(options))) }
+    if shows && s is .Run(.Reading(reader, _)) && reader.ask_body(space.machine) is .Some(m) {
+        return .Some(.Chat(move m))
+    }
     if shows && s is .Picker(part) {
         let m = part.ask(space) ?? return .None
         return .Some(.Picker(move m))

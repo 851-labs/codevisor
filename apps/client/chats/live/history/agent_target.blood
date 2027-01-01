@@ -55,7 +55,10 @@ fn Said.agent_message(s: Said, mut turn: client.chats.Turn, snapshot: bool) -> b
         else { return false }
     let written = Written.of(id, next.message.text, next.generation)
     let offset = if snapshot { 0u64 } else { s.offset ?? written.length }
-    if !written.take(mut next.message.text, Patch { text, offset, generation: s.generation ?? 0 }) { return false }
+    let changed = written.take(mut next.message.text, Patch { text, offset, generation: s.generation ?? 0 })
+    let more = remaining_text(next.message.text, s.detail_resource)
+    if !changed && (more.is_none() || more == next.message.more) { return false }
+    next.message.more = move more
     next.generation = written.generation
     next.message.revision = std.num.max(next.message.revision, revision)
     if s.state_position is .Some(position) { next.message.position = position }
@@ -64,4 +67,26 @@ fn Said.agent_message(s: Said, mut turn: client.chats.Turn, snapshot: bool) -> b
     if at is .Some(i) { turn.parts[i] = .Did(move step) }
     else { turn.parts.push(.Did(move step)) }
     true
+}
+
+test "nested replies keep their own generation and UTF-16 offsets when the parent shares a message id" {
+    let turn = client.chats.Turn {
+        id: "turn", progress: .Running(.Thinking)
+        parts: [.Said(client.chats.Message { id: "answer", text: "Parent" })]
+    }
+    let reply = Said {
+        message_id: .Some("answer"), parent_tool_call_id: .Some("worker")
+        text: .Some("🌕"), generation: .Some(1), offset: .Some(0)
+    }
+    assert reply.agent_message(mut turn, false)
+    reply.offset = .Some(2)
+    reply.text = .Some(" ready")
+    assert reply.agent_message(mut turn, false)
+    assert !reply.agent_message(mut turn, false)
+    assert turn.parts.len() == 2 && turn.parts[0] is .Said(m) && m.text == "Parent"
+    assert turn.parts[1] is .Did(step) && step.replies[0].message.text == "🌕 ready"
+    reply.generation = .Some(2)
+    reply.text = .Some("New result")
+    assert reply.agent_message(mut turn, true)
+    assert turn.parts[1] is .Did(step) && step.replies[0].message.text == "New result"
 }

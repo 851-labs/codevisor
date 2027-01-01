@@ -42,14 +42,14 @@ fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transc
     let subagent: Option<transcript.SubagentLink> = if step.child_chat is .Some(chat) {
         .Some(transcript.SubagentLink { id: chat.clone(), title: child_title(step, title) })
     } else if step.kind is .Agent {
-        let state = match step.stage {
-            .Waiting | .Running => "Working"
-            .Cancelled => "Stopped"
-            .Failed { .. } | .Blocked(_) => "Failed"
-            .Done { .. } | .Generated(_) => "Done"
+        let state: transcript.RunStatus = match step.stage {
+            .Waiting | .Running => .Working
+            .Cancelled => .Stopped
+            .Failed { .. } | .Blocked(_) => .Failed
+            .Done { .. } | .Generated(_) => .Done
         }
         .Some(transcript.SubagentLink {
-            kind: .Run, id: step.id.clone(), title: child_title(step, step.title), status: state
+            kind: .Run(state), id: step.id.clone(), title: child_title(step, step.title)
         })
     } else { .None }
     transcript.WorkStep {
@@ -101,7 +101,7 @@ priv fn tool_icon(kind: client.chats.StepKind) -> client.icons.Icon {
     match kind {
         .Command => .Terminal, .Read | .ReadFile(_) => .File, .Write => .Markup
         .Move => .Changes, .Delete => .Remove, .Search | .WebSearch => .Search, .Fetch => .Browser
-        .Agent => .Chat, .ImageGeneration => .Image, .Other(_) => .Working
+        .Agent => .Harness, .ImageGeneration => .Image, .Other(_) => .Working
     }
 }
 

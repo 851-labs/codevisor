@@ -77,7 +77,7 @@ priv fn Said.update_step(s: Said, mut step: client.chats.Step, item: str) -> boo
             "search" => .Search, "web_search" => .WebSearch, "agent" => .Agent, _ => .Other(kind.clone())
         }
     }
-    if s.meta is .Some(json) && json.read<CallMeta>() is .Some(meta)
+    if s.meta is .Some(json) && (try json.read<CallMeta>()) is .Ok(meta)
         && meta.agent is .Some(agent) && !agent.task.is_empty() {
         step.kind = .Agent
         step.thread = if agent.continues ?? false { .Resume(agent.task.clone()) } else { .Spawn(agent.task.clone()) }

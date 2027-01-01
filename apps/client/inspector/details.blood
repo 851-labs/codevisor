@@ -24,7 +24,10 @@ fn Reading.caption<T>(r: Reading<T>, online: bool) -> str {
 fn tab_notice(mut v: ui.View<Msg>, text: str, w: f32, p: kit.Palette) {
     if text.is_empty() { return }
     let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
-    v.text_box("notice", text, .Fixed(w), .Hug, ink)
+    let pad = ui.Insets { left: 10.0, right: 10.0, bottom: 6.0 }
+    v.row("notice", ui.Box { w: .Fixed(w), h: .Hug, pad }) { mut v =>
+        v.text_box("text", text, .Fill, .Hug, ink)
+    }
 }
 fn bytes(n: i64) -> str {
     if n < 1000 { return "$n B" }

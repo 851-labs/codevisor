@@ -6,7 +6,7 @@ namespace client
     Welcome, WelcomeReady, StartupFailure, DiskAccess, ConnectChrome
     Bots, BotCall, BotEditor, BotMascot, BotProjects, SandboxBot
     ComputerUse, ComputerSetup, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
-    CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
+    CloseWindow, Tabs, Nested, Agents, AgentRun, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered, Feed, FeedPictures, FeedEmpty, Cards
     Photos, URLs, Activity, OfflineInspector, Harness, Machine, Files, Editor, Review
     Account, AccountEmail, AccountSignedIn, LinkedAccounts, ConnectedAgents, MachineList, MachineEdit
@@ -28,6 +28,7 @@ priv fn Picture.name(p: Picture) -> str {
         .SandboxBot => "sandbox-bot"
         .BotProjects => "bot-projects", .BotEditor => "bot-editor", .Bots => "bots"
         .Agents => "child-agents"
+        .AgentRun => "chat-agent"
         .Ordered => "workspace-order", .Feed => "feed", .FeedEmpty => "feed-empty", .Cards => "cards"
         .FeedPictures => "feed-pictures"
         .Archived => "archived"
@@ -205,6 +206,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         ]
         .Tools => [window.Msg.open(workspaces.WorkspaceId { text: "cache-prompt-prefixes-between-runs" })]
         .Quote | .Links => [window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" })]
+        .AgentRun => [window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" })]
         .Agents | .Chat => [window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" })]
         .Ordered => [
             open
@@ -304,6 +306,13 @@ fn App.next_picture(
     } else if picture is .HarnessesOffline {
         samples.offline()
     } else { samples.snapshot() }
+    if picture is .AgentRun {
+        for w in mut snapshot.workspaces {
+            if w.id.text != "chart-token-spend-per-model" { continue }
+            w.tabs[0].parent = .Root
+            w.tabs[0].content = .Chat { id: workspaces.ChatId { text: "check-totals-chat" }, attention: .Working }
+        }
+    }
     if picture is .ConnectChrome { snapshot.workspaces.push(samples.chrome_workspace()) }
     if picture is .ComputerUse { snapshot.workspaces.push(samples.preview_workspace()) }
     if picture is .ComputerSetup { samples.add_computer_setup(mut snapshot) }

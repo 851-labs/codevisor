@@ -106,7 +106,19 @@ pub fn State.follow_run(mut s: State, move previous: Run, tool: str, now: u64) -
             .Searching(_, _) | .Unavailable => State.new(s.chat)
         }
         retain_history(reader.known.items, mut items)
-        if reader.known.items != items { reader.present(move items, now) }
+        if reader.known.items != items {
+            reader.present(move items, now)
+            // Nested replies often arrive as an empty preview plus a paged body.
+            for item in reader.known.items {
+                let .Turn(turn) = item else { continue }
+                for part in turn.parts {
+                    if part is .Said(m) && m.text.is_empty() && m.more is .Some(body)
+                        && !reader.bodies.any({ b => b.line == body_id(body) }) {
+                        reader.bodies.push(reading_for(turn.id, body))
+                    }
+                }
+            }
+        }
         return .Reading(move reader, move thread)
     }
     let .Searching(details, pages) = previous else { return move previous }
@@ -129,13 +141,13 @@ pub fn State.follow_run(mut s: State, move previous: Run, tool: str, now: u64) -
 test "the mirror follows the owner's run, keeps settled text during refresh and distinguishes outcomes" {
     let owner = State.new(client.workspaces.ChatId { text: "workspace" })
     let step = client.chats.Step { id: "worker", title: "Check labels", kind: .Agent, stage: .Running }
-    assert tool_step("a", step, []).subagent is .Some(link) && link.status == "Working" && link.kind is .Run
+    assert tool_step("a", step, []).subagent is .Some(link) && link.kind is .Run(.Working)
     step.stage = .Cancelled
-    assert tool_step("a", step, []).subagent is .Some(link) && link.status == "Stopped"
+    assert tool_step("a", step, []).subagent is .Some(link) && link.kind is .Run(.Stopped)
     step.stage = .Failed { reason: "Unavailable", exit: .None }
-    assert tool_step("a", step, []).subagent is .Some(link) && link.status == "Failed"
+    assert tool_step("a", step, []).subagent is .Some(link) && link.kind is .Run(.Failed)
     step.stage = .Done { exit: .None }
-    assert tool_step("a", step, []).subagent is .Some(link) && link.status == "Done"
+    assert tool_step("a", step, []).subagent is .Some(link) && link.kind is .Run(.Done)
     step.output = "Checked the labels."
     owner.known.items = [.Turn(client.chats.Turn { id: "a", progress: .Ended { seconds: 1 }, parts: [.Did(step)] })]
     let first = owner.follow_run(.Searching(0, 0), "worker", 1)
@@ -163,7 +175,9 @@ test "a resumed thread keeps the first result when the parent replaces its page"
         id: "first", title: "Check labels", kind: .Agent, stage: .Done { exit: .None },
         thread: .Spawn("labels"), output: "First result"
     }
-    owner.known.items = [.Turn(client.chats.Turn { id: "a", progress: .Ended { seconds: 1 }, parts: [.Did(step)] })]
+    owner.known.items = [.Turn(client.chats.Turn {
+        id: "a", progress: .Ended { seconds: 1 }, parts: [.Did(step.clone())]
+    })]
     let first = owner.follow_run(.Searching(0, 0), "first", 1)
     step.id = "second"
     step.thread = .Resume("labels")
