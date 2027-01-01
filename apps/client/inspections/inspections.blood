@@ -4,13 +4,22 @@ pub service Inspections {
     fn ask(machine: client.workspaces.MachineId, request: Request) -> core.RequestId
     fn take_events() -> Vec<Event>
 }
+@derive(std.Json) @std.Json(rename_all: "camelCase") pub struct Site {
+    pub title: Option<str> = .None
+    pub description: Option<str> = .None
+    pub site_name: Option<str> = .None
+    pub image: Option<SiteImage> = .None
+}
+@derive(std.Json) pub struct SiteImage { pub width: i64, pub height: i64 }
 pub enum Request {
+    Site(str)
     Media(str, Option<str>), Photos(str, Option<str>), Links(str, Option<str>)
     Git(str), Size(str), Health, Stats, Limits(str), Context(str)
     Local(str), Remote(str), Mirrors(str), Subscriptions(str), Children(str), Output(Task), Change(Action)
 }
 pub struct Event { pub id: core.RequestId, pub answer: Answer }
 pub enum Answer {
+    Site(Result<Site, api.Failure>)
     Media(Result<api.WorkspaceMediaPage, api.Failure>)
     Photos(Result<api.WorkspacePhotoPage, api.Failure>)
     Links(Result<api.WorkspaceLinkPage, api.Failure>)

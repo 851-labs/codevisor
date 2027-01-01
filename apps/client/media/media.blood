@@ -3,6 +3,7 @@ namespace client.media
 /// Only Local is a path on this client. A workspace path is absolute on its own machine.
 @derive(Eq) pub enum Origin {
     Local(str)
+    LinkPreview { machine: str, url: str }
     Attachment { machines: Vec<str>, file: str }
     Workspace { machine: str, path: str }
 }

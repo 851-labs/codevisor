@@ -62,7 +62,7 @@ fn State.select(mut s: State, section: Section) {
     if section != s.section {
         s.readings.activity.detail = .Closed
         if section is .Files { s.files.refresh_marks() }
-        if s.section is .Media { s.stop_images() }
+        if s.section is .Media | .Links { s.stop_images() }
         s.readings.refresh()
         s.readings.clock.request()
     }

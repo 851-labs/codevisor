@@ -4,6 +4,11 @@ pub struct Question { priv action: client.inspections.Request }
 impl client.calls.Question<client.inspections.Event> for Question {
     fn request(q: Self) -> api.Request {
         match q.action {
+            .Site(url) => {
+                let r = api.Request.new(.Get, "/v1/link-previews")
+                r.add_query("url", url)
+                move r
+            }
             .Git(id) => api.get_workspace_git(id, api.GetWorkspaceGitQuery { pull_request: .Some(true) })
             .Size(id) => api.get_workspace_size(id)
             .Limits(chat) => api.get_session_usage_limits(chat)
@@ -43,6 +48,7 @@ impl client.calls.Question<client.inspections.Event> for Question {
             .Children(_) => .Children(reply.read())
             .Output(_) => .Output(reply.read())
             .Change(_) => .Changed(reply.done())
+            .Site(_) => .Site(reply.read())
             .Links(_, _) => .Links(reply.read())
             .Media(_, _) => .Media(reply.read())
             .Photos(_, _) => .Photos(reply.read())

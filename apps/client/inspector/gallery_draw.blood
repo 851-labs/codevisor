@@ -4,10 +4,7 @@ priv fn Page.footer<T>(
     page: Page<T>, empty: str, online: bool, p: kit.Palette, mut v: ui.View<Msg>, move more: Msg
 ) {
     let text = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
-    if !online {
-        v.text("offline", "Offline · Last known", text)
-        return
-    }
+    if !online { return }
     match page {
         .First | .Loading(_) | .More(_, _) | .Appending(_, _, _) | .Reload(_) | .Reloading(_, _) => {
             kit.spinner(mut v, "waiting", "Loading", 16.0, p)
@@ -16,7 +13,11 @@ priv fn Page.footer<T>(
             v.text_box("reason", reason, .Fill, .Hug, text)
             kit.button(mut v, "retry", "Try Again", kit.Button {}, p, move more)
         }
-        .Ready(_, .Some(_)) => kit.button(mut v, "next", "Load More", kit.Button {}, p, move more)
+        .Ready(_, .Some(_)) => {
+            if v.place_of(v.scope_id().child("next")) is .Some(at) && at.is_seen() {
+                v.tell(move more)
+            } else { kit.button(mut v, "next", "Load More", kit.Button {}, p, move more) }
+        }
         .Ready(items, .None) => if items.is_empty() {
             kit.empty_state(mut v, "none", kit.EmptyState { title: empty.clone() }, p, .None, .None)
         }
@@ -24,6 +25,12 @@ priv fn Page.footer<T>(
 }
 fn Gallery.draw(g: Gallery, section: Section, of: Subject, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let online = of.machine is .Some(host) && host.reach is .Online
+    if !online {
+        let saved = if section is .Links { g.links.items().is_some() } else { g.media.items().is_some() }
+        let status = if saved { "Offline · Last known" } else { "Offline" }
+        let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
+        v.text_box("offline", status, .Fixed(w), .Hug, ink)
+    }
     v.scroll(section.title(), ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("items", ui.Box { w: .Fixed(w), gap: kit.SPACE_M }) { mut v =>
             if section is .Links {
@@ -45,6 +52,10 @@ priv fn Gallery.draw_links(g: Gallery, w: f32, p: kit.Palette, mut v: ui.View<Ms
     for i in 0..items.len() {
         let item = items[i]
         let safe = item.url.starts_with("https://") || item.url.starts_with("http://")
+        let card = g.site(item.url)
+        if safe && card.is_none() && v.place_of(v.scope_id().child("link-$i")) is .Some(at) && at.is_seen() {
+            v.tell(.Gallery(.Seen(item.url.clone())))
+        }
         let enabled = safe && g.browser is .Idle | .Failed(_)
         let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(10.0, 12.0) }
         kit.group(mut v, "link-$i", "", "", b, p) { mut v =>
@@ -52,7 +63,17 @@ priv fn Gallery.draw_links(g: Gallery, w: f32, p: kit.Palette, mut v: ui.View<Ms
             v.row("link", ui.Box { w: .Fixed(room), align: .Center, gap: kit.SPACE_XS }) { mut v =>
                 let id = v.scope_id()
                 let shown = v.hover_within(id) || v.focus_within(id)
-                destination(mut v, item, enabled, room - 28.0 - kit.SPACE_XS, p)
+                let width = room - 28.0 - kit.SPACE_XS
+                if enabled && card is .Some(c) && c.stage is .Ready(_, .Ready(_)) {
+                    width -= 56.0 + kit.SPACE_XS
+                }
+                destination(mut v, item, card, enabled, width, p)
+                if safe { v.on_menu(.Gallery(.Menu(item.url.clone()))) }
+                if enabled && card is .Some(c) && c.stage is .Ready(_, .Ready(image)) {
+                    let size = ui.Size { w: 56.0, h: 56.0 }
+                    kit.images.thumbnail(mut v, "preview", image, size, p, .Gallery(.Open(item.url.clone())), .Inline)
+                    v.on_menu(.Gallery(.Menu(item.url.clone())))
+                }
                 // Keep the action in the accessibility tree even before its glyph appears.
                 let symbol: kit.Symbol = if shown { client.icons.Icon.Copy.symbol() } else { .None }
                 let button = kit.IconButton { role: .Ghost }

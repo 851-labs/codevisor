@@ -1,5 +1,7 @@
 namespace client.inspector
 
+/// Keep the current list in place while re-reading as many pages as the person had opened.
+struct Refill<T> { visible: Vec<T>, incoming: Vec<T> = [], before: Option<str> = .None }
 enum Page<T> {
     First
     Loading(core.RequestId)
@@ -8,19 +10,21 @@ enum Page<T> {
     More(Vec<T>, str)
     Appending(core.RequestId, Vec<T>, str)
     Stale(Vec<T>, Option<str>, str)
-    Reload(Vec<T>)
-    Reloading(core.RequestId, Vec<T>)
+    Reload(Refill<T>)
+    Reloading(core.RequestId, Refill<T>)
 }
 fn Page.items<T>(page: Page<T>) -> Option<view Vec<T>> {
     match page {
         .Ready(items, _) | .More(items, _) | .Appending(_, items, _) | .Stale(items, _, _)
-        | .Reload(items) | .Reloading(_, items) => .Some(items)
+        => .Some(items)
+        .Reload(batch) | .Reloading(_, batch) => .Some(batch.visible)
         .First | .Loading(_) | .Failed(_) => .None
     }
 }
 fn Page.request<T>(page: Page<T>) -> Option<Option<str>> {
     match page {
-        .First | .Reload(_) => .Some(.None)
+        .First => .Some(.None)
+        .Reload(batch) => .Some(batch.before.clone())
         .More(_, cursor) => .Some(.Some(cursor.clone()))
         .Ready(_, _) | .Loading(_) | .Failed(_) | .Stale(_, _, _) | .Appending(_, _, _) | .Reloading(_, _) => .None
     }
@@ -37,9 +41,12 @@ fn Page.advance<T: std.Storable>(mut page: Page<T>) {
 }
 fn Page.refresh<T: std.Storable>(mut page: Page<T>) {
     if page.items() is .None { page = .First; return }
-    let old = std.mem.replace(mut page, .First)
-    if move old is .Ready(items, _) | .More(items, _) | .Appending(_, items, _) | .Stale(items, _, _)
-        | .Reload(items) | .Reloading(_, items) { page = .Reload(move items) }
+    page = match move std.mem.replace(mut page, .First) {
+        .Ready(items, _) | .More(items, _) | .Appending(_, items, _) | .Stale(items, _, _) =>
+            .Reload(Refill<T> { visible: move items })
+        .Reload(batch) | .Reloading(_, batch) => .Reload(Refill<T> { visible: move batch.visible })
+        .First | .Loading(_) | .Failed(_) => .First
+    }
 }
 fn Page.start<T: std.Storable>(mut page: Page<T>, id: core.RequestId) {
     if page is .More(_, _) {
@@ -57,16 +64,28 @@ fn Page.finish<T: std.Storable>(
         let old = std.mem.replace(mut page, .First)
         match move result {
             .Ok((items, next)) => {
-                if move old is .Appending(_, previous, cursor) {
-                    previous.append_move(move items)
-                    if next == .Some(cursor.clone()) { next = .None }
-                    page = .Ready(move previous, move next)
-                } else { page = .Ready(move items, move next) }
+                match move old {
+                    .Appending(_, previous, cursor) => {
+                        previous.append_move(move items)
+                        if next == .Some(cursor.clone()) { next = .None }
+                        page = .Ready(move previous, move next)
+                    }
+                    .Reloading(_, batch) => {
+                        if next == batch.before || items.is_empty() { next = .None }
+                        batch.incoming.append_move(move items)
+                        if next.is_some() && batch.incoming.len() < batch.visible.len() {
+                            batch.before = move next
+                            page = .Reload(move batch)
+                        } else { page = .Ready(move batch.incoming, move next) }
+                    }
+                    .First | .Loading(_) | .More(_, _) | .Reload(_) | .Stale(_, _, _) | .Ready(_, _) | .Failed(_) =>
+                        page = .Ready(move items, move next)
+                }
             }
             .Err(why) => {
                 page = match move old {
                     .Appending(_, previous, cursor) => .Stale(move previous, .Some(move cursor), read_failure(why))
-                    .Reloading(_, previous) => .Stale(move previous, .None, read_failure(why))
+                    .Reloading(_, batch) => .Stale(move batch.visible, .None, read_failure(why))
                     .First | .Loading(_) | .More(_, _) | .Reload(_) | .Stale(_, _, _) | .Ready(_, _) | .Failed(_) =>
                         .Failed(read_failure(why))
                 }
@@ -77,6 +96,7 @@ fn Page.finish<T: std.Storable>(
 enum Browser { Idle, Requested(str), Opening(core.RequestId, str), Failed(str) }
 enum Format { All, Photos }
 struct Gallery {
+    sites: Vec<SiteCard> = []
     tiles: Vec<Tile> = []
     format: Format = .All
     links: Page<api.WorkspaceLink> = .First
@@ -85,17 +105,23 @@ struct Gallery {
     browser: Browser = .Idle
 }
 pub enum GalleryMsg {
+    Seen(str), ReadingSite(str, core.RequestId), ReadingImage(str, core.RequestId), Menu(str)
     Tip(kit.TooltipMsg)
     Loading(str, core.RequestId), Image(client.media.Event), Retry(str)
     MoreMedia, MoreLinks, Copy(str), Open(str), Started(core.RequestId), Answer(client.links.Answer)
     Preview(u64, ui.Id, str)
 }
 fn Gallery.refresh(mut g: Gallery) {
+    g.sites.retain { c => match c.stage {
+        .Missing | .Ready(_, .Failed) => false
+        .Wanted | .Loading(_) | .Ready(_, _) => true
+    } }
     g.media.refresh()
     g.links.refresh()
 }
 fn Gallery.ask(g: Gallery, section: Section, space: client.workspaces.Workspace, mut out: Vec<Msg>)
     needs { client.inspections.Inspections } {
+    if section is .Links { g.ask_sites(space, mut out) }
     if section is .Links && g.links.request() is .Some(before) {
         let q = client.inspections.Request.Links(space.id.text.clone(), before.clone())
         out.push(.Started(.Links, client.inspections.Inspections.ask(space.machine, q)))
@@ -149,8 +175,27 @@ pub fn State.awaits_browser(s: State, answer: client.links.Answer) -> bool {
 }
 fn Gallery.on(mut g: Gallery, move m: GalleryMsg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
+        .Seen(url) => if g.site(url).is_none() {
+            g.sites.push(SiteCard { url: move url, stage: .Wanted })
+        }
+        .ReadingSite(url, id) => for card in mut g.sites {
+            if card.url == url && card.stage is .Wanted { card.stage = .Loading(id) }
+        }
+        .ReadingImage(url, id) => for card in mut g.sites {
+            if card.url == url && card.stage is .Ready(_, .Wanted) {
+                let .Ready(site, _) = std.mem.replace(mut card.stage, .Missing) else { continue }
+                card.stage = .Ready(move site, .Loading(id))
+            }
+        }
+        .Menu(url) => {
+            let menu = ui.Menu.new<Msg>()
+            menu.item("Copy Link", .Gallery(.Copy(url.clone())))
+            menu.item("Open in Default Browser", .Gallery(.Open(move url)))
+            cmds.context_menu(move menu)
+        }
         .Tip(m) => g.tips.on(move m, mut cmds) { move m => .Gallery(.Tip(move m)) }
-        .Image(event) => g.accept(move event)
+        .Image(event) => if g.awaiting_site_image(event.id) { g.accept_site_image(move event) }
+            else { g.accept(move event) }
         .Retry(file) => g.tiles.retain { tile => tile.file != file }
         .Loading(file, id) => g.tiles.push(Tile { file: move file, stage: .Loading(id) })
         .MoreMedia => g.media.advance()
@@ -180,10 +225,12 @@ fn source(file: api.AttachmentRef, machine: str) -> client.media.Source {
 enum Thumbnail { Loading(core.RequestId), Ready(kit.images.Image), Failed(str) }
 struct Tile { file: str, stage: Thumbnail }
 pub fn State.expects_image(s: State, id: core.RequestId) -> bool {
-    s.readings.gallery.tiles.any({ t => t.stage is .Loading(wanted) && wanted == id })
+    let gallery = s.readings.gallery
+    gallery.awaiting_site_image(id) || gallery.tiles.any({ t => t.stage is .Loading(wanted) && wanted == id })
 }
 pub fn State.thumbnails(s: State, space: client.workspaces.Workspace) -> Vec<Msg> needs { client.media.Library } {
     let out: Vec<Msg> = []
+    if s.section is .Links { return s.readings.gallery.site_images(space.machine) }
     if !(s.section is .Media) { return out }
     let g = s.readings.gallery
     let .Some(items) = g.media.items() else { return out }
@@ -228,6 +275,13 @@ priv fn Gallery.accept(mut g: Gallery, move event: client.media.Event) {
 }
 
 fn State.stop_images(mut s: State) {
+    for card in mut s.readings.gallery.sites {
+        if card.stage is .Ready(_, .Loading(id)) {
+            s.cancel.push(id)
+            let .Ready(site, _) = std.mem.replace(mut card.stage, .Missing) else { continue }
+            card.stage = .Ready(move site, .Wanted)
+        }
+    }
     for tile in s.readings.gallery.tiles {
         if tile.stage is .Loading(id) { s.cancel.push(id) }
     }
