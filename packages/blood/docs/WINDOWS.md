@@ -69,6 +69,7 @@ On Windows, `./b pictures` defaults to WARP and compares with `apps/client/pictu
 `UI_GPU` unset when approving. Compare the results at 100% with the Mac originals one directory up,
 then use `./b pictures --approve` on Windows. Review the PNG diff before committing. The Windows
 client job runs the comparison after the renderer test. Changed or removed pictures fail the check.
+It then keeps them as the artifact `client-pictures-windows`, so you can look at them without a PC.
 The shared picture tool lists new scenes for review.
 
 ### First full-size review
@@ -84,17 +85,18 @@ These observations cover both light and dark at 1280 × 820, or 600 × 820 for t
   Metal and wgpu also round antialiased edges differently on status dots, thin borders and shadows.
 - At this review the clients still requested system symbols. Windows uses MDL2 on both the desktop and the Server 2022 runner. The wider pane toggles, pencil,
   machine and connection marks, ellipses and the symbols below are temporary differences.
-  Recheck all pictures when the shared Codevisor artwork replaces them. Native caption buttons
+  The clients now ask for Codevisor's own icons, and `ui/windows/own_icons.inc` still draws them with those glyphs.
+  Recheck all pictures when Windows draws the outlines themselves. Native caption buttons
   belong to the live window and keep their Windows arrangement.
 
 | Scene | Findings in light and dark |
 | --- | --- |
 | New chat | The prompt stays centered. The compose symbol and letter shapes differ. |
 | Tabs | Chat, terminal and globe outlines differ. The selected title truncates at the same places and the inspector lines up. |
-| Split | Grid, new chat, terminal, browser and change symbols differ. Waiting for the simulated frame to finish fixed the offset focus outline. |
+| Split | New tab, new chat, terminal, browser and change symbols differ. Waiting for the simulated frame to finish fixed the offset focus outline. |
 | Drawer | Waiting also removed a three-point overshoot and soft text. Both drawers end at 270. The exposed Terminal tab starts farther left and the browser title has more room on Windows. The Mac reserves 90 points for traffic lights. Headless Windows has no caption buttons, so it no longer reserves 138 points on the right. |
 | Review | Code braces, file, eye, disclosure, expansion and diff controls use different glyphs. The line numbers, colored rows, word highlights and last visible line align. |
-| Files | Search, upload, folder, image and document symbols differ. The manifest has a dot in place of the list symbol. Search, tree rows and status letters align. |
+| Files | Search, upload, folder, image and document symbols differ. Search, tree rows and status letters align. |
 | Editor | Braces replace angle brackets in the breadcrumb. The gutter, indentation, current row and code columns align. |
 | Palette | Search glyph and shadow edges differ. Ctrl, Shift and Alt labels take more room than Mac key symbols and describe the actual Windows bindings. The right edge, caret and selection align. |
 

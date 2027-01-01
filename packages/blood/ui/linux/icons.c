@@ -8,6 +8,7 @@
 #include "../ui_icons.h"
 #include "../mac/ui_outlines.h"
 #include "../outline_fit.h"
+#include "../outline_scale.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,10 +21,7 @@
 #define ICON_BITS   12u
 #define ICON_CAP    (1u << ICON_BITS)
 #define ICON_MAX_PX 512u
-// See outlines_mac.inc.
-#define OUTLINE_SCALE 1.276
-static const double outline_weights[9] = { -0.1816, 0.0164, 0.1684, 0.3692, 0.6614, 0.9206, -0.478, -0.8682, -1.0679 };
-// How wide the strokes of a stand-in are, in point sizes, in the same order.
+// How wide the strokes of a stand-in are, in point sizes, in the order of the weights in outline_scale.h.
 #define STAND_IN_SIZE 0.87 // Lucide fills its box, and SF Symbols leave room around.
 static const double stroke_widths[9] = { 0.1, 0.115, 0.13, 0.15, 0.17, 0.19, 0.08, 0.06, 0.045 };
 
@@ -210,8 +208,8 @@ static void lay(uint8_t *px, Ink ink, float a) {
     for (int i = 0; i < 4; i++) px[i] = (uint8_t)lroundf(fminf(255.0f, c[i] * 255.0f + (float)px[i] * (1.0f - a)));
 }
 
-// Where the reading of an outline is, one layer after the other.
-typedef struct { const char *command; const float *at, *step; } Cursor;
+// Where the reading of an outline is, one layer after the other. `number` counts the x and y of its points.
+typedef struct { const char *command; size_t number; } Cursor;
 
 // How the units of an outline lie on the bitmap: `s` pixels to one, and its middle at x and y from the bottom left.
 typedef struct { double s, x, y, fit; const OutlineMoves *across, *down; } Place;
@@ -222,22 +220,23 @@ static double outline_snap(double px) { return round(px * 256.0) / 256.0; }
 static void read_layer(const UiOutline *k, Cursor *from, double weight, Place at, Shape *shape, double box[4]) {
     const double middle_x = k->view_box[0] + (k->view_box[2] + k->width_step * weight) / 2.0;
     const double middle_y = k->view_box[1] + k->view_box[3] / 2.0;
-    const float *a = from->at, *d = from->step;
+    const bool has_steps = ui_outline_has_steps(k);
+    size_t number = from->number;
     const char *c = from->command;
     double px[2] = { 0, 0 };
     for (; *c && *c != '|'; c++) {
         double p[3][2] = { 0 };
         int n = *c == 'C' ? 3 : *c == 'Z' ? 0 : 1;
-        for (int i = 0; i < n; i++, a += 2) {
-            double x = a[0], y = a[1];
-            if (d) { x += d[0] * weight; y += d[1] * weight; d += 2; }
+        for (int i = 0; i < n; i++, number += 2) {
+            double x = ui_outline_at(k, number), y = ui_outline_at(k, number + 1);
+            if (has_steps) { x += ui_outline_step(k, number) * weight; y += ui_outline_step(k, number + 1) * weight; }
             p[i][0] = (x - middle_x) * at.s;
             p[i][1] = (middle_y - y) * at.s;
             if (at.across) {
                 p[i][0] = outline_moved(*at.across, at.x + p[i][0]) - at.x;
                 p[i][1] = -outline_moved(*at.down, -at.y - p[i][1]) - at.y;
             }
-            if (k->step) { p[i][0] = outline_snap(p[i][0]); p[i][1] = outline_snap(p[i][1]); }
+            if (has_steps) { p[i][0] = outline_snap(p[i][0]); p[i][1] = outline_snap(p[i][1]); }
         }
         if (box) {
             for (int i = 0; i < (n == 3 ? 16 : n); i++) {
@@ -258,7 +257,7 @@ static void read_layer(const UiOutline *k, Cursor *from, double weight, Place at
         }
     }
     if (shape) shape_end(shape);
-    *from = (Cursor){ *c ? c + 1 : c, a, d };
+    *from = (Cursor){ *c ? c + 1 : c, number };
 }
 
 // Lays the cover over the bitmap in the colors of layer `at`. `grown` is how many pixels a unit of its fades is.
@@ -286,19 +285,19 @@ static void lay_layer(UiIcons *c, const UiOutline *k, uint8_t at, bool colored, 
 }
 
 // From here up, an edge between two pixels is no longer worth moving a stroke for.
-#define OUTLINE_SNUG_UP_TO 16.0
+#define OUTLINE_SNUG_UP_TO 17.0
 
 // Where the edges of the symbol go so that they lie on whole pixels, as outline_snug_mac.inc has it. False if they stay.
 static bool snug_moves(const UiOutline *k, double weight, Place at, double px, OutlineMoves *across, OutlineMoves *down) {
-    if (!k->snaps_to_pixels || !k->step || at.fit != 1.0 || px > OUTLINE_SNUG_UP_TO) return false;
+    if (!k->snaps_to_pixels || !ui_outline_has_steps(k) || at.fit != 1.0 || px > OUTLINE_SNUG_UP_TO) return false;
     size_t count = 0;
     for (const char *c = k->commands; *c; c++) count += *c == 'C' ? 3 : *c == 'M' || *c == 'L' ? 1 : 0;
     OutlinePoint *points = calloc(count, sizeof *points);
     if (!points) return false;
     const double middle_x = k->view_box[0] + (k->view_box[2] + k->width_step * weight) / 2.0, middle_y = k->view_box[1] + k->view_box[3] / 2.0;
     for (size_t i = 0; i < count; i++) {
-        points[i].x = at.x + (k->at[i * 2] + k->step[i * 2] * weight - middle_x) * at.s;
-        points[i].y = (k->at[i * 2 + 1] + k->step[i * 2 + 1] * weight - middle_y) * at.s - at.y;
+        points[i].x = at.x + (ui_outline_at(k, i * 2) + ui_outline_step(k, i * 2) * weight - middle_x) * at.s;
+        points[i].y = (ui_outline_at(k, i * 2 + 1) + ui_outline_step(k, i * 2 + 1) * weight - middle_y) * at.s - at.y;
     }
     // Half more than a letter of the same size and weight has.
     const double widest = 1.5 * px * (0.1038 + 0.1054 * weight);
@@ -308,9 +307,9 @@ static bool snug_moves(const UiOutline *k, double weight, Place at, double px, O
     return true;
 }
 
-static void draw_outline(UiIcons *c, const UiOutline *k, uint8_t weight, bool colored, double px, uint8_t *out, uint32_t w, uint32_t h) {
-    const bool on_grid = k->layers && (!k->step || k->along > 0.0f);
-    double heavy = on_grid ? k->along : outline_weights[weight < 9u ? weight : 0u];
+static void draw_outline(UiIcons *c, const UiOutline *k, double heavy, bool colored, double px, uint8_t *out, uint32_t w, uint32_t h) {
+    const bool on_grid = k->layers && (!ui_outline_has_steps(k) || k->along > 0.0f);
+    if (on_grid) heavy = k->along;
     double s = on_grid ? px * 16.0 / 13.0 / k->view_box[3] : px * OUTLINE_SCALE / 100.0;
     Place place = { .s = s, .fit = 1.0 };
     double grown;
@@ -322,7 +321,7 @@ static void draw_outline(UiIcons *c, const UiOutline *k, uint8_t weight, bool co
         place.y = round((h - k->view_box[3] * s) / 2.0) + k->view_box[3] * s / 2.0;
     } else {
         double box[4] = { 1e9, 1e9, -1e9, -1e9 };
-        Cursor from = { k->commands, k->at, k->step };
+        Cursor from = { k->commands, 0 };
         while (*from.command) read_layer(k, &from, heavy, place, NULL, box);
         double fit = fmin(1.0, fmin(w / fmax(box[2] - box[0], 0.01), h / fmax(box[3] - box[1], 0.01)));
         place.fit = fit;
@@ -333,7 +332,7 @@ static void draw_outline(UiIcons *c, const UiOutline *k, uint8_t weight, bool co
         if (snug_moves(k, heavy, place, px, &across, &down)) { place.across = &across; place.down = &down; }
         grown = s * (1.0 + k->width_step * heavy / k->view_box[2]);
     }
-    Cursor from = { k->commands, k->at, k->step };
+    Cursor from = { k->commands, 0 };
     for (uint8_t at = 0; *from.command; at++) {
         Shape shape = { .c = c };
         read_layer(k, &from, heavy, place, &shape, NULL);
@@ -443,20 +442,18 @@ static uint64_t hash_bytes(uint64_t h, const void *bytes, size_t len) {
 static bool is_picture(uint8_t kind, const uint8_t *name) { return kind == UI_ICON_EMOJI || (name[0] & 0x80u) != 0u; }
 static bool is_multicolor(uint8_t weight) { return (weight & UI_ICON_MULTICOLOR) != 0u && (weight & 0x0Fu) != UI_ICON_ULTRALIGHT; }
 
-// SF Symbols at the medium scale are the size that is asked for, and the other two go with it by these.
-static double symbol_scale(uint16_t size) { return size & UI_ICON_LARGE ? 1.29 : size & UI_ICON_SMALL ? 0.79 : 1.0; }
-
 static bool draw_icon(UiIcons *c, float scale, uint8_t kind, uint8_t weight, uint16_t size, uint32_t w, uint32_t h, const uint8_t *name, uint32_t len) {
     const double points = (size & 0x1FFFu) / 64.0, px = points > 0.0 ? points * scale : h * 0.82;
     const uint8_t thick = (weight & 0x0Fu) == UI_ICON_ULTRALIGHT ? 8u : (weight & UI_ICON_WEIGHT_MASK);
     const UiOutline *outline = kind == UI_ICON_SYMBOL ? outline_for(name, len, px / scale) : NULL;
+    const OutlineScale by = outline_scale(size & UI_ICON_LARGE, size & UI_ICON_SMALL);
     if (outline) {
-        draw_outline(c, outline, thick, is_multicolor(weight), px, c->canvas, w, h);
+        draw_outline(c, outline, outline_weight(thick) + by.weight, is_multicolor(weight), px * by.size, c->canvas, w, h);
         return true;
     }
     const bool folder = kind == UI_ICON_FILE && ui_icon_is_folder(name, len);
     const UiSymbol *symbol = kind != UI_ICON_FILE ? symbol_named(name, len) : folder ? symbol_named((const uint8_t *)"folder", 6u) : symbol_named((const uint8_t *)"doc", 3u);
-    if (symbol) draw_symbol(c, symbol, thick, px * symbol_scale(size), c->canvas, w, h);
+    if (symbol) draw_symbol(c, symbol, thick, px * by.size, c->canvas, w, h);
     else if (getenv("UI_TRACE_ICONS")) fprintf(stderr, "ui icons: there is no %.*s\n", (int)len, (const char *)name);
     return symbol != NULL;
 }

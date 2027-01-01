@@ -274,6 +274,15 @@ const light: Icon = {
   filled: (pen) => [primary("sun", pen.solid(circle(8, 8, 3))), secondary("rays", rays(pen))]
 }
 
+const appearance: Icon = {
+  name: "appearance",
+  title: "Light and dark",
+  outlined: (pen) => [
+    primary("frame", pen.ring(circle(8, 8, 6))),
+    secondary("half", pen.plain([...arc(8, 8, 3.4, 90, 270), at(8, 4.6)]))
+  ]
+}
+
 const TIP = { ahead: 3.54, aside: 5.26, r: 0.5 }
 const moon = moved(
   rotated(
@@ -324,6 +333,7 @@ export const things: ReadonlyArray<Icon> = [
   holding("location", "Location", pinShape, (pen) => pen.dot(8, 6.7, 1.5)),
   light,
   shape("dark", "Dark", moon),
+  appearance,
   holding("step-1", "First step", disc, numeral(one)),
   holding("step-2", "Second step", disc, numeral(two)),
   update

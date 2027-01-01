@@ -17,15 +17,16 @@ Every shape is drawn from its own geometry. Other sets are only for comparing qu
 
 ## How it works
 
-`symbols/` holds the drawings. A drawing lists lines and polygons whose corners have radii, for a pen of any width. The pen makes outlines that are linear in the weight, so all weights have the same commands. An icon has layers with names. A layer is primary or secondary, for a quiet tone, and can move on its own.
+`symbols/` holds the drawings. A drawing lists lines and polygons whose corners have radii, for a pen of any width. The pen makes outlines that are linear in the weight, so all weights have the same commands. An icon has layers with names. A layer is primary or secondary, and can move on its own.
 
-The pen has five ways to draw:
+The pen has six ways to draw:
 
 - `line` and `ring` are strokes. Their places are the middle of the stroke, so they stay when the weight grows.
 - `solid` fills a polygon and is as large as the `ring` around it.
 - `mass` fills a polygon that already has its outer size at Regular, and grows with the weight as a ring does.
 - `plain` fills a polygon that is the same at every weight.
 - `dot` is an eye.
+- `bead` is a dot in a row of them. Its sides are just straight enough to go onto whole pixels, so that all of a row look the same on a normal screen.
 
 `curve` and `loop` in `source/curve.ts` give the pen a bent line through points: `via` passes smoothly, `tip` ends in a sharp point. Keep the points beside a tip at least one unit away from it.
 
@@ -35,7 +36,7 @@ The pen has five ways to draw:
 
 Icons that change into each other are drawn together, so that a client can turn one into the other by mixing their points. `turnsFrom` says what an icon turns from. Both drawings have the same layers and the same commands.
 
-Some pairs match as they are, such as `sidebar` and `sidebar-closed`, `add` and `close`, or `play` and `stop`. Others get something on top: a slash, or a badge in a corner. `symbols/states.ts` draws them. The slash cuts a channel out of what lies below, and the badge a corner, so that strokes end square beside it. Both need more points than the icon alone. So such an icon has a second drawing that looks like the icon it turns from and has the points of the state. A client starts there: to turn the microphone off, it mixes `codevisor.microphone-off.from` with `codevisor.microphone-off`.
+Some pairs match as they are, such as `sidebar` and `sidebar-closed`, `add` and `close`, or `play` and `stop`. Others get something on top: a slash, or a badge in a corner. `symbols/states.ts` draws them. The slash cuts a channel out of what lies below, and the badge a corner, so that strokes end square beside it. Both need more points than the icon alone. So such an icon has a second drawing that looks like the icon it turns from and has the points of the state. A client would start there: to turn the microphone off, it mixes `microphone-off.from` with `microphone-off`. The Blood package leaves these drawings out until something moves.
 
 `source/cut.ts` cuts the finished outline. A cut can meet a corner at one weight and miss it at another. `source/align.ts` then adds points without length, so that all weights still have the same commands.
 
@@ -49,14 +50,18 @@ An icon that has to be calm at 11 points can be too simple when it is large. The
 
 ## What it writes
 
-`node design/icons/build.ts` writes to `design/icons/generated`:
+`node design/icons/build.ts` writes the Blood package `packages/blood/codevisor_icons`, which is committed:
 
-- `codevisor_icons.c`: outlines for the Blood renderer, by names such as `codevisor.archive`, `codevisor.archive.fill`, `codevisor.archive.quiet`, `codevisor.subagents.large` and `codevisor.pin-off.from`.
+- `codevisor_icons.c`: outlines for the renderer, by names such as `codevisor.archive`, `codevisor.archive.fill` and `codevisor.subagents.large`.
+- `catalog.blood`: an enum with every icon.
+
+The rest goes to `design/icons/generated`, which Git ignores:
+
 - `CodevisorIcons.ttf`: a variable font from weight 400 to 600, with `CodevisorIcons.json`, which says the code of each name.
 - `CodevisorIcons.xcassets`: symbol sets for the iPhone app. Xcode mixes three drawings of each symbol in steps of its own. Their strokes in `symbolset.ts` come from measuring what it draws, so that Regular, Medium and Semibold get the strokes above. Heavier and lighter weights work, but nobody has drawn for them.
 - `svg/`: one file for each icon, variant and weight.
 
-`source/fit.ts` fits a finished outline to the pixels of a normal screen at 11 to 16 points. The pictures below show it. No client uses it yet: a renderer would run it when it draws at a scale of 1.
+`source/fit.ts` fits a finished outline to the pixels of a normal screen at 11 to 16 points. The pictures below show it. `packages/blood/ui/outline_fit.h` does the same in the Blood client.
 
 ## Names
 

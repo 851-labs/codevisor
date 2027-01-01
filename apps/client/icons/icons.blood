@@ -1,6 +1,6 @@
-/// The icons by what they mean, and the one place that says how each is drawn. Another set of icons is another
-/// `Icon.symbol`, and no screen changes for it. The kit draws the arrows and crosses of its own controls from
-/// `kit.Symbol`, whose `info` is the same place for those.
+/// The icons by what they mean, and the one place that says how each is drawn, from `codevisor_icons`. Another drawing
+/// is another line in `Icon.drawing`, and no screen changes for it. The kit draws the arrows and crosses of its own
+/// controls from `kit.Symbol`, whose `info` is the same place for those.
 namespace client.icons
 
 @derive(Copy, Eq, Show, std.Variants) pub enum Icon {
@@ -8,33 +8,42 @@ namespace client.icons
     Laptop, Desktop, Server, Sandbox
     EmptyTab, Chat, Terminal, Browser, File, Changes
     Project, Working, Disconnected
-    ChangedFiles, SplitDiff, UnifiedDiff, NextChange, PreviousChange, Viewed, Unviewed, Expand, Collapse, Upload
+    ChangedFiles, SplitDiff, UnifiedDiff, NextChange, PreviousChange, Viewed, Unviewed, Expand, Collapse
+    ShowUnchanged, Upload
     Code, Image, Scope, Comment, Function, Dismiss, Send, Stop, Failed
     PreviousItem, NextItem, Markup, UndoMark, RedoMark, CopyOriginal, Download
     Done, Warning, Again, Remove, Add, PlaySound
     /// The pages of the settings.
     General, Appearance, Notifications, Shortcuts, Plugins, Skills, Developer
 }
+/// Every icon is drawn on a square of this size, so that icons in a column share one middle.
+priv const ICON_SIDE: f32 = 16.0
+
 pub fn Icon.symbol(i: Icon) -> kit.Symbol {
+    let name = i.drawing().symbol_name()
+    .Custom { name: if i.is_solid() { "$name.fill" } else { name }, width: ICON_SIDE }
+}
+/// Those that color a few words stand on a solid shape, because a thin line shows too little of the color. Stop is the
+/// square that every player has.
+priv fn Icon.is_solid(i: Icon) -> bool { i == .Done || i == .Warning || i == .Stop }
+priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
     match i {
-        .PreviousItem => .ChevronBackward, .NextItem => .ChevronForward, .Markup => .Pencil
-        .UndoMark => .ArrowCounterclockwise, .RedoMark => .ArrowClockwise, .CopyOriginal => .DocOnDoc
-        .Download => .ArrowDownToLine
-        .NewChat => .SquareAndPencil, .Search => .Magnifyingglass, .ShowSidebar => .SidebarLeft
-        .ShowInspector => .SidebarRight, .NewTab => .Plus
-        .Laptop => .Laptopcomputer, .Desktop => .Macmini, .Server => .ServerRack, .Sandbox => .Shippingbox
-        .EmptyTab => .SquareGrid2x2, .Chat => .BubbleLeft, .Terminal => .Terminal, .Browser => .Globe, .File => .Doc
-        .Changes => .PlusForwardslashMinus
-        .ChangedFiles => .ListBullet, .SplitDiff => .RectangleSplit2x1, .UnifiedDiff => .ListBulletRectangle
-        .NextChange => .ArrowDown, .PreviousChange => .ArrowUp, .Viewed => .CheckmarkCircleFill, .Unviewed => .Eye
-        .Expand => .ChevronRight, .Collapse => .ChevronDown, .Upload => .TrayAndArrowUp, .Scope => .ArrowTriangleBranch
-        .Code => .ChevronLeftForwardslashChevronRight, .Image => .Photo, .Comment => .BubbleLeft
-        .Function => .Curlybraces, .Dismiss => .Xmark, .Send => .ArrowUp, .Stop => .StopFill
-        .Project => .Folder, .Working => .Ellipsis, .Disconnected | .Failed => .ExclamationmarkTriangle
-        .Done => .CheckmarkCircleFill, .Warning => .ExclamationmarkTriangleFill, .Again => .ArrowClockwise
-        .Remove => .Trash, .Add => .Plus, .PlaySound => .PlayFill
-        .General => .Gearshape, .Appearance => .CircleLefthalfFilled, .Notifications => .SpeakerWave2
-        .Shortcuts => .Keyboard, .Plugins => .Shippingbox, .Skills => .ListBulletRectangle, .Developer => .Wrench
+        .NewChat => .NewChat, .Search => .Search, .ShowSidebar => .Sidebar, .ShowInspector => .Inspector
+        .NewTab => .Add
+        .Laptop => .Laptop, .Desktop => .Desktop, .Server => .Server, .Sandbox => .Sandbox
+        .EmptyTab => .TabEmpty, .Chat => .Chat, .Terminal => .Terminal, .Browser => .Web, .File => .File
+        .Changes => .Changes
+        .Project => .Folder, .Working => .More, .Disconnected => .Disconnected
+        .ChangedFiles => .List, .SplitDiff => .Split, .UnifiedDiff => .Unified
+        .NextChange => .MoveDown, .PreviousChange => .MoveUp, .Viewed => .Complete, .Unviewed => .Preview
+        .Expand => .Forward, .Collapse => .Unfold, .ShowUnchanged => .ShowBetween, .Upload => .Upload, .Scope => .Branch
+        .Code => .Code, .Image => .Image, .Comment => .Chat, .Function => .Function, .Dismiss => .Close
+        .Send => .Send, .Stop => .Stop, .Failed => .Alert
+        .PreviousItem => .Back, .NextItem => .Forward, .Markup => .Edit, .UndoMark => .Undo, .RedoMark => .Redo
+        .CopyOriginal => .Copy, .Download => .Download
+        .Done => .Complete, .Warning => .Alert, .Again => .Reload, .Remove => .Delete, .Add => .Add, .PlaySound => .Play
+        .General => .Settings, .Appearance => .Appearance, .Notifications => .Notifications, .Shortcuts => .Keyboard
+        .Plugins => .Plugin, .Skills => .Skills, .Developer => .Tools
     }
 }
 pub fn for_machine(kind: client.workspaces.MachineKind) -> Icon {

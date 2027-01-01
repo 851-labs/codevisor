@@ -74,7 +74,7 @@ The kinds of packages, and who may use whom: `packages/blood/docs/STRUCTURE.md`.
 - **`State`, `Msg`, `Out`, `on`, `draw`.** Only `on` changes the state. `draw` reads it, and does no work that `on` could have done once.
 - **Everything outside goes through a service:** the server, files, processes, the clock. `on` asks and never waits, and the answer comes back as a message. The live layer is given in `main.blood`, the mock is in `samples`. What goes to a server goes through `client.calls`: see "Asking a server" in `packages/blood/docs/SERVICES.md`, and copy `calls/calls_tests.blood`.
 - **Platform code has its own files.** Native code is in a folder called `mac`, `linux` or `windows` of a package that wraps just that one thing, behind a service. Nothing else asks which platform it is on.
-- **Icons by meaning.** `icons.Icon.Terminal.symbol()`, never `kit.Symbol.…`. The whole set will be switched there.
+- **Icons by meaning.** `icons.Icon.Terminal.symbol()`, never `kit.Symbol.…`. `Icon.drawing` there says which drawing of `design/icons` each has.
 - **Look and controls come from `packages/blood/kit`.** Colors, sizes and springs are its tokens. A control that two parts need goes there.
 - **Every control has a name** for screen readers, works with the keyboard, and is told by the same name in tests. [docs/KEYBOARD.md](docs/KEYBOARD.md) says where the keyboard is, what each key does, and the few lines that a pane needs for it.
 

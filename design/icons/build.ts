@@ -1,7 +1,7 @@
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
-import { bloodTable } from "./source/exports/blood.ts"
+import { bloodCatalog, bloodTable } from "./source/exports/blood.ts"
 import { font } from "./source/exports/font.ts"
 import { mastersOf } from "./source/exports/master.ts"
 import { svg } from "./source/exports/svg.ts"
@@ -10,6 +10,7 @@ import { STROKES, WEIGHTS } from "./source/render.ts"
 import { icons } from "./symbols/index.ts"
 
 const generated = join(import.meta.dirname, "generated")
+const bloodPackage = join(import.meta.dirname, "../../packages/blood/codevisor_icons/generated")
 
 const write = async (path: string, content: string | Uint8Array): Promise<void> => {
   const file = join(generated, path)
@@ -18,7 +19,8 @@ const write = async (path: string, content: string | Uint8Array): Promise<void> 
 }
 
 await rm(generated, { recursive: true, force: true })
-await write("codevisor_icons.c", bloodTable(icons))
+await writeFile(join(bloodPackage, "codevisor_icons.c"), bloodTable(icons))
+await writeFile(join(bloodPackage, "catalog.blood"), bloodCatalog(icons))
 
 const { file, codes } = font(icons)
 await write("CodevisorIcons.ttf", file)

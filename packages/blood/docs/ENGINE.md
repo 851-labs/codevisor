@@ -28,8 +28,9 @@ Besides the paths, which `./b upstream` takes care of. Say here what and why.
 - `ui/mac/glass_mac.inc` puts `packages/blood/THIRD_PARTY_NOTICES.md` into the program. Miso has that file one folder higher.
 - `dev_tools/film.*` is ours, and `drive.blood` and `tools.blood` know its two requests: `./b drive film`.
 - `dev_tools/tools.blood` has a name of ours for the clipboard type that nothing pastes.
-- `ui/outline_fit.h` and `ui/mac/outline_snug_mac.inc` are ours: they move the strokes of an outline onto whole pixels where 16 or fewer make a point size, so that our icons are sharp on a normal screen. An outline asks for it with `UiOutline.snaps_to_pixels`, the last field. `outline_path` in `ui/mac/outlines_mac.inc` moves its points with it.
-- `outline_for` in `ui/mac/outlines_mac.inc` takes the outline `NAME.large` from 20 points on, if there is one. `ui/mac/metal_mac.m` asks it instead of `outline_named`, with the size.
+- `ui/outline_fit.h` and `ui/mac/outline_snug_mac.inc` are ours: they move the strokes of an outline onto whole pixels where 17 or fewer make a point size, so that our icons are sharp on a normal screen. An outline asks for it with `UiOutline.snaps_to_pixels`, the last field. `outline_path` in `ui/mac/outlines_mac.inc` moves its points with it.
+- `outline_for` in `ui/mac/outlines_mac.inc` takes the outline `NAME.large` from 20 points on, if there is one. `ui/mac/metal_mac.m` asks it instead of `outline_named`, with the size. `outline_scale` in `ui/outline_scale.h` makes an outline larger or smaller for `SYMBOL_LARGE` and `SYMBOL_SMALL`, and its strokes lighter or heavier, as AppKit does with its symbols. Linux takes the same numbers.
+- `UiOutline.at_tenths` and `step_tenths` hold the points of an outline in half the room, for a whole set of icons.
 
 ## Tests
 
@@ -127,7 +128,7 @@ C, in `packages/blood/ui/mac`. An `.inc` is a part of `shell_mac.m`, `metal_mac.
 | `look_mac.inc` | reads the system for `look.blood` |
 | `menu_mac.inc` | AppKit's menus, alerts and panels, for `menu_host.blood` |
 | `offers_mac.inc`, `offers_mac.h` | tables that packages bring along, such as symbols and painters, found without code that runs at the start |
-| `outlines_mac.inc`, `ui_outlines.h` | symbols that a package brings along as outlines, in one or more layers that can have colors or a lighter tone of their own; `packages/blood/brand`, `packages/blood/pierre_icons` and `packages/blood/material_icons` do |
+| `outlines_mac.inc`, `ui_outlines.h` | symbols that a package brings along as outlines, in one or more layers that can have colors or a lighter tone of their own; `packages/blood/codevisor_icons` does |
 | `pictures_mac.inc`, `ui_pictures.h` | paints and keeps the pictures of `picture.blood`; programs offer painters |
 | `picture_sources_mac.inc` | the pictures that a program makes in its own time, such as thumbnails |
 | `place_mac.inc` | puts a window where the last one of its kind was |

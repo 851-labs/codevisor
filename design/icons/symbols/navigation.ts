@@ -1,3 +1,4 @@
+import { centered } from "../source/center.ts"
 import type { Icon } from "../source/icon.ts"
 import { REGULAR_STROKE, cut, primary, secondary } from "../source/pen.ts"
 import type { Pen, Shape } from "../source/pen.ts"
@@ -20,12 +21,12 @@ import { DETAIL, crossed } from "./shared.ts"
 const pencil = moved(
   rotated(
     [
-      at(7.05, -0.6, 0.38),
-      at(8.95, -0.6, 0.38),
-      at(8.95, 7.6, 0.38),
+      at(7.15, -0.6, 0.36),
+      at(8.85, -0.6, 0.36),
+      at(8.85, 7.6, 0.36),
       at(8.3, 9.6, 0.25),
       at(7.7, 9.6, 0.25),
-      at(7.05, 7.6, 0.38)
+      at(7.15, 7.6, 0.36)
     ],
     45
   ),
@@ -56,7 +57,7 @@ const openBubble = (): Corner[] => {
   ]
 }
 
-export const newChat: Icon = {
+export const newChat = centered({
   name: "new-chat",
   title: "New chat",
   outlined: (pen) => [
@@ -70,10 +71,10 @@ export const newChat: Icon = {
     primary("bubble", pen.mass(openBubble())),
     secondary("pencil", pen.plain(pencil))
   ]
-}
+})
 
 const LENS = { width: 1.05 }
-export const search: Icon = {
+const lens: Icon = {
   name: "search",
   title: "Search",
   outlined: (pen) => [
@@ -81,6 +82,7 @@ export const search: Icon = {
     secondary("handle", pen.line([at(10.6, 10.6), at(14.25, 14.25)], { width: 1.25 }))
   ]
 }
+export const search = centered(lens)
 
 const TEETH = 8
 const TIP = { far: 6.2, half: 9.5 }
@@ -166,11 +168,12 @@ export const web: Icon = {
   }
 }
 
-const zoom = (name: string, title: string, sign: (pen: Pen) => Shape[]): Icon => ({
-  name,
-  title,
-  outlined: (pen) => [...search.outlined(pen), secondary("sign", sign(pen))]
-})
+const zoom = (name: string, title: string, sign: (pen: Pen) => Shape[]): Icon =>
+  centered({
+    name,
+    title,
+    outlined: (pen) => [...lens.outlined(pen), secondary("sign", sign(pen))]
+  })
 const minus = (pen: Pen): Shape[] => pen.line([at(4.6, 6.9), at(9.2, 6.9)], { width: DETAIL })
 
 export const navigation: ReadonlyArray<Icon> = [

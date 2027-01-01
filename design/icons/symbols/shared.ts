@@ -46,6 +46,8 @@ export interface Arrow {
   readonly reach: number
 }
 
+export const FREE_ARROW: Arrow = { x: 8, tip: 2.9, end: 13.6, reach: 4.4 }
+
 export const arrowUp = (pen: Pen, { x, tip, end, reach }: Arrow): Shape[] => {
   const h = pen.stroke / 2
   const slant = h * Math.SQRT2
