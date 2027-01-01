@@ -1,12 +1,12 @@
 namespace client.sandbox_setup
 
 /// Only an unclaimed preparation can be replaced when a picker changes.
-pub enum Intent { Open, Send(str), Stage(client.sandboxes.Target), Claim(str) }
+pub enum Intent { Open, Send(str), Stage(client.sandboxes.Target), Claim(api.SandboxAgentStart) }
 pub enum Run {
     Idle
     Preparing(client.sandboxes.Target, core.RequestId, client.sandboxes.Stage)
     Staged(client.sandboxes.Target, str)
-    Claiming(core.RequestId, client.sandboxes.Stage, str)
+    Claiming(core.RequestId, client.sandboxes.Stage, api.SandboxAgentStart)
     Starting(core.RequestId, client.sandboxes.Stage)
     Interrupted(str, client.sandboxes.Problem, Intent)
     Ready(str, client.sandboxes.Workspace)
@@ -14,7 +14,7 @@ pub enum Run {
     Resuming(core.RequestId, client.sandboxes.Stage, Intent)
 }
 pub enum Msg {
-    Prepare(client.sandboxes.Target), Cancel, Send(client.sandboxes.Target, str)
+    Prepare(client.sandboxes.Target), Cancel, Send(client.sandboxes.Target, api.SandboxAgentStart)
     Wake, Retry, Event(client.sandboxes.Event)
 }
 pub enum Out { Open(client.sandboxes.Workspace), Deliver(str), ChooseProfile, Restore(str) }
@@ -36,18 +36,18 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> needs { client.sandb
         .Wake => if s.run is .Paused(box) {
             s.run = .Resuming(client.sandboxes.Sandboxes.ask(.Wake(box.clone())), .Connect, .Open)
         }
-        .Send(target, text) => {
+        .Send(target, agent) => {
             if s.run is .Paused(box) {
-                s.run = .Resuming(client.sandboxes.Sandboxes.ask(.Wake(box.clone())), .Connect, .Send(move text))
-            } else if s.run is .Ready(_, _) { return .Some(.Deliver(move text)) }
+                s.run = .Resuming(client.sandboxes.Sandboxes.ask(.Wake(box.clone())), .Connect, .Send(move agent.prompt))
+            } else if s.run is .Ready(_, _) { return .Some(.Deliver(move agent.prompt)) }
             else if s.run is .Staged(old, box) && old == target {
-                s.run = .Starting(client.sandboxes.Sandboxes.ask(.Claim(box.clone(), move text)), .Claim)
+                s.run = .Starting(client.sandboxes.Sandboxes.ask(.Claim(box.clone(), move agent)), .Claim)
             } else if s.run is .Preparing(old, request, stage) && old == target {
-                s.run = .Claiming(request, stage, move text)
+                s.run = .Claiming(request, stage, move agent)
             } else if s.run is .Interrupted(box, problem, .Stage(old)) && old == target {
-                s.run = .Interrupted(box.clone(), problem, .Claim(move text))
+                s.run = .Interrupted(box.clone(), problem, .Claim(move agent))
             } else if s.abandon() {
-                s.run = .Starting(client.sandboxes.Sandboxes.ask(.Start(move target, move text)), .Availability)
+                s.run = .Starting(client.sandboxes.Sandboxes.ask(.Start(move target, move agent)), .Availability)
             }
         }
         .Retry => if s.run is .Interrupted(box, problem, intent) {
@@ -96,8 +96,8 @@ priv fn State.hear(mut s: State, move e: client.sandboxes.Event) -> Option<Out> 
             if s.run is .Preparing(target, _, _) | .Resuming(_, _, .Stage(target)) {
                 s.run = .Staged(target.clone(), move box)
             }
-            else if s.run is .Claiming(_, _, text) | .Resuming(_, _, .Claim(text)) {
-                s.run = .Starting(client.sandboxes.Sandboxes.ask(.Claim(move box, text.clone())), .Claim)
+            else if s.run is .Claiming(_, _, agent) | .Resuming(_, _, .Claim(agent)) {
+                s.run = .Starting(client.sandboxes.Sandboxes.ask(.Claim(move box, agent.clone())), .Claim)
             }
         }
         .Ready(box, space) => {
@@ -110,7 +110,7 @@ priv fn State.hear(mut s: State, move e: client.sandboxes.Event) -> Option<Out> 
         .Failed(box, problem) => {
             let intent: Intent = match s.run {
                 .Preparing(target, _, _) => .Stage(target.clone())
-                .Claiming(_, _, text) => .Claim(text.clone())
+                .Claiming(_, _, agent) => .Claim(agent.clone())
                 .Resuming(_, _, intent) => intent.clone()
                 .Idle | .Staged(_, _) | .Starting(_, _) | .Interrupted(_, _, _) | .Ready(_, _) | .Paused(_) => .Open
             }

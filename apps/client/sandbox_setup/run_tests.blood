@@ -1,5 +1,8 @@
 namespace client.sandbox_setup
 
+priv fn agent(words: str) -> api.SandboxAgentStart {
+    api.SandboxAgentStart { title: words.clone(), prompt: words.clone(), harness: "Sample", model: .Some("Small") }
+}
 priv fn target(profile: str) -> client.sandboxes.Target {
     client.sandboxes.Target { host: "orchard", profile: profile.clone(), project: "ledger", channel: .Stable }
 }
@@ -21,8 +24,8 @@ test "sending during prepare claims the same sandbox exactly once" {
         let s = State.new()
         let _ = s.on(.Prepare(target("small")))
         let _ = s.on(.Prepare(target("small")))
-        let _ = s.on(.Send(target("small"), "Hello"))
-        let _ = s.on(.Send(target("small"), "Again"))
+        let _ = s.on(.Send(target("small"), agent("Hello")))
+        let _ = s.on(.Send(target("small"), agent("Again")))
         assert drain_sandbox(mut s).is_empty()
         assert s.run is .Starting(_, .Claim)
         assert drain_sandbox(mut s).len() == 1
@@ -47,7 +50,7 @@ test "a double retry after clone failure or uncertain delivery reuses the alloca
     for profile in ["clone", "lost", "timeout", "stopped", "disconnected"] {
         provide { client.samples.Everything } {
             let s = State.new()
-            let _ = s.on(.Send(target(profile), "Hello"))
+            let _ = s.on(.Send(target(profile), agent("Hello")))
             let _ = drain_sandbox(mut s)
             assert s.run is .Interrupted(_, _, _)
             let _ = s.on(.Retry)
@@ -60,7 +63,7 @@ test "a double retry after clone failure or uncertain delivery reuses the alloca
 test "capacity rejection returns to profile selection without retrying setup" {
     provide { client.samples.Everything } {
         let s = State.new()
-        let _ = s.on(.Send(target("full"), "Hello"))
+        let _ = s.on(.Send(target("full"), agent("Hello")))
         let _ = drain_sandbox(mut s)
         assert s.run is .Interrupted(_, .Full, _)
         assert s.on(.Retry) is .Some(.ChooseProfile)
@@ -71,10 +74,10 @@ test "capacity rejection returns to profile selection without retrying setup" {
 test "a send wakes once and delivers only after reconnect" {
     provide { client.samples.Everything } {
         let s = State.new()
-        let _ = s.on(.Send(target("paused"), "First"))
+        let _ = s.on(.Send(target("paused"), agent("First")))
         let _ = drain_sandbox(mut s)
         assert s.run is .Paused(_)
-        let _ = s.on(.Send(target("paused"), "Second"))
+        let _ = s.on(.Send(target("paused"), agent("Second")))
         let _ = s.on(.Wake)
         let out = drain_sandbox(mut s)
         assert out.len() == 1 && out[0] is .Deliver(text) && text == "Second"
@@ -88,14 +91,19 @@ test "a failed preparation belongs to its project and send retries the same mach
         let _ = drain_sandbox(mut s)
         assert s.run is .Interrupted(_, .Clone, .Stage(_))
         let _ = s.on(.Prepare(target("clone")))
-        let _ = s.on(.Send(target("clone"), "Look here"))
-        assert s.run is .Interrupted(_, .Clone, .Claim(text)) && text == "Look here"
+        let _ = s.on(.Send(target("clone"), agent("Look here")))
+        assert s.run is .Interrupted(_, .Clone, .Claim(start)) && start == agent("Look here")
         let _ = s.on(.Retry)
         let _ = s.on(.Retry)
         let _ = drain_sandbox(mut s)
         assert s.run is .Starting(_, .Claim)
         assert drain_sandbox(mut s).len() == 1
         assert s.run is .Ready(box, _) && box == "orchard-1"
+        assert s.log.line(5) == "Using Sample with Small"
+        assert s.log.line(6) == client.sandboxes.Stage.Join.title()
+        assert s.log.line(7) == client.sandboxes.Stage.Verify.title()
+        assert s.log.line(8) == client.sandboxes.Stage.Claim.title()
+        assert s.log.line(9) == client.sandboxes.Stage.Connect.title()
     }
 }
 
