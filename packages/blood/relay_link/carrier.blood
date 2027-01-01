@@ -1,7 +1,6 @@
 namespace relay_link
 
 priv const HANDSHAKE: u64 = 10000
-priv const RETRY_NS: u64 = 1000000000
 priv const GRACE_NS: u64 = 60000000000
 priv const QUIET: u64 = 30000000000
 priv const PATIENCE: u64 = 10000000000
@@ -41,7 +40,9 @@ priv fn Link.keep(
 ) -> Exit needs { Host } {
     let origin = endpoint(l.plan.login.origin)
     let since = std.sync.wait_clock_ns()
+    let retry = api.live.Retry.new()
     loop {
+        retry.begin()
         match move try connect(origin, l.plan.login) {
             .Ok(socket) => {
                 let result = l.serve(mut socket, jobs, notices, mut since)
@@ -58,11 +59,19 @@ priv fn Link.keep(
             l.machines = []
             l.sync(notices)
         }
-        note("reconnecting to relay")
-        match move jobs.recv_timeout(RETRY_NS) {
-            .Ok(job) => if move l.change(job.clone(), notices) is .Some(exit) { return move exit }
-            .Err(.Closed) => return .Quit
-            .Err(.Timeout) => {}
+        let delay = retry.next_delay_ms()
+        note("reconnecting to relay in $delay ms")
+        let deadline = std.sync.wait_clock_ns() + delay * 1_000_000
+        // Presence updates change the targets without shortening the wait. A new network can try immediately.
+        loop {
+            let now = std.sync.wait_clock_ns()
+            if now >= deadline { break }
+            match move jobs.recv_timeout(deadline - now) {
+                .Ok(.Wake) => break
+                .Ok(job) => if move l.change(job.clone(), notices) is .Some(exit) { return move exit }
+                .Err(.Closed) => return .Quit
+                .Err(.Timeout) => break
+            }
         }
     }
 }

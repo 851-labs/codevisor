@@ -112,3 +112,38 @@ priv fn masked(socket: std.os.Fd) -> Option<Vec<u8>> needs { std.sys.Net } {
     for i in 0..size { data[i] = data[i] ^ mask[i % 4] }
     .Some(move data)
 }
+
+@tag("live") test "a busy relay gets progressively fewer connection attempts until it rejects the session" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, relay_channel.Standard, https.Native, https.Live } {
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let app = relay_channel.new_key_pair()?
+        let login = Login {
+            origin: http_client.testing.url(listener), device: "app", secret: app.secret_key.clone(), token: "test"
+        }
+        let jobs = std.sync.Channel.unbounded<Job>()
+        defer std.sync.Channel.release(move jobs)
+        let events = std.sync.Channel.unbounded<Notice>()
+        defer std.sync.Channel.release(move events)
+        let replies = http_client.testing.Script.new([])
+        for i in 0..5 { replies.add("/connect", .Refusal(503, "{}")) }
+        replies.add("/connect", .Refusal(401, "{}"))
+        let script = std.sync.Mutex.new(move replies)
+        scope {
+            let server = fork { http_client.testing.serve(listener, script) }
+            let link = fork { run(jobs, events) }
+            let start = std.sync.wait_clock_ns()
+            // Repeated roster refreshes must not skip the delay.
+            for i in 0..6 { let _ = jobs.try_send(.Connect(Plan { login: login.clone(), trusted: [] })) }
+            let closed = events.recv_timeout(20_000_000_000)
+            let elapsed = std.sync.wait_clock_ns() - start
+            let expired = events.recv_timeout(2_000_000_000)
+            std.tasks.Task.cancel(move link)
+            std.tasks.Task.cancel(move server)
+            assert closed is .Ok(.Routes(_)) && expired is .Ok(.Expired)
+            assert elapsed >= 7_750_000_000
+        }
+        assert std.sync.Mutex.into_inner(move script).asked.len() == 6
+    }
+}

@@ -6,6 +6,7 @@ Package {
     caps: [.Net, .Scheduler, .Random, .Clock, .Stdio]
     test_deps: [Dep { name: "http_client.testing", caps: [.Net, .Scheduler] }]
     deps: [
+        Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "relay_channel", caps: [.Random] }
         Dep { name: "relay_wire" }
         Dep { name: "relay_stream", caps: [.Random] }
