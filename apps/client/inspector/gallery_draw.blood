@@ -54,8 +54,12 @@ priv fn Gallery.draw_links(g: Gallery, w: f32, p: kit.Palette, mut v: ui.View<Ms
         let item = items[i]
         let safe = item.url.starts_with("https://") || item.url.starts_with("http://")
         let card = g.site(item.url)
-        if safe && card.is_none() && v.place_of(v.scope_id().child("link-$i")) is .Some(at) && at.is_seen() {
-            v.tell(.Gallery(.Seen(item.url.clone())))
+        let key = site_key(item.url, p.dark)
+        let icon: Option<view SiteIcon> = if key is .Some(k) { g.icon(k) } else { .None }
+        if safe && (card.is_none() || icon.is_none())
+            && v.place_of(v.scope_id().child("link-$i")) is .Some(at) && at.is_seen() {
+            if card.is_none() { v.tell(.Gallery(.Seen(item.url.clone()))) }
+            if icon.is_none() && key is .Some(k) { v.tell(.Gallery(.Icon(k.clone()))) }
         }
         let enabled = safe && g.browser is .Idle | .Failed(_)
         let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(10.0, 12.0) }
@@ -68,7 +72,7 @@ priv fn Gallery.draw_links(g: Gallery, w: f32, p: kit.Palette, mut v: ui.View<Ms
                 if enabled && card is .Some(c) && c.stage is .Ready(_, .Ready(_)) {
                     width -= 56.0 + kit.SPACE_XS
                 }
-                destination(mut v, item, card, enabled, width, p)
+                destination(mut v, item, card, icon, enabled, width, p)
                 if safe { v.on_menu(.Gallery(.Menu(item.url.clone()))) }
                 if enabled && card is .Some(c) && c.stage is .Ready(_, .Ready(image)) {
                     let size = ui.Size { w: 56.0, h: 56.0 }

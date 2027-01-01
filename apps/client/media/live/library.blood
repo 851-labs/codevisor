@@ -73,6 +73,14 @@ priv fn download(job: Job, folder: Option<str>) -> client.media.State needs {
     if source.origin is .Local(path) { return ready(path, source.kind) }
     let (machines, file, query) = match source.origin {
         .Attachment { machines, file } => (machines.clone(), file.clone(), request(file, job.size))
+        .SiteIcon { machine, origin, dark } => {
+            let r = api.Request.new(.Get, "/v1/tool-icons/site")
+            let theme = if dark { "dark" } else { "light" }
+            r.add_query("origin", origin)
+            r.add_query("theme", theme)
+            let hosts: Vec<str> = [machine.clone()]
+            (move hosts, "site-icon:$theme:$origin", move r)
+        }
         .LinkPreview { machine, url } => {
             let r = api.Request.new(.Get, "/v1/link-previews/image")
             r.add_query("url", url)

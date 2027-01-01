@@ -154,16 +154,8 @@ priv fn reveal_rect(rects: [ui.Rect], i: u64, long: f32, wide: f32, inset: f32, 
     let edge: f32 = if compact { COMPACT_FADE } else { OVERFLOW_CHEVRON_WIDTH }
     let from = if i == 0 { 0.0 } else { std.num.max(rects[i].x + inset - edge, 0.0) }
     let to = if i + 1 == rects.len() { long } else { rects[i].right() + inset + edge }
-    // If revealing the whole fade would scroll only a few points, keep the strip flush with that end.
-    if compact {
-        let snap = std.num.min(edge, (long - wide) / 2.0)
-        if from < snap { from = 0.0 }
-        if to > long - snap { to = long }
-        if to > wide && to - wide < snap && rects[i].right() + inset <= wide - OVERFLOW_CHEVRON_WIDTH { to = wide }
-        if from < long - wide && long - wide - from < snap && rects[i].x + inset >= long - wide + OVERFLOW_CHEVRON_WIDTH {
-            from = long - wide
-        }
-    }
+    // The title and glass must both clear the fade, even when only a few points are obscured.
+    // Paging by arrow can still move a selected tab out of sight until the selection changes.
     ui.Rect.new(from, HELD_GLASS_MARGIN, to - from, TAB_ROW_HEIGHT)
 }
 

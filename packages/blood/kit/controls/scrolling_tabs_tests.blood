@@ -185,3 +185,20 @@ test "rapid compact changes reveal the last choice in a narrow pane" {
     d.draw_frames(3)
     assert clear(d, "Changes")
 }
+
+test "a compact selection just inside the chevron still clears the entire fade" {
+    let d = page(500.0)
+    d.page.row = kit.ScrollingTabs.sized(.Small)
+    d.redraw()
+    d.advance_ms(800)
+    // The strip extends another ten points on the right, leaving 28 before the pane edge.
+    d.page.w = d.rect_of("Info").right() - LEFT + 18.0
+    d.redraw()
+    d.advance_ms(800)
+    d.page.at = 2
+    d.redraw()
+    d.advance_ms(800)
+    assert clear(d, "Info")
+    let next = chevron(d, "after") ?? ui.Rect.zero()
+    assert d.rect_of("Info").right() <= next.x - 7.5
+}

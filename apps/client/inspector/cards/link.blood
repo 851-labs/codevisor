@@ -12,8 +12,16 @@ fn site_name(url: str) -> str {
     if parts.is_empty() || parts[parts.len() - 1].is_empty() { return url.clone() }
     parts[parts.len() - 1].clone()
 }
+/// Do not send credentials, path or query to the icon endpoint.
+fn site_key(url: str, dark: bool) -> Option<SiteKey> {
+    let host = site_name(url)
+    if host == url || host.is_empty() || host.contains(" ") { return .None }
+    let scheme = if url.starts_with("https://") { "https" } else { "http" }
+    .Some(SiteKey { origin: "$scheme://$host", dark })
+}
 fn destination(
-    mut v: ui.View<Msg>, item: api.WorkspaceLink, card: Option<view SiteCard>, enabled: bool, w: f32, p: kit.Palette
+    mut v: ui.View<Msg>, item: api.WorkspaceLink, card: Option<view SiteCard>, icon: Option<view SiteIcon>,
+    enabled: bool, w: f32, p: kit.Palette
 ) {
     let site = site_name(item.url)
     let title = item.title ?? site.clone()
@@ -42,7 +50,10 @@ fn destination(
             }
             v.row("origin", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
                 v.stack("icon", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0) }) { mut v =>
-                    kit.draw_symbol(mut v, "symbol", .Globe, 6.0, 12.0, ui.SYMBOL_REGULAR, p.secondary)
+                    if icon is .Some(i) && i.picture is .Ready(image) {
+                        let size = ui.Size { w: 12.0, h: 12.0 }
+                        v.picture("site", size, ui.Picture { name: image.source.clone() }, v.style(ui.Style {}))
+                    } else { kit.draw_symbol(mut v, "symbol", .Globe, 6.0, 12.0, ui.SYMBOL_REGULAR, p.secondary) }
                 }
                 let caption = p.font(.Caption)
                 let host = kit.truncate_if_needed(mut v, site, caption, w - 17.0, .Middle)

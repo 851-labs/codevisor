@@ -3,6 +3,7 @@ Package {
     name: "client.icons"
     caps: []
     deps: [
+        Dep { name: "ui", allow_ffi: true }
         Dep { name: "kit", allow_ffi: true }, Dep { name: "client.settings.places" }, Dep { name: "client.workspaces" }
         Dep { name: "codevisor_mark", allow_ffi: true }
         Dep { name: "codevisor_icons", allow_ffi: true }, Dep { name: "brand_logos", allow_ffi: true }

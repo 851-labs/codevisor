@@ -18,7 +18,7 @@ pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Ms
             s.list.draw_with(p, mut v, w, height, .None) { mut v, row, h, motion =>
                 if s.family.working.contains(row.id) {
                     let frame = if motion && !calm { s.spinner.frame() } else { 0 }
-                    working_dots(mut v, row.indentation + 6.0, h, frame, p)
+                    client.icons.working_dots(mut v, row.indentation + 6.0, h, frame, p)
                 }
             }
         }
@@ -55,28 +55,6 @@ fn State.working_in_view(s: State) -> bool {
         if at < items.len && s.family.working.contains(items[at].id) { return true }
     }
     false
-}
-
-/// Braille dot masks from AgentActivityIndicator, with dots 1–3 down the left and 4–6 down the right.
-priv fn dots(frame: u64) -> u64 {
-    match frame {
-        0 => 11, 1 => 25, 2 => 57, 3 => 56, 4 => 60, 5 => 52, 6 => 38, 7 => 39, 8 => 7, _ => 15
-    }
-}
-priv fn working_dots(mut v: ui.View<kit.navigation.Msg>, x: f32, height: f32, frame: u64, p: kit.Palette) {
-    let box = ui.Rect.new(x - 7.0, (height - 15.0) / 2.0, 14.0, 14.0)
-    kit.decoration(mut v, "working", box, ui.Style { blocks_input: false }) { mut v =>
-        v.canvas("dots", ui.Size { w: 14.0, h: 14.0 }) { mut c, _ =>
-            let mask = dots(frame)
-            let stroke = ui.canvas.StrokeStyle { width: 1.9, ink: p.secondary, caps: ui.CAP_ROUND }
-            for i in 0..6 {
-                if (mask & (1u64 << i)) == 0 { continue }
-                let dx = 5.3 + (i / 3).to_f32() * 3.4
-                let dy = 4.0 + (i % 3).to_f32() * 3.4
-                c.line(ui.canvas.Pt.new(dx, dy), ui.canvas.Pt.new(dx + 0.1, dy), stroke)
-            }
-        }
-    }
 }
 
 /// Code and Bots keep the same machine status and update button below their list.

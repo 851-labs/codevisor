@@ -1,5 +1,12 @@
 namespace client.inspector
 
+@derive(Eq) pub struct SiteKey { pub origin: str, pub dark: bool }
+struct SiteIcon { key: SiteKey, picture: SitePicture }
+fn Gallery.icon(g: Gallery, key: SiteKey) -> Option<view SiteIcon> {
+    for icon in g.icons { if icon.key == key { return .Some(icon) } }
+    .None
+}
+
 struct SiteCard { url: str, stage: SiteStage }
 enum SiteStage { Wanted, Loading(core.RequestId), Missing, Ready(client.inspections.Site, SitePicture) }
 enum SitePicture { None, Wanted, Loading(core.RequestId), Ready(kit.images.Image), Failed }
@@ -42,6 +49,21 @@ fn Gallery.site_images(g: Gallery, machine: client.workspaces.MachineId) -> Vec<
     let out: Vec<Msg> = []
     let active: u64 = 0
     for card in g.sites { if card.stage is .Ready(_, .Loading(_)) { active += 1 } }
+    for icon in g.icons { if icon.picture is .Loading(_) { active += 1 } }
+    for icon in g.icons {
+        if active >= 3 { break }
+        if icon.picture is .Wanted {
+            let asset = client.media.Source {
+                origin: .SiteIcon {
+                    machine: machine.text.clone(), origin: icon.key.origin.clone(), dark: icon.key.dark
+                }
+                name: "Site icon", kind: .Picture
+            }
+            let id = client.media.Library.load(asset, .Small)
+            out.push(.Gallery(.ReadingIcon(icon.key.clone(), id)))
+            active += 1
+        }
+    }
     for card in g.sites {
         if active >= 3 { break }
         if card.stage is .Ready(_, .Wanted) {
@@ -58,19 +80,26 @@ fn Gallery.site_images(g: Gallery, machine: client.workspaces.MachineId) -> Vec<
 }
 
 fn Gallery.awaiting_site_image(g: Gallery, id: core.RequestId) -> bool {
-    g.sites.any({ card => card.stage is .Ready(_, .Loading(wanted)) && wanted == id })
+    g.icons.any({ icon => icon.picture is .Loading(wanted) && wanted == id })
+        || g.sites.any({ card => card.stage is .Ready(_, .Loading(wanted)) && wanted == id })
 }
 
 fn Gallery.accept_site_image(mut g: Gallery, move event: client.media.Event) {
+    let picture: SitePicture = match move event.state {
+        .Waiting | .Loading { .. } => return
+        .Failed(_) => .Failed
+        .Ready(copy) => .Ready(kit.images.Image {
+            name: "Site preview", source: "file:${copy.path}", width: copy.width, height: copy.height
+        })
+    }
+    for icon in mut g.icons {
+        if icon.picture is .Loading(wanted) && wanted == event.id {
+            icon.picture = move picture
+            return
+        }
+    }
     for card in mut g.sites {
         if card.stage is .Ready(_, .Loading(wanted)) && wanted == event.id {
-            let picture: SitePicture = match move event.state {
-                .Waiting | .Loading { .. } => return
-                .Failed(_) => .Failed
-                .Ready(copy) => .Ready(kit.images.Image {
-                    name: "Site preview", source: "file:${copy.path}", width: copy.width, height: copy.height
-                })
-            }
             let .Ready(site, _) = std.mem.replace(mut card.stage, .Missing) else { return }
             card.stage = .Ready(move site, move picture)
             return
