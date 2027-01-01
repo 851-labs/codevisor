@@ -6,10 +6,16 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
     // A machine switch can require another upload in the same turn as Return.
     if m is .Compose(.File(_)) && s.progress is .Preparing(_) { s.progress = .Editing }
     if s.installing() && m is .Machine(_) | .Project(_) | .Location(_) | .Setup { return .None }
+    if s.first.is_some() && m is .Compose(.Model(_) | .Uploaded(_)) {
+        if move m is .Compose(reply) { return s.on_follow_up(move reply, mut c) }
+        return .None
+    }
     let was_connecting = s.progress is .Remote(_, _, _)
     let refresh = m is .ConnectionLimit(_, _) | .Reconnect
         | .Plan(_) | .Asked(_, _) | .Event(_) | .Resume(_) | .Retry | .SandboxChanged | .Connected(_)
     match move m {
+        .FollowUp(m) => return s.on_follow_up(move m, mut c)
+        .CheckoutDetails => s.disclosure = if s.disclosure is .Closed { .Open } else { .Closed }
         .Typed(at) => s.typed = .Some(at)
         .Transcript(m) => {
             let _ = c.scope({ (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut cmds =>
@@ -149,6 +155,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
         .Event(e) => {
             let reply = e.id
             s.hear(move e)
+            if s.progress is .Failed(_, .Worktree(_, _), _) { s.disclosure = .Open }
             if s.progress is .Disconnected(_, _, request) && request == reply {
                 c.after(std.time.millis(1200), .Resume(request))
             }
@@ -161,7 +168,8 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
         .CheckTree(id) => if s.progress is .Building(text, project, active) && active == id {
             s.progress = .Next(text.clone(), .CheckTree(project.clone(), id.clone()))
         }
-        .Folder => if s.progress is .Failed(_, .Worktree(_, _), _) {
+        .Folder => if s.progress is .Failed(_, .Worktree(project, _), _) {
+            if s.target is .Remembered(_) { s.target = .Project { id: project.clone(), location: .Worktree } }
             s.progress = .Editing
             s.pick(.Directory)
             s.focus(mut c)
@@ -170,6 +178,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             s.resume_first(move saved)
         }
         .Asked(step, id) => if s.progress is .Preparing(text) | .Next(text, _) | .Checkout(text, _, _) {
+            if step is .Worktree(_, _) { s.timing = .Running(id, c.now(), 0) }
             s.progress = .Waiting(text.clone(), move step, id)
         }
         .Retry => {
@@ -204,7 +213,12 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             return .Some(.Open(move id, move chat, move choice))
         }
     }
-    if s.progress is .Editing { s.first = .None }
+    if s.progress is .Editing && s.first.is_some() {
+        s.return_to_editor()
+        s.first = .None
+        s.timing = .Stopped
+        s.disclosure = .Closed
+    }
     if !was_connecting && s.progress is .Remote(_, w, chat) {
         c.after(std.time.millis(30000), .ConnectionLimit(w.clone(), chat.clone()))
     }

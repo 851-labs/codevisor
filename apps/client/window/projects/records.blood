@@ -58,7 +58,7 @@ fn State.project_sources(s: State) -> Vec<client.projects.Candidate> {
 fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<Msg>) -> Option<client.new_chat.Out> {
     if m is .Machine(.List(.Favorite(_))) | .Project(.List(.Favorite(_))) { s.chosen.project_disk.changed() }
     let plan = m is .Plan(_)
-    let pending = s.draft.has_first()
+    let pending = s.draft.delivery()
     if m is .Sent(_, _) && move s.draft.first_message() is .Some(saved) {
         s.chosen.sending.push(.Following(move saved))
     }
@@ -81,8 +81,8 @@ fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<M
     let out = cmds.scope({ (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut c =>
         s.draft.on(move m, s.known, copies, mut c)
     }
-    if plan || pending != s.draft.has_first() { s.chosen.project_disk.changed() }
     if s.sidebar.pending_setup(s.draft.pending_row()) { s.sidebar.show(s.known, s.shown, cmds.now()) }
+    if plan || pending != s.draft.delivery() { s.chosen.project_disk.changed() }
     if picker && (previous != s.last_target() || worktree != s.draft.using_worktree()) {
         s.chosen.project_disk.changed()
     }

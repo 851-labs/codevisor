@@ -2,6 +2,7 @@ namespace client.new_chat
 
 /// A slow checkout and a failed send stay beside the prompt they belong to.
 fn State.refresh(mut s: State, now: u64) {
+    if s.first.is_some() { s.landing.set_status(.None, now); return }
     let words = match s.progress {
         .Editing | .NeedsHost(_) => return
         .Sandbox(_, _) | .Unlinked(_, _, _) => { s.landing.set_status(.None, now); return }
@@ -23,6 +24,7 @@ fn State.refresh(mut s: State, now: u64) {
     s.landing.set_status(.Some(move status), now)
 }
 fn State.status(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.first is .Some(page) { s.starting(page, size, p, mut v); return }
     let h = if s.progress is .Sandbox(_, _) { std.num.min(64.0, size.h * 0.22) }
         else { std.num.max(40.0, size.h - 108.0) }
     v.col("starting chat", ui.Box { h: .Fill, align: .Center, gap: kit.SPACE_M }) { mut v =>
@@ -228,6 +230,7 @@ priv fn State.submitted(s: State) -> Option<view Prompt> {
     }
 }
 pub fn State.pending_title(s: State) -> str {
+    if s.first is .Some(page) && page.intent.body.title is .Some(words) { return words.clone() }
     if s.submitted() is .Some(prompt) { title(prompt.text) } else { "New chat" }
 }
 

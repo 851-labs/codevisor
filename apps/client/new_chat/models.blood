@@ -2,6 +2,14 @@ namespace client.new_chat
 
 pub fn State.models(s: State, known: client.workspaces.Snapshot, visible: bool) -> Option<Msg>
     needs { client.models.Models } {
+    if s.first is .Some(page) {
+        if !visible { return .None }
+        let host = s.host(known)?
+        if !(host.reach is .Online(_)) { return .None }
+        let cwd: Option<str> = .None
+        if s.project() is .Some(p) && !p.locations.is_empty() { cwd = .Some(p.locations[0].folder_path.clone()) }
+        return .Some(.FollowUp(page.editor.ask_draft(host.id, cwd)?))
+    }
     let active = s.progress is .Preparing(_) || visible && s.progress is .Editing
     if !active || !(s.catalog is .Ready(_)) { return .None }
     let host = s.host(known)?
@@ -11,9 +19,13 @@ pub fn State.models(s: State, known: client.workspaces.Snapshot, visible: bool) 
     let msg = s.composer.ask_draft(host.id, cwd)?
     .Some(.Compose(move msg))
 }
-pub fn State.accepts(s: State, event: client.models.Event) -> bool { s.composer.accepts(event) }
+pub fn State.accepts(s: State, event: client.models.Event) -> bool {
+    if s.first is .Some(page) { return page.editor.accepts(event) }
+    s.composer.accepts(event)
+}
 
 pub fn State.ask_upload(s: State, known: client.workspaces.Snapshot) -> Option<Msg> needs { client.uploads.Uploads } {
+    if s.first is .Some(page) { return .Some(.FollowUp(page.editor.ask_upload(s.host(known)?.id)?)) }
     let active = s.progress is .Editing | .Preparing(_)
     if !active { return .None }
     let host = s.host(known)?
@@ -22,6 +34,9 @@ pub fn State.ask_upload(s: State, known: client.workspaces.Snapshot) -> Option<M
     if s.progress is .Preparing(_) && msg is .File(.Connect(_)) { return .None }
     .Some(.Compose(move msg))
 }
-pub fn State.accepts_upload(s: State, event: client.uploads.Event) -> bool { s.composer.accepts_upload(event) }
+pub fn State.accepts_upload(s: State, event: client.uploads.Event) -> bool {
+    if s.first is .Some(page) { return page.editor.accepts_upload(event) }
+    s.composer.accepts_upload(event)
+}
 
 pub fn State.favorite_models(mut s: State, saved: str) { s.composer.favorite_models(saved) }

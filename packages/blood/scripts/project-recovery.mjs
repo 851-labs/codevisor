@@ -44,7 +44,7 @@ async function startServer() {
   return url
 }
 
-async function startClient() {
+async function startClient(heading = "New chat") {
   client = spawn("build/client", [
     "--headless", "--listen", name, "--server-data", data, "--cache", cache, "--client-data", join(data, "client")
   ], { env, stdio: "inherit" })
@@ -52,12 +52,12 @@ async function startClient() {
     try {
       const tree = drive("tree")
       if (tree.includes("Get Started")) drive("do", "press Get Started")
-      return tree.includes("New chat")
+      return tree.includes(heading)
     } catch {
       return false
     }
   })
-  drive("do", "key cmd+n")
+  if (heading === "New chat") drive("do", "key cmd+n")
 }
 
 async function terminate(child) {
@@ -134,11 +134,16 @@ done
   const pending = record().first
   assert.ok(pending?.checkout)
   assert.ok(drive("tree").includes(text))
+  const followUp = "Which are green?"
+  drive("do", "press Show Setup Log", "press Message", "type " + followUp)
+  await until("The second draft is missing", () => drive("tree").includes(followUp))
+  await sleep(600)
   await terminate(client)
-  await startClient()
-  await until("Restored prompt missing", () => drive("tree").includes(text))
+  await startClient(text)
+  await until("Restored draft missing", () => drive("tree").includes(followUp))
   writeFileSync(join(scratch, "checkout-release"), "")
   await until("No answer after restart", () => /look at how|Search looks/.test(drive("tree")))
+  assert.ok(drive("tree").includes(followUp))
   const sessions = await (await fetch(second + "/v1/sessions")).json()
   const trees = await (await fetch(second + "/v1/projects/" + id + "/worktrees")).json()
   assert.deepEqual(trees.map(t => t.id), [pending.checkout])

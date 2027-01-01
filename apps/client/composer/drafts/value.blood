@@ -86,3 +86,11 @@ pub fn State.from_draft(move draft: SavedDraft) -> State {
     s.restored = move draft.selection
     move s
 }
+
+/// Start the next editor with the same model controls, leaving the submitted text and files alone.
+pub fn State.follow_up(s: State) -> State {
+    State {
+        picker: s.picker.clone(), picker_title: s.picker_title.clone(), restored: s.remembered_selection()
+        previous_effort: s.previous_effort.clone()
+    }
+}
