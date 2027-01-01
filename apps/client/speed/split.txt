@@ -1,0 +1,23 @@
+# ./b client --samples --open add-skin-tones-to-the-picker --size 1500x900 --headless --light --script apps/client/speed/split.txt --bench
+# Flood the terminal while the chat replies. Keep picture capture out of the timings.
+0.0 settle
+0.3 settle
+0.3 key cmd+d
+0.8 settle
+0.8 type terminal
+1.2 key enter
+1.7 settle
+1.7 type flood
+2.1 settle
+2.1 click 410 822
+2.2 type Tests?
+2.6 key enter
+2.64 click 890 583
+2.69 key enter
+2.82 mark resize
+2.82 drag 754 374 847 374 0.6
+3.52 drag 847 374 651 374 0.8
+4.52 mark move
+4.52 drag 808 65 480 789 0.75
+5.7 mark rest
+6.12 settle

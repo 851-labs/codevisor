@@ -16,6 +16,8 @@
 
 ## Open and arrange
 
+**Busy splits.** Run the command at the top of `apps/client/speed/split.txt`. It starts a reply, prints 10,000 terminal lines, drags the divider in both directions and drops the terminal below the chat. Keep captures separate from timings. Across three Linux headless runs the 95th percentile of CPU time was 1.17–1.41 ms for resize and 1.93–2.93 ms for moving. The 120 Hz timer counted one to four missed refreshes per run. It cannot verify delivery to a physical display. A separate Linux scratch run streamed continuous terminal output during the drag.
+
 Bots use one split tree around their existing conversation. Shared panes from the machine join it without taking focus. The device saves the tree under the bot workspace and reattaches the existing conversation when it opens. The palette omits tab and reopen actions. On Linux, two scratch profiles shared Changes. Full Transcript and switching bots preserved the draft and focus, and quitting and reopening restored a 770-point first pane and focus on Changes.
 
 Close, rename and reorder work while a machine is away. The navigation journal remembers the previous title or position alongside each change. When reconnecting, keep a newer value from another device for that field and replay the rest. On Linux, verified a rename, move and close through an offline restart against a scratch server, then a conflicting rename from a second profile.
