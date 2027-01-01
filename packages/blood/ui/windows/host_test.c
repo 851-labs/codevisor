@@ -403,6 +403,16 @@ static void test_places(void) {
     blood_ui_close(host);
 }
 
+// A new picture gets a number of its own, and keeps it when it changes.
+static void test_pictures(uint64_t host) {
+    static const uint8_t dot[4] = {255, 0, 0, 255};
+    const uint64_t first = blood_ui_image(host, 0, dot, 4, 1, 1), second = blood_ui_image(host, 0, dot, 4, 1, 1);
+    assert(first && second && first != second && blood_ui_image(host, first, dot, 4, 1, 1) == first);
+    assert(blood_ui_image_release(host, first) && blood_ui_image(host, 0, dot, 4, 1, 1) == first);
+    assert(!blood_ui_image(host, 0, dot, 3, 1, 1) && !blood_ui_image(host, UI_MAX_IMAGES + 1, dot, 4, 1, 1));
+    assert(blood_ui_image_release(host, first) && blood_ui_image_release(host, second));
+}
+
 static BOOL CALLBACK find_app_window(HWND hwnd, LPARAM found) {
     WCHAR name[32];
     if (!GetClassNameW(hwnd, name, 32) || wcscmp(name, L"BloodUiApp")) return TRUE;
@@ -608,6 +618,7 @@ int main(int count, char **words) {
 
     test_alert(host, hwnd);
     test_places();
+    test_pictures(host);
     test_copies(host);
 
     // The app goes on without a window, and what is posted to it wakes it.
