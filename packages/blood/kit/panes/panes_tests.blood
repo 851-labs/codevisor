@@ -94,3 +94,11 @@ test "the cursor over a divider says which ways it goes, and stays while it is h
     right.redraw()
     assert right.cursor_at(344.0, 150.0) is .ResizeRight
 }
+
+test "panes that differ in color have no line between them, unless more contrast is wanted" {
+    let p = kit.standard_palette(true)
+    assert p.sidebar_background != p.content_background
+    assert !shows_line(.Leading, p) && !shows_line(.Trailing, p) && shows_line(.Bottom, p)
+    assert shows_line(.Leading, kit.Palette { has_increased_contrast: true, ..p.clone() })
+    assert shows_line(.Leading, kit.Palette { sidebar_background: p.content_background, ..p.clone() })
+}

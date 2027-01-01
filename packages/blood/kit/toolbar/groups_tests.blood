@@ -31,7 +31,7 @@ priv fn fill(d: kit.testing.TestWindow<Page, Msg>) -> (f32, f32) {
     let each = d.page.w / 3.0
     for m in d.scene.slab.v.decl.paints {
         let r = m.mark.at
-        if r.w > each - 6.0 && r.w < each && r.h > 20.0 && r.h < 34.0 && m.mark.fill.a > 0.0 {
+        if r.w > each - 8.0 && r.w < each && r.h > 20.0 && r.h < 34.0 && m.mark.fill.a > 0.0 {
             return (r.x, m.mark.fill.a)
         }
     }

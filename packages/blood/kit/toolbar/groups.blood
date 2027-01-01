@@ -85,8 +85,9 @@ priv fn action_places(actions: [ToolbarAction], w: f32, h: f32) -> Vec<ActionPla
     out
 }
 priv const HIGHLIGHT_INSET: f32 = SPACE_XS
-/// Between the chosen action's fill and the edge of the capsule.
+/// Between the chosen action's fill and the capsule, above and below it and at its ends. Measured on macOS 27.
 priv const SELECTED_INSET: f32 = 3.5
+priv const SELECTED_END_INSET: f32 = 4.0
 /// Above and below a line between two actions.
 priv const DIVIDER_INSET: f32 = SPACE_S
 /// What the arrow of an action with a menu takes beside its symbol, and how far it is from the symbol's middle.
@@ -108,10 +109,10 @@ priv fn highlight_rect(i: u64, n: u64, w: f32, h: f32) -> ui.Rect {
 @budget(max_heap_allocs: 0)
 priv fn selected_rect(i: u64, n: u64, w: f32, h: f32) -> ui.Rect {
     let each = w / n.to_f32()
-    let wide = std.num.max(0.0, each - SELECTED_INSET - 1.5)
+    let wide = std.num.max(0.0, each - SELECTED_INSET * 2.0)
     let x = i.to_f32() * each + (each - wide) / 2.0
-    let most = w - SELECTED_INSET - wide
-    ui.Rect.new(std.num.min(std.num.max(SELECTED_INSET, x), most), SELECTED_INSET, wide, h - SELECTED_INSET * 2.0)
+    let end = if n == 1 { SELECTED_INSET } else { SELECTED_END_INSET }
+    ui.Rect.new(std.num.min(std.num.max(end, x), w - end - wide), SELECTED_INSET, wide, h - SELECTED_INSET * 2.0)
 }
 
 /// What the lights of a group follow: how wide it is now and as a whole, and how much of a pair's first action is in
@@ -285,8 +286,10 @@ pub fn toolbar_group_with_menus<Msg>(
                         } else {
                             let font = p.font_with_face(.Body, ui.FACE_MEDIUM)
                             let wide = v.measure_text(actions[i].title, font)
+                            // A word is in the middle of its fill, which isn't that of its part at the ends.
+                            let fill = selected_rect(i, n, w, h).offset(-xs[i], 0.0)
                             v.stack("title", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                                paint_line(mut v, actions[i].title, mid - wide / 2.0, wide + 4.0, font, ink)
+                                paint_line(mut v, actions[i].title, fill.x + (fill.w - wide) / 2.0, wide + 4.0, font, ink)
                             }
                             v.decorative()
                         }
@@ -332,6 +335,12 @@ test "the light and the fill of an action stay in its own part of the capsule" {
             }
         }
     }
+}
+test "the fill of a switch is where SwiftUI puts it" {
+    let (first, last) = (selected_rect(0, 2, 112.0, 36.0), selected_rect(1, 2, 112.0, 36.0))
+    assert first == ui.Rect.new(4.0, 3.5, 49.0, 29.0) && last == ui.Rect.new(59.0, 3.5, 49.0, 29.0)
+    let alone = selected_rect(0, 1, 36.0, 36.0)
+    assert alone.x == 3.5 && alone.right() == 32.5
 }
 test "a pair is as wide as in AppKit, and its lights are apart and in the middle of their symbols" {
     let wide = [
