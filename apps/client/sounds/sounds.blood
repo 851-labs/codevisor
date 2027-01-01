@@ -77,6 +77,15 @@ priv fn perform(folder: str, task: client.device.Task) -> client.device.Answer
             Audio.removed(std.bytes.of_str(path))
             .Done
         }
+        .SendTestNotification => {
+            let access = Audio.permission(0)
+            if access == 1 { access = Audio.permission(1) }
+            match access {
+                2 | 4 => .Done
+                3 => .Failed("Notifications are off in System Settings")
+                _ => .Failed("Couldn’t check notification permission.")
+            }
+        }
         .CheckDisk => .Done
         .CloseDiskGuide => { let _ = Audio.disk(2); .Done }
         .Ask(.FullDiskAccess) | .OpenSystemSettings(.FullDiskAccess) => {
@@ -89,7 +98,7 @@ priv fn perform(folder: str, task: client.device.Task) -> client.device.Answer
             if Audio.permission(2) == 2 { .Done } else { .Failed("Couldn’t open System Settings.") }
         }
         .Ask(_) | .OpenSystemSettings(_) | .Restart | .RestartInMenuBar(_) | .DeleteAppData | .OpenAtLogin(_)
-        | .OpenWebPage(_) | .PlaySound(_) | .SendTestNotification => .Failed("This action isn’t available here.")
+        | .OpenWebPage(_) | .PlaySound(_) => .Failed("This action isn’t available here.")
     }
 }
 pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.device.Update>>, profile: str)

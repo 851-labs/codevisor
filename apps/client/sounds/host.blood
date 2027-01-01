@@ -22,11 +22,6 @@ pub layer Host(line: view worker.ClientEnd<Job, client.device.Update>): client.d
         fresh
     }
     fn run(id: core.RequestId, task: client.device.Task) -> client.device.Answer {
-        if task is .SendTestNotification {
-            return match client.notifications.Desktop.test_banner(id.number) {
-                .Pending => .Pending, .Sent => .Done, .Failed(reason) => .Failed(reason)
-            }
-        }
         if task is .PlaySound(path) {
             if client.notifications.Desktop.preview(path) { return .Done }
             return .Failed("Couldn’t play this sound.")
@@ -34,7 +29,12 @@ pub layer Host(line: view worker.ClientEnd<Job, client.device.Update>): client.d
         queue.with { mut q =>
             if q.tasks.find_index({ e => e.id == id }) is .Some(i) {
                 if q.tasks[i].progress is .Answer(answer) {
-                    let result = answer.clone()
+                    let result = if task is .SendTestNotification && answer is .Done {
+                        match client.notifications.Desktop.test_banner(id.number) {
+                            .Pending => return .Pending, .Sent => client.device.Answer.Done
+                            .Failed(reason) => client.device.Answer.Failed(reason)
+                        }
+                    } else { answer.clone() }
                     q.tasks.retain { e => e.id != id }
                     return result
                 }

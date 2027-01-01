@@ -32,7 +32,7 @@ fn App.take_news(mut a: App, host: u64, is_active: bool) -> Vec<window.Msg>
     needs { window.News, notifications.Desktop } {
     let news = a.window.take_news()
     if a.source is .Machines(_) {
-        notifications.Desktop.attach(host)
+        notifications.Desktop.attach(host, a.window.test_sound())
         let clicks = a.window.notifications(MAIN_WINDOW, is_active, news)
         news.append_move(move clicks)
     }

@@ -319,6 +319,9 @@ fn State.visible_chat(s: State) -> Option<client.notifications.Target> {
     let (machine, chat) = s.pages[i].visible_chat() ?? return .None
     .Some(client.notifications.Target { machine, chat })
 }
+pub fn State.test_sound(s: State) -> Option<str> {
+    if s.chosen.preferences.is_on(.Sounds) { .Some(s.chosen.preferences.text(.FinishedSound)) } else { .None }
+}
 pub fn State.notifications(
     mut s: State, host: u64, active: bool, news: Vec<Msg>
 ) -> Vec<Msg> needs { client.notifications.Desktop, client.workspaces.Filing } {

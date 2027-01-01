@@ -27,9 +27,12 @@ test "what the search found follows what becomes known" {
     d.advance_ms(100)
     d.send_msg(.Settings(.Search("sound")))
     d.advance_ms(100)
-    assert d.shows("No sounds of your own yet")
-    answer(mut d)
-    assert !d.shows("No sounds of your own yet") && title(d) == "Notifications"
+    assert d.shows("No custom sounds")
+    let facts = client.samples.computer(.Linux)
+    facts.sounds.push(client.device.Sound { path: "/samples/Bell.caf", name: "Bell", is_own: true })
+    d.send_msg(.Learned(.Device(.Facts(move facts))))
+    d.advance_ms(100)
+    assert !d.shows("No custom sounds") && title(d) == "Notifications"
 }
 
 test "a key opens the settings with the keyboard in the search, and Escape closes them" {
@@ -202,4 +205,34 @@ test "the keyboard can turn reports off without turning analytics off" {
     assert !d.page.state.may_report()
     assert !d.page.state.chosen.preferences.is_on(.ShareCrashReports)
     assert d.page.state.chosen.preferences.is_on(.ShareAnalytics)
+}
+
+test "notification previews use the selected sound and can be reached by keyboard" {
+    let d = open_settings()
+    d.send_msg(.Learned(.Preference(.Loaded([
+        (.FinishedSound, .Text("Ping")), (.QuestionSound, .Text("Pop"))
+    ]))))
+    d.send_msg(.OpenSettings(client.settings.places.Link { place: .Notifications }))
+    d.advance_ms(300)
+    assert d.page.state.test_sound() == .Some("Ping")
+    assert d.tab_to("Preview Chat finished sound")
+    d.key(.Space)
+    assert d.page.state.chosen.device.progress(.PlaySound("Ping")) is .Some(.Pending)
+    assert d.tab_to("Preview Action required sound")
+    d.key(.Space)
+    assert d.page.state.chosen.device.progress(.PlaySound("Pop")) is .Some(.Pending)
+    d.press_with_keyboard("Play sounds")
+    assert d.page.state.test_sound() is .None
+}
+
+test "only enabling delivery asks for notification permission" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Learned(.Device(.Facts(client.samples.computer(.Mac)))))
+    d.send_msg(.OpenSettings(client.settings.places.Link { place: .Notifications }))
+    d.advance_ms(300)
+    assert d.shows("Codevisor hasn't asked for permission yet.")
+    d.press_with_keyboard("Chat notifications")
+    assert d.page.state.chosen.device.progress(.Ask(.Notifications)) is .None
+    d.key(.Space)
+    assert d.page.state.chosen.device.progress(.Ask(.Notifications)) is .Some(.Pending)
 }

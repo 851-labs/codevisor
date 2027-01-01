@@ -353,7 +353,7 @@ pub layer Panes: client.pane_sync.Panes {
 pub layer Notifications: client.notifications.Desktop {
     fn preview(_path: str) -> bool { true }
     fn test_banner(_id: u64) -> client.notifications.Trial { .Sent }
-    fn attach(_host: u64) {}
+    fn attach(_host: u64, _test_sound: Option<str>) {}
     let events: std.sync.Mutex<Vec<client.notifications.Event>> = std.sync.Mutex.new([])
     fn send(request: client.notifications.Request) {
         if request is .Test(_) {

@@ -3,28 +3,43 @@ namespace client.settings.pages
 
 fn notifications(k: Known) -> client.settings.rows.Page<Msg> {
     let is_on = k.preferences.is_on(.Notifications)
-    let when: Vec<client.settings.rows.Row<Msg>> = [
+    let master: Vec<client.settings.rows.Row<Msg>> = [
         k.switch("notifications", "Chat notifications", .Notifications)
-            .about("When a chat finishes, fails or needs your answer.").found_by("alerts attention")
+            .about("Get notified when a chat finishes or needs your input.").found_by("alerts attention")
     ]
-    let how: Vec<client.settings.rows.Row<Msg>> = [
-        k.switch("banners", "Show a notification", .Banners)
-            .about("While you are in another app.").found_by("banner system alert background"),
-        k.switch("play-sounds", "Play a sound", .Sounds)
-            .about("Also while you are in Codevisor, when it is about another chat.").found_by("audio mute quiet")
+    let delivery: Vec<client.settings.rows.Row<Msg>> = [
+        k.switch("banners", "Show notifications when Codevisor isn't active", .Banners)
+            .found_by("banner system alert background")
     ]
-    let has_sounds = is_on && k.preferences.is_on(.Sounds)
+    let access = k.device.access(.Notifications)
+    if !(access is .NotNeeded) {
+        let detail = match access {
+            .NotAsked => "Codevisor hasn't asked for permission yet."
+            .Denied => "Off in ${k.device.facts.system.settings()}."
+            .Granted => "Allowed by ${k.device.facts.system.name()}."
+            .Unknown | .AfterRestart | .NotNeeded => "Managed by ${k.device.facts.system.name()}."
+        }
+        let task: client.device.Task = if access is .NotAsked {
+            .Ask(.Notifications)
+        } else { .OpenSystemSettings(.Notifications) }
+        let label = if access is .NotAsked { "Allow…" } else { "Notification Settings…" }
+        let state: client.settings.rows.RowState<Msg> = if k.preferences.is_on(.Banners) {
+            k.task_state(task)
+        } else { .Off { reason: "Turn on system notifications first." } }
+        delivery.push(row("permission", "System notifications", .Buttons {
+            status: .Quiet, buttons: [.new(label, .Begin(task))]
+        }).about(detail).in_state(move state))
+    }
     let sounds: Vec<client.settings.rows.Row<Msg>> = [
-        sound_choice(k, "finished-sound", "A chat finished", .FinishedSound),
-        sound_choice(k, "question-sound", "A chat needs you", .QuestionSound)
+        k.switch("play-sounds", "Play sounds", .Sounds).found_by("audio mute quiet")
+        sound_choice(k, "finished-sound", "Chat finished", .FinishedSound)
+        sound_choice(k, "question-sound", "Action required", .QuestionSound)
     ]
-    let first_reason = "Turn on chat notifications first."
+    let reason = if is_on { "" } else { "Turn on chat notifications first." }
     let sections: Vec<client.settings.rows.Section<Msg>> = [
-        section("When", move when).counts_for(.ThisComputer)
-        section("How", move how).off_for(if is_on { "" } else { first_reason })
-        section("Sounds", move sounds).off_for(
-            if has_sounds { "" } else if is_on { "Turn on “Play a sound” first." } else { first_reason }
-        )
+        section("", move master)
+        section("Delivery", move delivery).off_for(reason)
+        section("Sounds", move sounds).off_for(reason)
         own_sounds(k), test_notification(k)
     ]
     client.settings.rows.Page { notices: hindrances(k), ..page_of(move sections) }
@@ -41,20 +56,7 @@ priv fn hindrances(k: Known) -> Vec<client.settings.rows.Notice<Msg>> {
             button: .Some(.new("Show in General", .Go(link)))
         }]
     }
-    if !k.preferences.is_on(.Notifications) || !k.preferences.is_on(.Banners) { return [] }
-    match k.device.access(.Notifications) {
-        .NotAsked => [client.settings.rows.Notice {
-            id: "permission", title: "${system.name()} has to allow notifications"
-            text: "It asks you once. Until then you only hear a sound."
-            button: .Some(.new("Allow…", .Begin(.Ask(.Notifications))))
-        }]
-        .Denied => [client.settings.rows.Notice {
-            id: "permission", kind: .Warning, title: "Notifications are off in ${system.settings()}"
-            text: "${system.name()} doesn’t show those of Codevisor. You only hear a sound."
-            button: .Some(.new(open_settings(system), .Begin(.OpenSystemSettings(.Notifications))))
-        }]
-        .Unknown | .Granted | .AfterRestart | .NotNeeded => []
-    }
+    []
 }
 priv fn sound_choice(
     k: Known, id: str, title: str, setting: client.preferences.Setting
@@ -62,14 +64,24 @@ priv fn sound_choice(
     let now = k.preferences.text(setting)
     let options: Vec<client.settings.rows.Choice> = []
     for s in k.device.facts.sounds {
-        let section = if s.is_own { "Your Sounds" } else { "System" }
+        let section = if s.is_own { "Custom Sounds" } else { "System" }
         options.push(client.settings.rows.Choice { section, ..client.settings.rows.Choice.new(s.path, s.name) })
     }
     if !options.any({ o => o.id == now }) { options.push(.new(now, sound_name(now))) }
     let control: client.settings.rows.Control<Msg> = .Choice {
-        picker: .PopUp, options: move options, selected: now, msg: .Choose(setting), more: [.new("Add Sound…", .AskForSound)]
+        picker: .PopUp, options: move options, selected: now.clone(), msg: .Choose(setting)
+        more: [.new("Add Sound…", .AskForSound)]
     }
-    row(id, title, move control).found_by("sound tone chime").in_state(k.save_state(setting))
+    let task = client.device.Task.PlaySound(now.clone())
+    let state: client.settings.rows.RowState<Msg> = if !k.preferences.is_on(.Sounds) {
+        .Off { reason: "Turn on Play sounds first." }
+    } else if k.device.progress(task) is .Some(.Failed(_)) {
+        k.task_state(task)
+    } else { k.save_state(setting) }
+    client.settings.rows.Row {
+        accessory: .Some(.with_icon("Preview $title sound", .PlaySound, .Begin(move task)))
+        ..row(id, title, move control).found_by("sound tone chime").in_state(move state)
+    }
 }
 /// "Glass" of "/System/Library/Sounds/Glass.aiff".
 priv fn sound_name(path: str) -> str {
@@ -96,16 +108,16 @@ priv fn own_sounds(k: Known) -> client.settings.rows.Section<Msg> {
         rows.push(row("import $path", sound_name(path), .Buttons { status: .Quiet, buttons: [] })
             .in_state(k.task_state(task)))
     }
-    if rows.is_empty() { rows.push(.value("no-sounds", "No sounds of your own yet", "")) }
-    section("Your Sounds", move rows).noted("A sound can be up to five seconds long.").with_buttons(
+    if rows.is_empty() { rows.push(.value("no-sounds", "No custom sounds", "")) }
+    section("Custom Sounds", move rows).with_buttons(
         [.new("Add Sound…", .AskForSound)]
     )
 }
 priv fn test_notification(k: Known) -> client.settings.rows.Section<Msg> {
     let task = client.device.Task.SendTestNotification
-    let status: client.settings.rows.Status = if k.device.progress(task) is .Some(.Done) { .Done("Sent") } else { .Quiet }
-    let control: client.settings.rows.Control<Msg> = .Buttons { status, buttons: [.new("Send", .Begin(task))] }
-    let trial = row("test-notification", "Send a test notification", move control)
+    let status: client.settings.rows.Status = if k.device.progress(task) is .Some(.Done) { .Done("Test sent") } else { .Quiet }
+    let control: client.settings.rows.Control<Msg> = .Buttons { status, buttons: [.new("Send Test Notification", .Begin(task))] }
+    let trial = row("test-notification", "", move control)
     section("Test", [trial.found_by("try check").in_state(k.task_state(.SendTestNotification))])
 }
 
