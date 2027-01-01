@@ -69,12 +69,12 @@ fn Projects.host(s: Projects, id: client.workspaces.MachineId) -> Option<u64> {
 }
 pub fn Projects.news(s: Projects, open: bool, stored: bool,
     machines: Vec<client.workspaces.Machine>,
-    picking: Option<client.workspaces.MachineId> = .None) -> Vec<ProjectUpdate>
+    picking: Option<client.workspaces.MachineId> = .None, headings: bool = false) -> Vec<ProjectUpdate>
     needs { client.projects.Projects } {
     let events: Vec<ProjectUpdate> = []
     for m in machines {
         if !(m.reach is .Online) { continue }
-        let wanted = open || picking is .Some(target) && target != m.id && !(m.kind is .Sandbox)
+        let wanted = open || (headings || picking is .Some(target) && target != m.id) && !(m.kind is .Sandbox)
         let i = s.host(m.id)
         if i is .Some(n) && !(m.kind is .Sandbox) {
             let visible = open && s.screen is .List

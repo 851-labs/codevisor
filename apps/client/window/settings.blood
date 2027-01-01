@@ -4,6 +4,7 @@ namespace client.window
 /// Everything the settings are about. The window owns it, because other parts of it read it too.
 struct Chosen {
     voice: client.voice.line.State = client.voice.line.State.new()
+    sending: Vec<Delivery> = []
     project_disk: ProjectDisk = .Saved(0)
     projects: client.settings.pages.Projects = client.settings.pages.Projects.new()
     sandboxes: client.settings.pages.Sandboxes = client.settings.pages.Sandboxes.new()
@@ -182,7 +183,9 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
             }
             if update is .Answer(_, .Listed(.Ok(_)) | .Updated(_) | .Removed(_)) { s.chosen.project_disk.changed() }
             if update is .Answer(_, .Updated(.Ok(_)) | .Removed(.Ok(_))) { s.draft.reload_projects() }
+            let listed = update is .Answer(_, .Listed(.Ok(_)) | .Updated(.Ok(_)) | .Removed(.Ok(_)))
             s.chosen.projects.learn(move update)
+            if listed { s.project_headings(cmds.now()) }
         }
         .Sandbox(update) => {
             if update is .Answer(a) && a.reply is .Snapshot(_) { s.draft.reload_sandboxes() }

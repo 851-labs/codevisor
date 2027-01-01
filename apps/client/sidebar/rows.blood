@@ -84,6 +84,20 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
             children.push_entry(key, i)
         } else { loose.push(i) }
     }
+    if mode == .Project {
+        let seen = Set.new<str>()
+        for item in s.projects {
+            let group = item.group()
+            let key = group.id()
+            if known.machine(item.machine) is .Some(m) && m.reach is .Online { let _ = reachable.insert(key.clone()) }
+            if children.contains(key) || seen.contains(key) { continue }
+            let _ = seen.insert(key.clone())
+            let row = kit.navigation.Item.new(key, item.name, client.icons.Icon.Project.symbol())
+            row.role = .Group
+            row.indentation = -1.0
+            headings.push(move row)
+        }
+    }
     for (_, id, title) in s.groups.names {
         let group = Group.Section(id.clone())
         let key = group.id()
@@ -345,6 +359,14 @@ fn State.seed(
         if fallback.is_none() || w.machine.text == preferred {
             fallback = .Some((w.machine.clone(), .Some(w.project_id.clone())))
             if w.machine.text == preferred { break }
+        }
+    }
+    for item in s.projects {
+        if item.group().id() != key { continue }
+        if !(known.machine(item.machine) is .Some(m) && m.reach is .Online) { continue }
+        if fallback.is_none() || item.machine.text == preferred {
+            fallback = .Some((item.machine.clone(), .Some(item.id.clone())))
+            if item.machine.text == preferred { break }
         }
     }
     fallback

@@ -19,7 +19,8 @@ pub fn State.record_projects(mut s: State) needs { client.projects.ProjectStore 
     let .Changed(serial) = s.chosen.project_disk else { return }
     let record = client.projects.Checkpoint {
         target: s.last_target(), recent: .Some(s.draft.history()), copies: s.project_copies()
-        favorites: .Some(s.draft.favorites())
+        sending: .Some([d.message().to_owned() for d in s.chosen.sending])
+        favorites: .Some(s.draft.favorites()), first: s.draft.first_message()
     }
     client.projects.ProjectStore.put(serial, move record)
     s.chosen.project_disk = .Writing(serial)
@@ -55,6 +56,11 @@ fn State.project_sources(s: State) -> Vec<client.projects.Candidate> {
 
 fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<Msg>) -> Option<client.new_chat.Out> {
     if m is .Machine(.List(.Favorite(_))) | .Project(.List(.Favorite(_))) { s.chosen.project_disk.changed() }
+    let plan = m is .Plan(_)
+    let pending = s.draft.has_first()
+    if m is .Sent(_, _) && move s.draft.first_message() is .Some(saved) {
+        s.chosen.sending.push(.Following(move saved))
+    }
     let picker = m is .Machine(_) | .Project(_) | .Location(_) | .Folder
     let previous: Option<client.projects.LastTarget> = if picker { s.last_target() } else { .None }
     let worktree = s.draft.using_worktree()
@@ -62,6 +68,7 @@ fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<M
         if e.answer is .Listed(.Ok(all)) && s.draft.listing(e.id) is .Some(id)
             && s.known.machine(id) is .Some(host) {
             s.chosen.projects.listed(host, all)
+            s.project_headings(cmds.now())
             s.chosen.project_disk.changed()
         }
         if e.answer is .Saved(_) { s.chosen.project_disk.changed() }
@@ -73,6 +80,7 @@ fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<M
     let out = cmds.scope({ (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut c =>
         s.draft.on(move m, s.known, copies, mut c)
     }
+    if plan || pending != s.draft.has_first() { s.chosen.project_disk.changed() }
     if picker && (previous != s.last_target() || worktree != s.draft.using_worktree()) {
         s.chosen.project_disk.changed()
     }
@@ -85,7 +93,8 @@ fn State.project_news(mut s: State, mut out: Vec<Msg>)
     let stored = s.chosen.project_disk is .Saved(_)
     if stored && move s.draft.save() is .Some(m) { out.push(.Draft(move m)) }
     let projects = s.settings is .Some(page) && page.place().in_list() is .Projects
-    for u in move s.chosen.projects.news(projects, stored, s.known.machines, s.draft.picking()) {
+    let grouped = s.sidebar.groups_projects()
+    for u in move s.chosen.projects.news(projects, stored, s.known.machines, s.draft.picking(), grouped) {
         out.push(.Learned(.Project(move u)))
     }
 }
@@ -129,4 +138,19 @@ fn State.on_add_project(mut s: State, move m: client.add_project.Msg, now: u64, 
             s.run(.NewChat, mut cmds)
         }
     }
+}
+
+fn State.project_headings(mut s: State, now: u64) {
+    let rows: Vec<client.sidebar.ProjectHeading> = []
+    for host in s.chosen.projects.copies() {
+        let machine = client.workspaces.MachineId { text: host.machine.clone() }
+        if !(s.known.machine(machine) is .Some(m) && !(m.kind is .Sandbox)) { continue }
+        for p in host.projects {
+            if (p.is_bot ?? false) || (p.is_scratch ?? false) || p.id.is_empty() || p.name.is_empty() { continue }
+            rows.push(client.sidebar.ProjectHeading {
+                machine: machine.clone(), name: p.name.clone(), id: p.id.clone(), repository: p.repo_key.clone()
+            })
+        }
+    }
+    s.sidebar.project_headings(move rows, s.known, s.shown, now)
 }

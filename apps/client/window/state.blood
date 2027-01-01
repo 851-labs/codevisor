@@ -260,6 +260,13 @@ pub fn State.restore_projects(mut s: State, move record: client.projects.Checkpo
     if move record.favorites is .Some(favorites) { s.draft.restore_favorites(move favorites) }
     if move record.recent is .Some(recent) { s.draft.restore_history(move recent) }
     if move record.target is .Some(choice) { s.draft.restore(move choice) }
+    if move record.sending is .Some(all) {
+        for saved in move all { s.chosen.sending.push(.Restoring(move saved)) }
+    }
+    if move record.first is .Some(first) {
+        s.draft.restore_first(move first)
+        if s.draft.has_first() && s.shell.requested.is_none() { s.show(.NewChat, 0) }
+    }
 }
 pub fn State.advance_movie(mut s: State, mut output: playback.Output, mut sh: ui.Window, mut w: ui.Scene<Msg>)
     -> bool needs { playback.Native, ui.WindowHost, ui.MacUnsafeHost } {

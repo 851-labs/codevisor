@@ -1,0 +1,52 @@
+namespace client.window
+
+/// Once the page is promoted the user can already start another draft.
+enum Delivery { Restoring(client.projects.FirstMessage), Following(client.projects.FirstMessage) }
+fn Delivery.message(d: Delivery) -> view client.projects.FirstMessage {
+    match d { .Restoring(f) | .Following(f) => f }
+}
+
+fn State.resume_sends(mut s: State) needs { client.chats.Chats } {
+    for i in 0..s.chosen.sending.len() {
+        let .Restoring(saved) = s.chosen.sending[i] else { continue }
+        let .Some(id) = saved.body.id else { continue }
+        let .Some(space) = saved.body.workspace_id else { continue }
+        let machine = client.workspaces.MachineId { text: saved.target.machine.clone() }
+        let chat = client.workspaces.ChatId { text: id.clone() }
+        let .Some(w) = s.known.workspace(client.workspaces.WorkspaceId { text: space.clone() }) else { continue }
+        if w.machine != machine || !w.tabs.any({ t => t.content is .Chat { id, .. } && id == chat }) { continue }
+        client.chats.Chats.open(machine, chat)
+        client.chats.Chats.send_first(chat, saved.text, saved.attachments)
+        let sent = saved.clone()
+        s.chosen.sending[i] = .Following(move sent)
+    }
+}
+
+/// A local echo or an empty initial transcript does not prove that the server took the message.
+fn confirmed(e: client.chats.ChatEvent) -> bool {
+    for c in e.changes {
+        if c is .Item(.Prompt(p)) && p.id == e.chat.text { return true }
+        if c is .Whole(chat) && chat.items.any({ i => i is .Prompt(p) && p.id == e.chat.text }) { return true }
+        if c is .Waiting(all) && all.any({ item =>
+            item.prompt.id == e.chat.text && item.stage is .Queued | .Refused { .. }
+        }) { return true }
+    }
+    false
+}
+fn State.confirm_first(mut s: State, e: client.chats.ChatEvent) {
+    if !s.draft.has_first() && s.chosen.sending.is_empty() { return }
+    if !confirmed(e) { return }
+    let count = s.chosen.sending.len()
+    s.chosen.sending.retain { d => d.message().body.id != .Some(e.chat.text.clone()) }
+    if s.draft.confirm_first(e.chat) || count != s.chosen.sending.len() { s.chosen.project_disk.changed() }
+}
+
+test "only a matching server prompt confirms the first message" {
+    let chat = client.workspaces.ChatId { text: "chat" }
+    let event = client.chats.ChatEvent { chat, changes: [.Waiting([]), .Whole(client.chats.Chat {})] }
+    assert !confirmed(event)
+    event.changes.push(.Item(.Prompt(client.chats.Prompt { id: "another", text: "same" })))
+    assert !confirmed(event)
+    event.changes.push(.Item(.Prompt(client.chats.Prompt { id: "chat", text: "same" })))
+    assert confirmed(event)
+}

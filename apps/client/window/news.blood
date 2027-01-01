@@ -125,8 +125,10 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         else { events.push(.Model(move e)) }
     }
     if move s.ready_fork() is .Some(m) { out.push(move m) }
+    s.resume_sends()
     for event in move client.chats.Chats.take_events() {
         let e = move event
+        s.confirm_first(e)
         s.launch.chrome.receive(mut e)
         s.computer_setup.receive(mut e)
         if move s.inspector.history_event(e) is .Some(m) { out.push(.Inspector(move m)) }
@@ -150,7 +152,9 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     }
     if move s.draft.models(s.known, visible) is .Some(m) { out.push(.Draft(move m)) }
     else if move s.draft.ask_upload(s.known) is .Some(m) { out.push(.Draft(move m)) }
-    else if move s.draft.ask(s.known, visible) is .Some(m) { out.push(.Draft(move m)) }
+    else if move s.draft.ask(s.known, visible, s.chosen.project_disk is .Saved(_)) is .Some(m) {
+        out.push(.Draft(move m))
+    }
     if visible && move s.draft.profiles(s.known) is .Some(m) { out.push(.Draft(move m)) }
     for e in move client.workspaces.Documents.take_events() { events.push(.Document(move e)) }
     for e in move client.workspaces.Review.take_events() { events.push(.Review(move e)) }

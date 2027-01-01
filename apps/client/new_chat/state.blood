@@ -69,6 +69,7 @@ pub struct State {
     priv disclosure: Disclosure = .Closed
     priv profiles: Profiles = .Initial
     priv place: Place = .Host
+    priv first: Option<client.projects.FirstMessage> = .None
     priv progress: Progress = .Editing
     priv machines: kit.ComboBox = kit.ComboBox.new()
     priv projects: kit.ComboBox = kit.ComboBox.new()
@@ -93,6 +94,7 @@ pub enum Msg {
     Compose(client.composer.Msg)
     Machine(kit.ComboMsg), Project(kit.ComboMsg), Location(kit.ComboMsg)
     Loading(client.workspaces.MachineId, core.RequestId), Event(client.projects.Event)
+    Plan(client.projects.FirstMessage)
     Asked(Step, core.RequestId), Sent(client.workspaces.WorkspaceId, client.workspaces.ChatId)
     SentToMachine, CheckTree(str), Resume(core.RequestId), Folder, Retry, Edit, Reload, Failed(str)
 }
@@ -164,7 +166,7 @@ fn start(text: str, project: str, tree: Option<str>, move choice: client.models.
         body: move body, mode: move choice.mode_id
     }))
 }
-pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> Option<Msg>
+pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool, stored: bool = true) -> Option<Msg>
     needs { client.projects.Projects, client.chats.Chats } {
     // The original host can disappear while its replacement is reporting the workspace.
     if s.progress is .Remote(_, space, chat) | .Unlinked(_, space, chat) {
@@ -172,31 +174,30 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
         return .Some(.Sent(move current, chat.clone()))
     }
     let host = s.host(known)?
-    if s.catalog is .Initial | .Stale(_) && (visible || s.progress is .Preparing(_)) && host.reach is .Online {
+    if s.first.is_none() && s.catalog is .Initial | .Stale(_) && host.reach is .Online
+        && (visible || s.progress is .Preparing(_)) {
         return .Some(.Loading(host.id.clone(), client.projects.Projects.ask(host.id, .List)))
     }
+    if s.first is .Some(_) && (!stored || !(host.reach is .Online)) { return .None }
     let step: Step = match s.progress {
         .Preparing(text) => {
             if !(s.catalog is .Ready(_)) || s.lookup is .Pending { return .None }
             if s.composer.selection() is .None { return .Some(.Edit) }
-            match s.target {
-                .Default | .Remembered(_) | .Missing(_) => return .None
-                .Scratch => .Scratch
-                .Project { id, .. } => {
-                    if s.place is .Sandbox(profile) {
-                        s.sandbox(profile, text.text, id) ?? return .Some(.Failed("Couldn’t create a sandbox ID."))
-                    } else if s.target is .Project { location: .Worktree, .. } && !(host.kind is .Sandbox) {
-                        let tree = client.projects.Projects.identity() ?? return .Some(.Failed("Couldn’t create a worktree ID."))
-                        .Worktree(id.clone(), tree)
-                    }
-                    else {
-                        start(text.text, id, .None, s.composer.selection()?)
-                            ?? return .Some(.Failed("Couldn’t create a chat ID."))
-                    }
-                }
-            }
+            if s.target is .Default | .Remembered(_) | .Missing(_) { return .None }
+            if s.place is .Host { return s.plan(text, host) }
+            let .Sandbox(profile) = s.place else { return .None }
+            if s.target is .Project { id, .. } {
+                s.sandbox(profile, text.text, id) ?? return .Some(.Failed("Couldn’t create a sandbox ID."))
+            } else { .Scratch }
         }
         .Checkout(text, project, tree) => {
+            if s.first is .Some(saved) {
+                let next = saved.clone()
+                next.body.project_id = project.clone()
+                next.body.worktree_name = tree.clone()
+                next.checkout = .None
+                return .Some(.Plan(move next))
+            }
             if s.place is .Sandbox(profile) {
                 s.sandbox(profile, text.text, project) ?? return .Some(.Failed("Couldn’t create a sandbox ID."))
             } else {
@@ -208,7 +209,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
         .Joining(text, session) => {
             // The session has been confirmed. Workspace navigation can arrive later.
             client.chats.Chats.open(host.id, session.chat)
-            let _ = client.chats.Chats.send(session.chat, text.text, text.attachments)
+            client.chats.Chats.send_first(session.chat, text.text, text.attachments)
             if !ready(known, host.id, session) { return .Some(.SentToMachine) }
             return .Some(.Sent(session.workspace.clone(), session.chat.clone()))
         }

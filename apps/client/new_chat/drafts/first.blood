@@ -1,0 +1,73 @@
+namespace client.new_chat
+
+/// Freeze the selected model and every server identity before the first request.
+fn State.plan(s: State, prompt: Prompt, host: client.workspaces.Machine) -> Option<Msg>
+    needs { client.projects.Projects } {
+    let target = s.remembered()?
+    let project = target.project.clone() ?? ""
+    let tree: Option<str> = .None
+    if s.target is .Project { location: .Worktree, .. } && !(host.kind is .Sandbox) {
+        tree = .Some(client.projects.Projects.identity() ?? return .Some(.Failed("Couldn’t create a worktree ID.")))
+    }
+    let step = start(prompt.text, project, .None, s.composer.selection()?)
+        ?? return .Some(.Failed("Couldn’t create a chat ID."))
+    let .Start(session) = move step else { return .None }
+    .Some(.Plan(client.projects.FirstMessage {
+        target: move target, body: move session.body, mode: move session.mode, checkout: move tree
+        text: prompt.text.clone(), attachments: prompt.attachments.clone()
+    }))
+}
+
+pub fn State.first_message(s: State) -> Option<client.projects.FirstMessage> {
+    if s.progress is .Failed(_, _, _) { return .None }
+    s.first.clone()
+}
+fn State.resume_first(mut s: State, move saved: client.projects.FirstMessage) {
+    let .Some(chat) = saved.body.id else { return }
+    let .Some(space) = saved.body.workspace_id else { return }
+    let project = saved.body.project_id
+    let step: Step = if saved.checkout is .Some(id) { .Worktree(project.clone(), id.clone()) }
+        else if project.is_empty() { .Scratch }
+        else { .Start(client.projects.Start {
+            workspace: client.workspaces.WorkspaceId { text: space.clone() }
+            chat: client.workspaces.ChatId { text: chat.clone() }
+            body: saved.body.clone(), mode: saved.mode.clone()
+        }) }
+    s.progress = .Next(Prompt { text: saved.text.clone(), attachments: saved.attachments.clone() }, move step)
+    s.first = .Some(move saved)
+}
+
+pub fn State.restore_first(mut s: State, move saved: client.projects.FirstMessage) {
+    if saved.target.sandbox is .Some(_) || saved.target.machine.is_empty() { return }
+    s.restore(saved.target.clone())
+    let draft = client.composer.SavedDraft { text: saved.text.clone() }
+    let machine = saved.target.machine
+    for f in saved.attachments {
+        draft.files.push(client.composer.SavedFile {
+            name: f.name.clone(), path: .None
+            uploaded: .Some(client.composer.UploadedFile { machine: machine.clone(), file: f.clone() })
+        })
+    }
+    draft.selection = .Some(client.composer.SavedSelection {
+        machine: machine.clone(), choice: client.models.Selection {
+            harness_id: saved.body.harness_id.clone(), harness_account_id: saved.body.harness_account_id.clone()
+            config_selections: saved.body.config_selections.clone() ?? Map.new(), mode_id: saved.mode.clone()
+        }
+    })
+    s.composer = client.composer.State.from_draft(move draft)
+    s.composer.project_changed()
+    let row = transcript.Row.prompt(saved.text).with_id(transcript.RowId.from_key(1))
+    for f in saved.attachments { row.attachments.push(transcript.RowAttachment { name: f.name.clone() }) }
+    s.landing.sync([.Changed(move row)], 0)
+    s.resume_first(move saved)
+    s.refresh(0)
+}
+
+pub fn State.has_first(s: State) -> bool { s.first.is_some() && !(s.progress is .Failed(_, _, _)) }
+pub fn State.confirm_first(mut s: State, chat: client.workspaces.ChatId) -> bool {
+    if s.progress is .SentToMachine(_, session) && session.chat == chat && s.first.is_some() {
+        s.first = .None
+        return true
+    }
+    false
+}
