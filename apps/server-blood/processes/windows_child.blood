@@ -66,7 +66,8 @@ priv fn WindowsChild.run(mut worker: WindowsChild) needs { StopHost } {
         let out = std.bytes.Bytes.new()
         let err = std.bytes.Bytes.new()
         let count = worker.process.read_stdout_within(mut out, PIPE_LOOK_NS) ?? 0
-        let errors = worker.process.read_stderr_within(mut err, 0) ?? 0
+        let patience = if worker.phase is .Draining { PIPE_LOOK_NS } else { 0 }
+        let errors = worker.process.read_stderr_within(mut err, patience) ?? 0
         if count > 0 { let _ = worker.messages.send(.Output { bytes: out.into_vec() }) }
         if errors > 0 { let _ = worker.messages.send(.Complaint { bytes: err.into_vec() }) }
         if worker.phase is .Draining {

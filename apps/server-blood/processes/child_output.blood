@@ -59,6 +59,7 @@ pub fn ChildOutput.follow(mut output: ChildOutput, on_stdout: ([u8]) -> ()) -> s
 }
 
 priv fn Pipes.follow(mut output: Pipes, on_stdout: ([u8]) -> ()) -> str needs { std.os.Libc } {
+    if std.os.target() == .Windows { assert false; return "" }
     let chunk: Vec<u8> = Vec.filled(CHUNK_BYTES, 0)
     let phase = Drain.Watching { wake: output.wakes.borrow().raw_fd() }
     loop {

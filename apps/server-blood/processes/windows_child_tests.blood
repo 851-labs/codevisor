@@ -31,3 +31,46 @@ test "a Windows harness receives input and keeps stdout apart from stderr" {
         assert child.exit_status() is .Code { code: 19 }
     }
 }
+
+priv struct ObservedOutput { out: str, complaint: str }
+
+priv fn observe_child(script: str) -> ObservedOutput needs { ChildServices } fails { server.thrown.Thrown } {
+    let changes = std.sync.Channel.unbounded<()>()
+    defer std.sync.Channel.release(move changes)
+    let (trees, sampler) = open_trees(changes.sink())
+    defer Sampler.release(move sampler)
+    defer Trees.release(move trees)
+    let crew = Crew.new()
+    defer Crew.release(move crew)
+    let (child, output) = start_child(Launch { program: "node", args: ["-e", script.clone()] }, trees, crew)?
+    defer Child.release(move child)
+    defer ChildOutput.release(move output)
+    child.end_input()
+    let received: Vec<u8> = []
+    let complaint = output.follow { bytes => received.append_copy(bytes.to_vec()) }
+    assert child.wait_exit(5000000000)
+    assert child.exit_status() is .Code { code: 0 }
+    ObservedOutput { out: std.text.from_utf8_lossy(received), complaint }
+}
+
+@tag("live")
+test "Windows drains large writes to both pipes through the last byte" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.Threads.Live, std.sys.ProcSys, std.os.Libc, ProcessTable, ChildHost } {
+        let result = observe_child("process.stdout.write('abcd'.repeat(262144) + 'done'); process.stderr.write('efgh'.repeat(262144) + 'tail')")?
+        assert result.out == "${std.text.repeat("abcd", 262144)}done"
+        assert result.complaint == "${std.text.repeat("efgh", 2047)}tail"
+    }
+}
+
+@tag("live")
+test "Windows finishes after the child exits even when a grandchild inherits both pipes" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.Threads.Live, std.sys.ProcSys, std.os.Libc, ProcessTable, ChildHost } {
+        let began = std.sys.Clock.now()
+        let result = observe_child("const next = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], {stdio:['ignore','inherit','inherit']}); if (!next.pid) process.exit(1); next.unref(); process.stdout.write('final output'); process.stderr.write('final error')")?
+        assert std.sys.Clock.now() - began < 10000000000
+        assert result.out == "final output"
+        assert result.complaint == "final error"
+    }
+}
