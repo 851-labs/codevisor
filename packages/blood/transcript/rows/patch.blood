@@ -101,7 +101,10 @@ test "patch totals omit the path and context and span files" {
 }
 
 /// Each unprefixed line starts a new file. Give every file its own language, totals and line numbering.
-fn add_patch(mut lines: Vec<Line>, mut doc: kit.markdown.Doc, patch: str, child: bool) {
+fn add_patch(
+    mut lines: Vec<Line>, mut doc: kit.markdown.Doc, patch: str, child: bool
+    file_symbol: Option<fn(str) -> kit.Symbol> = .None
+) {
     let start: u64 = 0
     while start < patch.len() {
         let path = start
@@ -123,6 +126,7 @@ fn add_patch(mut lines: Vec<Line>, mut doc: kit.markdown.Doc, patch: str, child:
         }
         lines.push(Line {
             title: patch[start..path].clone(), children_end: lines.len() + 1, is_in_group: child, output_style: .Patch
+            symbol: if file_symbol is .Some(icon) { icon(patch[start..path]) } else { .None }
             patch_lines: count, first_block: first, blocks_end: doc.blocks.len(), edits: .Some(edit_count(file))
         })
         start = end + 1
@@ -151,26 +155,32 @@ test "an edit without a hunk has a header and does not consume the next file" {
     assert doc.piece_text(doc.pieces[2]) == "+first"
 }
 
-const PATCH_NAME: f32 = 10.0
+fn Line.patch_inset(line: Line) -> f32 { if line.symbol.is_none() { 10.0 } else { 30.0 } }
 const PATCH_TOTAL: f32 = 82.0
 
 fn draw_patch_header(
     mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout, top: f32,
     name: kit.markdown.LaidText
 ) {
-    let x = r.x + name.x - PATCH_NAME
-    let w = g.plan.page_size.column - name.x + PATCH_NAME
+    let inset = line.patch_inset()
+    let x = r.x + name.x - inset
+    let w = g.plan.page_size.column - name.x + inset
     let at = ui.Rect.new(x, top, w, spot.h)
     let _ = v.paint_rect(ui.PaintRect {
         at, fill: g.p.mixed_ink(0.035), radius: 8.0, border_w: 1.0, border_color: g.p.separator
     })
+    if !line.symbol.is_none() && w >= inset {
+        kit.Glyph { symbol: line.symbol, color: g.p.secondary }.draw(
+            mut v, "file${spot.line}", x + 8.0, top + spot.h / 2.0 - 8.0
+        )
+    }
     let base = top + 3.0 + name.baseline
     if name.text.lines.len() > 1 {
         let font = g.p.font(.CaptionStrong)
         let short = kit.truncate(mut v, file_name(line.title).to_owned(), font, name.w, .Middle)
-        kit.paint_text(mut v, short, x + PATCH_NAME, base, name.w, font, g.p.secondary)
+        kit.paint_text(mut v, short, x + inset, base, name.w, font, g.p.secondary)
     }
-    if line.edits is .Some(edits) && w >= PATCH_NAME + PATCH_TOTAL {
+    if line.edits is .Some(edits) && w >= inset + PATCH_TOTAL {
         let _ = edits.draw(mut v, g.p, x + w - PATCH_TOTAL, base, x + w - 10.0, true)
     }
 }

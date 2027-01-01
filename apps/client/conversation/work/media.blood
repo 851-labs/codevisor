@@ -64,7 +64,8 @@ fn file_row(t: client.chats.Turn, tiles: Vec<Tile>) -> transcript.Row {
 fn State.preview(s: State, row: transcript.RowId, index: u64, me: ui.Id) -> Option<Out> {
     for item in s.known.items {
         match item {
-            .Prompt(p) => if row_id(p.id, "prompt") == row && index < p.attachments.len() {
+            .Prompt(p) => if index < p.attachments.len()
+                && (row_id(p.id, "prompt") == row || row_id(p.id, "notice files") == row) {
                 return .Some(.Preview(p.attachments.clone(), index.to_i64(), me))
             }
             .Turn(t) => {

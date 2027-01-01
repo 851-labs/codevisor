@@ -16,18 +16,20 @@ fn message_row_id(turn: str, message: str) -> transcript.RowId { row_id(turn, me
 /// A whole history needs no per-item lookup, even on the first frame of a long chat.
 enum Changed { All, Items(Set<str>) }
 
+struct Participants { access: Access = .Interactive, senders: Vec<Child> = [] }
+
 /// All rows of a chat. Only the items in `changed` are made again.
 fn rows_of(
     c: client.chats.Chat, changed: Changed, bodies: Vec<Reading>, tiles: Vec<Tile> = []
     install: client.chats.Installation = .Unknown, earlier: Earlier = .Resting, now: u64 = 0
-    access: Access = .Interactive
+    people: Participants = Participants {}
 ) -> Vec<transcript.RowUpdate> {
     let out: Vec<transcript.RowUpdate> = []
     if c.has_earlier || earlier is .Complete {
         let header: transcript.HistoryHeader = if c.has_earlier { .Loading } else { .Reserved }
         out.push(.Changed(transcript.Row.history(header).with_id(earlier_row_id())))
     }
-    let retry = retry_prompt(c, access)
+    let retry = retry_prompt(c, people.access)
     let progress = has_tasks(c)
     for item in c.items {
         if item is .Turn(t) && split_at_plan(t) is .Some(cut) {
@@ -46,7 +48,15 @@ fn rows_of(
         match item {
             .Prompt(p) => {
                 if p.more is .Some(source) { out.push(.Changed(message_control(source, bodies))) }
-                out.push(.Changed(prompt_row(p, bodies, tiles)))
+                let text = message_text(p.text, p.more, bodies)
+                if notice_row(p, text, people.senders) is .Some(row) {
+                    out.push(.Changed(move row))
+                    if !p.attachments.is_empty() {
+                        let files = transcript.Row.prompt("").with_id(row_id(p.id, "notice files"))
+                        attach(mut files, p.attachments, tiles)
+                        out.push(.Changed(move files))
+                    }
+                } else { out.push(.Changed(prompt_row(p, bodies, tiles))) }
             }
             .Turn(t) => {
                 let active = t.progress is .NotInstalled(_) && c.items[c.items.len() - 1].id() == t.id
@@ -69,6 +79,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
     if item is .Prompt(p) {
         if p.more is .Some(source) { out.push(.Unchanged(body_id(source))) }
         out.push(.Unchanged(row_id(p.id, "prompt")))
+        if is_notice(p) && !p.attachments.is_empty() { out.push(.Unchanged(row_id(p.id, "notice files"))) }
         return
     }
     let .Turn(t) = item else { return }

@@ -142,8 +142,8 @@ priv fn layout_text<Msg>(
     let body = line.first_block
     let at = top + y + lead
     if line.output_style is .Patch {
-        let room = std.num.max(1.0, c.w - x - PATCH_NAME - PATCH_TOTAL)
-        let header = kit.markdown.TextColumn { x: x + PATCH_NAME, w: room, ..c }
+        let room = std.num.max(1.0, c.w - x - line.patch_inset() - PATCH_TOTAL)
+        let header = kit.markdown.TextColumn { x: x + line.patch_inset(), w: room, ..c }
         let _ = kit.markdown.layout_blocks(mut v, set, mut shown.text_layout, header, body, body + 1, at)
         shown.text_layout.texts[first].visible_lines = std.num.min(1, shown.text_layout.texts[first].visible_lines)
         at += shown.text_layout.texts[first].height() + 2.0

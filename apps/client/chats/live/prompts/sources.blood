@@ -1,0 +1,26 @@
+namespace client.chats.live
+
+fn prompt_source(
+    origin: Option<api.TranscriptItemOrigin>, agent: Option<str>, machine: Option<str>
+    attribution: Option<api.PromptAttribution>
+) -> client.chats.PromptSource {
+    match origin {
+        .Some(.Event) => return .Event
+        .Some(.Fork) => return .ForkMarker
+        .Some(.Unrecognized(_)) | .None => {}
+    }
+    if agent is .Some(chat) && !chat.is_empty() { return .Agent { chat: chat.clone(), machine: machine.clone() } }
+    if attribution is .Some(app) && !app.plugin.is_empty() { return .App(app.plugin.clone()) }
+    .Written
+}
+/// A stored prompt can have a resource even when the entire text is already inline.
+/// Only recall a complete text field. Unknown and partial previews stay out of the editor.
+fn history_source(i: api.TranscriptItem) -> client.chats.PromptSource {
+    let source = prompt_source(i.origin, i.sent_by_agent_id, i.sent_by_agent_machine_id, i.attribution)
+    if !(source is .Written) { return move source }
+    if i.text_resource is .Some(resource) {
+        let field = resource.fields.find({ f => f.name == "text" }) ?? return .External
+        if field.size_bytes < 0 || field.size_bytes.to_u64() != 2 * utf16_len(i.text) { return .External }
+    }
+    .Written
+}

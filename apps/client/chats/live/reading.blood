@@ -51,22 +51,6 @@ fn files_of(refs: Option<Vec<api.AttachmentRef>>) -> Vec<client.chats.Attachment
     }
     attachments
 }
-priv fn prompt_source(origin: Option<api.TranscriptItemOrigin>) -> client.chats.PromptSource {
-    match origin {
-        .Some(.Event) => .Event
-        .Some(.Fork) => .ForkMarker
-        .Some(.Unrecognized(_)) | .None => .Written
-    }
-}
-/// A stored prompt can have a resource even when the entire text is already inline.
-/// Only recall a complete text field. Unknown and partial previews stay out of the editor.
-priv fn history_source(i: api.TranscriptItem) -> client.chats.PromptSource {
-    if i.text_resource is .Some(resource) {
-        let field = resource.fields.find({ f => f.name == "text" }) ?? return .External
-        if field.size_bytes < 0 || field.size_bytes.to_u64() != 2 * utf16_len(i.text) { return .External }
-    }
-    prompt_source(i.origin)
-}
 priv fn item_of(i: api.TranscriptItem, pending: Option<api.QuestionPayload>, wall_ms: i64) -> client.chats.Item {
     let attachments = files_of(i.attachments)
     let more = remaining_text(i.text, i.text_resource)
@@ -154,6 +138,9 @@ priv const STOPPED_WITH_ERROR: str = "The agent stopped with an error."
     assistant_item_id: Option<str> = .None
     role: Option<str> = .None
     origin: Option<api.TranscriptItemOrigin> = .None
+    sent_by_agent_id: Option<str> = .None
+    sent_by_agent_machine_id: Option<str> = .None
+    attribution: Option<api.PromptAttribution> = .None
     session_update: Option<str> = .None
     markdown: Option<str> = .None
     message_id: Option<str> = .None
@@ -283,7 +270,7 @@ priv fn Record.take_prompt(
         attachments = outgoing[i].prompt.attachments.clone()
     }
     r.items.push(.Prompt(client.chats.Prompt {
-        source: prompt_source(said.origin)
+        source: prompt_source(said.origin, said.sent_by_agent_id, said.sent_by_agent_machine_id, said.attribution)
         id: id.clone(), text: (said.text ?? "").clone(), attachments: move attachments
     }))
     changes.push(.Item(r.items[r.items.len() - 1].clone()))
