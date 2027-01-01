@@ -85,7 +85,8 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             }
             let click = !s.has_dragged
             if s.selection is .Some(chosen) && s.has_dragged {
-                s.selection = .Some(chosen.extended_to(s.row_text(pos.text_index), pos))
+                let next = s.rows[pos.text_index].with_document(s.assets) { doc => chosen.extended_to(doc.text, pos) }
+                s.selection = .Some(next)
             }
             s.drag = .None
             s.pressed_at = .None
@@ -93,7 +94,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             s.drag_overshoot = 0.0
             s.drag_timer_id += 1
             cmds.select_text { => s.selected_text() }
-            if click && link is .Some((row, link)) && s.rows[row].link_target(link) is .Some(to) {
+            if click && link is .Some((row, link)) && s.rows[row].link_target(s.assets, link) is .Some(to) {
                 if s.footnote_position(s.rows[row].id, to) is .Some(at) {
                     s.footnote_target = .Some(at)
                     return .None
@@ -261,7 +262,7 @@ priv fn State.stop_and_anchor(mut s: State, from: Anchor) {
 /// The menu over the text. macOS draws it.
 priv fn State.text_menu(s: State, over: Option<(u64, u32)>) -> ui.Menu<Msg> {
     let m = ui.Menu.new<Msg>()
-    if over is .Some((row, link)) && s.rows[row].link_target(link) is .Some(to) {
+    if over is .Some((row, link)) && s.rows[row].link_target(s.assets, link) is .Some(to) {
         let row = s.rows[row].id
         m.item("Open Link", .OpenLink { row, to: to.clone(), me: ui.Id.none() })
         kit.add_menu_symbol(mut m, .Safari)
@@ -309,23 +310,26 @@ priv fn State.show_copied(mut s: State, button: CopiedButton, mut cmds: ui.Cmds<
 }
 
 /// Where a link of the row goes, by its number among them.
-priv fn Row.link_target(row: Row, link: u32) -> Option<str> {
-    let .Some(doc) = row.doc else { return .None }
-    if link.to_u64() < doc.links.len() { .Some(doc.links[link.to_u64()].clone()) } else { .None }
+priv fn Row.link_target(row: Row, assets: kit.markdown.Assets, link: u32) -> Option<str> {
+    row.with_document(assets) { (doc: kit.markdown.Doc) -> Option<str> =>
+        if link.to_u64() < doc.links.len() { .Some(doc.links[link.to_u64()].clone()) } else { .None }
+    }
 }
 /// Where the footnote starts that a link goes to.
 priv fn State.footnote_position(s: State, id: RowId, to: str) -> Option<kit.markdown.Pos> {
     let row = s.row_index(id) ?? return .None
-    let .Some(doc) = s.rows[row].doc else { return .None }
-    let n = doc.note_at(to)
-    if n == 0 { return .None }
-    .Some(kit.markdown.Pos { text_index: row, byte: doc.pieces[doc.notes[n - 1].piece].start })
+    s.rows[row].with_document(s.assets) { (doc: kit.markdown.Doc) -> Option<kit.markdown.Pos> =>
+        let n = doc.note_at(to)
+        if n == 0 { .None } else {
+            .Some(kit.markdown.Pos { text_index: row, byte: doc.pieces[doc.notes[n - 1].piece].start })
+        }
+    }
 }
 /// Follows a link by where it goes, since its number can change while an answer is written.
 priv fn State.open_link(s: State, id: RowId, to: str) -> Option<Out> {
     let row = s.row_index(id) ?? return .None
-    let .Some(doc) = s.rows[row].doc else { return .None }
-    if !doc.links.contains(to) { return .None }
+    let stays = s.rows[row].with_document(s.assets) { doc => doc.links.contains(to) }
+    if !stays { return .None }
     // Asked again, in case what it goes to was taken away.
     match s.assets.link_target(to) {
         .Some(.Web(page)) => .Some(.OpenLink(page))
@@ -339,6 +343,5 @@ priv fn State.open_link(s: State, id: RowId, to: str) -> Option<Out> {
 
 priv fn State.code_block_text(s: State, id: RowId, block: u64) -> Option<str> {
     let row = s.row_index(id) ?? return .None
-    let .Some(doc) = s.rows[row].doc else { return .None }
-    doc.code_of_block(block)
+    s.rows[row].with_document(s.assets) { doc => doc.code_of_block(block) }
 }

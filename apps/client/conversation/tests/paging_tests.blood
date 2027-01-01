@@ -1,0 +1,47 @@
+namespace client.conversation
+
+test "a repeated page cannot move the reader or rewind a live answer" {
+    provide { client.samples.Chats } {
+        let d = open_chat("earlier-work-0-chat")
+        let answer = client.chats.Turn {
+            id: "latest", progress: .Running(.Writing), parts: [.Said(client.chats.Message { id: "one", text: "First" })]
+        }
+        let stale = client.chats.Item.Turn(answer.clone())
+        say(mut d, .Item(.Turn(answer.clone())))
+        d.advance_ms(600)
+        d.page.state.transcript.scroll_to_share(0.0, 700.0)
+        d.redraw()
+        d.advance_ms(600)
+        let rows = ui.key("chat").child("said").child("transcript").child("rows")
+        let first = rows.child(d.page.state.transcript.rows[1].id.view_key())
+        let before = d.scene.rect_of(first)
+        assert before is .Some(_)
+        let count = d.page.state.known.items.len()
+        let next = client.samples.sample_chat("x-chat").items
+        let more = next.len()
+        next.push(d.page.state.known.items[0].clone())
+        next.push(stale.clone())
+        answer.parts[0] = .Said(client.chats.Message { id: "one", text: "First edit" })
+        say(mut d, .Item(.Turn(answer.clone())))
+        say(mut d, .Earlier { items: move next, has_earlier: true })
+        let last = message_row_id("latest", "one")
+        let current = d.page.state.transcript.row_index(last) ?? return assert false
+        assert d.page.state.transcript.rows[current].text == "First edit"
+        for i in 0..15 {
+            d.draw_frames(1)
+            assert d.scene.rect_of(first) == before
+            answer.parts[0] = .Said(client.chats.Message { id: "one", text: "First edit $i" })
+            say(mut d, .Item(.Turn(answer.clone())))
+        }
+        say(mut d, .Earlier { items: [stale], has_earlier: false })
+        d.advance_ms(600)
+        assert d.scene.rect_of(first) == before
+        assert d.page.state.known.items.len() == count + more
+        let copy = d.page.state.known.clone()
+        say(mut d, .Whole(move copy))
+        d.advance_ms(600)
+        assert d.scene.rect_of(first) == before
+        let at = d.page.state.transcript.row_index(last) ?? return assert false
+        assert d.page.state.transcript.rows[at].text == "First edit 14"
+    }
+}

@@ -1,0 +1,52 @@
+namespace transcript
+
+test "a long scroll retains a bounded number of parsed replies and still copies across them" {
+    let s = State {}
+    for i in 0..5000 { s.push(Row.reply("Part **$i**")) }
+    s.prepare_at_end()
+    for i in 0..251 { s.scroll_to_share(i.to_f32() / 250.0, 700.0) }
+    assert s.rows.count({ r => r.doc is .Some(_) }) <= 60
+    assert s.rows[100].doc is .None
+    s.select_all()
+    let text = s.selected_text()
+    assert text.starts_with("Part 0\n\nPart 1") && text.ends_with("Part 4999")
+    assert s.rows[100].doc is .None
+    s.scroll_to_share(0.0, 700.0)
+    assert s.rows[0].plain_text() == "Part 0"
+    s.scroll_to_end(0)
+    assert s.rows[4999].plain_text() == "Part 4999"
+}
+
+test "scrolling away and back keeps a quote and folded work intact" {
+    let s = State {}
+    s.push(Row.prompt("Why <codevisor-quote role=\"assistant\" message=\"a\">two lines</codevisor-quote>?"))
+    s.push(Row.work(WorkStep { title: "Worked", detail: "Read a file" }))
+    for i in 0..150 { s.push(Row.reply("A link [here](https://example.com)")) }
+    s.scroll_to_share(0.0, 700.0)
+    let original = s.rows[1].plain_text()
+    s.scroll_to_share(1.0, 700.0)
+    s.scroll_to_share(0.0, 700.0)
+    assert s.rows[0].doc is .Some(d) && !d.pieces[0].spans.is_empty()
+    assert s.rows[1].plain_text() == original && !original.is_empty()
+    assert s.rows[2].links() == ["https://example.com"]
+}
+
+test "a link, code copy and word selection still work after scrolling the originating row away" {
+    let sink = ui.Cmds.new<Msg>()
+    let s = State {}
+    s.push(Row.reply("Bright **blue** [sky](https://example.com)"))
+    s.push(Row.code("sky.ts", "const clear = true"))
+    let link = s.rows[0].id
+    let code = s.rows[1].id
+    for _ in 0..200 { s.push(Row.reply("Clouds")) }
+    s.scroll_to_share(0.0, 700.0)
+    s.scroll_to_share(1.0, 700.0)
+    assert s.rows[0].doc is .None && s.rows[1].doc is .None
+    s.begin_selection(kit.markdown.Pos { text_index: 0, byte: 8 }, 2, false)
+    assert s.selected_text() == "blue"
+    let to = "https://example.com"
+    assert s.on(.OpenLink { row: link, to: to.clone(), me: ui.Id.none() }, mut sink) == .Some(.OpenLink(to))
+    let _ = s.on(.CopyCode { row: code, block: 0, button: 1 }, mut sink)
+    assert sink.copied == "const clear = true"
+    assert s.rows[0].doc is .None && s.rows[1].doc is .None
+}
