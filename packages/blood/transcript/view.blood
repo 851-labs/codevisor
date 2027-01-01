@@ -27,6 +27,23 @@ pub fn State.draw_with_end(
     s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32, cover: f32, hover: f32 = 0.0
     player: kit.video.Player = kit.video.Player.new(), tools: SelectionTools = .Copy, header: f32 = 0.0
 ) -> (Option<Thumb>, Option<f32>) {
+    s.paint(p, mut v, w, h, cover, hover, player, tools, header) { mut v, a, side =>
+        kit.avatar(mut v, "author", kit.Person { name: a.name.clone() }, kit.Avatar { side }, p)
+    }
+}
+
+/// A host can draw its own portrait at the foot of each group of messages.
+pub fn State.draw_authored(
+    s: State, p: kit.Palette, mut v: ui.View<Msg>, size: ui.Size, portrait: (mut ui.View<Msg>, Author, f32) -> ()
+) {
+    let (thumb, _) = s.paint(p, mut v, size.w, size.h, s.bottom, 0.0, kit.video.Player.new(), .Copy, 0.0, portrait)
+    s.draw_scroller(thumb, p, mut v)
+}
+
+priv fn State.paint(
+    s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32, cover: f32, hover: f32
+    player: kit.video.Player, tools: SelectionTools, header: f32, portrait: (mut ui.View<Msg>, Author, f32) -> ()
+) -> (Option<Thumb>, Option<f32>) {
     let plan = FrameLayout.new(mut v, s, w, h, cover, p.metrics)
     let selection = live_selection(plan, mut v, s, h)
     plan.refresh_link(mut v, s)
@@ -40,7 +57,7 @@ pub fn State.draw_with_end(
     draw_send_animations(mut v, g)
     let style = v.style(ui.Style { clip_children: true, opacity: s.page_opacity(mut v) })
     v.stack("transcript", ui.Box { w: .Fixed(w), h: .Fixed(h), style }) { mut v =>
-        if !plan.rows.is_empty() { draw_rows(mut v, g) }
+        if !plan.rows.is_empty() { draw_rows(mut v, g, portrait) }
         if header > 0.0 {
             kit.scroll.top_edge_effect(mut v, "top edge", header, plan.hidden_above, p, hover)
         } else if s.assets.presentation is .Conversation && plan.hidden_above > 0.0 {
@@ -141,17 +158,29 @@ fn live_selection(plan: FrameLayout, mut v: ui.View<Msg>, s: State, h: f32) -> O
     if now.is_empty() { .None } else { .Some(now) }
 }
 
-priv fn draw_rows(mut v: ui.View<Msg>, g: DrawContext) {
+priv fn draw_rows(
+    mut v: ui.View<Msg>, g: DrawContext, portrait: (mut ui.View<Msg>, Author, f32) -> ()
+) {
     let rows = g.plan.rows.view_of()
     let first = rows[0].row
     let shown = ui.ListAt {
         first, end: first + rows.len(), anchor: first, top: rows[0].y, sticky: .None, count: g.s.rows.len()
     }
-    v.list("rows", ui.Box { w: .Fill, h: .Fill }, shown) { mut v => for shown in rows { draw_row(mut v, g, shown) } }
+    v.list("rows", ui.Box { w: .Fill, h: .Fill }, shown) { mut v =>
+        for shown in rows { draw_entry(mut v, g, shown, portrait) }
+    }
     v.describe_name("Messages")
 }
 
 fn draw_row(mut v: ui.View<Msg>, g: DrawContext, shown: RowLayout) {
+    draw_entry(mut v, g, shown) { mut v, a, side =>
+        kit.avatar(mut v, "author", kit.Person { name: a.name.clone() }, kit.Avatar { side }, g.p)
+    }
+}
+
+priv fn draw_entry(
+    mut v: ui.View<Msg>, g: DrawContext, shown: RowLayout, portrait: (mut ui.View<Msg>, Author, f32) -> ()
+) {
     let row: view Row = g.s.rows[shown.row]
     let alpha = shown.opacity * if row.is_hidden { fade_out_opacity(mut v, row.hidden_at) } else {
         fade_in_opacity(mut v, row.appeared_at)
@@ -199,6 +228,7 @@ fn draw_row(mut v: ui.View<Msg>, g: DrawContext, shown: RowLayout) {
             .Card => if row.card is .Some(card) { draw_card(mut v, g, r, card) }
         }
     }
+    if row.author is .Some(a) { draw_author(mut v, g, r, a, portrait) }
     // After the bubble, as the row can only be painted on before it has something in it.
     if row.shape is .Prompt | .Reply {
         draw_attachments(mut v, g, r)
@@ -213,7 +243,7 @@ fn draw_row(mut v: ui.View<Msg>, g: DrawContext, shown: RowLayout) {
 priv fn draw_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
     let shown = r.shown
     if r.row.reply_style is .Proposal { draw_proposal(mut v, g, r) }
-    if r.row.shape is .Prompt && shown.bubble.h > 0.0 {
+    if (r.row.shape is .Prompt || r.row.author is .Some(_)) && shown.bubble.h > 0.0 {
         let b = shown.bubble
         let round = g.p.clamped_radius(std.num.min(BUBBLE_RADIUS, b.h / 2.0))
         kit.fill_rect(mut v, ui.Rect.new(r.x + b.x, r.y + b.y, b.w, b.h), g.p.ink(kit.markdown.FILL_ALPHA), round)
@@ -247,6 +277,7 @@ priv fn paint_message(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, matche
 
 /// What a screen reader calls a row, before what it says.
 fn Row.accessibility_name(r: Row) -> str {
+    if r.author is .Some(a) { return a.name.clone() }
     if r.reply_style is .Proposal { return "Proposed Plan" }
     if r.card is .Some(c) && c.style is .Inline(action) {
         if action is .SetUp | .Declined || !c.decline_title.is_empty() { return c.title.clone() }

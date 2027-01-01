@@ -27,7 +27,6 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 
 ## Left
 
-- [ ] (M) See who spoke in a thread, with their portrait beside the bubble and a timestamp.
 - [ ] (M) Retry a failed turn without sending the same request twice.
 - [ ] (S) See the bot’s face and name in the toolbar when the sidebar is hidden, with the same spacing and shadow as on Mac.
 - [ ] (M) Choose a machine, signed-in harness and model, including while choices load or none are available.
@@ -77,7 +76,7 @@ Project changes take effect immediately. A new folder or clone must be a Git rep
 
 Drag a bot within a section to reorder it or choose Move Up or Move Down from the row menu. Navigation supplies the bot workspace’s position and revision. The client patches just its sidebar order. Dragging a bot between groups changes membership too. Switching machines requires a fork, so a drop on another machine leaves the bot where it was.
 
-The conversation and its full session view share the ordinary chat component. A bot’s public history comes from its conversation endpoint. Sending, retrying a refused message and stopping a turn use the ordinary session service. The bot messages endpoint posts as the bot and is never used to submit a user prompt. Full Transcript opens a separate read-only view in the bot pane, keeping the draft in place. Threads are read-only too. A hosted agent uses its own chat session. The phone belongs to the conversation and hides during a call with this bot.
+The conversation and its full session view share the ordinary chat component. A bot’s public history comes from its conversation endpoint. Sending, retrying a refused message and stopping a turn use the ordinary session service. The bot messages endpoint posts as the bot and is never used to submit a user prompt. Full Transcript opens a separate read-only view in the bot pane, keeping the draft in place. Threads are read-only too. The shared transcript shows the speaker above a group, a 28-point portrait beside its final bubble and the local time at the start or after a gap over 15 minutes. The speaker name stays out of copied Markdown. On a Linux scratch server the reply was selectable, the accessibility tree named the speaker, and Back returned to the same conversation. A missing portrait uses initials. A hosted agent uses its own chat session. The phone belongs to the conversation and hides during a call with this bot.
 
 Each opened bot keeps its page while switching. The list cache includes up to 100 recent conversation messages per bot. An earlier page uses the oldest sequence as its cursor and merges with live arrivals by sequence. The server remains the source for full transcripts and thread history.
 

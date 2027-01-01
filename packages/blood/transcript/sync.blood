@@ -328,7 +328,7 @@ priv fn text_change_to(
 /// Whether both rows show the same thing.
 fn Row.has_same_content(a: Row, b: Row) -> bool {
     if a.delivery != b.delivery || a.quotes != b.quotes { return false }
-    if a.reply_style != b.reply_style { return false }
+    if a.author != b.author || a.reply_style != b.reply_style { return false }
     if a.shape != b.shape || a.text != b.text || a.title != b.title || a.card != b.card
         || a.is_hidden != b.is_hidden || a.attachments != b.attachments || a.films != b.films
         || a.lines.len() != b.lines.len() {

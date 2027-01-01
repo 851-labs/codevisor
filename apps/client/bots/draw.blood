@@ -28,7 +28,7 @@ pub fn State.page(
             v.rect("head", ui.Box { h: .Fixed(top) })
             v.scope("topics", { (move m: client.bot_pages.Msg) -> Msg => .Talk(key.clone(), move m) }) { mut v =>
                 let chat = ui.Size { w: size.w, h: std.num.max(1.0, size.h - top) }
-                page.draw(chat, keys, p, mut v)
+                page.draw(chat, keys, p, mut v) { id => s.portrait(id) }
             }
         }
         return
@@ -40,14 +40,17 @@ pub fn State.page(
     kit.empty_state(mut v, "bot", empty, p, .Some(.Editor(.Begin(.New))), .None)
 }
 
-priv fn State.participant(s: State, id: str, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn State.portrait(s: State, id: str) -> Option<api.BotMascot> {
     for d in s.directories {
-        for record in d.records {
-            if record.id == id {
-                badge(mut v, "other", record.mascot, ui.Rect.new(22.88, 22.88, 16.72, 16.72))
-                return
-            }
-        }
+        for b in d.records { if b.id == id { return .Some(b.mascot.clone()) } }
+    }
+    .None
+}
+
+priv fn State.participant(s: State, id: str, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.portrait(id) is .Some(b) {
+        badge(mut v, "other", b, ui.Rect.new(22.88, 22.88, 16.72, 16.72))
+        return
     }
     kit.place(mut v, "other", ui.Rect.new(22.88, 22.88, 16.72, 16.72)) { mut v =>
         let icon = client.icons.Icon.BotThreads.symbol()
@@ -59,10 +62,7 @@ priv fn State.participant(s: State, id: str, p: kit.Palette, mut v: ui.View<Msg>
 pub fn badge<Message>(
     mut v: ui.View<Message>, key: str, look: api.BotMascot, at: ui.Rect, pose: client.mascot.Activity = .Idle
 ) {
-    let from = ui.Color.from_rgb(0xf7f7f7, 1.0)
-    let to = ui.Color.from_rgb(0xe0e0e0, 1.0)
-    let gradient = ui.Gradient { from, to, vertical: true }
-    let style = ui.Style { radius: at.w / 2.0, gradient: .Some(gradient), clip_children: true }
+    let style = client.mascot.portrait_style(at.w)
     kit.place_styled(mut v, key, at, style) { mut v =>
         client.mascot.draw(mut v, look, at.w, pose, .Portrait)
     }

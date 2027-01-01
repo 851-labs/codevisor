@@ -105,7 +105,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
         if n > 0 && t.parts[n - 1] is .Said(last) {
             if last.more is .Some(source) { out.push(.Unchanged(body_id(source))) }
             out.push(.Unchanged(message_row_id(t.id, last.id)))
-            out.push(.Unchanged(row_id(t.id, "actions")))
+            if last.author is .None { out.push(.Unchanged(row_id(t.id, "actions"))) }
         }
         return
     }
@@ -179,8 +179,14 @@ priv fn turn_rows(
             if last.more is .Some(source) { out.push(message_control(source, bodies)) }
             let text = message_text(last.text, last.more, bodies).to_owned()
             let row = transcript.Row.reply(text).with_id(message_row_id(t.id, last.id))
+            if last.author is .Some(a) {
+                row.author = .Some(transcript.Author {
+                    id: a.id.clone(), name: a.name.clone(), timestamp: a.timestamp.clone()
+                })
+            }
             attach(mut row, answer_files(t), tiles)
             out.push(move row)
+            if last.author is .Some(_) { return out }
             let actions = transcript.Row.actions(text)
             actions.can_speak = false
             out.push(actions.with_id(row_id(t.id, "actions")))

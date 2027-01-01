@@ -235,6 +235,15 @@ pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
 
 /// A spectator of a thread can read, select and copy, without a composer addressed to the wrong chat.
 pub fn State.read_only(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    s.read_authored(size, p, mut v) { mut v, a, side =>
+        kit.avatar(mut v, "author", kit.Person { name: a.name.clone() }, kit.Avatar { side }, p)
+    }
+}
+
+pub fn State.read_authored(
+    s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
+    portrait: (mut ui.View<transcript.Msg>, transcript.Author, f32) -> ()
+) {
     if s.draw_notice(p, mut v, false) { return }
     if s.stage is .Open && s.known.items.is_empty() && s.known.waiting.is_empty() && !s.known.has_earlier {
         kit.empty_state(mut v, "empty", kit.EmptyState { title: "No Chat History" }, p, .None, .None)
@@ -242,7 +251,7 @@ pub fn State.read_only(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<M
     }
     s.watch_first(mut v)
     v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
-        s.transcript.draw(p, mut v, size.w, size.h)
+        s.transcript.draw_authored(p, mut v, size, portrait)
     }
     s.draw_connection(kit.SPACE_L, size.h, size.w - 2.0 * kit.SPACE_L, p, mut v)
 }

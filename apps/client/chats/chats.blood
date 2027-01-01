@@ -21,8 +21,13 @@ namespace client.chats
     pub attachments: Vec<Attachment> = []
     pub more: Option<Body> = .None
 }
+/// Identity and optional time separator of a message in a multi-party thread.
+@derive(Eq, Show) pub struct MessageAuthor {
+    pub id: str, pub name: str, pub timestamp: Option<str> = .None
+}
 /// Some text of the agent, as Markdown. It can say several things in a turn, with work between them.
 @derive(Eq, Show) pub struct Message {
+    pub author: Option<MessageAuthor> = .None
     pub revision: i64 = 0
     pub position: i64 = 0
     pub id: str

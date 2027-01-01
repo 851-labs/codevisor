@@ -149,3 +149,23 @@ test "the shared dock stays mounted behind a thread, an agent and the full trans
         assert after.tabs[0].splits[0].fractions == before.tabs[0].splits[0].fractions
     }
 }
+
+test "a thread keeps the sender out of the Markdown and stamps gaps over fifteen minutes" {
+    let who = api.ThreadParticipant { kind: .Bot, name: "A * B", agent_id: "agent", bot_id: .Some("bot") }
+    let messages: Vec<api.ThreadMessage> = []
+    for time in ["00:00:00", "00:15:00", "00:30:01"] {
+        messages.push(api.ThreadMessage {
+            id: time.clone(), thread_id: "one", sequence: 1, from_: who.clone(), text: "Hello"
+            created_at: "1970-01-01T${time}Z"
+        })
+    }
+    let items = thread_items(messages, client.local_time.WallClock {})
+    assert items.len() == 3
+    for i in 0..3 {
+        let .Turn(t) = items[i] else { assert false; return }
+        let .Said(m) = t.parts[0] else { assert false; return }
+        let .Some(a) = m.author else { assert false; return }
+        assert m.text == "Hello" && a.name == "A * B" && a.id == "bot"
+        assert a.timestamp.is_some() == (i != 1)
+    }
+}

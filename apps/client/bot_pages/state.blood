@@ -3,7 +3,7 @@ namespace client.bot_pages
 pub enum Msg {
     Dock(client.pages.Msg)
     Preview(str, Vec<client.chats.PreviewFile>, i64, ui.Id)
-    Published(Vec<api.BotMessage>), Refresh
+    Clock(client.local_time.WallClock), Published(Vec<api.BotMessage>), Refresh
     Chat(Page, client.conversation.Msg), Pick, Full, Agent(str), Open(str), Conversation, Older, Retry
     Sent(Target, core.RequestId)
 }
@@ -23,6 +23,7 @@ pub struct State {
     priv threads: Vec<api.Thread> = []
     priv list: List = .Needed
     priv history: History<api.BotMessage> = History<api.BotMessage> {}
+    priv clock: client.local_time.WallClock = client.local_time.WallClock {}
     priv visited: Vec<Topic> = []
 }
 pub fn State.new(machine: client.workspaces.MachineId, b: api.Bot) -> State {
@@ -35,6 +36,7 @@ fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Preview(_, _, _, _) => {} // The window owns Preview.
         .Dock(m) => s.on_dock(move m, mut cmds)
+        .Clock(clock) => s.clock = move clock
         .Published(messages) => {
             for message in move messages {
                 if message.session_id == s.session { s.history.insert(move message, { m => m.sequence }) }
@@ -94,6 +96,7 @@ pub fn State.ask(s: State) -> Vec<Msg> needs {
         }
         .Thread(key) => for t in s.visited {
             if t.id == key && t.history.request() is .Some(q) {
+                out.push(.Clock(client.local_time.LocalTime.clock()))
                 let request = client.workspaces.BotRequest.Messages(key.clone(), q.before())
                 out.push(.Sent(.Thread(key.clone()), client.workspaces.Bots.ask(s.machine, request)))
             }
@@ -128,7 +131,7 @@ fn State.answer(mut s: State, event: client.workspaces.BotEvent, now: u64) {
             match result {
                 .Ok(page) => {
                     t.history.page(event.id, page.messages.clone(), page.has_more, { m => m.sequence })
-                    t.present(mut s.panes, now)
+                    t.present(mut s.panes, s.clock, now)
                 }
                 .Err(why) => t.history.error(event.id, why)
             }
