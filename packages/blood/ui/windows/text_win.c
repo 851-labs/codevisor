@@ -1515,10 +1515,13 @@ static uint32_t shape_utf16(
     if (!t || !slot || !slot->face || !wstr || wlen == 0u) return 0u;
     if (!primary_face) primary_face = slot->face;
     // DirectWrite's DWRITE_FONT_FEATURE and DWRITE_TYPOGRAPHIC_FEATURES.
-    // Match the tnum and case features in the HarfBuzz path.
-    static const struct Feature { UINT32 tag, value; } digits[] = {{0x6d756e74, 1}, {0x65736163, 1}};
-    static const struct { const struct Feature *features; UINT32 count; } tabular = {digits, 2};
-    const void *features = slot == &t->slots[UI_FACE_TABULAR_MONO] ? &tabular : NULL;
+    // As in the HarfBuzz path: tnum and case for digits, and no calt and liga for code. JetBrains Mono joins === and ->
+    // to one sign by default, and the Mac's font for code has no such signs.
+    static const struct Feature { UINT32 tag, value; }
+        digits[] = {{0x6d756e74, 1}, {0x65736163, 1}}, apart[] = {{0x746c6163, 0}, {0x6167696c, 0}};
+    static const struct { const struct Feature *features; UINT32 count; } tabular = {digits, 2}, single = {apart, 2};
+    const void *features = slot == &t->slots[UI_FACE_TABULAR_MONO] ? &tabular
+        : slot->own == UI_OWN_MONO ? &single : NULL;
     bool keep_primary = slot->own != UI_OWN_NONE || slot->axis_weight || (primary_face != slot->face);
 
     CTextSource src = { .iface = { &g_src_vtbl }, .text = wstr, .len = wlen, .locale = L"" };

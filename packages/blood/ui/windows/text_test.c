@@ -31,6 +31,18 @@ static uint32_t draw(UiText *text, uint32_t capacity) {
     return n;
 }
 
+// The font for code draws === as one sign unless it is told not to. Then two of the three have no ink.
+static void code(UiText *text) {
+    TextRun run = {
+        .rect = { 0, 0, 80, 20 }, .rgba = { 255, 255, 255, 255 }, .face = UI_FACE_MONO, .size_milli = 13 * 64, .byte_len = 3
+    };
+    GlyphInst glyphs[4];
+    ClipRect clips[2];
+    uint32_t count = 0;
+    ui_text_begin_frame(text);
+    assert(ui_text_shape(text, &run, 1, (const uint8_t *)"===", 3, false, glyphs, 0, 4, clips, &count, 2, 0) == 3);
+}
+
 // Check the actual atlas and the clip consumed by the renderer. A baseline
 // halfway between pixels rounds down the screen, taking the descender with it.
 static void descenders(UiText *text, float scale) {
@@ -172,6 +184,7 @@ int main(void) {
         outline(text, scale);
         colors(text, scale);
         descenders(text, scale);
+        code(text);
         float metrics[4];
         assert(ui_text_font_metrics(text, 13, 0, metrics));
         assert(metrics[0] == 13 && metrics[1] == 3 && metrics[2] == 0);

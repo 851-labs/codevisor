@@ -112,7 +112,9 @@ priv fn Readings.info_status(r: Readings, online: bool, empty: bool) -> str {
 }
 fn Readings.machine(r: Readings, online: bool) -> Vec<InfoRow> {
     let rows: Vec<InfoRow> = []
-    if online || r.latency.data().is_some() { rows.push(fact("Latency", .Speedometer, latency_label(r.latency))) }
+    if online || r.latency.data().is_some() {
+        rows.push(fact("Latency", client.icons.Icon.Latency.symbol(), latency_label(r.latency)))
+    }
     if r.stats.data() is .Some(stats) { rows.push(fact("Uptime", .Clock, uptime(stats.uptime_seconds))) }
     let status = if online { r.stats.status(true) } else { "" }
     if !status.is_empty() { rows.push(fact("Stats", .None, move status)) }
