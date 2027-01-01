@@ -1,5 +1,12 @@
 # Screen sharing, host and remote desktops
 
+## Verified on Mac
+
+- [x] View a live 1280 × 800 Mac desktop on Mac with hardware HEVC. Connection Details showed 57–59 fps with the viewer and host on the same Mac.
+- [x] Take control, click and type in a disposable draft, return to View Only and verify another keystroke leaves the draft unchanged.
+- [x] Send and get plain text with the manual clipboard buttons on a Mac with one shared pasteboard.
+- [x] See Sharing change to Controlled on the host and end the session from Stop Sharing. The viewer stays stopped.
+
 ## Left
 
 - [ ] (M) Match Swift’s pictures for a running Linux desktop opened from New Tab and in a split, including when I come back from another tab. waits for swift-reference
@@ -13,7 +20,7 @@
 - [ ] (M) Remember my picture size, last connection, viewing mode and clipboard choice separately for each machine, without restoring an old control grant.
 - [ ] (S) Check remembered display, volume, screenshot and Auto Fit choices after reopening a real Mac session. waits for client-mac
 - [ ] (M) Copy text both ways automatically when I enable Shared Clipboard. Today Receive Copies only listens for Mac changes. Keep private items out and stop on loss of control.
-- [ ] (M) Send and get text manually on a Mac, including older hosts limited to 64 KiB. Check automatic receipt and explain denied, unavailable, oversized, interrupted or canceled transfers. waits for client-mac
+- [ ] (M) Send and get text between separate machines, including older hosts limited to 64 KiB. Check automatic receipt and explain denied, unavailable, oversized, interrupted or canceled transfers. waits for client-mac
 - [ ] (L) Copy images and formatted content as well as text up to 32 MiB, without copying local file references. Check a large transfer with a Mac. waits for client-mac
 - [ ] (S) Check manual Send and Get against the clipboard inside a running Linux desktop, including changes made there.
 - [ ] (M) Fit a Mac display to my window, follow window resizes and tell me why resizing is unavailable or refused. waits for client-mac

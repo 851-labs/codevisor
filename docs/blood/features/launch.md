@@ -15,6 +15,10 @@ GET `/v1/first-run`, POST `/v1/first-run/folders/{folder}` and `/v1/first-run/cl
 
 **Reconsider** Getting past a slow local service and completing onboarding are different decisions. Preserve the ability to retry local setup after continuing remotely.
 
+## Verified on Mac
+
+- [x] See the native Mac window buttons on the first launch screen and open New Chat with Get Started on a fresh profile.
+
 ## Left
 
 - [ ] (M) Open an installed Swift profile directly in my workspace after upgrading and after another restart, without repeating setup or any settled permission choices. (waits for client-mac)
