@@ -41,11 +41,10 @@ priv fn prompt_row(p: client.chats.Prompt) -> transcript.Row {
 /// What the agent says while it runs. Afterwards only its last message stays, and the rest folds into a line above it.
 priv fn turn_rows(t: client.chats.Turn) -> Vec<transcript.Row> {
     let out: Vec<transcript.Row> = []
-    let n = t.messages.len()
+    let n = t.parts.len()
     if t.progress is .Ended { seconds } {
         if work_row(t, seconds) is .Some(row) { out.push(move row) }
-        if n > 0 {
-            let last = t.messages[n - 1]
+        if n > 0 && t.parts[n - 1] is .Said(last) {
             out.push(transcript.Row.reply(last.text).with_id(message_row_id(t.id, last.id)))
             let actions = transcript.Row.actions(last.text)
             actions.can_speak = false
@@ -55,7 +54,8 @@ priv fn turn_rows(t: client.chats.Turn) -> Vec<transcript.Row> {
     }
     let is_writing = t.progress is .Running(.Writing)
     for i in 0..n {
-        let row = transcript.Row.reply(t.messages[i].text).with_id(message_row_id(t.id, t.messages[i].id))
+        let .Said(m) = t.parts[i] else { continue }
+        let row = transcript.Row.reply(m.text).with_id(message_row_id(t.id, m.id))
         out.push(if is_writing && i == n - 1 { row.streaming() } else { move row })
     }
     match t.progress {
@@ -69,14 +69,18 @@ priv fn turn_rows(t: client.chats.Turn) -> Vec<transcript.Row> {
 }
 /// "Worked for 12s", which opens to what was said on the way.
 priv fn work_row(t: client.chats.Turn, seconds: u64) -> Option<transcript.Row> {
-    let earlier = std.num.max(t.messages.len(), 1) - 1
+    let n = t.parts.len()
+    let earlier = if n > 0 && t.parts[n - 1] is .Said(_) { n - 1 } else { n }
     if seconds == 0 && earlier == 0 { return .None }
     let title = if seconds == 0 { "Worked" } else { "Worked for ${duration(seconds)}" }
     let id = row_id(t.id, "work")
     if earlier == 0 { return .Some(transcript.Row.note(title).with_id(id)) }
-    let notes = [transcript.WorkStep {
-        id: .Some(row_id(t.id, "note ${m.id}")), note: m.text.clone()
-    } for m in t.messages[..earlier]]
+    let notes: Vec<transcript.WorkStep> = []
+    for part in t.parts[..earlier] {
+        if part is .Said(m) {
+            notes.push(transcript.WorkStep { id: .Some(row_id(t.id, "note ${m.id}")), note: m.text.clone() })
+        }
+    }
     let step = transcript.WorkStep { id: .Some(id), title, children: notes }
     .Some(transcript.Row.work_with_assets(step, kit.markdown.Assets { workspace_files: true }).with_id(id))
 }
