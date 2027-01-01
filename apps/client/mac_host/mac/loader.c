@@ -19,8 +19,8 @@ static void load_host(void) {
     if (lib) host = (Host)dlsym(lib, "cv_mac_bridge_v1");
 }
 
-// The window has the real one. A program without a window, such as a test, has no links to open.
-__attribute__((weak)) uint64_t ui_take_open_url(uint8_t *output, uint64_t capacity) {
+#define IN_A_PROGRAM_WITHOUT_A_WINDOW __attribute__((weak))
+IN_A_PROGRAM_WITHOUT_A_WINDOW uint64_t ui_take_open_url(uint8_t *output, uint64_t capacity) {
     (void)output;
     (void)capacity;
     return 0;
