@@ -50,7 +50,7 @@ test "the dollar trigger excludes commands and persistent toggles back to the la
     let c = ui.Cmds.new<Msg>()
     s.editor.focused = true
     s.picker = .Ready(h.clone())
-    s.editor.reset("$per")
+    s.editor.reset("$$per")
     s.find_suggestions()
     assert s.suggestions is .Open(_, rows, _) && rows.is_empty()
     for value in ["persistent", "high"] {
