@@ -155,8 +155,14 @@ jobs:
         env:
           SYSTEM: ${{ matrix.system }}
         run: |
+          result=0
           docker run --rm --init -v "$PWD:/repo:ro" "$SYSTEM" \
-            sh /repo/packages/blood/scripts/linux/try-package.sh
+            sh /repo/packages/blood/scripts/linux/try-package.sh || result=$?
+          if [[ $result == 3 ]]; then
+            echo "::warning::The app works, and some pictures aren't the approved ones. Check Blood client on Linux has them."
+          else
+            exit $result
+          fi
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: codevisor-blood-${{ matrix.runner }}

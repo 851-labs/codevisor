@@ -3,7 +3,8 @@
 set -eu
 app=$1 identity=${2:-}
 home=$(mktemp -d "${TMPDIR:-/tmp}/browser-fixture-XXXXXX")
-trap 'rm -rf "$home"' EXIT
+# Chromium's helpers write for a moment after the app has ended.
+trap 'rm -rf "$home" 2>/dev/null || { sleep 2; rm -rf "$home"; }' EXIT
 copy="$home/Codevisor.app"
 cp -cR "$app" "$copy"
 mkdir -p build/cef
