@@ -318,13 +318,21 @@ describe("shared Grok accounts", () => {
 
     const { env = {} } = await contextOf(stand, "grok-build")
     const print = async (settings: object = {}): Promise<unknown> => {
-      const { stdout } = await run(
-        "/bin/sh",
-        ["-c", env["GROK_AUTH_PROVIDER_COMMAND"] ?? "false"],
-        {
-          env: { PATH: "/usr/bin:/bin", ...settings }
-        }
-      )
+      const command = env["GROK_AUTH_PROVIDER_COMMAND"] ?? "false"
+      if (process.platform === "win32") {
+        const { stdout } = await run("cmd.exe", ["/d", "/s", "/c", `"${command}"`], {
+          windowsVerbatimArguments: true,
+          env: {
+            SystemRoot: process.env["SystemRoot"],
+            GROK_HOME: env["GROK_HOME"],
+            ...settings
+          }
+        })
+        return JSON.parse(stdout)
+      }
+      const { stdout } = await run("/bin/sh", ["-c", command], {
+        env: { PATH: "/usr/bin:/bin", ...settings }
+      })
       return JSON.parse(stdout)
     }
     expect(await print()).toMatchObject({

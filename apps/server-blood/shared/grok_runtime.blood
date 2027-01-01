@@ -27,7 +27,7 @@ fn grok_link(app: server.app.App, profile: str, own: str, base: server.link.Acco
     link_there(source, root, ["sessions"], ["config.toml"])
     if plan.capability is .Some(capability) {
         save_privately("$root/curl.conf", curl_settings(token_desk(app), capability))?
-        save_program(token_script(root), token_program("$root/curl.conf"))?
+        if std.os.target() != .Windows { save_program(token_script(root), token_program("$root/curl.conf"))? }
     }
 
     let link = with_env(base, server.values.object().with_text("CODEVISOR_PROVIDER_AUTH", manifest).with_text("GROK_HOME", root).with_text("GROK_AUTH_PATH", "$root/auth.json"))
@@ -38,8 +38,9 @@ fn grok_link(app: server.app.App, profile: str, own: str, base: server.link.Acco
 
 priv fn grok_plan(root: str, capability: str, bundle: server.values.Value) -> GrokPlan {
     if is_key(bundle) { return GrokPlan { env: server.values.object().with_text(XAI_KEY, bundle.said("accessToken")), unset: ["GROK_AUTH", GROK_COMMAND.clone()] } }
+    let command = if std.os.target() == .Windows { windows_grok_command() } else { "/bin/sh ${shell_word(token_script(root))}" }
     GrokPlan {
-        env: server.values.object().with_text(GROK_COMMAND, "/bin/sh ${shell_word(token_script(root))}").with_text("GROK_AUTH_PROVIDER_LABEL", "Codevisor"),
+        env: server.values.object().with_text(GROK_COMMAND, command).with_text("GROK_AUTH_PROVIDER_LABEL", "Codevisor"),
         unset: ["GROK_AUTH", XAI_KEY.clone()],
         capability: .Some(capability.clone()),
     }
