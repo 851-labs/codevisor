@@ -12,6 +12,7 @@ namespace client
     Settings, ProjectSettings, SandboxSettings, SandboxProfile, Appearance, Notifications, Shortcuts, Plugins
     Skills, Developer
     SettingsSearch, NarrowSettings
+    HarnessList, HarnessesLoading, HarnessesOffline, HarnessPage, HarnessSignIn
 }
 priv fn Picture.name(p: Picture) -> str {
     match p {
@@ -39,6 +40,9 @@ priv fn Picture.name(p: Picture) -> str {
         .Shortcuts => "settings-shortcuts", .Plugins => "settings-plugins"
         .Skills => "settings-skills", .Developer => "settings-developer"
         .SettingsSearch => "settings-search", .NarrowSettings => "settings-narrow"
+        .HarnessList => "settings-harnesses", .HarnessesLoading => "settings-harnesses-loading"
+        .HarnessesOffline => "settings-harnesses-offline"
+        .HarnessPage => "settings-harness", .HarnessSignIn => "settings-harness-sign-in"
         .SandboxClone => "sandbox-clone", .SandboxFull => "sandbox-full"
         .ImportChats => "import-chats"
         .NewChat => "new-chat", .Chat => "chat", .Links => "chat-links"
@@ -54,7 +58,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
     match p {
         .ConnectChrome => [window.Msg.open(samples.chrome_workspace().id)]
         .DiskAccess => {
-            let facts = samples.computer()
+            let facts = samples.computer(device.this_system())
             facts.number = 2
             facts.access[0] = (device.Permission.FullDiskAccess, device.Access.NotAsked)
             [.Run("settings"), .Learned(.Device(.Facts(move facts))), .Disk(.Show)]
@@ -107,6 +111,18 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         ]
         .Skills => [settings_page(.Skills)]
         .Developer => [settings_page(.Developer)]
+        .HarnessList | .HarnessesLoading | .HarnessesOffline => [settings_page(.Harnesses)]
+        .HarnessPage => [settings_page(.Harness("claude-code"))]
+        .HarnessSignIn => {
+            let studio = workspaces.MachineId { text: "studio" }
+            let id = core.RequestId.new(700)
+            let sign_in = harnesses.Act.SignIn { machine: studio.clone(), harness: "claude-code", account: .None }
+            [
+                settings_page(.Harness("claude-code")), .Learned(.Harness(.Sent(.List(studio.clone()), id)))
+                .Learned(.Harness(.Event(.Listed(id, samples.harnesses_of(studio)))))
+                .Settings(.Form(.Send(.Harness(.Act(sign_in)), .Press)))
+            ]
+        }
         .SettingsSearch => [.Run("settings"), .Settings(.Search("sound"))]
         .History => [window.Msg.open(workspaces.WorkspaceId { text: "earlier-work-0" })]
         .Find => [open, .Run("chat.find")]
@@ -163,7 +179,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
     }
 }
 priv fn settings_page(place: settings.places.Place) -> window.Msg {
-    .OpenSettings(settings.places.Link { place })
+    .OpenSettings(settings.places.Link { place: place.clone() })
 }
 priv const MAC_OS: u8 = 1
 /// On a Mac the question before closing is a dialog of the system, which no picture catches.
@@ -202,6 +218,8 @@ fn App.next_picture(
     let tools = std.mem.replace(mut a.window.tools, dev_tools.tools.DevTools.new())
     let snapshot = if picture is .Agents { samples.with_agents() } else if picture is .History {
         samples.long_snapshot(1)
+    } else if picture is .HarnessesLoading { samples.waiting() } else if picture is .HarnessesOffline {
+        samples.offline()
     } else { samples.snapshot() }
     if picture is .ConnectChrome { snapshot.workspaces.push(samples.chrome_workspace()) }
     if picture is .ComputerUse { snapshot.workspaces.push(samples.preview_workspace()) }

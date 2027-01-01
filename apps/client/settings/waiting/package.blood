@@ -1,0 +1,9 @@
+/// Tool: what a page of the settings shows while it has nothing: it waits, a machine is silent, or nobody is signed in.
+Package {
+    name: "client.settings.waiting"
+    caps: []
+    deps: [
+        Dep { name: "api" }, Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.remote" }
+        Dep { name: "client.settings.rows", allow_ffi: true }, Dep { name: "client.workspaces" }
+    ]
+}

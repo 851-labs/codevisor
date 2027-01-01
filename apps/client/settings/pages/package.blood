@@ -4,11 +4,12 @@ Package {
     caps: []
     deps: [
         Dep { name: "client.projects" }, Dep { name: "client.sandboxes" }
-        Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.workspaces" }
+        Dep { name: "api" }, Dep { name: "core" }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
-        Dep { name: "client.device" }, Dep { name: "client.preferences" }
+        Dep { name: "client.device" }, Dep { name: "client.harnesses" }
+        Dep { name: "client.harnesses.settings", allow_ffi: true }, Dep { name: "client.preferences" }
         Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.settings.places" }
-        Dep { name: "client.settings.rows", allow_ffi: true }
+        Dep { name: "client.settings.rows", allow_ffi: true }, Dep { name: "client.workspaces" }
         Dep { name: "client.settings.asked", allow_ffi: true }
     ]
 }

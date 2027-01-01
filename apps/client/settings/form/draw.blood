@@ -64,7 +64,7 @@ priv fn State.tell_arrival<M: std.Clone + std.Storable>(
         for r in all[i].rows {
             let at = row_id(sections, i, r.id)
             let control: Option<ui.Id> = if all[i].off_reason.is_empty() { s.first_stop(r, at) } else { .None }
-            let is_goal = match goal { .Row(id) => id == r.id, .FirstControl => control is .Some(_) }
+            let is_goal = match goal { .Row(id) | .SameRow(id) => id == r.id, .FirstControl => control is .Some(_) }
             if is_goal {
                 v.tell(.Arrived { row: at, control })
                 return

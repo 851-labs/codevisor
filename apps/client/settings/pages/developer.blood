@@ -39,7 +39,7 @@ fn developer(k: Known) -> client.settings.rows.Page<Msg> {
             "Your agents and bots post short updates with pictures and films. You can answer, like and mention them."
         ),
         k.switch("ios-distribution", "iOS distribution", .IosDistribution).about(
-            "Chats of a project can run its build scripts and sign iPhone apps with Xcode on this Mac. A download puts a private copy in Codevisor Cloud for 15 minutes. Needs a team of the Apple Developer Program."
+            "Chats on a Mac can run the build scripts of their project and sign iPhone apps with Xcode. A download puts a private copy in Codevisor Cloud for 15 minutes. Needs a team of the Apple Developer Program."
         ).found_by("iphone xcode sign"),
         k.switch("sentry-events", "Instant Sentry events", .SentryEvents).about(
             "Another Sentry plugin, which hears of events at once where the Codevisor integration is installed. The usual one looks every 30 seconds."

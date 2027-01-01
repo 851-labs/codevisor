@@ -94,7 +94,7 @@ priv fn Answers.row<M: std.Clone + std.Storable>(a: Answers, f: Field, move msg:
         .Text | .Number { .. } => .Field { value, prompt: f.prompt.clone(), msg }
         .Secret { is_saved } => .Secret {
             status: if !value.is_empty() { .Done("Typed") } else if is_saved { .Done("Saved") } else { .Quiet }
-            prompt: if is_saved { "Type to replace it" } else { f.prompt.clone() }, msg
+            prompt: if is_saved { "Type to replace it" } else { f.prompt.clone() }, done: "Save", msg
         }
         .Switch => .Switch { is_on: value == "true", msg }
         .Choice(options) => .Choice {

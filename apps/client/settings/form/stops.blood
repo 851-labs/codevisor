@@ -94,7 +94,11 @@ priv fn State.add_row_stops<M>(
             }
             .Open { .. } => out.push(Stop { id: kit.hit_id(at), line })
             .Field { .. } => out.push(Stop { id: kit.field_id(end), line, takes: .Line(r.id.clone()) })
-            .Secret { .. } => out.push(Stop { id: kit.field_id(end.child("field")), line, takes: .Line(r.id.clone()) })
+            .Secret { .. } => {
+                out.push(Stop { id: kit.field_id(end.child("field")), line, takes: .Line(r.id.clone()) })
+                let beside = at.child("all").child("row").child("line").child("trailing").child("end").child("done")
+                if s.has_secret(r.id) { out.push(Stop { id: kit.hit_id(beside), line }) }
+            }
             .LongField { .. } => out.push(Stop {
                 id: kit.text_area_id(under.child("control").child("area")), line, takes: .AllKeys(r.id.clone())
             })

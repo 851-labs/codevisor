@@ -1,0 +1,14 @@
+/// Machines as they are when something is missing, for the pages that say so.
+namespace client.samples
+
+const WAITING: str = "waiting"
+/// One that takes forever to answer.
+pub fn waiting() -> client.workspaces.Snapshot {
+    client.workspaces.Snapshot { machines: [machine(WAITING, "Mac mini", .Desktop, .Online)] }
+}
+/// One that is away.
+pub fn offline() -> client.workspaces.Snapshot {
+    client.workspaces.Snapshot {
+        machines: [machine("vps", "VPS", .Server, .Offline { reason: "It hasn’t answered for 5 minutes" })]
+    }
+}

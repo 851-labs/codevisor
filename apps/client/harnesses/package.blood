@@ -1,0 +1,6 @@
+/// Words: the coding agents on each machine, whether they work there, and signing in to them.
+Package {
+    name: "client.harnesses"
+    caps: []
+    deps: [Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.remote" }, Dep { name: "client.workspaces" }]
+}

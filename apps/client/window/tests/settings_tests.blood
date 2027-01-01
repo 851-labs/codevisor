@@ -11,15 +11,13 @@ priv fn open_settings() -> kit.testing.TestWindow<Page, Msg> {
 }
 /// A turn of the store and the computer, which are made up.
 priv fn answer(mut d: kit.testing.TestWindow<Page, Msg>) {
-    let all = provide {
-        client.samples.Preferences, client.samples.Computer, client.samples.Skills, client.samples.Plugins
-    } {
+    let all = provide { client.samples.Everything } {
         d.page.state.learned()
     }
     for m in all { d.send_msg(m) }
     d.advance_ms(100)
 }
-priv fn title(d: kit.testing.TestWindow<Page, Msg>) -> str {
+fn title(d: kit.testing.TestWindow<Page, Msg>) -> str {
     if d.page.state.settings is .Some(s) { s.title() } else { "closed" }
 }
 
@@ -123,7 +121,9 @@ priv layer NoPluginWrites: client.preferences.Store {
 
 test "plugin credentials never reach the client.sqlite settings store" {
     let d = open_settings()
-    provide { NoPluginWrites, client.samples.Computer, client.samples.Skills, client.samples.Plugins } {
+    provide {
+        NoPluginWrites, client.samples.Computer, client.samples.Skills, client.samples.Plugins, client.samples.Harnesses
+    } {
         d.send_msg(.OpenSettings(client.settings.places.Link { place: .Plugins }))
         for _ in 0..3 { for m in move d.page.state.learned() { d.send_msg(m) } }
         for name in ["Notebook", "Accounts", "Add Account"] {

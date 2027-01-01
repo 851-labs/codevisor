@@ -17,7 +17,7 @@ namespace client.icons
     ShowUnchanged, Upload
     Code, Image, Scope, Comment, Function, Dismiss, Send, Stop, Failed
     VideoFile, AudioFile, FileMenu, PreviousItem, NextItem, Markup, UndoMark, RedoMark, CopyOriginal, Download
-    Done, Warning, Again, Remove, Add, PlaySound
+    Done, Warning, Again, Remove, Add, PlaySound, Key
     /// The pages of the settings.
     General, Appearance, Notifications, Shortcuts, Plugins, Skills, Developer
     /// The feed.
@@ -59,6 +59,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .PreviousItem => .Back, .NextItem => .Forward, .Markup => .Edit, .UndoMark => .Undo, .RedoMark => .Redo
         .CopyOriginal => .Copy, .Download => .Download
         .Done => .Complete, .Warning => .Alert, .Again => .Reload, .Remove => .Delete, .Add => .Add, .PlaySound => .Play
+        .Key => .Key
         .General => .Settings, .Appearance => .Appearance, .Notifications => .Notifications, .Shortcuts => .Keyboard
         .Plugins => .Plugin, .Skills => .Skills, .Developer => .Tools
         .Feed => .Feed, .Like | .Liked => .Like, .Reply => .Chat, .Copy => .Copy, .OpenChat => .GoTo
@@ -75,6 +76,7 @@ pub fn for_place(place: client.settings.places.Place) -> Icon {
     match place {
         .General => .General, .Appearance => .Appearance, .Notifications => .Notifications
         .Shortcuts => .Shortcuts, .Projects => .Project, .Sandboxes => .Sandbox
+        .Harnesses | .Harness(_) => .Harness
         .Plugins => .Plugins, .Skills => .Skills, .Developer => .Developer
     }
 }

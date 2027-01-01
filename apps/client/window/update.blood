@@ -280,7 +280,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 let machine = client.workspaces.MachineId { text: "local" }
                 s.desktop = .Some(.Viewing(client.desktop.State.open(move machine, target.clone())))
             }
-            s.learn(move what, now)
+            s.learn(move what, mut cmds)
         }
         .SkipWorkingWarning => s.choose(.AskBeforeClosing, .On(false))
         .QuitNow => cmds.quit()

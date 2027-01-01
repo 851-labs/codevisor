@@ -17,6 +17,7 @@ pub bundle News = {
     client.media.Library, client.media.Exports, client.preferences.Store, client.device.Host
     client.models.Models, client.chats.Bodies, client.inspections.Inspections, client.uploads.Uploads
     client.answers.Answers, client.answers.Archives
+    client.harnesses.HarnessService
 }
 /// An immediate echo may be ready after its request ID reaches the pane. Take it before submitting the next frame.
 pub fn State.echo(s: State) -> Vec<Msg> needs { client.workspaces.Terminals } {
@@ -258,8 +259,11 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
                 if workspaces.find_index({ w => w.id == page.id() }) is .Some(i) { page.reconcile(workspaces[i], now) }
             }
         }
+        let to_ask = s.machines_to_ask_again(update)
         if s.known.apply(move update) is .Some(.Missed { machine }) { s.recover(machine, .Missed) }
+        for one in move to_ask { s.chosen.harnesses.machines.want(.Some(one)) }
     }
+    if s.settings is .Some(_) { s.chosen.harnesses.follow(s.known.machines) }
     s.refresh_settings(now)
     if changed && s.side is .Bots { s.bots.show(s.known, now) }
     s.pages.retain { page => s.known.workspace(page.id()) is .Some(_) }

@@ -1,0 +1,140 @@
+/// A sign-in from the first question to the end. The program of the harness does it on its machine, and here is what
+/// the person has to do for it.
+namespace client.harnesses
+
+/// Of one harness on one machine there is one at a time.
+pub struct SignInRun { pub machine: client.workspaces.MachineId, pub harness: str, pub stage: Stage }
+pub enum Stage {
+    /// There are several ways, and the person takes one.
+    Choosing { account: Option<str>, methods: Vec<Method> }
+    /// The person has to give a key first.
+    NeedsKey { account: Option<str>, method: Method }
+    Beginning { account: Option<str>, method: str, key: str, ask: client.remote.Ask }
+    /// The person does what the step says.
+    Open(Flow)
+    /// The code is on its way.
+    Answering { flow: Flow, code: str, ask: client.remote.Ask }
+}
+
+pub fn Harnesses.sign_in_of(
+    h: Harnesses, machine: client.workspaces.MachineId, harness: str
+) -> Option<view SignInRun> {
+    for run in h.sign_ins { if run.machine == machine && run.harness == harness { return .Some(run) } }
+    .None
+}
+/// `account` is one that is there. Without it there will be a new one.
+fn Harnesses.sign_in(mut h: Harnesses, machine: client.workspaces.MachineId, harness: str, account: Option<str>) {
+    let .Some(one) = h.on_machine(machine, harness) else { return }
+    let methods = one.methods.clone()
+    if methods.is_empty() { return }
+    h.end_sign_in(machine, harness)
+    let stage: Stage = if methods.len() == 1 { begin_with(account, methods[0]) } else {
+        .Choosing { account: account.clone(), methods }
+    }
+    h.sign_ins.push(SignInRun { machine: machine.clone(), harness: harness.clone(), stage: move stage })
+}
+priv fn begin_with(account: Option<str>, method: Method) -> Stage {
+    match method.kind {
+        .Key => .NeedsKey { account: account.clone(), method: method.clone() }
+        .Browser => .Beginning { account: account.clone(), method: method.id.clone(), key: "", ask: .Wanted }
+    }
+}
+fn Harnesses.choose_method(mut h: Harnesses, machine: client.workspaces.MachineId, harness: str, method: Method) {
+    let i = h.index_of_run(machine, harness) ?? return
+    if h.sign_ins[i].stage is .Choosing { account, .. } {
+        let next = begin_with(account, method)
+        h.sign_ins[i].stage = move next
+    }
+}
+/// The key or the code that the person gave.
+fn Harnesses.give(mut h: Harnesses, machine: client.workspaces.MachineId, harness: str, text: str) {
+    let i = h.index_of_run(machine, harness) ?? return
+    h.sign_ins[i].stage = match move std.mem.replace(mut h.sign_ins[i].stage, nothing()) {
+        .Choosing { account, methods } => .Choosing { account, methods }
+        .NeedsKey { account, method } => .Beginning { account, method: method.id, key: text.clone(), ask: .Wanted }
+        .Beginning { account, method, .. } => .Beginning { account, method, key: text.clone(), ask: .Wanted }
+        .Open(flow) | .Answering { flow, .. } => .Answering { flow, code: text.clone(), ask: .Wanted }
+    }
+}
+priv fn Harnesses.end_sign_in(mut h: Harnesses, machine: client.workspaces.MachineId, harness: str) {
+    h.sign_ins.retain { run => run.machine != machine || run.harness != harness }
+}
+fn Harnesses.cancel_sign_in(mut h: Harnesses, machine: client.workspaces.MachineId, harness: str) {
+    let i = h.index_of_run(machine, harness) ?? return
+    if h.sign_ins[i].stage.flow() is .Some(flow) {
+        h.cancelled.push((machine.clone(), harness.clone(), flow.to_owned()))
+    }
+    h.end_sign_in(machine, harness)
+}
+fn Harnesses.set_sign_in_ask(
+    mut h: Harnesses, machine: client.workspaces.MachineId, harness: str, move ask: client.remote.Ask
+) {
+    let i = h.index_of_run(machine, harness) ?? return
+    h.sign_ins[i].stage = match move std.mem.replace(mut h.sign_ins[i].stage, nothing()) {
+        .Beginning { account, method, key, .. } => .Beginning { account, method, key, ask: move ask }
+        .Answering { flow, code, .. } => .Answering { flow, code, ask: move ask }
+        .Choosing { account, methods } => .Choosing { account, methods }
+        .NeedsKey { account, method } => .NeedsKey { account, method }
+        .Open(flow) => .Open(move flow)
+    }
+}
+fn Harnesses.take_step(mut h: Harnesses, id: core.RequestId, move answer: Result<Flow, api.Failure>) -> Option<Turn> {
+    let i = h.sign_ins.find_index({ run => run.stage.awaits(id) }) ?? return .None
+    let (machine, harness) = (h.sign_ins[i].machine.clone(), h.sign_ins[i].harness.clone())
+    match answer {
+        .Ok(Flow { step: .Done, .. }) => {
+            h.end_sign_in(machine, harness)
+            h.machines.want(.Some(machine))
+            .None
+        }
+        .Ok(flow) => {
+            h.sign_ins[i].stage = .Open(flow.clone())
+            // A code has to be copied first, so its page waits for the person.
+            .Some(Turn { harness, page: if flow.step is .ShowCode { .. } { .None } else { flow.step.url() } })
+        }
+        .Err(why) => {
+            h.set_sign_in_ask(machine, harness, .Failed(why.clone()))
+            .Some(Turn { harness, page: .None })
+        }
+    }
+}
+/// A sign-in in the browser is over when its account is signed in.
+fn Harnesses.end_finished_sign_ins(mut h: Harnesses) {
+    let over: Vec<(client.workspaces.MachineId, str)> = []
+    for run in h.sign_ins {
+        let .Some(flow) = run.stage.flow() else { continue }
+        let .Some(one) = h.on_machine(run.machine, run.harness) else { continue }
+        if one.accounts.any({ a => a.id == flow.account && a.sign_in == .SignedIn }) {
+            over.push((run.machine.clone(), run.harness.clone()))
+        }
+    }
+    for (machine, harness) in over { h.end_sign_in(machine, harness) }
+}
+/// Asks the machine for the next step, if that is wanted.
+fn SignInRun.ask_for_step(run: SignInRun) -> Option<core.RequestId> needs { HarnessService } {
+    match run.stage {
+        .Beginning { account, method, key, ask: .Wanted } =>
+            .Some(HarnessService.begin_sign_in(run.machine, run.harness, account, method, key))
+        .Answering { flow, code, ask: .Wanted } =>
+            .Some(HarnessService.answer_sign_in(run.machine, run.harness, flow, code))
+        .Choosing { .. } | .NeedsKey { .. } | .Beginning { .. } | .Open(_) | .Answering { .. } => .None
+    }
+}
+
+priv fn Harnesses.index_of_run(h: Harnesses, machine: client.workspaces.MachineId, harness: str) -> Option<u64> {
+    h.sign_ins.find_index({ run => run.machine == machine && run.harness == harness })
+}
+/// Stands in while a stage is taken apart.
+priv fn nothing() -> Stage { .Choosing { account: .None, methods: [] } }
+priv fn Stage.flow(s: Stage) -> Option<view Flow> {
+    match s {
+        .Open(flow) | .Answering { flow, .. } => .Some(flow)
+        .Choosing { .. } | .NeedsKey { .. } | .Beginning { .. } => .None
+    }
+}
+priv fn Stage.awaits(s: Stage, id: core.RequestId) -> bool {
+    match s {
+        .Beginning { ask, .. } | .Answering { ask, .. } => ask.awaits(id)
+        .Choosing { .. } | .NeedsKey { .. } | .Open(_) => false
+    }
+}

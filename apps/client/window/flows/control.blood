@@ -88,7 +88,7 @@ pub fn State.context(s: State, machine: client.workspaces.MachineId, active: boo
         is_active: active, page: .Some(page_info), workspaces: []
         capabilities: .Some(api.ClientCapabilities {
             pages: ["home", "new_chat", "settings", "dismiss"]
-            settings_sections: [p.id() for p in client.settings.places.Place.values()]
+            settings_sections: [p.id() for p in client.settings.places.listed()]
             layout_actions: client.control.Mode.Tabs.actions(), window_actions: ["sidebar"]
         })
     }
