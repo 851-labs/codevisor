@@ -73,12 +73,14 @@ test("CI returns the tool exit code and reports a missing program", async () => 
   })
 })
 
+const gigabytesOf = (pids: ReadonlyArray<number>) => pids.map(() => 0)
+
 test("short work can run during a long wait and reused PIDs do not reserve cores", async () => {
   const folder = await mkdtemp(join(tmpdir(), "cpu-queue-"))
   try {
     vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }))
-    const load = { usable: 4, busy: 0, isShortOfMemory: true, isTooHot: false }
-    const queue = { folder, load: async () => load }
+    const load = { usable: 4, busy: 0, isShortOfMemory: true, isTooHot: false, freeGigabytes: 0 }
+    const queue = { folder, load: async () => load, gigabytesOf }
     const messages: string[] = []
     const request = { environment: {}, queue, say: (text: string) => messages.push(text) }
     started.set(101, "new start")

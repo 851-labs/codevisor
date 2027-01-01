@@ -1,0 +1,88 @@
+import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { test } from "node:test"
+
+const runner = resolve(import.meta.dirname, "../packages/blood/scripts/test-groups.mjs")
+const compiler = `#!${process.execPath}
+const { appendFileSync } = require("node:fs")
+const files = process.argv.slice(2).filter((word) => word.endsWith(".blood"))
+appendFileSync("runs", files.map((file) => file.split("/").at(-1)).join(" ") + "\\n")
+const finish = () => {
+  console.log("ok listed=0 picked=" + files.length + " passed=" + files.length)
+  const isBad = files.some((file) => file.includes("bad"))
+  if (isBad) console.log("  rerun: blood test some.bad")
+  process.exit(isBad ? 1 : 0)
+}
+if (process.env.GROWS && files.length > 1) {
+  globalThis.kept = Buffer.alloc(700 * 1024 * 1024, 1)
+  setTimeout(finish, 30_000)
+} else finish()
+`
+
+function testFolder(t, files, env = {}) {
+  const root = mkdtempSync(join(tmpdir(), "blood-test-groups-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const folder = join(root, "packages/blood/some")
+  mkdirSync(folder, { recursive: true })
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text)
+  writeFileSync(join(root, "blood"), compiler)
+  chmodSync(join(root, "blood"), 0o755)
+  const words = [join(root, "blood"), "own", "packages/blood/some", "--skip-tag", "live"]
+  const result = spawnSync(process.execPath, [runner, ...words], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, ...env }
+  })
+  return { ...result, runs: readFileSync(join(root, "runs"), "utf8").trim().split("\n") }
+}
+
+const tests = (count, attributes = "") =>
+  `namespace some\n${`${attributes}test "a" {}\n`.repeat(count)}`
+
+test("a small package runs as it was asked for", (t) => {
+  const { status, runs } = testFolder(t, { "a_tests.blood": tests(3) })
+
+  assert.equal(status, 0)
+  assert.equal(runs.length, 1)
+})
+
+test("many tests run in groups, all of them also after one has failed", (t) => {
+  const files = {
+    "a_tests.blood": tests(150),
+    "bad_tests.blood": tests(150),
+    "c_tests.blood": tests(150),
+    "live_tests.blood": tests(150, '@tag("live") ')
+  }
+  const { status, runs, stdout } = testFolder(t, files)
+
+  assert.deepEqual(runs, ["a_tests.blood", "bad_tests.blood", "c_tests.blood"])
+  assert.equal(status, 1)
+  assert.match(
+    stdout,
+    /^ {2}rerun: blood test some.bad\nFAILED 3 groups listed=0 picked=3 passed=3$/m
+  )
+})
+
+test(
+  "a group that takes too much memory is stopped and split",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const files = {
+      "a_tests.blood": tests(150),
+      "b_tests.blood": tests(20),
+      "c_tests.blood": tests(150)
+    }
+    const { status, runs } = testFolder(t, files, { GROWS: "1", BLOOD_TEST_GIGABYTES: "0.4" })
+
+    assert.equal(status, 0)
+    assert.deepEqual(runs, [
+      "a_tests.blood b_tests.blood",
+      "a_tests.blood",
+      "b_tests.blood",
+      "c_tests.blood"
+    ])
+  }
+)

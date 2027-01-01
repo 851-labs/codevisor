@@ -20,6 +20,8 @@ export interface Place {
 export interface RunningBuild {
   readonly cores: number
   readonly startedAt: number
+  readonly gigabytes?: number
+  readonly pid?: number
 }
 
 export interface Slot {
@@ -34,7 +36,6 @@ export interface Slots {
 }
 
 interface Holder extends RunningBuild {
-  readonly pid?: number
   readonly pidStarted?: string
 }
 

@@ -30,9 +30,11 @@ The renderer takes any GPU with Vulkan or OpenGL, and Mesa's software driver wit
 
 `./b check` type-checks `apps/client` and the tools, twice side by side: with the tests, and without them as the app is built. It takes a few seconds, and about 15 seconds of one core after a package was added or its `package.blood` changed. `./b check --all` looks at the engine and all other packages too. After a new package that takes five minutes of one core, so it is for changes in `packages/blood`.
 
-`./b test PATH` runs the tests of a package, a folder or a file. `--live` runs those with `@tag("live")`, which use real files, processes, windows or clocks, and `--all` both. `--callers` adds the tests of what uses that code. Without a path it runs all tests, in groups. A test that passed runs again only when something that it can reach has changed.
+`./b test PATH` runs the tests of a package, a folder or a file. `--live` runs those with `@tag("live")`, which use real files, processes, windows or clocks, and `--all` both. `--callers` adds the tests of what uses that code. Without a path it runs all tests. A test that passed runs again only when something that it can reach has changed.
 
-Blood runs one test command at a time in a store, its memory of a worktree. So a second `./b test` takes another store while the first one runs, and a third one a third. A store takes about 100 MB for a small package and can grow to 2 GB for the engine, and the first run in it compiles more than the next ones. A fourth command waits. Name all paths in one command when you want them all: what they share is then checked once. Split them to see one result sooner. `--last` and `--failed` look in the store of the command that began last. Calling the compiler's own `blood test` always waits.
+The tests of a large package run in groups of up to 200, one group after another, because the compiler takes about 1 GB for each 100 KB of test code: all tests of the engine at once take 19 GB, and a group about 4. A group that takes more than 6 GB, or than half the memory of the computer, is stopped and split. On a computer with less than 24 GB, groups are smaller. The end of the output has the totals and how to run each failure again. On Windows they are smaller still, and nothing stops one. Calling the compiler's own `blood test` has none of this, so don't do that for more than a few files.
+
+Blood runs one test command at a time in a store, its memory of a worktree. So a second `./b test` takes another store while the first one runs, and a third one a third. A store takes about 100 MB for a small package and can grow to 2 GB for the engine, and the first run in it compiles more than the next ones. A fourth command waits. Name all paths in one command when you want them all: what they share is then checked once. Split them to see one result sooner. `--last` and `--failed` look in the store of the command that began last, and there at its last group. Calling the compiler's own `blood test` always waits.
 
 A random test that fails prints `MISO_REPLAY=` and a token. Before `./b test` and the file of the test, that takes the same few steps again.
 
@@ -44,7 +46,7 @@ A random test that fails prints `MISO_REPLAY=` and a token. Before `./b test` an
 
 ## Many worktrees on one Mac
 
-Each worktree has its own `build/`, and all share the compiler and its cache in `~/.codevisor-development/artifacts/blood`. So a second worktree doesn't compile again what the first one has. Everything that compiles asks the repository's queue for cores first (`scripts/heavy.mjs`), four at most. A check and the tests of a few packages have cores of their own there, so they hardly wait. Several steps in a row wait once with `node scripts/heavy.mjs sh -c './b check && ./b style'`. The app itself doesn't wait.
+Each worktree has its own `build/`, and all share the compiler and its cache in `~/.codevisor-development/artifacts/blood`. So a second worktree doesn't compile again what the first one has. Everything that compiles asks the repository's queue for cores first (`scripts/heavy.mjs`), four at most, and for memory. A check and the tests of a few packages have cores of their own there, so they hardly wait. Several steps in a row wait once with `node scripts/heavy.mjs sh -c './b check && ./b style'`. The app itself doesn't wait.
 
 ## Without a window
 

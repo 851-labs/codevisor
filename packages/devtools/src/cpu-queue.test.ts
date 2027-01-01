@@ -7,15 +7,18 @@ import { join } from "node:path"
 
 import { describe, onTestFinished, test, vi } from "vitest"
 
-import { chipDegreesIn, coresIn } from "./cpu-queue-load.ts"
+import { chipDegreesIn, coresIn, freeGigabytesAt, gigabytesIn } from "./cpu-queue-load.ts"
 import { type CoreGrant, type Pace, paceOf, runHeavy, takeCores } from "./cpu-queue.ts"
 
 const queueSource = new URL("./cpu-queue.ts", import.meta.url).href
 
-async function queueOf(usable = 10, { busy = 0, isShortOfMemory = false, isTooHot = false } = {}) {
+async function queueOf(
+  usable = 10,
+  { busy = 0, isShortOfMemory = false, isTooHot = false, freeGigabytes = 100 } = {}
+) {
   const folder = await mkdtemp(join(tmpdir(), "codevisor-cpu-queue-"))
   onTestFinished(() => rm(folder, { recursive: true, force: true }))
-  const load = { usable, busy, isShortOfMemory, isTooHot }
+  const load = { usable, busy, isShortOfMemory, isTooHot, freeGigabytes }
   const queue = { folder, load: async () => load }
   const take = (wanted: number, environment = {}, pace: Pace = "long") =>
     takeCores({ wanted, environment, pace, queue, say: () => undefined })
@@ -31,7 +34,7 @@ const later = (milliseconds: number) => {
 }
 
 function spawnTaker(folder: string, busy = 0) {
-  const load = { usable: 10, busy, isShortOfMemory: false, isTooHot: false }
+  const load = { usable: 10, busy, isShortOfMemory: false, isTooHot: false, freeGigabytes: 100 }
   const script = `
     import { takeCores } from ${JSON.stringify(queueSource)}
     const queue = { folder: ${JSON.stringify(folder)}, load: async () => (${JSON.stringify(load)}) }
@@ -238,6 +241,47 @@ describe.runIf(process.platform === "darwin")("the Mac's build queue", () => {
     assert.equal((await second).cores, 4)
   })
 
+  test("a build waits until the memory that the running ones still need is there too", async () => {
+    const { queue } = await queueOf(10, { freeGigabytes: 9 })
+    const ask = (gigabytes: number) =>
+      takeCores({ gigabytes, wanted: 2, environment: {}, queue, say: () => undefined })
+    const first = await ask(5)
+    const second = ask(5)
+    assert.equal(await stillWaiting(second), true)
+
+    first.release()
+
+    assert.equal((await second).cores, 2)
+  })
+
+  test("large tests wait for memory while small checks go ahead of them", async () => {
+    const { queue } = await queueOf(10, { freeGigabytes: 4 })
+    const ask = (gigabytes: number) =>
+      takeCores({
+        gigabytes,
+        pace: "short",
+        wanted: 2,
+        environment: {},
+        queue,
+        say: () => undefined
+      })
+    await ask(3)
+    const secondTest = ask(3)
+    assert.equal(await stillWaiting(secondTest), true)
+
+    assert.equal((await ask(1)).cores, 2)
+  })
+
+  test("a large test starts while only small checks run, however little memory is left", async () => {
+    const { queue } = await queueOf(10, { freeGigabytes: 0, isShortOfMemory: true })
+    const ask = (gigabytes: number) =>
+      takeCores({ gigabytes, pace: "short", wanted: 2, environment: {}, queue })
+    await ask(1)
+    await ask(1)
+
+    assert.equal((await ask(3)).cores, 2)
+  })
+
   test("no build starts while the chip is too hot, but short commands do", async () => {
     const { load, take } = await queueOf(10, { isTooHot: true })
     const build = take(4)
@@ -301,4 +345,14 @@ test("the cores that macOS lets us use are the ones in its mask", () => {
 test("the chip's temperature is read from the sensors, and a Mac without them isn't hot", () => {
   assert.equal(chipDegreesIn("PSTR flt  15.2\nTPDX flt  49.4\n"), 49.4)
   assert.equal(chipDegreesIn(""), 0)
+})
+
+test("memory counts for a build with all the processes it started", () => {
+  const processes = "  10   1 1048576\n  11  10 2097152\n  12  11 1048576\n  13   1 4194304\n"
+
+  assert.deepEqual(gigabytesIn(processes, [10, 13, 99]), [4, 4, 0])
+})
+
+test("a part of the memory stays free for everything else on the Mac", () => {
+  assert.equal(freeGigabytesAt(50, 40 * 1024 ** 3), 8)
 })

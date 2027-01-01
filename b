@@ -9,11 +9,21 @@ case "${1:-} ${2:-}" in "drive start") ;; "drive "*) shift; exec sh "$scripts/to
 cd "$root"
 if ! packages=$("$blood" pkg fetch 2>&1); then echo "$packages" >&2; exit 1; fi
 if [ "$(uname -s)" = Darwin ] && [ -z "${CODEVISOR_BUILD_CORES:-}${CI:-}" ]; then
-    pace=
-    case "${1:-} ${2:-}" in "check --all" | "test ") pace=long ;; "check "* | "test "*) pace=--short ;; esac
-    if [ -n "$pace" ]; then
+    needs=
+    case "${1:-} ${2:-}" in
+    "check --all") needs="--gigabytes 3" ;;
+    "test ") needs="--gigabytes 8" ;;
+    "check "*) needs=--short ;;
+    "test "*)
+        needs="--short --gigabytes 3"
+        for word in "$@"; do
+            case "${word%/}" in packages/blood | packages/blood/ui | packages/blood/kit) needs="--gigabytes 5" ;; esac
+        done
+        ;;
+    esac
+    if [ -n "$needs" ]; then
         result=0
-        queue ${pace#long} sh "$root/b" "$@" || result=$?
+        queue $needs sh "$root/b" "$@" || result=$?
         exit $result
     fi
 fi
