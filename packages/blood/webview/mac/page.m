@@ -131,6 +131,9 @@ static typeof(cef_shutdown) *shutdownCEF;
 static typeof(cef_browser_host_create_browser_sync) *create;
 static NSTimer *nextPump;
 static NSMutableDictionary<NSNumber *, NSValue *> *browsers;
+// CEF may still be closing a page after AppKit drops its window. Keep its parent alive through on_before_close.
+static NSMutableDictionary<NSNumber *, WebContainer *> *parents;
+static NSMutableSet<NSNumber *> *discarding;
 static NSString *temporaryRoot;
 static NSString *profileRoot;
 
@@ -310,6 +313,8 @@ int32_t web_start(void) {
     contexts = [NSMutableDictionary new];
     sessions = [NSMutableDictionary new];
     browsers = [NSMutableDictionary new];
+    parents = [NSMutableDictionary new];
+    discarding = [NSMutableSet new];
     slots = [NSMutableDictionary new];
     updates = [NSMutableDictionary new];
     schedule(&process, 0);
@@ -749,6 +754,14 @@ static int askJS(cef_jsdialog_handler_t *self, cef_browser_t *b, const cef_strin
 }
 static int askLeave(cef_jsdialog_handler_t *self, cef_browser_t *b, const cef_string_t *message,
                     int reload, cef_jsdialog_callback_t *callback) {
+    NSNumber *slot = slots[@(b->get_identifier(b))];
+    if (slot && [discarding containsObject:slot]) {
+        cef_string_t empty = {};
+        callback->cont(callback, 1, &empty);
+        RELEASE(callback);
+        RELEASE(b);
+        return 1;
+    }
     return ask(b, reload ? 4 : 3, @"", text(message), @"", callback);
 }
 static void resetDialog(cef_jsdialog_handler_t *self, cef_browser_t *b) {
@@ -896,6 +909,8 @@ static void closed(cef_life_span_handler_t *self, cef_browser_t *b) {
         [slots removeObjectForKey:key];
         cef_browser_t *owned = browsers[slot].pointerValue;
         [browsers removeObjectForKey:slot];
+        [parents removeObjectForKey:slot];
+        [discarding removeObject:slot];
         RELEASE(owned);
     }
     RELEASE(b);
@@ -936,6 +951,7 @@ static BOOL createPage(WebContainer *view, NSString *value, cef_request_context_
     cef_browser_t *b = create(&info, &client, &target, &settings, NULL, context);
     free(target.str);
     if (!b) return 0;
+    parents[@(slot)] = view;
     browsers[@(slot)] = [NSValue valueWithPointer:b];
     slots[@(b->get_identifier(b))] = @(slot);
     schedule(&process, 0);
@@ -1071,10 +1087,11 @@ void web_action(uint32_t slot, int32_t action, const uint8_t *url, size_t length
         case 4: b->reload_ignore_cache(b); break;
         case 5: b->stop_load(b); break;
         case 8: capture(b, @(slot)); break;
-        case 6: case 7: case 9: {
+        case 6: case 7: case 9: case 28: {
             cef_browser_host_t *host = b->get_host(b);
+            if (action == 7) [discarding addObject:@(slot)];
             if (action == 6) host->set_focus(host, 1);
-            else if (action == 7) host->close_browser(host, 1);
+            else if (action == 7 || action == 28) host->close_browser(host, action == 7);
             else {
                 NSView *child = (__bridge NSView *)host->get_window_handle(host);
                 child.superview.alphaValue = 1;
@@ -1108,8 +1125,8 @@ void web_stop(void) {
         for (NSNumber *slot in browsers.allKeys) {
             cef_browser_t *b = browsers[slot].pointerValue;
             cef_browser_host_t *host = b->get_host(b);
-            NSView *child = (__bridge NSView *)host->get_window_handle(host);
-            [child removeFromSuperview];
+            [discarding addObject:slot];
+            host->close_browser(host, 1);
             RELEASE(host);
         }
     }

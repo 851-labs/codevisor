@@ -24,6 +24,15 @@ pub fn State.browser_turn(
             }
             let visible = outside.is_some() || shown && selected == i
             if part.turn(mut window, visible, machine, replies, outside) {
+                if part.asks_to_leave() { s.selected = i; rows_changed = true }
+                if part.accepted_close() is .Some(page) {
+                    for r in s.leaving {
+                        if r.tab == opener && r.pane == leaf.pane && r.page == page {
+                            s.accepted.push(r.answer.clone())
+                        }
+                    }
+                    s.leaving.retain { r => r.page != page }
+                }
                 for link in move part.take_links() { links.push((opener.clone(), move link)) }
                 if part.completed_visit() is .Some(visit) {
                     leaf.visited(visit.title, visit.address, mut s.edits)

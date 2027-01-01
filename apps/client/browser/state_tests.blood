@@ -256,3 +256,26 @@ test "taking over a chat page drops queued actions and ends access before typing
     assert d.page.state.driver is .Person && d.page.state.remote_visit.is_none()
     assert d.page.state.control(channel, .Downloads("attachment"), 3) is .Refused(_)
 }
+
+test "Stay keeps the same child and Leave waits for Chromium to confirm the close" {
+    let s = opened()
+    let c = ui.Cmds.new<Msg>()
+    let page = webview.Page { slot: 42 }
+    assert s.request_close() == .Some(page) && s.request_close() == .Some(page)
+    assert s.commands == [.RequestClose]
+    for id in 1..3 {
+        s.receive(event(1, .Question(webview.Question {
+            id, kind: 3, origin: "", message: "", answer: ""
+        })))
+        assert s.asks_to_leave()
+        let choice: kit.DialogResult = if id == 1 { .Cancel } else { .Confirm }
+        let _ = s.on(.Reply(id, .Close(choice)), mut c)
+        assert s.accepted_close().is_none() && s.load.page() == .Some(page)
+        if id == 1 {
+            assert s.exit is .Idle
+            assert s.request_close() == .Some(page)
+        }
+    }
+    s.receive(event(1, .Closed))
+    assert s.accepted_close() == .Some(page) && s.accepted_close().is_none()
+}

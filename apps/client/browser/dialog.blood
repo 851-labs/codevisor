@@ -17,6 +17,7 @@ fn State.reply(mut s: State, id: u64, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>) 
     let .Some(q) = move std.mem.take(mut s.question) else { return }
     if id == q.request.id && q.sheet.on(m, mut cmds) is .Some(choice) {
         let reply = webview.Reply { id, accept: choice == .Confirm, text: q.answer.clone() }
+        if q.request.kind == 3 && !reply.accept { s.exit = .Idle }
         s.commands.push(.Answer(move reply))
     } else { s.question = .Some(move q) }
 }

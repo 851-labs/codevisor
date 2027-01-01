@@ -19,7 +19,8 @@ priv fn activity_check(id: u64, purpose: Purpose) -> webview.Command {
 }
 
 priv fn State.protected_page(s: State) -> bool {
-    !(s.driver is .Person) || s.question.is_some() || s.downloads.any({ d => d.progress is .Active(_, _) })
+    !(s.exit is .Idle) || !(s.driver is .Person) || s.question.is_some()
+        || s.downloads.any({ d => d.progress is .Active(_, _) })
 }
 
 fn State.retention(mut s: State, page: webview.Page, visible: bool, mut window: webview.Window) -> bool {

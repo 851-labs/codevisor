@@ -1,0 +1,25 @@
+namespace client.browser
+
+/// The child stays attached until Chromium either closes it or returns control to the page.
+enum Exit { Idle, Requested(webview.Page), Accepted(webview.Page) }
+
+pub fn State.request_close(mut s: State) -> Option<webview.Page> {
+    if s.load is .Starting(_) | .Closed { return .None }
+    let page = s.load.page() ?? return .None
+    if s.exit is .Idle {
+        if s.load is .Frozen(_) { s.commands.push(.Thaw) }
+        s.commands.push(.RequestClose)
+        s.exit = .Requested(page)
+    }
+    .Some(page)
+}
+
+pub fn State.accepted_close(mut s: State) -> Option<webview.Page> {
+    let .Accepted(page) = s.exit else { return .None }
+    s.exit = .Idle
+    .Some(page)
+}
+
+pub fn State.asks_to_leave(s: State) -> bool {
+    s.exit is .Requested(_) && s.question is .Some(q) && q.request.kind == 3
+}

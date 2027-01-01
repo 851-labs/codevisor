@@ -6,7 +6,7 @@ namespace webview
 @derive(Copy, Eq, Show) pub enum Zoom { In, Out, Reset }
 @derive(Copy, Eq, Show) pub enum Step { Start, Forward, Backward }
 @derive(Eq, Show) pub enum Command {
-    Fetch(Fetch), DevTools, Resize(Metrics), Check(Check), Freeze, Thaw
+    RequestClose, Fetch(Fetch), DevTools, Resize(Metrics), Check(Check), Freeze, Thaw
     Find(str, Step), EndFind, Zoom(Zoom), Answer(Reply), File(u64, FileAction)
 }
 @derive(Eq, Show, std.Json) pub struct Check { pub id: u64, pub expression: str }

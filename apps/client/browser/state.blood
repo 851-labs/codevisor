@@ -16,6 +16,7 @@ fn Load.page(l: Load) -> Option<webview.Page> {
 }
 enum Field { Current, Editing(str), Invalid(str, str) }
 pub struct State {
+    priv exit: Exit = .Idle
     priv driver: Driver = .Person
     priv remote_visit: Option<str> = .None
     priv remote_size: Option<webview.Command> = .None
@@ -289,6 +290,12 @@ fn State.receive(mut s: State, move e: webview.Event) {
             else if s.load is .Painting(_) { s.load = .Ready(e.page) }
         }
         .Failed(code) => if code != -3 { s.load = .Failed(e.page, code) }
-        .Closed => { s.load = .Closed; s.snapshot = .Waiting; s.links.clear(); s.question = .None }
+        .Closed => {
+            if s.exit is .Requested(page) { s.exit = .Accepted(page) }
+            s.load = .Closed
+            s.snapshot = .Waiting
+            s.links.clear()
+            s.question = .None
+        }
     }
 }
