@@ -1,5 +1,5 @@
 import Database from "better-sqlite3"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 
 import { makeDatabase } from "./index.js"
 import { run, tempDatabase } from "./test-support.js"
@@ -7,6 +7,7 @@ import { run, tempDatabase } from "./test-support.js"
 const archivedChatFixture = async () => {
   const filename = tempDatabase()
   const db = await run(makeDatabase({ filename, serverId: "local" }))
+  onTestFinished(() => run(db.close))
   const project = await run(db.createProject({ folderPath: "/tmp/archived-turn" }))
   const session = await run(db.createSession({ projectId: project.id, harnessId: "claude-code" }))
   const workspace = await run(

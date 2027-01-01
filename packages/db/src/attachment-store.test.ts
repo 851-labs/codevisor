@@ -45,7 +45,7 @@ describe("attachment object storage", () => {
       createdAt: new Date().toISOString()
     }
     const path = await store.materialize(file)
-    expect(path.endsWith("/file-1/recording.mp4")).toBe(true)
+    expect(path.endsWith(join("file-1", "recording.mp4"))).toBe(true)
     expect(await store.materialize(file)).toBe(path)
     writeFileSync(path, "changed")
     expect((await store.read(file)).toString()).toBe("original")

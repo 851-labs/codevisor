@@ -485,6 +485,6 @@ export const makeDatabase = (
     const sqlite = yield* attempt("open", () => new Database(config.filename))
     configureConnection(sqlite)
     const service = createService(sqlite, config)
-    yield* service.migrate
+    yield* service.migrate.pipe(Effect.onError(() => service.close))
     return service
   })

@@ -21,7 +21,7 @@ export const saveDatabase = async ({ filename, savedCopy }: DatabasePlaces): Pro
     const lastSaved = (await rememberedCopies(filename)).slice(-1)
     await rememberCopies(filename, [...lastSaved, await savedCopyAt(incoming)])
     await rename(incoming, savedCopy)
-    await flushFolder(dirname(savedCopy))
+    if (process.platform !== "win32") await flushFolder(dirname(savedCopy))
   } finally {
     await Promise.all([snapshot, incoming].map((path) => rm(path, { force: true })))
   }
