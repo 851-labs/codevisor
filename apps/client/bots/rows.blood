@@ -117,7 +117,7 @@ priv fn State.section(
     if !closed { rows.append_move(move children) }
 }
 
-fn State.find(s: State, key: str) -> Option<view api.Bot> {
+pub fn State.find(s: State, key: str) -> Option<view api.Bot> {
     let (i, j) = s.index.lookup(key) ?? return .None
     .Some(s.directories[i].records[j])
 }

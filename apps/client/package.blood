@@ -42,6 +42,8 @@ Package {
         Dep { name: "client.local_time.live", caps: [.Clock], allow_ffi: true }
         Dep { name: "client.links" }, Dep { name: "client.links.live", caps: [.Clock, .Process] }
         Dep { name: "client.harnesses.live", caps: [.Clock, .Scheduler] }
+        Dep { name: "client.voice" }, Dep { name: "client.voice.device", allow_ffi: true }
+        Dep { name: "client.voice.live", caps: [.Clock, .Scheduler], allow_ffi: true }
         Dep { name: "client.models" }, Dep { name: "client.models.live", caps: [.Clock, .Scheduler] }
         Dep { name: "client.inspections" }, Dep { name: "client.inspections.live", caps: [.Clock, .Scheduler] }
         Dep { name: "client.answers" }, Dep { name: "client.answers.live", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }

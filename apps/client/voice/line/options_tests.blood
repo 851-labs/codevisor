@@ -1,0 +1,35 @@
+namespace client.voice.line
+
+test "voice edits roll back on refusal and previews stop even before a reply" {
+    let o = Options.new()
+    let m = client.workspaces.MachineId { text: "local" }
+    let values = api.VoiceSettings {
+        voice: "one", has_api_key: true, voices: [
+            api.VoiceOption { id: "one", title: "One", detail: "" }
+            api.VoiceOption { id: "two", title: "Two", detail: "" }
+        ]
+    }
+    o.choose(m, .Reload)
+    let .Reading(first) = o.settings else { return assert false }
+    o.receive(.Server(first, .Settings(.Ok(values))))
+    o.choose(m, .Select("two"))
+    assert o.settings.value() is .Some(v) && v.voice == "two"
+    let .Writing(id, _, _) = o.settings else { return assert false }
+    o.receive(.Server(id, .Settings(.Err(.Unreachable { reason: "Offline" }))))
+    assert o.settings.value() is .Some(v) && v.voice == "one"
+    o.choose(m, .Hear)
+    let .Loading(slow) = o.preview else { return assert false }
+    o.stop()
+    let _ = o.take()
+    let audio = api.VoicePreview { voice: "one", audio: "sample" }
+    o.receive(.Server(slow, .Preview(.Ok(audio.clone()))))
+    assert o.take().is_empty() && o.preview is .Silent
+    o.choose(m, .Hear)
+    let .Loading(fast) = o.preview else { return assert false }
+    o.receive(.Server(fast, .Preview(.Ok(audio))))
+    assert o.preview is .Playing(_)
+    o.receive(.Audio(fast, .Finished))
+    assert o.preview is .Silent
+    o.choose(m, .Hear)
+    assert o.preview is .Loading(_)
+}

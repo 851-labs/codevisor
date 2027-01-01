@@ -52,7 +52,7 @@ pub fn State.chat_events(s: State, e: client.chats.ChatEvent) -> Vec<Msg> {
 
 /// Swift leaves the identity in the docked list. Only a hidden sidebar or a thread needs a centered header.
 pub fn State.toolbar(
-    s: State, at: ui.Rect, left: f32, width: f32, p: kit.Palette, mut v: ui.View<Msg>
+    s: State, at: ui.Rect, left: f32, width: f32, callable: bool, p: kit.Palette, mut v: ui.View<Msg>
 ) {
     if !(s.groups.prompt is .Closed) { return }
     let key = s.selected.clone() ?? return
@@ -67,8 +67,8 @@ pub fn State.toolbar(
         })
         commands.push(.Talk(key.clone(), jump.clone()))
     }
-    if page.home() && !b.is_archived && at.w >= 160.0 {
-        actions.push(kit.ToolbarAction { symbol: client.icons.Icon.BotCall.symbol(), label: "Call", is_enabled: false })
+    if callable && at.w >= 160.0 {
+        actions.push(kit.ToolbarAction { symbol: client.icons.Icon.BotCall.symbol(), label: "Call" })
         commands.push(.Call)
     }
     actions.push(kit.ToolbarAction {

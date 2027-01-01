@@ -35,7 +35,8 @@ pub layer Store(line: view worker.ClientEnd<Job, client.launch.Change>): client.
     fn save(id: core.RequestId, setting: client.preferences.Setting, value: client.preferences.Value)
         -> client.preferences.Answer {
         let field = match setting {
-            .DesktopChoices | .InspectorTab | .InspectorPresented | .InspectorCollapsed | .SidebarMode
+            .CallAnchor | .DesktopChoices | .InspectorTab | .InspectorPresented
+            | .InspectorCollapsed | .SidebarMode
             | .SidebarCollapsed | .SidebarGroups | .SidebarSelections | .SidebarArchive | .SidebarList
             | .SidebarPinned | .Feed => preference_key(setting)
             .ShareCrashReports | .ShareAnalytics => {
@@ -298,9 +299,9 @@ priv fn open_help(target: client.launch.Target, folder: str) -> client.launch.Op
     .Failed
 }
 
-priv const LOCAL_ROWS: [client.preferences.Setting; 12] = [
+priv const LOCAL_ROWS: [client.preferences.Setting; 14] = [
     .DesktopChoices, .InspectorPresented, .InspectorTab, .InspectorCollapsed, .SidebarCollapsed, .SidebarGroups,
-    .SidebarArchive, .SidebarList, .SidebarPinned, .SidebarSelections, .SidebarMode, .Feed
+    .SidebarArchive, .SidebarList, .SidebarPinned, .SidebarSelections, .SidebarMode, .Feed, .CallAnchor, .Voice
 ]
 fn local_row(setting: client.preferences.Setting) -> bool {
     for row in LOCAL_ROWS { if row == setting { return true } }
@@ -321,12 +322,13 @@ fn read_preference(folder: str, setting: client.preferences.Setting)
         mut std.buf.slice_mut<u8>(mut bytes, 0, limit))
     if n == 0 || n > limit { return .None }
     let text = std.bytes.to_str(std.buf.slice<u8>(bytes, 0, n)) ?? return .None
-    if setting is .InspectorPresented | .SidebarArchive | .SidebarList | .SidebarPinned | .SidebarCollapsed | .Feed {
+    if setting is .Voice | .InspectorPresented | .SidebarArchive | .SidebarList | .SidebarPinned
+        | .SidebarCollapsed | .Feed {
         return .Some(.On(std.json.decode<bool>(text) ?? return .None))
     }
     if setting is .MenuBarMode { return .Some(.On(std.json.decode<bool>(text) ?? return .None)) }
     if setting is .SidebarSelections { return .Some(.Text(text.clone())) }
-    if setting is .InspectorTab | .SidebarMode | .DesktopChoices {
+    if setting is .CallAnchor | .InspectorTab | .SidebarMode | .DesktopChoices {
         return .Some(.Text(std.json.decode<str>(text) ?? return .None))
     }
     if setting is .InspectorCollapsed | .SidebarGroups && (try std.json.decode<Vec<str>>(text)) is .Ok(_) {

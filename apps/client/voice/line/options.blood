@@ -1,0 +1,90 @@
+namespace client.voice.line
+
+@derive(Eq) pub enum Choice { Reload, Key(str), Remove, Select(str), Hear, Stop }
+pub enum Settings {
+    Unknown, Reading(u64), Unavailable(str), Ready(api.VoiceSettings)
+    Writing(u64, api.VoiceSettings, api.VoiceSettings), Refused(api.VoiceSettings, str)
+}
+pub enum Preview { Silent, Loading(u64), Playing(u64), Failed(str) }
+pub struct Options {
+    pub settings: Settings = .Unknown
+    pub preview: Preview = .Silent
+    priv serial: u64 = 1_000_000_000
+    priv effects: Vec<Effect> = []
+}
+
+pub fn Options.take(mut o: Options) -> Vec<Effect> { std.mem.replace(mut o.effects, []) }
+pub fn Options.stop(mut o: Options) {
+    if o.preview is .Playing(id) { o.effects.push(.Send(client.voice.Job { id, action: .Stop })) }
+    o.preview = .Silent
+}
+pub fn Settings.value(s: Settings) -> Option<view api.VoiceSettings> {
+    match s {
+        .Unknown | .Reading(_) | .Unavailable(_) => .None
+        .Ready(value) | .Writing(_, _, value) | .Refused(value, _) => .Some(value)
+    }
+}
+pub fn Options.choose(mut o: Options, machine: client.workspaces.MachineId, move choice: Choice) {
+    o.stop()
+    if choice is .Stop || o.settings is .Writing(_, _, _) { return }
+    o.serial += 1
+    let id = o.serial
+    if choice is .Reload {
+        o.settings = .Reading(id)
+        o.effects.push(.Ask(client.voice.Request { machine: machine.clone(), id, question: .Settings }))
+        return
+    }
+    let old = o.settings.value() ?? return
+    let next = old.to_owned()
+    let change = api.UpdateVoiceSettingsRequest {}
+    match move choice {
+        .Key(key) => {
+            let text = std.text.trim(key)
+            if text.is_empty() { return }
+            change.api_key = .Some(text.clone())
+            next.has_api_key = true
+        }
+        .Remove => { change.api_key = .Some(""); next.has_api_key = false }
+        .Select(voice) => {
+            if !next.voices.any({ item => item.id == voice }) { return }
+            next.voice = voice.clone()
+            change.voice = .Some(move voice)
+        }
+        .Hear => {
+            if !next.has_api_key { return }
+            o.preview = .Loading(id)
+            o.effects.push(.Ask(client.voice.Request {
+                machine: machine.clone(), id, question: .Preview(move next.voice)
+            }))
+            return
+        }
+        .Stop | .Reload => return
+    }
+    o.settings = .Writing(id, old.to_owned(), move next)
+    o.effects.push(.Ask(client.voice.Request { machine: machine.clone(), id, question: .Change(move change) }))
+}
+pub fn Options.receive(mut o: Options, event: client.voice.Event) {
+    match event {
+        .Server(id, .Settings(reply)) => {
+            if o.settings is .Reading(n) && n == id {
+                o.settings = match reply { .Ok(v) => .Ready(v.clone()), .Err(e) => .Unavailable(e.message()) }
+            } else if o.settings is .Writing(n, old, _) && n == id {
+                o.settings = match reply { .Ok(v) => .Ready(v.clone()), .Err(e) => .Refused(old.clone(), e.message()) }
+            }
+        }
+        .Server(id, .Preview(reply)) => if o.preview is .Loading(n) && n == id {
+            match reply {
+                .Ok(v) => {
+                    o.preview = .Playing(id)
+                    o.effects.push(.Send(client.voice.Job { id, action: .Play(v.audio.clone()) }))
+                }
+                .Err(e) => o.preview = .Failed(e.message())
+            }
+        }
+        .Audio(id, .Finished) => if o.preview is .Playing(n) && n == id { o.preview = .Silent }
+        .Audio(id, .Failed(e)) => if o.preview is .Playing(n) && n == id { o.preview = .Failed(e.message()) }
+        .Server(_, _) | .Audio(_, _) => {}
+    }
+}
+
+pub fn Options.new() -> Options { Options {} }

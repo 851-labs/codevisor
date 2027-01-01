@@ -37,6 +37,14 @@ fn State.draw_row<M: std.Clone + std.Storable>(
                 v.row("end", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.SPACE_S }) { mut v =>
                     draw_saving(r, p, mut v)
                     s.draw_control(r, place, p, mut v)
+                    if r.accessory is .Some(b) { s.draw_button("accessory", b, place.is_enabled, p, mut v) }
+                }
+            }
+            if r.submit is .Below && r.control is .Secret { done, .. } {
+                let save = kit.FormRow { title: "", is_first: false, w: place.w }
+                kit.form_row(mut v, "submit", save, p) { mut v =>
+                    let state = kit.ControlState { is_enabled: place.is_enabled && s.has_secret(r.id) }
+                    kit.button(mut v, "done", done, kit.Button { state }, p, .TypeSecret(r.id.clone(), .Submit))
                 }
             }
             v.col("under", ui.Box { pad: ui.Insets { left: ROW_INSET, right: ROW_INSET } }) { mut v =>

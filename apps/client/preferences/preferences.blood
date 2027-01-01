@@ -79,9 +79,14 @@ pub fn Preferences.on(mut p: Preferences, move u: Update) {
 }
 /// What the store has to be asked or has to tell. Call it once a turn, and give each to `on`.
 pub fn Preferences.take_updates(p: Preferences) -> Vec<Update> needs { Store } {
+    p.local_updates(.None)
+}
+/// A setting written through a server has its own answer with the same request id.
+pub fn Preferences.local_updates(p: Preferences, server: Option<Setting>) -> Vec<Update> needs { Store } {
     let out = Store.take_changes()
     for e in p.entries {
         let .Saving { id, .. } = e.save else { continue }
+        if server == .Some(e.setting) { continue }
         match Store.save(id, e.setting, e.value) {
             .Pending => {}, .Saved => out.push(.Saved(id)), .Failed(reason) => out.push(.Failed(id, reason))
         }

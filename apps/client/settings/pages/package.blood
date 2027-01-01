@@ -3,6 +3,7 @@ Package {
     name: "client.settings.pages"
     caps: []
     deps: [
+        Dep { name: "client.voice.line" }
         Dep { name: "client.projects" }, Dep { name: "client.sandboxes" }
         Dep { name: "api" }, Dep { name: "core" }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }

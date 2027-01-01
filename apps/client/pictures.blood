@@ -4,7 +4,7 @@ namespace client
 
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
     Welcome, WelcomeReady, StartupFailure, DiskAccess, ConnectChrome
-    Bots, BotEditor, BotMascot, BotProjects, SandboxBot
+    Bots, BotCall, BotEditor, BotMascot, BotProjects, SandboxBot
     ComputerUse, ComputerSetup, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered, Feed
@@ -22,6 +22,7 @@ priv fn Picture.name(p: Picture) -> str {
         .Welcome => "welcome", .WelcomeReady => "welcome-ready", .StartupFailure => "startup-failure"
         .ComputerUse => "computer-use"
         .ComputerSetup => "computer-setup"
+        .BotCall => "bot-call"
         .BotMascot => "bot-mascot"
         .SandboxBot => "sandbox-bot"
         .BotProjects => "bot-projects", .BotEditor => "bot-editor", .Bots => "bots"
@@ -102,6 +103,10 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         ]
         .BotEditor => [
             .Run("bot.new"), .Bots(.Editor(.Target(workspaces.MachineId { text: "laptop" })))
+        ]
+        .BotCall => [
+            .Learned(.Preference(.Changed(.Voice, .On(true)))), .Run("bots")
+            .Voice(.Start(voice.Bot { machine: workspaces.MachineId { text: "laptop" }, session: "Pixel", name: "Pixel" }))
         ]
         .Bots => [.Run("bots")]
         .Editor => [

@@ -38,6 +38,8 @@ pub enum Msg {
     Import(client.add_project.ImportMsg)
     Draft(client.new_chat.Msg)
     Bots(client.bots.Msg)
+    Voice(client.voice.line.Msg)
+    MoveCall(ui.DragEvent, ui.Rect, ui.Size)
     /// The window is there.
     Start
     /// Something is different on the machines.

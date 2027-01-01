@@ -71,8 +71,11 @@ pub struct Row<M> {
     pub control: Control<M>
     /// For a full document, the heading of its section labels it and the row title is spoken.
     pub document_height: Option<f32> = .None
+    pub accessory: Option<Button<M>> = .None
+    pub submit: SubmitPlacement = .Beside
     pub state: RowState<M> = .Ready
 }
+@derive(Copy, Eq) pub enum SubmitPlacement { Beside, Below }
 /// How things stand with a row.
 pub enum RowState<M> {
     Ready
