@@ -38,18 +38,27 @@ fn State.draw_control<M: std.Clone + std.Storable>(
         .Copyable { display, value, label } => {
             let id = kit.hit_id(v.scope_id().child(key))
             let font = p.font(.Body)
-            let short = kit.truncate(mut v, display, font, widest, .Middle)
-            let w = std.num.min(widest, std.f32.ceil(v.measure_text(short, font)) + 4.0)
+            let side: f32 = 24.0
+            let short = kit.truncate(mut v, display, font, std.num.max(0.0, widest - side - 4.0), .Middle)
+            let w = std.num.min(widest, std.f32.ceil(v.measure_text(short, font)) + side + 4.0)
             let ink = if !place.is_enabled { p.tertiary } else if v.is_pressed(id) { p.label }
                 else if v.is_hovered(id) { p.accent } else { p.secondary }
             let style = ui.Style { focus_for: id, radius: p.metrics.radii.small }
-            v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(24.0), align: .Center, style: v.style(style) }) { mut v =>
-                kit.place_decorative_text(mut v, "text", short, ui.Rect.new(0.0, 4.0, w, 16.0), font, ink)
+            v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(side), style: v.style(style) }) { mut v =>
+                let copy = v.scope_id().child("copy")
+                if place.is_enabled && (v.is_hovered(id) || v.is_focused(id)) {
+                    // The label and its symbol form a single keyboard and VoiceOver target.
+                    let look = kit.IconButton { side, role: .Ghost, is_tab_stop: false }
+                    kit.copy_button(mut v, "copy", label, value, s.copies, look, p) { move m => .Copied(move m) }
+                    v.decorative()
+                }
+                let rect = ui.Rect.new(side, 4.0, std.num.max(0.0, w - side), 16.0)
+                kit.place_decorative_text(mut v, "text", short, rect, font, ink)
                 let enabled = kit.ControlState { takes_focus: true, ..state }
-                kit.hit_area(mut v, label, enabled, .CopyValue(r.id.clone()))
+                kit.hit_area(mut v, label, enabled, .CopyValue(r.id.clone(), copy))
                 v.describe_help(label, value)
                 if place.is_enabled && v.is_focused(id) {
-                    v.key_first(.Char('c'), ui.Mods { cmd: true }, .CopyValue(r.id.clone()))
+                    v.key_first(.Char('c'), ui.Mods { cmd: true }, .CopyValue(r.id.clone(), copy))
                 }
             }
             kit.tooltip(mut v, key, s.tooltips, "$label: $value") { move m => .Tooltip(move m) }
