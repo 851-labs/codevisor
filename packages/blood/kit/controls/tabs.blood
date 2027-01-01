@@ -24,19 +24,20 @@ priv const TAB_TITLE_PADDING: f32 = 10.0
 
 /// The room for a symbol before a title on a track.
 priv const TAB_SYMBOL_WIDTH: f32 = 19.5
+priv fn Tabs.icon_slot(s: Tabs) -> f32 { if s.size is .Small { 12.0 } else { TAB_ICON_SLOT } }
 /// Either all of them have a symbol or none has, and the same goes for titles.
 @budget(max_heap_allocs: 0)
-priv fn tab_symbol_width(items: [Segment], is_borderless: bool) -> f32 {
+priv fn Tabs.symbol_width(s: Tabs, items: [Segment]) -> f32 {
     if items.is_empty() || items[0].symbol.is_none() { return 0.0 }
-    if !is_borderless { return TAB_SYMBOL_WIDTH }
-    TAB_ICON_SLOT + if items[0].title.is_empty() { 0.0 } else { TAB_ICON_GAP }
+    if !s.is_borderless { return TAB_SYMBOL_WIDTH }
+    s.icon_slot() + if items[0].title.is_empty() { 0.0 } else { TAB_ICON_GAP }
 }
 
 /// Where the thumb goes for each title, and the control's width.
 fn tab_rects<Msg>(mut v: ui.View<Msg>, items: [Segment], s: Tabs, m: Metrics) -> (Vec<ui.Rect>, f32) {
     let extra = if s.is_borderless { TAB_TITLE_PADDING } else {
         m.paddings.of(s.size)
-    } * 2.0 + tab_symbol_width(items, s.is_borderless)
+    } * 2.0 + s.symbol_width(items)
     let gap = if s.is_borderless { 0.0 } else { TAB_TITLE_GAP }
     // Without a track the chosen title is bold, and any of them can be it.
     let font = if s.is_borderless { m.font(.Body, ui.FACE_SEMIBOLD) } else { m.font(.Body) }
@@ -75,7 +76,7 @@ pub fn tabs<Msg>(
     let n = items.len()
     if n == 0 { return }
     let selected_index = std.num.min(selected, n - 1)
-    let lead = tab_symbol_width(items, s.is_borderless)
+    let lead = s.symbol_width(items)
     let (rects, w) = tab_rects(mut v, items, s, p.metrics)
     let h = s.height(p.metrics)
     // AppKit rounds only the large one all the way.
@@ -166,8 +167,8 @@ pub fn tabs<Msg>(
                     let by = if i == under { 1.0 + LENS_TEXT_GROWTH * lit } else { 1.0 }
                     let mid = r.x + r.w / 2.0
                     (mid + (
-                        look.symbol_x(mut v, items[i], r, i, p) + TAB_ICON_SLOT / 2.0 - mid
-                    ) * by, TAB_ICON_SIZE * by)
+                        look.symbol_x(mut v, items[i], r, i, p) + s.icon_slot() / 2.0 - mid
+                    ) * by, (if s.size is .Small { 10.0 } else { TAB_ICON_SIZE }) * by)
                 } else { (r.x + look.padding + 9.0, p.size(.Body)) }
                 draw_symbol(mut v, "symbol-${i}", items[i].symbol, x, pt, look.symbol_weight(i), look.color(i, p))
             }

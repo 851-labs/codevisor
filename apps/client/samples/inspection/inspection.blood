@@ -13,8 +13,12 @@ pub layer Inspections: client.inspections.Inspections {
             d.serial += 1
             let id = core.RequestId.new(d.serial)
             let answer: client.inspections.Answer = match request {
-                .Git(_) => .Git(.Ok(api.WorkspaceGit { branch: .Some("feature/search") }))
-                .Size(_) => .Size(.Ok(api.WorkspaceSize { bytes: .Some(386000000) }))
+                .Git(space) => .Git(.Ok(api.WorkspaceGit {
+                    branch: if space == "add-skin-tones-to-the-picker" { .None } else { .Some("feature/search") }
+                }))
+                .Size(space) => .Size(.Ok(api.WorkspaceSize {
+                    bytes: .Some(if space == "add-skin-tones-to-the-picker" { 48200000 } else { 386000000 })
+                }))
                 .Limits(_) => .Limits(.Ok(api.HarnessUsageLimits {
                     state: .Available, harness_id: "codex", account_email: .Some("you@example.com"), plan: .Some("max")
                     windows: [api.HarnessUsageWindow {

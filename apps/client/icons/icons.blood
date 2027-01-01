@@ -6,7 +6,7 @@ namespace client.icons
 @derive(Copy, Eq, Show, std.Variants) pub enum Icon {
     BotCall, BotThreads, BotActions, ConversationBack
     NewChat, Search, ShowSidebar, ShowInspector, NewTab
-    Laptop, Desktop, Server, Sandbox
+    Laptop, Desktop, Server, Sandbox, CheckoutSize
     EmptyTab, Chat, Terminal, Browser, File, Changes
     Simulator, SimulatorHome, SimulatorKeyboard, Screenshot, RotateLeft, RotateRight, DeviceSettings, DeviceActions
     FloatPane, ReturnPane
@@ -40,6 +40,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .NewTab => .Add
         .FloatPane => .Float, .ReturnPane => .PictureInPictureExit
         .Laptop => .Laptop, .Desktop => .Desktop, .Server => .Server, .Sandbox => .Sandbox
+        .CheckoutSize => .Disk
         .EmptyTab => .TabEmpty, .Chat => .Chat, .Terminal => .Terminal, .Browser => .Web, .File => .File
         .Changes => .Changes
         .Simulator => .Phone, .SimulatorHome => .Home, .SimulatorKeyboard => .Keyboard, .Screenshot => .Screenshot

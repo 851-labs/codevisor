@@ -47,10 +47,8 @@ priv fn Readings.info(r: Readings, of: Subject, online: bool) -> Vec<kit.Descrip
     }
     let git_status = r.git.status(online)
     if !git_status.is_empty() { rows.push(row("Git", move git_status)) }
-    if of.workspace.root is .Some(root) { rows.push(row("Worktree", std.path.file_name_in(.Posix, root) ?? root.clone())) }
-    if r.size.data() is .Some(size) {
-        rows.push(row("Size", match size.bytes { .Some(n) => bytes(n), .None => "Unavailable" }, true))
-    }
+    if of.workspace.worktree is .Some(name) && !name.is_empty() { rows.push(row("Worktree", name.clone())) }
+    if r.size.data() is .Some(size) && size.bytes is .Some(n) { rows.push(row("Size", bytes(n), true)) }
     let status = r.size.status(online)
     if !status.is_empty() { rows.push(row("Size status", move status)) }
     if of.machine is .Some(m) { rows.push(row("Machine", m.name.clone())) }
@@ -71,8 +69,8 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
     else {
         let card: Card = if s.section is .Info { .Details } else { .Stats }
         if s.heading(card, w, p, mut v) {
-            let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(kit.SPACE_S, kit.SPACE_XXS) }
-            let inner = w - kit.SPACE_S * 2.0
+            let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(10.0, 0.0) }
+            let inner = w - 20.0
             kit.group(mut v, "data", "", "", b, p) { mut v =>
                 if s.section is .Info {
                     detail_rows(mut v, s.readings.info(of, online), of, inner, p)
@@ -88,9 +86,23 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
         }
         if s.section is .Info { s.draw_activity(of.workspace, online, w, p, mut v) }
     }
+    let a = s.readings.activity
+    let retry = if s.section is .Info {
+        s.readings.git.problem() || s.readings.size.problem() || a.children.problem() || a.mirrors.problem()
+            || a.local.problem() || a.remote.problem() || a.subscriptions.problem()
+            || a.detail is .Output(_, _, data) && data.problem()
+    } else if s.section is .Harness { s.readings.limits.problem() || s.readings.context.problem() }
+        else { s.readings.stats.problem() }
     let busy = if s.section is .Info { s.readings.git.busy() || s.readings.size.busy() }
         else if s.section is .Harness { s.readings.limits.busy() || s.readings.context.busy() }
         else { s.readings.stats.busy() }
     let control = kit.ControlState { is_enabled: online && !busy }
-    kit.button(mut v, "refresh", "Refresh", kit.Button { size: .Small, state: control }, p, .Refresh)
+    let id = v.scope_id()
+    let shown = retry || v.hover_within(id) || v.focus_within(id)
+    let style = v.style(ui.Style { opacity: if shown { 1.0 } else { 0.0 } })
+    v.row("actions", ui.Box { style }) { mut v =>
+        let label = if retry { "Try Again" } else { "Refresh" }
+        kit.button(mut v, "refresh", label, kit.Button { size: .Small, state: control }, p, .Refresh)
+    }
 }
+priv fn Reading.problem<T>(r: Reading<T>) -> bool { r is .Failed(_) | .Stale(_, _) }

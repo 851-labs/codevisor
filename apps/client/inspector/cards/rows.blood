@@ -36,19 +36,22 @@ fn detail_rows(mut v: ui.View<Msg>, rows: Vec<kit.Description>, of: Subject, w: 
             let one = rows[i]
             let icon: kit.Symbol = match one.term {
                 "Project" => client.icons.Icon.Project.symbol()
+                "Size" => client.icons.Icon.CheckoutSize.symbol()
+                "Branch" | "Detached" => .ArrowTriangleBranch
+                "Worktree" => client.icons.Icon.Workspace.symbol()
                 "Machine" => if of.machine is .Some(m) { client.icons.for_machine(m.kind).symbol() }
                     else { client.icons.Icon.Laptop.symbol() }
                 _ => .None
             }
             if icon is .None { metric(mut v, "row-$i", one, w, p); continue }
-            let b = ui.Box { w: .Fixed(w), align: .Center, gap: kit.SPACE_S, pad: ui.Insets.xy(0.0, kit.SPACE_S) }
+            let b = ui.Box { w: .Fixed(w), align: .Center, gap: 10.0, pad: ui.Insets.xy(0.0, 10.0) }
             v.row("row-$i", b) { mut v =>
                 v.describe_role(.ListItem)
                 v.describe_name("${one.term}: ${one.value}")
-                v.stack("icon", ui.Box { w: .Fixed(20.0), h: .Fixed(18.0) }) { mut v =>
+                v.stack("icon", ui.Box { w: .Fixed(20.0), h: .Fixed(16.0) }) { mut v =>
                     kit.draw_symbol(mut v, "symbol", icon, 10.0, 14.0, ui.SYMBOL_REGULAR, p.secondary)
                 }
-                let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
+                let font = p.font_with_face(.Body, ui.FACE_MEDIUM)
                 v.text_box("name", one.value, .Fill, .Hug, v.style(ui.Style { font, color: .Some(p.label) }))
                 v.decorative()
             }

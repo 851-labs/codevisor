@@ -38,7 +38,7 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
         return
     }
     let .Some(i) = s.page_index() else { return }
-    let end = w - right - side - kit.SPACE_S
+    let end = std.num.min(w - right - side - kit.SPACE_S, w - f.right + kit.SPACE_S)
     let at = ui.Rect.new(end, y, side, side)
     if !(s.panes.placement(.Inspector) is .Drawer) {
         s.draw_pane_button("inspector button", .ToggleInspector, .ShowInspector, at, p, mut v)

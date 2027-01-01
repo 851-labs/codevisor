@@ -10,10 +10,13 @@ namespace kit
 
 /// What the row remembers.
 @derive(Copy, Eq) pub struct ScrollingTabs {
+    priv size: Size = .Large
     /// The tab that was last brought into sight.
     priv revealed_tab: Option<u64> = .None
 }
+/// Small keeps the same height and uses subheadline titles with ten-point symbols.
 pub fn ScrollingTabs.new() -> ScrollingTabs { ScrollingTabs {} }
+pub fn ScrollingTabs.sized(size: Size) -> ScrollingTabs { ScrollingTabs { size } }
 
 @derive(Copy, Eq) pub enum ScrollingTabsMsg {
     Choose(u64)
@@ -60,7 +63,9 @@ pub fn ScrollingTabs.draw<Msg: std.Clone>(
     s: ScrollingTabs, mut v: ui.View<Msg>, label: str, items: [Segment], selected: u64, w: f32, p: Palette,
     send: ScrollingTabsMsg -> Msg
 ) {
-    let look = Tabs { is_borderless: true }
+    let look = Tabs { is_borderless: true, size: s.size }
+    let p = p
+    if s.size is .Small { p.metrics.type.body = p.size(.Subheadline) }
     let (rects, all) = tab_rects(mut v, items, look, p.metrics)
     let fits = all <= w
     let selected_index = std.num.min(selected, items.len().saturating_sub(1))
