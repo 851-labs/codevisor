@@ -16,7 +16,10 @@ const finish = () => {
   if (isBad) console.log("  rerun: blood test some.bad")
   process.exit(isBad ? 1 : 0)
 }
-if (process.env.GROWS && files.length > 1) {
+if (process.env.STOPS) {
+  process.kill(process.ppid, "SIGTERM")
+  setTimeout(finish, 30_000)
+} else if (process.env.GROWS && files.length > 1) {
   globalThis.kept = Buffer.alloc(700 * 1024 * 1024, 1)
   setTimeout(finish, 30_000)
 } else finish()
@@ -64,6 +67,14 @@ test("many tests run in groups, all of them also after one has failed", (t) => {
     stdout,
     /^ {2}rerun: blood test some.bad\nFAILED 3 groups listed=0 picked=3 passed=3$/m
   )
+})
+
+test("a stopped run starts no other group", { skip: process.platform === "win32" }, (t) => {
+  const files = { "a_tests.blood": tests(150), "b_tests.blood": tests(150) }
+  const { signal, runs } = testFolder(t, files, { STOPS: "1" })
+
+  assert.equal(signal, "SIGTERM")
+  assert.deepEqual(runs, ["a_tests.blood"])
 })
 
 test(
