@@ -41,13 +41,13 @@ priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
 
 priv const ONLY: u8 = 0
 priv struct Desk { windows: ui.app.Runner<u8, Msg>, s: State = State {} }
-priv fn Desk.open() -> Desk needs { ui.WindowHost, ui.ProbeHost } {
+priv fn Desk.open() -> Desk needs { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
     let d = Desk { windows: ui.app.Runner.headless<u8, Msg>() }
     d.turn()
     d
 }
-priv fn Desk.turn(mut d: Desk) needs { ui.WindowHost, ui.ProbeHost } {
-    assert d.windows.next(mut d.s, shown, |_id, s, mut v| draw(s, mut v), on, rest)
+priv fn Desk.turn(mut d: Desk) needs { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+    assert d.windows.next(mut d.s, shown, |_id, s, mut v| draw(s, mut v), on, rest, { (mut _s, _app, mut _w) -> u64 => 0 })
 }
 priv fn shown(_s: State, mut sh: ui.app.Shell<u8, Msg>) {
     let size = ui.Size { w: 300.0, h: 200.0 }
@@ -59,7 +59,7 @@ priv fn rest(
     (false, 0)
 }
 /// Drags the board over the window and lets go there. Returns how the pointer showed it.
-priv fn Desk.drop(mut d: Desk, x: f32, keys: u32) -> u64 needs { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+priv fn Desk.drop(mut d: Desk, x: f32, keys: u32) -> u64 needs { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
     let host = d.windows.host(ONLY)
     let over = (ui.engine.DROP_OVER | keys).to_u64()
     let _ = ui.PrivateBoard.drag(host, over, x, 20.0)
@@ -79,7 +79,7 @@ priv fn put_away() needs { ui.PrivateBoard } {
 }
 
 @tag("live") test "files of another app land by their paths, all of them, and the keys say how" {
-    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
         defer put_away()
         let d = Desk.open()
         defer d.windows.close()
@@ -106,7 +106,7 @@ priv fn put_away() needs { ui.PrivateBoard } {
 }
 
 @tag("live") test "files that a window lends can come back to where they were, and it hears how that ended" {
-    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
         defer put_away()
         put("public.utf8-plain-text", "words", false)
         let d = Desk.open()
@@ -132,7 +132,7 @@ priv fn put_away() needs { ui.PrivateBoard } {
 }
 
 @tag("live") test "promised files land by their paths and stay" {
-    provide { std.sys.FsSys, std.sys.SystemFs, ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    provide { std.sys.FsSys, std.sys.SystemFs, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
         defer put_away()
         let kind = std.bytes.of_str("public.png")
         assert ui.PrivateBoard.put(kind.view_of(), PNG[0..PNG.len()], 0) == 1

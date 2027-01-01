@@ -440,7 +440,7 @@ fn asks_for_menu(ev: ui.InputEvent, press: bool) -> bool {
     }
 }
 
-priv fn put_menu_text(mut out: std.bytes.Bytes, text: str) {
+fn put_menu_text(mut out: std.bytes.Bytes, text: str) {
     out.push_u32_le(text.len().to_u32())
     out.push_str(text)
 }

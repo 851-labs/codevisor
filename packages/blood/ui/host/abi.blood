@@ -671,7 +671,9 @@ pub fn host_capabilities() -> ui.Capabilities needs { ui.WindowHost } {
 // `sizeof(size_t)`), and omit the untyped Blood-side `blood_ui_live_relayout_cb` address stub.
 priv fn host_abi_c_protos() -> str {
     let out: str = ""
-    for line in std.text.lines(ui.C_for_WindowHost()) {
+    let all = ui.C_for_WindowHost()
+    all.push(ui.C_for_AppHost())
+    for line in std.text.lines(all) {
         if !line.starts_with("extern ") { continue }
         if line == "extern void blood_ui_live_relayout_cb(void);" { continue }
         let s: str = std.text.replace(line, "blood_cfn_t on_live", "UiLiveEventFn on_live")
@@ -682,7 +684,7 @@ priv fn host_abi_c_protos() -> str {
 }
 
 /// `ui_host_abi_gen.h`: the C declarations for `DisplayMetrics`, `A11yNode`, `ImeCursor`,
-/// `TextSpot`, `PaneKey`, `PaneArea`, `PanelNews`, `FrameReceipt`, the structs in messages about drags and the `WindowHost` `blood_ui_*` prototypes, derived from Blood via `@derive(abi.C)`.
+/// `TextSpot`, `PaneKey`, `PaneArea`, `PanelNews`, `FrameReceipt`, the structs in messages about drags and the `blood_ui_*` prototypes of `WindowHost` and `AppHost`, derived from Blood via `@derive(abi.C)`.
 /// `window_host_tests.blood` verifies the checked-in header matches this output byte-for-byte.
 pub fn host_abi_c_header() -> str {
     let dm: Option<ui.DisplayMetrics> = .None

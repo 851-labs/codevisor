@@ -308,6 +308,10 @@ extern uint64_t blood_ui_rearm_fd(uint64_t watch);
 extern uint64_t blood_ui_unwatch_fd(uint64_t watch);
 extern uint64_t blood_ui_font_features(uint64_t host, uint64_t face, const uint8_t *features_ptr, uint64_t features_len);
 extern uint64_t blood_ui_place_surfaces(uint64_t host, const uint32_t *slots_ptr, uint64_t slots_len, const float *geometry_ptr, uint64_t geometry_len);
+extern uint64_t blood_ui_app_open(uint64_t how);
+extern uint64_t blood_ui_app_show_in_dock(uint64_t app, uint64_t on);
+extern uint64_t blood_ui_app_set_item(uint64_t app, uint64_t token, const uint8_t *wire_ptr, uint64_t wire_len);
+extern uint64_t blood_ui_app_claim(const uint8_t *path_ptr, uint64_t path_len, uint64_t wait_ms);
 
 #ifdef __cplusplus
 }

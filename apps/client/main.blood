@@ -16,8 +16,8 @@ priv const EXAMPLE: str = "add-skin-tones-to-the-picker"
 pub fn main() -> u8 {
     // The layers of the platform are chosen here and nowhere else.
     provide {
-        std.sys.Host, ui.WindowHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket, dev_tools.film.Encoder
-        std.os.Libc
+        std.sys.Host, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket
+        dev_tools.film.Encoder, std.os.Libc
     } {
         let args = std.os.args()
         if dev_tools.start.print_help(args, USAGE) { return 0 }
@@ -34,7 +34,11 @@ pub fn main() -> u8 {
             .Samples => provide { samples.Everything } {
                 while r.next(mut a, windows, draw_window, on, {
                     (mut a, _id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(mut sh, mut w, t)
-                }) {}
+                }, { (mut a, app, mut w) -> u64 =>
+                    dev_tools.tools.run_without_window(mut a.window.tools, app, mut w)
+                }) {
+                    a.window.tools.look(r)
+                }
             }
             .Machines(folders) => {
                 let workers = Workers.open()
@@ -49,7 +53,11 @@ pub fn main() -> u8 {
                     workers.run_while(folders) {
                         while r.next(mut a, windows, draw_window, on, {
                             (mut a, _id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(mut sh, mut w, t)
-                        }) {}
+                        }, { (mut a, app, mut w) -> u64 =>
+                            dev_tools.tools.run_without_window(mut a.window.tools, app, mut w)
+                        }) {
+                            a.window.tools.look(r)
+                        }
                     }
                 }
                 workers.close()
@@ -86,8 +94,8 @@ priv fn App.run_turn(
     let first = std.mem.take(mut a.first)
     for m in move first { a.send(mut w, move m) }
     for m in move a.window.take_news() { a.send(mut w, move m) }
-    if a.window.tools.pictures.is_on && !a.next_picture(sh, mut w) { a.window.tools.end_run(sh) }
-    dev_tools.tools.run_after_turn(mut a.window.tools, mut sh, mut w, t)
+    if a.window.tools.pictures.is_on && !a.next_picture(sh, mut w) { a.window.tools.end_run(sh.host_handle()) }
+    dev_tools.tools.run_after_turn(mut a.window.tools, sh, mut w, t)
 }
 fn App.send(mut a: App, mut w: ui.Scene<window.Msg>, move m: window.Msg) {
     ui.dispatch_with(mut w, mut a, move m, { a, mut v => draw_window(.Main, a, mut v) }, on)

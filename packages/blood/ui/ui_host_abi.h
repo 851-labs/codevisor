@@ -87,6 +87,8 @@
 #define UI_EV_PINCH       1027u
 // The watched glass a lies over something dark (b = 1) or bright (b = 0) now. Matches ui.engine.EV_GLASS.
 #define UI_EV_GLASS       1028u
+// The app came to the front (a = 1) or went behind (a = 0). Only the host of the app itself gets it. Matches ui.EV_ACTIVE.
+#define UI_EV_ACTIVE      1029u
 // UI_EV_COMMIT mods bit: set when active marked/preedit text preceded the commit.
 // UI_MOD_REPEAT (16u, disjoint from UI_COMMIT_COMPOSED) is set instead when an uncomposed
 // commit came from OS key auto-repeat; the two flags are never combined.
@@ -95,6 +97,12 @@
 // AppleEvent, or OS logout/shutdown); 0u means single-window close; a == 0. Matches ui.QUIT_APP
 // in packages/blood/ui/host/abi.blood.
 #define UI_QUIT_APP       1u
+
+// blood_ui_app_open and blood_ui_app_claim, matching packages/blood/ui/host/app.blood.
+#define UI_APP_HEADLESS     1uLL
+#define UI_APP_OUTSIDE_DOCK 2uLL
+#define UI_CLAIM_ALONE      1uLL
+#define UI_CLAIM_TAKEN      2uLL
 
 // Wire key codes carried in HostEvent.a (matching packages/blood/ui/shell_core.blood's HOST_KEY_*).
 // Arrow, function (F1..F12), and navigation/editing keys use AppKit function-key scalars

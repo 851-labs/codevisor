@@ -120,15 +120,15 @@ priv fn put_away() needs { ui.PrivateBoard } {
 /// The only window of its app.
 priv const ONLY: u8 = 0
 priv struct Desk { windows: ui.app.Runner<u8, Msg>, s: State = State {} }
-priv fn Desk.open() -> Desk needs { ui.WindowHost, ui.ProbeHost } { Desk.open_with(State {}) }
-priv fn Desk.open_with(move s: State) -> Desk needs { ui.WindowHost, ui.ProbeHost } {
+priv fn Desk.open() -> Desk needs { ui.WindowHost, ui.AppHost, ui.ProbeHost } { Desk.open_with(State {}) }
+priv fn Desk.open_with(move s: State) -> Desk needs { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
     let d = Desk { windows: ui.app.Runner.headless<u8, Msg>(), s: move s }
     d.turn()
     d
 }
 priv fn Desk.host(d: Desk) -> u64 { d.windows.host(ONLY) }
-priv fn Desk.turn(mut d: Desk) needs { ui.WindowHost, ui.ProbeHost } {
-    assert d.windows.next(mut d.s, shown, |_id, s, mut v| draw(s, mut v), on, rest)
+priv fn Desk.turn(mut d: Desk) needs { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+    assert d.windows.next(mut d.s, shown, |_id, s, mut v| draw(s, mut v), on, rest, { (mut _s, _app, mut _w) -> u64 => 0 })
 }
 priv fn shown(_s: State, mut sh: ui.app.Shell<u8, Msg>) {
     let size = ui.Size { w: 300.0, h: 200.0 }
@@ -140,14 +140,14 @@ priv fn rest(
     (false, 0)
 }
 priv fn Desk.drag(mut d: Desk, phase: u32, x: f32) -> bool
-    needs { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    needs { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
     let taken = ui.PrivateBoard.drag(d.host(), phase.to_u64(), x, 20.0) == 1
     d.turn()
     taken
 }
-priv fn Desk.paste(mut d: Desk) needs { ui.WindowHost, ui.ProbeHost } { d.command('v', 9) }
+priv fn Desk.paste(mut d: Desk) needs { ui.WindowHost, ui.AppHost, ui.ProbeHost } { d.command('v', 9) }
 /// A click into the editor, and Command with a letter, which has this code on the keyboard.
-priv fn Desk.command(mut d: Desk, letter: i64, code: i64) needs { ui.WindowHost, ui.ProbeHost } {
+priv fn Desk.command(mut d: Desk, letter: i64, code: i64) needs { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
     assert ui.WindowHost.post_event(d.host(), ui.engine.EV_DOWN.to_u64(), 0, 160, 160) != 0
     assert ui.WindowHost.post_event(d.host(), ui.engine.EV_UP.to_u64(), 0, 160, 160) != 0
     assert ui.WindowHost.post_event(d.host(), ui.engine.EV_KEY.to_u64(), 1, letter, code) != 0
@@ -155,7 +155,7 @@ priv fn Desk.command(mut d: Desk, letter: i64, code: i64) needs { ui.WindowHost,
 }
 
 @tag("live") test "a picture dropped on a window arrives with its size" {
-    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
         defer put_away()
         put_png(false)
         let d = Desk.open()
@@ -171,7 +171,7 @@ priv fn Desk.command(mut d: Desk, letter: i64, code: i64) needs { ui.WindowHost,
 }
 
 @tag("live") test "a drag that nothing takes is refused" {
-    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
         defer put_away()
         put_png(false)
         let d = Desk.open()
@@ -185,7 +185,7 @@ priv fn Desk.command(mut d: Desk, letter: i64, code: i64) needs { ui.WindowHost,
 }
 
 /// What a node hears of the board when it is dropped on it.
-priv fn dropped() -> Vec<str> needs { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+priv fn dropped() -> Vec<str> needs { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
     let d = Desk.open()
     defer d.windows.close()
     let _ = d.drag(ui.engine.DROP_OVER, 20.0)
@@ -194,7 +194,7 @@ priv fn dropped() -> Vec<str> needs { ui.WindowHost, ui.ProbeHost, ui.PrivateBoa
 }
 
 @tag("live") test "dragged text and links arrive as words" {
-    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
         defer put_away()
         put(TEXT_TYPE, "one", false)
         put(TEXT_TYPE, "zwei ß", true)
@@ -214,7 +214,7 @@ priv fn dropped() -> Vec<str> needs { ui.WindowHost, ui.ProbeHost, ui.PrivateBoa
 }
 
 @tag("live") test "an editor that copies by itself gets Copy and Cut as keys, and its text is on the clipboard" {
-    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
         defer put_away()
         put(TEXT_TYPE, "before", false)
         let d = Desk.open_with(State { own: "a line" })
@@ -236,7 +236,7 @@ priv fn dropped() -> Vec<str> needs { ui.WindowHost, ui.ProbeHost, ui.PrivateBoa
 }
 
 @tag("live") test "an app reads the clipboard when it asks, before the next input" {
-    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
         defer put_away()
         let d = Desk.open_with(State { own: "a line" })
         defer d.windows.close()
@@ -253,7 +253,7 @@ priv fn dropped() -> Vec<str> needs { ui.WindowHost, ui.ProbeHost, ui.PrivateBoa
 }
 
 @tag("live") test "pasting takes text before a picture, and says so when there is nothing" {
-    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
         defer put_away()
         let d = Desk.open()
         defer d.windows.close()
@@ -270,7 +270,7 @@ priv fn dropped() -> Vec<str> needs { ui.WindowHost, ui.ProbeHost, ui.PrivateBoa
 }
 
 @tag("live") test "pasting takes files before their names as text" {
-    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
         defer put_away()
         let d = Desk.open()
         defer d.windows.close()
@@ -289,7 +289,7 @@ priv fn copy(d: Desk, p: ui.Parcel) -> bool needs { ui.WindowHost } {
 }
 
 @tag("live") test "a pasted picture becomes a file of its own" {
-    provide { std.sys.Host, ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    provide { std.sys.Host, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
         defer put_away()
         put_png(false)
         let d = Desk.open()
@@ -308,7 +308,7 @@ priv fn copy(d: Desk, p: ui.Parcel) -> bool needs { ui.WindowHost } {
 }
 
 @tag("live") test "a copied picture pastes again, even after it was released" {
-    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
         defer put_away()
         put_png(false)
         let d = Desk.open()
@@ -330,7 +330,7 @@ priv fn copy(d: Desk, p: ui.Parcel) -> bool needs { ui.WindowHost } {
 }
 
 @tag("live") test "a picture without a file is promised as one, and as pixels" {
-    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
         defer put_away()
         put_png(false)
         let d = Desk.open()
@@ -345,7 +345,7 @@ priv fn copy(d: Desk, p: ui.Parcel) -> bool needs { ui.WindowHost } {
 }
 
 /// The tile in the left half is dragged and lends out `p`.
-priv fn lending(p: ui.Parcel) -> Desk needs { ui.WindowHost, ui.ProbeHost } {
+priv fn lending(p: ui.Parcel) -> Desk needs { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
     let d = Desk.open_with(State { lends: .Some(p.clone()) })
     assert ui.WindowHost.post_event(d.host(), ui.engine.EV_DOWN.to_u64(), 0, 160, 160) != 0
     assert ui.WindowHost.post_event(d.host(), ui.engine.EV_MOVE.to_u64(), 0, 320, 160) != 0
@@ -356,7 +356,7 @@ priv fn lending(p: ui.Parcel) -> Desk needs { ui.WindowHost, ui.ProbeHost } {
 }
 
 /// What the right half hears of `p`, which the left half doesn't take back.
-priv fn lent(p: ui.Parcel) -> Vec<str> needs { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+priv fn lent(p: ui.Parcel) -> Vec<str> needs { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
     let d = lending(p)
     defer d.windows.close()
     for (x, takes) in [(60.0f32, false), (200.0f32, true)] {
@@ -368,7 +368,7 @@ priv fn lent(p: ui.Parcel) -> Vec<str> needs { ui.WindowHost, ui.ProbeHost, ui.P
 }
 
 @tag("live") test "a picture can be dropped anywhere in its own window but where it came from" {
-    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
         defer put_away()
         put_png(false)
         let d = Desk.open()
@@ -384,7 +384,7 @@ priv fn lent(p: ui.Parcel) -> Vec<str> needs { ui.WindowHost, ui.ProbeHost, ui.P
 }
 
 @tag("live") test "text moves within its node, and is copied elsewhere and with Option" {
-    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
         defer put_away()
         put(TEXT_TYPE, "before", false)
         let d = lending(ui.Parcel { kind: .Words, source: "zwei ß" })
@@ -402,7 +402,7 @@ priv fn lent(p: ui.Parcel) -> Vec<str> needs { ui.WindowHost, ui.ProbeHost, ui.P
 }
 
 @tag("live") test "a promised file is written, arrives with its name, and leaves nothing behind" {
-    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
         defer put_away()
         put_png(false)
         let d = Desk.open()
@@ -423,7 +423,7 @@ priv fn lent(p: ui.Parcel) -> Vec<str> needs { ui.WindowHost, ui.ProbeHost, ui.P
 }
 
 @tag("live") test "a file is copied as a file" {
-    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard } {
         defer put_away()
         put(TEXT_TYPE, "words", false)
         let d = Desk.open()

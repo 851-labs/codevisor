@@ -314,5 +314,17 @@ int main(void) {
             if (ev[i].kind == UI_INBOX_EV_TEXT && ev[i].b == 'k') ++keys;
         assert(keys == 1);
     }
+
+    // The app goes on without a window, and what is posted to it wakes it.
+    uint64_t app = blood_ui_app_open(0);
+    assert(app && app != host && blood_ui_app_open(0) == app);
     blood_ui_close(host);
+    assert(blood_ui_post_event(app, UI_EV_REOPEN, 0, 0, 0));
+    assert(blood_ui_poll(app, 1000, ev, 32) == 1 && ev[0].kind == UI_EV_REOPEN);
+    assert(!blood_ui_poll(app, 1, ev, 32));
+    blood_ui_close(app);
+    assert(!blood_ui_post_event(app, UI_EV_REOPEN, 0, 0, 0));
+    uint64_t other = blood_ui_app_open(UI_APP_HEADLESS);
+    assert(other && blood_ui_app_set_item(other, 1, bar, sizeof bar));
+    blood_ui_close(other);
 }

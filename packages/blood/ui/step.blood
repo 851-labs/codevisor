@@ -1878,6 +1878,19 @@ fn pop_next_send<Msg>(mut w: ui.Scene<Msg>, floor: u64) -> Option<Msg> {
     }
 }
 
+/// The same for an app that has no window: what only a window can do is left out.
+fn pop_next_alone<Msg>(mut w: ui.Scene<Msg>) -> Option<Msg> {
+    loop {
+        let eff = try { w.cmd_pending.pop()? } catch { NotFound {} => { return .None } }
+        match move eff {
+            ui.Effect.Send { msg } => return .Some(move msg)
+            ui.Effect.After { delay_ns, msg } => run_effect(mut w, .After { delay_ns, msg: move msg })
+            ui.Effect.Quit => run_effect(mut w, .Quit)
+            _ => {}
+        }
+    }
+}
+
 fn pop_input_pending<Msg>(mut w: ui.Scene<Msg>) -> Option<Msg> {
     let msg = try { w.input_pending_msg.pop()? } catch { NotFound {} => { return .None } }
     .Some(move msg)

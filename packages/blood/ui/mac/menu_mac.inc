@@ -265,13 +265,13 @@ static NSWindow *host_window(uint64_t host) {
     return s ? s->window : nil;
 }
 
-// The windows of an app share its menu bar. A command goes to the one with the keyboard, or to the one that set
-// the bar if none has it.
+// The windows of an app share its menu bar. A command goes to the one with the keyboard, or if none has it to the app
+// itself. Without a host for that, it goes to the window that set the bar.
 static uint64_t bar_host(UiMenuPick *pick) {
     NSWindow *key = NSApp.keyWindow;
     uint64_t host = 0uLL;
     MacShell *s __attribute__((cleanup(shell_borrow_cleanup))) = borrow_shell_for_nswindow(key.sheetParent ?: key, &host);
-    return s && !s->is_panel ? host : pick.host;
+    return s && !s->is_panel ? host : g_app_host ?: pick.host;
 }
 
 // Whether a window has a sheet, one of macOS or one that Metal draws.
@@ -566,6 +566,9 @@ static NSMutableArray<UiErrand *> *g_errands;
 // Windows with a dialog that has not answered, and who asked: the window's app or the one in a pane.
 static NSMutableDictionary<NSNumber *, NSNumber *> *g_sheets;
 static void (^g_open_popup)(void);
+static void (^g_open_alone)(void);
+static struct { NSStatusItem *item; NSMenu *menu; } g_item;  // The app's own in the menu bar (app_mac.inc).
+static bool g_stands_alone;  // An alert without a window is open.
 
 static void add_errand(uint64_t sheet, void (^run)(void)) {
     if (!g_errands) g_errands = [NSMutableArray array];
@@ -612,11 +615,13 @@ static void run_host_errands(void) {
     }
 }
 
-// Opens the menu that is waiting and returns once it is closed. Only for AppKit's stack.
+// Opens the menu or the alert that is waiting and returns once it is closed. Only for AppKit's stack.
 static void run_popup(void) {
     void (^open)(void) = g_open_popup;
-    g_open_popup = nil;
+    void (^alone)(void) = g_open_alone;
+    g_open_popup = g_open_alone = nil;
     if (open) open();
+    if (alone) alone();
 }
 
 static uint64_t g_zoom_host;
@@ -759,7 +764,7 @@ uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t number) {
     return 1;
 }
 
-// Closes a menu that is still open, so the window under it can go.
+// Closes a menu that is still open, so the window under it can go. An alert that stands alone goes with it.
 static void end_menu_tracking(void) {
 #if defined(__arm64__)
     if (g_appkit.running || !g_appkit.busy) return;
@@ -770,8 +775,14 @@ static void end_menu_tracking(void) {
             timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:0];
         if (up) [NSApp postEvent:up atStart:YES];
     }
+    if (g_stands_alone) {
+        [NSApp stopModalWithCode:NSModalResponseCancel];
+        // The modal loop looks at that only after an event.
+        post_wakeup_event_now();
+    }
     [g_popup.menu cancelTrackingWithoutAnimation];
     [NSApp.mainMenu cancelTrackingWithoutAnimation];
+    [g_item.menu cancelTrackingWithoutAnimation];
     for (int i = 0; i < 200 && g_appkit.busy; i++) run_appkit_pump(10, ^{});
 #endif
 }
@@ -852,14 +863,33 @@ static NSAlert *read_alert(NSData *wire, uint32_t *alone) {
     return w.bad ? nil : alert;
 }
 
+static uint32_t alert_choice(NSModalResponse code) {
+    return code >= NSAlertFirstButtonReturn ? (uint32_t)(code - NSAlertFirstButtonReturn + 1) : 0u;
+}
+
+// The app has no window that it could slide out of. Its loop goes on beside the alert, as beside a menu.
+static void open_alone(uint64_t app, uint32_t token, NSAlert *alert) {
+    if (getenv("MISO_BACKGROUND")) { push_answer(app, UI_ANSWER_DIALOG, 0u, token); return; }
+    g_open_alone = ^{
+        [NSApp activate];
+        share_loop();
+        g_stands_alone = true;
+        NSModalResponse code = [alert runModal];
+        g_stands_alone = false;
+        unshare_loop();
+        push_answer(app, UI_ANSWER_DIALOG, alert_choice(code), token);
+    };
+}
+
 static void open_alert(uint64_t host, uint32_t token, NSData *wire) {
     NSAlert *alert = read_alert(wire, NULL);
     NSWindow *window = host_window(host);
+    if (alert && host == g_app_host) { open_alone(host, token, alert); return; }
     if (!alert || !window) { push_answer(host, UI_ANSWER_DIALOG, 0, token); return; }
     alert.window.appearance = window.effectiveAppearance;
     sheet_opens(host);
     [alert beginSheetModalForWindow:window completionHandler:^(NSModalResponse code) {
-        sheet_answers(host, code >= NSAlertFirstButtonReturn ? (uint32_t)(code - NSAlertFirstButtonReturn + 1) : 0, token);
+        sheet_answers(host, alert_choice(code), token);
     }];
 }
 
@@ -915,7 +945,7 @@ static void open_photos(uint64_t host, uint32_t token, NSData *wire);
 static bool ask_for(uint64_t host, uint64_t kind, uint64_t token, const uint8_t *bytes, uint64_t len) {
     {
         BORROW_SHELL(s, window_host(host));
-        if (!s || s->headless || !s->window || !bytes || ![NSThread isMainThread]) return 0;
+        if (!s || s->headless || !(s->window || s->is_app) || !bytes || ![NSThread isMainThread]) return 0;
     }
     if (kind == UI_ASK_SHEET) {
         BORROW_SHELL(s, host);

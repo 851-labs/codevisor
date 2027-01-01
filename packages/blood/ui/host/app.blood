@@ -1,0 +1,91 @@
+/// The app itself, beside its windows: the Dock, an item in the menu bar, and only one copy of it at a time.
+///
+/// The app is a host like a window, with a number and an inbox, but without anything to draw on. What `WindowHost` says
+/// of a host goes for it too where that needs no window: `poll`, `drain`, `post_event`, `ask`, `answers`, the
+/// clipboard and `close`. An alert that it asks for stands alone. A file panel needs a window, and is cancelled.
+///
+/// Its inbox gets what belongs to no window:
+///
+///     EV_REOPEN          somebody asks for the app again: a click in the Dock, or a second start of it. `a` is 1 while
+///                        one of its windows can be seen
+///     EV_ACTIVE          the app came to the front (`a` is 1), or another one did (0)
+///     EV_QUIT, QUIT_APP  the app is to quit. Every window gets this one too
+///     EV_MENU            a choice in the item's menu (`ANSWER_ITEM`), in the menu bar while no window has the
+///                        keyboard (`ANSWER_BAR`), or in one of its own dialogs (`ANSWER_DIALOG`)
+///
+/// A system without a Dock or a menu bar does what comes closest, such as an icon in the tray, or answers 0.
+namespace ui
+
+/// The app came to the front, or went behind (`UI_EV_ACTIVE`).
+pub const EV_ACTIVE: u32 = 1029
+
+/// What `AppHost.open` takes: no screen, for tests and pictures.
+pub const APP_HEADLESS: u64 = 1
+/// It starts without a place in the Dock, so none shows and goes again.
+pub const APP_OUTSIDE_DOCK: u64 = 2
+
+/// What `AppHost.claim` answers. Nobody knows with 0, for example because the file can't be made.
+pub const CLAIM_ALONE: u64 = 1
+pub const CLAIM_TAKEN: u64 = 2
+
+@derive(abi.C)
+pub extern service AppHost {
+    /// Starts the app and gives its host, or 0. There is one, so a second call gives the same. Without a screen each
+    /// call gives another.
+    fn open(how: u64) -> u64 = "blood_ui_app_open"
+    /// Whether it has a place in the Dock and a menu bar. Without them it can still have windows and take the keyboard.
+    fn show_in_dock(app: u64, on: u64) -> u64 = "blood_ui_app_show_in_dock"
+    /// Puts an item with a menu at the right of the menu bar, or changes it: `[icon][label][menu]`, the texts after
+    /// their `u32` length and the menu as `Menu.encode` writes it. Nothing takes it away. `token` comes back with
+    /// every choice.
+    fn set_item(app: u64, token: u64, wire: [u8]) -> u64 = "blood_ui_app_set_item"
+    /// Makes this the only copy of the app that runs. The file at `path` belongs to it until it ends, however it ends.
+    /// If another copy has it for longer than `wait_ms`, that one gets `EV_REOPEN` and comes to the front.
+    fn claim(path: [u8], wait_ms: u64) -> u64 = "blood_ui_app_claim"
+}
+
+/// The only copy of this app, or what to do about the other one.
+@derive(Copy, Eq, Show)
+pub enum Claim {
+    /// No other copy runs, and none starts from now on.
+    Alone
+    /// Another one runs and shows itself now. This one ends.
+    Taken
+    /// The file can't be used, so nobody knows.
+    Unknown
+}
+
+/// Asks for it before anything else, since two copies would write over each other's files. A copy that is about to end
+/// has `wait_ms` for that.
+pub fn claim_app(path: str, wait_ms: u64) -> Claim needs { AppHost } {
+    match AppHost.claim(path, wait_ms) { CLAIM_ALONE => .Alone, CLAIM_TAKEN => .Taken, _ => .Unknown }
+}
+
+/// The app in the menu bar, at the right: an icon with a menu.
+@derive(Eq)
+pub struct BarItem {
+    /// A symbol, or one of the outlines that a package brings. It is drawn in one color, as macOS wants it.
+    icon: str
+    /// What a screen reader calls it.
+    label: str
+}
+
+namespace ui.engine
+
+/// `HostEvent.mods` of `EV_MENU`: chosen in the menu of the app's item.
+pub const ANSWER_ITEM: u32 = 5
+
+/// `[icon][label][menu]`.
+fn item_wire(item: ui.BarItem, menu: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    put_menu_text(mut out, item.icon)
+    put_menu_text(mut out, item.label)
+    out.push_bytes(menu)
+    out
+}
+fn read_item(wire: [u8]) -> (ui.BarItem, Vec<ui.MenuNode>) {
+    let at: u64 = 0
+    let icon = kept_text(wire, mut at)
+    let label = kept_text(wire, mut at)
+    (ui.BarItem { icon: move icon, label: move label }, read_menu(wire[at..wire.len()]) ?? [])
+}

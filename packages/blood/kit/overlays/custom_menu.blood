@@ -162,7 +162,7 @@ priv fn menu_label(node: ui.MenuNode) -> str {
     }
 }
 /// As a menu of the Mac writes it: "⇧⌘D".
-priv fn menu_shortcut_of(node: ui.MenuNode) -> str {
+pub fn menu_shortcut_of(node: ui.MenuNode) -> str {
     let .Item { label, chord, .. } = node else { return "" }
     if chord is .Some(c) { chord_label(c) } else { split_tooltip(label).1 }
 }

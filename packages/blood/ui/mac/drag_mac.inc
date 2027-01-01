@@ -25,7 +25,7 @@ static NSPasteboard *g_private_board;
 // the real one.
 static NSPasteboard *clipboard_board(const MacShell *s) {
     if (g_private_board) return g_private_board;
-    return (s->window && !s->headless) || (s->in_pane && guest_has_board()) ? NSPasteboard.generalPasteboard : nil;
+    return ((s->window || s->is_app) && !s->headless) || (s->in_pane && guest_has_board()) ? NSPasteboard.generalPasteboard : nil;
 }
 
 // For tests: from now on everything uses a board of its own, which holds `bytes` as `type`. Without a type

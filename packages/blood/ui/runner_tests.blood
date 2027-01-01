@@ -1,8 +1,11 @@
 /// The app's loop over its windows: each is an equal, with its own events, frames and end.
 namespace ui.runner_tests
 
-@derive(Copy, Eq) enum WinId { Note(u64), Settings }
-@derive(Copy) enum Msg { Press(WinId), Shut(WinId), Opened(WinId), Keyed(WinId), Quit, Bar, Picked, Leave, Stay, Waited }
+@derive(Copy, Eq) enum WinId { Note(u64), Settings, Float }
+@derive(Copy) enum Msg {
+    Press(WinId), Shut(WinId), Opened(WinId), Keyed(WinId), Quit, Bar, Picked, Leave, Stay, Waited
+    Reopen, Front, Ask, Again
+}
 
 struct App {
     open: Vec<WinId>
@@ -24,9 +27,17 @@ struct App {
     ready: bool = false
     leaving: bool = false
     asked: u64 = 0
+    /// What it is without a window.
+    life: Life = .Windows
+    /// What a click in the Dock opens, or nothing.
+    reopens: Option<WinId> = .None
+    fronts: u64 = 0
+    /// Turns without a window.
+    alone: u64 = 0
     drawn: std.cell.Cell<(u64, u64)>
     wide: std.cell.Cell<f32>
 }
+@derive(Copy, Eq) enum Life { Windows, Dock, MenuBar { enabled: bool } }
 fn App.with(open: Vec<WinId>) -> App {
     App { open: open.clone(), drawn: std.cell.Cell.new((0u64, 0u64)), wide: std.cell.Cell.new(0.0f32) }
 }
@@ -36,13 +47,28 @@ const TWO: WinId = .Note(2)
 fn windows(s: App, mut sh: ui.app.Shell<WinId, Msg>) {
     for id in s.open {
         let size = ui.Size { w: 300.0, h: 200.0 }
-        sh.window(id, "Window", ui.app.WindowSpec { size, least: size, kind: "Test" }, .Shut(id))
+        let role: ui.app.WindowRole = match id { .Settings => .Auxiliary, .Float => .Floating {}, .Note(_) => .Main }
+        sh.window(id, "Window", ui.app.WindowSpec { size, least: size, kind: "Test", role }, .Shut(id))
         sh.on_open(.Opened(id))
         sh.on_key(.Keyed(id))
         sh.raised(s.raised)
         if id is .Settings { sh.shows(s.revision) }
     }
     if s.asks { sh.on_quit(.Leave, s.leaving) }
+    sh.on_reopen(.Reopen)
+    sh.on_front(.Front)
+    match s.life {
+        .Windows => {}
+        .Dock => sh.lives(.Dock)
+        .MenuBar { enabled } => {
+            let m = ui.Menu.new<Msg>()
+            m.item("Open", .Reopen)
+            m.item("Ask", .Ask)
+            m.enabled(enabled)
+            m.item("Quit", .Leave)
+            sh.lives(.MenuBar { item: ui.BarItem { icon: "circle", label: "Test" }, menu: move m })
+        }
+    }
 }
 fn draw(id: WinId, s: App, mut v: ui.View<Msg>) {
     let (one, two) = s.drawn.get()
@@ -75,17 +101,37 @@ fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Leave => { s.asked += 1; s.leaving = s.slow; if s.ready { cmds.quit() } }
         .Stay => s.leaving = false
         .Waited => s.waited += 1
+        .Reopen => if s.reopens is .Some(id) && !s.open.contains(id) { s.open.push(id) }
+        .Front => s.fronts += 1
+        .Ask => {
+            let a = ui.Alert.new<Msg>("Quit?", "")
+            a.button("Quit", .Normal, .Quit)
+            a.button("Again", .Normal, .Again)
+            a.cancel("Cancel")
+            cmds.alert(move a)
+            cmds.after(std.time.millis(0), .Waited)
+        }
+        // What only a window can do is nothing without one, and the rest goes on.
+        .Again => { cmds.focus(ui.key("root").child("press")); cmds.fullscreen(); cmds.send(.Picked) }
     }
     cmds
 }
+// Nobody sees these windows, so an alert waits for the test to answer it, as it does for a tool.
 fn rest(
-    mut _s: App, _id: WinId, mut _sh: ui.Window, mut _w: ui.Scene<Msg>, move _t: ui.Turn
+    mut _s: App, _id: WinId, mut _sh: ui.Window, mut w: ui.Scene<Msg>, move _t: ui.Turn
 ) -> (bool, u64) {
+    w.keep_natives()
     (false, 1000)
 }
 
-fn turns(mut r: ui.app.Runner<WinId, Msg>, mut s: App, n: u64) -> bool needs { ui.WindowHost, ui.ProbeHost } {
-    for _ in 0..n { if !r.next(mut s, windows, draw, on, rest) { return false } }
+fn alone(mut s: App, _host: u64, mut w: ui.Scene<Msg>) -> u64 {
+    w.keep_natives()
+    s.alone += 1
+    1000
+}
+
+fn turns(mut r: ui.app.Runner<WinId, Msg>, mut s: App, n: u64) -> bool needs { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+    for _ in 0..n { if !r.next(mut s, windows, draw, on, rest, alone) { return false } }
     true
 }
 fn post(r: ui.app.Runner<WinId, Msg>, id: WinId, kind: u32, mods: u32, a: i32, b: i32) needs { ui.WindowHost } {
@@ -97,7 +143,7 @@ fn click(r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost } {
 }
 
 @tag("live") test "Two equal windows have their own events, focus and size, and either can go first" {
-    provide { ui.WindowHost, ui.ProbeHost } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
         let s = App.with([ONE, TWO])
         let r = ui.app.Runner.headless<WinId, Msg>()
         assert turns(mut r, mut s, 4) && r.count() == 2 && s.opened == [ONE, TWO]
@@ -125,7 +171,7 @@ fn click(r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost } {
     }
 }
 @tag("live") test "The app ends with its last window, on Command-Q and when a window says so" {
-    provide { ui.WindowHost, ui.ProbeHost } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
         for way in 0..3u64 {
             let s = App.with([ONE, TWO])
             let r = ui.app.Runner.headless<WinId, Msg>()
@@ -146,7 +192,7 @@ fn click(r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost } {
     }
 }
 @tag("live") test "An app that wants to be asked decides whether a quit goes on" {
-    provide { ui.WindowHost, ui.ProbeHost } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
         let s = App.with([ONE, TWO])
         s.asks = true
         s.slow = true
@@ -173,7 +219,7 @@ fn click(r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost } {
     }
 }
 @tag("live") test "An app with nothing to decide quits in the same turn" {
-    provide { ui.WindowHost, ui.ProbeHost } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
         let s = App.with([ONE, TWO])
         s.asks = true
         s.ready = true
@@ -186,7 +232,7 @@ fn click(r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost } {
     }
 }
 @tag("live") test "The app may keep a window that the person wants to close" {
-    provide { ui.WindowHost, ui.ProbeHost } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
         let s = App.with([ONE])
         s.refuses = true
         let r = ui.app.Runner.headless<WinId, Msg>()
@@ -199,7 +245,7 @@ fn click(r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost } {
     }
 }
 @tag("live") test "A window draws when something happens in it or beside it, and otherwise rests" {
-    provide { ui.WindowHost, ui.ProbeHost } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
         let s = App.with([ONE, .Settings])
         let r = ui.app.Runner.headless<WinId, Msg>()
         assert turns(mut r, mut s, 6)
@@ -219,7 +265,7 @@ fn click(r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost } {
     }
 }
 @tag("live") test "All windows answer the menu bar that one of them set" {
-    provide { ui.WindowHost, ui.ProbeHost } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
         let s = App.with([ONE, TWO])
         let r = ui.app.Runner.headless<WinId, Msg>()
         assert turns(mut r, mut s, 4)
@@ -238,7 +284,7 @@ fn click(r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost } {
     }
 }
 @tag("live") test "Many windows after one another leave none behind" {
-    provide { ui.WindowHost, ui.ProbeHost } {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
         let s = App.with([ONE])
         let r = ui.app.Runner.headless<WinId, Msg>()
         // The host has room for 16.
@@ -251,7 +297,7 @@ fn click(r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost } {
     }
 }
 @tag("live") test "What an app does after a delay comes after all of it, also when its window rested for longer" {
-    provide { std.sys.Clock.Live, ui.WindowHost, ui.ProbeHost } {
+    provide { std.sys.Clock.Live, ui.WindowHost, ui.AppHost, ui.ProbeHost } {
         let s = App.with([ONE])
         s.refuses = true
         s.wait_ms = 200
@@ -268,6 +314,192 @@ fn click(r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost } {
         std.sys.Clock.sleep(std.time.millis(250))
         click(r, ONE)
         assert turns(mut r, mut s, 2) && s.waited == 1
+        r.close()
+    }
+}
+
+/// Something happens to the app itself, as its host would say it.
+fn tell(r: ui.app.Runner<WinId, Msg>, kind: u32, mods: u32, a: i64, b: i64) needs { ui.WindowHost } {
+    assert ui.WindowHost.post_event(r.app_host(), kind.to_u64(), mods.to_u64(), a, b) == 1
+}
+/// Chooses item `id` in the menu of the app's `token`th item.
+fn choose(r: ui.app.Runner<WinId, Msg>, id: i64, token: i64) needs { ui.WindowHost } {
+    tell(r, ui.engine.EV_MENU, ui.engine.ANSWER_ITEM, id, token)
+}
+
+@tag("live") test "An app in the Dock goes on without a window where there is one, and a click there brings one back" {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+        let s = App.with([ONE])
+        s.life = .Dock
+        s.reopens = .Some(ONE)
+        let r = ui.app.Runner.headless<WinId, Msg>()
+        assert turns(mut r, mut s, 4) && s.alone == 0
+        post(r, ONE, ui.engine.EV_QUIT, 0, 0, 0)
+        if !ui.host_capabilities().has(ui.CAP_DOCK_ICON) {
+            assert !turns(mut r, mut s, 5) && s.alone == 0
+            r.close()
+            return
+        }
+        assert turns(mut r, mut s, 5) && r.count() == 0 && s.alone > 0
+        tell(r, ui.EV_REOPEN, 0, 0, 0)
+        assert turns(mut r, mut s, 4) && r.is_open(ONE) && s.opened == [ONE, ONE]
+        // It works as the first one did.
+        click(r, ONE)
+        assert turns(mut r, mut s, 2) && s.presses == [ONE]
+        // Now there is one to show, whether it can be seen or is minimized.
+        s.reopens = .Some(TWO)
+        tell(r, ui.EV_REOPEN, 1, 1, 0)
+        tell(r, ui.EV_REOPEN, 0, 0, 0)
+        assert turns(mut r, mut s, 2) && r.count() == 1
+        tell(r, ui.EV_ACTIVE, 0, 0, 0)
+        tell(r, ui.EV_ACTIVE, 0, 1, 0)
+        assert turns(mut r, mut s, 2) && s.fronts == 1
+        r.close()
+        assert r.app_host() == 0
+    }
+}
+@tag("live") test "An app in the menu bar starts without a window, and its menu opens one, asks and quits" {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+        let s = App.with([])
+        s.life = .MenuBar { enabled: true }
+        s.reopens = .Some(ONE)
+        let r = ui.app.Runner.headless<WinId, Msg>()
+        assert turns(mut r, mut s, 3) && r.count() == 0
+        choose(r, 1, 1)
+        assert turns(mut r, mut s, 4) && r.is_open(ONE)
+        post(r, ONE, ui.engine.EV_QUIT, 0, 0, 0)
+        assert turns(mut r, mut s, 3) && r.count() == 0
+        // The menu that changes has a new number, and a choice in the old one means nothing.
+        s.life = .MenuBar { enabled: false }
+        assert turns(mut r, mut s, 1)
+        choose(r, 1, 1)
+        choose(r, 2, 2)
+        assert turns(mut r, mut s, 2) && r.count() == 0 && r.app_scene().menus.dialogs.is_empty()
+        // The app has a window no longer, so its alert stands alone and answers to the app itself.
+        s.life = .MenuBar { enabled: true }
+        assert turns(mut r, mut s, 1)
+        choose(r, 2, 3)
+        assert turns(mut r, mut s, 2) && s.waited == 1
+        assert r.app_scene().menus.dialogs.len() == 1
+        let token = r.app_scene().menus.dialogs[0].token
+        tell(r, ui.engine.EV_MENU, ui.engine.ANSWER_DIALOG, 2, token.to_i64())
+        assert turns(mut r, mut s, 1) && s.picked == 1 && r.app_scene().menus.dialogs.is_empty()
+        choose(r, 2, 3)
+        assert turns(mut r, mut s, 2)
+        tell(r, ui.engine.EV_MENU, ui.engine.ANSWER_DIALOG, 1, r.app_scene().menus.dialogs[0].token.to_i64())
+        assert !turns(mut r, mut s, 1)
+        r.close()
+    }
+}
+@tag("live") test "What belongs to no window goes to the one in front, and never to one that floats" {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+        let s = App.with([.Float])
+        s.life = .MenuBar { enabled: true }
+        let r = ui.app.Runner.headless<WinId, Msg>()
+        assert turns(mut r, mut s, 4)
+        choose(r, 2, 1)
+        assert turns(mut r, mut s, 2) && r.app_scene().menus.dialogs.len() == 1
+        s.open.push(TWO)
+        assert turns(mut r, mut s, 4)
+        // A sheet of that window, and its keyboard.
+        choose(r, 2, 1)
+        assert turns(mut r, mut s, 2) && r.app_scene().menus.dialogs.len() == 1
+        assert r.scene(TWO) is .Some(two) && two.menus.dialogs.len() == 1
+        assert r.scene(.Float) is .Some(float) && float.menus.dialogs.is_empty()
+        let token = if r.scene(TWO) is .Some(two) { two.menus.dialogs[0].token } else { 0u32 }
+        post(r, TWO, ui.engine.EV_MENU, ui.engine.ANSWER_DIALOG, 2, token.to_i32())
+        assert turns(mut r, mut s, 2) && s.picked == 1
+        assert r.scene(TWO) is .Some(two) && !two.focused().is_none()
+        r.close()
+    }
+}
+@tag("live") test "An app without a window is asked before it quits, too" {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+        let s = App.with([])
+        s.life = .MenuBar { enabled: true }
+        s.asks = true
+        s.slow = true
+        let r = ui.app.Runner.headless<WinId, Msg>()
+        assert turns(mut r, mut s, 2)
+        for _ in 0..2u64 {
+            tell(r, ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+            assert turns(mut r, mut s, 2) && s.asked == 1 && s.leaving
+        }
+        // It stays. With a window both hear of the next one, and it is asked once.
+        s.leaving = false
+        s.slow = false
+        s.open.push(ONE)
+        assert turns(mut r, mut s, 4)
+        tell(r, ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+        post(r, ONE, ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+        assert turns(mut r, mut s, 2) && s.asked == 2
+        s.open.clear()
+        s.ready = true
+        assert turns(mut r, mut s, 2)
+        tell(r, ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+        assert !turns(mut r, mut s, 1) && s.asked == 3
+        r.close()
+    }
+}
+@tag("live") test "A timer outlives its window, and the menu bar works without one" {
+    provide { std.sys.Clock.Live, ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+        let s = App.with([ONE])
+        s.life = .MenuBar { enabled: true }
+        s.wait_ms = 200
+        let r = ui.app.Runner.headless<WinId, Msg>()
+        assert turns(mut r, mut s, 4)
+        post(r, ONE, ui.engine.EV_KEY, 0, 98, 0)
+        assert turns(mut r, mut s, 2)
+        post(r, ONE, ui.engine.EV_QUIT, 0, 0, 0)
+        // On a busy computer it may have rung before the window was gone. It rings once in any case.
+        assert turns(mut r, mut s, 3) && r.count() == 0
+        for _ in 0..200u64 {
+            if s.waited > 0 { break }
+            std.sys.Clock.sleep(std.time.millis(10))
+            assert turns(mut r, mut s, 1)
+        }
+        assert turns(mut r, mut s, 2) && s.waited == 1
+        let token = r.app_scene().menus.bar_token
+        assert token != 0
+        tell(r, ui.engine.EV_MENU, ui.engine.ANSWER_BAR, 1, token.to_i64())
+        assert turns(mut r, mut s, 1) && s.picked == 1
+        r.close()
+    }
+}
+
+@tag("live") test "In menu bar mode the app is in the Dock while it has a window, and its item changes only when it does" {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+        let s = App.with([])
+        s.life = .MenuBar { enabled: true }
+        let r = ui.app.Runner.headless<WinId, Msg>()
+        let a = ui.app.AppSight {}
+        assert turns(mut r, mut s, 3)
+        r.look(mut a)
+        assert a.in_dock == .Some(false) && a.windows == 0 && a.front == a.host && a.host != 0
+        assert a.item is .Some(item) && item.icon == "circle" && item.label == "Test"
+        assert a.item_menu.token == 1 && a.item_menu.nodes.len() == 3
+        s.open.push(.Float)
+        assert turns(mut r, mut s, 4)
+        r.look(mut a)
+        assert a.in_dock == .Some(false) && a.windows == 0 && r.count() == 1
+        // Its place in the Dock comes with its window, and goes after the last one.
+        s.open.push(ONE)
+        assert turns(mut r, mut s, 1)
+        r.look(mut a)
+        assert a.in_dock == .Some(true) && a.windows == 1 && a.front == r.host(ONE)
+        s.open = [.Float]
+        assert turns(mut r, mut s, 3)
+        r.look(mut a)
+        assert a.in_dock == .Some(false) && a.item_menu.token == 1
+        s.life = .MenuBar { enabled: false }
+        assert turns(mut r, mut s, 2)
+        r.look(mut a)
+        assert a.item_menu.token == 2 && a.item_menu.nodes[1] is .Item { enabled: false, .. }
+        // Switched to a regular app while it runs.
+        s.life = .Dock
+        assert turns(mut r, mut s, 2)
+        r.look(mut a)
+        assert a.in_dock == .Some(true) && a.item is .None && a.item_menu.nodes.is_empty()
         r.close()
     }
 }
