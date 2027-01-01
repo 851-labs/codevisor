@@ -114,9 +114,9 @@ fn layout_row<Msg>(mut v: ui.View<Msg>, s: State, f: PageSize, index: u64) -> Ro
                     std.num.max(std.f32.ceil(top + print.line(f.m.type.body)), std.f32.ceil(end)) + if row.reply_style is .Proposal { 8.0 } else { 0.0 }
                 }
             }
-            .Work => layout_lines(
+            .Work => if row.style is .Marker(_) { 18.0 } else { layout_lines(
                 mut v, s, mut shown, kit.markdown.TextColumn { doc, w, theme: print }, 0, row.lines.len(), 0.0
-            )
+            ) }
             .Actions => 26.0
             .Generation(_) => IMAGE_ACTIVITY_HEIGHT
             .History(_) => HISTORY_HEIGHT

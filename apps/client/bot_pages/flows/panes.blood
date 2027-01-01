@@ -31,6 +31,7 @@ fn State.ask_chats(s: State, mut out: Vec<Msg>) needs { client.chats.Chats, clie
 }
 
 fn State.chat_on(mut s: State, page: Page, move m: client.conversation.Msg, mut cmds: ui.Cmds<Msg>) {
+    let created: Option<str> = if page is .Full { s.creation_id() } else { .None }
     let before: Option<str> = if page is .Full { s.retry_turn() } else { .None }
     for pane in mut s.panes {
         if pane.page != page { continue }
@@ -42,7 +43,12 @@ fn State.chat_on(mut s: State, page: Page, move m: client.conversation.Msg, mut 
         }
         break
     }
-    if page is .Full && before != s.retry_turn() { s.present(cmds.now()) }
+    if page is .Full && (before != s.retry_turn() || created != s.creation_id()) { s.present(cmds.now()) }
+}
+
+priv fn State.creation_id(s: State) -> Option<str> {
+    for pane in s.panes { if pane.page is .Full { return pane.chat.creation_id() } }
+    .None
 }
 
 /// The public history and the session stream arrive independently. A newer prompt,
@@ -100,6 +106,12 @@ fn State.present(mut s: State, now: u64) {
         .None | .Unread => .None
     }
     let items: Vec<client.chats.Item> = []
+    if s.history.cursor is .End && s.creation_id() is .Some(id) {
+        let label = if (try std.time.parse_rfc3339(s.created_at)) is .Ok(t) {
+            timestamp(s.clock, t.ns / 1_000_000)
+        } else { "" }
+        items.push(.Prompt(client.conversation.creation_prompt(id, label)))
+    }
     let previous: Option<i64> = .None
     for i in 0..end {
         let m = s.history.messages[i]

@@ -14,6 +14,7 @@ struct Topic { id: str, history: History<api.ThreadMessage> = History<api.Thread
 pub struct State {
     priv deck: Deck = .Cached
     priv machine: client.workspaces.MachineId
+    priv created_at: str = ""
     priv bot: str
     priv attention: client.workspaces.Attention = .None
     priv agents: Vec<client.workspaces.BotAgent> = []

@@ -43,3 +43,18 @@ test "event labels stay distinct and a malformed envelope keeps its contents" {
     let partial = "<codevisor-event type="
     assert event_step(partial, "c", []).detail == partial
 }
+
+test "only a session greeting marks the bot's birth and the instructions stay private" {
+    let chat = State.new(client.workspaces.ChatId { text: "helper" })
+    let body = r#"<codevisor-event type="bot.created">Private greeting</codevisor-event>"#
+    let p = client.chats.Prompt { id: "hello", text: body }
+    chat.present([.Prompt(p.clone())], 0)
+    assert chat.creation_id() is .None
+    p.source = .Event
+    chat.present([.Prompt(move p)], 1)
+    let id = chat.creation_id() ?? return assert false
+    let marker = creation_prompt(id, "Today 9:41 AM")
+    let row = notice_row(marker, marker.text, []) ?? return assert false
+    assert row.style is .Marker(.Sparkles) && row.text == "Today 9:41 AM" && marker.id == "hello"
+    assert !marker.text.contains("Private greeting")
+}
