@@ -11,10 +11,12 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError 
     }
     let a = App { window: window.State.new(move known), source: move source }
     if a.source is .Machines(folders) { a.window.restore_bots(connection.last_bots(folders.cache)) }
+    let display: Option<str> = .None
     let open: Option<str> = .None
     let o = dev_tools.options.parse(mut a.window.tools, args) { option, value =>
         match option {
-            "--desktop" => .Flag
+            "--desktop" | "--native" => .Flag
+            "--display" => { display = .Some(value.clone()); .Value }
             "--samples" | "--many" => .Flag
             "--server-data" | "--cache" => .Value
             "--open" => { open = .Some(value.clone()); .Value }
@@ -22,7 +24,16 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError 
         }
     } catch { problem => fail ArgumentError { reason: problem.message() } }
     a.window.appearance = o.look
-    if args.any({ x => x == "--desktop" }) { a.window.desktop = .Some(desktop.State.new()) }
+    let viewer = args.any({ x => x == "--desktop" })
+    let native = args.any({ x => x == "--native" })
+    if native && !viewer { fail ArgumentError { reason: "--native requires --desktop" } }
+    if display is .Some(id) && (!native || id.is_empty() || id.contains(":")) {
+        fail ArgumentError { reason: "Use --display with --desktop --native and a Mac display ID" }
+    }
+    if viewer {
+        let target: desktop.Transport = if native { .Native(display ?? "") } else { .Vnc }
+        a.window.desktop = .Some(desktop.State.open(workspaces.MachineId { text: "local" }, move target))
+    }
     // The compositor can show the first submitted frame while the next one
     // is still drawing. Start on the requested page, even on a slow device.
     if open is .Some(id) { a.window.open(workspaces.WorkspaceId { text: id }, 0) }

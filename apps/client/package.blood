@@ -6,6 +6,9 @@ Package {
     deps: [
         Dep { name: "client.control" }
         Dep { name: "client.control.native", allow_ffi: true }
+        Dep { name: "client.mac_viewer" }
+        Dep { name: "client.mac_viewer.live", caps: [.Clock, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "screen_media.channel", allow_ffi: true }, Dep { name: "screen_media.decode", allow_ffi: true }
         Dep { name: "client.desktops" }
         Dep { name: "client.desktops.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.desktop", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }

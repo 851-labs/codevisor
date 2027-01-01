@@ -35,7 +35,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                         .UpdateNeeded => "Update Codevisor on the remote computer."
                         .UnsupportedOnThisDevice => "This device can’t show the desktop."
                         .NetworkBlocked => "Couldn’t open a video connection."
-                        .CantReach => "The computer is offline."
+                        .CantReach => "Couldn’t reach screen sharing."
                         .Unclassified(message) => message.clone() ?? "Couldn’t connect to the desktop."
                     }
                     v.text("reason", why, label)
@@ -45,7 +45,9 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                     let modes = kit.title_segments(["View Only", "Control"])
                     let active = if control is .ViewOnly { 0u64 } else { 1u64 }
                     let how = kit.Segmented {}
-                    kit.segmented_control(mut v, "mode", "Input mode", modes, [active], how, p) { i => .Mode(i) }
+                    if s.transport is .Vnc {
+                        kit.segmented_control(mut v, "mode", "Input mode", modes, [active], how, p) { i => .Mode(i) }
+                    } else { v.text("mode", "View Only", label) }
                     if control is .Requesting { kit.spinner(mut v, "grant", "Requesting control", 16.0, p) }
                     if control is .Granted && size.w > 660.0 {
                         kit.button(mut v, "fit", "Fit Display", button, p, .Fit(room.w.to_u16(), room.h.to_u16()))
@@ -77,7 +79,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                 if s.details is .Open {
                     let t = s.timing
                     let key = if t.last_ms is .Some(ms) { "   ·   Key to frame $ms ms" } else { "" }
-                    let dimensions = "VNC   ·   ${image.width} × ${image.height}"
+                    let protocol = if s.transport is .Vnc { "VNC" } else { "Mac" }
+                    let dimensions = "$protocol   ·   ${image.width} × ${image.height}"
                     let info = "$dimensions   ·   ${t.received} received   ·   ${t.dropped()} skipped$key"
                     v.row("info", ui.Box { h: .Fixed(BAR), align: .Center, style }) { mut v => v.text("data", info, label) }
                 }

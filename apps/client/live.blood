@@ -24,6 +24,8 @@ struct Workers {
     priv saves_end: std.sync.Channel<worker.WorkerEnd<saving.Job, media.Saved>>
     control_line: worker.ClientEnd<control.live.Answer, control.live.Pending>
     priv control_end: std.sync.Channel<worker.WorkerEnd<control.live.Answer, control.live.Pending>>
+    mac: worker.ClientEnd<mac_viewer.live.Job, desktops.Event>
+    priv mac_end: std.sync.Channel<worker.WorkerEnd<mac_viewer.live.Job, desktops.Event>>
     desktops: worker.ClientEnd<desktops.Request, desktops.Event>
     priv desktop_end: std.sync.Channel<worker.WorkerEnd<desktops.Request, desktops.Event>>
     terminals: worker.ClientEnd<console.Job, workspaces.TerminalEvent>
@@ -83,6 +85,7 @@ fn Workers.open() -> Workers {
     let (review, review_end) = calls.Line.open<checkout.ReviewQuestion, workspaces.ReviewEvent>()
     let (documents, docs_end) = calls.Line.open<checkout.DocumentQuestion, workspaces.DocumentEvent>()
     let (control_line, control_end) = worker.open<control.live.Answer, control.live.Pending>()
+    let (mac, mac_end) = worker.open<mac_viewer.live.Job, desktops.Event>()
     let (screens, desktop_end) = worker.open<desktops.Request, desktops.Event>()
     let (terminals, terminal_end) = worker.open<console.Job, workspaces.TerminalEvent>()
     let (chats, chats_end) = chats.live.open()
@@ -91,6 +94,7 @@ fn Workers.open() -> Workers {
         browser: move browser, browser_end: move browser_end
         saves: move saves, saves_end: move saves_end
         control_line: move control_line, control_end: move control_end
+        mac: move mac, mac_end: move mac_end
         desktops: move screens, desktop_end: move desktop_end
         terminals: move terminals, terminal_end: move terminal_end
         documents: std.sync.Mutex.new(move documents), docs_end: move docs_end
@@ -114,6 +118,7 @@ fn Workers.open() -> Workers {
 /// Runs them while `body` runs, which is the loop of the window.
 @inline
 fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, body: () -> ()) needs {
+    screen_media.channel.Native, screen_media.decode.Native
     saving.Image, api.Transport, calls.Addresses, connection.AddressBook, worker.Wake, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
 } {
@@ -161,6 +166,8 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
         defer std.tasks.Task.cancel(move documents)
         let directing = fork { if controls_workspace { control.live.run(k.control_end, servers[0].id) } }
         defer std.tasks.Task.cancel(move directing)
+        let viewing = fork { mac_viewer.live.run(k.mac_end) }
+        defer std.tasks.Task.cancel(move viewing)
         let sharing = fork { desktops.live.run(k.desktop_end) }
         defer std.tasks.Task.cancel(move sharing)
         let streaming = fork { console.run(k.terminal_end) }
@@ -191,6 +198,7 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
 fn Workers.close(move k: Workers) {
     let Workers { search, search_end, browser, browser_end, saves, saves_end, terminals, terminal_end,
         control_line, control_end,
+        mac, mac_end,
         desktops, desktop_end,
         machines, chats, chats_end
         documents, docs_end,
@@ -217,6 +225,7 @@ fn Workers.close(move k: Workers) {
     browser.close(move browser_end)
     saves.close(move saves_end)
     control_line.close(move control_end)
+    mac.close(move mac_end)
     desktops.close(move desktop_end)
     terminals.close(move terminal_end)
     uploads.close(move uploads_end)

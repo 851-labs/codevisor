@@ -6,7 +6,7 @@ Usage: client
 
 --server-data FOLDER shows the machine whose server keeps its data there, and --cache FOLDER keeps what was seen last.
 ./b client gives both, for the server that ./b server starts.
---desktop opens a desktop viewer on the selected server.
+--desktop opens a VNC viewer on the selected server. Add --native to view a Mac, optionally with --display ID.
 --samples shows machines and workspaces that are made up. So do --shot, --script, --pictures and ./b drive.
 --many shows as many of them as after months of work, for ./b speed.
 --open NAME opens a workspace, as in --open $EXAMPLE.
@@ -18,6 +18,7 @@ pub fn main() -> u8 {
     // The layers of the platform are chosen here and nowhere else.
     provide {
         playback.Native, control.native.Native, ui.MacUnsafeHost
+        screen_media.channel.Native, screen_media.decode.Native
         std.sys.Host, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket
         dev_tools.film.Encoder, std.os.Libc
     } {
@@ -55,6 +56,7 @@ pub fn main() -> u8 {
                     checkout.LiveReview(workers.review)
                     checkout.LiveDocuments(workers.documents)
                     checkout.LiveFiles(workers.files, workers.transfers)
+                    mac_viewer.live.Live(workers.mac)
                     desktops.live.Live(workers.desktops)
                     console.LiveTerminals(workers.terminals)
                     control.live.Live(workers.control_line)
@@ -116,6 +118,7 @@ priv fn App.run_turn(
 ) -> (bool, u64)
     needs {
         playback.Native, control.native.Native, ui.MacUnsafeHost
+        mac_viewer.MacViewer
         window.News, notifications.Desktop, ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
         std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
