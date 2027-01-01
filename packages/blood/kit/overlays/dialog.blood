@@ -78,7 +78,11 @@ pub fn DialogState.on<Msg>(mut s: DialogState, m: DialogMsg, mut c: ui.Cmds<Msg>
 ///     confirm_title: "Continue", can_confirm: false
 /// }
 /// ```
-@derive(Copy, Eq) pub enum DialogHeader { Leading, Form, Document, Setup, SetupTile, Connect, Guide }
+@derive(Copy, Eq) pub enum DialogHeader {
+    Leading, Form, Document, Setup, SetupTile, Connect, Guide
+    /// A bar with a small title over a page that scrolls, for the details of one thing.
+    Bar
+}
 
 pub struct Dialog {
     pub header: DialogHeader = .Leading
@@ -181,7 +185,7 @@ priv fn open_dialog<Msg>(
     let at = dialog_frame(mut v, o)
     let veil = dialog_scrim(mut v, key, o, at, p)
     let panel = v.open_stack("panel", ui.Box { w: .Fixed(at.w), h: .Hug, style: v.style(dialog_motion(o, p)) })
-    if !(o.header is .Leading) { setup_surface(mut v, p) } else {
+    if !(o.header is .Leading) { sheet_surface(mut v, p) } else {
         // Glass, as a system alert is. Reduce Transparency makes it solid.
         v.glass("glass", ui.GlassLook { lift: 1.0, ..p.glass(p.clamped_radius(DIALOG_RADIUS)) }, .Fill, .Fill)
     }
@@ -267,6 +271,7 @@ priv fn dialog_title<Msg>(mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette) ->
         v.spacer("head", .Fill, .Fixed(DIALOG_PADDING))
         return DIALOG_PADDING
     }
+    if o.header is .Bar { return title_bar(mut v, o.title, p) }
     let size: TextStyle = if o.header is .Form { .Body } else { .Large }
     let font = p.font_with_face(size, ui.FACE_SEMIBOLD)
     let lead: f32 = if o.symbol.is_none() { 0.0 } else { DIALOG_SYMBOL_SIZE + SPACE_S }
@@ -285,12 +290,42 @@ priv fn dialog_title<Msg>(mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette) ->
     h
 }
 
+/// As tall as the bar of a `NavigationStack` in a sheet, with the title where it is beside a button to go back.
+priv fn title_bar<Msg>(mut v: ui.View<Msg>, title: str, p: Palette) -> f32 {
+    let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
+    v.stack("head", ui.Box { h: .Fixed(SHEET_BAR_HEIGHT + SPACE_M) }) { mut v =>
+        let radius = p.clamped_radius(SHEET_RADIUS)
+        let bar = ui.Style {
+            radii: .Some(ui.CornerRadii.new(radius, radius, 0.0, 0.0)), bg: .Some(p.ink(if p.dark { 0.025 } else { 0.0 }))
+        }
+        v.rect("bar", ui.Box { h: .Fixed(SHEET_BAR_HEIGHT), style: v.style(bar) })
+        // In dark the bar is lighter than the page, which is enough.
+        if !p.dark || p.has_increased_contrast {
+            v.col("edge", ui.Box { h: .Fixed(SHEET_BAR_HEIGHT), justify: .End }) { mut v =>
+                v.rect("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(p.separator) }) })
+                v.decorative()
+            }
+        }
+        let ink = ui.Style { font, color: .Some(toolbar_title_color(p, .ScrollingPage)) }
+        let pad = ui.Insets { left: SHEET_BAR_HEIGHT, top: (SHEET_BAR_HEIGHT - p.line_height(.Body)) / 2.0, right: SPACE_L }
+        v.row("line", ui.Box { pad }) { mut v =>
+            v.text_box("title", title, .Fill, .Hug, v.style(ink))
+            v.describe_heading(1)
+        }
+    }
+    SHEET_BAR_HEIGHT + SPACE_M
+}
+priv const SHEET_BAR_HEIGHT: f32 = 48.0
+
 priv fn dialog_buttons<Msg: std.Clone>(
     mut v: ui.View<Msg>, o: Dialog, p: Palette, says: [Msg]
 ) {
-    let b = Button { size: .Large, min_w: MIN_DIALOG_BUTTON_WIDTH }
+    // The buttons of an alert have a width of their own. Those of a sheet are as wide as their titles.
+    let is_alert = o.header is .Leading
+    let b = Button { size: .Large, min_w: if is_alert { MIN_DIALOG_BUTTON_WIDTH } else { 0.0 } }
     let insets = ui.Insets.all(DIALOG_PADDING)
-    v.row("buttons", ui.Box { h: .Fixed(dialog_footer_height(p)), gap: SPACE_S, pad: insets }) { mut v =>
+    let gap = if is_alert { SPACE_S } else { SPACE_M }
+    v.row("buttons", ui.Box { h: .Fixed(dialog_footer_height(p)), gap, pad: insets }) { mut v =>
         if !o.alternate_title.is_empty() { button(mut v, "other", o.alternate_title, Button { role: o.alternate_role, ..b.clone() }, p, says[1].clone()) }
         v.space()
         if !o.cancel_title.is_empty() { button(mut v, "cancel", o.cancel_title, b, p, says[2].clone()) }

@@ -325,7 +325,7 @@ test "clicking an editable text field keeps its focus ring and caret; clicking a
     assert !w.focus_visible()
 }
 
-test "programmatic cmds.focus shows the ring and cmds.focus(Id.none()) clears focus and focus_visible" {
+test "cmds.focus shows the ring after a key and not after a click, and cmds.focus(Id.none()) clears both" {
     let app = DemoApp {}
     let w = ui.Scene.open<Msg>(64, 320.0, 260.0)
     w.prefer(.Instant)
@@ -343,8 +343,15 @@ test "programmatic cmds.focus shows the ring and cmds.focus(Id.none()) clears fo
     let _ = w.step_with(app, mut sh, text, demo_app_draw)
     assert w.eph.focus == a_id && !w.focus_visible() && !has_ring_for(sh.core.fb, a_rect)
 
-    // Programmatic cmds.focus on the same button makes focus visible and emits the ring.
+    // After the click it stays quiet, also when the app asks for it.
     ui.dispatch_with(mut w, mut app, .Cmd { kind: .FocusA }, demo_app_draw, demo_app_on)
+    let _ = w.step_with(app, mut sh, text, demo_app_draw)
+    assert w.eph.focus == a_id && !w.focus_visible() && !has_ring_for(sh.core.fb, a_rect)
+
+    // Once a key was pressed, the same request makes focus visible and emits the ring.
+    w.eph.hand = .Keys
+    ui.dispatch_with(mut w, mut app, .Cmd { kind: .FocusA }, demo_app_draw, demo_app_on)
+    let _ = w.step_with(app, mut sh, text, demo_app_draw)
     assert w.eph.focus == a_id && w.focus_visible()
     let _ = w.step_with(app, mut sh, text, demo_app_draw)
     assert w.slab.shown.focus_visible && has_ring_for(sh.core.fb, a_rect)

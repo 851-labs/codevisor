@@ -21,13 +21,13 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
     v.col("project sheet", box) { mut v =>
         v.describe_dialog()
         v.describe_name(title)
-        let panel = v.style(ui.Style {
-            bg: .Some(p.window_background), radius: p.clamped_radius(20.0), clip_children: true
-            border: .Some(p.separator), border_w: 0.5, shadow_blur: 8.0, shadow_dy: 3.0, shadow_alpha: p.shadow(0.14)
-        })
-        let size = ui.Box { w: .Fixed(width), h: .Hug, max_h: size.h - 24.0, style: panel }
-        kit.scroll.area(mut v, "sheet", p, size, kit.scroll.ScrollAreaStyle { pad }) { mut v =>
-            s.contents(known, title, width - 40.0, p, mut v)
+        v.stack("panel", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+            kit.sheet_surface(mut v, p)
+            let clip = v.style(ui.Style { radius: p.clamped_radius(kit.SHEET_RADIUS), clip_children: true })
+            let size = ui.Box { w: .Fixed(width), h: .Hug, max_h: size.h - 24.0, style: clip }
+            kit.scroll.area(mut v, "sheet", p, size, kit.scroll.ScrollAreaStyle { pad }) { mut v =>
+                s.contents(known, title, width - 40.0, p, mut v)
+            }
         }
     }
 }
@@ -104,8 +104,10 @@ priv fn State.contents(s: State, known: client.workspaces.Snapshot, title: str, 
 fn note(mut v: ui.View<Msg>, text: str, p: kit.Palette) {
     v.text(text, text, v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) }))
 }
-fn primary(mut v: ui.View<Msg>, title: str, enabled: bool, p: kit.Palette, move msg: Msg) {
-    let look = kit.Button { role: .Primary, state: kit.ControlState { is_enabled: enabled } }
+fn primary(
+    mut v: ui.View<Msg>, title: str, enabled: bool, p: kit.Palette, move msg: Msg, size: kit.Size = .Regular
+) {
+    let look = kit.Button { role: .Primary, size, state: kit.ControlState { is_enabled: enabled } }
     kit.button(mut v, "primary", title, look, p, move msg)
 }
 priv fn Page.draw(page: Page, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {

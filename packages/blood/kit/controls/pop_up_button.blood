@@ -11,6 +11,8 @@ pub struct PopUpButton {
     /// As in a grouped form: only its chevrons have a background, a small circle, until the pointer is on it. Then all
     /// of it is one button.
     pub is_borderless: bool = false
+    /// Its chevrons are small and weak, as on a button that opens a list with a search.
+    pub has_quiet_chevrons: bool = false
     pub state: ControlState = ControlState {}
 }
 
@@ -115,14 +117,16 @@ fn PopUpButton.draw_symbols<Msg>(o: PopUpButton, mut v: ui.View<Msg>, w: f32, p:
     let at = ui.Rect.new(w - o.chevrons_inset() - 5.0, p.height(o.size) / 2.0 - 6.75, 10.0, 14.0)
     decoration(mut v, "chevrons", at, ui.Style {}) { mut v =>
         v.canvas("mark", ui.Size { w: 10.0, h: 14.0 }) { mut c, _ =>
-            if o.is_pull_down { paint_chevron_down(mut c, scale, color) } else { paint_chevrons(mut c, scale, color) }
+            if o.is_pull_down { paint_chevron_down(mut c, scale, color) }
+            else if o.has_quiet_chevrons { paint_chevrons(mut c, scale * 0.9, p.secondary, 1.2) }
+            else { paint_chevrons(mut c, scale, color) }
         }
     }
 }
 
 /// `scale` follows the size of the control.
-fn paint_chevrons(mut c: ui.canvas.Ctx, scale: f32, color: ui.Color) {
-    let st = ui.canvas.StrokeStyle { width: 1.45, ink: color, caps: ui.CAP_ROUND }
+fn paint_chevrons(mut c: ui.canvas.Ctx, scale: f32, color: ui.Color, width: f32 = 1.45) {
+    let st = ui.canvas.StrokeStyle { width, ink: color, caps: ui.CAP_ROUND }
     for up in [true, false] {
         let s: f32 = if up { -1.0 } else { 1.0 }
         let foot = 7.0 + s * 1.7 * scale

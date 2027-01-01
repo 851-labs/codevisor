@@ -14,9 +14,9 @@ namespace kit
     ArrowTurnDownLeft, ArrowUp, ArrowUpAndDownTextHorizontal, ArrowUpLeftAndArrowDownRight
     ArrowUpRight, ArrowUpRightSquare, ArrowUturnBackward, Bold, Bolt, BoltCircle, Book
     BubbleLeft
-    BubbleMiddleBottom, ButtonHorizontal, CharacterCursorIbeam, ChartXyaxisLine, Checkmark, CheckmarkCircleFill
+    BubbleMiddleBottom, ButtonHorizontal, CharacterCursorIbeam, ChartXyaxisLine, Checkmark, CheckmarkCircle, CheckmarkCircleFill
     Calendar, CheckmarkShield, ChevronBackward, ChevronDown, ChevronForward, ChevronLeftForwardslashChevronRight
-    ChevronRight, ChevronUpChevronDown, CircleFill, CircleLefthalfFilled, CircleSquare
+    ChevronRight, ChevronUpChevronDown, Circle, CircleFill, CircleLefthalfFilled, CircleSquare
     Clock, Command, Cpu, Curlybraces, Desktopcomputer, Display, Doc, DocOnDoc, DocText, Ellipsis
     ExclamationmarkBubble
     ExclamationmarkCircle, ExclamationmarkTriangle, ExclamationmarkTriangleFill, Eye, EyeSlash
@@ -108,6 +108,7 @@ priv fn Symbol.info(s: Symbol) -> (view str, f32) from { s } {
         .CharacterCursorIbeam => ("character.cursor.ibeam", 16.0)
         .ChartXyaxisLine => ("codevisor.chart", 15.0)
         .Checkmark => ("codevisor.done", 13.0)
+        .CheckmarkCircle => ("codevisor.complete", 15.0)
         .CheckmarkCircleFill => ("codevisor.complete.fill", 15.0)
         .CheckmarkShield => ("checkmark.shield", 14.0)
         .ChevronBackward => ("codevisor.back", 8.0)
@@ -116,6 +117,7 @@ priv fn Symbol.info(s: Symbol) -> (view str, f32) from { s } {
         .ChevronLeftForwardslashChevronRight => ("codevisor.code", 17.0)
         .ChevronRight => ("codevisor.forward", 8.0)
         .ChevronUpChevronDown => ("codevisor.choose", 9.0)
+        .Circle => ("codevisor.unchecked", 15.0)
         .CircleFill => ("circle.fill", 15.0)
         .CircleLefthalfFilled => ("codevisor.in-progress", 15.0)
         .CircleSquare => ("circle.square", 15.0)
