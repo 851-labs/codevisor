@@ -27,6 +27,7 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 
 ## Left
 
+- [ ] (M) See who spoke in a thread, with their portrait beside the bubble and a timestamp.
 - [ ] (M) Retry a failed turn without sending the same request twice.
 - [ ] (S) See the bot’s face and name in the toolbar when the sidebar is hidden, with the same spacing and shadow as on Mac.
 - [ ] (M) Choose a machine, signed-in harness and model, including while choices load or none are available.
@@ -41,7 +42,7 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 - [ ] (L) Fork across machines and find or clone missing repositories on the destination.
 - [ ] (L) Start a bot in a sandbox, verify its destination and retry a failed workspace link without making a second bot.
 
-On Linux a scratch server exercised creating a bot without projects, saving model options, renaming it and changing its hat, forking with a different model, archiving and restoring it, reopening the last bot, switching with the keyboard and returning to an open thread. The same run covered pinning, grouping, reordering, sending, stopping and reading. A reply sent through the server’s session messages route appeared as unread and cleared on opening. Like Swift the preview shows the most recent bot reply, even after a newer outgoing message.
+On Linux a scratch server exercised creating a bot without projects, saving model options, renaming it and changing its hat, forking with a different model, archiving and restoring it, reopening the last bot, switching with the keyboard and returning to an open thread. The same run covered pinning, grouping, reordering, sending, stopping and reading. A reply sent through the server’s session messages route appeared as unread and cleared on opening. The preview prefers the most recent bot reply, even after a newer outgoing message. Before the first reply, a saved public question or attachment name takes the place of “No messages yet”. On Linux the same single question appeared in the sidebar and conversation after restarting at 900 points wide.
 
 Dragging a bot between groups persisted after restart. The server returned the selected face, hat, glasses and colors after a save, and the accessories were gone after choosing None. Cancel restored the earlier selections. A reply with a picture loaded a thumbnail and opened the window’s Preview. A refresh after 52 messages caught up across a missing page while keeping the older cached rows. Refused moves and retrying failed saves still need fault testing.
 
@@ -61,6 +62,8 @@ Swift comparisons cover the list, conversation, split, thread, New Bot, Edit Bot
 [All areas](README.md)
 
 ## Blood client notes
+
+With no saved selection the detail says “No Bot Selected”. Returning to Bots reopens the selected conversation. Swift’s blue “default” label identifies a development worktree. It is independent of bot groups.
 
 The list reserves two lines for the preview and uses the typing bubble while working. Screen readers hear “Working”. Unlike Swift’s single waiting label, a question and a request for approval have distinct text. An unread preview has a leading dot and heavier text until selected. Keyboard stepping wraps through visible bots and skips Feed. Only a visible working portrait requests frames, and Reduce Motion keeps the same face still. Bot homes contribute previews to Bots and stay out of Code.
 

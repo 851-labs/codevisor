@@ -138,3 +138,20 @@ pub fn Pages.answered(p: Pages, e: client.answers.Event) -> Option<(str, Msg)> {
     }
     .None
 }
+
+/// The navigation snapshot previews replies only. Fall back to the last public message
+/// for a bot with no reply yet, without opening sessions or reading private turns.
+pub fn Pages.previews(p: Pages) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    for item in p.pages {
+        let messages = item.state.history.messages
+        if messages.is_empty() { continue }
+        let m = messages[messages.len() - 1]
+        let text = std.text.trim(m.text)
+        if !text.is_empty() { let _ = out.insert(item.key.clone(), text.clone()) }
+        else if m.attachments is .Some(files) && !files.is_empty() {
+            let _ = out.insert(item.key.clone(), files[0].name.clone())
+        }
+    }
+    out
+}

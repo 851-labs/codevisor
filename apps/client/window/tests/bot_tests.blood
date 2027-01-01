@@ -6,6 +6,9 @@ test "the chat of a bot is in front of the person once its text is there" {
     press(mut d, .Bots)
     assert d.page.state.chats_in_front().is_empty()
     provide { client.samples.Everything } { deliver_bots(mut d) }
+    assert d.shows("No Bot Selected") && d.page.state.bots.visible_chat() is .None
+    d.click("Pixel, Working…")
+    provide { client.samples.Everything } { deliver_bots(mut d) }
     let (machine, chat) = d.page.state.bots.visible_chat() ?? return assert "a bot" == "none"
     assert d.page.state.chats_in_front() == [client.workspaces.ChatPlace { machine, chat }]
 }
@@ -19,7 +22,7 @@ test "bots keep their selection and leave Code's tabs in place" {
         for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
     }
     rest(mut d)
-    assert d.page.state.bots.destination() == .Some("bot:laptop:Pixel") && !d.shows("VPS") && !d.shows("Unread")
+    assert d.page.state.bots.destination() is .None && !d.shows("VPS") && !d.shows("Unread")
     assert d.shows("Pixel, Working…")
     assert d.shows("Orbit, Needs your input")
     assert d.shows("Scout, Unread All checks passed.")
@@ -117,6 +120,7 @@ test "pin a bot and move it to a group without losing its selection" {
         let d = open_window(1280.0, client.samples.snapshot())
         press(mut d, .Bots)
         deliver_bots(mut d)
+        d.click("Pixel, Working…")
         d.send_msg(.Bots(.Arrange(.Pin("Pixel"))))
         deliver_bots(mut d)
         assert d.shows("Pinned")
@@ -160,6 +164,7 @@ test "a keyboard move changes which bot comes next" {
         let d = open_window(1280.0, client.samples.snapshot())
         press(mut d, .Bots)
         deliver_bots(mut d)
+        d.click("Pixel, Working…")
         d.send_msg(.Bots(.Shift("bot:laptop:Scout", true)))
         deliver_bots(mut d)
         press(mut d, .NextTab)
@@ -172,6 +177,7 @@ test "a thread stays open for its bot and can return to the conversation" {
         let d = open_window(1280.0, client.samples.snapshot())
         press(mut d, .Bots)
         deliver_bots(mut d)
+        d.click("Pixel, Working…")
         deliver_bots(mut d)
         d.click("Thread with Orbit")
         deliver_bots(mut d)
@@ -282,6 +288,7 @@ test "a renamed bot keeps its split and its title follows the bot" {
         let d = open_window(1280.0, client.samples.snapshot())
         press(mut d, .Bots)
         deliver_bots(mut d)
+        d.click("Pixel, Working…")
         d.click("Message")
         press(mut d, .SplitRight)
         deliver_bots(mut d)

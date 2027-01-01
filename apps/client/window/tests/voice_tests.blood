@@ -6,6 +6,7 @@ test "a voice call belongs to the root bot, stays open on another page and ends 
         d.page.state.tools.headless.is_on = true
         press(mut d, .Bots)
         settle_phone(mut d)
+        d.click("Pixel, Working…")
         assert !d.shows("Call")
         d.page.state.chosen.preferences.choose(.Voice, .On(true))
         settle_phone(mut d)
