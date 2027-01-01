@@ -2,17 +2,18 @@ namespace client.mac_viewer.live
 
 enum Decoder { Keyframe, Running(u64) }
 struct Video {
+    codec: screen_media.Codec
     canvas: screen_media.Assembly
     layout: screen_media.Layout
     decoders: Vec<Decoder>
 }
 
-fn Video.new(f: screen_media.Frame) -> Option<Video> {
+fn Video.new(f: screen_media.Frame, codec: screen_media.Codec) -> Option<Video> {
     let layout = f.layout() ?? return .None
     let canvas = screen_media.Assembly.new(f) ?? return .None
     let decoders: Vec<Decoder> = []
     for _ in 0..layout.count.to_u64() { decoders.push(.Keyframe) }
-    .Some(Video { canvas: move canvas, layout, decoders: move decoders })
+    .Some(Video { codec, canvas: move canvas, layout, decoders: move decoders })
 }
 fn Video.reset(mut v: Video, i: u64) needs { screen_media.decode.Native } {
     if v.decoders[i] is .Running(handle) { screen_media.decode.Native.close(handle) }
@@ -29,7 +30,7 @@ fn Video.decode(mut v: Video, f: screen_media.Frame, stream: u8, key: bool, move
     let handle = match v.decoders[i] {
         .Keyframe => {
             if !key { return .Invalid }
-            let opened = screen_media.decode.Native.open(false)
+            let opened = screen_media.decode.Native.open(v.codec is .H264)
             if opened == 0 { return .Invalid }
             v.decoders[i] = .Running(opened)
             opened
@@ -37,7 +38,7 @@ fn Video.decode(mut v: Video, f: screen_media.Frame, stream: u8, key: bool, move
         .Running(h) => h
     }
     let format: screen_media.Format = if screen_media.decode.Native.byte_stream() { .AnnexB } else { .LengthPrefixed }
-    let _ = screen_media.prepare(mut data, format) ?? return .Invalid
+    let _ = screen_media.prepare_video(mut data, format, v.codec) ?? return .Invalid
     let w = v.layout.width
     let h = v.layout.rows(stream)
     let pixels = Vec.filled(w * h * 4, 0u8)
@@ -72,7 +73,7 @@ fn Media.frame(mut m: Media, packet: Vec<u8>) needs {
             if packet[2] == 0 { return }
             if move std.mem.take(mut m.video) is .Some(old) { Video.close(move old) }
         }
-        let v = std.mem.take(mut m.video) ?? Video.new(f) ?? return
+        let v = std.mem.take(mut m.video) ?? Video.new(f, m.codec) ?? return
         result = v.decode(f, stream, packet[2] == 1, packet[end..].to_vec())
         if result is .Invalid {
             v.reset(i)

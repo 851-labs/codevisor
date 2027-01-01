@@ -3,13 +3,7 @@ namespace screen_media.decode
 /// A synthetic red 64 × 64 High Profile IDR with SPS and PPS, no encoder SEI.
 @tag("live") test "The system H.264 decoder returns RGBA pixels for a native refresh" {
     provide { std.sys.Host, Native } {
-        let data: Vec<u8> = [
-            0,0,0,27,103,100,0,10,172,178,8,77,128,181,2,2,1,64,
-            0,0,3,0,64,0,0,3,0,163,196,137,146,0,0,0,6,104,
-            235,195,203,34,192,0,0,0,38,101,136,132,4,191,254,232,201,252,
-            203,44,170,221,212,20,88,24,165,73,6,156,115,8,244,116,143,250,
-            228,29,153,47,32,135,5,100,30,46,39,
-        ]
+        let data = red(.H264)
         let .Ok(t) = move (try Tile.for_codec(.H264)) else {
             assert std.sys.Env.var("REQUIRE_H264") is .None
             return
@@ -23,5 +17,12 @@ namespace screen_media.decode
             let at = i * 4
             assert pixels[at] > 230 && pixels[at + 1] < 30 && pixels[at + 2] < 20 && pixels[at + 3] == 255
         }
+    }
+}
+
+@tag("live") test "Only advertise decoders that can actually return a red frame" {
+    provide { std.sys.Host, Native } {
+        if std.sys.Env.var("REQUIRE_H264") is .Some(_) { assert !(probe(.H264) is .Missing) }
+        if std.sys.Env.var("REQUIRE_HEVC") is .Some(_) { assert !(probe(.Hevc) is .Missing) }
     }
 }

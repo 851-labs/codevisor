@@ -3,6 +3,7 @@ namespace screen_media.decode
 pub shareable extern service Native {
     fn byte_stream() -> bool = "cv_tile_byte_stream"
     fn open(avc: bool) -> u64 = "cv_tile_open"
+    fn hardware(handle: u64) -> bool = "cv_tile_hardware"
     fn close(handle: u64) = "cv_tile_close"
     fn decode(handle: u64, bytes: [u8], width: u64, height: u64, mut rgba: [u8]) -> bool = "cv_tile_decode"
 }
@@ -19,6 +20,8 @@ pub fn Tile.for_codec(codec: screen_media.Codec) -> Tile needs { Native } fails 
     if handle == 0 { fail Failure.Unsupported }
     Tile { handle, codec }
 }
+
+fn Tile.hardware(t: Tile) -> bool needs { Native } { Native.hardware(t.handle) }
 
 pub fn Tile.close(move t: Tile) needs { Native } {
     let Tile { handle, .. } = move t

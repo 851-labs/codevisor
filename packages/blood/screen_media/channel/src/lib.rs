@@ -67,6 +67,9 @@ fn start(endpoint: &NetEndpoint, args: &Value) -> Result<Value> {
     let mut body = json!({"version":1,"operation":"start","workspaceId":viewer,"paneId":viewer,"viewerId":viewer,
         "app":app,"engine":"v2","chroma":"420","intent":"open","proof":{"nonce":nonce,"signature":signature},
         "media":{"endpointId":addr.endpoint_id,"directAddrs":addr.direct_addrs,"relayUrl":addr.relay_url}});
+    if let Some(decoders) = args.get("videoDecoders") {
+        body["videoDecoders"] = decoders.clone();
+    }
     if addr.relay_url.is_none() {
         body["media"].as_object_mut().unwrap().remove("relayUrl");
     }
@@ -239,6 +242,11 @@ mod tests {
             let addr=host.addr();
             let offer=start(&viewer,&json!({"hostKey":addr.endpoint_id,"nonce":"a".repeat(64),
                 "viewerId":"12345678-1234-1234-1234-123456789abc","displayId":""}))?;
+            ensure!(offer.get("videoDecoders").is_none());
+            let decoders=json!({"hardware":[],"software":["h264"]});
+            let negotiated=start(&viewer,&json!({"hostKey":addr.endpoint_id,"nonce":"a".repeat(64),
+                "viewerId":"12345678-1234-1234-1234-123456789abc","displayId":"","videoDecoders":decoders}))?;
+            ensure!(negotiated["videoDecoders"]==decoders);
             ensure!(offer["media"]["endpointId"]==offer["app"]["key"]);
             ensure!(offer["media"].get("relayUrl").is_none());
             let grant=json!({"endpointId":addr.endpoint_id,"directAddrs":addr.direct_addrs,"token":"scratch"});

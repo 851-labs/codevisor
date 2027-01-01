@@ -7,6 +7,7 @@ namespace client.mac_viewer.live
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Host {
     provider: Option<str> = .None
+    video_codec: Option<str> = .None
     version: u64, status: str, reason: Option<str>, message: Option<str>, holder_name: Option<str>
     displays: Vec<Display>, display: Option<Display>, challenge: Option<Challenge>
     engines: Option<Vec<str>>, abilities: Option<Vec<str>>, media: Option<Grant>, session: Option<str>
@@ -68,11 +69,13 @@ fn query(id: str, operation: str, app: Option<api.Json>, display: str, session: 
 
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Offer {
     host_key: str, nonce: str, viewer_id: str, display_id: str
+    @std.Json(omit_empty: true) video_decoders: Option<Decoders>
 }
 
 struct Owner {
     id: str, at: api.Address, display: str, session: Option<str> = .None
     initial: Displays = Displays {}
+    codec: screen_media.Codec = .Hevc
     title: str = ""
 }
 
@@ -86,7 +89,7 @@ fn Owner.stop(o: Owner) needs { api.Transport } {
 }
 
 fn Owner.start(mut o: Owner, handle: u64) -> Option<client.desktops.Failure>
-    needs { api.Transport, screen_media.channel.Native } {
+    needs { api.Transport, screen_media.channel.Native, screen_media.decode.Native } {
     let data = screen_media.channel.call(handle, 1, []) ?? return .Some(.UnsupportedOnThisDevice)
     let app = api.Json { text: std.text.from_utf8_lossy(data) }
     let host = o.ask("capabilities", .Some(app)) ?? return .Some(.CantReach)
@@ -96,10 +99,14 @@ fn Owner.start(mut o: Owner, handle: u64) -> Option<client.desktops.Failure>
         o.initial.current = o.display.clone()
         o.initial.read(host)
     }
+    let offer_codecs = (host.abilities ?? []).contains("video-codecs")
+    let available = decoders()
+    if available.refusal(offer_codecs) is .Some(reason) { return .Some(reason.clone()) }
     for _ in 0..3 {
         let c = host.challenge ?? return .Some(.UpdateNeeded)
         let offer = Offer {
             host_key: c.host_key, nonce: c.nonce, viewer_id: o.id.clone(), display_id: o.display.clone()
+            video_decoders: if offer_codecs { .Some(available.clone()) } else { .None }
         }
         let input = std.bytes.of_str(std.json.encode(offer))
         let bytes = screen_media.channel.call(handle, 2, input) ?? return .Some(.UpdateNeeded)
@@ -110,6 +117,8 @@ fn Owner.start(mut o: Owner, handle: u64) -> Option<client.desktops.Failure>
         if host.version != 1 || host.status != "connecting" { return .Some(host.failure()) }
     for d in host.displays { if d.id == o.display { o.title = d.name.clone() } }
         if target(o.display) is .None { o.initial.read(host) }
+        let selected = available.agreed(host.video_codec, offer_codecs) ?? return .Some(.UpdateNeeded)
+        o.codec = selected
         let grant = host.media ?? return .Some(.NetworkBlocked)
         if screen_media.channel.call(handle, 3, std.bytes.of_str(std.json.encode(grant))) is .None {
             return .Some(.NetworkBlocked)

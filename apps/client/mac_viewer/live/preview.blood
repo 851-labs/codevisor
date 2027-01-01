@@ -4,7 +4,8 @@ namespace client.mac_viewer.live
 pub struct Preview { priv stream: Stream }
 
 pub fn Preview.open(machine: client.workspaces.MachineId, chat: str) -> Preview needs {
-    client.calls.Addresses, api.Transport, std.sys.Random, std.sys.Clock, screen_media.channel.Native
+    client.calls.Addresses, api.Transport, std.sys.Random, std.sys.Clock
+    screen_media.channel.Native, screen_media.decode.Native
 } {
     Preview { stream: Stream.open(machine, "computer-use:$chat") }
 }

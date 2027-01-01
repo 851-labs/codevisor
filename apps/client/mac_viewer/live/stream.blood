@@ -8,13 +8,15 @@ struct Media {
     handle: u64, video: Option<Video> = .None, heartbeat: u64, first_frame: u64
     connection: client.desktops.Connection, events: Vec<StreamEvent> = []
     number: u64 = 0
+    codec: screen_media.Codec = .Hevc
     displays: Displays = Displays {}
     lease: Lease = .ViewOnly
     clipboard: Clipboard = .Idle
 }
 
 fn Stream.open(machine: client.workspaces.MachineId, display: str) -> Stream needs {
-    client.calls.Addresses, api.Transport, std.sys.Random, std.sys.Clock, screen_media.channel.Native
+    client.calls.Addresses, api.Transport, std.sys.Random, std.sys.Clock
+    screen_media.channel.Native, screen_media.decode.Native
 } {
     let at = client.calls.Addresses.address(machine).ok() ?? return .Failed(.CantReach)
     let id = std.Uuid.text(std.Uuid.v4() ?? return .Failed(.UnsupportedOnThisDevice))
@@ -28,6 +30,7 @@ fn Stream.open(machine: client.workspaces.MachineId, display: str) -> Stream nee
     let now = worker.now_ms()
     let connection = client.desktops.Connection.Connecting { stage: .WaitingForVideo, since_ms: now }
     let media = Media { handle, heartbeat: now + 8000, first_frame: now + 15000, connection: connection.clone() }
+    media.codec = owner.codec
     media.displays = std.mem.replace(mut owner.initial, Displays {})
     media.events.push(.Desktop(.Connection(move connection)))
     .Connected { owner: move owner, media: move media }
