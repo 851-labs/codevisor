@@ -1,0 +1,32 @@
+namespace client.conversation
+
+enum Browser { Idle, Requested(str), Opening(core.RequestId, str), Failed(str) }
+
+pub fn State.ask_browser(s: State) -> Option<Msg> needs { client.links.Browser } {
+    if s.browser is .Requested(url) { return .Some(.BrowserStarted(client.links.Browser.open(url))) }
+    .None
+}
+pub fn State.awaits_browser(s: State, answer: client.links.Answer) -> bool {
+    s.browser is .Opening(id, _) && id == answer.id()
+}
+
+/// A failed browser launch leaves the transcript at the same place.
+fn State.draw_browser(s: State, x: f32, y: f32, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.browser is .Idle | .Requested(_) { return }
+    kit.place(mut v, "browser", ui.Rect.new(x, y - 40.0, width, 36.0)) { mut v =>
+        let style = v.style(ui.Style { bg: .Some(p.content_background) })
+        v.row("status", ui.Box { style, align: .Center, justify: .Center, gap: kit.SPACE_S }) { mut v =>
+            if s.browser is .Opening(_, _) {
+                kit.spinner(mut v, "opening", "Opening link", 16.0, p)
+            } else {
+                let small = kit.Button { size: .Small }
+                if width > 300.0 {
+                    let look = ui.Style { font: p.font(.Body), color: .Some(p.secondary) }
+                    v.text("reason", "Couldn’t open link", v.style(look))
+                }
+                kit.button(mut v, "retry", "Try Again", small, p, .RetryLink)
+                kit.button(mut v, "dismiss", "Dismiss", small, p, .DismissLink)
+            }
+        }
+    }
+}

@@ -132,3 +132,46 @@ test "a filtered conversation sees the local prompt in a queue with internal pro
     let event = client.chats.ChatEvent { chat: s.chat.clone(), changes: [.Waiting([notice, own.clone()])] }
     assert s.delivery(event) == [client.chats.Change.Waiting([own])]
 }
+
+test "opening another link ignores a late browser failure" {
+    provide { client.samples.Chats, client.samples.Browser } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.press_with_keyboard("report")
+        let .Some(first) = d.page.state.ask_browser() else { assert false; return }
+        d.send_msg(first)
+        d.click("guide")
+        let .Some(next) = d.page.state.ask_browser() else { assert false; return }
+        d.send_msg(next)
+        let answers = client.links.Browser.take_events()
+        assert answers.len() == 2 && !d.page.state.awaits_browser(answers[0])
+        d.send_msg(.BrowserAnswer(answers[0]))
+        assert d.page.state.awaits_browser(answers[1])
+        d.send_msg(.BrowserAnswer(answers[1]))
+        assert d.page.state.browser is .Idle
+    }
+}
+
+test "a link that failed can be retried and dismissed" {
+    provide { client.samples.Chats, client.samples.Browser } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.click("report")
+        for i in 0..2 {
+            if i == 1 { d.press_with_keyboard("Try Again") }
+            let .Some(start) = d.page.state.ask_browser() else { assert false; return }
+            d.send_msg(start)
+            for e in client.links.Browser.take_events() { d.send_msg(.BrowserAnswer(e)) }
+            assert d.page.state.browser is .Failed("https://example.invalid")
+        }
+        d.click("Dismiss")
+        assert d.page.state.browser is .Idle
+    }
+}
+
+test "the keyboard opens a workspace file without starting the browser" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.press_with_keyboard("README")
+        assert d.page.out == .Some(Out.OpenFile("README.md"))
+        assert d.page.state.browser is .Idle
+    }
+}

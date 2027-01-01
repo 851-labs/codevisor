@@ -4,3 +4,18 @@ namespace client.samples
 pub layer Desktop: client.workspaces.Desktop {
     fn publish(event: client.workspaces.DesktopEvent) {}
 }
+
+/// No sample or picture launches another program.
+pub layer Browser: client.links.Browser {
+    let desk: std.sync.Mutex<Desk> = std.sync.Mutex.new(Desk {})
+    fn open(url: str) -> core.RequestId {
+        desk.with { mut d =>
+            d.count += 1
+            let id = core.RequestId.new(d.count)
+            d.events.push(if url == "https://example.invalid" { .Failed(id) } else { .Opened(id) })
+            id
+        }
+    }
+    fn take_events() -> Vec<client.links.Answer> { desk.with { mut d => std.mem.take(mut d.events) } }
+}
+priv struct Desk { count: u64 = 0, events: Vec<client.links.Answer> = [] }

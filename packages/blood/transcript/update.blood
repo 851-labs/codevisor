@@ -169,7 +169,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .CopyLink { row, to } => {
             let out = s.open_link(row, to)
             if out is .Some(.OpenLink(page)) { cmds.copy_text(page.clone()) }
-            if out is .Some(.OpenVideo(path)) { cmds.copy_text(path.clone()) }
+            if out is .Some(.OpenVideo(path) | .OpenFile(path)) { cmds.copy_text(path.clone()) }
         }
         .ShowLinkInFinder { row, to } => if s.open_link(row, to) is .Some(.OpenVideo(path)) {
             return .Some(.ShowInFinder(path))
@@ -247,6 +247,8 @@ priv fn State.text_menu(s: State, over: Option<(u64, u32)>) -> ui.Menu<Msg> {
         if target is .Some(.Video(_)) {
             m.item("Show in Finder", .ShowLinkInFinder { row, to: to.clone() })
             kit.add_menu_symbol(mut m, .Folder)
+        }
+        if target is .Some(.Video(_) | .File(_)) {
             m.item("Copy Path", .CopyLink { row, to })
             kit.add_menu_symbol(mut m, .DocOnDoc)
         } else {

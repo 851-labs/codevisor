@@ -16,6 +16,8 @@ fn Folders.servers(f: Folders) -> Vec<connection.Server> {
 
 /// What works beside the window. Each has a line in `open`, `run_while` and `close`, and its layer in `main`.
 struct Workers {
+    browser: worker.ClientEnd<links.live.Job, links.Answer>
+    priv browser_end: std.sync.Channel<worker.WorkerEnd<links.live.Job, links.Answer>>
     saves: worker.ClientEnd<saving.Job, media.Saved>
     priv saves_end: std.sync.Channel<worker.WorkerEnd<saving.Job, media.Saved>>
     terminals: worker.ClientEnd<console.Job, workspaces.TerminalEvent>
@@ -44,6 +46,7 @@ struct Workers {
 /// How long the program waits for what is still to be saved, once its window is gone.
 priv const QUIT_TIMEOUT_MS: u64 = 2000
 fn Workers.open() -> Workers {
+    let (browser, browser_end) = worker.open<links.live.Job, links.Answer>()
     let (saves, saves_end) = worker.open<saving.Job, media.Saved>()
     let (machines, machines_end) = connection.open()
     let (files, files_end) = calls.Line.open<checkout.FileQuestion, workspaces.FileEvent>()
@@ -57,6 +60,7 @@ fn Workers.open() -> Workers {
     let (terminals, terminal_end) = worker.open<console.Job, workspaces.TerminalEvent>()
     let (chats, chats_end) = chats.live.open()
     Workers {
+        browser: move browser, browser_end: move browser_end
         saves: move saves, saves_end: move saves_end
         terminals: move terminals, terminal_end: move terminal_end
         documents: std.sync.Mutex.new(move documents), docs_end: move docs_end
@@ -79,6 +83,8 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
 } {
     let servers = folders.servers()
     scope {
+        let browsing = fork { links.live.run(k.browser_end) }
+        defer std.tasks.Task.cancel(move browsing)
         let exporting = fork { saving.run(k.saves_end) }
         defer std.tasks.Task.cancel(move exporting)
         let connecting = fork { connection.run_worker(k.machines_end, servers, folders.cache) }
@@ -124,7 +130,7 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
     }
 }
 fn Workers.close(move k: Workers) {
-    let Workers { saves, saves_end, terminals, terminal_end, machines, chats, chats_end
+    let Workers { browser, browser_end, saves, saves_end, terminals, terminal_end, machines, chats, chats_end
         documents, docs_end,
         filing, filing_end,
         bots, bots_end,
@@ -136,6 +142,7 @@ fn Workers.close(move k: Workers) {
     calls.Line.close(std.sync.Mutex.into_inner(move skills), move skills_end)
     calls.Line.close(std.sync.Mutex.into_inner(move review), move review_end)
     calls.Line.close(std.sync.Mutex.into_inner(move documents), move docs_end)
+    browser.close(move browser_end)
     saves.close(move saves_end)
     terminals.close(move terminal_end)
     transfers.close(move transfers_end)

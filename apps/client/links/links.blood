@@ -1,0 +1,10 @@
+namespace client.links
+
+pub service Browser {
+    fn open(url: str) -> core.RequestId
+    fn take_events() -> Vec<Answer>
+}
+@derive(Copy, Eq) pub enum Answer { Opened(core.RequestId), Failed(core.RequestId) }
+pub fn Answer.id(a: Answer) -> core.RequestId {
+    match a { .Opened(id) | .Failed(id) => id }
+}

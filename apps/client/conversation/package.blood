@@ -3,6 +3,7 @@ Package {
     name: "client.conversation"
     caps: []
     deps: [
+        Dep { name: "client.links" }, Dep { name: "core" }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
         Dep { name: "motion", source: .Blood }, Dep { name: "transcript", allow_ffi: true }
         Dep { name: "client.chats" }, Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.workspaces" }

@@ -1,0 +1,8 @@
+/// Adapter: ask the system browser to open a web address on a worker.
+Package {
+    name: "client.links.live"
+    caps: [.Clock, .Process]
+    deps: [
+        Dep { name: "core" }, Dep { name: "client.links" }, Dep { name: "worker", caps: [.Clock] }
+    ]
+}
