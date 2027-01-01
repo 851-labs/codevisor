@@ -27,26 +27,34 @@ fn State.find_suggestions(mut s: State) {
         commands.append_move(move rows)
         rows = move commands
     }
+    if s.picker is .Ready(h) && !(s.session is .New) && t.trigger is .Slash && "compact".starts_with(t.query)
+        && h.skills is .Some(native) && native.commands is .Some(commands) && commands.contains("compact") {
+        let actions: Vec<Suggestion> = [Suggestion {
+            title: "/compact", detail: "Summarize the chat to free up context", action: .Compact
+        }]
+        actions.append_move(move rows)
+        rows = move actions
+    }
     let index = 0u64
     if s.suggestions is .Open(old, _, at) && old == t && at < rows.len() { index = at }
     s.suggestions = .Open(move t, move rows, index)
 }
-fn State.suggest(mut s: State, move m: SuggestionMsg, mut cmds: ui.Cmds<Msg>) {
-    if s.composing() || !(s.suggestions is .Open(_, _, _)) { return }
-    let .Open(t, rows, at) = std.mem.replace(mut s.suggestions, .Closed) else { return }
-    if token(s.editor) != .Some(t.clone()) { return }
-    if m is .Dismiss { s.suggestions = .Dismissed(move t); return }
+fn State.suggest(mut s: State, move m: SuggestionMsg, a: Availability, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    if s.composing() || !(s.suggestions is .Open(_, _, _)) { return .None }
+    let .Open(t, rows, at) = std.mem.replace(mut s.suggestions, .Closed) else { return .None }
+    if token(s.editor) != .Some(t.clone()) { return .None }
+    if m is .Dismiss { s.suggestions = .Dismissed(move t); return .None }
     if m is .Up | .Down {
         if m is .Up { at = at.saturating_sub(1) }
         else if at + 1 < rows.len() { at += 1 }
         s.suggestions = .Open(move t, move rows, at)
-        return
+        return .None
     }
     if m is .Select(i) { at = i }
-    if at >= rows.len() { return }
+    if at >= rows.len() { return .None }
     let text = ""
     match rows[at].action {
-        .Goal => {}
+        .Goal | .Compact => if a == .Unavailable { return .None }
         .Insert(value) => text = value.clone()
         .Persistent(id, option, current, other) => {
             if current == "persistent" {
@@ -74,6 +82,7 @@ fn State.suggest(mut s: State, move m: SuggestionMsg, mut cmds: ui.Cmds<Msg>) {
     s.recall = .Writing
     if rows[at].action is .Goal { s.edit_goal() }
     cmds.focus(s.field)
+    if rows[at].action is .Compact { .Some(.Compact) } else { .None }
 }
 fn State.menu_height(s: State) -> f32 {
     let .Open(_, rows, _) = s.suggestions else { return 0.0 }

@@ -42,6 +42,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .Slow => if s.stage is .Opening { s.stage = .OpeningSlowly }
         .OpenAgain => if s.stage is .Failed { .. } { s.stage = .Closed }
         .Sent { id } => if move s.asks.try_remove(0) is .Some(.Send { delivery, text, attachments, from }) {
+            s.composer.sent()
             s.known.waiting.push(client.chats.WaitingPrompt {
                 prompt: client.chats.Prompt { delivery, id: move id, text: text.clone(), attachments: move attachments }
                 stage: .Sending
@@ -67,6 +68,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.advance_plan()
             match move out {
                 .Some(.RevealQuote { item_id, text }) => s.reveal(Source { item_id, text })
+                .Some(.Compact) => s.asks.push(.Send {
+                    delivery: .Queue, text: "/compact", attachments: [], from: .None
+                })
                 .Some(.Queue(text, attachments)) => {
                     s.asks.push(.Send {
                         delivery: .Queue, text: move text, attachments: move attachments, from: s.typed
@@ -140,6 +144,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
                 s.composer.observe_goal(all.goal)
                 s.earlier = .Resting
                 for item in all.items {
+                    if item is .Prompt(_) { s.composer.sent() }
                     if item is .Turn(t) && t.progress is .Running(_) && t.details is .OnServer {
                         s.asks.push(.Details(t.id.clone()))
                     }
@@ -150,7 +155,10 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
                 s.earlier = .Resting
                 for i in items { let _ = ids.insert(i.id().to_owned()) }
             }
-            .Item(item) => { let _ = ids.insert(item.id().to_owned()) }
+            .Item(item) => {
+                if item is .Prompt(_) { s.composer.sent() }
+                let _ = ids.insert(item.id().to_owned())
+            }
             .Failed { reason } => s.stage = .Failed { reason: reason.clone() }
             .Closed => s.stage = .Closed
             .Goal(goal) => s.composer.observe_goal(goal)

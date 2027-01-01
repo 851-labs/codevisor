@@ -220,6 +220,7 @@ pub layer Models: client.models.Models {
                 }))
                 .Catalog { harness, .. } => .Catalog(.Ok([client.models.Harness {
                     goals: .Supported
+                    skills: .Some(api.SessionSkills { invocation_prefix: "/", commands: .Some(["compact"]), skills: [] })
                     id: "claude-code", title: "Claude Code", account: .Some("default")
                     accounts: [
                         client.models.Account { id: "default", name: "Default", available: true }

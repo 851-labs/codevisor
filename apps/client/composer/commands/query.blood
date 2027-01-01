@@ -28,8 +28,13 @@ fn token(area: ui.TextArea) -> Option<Token> {
     .None
 }
 
+enum SessionStart { New, Sent, Existing }
+pub fn State.sent(mut s: State) {
+    if s.session is .New { s.session = .Sent }
+}
 enum Action {
     Goal
+    Compact
     Insert(str)
     Configure(client.models.OptionId, str)
     Persistent(str, client.models.OptionId, str, str)
