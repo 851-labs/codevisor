@@ -61,6 +61,8 @@ After building the server, client and drive tool, run `node packages/blood/scrip
 
 The project list opens a group from the entire row. Each group has a Settings link, so Back returns to the list and Forward reopens that project. Type directly in the Base branch menu to filter remote branches. Default and Unavailable appear beside branch names. Escape returns to the picker. The same menu offers Reload Branches and a shortcut to change the default run location. Keeping the preference here as well as in New Chat lets someone change it without starting a draft. Branches come from every online Git checkout. Replies merge in checkout order, so the first nonempty listing supplies the default marker even if another machine responds first. A failed checkout leaves the other machines’ branches available. Reload Branches retries the lookup. The project list shows offline machines. A project detail marks only its own disconnected copies as offline, beside their paths. Base branch and run location changes reach a disconnected copy after it reconnects.
 
+Adding a folder from Settings opens its details and leaves the New Chat draft alone. If a project disappears on the server, Back to Projects returns to the list. Click the repository address or a machine’s folder path to copy it, or focus it and press Return or the system Copy shortcut. A single action copies the full value even when its middle is hidden, avoiding a partial selection. Offline labels stay out of the clipboard. URLs with user information, queries or fragments fall back to the public repository key.
+
 Storage in Settings → Projects lists online computers, excluding sandboxes. Selecting another disk asks for confirmation in that machine’s row so the other machines remain usable. Only a copy in progress can be cancelled. A failed operation first reloads the machine’s current storage state. It never repeats a move automatically.
 
 For the Swift Projects reference, use `./b drive start --samples --all-online --size 900x872 --light` or `--dark`. Open Settings and choose Projects. All three demo machines are online in the Swift capture. Without the flag the demo server is offline, as in the disconnected sidebar example.
@@ -101,9 +103,7 @@ The machine, project and run location menus point back to their own controls. Wh
 - [ ] (M) Check setup from another machine with Git already signed in, with a sign-in retry and with an unsupported host.
 - [ ] (L) Check publishing a local project to an empty repository before cloning it, including a first commit, pasted link and separate sign-in on each machine.
 - [ ] (M) Check copying only the environment files I select without showing their contents or credentials in progress or errors.
-- [ ] (S) Copy the full repository address or folder path from project settings even when it’s too long to fit.
-- [ ] (M) Open the new project’s detail page after adding it from Settings and remember which machine I was adding to.
-- [ ] (S) Check the way back to Projects when the project I am looking at is removed elsewhere.
+- [ ] (S) Remember which machine I was adding to when I open Add Project again. waits for client-desktops
 - [ ] (M) Delete a project across its linked machines with a clear choice to keep or remove the files, including a refusal on one machine.
 - [ ] (M) Check moving storage between disks, cancelling during copy, disconnecting a disk and retrying a failed move.
 - [ ] (S) Match the remaining Projects sidebar, toolbar, symbols and disk labels to the Swift pictures. waits for client-settings
