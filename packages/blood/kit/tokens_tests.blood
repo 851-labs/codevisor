@@ -192,6 +192,19 @@ priv fn frost_at(dark: bool) -> f64 needs { ui.WindowHost } {
     }
 }
 
+test "Night sky keeps normal text off the pale highlight when focus leaves the list" {
+    let look = ui.Look.standard(true)
+    let lilac = ui.Color.from_rgb(0xD6B4FD, 1.0)
+    let ink = ui.Color.from_rgb(0x2B2B2B, 1.0)
+    let colors = ui.SystemColors {
+        selected_content_background: lilac, unemphasized_selected_content_background: lilac
+        alternate_selected_control_text: ink, unemphasized_selected_text_background: lilac, ..look.colors
+    }
+    let p = kit.palette_of(ui.Look { contrast: true, colors, ..look })
+    assert p.selection(true).fill == lilac && p.selection(true).label == ink
+    assert p.selection(false).label == p.label && p.selection(false).fill != lilac
+    assert p.selected_text_background(false) == p.selection(false).fill
+}
 test "a selection has the accent only with the keyboard and in the window in front" {
     let p = kit.standard_palette(false)
     assert p.selection(true).fill == p.selected && p.selection(false).fill == p.selected_inactive
