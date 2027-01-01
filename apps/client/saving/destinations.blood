@@ -15,7 +15,7 @@ priv fn download_name(name: str, number: u64) -> str {
 fn perform(r: client.media.Export, downloads: str, cache: str) -> client.media.ResultOfSave
     needs { Image, std.sys.Fs, std.sys.Process, std.sys.Random } {
     match r.to {
-        .Picked(path) => write(r, path)
+        .Picked(path) => save_as(r, path)
         .Reveal => reveal(r.source)
         .Panel(_, name) | .Attachment(name) => {
             if cache.is_empty() { return .Failed("No local folder for a temporary copy.") }
@@ -72,4 +72,25 @@ test "downloads discard parent paths and keep extensions when choosing an unused
     assert download_name(".profile", 1) == "Download.profile"
     assert download_name("..", 1) == "Download"
     assert download_name("Photo", 3) == "Photo 3"
+}
+
+/// Only the native Save As chooser asks for replacement. Downloads always pick an unused name.
+fn save_as(r: client.media.Export, target: str) -> client.media.ResultOfSave
+    needs { Image, std.sys.Fs, std.sys.Random } {
+    let source = std.sys.Fs.resolve(r.source) ?? return .Failed("The original is no longer available.")
+    if (try std.sys.Fs.resolve(target)) is .Ok(existing) && existing == source {
+        return .Failed("Choose a different file to keep the original.")
+    }
+    let folder = std.path.parent(target) ?? return .Failed("Choose a folder for the copy.")
+    let id = std.Uuid.v4() ?? return .Failed("Can’t prepare a copy.")
+    let temp = std.path.join(folder, ".${std.Uuid.text(id)}.part")
+    if write(r, temp) is .Failed(_) {
+        return .Failed("Can’t write to this folder. Check permissions and free space.")
+    }
+    if (try std.sys.Fs.rename(temp, target)) is .Err(_) {
+        // A failed cleanup leaves a private staging file. The previous destination is still intact.
+        let _ = try std.sys.Fs.remove(temp)
+        return .Failed("Can’t replace this file. Choose another name or folder.")
+    }
+    .Saved(target.clone())
 }

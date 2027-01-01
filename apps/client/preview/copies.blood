@@ -44,7 +44,8 @@ fn State.status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         .Writing(_, r) | .Submit(r) => match r.to {
             .Panel(_, _) => "Preparing local copy…"
             .Attachment(_) => "Preparing attachment…"
-            .Picked(_) | .Downloads(_) | .Reveal => "Saving copy…"
+            .Reveal => "Opening folder…"
+            .Picked(_) | .Downloads(_) => "Saving copy…"
         }
         .Done(path) => {
             let parts = path.replace("\\", "/").split("/")
@@ -89,9 +90,10 @@ fn State.export_action(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         s.save = .Submit(client.media.Export { source: path.clone(), content: .Original, to: .Reveal })
     } else if m is .RetrySave && s.save is .Failed(_, _) {
         let .Failed(r, _) = std.mem.replace(mut s.save, .Idle) else { return }
-        if r.to is .Picked(_) {
+        if r.to is .Picked(path) {
+            let panel = retry_panel(path)
             s.save = .Choosing(move r.source, move r.content)
-            c.save_file(ui.FilePanel {}, .Chosen)
+            c.save_file(panel, .Chosen)
         } else { s.save = .Submit(move r) }
     }
 }
@@ -106,4 +108,8 @@ fn Gallery.marked_name(g: Gallery) -> str {
 }
 priv fn Gallery.export_name(g: Gallery, content: client.media.Representation) -> str {
     if content is .Marked(_) { g.marked_name() } else { g.items[g.at].name.clone() }
+}
+
+fn retry_panel(path: str) -> ui.FilePanel {
+    ui.FilePanel { name: std.path.file_name(path) ?? "", directory: std.path.parent(path) ?? "" }
 }

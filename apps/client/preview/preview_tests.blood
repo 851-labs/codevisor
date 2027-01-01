@@ -233,3 +233,8 @@ test "capture offers a retry and only the selected paused movie gets the marked 
         }
     }
 }
+
+test "retry a refused save in the chosen folder with the same proposed name" {
+    let panel = retry_panel(std.path.join("Pictures", "Page 2.png"))
+    assert panel.name == "Page 2.png" && panel.directory == "Pictures"
+}
