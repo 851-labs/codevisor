@@ -1,0 +1,28 @@
+namespace client.simulator
+
+priv fn event(move kind: ui.InputKind) -> ui.InputEvent {
+    ui.InputEvent { kind, rect: ui.Rect.new(0.0, 0.0, 100.0, 200.0), x: 25.0, y: 198.0, time_ns: 0, mods: ui.Mods {} }
+}
+test "Committed text follows the simulator US layout and releases synthetic Shift" {
+    assert us('a') == .Some((4, false)) && us('A') == .Some((4, true))
+    assert us('0') == .Some((39, false)) && us('!') == .Some((30, true))
+    assert us('?') == .Some((56, true)) && us('.') == .Some((55, false))
+    assert us(233) is .None
+    let s = Contacts {}
+    let typed = s.input(event(.Text { text: "?" }))
+    assert typed == [.Key(225, true), .Key(56, true), .Key(56, false), .Key(225, false)]
+    assert s.release().is_empty()
+}
+test "Touches remember the pinch until release and focus loss cancels all contacts" {
+    let s = Contacts {}
+    let down = event(.Down { button: .Left, clicks: 1 })
+    assert s.input(down)[0] is .Touch(.Began, points) && points[0].edge == .Some("bottom")
+    let _ = s.input(event(.Up { button: .Left }))
+    down.mods = ui.Mods { opt: true }
+    assert s.input(down)[0] is .Touch(.Began, points) && points.len() == 2 && points[0].edge is .None
+    assert s.input(event(.Move))[0] is .Touch(.Moved, points) && points[1].x == 0.75
+    let _ = s.input(event(.Key { key: .Tab, repeat: false }))
+    let released = s.input(event(.Blur))
+    assert released[0] == .Key(43, false) && released[1] is .Touch(.Cancelled, _)
+    assert s.release().is_empty()
+}

@@ -1,0 +1,14 @@
+namespace client.simulators
+
+test "Simulator messages preserve Swift case labels, positional arguments and escaped strings" {
+    assert Input.Key(4, true).encode() == .Some(r#"{"version":1,"message":{"key":{"usage":4,"down":true}}}"#)
+    let right = Orientation.Portrait.turned(true)
+    assert right.turned(false) == .Portrait
+    let rotate = Input.Rotate(right)
+    assert rotate.encode() == .Some(r#"{"version":1,"message":{"rotate":{"_0":"landscapeRight"}}}"#)
+    let pose = Input.Posture("Half \"open\"")
+    assert pose.encode() == .Some(r#"{"version":1,"message":{"posture":{"_0":"Half \"open\""}}}"#)
+    let big = ""
+    for _ in 0..4100 { big.push("x") }
+    assert Input.Posture(move big).encode() is .None
+}
