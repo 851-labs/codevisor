@@ -16,6 +16,9 @@ fn Load.page(l: Load) -> Option<webview.Page> {
 }
 enum Field { Current, Editing(str), Invalid(str, str) }
 pub struct State {
+    priv driver: Driver = .Person
+    priv remote_visit: Option<str> = .None
+    priv remote_size: Option<webview.Command> = .None
     pub address: str
     priv display: str
     pub title: str = "Browser"
@@ -42,7 +45,7 @@ pub struct State {
     priv snapshot: kit.web.Snapshot = .Waiting
 }
 pub enum Msg {
-    Devices, Size(SizeMsg), DevTools, Downloads, File(u64, webview.FileAction)
+    TakeOver, Devices, Size(SizeMsg), DevTools, Downloads, File(u64, webview.FileAction)
     Answer(u64, str), Reply(u64, kit.DialogMsg)
     ShowFind(ui.Id), Find(kit.FindMsg), Zoom(webview.Zoom)
     Anchor(ui.Id), Highlight(bool), Choose(str)
@@ -87,14 +90,16 @@ pub fn State.turn(
         s.load = .Starting(page)
         changed = true
     }
-    if s.load.page().is_none() && visible {
+    if s.load.page().is_none() && (visible || !(s.driver is .Person)) {
         if s.load is .Unavailable(_) && s.next.is_none() { return false }
         if move std.mem.take(mut s.next) is .Some(.Visit(url)) {
             s.display = display_address(url)
             s.address = move url
         }
-        let .Address(url) = location(s.address) else { s.load = .Unavailable(-300); return true }
-        s.address = url.clone()
+        if s.address != "about:blank" || s.driver is .Person {
+            let .Address(url) = location(s.address) else { s.load = .Unavailable(-300); return true }
+            s.address = url.clone()
+        }
         s.load = .Connecting(client.web.Routes.connect(machine))
         return true
     }
@@ -121,6 +126,10 @@ pub fn State.turn(
         s.generation = 0
         s.history = .Neither
         return true
+    }
+    if s.driver is .Attached(_, _) {
+        if move std.mem.take(mut s.remote_visit) is .Some(url) { webview.Pages.navigate(page, .Visit(move url)) }
+        if move std.mem.take(mut s.remote_size) is .Some(command) { webview.Pages.command(page, command) }
     }
     if move std.mem.take(mut s.next) is .Some(action) {
         if s.load is .Failed(_, _) | .Diagnosing(_, _, _) { s.load = .Starting(page) }
@@ -169,6 +178,7 @@ fn State.text(s: State) -> view str from { s } {
 
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<webview.Navigation> {
     match m {
+        .TakeOver => s.take_over()
         .Devices => if s.device.status is .Normal { s.device.status = .Applied } else {
             if move s.device.change(.Reset, mut cmds) is .Some(command) { s.commands.push(move command) }
             s.device.status = .Normal
@@ -192,12 +202,14 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
         .Anchor(id) => s.anchor = id
         .Highlight(up) => s.highlight(up)
         .Choose(url) => {
+            s.take_over()
             s.suggestions = .Hidden
             s.field = .Current
             cmds.focus(ui.Id.none())
             return .Some(.Visit(url.clone()))
         }
         .Edit(text) => {
+            s.take_over()
             s.lookup = .Idle
             s.field = .Editing(text.clone())
             s.suggestions = .Requested

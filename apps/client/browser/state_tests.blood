@@ -241,3 +241,18 @@ test "only the newest echoed query can append completions after local history" {
     s.highlight(false)
     assert s.suggested() == .Some("https://www.google.com/search?q=site.test")
 }
+
+test "taking over a chat page drops queued actions and ends access before typing" {
+    let channel = client.web.Channel {
+        machine: client.workspaces.MachineId { text: "one" }, chat: client.workspaces.ChatId { text: "chat" }
+        channel: "channel", connection: 1
+    }
+    let s = opened()
+    s.driver = .Attached(client.web.Target { owner: channel.clone(), id: "target" }, "attachment")
+    assert s.control(channel, .Navigate("attachment", "https://example.org/"), 2) is .Done
+    let d = kit.testing.TestWindow.open(720.0, 440.0, Pane { state: move s })
+    assert d.shows("Chat controls this page · Take over")
+    d.click("Chat controls this page · Take over")
+    assert d.page.state.driver is .Person && d.page.state.remote_visit.is_none()
+    assert d.page.state.control(channel, .Downloads("attachment"), 3) is .Refused(_)
+}

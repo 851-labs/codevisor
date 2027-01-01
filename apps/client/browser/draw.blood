@@ -4,6 +4,10 @@ pub fn State.draw(
     s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, controls: bool = true, active: bool = true
 ) {
     v.col("browser", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if !(s.driver is .Person) {
+            kit.button(mut v, "take-over", "Chat controls this page · Take over",
+                kit.Button { size: .Small }, p, .TakeOver)
+        }
         s.dimensions(size.w, p, mut v)
         s.find_bar(size.w, active, p, mut v)
         if controls { s.toolbar(size.w, p, mut v, active) }

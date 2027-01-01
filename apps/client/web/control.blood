@@ -1,0 +1,21 @@
+namespace client.web
+
+/// Supplied by the machine connection. The command body cannot choose a different chat or channel.
+@derive(Eq) pub struct Channel {
+    pub machine: client.workspaces.MachineId
+    pub chat: client.workspaces.ChatId
+    pub connection: u64
+    pub channel: str
+}
+@derive(Eq) pub struct Target { pub owner: Channel, pub id: str }
+pub enum Action {
+    Open(str), List, Activate(str), Close(str), Attach(str), Detach(str)
+    Navigate(str, str), Resize(str, Size), Reset(str), Downloads(str), Quit
+}
+// Independent: desktop and mobile layouts each support both touch and mouse input.
+pub struct Size {
+    pub width: u64, pub height: u64, pub ratio: f64, pub mobile: bool, pub touch: bool
+}
+pub enum Progress { Active(u64, u64), Complete, Canceled, Failed }
+pub struct Download { pub id: u64, pub name: str, pub progress: Progress }
+pub enum Answer { Done, Refused(str), Created(str), Targets(Vec<str>), Attached(str), Downloads(Vec<Download>) }

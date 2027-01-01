@@ -1,11 +1,10 @@
 namespace client.browser
 
-enum Progress { Active(u64, u64), Complete, Canceled, Failed }
-struct Transfer { id: u64, name: str, progress: Progress }
+struct Transfer { id: u64, name: str, progress: client.web.Progress }
 
 fn State.progress(mut s: State, move row: webview.Download) {
-    let progress: Progress = match row.state {
-        0 => Progress.Active(row.received, row.total)
+    let progress: client.web.Progress = match row.state {
+        0 => client.web.Progress.Active(row.received, row.total)
         1 => .Complete
         2 => .Canceled
         _ => .Failed

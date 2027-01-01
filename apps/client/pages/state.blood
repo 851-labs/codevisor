@@ -86,6 +86,8 @@ pub struct State {
     priv strip: Vec<kit.tab_bar.Tab> = []
     // Rebuilt with the rows so a browser turn skips all the unrelated tabs.
     priv browser_tabs: Vec<u64> = []
+    priv grants: Vec<client.web.Channel> = []
+    priv browser_serial: u64 = 0
     /// The two most recently selected tabs, so the active one can move beside its predecessor.
     priv visits: Vec<str> = []
     priv drag: kit.reorder.DragSession = kit.reorder.DragSession.new()
@@ -139,6 +141,11 @@ fn Tab.focused_leaf(t: Tab) -> u64 {
 }
 fn State.refresh_strip(mut s: State) {
     s.prune_runs()
+    if !s.grants.is_empty() {
+        for grant in s.grants.clone() {
+            if s.locate_chat(grant.chat).is_none() { s.disconnect_browser(grant) }
+        }
+    }
     s.device.changed()
     s.clean_cards()
     if s.visits.is_empty() || s.visits[0] != s.selected_id() {

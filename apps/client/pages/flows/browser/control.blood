@@ -1,0 +1,80 @@
+namespace client.pages
+
+/// Register only after the connection has obtained permission for this chat.
+pub fn State.authorize_browser(mut s: State, channel: client.web.Channel) -> bool {
+    if channel.machine != s.machine || channel.connection == 0 || channel.channel.is_empty()
+        || channel.chat.text.is_empty() || s.locate_chat(channel.chat).is_none() { return false }
+    if !s.grants.contains(channel) { s.grants.push(channel.clone()) }
+    true
+}
+
+/// Only a live chat in this workspace may receive a new target. Never adopt a tab by its layout ID.
+pub fn State.browser_control(
+    mut s: State, channel: client.web.Channel, action: client.web.Action, mut cmds: ui.Cmds<Msg>
+) -> client.web.Answer {
+    if !s.grants.contains(channel) {
+        return .Refused("Connect a chat before using the browser")
+    }
+    let (opener, _) = s.locate_chat(channel.chat) ?? return .Refused("Chat is unavailable")
+    if action is .Quit { return .Refused("Automation cannot quit the app") }
+    if action is .Open(url) {
+        let source = s.index_of(opener) ?? return .Refused("Chat is unavailable")
+        let address = if url == "about:blank" { url.clone() } else {
+            if !kit.is_web_url(url) { return .Refused("Invalid browser address") }
+            let parsed = client.web.navigation(url) ?? return .Refused("Invalid browser address")
+            parsed.href()
+        }
+        s.browser_serial += 1
+        let id = "target-${s.browser_serial}"
+        let target = client.web.Target { owner: channel.clone(), id: id.clone() }
+        s.insert_browser(source, address, false, client.browser.State.owned(address, move target))
+        return .Created(move id)
+    }
+    let targets: Vec<str> = []
+    for i in s.browser_tabs {
+        for j in 0..s.tabs[i].leaves.len() {
+            let leaf = s.tabs[i].leaves[j]
+            let .Browser(page) = leaf.content else { continue }
+            let id = page.target(channel) ?? continue
+            let pane = leaf.pane
+            let tab = s.tabs[i].id.text.clone()
+            match action {
+                .List => { targets.push(move id); continue }
+                .Activate(key) if key == id => {
+                    let _ = s.tabs[i].panes.tree.focus_on(pane)
+                    let _ = s.select(i)
+                    s.go_to_pane(i, pane, mut cmds)
+                    return .Done
+                }
+                .Close(key) if key == id => {
+                    if s.tabs.len() == 1 && s.tabs[i].leaves.len() == 1 { return .Refused("Cannot close the window") }
+                    let _ = s.on(.ClosePane(tab.clone(), pane), mut cmds)
+                    return .Done
+                }
+                .Attach(key) if key == id => s.browser_serial += 1
+                .Detach(key) | .Downloads(key) | .Resize(key, _) | .Reset(key) | .Navigate(key, _)
+                    if page.attached(channel, key) => {}
+                .Open(_) | .Activate(_) | .Close(_) | .Quit | .Attach(_) | .Detach(_) | .Navigate(_, _)
+                | .Resize(_, _) | .Reset(_) | .Downloads(_) => continue
+            }
+            let .Browser(part) = std.mem.replace(mut s.tabs[i].leaves[j].content, .Placeholder(.Empty))
+                else { return .Refused("Browser tab closed") }
+            let answer = part.control(channel, action, s.browser_serial)
+            s.tabs[i].leaves[j].content = .Browser(move part)
+            return move answer
+        }
+    }
+    if action is .List { .Targets(move targets) } else { .Refused("Unknown browser target or session") }
+}
+
+pub fn State.disconnect_browser(mut s: State, channel: client.web.Channel) {
+    s.grants.retain { g => g != channel }
+    for i in 0..s.tabs.len() {
+        for leaf in mut s.tabs[i].leaves {
+            if !(leaf.content is .Browser(_)) { continue }
+            let .Browser(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
+            part.disconnect(channel)
+            leaf.content = .Browser(move part)
+        }
+    }
+}
