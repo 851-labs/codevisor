@@ -11,10 +11,8 @@ pub fn resume_paused(app: server.app.App) needs { server.app.AppHost } {
     let now = server.text.now_ms()
     let count = app.restarts.with({ mut state =>
         let slot: u64 = 0
-        for turn in state.paused.clone() {
-            if state.waiting.any({ known => known.turn.said("sessionId") == turn.said("sessionId") }) { continue }
-            state.waiting.push(Waiting { turn: turn.clone(), due_ms: now + slot.to_f64() * STAGGER_MS })
-            slot += 1
+        for pause in mut state.paused {
+            if pause.schedule(now + slot.to_f64() * STAGGER_MS) { slot += 1 }
         }
         slot
     })
@@ -30,18 +28,22 @@ pub fn tick(app: server.app.App) needs { server.app.AppHost } {
 }
 
 pub fn waits_to_continue(app: server.app.App, chat: str) -> bool {
-    app.restarts.with({ mut state => state.waiting.any({ known => known.turn.said("sessionId") == chat }) || state.paused.any({ turn => turn.said("sessionId") == chat }) })
+    app.restarts.with({ mut state => state.paused.any({ pause => pause.chat() == chat }) })
 }
 
-pub fn has_yet_to_continue(app: server.app.App, chat: str) -> bool { app.restarts.with({ mut state => state.waiting.any({ known => !known.has_started && known.turn.said("sessionId") == chat }) }) }
+pub fn has_yet_to_continue(app: server.app.App, chat: str) -> bool { app.restarts.with({ mut state => state.paused.any({ pause => pause.chat() == chat && pause.pending() }) }) }
 
 pub fn drop_continuation(app: server.app.App, chat: str) needs { server.app.AppHost } {
-    app.restarts.with({ mut state => { state.waiting = [known.clone() for known in state.waiting if known.has_started || known.turn.said("sessionId") != chat] } })
-    forget_paused(app, chat)
+    let changed = app.restarts.with({ mut state => state.cancel(chat) })
+    if changed { persist_pauses(app)
+        tell_change(app)
+    }
 }
 
-pub fn continue_chat(app: server.app.App, turn: server.values.Value) needs { server.app.AppHost } {
-    let chat = turn.said("sessionId")
+pub fn continue_chat(app: server.app.App, job: server.values.Value) needs { server.app.AppHost } {
+    let chat = job.said("sessionId")
+    let ticket = job.said("ticket")
+    let turn = app.restarts.with({ mut state => state.claim(chat, ticket) }) ?? return
     let problem = try { continue_turn(app, chat, turn)?
         Option<str>.None
     } catch {
@@ -52,19 +54,19 @@ pub fn continue_chat(app: server.app.App, turn: server.values.Value) needs { ser
     }
     if problem is .Some(reason) { log("Could not continue $chat after the update: $reason") }
     if app.is_closing() { return }
-    app.restarts.with({ mut state => { state.waiting = [known.clone() for known in state.waiting if known.turn.said("sessionId") != chat] } })
-    forget_paused(app, chat)
+    let finished = app.restarts.with({ mut state => state.finish(chat, ticket) })
+    if !finished { return }
+    persist_pauses(app)
+    tell_change(app)
     server.prompts.drain_later(app, chat)
 }
 
-priv fn take_due(app: server.app.App) -> Vec<server.values.Value> needs { std.sys.Clock } {
+priv fn take_due(app: server.app.App) -> Vec<server.values.Value> needs { std.sys.Clock, std.sys.Random } {
     let now = server.text.now_ms()
     app.restarts.with({ mut state =>
         let due: Vec<server.values.Value> = []
-        for known in mut state.waiting {
-            if known.has_started || known.due_ms > now { continue }
-            known.has_started = true
-            due.push(known.turn.clone())
+        for pause in mut state.paused {
+            if pause.dispatch(now) is .Some(job) { due.push(job.clone()) }
         }
         due
     })

@@ -1,0 +1,31 @@
+namespace server.restarts
+
+test "cancel before worker claim removes the dispatch and protects a new pause" {
+    let board = Board.new()
+    defer Board.release(move board)
+    board.with({ mut state =>
+        let turn = server.values.object().with_text("sessionId", "chat")
+        state.paused.push(.Dispatched { turn: turn.clone(), ticket: "before" })
+        assert state.cancel("chat")
+        assert state.claim("chat", "before") is .None
+        state.paused.push(.Dispatched { turn: turn.clone(), ticket: "after" })
+        assert state.claim("chat", "before") is .None
+        assert state.claim("chat", "after") is .Some(_)
+        assert state.cancel("chat")
+        assert !state.finish("chat", "before")
+        assert state.finish("chat", "after")
+        assert state.paused.len() == 0
+    })
+}
+
+test "a rejected dispatch can be retried and an old worker cannot finish a replacement" {
+    let turn = server.values.object().with_text("sessionId", "chat")
+    let pause = Pause.Dispatched { turn: turn.clone(), ticket: "first" }
+    pause.retry("other", 20.0)
+    assert pause is .Dispatched { .. }
+    pause.retry("first", 21.0)
+    assert pause is .Scheduled { .. }
+    assert pause.claim("first") is .None
+    let running = Pause.Running { turn: turn.clone(), ticket: "old" }
+    assert !running.updated(turn).owns("old")
+}

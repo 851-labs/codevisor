@@ -9,7 +9,10 @@ pub fn App.later(app: App, duty: Duty, about: server.values.Value) needs { AppHo
     app.crew.keep(std.sys.Thread.spawn<Errand, ()>(move errand, std.sys.Thread.Options {}, |move errand| {
         errand.run()
         Errand.end(move errand)
-    }), { move errand => Errand.end(move errand) })
+    }), { move errand =>
+        if errand.duty == .ContinueAfterUpdate { server.restarts.dispatch_refused(errand.app, errand.about) }
+        Errand.end(move errand)
+    })
 }
 
 priv fn Errand.end(move errand: Errand) needs { AppHost } {

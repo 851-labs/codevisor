@@ -1,0 +1,122 @@
+namespace server.restarts
+
+enum Pause {
+    Saved { turn: server.values.Value },
+    Scheduled { turn: server.values.Value, due_ms: f64 },
+    Dispatched { turn: server.values.Value, ticket: str },
+    Running { turn: server.values.Value, ticket: str },
+    Detached { chat: str, ticket: str },
+}
+
+fn Pause.chat(pause: Pause) -> str {
+    match pause {
+        .Saved { turn } | .Scheduled { turn, .. } | .Dispatched { turn, .. } | .Running { turn, .. } => turn.said("sessionId"),
+        .Detached { chat, .. } => chat.clone(),
+    }
+}
+
+fn Pause.saved(pause: Pause) -> Option<server.values.Value> {
+    match pause {
+        .Saved { turn } | .Scheduled { turn, .. } | .Dispatched { turn, .. } | .Running { turn, .. } => .Some(turn.clone()),
+        .Detached { .. } => .None,
+    }
+}
+
+fn Pause.updated(pause: Pause, turn: server.values.Value) -> Pause {
+    match pause {
+        .Scheduled { due_ms, .. } => .Scheduled { turn: turn.clone(), due_ms },
+        .Dispatched { ticket, .. } => .Dispatched { turn: turn.clone(), ticket: ticket.clone() },
+        .Saved { .. } | .Running { .. } | .Detached { .. } => .Saved { turn: turn.clone() },
+    }
+}
+
+fn Pause.explain(mut pause: Pause, reason: server.values.Value) {
+    let turn = pause.saved() ?? return
+    let explained = turn.with("move", reason.clone())
+    if pause is .Running { ticket, .. } {
+        pause = .Running { turn: explained, ticket: ticket.clone() }
+    } else { pause = pause.updated(explained) }
+}
+
+fn Pause.schedule(mut pause: Pause, due_ms: f64) -> bool {
+    let .Saved { turn } = pause else { return false }
+    pause = .Scheduled { turn: turn.clone(), due_ms }
+    true
+}
+
+fn Pause.dispatch(mut pause: Pause, now: f64) -> Option<server.values.Value> needs { std.sys.Random } {
+    let .Scheduled { turn, due_ms } = pause else { return .None }
+    if due_ms > now { return .None }
+    let ticket = server.db.new_id()
+    let job = server.values.object().with_text("sessionId", turn.said("sessionId")).with_text("ticket", ticket)
+    pause = .Dispatched { turn: turn.clone(), ticket }
+    .Some(job)
+}
+
+fn Pause.claim(mut pause: Pause, expected: str) -> Option<server.values.Value> {
+    let .Dispatched { turn, ticket } = pause else { return .None }
+    if ticket != expected { return .None }
+    let claimed = turn.clone()
+    pause = .Running { turn: turn.clone(), ticket: ticket.clone() }
+    .Some(claimed)
+}
+
+fn Pause.after_cancel(pause: Pause) -> Option<Pause> {
+    match pause {
+        .Running { ticket, .. } => .Some(.Detached { chat: pause.chat(), ticket: ticket.clone() }),
+        .Detached { .. } => .Some(pause.clone()),
+        .Saved { .. } | .Scheduled { .. } | .Dispatched { .. } => .None,
+    }
+}
+
+fn Pause.owns(pause: Pause, expected: str) -> bool {
+    match pause {
+        .Running { ticket, .. } | .Detached { ticket, .. } => ticket == expected,
+        .Saved { .. } | .Scheduled { .. } | .Dispatched { .. } => false,
+    }
+}
+
+fn Pause.pending(pause: Pause) -> bool {
+    match pause {
+        .Scheduled { .. } | .Dispatched { .. } => true,
+        .Saved { .. } | .Running { .. } | .Detached { .. } => false,
+    }
+}
+
+fn State.claim(mut state: State, chat: str, ticket: str) -> Option<server.values.Value> {
+    for pause in mut state.paused { if pause.chat() == chat { return pause.claim(ticket) } }
+    .None
+}
+
+fn State.cancel(mut state: State, chat: str) -> bool {
+    let next: Vec<Pause> = []
+    let changed = false
+    for pause in state.paused {
+        if pause.chat() != chat { next.push(pause.clone())
+            continue
+        }
+        if pause.saved() is .Some(_) { changed = true }
+        if pause.after_cancel() is .Some(rest) { next.push(rest.clone()) }
+    }
+    state.paused = move next
+    changed
+}
+
+fn State.finish(mut state: State, chat: str, ticket: str) -> bool {
+    let before = state.paused.len()
+    state.paused = [pause.clone() for pause in state.paused if pause.chat() != chat || !pause.owns(ticket)]
+    state.paused.len() != before
+}
+
+fn Pause.retry(mut pause: Pause, expected: str, now: f64) {
+    let .Dispatched { turn, ticket } = pause else { return }
+    if ticket == expected { pause = .Scheduled { turn: turn.clone(), due_ms: now } }
+}
+
+pub fn dispatch_refused(app: server.app.App, job: server.values.Value) needs { std.sys.Clock } {
+    app.restarts.with({ mut state =>
+        for pause in mut state.paused {
+            if pause.chat() == job.said("sessionId") { pause.retry(job.said("ticket"), server.text.now_ms()) }
+        }
+    })
+}
