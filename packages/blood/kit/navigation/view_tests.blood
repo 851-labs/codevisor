@@ -579,7 +579,9 @@ test "a colored status and its secondary details share a single selectable row" 
         height: 42.0, subtitle: "Needs Input · docs · branch", subtitle_prefix: .Some(("Needs Input", .Orange))
         ..Item.new("review", "Review documents", .Doc)
     }
-    let d = desk(listed([row], ""))
+    let list = listed([row], "")
+    list.subtitle_style = .CaptionStrong
+    let d = desk(move list)
     d.click_at(90.0, top_of(d, "review") + 30.0)
     assert d.page.list.selected() == .Some("review")
 }

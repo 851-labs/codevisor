@@ -6,7 +6,7 @@ priv const NEW_CHAT_ROW: str = "new-chat"
 /// A row with the name of the project under its title.
 const TWO_LINES: f32 = 42.0
 const LIST_TOP: f32 = kit.TOOLBAR_HEIGHT + 9.0
-priv const WORKSPACE_INDENTATION: f32 = 8.0
+priv const WORKSPACE_INDENTATION: f32 = 7.0
 
 fn Selection.row_id(s: Selection) -> str {
     match s {
@@ -69,6 +69,7 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
             if !children.contains(key) {
                 let row = kit.navigation.Item.new(key, w.project, client.icons.Icon.Project.symbol())
                 row.role = .Group
+                row.indentation = -1.0
                 row.is_expanded = .Some(!s.folded.contains(group))
                 headings.push(move row)
             }
@@ -164,6 +165,7 @@ priv fn machine_row(m: client.workspaces.Machine, is_folded: bool) -> kit.naviga
         Group.Machine(m.id.clone()).id(), m.name, client.icons.for_machine(m.kind).symbol()
     )
     row.role = .Group
+    row.indentation = -1.0
     row.is_expanded = .Some(!is_folded)
     if m.reach is .Online { add_chat(mut row) }
     if m.reach is .Offline { reason } {
