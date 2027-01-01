@@ -39,6 +39,16 @@ struct ScreenAdmissionTests {
     #expect(try await stream.receive() == nil)
   }
 
+  @Test func unnamedSimulatorDisplaysPreferTheMainFramebufferRegardlessOfPortOrder() {
+    let auxiliary = SimulatorRuntime.Screen(descriptor: NSObject(), screenID: 2, name: "primary", type: 1)
+    let main = SimulatorRuntime.Screen(descriptor: NSObject(), screenID: 1, name: "primary", type: 0)
+    let cover = SimulatorRuntime.Screen(descriptor: NSObject(), screenID: 3, name: "cover", type: 1)
+    for ports in [[auxiliary, main, cover], [main, auxiliary, cover]] {
+      #expect(SimulatorLiveDevice.screen(named: "primary", in: ports)?.screenID == 1)
+      #expect(SimulatorLiveDevice.screen(named: "cover", in: ports)?.screenID == 3)
+    }
+  }
+
   @Test func simulatorScreenPropertiesCanOmitOptionalSelectors() {
     let properties = NSObject()
     #expect(SimulatorRuntime.object(properties, "deviceName") == nil)

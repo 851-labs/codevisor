@@ -20,13 +20,20 @@ final class SimulatorLiveDevice: SimulatorStreamDevice {
 
   var screenSize: CGSize? { capture?.size }
 
+  nonisolated static func screen(named name: String, in screens: [SimulatorRuntime.Screen]) -> SimulatorRuntime.Screen?
+  {
+    let matching = screens.filter { $0.name == name }
+    return matching.first { $0.type == 0 } ?? matching.first ?? screens.first { $0.type == 0 } ?? screens.first
+  }
+
   func startCapturing() throws {
     guard capture == nil else { return }
 
     let wanted = control.displayName
     let screens = try SimulatorRuntime.screens(SimulatorRuntime.device(udid: control.udid))
-    let screen = screens.first { $0.name == wanted } ?? screens.first { $0.type == 0 } ?? screens.first
-    guard let screen else { throw SimulatorRuntime.Failure("The simulator has no screen to show.") }
+    guard let screen = Self.screen(named: wanted, in: screens) else {
+      throw SimulatorRuntime.Failure("The simulator has no screen to show.")
+    }
 
     let capture = SimulatorScreenCapture(screen: screen)
     self.capture = capture
