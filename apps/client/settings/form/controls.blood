@@ -20,9 +20,17 @@ fn State.draw_control<M: std.Clone + std.Storable>(
                 .Send(msg.clone(), .Switch(on))
             }
         }
-        .Choice { options, selected, .. } => {
+        .Choice { options, selected, picker, .. } => {
             let value = selected.clone()
             for o in options { if o.id == selected { value = o.title.clone() } }
+            if picker is .Search(_) {
+                let w = std.num.min(widest, std.f32.ceil(v.measure_text(value, p.font(.Body))) + 38.0)
+                let look = kit.ComboButton { label: r.title.clone(), w, state }
+                let closed = kit.ComboBox.new()
+                let box = if s.picker is .Open(id, active) && id == r.id { active } else { closed }
+                kit.combo_button(mut v, key, box, search_menu(r), look, p) { move m => .Picker(r.id.clone(), move m) }
+                return
+            }
             let look = kit.PopUpButton { is_borderless: true, state }
             look.w = std.num.min(kit.pop_up_button_width(mut v, value, look, p.metrics), widest)
             kit.pop_up_button(mut v, key, r.title, value, look, p, .OpenMenu(r.id.clone()))
@@ -114,7 +122,9 @@ fn State.draw_button<M: std.Clone + std.Storable>(
     s: State, key: str, b: client.settings.rows.Button<M>, is_enabled: bool, p: kit.Palette, mut v: ui.View<Msg<M>>
 ) {
     let state = kit.ControlState { is_enabled: is_enabled && b.is_enabled }
-    let role: kit.ButtonRole = match b.kind { .Plain => .Plain, .Primary => .Primary, .Destructive => .Destructive }
+    let role: kit.ButtonRole = match b.kind {
+        .Plain => .Plain, .Primary => .Primary, .Destructive => .Destructive
+    }
     let send: Msg<M> = .Send(b.msg.clone(), .Press)
     let .Some(icon) = b.icon else {
         kit.button(mut v, key, b.title, kit.Button { role, state }, p, move send)

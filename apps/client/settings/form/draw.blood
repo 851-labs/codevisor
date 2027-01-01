@@ -117,7 +117,7 @@ priv fn State.draw_section<M: std.Clone + std.Storable>(
         }
     }
     if section.buttons.is_empty() { return }
-    let pad = ui.Insets { top: kit.SPACE_M }
+    let pad = section.button_pad
     v.row("buttons", ui.Box { justify: .End, gap: kit.SPACE_S, pad }) { mut v =>
         for k in 0..section.buttons.len() { s.draw_button("button $k", section.buttons[k], !is_off, p, mut v) }
     }

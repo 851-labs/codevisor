@@ -2,7 +2,7 @@ namespace client.settings.pages
 
 fn branch_key(remote: str, branch: str) -> str { "${remote.len()}:$remote$branch" }
 
-fn branch_settings(p: api.Project, branches: Branches, view_mode: BranchView, online: bool)
+fn branch_settings(p: api.Project, branches: Branches, online: bool)
     -> client.settings.rows.Section<Msg> {
     let current = p.worktree_base.clone() ?? api.ProjectWorktreeBase { remote: "origin", branch: "main" }
     let base = "${current.remote}/${current.branch}"
@@ -25,34 +25,24 @@ fn branch_settings(p: api.Project, branches: Branches, view_mode: BranchView, on
             for b in all {
                 let name = "${b.remote}/${b.branch}"
                 let option = client.settings.rows.Choice.new(branch_key(b.remote, b.branch), name)
-                if b.is_default { option.section = "Default" }
-                else { option.section = "Remote branches" }
+                if b.is_default { option.menu_detail = "Default" }
                 options.push(move option)
             }
-            if !options.any({ o => o.id == selected }) {
-                extra.push(project_row("unavailable", "$base is unavailable", []))
-            }
-            if view_mode is .Search(query) {
-                extra.push(client.settings.rows.Row.field("query", "Search branches", query, Msg.Project(.Search)))
-                let count = extra.len()
-                for o in options {
-                    if !std.text.lower(o.title).contains(std.text.lower(query)) { continue }
-                    let id = "branch-${o.id}"
-                    if o.id == selected {
-                        extra.push(client.settings.rows.Row.value(id, o.title, "Selected"))
-                    } else { extra.push(project_row(id, o.title, [action("Use Branch", .Picked(o.id.clone()))])) }
-                }
-                if extra.len() == count { extra.push(project_row("no-results", "No matching branches", [])) }
-            } else if !all.is_empty() { more.push(action("Search Branches…", .Filter(""))) }
         }
     }
-    if !options.any({ o => o.id == selected }) { options.push(client.settings.rows.Choice.new(selected, base)) }
+    if !options.any({ o => o.id == selected }) {
+        let missing = client.settings.rows.Choice.new(selected, base)
+        if branches is .Ready(_) { missing.menu_detail = "Unavailable" }
+        options.push(move missing)
+    }
     if p.worktree_base is .Some(_) { more.push(action("Use Default", .Base(.None))) }
     if branches is .Ready(_) | .Failed(_) { more.push(action("Reload Branches", .Reload)) }
     if p.default_run_location is .Some(.NewWorktree) {
         more.push(action("Use Project Folder by Default", .Run(.ProjectDirectory)))
     } else { more.push(action("Use New Worktree by Default", .Run(.NewWorktree))) }
-    choices.rows.push(row("base", "Base branch", .Choice { options, selected, msg: .Project(.PickBranch), more }))
+    choices.rows.push(row("base", "Base branch", .Choice {
+        options, selected, msg: .Project(.PickBranch), more, picker: .Search("Remote branches")
+    }))
     choices.rows.append_move(move extra)
     choices
 }

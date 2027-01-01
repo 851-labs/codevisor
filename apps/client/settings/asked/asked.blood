@@ -99,7 +99,7 @@ priv fn Answers.row<M: std.Clone + std.Storable>(a: Answers, f: Field, move msg:
         .Switch => .Switch { is_on: value == "true", msg }
         .Choice(options) => .Choice {
             options: [client.settings.rows.Choice.new(o.id, o.title).about(o.about) for o in options]
-            selected: value, msg, more: []
+            selected: value, msg, more: [], picker: .PopUp
         }
     }
     let about = f.about.clone()

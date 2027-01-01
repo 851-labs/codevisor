@@ -1,0 +1,56 @@
+namespace client.settings.form
+
+enum Picker { Closed, Open(str, kit.ComboBox) }
+
+fn search_menu<M>(r: client.settings.rows.Row<M>) -> kit.ComboMenu {
+    let .Choice { options, selected, more, .. } = r.control else { return kit.ComboMenu { options: [] } }
+    let menu = kit.ComboMenu { options: [], selected: "value-$selected" }
+    for o in options {
+        menu.options.push(kit.ComboOption {
+            id: "value-${o.id}", title: o.title.clone(), detail: o.menu_detail.clone(), section: o.section.clone()
+        })
+    }
+    for b in more {
+        if !b.is_enabled { continue }
+        menu.options.push(kit.ComboOption { id: "action-${b.title}", title: b.title.clone(), section: "Actions" })
+    }
+    menu
+}
+
+fn State.on_picker<M: std.Clone + std.Storable>(
+    mut s: State, id: str, move m: kit.ComboMsg, page: client.settings.rows.Page<M>, mut c: ui.Cmds<Msg<M>>
+) -> Option<Out<M>> {
+    let row = page.row(id)?
+    let previous = std.mem.replace(mut s.picker, .Closed)
+    let box = if move previous is .Open(active, open) && active == id { move open } else { kit.ComboBox.new() }
+    let picked = box.on(move m, search_menu(row), mut c)
+    if box.is_open() { s.picker = .Open(id.clone(), move box) }
+    let pick = picked?
+    chosen(row, pick.id)
+}
+
+priv fn chosen<M: std.Clone + std.Storable>(row: client.settings.rows.Row<M>, id: str) -> Option<Out<M>> {
+    if row.is_off() { return .None }
+    let .Choice { msg, options, more, .. } = row.control else { return .None }
+    for o in options {
+        if id == "value-${o.id}" { return .Some(.Sent(msg.clone(), .Choice(o.id.clone()))) }
+    }
+    for b in more {
+        if b.is_enabled && id == "action-${b.title}" {
+            let send = b.msg.clone()
+            return .Some(.Sent(move send, .Press))
+        }
+    }
+    .None
+}
+
+/// Above the form's scroll view, so a long menu can use the whole window.
+pub fn State.draw_picker<M: std.Clone + std.Storable>(
+    s: State, page: client.settings.rows.Page<M>, p: kit.Palette, mut v: ui.View<Msg<M>>
+) {
+    let .Open(id, box) = s.picker else { return }
+    let r = page.row(id) ?? return
+    let .Choice { picker: .Search(prompt), .. } = r.control else { return }
+    let style = kit.ComboMenuStyle { prompt: prompt.clone(), max_w: 420.0 }
+    kit.combo_menu(mut v, "choices", box, search_menu(r), style, p) { move m => .Picker(id.clone(), move m) }
+}

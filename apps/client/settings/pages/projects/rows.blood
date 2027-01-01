@@ -94,7 +94,7 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
             group.buttons = [action("Cancel", .Cancel), move button]
             sections.push(move group)
         }
-        .Detail(group, branches, query) => {
+        .Detail(group, branches) => {
             let copies: Vec<client.settings.rows.Row<Msg>> = []
             let buttons: Vec<client.settings.rows.Button<Msg>> = []
             let info = section("", [])
@@ -125,7 +125,7 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
                     let p = h.items().find({ p => project_group(p) == group && project_git(p) }) ?? continue
                     let online = s.hosts.any({ host => project_online(k.machines, host.machine)
                         && host.items().any({ item => project_group(item) == group && project_git(item) }) })
-                    let settings = branch_settings(p, branches, query, online)
+                    let settings = branch_settings(p, branches, online)
                     if s.hosts.any({ host => host.busy() }) { settings.off_reason = "Saving changes…" }
                     info.rows.append_move(move settings.rows)
                     info.note = move settings.note
@@ -137,11 +137,14 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
                     for i in 0..copies.len() { buttons[i].title = "Delete from ${copies[i].title}…" }
                 }
                 let places = section(if copies.len() > 1 { "Machines" } else { "Location" }, move copies)
+                places.button_pad = ui.Insets { top: kit.SPACE_S, right: 10.0 }
                 places.buttons = move buttons
                 sections.push(move places)
             }
         }
     }
     if !notices.is_empty() { sections.push(section("Machines", move notices)) }
-    page_of(move sections)
+    let page = page_of(move sections)
+    if screen is .Detail(_, _) { page.row_height = .Some(40.0) }
+    page
 }

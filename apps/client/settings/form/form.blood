@@ -5,6 +5,7 @@ pub enum Msg<M> {
     /// A control was used.
     Send(M, client.settings.rows.Given)
     /// The menu of a choice, by the id of its row.
+    Picker(str, kit.ComboMsg)
     OpenMenu(str)
     /// The text of a field, by its row.
     Type(str, str), TypeLines(str, ui.AreaMsg), TypeSecret(str, kit.SecretMsg)
@@ -61,6 +62,7 @@ pub struct State {
     priv grouped: Vec<(str, kit.SecretState)> = []
     /// A single field that submits on Enter.
     priv secret: Option<(str, kit.SecretState)> = .None
+    priv picker: Picker = .Closed
     priv shortcuts: kit.ShortcutListState
     priv tooltips: kit.TooltipState
     priv arrival: Arrival = .Settled
@@ -96,6 +98,9 @@ pub fn State.unsaved<M: std.Clone + std.Storable>(s: State, page: client.setting
 /// Call it after everything that may have changed the page. A text that was sent stays in its field while its row is
 /// `.Saving` or `.Failed`. Once the row is `.Ready`, the value of the page counts.
 pub fn State.follow<M>(mut s: State, page: client.settings.rows.Page<M>) {
+    if s.picker is .Open(id, _) {
+        if !(page.row(id) is .Some(row) && row.control is .Choice { picker: .Search(_), .. }) { s.picker = .Closed }
+    }
     s.drafts.retain { d =>
         let .Some(r) = page.row(d.row) else { return false }
         d.stage is .Typing || !(r.state is .Ready)
@@ -118,6 +123,7 @@ pub fn State.on<M: std.Clone + std.Storable>(
 ) -> Option<Out<M>> {
     match move m {
         .Send(msg, given) => return .Some(.Sent(move msg, move given))
+        .Picker(id, m) => return s.on_picker(id, move m, page, mut cmds)
         .OpenMenu(id) => if page.row(id) is .Some(r) { open_menu(r, mut cmds) }
         .Type(id, text) => s.draft(id, text)
         .TypeLines(id, m) => if s.editors.find_index({ e => e.0 == id }) is .Some(i) {
@@ -228,7 +234,7 @@ priv fn field_value<M>(r: client.settings.rows.Row<M>) -> Option<str> {
 }
 /// The menu of a choice: its options by section, and under them what else there is to do.
 priv fn open_menu<M: std.Clone + std.Storable>(r: client.settings.rows.Row<M>, mut cmds: ui.Cmds<Msg<M>>) {
-    let .Choice { options, selected, msg, more } = r.control else { return }
+    let .Choice { options, selected, msg, more, .. } = r.control else { return }
     let menu = ui.Menu.new<Msg<M>>()
     let section = ""
     for o in options {

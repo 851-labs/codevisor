@@ -33,6 +33,9 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             }
             v.describe_name("Page")
         }
+        v.scope("picker", { (move m: form.Msg<pages.Msg>) -> Msg => .Form(move m) }) { mut v =>
+            s.form.draw_picker(s.page, p, mut v)
+        }
         s.sandbox.draw_sheet(s.form, s.page, p, mut v)
         s.skill.draw_sheet(s.form, s.page, p, mut v)
         kit.tooltip_layer(mut v, s.tooltips, p) { move m => .Tooltip(move m) }

@@ -8,7 +8,7 @@ pub fn Row.switch<M>(id: str, title: str, is_on: bool, move msg: M) -> Row<M> {
     Row.new(id, title, .Switch { is_on, msg })
 }
 pub fn Row.choice<M>(id: str, title: str, move options: Vec<Choice>, selected: str, move msg: M) -> Row<M> {
-    Row.new(id, title, .Choice { options, selected: selected.clone(), msg, more: [] })
+    Row.new(id, title, .Choice { options, selected: selected.clone(), msg, more: [], picker: .PopUp })
 }
 pub fn Row.button<M>(id: str, title: str, move button: Button<M>) -> Row<M> {
     Row.new(id, title, .Buttons { status: .Quiet, buttons: [button] })
@@ -92,10 +92,10 @@ priv fn map_button<A, B>(move b: Button<A>, wrap: (move A) -> B) -> Button<B> {
     Button { title, msg: wrap(move msg), kind, icon, opens_menu, is_enabled }
 }
 priv fn map_section<A, B>(move s: Section<A>, wrap: (move A) -> B) -> Section<B> {
-    let Section { title, rows, scope, note, buttons, off_reason } = move s
+    let Section { title, rows, scope, note, buttons, button_pad, off_reason } = move s
     Section {
         title, rows: [map_row(move r, wrap) for r in move rows], scope, note
-        buttons: [map_button(move b, wrap) for b in move buttons], off_reason
+        buttons: [map_button(move b, wrap) for b in move buttons], button_pad, off_reason
     }
 }
 priv fn map_row<A, B>(move r: Row<A>, wrap: (move A) -> B) -> Row<B> {
@@ -113,8 +113,8 @@ priv fn map_row<A, B>(move r: Row<A>, wrap: (move A) -> B) -> Row<B> {
 priv fn map_control<A, B>(move c: Control<A>, wrap: (move A) -> B) -> Control<B> {
     match move c {
         .Switch { is_on, msg } => .Switch { is_on, msg: wrap(move msg) }
-        .Choice { options, selected, msg, more } => .Choice {
-            options, selected, msg: wrap(move msg), more: [map_button(move b, wrap) for b in move more]
+        .Choice { options, selected, msg, more, picker } => .Choice {
+            options, selected, picker, msg: wrap(move msg), more: [map_button(move b, wrap) for b in move more]
         }
         .Pictures { options, selected, msg } => .Pictures { options, selected, msg: wrap(move msg) }
         .Buttons { status, buttons } => .Buttons { status, buttons: [map_button(move b, wrap) for b in move buttons] }
