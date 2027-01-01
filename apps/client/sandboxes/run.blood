@@ -1,0 +1,113 @@
+namespace client.sandboxes
+
+/// Only an unclaimed preparation can be replaced when a picker changes.
+pub enum Intent { Open, Send(str), Stage(Target), Claim(str) }
+pub enum Run {
+    Idle
+    Preparing(Target, core.RequestId, Stage)
+    Staged(Target, str)
+    Claiming(core.RequestId, Stage, str)
+    Starting(core.RequestId, Stage)
+    Interrupted(str, Problem, Intent)
+    Ready(str, Workspace)
+    Paused(str)
+    Resuming(core.RequestId, Stage, Intent)
+}
+pub enum Msg {
+    Prepare(Target), Cancel, Send(Target, str), Wake, Retry, Event(Event)
+}
+pub enum Out { Open(Workspace), Deliver(str), ChooseProfile, Restore(str) }
+pub struct State {
+    pub run: Run = .Idle
+    pub log: Log = Log.new()
+}
+pub fn State.new() -> State { State {} }
+pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> needs { Sandboxes } {
+    match move msg {
+        .Prepare(target) => {
+            if s.run is .Preparing(old, _, _) | .Staged(old, _) && old == target { return .None }
+            if !s.abandon() { return .None }
+            let id = Sandboxes.ask(.Prepare(target.clone()))
+            s.run = .Preparing(move target, id, .Availability)
+        }
+        .Cancel => { let _ = s.abandon() }
+        .Wake => if s.run is .Paused(box) {
+            s.run = .Resuming(Sandboxes.ask(.Wake(box.clone())), .Connect, .Open)
+        }
+        .Send(target, text) => {
+            if s.run is .Paused(box) {
+                s.run = .Resuming(Sandboxes.ask(.Wake(box.clone())), .Connect, .Send(move text))
+            } else if s.run is .Ready(_, _) { return .Some(.Deliver(move text)) }
+            else if s.run is .Staged(old, box) && old == target {
+                s.run = .Starting(Sandboxes.ask(.Claim(box.clone(), move text)), .Claim)
+            } else if s.run is .Preparing(old, request, stage) && old == target {
+                s.run = .Claiming(request, stage, move text)
+            } else if s.abandon() {
+                s.run = .Starting(Sandboxes.ask(.Start(move target, move text)), .Availability)
+            }
+        }
+        .Retry => if s.run is .Interrupted(box, problem, intent) {
+            let request: Request = match problem.recovery() {
+                .ChangeProfile => { s.run = .Idle; return .Some(.ChooseProfile) }
+                .Restore => return .Some(.Restore(box.clone()))
+                .RetrySetup => .Resume(box.clone())
+                .CheckStatus => .Status(box.clone())
+                .Reconnect => .Reconnect(box.clone())
+            }
+            s.run = .Resuming(Sandboxes.ask(request), .Connect, intent.clone())
+        }
+        .Event(e) => return s.hear(move e)
+    }
+    .None
+}
+priv fn State.abandon(mut s: State) -> bool needs { Sandboxes } {
+    match s.run {
+        .Preparing(_, id, _) => { let _ = Sandboxes.ask(.Cancel(id)) }
+        .Staged(_, box) => { let _ = Sandboxes.ask(.Abandon(box.clone())) }
+        .Idle => {}
+        _ => return false
+    }
+    s.run = .Idle
+    s.log = Log.new()
+    true
+}
+priv fn State.hear(mut s: State, move e: Event) -> Option<Out> needs { Sandboxes } {
+    let id = match s.run {
+        .Preparing(_, id, _) | .Claiming(id, _, _) | .Starting(id, _) | .Resuming(id, _, _) => id
+        _ => return .None
+    }
+    if id != e.id { return .None }
+    match move e.change {
+        .Progress(_, stage, line) => {
+            s.log.append(move line)
+            if s.run is .Preparing(target, _, _) { s.run = .Preparing(target.clone(), id, stage) }
+            else if s.run is .Claiming(_, _, text) { s.run = .Claiming(id, stage, text.clone()) }
+            else if s.run is .Starting(_, _) { s.run = .Starting(id, stage) }
+            else if s.run is .Resuming(_, _, intent) { s.run = .Resuming(id, stage, intent.clone()) }
+        }
+        .Prepared(box) => {
+            if s.run is .Preparing(target, _, _) | .Resuming(_, _, .Stage(target)) { s.run = .Staged(target.clone(), move box) }
+            else if s.run is .Claiming(_, _, text) | .Resuming(_, _, .Claim(text)) {
+                s.run = .Starting(Sandboxes.ask(.Claim(move box, text.clone())), .Claim)
+            }
+        }
+        .Ready(box, space) => {
+            let out: Out = if s.run is .Resuming(_, _, .Send(text)) { .Deliver(text.clone()) }
+                else { .Open(space.clone()) }
+            s.run = .Ready(move box, move space)
+            return .Some(move out)
+        }
+        .Paused(box) => s.run = .Paused(move box)
+        .Failed(box, problem) => {
+            let intent: Intent = match s.run {
+                .Preparing(target, _, _) => .Stage(target.clone())
+                .Claiming(_, _, text) => .Claim(text.clone())
+                .Resuming(_, _, intent) => intent.clone()
+                _ => .Open
+            }
+            s.run = .Interrupted(move box, problem, move intent)
+        }
+        _ => {}
+    }
+    .None
+}

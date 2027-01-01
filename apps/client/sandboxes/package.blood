@@ -1,0 +1,6 @@
+/// Words: preparing a sandbox, following setup and recovering a saved chat.
+Package {
+    name: "client.sandboxes"
+    caps: []
+    deps: [Dep { name: "core" }, Dep { name: "api" }]
+}

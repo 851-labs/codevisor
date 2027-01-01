@@ -1,0 +1,21 @@
+namespace client.sandboxes
+
+/// Once full, overwrite the oldest line without shifting the other 1,999 on each append.
+priv const LIMIT: u64 = 2000
+pub struct Log { priv lines: Vec<str> = [], priv first: u64 = 0 }
+pub fn Log.new() -> Log { Log {} }
+pub fn Log.len(log: Log) -> u64 { log.lines.len() }
+pub fn Log.line(log: Log, index: u64) -> view str { log.lines[(log.first + index) % LIMIT] }
+pub fn Log.append(mut log: Log, move line: str) {
+    if log.lines.len() < LIMIT { log.lines.push(move line); return }
+    log.lines[log.first] = move line
+    log.first = (log.first + 1) % LIMIT
+}
+
+test "setup keeps the last two thousand lines in order across wraps" {
+    let log = Log.new()
+    for i in 0..4017 { log.append("Line $i") }
+    assert log.len() == 2000
+    assert log.line(0) == "Line 2017"
+    assert log.line(1999) == "Line 4016"
+}

@@ -1,0 +1,76 @@
+namespace client.samples
+
+priv fn target(profile: str) -> client.sandboxes.Target {
+    client.sandboxes.Target { host: "orchard", profile: profile.clone(), project: "ledger", channel: .Stable }
+}
+priv fn drain_sandbox(mut s: client.sandboxes.State) -> Vec<client.sandboxes.Out> needs { client.sandboxes.Sandboxes } {
+    let out: Vec<client.sandboxes.Out> = []
+    for e in move client.sandboxes.Sandboxes.take_events() {
+        if move s.on(.Event(move e)) is .Some(m) { out.push(move m) }
+    }
+    out
+}
+test "sending during prepare claims the same sandbox exactly once" {
+    provide { Sandboxes } {
+        let s = client.sandboxes.State.new()
+        let _ = s.on(.Prepare(target("small")))
+        let _ = s.on(.Prepare(target("small")))
+        let _ = s.on(.Send(target("small"), "Hello"))
+        let _ = s.on(.Send(target("small"), "Again"))
+        assert drain_sandbox(mut s).is_empty()
+        assert s.run is .Starting(_, .Claim)
+        assert drain_sandbox(mut s).len() == 1
+        assert s.run is .Ready(box, _) && box == "orchard-1"
+    }
+}
+test "switching release channel abandons stale preparation and ignores a late reply" {
+    provide { Sandboxes } {
+        let s = client.sandboxes.State.new()
+        let next = target("small")
+        let _ = s.on(.Prepare(next.clone()))
+        let stale = client.sandboxes.Sandboxes.take_events()
+        next.channel = .Alpha
+        let _ = s.on(.Prepare(next))
+        for e in move stale { let _ = s.on(.Event(move e)) }
+        assert s.run is .Preparing(_, _, .Availability)
+        let _ = drain_sandbox(mut s)
+        assert s.run is .Staged(t, box) && t.channel is .Alpha && box == "orchard-3"
+    }
+}
+test "a double retry after clone failure or uncertain delivery reuses the allocation" {
+    for profile in ["clone", "lost", "timeout", "stopped", "disconnected"] {
+        provide { Sandboxes } {
+            let s = client.sandboxes.State.new()
+            let _ = s.on(.Send(target(profile), "Hello"))
+            let _ = drain_sandbox(mut s)
+            assert s.run is .Interrupted(_, _, _)
+            let _ = s.on(.Retry)
+            let _ = s.on(.Retry)
+            assert drain_sandbox(mut s).len() == 1
+            assert s.run is .Ready(box, _) && box == "orchard-1"
+        }
+    }
+}
+test "capacity rejection returns to profile selection without retrying setup" {
+    provide { Sandboxes } {
+        let s = client.sandboxes.State.new()
+        let _ = s.on(.Send(target("full"), "Hello"))
+        let _ = drain_sandbox(mut s)
+        assert s.run is .Interrupted(_, .Full, _)
+        assert s.on(.Retry) is .Some(.ChooseProfile)
+        assert s.run is .Idle
+        assert drain_sandbox(mut s).is_empty()
+    }
+}
+test "a send wakes once and delivers only after reconnect" {
+    provide { Sandboxes } {
+        let s = client.sandboxes.State.new()
+        let _ = s.on(.Send(target("paused"), "First"))
+        let _ = drain_sandbox(mut s)
+        assert s.run is .Paused(_)
+        let _ = s.on(.Send(target("paused"), "Second"))
+        let _ = s.on(.Wake)
+        let out = drain_sandbox(mut s)
+        assert out.len() == 1 && out[0] is .Deliver(text) && text == "Second"
+    }
+}

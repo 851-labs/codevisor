@@ -1,0 +1,92 @@
+/// Orchard is an in-memory provider. Nothing here opens a connection.
+namespace client.samples
+
+pub layer Sandboxes: client.sandboxes.Sandboxes {
+    let store: std.sync.Mutex<Orchard> = std.sync.Mutex.new(Orchard {})
+    fn ask(request: client.sandboxes.Request) -> core.RequestId {
+        store.with { mut s =>
+            s.serial += 1
+            let id = core.RequestId.new(s.serial)
+            s.ask(id, request)
+            id
+        }
+    }
+    fn take_events() -> Vec<client.sandboxes.Event> {
+        store.with { mut s => std.mem.take(mut s.events) }
+    }
+}
+
+priv struct Orchard {
+    serial: u64 = 0
+    events: Vec<client.sandboxes.Event> = []
+    machines: Vec<Instance> = []
+}
+priv struct Instance {
+    id: str
+    request: core.RequestId
+    target: client.sandboxes.Target
+    use: Purpose
+}
+priv enum Purpose { Prepare, Chat(str), Restore(str) }
+
+priv fn Orchard.emit(mut s: Orchard, id: core.RequestId, move change: client.sandboxes.Change) {
+    s.events.push(client.sandboxes.Event { id, change: move change })
+}
+priv fn Orchard.ask(mut s: Orchard, id: core.RequestId, r: client.sandboxes.Request) {
+    match r {
+        .Prepare(target) => s.allocate(id, target, .Prepare)
+        .Start(target, text) => s.allocate(id, target, .Chat(text.clone()))
+        .Restore(saved, target) => s.allocate(id, target, .Restore(saved.clone()))
+        .Cancel(old) => {
+            s.events.retain { e => e.id != old }
+            s.machines.retain { m => m.request != old }
+        }
+        .Abandon(box) => s.machines.retain { m => m.id != box }
+        .Claim(box, _) | .Resume(box) => {
+            let i = s.machines.find_index({ m => m.id == box }) ?? {
+                s.emit(id, .Failed(box.clone(), .UnknownMachine))
+                return
+            }
+            if r is .Claim(_, prompt) { s.machines[i].use = .Chat(prompt.clone()) }
+            s.finish(id, box, s.machines[i].use.clone())
+        }
+        .Wake(box) | .Reconnect(box) | .Status(box) => {
+            if s.machines.find_index({ m => m.id == box }) is .Some(i) {
+                s.finish(id, box, s.machines[i].use.clone())
+            } else { s.emit(id, .Failed(box.clone(), .UnknownMachine)) }
+        }
+        _ => s.emit(id, .Refused("This operation isn’t available on Orchard."))
+    }
+}
+priv fn Orchard.allocate(mut s: Orchard, id: core.RequestId, target: client.sandboxes.Target, move use: Purpose) {
+    let box = "orchard-${id.number}"
+    let problem: Option<client.sandboxes.Problem> = match target.profile {
+        "full" => .Some(.Full), "offline" => .Some(.Unavailable), "host" => .Some(.NoHost)
+        "rejected" => .Some(.Rejected)
+        _ => .None
+    }
+    if problem is .Some(why) { s.emit(id, .Failed(box, why)); return }
+    s.machines.push(Instance { id: box.clone(), request: id, target: target.clone(), use: use.clone() })
+    for stage in [client.sandboxes.Stage.Create, .Boot, .Install, .Sync, .Clone] {
+        s.emit(id, .Progress(box.clone(), stage, stage.title()))
+    }
+    let failure: Option<client.sandboxes.Problem> = match target.profile {
+        "clone" => .Some(.Clone), "stopped" => .Some(.Stopped), "folder" => .Some(.MissingFolder)
+        "link" => .Some(.Link), "timeout" => .Some(.Timeout), "lost" => .Some(.LostReply)
+        "disconnected" => .Some(.NoConnection)
+        _ => .None
+    }
+    if failure is .Some(why) { s.emit(id, .Failed(box, why)); return }
+    if target.profile == "paused" { s.emit(id, .Paused(box)); return }
+    s.finish(id, box, move use)
+}
+priv fn Orchard.finish(mut s: Orchard, id: core.RequestId, box: str, move use: Purpose) {
+    if use is .Prepare { s.emit(id, .Prepared(box.clone())); return }
+    for stage in [client.sandboxes.Stage.Harness, .Join, .Verify, .Claim, .Connect] {
+        s.emit(id, .Progress(box.clone(), stage, stage.title()))
+    }
+    if use is .Restore(_) { s.emit(id, .Progress(box.clone(), .CatchUp, "Restoring messages…")) }
+    s.emit(id, .Ready(box.clone(), client.sandboxes.Workspace {
+        machine: box.clone(), workspace: "workspace-$box", chat: "chat-$box"
+    }))
+}
