@@ -1,0 +1,35 @@
+namespace client.shell
+
+/// Text can be a command. Each file must stay one literal argument in the shell.
+fn dropped(items: Vec<ui.Parcel>) -> Option<str> {
+    if items.is_empty() { return .None }
+    let text = ""
+    for item in items {
+        if !(item.state is .Ready) { return .None }
+        if item.kind is .Words {
+            if items.len() != 1 { return .None }
+            if !item.source.starts_with("https://") && !item.source.starts_with("http://") {
+                return .Some(item.source.clone())
+            }
+        } else if !item.source.starts_with("file:/") { return .None }
+        if !text.is_empty() { text.push(" ") }
+        let path = if item.kind is .Words { item.source.clone() } else { item.source[5..].clone() }
+        text.push("'")
+        text.push(path.replace("'", "'\\''"))
+        text.push("'")
+    }
+    .Some(move text)
+}
+
+test "drops quote files separately and a multiline command waits for permission" {
+    let a = ui.Parcel { kind: .Text, source: "file:/orchard/a b" }
+    let b = ui.Parcel { kind: .Folder, source: "file:/orchard/c'd" }
+    assert dropped([a, b]) == .Some("'/orchard/a b' '/orchard/c'\\''d'")
+    let s = State.new()
+    let cmds = ui.Cmds.new<Msg>()
+    s.connection = .Live(Session { id: "sample", sequence: 0, next: 1 })
+    s.on(.Drop([ui.Parcel { kind: .Words, source: "pwd\ndate" }]), mut cmds)
+    assert s.prompt is .Paste(_)
+    s.on(.Cancel, mut cmds)
+    assert s.connection is .Live(v) && v.pending.is_empty()
+}

@@ -2,12 +2,7 @@
 
 ## Left
 
-- [ ] (L) Reopen a workspace or switch clients and get the same running shell, directory, scroll position, output and grid. Closing a window should detach, closing the terminal should end it, and an archived terminal must stay ended.
-- [ ] (M) Keep typing in the right shell when I move a split, resize, hide a tab or come back. Tell the machine which pane is visible and focused and restore the size after reconnecting.
 - [ ] (M) Start a terminal from setup or a task in the intended folder. Show when it is waiting for the shell, run the requested command once after the first output and let me retry startup. waits for client-inspector
-- [ ] (L) Interrupt a real session mid-command and resume at the right output line. Keep my typing through a short interruption and never repeat a command, terminal reply or clipboard request during replay.
-- [ ] (M) Detect a stalled connection even when the shell is quiet. Check every five seconds, show when I am reconnecting and ask before starting a replacement shell.
-- [ ] (M) Keep typing and scrolling responsive during a large build. Keep memory use bounded and show each keystroke only once.
 - [ ] (M) Work in full-screen tools over a real connection with wide text, emoji, composed input, mouse selection, scrolling and special keys. Keep pane shortcuts ahead of shell keys and ⌘K scoped to the focused shell.
 - [ ] (M) Drop supported files or text into a shell. Confirm unsafe pastes and clipboard access, and cancel without sending anything.
 - [ ] (S) Use Copy, Paste, Select All, Reset, Read-only and Restart from the menu in a live split. See the exit code or error, then restart or close and reopen a failed shell.
@@ -22,7 +17,11 @@
 
 Layout stores pane and target. Server owns PTY and buffer. Restore by identity when available. First-command queue, selection, predictions and in-flight socket state are transient. POST `/v1/terminals` with session, cwd, dimensions and attach intent. Connect to returned websocketPath. Exchange input/reply, resize, focus/hidden, clear and ping. Handle ready, ack, pong, size, output, exit and error.
 
-**Reconsider** A generic reopen suggestion loses context about whether a process survived. Make reconnect and starting a replacement distinguishable.
+The device stores the terminal ID and scroll row with each split. It never writes terminal output or input into the layout. Closing the window detaches. Explicitly closing a terminal ends its process, and reopening the closed pane gets a fresh resource. Program titles can contain commands and paths, so the shared tab keeps its name.
+
+A quiet socket gets a ping every five seconds. A missing pong resumes the same shell by output sequence. Keyboard retries retain their client ID and original sequence numbers, ahead of any new size or focus claim. Replayed output cannot request a clipboard write or send a device reply. A missing process keeps its last screen and offers Restart.
+
+The worker merges adjacent live or replay writes separately and yields after 64 messages or 128 KiB. It waits for the UI to collect that burst before reading more, while still accepting input and resize requests. A single larger frame can take the burst up to 4 MiB.
 
 ## Parity check
 

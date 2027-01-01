@@ -10,6 +10,15 @@ fn State.parent_of(s: State, chat: client.workspaces.ChatId) -> client.workspace
 /// Keep the draft and terminal screen without drawing or polling either controller.
 /// Editors use the document cache so opening a path directly also restores its undo stack.
 fn State.record(mut s: State, index: u64, from: str, move leaf: Leaf) {
+    let terminal = leaf.content.terminal_bookmark()
+    if terminal is .Some(mark) {
+        let (tab, pane) = leaf.address.clone() ?? (from.clone(), leaf.pane)
+        let target = client.workspaces.Target {
+            machine: s.machine.clone(), workspace: s.id.clone(), tab, pane: pane.n
+            resource: .Some(leaf.resource_key(s.id, from))
+        }
+        s.closing_shells.push((move target, mark.session.clone()))
+    }
     s.remove_shared(index, leaf)
     if leaf.descriptor is .Empty { return }
     if s.recent.len() == 20 { let _ = s.recent.remove(0) catch { std.NotFound => return } }
@@ -17,7 +26,9 @@ fn State.record(mut s: State, index: u64, from: str, move leaf: Leaf) {
         .Chat { id, .. } => s.parent_of(id)
         _ => client.workspaces.Parent.Root
     }
-    let kept = if leaf.content is .Chat(_) {
+    // A shell may still be shutting down when the person immediately reopens.
+    // In that case the new tab needs a fresh resource.
+    let kept = if terminal.is_some() { Kept.Descriptor } else if leaf.content is .Chat(_) {
         let .Chat(chat) = move leaf.content else { return }
         chat.end_presentation()
         Kept.Controller(.Chat(move chat), move leaf.terminal_resource)

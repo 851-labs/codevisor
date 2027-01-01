@@ -3,7 +3,7 @@ namespace client.contents
 
 pub fn State.draw(
     s: State, title: str, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
-    header: f32 = 0.0, placement: client.workspaces.PaneBar = .Pane
+    header: f32 = 0.0, placement: client.workspaces.PaneBar = .Pane, selected: bool = false
 ) {
     match s {
         .Simulator(part) => v.scope("simulator", { (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut v =>
@@ -19,7 +19,7 @@ pub fn State.draw(
             part.draw(size, p, mut v, header)
         }
         .Shell(part) => v.scope("terminal", { (move m: client.shell.Msg) -> Msg => .Shell(move m) }) { mut v =>
-            part.draw(size, p, mut v)
+            part.draw(size, p, mut v, selected)
         }
         .Picker(part) => v.scope("picker", { (move m: client.files.Pick) -> Msg => .Picker(move m) }) { mut v =>
             part.draw(size, p, mut v)

@@ -232,3 +232,16 @@ test "recent files survive a restart only in this checkout on this machine" {
     w.machine = client.workspaces.MachineId { text: "other" }
     assert State.from_layout(w, json).recent_files.paths.is_empty()
 }
+
+test "terminal layout restores the machine session and scroll row without saving the screen" {
+    let w = scratch_workspace()
+    w.tabs[0].resource = .Some("shell-key")
+    let s = State.new(w)
+    let mark = client.workspaces.TerminalBookmark { session: "original", row: .Some(72) }
+    s.tabs[0].leaves[0].content.restore_terminal(mark)
+    let json = s.device_layout() ?? return assert false
+    let restored = State.from_layout(w, json)
+    let leaf = restored.tabs[0].leaves[0]
+    assert leaf.content.terminal_bookmark() == .Some(mark)
+    assert leaf.terminal_resource == .Some("shell-key")
+}

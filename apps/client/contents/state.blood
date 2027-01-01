@@ -147,9 +147,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
         }
         (.Shell(part), .Shell(m)) => {
             cmds.scope({ (move m: client.shell.Msg) -> Msg => .Shell(move m) }) { mut c => part.on(move m, mut c) }
-            let title = part.title()
+            // OSC titles often contain the command line. Keep them out of shared pane names.
             s = .Shell(move part)
-            .Some(.Becomes { title, content: .Terminal })
+            .None
         }
         (.Editor(part), .Editor(.OpenFile)) => {
             s = .Editor(move part)
@@ -245,7 +245,7 @@ pub fn State.ask(
     }
     if s is .Shell(shell) {
         let resource = original.clone()
-        if resource is .None {
+        if resource is .None && pane == 1 {
             for t in space.tabs { if t.id.text == tab { resource = t.resource.clone() } }
         }
         let target = client.workspaces.Target {
@@ -335,4 +335,15 @@ pub fn State.show_lines(mut s: State, lines: kit.markdown.SourceLines) {
         e.show_lines(lines)
         s = .Editor(move e)
     }
+}
+
+pub fn State.terminal_bookmark(s: State) -> Option<client.workspaces.TerminalBookmark> {
+    if s is .Shell(part) { return part.bookmark() }
+    .None
+}
+pub fn State.restore_terminal(mut s: State, saved: client.workspaces.TerminalBookmark) {
+    if !(s is .Shell(_)) { return }
+    let .Shell(part) = move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
+    part.restore(saved)
+    s = .Shell(move part)
 }

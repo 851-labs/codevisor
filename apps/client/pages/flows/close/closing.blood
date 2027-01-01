@@ -40,9 +40,12 @@ fn State.close(
 }
 
 /// A workspace switch must not leave a confirmed stop waiting behind a hidden tab.
-pub fn State.stop_closed(s: State) -> bool needs { client.chats.Chats } {
+pub fn State.stop_closed(s: State) -> bool needs { client.chats.Chats, client.workspaces.Terminals } {
+    for (target, session) in s.closing_shells {
+        let _ = client.workspaces.Terminals.ask(target, .Close(session.clone()))
+    }
     for chat in s.stopping { client.chats.Chats.stop(chat) }
-    !s.stopping.is_empty()
+    !s.stopping.is_empty() || !s.closing_shells.is_empty()
 }
 
 fn State.menu(s: State, id: str, mut cmds: ui.Cmds<Msg>) {

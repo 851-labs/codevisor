@@ -4,6 +4,7 @@ namespace client.pages
 
 pub fn State.pending_content(s: State) -> bool {
     !s.touched.is_empty() || s.cards.any({ c => c.frame is .Window(_, _) })
+        || s.tabs.any({ t => t.leaves.any({ l => l.content is .Shell(shell) && shell.showing() }) })
 }
 
 pub bundle Services = {
@@ -42,6 +43,15 @@ pub fn State.ask(
         let i = s.index_of(c.tab) ?? continue
         let j = s.tabs[i].leaves.find_index({ l => l.pane == c.pane }) ?? continue
         s.tabs[i].leaves[j].poll(space, c.tab, true, mut out, options)
+    }
+    // A hidden pane has no draw pass to deliver the visibility transition.
+    for t in s.tabs {
+        if shows && t.id.text == s.selected_id() { continue }
+        for l in t.leaves {
+            if l.content is .Shell(shell) && shell.showing() && s.window_of(t.id.text, l.pane).is_none() {
+                out.push(.Content { tab: t.id.text.clone(), pane: l.pane, msg: .Shell(.Presence(.Hidden)) })
+            }
+        }
     }
     for (id, pane) in s.touched {
         if shows && id == s.selected_id() { continue }

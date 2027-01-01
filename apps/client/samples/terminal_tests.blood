@@ -13,7 +13,7 @@ test "terminal answers keep request identity, replay across detach and reject st
         assert id == open && client.workspaces.Terminals.take_events().is_empty()
         let write = client.workspaces.Terminals.ask(target, .Write(session.clone(), 1, "pwd"))
         let _ = client.workspaces.Terminals.ask(target, .Detach(session.clone()))
-        let intent = client.workspaces.Attach.Resume { session: session.clone(), after: 1 }
+        let intent = client.workspaces.Attach.Resume { session: session.clone(), after: 1, client: "sample", next: 2 }
         let resume = client.workspaces.Terminals.ask(target, .Attach(intent, grid))
         let _ = client.workspaces.Terminals.ask(target, .Write(session.clone(), 1, "pwd"))
         let answers = client.workspaces.Terminals.take_events()
