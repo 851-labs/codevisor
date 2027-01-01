@@ -5,11 +5,12 @@ namespace transcript
 /// Characters in a line of the reading column, on average. Guesses are for the Mac's type, whatever the theme: a row
 /// is measured as soon as it comes near.
 priv const CHARS_PER_LINE: u64 = 104
-priv const TEXT_LINE_HEIGHT: f32 = 23.0
 
 @derive(Copy, Eq) enum BlockKind { Nothing, Text, Item, Heading, Table, Code }
 
 fn estimate_reply_height(source: str) -> f32 {
+    // Markdown accumulates fractional baselines and rounds the whole row once.
+    let line = kit.markdown.TextTheme.from_metrics(kit.Metrics {}).line(kit.BODY_FONT_SIZE)
     let b: [u8] = source
     let (y, run): (f32, u64) = (0.0, 0)
     let last: BlockKind = .Nothing
@@ -38,7 +39,7 @@ fn estimate_reply_height(source: str) -> f32 {
             continue
         }
         if start == end {
-            y += estimate_text_height(run)
+            y += estimate_text_height(run, line)
             run = 0
             apart = true
             continue
@@ -59,7 +60,7 @@ fn estimate_reply_height(source: str) -> f32 {
             run += letters + 1
             continue
         }
-        y += estimate_text_height(run)
+        y += estimate_text_height(run, line)
         run = 0
         y += gap_between_blocks(last, part)
         match part {
@@ -73,7 +74,7 @@ fn estimate_reply_height(source: str) -> f32 {
         last = part
         apart = false
     }
-    std.num.max(TEXT_LINE_HEIGHT, y + estimate_text_height(run))
+    std.f32.ceil(std.num.max(line, y + estimate_text_height(run, line)))
 }
 @budget(max_heap_allocs: 0)
 priv fn gap_between_blocks(above: BlockKind, part: BlockKind) -> f32 {
@@ -81,13 +82,13 @@ priv fn gap_between_blocks(above: BlockKind, part: BlockKind) -> f32 {
     if part is .Table && above is .Table { return 0.0 }
     if part is .Code | .Table { return kit.markdown.CHAT_FRAME_BEFORE }
     if above is .Code { return kit.markdown.CHAT_CODE_AFTER }
-    if part is .Item { return 2.0 }
+    if part is .Item { return if above is .Item { 1.25 } else { 2.0 } }
     if part is .Heading { return kit.SPACE_L }
     if above is .Heading { kit.SPACE_XS } else { kit.markdown.BLOCK_GAP }
 }
 @budget(max_heap_allocs: 0)
-priv fn estimate_text_height(letters: u64) -> f32 {
-    if letters == 0 { 0.0 } else { ((letters - 1) / CHARS_PER_LINE + 1).to_f32() * TEXT_LINE_HEIGHT }
+priv fn estimate_text_height(letters: u64, line: f32) -> f32 {
+    if letters == 0 { 0.0 } else { ((letters - 1) / CHARS_PER_LINE + 1).to_f32() * line }
 }
 /// `- `, `* `, `+ ` or a number with a dot begins an item.
 priv fn is_list_item(b: [u8], start: u64, end: u64) -> bool {
@@ -100,14 +101,52 @@ priv fn is_list_item(b: [u8], start: u64, end: u64) -> bool {
     i < end && b[i] == ' '
 }
 
+priv fn measured_answer(source: str) -> f32 {
+    let chat = State {}
+    chat.assets.presentation = .Conversation
+    chat.push(Row.reply(source))
+    chat.prepare_at_end()
+    let d = desk_of(move chat)
+    let plan = plan_of(mut d)
+    let height = plan.rows[0].h - plan.rows[0].gap_above
+    plan.release(mut d.scene.slab.v)
+    height
+}
+
 test "an answer's height before its layout" {
     assert estimate_reply_height("") == 23.0
     assert estimate_reply_height("A line.") == 23.0
     assert estimate_reply_height("A line\nthat runs on.") == 23.0
-    assert estimate_reply_height("A line.\n\n```swift\nlet a = 1\n```\n\nAnother.") == 136.0
-    assert estimate_reply_height("- one\n- two\n- three") == 73.0
+    for source in [
+        "A line.\n\n```swift\nlet a = 1\n```\n\nAnother."
+        "A line.\n\nAnother.\n\nOne more."
+        "- one\n- two\n- three"
+    ] {
+        assert estimate_reply_height(source) == measured_answer(source)
+    }
     let long = "```swift\n"
     for i in 0..10000 { long.push("let value$i = $i\n") }
     long.push("```\n")
     assert estimate_reply_height(long) == 150048.0
+}
+
+test "a distant answer keeps the next prompt in place as its code is measured" {
+    let chat = State {}
+    chat.assets.presentation = .Conversation
+    for _ in 0..30 {
+        chat.push(Row.prompt("Show a line"))
+        chat.push(Row.reply("A line.\n\n```swift\nlet a = 1\n```\n\nAnother."))
+    }
+    chat.prepare_at_end()
+    assert chat.rows[21].doc is .None
+    let expected = chat.row_offsets[22] - chat.row_offsets[21]
+    let d = desk_of(move chat)
+    let id = d.page.view.rows[21].id
+    d.page.view.scroll_to_row(id, 50.0)
+    d.redraw()
+    let top = top_of(mut d, 21) ?? return assert false
+    let next = top_of(mut d, 22) ?? return assert false
+    assert next - top == expected
+    d.draw_frames(5)
+    assert top_of(mut d, 22) == .Some(next)
 }
