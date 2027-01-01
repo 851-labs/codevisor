@@ -24,8 +24,9 @@ pictures() {
     result=0
     timed ./b pictures || result=$?
     if [ $result != 3 ]; then return $result; fi
-    echo "::$1::Some pictures aren't the approved ones. This run keeps them: client-pictures-*. Look at each one that differs." \
-        "If they are right, packages/blood/scripts/renew-pictures.sh approves them."
+    echo "::$1::Waits for approval: some pictures aren't the approved ones. The agent for icons and pictures looks at each" \
+        "in the evening and in the morning, and approves them for all three systems. Nobody else has to. If you see one that" \
+        "you didn't mean to change, repair it. This run keeps them: client-pictures-*"
     [ "$1" = warning ]
 }
 case "${1:-} ${2:-}" in
