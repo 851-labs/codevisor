@@ -108,3 +108,5 @@ bool cv_tile_decode(uint64_t handle, const uint8_t *bytes, uint64_t n,
     gst.release(sample);
     return ok;
 }
+
+bool cv_tile_byte_stream(void) { return true; }

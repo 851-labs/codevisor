@@ -31,9 +31,11 @@ pub fn metadata(bytes: [u8]) -> Option<Frame> {
     })
 }
 
+@derive(Copy) pub enum Format { LengthPrefixed, AnnexB }
+
 /// The host sends length-prefixed HEVC. Validate the whole access unit before replacing
 /// the lengths with Annex B start codes for a byte-stream decoder.
-pub fn annex_b(mut bytes: Vec<u8>) -> Option<u64> {
+pub fn prepare(mut bytes: Vec<u8>, format: Format) -> Option<u64> {
     let offset = 0u64
     let first_slice: Option<u64> = .None
     while offset < bytes.len() {
@@ -45,7 +47,7 @@ pub fn annex_b(mut bytes: Vec<u8>) -> Option<u64> {
         if kind < 32 && first_slice is .None { first_slice = .Some(offset) }
         offset += length + 4
     }
-    if first_slice is .None { return .None }
+    if first_slice is .None || format is .LengthPrefixed { return first_slice }
     offset = 0
     while offset < bytes.len() {
         let length = 0u64
