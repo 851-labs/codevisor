@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import ComputerUse
 import CoreGraphics
 import Foundation
 

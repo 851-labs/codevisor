@@ -1,5 +1,6 @@
 import AppKit
 import CodevisorCore
+import ComputerUse
 import Foundation
 import Metal
 import Observation
@@ -153,7 +154,8 @@ public final class ComputerUseLivePreview {
     public internal(set) var cursor: CGPoint?
     var cursorExpiresAt: TimeInterval? = nil
     public internal(set) var state: State
-    public internal(set) var windowVisibility: ComputerUseWindowVisibility = .visible
+    var windowVisibility: ComputerUseWindowVisibility = .visible
+    public var isWindowVisible: Bool { windowVisibility == .visible }
 
     public var tint: NSColor { ComputerUseCursorPalette.color(at: colorIndex) }
     public var windowNotice: String? { windowVisibility.notice(appName: appName) }

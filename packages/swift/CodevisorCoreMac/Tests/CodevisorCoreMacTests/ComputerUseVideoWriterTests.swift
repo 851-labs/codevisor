@@ -1,4 +1,5 @@
 import AVFoundation
+import ComputerUse
 import CoreVideo
 import Foundation
 import Testing

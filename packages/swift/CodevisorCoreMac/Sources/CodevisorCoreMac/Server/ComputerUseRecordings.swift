@@ -1,4 +1,5 @@
 import AppKit
+import ComputerUse
 import Foundation
 import ScreenCaptureKit
 
