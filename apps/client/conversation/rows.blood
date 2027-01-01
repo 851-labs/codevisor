@@ -19,11 +19,12 @@ enum Changed { All, Items(Set<str>) }
 /// All rows of a chat. Only the items in `changed` are made again.
 fn rows_of(
     c: client.chats.Chat, changed: Changed, bodies: Vec<Reading>, tiles: Vec<Tile> = []
-    install: client.chats.Installation = .Unknown
+    install: client.chats.Installation = .Unknown, earlier: Earlier = .Resting
 ) -> Vec<transcript.RowUpdate> {
     let out: Vec<transcript.RowUpdate> = []
-    if c.has_earlier {
-        out.push(.Changed(transcript.Row.note("Loading earlier messages").with_id(earlier_row_id())))
+    if c.has_earlier || earlier is .Complete {
+        let header: transcript.HistoryHeader = if c.has_earlier { .Loading } else { .Reserved }
+        out.push(.Changed(transcript.Row.history(header).with_id(earlier_row_id())))
     }
     for item in c.items {
         let is_new = match changed { .All => true, .Items(ids) => ids.contains(item.id()) }

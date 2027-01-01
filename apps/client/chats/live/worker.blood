@@ -83,7 +83,9 @@ priv fn open_chat(
         let number = l.state.open(machine, chat)
         // Whoever opened it again may know nothing of it.
         let f = l.state.followed[l.state.followed.len() - 1]
-        if f.record is .Some(r) { post(l, chat, [.Whole(r.words(f.outgoing))]) }
+        if f.record is .Some(r) {
+            publish(l, chat, [.Whole(r.words(f.outgoing))], [], .Some(f.connection))
+        }
         number
     }
 }
@@ -114,12 +116,14 @@ fn post(
 fn publish(
     l: worker.SharedState<Hub, client.chats.ChatEvent>, chat: client.workspaces.ChatId
     move changes: Vec<client.chats.Change>, move published: Vec<api.BotMessage>
+    connection: Option<client.chats.Connection> = .None
 ) needs { worker.Wake } {
-    if changes.is_empty() && published.is_empty() { return }
-    let event = client.chats.ChatEvent { chat: chat.clone(), changes, published }
+    if changes.is_empty() && published.is_empty() && connection is .None { return }
+    let event = client.chats.ChatEvent { chat: chat.clone(), changes, published, connection }
     l.post_merged(move event, { old, mut new =>
         let is_same = old.chat == new.chat
         if is_same {
+            if new.connection is .None { new.connection = old.connection }
             if !old.published.is_empty() {
                 let more = std.mem.replace(mut new.published, old.published.clone())
                 new.published.append_move(move more)
@@ -134,7 +138,7 @@ fn publish(
 /// Why a chat isn't followed any more.
 priv enum FollowEnd {
     /// The connection ended, or events are lost. It is followed again in a moment.
-    Lost
+    Lost, Offline
     /// There is no such chat, or this task has no more to do.
     Over
 }
@@ -146,8 +150,22 @@ priv fn follow(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client
     let retry = api.live.Retry.new()
     loop {
         retry.begin()
-        if follow_once(number, state) is .Over || !retry.wait() { return }
+        let next: client.chats.Connection = match follow_once(number, state) {
+            .Over => return
+            .Lost => .Recovering(.Reconnecting)
+            .Offline => .Offline
+        }
+        worker.shared_lock(state).with { mut l => connection(mut l, number, next) }
+        if !retry.wait() { return }
     }
+}
+priv fn connection(
+    mut l: worker.SharedState<Hub, client.chats.ChatEvent>, number: u64, next: client.chats.Connection
+) needs { worker.Wake } {
+    let i = l.state.index_of(number) ?? return
+    if l.state.followed[i].connection == next { return }
+    l.state.followed[i].connection = next
+    publish(l, l.state.followed[i].chat, [], [], .Some(next))
 }
 /// Asks for what isn't known, and then takes in each event, until the connection ends.
 priv fn follow_once(
@@ -156,7 +174,7 @@ priv fn follow_once(
     api.Transport, client.calls.Addresses, worker.Wake, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
     let (machine, chat, known) = worker.shared_lock(state).with({ mut l => l.state.place_of(number) }) ?? return .Over
-    let .Ok(at) = client.calls.Addresses.address(machine) else { return .Lost }
+    let .Ok(at) = client.calls.Addresses.address(machine) else { return .Offline }
     let cursor = match known {
         .Some(cursor) => cursor
         .None => match load(at, chat, .None) {
@@ -180,6 +198,7 @@ priv fn follow_once(
     let stream = api.live.EventStream.open(at, "/v1/sessions/${api.segment(chat.text)}/events/socket", cursor) catch {
         _ => return .Lost
     }
+    worker.shared_lock(state).with { mut l => connection(mut l, number, .Recovering(.Syncing)) }
     loop {
         match move (try stream.next()) {
             .Ok(heard) => worker.shared_lock(state).with { mut l => take_heard(mut l, number, heard) }
@@ -236,6 +255,7 @@ priv fn take_heard(
             l.state.followed[i].record = .Some(move r)
         }
         .CaughtUp => {
+            connection(mut l, number, .Current)
             let count = l.state.followed[i].outgoing.len()
             note_caught_up(mut l.state.followed[i].outgoing)
             if l.state.followed[i].outgoing.len() < count {

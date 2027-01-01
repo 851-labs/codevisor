@@ -51,7 +51,14 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .RetryLink => if s.browser is .Failed(url) { s.browser = .Requested(url.clone()) }
         .DismissLink => s.browser = .Idle
-        .Event(event) => s.hear(move event, now)
+        .RevealConnection(at) => if s.connection is .Waiting(phase, since) && at == since {
+            s.connection = .Showing(phase)
+        }
+        .Event(event) => {
+            if event.connection is .Some(next) { s.connection_changed(next, mut cmds) }
+            if !event.changes.is_empty() { s.hear(move event, now) }
+            if s.stage is .Closed | .Failed { .. } { s.connection = .Hidden }
+        }
         .Opening => {
             s.stage = .Opening
             cmds.after(SLOW_AFTER, .Slow)
@@ -113,7 +120,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             if !(s.search is .Open(r) && r.phase is .Paging(_, _, _)) { s.request_earlier() }
             s.earlier = .Asked { height }
         }
-        .LeftFirst => s.earlier = .Resting
+        .LeftFirst => if s.earlier is .Asked { .. } { s.earlier = .Resting }
         .TypedAt(at) => s.typed = .Some(at)
         .Transcript(.OpenAttachment { row, index, me }) => return s.preview(row, index, me)
         .Transcript(m) => {
@@ -174,9 +181,9 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
                     }
                 }
             }
-            .Earlier { items, .. } => {
+            .Earlier { items, has_earlier } => {
                 if s.earlier is .Asked { height } { s.transcript.hold_after_header(earlier_row_id(), height) }
-                s.earlier = .Resting
+                s.earlier = if has_earlier { .Resting } else { .Complete }
                 for i in items { let _ = ids.insert(i.id().to_owned()) }
             }
             .Item(item) => {
@@ -195,7 +202,8 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
     if s.installation() is .None { s.install = .Unknown }
     s.questions.observe(s.known.request)
     if paging {
-        s.transcript.sync_history(rows_of(s.known, changed, s.bodies, s.tiles, s.install), earlier_row_id(), now)
+        let rows = rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier)
+        s.transcript.sync_history(move rows, earlier_row_id(), now)
         s.prepend_find()
     } else { s.sync_rows(changed, now) }
     s.drop_hidden(now)
@@ -216,7 +224,7 @@ priv fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
 }
 /// Makes the rows those of the chat. Only the items in `changed` are made again.
 fn State.sync_rows(mut s: State, changed: Changed, now: u64) {
-    s.transcript.sync(rows_of(s.known, changed, s.bodies, s.tiles, s.install), now)
+    s.transcript.sync(rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier), now)
     s.observe_timer(now)
     s.refresh_find(0)
 }

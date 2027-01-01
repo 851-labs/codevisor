@@ -1,0 +1,59 @@
+namespace client.conversation
+
+/// A fast socket replacement never flashes a message. The same wait spans reconnect and catch-up.
+@derive(Copy, Eq, Show) enum ConnectionNotice {
+    Hidden, Waiting(client.chats.Recovery, u64), Showing(client.chats.Recovery), Offline
+}
+fn State.connection_changed(mut s: State, state: client.chats.Connection, mut cmds: ui.Cmds<Msg>) {
+    s.connection = match state {
+        .Current => .Hidden
+        .Offline => .Offline
+        .Recovering(phase) => match s.connection {
+            .Waiting(_, since) => .Waiting(phase, since)
+            .Showing(_) => .Showing(phase)
+            .Offline | .Hidden => {
+                let since = cmds.now()
+                cmds.after(std.time.millis(500), .RevealConnection(since))
+                .Waiting(phase, since)
+            }
+        }
+    }
+}
+
+fn State.connection_title(s: State) -> Option<str> {
+    if s.known.items.is_empty() && s.known.waiting.is_empty() { return .None }
+    match s.connection {
+        .Hidden | .Waiting(_, _) => .None
+        .Showing(.Reconnecting) => .Some("Reconnecting…")
+        .Showing(.Syncing) => .Some("Syncing…")
+        .Offline => .Some("Machine offline")
+    }
+}
+
+fn State.draw_connection(s: State, x: f32, bottom: f32, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let title = s.connection_title() ?? return
+    if width < 40.0 { return }
+    let font = p.font(.Callout)
+    let w = std.num.min(width, 38.0 + v.measure_text(title, font).ceil())
+    let at = ui.Rect.new(x, bottom - 36.0, w, 28.0)
+    kit.place(mut v, "connection", at) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(0.0, 0.0, w, 28.0), radius: 14.0, fill: p.content_background
+            border_w: 1.0, border_color: p.ink(0.12)
+        })
+        kit.place(mut v, "icon", ui.Rect.new(8.5, 7.5, 13.0, 13.0)) { mut v =>
+            if s.connection is .Offline {
+                let icon = client.icons.Icon.Disconnected.symbol()
+                kit.draw_symbol(mut v, "offline", icon, 6.5, 6.5, ui.SYMBOL_REGULAR, p.secondary)
+            } else { kit.spinner(mut v, "progress", title, 13.0, p) }
+            v.decorative()
+        }
+        let label = kit.truncate(mut v, title, font, std.num.max(0.0, w - 38.0), .Tail)
+        kit.place(mut v, "label", ui.Rect.new(28.0, 0.0, w - 28.0, 28.0)) { mut v =>
+            v.row("line", ui.Box { align: .Center, h: .Fill }) { mut v =>
+                v.text("state", label, v.style(ui.Style { color: .Some(p.foreground), font }))
+                v.describe_name(title)
+            }
+        }
+    }
+}

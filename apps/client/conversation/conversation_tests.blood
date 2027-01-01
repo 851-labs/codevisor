@@ -148,13 +148,15 @@ test "earlier items are asked for once each time that somebody gets to the first
         for _ in 0..800 { d.send_input(.Wheel { x: 450.0, y: 300.0, dx: 0.0, dy: -900.0, precise: true }) }
         d.advance_ms(600)
         assert d.page.state.earlier is .Asked { .. } && d.page.state.asks.len() == 1
+        assert d.page.state.transcript.rows[0].shape is .History(.Loading)
         // The machine is away: nothing comes, and the window rests.
         d.page.state.asks = []
         d.advance_ms(1500)
         assert d.page.state.asks.is_empty() && !d.scene.wants_frame_now()
         say(mut d, .Earlier { items: client.samples.sample_chat("x-chat").items, has_earlier: false })
         d.advance_ms(600)
-        assert d.page.state.earlier == .Resting && d.page.state.known.items.len() == count + 2
+        assert d.page.state.earlier == .Complete && d.page.state.known.items.len() == count + 2
+        assert d.page.state.transcript.rows[0].shape is .History(.Reserved)
         assert d.page.state.asks.is_empty()
     }
 }

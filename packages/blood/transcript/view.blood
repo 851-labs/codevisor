@@ -163,6 +163,13 @@ fn draw_row(mut v: ui.View<Msg>, g: DrawContext, shown: RowLayout) {
             .Work => draw_lines(mut v, g, r, 0, shown.lines.len())
             .Actions => draw_actions(mut v, g, r)
             .Generation(state) => draw_generation(mut v, g, r, state)
+            .History(.Reserved) => v.decorative()
+            .History(.Loading) => {
+                let x = r.x + (g.plan.page_size.column - 16.0) / 2.0
+                kit.place_at(mut v, "older", x, r.y + (HISTORY_HEIGHT - 16.0) / 2.0) { mut v =>
+                    kit.spinner(mut v, "spinner", "Loading older messages", 16.0, g.p)
+                }
+            }
             .Status => if alpha > 0.0 { draw_status(mut v, g, r) }
             .Card => if row.card is .Some(card) { draw_card(mut v, g, r, card) }
         }
@@ -205,6 +212,7 @@ fn Row.accessibility_name(r: Row) -> str {
     if r.card is .Some(c) && !c.has_actions() { return "Notice" }
     match r.shape {
         .Prompt => "You", .Reply => "Answer", .Work => "Work", .Actions => "Answer actions", .Status => "Status"
+        .History(_) => "History"
         .Generation(_) => "Image generation"
         .Note => "Note", .Code => "File", .Card => "Needs an answer"
     }
@@ -214,7 +222,7 @@ priv fn accessibility_text(row: Row, doc: kit.markdown.Doc) -> view str {
     match row.shape {
         .Prompt | .Reply | .Note | .Code => accessibility_excerpt(doc.text)
         .Actions => "Answer actions"
-        .Work | .Status | .Generation(_) | .Card => row.text[0..]
+        .History(_) | .Work | .Status | .Generation(_) | .Card => row.text[0..]
     }
 }
 /// What the last answer says, for a screen reader.
