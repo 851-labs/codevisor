@@ -73,15 +73,20 @@ priv fn State.changed(mut s: State, mut cmds: ui.Cmds<Msg>) {
     }
     if s.panel is .Find(_) { s.panel = .Find(s.buffer.find(s.find.to_query().query(), 0, 1001)) }
 }
-priv fn State.written(mut s: State, ticket: u64, move result: client.workspaces.Write, mut cmds: ui.Cmds<Msg>) {
+priv fn State.written(
+    mut s: State, ticket: u64, move result: Result<client.workspaces.Write, api.Failure>, mut cmds: ui.Cmds<Msg>
+) {
     match move result {
-        .Saved(version) => {
+        .Ok(.Saved(version)) => {
             s.version = move version
             s.history.mark_saved(ticket)
             s.sync = .Current
             if s.history.is_changed() { s.sync = .Draft; cmds.after(std.time.millis(800), .AutoSave(s.epoch)) }
         }
-        .Conflict(doc) => s.sync = .Conflict(move doc)
+        .Ok(.Conflict(doc)) => s.sync = .Conflict(move doc)
+        .Err(.Unreachable { .. }) => s.sync = .Offline
+        .Err(.Interrupted { .. }) => s.sync = .Failed("Save unconfirmed · check disk before retrying")
+        .Err(e) => s.sync = .Failed(e.message())
     }
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -121,12 +126,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .Event(.Written(id, answer)) => if s.sync is .Writing(ticket, w) && w.id() == id {
-            match move answer {
-                .Ok(result) => s.written(ticket, move result, mut cmds)
-                .Err(.Unreachable { .. }) => s.sync = .Offline
-                .Err(.Interrupted { .. }) => s.sync = .Failed("Save unconfirmed · check disk before retrying")
-                .Err(e) => s.sync = .Failed(e.message())
-            }
+            s.written(ticket, move answer, mut cmds)
         }
         .Retry => if s.sync is .Unavailable(_) | .OpenOffline(_) { s.sync = .Opening }
         .Save => s.save()

@@ -146,7 +146,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                         else if to.is_empty() { .Waiting(.Directory(.None)) }
                         else { .Waiting(.Directory(.Some(to.clone()))) }
                     }
-                    .Status(text)
+                    .Status(text.clone())
                 }
                 .Err(.Interrupted { .. }) => .Status("Disconnected · check the destination")
                 .Err(e) => .Status(e.message())
