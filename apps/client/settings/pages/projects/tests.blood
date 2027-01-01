@@ -172,7 +172,7 @@ test "disconnecting a branch source preserves the search and ignores late replie
     s.on(.Filter("release"), [])
     s.observe(.Machines([]))
     s.learn(.Answer(id, .Branches(.Ok([]))))
-    assert s.screen is .Detail(_, .Initial, query) && query == "release"
+    assert s.screen is .Detail(_, .Initial, .Search(query)) && query == "release"
 }
 
 priv fn storage_sample() -> api.MachineStorage {
@@ -245,4 +245,23 @@ test "offline computers and sandboxes do not offer disk moves" {
     host.kind = .MacStudio
     host.reach = .Offline { reason: "Off" }
     assert s.storage_rows([host.clone()]) is .None
+}
+
+test "the branch menu validates a choice against the current checkout and listing" {
+    let s = project_page()
+    let machines: Vec<client.workspaces.Machine> = [project_machine()]
+    let branch = api.ProjectGitBranch { remote: "origin", branch: "team/release", is_default: true }
+    let id = core.RequestId.new(42)
+    s.learn(.Branches([BranchSource { machine: machines[0].id.clone(), listing: .Waiting(id) }]))
+    s.learn(.Answer(id, .Branches(.Ok([branch.clone()]))))
+    let group = project_group(s.hosts[0].items()[0])
+    s.follow(.Project(group.clone()))
+    s.on(.Picked(branch_key("origin/team", "release")), machines)
+    assert !s.hosts[0].busy()
+    s.on(.Picked(branch_key("origin", "team/release")), machines)
+    assert s.hosts[0].items()[0].worktree_base is .Some(b) && b.branch == "team/release"
+    s.follow(.Projects)
+    assert s.screen is .List
+    s.follow(.Project(group.clone()))
+    assert s.screen is .Detail(_, .Initial, .Menu)
 }

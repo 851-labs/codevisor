@@ -55,7 +55,7 @@ Changing a destination or a project default queues a local write immediately. Th
 
 After building the server, client and drive tool, run `node packages/blood/scripts/project-recovery.mjs` on Linux or macOS. It pauses a disposable server, kills the client without shutdown, restarts both and checks the recovered choice. It also forces a disk error and checks that retry releases the remote change.
 
-The project list opens a group from the entire row. Branches come from every online Git checkout. Replies merge in checkout order, so the first nonempty listing supplies the default marker even if another machine responds first. A failed checkout leaves the other machines’ branches available. Reload Branches retries the lookup.
+The project list opens a group from the entire row. Each group has a Settings link, so Back returns to the list and Forward reopens that project. The Base branch menu includes Search Branches, Reload Branches and a shortcut to change the default run location. Keeping the preference here as well as in New Chat lets someone change it without starting a draft. Branches come from every online Git checkout. Replies merge in checkout order, so the first nonempty listing supplies the default marker even if another machine responds first. A failed checkout leaves the other machines’ branches available. Reload Branches retries the lookup.
 
 Storage in Settings → Projects lists online computers, excluding sandboxes. Selecting another disk asks for confirmation in that machine’s row so the other machines remain usable. Only a copy in progress can be cancelled. A failed operation first reloads the machine’s current storage state. It never repeats a move automatically.
 
@@ -64,7 +64,7 @@ For the Swift Projects reference, use `./b drive start --samples --all-online --
 ## Left
 
 - [ ] (M) Check picking and setting up a project across two connected machines. Show cached projects when the other machine goes offline. waits for client-foundation
-- [ ] (S) Check that Manage Project from Run location shows the same checkout details as Swift. waits for Pictures of the Swift app to compare with
+- [ ] (S) Match the project detail picker, row spacing and Delete button to Swift in both appearances.
 - [ ] (M) See projects appear, change or disappear in an open picker after another window changes them or the connection drops. Never send a draft to a replacement folder.
 - [ ] (M) Remember my last project or No project separately on each machine, and carry my worktree choice to a linked checkout.
 - [ ] (M) Pin favourite machines, sandbox profiles, projects and No project in the pickers.
@@ -77,7 +77,7 @@ For the Swift Projects reference, use `./b drive start --samples --all-online --
 - [ ] (S) Check that choosing No project after a worktree opens a scratch chat and stays selected after restart.
 - [ ] (S) Check that I can quit and reopen the same chat in the same worktree after setup.
 - [ ] (S) Check that losing the connection during checkout resumes the same worktree and first message.
-- [ ] (M) Choose the base branch in a searchable menu, including Default and an unavailable saved branch.
+- [ ] (M) Type to filter branches directly inside the menu, with Default and Unavailable beside their branch names.
 - [ ] (M) Check that each online copy offers its branches and an offline copy picks up the new base and run location when it reconnects.
 - [ ] (S) Check that the next worktree starts at the latest remote commit after I change the base branch.
 - [ ] (M) Add a folder on this Mac with the system folder chooser.

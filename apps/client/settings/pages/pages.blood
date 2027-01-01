@@ -54,7 +54,9 @@ pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command
 pub fn page(place: client.settings.places.Place, known: Known) -> client.settings.rows.Page<Msg> {
     match place {
         .General => general(known), .Appearance => appearance(known), .Notifications => notifications(known)
-        .Projects => projects(known)
+        .Projects => projects(known, .List)
+        .Project(group) => if known.projects.showing(group) { projects(known, known.projects.screen) }
+            else { projects(known, .Detail(group.clone(), .Initial, .Menu)) }
         .Sandboxes => sandboxes(known)
         .SandboxProfile(id) => known.sandboxes.profile_page(id)
         .Plugins => plugins(known), .Skills => skills(known)
@@ -65,6 +67,7 @@ pub fn page(place: client.settings.places.Place, known: Known) -> client.setting
 }
 /// What a page is called, which for one thing is its name.
 pub fn title(place: client.settings.places.Place, known: Known) -> str {
+    if place is .Project(group) { return known.projects.detail_title(group) }
     if place is .Harness(id) && known.harnesses.any_of(id) is .Some(one) { return one.name.clone() }
     if place is .SandboxProfile(id) {
         for p in known.sandboxes.account.providers {
@@ -99,6 +102,7 @@ pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
             if action is .Disk(machine, .Pick) && given is .Choice(id) {
                 return [.Project(.Disk(machine.clone(), .Choose(id.clone())))]
             }
+            if action is .PickBranch && given is .Choice(id) { return [.Project(.Picked(id.clone()))] }
             if action is .Search { return [.Project(.Filter(given.text()))] }
             return [.Project(move action)]
         }
