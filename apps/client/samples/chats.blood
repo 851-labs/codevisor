@@ -252,3 +252,21 @@ pub layer Bodies: client.chats.Bodies {
     fn take_events() -> Vec<client.chats.BodyEvent> { desk.with { mut d => std.mem.take(mut d.events) } }
 }
 priv struct BodyDesk { serial: u64 = 0, events: Vec<client.chats.BodyEvent> = [] }
+priv struct UploadDesk { serial: u64 = 0, events: Vec<client.uploads.Event> = [] }
+pub layer Uploads: client.uploads.Uploads {
+    let desk: std.sync.Mutex<UploadDesk> = std.sync.Mutex.new(UploadDesk {})
+    fn paste_path() -> Option<str> { .None }
+    fn start(_machine: client.workspaces.MachineId, _path: str, name: str) -> core.RequestId {
+        desk.with { mut d =>
+            d.serial += 1
+            let id = core.RequestId.new(d.serial)
+            let file = client.chats.Attachment {
+                file_id: "file-${d.serial}", name: name.clone(), mime_type: "application/octet-stream"
+                size_bytes: 12, kind: .File
+            }
+            d.events.push(client.uploads.Event { id, result: .Ok(move file) })
+            id
+        }
+    }
+    fn take_events() -> Vec<client.uploads.Event> { desk.with { mut d => std.mem.take(mut d.events) } }
+}
