@@ -10,7 +10,7 @@ namespace client
     History, Find, Quote, Ordered
     Photos, URLs, Activity, Harness, Machine, Files, Editor, Review
     Settings, ProjectSettings, Appearance, Notifications, Shortcuts, Plugins
-    SandboxSettings, SandboxProfile, SandboxInUse
+    SandboxSettings, SandboxProfile, SandboxInUse, SandboxEmpty, SandboxEdit
     Skills, Developer
     SettingsSearch, NarrowSettings
     HarnessList, HarnessesLoading, HarnessesOffline, HarnessPage, HarnessSignIn
@@ -36,6 +36,8 @@ priv fn Picture.name(p: Picture) -> str {
         .Editor => "editor", .Files => "files", .Review => "review"
         .ProjectSettings => "settings-projects"
         .SandboxSettings => "settings-sandboxes"
+        .SandboxEmpty => "settings-sandboxes-empty"
+        .SandboxEdit => "settings-sandbox-profile"
         .SandboxProfile => "sandbox-profile"
         .SandboxInUse => "sandbox-in-use"
         .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
@@ -108,6 +110,18 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Shortcuts => [settings_page(.Shortcuts)], .Plugins => [settings_page(.Plugins)]
         .ProjectSettings => [settings_page(.Projects)]
         .SandboxSettings => [settings_page(.Sandboxes)]
+        .SandboxEmpty | .SandboxEdit => {
+            let id = core.RequestId.new(1)
+            let account = if p is .SandboxEmpty { sandboxes.Account { access: .Enabled } }
+                else { samples.orchard_account() }
+            let steps: Vec<window.Msg> = [
+                settings_page(.Sandboxes)
+                .Learned(.Sandbox(.Started(id, .Load, sandboxes.Account {})))
+                .Learned(.Sandbox(.Answer(sandboxes.Answer { id, reply: .Snapshot(move account) })))
+            ]
+            if p is .SandboxEdit { steps.push(.Settings(.Go(settings.places.Link { place: .SandboxProfile("small") }))) }
+            steps
+        }
         .SandboxInUse | .SandboxProfile => {
             let id = core.RequestId.new(1)
             let action: window.Msg = if p is .SandboxInUse {
@@ -246,7 +260,10 @@ fn App.next_picture(
     }
     a.window = window.State.new(move snapshot)
     a.window.tools = move tools
-    dev_tools.tools.resize_window(sh, ui.Size { w: picture.width(), h: window.DEFAULT_SIZE.h })
+    let size = if picture is .SandboxSettings | .SandboxEmpty | .SandboxEdit {
+        ui.Size { w: 900.0, h: 872.0 }
+    } else { ui.Size { w: picture.width(), h: window.DEFAULT_SIZE.h } }
+    dev_tools.tools.resize_window(sh, size)
     // They come with the next turn, when the window has its size.
     a.first = [.SetAppearance(look)]
     for m in move picture.steps() { a.first.push(move m) }
