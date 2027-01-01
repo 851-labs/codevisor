@@ -11,6 +11,7 @@ import { shaped } from "./reading.js"
 import { startFleet, type Machine } from "./stand-in-fleet.js"
 import { checkedOutProject, publishedRepo } from "./stand-in-repository.js"
 import { quietShell, setForTest, temporaryHome } from "./stand-in-server.js"
+import { windowsStandIn } from "./windows-stand-ins.js"
 import { PATIENCE, startMachine } from "./tool-machine.js"
 
 const Threaded = Schema.Struct({ session: SessionSummary })
@@ -124,13 +125,18 @@ test("doesn't let one machine speak for another machine's agent", async () => {
 test("adds a machine over SSH and removes it again", async () => {
   const home = temporaryHome()
   const heard = join(home, "heard")
-  const ssh = join(home, "ssh")
-  writeFileSync(
-    ssh,
-    `#!/bin/sh\necho "$@" > "${heard}.words"\ncat > "${heard}"\ntouch "${heard}.ready"\necho "Connected"\n`
-  )
-  chmodSync(ssh, 0o755)
-  setForTest("SHELL", quietShell(home))
+  if (process.platform === "win32") {
+    const script = new URL("stand-ins/ssh.mjs", import.meta.url)
+    windowsStandIn(home, "ssh", script, { STAND_IN_HEARD: heard })
+  } else {
+    const ssh = join(home, "ssh")
+    writeFileSync(
+      ssh,
+      `#!/bin/sh\necho "$@" > "${heard}.words"\ncat > "${heard}"\ntouch "${heard}.ready"\necho "Connected"\n`
+    )
+    chmodSync(ssh, 0o755)
+    setForTest("SHELL", quietShell(home))
+  }
   setForTest("PATH", [home, process.env["PATH"]].join(delimiter))
   const { cloud, studio } = await startFleet()
   expect((await studio.post("/v1/machines/add", { ssh: "-oProxyCommand=evil" })).status).toBe(400)
