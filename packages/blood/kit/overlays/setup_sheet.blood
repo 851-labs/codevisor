@@ -35,19 +35,24 @@ fn setup_surface<Msg>(mut v: ui.View<Msg>, p: Palette) {
 @budget(max_heap_allocs: 0)
 fn setup_footer_height(p: Palette) -> f32 { SETUP_GAP - SETUP_BODY_INSET + p.height(.Large) + SETUP_PADDING }
 
-fn setup_header<Msg>(mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette) -> f32 {
+@inline
+fn setup_header<Msg>(
+    mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette, custom: f32, draw_icon: (mut ui.View<Msg>, f32) -> ()
+) -> f32 {
     let font = p.font_with_face(.Title3, ui.FACE_SEMIBOLD)
     let title = line_count(mut v, o.title, font, w) * p.line_height(.Title3)
     let small = p.font(.Callout)
     let under = if o.subtitle.is_empty() { 0.0 } else {
         SETUP_SUBTITLE_GAP + line_count(mut v, o.subtitle, small, w) * p.line_height(.Callout)
     }
-    let side: f32 = if o.symbol.is_none() { 0.0 } else if o.header is .SetupTile { SETUP_TILE_SIDE } else { SETUP_SYMBOL_SIZE }
+    let standard: f32 = if o.symbol.is_none() { 0.0 }
+        else if o.header is .SetupTile { SETUP_TILE_SIDE } else { SETUP_SYMBOL_SIZE }
+    let side = if custom > 0.0 { custom } else { standard }
     let icon = if side > 0.0 { side + SETUP_ICON_GAP } else { 0.0 }
     let h = SETUP_PADDING + icon + title + under + SETUP_GAP - SETUP_BODY_INSET
     v.col("head", ui.Box { h: .Fixed(h), align: .Center, pad: ui.Insets { top: SETUP_PADDING } }) { mut v =>
         if side > 0.0 {
-            setup_icon(mut v, o, side, p)
+            if custom > 0.0 { draw_icon(mut v, side) } else { setup_icon(mut v, o, side, p) }
             v.spacer("icon gap", .Fixed(1.0), .Fixed(SETUP_ICON_GAP))
         }
         let ink = v.style(ui.Style { font, color: .Some(p.label), text_align: .Some(.Center) })

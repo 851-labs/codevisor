@@ -438,6 +438,7 @@ priv fn edit_scenario() needs { News } {
     deliver_bots(mut d)
     assert d.focused_name().starts_with("Bot name")
     d.type_text("ble")
+    assert d.shows("Effort")
     assert d.shows("Edit Mascot")
     d.click("Edit Mascot")
     rest(mut d)

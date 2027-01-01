@@ -76,3 +76,30 @@ test "control stays blocked through editor requests and group prompts" {
     s.groups.prompt = .Closed
     assert !s.sheet_open()
 }
+
+test "new and fork use the chosen effort and never send it to a model that lacks it" {
+    let choices: Vec<api.SessionConfigSelectOption> = [
+        api.SessionConfigSelectOption { name: "Low", value: "low" }
+        api.SessionConfigSelectOption { name: "High", value: "high" }
+    ]
+    let effort = client.workspaces.BotParameter { id: "effort", title: "Effort", current: "high", choices }
+    let first = client.workspaces.BotModel {
+        harness: "first", option: "model", value: "one", title: "One", parameters: [effort]
+    }
+    let other = client.workspaces.BotModel { harness: "next", option: "model", value: "two", title: "Two" }
+    let form = Form {
+        action: .New, machine: client.workspaces.MachineId { text: "local" }, name: "Sky"
+        look: api.BotMascot { color: "sky", hat: "none", eyewear: "none" }
+        models: .Ready([first, other])
+    }
+    let .Create(initial) = form.request() else { return assert false }
+    assert initial.config_selections is .Some(data) && data.lookup("effort") == .Some("high")
+    form.select_parameter(0, 0)
+    form.select_parameter(0, 3)
+    form.action = .Fork
+    let .Fork(_, fork) = form.request() else { return assert false }
+    assert fork.config_selections is .Some(data) && data.lookup("effort") == .Some("low")
+    form.choose(.Model, "1")
+    let .Fork(_, switched) = form.request() else { return assert false }
+    assert switched.config_selections is .Some(data) && !data.contains("effort")
+}

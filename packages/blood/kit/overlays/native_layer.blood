@@ -134,7 +134,7 @@ priv fn AlertPlaces.of(buttons: [(str, ui.AlertRole)]) -> AlertPlaces {
 
 // How it looks
 
-pub fn native_layer<Msg: std.Clone>(mut v: ui.View<Msg>, s: NativeState, p: Palette, send: (move NativeMsg) -> Msg) {
+pub fn native_layer<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, s: NativeState, p: Palette, send: (move NativeMsg) -> Msg) {
     let ask = v.native_ask()
     match ask {
         .Some(a) if !s.shows(a) => {
@@ -156,7 +156,7 @@ priv fn draw_native_menu<Msg: std.Clone>(mut v: ui.View<Msg>, s: NativeState, p:
     } else { custom_menu(mut v, "menu", none, [], look, p) { m => send(.Menu(m)) } }
 }
 priv fn button_title(buttons: [(str, ui.AlertRole)], i: Option<u64>) -> str { if i is .Some(k) { buttons[k].0.clone() } else { "" } }
-priv fn draw_native_alert<Msg: std.Clone>(mut v: ui.View<Msg>, s: NativeState, p: Palette, send: (move NativeMsg) -> Msg) {
+priv fn draw_native_alert<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, s: NativeState, p: Palette, send: (move NativeMsg) -> Msg) {
     let .Alert { ask, dialog, box: ticked } = s.shown else { return }
     let .Alert { title, text, critical, buttons, box } = ask.what else { return }
     let at = AlertPlaces.of(buttons)

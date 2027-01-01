@@ -130,7 +130,15 @@ priv fn sample_answer(
         }))
         .Options => return .Options(.Ok(choices()))
         .Models => return .Models(.Ok([
-            client.workspaces.BotModel { harness: "codex", option: "model", value: "quick", title: "Codex · Quick" }
+            client.workspaces.BotModel {
+                harness: "codex", option: "model", value: "quick", title: "Codex · Quick"
+                parameters: [client.workspaces.BotParameter {
+                    id: "effort", title: "Effort", current: "high", choices: [
+                        api.SessionConfigSelectOption { name: "Low", value: "low" }
+                        api.SessionConfigSelectOption { name: "High", value: "high" }
+                    ]
+                }]
+            }
             client.workspaces.BotModel { harness: "codex", option: "model", value: "deep", title: "Codex · Deep" }
         ]))
         .List => return .Listed(.Ok(records.clone()))

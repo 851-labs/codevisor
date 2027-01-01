@@ -1,10 +1,10 @@
 namespace client.bots
-
 @derive(Copy, Eq) pub enum Action { New, Edit, Fork, Archive, Restore, Delete }
 @derive(Copy, Eq) pub enum Field { Body, Hat, HatColor, Glasses, LensColor, Model }
 pub enum Edit {
     Begin(Action), Target(client.workspaces.MachineId), Name(str), PickModel, Choose(Field, str)
     Customize, Category(Category), Machines, Transfer(bool), Save, Cancel, Retry
+    PickParameter(u64), SetParameter(u64, u64)
 }
 enum Editor {
     Closed, Target, Loading(Form), Editing(Form), Confirm(Form), Queued(Form)
@@ -24,6 +24,7 @@ struct Form {
     options: Catalog<api.BotMascotOptions> = .Needed
     models: Catalog<Vec<client.workspaces.BotModel>> = .Needed
     model: u64 = 0
+    selections: Map<str, str> = Map.new<str, str>()
     transfer: bool = false
 }
 fn Action.title(a: Action) -> str {
@@ -108,6 +109,7 @@ fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
         form.options = .Needed
         form.models = .Needed
         form.model = 0
+        form.selections = Map.new<str, str>()
         s.editor = .Loading(move form)
         return
     }
@@ -116,12 +118,15 @@ fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
         s.editor = .Queued(move f)
         return
     }
-    if s.editor is .Editing(_) && (e is .Name(_) | .Transfer(_) | .PickModel | .Choose(_, _) | .Save) {
+    if s.editor is .Editing(_) && (e is .Name(_) | .Transfer(_)
+        | .PickModel | .Choose(_, _) | .PickParameter(_) | .SetParameter(_, _) | .Save) {
         let .Editing(f) = move std.mem.replace(mut s.editor, .Closed) else { return }
         match move e {
             .Name(name) => f.name = move name
             .Transfer(value) => f.transfer = value
             .PickModel => f.model_menu(mut cmds)
+            .PickParameter(i) => f.parameter_menu(i, mut cmds)
+            .SetParameter(i, n) => f.select_parameter(i, n)
             .Choose(field, id) => f.choose(field, id)
             .Save => if f.valid() { s.editor = .Queued(move f); return }
             .Machines | .Customize | .Category(_) | .Retry | .Begin(_) | .Target(_) | .Cancel => {}
@@ -148,7 +153,7 @@ fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
             .Saving(id, f) => s.editor = .Saving(id, move f)
         }
         .Machines | .Customize | .Category(_) | .Name(_) | .Transfer(_)
-        | .PickModel | .Choose(_, _) | .Save => {}
+        | .PickModel | .Choose(_, _) | .PickParameter(_) | .SetParameter(_, _) | .Save => {}
     }
 }
 fn Form.valid(f: Form) -> bool {
@@ -175,6 +180,9 @@ fn Form.request(f: Form) -> client.workspaces.BotRequest {
         let model = models[f.model]
         harness = model.harness.clone()
         let _ = config.insert(model.option.clone(), model.value.clone())
+        for param in model.parameters {
+            let _ = config.insert(param.id.clone(), f.value(param))
+        }
     }
     if f.action is .Fork {
         return .Fork(f.id.clone(), api.ForkBotRequest {

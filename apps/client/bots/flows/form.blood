@@ -35,7 +35,7 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
         }
         return
     }
-    let o = kit.Dialog { title: "New Bot", confirm_title: "Create", position: .Top, w: 460.0 }
+    let o = kit.Dialog { title: "New Bot", confirm_title: "Create", header: .Setup, w: kit.SETUP_WIDTH }
     match s.editor {
         .Closed => return
         .Target => { o.text = "No machines available"; o.can_confirm = false }
@@ -44,7 +44,7 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
             o.confirm_title = "Try Again"
             if f.options is .Failed(reason) { o.text = reason.clone() }
             else if f.models is .Failed(reason) { o.text = reason.clone() }
-            else { o.text = "Checking availability and resolving models…"; o.can_confirm = false }
+            else { o.status = "Checking availability…"; o.can_confirm = false }
         }
         .Editing(f) => {
             o.title = f.action.title()
@@ -55,10 +55,10 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
                 o.title = if name.is_empty() { "New Bot" } else { name.clone() }
                 let n = s.projects.count()
                 let label = if n == 1 { "project" } else { "projects" }
-                o.text = "${machine.name} · $n $label"
+                o.subtitle = "${machine.name} · $n $label"
             }
             if f.appearance is .Customizing(_, _) {
-                o.text = ""
+                o.subtitle = ""
                 o.title = "Edit Mascot"
                 o.w = 680.0
                 o.confirm_title = "Done"
@@ -68,7 +68,7 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
         .Confirm(f) => {
             o.title = "${f.action.title()} “${f.name}”?"
             o.confirm_title = f.action.title()
-            o.position = .Center
+            o.header = .Leading
             o.is_destructive = f.action is .Delete
             if o.is_destructive {
                 o.text = "This permanently deletes the chat and worktrees. Unpushed work will be lost."
@@ -76,8 +76,9 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
         }
         .Queued(f) | .Saving(_, f) => {
             o.title = f.action.title()
-            o.confirm_title = if f.host is .Sandbox(_) { "Starting sandbox…" } else { "Saving…" }
+            o.status = if f.host is .Sandbox(_) { "Starting sandbox…" } else { "Saving…" }
             o.can_confirm = false
+            o.confirm_title = ""
             o.cancel_title = ""
         }
         .Failed(f, reason) => {
@@ -87,9 +88,14 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
         }
     }
     if s.editor is .Loading(f) | .Editing(f) && f.action is .New && !(f.appearance is .Customizing(_, _)) {
-        o.focus = ["setup", "identity", "rows", "name", "line", "trailing", "value", "field"]
+        o.focus = ["setup", "identity", "name", "line", "trailing", "value", "field"]
     }
-    kit.dialog(mut v, "editor", s.sheet, o, p, { m => .Sheet(m) }) { mut v, w =>
+    let side = if s.editor is .Editing(f) | .Loading(f) && !(f.appearance is .Customizing(_, _)) {
+        72.0
+    } else { 0.0 }
+    kit.dialog_with_icon(mut v, "editor", s.sheet, o, p, { m => .Sheet(m) }, side, { mut v, size =>
+        if s.editor is .Editing(f) | .Loading(f) { f.portrait(size, p, mut v) }
+    }) { mut v, w =>
         if s.editor is .Loading(f) && f.action is .New { f.identity(known, w, p, mut v) }
         if s.editor is .Editing(f) {
             if f.appearance is .Customizing(_, category) { f.customize(category, w, p, mut v) }
@@ -104,17 +110,23 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
         }
     }
 }
+priv fn Form.portrait(f: Form, size: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let ready = f.options is .Ready(_) && (f.action is .Edit || f.models is .Ready(_))
+    let state = kit.ControlState { is_enabled: ready }
+    let preview = kit.ChoiceTile { side: size, radius: size / 2.0, inset: 0.0, role: .Button, state }
+    kit.choice_tile(mut v, "portrait", "Edit Mascot", false, preview, p, .Editor(.Customize)) { mut v, side =>
+        let circle = ui.Style { radius: side / 2.0, bg: .Some(p.fill), clip_children: true }
+        v.stack("circle", ui.Box { w: .Fixed(side), h: .Fixed(side), style: v.style(circle) }) { mut v =>
+            let at = ui.Rect.new(-side * 0.13, 0.0, side * 1.26, side * 1.26)
+            kit.place(mut v, "face", at) { mut v => mascot(mut v, f.look, at.w, false) }
+        }
+    }
+}
 priv fn Form.identity(f: Form, known: client.workspaces.Snapshot, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let machine = if f.host is .Sandbox(profile) { "Sandbox · ${profile.name}" }
         else if known.machine(f.machine) is .Some(m) { m.name.clone() } else { "Machine unavailable" }
     v.col("setup", ui.Box { h: .Hug, align: .Center, gap: 20.0 }) { mut v =>
-        let ready = !(f.action is .New) || f.models is .Ready(_) && f.options is .Ready(_)
-        let state = kit.ControlState { is_enabled: ready }
-        let preview = kit.ChoiceTile { side: 80.0, radius: 40.0, inset: 4.0, role: .Button, state }
-        kit.choice_tile(mut v, "portrait", "Edit Mascot", false, preview, p, .Editor(.Customize)) { mut v, side =>
-            mascot(mut v, f.look, side, false)
-        }
-        kit.form_group(mut v, "identity", "", "", w, p) { mut v =>
+        kit.setup_card(mut v, "identity", w, p) { mut v =>
             let first = kit.FormRow { title: "Name", is_first: true, w }
             kit.form_row(mut v, "name", first, p) { mut v =>
                 let field = kit.TextField { w: kit.max_form_control_width(w), prompt: "Bot name" }
@@ -129,7 +141,12 @@ priv fn Form.identity(f: Form, known: client.workspaces.Snapshot, w: f32, p: kit
             } else { kit.form_value(mut v, "machine", row, machine, p) }
         }
         if !(f.action is .Edit) && f.models is .Ready(_) {
-            kit.form_group(mut v, "model", "", "", w, p) { mut v => f.model_picker(w, p, mut v) }
+            v.col("configuration", ui.Box { w: .Fixed(w), h: .Hug, gap: kit.SPACE_S }) { mut v =>
+                v.text("title", "Model", v.style(ui.Style {
+                    font: p.font_with_face(.Body, ui.FACE_SEMIBOLD), color: .Some(p.label)
+                }))
+                kit.setup_card(mut v, "model", w, p) { mut v => f.model_picker(w, p, mut v) }
+            }
         }
         if f.action is .Fork {
             kit.form_group(mut v, "agents", "Agents", "Move all agents to the new bot.", w, p) { mut v =>
@@ -147,5 +164,16 @@ priv fn Form.model_picker(f: Form, w: f32, p: kit.Palette, mut v: ui.View<Msg>) 
     kit.form_row(mut v, "model", row, p) { mut v =>
         let look = kit.PopUpButton { is_borderless: true, w: 180.0 }
         kit.pop_up_button(mut v, "pick", "Model", models[f.model].title, look, p, .Editor(.PickModel))
+    }
+    let params = models[f.model].parameters
+    for i in 0..params.len() {
+        let param = params[i]
+        let value = f.value(param)
+        let choice = param.choices.find({ c => c.value == value }) ?? continue
+        let row = kit.FormRow { title: param.title.clone(), w }
+        kit.form_row(mut v, "param-$i", row, p) { mut v =>
+            let look = kit.PopUpButton { is_borderless: true, w: 180.0 }
+            kit.pop_up_button(mut v, "pick", param.title, choice.name, look, p, .Editor(.PickParameter(i)))
+        }
     }
 }
