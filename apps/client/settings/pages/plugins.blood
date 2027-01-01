@@ -28,13 +28,13 @@ pub enum PluginUpdate {
     Answer(client.workspaces.PluginEvent)
 }
 @derive(Eq) pub enum PluginAction {
-    Earlier(u64), Configure(str, client.workspaces.AccountMode), Answer(str), Write(str, str)
+    AddName, DropName(u64), Earlier(u64), Configure(str, client.workspaces.AccountMode), Answer(str), Write(str, str)
     Check, CancelLogin, Home, Open(str), Inspect(str), Ask(client.workspaces.PluginRequest)
     Confirm(client.workspaces.PluginRequest)
     Toggle(str), Retry, Add, Edit(str), Keep(str, bool), Submit, Field(PluginField), Set(PluginField, str)
 }
 @derive(Copy, Eq) pub enum PluginField {
-    Search, Machine, Name, Transport, Url, Command, Arguments, Auth, Scopes, ClientId
+    Key(u64), Search, Machine, Name, Transport, Url, Command, Arguments, Auth, Scopes, ClientId
 }
 
 fn Plugins.machine(
@@ -64,6 +64,8 @@ pub fn Plugins.news(
     }
     if p.screen is .Account(d) {
         fields.retain { pair => d.accepts_secret(pair.0) }
+    } else if p.screen is .Add(d) {
+        fields = server_values(d, move fields)
     }
     out.push(.Started(client.workspaces.Plugins.ask(machine.id, q, fields), move q))
     out
@@ -227,7 +229,14 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
             if q is .Unsubscribe(_) { p.task = .Queued(.Subscriptions) }
         }
         .Ok(.Detected(info)) => if p.screen is .Add(draft) && draft.target is .Http(url, _) {
-            if info.auth_type is .Bearer | .Unrecognized(_) {
+            if info.auth_type is .Bearer {
+                let body = draft.clone()
+                body.target = .Http(url.clone(), .Bearer)
+                p.screen = .Add(body)
+                p.task = .Invalid("This server requires a bearer token.")
+                return
+            }
+            if info.auth_type is .Unrecognized(_) {
                 p.task = .Invalid("This server needs a credential. Choose another server or set it up on the machine.")
                 return
             }
@@ -245,6 +254,8 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
             let draft = d.clone()
             p.task = draft.submit_with(entered)
             p.screen = .Account(draft)
+        } else if p.screen is .Add(d) && (q is .Create(_) | .Update(_, _) | .Detect(_)) {
+            p.task = submit(d, entered)
         } else { p.task = .Queued(q.clone()) }
         return
     }
@@ -277,6 +288,17 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
             draft.origin = .Existing(server.clone(), names)
             p.screen = .Add(draft)
         }
+        .AddName => if p.screen is .Add(d) {
+            let draft = d.clone()
+            draft.names.push((draft.next, ""))
+            draft.next += 1
+            p.screen = .Add(draft)
+        }
+        .DropName(index) => if p.screen is .Add(d) {
+            let draft = d.clone()
+            draft.names.retain { pair => pair.0 != index }
+            p.screen = .Add(draft)
+        }
         .Add => p.screen = .Add(client.workspaces.ServerDraft {})
         .Earlier(index) => if p.screen is .Account(d) && d.setup is .Guide(guide, current) && index < current {
             let draft = d.clone()
@@ -302,7 +324,7 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
             let name = std.text.lower(std.text.trim(draft.name))
             if draft.origin is .New && p.servers.any({ s => std.text.lower(s.name) == name }) {
                 p.task = .Invalid("A server already has that name.")
-            } else { p.task = submit(draft) }
+            } else { p.task = submit(draft, entered) }
         }
         .Set(field, text) => p.change(field, text)
         .Field(_) | .Toggle(_) | .Confirm(_) | .Retry => {}
@@ -331,7 +353,7 @@ fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: u
             cmds.alert(move alert)
             []
         }
-        .Check | .CancelLogin | .Ask(_) | .Home | .Inspect(_) | .Open(_) | .Add | .Set(_, _)
+        .AddName | .DropName(_) | .Check | .CancelLogin | .Ask(_) | .Home | .Inspect(_) | .Open(_) | .Add | .Set(_, _)
         | .Retry | .Earlier(_) | .Write(_, _) | .Configure(_, _) | .Edit(_) | .Submit => [.Plugin(a.clone())]
     }
 }

@@ -225,3 +225,54 @@ test "retrying an interrupted save validates the empty credential fields again" 
     p.on(.Retry)
     assert p.task is .Invalid(reason) && reason.contains("App key")
 }
+
+test "a detected bearer server waits for input before sending the create request" {
+    let p = Plugins.new()
+    p.on(.Add)
+    p.on(.Set(.Name, "Review"))
+    p.on(.Set(.Url, "https://example.invalid/mcp"))
+    let id = core.RequestId.new(8)
+    p.learn(.Started(id, .Detect("https://example.invalid/mcp")))
+    p.learn(.Answer(client.workspaces.PluginEvent {
+        id, answer: .Ok(.Detected(api.McpAuthDetection { auth_type: .Bearer, detail: "" }))
+    }))
+    p.on(.Submit)
+    assert p.task is .Invalid(reason) && reason.contains("bearer token")
+    p.act(.Submit, ["bearer"])
+    assert p.task is .Queued(.Create(d)) && d.target is .Http(_, .Bearer)
+}
+
+test "empty and duplicate header names, missing values and removed rows" {
+    let p = Plugins.new()
+    p.servers = [custom_server()]
+    p.on(.Edit("scratch"))
+    p.on(.AddName)
+    p.on(.Submit)
+    assert p.task is .Invalid(reason) && reason.contains("header name")
+    p.on(.Set(.Key(0), "a"))
+    p.act(.Submit, ["value-0"])
+    assert p.task is .Invalid(reason) && reason.contains("already")
+    p.on(.Set(.Key(0), "X-Test"))
+    p.on(.Submit)
+    assert p.task is .Invalid(reason) && reason.contains("X-Test")
+    p.on(.DropName(0))
+    p.on(.AddName)
+    p.on(.Set(.Key(1), "X-Review"))
+    p.on(.Keep("A", false))
+    let .Add(d) = p.screen else { return assert false }
+    let sent = server_values(d, [("value-0", "old"), ("value-1", "new"), ("replace-A", "old"), ("replace-B", "test")])
+    assert sent == [("header-X-Review", "new"), ("header-B", "test")]
+}
+
+test "local variables respect case and never receive old HTTP credentials" {
+    let p = Plugins.new()
+    p.on(.Add)
+    p.on(.Set(.Transport, "local"))
+    p.on(.AddName)
+    p.on(.Set(.Key(0), "Sample"))
+    p.on(.AddName)
+    p.on(.Set(.Key(1), "SAMPLE"))
+    let .Add(d) = p.screen else { return assert false }
+    assert missing(d, ["value-0", "value-1"]) is .None
+    assert server_values(d, [("bearer", "old"), ("value-1", "test")]) == [("env-SAMPLE", "test")]
+}

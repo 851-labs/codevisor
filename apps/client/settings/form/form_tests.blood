@@ -193,3 +193,12 @@ test "cancel clears every field in the group" {
     d.page.form.start_page()
     assert d.page.form.take_group().is_empty()
 }
+
+test "spaces alone cannot satisfy a required secret or replace a saved one" {
+    let d = open()
+    let _ = d.page.form.hold("key", .Insert("  "), d.page.rows)
+    assert d.page.form.entered().is_empty() && d.page.form.take_group().is_empty()
+    let _ = d.page.form.hold("key", .Insert("synthetic"), d.page.rows)
+    d.page.form.forget("key")
+    assert d.page.form.take_group().is_empty()
+}
