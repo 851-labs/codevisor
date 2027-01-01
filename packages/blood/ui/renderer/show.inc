@@ -26,8 +26,10 @@ static bool open_surface(UiRenderer *r, UiSurfaceKind kind) {
     r->clear_alpha = has_alpha(caps.alphaModes, caps.alphaModeCount, WGPUCompositeAlphaMode_Premultiplied) ? WGPUCompositeAlphaMode_Premultiplied
         : has_alpha(caps.alphaModes, caps.alphaModeCount, WGPUCompositeAlphaMode_Inherit) ? WGPUCompositeAlphaMode_Inherit : r->solid_alpha;
     // Without a GPU reading a texture is what costs most, and copying all of it is ten times as fast as drawing it.
-    // configure() finds out whether the system lets us: wgpu mistakes that for copying from it in what it says here.
-    r->copies = r->gpu->info.kind == UI_GPU_SOFTWARE && r->surface_format == TARGET_FORMAT;
+    // wgpu says CopySrc for a window that can be copied into as well. Vulkan's and Direct3D's software drivers let us do
+    // both, and OpenGL neither. Asking for what isn't there ends the program.
+    const bool can_copy = (caps.usages & (WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc)) != 0u;
+    r->copies = can_copy && r->gpu->info.kind == UI_GPU_SOFTWARE && r->surface_format == TARGET_FORMAT;
     wgpuSurfaceCapabilitiesFreeMembers(caps);
     if (!r->surface_format) fprintf(stderr, "ui renderer: the window has no format that fits\n");
     return r->surface_format != WGPUTextureFormat_Undefined;
@@ -43,14 +45,8 @@ static bool configure(UiRenderer *r, WGPUCompositeAlphaMode alpha) {
     desc.height = r->extent.height_px + 2u * r->extent.margin_px;
     desc.alphaMode = alpha;
     desc.presentMode = r->present_mode;
-    if (r->copies) {
-        desc.usage |= WGPUTextureUsage_CopyDst;
-        wgpuDevicePushErrorScope(desc.device, WGPUErrorFilter_Validation);
-        wgpuSurfaceConfigure(r->surface, &desc);
-        r->copies = scope_was_good(r->gpu);
-        desc.usage &= ~WGPUTextureUsage_CopyDst;
-    }
-    if (!r->copies) wgpuSurfaceConfigure(r->surface, &desc);
+    if (r->copies) desc.usage |= WGPUTextureUsage_CopyDst;
+    wgpuSurfaceConfigure(r->surface, &desc);
     r->alpha = alpha;
     r->configured = !r->gpu->failed;
     return r->configured;
