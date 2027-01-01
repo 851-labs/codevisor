@@ -1,0 +1,11 @@
+namespace server.boot
+
+test "opening the machine database preserves the damage code for rollback" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, server.files.Access, server.sqlite.Engine } {
+        let folder = server.files.make_temporary_folder("codevisor-damage-")?
+        defer server.files.remove_tree_quietly(folder)
+        let path = server.files.join(folder, "server.sqlite")
+        server.files.write_text(path, "This is a damaged database. The first page should contain a SQLite header but instead contains plain text.")?
+        assert (try machine_id(path)) is .Err(problem) && problem.code == "SQLITE_NOTADB"
+    }
+}
