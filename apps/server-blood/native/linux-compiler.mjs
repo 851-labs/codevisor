@@ -27,6 +27,10 @@ done
 `
 const CLANGS = ["clang", ...[23, 22, 21, 20, 19, 18, 17, 16].map((version) => `clang-${version}`)]
 
+export function portable(compiler) {
+  return { BLOOD_CC: compiler, BLOOD_NO_RELR: "1", BLOOD_CPU: process.env.BLOOD_CPU ?? "generic" }
+}
+
 export async function linuxCompiler(output) {
   const sysroot = await linuxSysroot(output)
   const clang = realClang()

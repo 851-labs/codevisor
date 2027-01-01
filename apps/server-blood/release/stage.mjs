@@ -37,6 +37,7 @@ async function stage(root) {
 
   stageHelpers(root)
   stagePrograms(root)
+  if (process.env.CODEVISOR_UPDATE_GUARD === "1") stageGuard(root)
   const inputs = await stagePlugins(repo, root)
   if (process.platform === "linux") inputs.push(...stagePageTool(repo, server, root))
   const { tool } = await ensureBlood("server")
@@ -56,6 +57,11 @@ function stagePrograms(root) {
   for (const [name, program] of Object.entries(programs)) {
     addProgram(join(root, PROGRAMS[name], name), program)
   }
+}
+
+function stageGuard(root) {
+  const program = join(root, "libexec/codevisor-update")
+  run(process.execPath, [join(repo, "scripts/release/blood-app/build-updater.mjs"), program])
 }
 
 function builtPrograms() {

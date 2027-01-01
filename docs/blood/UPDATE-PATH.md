@@ -101,7 +101,7 @@ For everyone building the client. In this order:
 7. **Register the server agent**, start the server and wait until it answers with this build's version. Report progress while it upgrades data.
 8. **Let paused chats continue.** The server does this. The client only shows it.
 9. **Report `healthy`** when the database is open, the server answers and the window or menu bar icon is there. Nothing optional, such as network or sign-in, may delay it.
-10. **Then clean up**: remove `app-update-status.json`. Keep the way back.
+10. **Then clean up**: remove `app-update-status.json`. Keep the way back. The server looks every hour whether its time is over.
 
 It must not ask for permissions that were already given, show the welcome screens, or delete a file it doesn't know.
 
@@ -130,7 +130,7 @@ A clone takes no space at first. After the swap the old app takes about 1 GB, an
 
 | Where             | How it crosses                                                                                                                                                                                                                                                                                                             | Way back                                                                                        |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Linux servers     | The TypeScript updater installs the Blood archive from `server/{stable,alpha}.json`. The archive already has the files it asks for (`main.js`, `bin/node`)                                                                                                                                                                 | The last TypeScript version keeps `.previous` and starts the guard                              |
+| Linux servers     | The TypeScript updater installs the Blood archive from `server/{stable,alpha}.json`. The archive already has the files it asks for (`main.js`, `bin/node`)                                                                                                                                                                 | The archive brings the guard. See below                                                         |
 | Macs, server only | The same, on Apple silicon                                                                                                                                                                                                                                                                                                 | The same                                                                                        |
 | Windows servers   | The TypeScript updater unpacks the Blood archive into `server-updates/windows-<build>` and points `windows-build` at it, as in every update today. The archive needs `BUILD.json`, `runtime/node` and the launcher where they are today, and `vcruntime140.dll` beside each Blood program: a fresh Windows doesn't have it | The guard moves the pointer back. The installed version never goes, because it has the launcher |
 | Intel Macs        | **They can't cross yet.** They keep getting the TypeScript server under the same version number. See below                                                                                                                                                                                                                 | Not needed                                                                                      |
@@ -141,6 +141,8 @@ A clone takes no space at first. After the swap the old app takes about 1 GB, an
 Machines cross at different times, so both clients must work with both servers.
 
 **Each system crosses once its Blood build exists.** The signed feed lists one package per system. A system without a package stays where it is. `publish-update-artifacts.sh` writes that feed only for the systems named in `BLOOD_SYSTEMS`, and nothing sets it yet.
+
+**The way back of a server.** The Blood archive has the guard in `libexec/codevisor-update`. The last TypeScript server looks for it there, and only then leaves the exchange to it, so the archive switches the step on. Record, copies and guard are in `update` in the server's data folder, and the old version is beside the new one as `.previous`. The Blood server reports its first start as the app does, and has the guard give up the old version in time. Back by hand: `codevisor-update restore update.json` in that folder. `apps/update-rehearsal/server.test.mjs` goes through all of it with both real servers.
 
 **Intel Macs** only matter for servers without the app. Blood lists `macos-x64` as cross-compile only, with macOS 15 as the minimum and without continuous tests of its own. It would take Intel builds of our native libraries (terminal, networking, SQLite, QuickJS) and of Node and ffmpeg, a cross-build job and tests of our own on an Intel Mac or under Rosetta.
 
@@ -167,7 +169,7 @@ Today's appcast and server feeds stay as long as anyone runs a Swift or TypeScri
 | Risk                                                                            | Answer                                                                                                                                                                                                               |
 | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Agents lose the access to folders that people gave them                         | Tried: macOS keeps it for the app, also when the server or an agent opens the folder. After the change the Blood server and its shells opened Desktop and Documents without a question. Nothing has to change for it |
-| The Keychain asks for a password                                                | Same id and team, main program only. Tried with the browser's key: no question. **Not proven** for the sign-in, which the rehearsal doesn't have                                                                     |
+| The Keychain asks for a password                                                | Same id and team, main program only. Tried with the browser's key and with made-up sign-in items that the app's own Swift code wrote: no question in either direction. Another identity of the same team was refused |
 | After a power cut the new version ends before it can start the guard            | Reporting and starting the guard come first in the launch. The server does it too. If both fail, the old app is still in `~/.codevisor/update/old-version`                                                           |
 | macOS shows "quit unexpectedly" when the new version crashes                    | It stays on the screen beside the old app. Harmless, and we can't take it away                                                                                                                                       |
 | Blood misreads a stored value and writes back less                              | Tests with files from the last Swift version. Unknown fields are kept. Clones exist                                                                                                                                  |
@@ -211,15 +213,17 @@ Before and after are compared by database rows, stored values, preferences, file
 | Going back from a healthy version        | Old app back after 3 seconds, with everything written since. The TypeScript server reads the database that the Blood server used |
 | The same build again after a failure     | Refused, with a message                                                                                                          |
 
-Used from the Blood side without a question: Accessibility, Screen Recording, Full Disk Access, the Desktop and Documents folders, microphone, notifications, the browser's Keychain key, login item, server agent.
+Used from the Blood side without a question: Accessibility, Screen Recording, Full Disk Access, the Desktop and Documents folders, microphone, notifications, the Keychain items of the browser, the sign-in and the device, login item, server agent.
 
-**Not proven yet:** Gatekeeper and notarization (needs approval), the Keychain items of the sign-in, and local network, for which this virtual Mac never asks.
+**Servers without the app** went the same way with both real servers: healthy 3 seconds after asking, back by hand after 2 seconds, and back by themselves after 45 seconds from a version that ends without a word. Each of its two starts gets 20 seconds to appear.
+
+**Not proven yet:** notarization, which needs approval. Every program in the bundle has our signature, the hardened runtime and a timestamp, and the only thing macOS misses is the notarization itself. Local network, because this virtual Mac never asks for it.
 
 ## Order of work
 
 1. ~~Stand-in app, bundle packaging and signing, first crossing.~~
 2. ~~The guard, with the failures above, and the switched-off hook in the Swift app.~~
 3. ~~The Blood updater for Mac, Linux and Windows, and the signed feed.~~ Not used by a client or server yet.
-4. The switched-off hook in the last TypeScript server.
+4. ~~The switched-off hook in the last TypeScript server.~~ Windows servers still need theirs.
 5. ~~The question of who is responsible for the server's folder access.~~ The app is.
 6. ~~The rehearsal again with the real Blood server.~~ Then with the real client.

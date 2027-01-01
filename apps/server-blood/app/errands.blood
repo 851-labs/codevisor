@@ -1,6 +1,6 @@
 namespace server.app
 
-@derive(Copy, Eq) pub enum Duty { CloneProject, SetUpWorktree, ArchiveWorkspace, ReclaimChat, DrainQueue, RunPrompt, RunDeferredArchive, CatchUp, RunInstall, SwapApp, RefreshStandings, CheckSignIn, SweepTurns, SweepArchives, CheckUpdates, SetUpAgents, FinishGitWork, DrainForRestart, GiveUpRestart, ContinueAfterUpdate, ResumeAfterRestart, ResumeChats, RunUpdates, SuggestProjects, AnswerFolder, RefreshLink, RefreshIcon, ReconcileSync, RefreshSignIns, RenewCredential, RenewSignIn, ConnectServer, CheckServerSignIn, RestoreServers, RestockTools, RefreshReadiness, JoinCloud, OpenTunnel, TakeInboxItem, SendFleetCalls, FinishRemoteBrowsing, RefreshCloud, ReconcileAccounts, AnswerAccount, RefreshCatalog, WatchSources, StartEvents, AdoptCards, SettlePlugins, PrepareChrome, SetUpBrowser, RestoreCopies, RetryRemovals, DropOrphans, SetUpSandbox, WatchSandboxes, RestoreSandbox, UploadEnvironment, FollowCloudSandbox, SaveCheckpoint, InstallDesktopPackages, ResumeDesktop, FollowScreen, GreetScreen, AnswerLaunch, SendFault, SendCount, RunManagedTurn, SettleManagedTurn, RunManagedCommand, RefreshSandboxPlugins, MoveFiles, WelcomePost, CopyFeedMedia }
+@derive(Copy, Eq) pub enum Duty { CloneProject, SetUpWorktree, ArchiveWorkspace, ReclaimChat, DrainQueue, RunPrompt, RunDeferredArchive, CatchUp, RunInstall, SwapApp, RefreshStandings, CheckSignIn, SweepTurns, SweepArchives, TidyUpdate, CheckUpdates, SetUpAgents, FinishGitWork, DrainForRestart, GiveUpRestart, ContinueAfterUpdate, ResumeAfterRestart, ResumeChats, RunUpdates, SuggestProjects, AnswerFolder, RefreshLink, RefreshIcon, ReconcileSync, RefreshSignIns, RenewCredential, RenewSignIn, ConnectServer, CheckServerSignIn, RestoreServers, RestockTools, RefreshReadiness, JoinCloud, OpenTunnel, TakeInboxItem, SendFleetCalls, FinishRemoteBrowsing, RefreshCloud, ReconcileAccounts, AnswerAccount, RefreshCatalog, WatchSources, StartEvents, AdoptCards, SettlePlugins, PrepareChrome, SetUpBrowser, RestoreCopies, RetryRemovals, DropOrphans, SetUpSandbox, WatchSandboxes, RestoreSandbox, UploadEnvironment, FollowCloudSandbox, SaveCheckpoint, InstallDesktopPackages, ResumeDesktop, FollowScreen, GreetScreen, AnswerLaunch, SendFault, SendCount, RunManagedTurn, SettleManagedTurn, RunManagedCommand, RefreshSandboxPlugins, MoveFiles, WelcomePost, CopyFeedMedia }
 
 priv linear struct Errand { app: App, duty: Duty, about: server.values.Value }
 
@@ -36,6 +36,7 @@ priv fn Errand.run(errand: Errand) needs { AppHost } {
             server.sweeps.sweep_archives(errand.app)
             server.fleet.forget_old_deliveries(errand.app)
         },
+        .TidyUpdate => server.boot.tidy_update(errand.app.settings),
         .CheckUpdates => server.installs.check_for_updates(errand.app, true, .None),
         .SetUpAgents => errand.app.set_up_agents(),
         .FinishGitWork => errand.app.finish_git_work(),

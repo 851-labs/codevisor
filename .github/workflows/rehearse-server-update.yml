@@ -1,0 +1,72 @@
+name: Rehearse a server's change to Blood
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - apps/server-blood/boot/**
+      - apps/server-blood/release/**
+      - apps/server/src/serve-self-updater.ts
+      - apps/server/src/serve-update-guard.ts
+      - apps/update-rehearsal/server.test.mjs
+      - apps/update-rehearsal/scripts/feed.mjs
+      - apps/updater-blood/**
+      - packages/updater/**
+      - scripts/release/blood-app/build-updater.mjs
+      - scripts/release/build-server-runtime.sh
+      - .github/workflows/rehearse-server-update.yml
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - uses: ./.github/actions/setup-rust
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-19 lld-19
+      - run: bun install --frozen-lockfile
+      - run: bunx turbo run build --filter='./plugins/*'
+      - name: Build the Blood server with the guard inside
+        env:
+          CODEVISOR_BUILD_NUMBER: "8"
+          CODEVISOR_SERVER_LANGUAGE: blood
+          CODEVISOR_UPDATE_GUARD: "1"
+        run: scripts/release/build-server-runtime.sh 2.0.0 "$RUNNER_TEMP/new"
+      - name: Build today's server
+        env:
+          CODEVISOR_BUILD_NUMBER: "7"
+        run: scripts/release/build-server-runtime.sh 1.0.0 "$RUNNER_TEMP/old"
+      - name: Stand in for the update feed
+        run: |
+          mkdir -p "$RUNNER_TEMP/tls" "$RUNNER_TEMP/feed"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=updates.codevisor.dev \
+            -addext subjectAltName=DNS:updates.codevisor.dev \
+            -keyout "$RUNNER_TEMP/tls/key.pem" -out "$RUNNER_TEMP/tls/certificate.pem"
+          echo "127.0.0.1 updates.codevisor.dev" | sudo tee -a /etc/hosts
+          sudo "$(command -v node)" apps/update-rehearsal/scripts/feed.mjs "$RUNNER_TEMP/feed" \
+            "$RUNNER_TEMP/tls/certificate.pem" "$RUNNER_TEMP/tls/key.pem" > "$RUNNER_TEMP/feed.log" 2>&1 &
+          curl --cacert "$RUNNER_TEMP/tls/certificate.pem" --retry 20 --retry-connrefused --retry-delay 1 \
+            -s -o /dev/null https://updates.codevisor.dev/server/stable.json
+      - name: Update the server, go back, and survive a version that doesn't start
+        run: |
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          for _ in {1..50}; do [[ -S "$XDG_RUNTIME_DIR/bus" ]] && break; sleep 0.2; done
+          OLD_SERVER="$RUNNER_TEMP/old" NEW_SERVER="$RUNNER_TEMP/new" FEED_FOLDER="$RUNNER_TEMP/feed" \
+            FEED_AUTHORITY="$RUNNER_TEMP/tls/certificate.pem" \
+            node --test apps/update-rehearsal/server.test.mjs
+      - name: Show what the service and the guard said
+        if: failure()
+        run: |
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          journalctl --user --no-pager -n 200 || true
+          cat "$RUNNER_TEMP/feed.log"

@@ -221,6 +221,7 @@ export const runServe = (
             currentBuildNumber: buildMetadata.buildNumber,
             db,
             dataDir,
+            databasePath,
             serveArgs: selfUpdateServeArgs({
               host,
               portArgs: listenPortArgs(claimed.plan),

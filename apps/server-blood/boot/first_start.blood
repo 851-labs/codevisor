@@ -1,0 +1,68 @@
+/// The first start after an update that can go back. `apps/updater-blood` keeps the old version and waits for the report
+/// of the new one.
+namespace server.boot
+
+priv const RECORD: str = "update.json"
+
+@derive(Copy, Eq) pub enum Progress { Starting, Healthy, Failed, DamagedData, Closed }
+
+pub struct FirstStart { priv report: str, priv build: f64 }
+
+/// Nothing, when no update waits for a report of this version. A Mac app reports for its server.
+pub fn first_start(places: Places, build: server.values.Value, is_app_owned: bool) -> Option<FirstStart> needs { server.app.AppHost } {
+    let folder = update_folder(places.data, is_app_owned)
+    let record = server.files.join(folder, RECORD)
+    let change = read_state(record)?
+    let own = build.number_of("buildNumber")?
+    if change.number_of("new_build") != .Some(own) || is_over(change) { return .None }
+    ask_guard(folder, "resume", record)
+    if is_app_owned { return .None }
+    .Some(FirstStart { report: change.filled("report")?, build: own })
+}
+
+/// A server of the Mac app shares the folder that the app updates in. Another one may have a disk only for its data.
+priv fn update_folder(data: str, is_app_owned: bool) -> str {
+    server.files.join(if is_app_owned { server.files.folder_of(data) } else { data.clone() }, "update")
+}
+
+/// The version before this one goes when its time is over or the disk is almost full. The guard knows when.
+pub fn tidy_update(settings: server.app.Settings) needs { server.app.AppHost } {
+    let folder = update_folder(settings.data, settings.is_app_owned)
+    let record = server.files.join(folder, RECORD)
+    if read_state(record) is .Some(_) { ask_guard(folder, "tidy", record) }
+}
+
+priv fn is_over(change: server.values.Value) -> bool {
+    let state = change.record("state")
+    change.is_text("state", "healthy") || state.has("restored") || state.has("restore_failed") || state.has("not_installed")
+}
+
+/// `resume` brings the guard back after a power cut, when nobody else does. One that is still at work stays the only one.
+priv fn ask_guard(folder: str, what: str, record: str) needs { server.app.AppHost } {
+    let name = if std.os.target() == .Windows { "codevisor-update.exe" } else { "codevisor-update" }
+    let command = std.sys.command(server.files.join(folder, name))
+    command.args = [what.clone(), record.clone()]
+    if (try server.processes.leave_running(command, .Null)) is .Err(thrown) {
+        std.sys.Stdio.eprintln("The guard of the last update could not be started: ${thrown.message}")
+    }
+}
+
+/// `step` grows with everything that got done. One that stands still means that nothing happens.
+pub fn FirstStart.tell(first: FirstStart, progress: Progress, step: u64) needs { server.app.AppHost } {
+    let report = server.values.object()
+        .with_real("build", first.build)
+        .with_number("process", std.sys.Process.pid().to_u64())
+        .with_text("progress", progress.name())
+        .with_number("step", step)
+    if (try write_state(first.report, report)) is .Err(thrown) { std.sys.Stdio.eprintln("The report for the update could not be written: ${thrown.message}") }
+}
+
+priv fn Progress.name(progress: Progress) -> str {
+    match progress {
+        .Starting => "starting",
+        .Healthy => "healthy",
+        .Failed => "failed",
+        .DamagedData => "damaged_data",
+        .Closed => "closed",
+    }
+}

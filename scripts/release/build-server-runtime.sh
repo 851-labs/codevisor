@@ -20,6 +20,9 @@ exact release on every runner, so all targets ship the same Node.
 Optional environment:
   CODEVISOR_SERVER_LANGUAGE     Set to "blood" to package the Blood server from
                                 apps/server-blood instead of the Node one.
+  CODEVISOR_UPDATE_GUARD        Set to "1" to put the guard from apps/updater-blood
+                                into the Blood server's package. The last Node
+                                server then keeps a way back when it updates.
   CODEVISOR_BLOOD_SERVER        With CODEVISOR_BLOOD_RUNNER, the Blood programs to
                                 package. Both are built when they're not set.
   CODEVISOR_RELEASE_NODE        Node executable to bundle (default: node on PATH).

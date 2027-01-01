@@ -2,17 +2,18 @@ namespace server.boot
 
 @derive(Copy, Eq) pub enum Stage { LoadingRuntime, AcquiringDatabase, OpeningDatabase, RestoringTerminals, InitializingServices, CheckingHealth, Ready }
 
-pub struct Startup { priv path: str, priv boot_id: str, priv started_ms: f64, priv stage: Stage }
+pub struct Startup { priv path: str, priv boot_id: str, priv started_ms: f64, priv stage: Stage, priv first: Option<FirstStart> }
 
 priv const FORMAT: u64 = 1
 priv const MILESTONES: u64 = 7
 
-pub fn Startup.new(path: str, boot_id: str) -> Startup needs { std.sys.Clock } {
-    Startup { path: path.clone(), boot_id: boot_id.clone(), started_ms: server.text.now_ms(), stage: .LoadingRuntime }
+pub fn Startup.new(path: str, boot_id: str, move first: Option<FirstStart>) -> Startup needs { std.sys.Clock } {
+    Startup { path: path.clone(), boot_id: boot_id.clone(), started_ms: server.text.now_ms(), stage: .LoadingRuntime, first }
 }
 
 pub fn Startup.reach(mut startup: Startup, stage: Stage) needs { server.app.AppHost } {
     startup.stage = stage
+    startup.tell(if stage == .Ready { .Healthy } else { .Starting })
     let state = if stage == .Ready { "ready" } else { "starting" }
     startup.log(state, "")
     startup.write(startup.told(state))
@@ -21,11 +22,22 @@ pub fn Startup.reach(mut startup: Startup, stage: Stage) needs { server.app.AppH
 pub fn Startup.work(startup: Startup, id: str, name: str, completed: f64, total: f64) needs { server.app.AppHost } {
     let work = server.values.object().with_text("id", id).with_text("name", name).with_real("completed", completed).with_real("total", total)
     startup.write(startup.told("starting").with("work", work))
+    startup.tell(.Starting)
 }
 
-pub fn Startup.fail(startup: Startup, problem: str) needs { server.app.AppHost } {
-    startup.log("failed", ": $problem")
-    startup.write(startup.told("failed").with_text("error", problem))
+pub fn Startup.fail(startup: Startup, thrown: server.thrown.Thrown) needs { server.app.AppHost } {
+    startup.log("failed", ": ${thrown.message}")
+    startup.write(startup.told("failed").with_text("error", thrown.message))
+    startup.tell(if is_damage(thrown) { .DamagedData } else { .Failed })
+}
+
+/// Somebody stopped the server. That says nothing about this version.
+pub fn Startup.stopped(startup: Startup) needs { server.app.AppHost } { if startup.stage != .Ready { startup.tell(.Closed) } }
+
+priv fn is_damage(thrown: server.thrown.Thrown) -> bool { thrown.is_code("SQLITE_CORRUPT") || thrown.is_code("SQLITE_NOTADB") }
+
+priv fn Startup.tell(startup: Startup, progress: Progress) needs { server.app.AppHost } {
+    if startup.first is .Some(first) { first.tell(progress, startup.elapsed_ms().to_u64()) }
 }
 
 priv fn Startup.told(startup: Startup, state: str) -> server.values.Value needs { server.app.AppHost } {

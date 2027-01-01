@@ -120,9 +120,10 @@ priv fn finish(attempt: updater.Attempt) -> u8 needs { updater.Machine, std.sys.
     if attempt.state is .RestoreFailed { .. } { 1 } else { 0 }
 }
 
-/// Gives up the kept version when its time is over or the disk is almost full.
+/// Gives up the kept version when its time is over or the disk is almost full, but not while somebody is going back.
 priv fn tidy(record: str) -> u8 needs { updater.Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let .Some(attempt) = updater.Attempt.read(record) else { return 0 }
+    if is_guarded(record) { return 0 }
     let now_ms = std.sys.Clock.wall().ns / 1_000_000
     if !attempt.should_forget(now_ms, updater.Machine.free_bytes(attempt.kept)) { return 0 }
     attempt.forget_kept()

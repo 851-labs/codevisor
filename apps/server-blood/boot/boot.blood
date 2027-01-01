@@ -22,32 +22,37 @@ priv fn start(flags: Flags) -> u8 needs { server.app.AppHost, std.sys.Env, std.s
     let places = places_in(flags, env)
     let boot_id = flags.get("boot-id") ?? server.db.new_id()
     let folder = server.processes.own_folder() ?? "/"
-    let startup = Startup.new(server.files.resolved(folder, flags.get("startup-status") ?? server.files.join(places.data, "server-startup.json")), boot_id)
+    let startup = Startup.new(server.files.resolved(folder, flags.get("startup-status") ?? server.files.join(places.data, "server-startup.json")), boot_id, move first_start(places, find_runtime(flags, env).build, is_app_owned(flags)))
     startup.reach(.LoadingRuntime)
     startup.reach(.AcquiringDatabase)
     let status = server.files.resolved(folder, flags.get("upgrade-status") ?? server.files.join(places.data, "data-upgrade.json"))
     let outcome = try given_in(flags, env, places, boot_id)
     let .Ok(given) = outcome else {
-        if outcome is .Err(thrown) { return give_up(startup, thrown.message) }
+        if outcome is .Err(thrown) { return give_up(startup, thrown) }
         return FAILED
     }
     match try serve(given, mut startup, status) {
-        .Ok(code) => code,
-        .Err(thrown) => give_up(startup, thrown.message),
+        .Ok(code) => {
+            startup.stopped()
+            code
+        },
+        .Err(thrown) => give_up(startup, thrown),
     }
 }
 
-priv fn give_up(startup: Startup, problem: str) -> u8 needs { server.app.AppHost } {
-    startup.fail(problem)
-    std.sys.Stdio.eprintln(problem)
+priv fn give_up(startup: Startup, thrown: server.thrown.Thrown) -> u8 needs { server.app.AppHost } {
+    startup.fail(thrown)
+    std.sys.Stdio.eprintln(thrown.message)
     FAILED
 }
+
+priv fn is_app_owned(flags: Flags) -> bool { flags.is_on("app-owned") || flags.is_on("service-managed") }
 
 priv fn given_in(flags: Flags, env: server.environment.Environment, places: Places, boot_id: str) -> Given needs { server.app.AppHost, std.sys.Env } fails { server.thrown.Thrown } {
     let host = flags.get("host") ?? THIS_MACHINE.clone()
     let modes = modes_in(flags, host)?
     let is_service_managed = flags.is_on("service-managed")
-    let is_app_owned = flags.is_on("app-owned") || is_service_managed
+    let is_app_owned = is_app_owned(flags)
     if is_app_owned && !is_service_managed && owner_in(flags) is .None { fail server.thrown.Thrown.plain("An app-owned server requires --owner-pid") }
     Given { runtime: find_runtime(flags, env), flags: flags.clone(), env: env.clone(), places: places.clone(), modes, host, boot_id: boot_id.clone(), is_app_owned, is_service_managed, hostname: std.sys.Env.hostname() ?? "" }
 }
@@ -110,7 +115,7 @@ priv fn open_data(given: Given, startup: Startup, status: str) -> Opened needs {
             .Ok(opened) => opened,
             .Err(failure) => {
                 if !upgrade_failed(status, given.boot_id) { let _ = try server.migrations.Watcher.upgraded(failed_startup(failure.message)) }
-                fail server.thrown.Thrown.plain(failure.message.clone())
+                fail server.thrown.Thrown.coded("Error", failure.message.clone(), failure.code.clone())
             },
         }
     }

@@ -7,6 +7,8 @@ priv const TURNS_EVERY_MS: f64 = 60000.0
 priv const SCREEN_EVERY_MS: f64 = 3000.0
 priv const FIRST_ARCHIVES_MS: f64 = 60000.0
 priv const ARCHIVES_EVERY_MS: f64 = 3600000.0
+priv const FIRST_TIDYING_MS: f64 = 60000.0
+priv const TIDYING_EVERY_MS: f64 = 3600000.0
 priv const FIRST_UPDATES_MS: f64 = 20000.0
 priv const UPDATES_SPREAD_MS: f64 = 40000.0
 priv const FLEET_EVERY_MS: f64 = 30000.0
@@ -50,6 +52,7 @@ priv fn rounds_for(settings: Settings) -> Vec<Round> needs { std.sys.Clock, std.
     let rounds: Vec<Round> = [
         Round { duty: .SweepTurns, next_ms: now + TURNS_EVERY_MS, every_ms: TURNS_EVERY_MS },
         Round { duty: .SweepArchives, next_ms: now + FIRST_ARCHIVES_MS, every_ms: ARCHIVES_EVERY_MS },
+        Round { duty: .TidyUpdate, next_ms: now + FIRST_TIDYING_MS, every_ms: TIDYING_EVERY_MS },
     ]
     if settings.has_installs {
         rounds.push(Round { duty: .CheckUpdates, next_ms: now + FIRST_UPDATES_MS + random_part() * UPDATES_SPREAD_MS, every_ms: UPDATES_EVERY_MS })
