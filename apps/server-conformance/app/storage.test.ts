@@ -70,7 +70,7 @@ const startOn = async ({ home }: Machine, prepare?: (services: Services) => Prom
 
 const unplug = (machine: Machine) => {
   renameSync(machine.root, machine.files)
-  symlinkSync(machine.files, machine.root)
+  symlinkSync(machine.files, machine.root, process.platform === "win32" ? "junction" : "dir")
   renameSync(machine.usb, `${machine.usb}-away`)
 }
 

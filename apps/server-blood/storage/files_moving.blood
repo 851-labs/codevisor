@@ -24,7 +24,7 @@ fn switch_files(app: server.app.App, destination: str, trust_before: f64) needs 
     let place = place_of(root)
     if place.is_linked { point_git_links_at(place.folder, root)? }
     copy_files(app, destination, trust_before, { bytes => }, { => false })?
-    let _ = server.processes.Launch { program: "sync", args: [] }.output()?
+    if std.os.target() != .Windows { let _ = server.processes.Launch { program: "sync", args: [] }.output()? }
     if (try switch_to(root, destination)) is .Err(problem) {
         recover(root, .Some(destination.clone()))?
         fail problem.clone()

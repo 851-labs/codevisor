@@ -70,6 +70,7 @@ priv fn Walker.replace_file(walker: Walker, source: str, destination: str, info:
         if linked is .Some(_) { return }
     }
     server.files.copy_whole_file(source, destination)?
+    if std.os.target() == .Windows { server.files.sync(destination)? }
     server.files.set_mode(destination, mode_of(info))
     keep_time(destination, info.modified)?
 }
