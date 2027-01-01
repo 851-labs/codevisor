@@ -86,6 +86,10 @@ priv fn key_code(name: str) -> i32 fails { std.Malformed } {
 
 /// The bit of a key that is held, or 0.
 priv fn modifier_bit(name: str) -> u32 {
+    // Win32 sends the primary shortcut bit for Control. Portable scripts can still say cmd.
+    if std.os.target() == .Windows {
+        match name { "ctrl" => return 1, "alt" => return 4, "win" => return 8, _ => {} }
+    }
     match name { "cmd" => 1, "shift" => 2, "opt" => 4, "ctrl" => 8, _ => 0 }
 }
 priv fn modifier_bits(chord: str) -> u32 fails { std.Malformed } {

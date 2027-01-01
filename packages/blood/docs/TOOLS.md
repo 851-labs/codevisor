@@ -61,6 +61,8 @@ window main 1280x820
 
 `do` takes the actions of scripts without a time: the start of `dev_tools/script.blood` lists them. It answers once everything rests, and stops at the first line that fails. If something never stops moving, it says so after 3 seconds. Menus, alerts and file dialogs don't open: the tree shows what they would, and `do 'pick 2'` takes an item by its number.
 
+On Windows, `ctrl`, `alt` and `win` mean the physical keys, including with `hold` and `with`. The same script can say `cmd` and `opt` everywhere for the primary shortcut key and Option or Alt.
+
 `film` records what these actions do as an MP4 with 60 frames a second, and writes `toggle.png` beside it: up to twelve of its frames side by side, for whoever can't watch a film. It prints the time of each. `--more 2` goes on for two seconds after the last action, for what comes from a server or never rests. While it films, the app's clocks move by one frame of the film at a time, so the film is smooth and has every frame, however busy the Mac is. It says nothing about speed: that is what `./b speed` is for. A film takes a minute at most. The Mac uses its own encoder and Windows uses Media Foundation.
 
 What it can't show: the title bar, the menu bar with the shortcuts that macOS handles itself, input methods, dragging files in, and VoiceOver. The clipboard is the app's own and starts empty.
