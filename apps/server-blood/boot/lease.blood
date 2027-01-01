@@ -53,7 +53,7 @@ pub fn Claim.refresh(claim: Claim) needs { std.sys.Fs } {
 
 priv fn own(database: str, until: u64) -> server.sqlite.Connection needs { server.app.AppHost } fails { server.thrown.Thrown } {
     loop {
-        let options = server.sqlite.OpenOptions { busy_ms: 0, keeps_settings: true }
+        let options = server.sqlite.OpenOptions.Lease
         let .Ok(connection) = try server.sqlite.open_connection(ownership_file(database), options) else { fail owned_elsewhere(database) }
         if is_held(mut connection) { return connection }
         let is_busy = ["SQLITE_BUSY", "SQLITE_LOCKED"].to_vec().contains(connection.failure_code())

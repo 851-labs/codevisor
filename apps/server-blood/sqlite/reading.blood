@@ -1,7 +1,7 @@
 namespace server.sqlite
 
 pub fn rows_in(path: str, query: str) -> Vec<server.values.Value> needs { Engine } {
-    let .Ok(connection) = try open_connection(path, OpenOptions { read_only: true }) else { return [] }
+    let .Ok(connection) = try open_connection(path, .ReadOnly) else { return [] }
     let read = try run_statement(mut connection, .Auto, .Query, query, [])
     close_connection(move connection)
     let .Ok(.Rows { rows }) = read else { return [] }

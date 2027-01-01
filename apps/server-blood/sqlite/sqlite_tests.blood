@@ -16,7 +16,7 @@ fn add_note(body: str) -> i64 needs { sql.Db } fails { sql.Error } {
 }
 
 test "every value type survives a round trip" {
-    provide { Engine, Open(":memory:", .{}) } {
+    provide { Engine, Open(":memory:", .Configured) } {
         let blob: Vec<u8> = [0u8, 255u8, 7u8]
         let out = sql.Db.run(.Auto, .Query, "select ?, ?, ?, ?, ?", [
             .Null, .Int(-9_007_199_254_740_993), .Real(0.1), .Text("héllo\0there 🩸"), .Bytes(blob.clone())
@@ -32,7 +32,7 @@ test "every value type survives a round trip" {
 }
 
 test "empty text and blobs are not null" {
-    provide { Engine, Open(":memory:", .{}) } {
+    provide { Engine, Open(":memory:", .Configured) } {
         let out = sql.Db.run(.Auto, .Query, "select ? is null, ? is null", [.Text(""), .Bytes([])], 0)?
         let .Rows { rows } = out else { fail sql.Error.Internal }
         assert rows.items[0].vals[0] == .Int(0)
@@ -41,7 +41,7 @@ test "empty text and blobs are not null" {
 }
 
 test "typed rows read back what was written" {
-    provide { Engine, Open(":memory:", .{}) } {
+    provide { Engine, Open(":memory:", .Configured) } {
         with_notes()?
         let id = add_note("first")?
         let note = sql.query_one<Note>("select id, body from notes where id = ?", [sql.int(id)])?
@@ -51,7 +51,7 @@ test "typed rows read back what was written" {
 }
 
 test "a duplicate says so and keeps the engine's message" {
-    provide { Engine, Open(":memory:", .{}) } {
+    provide { Engine, Open(":memory:", .Configured) } {
         with_notes()?
         let _ = add_note("same")?
         assert (try add_note("same")) is .Err(.UniqueViolation)
@@ -60,14 +60,14 @@ test "a duplicate says so and keeps the engine's message" {
 }
 
 test "foreign keys are enforced" {
-    provide { Engine, Open(":memory:", .{}) } {
+    provide { Engine, Open(":memory:", .Configured) } {
         sql.exec_script("create table a (id integer primary key); create table b (a integer references a(id));")?
         assert (try sql.exec_script("insert into b values (1)")) is .Err(.ForeignKeyViolation)
     }
 }
 
 test "a rolled back transaction leaves nothing and a committed one stays" {
-    provide { Engine, Open(":memory:", .{}) } {
+    provide { Engine, Open(":memory:", .Configured) } {
         with_notes()?
         let dropped = sql.Db.begin(.Immediate)?
         let _ = sql.Db.run(.In(dropped), .Exec, "insert into notes (body) values ('gone')", [], 0)?
@@ -82,7 +82,7 @@ test "a rolled back transaction leaves nothing and a committed one stays" {
 }
 
 test "a statement outside the open transaction is refused" {
-    provide { Engine, Open(":memory:", .{}) } {
+    provide { Engine, Open(":memory:", .Configured) } {
         with_notes()?
         let id = sql.Db.begin(.Immediate)?
         assert (try note_count()) is .Err(.Transaction)
@@ -94,7 +94,7 @@ test "a statement outside the open transaction is refused" {
 }
 
 test "only one statement runs at a time outside a script" {
-    provide { Engine, Open(":memory:", .{}) } {
+    provide { Engine, Open(":memory:", .Configured) } {
         assert (try sql.Db.run(.Auto, .Exec, "select 1; select 2", [], 0)) is .Err(.Usage)
         assert (try sql.Db.run(.Auto, .Exec, "select 1; ", [], 0)) is .Ok(_)
         assert (try sql.Db.run(.Auto, .Exec, "select ?", [], 0)) is .Err(.Usage)
@@ -102,7 +102,7 @@ test "only one statement runs at a time outside a script" {
 }
 
 test "the schema features this server depends on work" {
-    provide { Engine, Open(":memory:", .{}) } {
+    provide { Engine, Open(":memory:", .Configured) } {
         sql.exec_script("""
             create table items (id text primary key, payload text not null);
             create index by_kind on items (json_extract(payload, '$.kind'));
@@ -120,7 +120,7 @@ test "a new file uses the same storage settings as the Node server" {
         let folder = std.r#test.TempDir.with_prefix("server-sqlite")?
         defer folder.close_quiet()
         let path = folder.join("codevisor.sqlite")?
-        provide { Engine, Open(path, .{}) } {
+        provide { Engine, Open(path, .Configured) } {
             with_notes()?
             assert sql.scalar<i64>("pragma auto_vacuum", [])? == 2
             assert sql.scalar<str>("pragma journal_mode", [])? == "wal"
