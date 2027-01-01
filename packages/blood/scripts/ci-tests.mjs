@@ -4,16 +4,26 @@ import { dirname } from "node:path"
 import { crc32 } from "node:zlib"
 
 const FOLDERS = ["apps/client", "packages/blood"]
-const PARTS = 8
+const PARTS = Number(process.env.CLIENT_TEST_PARTS ?? 8)
+const SYSTEM = process.env.CLIENT_SYSTEM ?? "mac"
 const FEW_TESTS = 350
+const MOST_TESTS_TOGETHER = 300
+const CLIENT_PARTS = 2
+const IS_LIVE_ONLY = process.env.CLIENT_TESTS === "live"
 const TEST = /^ *(?:@.*\) *)?test "/gm
+const LIVE_TEST = /^ *@.*tag\("live"\).*\btest "/gm
 const CHANGES_EVERYTHING = [
   /^b$/,
   /^workspace\.blood$/,
   /^package\.lock$/,
   /^packages\/blood\/scripts\/(ci-tests\.mjs|ci\.sh|compiler\.sh|own-tests\.sh|test\.sh|test-groups\.mjs)$/,
   /^packages\/devtools\/src\/blood-(artifact|release)\.ts$/,
-  /^\.github\/(actions\/check-client-blood\/|workflows\/_?check-client-blood-mac)/
+  new RegExp(`^\\.github/(actions/(check-client-blood|set-up-blood-linux)/|workflows/_?check-client-blood-${SYSTEM})`)
+]
+const DIFFERS_BY_SYSTEM = [
+  new RegExp(`/${SYSTEM}/`),
+  /^packages\/blood\/(text|text_rules|ui\/slab|ui\/text)\/.*(?<!_tests\.blood)$/,
+  /^packages\/blood\/ui\/(paint_text|style|view)\.blood$/
 ]
 const COMPILER = "scripts/blood.lock.json"
 const MOST_GIT_OUTPUT = 64 * 1024 * 1024
@@ -21,7 +31,7 @@ const CHANGES_NO_TEST = [
   /\.md$/,
   /^apps\/client\/(pictures|speed)\//,
   /^packages\/blood\/scripts\//,
-  /\/(linux|windows)\/.*(?<!\.blood)$/
+  new RegExp(`/(${["mac", "linux", "windows"].filter((name) => name !== SYSTEM).join("|")})/.*(?<!\\.blood)$`)
 ]
 
 const files = FOLDERS.flatMap((folder) =>
@@ -30,7 +40,8 @@ const files = FOLDERS.flatMap((folder) =>
 const packages = readPackages()
 const [want = ""] = process.argv.slice(2)
 
-if (want === "parts") console.log(JSON.stringify([...new Set(chosenTests().map((test) => test.part))].toSorted()))
+if (want === "differs") console.log(differsHere())
+else if (want === "parts") console.log(JSON.stringify([...new Set(chosenTests().map((test) => test.part))].toSorted((one, other) => one.localeCompare(other))))
 else for (const test of chosenTests()) if (test.part === want) console.log(test.file)
 
 function readPackages() {
@@ -44,18 +55,38 @@ function readPackages() {
 
 function chosenTests() {
   const affected = affectedPackages()
-  const tests = files
-    .map((file) => ({ file, count: readFileSync(file, "utf8").match(TEST)?.length ?? 0 }))
+  if (!IS_LIVE_ONLY) return inParts(testsIn(files, TEST, affected), "test", PARTS)
+  const live = inParts(testsIn(files, LIVE_TEST, affected), "test", PARTS)
+  if (!differsHere()) return live
+  const client = files.filter((file) => file.startsWith("apps/client/"))
+  return [...live, ...inParts(testsIn(client, TEST, affected), "client", CLIENT_PARTS)]
+}
+
+function testsIn(places, kind, affected) {
+  return places
+    .map((file) => ({ file, count: readFileSync(file, "utf8").match(kind)?.length ?? 0 }))
     .filter((test) => test.count > 0 && (affected === undefined || affected.has(packageOf(test.file))))
-  const isFew = affected !== undefined && tests.reduce((sum, test) => sum + test.count, 0) <= FEW_TESTS
-  return tests.map(({ file }) => ({ file, part: isFew ? "test-few" : `test-${(crc32(file) % PARTS) + 1}` }))
+}
+
+function inParts(tests, name, parts) {
+  const isFew = process.env.BASE_COMMIT && tests.reduce((sum, test) => sum + test.count, 0) <= FEW_TESTS
+  return tests.map(({ file }) => ({ file, part: isFew ? `${name}-few` : `${name}-${(crc32(togetherWith(file, tests)) % parts) + 1}` }))
+}
+
+function differsHere() {
+  const changed = changedFiles()
+  return changed === undefined || changed.some((file) => isIn(file) && DIFFERS_BY_SYSTEM.some((rule) => rule.test(file)))
+}
+
+function togetherWith(file, tests) {
+  const name = packageOf(file)
+  const count = tests.reduce((sum, test) => sum + (packageOf(test.file) === name ? test.count : 0), 0)
+  return count > MOST_TESTS_TOGETHER ? file : name
 }
 
 function affectedPackages() {
-  const base = process.env.BASE_COMMIT
-  if (!base || compilerAt(base) !== compilerAt("HEAD")) return undefined
-  const changed = git("diff", "--name-only", "--no-renames", base, "HEAD").split("\n").filter(Boolean)
-  if (changed.some((file) => CHANGES_EVERYTHING.some((rule) => rule.test(file)))) return undefined
+  const changed = changedFiles()
+  if (changed === undefined) return undefined
   const affected = new Set()
   const ahead = []
   for (const file of changed.filter((path) => isIn(path) && !CHANGES_NO_TEST.some((rule) => rule.test(path)))) {
@@ -74,6 +105,13 @@ function affectedPackages() {
     }
   }
   return affected
+}
+
+function changedFiles() {
+  const base = process.env.BASE_COMMIT
+  if (!base || compilerAt(base) !== compilerAt("HEAD")) return undefined
+  const changed = git("diff", "--name-only", "--no-renames", base, "HEAD").split("\n").filter(Boolean)
+  return changed.some((file) => CHANGES_EVERYTHING.some((rule) => rule.test(file))) ? undefined : changed
 }
 
 function compilerAt(commit) {

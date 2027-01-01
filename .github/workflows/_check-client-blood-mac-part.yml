@@ -12,6 +12,12 @@ on:
       runner:
         type: string
         required: true
+      tests:
+        type: string
+        required: true
+      test-parts:
+        type: number
+        required: true
 
 permissions:
   actions: read
@@ -26,6 +32,9 @@ jobs:
     timeout-minutes: 45
     env:
       BASE_COMMIT: ${{ inputs.base }}
+      CLIENT_SYSTEM: mac
+      CLIENT_TESTS: ${{ inputs.tests }}
+      CLIENT_TEST_PARTS: ${{ inputs.test-parts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

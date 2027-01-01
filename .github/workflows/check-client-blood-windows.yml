@@ -2,6 +2,8 @@ name: Check Blood client on Windows
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "0 11 * * *"
   push:
     branches: [main]
     paths:
@@ -21,10 +23,48 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-client-blood-windows-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: check-client-blood-windows-${{ github.ref }}-${{ github.event_name == 'push' && 'merges' || 'everything' }}
+  cancel-in-progress: false
 
 jobs:
+  parts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      differs: ${{ steps.parts.outputs.differs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - id: since
+        uses: ./.github/actions/merges-since-pass
+        with:
+          workflow: check-client-blood-windows.yml
+      - id: parts
+        run: sh packages/blood/scripts/ci.sh plan differs >> "$GITHUB_OUTPUT"
+        env:
+          BASE_COMMIT: ${{ steps.since.outputs.base }}
+          CLIENT_SYSTEM: windows
+  client-tests:
+    needs: parts
+    if: needs.parts.outputs.differs == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+      - shell: cmd
+        run: |
+          for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%v"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          call b.cmd test apps/client || exit /b 1
   check:
     runs-on: windows-2025
     timeout-minutes: 60
@@ -57,12 +97,11 @@ jobs:
           "%ProgramFiles%\Git\bin\sh.exe" packages/blood/ui/renderer/test.sh || exit /b 1
           call b.cmd test packages/blood/tools/without_tests --live || exit /b 1
           call b.cmd test packages/blood/tools/drive --all || exit /b 1
-          call b.cmd test apps/client || exit /b 1
           call b.cmd test packages/blood/ui/authority packages/blood/ui/doc packages/blood/ui/handoff packages/blood/ui/render_plan packages/blood/ui/tokens || exit /b 1
           call b.cmd style || exit /b 1
   merges-in-question:
     if: failure() && github.ref == 'refs/heads/main'
-    needs: [check]
+    needs: [parts, client-tests, check]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
