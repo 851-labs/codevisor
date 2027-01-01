@@ -1,0 +1,80 @@
+namespace client.settings.pages
+
+@derive(Eq) pub enum DiskChoice { Pick, Choose(str), Confirm, Dismiss, Cancel, Retry }
+enum Storage {
+    Initial
+    Reading(core.RequestId)
+    Ready(core.RequestId, api.MachineStorage)
+    Confirming(api.MachineStorage, api.StorageDiskInfo)
+    Queued(client.projects.DiskAction, api.MachineStorage)
+    Sending(core.RequestId, client.projects.DiskAction, api.MachineStorage)
+    Failed(str)
+}
+fn Storage.request(s: Storage, visible: bool) -> Option<client.projects.DiskAction> {
+    if s is .Queued(action, _) && (visible || !(action is .Read)) { return .Some(action.clone()) }
+    if visible && s is .Initial { return .Some(.Read) }
+    .None
+}
+fn Storage.sent(mut s: Storage, id: core.RequestId) {
+    if s is .Queued(action, prior) { s = .Sending(id, action.clone(), prior.clone()) }
+    else if s is .Initial { s = .Reading(id) }
+}
+fn Storage.receive(mut s: Storage, id: core.RequestId, result: Result<api.MachineStorage, api.Failure>) {
+    let .Reading(active) | .Sending(active, _, _) = s else { return }
+    if active != id { return }
+    s = match result {
+        .Ok(info) => .Ready(id, info.clone())
+        .Err(reason) => .Failed(reason.message())
+    }
+}
+fn Storage.poll(mut s: Storage, id: core.RequestId) {
+    if s is .Ready(active, info) && id == active { s = .Queued(.Read, info.clone()) }
+}
+fn Storage.choose(mut s: Storage, move choice: DiskChoice) {
+    match move choice {
+        .Pick => {}
+        .Retry => if s is .Failed(_) { s = .Initial }
+        .Confirm => if s is .Confirming(info, disk) { s = .Queued(.Move(disk.id.clone()), info.clone()) }
+        .Dismiss => if s is .Confirming(info, _) { s = .Queued(.Read, info.clone()) }
+        .Choose(id) => {
+            let .Ready(_, info) | .Queued(.Read, info) | .Sending(_, .Read, info) = s else { return }
+            if !info.connected || info.move_ is .Some(_) || info.disk_id == id { return }
+            let disk = info.disks.find({ d => d.id == id }) ?? return
+            s = .Confirming(info.clone(), disk.clone())
+        }
+        .Cancel => {
+            let .Ready(_, info) | .Queued(.Read, info) | .Sending(_, .Read, info) = s else { return }
+            if info.move_ is .Some(m) && m.state is .Copying { s = .Queued(.Cancel, info.clone()) }
+        }
+    }
+}
+
+priv fn storage_size(bytes: i64) -> str {
+    if bytes < 1000 { return "$bytes bytes" }
+    let (unit, label): (i64, str) = if bytes >= 1000000000000 { (1000000000000, "TB") }
+        else if bytes >= 1000000000 { (1000000000, "GB") }
+        else if bytes >= 1000000 { (1000000, "MB") } else { (1000, "KB") }
+    let hundredths = bytes / (unit / 100) + if bytes % (unit / 100) >= unit / 200 { 1 } else { 0 }
+    let rest = hundredths % 100
+    let size = hundredths / 100
+    if rest == 0 { return "$size $label" }
+    if rest % 10 == 0 { return "$size.${rest / 10} $label" }
+    if rest < 10 { return "$size.0$rest $label" }
+    "$size.$rest $label"
+}
+fn storage_status(info: api.MachineStorage) -> str {
+    if info.move_ is .Some(m) {
+        return match m.state {
+            .Switching => "Finishing up. Chats are paused for a moment."
+            .Cleaning => "Removing the old copy…"
+            .Copying => if m.total_bytes > 0 {
+                "Moving ${storage_size(m.copied_bytes)} of ${storage_size(m.total_bytes)}"
+            } else { "Getting ready to move…" }
+            .Unrecognized(_) => "Moving workspaces…"
+        }
+    }
+    if !info.connected { return "Not connected. Connect it to use these workspaces." }
+    let disk = info.disks.find({ d => d.id == info.disk_id }) ?? return "Storage disk unavailable"
+    if disk.free_bytes is .Some(n) { return "${disk.folder} · ${storage_size(n)} free" }
+    disk.folder.clone()
+}

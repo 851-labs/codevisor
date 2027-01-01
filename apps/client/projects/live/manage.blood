@@ -2,6 +2,11 @@ namespace client.projects.live
 
 fn manage_request(task: client.projects.Manage) -> api.Request {
     match task {
+        .Storage(action) => match action {
+            .Read => api.get_storage()
+            .Move(id) => api.put_storage(api.MoveStorageRequest { disk_id: id.clone() })
+            .Cancel => api.delete_storage_move_()
+        }
         .List => api.get_projects()
         .Branches(id) => api.get_project_git_branches(id)
         .Update(id, change) => api.patch_project(id, change.clone())
@@ -14,6 +19,7 @@ fn manage_request(task: client.projects.Manage) -> api.Request {
 }
 fn managed(task: client.projects.Manage, reply: api.Reply) -> client.projects.Managed {
     match task {
+        .Storage(_) => .Storage(reply.read())
         .List => .Listed(reply.read())
         .Branches(_) => .Branches(reply.read())
         .Update(_, _) => .Updated(reply.done())

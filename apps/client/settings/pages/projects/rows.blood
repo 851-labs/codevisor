@@ -1,9 +1,9 @@
 namespace client.settings.pages
 
-priv fn action(title: str, move msg: ProjectAction) -> client.settings.rows.Button<Msg> {
+fn action(title: str, move msg: ProjectAction) -> client.settings.rows.Button<Msg> {
     client.settings.rows.Button.new(title, Msg.Project(move msg))
 }
-priv fn project_row(id: str, title: str, move buttons: Vec<client.settings.rows.Button<Msg>>)
+fn project_row(id: str, title: str, move buttons: Vec<client.settings.rows.Button<Msg>>)
     -> client.settings.rows.Row<Msg> {
     row(id, title, .Buttons { status: .Quiet, buttons })
 }
@@ -63,9 +63,8 @@ fn projects(k: Known) -> client.settings.rows.Page<Msg> {
                 let text = if pending { "Loading projects…" } else { "No projects" }
                 list.push(project_row("empty", text, []))
             }
-            let group = section("Projects", move list)
-            group.buttons = [action("Reload Projects", .Refresh), action("Add Project", .Add)]
-            sections.push(move group)
+            sections.push(section("", move list))
+            if move s.storage_rows(k.machines) is .Some(storage) { sections.push(move storage) }
         }
         .Remove(_, machine, project) => {
             let group = section("Delete “${project.name}”?", [

@@ -105,6 +105,14 @@ priv fn State.draw_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
         let ink = ui.Style { font: p.font_with_face(.Title3, ui.FACE_SEMIBOLD), color: .Some(p.label) }
         v.text_box("title", s.title, .Fill, .Hug, v.style(ink))
         v.describe_heading(1)
+        if s.place is .Projects {
+            let add = Msg.Form(.Send(.Project(.Add), .Press))
+            v.key(.Char('n'), ui.Mods { cmd: true, shift: true }, .Form(.Send(.Project(.Add), .Press)))
+            v.key(.Char('r'), ui.Mods { cmd: true }, .Form(.Send(.Project(.Refresh), .Press)))
+            let name = kit.tooltip_text("Add Project", kit.key_symbols("shift+cmd+n"))
+            kit.toolbar_button(mut v, "add", name, client.icons.Icon.Add.symbol(), kit.ControlState {}, p, move add)
+            kit.tooltip(mut v, "add", s.tooltips, name) { move m => .Tooltip(move m) }
+        }
         v.stack("close", ui.Box { w: .Fixed(h), h: .Fixed(h) }) { mut v =>
             let name = kit.tooltip_text("Close Settings", kit.key_symbols("escape"))
             let icon = client.icons.Icon.Dismiss.symbol()
