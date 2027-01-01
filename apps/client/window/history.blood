@@ -4,6 +4,7 @@ namespace client.window
 
 struct ForkTarget { source: client.notifications.Target, destination: client.notifications.Target }
 struct History {
+    alert_link: AlertLink = .Idle
     restore: Restore = .Idle
     fork: Option<ForkTarget> = .None
     back: Vec<Destination> = []

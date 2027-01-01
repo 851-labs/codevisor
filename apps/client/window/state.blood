@@ -69,7 +69,6 @@ pub struct State {
     /// Follows the system unless told otherwise.
     pub appearance: ui.Appearance = .System
     pub tools: dev_tools.tools.DevTools = dev_tools.tools.DevTools.new()
-    priv alert_link: AlertLink = .Idle
     priv alerts: client.notifications.Coordinator = client.notifications.Coordinator.new()
     priv desktop_event: Option<client.workspaces.DesktopEvent> = .Some(.Register)
     priv known: client.workspaces.Snapshot

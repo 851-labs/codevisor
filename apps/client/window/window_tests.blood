@@ -950,11 +950,11 @@ test "navigation cancels a bot alert waiting for its directory" {
             machine: client.workspaces.MachineId { text: "laptop" }, chat: client.workspaces.ChatId { text: "orbit" }
         }
         d.send_msg(.OpenAlert(t))
-        assert d.page.state.alert_link is .Directory(_, _)
+        assert d.page.state.history.alert_link is .Directory(_, _)
         open_workspace(mut d, "Add skin tones to the picker")
         let current = d.page.state.visible_chat() ?? return assert false
         deliver_bots(mut d)
-        assert d.page.state.alert_link is .Idle
+        assert d.page.state.history.alert_link is .Idle
         assert d.page.state.visible_chat() == .Some(current)
     }
 }
