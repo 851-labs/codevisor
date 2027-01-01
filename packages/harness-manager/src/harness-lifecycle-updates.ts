@@ -240,7 +240,9 @@ export const makeHarnessUpdates = (
   }
 
   const isGated = (harnessId: string): boolean =>
-    core.uninstallRequests.has(harnessId) || core.settingUp.has(harnessId)
+    core.uninstallRequests.has(harnessId) ||
+    core.settingUp.has(harnessId) ||
+    core.operations.get(harnessId)?.phase === "installing"
 
   return {
     applyUpdate,

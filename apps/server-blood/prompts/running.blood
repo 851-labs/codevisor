@@ -1,13 +1,15 @@
 namespace server.prompts
 
-priv struct Problem { message: str, needs_sign_in: bool }
+@derive(Copy, Eq) priv enum Cause { SignedOut, NotInstalled, Other }
+
+priv struct Problem { message: str, cause: Cause }
 
 priv const SIGN_IN_WORDS: [str; 6] = ["authentication", "unauthorized", "not logged in", "sign-in", "sign in", "token expired"]
 
 pub fn run_prompt(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
     let chat = about.said("id")
     let item = about.record("item")
-    let problem = sending_problem(app, chat, item)
+    let problem = plain_problem(app, chat, sending_problem(app, chat, item))
     if app.is_closing() { return }
     if problem is .Some(known) {
         log_failure(chat, known.message)
@@ -16,12 +18,19 @@ pub fn run_prompt(app: server.app.App, about: server.values.Value) needs { serve
     finish(app, chat, item, problem is .None)
 }
 
+priv fn plain_problem(app: server.app.App, chat: str, problem: Option<Problem>) -> Option<Problem> needs { server.app.AppHost } {
+    let .Some(known) = problem else { return .None }
+    if known.cause != .Other || !server.installs.is_about_missing(known.message) { return problem.clone() }
+    let .Ok(session) = try server.sessions.summary_of(app, chat) else { return problem.clone() }
+    .Some(Problem { message: server.installs.missing_words(app, session.said("harnessId")), cause: .NotInstalled })
+}
+
 priv fn sending_problem(app: server.app.App, chat: str, item: server.values.Value) -> Option<Problem> needs { server.app.AppHost } {
     try {
         send(app, chat, item)?
         Option<Problem>.None
     } catch {
-        server.http.Refused { message, .. } => .Some(problem_with(message, false)),
+        server.http.Refused { message, code, .. } => .Some(if code == .Some(server.installs.NOT_INSTALLED.clone()) { Problem { message: message.clone(), cause: .NotInstalled } } else { problem_with(message, false) }),
         server.http.Gone {} => .Some(problem_with("The connection closed", false)),
         server.db.Failure { message, .. } => .Some(problem_with(message, false)),
         server.link.Failure { message, needs_sign_in, .. } => .Some(problem_with(message, needs_sign_in)),
@@ -34,6 +43,7 @@ priv fn send(app: server.app.App, chat: str, item: server.values.Value) needs { 
     record_prompt(app, chat, prompt)?
     note_client(app, chat, item)
     let _: Option<()> = try note_turn_start(app, chat)
+    server.installs.refuse_missing(app, server.sessions.summary_of(app, chat)?)?
     let agent = server.sessions.agent_of(app, chat)?
     let input = prompt_input(app, chat, item)?
     app.with_store({ mut store => server.chats.record_prompt_contexts(mut store.db, chat, item.said("id"), server.values.list(input.delivered.clone()))? })?
@@ -48,14 +58,18 @@ priv fn note_client(app: server.app.App, chat: str, item: server.values.Value) {
 }
 
 priv fn report_problem(app: server.app.App, chat: str, item: server.values.Value, problem: Problem) needs { server.app.AppHost } {
-    if problem.needs_sign_in {
+    if problem.cause == .SignedOut {
         server.delivery.note_expired_account(app, chat, .Some(problem.message.clone()))
         say_until_done(app, "session.authRequired", chat, server.values.object().with_text("detail", problem.message))
     }
     let message = server.harness.plain_failure_text(problem.message)
-    let kind = if problem.needs_sign_in { "authRequired" } else { server.harness.HarnessFailure { message: message.clone() }.kind() }
+    let kind = match problem.cause {
+        .SignedOut => "authRequired",
+        .NotInstalled => server.installs.NOT_INSTALLED,
+        .Other => server.harness.HarnessFailure { message: message.clone() }.kind(),
+    }
     server.telemetry.report_turn(app, chat, message, kind)
-    say_until_done(app, "session.error", chat, server.values.object().with_text("message", message).with_text("stopKind", kind).with_copy_as("queueItemId", item, "id"))
+    say_until_done(app, "session.error", chat, server.values.object().with_text("message", message).with_text("stopKind", kind).with_flag("retryable", problem.cause == .NotInstalled).with_copy_as("queueItemId", item, "id"))
 }
 
 priv fn say_until_done(app: server.app.App, kind: str, chat: str, payload: server.values.Value) needs { server.app.AppHost } {
@@ -90,5 +104,5 @@ priv fn problem_with(message: str, needs_sign_in: bool) -> Problem {
     let said = std.text.lower(message)
     let is_signed_out = needs_sign_in
     for words in SIGN_IN_WORDS { is_signed_out = is_signed_out || said.contains(words) }
-    Problem { message: message.clone(), needs_sign_in: is_signed_out }
+    Problem { message: message.clone(), cause: if is_signed_out { .SignedOut } else { .Other } }
 }

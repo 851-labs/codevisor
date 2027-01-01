@@ -26,6 +26,7 @@ export const TurnStopKind = Schema.Literals([
   "authRequired",
   "forbidden",
   "harnessFailed",
+  "notInstalled",
   "interrupted",
   "pausedForUpdate"
 ])

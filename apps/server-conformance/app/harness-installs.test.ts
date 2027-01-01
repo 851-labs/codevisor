@@ -1,0 +1,157 @@
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+
+import { bodyId, jsonRequest } from "@codevisor/server/src/test-support.js"
+import { Effect } from "effect"
+import { describe, expect, it, vi } from "vitest"
+
+import { shaped } from "./reading.js"
+import { openReports } from "./stand-in-reports.js"
+import { startWithStandIns } from "./stand-in-server.js"
+
+const PATIENCE = { timeout: 15_000, interval: 50 }
+
+const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) })
+
+const installerShell = (home: string) => `#!/bin/sh
+for last; do :; done
+case "$last" in
+  *codex*)
+    echo started >> "${home}/installs"
+    while [ ! -e "${home}/outcome" ]; do sleep 0.05; done
+    read outcome < "${home}/outcome"
+    rm "${home}/outcome"
+    [ "$outcome" = works ] || { echo "no network"; exit 6; }
+    touch "${home}/codex"
+    ;;
+  *) exec /usr/bin/env ;;
+esac
+`
+
+const openMachine = async () => {
+  const stand = await startWithStandIns([], {}, {})
+  const { server, home, agents } = stand
+  const shell = join(home, "shell")
+  writeFileSync(shell, installerShell(home))
+  chmodSync(shell, 0o755)
+  Object.assign(agents, {
+    discoverHarnesses: Effect.sync(() => [
+      {
+        id: "codex",
+        name: "Codex",
+        symbolName: "terminal",
+        source: "registry",
+        launchKind: "native",
+        enabled: true,
+        readiness: existsSync(join(home, "codex"))
+          ? { state: "ready", path: join(home, "codex"), version: "1.0.0" }
+          : { state: "unavailable", detail: "CLI not found on PATH" }
+      }
+    ])
+  })
+  const folderPath = join(home, "project")
+  mkdirSync(folderPath)
+  const projectId = bodyId(await jsonRequest(server, "/v1/projects", post({ folderPath })))
+  const chat = bodyId(
+    await jsonRequest(server, "/v1/sessions", post({ projectId, harnessId: "codex" }))
+  )
+  const send = (text: string) => jsonRequest(server, `/v1/sessions/${chat}/prompt`, post({ text }))
+  const transcript = async () =>
+    shaped<{
+      items: Array<{ role: string; text?: string; stopKind?: string; stopDetail?: string }>
+      updateGate?: { harnessName: string; reason?: string }
+    }>((await jsonRequest(server, `/v1/sessions/${chat}/transcript`)).body)
+  return {
+    ...stand,
+    chat,
+    send,
+    transcript,
+    endInstall: (outcome: "works" | "fails") =>
+      writeFileSync(join(home, "outcome"), `${outcome}\n`),
+    wantsCodex: async () => {
+      const value = {
+        name: "Codex",
+        symbolName: "terminal",
+        enabled: true,
+        installed: true,
+        uninstall: false
+      }
+      const timestamp = { wallMs: Date.now(), counter: 0, deviceId: "another-machine" }
+      const saved = await jsonRequest(server, "/v1/sync/harnesses", {
+        method: "PUT",
+        body: JSON.stringify({ entries: [{ key: "codex", value, timestamp }] })
+      })
+      expect(saved.status).toBe(200)
+    }
+  }
+}
+
+describe("a message to an agent that isn't installed", () => {
+  it("waits for the install the machine is meant to have, and then starts by itself", async () => {
+    const machine = await openMachine()
+    await machine.wantsCodex()
+
+    await machine.send("hello")
+    await vi.waitFor(
+      async () =>
+        expect(await machine.transcript()).toMatchObject({
+          updateGate: { harnessName: "Codex", reason: "installing" }
+        }),
+      PATIENCE
+    )
+    expect(machine.agents.prompts).toEqual([])
+
+    machine.endInstall("works")
+    await vi.waitFor(
+      () => expect(machine.agents.prompts).toEqual([[expect.any(String), "hello"]]),
+      PATIENCE
+    )
+    expect(await machine.transcript()).not.toHaveProperty("updateGate")
+  })
+
+  it("says why the install failed, and tries it again with the next message", async () => {
+    const reports = await openReports()
+    const machine = await openMachine()
+    await machine.wantsCodex()
+    await machine.send("first")
+    machine.endInstall("fails")
+
+    await vi.waitFor(
+      async () =>
+        expect((await machine.transcript()).items.at(-1)).toMatchObject({
+          stopKind: "notInstalled",
+          stopDetail: expect.stringMatching(
+            /^Codex couldn't be installed on this machine\.[^]*no network/
+          )
+        }),
+      PATIENCE
+    )
+    await machine.send("second")
+    machine.endInstall("works")
+    await vi.waitFor(
+      () => expect(machine.agents.prompts).toEqual([[expect.any(String), "second"]]),
+      PATIENCE
+    )
+    expect(reports).toEqual([])
+  })
+
+  it("says so plainly when nothing is going to install it", async () => {
+    const reports = await openReports()
+    const machine = await openMachine()
+
+    await machine.send("hello")
+
+    await vi.waitFor(
+      async () =>
+        expect((await machine.transcript()).items.at(-1)).toMatchObject({
+          role: "assistant",
+          stopKind: "notInstalled",
+          stopDetail: expect.stringContaining("Codex isn't installed on this machine.")
+        }),
+      PATIENCE
+    )
+    expect(existsSync(join(machine.home, "installs"))).toBe(false)
+    expect(machine.agents.prompts).toEqual([])
+    expect(reports).toEqual([])
+  })
+})

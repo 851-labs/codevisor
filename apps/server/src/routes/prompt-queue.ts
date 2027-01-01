@@ -362,6 +362,26 @@ const runPromptInBackground = async (
   }
 }
 
+const missingHarnessWords = async (
+  services: CodevisorServerServices,
+  sessionId: string,
+  cause: unknown
+): Promise<string | undefined> => {
+  if (!/ not found on PATH\b/.test(failureMessage(cause))) return undefined
+  const session = await run(services.db.getSessionSummary(sessionId)).catch(swallowError)
+  const harness = services.agents.catalog.find(({ id }) => id === session?.harnessId)
+  return `${harness?.name ?? "The agent"} isn't installed on this machine. Install it in Settings, then send your message again.`
+}
+
+const promptStopKind = (failure: {
+  readonly signedOut: boolean
+  readonly missing: boolean
+  readonly message: string
+}) => {
+  if (failure.signedOut) return "authRequired"
+  return failure.missing ? "notInstalled" : harnessFailureKind({ message: failure.message })
+}
+
 const reportPromptFailure = async (
   services: CodevisorServerServices,
   fanout: EventFanout,
@@ -386,8 +406,9 @@ const reportPromptFailure = async (
       })
     )
   }
-  const message = plainFailureText(failureMessage(cause))
-  const stopKind = signedOut ? "authRequired" : harnessFailureKind({ message })
+  const missing = await missingHarnessWords(services, sessionId, cause)
+  const message = missing ?? plainFailureText(failureMessage(cause))
+  const stopKind = promptStopKind({ signedOut, missing: missing !== undefined, message })
   await retryUntilDone(sessionId, () =>
     appendAndPublish(services.db, fanout, "session.error", sessionId, {
       message,

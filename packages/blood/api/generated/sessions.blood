@@ -297,9 +297,24 @@ impl std.Json for TranscriptBodyResourceFieldEncoding {
     pub revision: i64
 }
 
+@derive(Eq, Show) pub enum SessionUpdateGateReason { Installing, Updating, Unrecognized(str) }
+pub fn SessionUpdateGateReason.text(x: SessionUpdateGateReason) -> str {
+    match x { .Installing => "installing", .Updating => "updating", .Unrecognized(text) => text.clone() }
+}
+pub fn SessionUpdateGateReason.from_text(text: str) -> SessionUpdateGateReason {
+    match text { "installing" => .Installing, "updating" => .Updating, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SessionUpdateGateReason {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SessionUpdateGateReason>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SessionUpdateGateReason.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SessionUpdateGateReason")? }
+}
+
 @derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SessionUpdateGate {
     pub harness_id: str
     pub harness_name: str
+    @std.Json(omit_empty: true) pub reason: Option<SessionUpdateGateReason> = .None
 }
 
 @derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TranscriptPage {

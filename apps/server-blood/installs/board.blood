@@ -10,6 +10,7 @@ pub linear struct Board {
     pub processes: server.app.Notes,
     pub checks: server.app.Notes,
     pub held_chats: server.app.Notes,
+    pub let_down: server.app.Names,
     pub memory: server.harness.Memory,
 }
 
@@ -24,6 +25,7 @@ pub fn Board.new() -> Board {
         processes: server.app.Notes.new(),
         checks: server.app.Notes.new(),
         held_chats: server.app.Notes.new(),
+        let_down: server.app.Names.new(),
         memory: server.harness.Memory.new(),
     }
 }
@@ -39,12 +41,13 @@ pub fn Board.share(board: Board) -> Board {
         processes: board.processes.share(),
         checks: board.checks.share(),
         held_chats: board.held_chats.share(),
+        let_down: board.let_down.share(),
         memory: board.memory.share(),
     }
 }
 
 pub fn Board.release(move board: Board) {
-    let Board { operations, updates, starting, uninstalling, setting_up, prepared, processes, checks, held_chats, memory } = move board
+    let Board { operations, updates, starting, uninstalling, setting_up, prepared, processes, checks, held_chats, let_down, memory } = move board
     server.app.Notes.release(move operations)
     server.app.Notes.release(move updates)
     server.app.Names.release(move starting)
@@ -54,6 +57,7 @@ pub fn Board.release(move board: Board) {
     server.app.Notes.release(move processes)
     server.app.Notes.release(move checks)
     server.app.Notes.release(move held_chats)
+    server.app.Names.release(move let_down)
     server.harness.Memory.release(move memory)
 }
 
@@ -64,4 +68,6 @@ pub fn Board.is_running(board: Board, harness: str) -> bool {
     phase == "installing" || phase == "updating" || phase == "uninstalling"
 }
 
-pub fn Board.is_gated(board: Board, harness: str) -> bool { board.uninstalling.has(harness) || board.setting_up.has(harness) }
+pub fn Board.is_installing(board: Board, harness: str) -> bool { board.phase(harness) == "installing" }
+
+pub fn Board.is_gated(board: Board, harness: str) -> bool { board.uninstalling.has(harness) || board.setting_up.has(harness) || board.is_installing(harness) }
