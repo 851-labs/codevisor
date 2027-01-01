@@ -12,6 +12,7 @@ enum Transfer {
 }
 pub struct State {
     priv marks: Marks = .Needed
+    priv generation: u64 = 0
     priv active: Active = .None
     priv tree: kit.tree.State
     priv matches: kit.tree.State
@@ -24,14 +25,14 @@ pub struct State {
 pub enum Msg {
     Tree(kit.tree.Msg), Search(str), Refresh, Menu, Drop(ui.DropPhase, Vec<ui.Parcel>)
     Open(kit.tree.Opening), Upload, Chosen, Download, CopyPath, Dismiss
-    Checking(core.RequestId)
+    Poll(u64), Checking(core.RequestId)
     Listing(core.RequestId), Sending(core.RequestId), Slow(core.RequestId), Event(client.workspaces.FileEvent)
 }
 pub enum Out { Open(str, kit.tree.Opening) }
 pub fn State.new() -> State {
     State {
         tree: kit.tree.State.new("Files", kit.tree.Options {
-            empty_text: "Empty Folder", empty_folder_detail: "Empty"
+            empty_text: "Empty Folder", empty_folder_detail: "Empty", selects_disclosure: true
             can_drag: false, can_rename: false, compacts_folders: true, keeps_order: true, row_height: 23.0
         })
         matches: kit.tree.State.new("Matches", kit.tree.Options {
@@ -49,7 +50,7 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> ne
     if s.load is .Waiting(what) {
         return .Some(.Listing(client.workspaces.Files.list(space.machine, space.root, what)))
     }
-    if s.marks is .Needed && space.root is .Some(_) && s.load is .Ready(_) {
+    if s.marks is .Needed | .Refresh(_) && space.root is .Some(_) && s.load is .Ready(_) {
         return .Some(.Checking(client.workspaces.Files.changes(space.machine, space.id)))
     }
     .None
@@ -77,11 +78,11 @@ fn State.listed(
             }
             match what {
                 .Directory(parent) | .IncludingHidden(parent) => {
-                    s.tree.set_children(parent.clone(), move nodes, now)
+                    if !s.tree.same_listing(parent, nodes) { s.tree.set_children(parent.clone(), move nodes, now) }
                 }
                 .Search(_) => s.matches.set_children(.None, move nodes, now)
             }
-            if s.marks is .Known(changes) {
+            if s.marks is .Known(changes) | .Refresh(changes) | .Updating(_, changes) {
                 if !(what is .Search(_)) { paint(mut s.tree, changes, .Apply) }
                 else { paint(mut s.matches, changes, .Apply) }
             }
@@ -128,8 +129,12 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 _ => {}
             }
         }
-        .Checking(id) => s.marks = .Checking(id)
-        .Event(.Changes(id, answer)) => if s.marks is .Checking(expected) && id == expected {
+        .Checking(id) => {
+            let prior = std.mem.replace(mut s.marks, .Checking(id))
+            if move prior is .Refresh(old) { s.marks = .Updating(id, move old) }
+        }
+        .Event(.Changes(id, answer)) => if s.marks is .Checking(expected) | .Updating(expected, _) && id == expected {
+            s.refresh_marks()
             s.marks = match move answer {
                 .Ok(changes) => {
                     paint(mut s.tree, changes, .Apply)
@@ -151,7 +156,17 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             if s.load is .Loading(q, w) && w.id() == id { s.load = .Loading(q.clone(), w.reveal(id)) }
             if s.transfer is .Active(op, w) && w.id() == id { s.transfer = .Active(op.clone(), w.reveal(id)) }
         }
-        .Event(.Listed(id, answer)) => s.listed(id, move answer, cmds.now())
+        .Event(.Listed(id, answer)) => if s.awaits_listing(id) {
+            s.listed(id, move answer, cmds.now())
+            if s.load is .Ready(_) && s.query.is_empty() {
+                s.generation += 1
+                cmds.after(std.time.millis(5000), .Poll(s.generation))
+            }
+        }
+        .Poll(generation) => if generation == s.generation && s.load is .Ready(_) && s.query.is_empty() {
+            s.poll_marks()
+            s.refresh_tree()
+        }
         .Search(q) => {
             s.cancel_listing()
             s.load = if q.is_empty() { .Waiting(.Directory(.None)) } else { .Waiting(.Search(q.clone())) }

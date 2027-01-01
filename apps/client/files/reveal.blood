@@ -42,8 +42,7 @@ fn State.cancel_listing(mut s: State) {
 
 fn State.refresh_tree(mut s: State) {
     s.cancel_listing()
-    s.reopen = []
-    for id in move s.tree.ids() { if s.tree.is_open(id) { s.reopen.push(move id) } }
+    s.reopen = s.tree.open_folders()
     s.reopen.sort_by({ a, b => b.len().cmp(a.len()) })
     s.load = .Waiting(.Directory(.None))
 }
