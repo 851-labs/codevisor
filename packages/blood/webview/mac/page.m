@@ -103,6 +103,7 @@ void web_stop(void) {
 @property(nonatomic, copy) NSString *initial;
 @property(nonatomic, copy) NSDictionary *device;
 @property(nonatomic) NSTimeInterval nextRefresh;
+@property(nonatomic) int reveal;
 - (void)changed;
 @end
 
@@ -344,7 +345,32 @@ static NSMutableDictionary *update(cef_browser_t *browser) {
 }
 static void resizePage(cef_browser_t *, NSNumber *, const uint8_t *, size_t);
 static NSMutableDictionary<NSNumber *, NSNumber *> *requests;
+static int sequence;
+static BOOL sendMethod(cef_browser_host_t *, int, NSString *, NSDictionary *);
 @implementation WebContainer
+- (void)revealFrame:(NSNumber *)ticket {
+    if (self.reveal != ticket.intValue) return;
+    self.reveal = 0;
+    self.alphaValue = 1;
+}
+- (void)viewDidUnhide {
+    [super viewDidUnhide];
+    // Chromium drops its compositor surface while hidden. Keep the snapshot visible through presentation.
+    cef_browser_t *b = browsers[@(self.slot)].pointerValue;
+    if (!b || (!self.reveal && self.alphaValue == 0)) return;
+    self.alphaValue = 0;
+    self.reveal = ++sequence;
+    cef_browser_host_t *host = b->get_host(b);
+    NSString *frames = @"new Promise(done => requestAnimationFrame(() => requestAnimationFrame("
+                        "() => requestAnimationFrame(() => done(true)))))";
+    sendMethod(host, self.reveal, @"Runtime.evaluate", @{@"expression":frames, @"awaitPromise":@YES});
+    RELEASE(host);
+    // Frozen pages and paused debuggers may not produce animation frames.
+    [self performSelector:@selector(revealFrame:) withObject:@(self.reveal) afterDelay:0.30];
+}
+- (NSView *)hitTest:(NSPoint)point {
+    return self.alphaValue == 0 ? nil : [super hitTest:point];
+}
 - (void)setFrameSize:(NSSize)size {
     [super setFrameSize:size];
     [self changed];
@@ -379,7 +405,6 @@ static NSMutableDictionary<NSNumber *, NSNumber *> *requests;
 static NSMutableDictionary<NSNumber *, NSValue *> *registrations;
 static NSMutableDictionary<NSNumber *, NSData *> *pictures;
 static NSMutableDictionary<NSNumber *, NSArray *> *sizes;
-static int sequence;
 
 // The observer also receives unrelated DevTools messages. Identify our own calls by id.
 static NSMutableDictionary<NSNumber *, NSDictionary *> *activity;
@@ -467,6 +492,11 @@ static void result(cef_dev_tools_message_observer_t *self, cef_browser_t *b, int
     NSNumber *slot = slots[@(b->get_identifier(b))];
     RELEASE(b);
     if (!slot) return;
+    WebContainer *view = parents[slot];
+    if (identifier && view.reveal == identifier) {
+        if (success) [view performSelector:@selector(revealFrame:) withObject:@(identifier) afterDelay:0.017];
+        return;
+    }
     if ([resizes[slot][@"first"] isEqual:@(identifier)] || [resizes[slot][@"second"] isEqual:@(identifier)]) {
         if (!success || [resizes[slot][@"second"] isEqual:@(identifier)]) resizeResult(slot, success);
         return;
