@@ -275,7 +275,7 @@ static bool blur_textures(UiRenderer *r, GlassCut *cut) {
 static WGPURenderPassEncoder fill_pass(Frame *f, WGPUTextureView to, bool clear, Pipe which, WGPUTextureView from, const void *data, size_t size) {
     UiRenderer *r = f->r;
     const WGPUColor none = { 0 };
-    WGPURenderPassEncoder e = start_pass(f->enc, to, clear ? &none : NULL);
+    WGPURenderPassEncoder e = start_pass(f->r, f->enc, to, clear ? &none : NULL);
     if (!e) return NULL;
     uint32_t offset = data ? push_draw(r, data, size) : 0u;
     wgpuRenderPassEncoderSetPipeline(e, pipe(r->gpu, which));
@@ -290,7 +290,7 @@ static void fill(Frame *f, WGPUTextureView to, Pipe which, WGPUTextureView from,
     // All of it is drawn. Clearing costs less than loading what was there.
     WGPURenderPassEncoder e = fill_pass(f, to, true, which, from, data, size);
     if (!e) return;
-    wgpuRenderPassEncoderDraw(e, 3, 1, 0, 0);
+    draw(f->r, e, 3, 1, 0);
     end_pass(&e);
 }
 
@@ -367,7 +367,7 @@ static void glass_look(Frame *f, const GlassCut *cut, const GlassWatches *w) {
     WGPURenderPassEncoder e = fill_pass(f, r->glass.seen.view, false, PIPE_LOOK, cut->level[min_u32(cut->levels - 2u, 2u)], &data, sizeof(data));
     if (!e) return;
     wgpuRenderPassEncoderSetViewport(e, 0.0f, (float)looks->rows, (float)GLASS_SEEN, 1.0f, 0.0f, 1.0f);
-    wgpuRenderPassEncoderDraw(e, 3, 1, 0, 0);
+    draw(r, e, 3, 1, 0);
     end_pass(&e);
     looks->watches[looks->rows++] = *w;
     looks->state = LOOK_MEASURED;
@@ -442,7 +442,7 @@ static bool film_changed(Frame *f, FilmSheet *s, const FilmPlan *plan, Veil kind
 static void film_boxes(Frame *f, WGPUTextureView to, Pipe which, WGPUTextureView from, const DrawData *data, uint32_t n) {
     WGPURenderPassEncoder e = fill_pass(f, to, true, which, from, data, sizeof(*data));
     if (!e) return;
-    wgpuRenderPassEncoderDraw(e, 4, n, 0, 0);
+    draw(f->r, e, 4, n, 0);
     end_pass(&e);
 }
 
@@ -622,7 +622,7 @@ static void draw_piece(Frame *f, const GlassCut *cut, const Piece *p, const Film
     wgpuRenderPassEncoderSetBindGroup(pass, 1, r->quads.group, 0, NULL);
     wgpuRenderPassEncoderSetBindGroup(pass, 2, textures, 0, NULL);
     wgpuRenderPassEncoderSetBindGroup(pass, 3, r->draw_group, 1, &offset);
-    wgpuRenderPassEncoderDraw(pass, 4, 1, 0, 0);
+    draw(r, pass, 4, 1, 0);
 }
 
 // Draws the glass among the quads [q_from, q_to), which one band has. `under` is what lies under it.

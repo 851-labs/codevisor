@@ -105,7 +105,7 @@ void input_button(Window *w, uint32_t button, bool down) {
 // The app says that the press it just heard of was on nothing, in its toolbar.
 uint64_t blood_ui_move_window(uint64_t host) {
     BORROW(w, host);
-    if (!w || !w->desktop || w->fill == FILLS_SCREEN) return 0;
+    if (!w || !w->desktop || w->fill == FILLS_SCREEN || w->press.y >= FRAME_TOOLBAR) return 0;
     switch (w->press.state) {
         case PRESS_APP:
             w->press.state = PRESS_TITLE;

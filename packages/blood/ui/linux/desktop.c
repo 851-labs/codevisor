@@ -89,6 +89,7 @@ void window_focus(Window *w, WindowFocus focus) {
 void window_seen(Window *w) {
     const bool stale = w->pace.state == PACE_UNSEEN_STALE;
     w->pace.state = PACE_FREE;
+    probe_shown(ui_canvas_renderer(w->canvas));
     if (stale) window_repaint(w);
     if (w->ticks == TICKS_RUN) window_push(w, (HostEvent){ .kind = UI_INBOX_EV_TICK, .t_ns = host_now() });
 }

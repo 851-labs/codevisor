@@ -74,6 +74,13 @@ typedef struct {
     char name[128], backend[32];
 } UiGpuInfo;
 
+// What the last frame cost. `wait_ns` is how long the system let us wait for a picture to draw on, or to take it back.
+typedef struct {
+    uint64_t frame, wait_ns;
+    uint32_t draws;
+    bool timed; // ui_renderer_timed will have an answer for it.
+} UiFrameCost;
+
 UiRenderer *ui_renderer_create(const UiSurface *surface, UiExtent extent);
 void ui_renderer_destroy(UiRenderer *renderer);
 bool ui_renderer_resize(UiRenderer *renderer, UiExtent extent);
@@ -87,6 +94,11 @@ bool ui_renderer_upload(UiRenderer *renderer, UiTextureKey key, const uint8_t *p
 void ui_renderer_release(UiRenderer *renderer, UiTextureKey key);
 // Takes what the last frames found out about their watched glass, without waiting. Returns how many it wrote.
 uint32_t ui_renderer_glass(UiRenderer *renderer, UiGlassTurn *turns, uint32_t capacity);
+void ui_renderer_cost(UiRenderer *renderer, UiFrameCost *cost);
+// From now on the GPU says how long it drew each frame, if it can. ui_renderer_timed takes the oldest answer that is
+// here, without waiting, and `frame` is the one of UiFrameCost.
+void ui_renderer_time(UiRenderer *renderer, bool on);
+bool ui_renderer_timed(UiRenderer *renderer, uint64_t *frame, uint64_t *gpu_ns);
 void ui_renderer_info(UiRenderer *renderer, UiGpuInfo *info);
 
 #ifdef __cplusplus

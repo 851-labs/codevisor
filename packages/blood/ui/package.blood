@@ -29,7 +29,7 @@ Package {
             ]
             c_flags: ["-std=c23", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz"]
             lib_dirs: ["renderer/lib"]
-            libs: ["wgpu_static", "freetype", "harfbuzz", "fontconfig", "wayland-client", "wayland-cursor", "xkbcommon", "m", "dl", "pthread", "gcc_eh"]
+            libs: ["wgpu_static", "freetype", "harfbuzz", "fontconfig", "wayland-client", "wayland-cursor", "xkbcommon", "xkbcommon-x11", "X11", "xcb", "xcb-present", "xcb-randr", "xcb-sync", "xcb-xinput", "xcb-xkb", "xcb-cursor", "m", "dl", "pthread", "gcc_eh"]
         }
         windows: Link {
             c_sources: ["linux/wayland_stubs.c", "windows/shell_win.c", "windows/uia_win.c", "windows/text_win.c", "windows/surface.c", "renderer/renderer.c"]

@@ -19,8 +19,8 @@ static bool open_surface(UiRenderer *r, UiSurfaceKind kind) {
     for (uint32_t k = 0; k < 3u && !r->surface_format; k++) {
         for (size_t i = 0; i < caps.formatCount; i++) if (caps.formats[i] == formats[k]) r->surface_format = formats[k];
     }
-    // On Wayland the window waits for the compositor to ask for a frame. Waiting here as well would make it late.
-    const bool paced = kind == UI_WAYLAND && has_mode(caps.presentModes, caps.presentModeCount, WGPUPresentMode_Mailbox);
+    // On Linux the window waits until the screen can show a frame. Waiting here as well would make it late.
+    const bool paced = (kind == UI_WAYLAND || kind == UI_X11) && has_mode(caps.presentModes, caps.presentModeCount, WGPUPresentMode_Mailbox);
     r->present_mode = paced ? WGPUPresentMode_Mailbox : WGPUPresentMode_Fifo;
     r->solid_alpha = has_alpha(caps.alphaModes, caps.alphaModeCount, WGPUCompositeAlphaMode_Opaque) ? WGPUCompositeAlphaMode_Opaque : WGPUCompositeAlphaMode_Auto;
     r->clear_alpha = has_alpha(caps.alphaModes, caps.alphaModeCount, WGPUCompositeAlphaMode_Premultiplied) ? WGPUCompositeAlphaMode_Premultiplied

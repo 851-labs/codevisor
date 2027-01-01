@@ -79,7 +79,7 @@ static QuadInst material(float x, float y, float w, float h, uint32_t band) {
 
 static UiRenderer *open(void) {
     const UiSurface none = { .kind = UI_HEADLESS };
-    return ui_renderer_create(&none, (UiExtent){ PX_W, PX_H, SCALE });
+    return ui_renderer_create(&none, (UiExtent){ PX_W, PX_H, SCALE, 0 });
 }
 
 static void draw(UiRenderer *r, UiFrame *frame, const UiGlyphSource *glyphs) {
@@ -333,13 +333,37 @@ static void test_window(UiRenderer *r) {
     draw(r, &frame, NULL);
     Rgba c = at(100, 100);
     CHECK(c.a == 128 && near(c, 64, 32, 16, 1), "a see-through window is %d %d %d %d", c.r, c.g, c.b, c.a);
-    CHECK(!ui_renderer_resize(r, (UiExtent){ 0, 10, 1 }), "a window without a width was taken");
-    CHECK(ui_renderer_resize(r, (UiExtent){ 100, 50, 1.5f }), "a new size was not taken");
+    CHECK(!ui_renderer_resize(r, (UiExtent){ 0, 10, 1, 0 }), "a window without a width was taken");
+    CHECK(ui_renderer_resize(r, (UiExtent){ 100, 50, 1.5f, 0 }), "a new size was not taken");
     frame.clear_rgba = 0xFF0000FFu;
     CHECK(ui_renderer_draw(r, &frame, NULL) > 0, "the new size was not drawn");
     CHECK(!ui_renderer_read(r, pixels, 100u * 50u * 4u - 1u), "a buffer that is too small was written");
     CHECK(ui_renderer_read(r, pixels, 100u * 50u * 4u) && pixels[2] == 255 && pixels[100u * 50u * 4u - 2u] == 255, "the new size can't be read");
-    CHECK(ui_renderer_resize(r, (UiExtent){ PX_W, PX_H, SCALE }), "the old size was not taken");
+    CHECK(ui_renderer_resize(r, (UiExtent){ PX_W, PX_H, SCALE, 0 }), "the old size was not taken");
+}
+
+static void test_cost(UiRenderer *r) {
+    const QuadInst q = quad(10, 10, 50, 50, 1, 0, 0, 0);
+    UiFrame frame = { .quads = &q, .quad_count = 1, .clear_rgba = 0x000000FFu };
+    UiFrameCost cost;
+    uint64_t of = 0, gpu_ns = 0;
+    draw(r, &frame, NULL);
+    ui_renderer_cost(r, &cost);
+    CHECK(cost.draws == 1 && cost.wait_ns == 0 && !cost.timed, "one draw without a window cost %u draws and %llu ns of waiting", cost.draws, (unsigned long long)cost.wait_ns);
+    ui_renderer_time(r, true);
+    // More than can wait at once, and nobody takes them.
+    for (uint32_t i = 0; i < 20u; i++) draw(r, &frame, NULL);
+    ui_renderer_wait(r);
+    ui_renderer_cost(r, &cost);
+    uint32_t n = 0;
+    for (uint64_t last = 0; ui_renderer_timed(r, &of, &gpu_ns); last = of, n++) CHECK(of > last && of <= cost.frame && gpu_ns < 1000000000u, "frame %llu after %llu took %llu ns", (unsigned long long)of, (unsigned long long)last, (unsigned long long)gpu_ns);
+    draw(r, &frame, NULL);
+    ui_renderer_wait(r);
+    ui_renderer_cost(r, &cost);
+    const bool came = ui_renderer_timed(r, &of, &gpu_ns);
+    CHECK(came == cost.timed && (!came || (n > 0 && of == cost.frame && gpu_ns > 0)), "the time of frame %llu is that of %llu, %llu ns", (unsigned long long)cost.frame, (unsigned long long)of, (unsigned long long)gpu_ns);
+    ui_renderer_time(r, false);
+    CHECK(!ui_renderer_timed(r, &of, &gpu_ns), "a time came that nobody asked for");
 }
 
 static void test_two_windows(UiRenderer *r) {
@@ -389,7 +413,7 @@ int main(int count, char **args) {
     } else {
         void (*const tests[])(UiRenderer *) = {
             test_quads, test_clips, test_shapes, test_images, test_glyphs, test_glass, test_glass_over_glass, test_watched, test_too_much_glass,
-            test_window, test_two_windows,
+            test_window, test_cost, test_two_windows,
         };
         for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) tests[i](r);
     }
