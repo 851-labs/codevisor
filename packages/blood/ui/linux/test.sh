@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds desktop_test.c and ibus_test.c with the host and runs each on a bus of its own: `sh packages/blood/ui/linux/test.sh`.
+# Builds desktop_test.c, ibus_test.c and a11y_test.c with the host and runs each on a bus of its own: `sh packages/blood/ui/linux/test.sh`.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../../.." && pwd)
@@ -17,7 +17,7 @@ libraries=$(sed -n '/linux: Link/,/^        }/p' "$here/../package.blood" | grep
 flags="-std=c23 -O1 -g -Wall -Wextra -Werror ${CFLAGS:-} -I$here/compat -I$here/.. -I$wgpu/include -I/usr/include/freetype2 -I/usr/include/harfbuzz -I/usr/include/dbus-1.0"
 # shellcheck disable=SC2086
 (cd "$folder" && "$clang" $flags -c $files)
-for test in desktop ibus; do
+for test in desktop ibus a11y; do
     # shellcheck disable=SC2086
     "$clang" $flags "$here/${test}_test.c" "$folder"/*.o -o "$folder/$test" "-L$wgpu/lib" $libraries
     HOME=$folder UI_GPU=${UI_GPU:-software} dbus-run-session -- "$folder/$test"

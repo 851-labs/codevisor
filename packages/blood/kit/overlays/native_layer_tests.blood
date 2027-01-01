@@ -109,6 +109,22 @@ test "a pop-up button's menu lies over it with the chosen item on its title" {
     assert (blue.y + blue.h / 2.0 - button.y - button.h / 2.0).abs() < 1.0
 }
 
+test "the keyboard goes back to the button whose menu closes" {
+    let d = page()
+    for name in ["Choice", "More"] {
+        for key in [ui.KeyIn.Escape, .Enter] {
+            d.press_with_keyboard(name)
+            serve(mut d)
+            assert d.page.natives.is_open()
+            d.key(.Home)
+            d.key(key)
+            serve(mut d)
+            assert !d.page.natives.is_open()
+            assert d.focused_name().starts_with(name)
+        }
+    }
+}
+
 test "a submenu fills when it opens" {
     let d = page()
     d.press_with_keyboard("More")

@@ -14,7 +14,8 @@ static struct {
     struct { char name[64], path[A11Y_PATH]; } around; // The desktop that the registry put the app in.
     uint64_t *windows;
     uint32_t window_count;
-    struct { uint64_t host, id; A11yCaret is; } told; // Where the readers think the caret is.
+    struct { uint64_t host, id; } focus; // What they think has the keyboard. Or none, with 0.
+    struct { uint64_t host, id; A11yCaret is; } told; // And where the caret is.
 } readers;
 
 // The line goes with the bus, and then there is nobody.
@@ -117,7 +118,8 @@ static void hears_changed(void *window, const TreeNode *before, const TreeNode *
         if (differ(old, a11y_text(now))) say_text(at, old ? old : "", a11y_text(now));
     }
     char *was = a11y_description(before), *is = a11y_description(now);
-    if (differ(was, is)) say(at, OBJECT, "PropertyChange", "accessible-description", 0, 0, (With){ .is = WITH_TEXT, .text = is ? is : "" });
+    // Where the arrow keys are in a list, as in a menu, the app says by itself.
+    if (now->is.role != UI_A11Y_ROLE_LIST && differ(was, is)) say(at, OBJECT, "PropertyChange", "accessible-description", 0, 0, (With){ .is = WITH_TEXT, .text = is ? is : "" });
     free(was);
     free(is);
     const uint64_t states = a11y_states(now), changed = a11y_states(before) ^ states;
@@ -126,9 +128,6 @@ static void hears_changed(void *window, const TreeNode *before, const TreeNode *
     if (around) say(node_place(w, around->is.id), OBJECT, "SelectionChanged", "", 0, 0, (With){ 0 });
 }
 
-static void say_focus(const Window *w, uint64_t id, bool has) {
-    if (id && w->focus == WINDOW_FOCUSED) say_state(node_place(w, id), STATE_FOCUSED, has);
-}
 static void say_window(const Window *w) {
     const bool has = w->focus == WINDOW_FOCUSED;
     const Place at = node_place(w, 0u);
@@ -138,29 +137,41 @@ static void say_window(const Window *w) {
 void a11y_renamed(Window *w) {
     if (listen() && w->tree) say(node_place(w, 0u), OBJECT, "PropertyChange", "accessible-name", 0, 0, (With){ .is = WITH_TEXT, .text = w->title });
 }
-void a11y_focus(Window *w) {
-    if (!listen() || !w->tree) return;
-    say_window(w);
-    say_focus(w, w->tree->focus, true);
+void a11y_focus(Window *w) { if (listen() && w->tree) say_window(w); }
+
+static void settle_focus(const Window *w) {
+    const uint64_t host = w ? w->handle : 0u, id = w && w->tree ? w->tree->focus : 0u;
+    if (host == readers.focus.host && id == readers.focus.id) return;
+    BORROW(before, readers.focus.host);
+    if (before && before->tree && readers.focus.id) say_state(node_place(before, readers.focus.id), STATE_FOCUSED, false);
+    readers.focus = (typeof(readers.focus)){ host, id };
     readers.told.id = 0u;
+    if (id) say_state(node_place(w, id), STATE_FOCUSED, true);
 }
+static void settle_caret(const Window *w) {
+    const TreeNode *n = tree_find(w->tree, w->tree->focus);
+    if (!n || !a11y_is_editor(w, n)) return;
+    const A11yCaret is = a11y_caret(w, n), was = readers.told.is;
+    const bool same_text = readers.told.host == w->handle && readers.told.id == n->is.id;
+    if (same_text && is.from == was.from && is.to == was.to) return;
+    // Of a selection, the end that moved has the caret.
+    const int32_t caret = same_text && is.to == was.to ? is.from : is.to;
+    readers.told = (typeof(readers.told)){ w->handle, n->is.id, { is.from, is.to, caret } };
+    if (!same_text) return; // Readers ask for it when the focus moves.
+    say(node_place(w, n->is.id), OBJECT, "TextCaretMoved", "", caret, 0, (With){ 0 });
+    if (is.from != is.to || was.from != was.to) say(node_place(w, n->is.id), OBJECT, "TextSelectionChanged", "", 0, 0, (With){ 0 });
+}
+// The app may still have been changing what got the keyboard, so a reader hears of it last.
 void a11y_settle(void) {
     if (!listen()) return;
+    uint64_t keyed = 0u;
     for (uint32_t i = 0; i < readers.window_count; i++) {
         BORROW(w, readers.windows[i]);
-        const TreeNode *n = w && w->tree && w->focus == WINDOW_FOCUSED ? tree_find(w->tree, w->tree->focus) : NULL;
-        if (!n || !a11y_is_editor(w, n)) continue;
-        const A11yCaret is = a11y_caret(w, n), was = readers.told.is;
-        const bool same_text = readers.told.host == w->handle && readers.told.id == n->is.id;
-        if (same_text && is.from == was.from && is.to == was.to) return;
-        // Of a selection, the end that moved has the caret.
-        const int32_t caret = same_text && is.to == was.to ? is.from : is.to;
-        readers.told = (typeof(readers.told)){ w->handle, n->is.id, { is.from, is.to, caret } };
-        if (!same_text) return; // Readers ask for it when the focus moves.
-        say(node_place(w, n->is.id), OBJECT, "TextCaretMoved", "", caret, 0, (With){ 0 });
-        if (is.from != is.to || was.from != was.to) say(node_place(w, n->is.id), OBJECT, "TextSelectionChanged", "", 0, 0, (With){ 0 });
-        return;
+        if (w && w->focus == WINDOW_FOCUSED) keyed = w->handle;
     }
+    BORROW(w, keyed);
+    settle_focus(w);
+    if (w && w->tree) settle_caret(w);
 }
 int32_t a11y_told_caret(const Window *w, const TreeNode *n, A11yCaret is) {
     const bool told = readers.told.host == w->handle && readers.told.id == n->is.id && readers.told.is.from == is.from && readers.told.is.to == is.to;
@@ -172,15 +183,11 @@ uint64_t blood_ui_a11y_update(uint64_t host, const A11yNode *nodes, uint64_t cou
     BORROW(w, host);
     if (!w || (count && !nodes) || (removed_count && !removed) || (text_len && !text)) return 0;
     if (!w->tree) return 1; // Nobody can read a window without a screen.
-    const uint64_t had = w->tree->focus;
     const TreeListener listener = { .context = w, .gone = hears_gone, .came = hears_came, .changed = hears_changed };
     tree_take(w->tree, &(TreeNews){
         .nodes = nodes, .count = count, .removed = removed, .removed_count = removed_count, .text = text, .text_len = text_len,
         .focus_is = focus_changed ? FOCUS_MOVES : FOCUS_STAYS, .focus = focus,
     }, listen() ? &listener : NULL);
-    if (!listen() || w->tree->focus == had) return 1;
-    say_focus(w, had, false);
-    say_focus(w, w->tree->focus, true);
     return 1;
 }
 uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t len, uint64_t polite) {

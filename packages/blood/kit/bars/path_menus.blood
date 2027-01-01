@@ -41,6 +41,8 @@ namespace kit.bars
     pub step: str
     pub hidden: Vec<str> = []
     pub at: ui.Id
+    /// Who has the keyboard.
+    pub back: ui.Id
     /// Where its text starts.
     pub text_x: f32
     /// Whether the kit draws the menu.
@@ -192,7 +194,7 @@ pub fn PathMenus.on(
 priv fn PathMenus.press(
     mut j: PathMenus, move by: StepPress, steps: [PathStep], icons: kit.tree.IconProvider, mut c: ui.Cmds<BarMsg>
 ) {
-    let (drawn, at, lead) = (by.is_custom_menu, by.at, by.text_x)
+    let (drawn, at, back, lead) = (by.is_custom_menu, by.at, by.back, by.text_x)
     let folder = if by.hidden.is_empty() { parent_step(steps, by.step) } else { "" }
     let waits: Vec<str> = []
     if by.hidden.is_empty() && j.find(folder) is .None {
@@ -202,7 +204,7 @@ priv fn PathMenus.press(
     j.open = .Some(OpenMenu { press: move by, loading_folders: move waits })
     let (menu, over) = j.menu_of(steps, icons)
     if drawn {
-        j.menu.on(.OpenOver { id: at, lead, row: over }, menu.nodes(), mut c) { m => .Jump(.Menu(m)) }
+        j.menu.on(.OpenOver { id: at, lead, row: over, back }, menu.nodes(), mut c) { m => .Jump(.Menu(m)) }
         return
     }
     if over == 0 { c.pull_down(move menu) } else { c.menu_over(over, lead, move menu) }

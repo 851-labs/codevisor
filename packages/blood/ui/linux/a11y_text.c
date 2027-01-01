@@ -63,15 +63,22 @@ typedef enum { BY_LETTER, BY_WORD, BY_SENTENCE, BY_LINE, BY_PARAGRAPH } Grain; /
 static bool is_space(uint32_t c) { return c == ' ' || c == '\t' || c == '\n' || c == 0xA0u || c == 0x3000u || (c >= 0x2000u && c <= 0x200Au); }
 static bool is_mark(uint32_t c) { return (c > ' ' && c < 0x80u && !(c >= '0' && c <= '9') && !((c | 32u) >= 'a' && (c | 32u) <= 'z') && c != '_' && c != '\'') || (c >= 0x2010u && c <= 0x2018u) || (c >= 0x201Cu && c <= 0x205Eu) || (c >= 0x3001u && c <= 0x3003u); }
 static bool ends_sentence(uint32_t c) { return c == '.' || c == '!' || c == '?' || c == 0x2026u || c == 0x3002u || c == 0xFF01u || c == 0xFF1Fu; }
-// Where the letter is that the window drew at `i`, or NULL when it is out of sight.
+// Where the window drew the letter `i`, or NULL when it is out of sight.
 static const UiTextSpot *spot_of(const Window *w, const Script *s, int32_t i) {
     uint32_t from = 0u, to = w->spot_count;
     const uint32_t unit = s->all[i].unit;
     while (from < to) {
         const uint32_t mid = from + (to - from) / 2u;
-        if (w->spots[mid].at < unit) from = mid + 1u; else to = mid;
+        if (w->spots[mid].at <= unit) from = mid + 1u; else to = mid;
     }
-    return from < w->spot_count && w->spots[from].at == unit ? &w->spots[from] : NULL;
+    return from && w->spots[from - 1u].at == unit ? &w->spots[from - 1u] : NULL;
+}
+// How wide the letter is. Where a line wraps, the same place is there twice: as the end of one line and as the start of
+// the next.
+static float width_of(const Window *w, const UiTextSpot *is) {
+    const UiTextSpot *next = is + 1;
+    const bool on_line = next < w->spots + w->spot_count && next->y == is->y && next->x > is->x;
+    return on_line ? next->x - is->x : w->caret.h / 2.0f;
 }
 // Whether something begins at `i`, which is never the first letter. `w` is the window when it has the caret in this text.
 static bool starts(const Window *w, const Script *s, int32_t i, Grain by) {
@@ -130,10 +137,9 @@ static TreeBox box_of_run(const Window *w, const TreeNode *n, const Script *s, R
     const TreeBox whole = tree_box(w->tree, n);
     TreeBox b = { 0 };
     for (int32_t i = r.from; edits && i < r.to; i++) {
-        const UiTextSpot *is = spot_of(w, s, i), *after = is && i < s->count ? spot_of(w, s, i + 1) : NULL;
+        const UiTextSpot *is = spot_of(w, s, i);
         if (!is) continue;
-        // The last letter of a line goes to its end.
-        const float x = w->caret.x + is->x, y = w->caret.y + is->y, width = after && after->y == is->y ? after->x - is->x : w->caret.h / 2.0f, right = b.x + b.w, low = b.y + b.h;
+        const float x = w->caret.x + is->x, y = w->caret.y + is->y, width = width_of(w, is), right = b.x + b.w, low = b.y + b.h;
         if (b.h == 0.0f) { b = (TreeBox){ x, y, width, w->caret.h }; continue; }
         b.x = x < b.x ? x : b.x;
         b.y = y < b.y ? y : b.y;
@@ -145,10 +151,10 @@ static TreeBox box_of_run(const Window *w, const TreeNode *n, const Script *s, R
 }
 static int32_t letter_under(const Window *w, const Script *s, float x, float y) {
     for (int32_t i = 0; i < s->count; i++) {
-        const UiTextSpot *is = spot_of(w, s, i), *after = is ? spot_of(w, s, i + 1) : NULL;
+        const UiTextSpot *is = spot_of(w, s, i);
         if (!is) continue;
-        const float left = w->caret.x + is->x, top = w->caret.y + is->y, right = after && after->y == is->y ? w->caret.x + after->x : left + w->caret.h / 2.0f;
-        if (y >= top && y < top + w->caret.h && x >= left && x < right) return i;
+        const float left = w->caret.x + is->x, top = w->caret.y + is->y;
+        if (y >= top && y < top + w->caret.h && x >= left && x < left + width_of(w, is)) return i;
     }
     return -1;
 }

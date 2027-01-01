@@ -25,7 +25,8 @@ namespace kit
     OpenAt { id: ui.Id, x: f32, y: f32 }
     /// Opens on the press of this node, as a pop-up button does: the row with the number `row` lies over it, with its
     /// title on the text that starts `lead` points into the node. Without such a row the menu opens under it.
-    OpenOver { id: ui.Id, lead: f32, row: u32 }
+    /// `back` is who has the keyboard: the node loses it together with the press.
+    OpenOver { id: ui.Id, lead: f32, row: u32, back: ui.Id }
     /// `down` is how far under the top of the first panel the row belongs that lies over the node. `x` and `y` are
     /// where the pointer is.
     Shown { back: ui.Id, layer: ui.Id, down: Option<f32>, x: f32, y: f32 }
@@ -210,17 +211,17 @@ priv fn MenuState.handle_msg<Msg>(
             if s.is_open() { s.close(mut c) } else { s = MenuState { place: .Under(id), generation: s.generation } }
         }
         .OpenAt { id, x, y } => { s = MenuState { place: .At { id, x, y }, generation: s.generation } }
-        .OpenOver { id, lead, row } => {
+        .OpenOver { id, lead, row, back } => {
             s = MenuState { place: .Over {
                 id, lead, row
-            }, highlighted: node_of(nodes, row), generation: s.generation, is_press_drag: true }
+            }, highlighted: node_of(nodes, row), generation: s.generation, is_press_drag: true, return_focus: back }
             s.nodes = [n.clone() for n in nodes]
             // The press goes on in the menu.
             c.revoke(id)
         }
         .Shown { back, layer, down, x, y } => {
             if !s.layer.is_none() { return .None }
-            s.return_focus = back
+            if s.return_focus.is_none() { s.return_focus = back }
             s.layer = layer
             s.first_x = x
             s.first_y = y

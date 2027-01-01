@@ -69,7 +69,7 @@ static uint32_t role(const Asked *on) { return on->n ? role_of(on->n) : on->w ? 
 
 static const char *const state_names[] = {
     [STATE_ACTIVE] = "active", [STATE_CHECKED] = "checked", [STATE_COLLAPSED] = "collapsed", [STATE_EDITABLE] = "editable", [STATE_ENABLED] = "enabled", [STATE_EXPANDABLE] = "expandable",
-    [STATE_EXPANDED] = "expanded", [STATE_FOCUSABLE] = "focusable", [STATE_FOCUSED] = "focused", [STATE_MODAL] = "modal", [STATE_MULTI_LINE] = "multi-line", [STATE_PRESSED] = "pressed",
+    [STATE_EXPANDED] = "expanded", [STATE_FOCUSABLE] = "focusable", [STATE_FOCUSED] = "focused", [STATE_MODAL] = "modal", [STATE_MULTI_LINE] = "multi-line",
     [STATE_RESIZABLE] = "resizable", [STATE_SELECTABLE] = "selectable", [STATE_SELECTED] = "selected", [STATE_SENSITIVE] = "sensitive", [STATE_SHOWING] = "showing",
     [STATE_SINGLE_LINE] = "single-line", [STATE_VISIBLE] = "visible", [STATE_INDETERMINATE] = "indeterminate", [STATE_CHECKABLE] = "checkable", [STATE_HAS_POPUP] = "has-popup",
     [STATE_READ_ONLY] = "read-only",
@@ -82,7 +82,7 @@ uint64_t a11y_states(const TreeNode *n) {
     uint64_t s = STATE(SHOWING) | STATE(VISIBLE);
     if (!dims) s |= STATE(ENABLED) | STATE(SENSITIVE);
     if (!dims && (field || n->is.acts & UI_A11Y_CAN_PRESS || a11y_is_range(n) || kind == UI_A11Y_ROLE_LIST_ITEM)) s |= STATE(FOCUSABLE);
-    if (tree_is(n, UI_A11Y_FLAG_CHECKED)) s |= STATE(CHECKED) | STATE(CHECKABLE) | (role_of(n) == ROLE_TOGGLE_BUTTON ? STATE(PRESSED) : 0u);
+    if (tree_is(n, UI_A11Y_FLAG_CHECKED)) s |= STATE(CHECKED) | STATE(CHECKABLE);
     if (checks) s |= STATE(CHECKABLE);
     if (checks && n->value && !strcmp(n->value, "mixed")) s |= STATE(INDETERMINATE);
     if (tree_is(n, UI_A11Y_FLAG_EXPANDED | UI_A11Y_FLAG_COLLAPSED)) s |= STATE(EXPANDABLE) | (tree_is(n, UI_A11Y_FLAG_EXPANDED) ? STATE(EXPANDED) : STATE(COLLAPSED));
@@ -552,7 +552,18 @@ static bool answer(const Asked *on, DBusMessage *call, DBusMessageIter *out) {
     }
     return false;
 }
+// A reader may copy everything at once from here. It asks about the rest one by one, and there is less of it.
+static DBusMessage *cache_of(DBusMessage *call) {
+    DBusMessage *reply = dbus_message_is_method_call(call, A11Y "Cache", "GetItems") ? dbus_message_new_method_return(call) : NULL;
+    DBusMessageIter out, all;
+    if (!reply) return NULL;
+    dbus_message_iter_init_append(reply, &out);
+    (void)dbus_message_iter_open_container(&out, DBUS_TYPE_ARRAY, "((so)(so)(so)iiassusau)", &all);
+    (void)dbus_message_iter_close_container(&out, &all);
+    return reply;
+}
 DBusMessage *a11y_answer(DBusMessage *call) {
+    if (dbus_message_has_path(call, "/org/a11y/atspi/cache")) return cache_of(call);
     Asked on = { .at = place_of(dbus_message_get_path(call)) };
     if (on.at.is == AT_NOTHING) return NULL;
     BORROW(w, on.at.host);
