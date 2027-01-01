@@ -35,6 +35,25 @@ fn State.draw_control<M: std.Clone + std.Storable>(
             look.w = std.num.min(kit.pop_up_button_width(mut v, value, look, p.metrics), widest)
             kit.pop_up_button(mut v, key, r.title, value, look, p, .OpenMenu(r.id.clone()))
         }
+        .Copyable { display, value, label } => {
+            let id = kit.hit_id(v.scope_id().child(key))
+            let font = p.font(.Body)
+            let short = kit.truncate(mut v, display, font, widest, .Middle)
+            let w = std.num.min(widest, std.f32.ceil(v.measure_text(short, font)) + 4.0)
+            let ink = if !place.is_enabled { p.tertiary } else if v.is_pressed(id) { p.label }
+                else if v.is_hovered(id) { p.accent } else { p.secondary }
+            let style = ui.Style { focus_for: id, radius: p.metrics.radii.small }
+            v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(24.0), align: .Center, style: v.style(style) }) { mut v =>
+                kit.place_decorative_text(mut v, "text", short, ui.Rect.new(0.0, 4.0, w, 16.0), font, ink)
+                let enabled = kit.ControlState { takes_focus: true, ..state }
+                kit.hit_area(mut v, label, enabled, .CopyValue(r.id.clone()))
+                v.describe_help(label, value)
+                if place.is_enabled && v.is_focused(id) {
+                    v.key_first(.Char('c'), ui.Mods { cmd: true }, .CopyValue(r.id.clone()))
+                }
+            }
+            kit.tooltip(mut v, key, s.tooltips, "$label: $value") { move m => .Tooltip(move m) }
+        }
         .Buttons { status, buttons } => {
             v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.SPACE_S }) { mut v =>
                 draw_status(status, widest, p, mut v)
@@ -112,8 +131,8 @@ fn State.draw_wide_control<M: std.Clone + std.Storable>(
             }
             v.spacer("under", .Fill, .Fixed(kit.SPACE_M))
         }
-        .Switch { .. } | .Choice { .. } | .Buttons { .. } | .Open { .. } | .Field { .. } | .Secret { .. }
-            | .Keys { .. } => ()
+        .Switch { .. } | .Choice { .. } | .Buttons { .. } | .Open { .. } | .Copyable { .. } | .Field { .. }
+            | .Secret { .. } | .Keys { .. } => ()
     }
 }
 priv const WIDE_INSET: f32 = 10.0

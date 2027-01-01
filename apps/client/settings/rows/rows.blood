@@ -98,6 +98,8 @@ pub enum Control<M> {
     Pictures { options: Vec<PictureChoice>, selected: str, msg: M }
     /// `status` says how things are, and the buttons what can be done about it.
     Buttons { status: Status, buttons: Vec<Button<M>> }
+    /// A short display of a public value. Copy always takes the complete value.
+    Copyable { display: str, value: str, label: str }
     /// The whole row leads on to a page of its own.
     Open { status: Status, msg: M }
     /// One line of text. It is saved with Return, or when the person goes elsewhere.
