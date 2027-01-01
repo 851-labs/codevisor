@@ -90,7 +90,7 @@ pub fn State.draw(
                 let page = kit.EmptyState { title: "Branch unavailable", action: "Choose Branch" }
                 kit.empty_state(mut v, "missing", page, p, .Some(.Branches), .None)
             }
-            .NoTurn => {
+            .NoTurn(_) => {
                 let page = kit.EmptyState { title: "No agent turns yet", action: "Show Uncommitted Changes" }
                 kit.empty_state(mut v, "turn", page, p, .Some(.Compare(.Uncommitted)), .None)
             }

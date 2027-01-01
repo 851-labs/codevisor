@@ -2,6 +2,7 @@ namespace client.review
 
 /// A visible review checks its tree pair two seconds after the previous answer.
 /// Keep the rows in place while the server checks for a new revision.
+enum Turn { Resting(core.RequestId), Due, Checking(core.RequestId) }
 enum Watch { Static, Resting(str, core.RequestId), Due(str), Checking(str, core.RequestId) }
 
 pub fn State.known_revision(s: State) -> Option<str> {
@@ -10,6 +11,7 @@ pub fn State.known_revision(s: State) -> Option<str> {
 }
 
 fn State.wake(mut s: State, id: core.RequestId) {
+    if s.load is .NoTurn(.Resting(last)) && last == id { s.load = .NoTurn(.Due); return }
     if !(s.load is .Ready(_, _, .Resting(_, last)) && last == id) { return }
     let old = std.mem.replace(mut s.load, .Waiting)
     let .Ready(files, coverage, .Resting(token, _)) = move old else { return }
@@ -17,6 +19,7 @@ fn State.wake(mut s: State, id: core.RequestId) {
 }
 
 fn State.check(mut s: State, id: core.RequestId) {
+    if s.load is .NoTurn(.Due) { s.load = .NoTurn(.Checking(id)); return }
     if !(s.load is .Ready(_, _, .Due(_))) { return }
     let old = std.mem.replace(mut s.load, .Waiting)
     let .Ready(files, coverage, .Due(token)) = move old else { return }

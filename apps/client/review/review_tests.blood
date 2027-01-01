@@ -155,7 +155,12 @@ test "a missing branch and a missing turn give distinct ways out" {
     s.on(.Compare(.LastTurn), mut c)
     s.on(.Started(id), mut c)
     s.on(.Event(.Loaded(id, .Ok(.NoTurn))), mut c)
-    assert s.load is .NoTurn
+    assert s.load is .NoTurn(.Resting(_))
+    s.on(.Poll(id), mut c)
+    assert s.request() is .Some(.LastTurn)
+    let next = core.RequestId.new(5)
+    s.on(.Started(next), mut c)
+    assert s.accepts(next) && s.load is .NoTurn(.Checking(_))
     s.on(.Compare(.Uncommitted), mut c)
     assert s.request() is .Some(.Uncommitted)
 }

@@ -9,7 +9,7 @@ namespace client.review
 struct Comment { at: Anchor, body: str }
 enum Load {
     Waiting, Loading(client.workspaces.Wait), Offline(str)
-    MissingBranch, NoTurn, NoRepository
+    MissingBranch, NoTurn(Turn), NoRepository
     Ready(Vec<client.workspaces.Change>, client.workspaces.Coverage, Watch), Unavailable(str)
 }
 
@@ -44,10 +44,11 @@ pub fn State.surface_id(s: State) -> ui.Id { s.rows.focus_id() }
 pub fn State.new() -> State { State {} }
 pub fn State.accepts(s: State, id: core.RequestId) -> bool {
     s.load is .Loading(w) && w.id() == id
-        || s.load is .Ready(_, _, .Checking(_, sent)) && sent == id || s.branches.accepts(id)
+        || s.load is .Ready(_, _, .Checking(_, sent)) | .NoTurn(.Checking(sent)) && sent == id
+        || s.branches.accepts(id)
 }
 pub fn State.request(s: State) -> Option<client.workspaces.Compare> {
-    if s.load is .Waiting { return .Some(s.mode) }
+    if s.load is .Waiting | .NoTurn(.Due) { return .Some(s.mode) }
     if s.load is .Ready(_, _, .Due(_)) && s.draft.is_none() && s.branches is .Closed { return .Some(s.mode) }
     .None
 }
@@ -195,7 +196,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                     .Ready(files, coverage, move watch)
                 }
                 .Unchanged => return
-                .NoRepository => .NoRepository, .MissingBranch => .MissingBranch, .NoTurn => .NoTurn
+                .NoRepository => .NoRepository, .MissingBranch => .MissingBranch
+                .NoTurn => {
+                    cmds.after(std.time.millis(2000), .Poll(id))
+                    .NoTurn(.Resting(id))
+                }
             }
             s.index()
             if position is .Some(last) { s.keep(last) }
