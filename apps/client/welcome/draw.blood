@@ -6,7 +6,7 @@ fn title(gate: client.launch.Gate) -> str {
         .Ready => ""
         .Opening | .Reading | .Server(_, .Starting) | .Health(_, .Starting, _) => "Starting Codevisor"
         .Server(_, .Slow | .Late) => "Codevisor is taking a while to start…"
-        .Health(_, .Upgrade { .. }, _) => "Updating Codevisor"
+        .Health(_, .Upgrade(_), _) => "Updating Codevisor"
         .Health(_, .Git(_), _) => if std.os.target_os() == 1 {
             "Codevisor Needs Apple’s Developer Tools"
         } else { "Codevisor Needs Git" }
@@ -25,7 +25,7 @@ pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
     match s.gate {
         .Ready => {}
         .Opening | .Reading | .Server(_, .Starting | .Slow | .Late) | .Health(_, .Starting, _) => s.draw_start(p, mut v)
-        .Health(_, .Upgrade { .. }, _) | .Server(_, .Offline(_)) | .Problem(_) => s.draw_message(p, mut v)
+        .Health(_, .Upgrade(_), _) | .Server(_, .Offline(_)) | .Problem(_) => s.draw_message(p, mut v)
         .Health(_, .Git(_), _) | .Checking | .Asking(_) | .Setup(_, _) | .Saving | .Writing => s.draw_setup(p, mut v)
     }
 }
@@ -68,7 +68,7 @@ priv fn State.draw_message(s: State, p: kit.Palette, mut v: ui.View<client.launc
             v.describe_name(title(s.gate))
             plain_mark(p, mut v)
             heading(title(s.gate), p, mut v)
-            if s.gate is .Health(_, .Upgrade { steps, .. }, _) { upgrades(steps, w, p, mut v); return }
+            if s.gate is .Health(_, .Upgrade(steps), _) { upgrades(steps, w, p, mut v); return }
             // A long error scrolls by itself, so what can be done about it stays in sight.
             let room = ui.Box { w: .Fixed(w), h: .Hug, max_h: std.num.max(96.0, h - 330.0) }
             kit.scroll.area(mut v, "error", p, room, kit.scroll.ScrollAreaStyle {}) { mut v =>
@@ -83,7 +83,6 @@ priv fn heading(text: str, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
     v.describe_heading(1)
 }
 priv fn upgrades(steps: [client.launch.Upgrade], w: f32, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
-    if steps.is_empty() { kit.spinner(mut v, "wait", "Updating Codevisor", 18.0, p); return }
     card(steps.len(), w, p, mut v) { mut v =>
         for i in 0..steps.len() {
             let one = steps[i]

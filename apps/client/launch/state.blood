@@ -12,9 +12,7 @@ pub struct Progress {
 pub enum Wait { Starting, Slow, Late, Offline(str) }
 pub enum Installation { Missing, Requested, Opening, Waiting, Failed(str) }
 pub enum Health {
-    Starting, Git(Installation)
-    /// `silent` counts the questions since its last answer. It may be starting again.
-    Upgrade { steps: Vec<Upgrade>, silent: u64 }
+    Starting, Git(Installation), Upgrade(Vec<Upgrade>)
 }
 /// One step of bringing the data of this computer to a new version.
 @derive(Eq, Show) pub struct Upgrade {
