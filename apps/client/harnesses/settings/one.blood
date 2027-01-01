@@ -142,6 +142,10 @@ priv fn Known.installed(
         }
         .NotNeeded | .SignedIn => out.status = .Done("Ready")
     }
+    // Leave room for the full sign-in status beside two actions at the narrowest settings width.
+    if out.buttons.len() > 1 {
+        out.buttons[0].icon = .Some(if update is .Available(_) { .Updates } else { .Again })
+    }
     // Somebody is at it, right below.
     if k.harnesses.sign_in_of(machine, one.id) is .Some(_) { out.buttons = [] }
     out

@@ -248,7 +248,7 @@ fn skill_section(s: Skills) -> client.settings.rows.Section<Msg> {
             }
         ] }).with_icon(.SkillBook).found_by(item.description ?? ""))
     }
-    if s.items.is_empty() { form.rows.push(client.settings.rows.Row.value("empty", "No skills yet.", "")) }
+    if s.items.is_empty() { form.rows.push(client.settings.rows.Row.sentence("empty", "No skills yet.")) }
     form
 }
 
@@ -317,7 +317,7 @@ fn skill_page(s: Skills) -> client.settings.rows.Page<Msg> {
         ])])
         .Select(source, items, names) => {
             let found = section("Skills Found (${items.len()})", [])
-            if items.is_empty() { found.rows.push(client.settings.rows.Row.value("none", "No skills found", "")) }
+            if items.is_empty() { found.rows.push(client.settings.rows.Row.sentence("none", "No skills found")) }
             let available: u64 = 0
             for item in items {
                 let dir = item.directory_name

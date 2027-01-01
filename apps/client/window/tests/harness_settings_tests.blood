@@ -66,8 +66,11 @@ priv fn give_code(text: str) -> Msg {
 }
 test "somebody signs in with a code, after one that was wrong" {
     provide { client.samples.Everything } {
-        let d = open_page(.Harness("claude-code"))
+        let d = open_window(SETTINGS_SIZE.w, client.samples.snapshot())
+        d.send_msg(.OpenSettings(client.settings.places.Link { place: .Harness("claude-code") }))
+        d.advance_ms(100)
         turn(mut d, 4)
+        assert d.shows("Signed out") && d.shows("Check for Updates")
         d.click("Sign In…")
         d.advance_ms(200)
         assert d.shows("Sign in to Claude Code on Mac Studio")

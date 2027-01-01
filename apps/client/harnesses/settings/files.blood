@@ -13,7 +13,7 @@ fn Known.shared_files(k: Known, id: str, mut out: Vec<client.settings.rows.Secti
                 if files.value() is .Some(all) {
                     for file in all { if file.harness == id { add_file(file.report, mut rows) } }
                 }
-                if rows.is_empty() { rows.push(.value("no files", "No shared sign-ins from a file", "")) }
+                if rows.is_empty() { rows.push(.sentence("no files", "No shared sign-ins from a file")) }
             }
         }
         .Wanted | .Sent(_) | .Outdated(_) =>

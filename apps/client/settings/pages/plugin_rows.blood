@@ -97,7 +97,7 @@ priv fn plugin_body(
             for t in items {
                 group.rows.push(client.settings.rows.Row.value<Msg>("tool-${t.name}", t.name, "").about(t.description ?? ""))
             }
-            if items.is_empty() { group.rows.push(client.settings.rows.Row.value<Msg>("empty", "No tools available", "")) }
+            if items.is_empty() { group.rows.push(client.settings.rows.Row.sentence<Msg>("empty", "No tools available")) }
             group.buttons = [plug_button("Back", .Open(id.clone()))]
             page_of([group])
         }
@@ -115,7 +115,7 @@ priv fn plugin_body(
                 let button = plug_button("Remove…", .Confirm(.Unsubscribe(a.id.clone())))
                 group.rows.push(client.settings.rows.Row.button("event-${a.id}", title, button).about(detail))
             }
-            if items.is_empty() { group.rows.push(client.settings.rows.Row.value<Msg>("empty", "No automations yet", "")) }
+            if items.is_empty() { group.rows.push(client.settings.rows.Row.sentence<Msg>("empty", "No automations yet")) }
             page_of([group])
         }
     }

@@ -8,7 +8,7 @@ pub fn sheet(k: Known) -> Option<client.settings.rows.Sheet<Msg>> {
             for (id, name) in k.harnesses.all() {
                 if !k.listed(id) { options.push(k.offered(id, name)) }
             }
-            if options.is_empty() { options.push(.value("empty", "All available harnesses have been added.", "")) }
+            if options.is_empty() { options.push(.sentence("empty", "All available harnesses have been added.")) }
             .Some(panel("add harness", "Add Harness", 470.0, 198.0, move options))
         }
         .Details(id) => {
