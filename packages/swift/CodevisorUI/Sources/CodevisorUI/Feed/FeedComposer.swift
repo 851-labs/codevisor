@@ -2,24 +2,24 @@ import CodevisorCore
 import SwiftUI
 
 struct FeedComposer: View {
-  private static let maximumSuggestions = 5
-
-  @Bindable var draft: FeedDraft
   let prompt: String
   let post: () -> Void
   @Environment(AppEnvironment.self) private var environment
-  @FocusState private var isFocused: Bool
-  @State private var selection: TextSelection?
-  @State private var highlighted = 0
-  @State private var hidesSuggestions = false
-  @State private var hasPlacedCaret = false
+  @State private var editor: FeedEditor
+
+  init(draft: FeedDraft, prompt: String, post: @escaping () -> Void) {
+    self.prompt = prompt
+    self.post = post
+    _editor = State(initialValue: FeedEditor(draft: draft))
+  }
 
   var body: some View {
-    let suggestions = suggestions
+    let draft = editor.draft
+    let names = editor.names
     VStack(alignment: .leading, spacing: 8) {
-      field(suggestions)
-      if !suggestions.isEmpty {
-        FeedMentionSuggestions(people: suggestions, highlighted: highlighted, pick: mention)
+      FeedComposerField(editor: editor, prompt: prompt)
+      if !names.isEmpty {
+        FeedMentionSuggestions(people: names, highlighted: editor.highlighted, pick: editor.mention)
       }
       if !draft.attachments.items.isEmpty { FeedDraftMediaStrip(attachments: draft.attachments) }
       if let failure = draft.failure {
@@ -30,61 +30,11 @@ struct FeedComposer: View {
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.top, 6)
-    .modifier(FeedMediaIntake(draft: draft, isFocused: isFocused))
-    .onChange(of: draft.text) {
-      highlighted = 0
-      hidesSuggestions = false
-    }
-    .onChange(of: draft.isMentioning(before: caret), initial: true) { _, isMentioning in
+    .modifier(FeedMediaIntake(draft: draft, isFocused: editor.isFocused))
+    .onChange(of: editor.isMentioning, initial: true) { _, isMentioning in
       if isMentioning { loadPeople() }
     }
-    .onAppear { isFocused = true }
-    .onChange(of: isFocused, continueDraft)
-  }
-
-  private func field(_ suggestions: [ServerFeedPerson]) -> some View {
-    FeedComposerField(prompt: prompt, text: $draft.text, selection: $selection)
-      .font(.body)
-      .focused($isFocused)
-      .disabled(draft.isPosting)
-      .modifier(FeedReturnKey(post: post))
-      .onKeyPress(keys: [.upArrow, .downArrow, .return, .tab, .escape]) { choose(among: suggestions, with: $0) }
-  }
-
-  private var suggestions: [ServerFeedPerson] {
-    guard isFocused, !hidesSuggestions else { return [] }
-
-    return Array(draft.suggestions(before: caret).prefix(Self.maximumSuggestions))
-  }
-
-  private var caret: String.Index? {
-    guard case let .selection(range) = selection?.indices else { return nil }
-
-    return range.upperBound
-  }
-
-  private func choose(among suggestions: [ServerFeedPerson], with press: KeyPress) -> KeyPress.Result {
-    guard !suggestions.isEmpty, !press.modifiers.contains(.shift) else { return .ignored }
-
-    switch press.key {
-    case .upArrow: highlighted = (highlighted + suggestions.count - 1) % suggestions.count
-    case .downArrow: highlighted = (highlighted + 1) % suggestions.count
-    case .escape: hidesSuggestions = true
-    default: mention(suggestions[min(highlighted, suggestions.count - 1)])
-    }
-    return .handled
-  }
-
-  private func mention(_ person: ServerFeedPerson) {
-    selection = TextSelection(insertionPoint: draft.mention(person, before: caret))
-    isFocused = true
-  }
-
-  private func continueDraft() {
-    guard isFocused, !hasPlacedCaret else { return }
-
-    hasPlacedCaret = true
-    selection = TextSelection(insertionPoint: draft.text.endIndex)
+    .onAppear { editor.post = post }
   }
 
   private func loadPeople() {

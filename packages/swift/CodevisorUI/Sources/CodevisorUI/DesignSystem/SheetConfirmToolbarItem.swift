@@ -16,18 +16,16 @@
 
     public var body: some ToolbarContent {
       ToolbarItem(placement: .confirmationAction) {
-        if isBusy {
-          Button(role: .confirm, action: action) {
-            ProgressView()
-              .controlSize(.small)
-          }
-          .disabled(true)
-          .accessibilityLabel(title)
-          .accessibilityValue("In Progress")
-        } else {
-          Button(title, role: .confirm, action: action)
-            .disabled(!isEnabled)
+        Button(role: .confirm, action: action) {
+          Text(title)
+            .opacity(isBusy ? 0 : 1)
+            .overlay {
+              if isBusy { ProgressView().controlSize(.small) }
+            }
         }
+        .disabled(!isEnabled || isBusy)
+        .accessibilityLabel(title)
+        .accessibilityValue(isBusy ? "In Progress" : "")
       }
     }
   }

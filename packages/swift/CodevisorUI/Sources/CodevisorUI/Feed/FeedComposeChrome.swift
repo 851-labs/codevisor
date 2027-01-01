@@ -3,8 +3,7 @@ import SwiftUI
 
 #if os(macOS)
   struct FeedComposeChrome: ViewModifier {
-    private static let width: CGFloat = 520
-    private static let minimumHeight: CGFloat = 120
+    private static let minimumHeight: CGFloat = 96
 
     let title: String
     let draft: FeedDraft
@@ -12,32 +11,21 @@ import SwiftUI
     let cancel: () -> Void
 
     func body(content: Content) -> some View {
-      VStack(spacing: 0) {
-        SheetTitle(title: title, accessory: EmptyView())
-        content
-          .frame(maxWidth: .infinity, minHeight: Self.minimumHeight, alignment: .topLeading)
-          .padding(.horizontal, 20)
-          .padding(.vertical, 12)
-        Divider()
-        actions
-          .padding(.horizontal, 20)
-          .padding(.vertical, 12)
-      }
-      .sheetBackground()
-      .frame(width: Self.width)
-    }
-
-    private var actions: some View {
-      HStack(spacing: 10) {
-        FeedMediaPicker(draft: draft)
-        Spacer()
+      SetupSheetLayout(header: SetupSheetHeader(symbol: nil, title: title), width: .wide) {
+        PermissionCard {
+          content
+            .frame(maxWidth: .infinity, minHeight: Self.minimumHeight, alignment: .topLeading)
+            .padding(.vertical, 10)
+        }
+      } footer: {
         Button("Cancel", role: .cancel, action: cancel)
           .keyboardShortcut(.cancelAction)
-        Button("Post", action: post)
-          .buttonStyle(.borderedProminent)
-          .keyboardShortcut(.return, modifiers: .command)
-          .disabled(!draft.canPost)
+          .disabled(draft.isPosting)
+        Spacer()
+        FeedMediaPicker(draft: draft)
+        SheetPrimaryButton("Post", isEnabled: draft.canPost, isBusy: draft.isPosting, action: post)
       }
+      .interactiveDismissDisabled(draft.isPosting)
     }
   }
 #else
@@ -59,11 +47,13 @@ import SwiftUI
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
-            Button("Close", systemImage: "xmark", action: cancel)
+            Button("Close", systemImage: "xmark", role: .close, action: cancel)
+              .disabled(draft.isPosting)
           }
           SheetConfirmToolbarItem("Post", isEnabled: draft.canPost, isBusy: draft.isPosting, action: post)
         }
       }
+      .interactiveDismissDisabled(draft.isPosting)
     }
 
     private var tools: some View {
@@ -72,7 +62,7 @@ import SwiftUI
         Spacer()
       }
       .padding(.horizontal, FeedLayout.horizontalPadding)
-      .padding(.vertical, 4)
+      .padding(.vertical, 8)
     }
   }
 #endif

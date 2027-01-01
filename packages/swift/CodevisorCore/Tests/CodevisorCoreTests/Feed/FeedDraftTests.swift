@@ -33,13 +33,13 @@ struct FeedDraftTests {
   @Test("Typing @ suggests people, best match first, and picking one completes the handle where you typed it")
   func mentions() async throws {
     draft.text = "Hi @not please"
-    let caret = draft.text.index(draft.text.startIndex, offsetBy: 7)
+    let caret = 7
     #expect(draft.suggestions(before: caret).map(\.handle) == ["notes", "release-notes"])
-    #expect(draft.suggestions(before: draft.text.endIndex).isEmpty)
+    #expect(draft.suggestions(before: nil).isEmpty)
 
-    let next = draft.mention(.agent("notes"), before: caret)
-    #expect(draft.text == "Hi @notes  please")
-    #expect(draft.text[..<next] == "Hi @notes ")
+    let completion = try #require(draft.completion(for: .agent("notes"), before: caret))
+    #expect(completion == FeedMentionCompletion(range: NSRange(location: 3, length: 4), text: "@notes "))
+    draft.text = "Hi @notes  please"
 
     await draft.post()
     #expect(fake.feed.requests.first?.mentions == [.agent("notes")])
@@ -52,7 +52,7 @@ struct FeedDraftTests {
     ])
   func suggestionMatching(text: String, handles: [String]) {
     draft.text = text
-    #expect(draft.suggestions(before: draft.text.endIndex).map(\.handle) == handles)
+    #expect(draft.suggestions(before: nil).map(\.handle) == handles)
   }
 
   @Test("An email address isn't a mention", arguments: ["me@notes", "https://x.com/@notes", "a.@notes"])
