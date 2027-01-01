@@ -1,7 +1,5 @@
 namespace server.claude
 
-priv const PERMANENT: [str; 4] = ["authentication_failed", "oauth_org_not_allowed", "invalid_request", "model_not_found"]
-priv const PASSING: [str; 4] = ["overloaded", "rate_limit", "server_error", "unknown"]
 priv const LIMITS: [str; 3] = ["error_max_turns", "error_max_budget_usd", "error_max_structured_output_retries"]
 priv const MOST_CONTINUATIONS: u64 = 12
 pub const MOST_RETRIES: u64 = 3
@@ -14,56 +12,54 @@ pub enum Resolution {
     End { reason: str, more: server.values.Value },
 }
 
-pub fn State.resolution(state: State, result: server.values.Value) -> Resolution {
-    if state.is_interrupted { return .End { reason: "cancelled", more: server.values.object() } }
+pub fn State.resolution(state: State, progress: Progress, result: server.values.Value) -> Resolution {
+    if state.phase.is_interrupted() { return .End { reason: "cancelled", more: server.values.object() } }
     let kind = result.owned("subtype") ?? ""
-    let code = state.trouble.code
-    if state.limit_detail(result) is .Some(detail) && (result.is_on("is_error") || kind != "success" || is_limit_code(code)) {
-        return .End { reason: "end_turn", more: server.harness.usage_limit_stop(detail, rejected_reset(state.trouble.rate)) }
+    let fault = progress.fault
+    if state.limit_detail(progress, result) is .Some(detail) && (result.is_on("is_error") || kind != "success" || fault.is_limit()) {
+        return .End { reason: "end_turn", more: server.harness.usage_limit_stop(detail, rejected_reset(state.rate)) }
     }
-    if server.harness.is_one_of(code, PERMANENT) {
-        let text = if code == "authentication_failed" { ending_text(kind, code) } else { state.trouble.text.clone() ?? ending_text(kind, code) }
+    if fault.permanent_code() is .Some(code) {
+        let text = if fault is .SignedOut { ending_text(kind, fault) } else { progress.last_error.clone() ?? ending_text(kind, fault) }
         let failure = server.harness.HarnessFailure { message: text, status: result.number_of("api_error_status"), code: code.clone() }
         return .End { reason: "end_turn", more: failure.stop() }
     }
-    state.recovery(kind, result.owned("stop_reason") ?? "")
+    state.recovery(progress, kind, result.owned("stop_reason") ?? "")
 }
 
-pub fn retry_text(code: str) -> str {
-    match code {
-        "overloaded" => "Claude is still overloaded, restarting response",
-        "rate_limit" => "Claude is temporarily rate limited, restarting response",
-        "server_error" => "Claude returned a server error, restarting response",
-        _ => "Claude is unavailable, restarting response",
+pub fn retry_text(fault: Fault) -> str {
+    match fault {
+        .Overloaded => "Claude is still overloaded, restarting response",
+        .RateLimit => "Claude is temporarily rate limited, restarting response",
+        .Server => "Claude returned a server error, restarting response",
+        .Clear | .Other | .Unknown | .SignedOut | .Organization | .InvalidRequest | .MissingModel | .Billing | .OutputLimit => "Claude is unavailable, restarting response",
     }
 }
 
-priv fn State.recovery(state: State, kind: str, stop: str) -> Resolution {
-    let code = state.trouble.code
-    let is_cut_off = kind == "success" && stop == "max_tokens" || code == "max_output_tokens"
-    let is_passing = kind == "error_during_execution" || server.harness.is_one_of(code, PASSING)
-    if (is_cut_off || kind == "error_max_turns") && state.turn.continuations < MOST_CONTINUATIONS { return .Continue }
-    if is_passing && state.turn.retries < MOST_RETRIES {
-        return .Retry { after_ms: pause_before(state.turn.retries), attempt: state.turn.retries + 1 }
+priv fn State.recovery(state: State, progress: Progress, kind: str, stop: str) -> Resolution {
+    let fault = progress.fault
+    let is_cut_off = kind == "success" && stop == "max_tokens" || fault is .OutputLimit
+    let is_passing = kind == "error_during_execution" || fault.is_transient()
+    if (is_cut_off || kind == "error_max_turns") && progress.continuations < MOST_CONTINUATIONS { return .Continue }
+    if is_passing && progress.retries < MOST_RETRIES {
+        return .Retry { after_ms: pause_before(progress.retries), attempt: progress.retries + 1 }
     }
     if kind == "success" && !is_passing { return .End { reason: "end_turn", more: server.values.object().with_some_text("stopDetail", success_detail(stop, is_cut_off)) } }
-    let detail: Option<str> = if is_passing { state.trouble.text.clone() } else { .None }
-    let more = server.values.object().with_text("stopDetail", detail ?? ending_text(kind, code))
+    let detail: Option<str> = if is_passing { progress.last_error.clone() } else { .None }
+    let more = server.values.object().with_text("stopDetail", detail ?? ending_text(kind, fault))
     if is_passing { more.put("retryable", server.values.flag(true)) }
     if !server.harness.is_one_of(kind, LIMITS) { more.put("stopKind", server.values.text("harnessFailed")) }
     .End { reason: if kind == "error_max_turns" { "max_turn_requests" } else { "end_turn" }, more }
 }
 
-priv fn State.limit_detail(state: State, result: server.values.Value) -> Option<str> {
-    let said = server.text.either(limit_text_in_result(result), state.trouble.limit)
+priv fn State.limit_detail(state: State, progress: Progress, result: server.values.Value) -> Option<str> {
+    let said = server.text.either(limit_text_in_result(result), progress.limit)
     if said is .Some(_) { return said }
-    let code = state.trouble.code
-    if is_limit_code(code) && rejected_detail(state.trouble.rate) is .Some(detail) { return .Some(detail) }
-    if code != "billing_error" { return .None }
-    .Some(state.trouble.text.clone() ?? "Claude usage credits are required to continue.")
+    let fault = progress.fault
+    if fault.is_limit() && rejected_detail(state.rate) is .Some(detail) { return .Some(detail) }
+    if !(fault is .Billing) { return .None }
+    .Some(progress.last_error.clone() ?? "Claude usage credits are required to continue.")
 }
-
-priv fn is_limit_code(code: str) -> bool { code == "rate_limit" || code == "billing_error" }
 
 priv fn pause_before(retries: u64) -> u64 { std.num.min(FIRST_PAUSE_MS << retries, LONGEST_PAUSE_MS) }
 
@@ -72,20 +68,60 @@ priv fn success_detail(stop: str, is_cut_off: bool) -> Option<str> {
     if is_cut_off { .Some("Response hit the output-token limit.") } else { .None }
 }
 
-priv fn ending_text(kind: str, code: str) -> str {
-    match code {
-        "overloaded" => "The Claude API was overloaded.",
-        "rate_limit" => "Rate limited by the Claude API.",
-        "server_error" => "The Claude API returned a server error.",
-        "authentication_failed" => "Claude isn't signed in. Sign in to continue.",
-        "oauth_org_not_allowed" => "This organization isn't allowed to use this model.",
-        "invalid_request" => "The request was rejected as invalid.",
-        "model_not_found" => "The selected model is unavailable.",
-        _ => match kind {
+priv fn ending_text(kind: str, fault: Fault) -> str {
+    match fault {
+        .Overloaded => "The Claude API was overloaded.",
+        .RateLimit => "Rate limited by the Claude API.",
+        .Server => "The Claude API returned a server error.",
+        .SignedOut => "Claude isn't signed in. Sign in to continue.",
+        .Organization => "This organization isn't allowed to use this model.",
+        .InvalidRequest => "The request was rejected as invalid.",
+        .MissingModel => "The selected model is unavailable.",
+        .Clear | .Other | .Unknown | .Billing | .OutputLimit => match kind {
             "error_max_turns" => "Reached the maximum number of turns.",
             "error_max_budget_usd" => "Reached the usage budget.",
             "error_max_structured_output_retries" => "Couldn't produce valid structured output.",
             _ => "Claude Code ended the turn unexpectedly.",
         },
+    }
+}
+
+enum Fault {
+    Clear, SignedOut, Organization, InvalidRequest, MissingModel, Overloaded,
+    RateLimit, Billing, Server, OutputLimit, Unknown, Other,
+}
+
+fn fault_of(code: str) -> Fault {
+    match code {
+        "authentication_failed" => .SignedOut,
+        "oauth_org_not_allowed" => .Organization,
+        "invalid_request" => .InvalidRequest,
+        "model_not_found" => .MissingModel,
+        "overloaded" => .Overloaded,
+        "rate_limit" => .RateLimit,
+        "billing_error" => .Billing,
+        "server_error" => .Server,
+        "max_output_tokens" => .OutputLimit,
+        "unknown" => .Unknown,
+        _ => .Other,
+    }
+}
+
+fn Fault.is_limit(fault: Fault) -> bool { fault is .RateLimit || fault is .Billing }
+
+priv fn Fault.is_transient(fault: Fault) -> bool {
+    match fault {
+        .Overloaded | .RateLimit | .Server | .Unknown => true,
+        .Clear | .Other | .SignedOut | .Organization | .InvalidRequest | .MissingModel | .Billing | .OutputLimit => false,
+    }
+}
+
+priv fn Fault.permanent_code(fault: Fault) -> Option<str> {
+    match fault {
+        .SignedOut => .Some("authentication_failed"),
+        .Organization => .Some("oauth_org_not_allowed"),
+        .InvalidRequest => .Some("invalid_request"),
+        .MissingModel => .Some("model_not_found"),
+        .Clear | .Other | .Unknown | .Overloaded | .RateLimit | .Billing | .Server | .OutputLimit => .None,
     }
 }

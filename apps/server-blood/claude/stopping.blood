@@ -31,29 +31,27 @@ priv fn Session.stop_turn(session: Session, stop: Stop) -> server.harness.Stoppe
 }
 
 priv fn State.begin_stop(mut state: State, move watcher: std.sync.Sink<StopSignal>) -> Option<str> needs { server.harness.EmitHost } {
-    if !state.turn.is_active && state.user_commands > 0 { state.notice_turn() }
+    if !state.phase.is_active() && state.user_commands > 0 { state.notice_turn() }
     state.cancel_questions()
-    if !state.turn.is_active {
+    let .Some(id) = state.phase.turn_id() else {
         std.sync.Sink.release(move watcher)
         return .None
     }
-    state.is_stopping = true
-    state.is_interrupted = true
-    state.watchers.push_linear(move watcher)
-    .Some(state.turn.id.clone())
+    state.phase.change(.Stop { watcher: move watcher })
+    .Some(id)
 }
 
 priv fn State.end_stop(mut state: State, turn: str, keeps_process: bool) -> bool needs { server.harness.EmitHost } {
-    state.is_stopping = false
-    let has_settled = !state.turn.is_active || state.turn.id != turn
-    if keeps_process && has_settled && !state.has_ended {
-        if !state.turn.is_active { state.take_later_prompt() }
+    let has_settled = state.phase.turn_id() != .Some(turn.clone())
+    if keeps_process && has_settled && !state.phase.has_exited() && !state.phase.is_retired() {
+        state.phase.change(.Reuse)
+        if !state.phase.is_active() { state.take_later_prompt() }
         return true
     }
-    state.retire()
+    state.reject_pending()
     state.drop_background()
     state.leave_goal("paused")
-    state.finish_turn("cancelled", server.values.object())
+    state.finish_turn("cancelled", server.values.object(), .Retire)
     false
 }
 
@@ -76,4 +74,38 @@ priv fn Stopper.release(move stopper: Stopper) {
     let Stopper { client, stop, refused } = move stopper
     server.harness.Client.release(move client)
     std.sync.Sink.release(move refused)
+}
+
+/// A turn can finish before the stop caller decides whether to reuse the process.
+linear enum StopGate {
+    Open,
+    Waiting { watchers: Vec<std.sync.Sink<StopSignal>> },
+    Previous,
+}
+
+fn StopGate.watch(mut gate: StopGate, move watcher: std.sync.Sink<StopSignal>) {
+    let old = std.mem.replace(mut gate, .Open)
+    let watchers = match move old {
+        .Open | .Previous => Vec.new_linear<std.sync.Sink<StopSignal>>(),
+        .Waiting { watchers } => move watchers,
+    }
+    watchers.push_linear(move watcher)
+    StopGate.release(std.mem.replace(mut gate, .Waiting { watchers: move watchers }))
+}
+
+fn StopGate.release(move gate: StopGate) {
+    match move gate {
+        .Open | .Previous => {},
+        .Waiting { watchers } => std.Vec.drain_with(move watchers, { move watcher => std.sync.Sink.release(move watcher) }),
+    }
+}
+
+fn StopGate.settle(move gate: StopGate) {
+    match move gate {
+        .Open | .Previous => {},
+        .Waiting { watchers } => std.Vec.drain_with(move watchers, { move watcher =>
+            let _ = watcher.send(.Settled)
+            std.sync.Sink.release(move watcher)
+        }),
+    }
 }

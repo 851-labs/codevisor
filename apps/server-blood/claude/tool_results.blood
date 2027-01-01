@@ -15,7 +15,7 @@ priv fn State.take_result(mut state: State, message: server.values.Value, block:
     let content = server.harness.field_of(block, "content") ?? server.values.null()
     let has_failed = block.is_on("is_error")
     state.calls.open.retain({ open => open != id })
-    if message.owned("parent_tool_use_id") is .None { state.turn.has_open_request = true }
+    if message.owned("parent_tool_use_id") is .None { state.phase.update(.ToolReturned) }
     state.note_output_file(content)
     let call = state.calls.streamed_call(id)
     if state.calls.task_uses.get_cloned(id) is .Some(use) {
@@ -26,7 +26,7 @@ priv fn State.take_result(mut state: State, message: server.values.Value, block:
     if call is .Some(known) && is_hidden_tool(known.tool) { return }
     state.show_report(id, message.record("tool_use_result"))
     let title = state.finished_title(id, call)
-    if has_failed && (state.is_interrupted || state.is_step_interrupted) {
+    if has_failed && (state.phase.is_interrupted() || state.phase.interrupting_step()) {
         state.emitter.output(tool_update(id).with_text("status", "cancelled").with_some_text("title", title))
         return
     }

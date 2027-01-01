@@ -56,7 +56,7 @@ pub fn State.hear_stream(mut state: State, message: server.values.Value) needs {
         "content_block_start" => state.begin_block(event.record("content_block"), parent),
         "content_block_delta" => state.take_delta(event, parent),
         "message_delta" => if event.record("delta").is_text("stop_reason", "end_turn") {
-            if parent is .None { state.turn.has_full_reply = true }
+            if parent is .None { state.phase.update(.ReplyChanged { completion: .Complete }) }
             state.label_text(parent, "final")
         },
         "content_block_stop" => state.show_stats(true),
@@ -74,11 +74,8 @@ priv fn State.begin_message(mut state: State, event: server.values.Value, parent
     state.reading.message = id.clone()
     state.reading.has_streamed = false
     let took_steer = state.absorb_steers()
-    if took_steer { state.start_turn("user") } else { state.notice_turn() }
-    state.turn.has_open_request = false
-    state.is_step_interrupted = false
-    state.turn.has_full_reply = false
-    state.turn.held_result = .None
+    if took_steer { state.start_turn(.Command) } else { state.notice_turn() }
+    state.phase.update(.MessageStarted)
 }
 
 priv fn State.begin_block(mut state: State, block: server.values.Value, parent: Option<str>) needs { server.harness.EmitHost } {

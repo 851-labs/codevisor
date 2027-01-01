@@ -7,30 +7,21 @@ pub linear struct State {
     pub client: server.harness.Client,
     pub emitter: server.harness.Emitter,
     pub memory: server.harness.Memory,
-    pub is_opening: bool,
-    pub is_stopping: bool,
-    pub is_retired: bool,
-    pub has_ended: bool,
-    pub runtime: str,
-    pub startup_failure: Option<str>,
+    phase: Phase,
+    runtime: Runtime,
     pub result_error: Option<str>,
     pub choices: Choices,
     pub skills: SkillList,
     pub title: str,
-    pub turn: Turn,
-    pub is_interrupted: bool,
     pub user_commands: u64,
-    pub prompt: Option<std.sync.Sink<Answer>>,
     pub later_prompts: Vec<LaterPrompt>,
-    pub watchers: Vec<std.sync.Sink<StopSignal>>,
-    pub trouble: Trouble,
+    rate: Option<server.values.Value>,
     pub reading: Reading,
     pub calls: Calls,
     pub plan: Plan,
     pub background: Background,
     pub forks: Forks,
     pub steers: Vec<Steer>,
-    pub is_step_interrupted: bool,
     pub questions: Vec<HeldQuestion>,
     pub goal: Option<server.values.Value>,
     pub context: Option<ContextUse>,
@@ -43,8 +34,6 @@ pub enum Errand {
     ContinueLater { turn: str, after_ms: u64 },
     FollowFork { parent: str, serial: u64 },
 }
-
-pub struct Trouble { pub code: str = "", pub text: Option<str> = .None, pub limit: Option<str> = .None, pub rate: Option<server.values.Value> = .None }
 
 pub linear struct Beginning {
     pub key: str,
@@ -66,30 +55,21 @@ pub fn State.new(move beginning: Beginning) -> State {
         client: move client,
         emitter: move emitter,
         memory: move memory,
-        is_opening: true,
-        is_stopping: false,
-        is_retired: false,
-        has_ended: false,
-        runtime: "idle",
-        startup_failure: .None,
+        phase: .Opening,
+        runtime: .Idle,
         result_error: .None,
         choices,
         skills: SkillList { program },
         title: "",
-        turn: Turn {},
-        is_interrupted: false,
         user_commands: 0,
-        prompt: .None,
         later_prompts: Vec.new_linear<LaterPrompt>(),
-        watchers: Vec.new_linear<std.sync.Sink<StopSignal>>(),
-        trouble: Trouble {},
+        rate: .None,
         reading: Reading {},
         calls: Calls {},
         plan: Plan {},
         background: Background {},
         forks: Forks {},
         steers: [],
-        is_step_interrupted: false,
         questions: [],
         goal: .None,
         context: .None,
@@ -100,16 +80,15 @@ pub fn State.new(move beginning: Beginning) -> State {
 
 pub fn State.release(move state: State) {
     let State {
-        key, folder, profile, client, emitter, memory, is_opening, is_stopping, is_retired, has_ended, runtime, startup_failure, result_error, choices,
-        skills, title, turn, is_interrupted, user_commands, prompt, later_prompts, watchers, trouble, reading, calls, plan, background, forks, steers,
-        is_step_interrupted, questions, goal, context, compaction, errands,
+        key, folder, profile, client, emitter, memory, phase, runtime, result_error, choices,
+        skills, title, user_commands, later_prompts, rate, reading, calls, plan, background, forks, steers,
+        questions, goal, context, compaction, errands,
     } = move state
     server.harness.Client.release(move client)
     server.harness.Emitter.release(move emitter)
     server.harness.Memory.release(move memory)
-    if move prompt is .Some(sink) { std.sync.Sink.release(move sink) }
+    Phase.release(move phase)
     std.Vec.drain_with(move later_prompts, { move later => LaterPrompt.release(move later) })
-    std.Vec.drain_with(move watchers, { move watcher => std.sync.Sink.release(move watcher) })
 }
 
 pub fn State.metadata(mut state: State) -> server.values.Value {
@@ -131,7 +110,7 @@ pub fn State.announce_option(mut state: State, id: str, value: str) -> server.va
 }
 
 pub fn State.announce_runtime(mut state: State, name: str) needs { server.harness.EmitHost } {
-    state.runtime = name.clone()
+    state.runtime = if name == "idle" { .Idle } else { .Busy }
     state.emitter.update(server.values.object().with_text("runtimeState", name))
 }
 

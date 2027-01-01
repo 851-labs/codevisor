@@ -8,7 +8,7 @@ priv const ASIDES: [str; 4] = ["session_state_changed", "post_turn_summary", "ta
 pub fn State.hear(mut state: State, kind: str, message: server.values.Value) needs { Hearing } {
     state.remember_error_result(kind, message)
     if kind == "system" && message.is_text("subtype", "init") { return state.hear_start(message) }
-    if state.is_retired { return }
+    if state.phase.is_retired() { return }
     if kind == "system" && message.is_text("subtype", "model_refusal_fallback") { return state.hear_refused_model(message) }
     state.hear_live(kind, message, false)
 }
@@ -54,7 +54,7 @@ priv fn State.hear_start(mut state: State, message: server.values.Value) needs {
     let _ = state.choices.follow_model(message.owned("model") ?? "")
     if message.owned("fast_mode_state") is .Some(speed) { state.choices.is_fast = speed == "on" }
     let is_replaced = expected != "" && state.choices.models.len() > 0 && state.choices.model != expected
-    if is_replaced && !state.is_retired { state.announce_fallback(expected, state.choices.model.clone(), .None) }
+    if is_replaced && !state.phase.is_retired() { state.announce_fallback(expected, state.choices.model.clone(), .None) }
 }
 
 priv fn State.hear_refused_model(mut state: State, message: server.values.Value) needs { server.harness.EmitHost } {
@@ -72,6 +72,6 @@ priv fn State.announce_fallback(mut state: State, original: str, fallback: str, 
 }
 
 priv fn State.hear_limits(mut state: State, info: server.values.Value) needs { server.harness.EmitHost } {
-    state.trouble.rate = .Some(info.clone())
+    state.rate = .Some(info.clone())
     if observed_limits(info, server.text.now_ms()) is .Some(observed) { state.emitter.update(observed.clone()) }
 }

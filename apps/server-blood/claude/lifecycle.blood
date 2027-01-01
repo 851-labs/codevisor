@@ -1,0 +1,286 @@
+namespace server.claude
+
+/// Only a live turn can survive the loss of its process.
+linear enum Phase {
+    Opening,
+    Ready,
+    StartupFailed { reason: str },
+    Active { turn: Turn },
+    Settling,
+    Exited { failure: server.harness.Failure },
+    Retiring,
+    Retired,
+}
+
+enum Runtime { Idle, Busy }
+
+linear enum Origin {
+    Prompt { answer: std.sync.Sink<Answer> },
+    Command,
+    Agent,
+}
+
+linear struct Turn {
+    id: str,
+    origin: Origin,
+    progress: Progress,
+    process: Connection,
+    stop: StopGate,
+}
+
+struct Progress {
+    request: Request = .Pending,
+    step: Step = .Working,
+    reply: Reply = .Reading { completion: .Partial, held: .None },
+    continuations: u64 = 0,
+    retries: u64 = 0,
+    fault: Fault = .Clear,
+    // A retry can fail without its own message. Keep the last explanation across retries.
+    last_error: Option<str> = .None,
+    // A later assistant message may replace the fault before the result confirms a limit.
+    limit: Option<str> = .None,
+}
+
+enum Connection { Live { revivals: u64 }, Reviving { attempt: u64 } }
+
+enum Request { Pending, Answering }
+enum Step { Working, Interrupting }
+enum Completion { Partial, Complete }
+enum Reply {
+    Reading { completion: Completion, held: Option<server.values.Value> },
+    Recovering { completion: Completion },
+}
+
+fn Origin.name(origin: Origin) -> str {
+    match origin {
+        .Prompt { .. } | .Command => "user",
+        .Agent => "agent",
+    }
+}
+
+fn Origin.release(move origin: Origin) {
+    match move origin {
+        .Prompt { answer } => std.sync.Sink.release(move answer),
+        .Command | .Agent => {},
+    }
+}
+
+fn Turn.release(move turn: Turn) {
+    let Turn { id, origin, progress, process, stop } = move turn
+    StopGate.release(move stop)
+    Origin.release(move origin)
+}
+
+fn Phase.release(move phase: Phase) {
+    match move phase {
+        .Active { turn } => Turn.release(move turn),
+        .Opening | .Ready | .Settling | .StartupFailed { .. } | .Exited { .. } | .Retiring | .Retired => {},
+    }
+}
+
+fn Phase.is_retired(phase: Phase) -> bool { phase is .Retiring || phase is .Retired }
+
+fn Phase.has_exited(phase: Phase) -> bool { phase is .Exited { .. } || phase is .Retired }
+
+fn Phase.turn_id(phase: Phase) -> Option<str> {
+    match phase {
+        .Active { turn } => .Some(turn.id.clone()),
+        .Opening | .Ready | .Settling | .StartupFailed { .. } | .Exited { .. } | .Retiring | .Retired => .None,
+    }
+}
+
+fn Phase.is_active(phase: Phase) -> bool { phase is .Active { .. } }
+
+fn Phase.interrupting_step(phase: Phase) -> bool {
+    match phase {
+        .Active { turn } => turn.progress.step is .Interrupting,
+        .Opening | .Ready | .Settling | .StartupFailed { .. } | .Exited { .. } | .Retiring | .Retired => false,
+    }
+}
+
+fn Phase.is_reviving(phase: Phase) -> bool {
+    phase is .Active { turn } && turn.process is .Reviving { .. }
+}
+
+fn Phase.is_interrupted(phase: Phase) -> bool {
+    phase is .Active { turn } && turn.stop is .Waiting { .. }
+}
+
+fn Phase.can_steer(phase: Phase) -> bool {
+    phase is .Active { turn } && turn.process is .Live { .. } && turn.stop is .Open
+}
+
+fn Phase.opened(mut phase: Phase) {
+    if phase is .Opening { Phase.release(std.mem.replace(mut phase, .Ready)) }
+}
+
+fn Phase.failed_start(mut phase: Phase, reason: str) {
+    match phase {
+        .Opening | .Ready | .StartupFailed { .. } => Phase.release(std.mem.replace(mut phase, .StartupFailed { reason: reason.clone() })),
+        .Settling | .Active { .. } | .Exited { .. } | .Retiring | .Retired => {},
+    }
+}
+
+fn Phase.start(mut phase: Phase, id: str, move origin: Origin) -> bool {
+    let stop: StopGate = match phase {
+        .Opening | .Ready | .StartupFailed { .. } => .Open,
+        .Settling => .Previous,
+        .Active { .. } | .Exited { .. } | .Retiring | .Retired => {
+            Origin.release(move origin)
+            return false
+        },
+    }
+    let turn = Turn { id: id.clone(), origin: move origin, progress: Progress {}, process: .Live { revivals: 0 }, stop: move stop }
+    Phase.release(std.mem.replace(mut phase, .Active { turn: move turn }))
+    true
+}
+
+enum End { Finished, Lost { failure: server.harness.Failure }, Retire }
+
+fn Phase.finish(mut phase: Phase, end: End) -> Option<Turn> {
+    if end is .Finished && !phase.is_active() { return .None }
+    let next: Phase = match end {
+        .Finished => if phase is .Active { turn } && !(turn.stop is .Open) { .Settling } else { .Ready },
+        .Lost { failure } => if phase.is_retired() { .Retired } else { .Exited { failure: failure.clone() } },
+        .Retire => if phase.has_exited() || phase.is_reviving() { .Retired } else { .Retiring },
+    }
+    let old = std.mem.replace(mut phase, move next)
+    match move old {
+        .Active { turn } => .Some(move turn),
+        .Opening | .Ready | .Settling | .StartupFailed { .. } | .Exited { .. } | .Retiring | .Retired => .None,
+    }
+}
+
+fn Phase.update(mut phase: Phase, event: TurnEvent) { phase.change(.Progress { event: event.clone() }) }
+
+linear enum Change {
+    Progress { event: TurnEvent },
+    Stop { watcher: std.sync.Sink<StopSignal> },
+    Reuse,
+    Revive { attempt: u64 },
+    Reconnected,
+}
+
+fn Phase.change(mut phase: Phase, move change: Change) {
+    let old = std.mem.replace(mut phase, .Ready)
+    let next: Phase = match move old {
+        .Active { turn } => move turn.changed(move change),
+        .Opening => Change.inactive(move change, .Opening),
+        .Ready => Change.inactive(move change, .Ready),
+        .Settling => Change.inactive(move change, .Settling),
+        .StartupFailed { reason } => Change.inactive(move change, .StartupFailed { reason }),
+        .Exited { failure } => Change.inactive(move change, .Exited { failure }),
+        .Retiring => Change.inactive(move change, .Retiring),
+        .Retired => Change.inactive(move change, .Retired),
+    }
+    Phase.release(std.mem.replace(mut phase, move next))
+}
+
+priv fn Change.inactive(move change: Change, move phase: Phase) -> Phase {
+    match move change {
+        .Stop { watcher } => std.sync.Sink.release(move watcher),
+        .Reuse => if phase is .Settling { Phase.release(std.mem.replace(mut phase, .Ready)) },
+        .Progress { .. } | .Revive { .. } | .Reconnected => {},
+    }
+    move phase
+}
+
+priv fn Turn.changed(move turn: Turn, move change: Change) -> Phase {
+    match move change {
+        .Progress { event } => turn.progress.on(event),
+        .Stop { watcher } => turn.stop.watch(move watcher),
+        .Reuse => if turn.stop is .Previous { StopGate.release(std.mem.replace(mut turn.stop, .Open)) },
+        .Revive { attempt } => { turn.process = .Reviving { attempt } },
+        .Reconnected => if turn.process is .Reviving { attempt } { turn.process = .Live { revivals: attempt } },
+    }
+    .Active { turn: move turn }
+}
+
+enum TurnEvent {
+    MessageStarted,
+    ToolReturned,
+    InterruptStep,
+    StepStopped,
+    ReplyChanged { completion: Completion },
+    Failure { fault: Fault, text: Option<str>, limit: Option<str> },
+    SignedOut,
+    Limited { detail: str },
+    Hold { result: server.values.Value },
+    Resolved,
+    Continue,
+    Retry,
+}
+
+fn Progress.on(mut progress: Progress, event: TurnEvent) {
+    match event {
+        .MessageStarted => {
+            progress.request = .Answering
+            progress.step = .Working
+            progress.reply = match progress.reply {
+                .Reading { .. } => .Reading { completion: .Partial, held: .None },
+                .Recovering { .. } => .Recovering { completion: .Partial },
+            }
+        },
+        .ToolReturned => { progress.request = .Pending },
+        .InterruptStep => { progress.step = .Interrupting },
+        .StepStopped => { progress.step = .Working },
+        .ReplyChanged { completion } => {
+            progress.reply = match progress.reply {
+                .Reading { held, .. } => .Reading { completion: completion.clone(), held: held.clone() },
+                .Recovering { .. } => .Recovering { completion: completion.clone() },
+            }
+        },
+        .Hold { result } => if progress.reply is .Reading { completion, .. } {
+            progress.reply = .Reading { completion: completion.clone(), held: .Some(result.clone()) }
+        },
+        .Failure { fault, text, limit } => {
+            progress.fault = fault.clone()
+            progress.last_error = text.clone()
+            if fault.is_limit() && limit is .Some(_) { progress.limit = limit.clone() }
+        },
+        .SignedOut => { progress.fault = .SignedOut },
+        .Limited { detail } => {
+            progress.fault = .RateLimit
+            progress.limit = .Some(detail.clone())
+        },
+        .Resolved => {
+            progress.fault = .Clear
+            progress.limit = .None
+            let completion = match progress.reply {
+                .Reading { completion, .. } | .Recovering { completion } => completion.clone(),
+            }
+            progress.reply = .Reading { completion, held: .None }
+        },
+        .Continue => {
+            progress.continuations += 1
+            progress.reply = .Recovering { completion: .Partial }
+        },
+        .Retry => {
+            progress.retries += 1
+            progress.reply = .Recovering { completion: .Partial }
+        },
+    }
+}
+
+fn Reply.on_idle(reply: Reply) -> Option<server.values.Value> {
+    match reply {
+        .Recovering { .. } => .None,
+        .Reading { completion: .Complete, held } => held.clone(),
+        .Reading { completion: .Partial, held } => {
+            let result = held.clone()?
+            if result.is_text("subtype", "success") && !result.is_on("is_error") { .None } else { .Some(result) }
+        },
+    }
+}
+
+fn Phase.interrupt_step(mut phase: Phase, id: str) -> bool {
+    if !phase.can_steer() || phase.turn_id() != .Some(id.clone()) { return false }
+    phase.update(.InterruptStep)
+    true
+}
+
+fn Phase.reconnect(mut phase: Phase) -> bool {
+    if !phase.is_reviving() { return false }
+    phase.change(.Reconnected)
+    true
+}
