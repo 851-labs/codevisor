@@ -7,8 +7,8 @@ priv fn State.status(s: State) -> str {
     match s.sync {
         .Opening | .Reading(_) | .Unavailable(_) | .OpenOffline(_) | .Writing(_, .Quiet(_)) => ""
         .ReadOnly => "Read-only"
-        .CheckDisk | .Checking(.Quiet(_)) => ""
-        .Checking(.Visible(_)) => "Comparing with disk…"
+        .CheckDisk(_) | .Checking(_, .Quiet(_)) => ""
+        .Checking(_, .Visible(_)) => "Comparing with disk…"
         .Writing(_, .Visible(_)) => "Saving…"
         .Current | .Draft | .Saving(_) => "", .Offline => "Offline · local draft"
         .Failed(reason) => reason.clone(), .Conflict(_) => "Changed on disk"
@@ -28,7 +28,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                 kit.empty_state(mut v, "error", kit.EmptyState { title: reason.clone() }, p, .None, .None)
             }
             .Current | .Draft | .Saving(_) | .Writing(_, _) | .Failed(_) | .Offline | .Conflict(_)
-            | .ReadOnly | .CheckDisk | .Checking(_) => {
+            | .ReadOnly | .CheckDisk(_) | .Checking(_, _) => {
                 s.draw_document(size, p, mut v)
             }
         }
