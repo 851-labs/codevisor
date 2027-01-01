@@ -90,7 +90,7 @@ pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: 
         let group = if s.grouping(known) == .Machine { Group.Machine(w.machine.clone()) } else {
             Group.project(w)
         }
-        let heading = if s.grouping(known) == .Machine { Group.Machines } else { Group.Projects }
+        let heading = s.grouping(known).heading()
         let section = s.groups.parent(w.id.text)
         s.folded.retain { one => one != group && one != heading && section != .Some(one.id()) }
     }
@@ -149,7 +149,10 @@ pub fn State.on(
             return .None
         }
         .Move(key, before) => {
-            if Selection.of_row(key) is .Some(.Workspace(id)) && s.list.item(key) is .Some(row) {
+            if s.list.item(key) is .Some(h) && h.role is .Group && h.can_move {
+                s.move_heading(key, before, known)
+                s.show(known, selection, cmds.now())
+            } else if Selection.of_row(key) is .Some(.Workspace(id)) && s.list.item(key) is .Some(row) {
                 let parent = row.parent.clone()
                 s.place(id, parent, before, known)
                 s.show(known, selection, cmds.now())
@@ -171,7 +174,7 @@ pub fn State.on(
             return .None
         }
         .Arrange(action) => {
-            s.groups.on(move action)
+            s.arrange(move action)
             s.show(known, selection, cmds.now())
             return .None
         }
@@ -198,11 +201,13 @@ pub fn State.on(
         .Answer(.Preferences(id, result)) => {
             s.preferences.answer(id, move result)
             s.read_choices()
+            s.read_pins()
             s.show(known, selection, cmds.now())
             return .None
         }
         .Answer(.Sections(id, result)) => {
             s.groups.answer(id, move result)
+            s.read_pins()
             s.show(known, selection, cmds.now())
             return .None
         }
@@ -315,6 +320,9 @@ pub fn State.on(
                     if !s.family.quiet.contains(id) { s.move_menu(row, mut menu) }
                     menu.item("Archive", .Edit(edit(w, .Archive)))
                 }
+            }
+            if key is .Some(row) && s.list.item(row) is .Some(h) && h.role is .Group && h.can_move {
+                s.move_menu(row, mut menu)
             }
             s.filing_menu(key, mut menu)
             s.properties(mut menu)

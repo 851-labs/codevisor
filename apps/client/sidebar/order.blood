@@ -33,6 +33,10 @@ fn State.move_menu(s: State, key: str, mut menu: ui.Menu<Msg>) {
     let row = s.list.item(key) ?? return
     let siblings: Vec<str> = []
     for item in s.list.items() {
+        if row.role is .Group {
+            if item.role is .Group && item.can_move { siblings.push(item.id.clone()) }
+            continue
+        }
         if item.parent != row.parent || !(Selection.of_row(item.id) is .Some(.Workspace(_))) { continue }
         siblings.push(item.id.clone())
     }
@@ -64,7 +68,7 @@ test "the proposed position uses the visible gap and the revision supplied by th
     let c = s.saving[0].change().to_owned()
     assert c.edit is .Order { revision: .Some(8), position } && position > "ffffffffffff18" && position < "ffffffffffff28"
     s.show(known, .NewChat, 0)
-    assert s.list.items()[2].title == "Work 3"
+    assert s.list.items()[3].title == "Work 3"
     assert known.workspaces[1].title == "Work 2"
 }
 
@@ -73,4 +77,94 @@ test "a section accepts a gap between rows as well as a drop on its title" {
     s.groups.names.push(("0", "notes", "Notes"))
     s.show(client.workspaces.Snapshot {}, .NewChat, 0)
     assert s.list.item("section:notes") is .Some(row) && row.drop_policy is .Reorder
+}
+
+priv fn Grouping.order_key(mode: Grouping) -> str {
+    if mode == .Machine { "sidebar.machineOrder" } else { "sidebar.projectOrder" }
+}
+
+priv fn order_id(id: str) -> str {
+    if id.starts_with("machine:") { return id[8..].clone() }
+    if id.starts_with("repository:") { return "repo|${id[11..]}" }
+    id.clone()
+}
+
+priv fn State.saved_order(s: State, mode: Grouping) -> Vec<str> {
+    let value = s.preferences.get(mode.order_key()) ?? return []
+    value.read<Vec<str>>() ?? []
+}
+
+fn State.sort_headings(s: State, mode: Grouping, mut headings: Vec<kit.navigation.Item>) {
+    for h in mut headings { h.can_move = true }
+    let order = s.saved_order(mode)
+    if order.is_empty() { return }
+    let ranks = Map.new<str, u64>()
+    for i in 0..order.len() { let _ = ranks.insert(order[i].clone(), i) }
+    let positions = Map.new<str, u64>()
+    for i in 0..headings.len() {
+        let rank = ranks.lookup(order_id(headings[i].id)) ?? (order.len() + i)
+        let _ = positions.insert(headings[i].id.clone(), rank)
+    }
+    headings.sort_by({ a, b => (positions.lookup(a.id) ?? 0).cmp(positions.lookup(b.id) ?? 0) })
+}
+
+/// Keep the slots of headings on machines that have not checked in.
+priv fn arranged(saved: Vec<str>, shown: Vec<str>) -> Vec<str> {
+    let result: Vec<str> = []
+    let i = 0u64
+    for key in saved {
+        if shown.contains(key) {
+            if i < shown.len() { result.push(shown[i].clone()); i += 1 }
+        } else { result.push(key.clone()) }
+    }
+    for j in i..shown.len() { result.push(shown[j].clone()) }
+    result
+}
+
+fn State.move_heading(mut s: State, id: str, before: Option<str>, known: client.workspaces.Snapshot) {
+    let mode = s.grouping(known)
+    let shown: Vec<str> = []
+    let moving = order_id(id)
+    if before == .Some(id.clone()) { return }
+    for h in s.list.items() {
+        if !(h.role is .Group) || !h.can_move || h.id == id { continue }
+        if before == .Some(h.id.clone()) { shown.push(moving.clone()) }
+        shown.push(order_id(h.id))
+    }
+    if before.is_none() { shown.push(move moving) }
+    else if !shown.contains(moving) { return }
+    let updated = arranged(s.saved_order(mode), shown)
+    s.preferences.set(mode.order_key(), .Some(api.Json.of(updated)))
+}
+
+test "moving headings preserves the places of absent machines and appends new ones" {
+    let next = arranged(["a", "offline", "b"], ["b", "c", "a"])
+    assert next == ["b", "offline", "c", "a"]
+}
+
+test "machine headings move with their children and project order stays independent" {
+    let known = client.workspaces.Snapshot {}
+    for key in ["a", "b"] {
+        let machine = client.workspaces.MachineId { text: key.clone() }
+        known.machines.push(client.workspaces.Machine {
+            id: machine.clone(), name: key.clone(), kind: .Server, reach: .Online
+        })
+        known.workspaces.push(client.workspaces.Workspace {
+            id: client.workspaces.WorkspaceId { text: key.clone() }, title: key.clone(), machine: machine.clone()
+            project: key.clone(), repository: .Some(key.clone())
+        })
+    }
+    let s = State.new()
+    s.show(known, .NewChat, 0)
+    s.drop("machine:b", .None, .Some("machine:a"), known)
+    s.show(known, .NewChat, 0)
+    assert s.list.items()[2].id == "machine:b" && s.list.items()[3].id == "workspace:b"
+    s.set_grouping(.Project)
+    s.show(known, .NewChat, 0)
+    assert s.list.items()[2].id == "repository:a"
+    s.drop("repository:b", .None, .Some("repository:a"), known)
+    s.show(known, .NewChat, 0)
+    assert s.list.items()[2].id == "repository:b"
+    assert s.saved_order(.Machine) == ["b", "a"]
+    assert s.saved_order(.Project) == ["repo|b", "repo|a"]
 }

@@ -104,6 +104,10 @@ pub fn State.draw_dragged(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
 fn State.drop(
     mut s: State, id: str, parent: Option<str>, before: Option<str>, known: client.workspaces.Snapshot
 ) {
+    if s.list.item(id) is .Some(h) && h.role is .Group && h.can_move {
+        s.move_heading(id, before, known)
+        return
+    }
     if !(s.groups.sync is .Ready) { return }
     if group_for(id, known, s.groups) is .Some(.Section(section)) {
         let target: Option<str> = .None
@@ -120,13 +124,65 @@ fn State.drop(
         return
     }
     if parent is .Some(row) && group_for(row, known, s.groups) is .Some(.Section(section)) {
-        s.groups.on(.Move(key.text.clone(), section.clone()))
+        s.arrange(.Move(key.text.clone(), section.clone()))
         s.place(key, parent, before, known)
     } else if s.groups.parent(key.text).is_some() && known.workspace(key) is .Some(w) {
         if parent.is_none() || parent == .Some(Group.Machine(w.machine.clone()).id())
             || parent == .Some(Group.project(w).id()) {
-            s.groups.on(.Move(key.text.clone(), ""))
+            s.arrange(.Move(key.text.clone(), ""))
             s.place(key, parent, before, known)
         }
     }
+}
+
+priv const PINS: str = "sidebar.pinnedWorkspaces"
+
+priv fn State.pins(s: State) -> Vec<str> {
+    if s.preferences.get(PINS) is .Some(data) { return data.read<Vec<str>>() ?? [] }
+    s.groups.legacy_pins()
+}
+
+fn State.read_pins(mut s: State) {
+    let ids = s.pins()
+    s.groups.workspace_pins(ids)
+}
+
+priv fn State.pin(mut s: State, key: str, enabled: bool) {
+    let ids = s.pins()
+    let id = std.text.upper(key)
+    ids.retain { one => std.text.upper(one) != id }
+    if enabled { ids.push(id.clone()) }
+    s.preferences.set(PINS, .Some(api.Json.of(ids)))
+    s.groups.workspace_pins(ids)
+}
+
+fn State.arrange(mut s: State, move action: client.filing.Arrange) {
+    if action is .Pin(key) { return s.pin(key, true) }
+    if action is .Move(key, section) {
+        if section == client.filing.PINNED { return s.pin(key, true) }
+        if s.groups.parent(key) == .Some("section:${client.filing.PINNED}") {
+            s.pin(key, false)
+            if section.is_empty() { return }
+        }
+    }
+    if action is .Confirm && s.groups.prompt is .Name { target: .Create(.Some(key)), .. }
+        && s.groups.parent(key) == .Some("section:${client.filing.PINNED}") {
+        let id = key.clone()
+        s.pin(id, false)
+    }
+    s.groups.on(move action)
+}
+
+test "pinning a workspace preserves its section, storing the Swift spelling of its ID" {
+    let s = State.new()
+    s.groups.sync = .Ready
+    s.groups.on(.New(.Some("a1")))
+    s.groups.on(.Name("Today"))
+    s.groups.on(.Confirm)
+    s.groups.on(.Stamp("today", 1))
+    s.arrange(.Pin("a1"))
+    assert s.pins() == ["A1"]
+    assert s.groups.parent("a1") == .Some("section:${client.filing.PINNED}")
+    s.arrange(.Move("a1", ""))
+    assert s.groups.parent("a1") == .Some("section:today")
 }
