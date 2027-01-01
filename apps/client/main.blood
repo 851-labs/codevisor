@@ -65,8 +65,7 @@ pub fn main() -> u8 {
                     target: projects.live.last(folders.cache), copies: projects.live.copies(folders.cache)
                 }
                 a.window.restore_drafts(profile.drafts(folders.profile))
-                a.window.restore_copies(move record.copies)
-                if move record.target is .Some(choice) { a.window.restore_target(move choice) }
+                a.window.restore_projects(move record)
                 let testing = trial(args)
                 defer { if testing is .Some(_) { errors.live.Native.stop() } }
                 let workers = Workers.open()

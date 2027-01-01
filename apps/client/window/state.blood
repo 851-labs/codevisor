@@ -248,7 +248,11 @@ pub fn State.desktop_link(mut s: State) -> Option<Msg> needs { client.workspaces
 }
 
 pub fn State.last_target(s: State) -> Option<client.projects.LastTarget> { s.draft.remembered() }
-pub fn State.restore_target(mut s: State, move choice: client.projects.LastTarget) { s.draft.restore(move choice) }
+pub fn State.restore_projects(mut s: State, move record: client.projects.Checkpoint) {
+    s.restore_copies(move record.copies)
+    if move record.recent is .Some(recent) { s.draft.restore_history(move recent) }
+    if move record.target is .Some(choice) { s.draft.restore(move choice) }
+}
 pub fn State.advance_movie(mut s: State, mut output: playback.Output, mut sh: ui.Window, mut w: ui.Scene<Msg>)
     -> bool needs { playback.Native, ui.WindowHost, ui.MacUnsafeHost } {
     let (changed, busy) = s.preview.advance(mut output, mut sh, s.tools.headless.is_on)

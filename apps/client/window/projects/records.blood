@@ -17,7 +17,9 @@ fn ProjectDisk.receive(mut d: ProjectDisk, result: client.projects.Receipt) {
 
 pub fn State.record_projects(mut s: State) needs { client.projects.ProjectStore } {
     let .Changed(serial) = s.chosen.project_disk else { return }
-    let record = client.projects.Checkpoint { target: s.last_target(), copies: s.project_copies() }
+    let record = client.projects.Checkpoint {
+        target: s.last_target(), recent: .Some(s.draft.history()), copies: s.project_copies()
+    }
     client.projects.ProjectStore.put(serial, move record)
     s.chosen.project_disk = .Writing(serial)
 }
