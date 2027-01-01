@@ -556,7 +556,7 @@ test "compact rows separate groups without extra keyboard stops or spoken headin
     open(mut d)
     d.advance_ms(200)
     let r = d.scene.rect_of(pop()) ?? ui.Rect.zero()
-    assert r.h == 128.0
+    assert r.h == 124.0
     let said = [d.scene.a11y.speak(id) for id in d.scene.slab.v.decl.id]
     assert !said.any { s => s == "Branches, heading" || s == "More, heading" }
     assert said.any { s => s.starts_with("Main, ") && s.contains(", Current value, button, 1 of 3") }
@@ -573,4 +573,15 @@ test "the secondary click offers a favorite without selecting the option" {
     let r = d.scene.rect_of(pop()) ?? ui.Rect.zero()
     d.right_click_at(r.x + 55.0, r.y + 76.0)
     assert d.page.log == ["menu release"] && d.page.selected == "a"
+}
+
+test "the menu pointer follows its chip when flipped or pushed away from an edge" {
+    let chip = ui.Rect.new(70.0, 150.0, 100.0, 26.0)
+    let below = kit.pointer_rect(ui.Rect.new(20.0, 189.0, 220.0, 124.0), chip) ?? ui.Rect.zero()
+    assert below.x + below.w / 2.0 == 120.0 && below.y == 178.0
+    let above = kit.pointer_rect(ui.Rect.new(20.0, 13.0, 220.0, 124.0), chip) ?? ui.Rect.zero()
+    assert above.x == below.x && above.y == 136.0
+    let edge = kit.pointer_rect(ui.Rect.new(100.0, 189.0, 220.0, 124.0), chip) ?? ui.Rect.zero()
+    assert edge.x == 122.0
+    assert kit.pointer_rect(ui.Rect.new(20.0, 180.0, 220.0, 124.0), chip) is .None
 }

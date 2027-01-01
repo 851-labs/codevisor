@@ -59,6 +59,7 @@ pub struct ComboPanel {
 }
 /// Standard menus label each section. Compact pickers use separators and a leading checkmark.
 @derive(Copy, Eq) pub enum ComboRows { Standard, Compact }
+fn ComboRows.header(rows: ComboRows) -> f32 { if rows is .Compact { 36.0 } else { MENU_HEADER_HEIGHT } }
 fn ComboRows.height(rows: ComboRows, m: Metrics) -> f32 {
     if rows is .Compact { 24.0 } else { m.menu_row_height }
 }
@@ -215,7 +216,7 @@ pub fn combo_panel_size<Msg>(
     let n = std.num.max(1, std.num.min(o.max_rows, rows))
     if n < rows { lines = 0.0 }
     ui.Size {
-        w: std.num.min(o.max_w, w), h: MENU_HEADER_HEIGHT + n.to_f32() * o.rows.height(m) + lines + MENU_INSET
+        w: std.num.min(o.max_w, w), h: o.rows.header() + n.to_f32() * o.rows.height(m) + lines + MENU_INSET
     }
 }
 
@@ -270,16 +271,16 @@ fn combo_panel_content<Msg: std.Clone>(
         "list place",
         ui.Box {
             h: .Fill, style: v.style(ui.Style { swap_children: true }),
-            pad: ui.Insets { left: 0.0, top: MENU_HEADER_HEIGHT, right: 0.0, bottom: 0.0 }
+            pad: ui.Insets { left: 0.0, top: o.rows.header(), right: 0.0, bottom: 0.0 }
         }
     )
     if !found.is_empty() {
         kit.scroll.area(
-            mut v, "list", p, ui.Box { w: .Fixed(w), h: .Fixed(h - MENU_HEADER_HEIGHT) },
+            mut v, "list", p, ui.Box { w: .Fixed(w), h: .Fixed(h - o.rows.header()) },
             kit.scroll.ScrollAreaStyle { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: MENU_INSET } }
         ) { mut v =>
             v.col("rows", ui.Box { h: .Hug, style: v.style(ui.Style { swap_children: true }) }) { mut v =>
-                let room = ui.Size { w, h: h - MENU_HEADER_HEIGHT - MENU_INSET }
+                let room = ui.Size { w, h: h - o.rows.header() - MENU_INSET }
                 combo_rows(mut v, menu, s.page, found[..], lit, room, o.rows, p, send)
             }
             v.describe_role(.List)
@@ -291,7 +292,7 @@ fn combo_panel_content<Msg: std.Clone>(
     }
     v.end(move under)
     let head = v.open_stack(
-        "head", ui.Box { style: v.style(ui.Style { swap_children: true }), w: .Fixed(w), h: .Fixed(MENU_HEADER_HEIGHT) }
+        "head", ui.Box { style: v.style(ui.Style { swap_children: true }), w: .Fixed(w), h: .Fixed(o.rows.header()) }
     )
     combo_head(mut v, s.query, o, w, list, p, send)
     v.end(move head)
@@ -301,7 +302,7 @@ fn combo_panel_content<Msg: std.Clone>(
 priv fn combo_head<Msg: std.Clone>(
     mut v: ui.View<Msg>, query: str, o: ComboPanel, w: f32, list: ui.Id, p: Palette, send: (move ComboPanelMsg) -> Msg
 ) {
-    let spec = menu_search_field(mut v, query, w, p)
+    let spec = menu_search_field(mut v, query, w, p, true, o.rows)
     v.field("field", o.prompt, query, spec) { move text => send(.Query { text: move text, list }) }
     menu_key_bindings(
         mut v, o.prompt, send(.Move { by: -1, list }), send(.Move { by: 1, list }), send(.Choose), send(.Escape)
