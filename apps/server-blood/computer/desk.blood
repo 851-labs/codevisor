@@ -2,68 +2,96 @@ namespace server.computer
 
 pub linear struct Desk { table: std.sync.Shared<std.sync.Mutex<Table>> }
 
-linear struct Table { previews: Map<str, PreviewState>, open: Vec<Held>, has_helper: bool, display: Option<Observation> }
+linear struct Table { previews: Map<str, PreviewState>, open: Vec<Held>, probe: Probe }
 
-priv linear struct Held { chat: str, line: server.companion.Line }
+enum Probe { Unchecked, LinuxHelper, Windows { display: Observation } }
+@derive(Eq) enum LineOwner { Shared, Chat { id: str } }
+@derive(Copy, Eq) enum AfterNotice { Keep, Close }
 
-priv linear struct Farewell { line: server.companion.Line, message: server.values.Value, is_last: bool }
+priv linear struct Held { owner: LineOwner, line: server.companion.Line }
 
-priv const SHARED: str = "shared"
+priv linear struct Farewell { line: server.companion.Line, message: server.values.Value, after: AfterNotice }
 
-pub fn Desk.new() -> Desk { Desk { table: std.sync.Shared.new_mutex(Table { previews: Map.new<str, PreviewState>(), open: Vec.new_linear<Held>(), has_helper: false, display: .None }) } }
+fn Probe.observed(mut probe: Probe, observation: Probe) {
+    match observation {
+        .Unchecked => {},
+        .LinuxHelper => probe = .LinuxHelper,
+        .Windows { display } => probe = .Windows { display: display.clone() },
+    }
+}
+
+fn Probe.display(probe: Probe) -> Option<Observation> {
+    match probe {
+        .Unchecked | .LinuxHelper => .None,
+        .Windows { display } => .Some(display.clone()),
+    }
+}
+
+fn LineOwner.key(owner: LineOwner) -> str {
+    match owner {
+        .Shared => "shared",
+        .Chat { id } => id.clone(),
+    }
+}
+
+pub fn Desk.new() -> Desk { Desk { table: std.sync.Shared.new_mutex(Table { previews: Map.new<str, PreviewState>(), open: Vec.new_linear<Held>(), probe: .Unchecked }) } }
 
 pub fn Desk.share(desk: Desk) -> Desk { Desk { table: desk.table.share() } }
 
 pub fn Desk.release(move desk: Desk) needs { std.os.Libc } {
     let Desk { table } = move desk
     std.sync.Shared.release_mutex_with(move table, { move last =>
-        let Table { previews, open, has_helper, display } = move last
+        let Table { previews, open, probe } = move last
         std.Vec.drain_with(move open, { move held => Held.release(move held) })
     })
 }
 
 fn line_for(app: server.app.App, chat: str) -> server.companion.Line needs { server.app.AppHost } fails { server.companion.Refusal } {
     let key = key_of(chat)
-    app.in_lane("computer:$key", { => known_or_new(app, key)? })?
+    app.in_lane("computer:${key.key()}", { => known_or_new(app, key)? })?
 }
 
 fn close_line(app: server.app.App, chat: str) needs { server.app.AppHost } {
-    app.computer.end_preview(chat)
-    let taken = app.computer.take(key_of(chat))
+    close_owner(app, key_of(chat))
+}
+
+fn close_owner(app: server.app.App, owner: LineOwner) needs { server.app.AppHost } {
+    if owner is .Chat { id } { app.computer.end_preview(id) }
+    let taken = app.computer.take(owner)
     if move taken is .Some(line) {
         line.close()
         server.companion.Line.release(move line)
     }
 }
 
-fn Desk.last_display(desk: Desk) -> Option<Observation> { std.sync.Shared.with_mutex(desk.table, { mut table => table.display.clone() }) }
+fn Desk.last_display(desk: Desk) -> Option<Observation> { std.sync.Shared.with_mutex(desk.table, { mut table => table.probe.display() }) }
 
-fn Desk.note_display(desk: Desk, display: Observation) { std.sync.Shared.with_mutex(desk.table, { mut table => table.display = .Some(display.clone()) }) }
+fn Desk.note_display(desk: Desk, display: Observation) { std.sync.Shared.with_mutex(desk.table, { mut table => table.probe.observed(.Windows { display: display.clone() }) }) }
 
-fn Desk.finds_helper(desk: Desk) -> bool { std.sync.Shared.with_mutex(desk.table, { mut table => table.has_helper }) }
+fn Desk.finds_helper(desk: Desk) -> bool { std.sync.Shared.with_mutex(desk.table, { mut table => table.probe is .LinuxHelper }) }
 
-fn Desk.note_helper(desk: Desk) { std.sync.Shared.with_mutex(desk.table, { mut table => table.has_helper = true }) }
+fn Desk.note_helper(desk: Desk) { std.sync.Shared.with_mutex(desk.table, { mut table => table.probe.observed(.LinuxHelper) }) }
 
-fn Desk.chats(desk: Desk) -> Vec<str> { std.sync.Shared.with_mutex(desk.table, { mut table => [held.chat.clone() for held in table.open] }) }
+fn Desk.owners(desk: Desk) -> Vec<LineOwner> { std.sync.Shared.with_mutex(desk.table, { mut table => [held.owner.clone() for held in table.open] }) }
 
-fn say_farewell(app: server.app.App, chat: str, message: server.values.Value, is_last: bool) needs { server.app.AppHost } {
+fn say_farewell(app: server.app.App, chat: str, message: server.values.Value, after: AfterNotice) needs { server.app.AppHost } {
     let key = key_of(chat)
-    let is_closing = is_last && has_own_lines()
-    let known = if is_closing { app.computer.take(key) } else { app.computer.find(key) }
+    let action: AfterNotice = if key is .Shared { .Keep } else { after }
+    let known = match action { .Close => app.computer.take(key), .Keep => app.computer.find(key) }
     let .Some(line) = move known else { return }
-    let farewell = Farewell { line: move line, message: message.clone(), is_last: is_closing }
+    let farewell = Farewell { line: move line, message: message.clone(), after: action }
     app.crew.keep(std.sys.Thread.spawn<Farewell, ()>(move farewell, std.sys.Thread.Options {}, |move farewell| {
         let _: Option<server.values.Value> = try farewell.line.tidy(farewell.message)
         Farewell.end(move farewell)
     }), { move refused => Farewell.end(move refused) })
 }
 
-priv fn known_or_new(app: server.app.App, key: str) -> server.companion.Line needs { server.app.AppHost } fails { server.companion.Refusal } {
+priv fn known_or_new(app: server.app.App, key: LineOwner) -> server.companion.Line needs { server.app.AppHost } fails { server.companion.Refusal } {
     let known = app.computer.find(key)
     if move known is .Some(line) {
         if !line.is_closed() { return move line }
         server.companion.Line.release(move line)
-        close_line(app, key)
+        close_owner(app, key)
     }
     let line = new_line(app)?
     app.computer.keep(key, line.share())
@@ -71,37 +99,37 @@ priv fn known_or_new(app: server.app.App, key: str) -> server.companion.Line nee
     move line
 }
 
-priv fn Desk.find(desk: Desk, key: str) -> Option<server.companion.Line> {
+priv fn Desk.find(desk: Desk, key: LineOwner) -> Option<server.companion.Line> {
     std.sync.Shared.with_mutex(desk.table, { mut table =>
-        let at = table.open.find_index({ held => held.chat == key }) ?? return .None
+        let at = table.open.find_index({ held => held.owner == key }) ?? return .None
         .Some(table.open[at].line.share())
     })
 }
 
-priv fn Desk.take(desk: Desk, key: str) -> Option<server.companion.Line> {
+priv fn Desk.take(desk: Desk, key: LineOwner) -> Option<server.companion.Line> {
     let taken: Option<Held> = std.sync.Shared.with_mutex(desk.table, { mut table =>
-        let at = table.open.find_index({ held => held.chat == key }) ?? return .None
+        let at = table.open.find_index({ held => held.owner == key }) ?? return .None
         try table.open.swap_remove(at)
     })
     let .Some(found) = move taken else { return .None }
-    let Held { chat, line } = move found
+    let Held { owner, line } = move found
     .Some(move line)
 }
 
-priv fn Desk.keep(desk: Desk, key: str, move line: server.companion.Line) {
-    let held = Held { chat: key.clone(), line: move line }
+priv fn Desk.keep(desk: Desk, key: LineOwner, move line: server.companion.Line) {
+    let held = Held { owner: key.clone(), line: move line }
     std.sync.Shared.with_mutex(desk.table, { mut table => table.open.push_linear(move held) })
 }
 
-priv fn key_of(chat: str) -> str { if has_own_lines() { chat.clone() } else { SHARED.clone() } }
+priv fn key_of(chat: str) -> LineOwner { if has_own_lines() { .Chat { id: chat.clone() } } else { .Shared } }
 
 priv fn Held.release(move held: Held) needs { std.os.Libc } {
-    let Held { chat, line } = move held
+    let Held { owner, line } = move held
     server.companion.Line.release(move line)
 }
 
 priv fn Farewell.end(move farewell: Farewell) needs { std.sys.Process, server.wire.SocketControl, std.os.Libc, std.sys.ProcSys } {
-    let Farewell { line, message, is_last } = move farewell
-    if is_last { line.close() }
+    let Farewell { line, message, after } = move farewell
+    match after { .Close => line.close(), .Keep => {} }
     server.companion.Line.release(move line)
 }

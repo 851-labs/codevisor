@@ -1,0 +1,16 @@
+namespace server.computer
+
+test "a shared helper cannot be confused with a chat named shared" {
+    let chat: LineOwner = .Chat { id: "shared" }
+    assert chat != .Shared
+}
+
+test "only a Windows probe stores display status" {
+    let probe: Probe = .Unchecked
+    assert probe.display() is .None
+    probe.observed(.LinuxHelper)
+    assert probe.display() is .None
+    let observation = Observation { until: 30, status: .Unavailable { detail: "sample" } }
+    probe.observed(.Windows { display: observation })
+    assert probe.display() is .Some(_)
+}
