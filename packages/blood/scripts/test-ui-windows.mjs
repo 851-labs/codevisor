@@ -28,7 +28,7 @@ function selectionOf(given) {
 function testFiles() {
   return readdirSync(root, { recursive: true })
     .filter((name) => name.endsWith(".blood"))
-    .toSorted()
+    .toSorted((one, other) => one.localeCompare(other))
     .map(readTestFile)
     .filter((file) => file.tests.length > 0)
 }
