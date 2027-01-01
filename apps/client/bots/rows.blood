@@ -179,14 +179,15 @@ fn State.open_page(mut s: State, now: u64) {
     if s.homes.lookup(key) is .Some(x) { s.pages.observe(key, x, now) }
 }
 /// A bot, as a search shows it.
-pub struct Found { pub key: str, pub name: str, pub machine: client.workspaces.MachineId }
+pub struct Found { pub key: str, pub name: str, pub face: api.BotMascot, pub machine: client.workspaces.MachineId }
 /// Every bot that the machines told of, but for those in the archive.
 pub fn State.found(s: State) -> Vec<Found> {
     let out: Vec<Found> = []
     for d in s.directories {
         for b in d.records {
             if b.is_archived { continue }
-            out.push(Found { key: bot_key(d.machine, b), name: b.name.clone(), machine: d.machine.clone() })
+            let (key, name) = (bot_key(d.machine, b), b.name.clone())
+            out.push(Found { key: move key, name: move name, face: b.mascot.clone(), machine: d.machine.clone() })
         }
     }
     out

@@ -81,6 +81,9 @@ pub struct AreaLook {
     pub sends_with_command: bool = false
     /// Return that just confirmed marked text must not also submit this editor.
     pub confirm_return: bool = false
+    /// What is typed while a button has the keyboard goes here, and the keyboard with it. For an editor that people
+    /// come back to all the time, such as the message of a chat, and where a stray letter does no harm.
+    pub takes_typing: bool = false
     pub keys: ui.KeyStyle = ui.key_style()
     /// A list of suggestions is open around the editor. Up, Down, Return and Tab go to that.
     pub lends_keys: bool = false
@@ -1019,6 +1022,7 @@ pub fn TextArea.draw(a: TextArea, key: str, flow: TextFlow, look: AreaLook, box_
         v.text_input(caret, u_lo, u_hi, bytes, a.epoch)
     } else { v.text_input(caret, u_lo, u_hi, chosen, a.epoch) }
     if look.confirm_return { v.confirm_return() }
+    if look.takes_typing { v.takes_typing() }
     if look.read_only { v.text_read_only() } else { v.text_history(!a.past.is_empty(), !a.ahead.is_empty()) }
     if a.focused {
         let first = std.num.min<u64>((scroll / flow.line_h).to_u64(), flow.lines.len() - 1)

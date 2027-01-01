@@ -51,5 +51,4 @@ Related Swift tests include [Catalog](../../../packages/swift/Autocomplete/Tests
 What the Mac app does here and the new client doesn't yet, or what was only tried with made-up data. The first lines matter most.
 
 - [ ] (M) Try every shortcut on a German, a French and a Japanese keyboard. So far only tests do.
-- [ ] (S) In ⌘K, show the picture of each bot beside its name.
 - [ ] (M) Let VoiceOver, Narrator and Orca read the whole window to somebody. So far tests check that everything has a name and can be reached.

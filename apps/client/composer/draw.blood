@@ -22,6 +22,7 @@ pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Lay
         selection: p.text_selection, behind: p.text_selection_inactive, front: p.is_key
         label: if s.editing_goal() { "Goal" } else { "Message" }
         hint: if s.editing_goal() { "Describe the goal" } else { PROMPT.clone() }, tabs_on: true, confirm_return: true
+        takes_typing: true
         selection_text: s.copy_selection()
     }
     let flow = s.editor.flow(look, w - PAD * 2.0, mut v)

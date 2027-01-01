@@ -393,10 +393,12 @@ static inline void shell_borrow_cleanup(MacShell **sp) {
 
 // The numbers of `text_input.blood`. The editor with the keyboard holds a secret.
 #define UI_SECRET_INPUT 0xFFFFFFFFu
-// ui.IME_CAN_UNDO, ui.IME_CAN_REDO, ui.IME_READ_ONLY, ui.IME_HOLDS_KEYS and ui.IME_COMMANDS, in UiImeCursor.active.
+// ui.IME_CAN_UNDO, ui.IME_CAN_REDO, ui.IME_READ_ONLY, ui.IME_HOLDS_KEYS, ui.IME_COMMANDS and ui.IME_ELSEWHERE, in
+// UiImeCursor.active.
 #define UI_IME_CAN_UNDO 2u
 #define UI_IME_HOLDS_KEYS 16u
 #define UI_IME_COMMANDS 32u
+#define UI_IME_ELSEWHERE 64u
 #define UI_IME_CAN_REDO 4u
 #define UI_IME_READ_ONLY 8u
 
@@ -3670,11 +3672,14 @@ static uint64_t blood_ui_poll_impl(
                         bool commands = false;
                         if (dst && !by_menu && dst->metal_view) {
                             pthread_mutex_lock(&dst->mu);
-                            bool bound = dst->ime_cursor.active != 0u && is_bound(e);
+                            bool elsewhere = (dst->ime_cursor.active & UI_IME_ELSEWHERE) != 0u;
+                            bool bound = dst->ime_cursor.active != 0u && !elsewhere && is_bound(e);
                             // As in NSTextView, an input method is offered every key without Command, and a key
                             // it leaves alone comes back through doCommandBySelector:. Then the app gets it as is.
                             bool composing = dst->ime_preedit.len > 0u;
                             bool offered = (mods & 1u) == 0 && (composing || !quotes_next_key(e));
+                            // Only letters go to the editor while a button has the keyboard. The rest is for the button.
+                            if (elsewhere && !composing && (named != 0 || (mods & 4u) != 0u)) offered = false;
                             // The caret can be a pane's, whose input method doesn't get the window's shortcuts.
                             bool own = !composing && panes_leave_key(dst, named != 0 ? (uint32_t)named : chord_key(e), mods);
                             commands = !own && (dst->ime_cursor.active & UI_IME_COMMANDS) != 0u;

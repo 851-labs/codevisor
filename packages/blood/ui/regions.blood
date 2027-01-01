@@ -188,6 +188,30 @@ priv fn is_part_of(d: Decl, node: u32, area: u32) -> bool {
     }
 }
 
+/// How deep the innermost region is that `a` and `b` are both in, to compare with others for the same `a`. 0 for none.
+@budget(max_heap_allocs: 0)
+fn region_of_both(d: Decl, a: u32, b: u32) -> u32 {
+    loop (at: u32 = a) {
+        if at == ui.NO_NODE { break 0 }
+        if at <= b && b < d.end[at.to_u64()] && region_at(d, at) is .Some(_) { break at + 1 }
+        continue(d.parent[at.to_u64()])
+    }
+}
+/// How lately the region around `node` had the keyboard, to compare with others. 0 for never.
+@budget(max_heap_allocs: 0)
+fn Regions.last_around(r: Regions, d: Decl, node: u32) -> u64 {
+    let at = node
+    while at != ui.NO_NODE {
+        if region_at(d, at) is .Some(area) {
+            let k = r.visits.len()
+            while k > 0 { if r.visits[k - 1].area == area { return k }; k -= 1 }
+            return 0
+        }
+        at = d.parent[at.to_u64()]
+    }
+    0
+}
+
 /// How close around the keyboard the container is that a key is bound in. The closest counts: of two editors beside each
 /// other, Escape is for the one with the keyboard. 0 if the keyboard is elsewhere.
 @budget(max_heap_allocs: 0)

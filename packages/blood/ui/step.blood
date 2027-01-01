@@ -1455,6 +1455,7 @@ priv fn draw_field_chrome<Msg, T: ui.engine.TextSystem>(mut w: ui.Scene<Msg>, te
     ui.engine.compose_preedit(w.slab.v.decl, w.slab.v.fields, w.eph, mut w.slab.shown)
     w.slab.v.measure_preedit(text, mut w.slab.shown)
     ui.engine.refresh_field_chrome(w.slab.v.decl, w.slab.v.fields, w.slab.v.field_stops.view_of(), w.slab.laid, mut w.slab.shown, w.eph)
+    ui.engine.place_typing_input(mut w)
 }
 
 priv fn Scene.step_finish_ops<Msg, S: ui.engine.Backend, T: ui.engine.TextSystem>(
@@ -3166,7 +3167,7 @@ fn InputDriver.begin_input_with_meta<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: u
     w.firsts = 0u8
     // A letter that an editor's input method let through, although the window waits for a key.
     if ev is ui.Input.Commit { text, composed: false } && one_key(text) is .Some(key)
-        && ui.bound_early_key_slot(w, key, ui.Mods {}) is .Some(_) {
+        && ui.engine.letter_is_key(w, key) {
         return InputDriver.start_input(mut w, .Key { key, mods: ui.Mods {} }, serial, meta)
     }
     match finish_marked(mut w, ev, serial, meta) {
@@ -3180,6 +3181,7 @@ fn InputDriver.start_input<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: ui.Input, s
     w.input_pending_msg.clear()
     w.input_pending_grip = .None
     note_focus(mut w)
+    ui.engine.lead_typing(mut w, ev, meta.from_text)
     w.eph.use_hand(ev)
     // Also when a handler takes the press.
     if ev is ui.Input.Down { .. } && meta.button is .Left && focus_waiting(w) { ui.clear_pending_focus(mut w) }

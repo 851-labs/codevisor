@@ -180,7 +180,8 @@ static void push_button(uint64_t host, NSView *view, NSEvent *e, uint32_t kind) 
     if (item.action == @selector(paste:) && !board_has_parcels(clipboard_board(s))) return NO;
     pthread_mutex_lock(&s->mu);
     uint32_t active = s->ime_cursor.active;
-    bool editing = active != 0u;
+    bool elsewhere = (active & UI_IME_ELSEWHERE) != 0u;
+    bool editing = active != 0u && !elsewhere;
     bool selected = s->ime_cursor.sel_end != s->ime_cursor.sel_start;
     pthread_mutex_unlock(&s->mu);
     if (item.action == @selector(undo:)) return (active & UI_IME_CAN_UNDO) != 0u;
@@ -188,6 +189,7 @@ static void push_button(uint64_t host, NSView *view, NSEvent *e, uint32_t kind) 
     // Text outside an editor can be selected too, and only the app knows whether it is.
     if (item.action == @selector(copy:)) return !editing || selected;
     if (active & UI_IME_READ_ONLY) return NO;
+    if (elsewhere) return item.action == @selector(paste:);
     return editing && (selected || item.action != @selector(cut:));
 }
 @end

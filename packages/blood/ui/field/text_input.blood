@@ -27,6 +27,7 @@ enum TextInputKind {
     copies: bool = false
     kind: TextInputKind = .Editor
     confirm_return: bool = false
+    takes_typing: bool = false
 }
 
 /// A letter on screen: its place in the text in UTF-16 units, and where its left edge and its line
@@ -86,17 +87,20 @@ fn text_input_copies<Msg>(w: ui.Scene<Msg>) -> bool { focused_text_input(w) is .
 fn place_text_input(decl: Decl, mut shown: Shown, eph: Ephemera) {
     if eph.focus.is_none() { return }
     for t in decl.inputs {
-        let i = t.node.to_u64()
-        if i >= shown.presented.len() || i >= decl.len() || decl.id[i] != eph.focus { continue }
-        let box = shown.presented[i]
-        let c = ui.ImeCursor.at(ui.Rect.new(box.x + t.at.x, box.y + t.at.y, t.at.w, t.at.h), t.sel_lo, t.sel_hi)
-        c.pad = t.epoch
-        c.active = t.active
-        shown.ime_cursor = c
-        shown.spots_from = t.spots_from
-        shown.spots_to = t.spots_to
-        return
+        if t.node.to_u64() < decl.len() && decl.id[t.node.to_u64()] == eph.focus { return place_input(t, decl, mut shown) }
     }
+}
+@budget(max_heap_allocs: 0)
+fn place_input(t: TextInputAt, decl: Decl, mut shown: Shown) {
+    let i = t.node.to_u64()
+    if i >= shown.presented.len() || i >= decl.len() { return }
+    let box = shown.presented[i]
+    let c = ui.ImeCursor.at(ui.Rect.new(box.x + t.at.x, box.y + t.at.y, t.at.w, t.at.h), t.sel_lo, t.sel_hi)
+    c.pad = t.epoch
+    c.active = t.active
+    shown.ime_cursor = c
+    shown.spots_from = t.spots_from
+    shown.spots_to = t.spots_to
 }
 
 /// What a key does with the clipboard for what has the keyboard: copies, cuts or pastes, or `.Pass`.
@@ -150,6 +154,11 @@ pub fn View.text_input<Msg>(mut v: ui.View<Msg>, at: ui.Rect, sel_lo: u32, sel_h
 fn View.confirm_return<Msg>(mut v: ui.View<Msg>) {
     let n = v.decl.inputs.len()
     if n > 0 && v.decl.inputs[n - 1].node == v.last_closed { v.decl.inputs[n - 1].confirm_return = true }
+}
+
+fn View.takes_typing<Msg>(mut v: ui.View<Msg>) {
+    let n = v.decl.inputs.len()
+    if n > 0 && v.decl.inputs[n - 1].node == v.last_closed { v.decl.inputs[n - 1].takes_typing = true }
 }
 
 /// Whether the editor just given to `View.text_input` has something to undo and to redo. Without this the

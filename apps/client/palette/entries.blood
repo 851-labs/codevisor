@@ -42,6 +42,8 @@ pub struct Entry {
     priv section: Section
     priv row: kit.CommandPaletteItem
     priv text: kit.SearchText
+    /// The face of a bot, in place of its symbol.
+    priv face: Option<api.BotMascot> = .None
 }
 /// Names it in what is saved, so it stays as it is.
 priv fn Target.id(t: Target) -> str {
@@ -58,6 +60,11 @@ pub fn Entry.new(
         id: target.id(), title: title.clone(), symbol: symbol.clone(), detail: detail.clone()
     }
     Entry { target: target.clone(), section, row, text: kit.SearchText.new(title, "$detail $more ${section.title("")}") }
+}
+/// A bot with its face. `machine` finds it too.
+pub fn Entry.of_bot(key: str, name: str, face: api.BotMascot, machine: str) -> Entry {
+    let plain = Entry.new(.Bot(key.clone()), .Bots, name, client.icons.Icon.Bot.symbol(), "", machine)
+    Entry { face: .Some(face.clone()), ..plain }
 }
 /// A command as the keymap shows it, with its keys. Its section finds it too.
 pub fn Entry.of_command(item: kit.CommandPaletteItem, section: Section) -> Entry {

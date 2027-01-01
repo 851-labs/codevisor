@@ -155,6 +155,30 @@ test "arrows in the sidebar show a workspace, Return goes into it, and Escape le
     d.key(.Escape)
     assert keyboard(d) == .Page
 }
+test "what is typed while a button has the keyboard goes to the message" {
+    for one in [Scenery.NewChat, .Split] {
+        let d = open_scenery(one)
+        if one is .Split { press(mut d, .FocusLeft); rest(mut d) }
+        assert d.focused_name().starts_with("Message")
+        let tried: u64 = 0
+        for _ in 0..40 {
+            d.key(.Tab)
+            let name = d.focused_name()
+            if name.starts_with("Message") { break }
+            // Lists and the line between two panes have keys of their own.
+            if !name.contains(", button") && !name.contains(", pop up button") { continue }
+            tried += 1
+            d.type_text("x")
+            assert d.focused_name().starts_with("Message")
+            d.key(.Char('a'), ui.Mods { cmd: true })
+            d.key(.Backspace)
+            // Back to the button, to go on from there.
+            for _ in 0..40 { if d.focused_name() == name { break } else { d.key(.Tab) } }
+            assert d.focused_name() == name
+        }
+        assert tried >= 4
+    }
+}
 test "a click on a workspace goes into it" {
     let d = open_scenery(.NewChat)
     d.key(.F(6))

@@ -1,0 +1,128 @@
+/// Letters that are typed while a button has the keyboard, in a window with two panes that both have an editor.
+namespace ui.typing_tests
+
+@derive(Copy, Eq) priv enum Side { Left, Right }
+priv enum Msg { Edit(Side, ui.AreaMsg), Pressed, Jumped }
+priv struct App {
+    left: ui.TextArea = ui.TextArea.of(""), right: ui.TextArea = ui.TextArea.of("")
+    pressed: u64 = 0, jumped: u64 = 0
+    takes: bool = true, covered: bool = false, jumps: bool = false
+}
+priv fn pane(s: App, side: Side, mut v: ui.View<Msg>) {
+    let key: view str = if side is .Left { "left" } else { "right" }
+    let area: view ui.TextArea = if side is .Left { s.left } else { s.right }
+    v.col(key, ui.Box {}) { mut v =>
+        v.focus_region(ui.key(key))
+        v.button("send", "Send", .Pressed)
+        v.scope("edit", { (move m: ui.AreaMsg) -> Msg => .Edit(side, move m) }) { mut v =>
+            let c = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
+            let look = ui.AreaLook { color: c, selection: c, caret: c, bar: c, label: "Message", takes_typing: s.takes }
+            let flow = area.flow(look, 80.0, mut v)
+            area.draw("t", flow, look, 40.0, 40.0, mut v)
+        }
+        v.main_stop()
+    }
+}
+impl ui.App<Msg> for App {
+    fn draw(s: App, mut v: ui.View<Msg>) {
+        let all = ui.Box { w: .Fixed(400.0), h: .Fixed(300.0) }
+        v.stack("window", all) { mut v =>
+            v.col("page", ui.Box {}) { mut v =>
+                v.button("bar", "Toggle", .Pressed)
+                if s.jumps { v.key(.Char('j'), ui.Mods {}, .Jumped) }
+                v.row("panes", ui.Box {}) { mut v => pane(s, .Left, mut v); pane(s, .Right, mut v) }
+            }
+            if s.covered {
+                let over = v.style(ui.Style { overlay: true, blocks_input: true })
+                v.col("sheet", ui.Box { style: over, ..all }) { mut v => v.button("ok", "OK", .Pressed) }
+            }
+        }
+    }
+    fn on(mut s: App, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Pressed => s.pressed += 1
+            .Jumped => s.jumped += 1
+            .Edit(side, m) => cmds.scope({ (move m: ui.AreaMsg) -> Msg => .Edit(side, move m) }) { mut c =>
+                let _ = if side is .Left { s.left.on(m.clone(), mut c) } else { s.right.on(m.clone(), mut c) }
+            }
+        }
+    }
+}
+priv struct Rig { app: App, w: ui.Scene<Msg>, shell: ui.FakeShell }
+priv fn open(move app: App) -> Rig {
+    let r = Rig { app: move app, w: ui.Scene.new<Msg>(400.0, 300.0), shell: ui.FakeShell {} }
+    r.settle()
+    r
+}
+priv fn Rig.settle(mut r: Rig) {
+    for _ in 0..3 {
+        r.w.input(mut r.app, .Tick { now_ns: r.w.now_ns + 16_000_000 })
+        let _ = r.w.step(r.app, mut r.shell, ui.OutlineText {})
+    }
+}
+priv fn Rig.input(mut r: Rig, ev: ui.Input) { r.w.input(mut r.app, ev); r.settle() }
+priv fn button(pane: str) -> ui.Id { ui.key("window").child("page").child("panes").child(pane).child("send") }
+priv fn bar() -> ui.Id { ui.key("window").child("page").child("bar") }
+priv fn Rig.caret(r: Rig) -> u32 { r.w.slab.shown.ime_cursor.active }
+
+test "a letter goes to the editor beside the button, and the keyboard with it" {
+    for (pane, left, right) in [("left", "hi", ""), ("right", "", "hi")] {
+        let r = open(App {})
+        r.input(.Focus { id: button(pane) })
+        r.input(.Commit { text: "h" })
+        r.input(.Commit { text: "i" })
+        assert r.app.left.text == left && r.app.right.text == right
+        assert r.app.pressed == 0
+    }
+}
+test "from outside of both it goes to the one that had the keyboard last" {
+    let r = open(App {})
+    r.input(.Focus { id: button("right") })
+    r.input(.Commit { text: "a" })
+    r.input(.Focus { id: bar() })
+    r.input(.Commit { text: "b" })
+    assert r.app.right.text == "ab" && r.app.left.text == ""
+}
+test "Space and Return press the button" {
+    let r = open(App {})
+    r.input(.Focus { id: button("left") })
+    r.input(.Key { key: .Space })
+    r.input(.Key { key: .Enter })
+    r.input(.Commit { text: " " })
+    assert r.app.left.text == "" && r.app.pressed >= 2
+}
+test "what an input method begins on a button goes on in the editor" {
+    let r = open(App {})
+    r.input(.Focus { id: button("left") })
+    assert r.caret() == ui.IME_ON | ui.IME_ELSEWHERE
+    r.input(.Preedit { text: "か", cursor_start: 3, cursor_end: 3 })
+    assert r.app.left.composing()
+    assert (r.caret() & ui.IME_ON) != 0 && (r.caret() & ui.IME_ELSEWHERE) == 0
+    r.input(.Commit { text: "書く", composed: true })
+    assert r.app.left.text == "書く"
+}
+test "pasting on a button puts the text into the editor" {
+    let r = open(App {})
+    r.input(.Focus { id: button("left") })
+    r.w.clipboard = "a log"
+    r.input(.Key { key: .Char { ch: 'v' }, mods: ui.Mods { cmd: true } })
+    assert r.app.left.text == "a log"
+}
+test "a letter that is a key of the window, a sheet over it and other editors keep it" {
+    let r = open(App { jumps: true })
+    r.input(.Focus { id: button("left") })
+    let typed = ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0, a: 0, b: 106, t_ns: r.w.now_ns }
+    let _ = ui.engine.dispatch_host_event(typed, mut r.w, mut r.app)
+    r.settle()
+    // The same letter by way of an input method.
+    r.input(.Commit { text: "j" })
+    assert r.app.jumped == 2 && r.app.left.text == ""
+    let covered = open(App { covered: true })
+    covered.input(.Focus { id: ui.key("window").child("sheet").child("ok") })
+    covered.input(.Commit { text: "a" })
+    assert covered.app.left.text == "" && covered.caret() == 0
+    let plain = open(App { takes: false })
+    plain.input(.Focus { id: button("left") })
+    plain.input(.Commit { text: "a" })
+    assert plain.app.left.text == "" && plain.caret() == 0
+}

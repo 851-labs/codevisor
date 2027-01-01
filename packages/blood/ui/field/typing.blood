@@ -1,0 +1,64 @@
+/// Where letters go while a control has the keyboard that has no use for them, such as a button: to an editor that says
+/// so with `AreaLook.takes_typing`, and the keyboard goes along.
+namespace ui.engine
+
+/// The editor for what is typed now. Of several it is the nearest to what has the keyboard, by the regions around both,
+/// and then the one where the keyboard was last.
+@budget(max_heap_allocs: 0)
+fn typing_editor<Msg>(w: ui.Scene<Msg>) -> Option<TextInputAt> {
+    let focus = w.eph.focus
+    if focus.is_none() || current_field(w, focus) is .Some(_) { return .None }
+    if w.control(focus) is .Some(p) && ui.engine.member_wants_input(w.members, p.target.owner, ui.InputMask.of(.Text)) {
+        return .None
+    }
+    if w.staged { typing_editor_in(w, w.draft.decl, focus) } else { typing_editor_in(w, w.slab.v.decl, focus) }
+}
+@budget(max_heap_allocs: 0)
+priv fn typing_editor_in<Msg>(w: ui.Scene<Msg>, d: Decl, focus: ui.Id) -> Option<TextInputAt> {
+    let from = d.find(focus)?
+    let (best, best_near, best_last): (Option<TextInputAt>, u32, u64) = (.None, 0, 0)
+    for t in d.inputs {
+        if !t.takes_typing || (t.active & ui.IME_READ_ONLY) != 0 || t.node.to_u64() >= d.len() { continue }
+        let id = d.id[t.node.to_u64()]
+        if w.control(id) is .None || w.routing.displayed.is_occluded(id) { continue }
+        let (near, last) = (region_of_both(d, from, t.node), w.regions.last_around(d, t.node))
+        if best is .Some(_) && (near < best_near || near == best_near && last <= best_last) { continue }
+        best = .Some(t)
+        best_near = near
+        best_last = last
+    }
+    best
+}
+
+/// Whether a letter from an input method is a key of the window. In an editor only the ones that come before it are.
+fn letter_is_key<Msg>(w: ui.Scene<Msg>, key: ui.KeyIn) -> bool {
+    if typing_editor(w) is .Some(_) { return ui.bound_key_slot(w, key, ui.Mods {}) is .Some(_) }
+    ui.bound_early_key_slot(w, key, ui.Mods {}) is .Some(_)
+}
+
+/// Gives the keyboard to the editor for what is typed, if `ev` types something and nothing else has a use for it.
+fn lead_typing<Msg>(mut w: ui.Scene<Msg>, ev: ui.Input, from_text: bool) {
+    let types = match ev {
+        // Space presses a button.
+        .Key { key, mods } => {
+            let is_letter = from_text && key is .Char { .. }
+            (is_letter || clipboard_key(w, key, mods) is .Paste) && ui.bound_key_slot(w, key, mods) is .None
+        }
+        .Commit { text, .. } => !text.is_empty() && text != " "
+        .Preedit { text, .. } => !text.is_empty()
+        _ => false
+    }
+    if !types { return }
+    let t = typing_editor(w) ?? return
+    let id = if w.staged { w.draft.decl.id[t.node.to_u64()] } else { w.slab.v.decl.id[t.node.to_u64()] }
+    ask_focus(mut w, id, .Kept)
+}
+
+/// Tells an input method about the editor for what is typed, so that a letter of Japanese or an accent begins there.
+@budget(max_heap_allocs: 0)
+fn place_typing_input<Msg>(mut w: ui.Scene<Msg>) {
+    if w.slab.shown.ime_cursor.active != 0 { return }
+    let t = typing_editor(w) ?? return
+    place_input(t, w.slab.v.decl, mut w.slab.shown)
+    w.slab.shown.ime_cursor.active = ui.IME_ON | ui.IME_ELSEWHERE
+}

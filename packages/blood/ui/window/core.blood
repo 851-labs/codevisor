@@ -302,6 +302,8 @@ pub fn ShellCore.host_handle(c: ui.engine.ShellCore) -> u64 { c.handle }
 pub fn ShellCore.encode(mut c: ui.engine.ShellCore, decl: ui.engine.Decl, shown: ui.engine.Shown, kind: ui.engine.FrameKind) {
     c.cancel_ime = c.cancel_ime || shown.cancel_ime
     let cursor = shown.ime_cursor
+    // Elsewhere an input method gets Space too, and then a button doesn't.
+    if (cursor.active & ui.IME_ELSEWHERE) != 0 && std.os.target() != .MacOs { cursor = ui.ImeCursor.inactive() }
     if shown.holds_keys { cursor.active = cursor.active | ui.IME_HOLDS_KEYS }
     if c.ime_cursor != cursor {
         c.ime_cursor = cursor
