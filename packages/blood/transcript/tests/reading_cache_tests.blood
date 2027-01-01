@@ -4,8 +4,10 @@ test "a long scroll retains a bounded number of parsed replies and still copies 
     let s = State {}
     for i in 0..5000 { s.push(Row.reply("Part **$i**")) }
     s.prepare_at_end()
-    for i in 0..251 { s.scroll_to_share(i.to_f32() / 250.0, 700.0) }
-    assert s.rows.count({ r => r.doc is .Some(_) }) <= 60
+    for i in 0..251 {
+        s.scroll_to_share(i.to_f32() / 250.0, 700.0)
+        if i % 25 == 0 { assert s.rows.count({ r => r.doc is .Some(_) }) <= 42 }
+    }
     assert s.rows[100].doc is .None
     s.select_all()
     let text = s.selected_text()
