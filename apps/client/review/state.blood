@@ -9,11 +9,15 @@ namespace client.review
 struct Comment { at: Anchor, body: str }
 enum Load {
     Waiting, Loading(client.workspaces.Wait), Offline(str)
+    MissingBranch, NoTurn, NoRepository
     Ready(Vec<client.workspaces.Change>, client.workspaces.Coverage), Unavailable(str)
 }
 
 pub struct State {
     priv load: Load = .Waiting
+    priv branches: Branches = .Closed
+    priv branch_field: ui.Id = ui.Id.none()
+    priv base: Option<str> = .None
     priv mode: client.workspaces.Compare = .Branch
     priv layout: Layout = .Unified
     priv rows: kit.list.Rows = kit.list.Rows.new(kit.list.RowsOptions {})
@@ -30,6 +34,7 @@ pub struct State {
     priv left: f32 = 0.0
 }
 pub enum Msg {
+    Branches, Checking(core.RequestId), BranchField(ui.Id), FilterBranches(str), BranchRow(kit.list.Msg), CloseBranches
     Started(core.RequestId), Slow(core.RequestId), Event(client.workspaces.ReviewEvent)
     Compare(client.workspaces.Compare), Switch, Rows(kit.list.RowsMsg), Next, Previous, Viewed
     Scope, Files, Jump(u64), Toggle(u64), Mark(u64), Tip(kit.TooltipMsg)
@@ -37,7 +42,9 @@ pub enum Msg {
 }
 pub fn State.surface_id(s: State) -> ui.Id { s.rows.focus_id() }
 pub fn State.new() -> State { State {} }
-pub fn State.accepts(s: State, id: core.RequestId) -> bool { s.load is .Loading(w) && w.id() == id }
+pub fn State.accepts(s: State, id: core.RequestId) -> bool {
+    s.load is .Loading(w) && w.id() == id || s.branches.accepts(id)
+}
 pub fn State.request(s: State) -> Option<client.workspaces.Compare> {
     if s.load is .Waiting { .Some(s.mode) } else { .None }
 }
@@ -97,12 +104,33 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     match move m {
         .Note(id) => s.note = id
         .Tip(m) => s.tips.on(move m, mut cmds) { move t => .Tip(move t) }
+        .Branches => {
+            s.branch_field = ui.Id.none()
+            s.branches = .Requested
+        }
+        .Checking(id) => if s.branches is .Requested {
+            s.branches = .Reading(.Quiet(id))
+            cmds.after(std.time.millis(100), .Slow(id))
+        }
+        .BranchField(id) => if s.branches is .Open { .. } {
+            s.branch_field = id
+            cmds.focus(id)
+        }
+        .FilterBranches(query) => s.filter_branches(query)
+        .BranchRow(m) => s.branch_key(move m, mut cmds)
+        .CloseBranches => {
+            s.branches = .Closed
+            cmds.focus(s.rows.focus_id())
+        }
+        .Event(.Branches(id, answer)) => if s.branches.accepts(id) { s.show_branches(move answer) }
         .Scope => {
             let menu = ui.Menu.new<Msg>()
             for mode in client.workspaces.Compare.values() {
                 menu.item(title(mode), .Compare(mode))
                 menu.checked(s.mode == mode)
             }
+            menu.line()
+            menu.item("Choose Branch…", .Branches)
             cmds.pop_up(move menu)
         }
         .Files => if s.load is .Ready(files, _) {
@@ -127,9 +155,12 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.load = .Loading(.Quiet(id))
             cmds.after(std.time.millis(100), .Slow(id))
         }
-        .Slow(id) => if s.load is .Loading(w) { s.load = .Loading(w.reveal(id)) }
+        .Slow(id) => {
+            if s.load is .Loading(w) { s.load = .Loading(w.reveal(id)) }
+            if s.branches is .Reading(w) { s.branches = .Reading(w.reveal(id)) }
+        }
         .Event(.Loaded(id, answer)) => {
-            if !s.accepts(id) { return }
+            if !(s.load is .Loading(wait) && wait.id() == id) { return }
             let diff = match move answer {
                 .Ok(value) => value
                 .Err(e) => {
@@ -140,18 +171,20 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             s.revealed = []
             let coverage: client.workspaces.Coverage = if diff is .Partial(_) { .Limited } else { .Complete }
+            if diff is .Against(branch, _, amount) {
+                s.base = .Some(branch.clone())
+                coverage = amount
+            }
             s.load = match move diff {
-                .Files(files) | .Partial(files) => {
+                .Files(files) | .Partial(files) | .Against(_, files, _) => {
                     s.viewed.retain { r => files.any({ f => f.path == r.path && f.fingerprint == r.fingerprint }) }
                     .Ready(files, coverage)
                 }
-                .NoRepository => .Unavailable("No Git repository")
-                .MissingBranch => .Unavailable("Branch unavailable")
-                .NoTurn => .Unavailable("No agent turns yet")
+                .NoRepository => .NoRepository, .MissingBranch => .MissingBranch, .NoTurn => .NoTurn
             }
             s.index()
         }
-        .Compare(mode) => { s.mode = mode; s.load = .Waiting; s.index() }
+        .Compare(mode) => { s.branches = .Closed; s.mode = mode; s.load = .Waiting; s.index() }
         .Switch => {
             let file = if row < s.rows.count() { s.block(row).file } else { 0 }
             s.layout = if s.layout is .Split { .Unified } else { .Split }
@@ -202,5 +235,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
 }
 
 pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
+    if s.branches is .Offline(_) || why is .Missed && !(s.branches is .Closed) {
+        s.branches = .Requested
+        s.branch_field = ui.Id.none()
+    }
     if why is .Missed || s.load is .Offline(_) { s.load = .Waiting; s.index() }
 }

@@ -9,7 +9,7 @@ pub fn State.draw(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Pal
     v.scope(tab.id.text, { (move m: Msg) -> Msg => m }) { mut v =>
         kit.dock.panes(mut v, "panes", tab.panes, look, p, { (move m: kit.dock.Msg) -> Msg => .Panes(m) }, {
             (id: kit.dock.PaneId) -> str => tab.title_of(id)
-        }) { mut v, move one => tab.draw_leaf(one, several, s, keys, p, mut v) }
+        }) { mut v, move one => tab.draw_leaf(one, s.review_bar(size.w), several, s, keys, p, mut v) }
         tab.panes.draw_edge_preview(mut v, "panes", s.drag, look, p) { move to => .Drop(to) }
     }
     s.draw_cards(keys, size, p, mut v)
@@ -19,7 +19,8 @@ fn Tab.title_of(t: Tab, id: kit.dock.PaneId) -> str {
     ""
 }
 fn Tab.draw_leaf(
-    t: Tab, one: kit.dock.PaneView, several: bool, s: State
+    t: Tab, one: kit.dock.PaneView, placement: client.workspaces.ReviewBar, several: bool
+    s: State
     keys: kit.commands.Keymap, p: kit.Palette, mut v: ui.View<Msg>
 ) {
     let leaf = t.leaves[t.leaves.find_index({ l => l.pane == one.pane }) ?? return]
@@ -32,7 +33,7 @@ fn Tab.draw_leaf(
                 tab: t.id.text.clone(), pane, msg: move m
             } }) { mut v =>
                 let size = ui.Size { w: one.final_size.w, h: std.num.max(1.0, one.final_size.h - top) }
-                leaf.content.draw(leaf.title, keys, size, p, mut v, bar)
+                leaf.content.draw(leaf.title, keys, size, p, mut v, bar, placement)
             }
             if several && !one.is_focused {
                 let tint = ui.Style { bg: .Some(p.window_background.with_alpha(0.3)), blocks_input: false }
@@ -85,4 +86,19 @@ fn Tab.draw_header(
             )
         }
     }
+}
+
+/// Keep controls beside their diff in a split, floating card or narrow window.
+pub fn State.review_bar(s: State, width: f32) -> client.workspaces.ReviewBar {
+    let t = s.tabs[s.selected]
+    if width < 680.0 || t.leaves.len() != 1 || t.panes.tree.docked_count() != 1 { return .Pane }
+    if t.leaves[0].content is .Review(_) { .Window } else { .Pane }
+}
+pub fn State.review_controls(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let t = s.tabs[s.selected]
+    let leaf = t.leaves[0]
+    let pane = leaf.pane
+    v.scope("part", { (move m: client.contents.Msg) -> Msg => .Content {
+        tab: t.id.text.clone(), pane, msg: move m
+    } }) { mut v => leaf.content.review_controls(keys, size, p, mut v) }
 }

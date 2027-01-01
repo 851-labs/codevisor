@@ -1,17 +1,26 @@
 namespace client.samples
 
 priv enum ReviewQuestion {
-    Loaded(core.RequestId, client.workspaces.Compare)
+    Branches(core.RequestId)
+    Loaded(core.RequestId, client.workspaces.Compare, Option<str>)
 }
 priv struct ReviewQueue { serial: u64 = 0, pending: Vec<ReviewQuestion> = [] }
 pub layer Review: client.workspaces.Review {
     let queue: std.sync.Mutex<ReviewQueue> = std.sync.Mutex.new(ReviewQueue {})
-    fn diff(machine: client.workspaces.MachineId, root: Option<str>,
-        mode: client.workspaces.Compare) -> core.RequestId {
+    fn branches(machine: client.workspaces.MachineId, root: Option<str>) -> core.RequestId {
         queue.with { mut q =>
             q.serial += 1
             let request = core.RequestId.new(q.serial)
-            q.pending.push(.Loaded(request, mode))
+            q.pending.push(.Branches(request))
+            request
+        }
+    }
+    fn diff(machine: client.workspaces.MachineId, root: Option<str>,
+        mode: client.workspaces.Compare, base: Option<str>) -> core.RequestId {
+        queue.with { mut q =>
+            q.serial += 1
+            let request = core.RequestId.new(q.serial)
+            q.pending.push(.Loaded(request, mode, base.clone()))
             request
         }
     }
@@ -20,7 +29,23 @@ pub layer Review: client.workspaces.Review {
         let out: Vec<client.workspaces.ReviewEvent> = []
         for question in move pending {
             match move question {
-                .Loaded(id, mode) => out.push(.Loaded(id, .Ok(sample_diff(mode))))
+                .Branches(id) => out.push(.Branches(id, .Ok(api.GitRefs {
+                    current_branch: .Some("picker"), default_base: .Some("main")
+                    branches: [
+                        api.GitRefBranch { name: "main", remote: false }
+                        api.GitRefBranch { name: "picker", remote: false }
+                        api.GitRefBranch { name: "origin/main", remote: true }
+                    ]
+                })))
+                .Loaded(id, mode, base) => {
+                    let diff = match move sample_diff(mode) {
+                        .Files(files) if mode is .Branch => client.workspaces.Diff.Against(
+                            base ?? "main", move files, .Complete
+                        )
+                        other => move other
+                    }
+                    out.push(.Loaded(id, .Ok(move diff)))
+                }
             }
         }
         out

@@ -1,7 +1,8 @@
 namespace client.review
 
-const HEADER_HEIGHT: f32 = 40.0
-const ROW_HEIGHT: f32 = kit.cells.CODE_LINE_HEIGHT
+const HEADER_HEIGHT: f32 = 32.0
+const ROW_HEIGHT: f32 = 14.0
+const COMMENT_HEIGHT: f32 = HEADER_HEIGHT - ROW_HEIGHT
 @derive(Copy) struct Counts { added: u64 = 0, removed: u64 = 0 }
 struct File {
     start: u64, folder: str, name: str, counts: Counts, digits: u64

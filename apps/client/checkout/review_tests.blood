@@ -1,0 +1,11 @@
+namespace client.checkout
+
+test "the chosen remote base is encoded once and kept out of other comparisons" {
+    let base = "origin/ship#one"
+    let path = compare("/project", .Branch, .Some(base.clone())).path
+    assert path.ends_with("&base=${api.segment(base)}")
+    for scope in client.workspaces.Compare.values() {
+        if scope is .Branch { continue }
+        assert !compare("/project", scope, .Some(base.clone())).path.contains("base=")
+    }
+}
