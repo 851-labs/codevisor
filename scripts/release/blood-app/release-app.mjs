@@ -6,6 +6,7 @@ import { bundleApp, clientLibraries } from "./bundle.mjs"
 import { checkRelease } from "./check.mjs"
 import { IDENTITY } from "./identity.mjs"
 import { signApp } from "./sign.mjs"
+import { BROWSER_KEY_LIBRARY, loadAtStart } from "./start-library.mjs"
 
 const repo = join(import.meta.dirname, "../../..")
 const SERVER = "darwin-arm64"
@@ -40,6 +41,7 @@ export function releaseApp({ folder, client, server, version, build }) {
 export function embedBrowser(folder, identifier) {
   const script = join(repo, "packages/blood/scripts/browser/pages.sh")
   run(process.execPath, [join(repo, "scripts/heavy.mjs"), "sh", script, folder, identifier])
+  loadAtStart(join(folder, "Contents/MacOS", IDENTITY.name), BROWSER_KEY_LIBRARY)
 }
 
 function refuseSecondCodevisor() {

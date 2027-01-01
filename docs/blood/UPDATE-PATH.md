@@ -139,6 +139,17 @@ The rehearsal shows that these things survive, because nothing touches them. The
 | The open tabs                                            | Splits come across. Taking over the tabs is next, now that the client writes the same storage                           | 6    | Layout                                            |
 | Drafts                                                   | The draft of a new chat comes across. Those of other chats are tried in tests only                                      | 6    | Composer                                          |
 
+### Browser profiles
+
+The browser is the same in both apps: the same Chromium, the same helpers, one folder for each machine in `~/Library/Application Support/com.851labs.HerdMan/Chromium-v2`, named by the SHA-256 of its id. Nothing is copied or converted. So going back needs nothing either.
+
+- **Chromium must find its key.** The cookies are encrypted with a key in the Keychain. The entry is `com.851labs.HerdMan.browser.safe-storage`, but Chromium asks for “Chromium Safe Storage”. `CodevisorBrowserStorage.dylib` turns the question around, and macOS lets a library do that only if it is loaded when the program starts. The Swift app is linked against it. `release-app.mjs` adds it to the Blood client, and `check.mjs` refuses an app without it.
+- **Without that library everything is lost.** Chromium makes a key of its own, can't read the cookies and deletes them from the folder. Going back doesn't bring them back.
+- **The folder and the key change together.** Until the client takes over the real profiles it uses a folder of its own and a made-up Keychain. Those two end in one commit, never one without the other.
+- **Chromium doesn't get newer while the way back is open**, because an older one may refuse the profile of a newer one. That also holds from one Blood version to the next. An update that brings a newer Chromium needs a copy of the profiles first. The guard doesn't make one yet.
+
+Tried with signed apps and a made-up site, which set one cookie with an end and one for the session: both were there in Blood without a question from macOS. Blood added two, was closed and opened again, and the Swift app then had all four. Not tried: several machines, and a Mac that also has the real Chromium.
+
 ## The way back
 
 **What is kept**, in `~/.codevisor/update`:
