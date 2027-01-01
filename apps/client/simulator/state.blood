@@ -80,6 +80,22 @@ fn State.populate(mut s: State) {
     }
 }
 
+/// Drop stale work before the host changes. A new list validates the saved device on return.
+pub fn State.host(mut s: State, reason: Option<client.simulators.Unavailable>) {
+    if reason is .Some(why) {
+        if s.manager.catalog is .Unavailable(old) && old == why { return }
+        s.pending.clear()
+        s.outgoing.clear()
+        let release = s.detach()
+        s.outgoing.append_move(move release)
+        s.shot = .Idle
+        s.refresh = .Paused
+        s.pending.push(.Block(why))
+    } else if s.manager.catalog is .Unavailable(_) {
+        s.pending.push(.Show)
+    }
+}
+
 pub fn State.take_inputs(mut s: State) -> Vec<Delivery> { std.mem.take(mut s.outgoing) }
 
 fn State.advance(mut s: State, replies: [client.simulators.Event]) -> bool needs { client.simulators.Simulators } {
@@ -116,6 +132,7 @@ fn State.advance(mut s: State, replies: [client.simulators.Event]) -> bool needs
 }
 
 pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
+    if s.manager.catalog is .Unavailable(_) { return }
     match move msg {
         .Screenshot(id) => s.choose_path(id, mut c)
         .Chosen => s.chosen(c.paths())

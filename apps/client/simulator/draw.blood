@@ -15,6 +15,16 @@ pub fn State.draw_pane(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<M
         let button = kit.Button {}
         let primary = kit.Button { role: .Primary, size: .Large }
         match s.manager.catalog {
+            .Unavailable(reason) => {
+                if reason is .Offline {
+                    v.text("title", "Machine Offline", title)
+                    v.text("reason", "Simulator will reconnect when the machine is online.", note)
+                } else {
+                    v.text("title", "Simulators Unavailable", title)
+                    v.text("reason", "This machine does not support simulators.", note)
+                }
+                return
+            }
             .Closed => return
             .Loading(_) => { kit.spinner(mut v, "loading", "Loading simulators", 18.0, p); return }
             .Failed(why) => {

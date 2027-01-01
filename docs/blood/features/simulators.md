@@ -13,7 +13,7 @@ A check stays open until it works on a real Mac and the matching view has been c
 - [ ] (S) Save the selected device’s picture as a PNG with the camera or ⌘S, or cancel the save panel without creating a file. waits for client-mac-2
 - [ ] (M) Start, shut down or restart a device, see progress and get a fresh picture when it is ready. Notice power changes made elsewhere. waits for client-mac-2
 - [ ] (M) See the same live device in two panes. Hiding or closing one should release held keys and touches without stopping the other. Switching to a stopped device should clear the old picture. waits for client-mac-2
-- [ ] (M) Recover when the Mac goes offline or a running device cannot be shown. Release held input, keep unavailable actions disabled and let me try again.
+- [ ] (M) Recover when the Mac goes offline or a running device cannot be shown. Release held input, keep unavailable actions disabled and let me try again. waits for client-mac-2
 - [ ] (L) See the actual device bezel, screen cutouts and corners at any pane size. Press and hold the side buttons in their correct positions.
 - [ ] (M) Open Manage Simulators from the picker and add, rename or delete another device without leaving the one I am using.
 - [ ] (M) On a Mac with no devices, add the first simulator with a name, model and compatible OS. See progress and a useful error if creation or renaming fails. waits for client-mac-2
@@ -27,6 +27,7 @@ A check stays open until it works on a real Mac and the matching view has been c
 - [ ] (S) Drive Apple TV with Back, TV, ⇧⌘H and Play/Pause, without phone keyboard or rotation commands. waits for client-mac-2
 - [ ] (S) Scroll the Apple Watch Digital Crown with a mouse wheel or trackpad. waits for client-mac-2
 - [ ] (L) Change posture on a folding device, see the cover and inner screens fold into place and interact with the active face.
+- [ ] (L) View a simulator on a Mac running Blood without needing the Swift app open. waits for client-desktops
 
 ## Manage and drive
 
@@ -43,7 +44,7 @@ Pane preferences retain device UDID and schema version. Host owns installed devi
 
 ## Testing a real stream
 
-Use a disposable simulator on a development Mac with Xcode. Start the Swift Codevisor app with an isolated development server and its own data directory. Its `ComputerUseBridge.start()` enables `NativeScreenSharingBridge`, which creates a `SimulatorStreamHost` for the first simulator target. A standalone server can list devices without that bridge.
+Use a disposable simulator on a development Mac with Xcode. Start the Swift Codevisor app with an isolated development server and its own data directory. Its `ComputerUseBridge.start()` enables `NativeScreenSharingBridge`, which creates a `SimulatorStreamHost` for the first simulator target. A standalone server can list devices without that bridge. The Blood host currently answers simulator streams with “Screen Sharing host is stopped.” A workspace pane drops held input when its machine goes offline and checks the saved device again on reconnect.
 
 Set `DATA` to that server’s data directory and run `./b client --server-data "$DATA" --cache build/sim-cache --simulator`. Choose the booted device. The client passes the bare device UUID to `run_simulator`. It opens `simulator:<UUID>` and carries state and input on channel 8.
 
