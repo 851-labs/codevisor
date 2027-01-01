@@ -94,6 +94,8 @@ pub struct DevTools {
     priv film: dev_tools.film.Film = .Off
     /// When the app was told to stop.
     priv stop_requested_ns: u64 = 0
+    /// A tool quits the app, so nobody is there to answer whether they are sure.
+    pub is_ending: bool = false
 }
 pub fn DevTools.new() -> DevTools { DevTools { numbers: dev_tools.tree.ControlNumbers.new() } }
 
@@ -192,6 +194,11 @@ pub fn resize_window(sh: ui.Window, size: ui.Size) needs { ui.WindowHost } {
     let host = sh.host_handle()
     ui.WindowHost.set_logical_size(host, size.w.to_u32(), size.h.to_u32())
     post(host, ui.engine.EV_RESIZE, 0, (size.w * 16.0).to_i32(), (size.h * 16.0).to_i32())
+}
+/// Quits the app when a tool is done with it.
+pub fn DevTools.end_run(mut k: DevTools, sh: ui.Window) needs { ui.WindowHost } {
+    k.is_ending = true
+    let _ = sh.post_event(ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
 }
 pub fn DevTools.is_picture_done(k: DevTools) -> bool { k.next_step >= k.steps.len() }
 
@@ -455,7 +462,7 @@ priv fn run_due_steps<Msg>(mut k: DevTools, mut sh: ui.Window, mut w: ui.Scene<M
                 posted = true
             }
             .Quit => {
-                let _ = sh.post_event(ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+                k.end_run(sh)
                 posted = true
             }
         }
@@ -501,8 +508,8 @@ priv fn measure_idle(mut k: DevTools, sh: ui.Window) -> u64 needs { ui.WindowHos
         k.log, idle
     )
     print(json)
-    let _ = sh.post_event(ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
     k.bench = ""
+    k.end_run(sh)
     0
 }
 
@@ -659,7 +666,7 @@ priv fn DevTools.answer_requests<Msg>(mut k: DevTools, mut sh: ui.Window, w: ui.
     if asked is .Stop || steps.any({ s => s.action is .Quit }) {
         dev_tools.drive.send_text("")
         k.stop_requested_ns = now
-        let _ = sh.post_event(ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+        k.end_run(sh)
         return
     }
     // What the last step does is done once everything rests again.
@@ -710,7 +717,7 @@ priv fn run_tools<Msg>(mut k: DevTools, mut sh: ui.Window, mut w: ui.Scene<Msg>,
         // It is looked for again in the next turn.
         if !k.should_reload && (std.sys.Fs.exists("${k.hot_folder}/${k.next_image}.dylib") ?? false) {
             k.should_reload = true
-            let _ = sh.post_event(ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+            k.end_run(sh)
         }
     }
     if k.pictures.is_on {

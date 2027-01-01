@@ -25,17 +25,20 @@ Run them from the root of the repository. They wait in the repository's queue fo
 
 ## Where things are
 
-| Folder                                       | What it is                                                                       |
-| -------------------------------------------- | -------------------------------------------------------------------------------- |
-| `main.blood`, `args.blood`, `pictures.blood` | The program: its layers, its options, the pictures to compare                    |
-| `window`                                     | The window: joins the parts, the toolbar, the commands with their keys and menus |
-| `pages`                                      | An open workspace: its tabs, and the panes of each                               |
-| `contents`                                   | What can be in a pane. One case for each kind of tab                             |
-| `new_tab`, `sidebar`, `inspector`, `panes`   | What a person sees and would name                                                |
-| `workspaces`                                 | The words for machines, workspaces and tabs                                      |
-| `icons`                                      | Every icon, by what it means                                                     |
-| `calls`                                      | A feature's questions to the machines, and the answers                           |
-| `samples`                                    | The made-up world for tests, pictures and speed                                  |
+| Folder                                       | What it is                                                                            |
+| -------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `main.blood`, `args.blood`, `pictures.blood` | The program: its layers, its options, the pictures to compare                         |
+| `window`                                     | The window: joins the parts, the toolbar, the commands with their keys and menus      |
+| `pages`                                      | An open workspace: its tabs, and the panes of each                                    |
+| `contents`                                   | What can be in a pane. One case for each kind of tab                                  |
+| `new_tab`, `sidebar`, `inspector`, `panes`   | What a person sees and would name                                                     |
+| `workspaces`                                 | The words for machines, workspaces and tabs                                           |
+| `settings`                                   | The settings: the list, the search and the way back. `rows` is what a page is made of |
+| `settings/pages`                             | What is on each page of them, and what its controls do                                |
+| `preferences`, `device`                      | What a person chose and where it is stored, and what this computer allows             |
+| `icons`                                      | Every icon, by what it means                                                          |
+| `calls`                                      | A feature's questions to the machines, and the answers                                |
+| `samples`                                    | The made-up world for tests, pictures and speed                                       |
 
 What the server could use too, or a second program, goes to `packages/blood`. Its `README.md` says how.
 
@@ -49,6 +52,9 @@ What the server could use too, or a second program, goes to `packages/blood`. It
    | A kind of tab, such as a terminal           | A case in `State`, `Msg` and `State.new` of `contents/state.blood`, and in `TabContent` of `workspaces`         |
    | A section of the inspector                  | A case of `Section` in `inspector`                                                                              |
    | A command, with its key and menu item       | A line in `Command` and `for_kit` in `window/commands.blood`. The menu bar, the palette and the tooltips follow |
+   | A setting                                   | A case of `Setting` in `preferences`, with its place, and a row on a page in `settings/pages`                   |
+   | A page of the settings                      | A case of `Place` in `settings/places`, its icon, and a function that makes its rows                            |
+   | A link to a setting                         | `window.Msg.OpenSettings(Link.to(.General, "menu-bar-mode"))`                                                   |
    | An icon                                     | A case of `Icon` in `icons/icons.blood`                                                                         |
    | A sheet, or something over the whole window | A field in `window.State`, its message, and a line at the end of `draw`                                         |
    | An option of the command line               | `args.blood`                                                                                                    |

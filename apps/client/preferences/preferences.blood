@@ -1,0 +1,145 @@
+/// The settings as they are now. What a person chooses counts at once, and is then saved. If that fails, the old value
+/// counts again, as it would after the next start, and the settings say so.
+namespace client.preferences
+
+pub struct Preferences {
+    /// Only those that aren't as they were at first, or were changed since the app started.
+    priv entries: Vec<Entry> = []
+    /// Counts the saves.
+    priv last_id: u64 = 0
+}
+priv struct Entry { setting: Setting, value: Value, save: Save }
+/// How far a choice is.
+@derive(Eq) pub enum Save {
+    Saved
+    /// The store has to be asked. `before` is what counts again if it fails.
+    Saving { id: core.RequestId, before: Value }
+    Failed { wanted: Value, reason: str }
+}
+pub enum Update {
+    /// What is stored. A setting that isn't there is as it was at first.
+    Loaded(Vec<(Setting, Value)>)
+    /// Another machine of the account, or another window, chose this.
+    Changed(Setting, Value)
+    Saved(core.RequestId), Failed(core.RequestId, str)
+}
+/// Where the settings are kept.
+pub service Store {
+    /// What is new since the last call, except for saves.
+    fn take_changes() -> Vec<Update>
+    /// Saves it if `id` is new, and says how far it is. The caller asks again with the same `id` until it is over.
+    fn save(id: core.RequestId, setting: Setting, value: Value) -> Answer
+}
+@derive(Eq, Show) pub enum Answer { Pending, Saved, Failed(str) }
+
+pub fn Preferences.new() -> Preferences { Preferences {} }
+
+pub fn Preferences.value(p: Preferences, setting: Setting) -> Value {
+    if p.entry(setting) is .Some(i) { p.entries[i].value.clone() } else { setting.default_value() }
+}
+pub fn Preferences.is_on(p: Preferences, setting: Setting) -> bool { p.value(setting) == .On(true) }
+pub fn Preferences.text(p: Preferences, setting: Setting) -> str {
+    match p.value(setting) { .Text(text) => text, .On(_) => "" }
+}
+pub fn Preferences.save_of(p: Preferences, setting: Setting) -> Save {
+    if p.entry(setting) is .Some(i) { p.entries[i].save.clone() } else { .Saved }
+}
+/// The person chose this.
+pub fn Preferences.choose(mut p: Preferences, setting: Setting, move value: Value) {
+    let before = p.value(setting)
+    match p.save_of(setting) {
+        // What wasn't saved yet was never stored.
+        .Saving { before: stored, .. } => before = stored
+        .Saved | .Failed { .. } => if before == value {
+            p.put(setting, move value, .Saved)
+            return
+        }
+    }
+    p.last_id += 1
+    p.put(setting, move value, .Saving { id: core.RequestId.new(p.last_id), before })
+}
+/// Tries once more what failed.
+pub fn Preferences.retry(mut p: Preferences, setting: Setting) {
+    if p.save_of(setting) is .Failed { wanted, .. } { p.choose(setting, wanted.clone()) }
+}
+pub fn Preferences.on(mut p: Preferences, move u: Update) {
+    match move u {
+        .Loaded(all) => for (setting, value) in move all { p.receive(setting, move value) }
+        .Changed(setting, value) => p.receive(setting, move value)
+        .Saved(id) => if p.saving(id) is .Some(i) { p.entries[i].save = .Saved }
+        .Failed(id, reason) => if p.saving(id) is .Some(i) {
+            let .Saving { before, .. } = p.entries[i].save else { return }
+            let before = before.clone()
+            let wanted = std.mem.replace(mut p.entries[i].value, before)
+            p.entries[i].save = .Failed { wanted, reason }
+        }
+    }
+}
+/// What the store has to be asked or has to tell. Call it once a turn, and give each to `on`.
+pub fn Preferences.take_updates(p: Preferences) -> Vec<Update> needs { Store } {
+    let out = Store.take_changes()
+    for e in p.entries {
+        let .Saving { id, .. } = e.save else { continue }
+        match Store.save(id, e.setting, e.value) {
+            .Pending => {}, .Saved => out.push(.Saved(id)), .Failed(reason) => out.push(.Failed(id, reason))
+        }
+    }
+    out
+}
+
+/// What the person is choosing now counts more than what comes in.
+priv fn Preferences.receive(mut p: Preferences, setting: Setting, move value: Value) {
+    if p.save_of(setting) is .Saving { .. } { return }
+    p.put(setting, move value, .Saved)
+}
+priv fn Preferences.entry(p: Preferences, setting: Setting) -> Option<u64> {
+    p.entries.find_index({ e => e.setting == setting })
+}
+priv fn Preferences.saving(p: Preferences, id: core.RequestId) -> Option<u64> {
+    p.entries.find_index({ e => e.save is .Saving { id: one, .. } && one == id })
+}
+priv fn Preferences.put(mut p: Preferences, setting: Setting, move value: Value, move save: Save) {
+    p.entries.retain { e => e.setting != setting }
+    p.entries.push(Entry { setting, value, save })
+}
+
+/// Saves everything but the look, whose disk is full, and is slow with the sounds.
+priv layer TestStore: Store {
+    fn take_changes() -> Vec<Update> { [] }
+    fn save(id: core.RequestId, setting: Setting, value: Value) -> Answer {
+        if setting is .Appearance { return .Failed("The disk is full.") }
+        if setting is .Sounds { .Pending } else { .Saved }
+    }
+}
+priv fn run_turn(mut p: Preferences) {
+    let all = provide { TestStore } { p.take_updates() }
+    for u in move all { p.on(move u) }
+}
+test "a choice counts at once, and is saved after it" {
+    let p = Preferences.new()
+    assert p.is_on(.AskBeforeQuitting)
+    p.choose(.AskBeforeQuitting, .On(false))
+    assert !p.is_on(.AskBeforeQuitting) && p.save_of(.AskBeforeQuitting) is .Saving { .. }
+    run_turn(mut p)
+    assert !p.is_on(.AskBeforeQuitting) && p.save_of(.AskBeforeQuitting) == .Saved
+}
+test "one that can't be saved goes back, says why, and can be tried again" {
+    let p = Preferences.new()
+    p.choose(.Appearance, .Text(DARK_LOOK))
+    run_turn(mut p)
+    assert p.text(.Appearance) == SYSTEM_LOOK
+    assert p.save_of(.Appearance) == .Failed { wanted: .Text(DARK_LOOK), reason: "The disk is full." }
+    p.retry(.Appearance)
+    assert p.text(.Appearance) == DARK_LOOK && p.save_of(.Appearance) is .Saving { .. }
+}
+test "of two quick choices the last one counts, and what comes in doesn't change it" {
+    let p = Preferences.new()
+    p.choose(.Sounds, .On(false))
+    let .Saving { id: first, .. } = p.save_of(.Sounds) else { return assert false }
+    p.choose(.Sounds, .On(true))
+    p.on(.Failed(first, "Too late."))
+    p.on(.Changed(.Sounds, .On(false)))
+    assert p.is_on(.Sounds)
+    let .Saving { before, .. } = p.save_of(.Sounds) else { return assert false }
+    assert before == .On(true)
+}

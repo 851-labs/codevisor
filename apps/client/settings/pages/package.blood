@@ -1,0 +1,11 @@
+/// Part: what is on each page of the settings, and what its controls do.
+Package {
+    name: "client.settings.pages"
+    caps: []
+    deps: [
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+        Dep { name: "client.device" }, Dep { name: "client.preferences" }
+        Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.settings.places" }
+        Dep { name: "client.settings.rows", allow_ffi: true }
+    ]
+}

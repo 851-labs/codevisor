@@ -1,0 +1,12 @@
+/// Composition: the settings: the list of pages with the search over it, one page, and the way back.
+Package {
+    name: "client.settings"
+    caps: []
+    deps: [
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+        Dep { name: "client.device" }, Dep { name: "client.preferences" }
+        Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.settings.form", allow_ffi: true }
+        Dep { name: "client.settings.pages", allow_ffi: true }, Dep { name: "client.settings.places" }
+        Dep { name: "client.settings.rows", allow_ffi: true }
+    ]
+}

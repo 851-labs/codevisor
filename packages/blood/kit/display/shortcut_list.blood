@@ -17,6 +17,12 @@ pub struct ShortcutListState {
     priv slots: Vec<ShortcutSlots> = []
 }
 pub fn ShortcutListState.new() -> ShortcutListState { ShortcutListState {} }
+/// A field waits for keys, so that they do nothing else.
+pub fn ShortcutListState.is_recording(s: ShortcutListState) -> bool { s.recorder.is_recording() }
+/// Where the fields of the action `row` with `n` shortcuts take the keyboard. `at` is the control itself.
+pub fn ShortcutListState.field_ids(s: ShortcutListState, at: ui.Id, row: str, n: u64) -> Vec<ui.Id> {
+    [slot_id(at.child("list"), slot) for slot in s.ids(row, std.num.max(n, 1))]
+}
 /// Names for the fields of an action that stay with their shortcuts, so that those below one that goes move up.
 priv struct ShortcutSlots { row: str, ids: Vec<u64> }
 

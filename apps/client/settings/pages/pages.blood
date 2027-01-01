@@ -1,0 +1,152 @@
+/// A page is a function from what is known to rows, so it has no state of its own. A new page is a case of `Place`,
+/// a line in `page`, and a file with its rows. The search, the links and the keyboard come with the rows.
+namespace client.settings.pages
+
+/// What the pages show. The window owns all of it.
+pub struct Known {
+    pub preferences: view client.preferences.Preferences
+    pub device: view client.device.Device
+    pub keymap: view kit.commands.Keymap
+    /// The commands by the menu they are in.
+    pub commands: view Vec<CommandGroup>
+}
+pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command> }
+
+/// What the controls do.
+@derive(Eq) pub enum Msg {
+    /// Changes a setting to what the control gave.
+    Choose(client.preferences.Setting)
+    Retry(client.preferences.Setting)
+    Begin(client.device.Task)
+    SetOpenAtLogin
+    /// Asks first, because it can't be taken back or starts the app again.
+    Ask(Question), Confirm(Question)
+    AskForSound, AddChosenSound
+    Go(client.settings.places.Link)
+    /// The keys of a command, by its id.
+    SetKeys(str)
+}
+@derive(Copy, Eq) pub enum Question { TurnMenuBarModeOn, TurnMenuBarModeOff, DeleteAppData, ResetAllKeys }
+/// For the window.
+@derive(Eq) pub enum Out {
+    Choose(client.preferences.Setting, client.preferences.Value)
+    Retry(client.preferences.Setting)
+    Begin(client.device.Task)
+    Go(client.settings.places.Link)
+    SetKeys(str, Vec<kit.Shortcut>)
+    /// Of this command, or of all.
+    ResetKeys(Option<str>)
+}
+
+pub fn page(place: client.settings.places.Place, known: Known) -> client.settings.rows.Page<Msg> {
+    match place {
+        .General => general(known), .Appearance => appearance(known), .Notifications => notifications(known)
+        .Shortcuts => shortcuts(known), .Developer => developer(known)
+    }
+}
+
+pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
+    match move m {
+        .Choose(setting) => return chosen(setting, given)
+        .Retry(setting) => return [.Retry(setting)]
+        .Begin(task) => return [.Begin(task)]
+        .SetOpenAtLogin => return [.Begin(.OpenAtLogin(given.is_on()))]
+        .Ask(question) => question.ask(mut cmds)
+        .Confirm(question) => return question.confirmed()
+        .AskForSound => {
+            let kinds: Vec<str> = ["aif", "aiff", "caf", "wav", "mp3", "m4a"]
+            cmds.open_files(
+                ui.FilePanel { message: "Choose a sound of up to five seconds.", prompt: "Add", types: move kinds },
+                .AddChosenSound
+            )
+        }
+        .AddChosenSound => return [Out.Begin(.AddSound(path.clone())) for path in cmds.paths()]
+        .Go(link) => return [.Go(link)]
+        .SetKeys(command) => match given {
+            .Keys(keys) => return [.SetKeys(command, keys.clone())]
+            .DefaultKeys => return [.ResetKeys(.Some(command))]
+            .Press | .Switch(_) | .Choice(_) | .Text(_) => {}
+        }
+    }
+    []
+}
+
+priv fn chosen(setting: client.preferences.Setting, given: client.settings.rows.Given) -> Vec<Out> {
+    let value: client.preferences.Value = match given {
+        .Switch(on) => .On(on)
+        .Choice(text) | .Text(text) => .Text(text.clone())
+        .Press | .Keys(_) | .DefaultKeys => return []
+    }
+    // As in System Settings: whoever chooses a sound hears it.
+    let plays = setting is .FinishedSound | .QuestionSound
+    if plays { [.Begin(.PlaySound(given.text())), .Choose(setting, value)] } else { [.Choose(setting, value)] }
+}
+
+priv fn Question.ask(q: Question, mut cmds: ui.Cmds<Msg>) {
+    let computer = client.settings.rows.this_computer()
+    let (title, text, button) = match q {
+        .TurnMenuBarModeOn => (
+            "Turn on menu bar mode?",
+            "Codevisor starts again in the menu bar and sends no more notifications on $computer. Your chats go on.",
+            "Restart"
+        )
+        .TurnMenuBarModeOff => (
+            "Turn off menu bar mode?", "Codevisor starts again as an app with windows. Your chats go on.", "Restart"
+        )
+        .DeleteAppData => (
+            "Delete Codevisor’s data on $computer?",
+            "This can’t be undone. Codevisor starts again signed out, with the settings it had at first. Projects and chats stay, and so does everything on your other machines.",
+            "Delete and Restart"
+        )
+        .ResetAllKeys => (
+            "Give all commands their usual shortcuts?", "The shortcuts that you chose are forgotten.", "Reset All"
+        )
+    }
+    let alert = ui.Alert.new<Msg>(title, text)
+    alert.button(button, if q is .DeleteAppData { .Destructive } else { .Normal }, .Confirm(q))
+    alert.cancel("Cancel")
+    cmds.alert(move alert)
+}
+priv fn Question.confirmed(q: Question) -> Vec<Out> {
+    match q {
+        .TurnMenuBarModeOn => [.Choose(.MenuBarMode, .On(true)), .Begin(.RestartInMenuBar(true))]
+        .TurnMenuBarModeOff => [.Choose(.MenuBarMode, .On(false)), .Begin(.RestartInMenuBar(false))]
+        .DeleteAppData => [.Begin(.DeleteAppData)]
+        .ResetAllKeys => [.ResetKeys(.None)]
+    }
+}
+
+fn section(title: str, move rows: Vec<client.settings.rows.Row<Msg>>) -> client.settings.rows.Section<Msg> {
+    client.settings.rows.Section.new(title, move rows)
+}
+/// A row whose control does something other than change a setting.
+fn row(id: str, title: str, move control: client.settings.rows.Control<Msg>) -> client.settings.rows.Row<Msg> {
+    client.settings.rows.Row.new(id, title, move control)
+}
+fn page_of(move sections: Vec<client.settings.rows.Section<Msg>>) -> client.settings.rows.Page<Msg> {
+    client.settings.rows.Page.new(move sections)
+}
+
+/// How the save of a setting stands, for its row.
+fn Known.save_state(k: Known, setting: client.preferences.Setting) -> client.settings.rows.RowState<Msg> {
+    match k.preferences.save_of(setting) {
+        .Saved => .Ready, .Saving { .. } => .Saving
+        .Failed { reason, .. } => .Failed { reason: "This wasn’t saved. $reason", again: .Some(.Retry(setting)) }
+    }
+}
+fn Known.switch(k: Known, id: str, title: str, s: client.preferences.Setting) -> client.settings.rows.Row<Msg> {
+    client.settings.rows.Row.switch(id, title, k.preferences.is_on(s), Msg.Choose(s)).in_state(k.save_state(s))
+}
+fn Known.choice(
+    k: Known, id: str, title: str, move options: Vec<client.settings.rows.Choice>, s: client.preferences.Setting
+) -> client.settings.rows.Row<Msg> {
+    let now = k.preferences.text(s)
+    client.settings.rows.Row.choice(id, title, move options, now, Msg.Choose(s)).in_state(k.save_state(s))
+}
+/// How a task on this computer stands, for the row that begins it.
+fn Known.task_state(k: Known, task: client.device.Task) -> client.settings.rows.RowState<Msg> {
+    match k.device.progress(task) {
+        .Some(.Pending) => .Saving, .Some(.Failed(reason)) => .Failed { reason, again: .Some(.Begin(task.clone())) }
+        .Some(.Done) | .None => .Ready
+    }
+}

@@ -1,11 +1,13 @@
 /// What the services have to say. `main` asks once in each turn of the loop, and `on` gets it as messages.
 namespace client.window
 
-/// All that is new since the last turn. Each service has a line here, and none of them waits.
-pub fn State.take_news(s: State) -> Vec<Msg> needs {
+/// The services that the window hears from.
+pub bundle News = {
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
-    client.workspaces.Terminals
-} {
+    client.workspaces.Terminals, client.preferences.Store, client.device.Host
+}
+/// All that is new since the last turn. Each service has a line here, and none of them waits.
+pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
     let out: Vec<Msg> = []
     let updates = client.workspaces.MachineService.take_updates()
     if !updates.is_empty() { out.push(.Machines(move updates)) }
@@ -22,13 +24,14 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs {
         if move s.inspector.ask(space) is .Some(m) { out.push(.Inspector(move m)) }
         for m in move s.pages[i].ask(space) { out.push(.Page(space.id.clone(), move m)) }
     }
+    out.append_move(s.learned())
     out
 }
 fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.MachineUpdate>, now: u64) {
     for update in move updates {
         // Several questions between two turns are one notice, and registering comes before any.
         let asks = update is .Workspaces { machine, workspaces } && !s.known.is_connecting(machine)
-            && s.known.has_new_question(workspaces)
+            && s.known.has_new_question(workspaces) && s.chosen.preferences.is_on(.Notifications)
         if asks && s.desktop_event is .None { s.desktop_event = .Some(.Question) }
         if update is .Machines(machines) && s.shown is .Workspace(id) && s.known.workspace(id) is .Some(space) {
             if s.known.machine(space.machine) is .Some(old) && !(old.reach is .Online)

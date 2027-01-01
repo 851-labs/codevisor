@@ -1,0 +1,237 @@
+/// What a page remembers beside its rows, and what happens to it. One `State` serves all pages, one after the other.
+namespace client.settings.form
+
+pub enum Msg<M> {
+    /// A control was used.
+    Send(M, client.settings.rows.Given)
+    /// The menu of a choice, by the id of its row.
+    OpenMenu(str)
+    /// The text of a field, by its row.
+    Type(str, str), TypeLines(str, ui.AreaMsg), TypeSecret(str, kit.SecretMsg)
+    /// What was typed is saved: Return was pressed, or the keyboard is elsewhere.
+    Save(str)
+    /// What was typed is forgotten.
+    Revert(str)
+    /// A row that failed is tried once more.
+    Again(str)
+    Shortcut(str, kit.ShortcutListMsg)
+    Tooltip(kit.TooltipMsg)
+    /// The arrow keys go on to this control.
+    Focus(ui.Id)
+    /// Left of the first control of a row.
+    Leave
+    /// The row that a link leads to is on screen.
+    Arrived { row: ui.Id, control: Option<ui.Id> }
+    /// The page has no such row.
+    Missed
+    /// It was lit for long enough. Only the last one counts.
+    Unlight(u64)
+}
+pub enum Out<M> {
+    /// For the page: what one of its controls sends, and with what.
+    Sent(M, client.settings.rows.Given)
+    /// The keyboard goes back to the list of pages.
+    Left
+}
+
+/// Where a link or the search leads.
+@derive(Eq, Show) enum Arrival {
+    /// Nobody is on the way.
+    Settled
+    /// The page isn't on screen yet. With `takes_keys` the control gets the keyboard then.
+    Coming { goal: Goal, takes_keys: bool }
+    /// It is lit, so that the eye finds it.
+    Lit { row: str }
+}
+@derive(Eq, Show) enum Goal { Row(str), FirstControl }
+/// A text that isn't what the page has, by its row.
+struct Draft { row: str, text: str, stage: DraftStage }
+@derive(Copy, Eq, Show) enum DraftStage { Typing, Sent }
+
+pub struct State {
+    priv drafts: Vec<Draft> = []
+    /// The editors of the rows with several lines.
+    priv editors: Vec<(str, ui.TextArea)> = []
+    /// The secret that is being typed, with its row.
+    priv secret: Option<(str, kit.SecretState)> = .None
+    priv shortcuts: kit.ShortcutListState
+    priv tooltips: kit.TooltipState
+    priv arrival: Arrival = .Settled
+    /// Counts the arrivals, for `Msg.Unlight`.
+    priv arrivals: u64 = 0
+}
+pub fn State.new() -> State {
+    State { shortcuts: kit.ShortcutListState.new(), tooltips: kit.TooltipState.new() }
+}
+
+priv const LIGHT_MS: i64 = 1600
+
+/// Shows this row once the page is on screen, and lights it for a moment.
+pub fn State.lead_to(mut s: State, row: str, takes_keys: bool) {
+    s.arrival = .Coming { goal: .Row(row.clone()), takes_keys }
+}
+/// The keyboard goes to the first control of the page.
+pub fn State.enter(mut s: State) { s.arrival = .Coming { goal: .FirstControl, takes_keys: true } }
+/// Another page takes this place. Save what `unsaved` has first.
+pub fn State.start_page(mut s: State) { s = State { arrivals: s.arrivals, ..State.new() } }
+
+/// What was typed and not sent yet, for whoever takes the page away.
+pub fn State.unsaved<M: std.Clone + std.Storable>(s: State, page: client.settings.rows.Page<M>) -> Option<Out<M>> {
+    let d = s.drafts.find({ d => d.stage is .Typing })?
+    let r = page.row(d.row)?
+    let msg = typed_msg(r)?
+    .Some(.Sent(move msg, .Text(d.text.clone())))
+}
+/// Call it after everything that may have changed the page. A text that was sent stays in its field while its row is
+/// `.Saving` or `.Failed`. Once the row is `.Ready`, the value of the page counts.
+pub fn State.follow<M>(mut s: State, page: client.settings.rows.Page<M>) {
+    s.drafts.retain { d =>
+        let .Some(r) = page.row(d.row) else { return false }
+        d.stage is .Typing || !(r.state is .Ready)
+    }
+    let .Sections(all) = page.body else { return }
+    for section in all {
+        for r in section.rows {
+            let .LongField { value, .. } = r.control else { continue }
+            if s.drafts.any({ d => d.row == r.id }) { continue }
+            match s.editors.find_index({ e => e.0 == r.id }) {
+                .Some(i) => if s.editors[i].1.text != value { s.editors[i].1 = ui.TextArea.of(value) }
+                .None => s.editors.push((r.id.clone(), ui.TextArea.of(value)))
+            }
+        }
+    }
+}
+
+pub fn State.on<M: std.Clone + std.Storable>(
+    mut s: State, move m: Msg<M>, page: client.settings.rows.Page<M>, mut cmds: ui.Cmds<Msg<M>>
+) -> Option<Out<M>> {
+    match move m {
+        .Send(msg, given) => return .Some(.Sent(move msg, move given))
+        .OpenMenu(id) => if page.row(id) is .Some(r) { open_menu(r, mut cmds) }
+        .Type(id, text) => s.draft(id, text)
+        .TypeLines(id, m) => if s.editors.find_index({ e => e.0 == id }) is .Some(i) {
+            let is_edited = cmds.scope({ (move m: ui.AreaMsg) -> Msg<M> => .TypeLines(id.clone(), move m) }) { mut c =>
+                kit.text_area_on(mut s.editors[i].1, move m, mut c)
+            }
+            if is_edited { s.draft(id, s.editors[i].1.text.clone()) }
+        }
+        .TypeSecret(id, m) => {
+            let (of, typed) = s.secret.take() ?? (id.clone(), kit.SecretState.new())
+            if of != id { typed = kit.SecretState.new() }
+            let is_done = typed.on(move m) is .Submit && !typed.is_empty()
+            let text = if is_done { typed.take() } else { "" }
+            s.secret = .Some((id.clone(), move typed))
+            if !is_done { return .None }
+            let msg = typed_msg(page.row(id)?)?
+            return .Some(.Sent(move msg, .Text(move text)))
+        }
+        .Save(id) => return s.save(id, page)
+        .Revert(id) => {
+            s.drafts.retain { d => d.row != id }
+            s.editors.retain { e => e.0 != id }
+            s.follow(page)
+        }
+        .Again(id) => {
+            if s.draft_of(id) is .Some(_) { return s.save(id, page) }
+            let msg = again_msg(page.row(id)?)?
+            return .Some(.Sent(move msg, .Press))
+        }
+        .Shortcut(id, m) => return s.on_shortcut(id, m, page, mut cmds)
+        .Tooltip(m) => s.tooltips.on(move m, mut cmds) { move m => .Tooltip(move m) }
+        .Focus(id) => {
+            cmds.focus(id)
+            cmds.scroll(id, .Reveal, true)
+        }
+        .Leave => return .Some(.Left)
+        .Arrived { row, control } => s.arrive(row, control, mut cmds)
+        .Missed => s.arrival = .Settled
+        .Unlight(count) => if count == s.arrivals && s.arrival is .Lit { .. } { s.arrival = .Settled }
+    }
+    .None
+}
+/// What the person is typing into this row.
+fn State.draft_of(s: State, id: str) -> Option<str> {
+    let d = s.drafts.find({ d => d.row == id })?
+    .Some(d.text.clone())
+}
+priv fn State.draft(mut s: State, id: str, text: str) {
+    s.drafts.retain { d => d.row != id }
+    s.drafts.push(Draft { row: id.clone(), text: text.clone(), stage: .Typing })
+}
+/// Saves what was typed into a field, unless it is what the page has.
+priv fn State.save<M: std.Clone + std.Storable>(
+    mut s: State, id: str, page: client.settings.rows.Page<M>
+) -> Option<Out<M>> {
+    let i = s.drafts.find_index({ d => d.row == id })?
+    let r = page.row(id)?
+    let text = s.drafts[i].text.clone()
+    if field_value(r) == .Some(text.clone()) {
+        let _ = s.drafts.remove(i) catch { NotFound => return .None }
+        return .None
+    }
+    s.drafts[i].stage = .Sent
+    let msg = typed_msg(r)?
+    .Some(.Sent(move msg, .Text(move text)))
+}
+priv fn State.on_shortcut<M: std.Clone + std.Storable>(
+    mut s: State, id: str, m: kit.ShortcutListMsg, page: client.settings.rows.Page<M>, mut cmds: ui.Cmds<Msg<M>>
+) -> Option<Out<M>> {
+    let r = page.row(id)?
+    let .Keys { keys, is_changed, .. } = r.control else { return .None }
+    let msg = typed_msg(r)?
+    let out = s.shortcuts.on(id, keys.clone(), is_changed, m, mut cmds) { m => .Shortcut(id.clone(), m) }
+    match move out {
+        .Set(keys) => .Some(.Sent(move msg, .Keys(keys)))
+        .Reset => .Some(.Sent(move msg, .DefaultKeys))
+        .Nothing => .None
+    }
+}
+priv fn State.arrive<M: std.Clone + std.Storable>(
+    mut s: State, row: ui.Id, control: Option<ui.Id>, mut cmds: ui.Cmds<Msg<M>>
+) {
+    let .Coming { goal, takes_keys } = s.arrival else { return }
+    let goal = goal.clone()
+    s.arrival = .Settled
+    if takes_keys && control is .Some(at) { cmds.focus(at) }
+    let .Row(id) = goal else { return }
+    cmds.scroll(row, .Reveal, false)
+    s.arrivals += 1
+    s.arrival = .Lit { row: id }
+    cmds.after(std.time.millis(LIGHT_MS), .Unlight(s.arrivals))
+}
+
+/// What a row sends that a person types into, and nothing for the others.
+priv fn typed_msg<M: std.Clone + std.Storable>(r: client.settings.rows.Row<M>) -> Option<M> {
+    match r.control {
+        .Field { msg, .. } | .LongField { msg, .. } | .Secret { msg, .. } | .Keys { msg, .. } => .Some(msg.clone())
+        .Switch { .. } | .Choice { .. } | .Pictures { .. } | .Buttons { .. } | .Open { .. } => .None
+    }
+}
+priv fn again_msg<M: std.Clone + std.Storable>(r: client.settings.rows.Row<M>) -> Option<M> {
+    let .Failed { again: .Some(msg), .. } = r.state else { return .None }
+    .Some(msg.clone())
+}
+priv fn field_value<M>(r: client.settings.rows.Row<M>) -> Option<str> {
+    if r.control is .Field { value, .. } | .LongField { value, .. } { .Some(value.clone()) } else { .None }
+}
+/// The menu of a choice: its options by section, and under them what else there is to do.
+priv fn open_menu<M: std.Clone + std.Storable>(r: client.settings.rows.Row<M>, mut cmds: ui.Cmds<Msg<M>>) {
+    let .Choice { options, selected, msg, more } = r.control else { return }
+    let menu = ui.Menu.new<Msg<M>>()
+    let section = ""
+    for o in options {
+        if o.section != section {
+            if !menu.is_empty() { menu.line() }
+            menu.header(o.section)
+            section = o.section.clone()
+        }
+        menu.item(o.title, .Send(msg.clone(), .Choice(o.id.clone())))
+        menu.checked(o.id == selected)
+    }
+    if !more.is_empty() { menu.line() }
+    for b in more {
+        menu.item(b.title, .Send(b.msg.clone(), .Press))
+        menu.enabled(b.is_enabled)
+    }
+    cmds.pop_up(move menu)
+}

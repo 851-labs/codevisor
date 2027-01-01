@@ -29,6 +29,11 @@ pub struct Callout {
 priv const CALLOUT_SYMBOL: f32 = 15.0
 priv const CALLOUT_LINE_HEIGHT: f32 = 20.0
 
+/// The button under the text, which `has_action_below` puts there, for `cmds.focus`. `at` is the callout itself.
+pub fn callout_button_id(at: ui.Id) -> ui.Id {
+    hit_id(at.child("fold").child("box").child("words").child("act").child("button"))
+}
+
 /// As wide as its place, and as tall as its words. `act` is what its button sends, and `close` what the cross in
 /// its corner does. Without them there is no button and no cross.
 pub fn callout<Msg: std.Clone>(

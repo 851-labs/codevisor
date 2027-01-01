@@ -1,0 +1,2 @@
+/// Words: what the settings can see and do on this computer: permissions, sounds, opening at login, starting again.
+Package { name: "client.device", caps: [], deps: [Dep { name: "core" }] }

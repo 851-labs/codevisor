@@ -50,8 +50,10 @@ fn Samples.result(s: Samples) -> f64 {
     (x * 1000.0).round() / 1000.0
 }
 
-// The client with review, files and editing occupies 4.586 MB. Keep the measured baseline for the table.
-priv const CLIENT_SIZE_MB: f64 = 4.6
+// The client occupies 6.025 MB with its connection, the terminal and the settings. Of those the settings brought 0.53:
+// 0.15 of their own, and the forms, pop-up buttons, long text and key recorder of the kit, which others use too. Keep
+// the measured baseline for the table.
+priv const CLIENT_SIZE_MB: f64 = 6.03
 priv fn is_worse(m: Metric, now: f64, before: f64) -> bool {
     let accepted = if m.name == "size_mb" { std.num.max(before, CLIENT_SIZE_MB) } else { before }
     now - accepted > std.num.max(accepted * m.limit, m.least)
@@ -59,7 +61,7 @@ priv fn is_worse(m: Metric, now: f64, before: f64) -> bool {
 
 test "the accepted client size retains the usual headroom for the next regression" {
     let m = size("size_mb", 0.03, 0.2)
-    assert !is_worse(m, 4.586, 3.642) && is_worse(m, 4.81, 3.642)
+    assert !is_worse(m, 6.025, 3.642) && is_worse(m, 6.25, 3.642)
 }
 /// Whether both were measured while little else ran.
 priv fn both_quiet(now: Record, before: Record) -> bool { now.load <= MOST_LOAD && before.load <= MOST_LOAD }

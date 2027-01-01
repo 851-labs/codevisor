@@ -1,0 +1,28 @@
+/// A computer and a store of settings that do at once what they are asked, and keep none of it.
+namespace client.samples
+
+pub layer Preferences: client.preferences.Store {
+    fn take_changes() -> Vec<client.preferences.Update> { [] }
+    fn save(
+        id: core.RequestId, setting: client.preferences.Setting, value: client.preferences.Value
+    ) -> client.preferences.Answer { .Saved }
+}
+pub layer Computer: client.device.Host {
+    fn facts_after(number: u64) -> Option<client.device.Facts> { if number == 0 { .Some(computer()) } else { .None } }
+    fn run(id: core.RequestId, task: client.device.Task) -> client.device.Answer { .Done }
+}
+/// Every permission is in another state, to see them all.
+pub fn computer() -> client.device.Facts {
+    let sounds: Vec<client.device.Sound> = []
+    for name in ["Basso", "Blow", "Bottle", "Frog", "Funk", "Glass", "Hero", "Morse", "Ping", "Pop", "Purr", "Sosumi"] {
+        sounds.push(client.device.Sound { path: "/System/Library/Sounds/$name.aiff", name: name.clone() })
+    }
+    sounds.push(client.device.Sound { path: "/samples/Doorbell.caf", name: "Doorbell", is_own: true })
+    client.device.Facts {
+        number: 1, access: [
+            (client.device.Permission.FullDiskAccess, client.device.Access.Granted)
+            (.ScreenRecording, .AfterRestart), (.Accessibility, .Denied), (.Notifications, .NotAsked)
+        ]
+        opens_at_login: .Some(true), sounds, version: "1.0 (sample)"
+    }
+}

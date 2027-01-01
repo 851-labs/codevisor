@@ -1,0 +1,2 @@
+/// Words: what a person chose in the settings, what counts until then, and where today’s app keeps each of it.
+Package { name: "client.preferences", caps: [], deps: [Dep { name: "core" }] }

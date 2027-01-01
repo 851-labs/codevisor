@@ -10,7 +10,9 @@ Package {
         Dep { name: "worker", caps: [.Clock] }, Dep { name: "window_wake", caps: [.Clock], allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "dev_tools", allow_ffi: true }
         Dep { name: "client.window", allow_ffi: true }, Dep { name: "client.samples" }
+        Dep { name: "client.settings", allow_ffi: true }, Dep { name: "client.settings.places" }
         Dep { name: "client.workspaces" }
+        Dep { name: "client.preferences" }, Dep { name: "client.device" }
     ]
     // For `std.os.Libc`, which `./b drive` listens with. There is no C here.
     ffi: Ffi {}

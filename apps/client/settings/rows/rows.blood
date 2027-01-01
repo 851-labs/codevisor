@@ -1,0 +1,149 @@
+/// A page of the settings is made of these, and nothing of it is drawn by the page itself. From the same rows come what
+/// shows, the search, the links to one row, the keys and what a screen reader says. So a new page has all of them.
+///
+///     Row.switch("ask-before-quitting", "Ask before quitting", is_on, Msg.Set(.AskBeforeQuitting))
+///         .about("So that a stray ⌘Q closes nothing that you rely on.")
+///
+/// `M` is what the controls of a page send. With it comes what the person gave, a `Given`.
+namespace client.settings.rows
+
+/// What a page shows now. It is made again after everything that happens, and drawn as often as needed.
+pub struct Page<M> {
+    /// Over the sections: what is true for all of them, such as that a machine doesn’t answer.
+    pub notices: Vec<Notice<M>> = []
+    pub body: Body<M>
+}
+pub enum Body<M> {
+    Sections(Vec<Section<M>>)
+    /// The first answer isn't there yet. The text says what is awaited.
+    Loading(str)
+    /// There is nothing to show, and this says why and what can be done about it.
+    Empty(EmptyPage<M>)
+}
+pub struct EmptyPage<M> {
+    pub icon: client.icons.Icon, pub title: str, pub text: str = "", pub button: Option<Button<M>> = .None
+    pub second_button: Option<Button<M>> = .None
+}
+@derive(Copy, Eq, Show) pub enum NoticeKind { Note, Warning, Error }
+/// Its button, if it has one, is under the text.
+pub struct Notice<M> {
+    pub id: str, pub kind: NoticeKind = .Note, pub title: str = "", pub text: str = ""
+    pub button: Option<Button<M>> = .None
+}
+/// For whom a section counts. It stands beside its title, because both kinds are on one page.
+@derive(Copy, Eq, Show, std.Variants) pub enum Scope { ThisComputer, Account }
+pub fn Scope.title(s: Scope) -> str {
+    match s { .ThisComputer => this_computer(), .Account => "All your machines" }
+}
+/// What people call the machine that they are at.
+pub fn this_computer() -> str { if std.os.target_os() == MAC_OS { "This Mac" } else { "This computer" } }
+priv const MAC_OS: u8 = 1
+
+pub struct Section<M> {
+    pub title: str
+    pub rows: Vec<Row<M>>
+    pub scope: Option<Scope> = .None
+    /// Under the rows.
+    pub note: str = ""
+    /// Under the rows at the end, for what belongs to the whole list, such as “Add Sound…”.
+    pub buttons: Vec<Button<M>> = []
+    /// Why nothing in here can be changed now, or empty. It is said once, and not in every row.
+    pub off_reason: str = ""
+}
+pub fn Section.new<M>(title: str, move rows: Vec<Row<M>>) -> Section<M> { Section { title: title.clone(), rows } }
+
+/// One setting, or one thing of a list.
+pub struct Row<M> {
+    /// What a link names it by, and what stays when its title changes. No other row of the page has it.
+    pub id: str
+    pub title: str
+    /// What it does, where the title can't say that. One sentence.
+    pub detail: str = ""
+    /// More words that find it, such as “dark” for “Appearance”.
+    pub words: str = ""
+    pub icon: Option<client.icons.Icon> = .None
+    pub control: Control<M>
+    pub state: RowState<M> = .Ready
+}
+/// How things stand with a row.
+pub enum RowState<M> {
+    Ready
+    /// What the person chose is on its way.
+    Saving
+    /// It wasn't saved, or doesn't work. `again` tries once more.
+    Failed { reason: str, again: Option<M> }
+    /// It can't be changed now. The reason says what to do first.
+    Off { reason: str }
+}
+
+/// What is at the end of a row, or under its title.
+pub enum Control<M> {
+    Switch { is_on: bool, msg: M }
+    /// One of a few. `more` is what else its menu has, such as “Add Sound…”.
+    Choice { options: Vec<Choice>, selected: str, msg: M, more: Vec<Button<M>> }
+    /// The same with a picture for each, side by side under the title.
+    Pictures { options: Vec<PictureChoice>, selected: str, msg: M }
+    /// `status` says how things are, and the buttons what can be done about it.
+    Buttons { status: Status, buttons: Vec<Button<M>> }
+    /// The whole row leads on to a page of its own.
+    Open { status: Status, msg: M }
+    /// One line of text. It is saved with Return, or when the person goes elsewhere.
+    Field { value: str, prompt: str, msg: M }
+    /// Several lines under the title, saved in the same way.
+    LongField { value: str, prompt: str, msg: M }
+    /// A key or a password. It is never shown again, so `status` says what is known of it.
+    Secret { status: Status, prompt: str, msg: M }
+    /// The keys of a command. `problems` has one text for each that can't work as it is, or an empty one.
+    Keys { keys: Vec<kit.Shortcut>, is_changed: bool, problems: Vec<str>, msg: M }
+}
+@derive(Eq) pub struct Choice {
+    pub id: str, pub title: str
+    /// Shown in the row instead of its own detail while this one is chosen.
+    pub detail: str = ""
+    /// Those with the same section are together in the menu, under its name.
+    pub section: str = ""
+}
+pub fn Choice.new(id: str, title: str) -> Choice { Choice { id: id.clone(), title: title.clone() } }
+/// What a picture shows: a small window in one of the looks.
+@derive(Copy, Eq, Show) pub enum Picture { SystemWindow, LightWindow, DarkWindow }
+@derive(Eq) pub struct PictureChoice { pub id: str, pub title: str, pub picture: Picture }
+
+/// A few words at the end of a row.
+@derive(Eq, Show) pub enum Status {
+    /// There is nothing to say.
+    Quiet
+    Words(str)
+    Done(str)
+    Warning(str)
+    Busy(str)
+}
+@derive(Copy, Eq, Show) pub enum ButtonKind { Plain, Primary, Destructive }
+/// Independent: how it is drawn, and whether it does something now.
+pub struct Button<M> {
+    pub title: str, pub msg: M, pub kind: ButtonKind = .Plain
+    /// Only this is drawn, and the title is what a screen reader and the tooltip say.
+    pub icon: Option<client.icons.Icon> = .None
+    pub is_enabled: bool = true
+}
+pub fn Button.new<M>(title: str, move msg: M) -> Button<M> { Button { title: title.clone(), msg } }
+pub fn Button.with_icon<M>(title: str, icon: client.icons.Icon, move msg: M) -> Button<M> {
+    Button { title: title.clone(), msg, icon: .Some(icon) }
+}
+
+/// What came with a message of a control.
+@derive(Eq) pub enum Given {
+    /// A button was pressed, or a row opened.
+    Press
+    Switch(bool)
+    /// The id of a `Choice`.
+    Choice(str)
+    /// From a field or a secret.
+    Text(str)
+    Keys(Vec<kit.Shortcut>)
+    /// The keys as they were at first.
+    DefaultKeys
+}
+pub fn Given.is_on(g: Given) -> bool { g == .Switch(true) }
+pub fn Given.text(g: Given) -> str {
+    match g { .Choice(text) | .Text(text) => text.clone(), .Press | .Switch(_) | .Keys(_) | .DefaultKeys => "" }
+}

@@ -1,0 +1,66 @@
+/// A choice that shows what it does: a small window as it would look, with its name under it.
+namespace client.settings.form
+
+priv const PICTURE: ui.Size = ui.Size { w: 104.0, h: 66.0 }
+priv const PICTURE_RADIUS: f32 = 8.0
+priv const RING_WIDTH: f32 = 3.0
+priv const NAME_GAP: f32 = 6.0
+
+/// The colors of the small window. They are those of the look that it stands for, whatever the window has now.
+@derive(Copy) priv struct WindowInk { page: ui.Color, pane: ui.Color, words: ui.Color, line: ui.Color }
+priv const LIGHT: WindowInk = WindowInk {
+    page: ui.Color.srgb(255, 255, 255, 1.0), pane: ui.Color.srgb(234, 234, 236, 1.0)
+    words: ui.Color.srgb(0, 0, 0, 0.18), line: ui.Color.srgb(0, 0, 0, 0.1)
+}
+priv const DARK: WindowInk = WindowInk {
+    page: ui.Color.srgb(30, 30, 31, 1.0), pane: ui.Color.srgb(48, 48, 51, 1.0)
+    words: ui.Color.srgb(255, 255, 255, 0.26), line: ui.Color.srgb(255, 255, 255, 0.12)
+}
+
+fn draw_picture_choice<Msg>(
+    key: str, o: client.settings.rows.PictureChoice, is_selected: bool, u: kit.ControlState, p: kit.Palette
+    mut v: ui.View<Msg>, move msg: Msg
+) {
+    let id = kit.hit_id(v.scope_id().child(key))
+    let h = PICTURE.h + NAME_GAP + p.line_height(.Body)
+    let opacity: f32 = if u.is_enabled { 1.0 } else { 0.5 }
+    let look = v.style(ui.Style { radius: PICTURE_RADIUS, focus_for: id, opacity })
+    v.stack(key, ui.Box { w: .Fixed(PICTURE.w), h: .Fixed(h), style: look }) { mut v =>
+        let shown = ui.clamp01(v.spring("ring", if is_selected { 1.0 } else { 0.0 }, p.scaled_motion(kit.HIGHLIGHT)))
+        let around = ui.Rect.new(0.0, 0.0, PICTURE.w, PICTURE.h)
+        if shown > 0.0 { kit.fill_rounded(mut v, around, PICTURE_RADIUS, p.accent.scale_alpha(shown)) }
+        let inside = around.inset(RING_WIDTH)
+        draw_small_window(inside, if o.picture is .DarkWindow { DARK } else { LIGHT }, mut v)
+        if o.picture is .SystemWindow {
+            // The right half of the same window in the dark.
+            let half = ui.Rect.new(inside.x + inside.w / 2.0, inside.y, inside.w / 2.0, inside.h)
+            kit.place_styled(mut v, "half", half, ui.Style { clip_children: true }) { mut v =>
+                draw_small_window(ui.Rect.new(-half.w, 0.0, inside.w, inside.h), DARK, mut v)
+            }
+        }
+        let face = if is_selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+        let under = ui.Rect.new(0.0, PICTURE.h + NAME_GAP, PICTURE.w, p.line_height(.Body))
+        kit.place_text(mut v, "name", o.title, under, p.centered(.Body, face), p.control_label(u.is_enabled), 1)
+        v.decorative()
+        kit.hit_area(mut v, o.title, u, move msg)
+        v.describe_role(.Radio)
+        if is_selected { v.describe(ui.CHECKED, "") }
+    }
+}
+/// A sidebar with a few rows, and a page with a few lines.
+priv fn draw_small_window<Msg>(r: ui.Rect, ink: WindowInk, mut v: ui.View<Msg>) {
+    let round = PICTURE_RADIUS - RING_WIDTH
+    kit.fill_rounded(mut v, r, round, ink.line)
+    let page = r.inset(0.5)
+    kit.fill_rounded(mut v, page, round, ink.page)
+    let pane = ui.Rect { w: (page.w * 0.34).round(), ..page }
+    kit.fill_rounded(mut v, pane, round, ink.pane)
+    kit.fill_rounded(mut v, kit.right_strip(pane, round), 0.0, ink.pane)
+    for i in 0..4 {
+        let y = pane.y + 9.0 + i.to_f32() * 8.0
+        let name_width = pane.w - if i % 2 == 0 { 12.0 } else { 17.0 }
+        let line_width = page.w - pane.w - if i == 3 { 38.0 } else { 18.0 }
+        kit.fill_rounded(mut v, ui.Rect.new(pane.x + 6.0, y, name_width, 3.0), 1.5, ink.words)
+        kit.fill_rounded(mut v, ui.Rect.new(pane.right() + 9.0, y, line_width, 3.0), 1.5, ink.words)
+    }
+}

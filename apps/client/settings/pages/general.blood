@@ -1,0 +1,95 @@
+/// Starting and closing, archived chats, permissions, privacy, and the data of the app.
+namespace client.settings.pages
+
+fn general(k: Known) -> client.settings.rows.Page<Msg> {
+    let computer = client.settings.rows.this_computer()
+    let start: Vec<client.settings.rows.Row<Msg>> = []
+    if k.device.facts.opens_at_login is .Some(on) {
+        start.push(
+            row("open-at-login", "Open at login", .Switch { is_on: on, msg: .SetOpenAtLogin })
+                .found_by("start launch boot").in_state(k.task_state(.OpenAtLogin(!on)))
+        )
+    }
+    let is_in_menu_bar = k.preferences.is_on(.MenuBarMode)
+    let question: Question = if is_in_menu_bar { .TurnMenuBarModeOff } else { .TurnMenuBarModeOn }
+    start.push(
+        row("menu-bar-mode", "Menu bar mode", .Switch { is_on: is_in_menu_bar, msg: .Ask(question) })
+            .about("Codevisor runs in the menu bar, without a window or notifications. For a computer that you leave on.")
+            .found_by("background headless hide dock").in_state(k.save_state(.MenuBarMode))
+    )
+    let closing: Vec<client.settings.rows.Row<Msg>> = [
+        k.switch("ask-before-quitting", "Ask before quitting", .AskBeforeQuitting)
+            .about("So that a stray ⌘Q closes nothing that you rely on.").found_by("confirm exit close"),
+        k.switch("ask-before-closing", "Ask before closing a working chat", .AskBeforeClosing)
+            .about("Only while its agent is at work.").found_by("confirm tab window")
+    ]
+    let sections: Vec<client.settings.rows.Section<Msg>> = [
+        section("Start", move start).counts_for(.ThisComputer)
+        section("Closing", move closing).counts_for(.ThisComputer)
+        archive(k), permissions(k), privacy(k), app_data(computer)
+    ]
+    page_of(move sections)
+}
+priv fn archive(k: Known) -> client.settings.rows.Section<Msg> {
+    let times: Vec<client.settings.rows.Choice> = [
+        .new(client.preferences.SEVEN_DAYS, "After 7 days"), .new(client.preferences.THIRTY_DAYS, "After 30 days"),
+        .new(client.preferences.NINETY_DAYS, "After 90 days"), .new(client.preferences.FOREVER, "Never")
+    ]
+    let time = k.choice("delete-archived-chats", "Delete archived chats", move times, .KeepArchived)
+        .about("With their attachments, on all your machines. Images left in a draft go after the same time.")
+        .found_by("retention keep history cleanup storage")
+    section("Archived Chats", [move time]).counts_for(.Account)
+}
+priv fn privacy(k: Known) -> client.settings.rows.Section<Msg> {
+    let rows: Vec<client.settings.rows.Row<Msg>> = [
+        k.switch("share-analytics", "Share usage analytics", .ShareAnalytics)
+            .about("Which features are used, and how often.").found_by("telemetry tracking statistics"),
+        k.switch("send-crash-reports", "Send crash and error reports", .ShareCrashReports)
+            .about("What went wrong, so that it can be fixed.").found_by("telemetry diagnostics bug")
+    ]
+    section("Privacy", move rows).counts_for(.Account).noted(
+        "Both are anonymous. Prompts, responses, code, file paths, browser content and terminal commands are never in them."
+    )
+}
+priv fn app_data(computer: str) -> client.settings.rows.Section<Msg> {
+    let control: client.settings.rows.Control<Msg> = .Buttons {
+        status: .Quiet, buttons: [.destructive("Delete…", .Ask(.DeleteAppData))]
+    }
+    let delete = row("delete-app-data", "Delete app data", move control)
+        .about("Caches, sign-in and settings on $computer. Projects and chats stay.").found_by("reset erase wipe remove")
+    section("Data", [move delete]).counts_for(.ThisComputer)
+}
+
+priv fn permissions(k: Known) -> client.settings.rows.Section<Msg> {
+    let rows: Vec<client.settings.rows.Row<Msg>> = []
+    for one in client.device.Permission.values() {
+        if !(k.device.access(one) is .NotNeeded) { rows.push(permission(k, one)) }
+    }
+    section("Permissions", move rows).counts_for(.ThisComputer)
+}
+priv fn permission(k: Known, p: client.device.Permission) -> client.settings.rows.Row<Msg> {
+    let (id, title, detail) = match p {
+        .FullDiskAccess => ("full-disk-access", "Full Disk Access", "Agents can reach all your files.")
+        .ScreenRecording => (
+            "screen-recording", "Screen Recording", "For Computer Use, live previews and sharing this screen."
+        )
+        .Accessibility => (
+            "accessibility", "Accessibility", "For the clicks and keys of Computer Use, and for control from afar."
+        )
+        .Notifications => ("allow-notifications", "Notifications", "When a chat finishes or needs you.")
+    }
+    let access = k.device.access(p)
+    let status: client.settings.rows.Status = match access {
+        .Granted => .Done("Allowed"), .AfterRestart => .Words("After a restart")
+        .Unknown | .NotAsked | .Denied | .NotNeeded => .Quiet
+    }
+    let buttons: Vec<client.settings.rows.Button<Msg>> = match access {
+        .NotAsked => [.new("Allow…", .Begin(.Ask(p)))]
+        // macOS asks only once. After that it can only be changed there.
+        .Denied => [.new("Open System Settings", .Begin(.OpenSystemSettings(p)))]
+        .AfterRestart => [.new("Restart", .Begin(.Restart))]
+        .Granted | .Unknown | .NotNeeded => []
+    }
+    row(id, title, .Buttons { status, buttons: move buttons })
+        .about(detail).found_by("permission privacy security allow grant").in_state(k.task_state(.Ask(p)))
+}

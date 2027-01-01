@@ -1,0 +1,147 @@
+/// A page with one of each control, as somebody uses it. What the controls send are the words in `Page.sent`.
+namespace client.settings.form
+
+priv enum TestMsg { Form(Msg<str>) }
+priv struct Page {
+    form: State = State.new(), rows: client.settings.rows.Page<str>, sent: Vec<str> = [], has_left: bool = false
+}
+/// One of each. The row `id` is in this state, and the field has this value.
+priv fn sample_rows(
+    id: str, name: str, state: client.settings.rows.RowState<str>
+) -> client.settings.rows.Page<str> {
+    let options: Vec<client.settings.rows.Choice> = [.new("7", "7 days"), .new("30", "30 days")]
+    let buttons: Vec<client.settings.rows.Button<str>> = [.new("Play", "play"), .new("Stop", "stop")]
+    let rows: Vec<client.settings.rows.Row<str>> = [
+        .switch("ask", "Ask before quitting", true, "ask"), .choice("keep", "Keep chats", move options, "30", "keep"),
+        .field("name", "Name", name, "name"),
+        .new("rules", "Rules", .LongField { value: "Be kind", prompt: "", msg: "rules" }),
+        .new("sound", "Sound", .Buttons { status: .Words("Glass"), buttons: move buttons }),
+        .open("more", "More", .Quiet, "more"),
+        .new("key", "API key", .Secret { status: .Words("Saved"), prompt: "New key", msg: "key" })
+    ]
+    let rows = [if r.id == id { r.in_state(state.clone()) } else { r } for r in move rows]
+    let basics = client.settings.rows.Section.new("Basics", move rows)
+    client.settings.rows.Page.new([move basics])
+}
+impl ui.App<TestMsg> for Page {
+    fn draw(page: Page, mut v: ui.View<TestMsg>) {
+        let p = kit.THEMES[0].palette(v.look())
+        v.scope("form", { (move m: Msg<str>) -> TestMsg => .Form(move m) }) { mut v =>
+            page.form.draw(page.rows, ui.Size { w: 560.0, h: 600.0 }, p, mut v)
+        }
+    }
+    fn on(mut page: Page, m: TestMsg, mut cmds: ui.Cmds<TestMsg>) {
+        let .Form(m) = m.clone()
+        let out = cmds.scope({ (move m: Msg<str>) -> TestMsg => .Form(move m) }) { mut c =>
+            page.form.on(move m, page.rows, mut c)
+        }
+        match move out {
+            .Some(.Sent(what, given)) => page.sent.push(match given {
+                .Press => what, .Switch(on) => "$what $on", .Choice(text) | .Text(text) => "$what $text"
+                .Keys(keys) => "$what ${keys.len()}", .DefaultKeys => "$what default"
+            })
+            .Some(.Left) => page.has_left = true
+            .None => ()
+        }
+        // As a page does until the server answers.
+        if page.sent.len() > 0 && page.sent[page.sent.len() - 1].starts_with("name ") {
+            page.rows = sample_rows("name", "Studio", .Saving)
+        }
+        page.form.follow(page.rows)
+    }
+}
+priv fn open() -> kit.testing.TestWindow<Page, TestMsg> { 
+    kit.testing.TestWindow.open(560.0, 700.0, Page { rows: sample_rows("", "Studio", .Ready) })
+}
+/// The page after an answer.
+priv fn show(
+    mut d: kit.testing.TestWindow<Page, TestMsg>, id: str, name: str, state: client.settings.rows.RowState<str>
+) {
+    d.page.rows = sample_rows(id, name, state)
+    d.page.form.follow(d.page.rows)
+    d.redraw()
+}
+
+test "every control sends what the person chose" {
+    let d = open()
+    d.press_with_keyboard("Ask before quitting")
+    d.click("Play")
+    d.click("More")
+    assert d.page.sent == ["ask false", "play", "more"]
+}
+test "the arrow keys go through the controls, and Left at the first one leaves the page" {
+    let d = open()
+    d.page.form.enter()
+    d.redraw()
+    d.advance_ms(50)
+    let seen: Vec<str> = [d.focused_name()]
+    for _ in 0..2 {
+        d.key(.Down)
+        seen.push(d.focused_name())
+    }
+    assert std.text.join(seen, " | ") == "Ask before quitting, switch, checked | Keep chats, pop up button, 30 days, pop-up | Name, text field, Studio"
+    d.key(.Up)
+    d.key(.Up)
+    d.key(.Space)
+    assert d.page.sent == ["ask false"] && !d.page.has_left
+    d.key(.Left)
+    assert d.page.has_left
+}
+test "a field saves with Return and when the keyboard goes elsewhere, and Escape forgets what was typed" {
+    let d = open()
+    assert d.tab_to("Name")
+    d.type_text("X")
+    assert d.page.sent.is_empty() && d.page.form.draft_of("name") is .Some(_)
+    d.key(.Escape)
+    assert d.page.form.draft_of("name") is .None && d.page.sent.is_empty()
+    d.type_text("Y")
+    d.key(.Enter)
+    assert d.page.sent.len() == 1
+    let typed = d.page.form.draft_of("name") ?? ""
+    show(mut d, "name", typed, .Ready)
+    assert d.page.form.draft_of("name") is .None
+    d.type_text("Z")
+    d.key(.Up)
+    assert d.page.sent.len() == 2
+}
+test "a text that wasn't saved stays, says why, and can be sent again" {
+    let d = open()
+    assert d.tab_to("Name")
+    d.type_text("Y")
+    d.key(.Enter)
+    let typed = d.page.form.draft_of("name") ?? ""
+    show(mut d, "name", "Studio", .Failed { reason: "The server doesn’t answer.", again: .Some("name") })
+    d.advance_ms(600)
+    assert d.page.form.draft_of("name") == .Some(typed.clone())
+    assert d.shows("The server doesn’t answer.")
+    d.click("Try again: Name")
+    assert d.page.sent == ["name $typed", "name $typed"]
+}
+test "a secret is sent once, and the field is empty after it" {
+    let d = open()
+    assert d.tab_to("API key")
+    d.type_text("abc")
+    d.key(.Enter)
+    d.key(.Enter)
+    assert d.page.sent == ["key abc"]
+}
+test "a link lights its row for a moment and gives its control the keyboard" {
+    let d = open()
+    d.page.form.lead_to("more", true)
+    d.redraw()
+    d.advance_ms(50)
+    assert d.focused_name() == "More, button" && d.page.form.arrival is .Lit { .. }
+    d.advance_ms(3000)
+    assert d.page.form.arrival is .Settled
+}
+test "what is off says why, and the keyboard passes it by" {
+    let d = open()
+    show(mut d, "keep", "Studio", .Off { reason: "Sign in first." })
+    d.advance_ms(600)
+    assert d.shows("Sign in first.")
+    d.page.form.enter()
+    d.redraw()
+    d.advance_ms(50)
+    d.key(.Down)
+    assert d.focused_name() == "Name, text field, Studio"
+}
