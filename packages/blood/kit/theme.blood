@@ -90,7 +90,7 @@ pub struct Metrics {
     pub heights: SizeScale = SizeScale { mini: 16.0, small: 20.0, regular: 24.0, large: 28.0, extra_large: 36.0 }
     pub paddings: SizeScale = SizeScale { mini: 8.0, small: 10.0, regular: 12.0, large: 14.0, extra_large: 18.0 }
     /// The least height of a row in a form, and of one in a menu with a search field. Those of other menus follow it.
-    pub form_row_height: f32 = 38.0
+    pub form_row_height: f32 = 37.0
     pub menu_row_height: f32 = MENU_ROW_HEIGHT
     /// The height of a plain row in a sidebar, and of one in a list, a file tree or a table. Rows that their owner
     /// makes taller or lower grow by as much as these do.

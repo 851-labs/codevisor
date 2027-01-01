@@ -1,7 +1,6 @@
 /// What a row has at its end or under its name, by what its `Control` says.
 namespace client.settings.form
 
-priv const FIELD_WIDTH: f32 = 220.0
 priv const SECRET_WIDTH: f32 = 180.0
 /// Keys are signs on a Mac and words on a PC, such as Ctrl+Shift+Tab.
 priv fn keys_width() -> f32 { if ui.key_style() is .Mac { 120.0 } else { 150.0 } }
@@ -76,15 +75,15 @@ fn State.draw_control<M: std.Clone + std.Storable>(
             }
         }
         .Field { value, prompt, .. } => {
-            let look = kit.TextField {
-                w: std.num.min(FIELD_WIDTH, widest), prompt: prompt.clone(), error: problem_of(r), state
-            }
+            let look = kit.TextField { w: widest, prompt: prompt.clone(), error: problem_of(r), is_plain: true, state }
             let shown = s.draft_of(r.id) ?? value.clone()
             kit.text_field(mut v, key, r.title, shown, look, p) { move text => .Type(r.id.clone(), move text) }
         }
         .Secret { status, prompt, done, .. } => {
             draw_status(status, widest - SECRET_WIDTH - kit.SPACE_S, p, mut v)
-            let look = kit.TextField { w: SECRET_WIDTH, prompt: prompt.clone(), error: problem_of(r), state }
+            let look = kit.TextField {
+                w: SECRET_WIDTH, prompt: prompt.clone(), error: problem_of(r), is_plain: true, state
+            }
             v.scope(key, { (move m: kit.SecretMsg) -> Msg<M> => .TypeSecret(r.id.clone(), move m) }) { mut v =>
                 if s.grouped.find({ field => field.0 == r.id }) is .Some(field) {
                     kit.secure_field(mut v, "field", r.title, field.1, look, p)

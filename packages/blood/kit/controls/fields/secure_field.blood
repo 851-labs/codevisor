@@ -131,20 +131,25 @@ pub fn secure_field(mut v: ui.View<SecretMsg>, key: str, label: str, s: SecretSt
     let f = interaction(mut v, id, o.state, p)
     let n = s.count()
     let h = o.height(p)
-    let pad = p.field_insets(h)
+    let pad = o.insets(p)
     let room = o.w - pad.left - pad.right
-    // The caret stays in sight.
+    // The caret stays in sight. In a plain field the dots end where the field does.
     let slide = std.num.max(s.head.to_f32() * SECRET_DOT_SPACING + 1.0 - room, 0.0)
+    let spare = room - (n.to_f32() * SECRET_DOT_SPACING + 1.0)
+    if o.is_plain && spare > 0.0 { slide = -spare }
     v.stack(
         key,
         ui.Box {
-            w: .Fixed(o.w), h: .Fixed(h), style: v.style(ui.Style { radius: p.metrics.radii.field, focus_for: id })
+            w: .Fixed(o.w), h: .Fixed(h), style: o.ring(mut v, id, p)
         }
     ) { mut v =>
-        field_background(mut v, f, o.w, h, p)
+        o.box(mut v, f, h, p)
         if n == 0 {
+            let lead = if o.is_plain {
+                std.num.max(room - std.f32.ceil(v.measure_text(o.prompt, p.font(.Body))), 0.0)
+            } else { 0.0 }
             line_at(
-                mut v, o.prompt, pad.left, pad.top, room, if o.state.is_enabled { p.secondary } else {
+                mut v, o.prompt, pad.left + lead, pad.top, room - lead, if o.state.is_enabled { p.secondary } else {
                     p.shade(DISABLED_LABEL)
                 }, p
             )

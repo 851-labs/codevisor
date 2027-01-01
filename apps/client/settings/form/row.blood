@@ -32,10 +32,11 @@ fn State.draw_row<M: std.Clone + std.Storable>(
                 title: r.title.clone(), detail: r.shown_detail(), is_first: place.is_first, w: place.w
                 tone: r.tone
                 symbol: r.symbol.clone()
-                is_top_aligned: r.control is .Keys { keys, .. } && keys.len() > 1
+                is_top_aligned: is_level_with_title(r)
             }
             kit.form_row(mut v, "row", line, p) { mut v =>
-                v.row("end", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.SPACE_S }) { mut v =>
+                let end = ui.Box { w: .Hug, h: .Hug, min_h: p.height(.Regular), align: .Center, gap: kit.SPACE_S }
+                v.row("end", end) { mut v =>
                     draw_saving(r, p, mut v)
                     s.draw_control(r, place, p, mut v)
                     if r.accessory is .Some(b) { s.draw_button("accessory", b, place.is_enabled, p, mut v) }
@@ -59,6 +60,15 @@ fn State.draw_row<M: std.Clone + std.Storable>(
             let state = kit.ControlState { is_enabled: place.is_enabled }
             kit.hit_area(mut v, spoken_name(r), state, msg)
         }
+    }
+}
+/// What is chosen stands beside the title, also over a detail of many lines. Buttons and a status are in the middle.
+priv fn is_level_with_title<M>(r: client.settings.rows.Row<M>) -> bool {
+    match r.control {
+        .Switch { .. } | .Choice { .. } | .Copyable { .. } | .Field { .. } | .Secret { .. } =>
+            !r.shown_detail().is_empty()
+        .Keys { keys, .. } => keys.len() > 1
+        .Buttons { .. } | .Open { .. } | .Pictures { .. } | .LongField { .. } => false
     }
 }
 /// A row that leads on is one button, which says all that it shows.
