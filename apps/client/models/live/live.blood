@@ -147,6 +147,15 @@ priv fn session_from(move detail: Detail) -> client.models.Session {
             }
         }
     }
+    // What somebody chose goes before what the agent said. The server has named another one's limit when it starts.
+    let chosen: Option<str> = .None
+    if detail.session.config_selections is .Some(choices) {
+        chosen = choices.get_cloned("mode")
+        detail.session.mode_before_plan = choices.get_cloned(client.models.MODE_BEFORE_PLAN)
+    }
+    if chosen is .Some(mode) && (!mode.starts_with("access:") || detail.session.current_mode_id is .None) {
+        detail.session.current_mode_id = .Some(mode.clone())
+    }
     move detail.session
 }
 
@@ -157,4 +166,13 @@ test "the last session mode takes precedence over the harness default" {
         {"sessionUpdate":"config_option_update"}
     ]}"#)?
     assert session_from(move detail).current_mode_id == .Some("plan")
+}
+
+test "a chat is in the mode that somebody chose for it, also before its agent has started" {
+    let waiting = std.json.decode<Detail>(r#"{"session":{"harnessId":"test","configSelections":{"mode":"read-only"}},
+        "stateUpdates":[]}"#)?
+    assert session_from(move waiting).current_mode_id == .Some("read-only")
+    let running = std.json.decode<Detail>(r#"{"session":{"harnessId":"test","configSelections":{"mode":"read-only"}},
+        "stateUpdates":[{"sessionUpdate":"current_mode_update","currentModeId":"full"}]}"#)?
+    assert session_from(move running).current_mode_id == .Some("read-only")
 }

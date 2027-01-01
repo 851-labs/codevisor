@@ -47,6 +47,8 @@ pub service Chats {
     Context(ContextUsage)
     Todo(Vec<Task>)
     Request(Option<Request>), Goal(Option<Goal>), Gate(Option<Gate>)
+    /// It was changed in another window, or by the agent. The composer keeps it, and a chat doesn't.
+    Mode(Mode)
     /// All that it has, in place of what was known.
     Whole(Chat)
     /// It is different, or new, and then it goes to the end.
@@ -77,12 +79,13 @@ pub fn add_change(mut changes: Vec<Change>, move change: Change) {
         .Context(_) => changes.find_index({ c => c is .Context(_) })
         .Todo(_) => changes.find_index({ c => c is .Todo(_) })
         .Goal(_) => changes.find_index({ c => c is .Goal(_) })
+        .Mode(_) => changes.find_index({ c => c is .Mode(_) })
         .Whole(_) | .Earlier { .. } | .Failed { .. } | .Closed => .None
     }
     match old { .Some(i) => changes[i] = move change, .None => changes.push(move change) }
 }
 
-/// Takes a change in. `Failed` and `Closed` say nothing about what is in the chat.
+/// Takes a change in. `Mode`, `Failed` and `Closed` say nothing about what is in the chat.
 pub fn Chat.apply(mut c: Chat, move change: Change) {
     match move change {
         .Whole(all) => c = move all
@@ -100,7 +103,7 @@ pub fn Chat.apply(mut c: Chat, move change: Change) {
             prepend_history(mut c.items, move items)
             c.has_earlier = has_earlier
         }
-        .Failed { .. } | .Closed => {}
+        .Mode(_) | .Failed { .. } | .Closed => {}
     }
 }
 /// A live edit can arrive while an older page is in flight. Keep the newer item and its row identity.

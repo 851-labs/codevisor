@@ -53,6 +53,7 @@ pub fn State.receive(mut s: State, mut e: client.chats.ChatEvent) {
             .Todo(tasks) => .Todo(move tasks)
             .Context(value) => .Context(move value)
             .Goal(goal) => .Goal(move goal)
+            .Mode(mode) => .Mode(move mode)
             .Gate(gate) => .Gate(move gate)
             .Stop(stop) => .Stop(stop)
             .Problem(why) => .Problem(move why), .Resume(resume) => .Resume(resume)

@@ -55,7 +55,9 @@ export const modeAfterPlan = (
   const current = modes?.availableModes.find((mode) => mode.id === modes.currentModeId)
   if (modes === undefined || current === undefined || !isPlanMode(current)) return undefined
 
-  return choices?.[modeBeforePlan] ?? unrestrictedMode(modes)
+  const before = choices?.[modeBeforePlan]
+  if (before === undefined) return unrestrictedMode(modes)
+  return offeredMode(modes, before) ?? before
 }
 
 export const followsAgentMode = (

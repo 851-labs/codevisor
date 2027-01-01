@@ -29,6 +29,8 @@ pub enum Confirmation { Accepted, Mode(str), Options(Vec<Parameter>) }
 @derive(std.Json) @std.Json(rename_all: "camelCase") pub struct Session {
     pub agent_session_id: Option<str> = .None
     pub current_mode_id: Option<str> = .None
+    /// While it plans: the mode that it goes back to.
+    pub mode_before_plan: Option<str> = .None
     pub harness_id: str
     pub usage: Option<api.SessionUsage> = .None
     pub cwd: Option<str> = .None
@@ -48,6 +50,8 @@ pub struct Harness {
 @derive(Eq) pub enum OptionId { Mode, Config(str) }
 pub struct Parameter {
     pub id: OptionId, pub title: str, pub current: str, pub choices: Vec<Choice>
+    /// Of the mode, while it is Plan: what it was before, which is where Plan goes back to.
+    pub before_plan: Option<str> = .None
 }
 pub struct Choice { pub group: str = "", pub value: str, pub title: str }
 
@@ -56,9 +60,19 @@ pub struct Choice { pub group: str = "", pub value: str, pub title: str }
     pub harness_account_id: Option<str>
     pub config_selections: Map<str, str>
     pub mode_id: Option<str>
+    pub mode_before_plan: Option<str> = .None
 }
 pub struct Account { pub id: str, pub name: str, pub available: bool }
 
 pub fn Check.word(c: Check) -> str {
     match c { .Known => "known", .Recent => "recent", .Now => "now" }
 }
+
+/// What a new chat is created with. Its mode comes after that, and the one before Plan with these.
+pub fn Selection.picks(s: Selection) -> Map<str, str> {
+    let picks = s.config_selections.clone()
+    if s.mode_before_plan is .Some(mode) { let _ = picks.insert(MODE_BEFORE_PLAN.clone(), mode.clone()) }
+    picks
+}
+/// The server keeps it beside the mode of a chat.
+pub const MODE_BEFORE_PLAN: str = "modeBeforePlan"

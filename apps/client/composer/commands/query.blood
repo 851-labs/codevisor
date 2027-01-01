@@ -65,14 +65,11 @@ fn Token.matches(t: Token, skills: Skills, h: client.models.Harness) -> Vec<Sugg
                     action: .Persistent(model_key(h), .Config(key.clone()), option.current.clone(), other.value.clone())
                 })
             }
-            if option.id is .Mode | .Config("mode") {
+            if is_mode(option.id) {
                 if !"plan".starts_with(t.query) { continue }
-                let plan = option.choices.find({ choice => std.text.lower(choice.value).starts_with("plan") }) ?? continue
+                let plan = option.choices.find({ choice => is_plan(choice.value) }) ?? continue
                 let value = plan.value.clone()
-                if value == option.current {
-                    let other = option.choices.find({ c => c.value != option.current }) ?? continue
-                    value = other.value.clone()
-                }
+                if value == option.current { value = mode_after_plan(option) ?? continue }
                 found.push(Suggestion {
                     title: "/plan", detail: "Toggle plan mode", action: .Configure(option.id.clone(), move value)
                 })

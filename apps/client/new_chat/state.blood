@@ -157,7 +157,7 @@ fn start(text: str, project: str, tree: Option<str>, move choice: client.models.
         id: .Some(chat.clone()), workspace_id: .Some(space.clone())
         title: .Some(title(text)), project_id: project.clone(), worktree_name: tree.clone()
         harness_id: move choice.harness_id, defer_agent_session: .Some(true)
-        harness_account_id: move choice.harness_account_id, config_selections: .Some(move choice.config_selections)
+        harness_account_id: move choice.harness_account_id, config_selections: .Some(choice.picks())
     }
     .Some(.Start(client.projects.Start {
         workspace: client.workspaces.WorkspaceId { text: space }, chat: client.workspaces.ChatId { text: chat }

@@ -141,7 +141,7 @@ fn State.goal_after_mode(mut s: State) {
         s.picker = .Ready(h.clone())
     } else if s.picker is .Ready(h) {
         let planning = h.options.any({ o =>
-            (o.id is .Mode | .Config("mode")) && std.text.lower(o.current).starts_with("plan")
+            is_mode(o.id) && is_plan(o.current)
         })
         if planning { s.goal = .Failed(move next, "Leave plan mode before starting a goal.") }
         else { s.goal = .Pending(move next) }

@@ -154,6 +154,21 @@ fn Record.receive_question(mut r: Record, event: api.EventEnvelope, said: Said,
     plan_document: Option<str> = .None
     goal: Option<api.SessionGoal> = .None
     pending_question: Option<api.QuestionPayload> = .None
+    config_selections: Option<Map<str, str>> = .None
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Announcement { current_mode_id: str = "" }
+/// An agent can't change a mode that somebody chose. The server says so when it began to plan, or has planned.
+fn Record.hear_agent(mut r: Record, payload: api.Json, mut changes: Vec<client.chats.Change>) {
+    if r.mode is .Some(_) { return }
+    let said = payload.read<Announcement>() ?? return
+    if !said.current_mode_id.is_empty() { changes.push(.Mode(client.chats.Mode { now: said.current_mode_id.clone() })) }
+}
+priv fn Record.receive_choices(mut r: Record, choices: Map<str, str>, mut changes: Vec<client.chats.Change>) {
+    let now = choices.get_cloned("mode") ?? return
+    let mode = client.chats.Mode { now: move now, before_plan: choices.get_cloned("modeBeforePlan") }
+    if r.mode == .Some(mode.clone()) { return }
+    r.mode = .Some(mode.clone())
+    changes.push(.Mode(move mode))
 }
 fn Record.receive_status(mut r: Record, payload: api.Json, mut changes: Vec<client.chats.Change>) {
     let update = payload.read<StatusUpdate>() ?? return
@@ -174,4 +189,18 @@ fn Record.receive_status(mut r: Record, payload: api.Json, mut changes: Vec<clie
         r.goal = .Some(goal(g))
         changes.push(.Goal(r.goal.clone()))
     }
+    if update.config_selections is .Some(choices) { r.receive_choices(choices, mut changes) }
+}
+
+test "a mode chosen in another window arrives once, and what the agent says counts only without one" {
+    let r = Record {}
+    let changes: Vec<client.chats.Change> = []
+    r.hear_agent(api.Json { text: r#"{"sessionUpdate":"current_mode_update","currentModeId":"plan"}"# }, mut changes)
+    assert changes == [.Mode(client.chats.Mode { now: "plan" })]
+    changes = []
+    let summary = api.Json { text: r#"{"configSelections":{"model":"a","mode":"plan","modeBeforePlan":"read-only"}}"# }
+    r.receive_status(summary, mut changes)
+    r.receive_status(summary, mut changes)
+    r.hear_agent(api.Json { text: r#"{"currentModeId":"full"}"# }, mut changes)
+    assert changes == [.Mode(client.chats.Mode { now: "plan", before_plan: .Some("read-only") })]
 }
