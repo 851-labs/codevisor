@@ -4,7 +4,6 @@
 
 - [ ] (M) Match Open File in light and dark while browsing a folder and searching. waits for client-look to publish Open File.
 - [ ] (M) Add the selection to chat without editing a saved attachment.
-- [ ] (M) Rename with Return or the menu and follow the new path in open tabs, drafts and nested folders.
 - [ ] (M) Use ⌘Delete to move local selections to Trash. Warn before permanently deleting remote selections and report anything that could not be removed.
 - [ ] (M) Copy selected files with ⌘C or the menu, drag files out or into chat and download folders as archives.
 - [ ] (L) Drop files or whole folders onto the intended folder. Recreate nested folders, keep both names on collisions and upload up to four files at once.
