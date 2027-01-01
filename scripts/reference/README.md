@@ -22,6 +22,11 @@ The table includes planned captures. Run `./b compare --list` for available name
 
 | Screen                                       | Name                                                                          | Who uses it                            |
 | -------------------------------------------- | ----------------------------------------------------------------------------- | -------------------------------------- |
+| Inspector parent and child chats             | `inspector-family`                                                            | Inspector                              |
+| Background task and output                   | `inspector-tasks`, `inspector-output`                                         | Inspector                              |
+| Synced mirror, timer and pull request        | `inspector-mirrors`, `inspector-automation`, `inspector-pr`                   | Inspector                              |
+| Connection and cached history                | `chat-reconnecting`, `chat-syncing`, `chat-offline`                           | Transcript                             |
+| Older messages, empty chat and removed tab   | `chat-older`, `chat-empty`, `chat-removed`                                    | Transcript, panes                      |
 | Long draft at the scroll limit               | `chat-draft`                                                                  | Composer                               |
 | Slash commands and mentions                  | `chat-slash`, `chat-mentions`                                                 | Composer                               |
 | New Chat and selectors                       | `new-chat`, `new-project-menu`, `new-machine-menu`, `new-location-menu`       | Projects, composer                     |

@@ -3,6 +3,7 @@ import { appendFile } from "node:fs/promises"
 import { botsOn, botThreads, conversation } from "./bots.mjs"
 import { feedFile, feedPage, feedPost, people } from "./feed.mjs"
 import { fileEntries, uploadedFile, workspaceLinks, workspaceMedia } from "./files.mjs"
+import { inspectionAnswer, mirrors } from "./inspection.mjs"
 import { paneAnswer, terminalReplay } from "./panes.mjs"
 import {
   capabilities,
@@ -71,7 +72,7 @@ const workspaceRoutes = {
   size: () => ({ bytes: 48_200_000 }),
   media: workspaceMedia,
   links: workspaceLinks,
-  mirrors: () => ({ items: [] }),
+  mirrors,
   "exec-tasks": () => ({ items: [] })
 }
 
@@ -169,7 +170,7 @@ const answer = async (machine, url, request) => {
       '<!doctype html><meta name="color-scheme" content="light dark"><title>Emoji picker</title><main style="font:20px system-ui;max-width:540px;margin:15% auto"><h1>Emoji picker</h1><p>Find a symbol by name.</p><p>👋 🖐 ✋ 👍 👏</p></main>',
       { headers: { "content-type": "text/html; charset=utf-8" } }
     )
-  const pane = paneAnswer(url)
+  const pane = inspectionAnswer(machine, url) ?? paneAnswer(url)
   if (pane !== undefined) return pane
   if (machine.sandbox && path === "/v1/sandboxes") {
     if (request.method === "POST") {
@@ -278,6 +279,21 @@ const sockets = {
   open(socket) {
     if (socket.data.terminal) socket.send(JSON.stringify(terminalReplay))
     if (!socket.data.isEventStream) return
+    if (socket.data.sessionId && socket.data.machine.recovery === "reconnecting") {
+      socket.close()
+      return
+    }
+    if (socket.data.sessionId && socket.data.machine.recovery === "syncing") {
+      socket.send(
+        JSON.stringify({
+          ...keepalive(socket),
+          id: socket.data.since + 1,
+          kind: "sample.sync",
+          subjectId: socket.data.sessionId
+        })
+      )
+      return
+    }
     if (socket.data.machine.sandbox && socket.data.shell) {
       const listeners = (socket.data.machine.listeners ??= new Set())
       listeners.add(socket)
@@ -295,6 +311,7 @@ const sockets = {
 
 const socketData = (machine, url) => ({
   machine,
+  sessionId: url.pathname.match(/^\/v1\/sessions\/([^/]+)\/events\/socket$/)?.[1],
   since: Number(url.searchParams.get("since") ?? eventCursor),
   shell: url.pathname === "/v1/events/socket",
   terminal: url.pathname === "/v1/terminals/picker/ws",
@@ -312,6 +329,16 @@ export const serveMachine = (machine, missingLog) =>
         if (server.upgrade(request, { data: socketData(machine, url) })) return undefined
       }
 
+      if (machine.recovery === "older" && url.searchParams.get("before") === "previous") {
+        await Bun.sleep(30000)
+        return Response.json({
+          items: [],
+          hasMore: false,
+          hasNewer: true,
+          eventCursor,
+          stateUpdates: []
+        })
+      }
       const file = fileAnswer(url)
       if (file !== notFound) return new Response(file)
 

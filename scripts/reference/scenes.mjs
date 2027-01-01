@@ -1,21 +1,12 @@
+import { chatScenes, doneChat, open } from "./chat-scenes.mjs"
 import { readUntil } from "./feed.mjs"
 import { simulatorTours } from "./panes.mjs"
-import { chatNamed, machines } from "./world.mjs"
+import { machines } from "./world.mjs"
 
-const machineOf = (chat) => `cloud:${chat.project.machine}`
-const open = (title) => {
-  const chat = chatNamed(title)
-  return ["say", `chat ${machineOf(chat)} ${chat.id}`]
-}
 const prefer = (key, value) => ["say", `prefer ${key} ${JSON.stringify(value)}`]
 const inspector = (tab) => prefer("workspace.inspectorTab", storedTab[tab] ?? tab)
 const settings = (tab) => ["say", `settings ${tab}`]
 
-const longDraft = Array.from(
-  { length: 20 },
-  (_, i) => "Draft line " + String(i + 1).padStart(2, "0")
-).join("\n")
-const doneChat = "Add skin tones to the picker"
 const feedPreferences = { "featureFlags.feed": true, "feed.lastSeen": readUntil }
 
 const inspectorTabs = ["info", "harness", "machine", "media", "links", "files"]
@@ -91,6 +82,7 @@ const worktreeTour = (mode) => ({
 })
 
 export const tours = {
+  ...chatScenes,
   chats: {
     preferences: { "workspace.inspectorPresented": true },
     shots: {
@@ -151,30 +143,6 @@ export const tours = {
     preferences: { "workspace.inspectorPresented": true },
     shots: {
       "chat-find": [open(doneChat), ["say", "find tone"]]
-    }
-  },
-  "chat-draft": {
-    preferences: { "workspace.inspectorPresented": true },
-    shots: {
-      "chat-draft": [
-        open(doneChat),
-        ["await", "Does search find the variants too?"],
-        ["say", "draft " + longDraft],
-        ["await", "Draft line 01"]
-      ]
-    }
-  },
-  "chat-drafts": {
-    preferences: { "workspace.inspectorPresented": true },
-    shots: {
-      "chat-slash": [
-        open(doneChat),
-        open("Cache prompt prefixes between runs"),
-        ["await", "Ran 2 commands"],
-        ["say", "draft /"],
-        ["await", "Review the current changes"]
-      ],
-      "chat-mentions": [["say", "draft @"]]
     }
   },
   "chat-research": {
@@ -242,6 +210,7 @@ export const tours = {
     }
   },
   "new-machine": {
+    size: [1280, 1250],
     shots: {
       "new-machine-menu": [
         ["press", "Machine"],
@@ -298,6 +267,16 @@ export const tours = {
       "computer-use": [open(doneChat), ["say", "computeruse"], ["await", "Allow Computer Use"]]
     }
   },
+  "pane-changes": {
+    preferences: { "workspace.inspectorPresented": true },
+    shots: {
+      "pane-changes": [
+        open("Fix search for flag emoji"),
+        ["press", "Changes"],
+        ["await", "src/picker.ts, 3 added"]
+      ]
+    }
+  },
   panes: {
     preferences: { "workspace.inspectorPresented": true },
     machines: { "this-mac": { panes: true } },
@@ -307,11 +286,6 @@ export const tours = {
       "pane-browser": [open(doneChat), ["press", "127.0.0.1"]],
       "pane-editor": [open("Redesign the pricing page"), ["press", "picker.ts"]],
       "pane-tree": [open(doneChat), inspector("files"), ["press", "src"]],
-      "pane-changes": [
-        open("Fix search for flag emoji"),
-        ["press", "Changes"],
-        ["await", "picker.ts"]
-      ],
       "pane-image": [open(doneChat), ["press", "logo.png"]],
       "pane-video": [open(doneChat), ["press", "Northern.mp4"]]
     }
