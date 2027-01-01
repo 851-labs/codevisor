@@ -7,13 +7,14 @@ pub struct Steer { pub id: str, pub message: str, pub content: Vec<server.values
 
 pub fn starts_with_interrupted_note(text: str) -> bool { server.text.matches(text, NOTE_START) }
 
-pub fn State.can_take_steer(state: State) -> bool { state.turn.is_active && !state.is_retired && !state.has_ended && !state.is_interrupted && !state.is_stopping }
+pub fn State.can_take_steer(state: State) -> bool { state.phase.can_steer() }
 
 pub fn State.steer(mut state: State, content: Vec<server.values.Value>, id: Option<str>) -> bool needs { std.sys.Random } {
     if !state.can_take_steer() { return false }
+    let .Active { turn } = state.phase else { return false }
     let message = state.send_steer(content)
     if id is .Some(known) {
-        state.steers.push(Steer { id: known.clone(), message, content: content.clone(), starts_to_skip: if state.turn.has_open_request { 1 } else { 0 } })
+        state.steers.push(Steer { id: known.clone(), message, content: content.clone(), starts_to_skip: if turn.progress.request is .Pending { 1 } else { 0 } })
     }
     true
 }
@@ -29,7 +30,7 @@ pub fn State.absorb_steers(mut state: State) -> bool needs { server.harness.Emit
         waiting.starts_to_skip -= 1
         state.steers.push(waiting)
     }
-    for steer in absorbed { state.settle_steer(steer, "absorbed", !state.turn.is_active) }
+    for steer in absorbed { state.settle_steer(steer, "absorbed", !state.phase.is_active()) }
     absorbed.len() > 0
 }
 

@@ -7,6 +7,12 @@ priv const SLOW_AFTER: std.time.Duration = std.time.millis(400)
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let now = cmds.now()
     match move m {
+        .BrowserStarted(id) => if s.browser is .Requested(url) { s.browser = .Opening(id, url.clone()) }
+        .BrowserAnswer(answer) => if s.browser is .Opening(id, url) && id == answer.id() {
+            s.browser = match answer { .Opened(_) => .Idle, .Failed(_) => .Failed(url.clone()) }
+        }
+        .RetryLink => if s.browser is .Failed(url) { s.browser = .Requested(url.clone()) }
+        .DismissLink => s.browser = .Idle
         .Event(event) => s.hear(move event, now)
         .Opening => {
             s.stage = .Opening
@@ -56,7 +62,7 @@ priv fn State.send(mut s: State) {
 priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>) -> Option<Out> {
     match move out {
         .Some(.OpenFile(path)) => return .Some(.OpenFile(path))
-        .Some(.OpenLink(to) | .OpenLinkInTab(to)) => return .Some(.OpenLink(to))
+        .Some(.OpenLink(to)) => if kit.is_web_url(to) { s.browser = .Requested(to) }
         .Some(.Accept) => if s.refused_prompt() is .Some(id) { s.asks.push(.Retry(id)) }
         .Some(.Decline) => if s.refused_prompt() is .Some(id) { s.asks.push(.Discard(id)) }
         // What the rows of this part don't have: images, films, subagents and speech.

@@ -1,0 +1,6 @@
+/// Words: opening web links on this computer.
+Package {
+    name: "client.links"
+    caps: []
+    deps: [Dep { name: "core" }]
+}

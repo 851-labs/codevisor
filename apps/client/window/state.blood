@@ -29,7 +29,7 @@ pub enum Msg {
     /// The store of the settings or this computer has something to say.
     Learned(Learned)
     /// The person said so.
-    QuitNow
+    QuitNow, SkipWorkingWarning
 }
 /// As a click on its row in the sidebar.
 pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg { .Sidebar(client.sidebar.Msg.open(id)) }

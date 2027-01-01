@@ -19,16 +19,20 @@ impl client.calls.Question<client.workspaces.PluginEvent> for PluginQuestion {
             .Remove(id) => api.delete_mcp(id)
             .Enable(id, enabled) => api.put_mcp_machine_state(id, api.SetMachineMcpEnabledRequest { enabled })
             .Tools(id) => api.get_mcp_tools(id)
+            .Guide(id) => api.get_plugin_account_guide(id, "new")
+            .Visit(url) => api.Request { method: .Get, path: OPEN_PAGE.clone(), body: url.clone() }
             .Configure(_, catalog, _) => api.get_plugins_catalog_item(catalog)
             .SaveAccount(id, mode, body) => match mode {
                 .New(_) => api.post_plugin_accounts(id, body)
                 .Existing(account) => api.put_plugin_account(id, account.id, body)
             }
-            .Authorize(id, login, body) => {
+            .SignIn(id, .Again(_, _, body)) | .SignIn(id, .Add(_, body)) => {
                 let request = api.post_plugin_accounts_oauth_start(id, api.StartPluginAccountOAuthRequest {})
                 request.body = std.json.encode(Authorization {
                     label: body.label.clone(), values: body.values.clone()
-                    account_id: if login is .Again(account, _) { .Some(account.clone()) } else { .None }
+                    account_id: if q.action is .SignIn(_, .Again(account, _, _)) {
+                        .Some(account.clone())
+                    } else { .None }
                 })
                 request
             }
@@ -38,9 +42,6 @@ impl client.calls.Question<client.workspaces.PluginEvent> for PluginQuestion {
             .Subscriptions => api.get_plugins_events_subscriptions(api.GetPluginsEventsSubscriptionsQuery {})
             .Unsubscribe(id) => api.delete_plugins_events_subscription(id)
             .SignIn(id, .Server) => api.post_mcp_oauth_start(id)
-            .SignIn(id, login) => api.post_plugin_accounts_oauth_start(id, api.StartPluginAccountOAuthRequest {
-                account_id: if login is .Again(account, _) { .Some(account.clone()) } else { .None }
-            })
             .Detect(url) => api.post_mcps_detect_auth(api.DetectMcpAuthRequest { url: url.clone() })
             .Update(id, patch) => api.patch_mcp(id, patch)
             .Create(draft) => api.post_mcps(server_body(draft))
@@ -71,6 +72,11 @@ priv fn PluginQuestion.decode(
         .Servers => .Ok(.Servers(reply.read<Vec<api.McpServer>>()?))
         .Catalog => .Ok(.Catalog(reply.read<api.PluginCatalogResponse>()?))
         .Status(_) | .Enable(_, _) => .Ok(.Enabled(reply.read<api.MachineMcpState>()?))
+        .Guide(_) => .Ok(.Guide(reply.read<api.ResolvedPluginAccountGuide>()?))
+        .Visit(_) => {
+            let _ = reply.done()?
+            .Ok(.Opened)
+        }
         .SaveAccount(_, _, _) => {
             let _ = reply.done()?
             .Ok(.Saved)
@@ -81,7 +87,7 @@ priv fn PluginQuestion.decode(
         .Tools(_) => .Ok(.Tools(reply.read<Vec<api.McpTool>>()?))
         .Accounts(_) => .Ok(.Accounts(reply.read<api.PluginAccountsResponse>()?))
         .Subscriptions => .Ok(.Subscriptions(reply.read<api.PluginEventSubscriptionsResponse>()?))
-        .Authorize(_, _, _) | .SignIn(_, _) => {
+        .SignIn(_, _) => {
             let _ = reply.done()?
             .Ok(.Browser)
         }

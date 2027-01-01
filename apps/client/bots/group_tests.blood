@@ -1,7 +1,8 @@
 namespace client.bots
 
 test "a rejected pin restores the prior group and ignores a late reply" {
-    let g = Groups { sync: .Ready }
+    let g = client.filing.Groups.new()
+    g.sync = .Ready
     g.on(.New(.Some("Test")))
     g.on(.Name("  Studio  "))
     g.on(.Confirm)
@@ -13,7 +14,7 @@ test "a rejected pin restores the prior group and ignores a late reply" {
     g.answer(core.RequestId.new(1), .Ok(doc))
     g.on(.Pin("Test"))
     g.on(.Stamp("other", 16))
-    assert g.parent("Test") == .Some("section:$PINNED")
+    assert g.parent("Test") == .Some("section:${client.filing.PINNED}")
     g.on(.Sent(core.RequestId.new(2)))
     for n in [1u64, 2] {
         g.answer(core.RequestId.new(n), .Err(.Refused { status: 409, message: "Try again" }))
@@ -28,7 +29,8 @@ test "wire sync documents use the namespace field" {
 }
 
 test "ungrouping returns members to their machines" {
-    let g = Groups { sync: .Ready }
+    let g = client.filing.Groups.new()
+    g.sync = .Ready
     g.on(.New(.Some("Test")))
     g.on(.Name("Studio"))
     g.on(.Confirm)

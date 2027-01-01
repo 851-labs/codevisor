@@ -1,6 +1,8 @@
 namespace client.settings.pages
 
+enum Setup { Form, Guide(api.ResolvedPluginAccountGuide, u64) }
 struct AccountDraft {
+    setup: Setup = .Form
     server: str, mode: client.workspaces.AccountMode, spec: api.PluginAccountSpec
     label: str = "", answers: client.settings.asked.Answers
 }
@@ -55,7 +57,23 @@ priv fn AccountDraft.fields(d: AccountDraft) -> Vec<client.settings.asked.Field>
     }
     fields
 }
+priv fn AccountDraft.here(d: AccountDraft, key: str) -> bool {
+    let .Guide(guide, index) = d.setup else { return true }
+    if guide.steps[index].fields.contains(key) { return true }
+    index + 1 == guide.steps.len() && !guide.steps.any({ step => step.fields.contains(key) })
+}
+priv fn AccountDraft.current_fields(d: AccountDraft) -> Vec<client.settings.asked.Field> {
+    let fields = d.fields()
+    fields.retain { f => d.here(f.key) }
+    fields
+}
 fn AccountDraft.submit_account(mut d: AccountDraft) -> PluginTask {
+    if d.setup is .Guide(guide, index) && index + 1 < guide.steps.len() {
+        let current = d.current_fields()
+        if !d.answers.check(current) { return .Invalid("Complete the required fields.") }
+        d.setup = .Guide(guide.clone(), index + 1)
+        return .Ready
+    }
     let fields = d.fields()
     if !d.answers.check(fields) { return .Invalid("Complete the required fields.") }
     for f in d.spec.fields {
@@ -67,6 +85,7 @@ fn AccountDraft.submit_account(mut d: AccountDraft) -> PluginTask {
         if f.type_ is .Unrecognized(_) { return .Invalid("Update Codevisor to configure this account.") }
     }
     let body = api.SavePluginAccountRequest { values: std.Map.new() }
+    if d.setup is .Guide(guide, _) { body.id = .Some(guide.account_id.clone()) }
     let label = std.text.trim(d.label)
     if !label.is_empty() || d.mode is .Existing(_) { body.label = .Some(label.clone()) }
     for (key, value) in d.answers.given(fields) {
@@ -76,10 +95,10 @@ fn AccountDraft.submit_account(mut d: AccountDraft) -> PluginTask {
     }
     if d.spec.oauth is .None { return .Queued(.SaveAccount(d.server.clone(), d.mode.clone(), body)) }
     let login: client.workspaces.Login = match d.mode {
-        .Existing(a) => .Again(a.id.clone(), (a.identity ?? "Account").clone())
-        .New(before) => .Add(before.clone())
+        .Existing(a) => .Again(a.id.clone(), (a.identity ?? "Account").clone(), body)
+        .New(before) => .Add(before.clone(), body)
     }
-    .Queued(.Authorize(d.server.clone(), login, body))
+    .Queued(.SignIn(d.server.clone(), login))
 }
 fn account_page(d: AccountDraft) -> client.settings.rows.Page<Msg> {
     let title = if d.mode is .New(_) { "Add Account" } else { "Edit Account" }
@@ -87,18 +106,39 @@ fn account_page(d: AccountDraft) -> client.settings.rows.Page<Msg> {
         client.settings.rows.Row.field("label", "Account label", d.label, Msg.Plugin(.Answer("")))
             .about("Optional. Use a name that distinguishes this account.")
     ])
-    for item in move d.answers.rows(d.fields(), { key => Msg.Plugin(.Answer(key.clone())) }) {
+    let action = if d.spec.oauth is .Some(_) { "Sign In" } else { "Save" }
+    if d.setup is .Guide(guide, index) {
+        let step = guide.steps[index]
+        if index + 1 < guide.steps.len() { action = "Continue" }
+        if index > 0 { group = section(guide.title, []) }
+        for earlier in 0..index {
+            group.rows.push(client.settings.rows.Row.open(
+                "step-$earlier", guide.steps[earlier].title, .Done("Done"), Msg.Plugin(.Earlier(earlier))
+            ))
+        }
+        let number = "Step ${index + 1} of ${guide.steps.len()}"
+        group.rows.push(client.settings.rows.Row.value<Msg>("step-$index", step.title, number).about(step.detail))
+        if step.link is .Some(link) {
+            let url = link.url.clone()
+            for (key, value) in d.answers.given(d.fields()) {
+                url = url.replace("{{fields.$key}}", api.segment(value))
+            }
+            group.rows.push(client.settings.rows.Row.button("link", link.title, plug_button("Open", .Ask(.Visit(url)))))
+        }
+        group.note = (step.hint ?? guide.summary).clone()
+    }
+    for item in move d.answers.rows(d.current_fields(), { key => Msg.Plugin(.Answer(key.clone())) }) {
         group.rows.push(move item)
     }
     for f in d.spec.fields {
-        if !d.applies(f) || !(f.type_ is .Secret) { continue }
+        if !d.here(f.key) || !d.applies(f) || !(f.type_ is .Secret) { continue }
         let status = if d.mode is .Existing(a) && a.secrets_set.contains(f.key) { "Saved" }
             else if f.generated == .Some(true) { "Generated on the machine" } else { "Set up on the machine" }
         group.rows.push(client.settings.rows.Row.value<Msg>("saved-${f.key}", f.label, status))
     }
     group.buttons = [
         plug_button("Cancel", .Ask(.Accounts(d.server.clone())))
-        plug_button(if d.spec.oauth is .Some(_) { "Sign In" } else { "Save" }, .Submit)
+        plug_button(action, .Submit)
     ]
     page_of([group])
 }

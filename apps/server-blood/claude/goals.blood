@@ -32,7 +32,7 @@ pub fn State.clear_goal(mut state: State) needs { server.harness.EmitHost } {
 }
 
 pub fn State.settle_goal(mut state: State, result: server.values.Value) needs { server.harness.EmitHost } {
-    if state.is_interrupted { return state.leave_goal("paused") }
+    if state.phase.is_interrupted() { return state.leave_goal("paused") }
     state.leave_goal(if result.is_text("subtype", "success") { "complete" } else { "blocked" })
 }
 

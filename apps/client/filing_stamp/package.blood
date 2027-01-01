@@ -1,0 +1,2 @@
+/// Adapter: unique timestamps for sidebar sync entries.
+Package { name: "client.filing_stamp", caps: [.Clock, .Random], deps: [] }

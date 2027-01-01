@@ -1,0 +1,53 @@
+/// Navigation updates only replace a controller when a remote pane changes identity or kind.
+namespace client.pages
+
+pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
+    if w.id != s.id || s.remote == w.tabs { return }
+    let old = s.selected_id().to_owned()
+    for before in s.remote {
+        let i = s.index_of(before.id.text) ?? continue
+        let j = s.tabs[i].leaves.find_index({ l => l.pane.n == 1 }) ?? continue
+        if w.tabs.find_index({ item => item.id == before.id }) is .Some(k) {
+            let item = w.tabs[k]
+            if item == before { continue }
+            let same = before.content == item.content || before.content is .Chat { id, .. }
+                && item.content is .Chat { id: other, .. } && id == other
+            if !same { s.tabs[i].leaves[j].content = client.contents.State.new(item.content) }
+            s.tabs[i].leaves[j].title = item.title.clone()
+            s.tabs[i].leaves[j].descriptor = item.content.clone()
+            continue
+        }
+        let pane = s.tabs[i].leaves[j].pane
+        if s.tabs[i].leaves.len() > 1 {
+            let _ = s.tabs[i].panes.change(now) { mut tree => tree.close(pane) }
+            let leaf = s.tabs[i].leaves.remove(j) catch { std.NotFound => continue }
+            s.remember(move leaf.content)
+        } else {
+            let tab = s.tabs.remove(i) catch { std.NotFound => continue }
+            for leaf in move tab.leaves { s.remember(move leaf.content) }
+            if s.selected > i { s.selected -= 1 }
+        }
+    }
+    for item in w.tabs {
+        if s.remote.any({ t => t.id == item.id }) || s.index_of(item.id.text) is .Some(_) { continue }
+        let tab = Tab.new(item.id, item.title, item.content)
+        if s.tabs.find_index({ t => t.lifetime is .Initial }) is .Some(i) {
+            s.tabs[i] = move tab
+        } else { s.tabs.push(move tab) }
+    }
+    if s.tabs.is_empty() { s.placeholder() }
+    s.selected = s.index_of(old) ?? std.num.min(s.selected, s.tabs.len() - 1)
+    s.recent.retain { one =>
+        if one.descriptor is .Chat { id, .. } {
+            return w.tabs.any({ t => t.content is .Chat { id: chat, .. } && chat == id })
+        }
+        true
+    }
+    s.remote = w.tabs.clone()
+    s.refresh_strip()
+}
+
+fn State.placeholder(mut s: State) {
+    s.open_tab()
+    s.tabs[s.selected].lifetime = .Initial
+}

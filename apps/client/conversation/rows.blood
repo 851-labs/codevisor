@@ -74,7 +74,8 @@ priv fn work_row(t: client.chats.Turn, seconds: u64) -> Option<transcript.Row> {
     let notes = [transcript.WorkStep {
         id: .Some(row_id(t.id, "note ${m.id}")), note: m.text.clone()
     } for m in t.messages[..earlier]]
-    .Some(transcript.Row.work(transcript.WorkStep { id: .Some(id), title, children: notes }).with_id(id))
+    let step = transcript.WorkStep { id: .Some(id), title, children: notes }
+    .Some(transcript.Row.work_with_assets(step, kit.markdown.Assets { workspace_files: true }).with_id(id))
 }
 priv fn duration(seconds: u64) -> str {
     if seconds < 60 { return "${seconds}s" }

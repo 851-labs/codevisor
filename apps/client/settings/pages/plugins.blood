@@ -16,7 +16,7 @@ enum PluginScreen {
     Events(Vec<api.PluginEventSubscription>), Add(client.workspaces.ServerDraft)
 }
 enum InstallChoice { Inspect, Choose(api.PluginCatalogSignInOauth) }
-enum Progress { Waiting(core.RequestId), Expired, Different, Mismatch(str, str) }
+enum Progress { Waiting(core.RequestId), Pending(core.RequestId), Expired, Mismatch(str, str) }
 enum PluginTask {
     Needed, Ready, Queued(client.workspaces.PluginRequest)
     Waiting(core.RequestId, client.workspaces.PluginRequest)
@@ -27,7 +27,7 @@ pub enum PluginUpdate {
     Answer(client.workspaces.PluginEvent)
 }
 @derive(Eq) pub enum PluginAction {
-    Configure(str, client.workspaces.AccountMode), Answer(str), Write(str, str)
+    Earlier(u64), Configure(str, client.workspaces.AccountMode), Answer(str), Write(str, str)
     Check, CancelLogin, Home, Open(str), Inspect(str), Ask(client.workspaces.PluginRequest)
     Confirm(client.workspaces.PluginRequest)
     Toggle(str), Retry, Add, Edit(str), Keep(str, bool), Submit, Field(PluginField), Set(PluginField, str)
@@ -78,7 +78,7 @@ pub fn Plugins.observe(mut p: Plugins, update: client.workspaces.MachineUpdate) 
         .Events(_) => .Queued(.Subscriptions)
         .Accounts(id, _) => .Queued(.Accounts(id.clone()))
         .Tools(id, _) => .Queued(.Tools(id.clone()))
-        .SignIn(id, login, .Waiting(_)) => check_login(id, login)
+        .SignIn(id, login, .Waiting(_)) | .SignIn(id, login, .Pending(_)) => check_login(id, login)
         .SignIn(_, _, _) => .Ready
         .Server(id) => .Queued(.Status(id.clone()))
         .Installed => .Needed
@@ -88,7 +88,9 @@ pub fn Plugins.observe(mut p: Plugins, update: client.workspaces.MachineUpdate) 
 pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
     let e = match move update {
         .Timeout(id) => {
-            if p.screen is .SignIn(server, login, .Waiting(current)) && current == id {
+            if p.task is .Waiting(_, .SignIn(_, _)) | .Queued(.SignIn(_, _)) { return }
+            if p.screen is .SignIn(server, login, progress) &&
+                (progress is .Waiting(current) | .Pending(current)) && current == id {
                 p.screen = .SignIn(server.clone(), login.clone(), .Expired)
                 p.task = .Ready
             }
@@ -114,8 +116,14 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
             } else { why.message() }
             p.task = .Failed(q, reason)
         }
+        .Ok(.Opened) => {}
+        .Ok(.Guide(guide)) => if p.screen is .Account(d) && !guide.steps.is_empty() {
+            let draft = d.clone()
+            draft.setup = .Guide(guide, 0)
+            p.screen = .Account(draft)
+        }
         .Ok(.Saved) => if q is .SaveAccount(server, _, _) { p.task = .Queued(.Accounts(server.clone())) }
-        .Ok(.Browser) => if q is .SignIn(server, login) | .Authorize(server, login, _) {
+        .Ok(.Browser) => if q is .SignIn(server, login) {
             p.screen = .SignIn(server.clone(), login.clone(), .Waiting(id))
         }
         .Ok(.Servers(servers)) => {
@@ -126,7 +134,10 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
         }
         .Ok(.Catalog(list)) => p.screen = .Catalog("", list.entries)
         .Ok(.Details(entry)) => if q is .Configure(server, _, mode) {
-            if entry.accounts is .Some(spec) { p.screen = .Account(account_draft(server, mode, spec)) }
+            if entry.accounts is .Some(spec) {
+                p.screen = .Account(account_draft(server, mode, spec))
+                if mode is .New(_) && spec.guide is .Some(_) { p.task = .Queued(.Guide(server.clone())) }
+            }
             else { p.task = .Invalid("This plugin doesn’t use separate accounts.") }
         } else { p.screen = .Entry(entry, .Inspect) }
         .Ok(.Options(info)) => if p.screen is .Entry(entry, _) {
@@ -150,8 +161,8 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
         }
         .Ok(.Tools(items)) => if q is .Tools(server) { p.screen = .Tools(server.clone(), items) }
         .Ok(.Accounts(list)) => if q is .Accounts(server) {
-            if p.screen is .SignIn(_, login, _) {
-                if login is .Again(expected, wanted) {
+            if p.screen is .SignIn(_, login, progress) {
+                if login is .Again(expected, wanted, _) {
                     for a in list.accounts {
                         if a.id != expected || !(a.status is .Ok) { continue }
                         let actual = a.identity ?? "Unknown account"
@@ -164,13 +175,15 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
                 let connected = list.accounts.any { a =>
                     if !(a.status is .Ok) { return false }
                     match login {
-                        .Add(before) => !before.contains(a.id)
-                        .Again(expected, _) => expected == a.id
+                        .Add(before, _) => !before.contains(a.id)
+                        .Again(expected, _, _) => expected == a.id
                         .Server => false
                     }
                 }
                 if !connected {
-                    p.screen = .SignIn(server.clone(), login.clone(), .Different)
+                    if progress is .Waiting(attempt) {
+                        p.screen = .SignIn(server.clone(), login.clone(), .Pending(attempt))
+                    }
                     return
                 }
             }
@@ -232,6 +245,11 @@ pub fn Plugins.on(mut p: Plugins, move a: PluginAction) {
             p.screen = .Add(draft)
         }
         .Add => p.screen = .Add(client.workspaces.ServerDraft {})
+        .Earlier(index) => if p.screen is .Account(d) && d.setup is .Guide(guide, current) && index < current {
+            let draft = d.clone()
+            draft.setup = .Guide(guide.clone(), index)
+            p.screen = .Account(draft)
+        }
         .Configure(id, mode) => for s in p.servers {
             if s.id == id && s.catalog_id is .Some(catalog) {
                 p.task = .Queued(.Configure(id.clone(), catalog.clone(), mode.clone()))
@@ -327,7 +345,7 @@ fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: u
             []
         }
         .Check | .CancelLogin | .Ask(_) | .Home | .Inspect(_) | .Open(_) | .Add | .Set(_, _)
-        | .Retry | .Write(_, _) | .Configure(_, _) | .Edit(_) | .Submit => [.Plugin(a.clone())]
+        | .Retry | .Earlier(_) | .Write(_, _) | .Configure(_, _) | .Edit(_) | .Submit => [.Plugin(a.clone())]
     }
 }
 

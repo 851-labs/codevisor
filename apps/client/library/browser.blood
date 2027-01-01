@@ -1,11 +1,25 @@
 /// The browser gets a single-use handoff on loopback. The provider URL and callback stay on the local server.
 namespace client.library
 
+const OPEN_PAGE: str = "open-in-browser"
+
 pub layer PluginTransport: api.Transport needs {
     std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
 } {
     fn send(to: api.Address, request: api.Request) -> api.Reply {
+        if request.path == OPEN_PAGE {
+            if request.body.starts_with("https://") && open_browser(request.body) {
+                return .Answered(api.Json { text: "{}" })
+            }
+            return .Failed(.Unreachable { reason: "Couldn’t open the page. Try again." })
+        }
         provide { api.live.HttpTransport } {
+            if request.path.ends_with("/accounts/new/guide") {
+                let id = std.Uuid.v4() ?? return .Failed(.Unreachable { reason: "Couldn’t start account setup." })
+                let call = request.clone()
+                call.path = request.path.replace("/accounts/new/guide", "/accounts/$id/guide")
+                return api.Transport.send(to, call)
+            }
             if request.path.ends_with("/accounts/oauth/start") || request.path.ends_with("/oauth-start") {
                 return start_browser(to, request)
             }

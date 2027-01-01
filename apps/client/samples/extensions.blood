@@ -59,7 +59,9 @@ priv fn server(id: str, title: str, kind: api.McpServerKind) -> api.McpServer {
 priv fn catalog_item(id: str, title: str, detail: str) -> api.PluginCatalogEntry {
     api.PluginCatalogEntry {
         id: id.clone(), name: title.clone(), description: detail.clone(), publisher: "Example", version: "1.0"
-        accounts: .Some(api.PluginAccountSpec { label: "Workspace", fields: [
+        accounts: .Some(api.PluginAccountSpec { label: "Workspace", guide: .Some(api.PluginAccountGuide {
+            title: "Connect Notebook", summary: "Choose a workspace.", steps: []
+        }), fields: [
             api.ConfigField { key: "workspace", label: "Workspace", type_: .String, required: true }
         ] })
         source: .Popular, transport: .Http, install: .Bundled(api.PluginInstallSpecBundled {})
@@ -119,10 +121,21 @@ priv fn PluginQueue.answer(
             server_id: id.clone(), server_name: id.clone(), name: "search", input_schema: api.Json { text: "{}" }
             description: .Some("Find matching documents.")
         }]))
+        .Visit(_) => return .Ok(.Opened)
+        .Guide(_) => return .Ok(.Guide(api.ResolvedPluginAccountGuide {
+            account_id: "sample-${p.serial}", title: "Connect Notebook", summary: "Choose a workspace."
+            steps: [
+                api.ResolvedPluginAccountGuideStep {
+                    title: "Choose a workspace", detail: "Enter the workspace name from Notebook.", fields: ["workspace"]
+                }
+                api.ResolvedPluginAccountGuideStep {
+                    title: "Connect", detail: "Save to use Notebook on your machines.", fields: []
+                }
+            ]
+        }))
         .Accounts(id) => return .Ok(.Accounts(api.PluginAccountsResponse {
             accounts: [a.clone() for a in p.accounts if a.plugin == id]
         }))
-        .Authorize(_, _, _) => return .Ok(.Browser)
         .SaveAccount(id, mode, body) => {
             let key = if mode is .Existing(a) { a.id.clone() } else { "added-${p.serial}" }
             p.accounts.retain { a => a.id != key }

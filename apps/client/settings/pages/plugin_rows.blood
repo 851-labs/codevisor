@@ -37,8 +37,8 @@ fn plugins(k: Known) -> client.settings.rows.Page<Msg> {
                 .Remove(_) | .RemoveAccount(_, _) | .Unsubscribe(_) => "Removing…"
                 .SignIn(_, _) => "Opening browser…", .Detect(_) => "Checking sign-in options…",
                 .SignInOptions(_) => "Checking sign-in options…", .Details(_) => "Loading plugin…"
+                .Guide(_) => "Loading setup steps…", .Visit(_) => "Opening browser…"
                 .Configure(_, _, _) => "Loading account settings…", .SaveAccount(_, _, _) => "Saving account…"
-                .Authorize(_, _, _) => "Opening browser…"
                 .Update(_, _) => "Saving…", .Install(_, _) | .Create(_) => "Connecting…"
                 .Disconnect(_) => "Signing out…", .Enable(_, _) => "Saving…"
             }
@@ -57,11 +57,11 @@ priv fn plugin_body(
                 .Mismatch(_, _) => "Different account connected"
                 .Waiting(_) => "Waiting for the browser"
                 .Expired => "Sign-in timed out"
-                .Different => "The requested account hasn’t connected"
+                .Pending(_) => "The requested account hasn’t connected"
             }
             let help = if progress is .Mismatch(wanted, actual) {
                 "You asked for $wanted. The server connected $actual. Try again as $wanted or review the accounts?"
-            } else if login is .Again(_, name) {
+            } else if login is .Again(_, name, _) {
                 "Sign in as $name in your browser. If you closed the page, try again."
             } else { "Finish in your browser and check the account here. If you closed the page, try again." }
             let group = section("Sign In", [
@@ -106,7 +106,8 @@ priv fn plugin_body(
                 }
                 let buttons: Vec<client.settings.rows.Button<Msg>> = []
                 if a.status is .Reauthorize && a.method is .Oauth2 {
-                    let login = client.workspaces.Login.Again(a.id.clone(), (a.identity ?? title).clone())
+                    let values = api.SavePluginAccountRequest { values: std.Map.new() }
+                    let login = client.workspaces.Login.Again(a.id.clone(), (a.identity ?? title).clone(), values)
                     buttons.push(plug_button("Sign In Again", .Ask(.SignIn(id.clone(), login))))
                 }
                 buttons.push(plug_button("Edit…", .Configure(id.clone(), .Existing(a.clone()))))
@@ -226,7 +227,11 @@ priv fn entry_page(p: Plugins, item: api.PluginCatalogEntry, choice: InstallChoi
         client.settings.rows.Row.value<Msg>("publisher", "Publisher", item.publisher).about(item.description)
     ])
     if item.docs_url is .Some(site) {
-        group.rows.push(client.settings.rows.Row.value<Msg>("website", "Website", site))
+        if site.starts_with("https://") {
+            group.rows.push(client.settings.rows.Row.button(
+                "website", "Website", plug_button("Open", .Ask(.Visit(site.clone())))
+            ))
+        }
     }
     group.buttons = [plug_button("Back to Catalog", .Ask(.Catalog))]
     if p.servers.find({ s => s.catalog_id == .Some(item.id.clone()) }) is .Some(server) {

@@ -45,6 +45,7 @@ pub fn main() -> u8 {
                 provide {
                     std.tasks.PoolTasks, window_wake.Native, window_wake.WindowWake, api.live.HttpTransport
                     connection.KnownAddresses, connection.LiveMachines(workers.machines)
+                    sidebar_server.Live(workers.filing)
                     bot_server.Live(workers.bots)
                     checkout.LiveReview(workers.review)
                     checkout.LiveDocuments(workers.documents)
@@ -54,6 +55,7 @@ pub fn main() -> u8 {
                     projects.live.Live(workers.starts)
                     library.LivePlugins(workers.plugins)
                     chats.live.LiveChats(workers.chats)
+                    links.live.Live(workers.browser)
                     saving.Image, saving.Live(workers.saves)
                     NoMedia, NoPreferences, NoComputer
                 } {

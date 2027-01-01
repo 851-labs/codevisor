@@ -60,4 +60,10 @@ enum { UI_OUTLINE_EVEN_ODD = 0x80 };
 
 typedef struct UiOutlineTable { const UiOutline *outlines; size_t count; } UiOutlineTable;
 // Adds the array `table` of symbols for all windows of the program.
+#ifdef _WIN32
+// COFF sorts the contributions between the two marks in windows/own_icons.inc.
+#pragma section("uiol$m", read)
+#define UI_OUTLINES(table) __declspec(allocate("uiol$m")) __attribute__((used)) const UiOutlineTable table##_offer = { table, sizeof table / sizeof table[0] }
+#else
 #define UI_OUTLINES(table) UI_OFFER("ui_outlines") UiOutlineTable table##_offer = { table, sizeof table / sizeof table[0] }
+#endif

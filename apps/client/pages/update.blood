@@ -4,24 +4,35 @@ namespace client.pages
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let out: Option<Out> = .None
     match move m {
+        .TabMenu(id) => s.menu(id, mut cmds)
+        .Reopen => s.reopen(mut cmds)
+        .Split(id, side) => if s.index_of(id) is .Some(i) {
+            s.selected = i
+            out = s.on_panes(.Command(.Split(side)), mut cmds)
+        }
+        .Stopped => s.stopping.clear()
+        .Confirm(target) => out = s.close(target, true, mut cmds)
+        .ClosePane(id, pane) => out = s.close(.Pane(id, pane), false, mut cmds)
         .Tab(action) => out = s.on_tab(move action, mut cmds)
         .TabBar(m) => {
             match s.bar.on(mut s.drag, move m, mut cmds) {
                 .Some(.Select(id)) => out = s.on_tab(.Select(id), mut cmds)
                 .Some(.Close(id)) => out = s.on_tab(.Close(id), mut cmds)
                 .Some(.Move { id, to }) => out = s.on_tab(.Move { id, to }, mut cmds)
-                // A menu for tabs comes with renaming them.
-                .Some(.Menu(_)) | .None => {}
+                .Some(.Menu(id)) => s.menu(id, mut cmds)
+                .None => {}
             }
         }
-        .Drag(m) => s.drag.on(move m, mut cmds)
+        .Drag(m) => { s.drag.on(move m, mut cmds); return .None }
+        .Panes(m) if m is .Resize { .. } | .StartResize { .. } | .EndResize | .Sized { .. } =>
+            return s.on_panes(m, mut cmds)
         .Panes(m) => out = s.on_panes(m, mut cmds)
         .Content { tab, pane, msg } => s.on_content(tab, pane, move msg, mut cmds)
     }
     s.refresh_strip()
     out
 }
-priv fn State.index_of(s: State, id: str) -> Option<u64> { s.tabs.find_index({ t => t.id.text == id }) }
+fn State.index_of(s: State, id: str) -> Option<u64> { s.tabs.find_index({ t => t.id.text == id }) }
 
 priv fn State.on_tab(mut s: State, move action: TabAction, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move action {
@@ -29,13 +40,7 @@ priv fn State.on_tab(mut s: State, move action: TabAction, mut cmds: ui.Cmds<Msg
             s.selected = s.index_of(id) ?? return .None
             s.enter(mut cmds)
         }
-        .Close(id) => {
-            let i = s.index_of(id) ?? return .None
-            let active = i == s.selected
-            let out = s.close_tab(i)
-            if active && out is .None { s.enter(mut cmds) }
-            return out
-        }
+        .Close(id) => return s.close(.Tab(id), false, mut cmds)
         .Rename { id, title } => {
             let i = s.index_of(id) ?? return .None
             let name = std.text.trim(title)
@@ -50,22 +55,25 @@ priv fn State.on_tab(mut s: State, move action: TabAction, mut cmds: ui.Cmds<Msg
 /// The new pane is empty until the person says what it becomes.
 priv fn State.on_panes(mut s: State, m: kit.dock.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let i = s.selected
+    if m is .Command(.Close) {
+        let target = Close.Pane(s.selected_id().to_owned(), s.tabs[i].panes.focused())
+        return s.close(target, false, mut cmds)
+    }
     match s.tabs[i].panes.on(m, mut cmds) {
-        .Some(.Opened(pane)) => s.tabs[i].leaves.push(
-            Leaf { pane, title: NEW_TAB_TITLE.clone(), content: client.contents.State.new(.Empty) }
-        )
-        .Some(.Closed(pane)) => {
-            s.tabs[i].leaves.retain { l => l.pane != pane }
-            s.enter(mut cmds)
+        .Some(.Opened(pane)) => {
+            s.tabs[i].lifetime = .Permanent
+            let leaf = Leaf { pane, title: NEW_TAB_TITLE.clone(), content: client.contents.State.new(.Empty) }
+            s.tabs[i].leaves.push(move leaf)
         }
-        .Some(.CloseLast(_)) => return s.close_tab(i)
+        // Close is handled above, before changing the tree.
+        .Some(.Closed(_)) | .Some(.CloseLast(_)) => {}
         .Some(.Focused(_)) => s.enter(mut cmds)
         .None => {}
     }
     .None
 }
 /// Gives the keyboard to what is in the pane, so that a person can type at once.
-priv fn State.enter(s: State, mut cmds: ui.Cmds<Msg>) {
+fn State.enter(s: State, mut cmds: ui.Cmds<Msg>) {
     let t = s.tabs[s.selected]
     let leaf = t.leaves[t.focused_leaf()]
     cmds.focus(leaf.content.surface() ?? t.panes.pane_id(leaf.pane))
@@ -83,16 +91,23 @@ priv fn State.on_content(
     }
     if s.tabs[i].leaves[j].content.has_edits() { s.tabs[i].lifetime = .Permanent }
     match out {
-        .Some(.Becomes { title, .. }) => s.tabs[i].leaves[j].title = title
+        .Some(.Becomes { title, content }) => {
+            s.tabs[i].lifetime = .Permanent
+            s.tabs[i].leaves[j].title = title
+            s.tabs[i].leaves[j].descriptor = content
+        }
         .Some(.OpenFile(path)) => s.open_file(path, false)
         .None => {}
     }
 }
 /// The tab after it is selected when it was the one that showed, or else the one before.
-priv fn State.close_tab(mut s: State, i: u64) -> Option<Out> {
+fn State.close_tab(mut s: State, i: u64) -> Option<Out> {
     if s.tabs.len() == 1 { return .Some(.ClosedLast) }
     let tab = s.tabs.remove(i) catch { std.NotFound => return .None }
-    for leaf in move tab.leaves { s.remember(move leaf.content) }
+    let focus = tab.focused_leaf()
+    let last = tab.leaves.len() - 1
+    tab.leaves.swap(focus, last)
+    for leaf in move tab.leaves { s.record(i, move leaf) }
     if s.selected > i || s.selected == s.tabs.len() { s.selected -= 1 }
     .None
 }
@@ -105,6 +120,10 @@ priv fn State.move_tab(mut s: State, from: u64, to: u64) {
 pub fn State.run(mut s: State, a: Action, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let count = s.tabs.len()
     match a {
+        .Reopen => {
+            s.reopen(mut cmds)
+            .None
+        }
         .Save => s.send(client.contents.Msg.save(), mut cmds)
         .ShowFind => {
             let tab = s.tabs[s.selected]
@@ -130,12 +149,7 @@ pub fn State.run(mut s: State, a: Action, mut cmds: ui.Cmds<Msg>) -> Option<Out>
         }
         .SplitRight => s.command(.Split(.Right), mut cmds), .SplitDown => s.command(.Split(.Bottom), mut cmds)
         .NextPane => s.command(.Next, mut cmds), .PreviousPane => s.command(.Previous, mut cmds)
-        .Close => {
-            let count = s.tabs.len()
-            let out = s.command(.Close, mut cmds)
-            if s.tabs.len() < count { s.enter(mut cmds) }
-            out
-        }
+        .Close => s.command(.Close, mut cmds)
         .NewTab => {
             s.open_tab()
             s.refresh_strip()
@@ -189,6 +203,7 @@ pub fn State.open_file(mut s: State, path: str, permanent: bool) {
     if !permanent && preview is .Some(i) { s.selected = i } else { s.open_tab() }
     let i = s.selected
     let tab = Tab.new(s.tabs[i].id, path, .File { path: path.clone() })
+    s.recent.retain { entry => !(entry.descriptor is .File { path: file } && file == path) }
     if s.closed.find_index({ e => e.file() is .Some(name) && name == path }) is .Some(j) {
         tab.leaves[0].content = s.closed.remove(j) catch { std.NotFound => return }
     }
@@ -198,6 +213,7 @@ pub fn State.open_file(mut s: State, path: str, permanent: bool) {
 }
 
 pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Vec<Msg> needs {
+    client.links.Browser
     client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals
 } {
     let out: Vec<Msg> = []
@@ -212,7 +228,7 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Vec<Msg> needs
     out
 }
 
-priv fn State.remember(mut s: State, move content: client.contents.State) {
+fn State.remember(mut s: State, move content: client.contents.State) {
     if content.file() is .None { return }
     content.close_file()
     s.closed.push(move content)
@@ -232,4 +248,33 @@ pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
     for tab in mut s.tabs {
         for leaf in mut tab.leaves { leaf.content.recover(why) }
     }
+}
+
+/// History stores descriptors. Only documents retain live state, including edits and undo.
+fn State.record(mut s: State, index: u64, move leaf: Leaf) {
+    if leaf.descriptor is .Empty { return }
+    if s.recent.len() == 20 { let _ = s.recent.remove(0) catch { std.NotFound => return } }
+    s.recent.push(Recent { index, title: move leaf.title, descriptor: move leaf.descriptor })
+    s.remember(move leaf.content)
+}
+priv fn State.reopen(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let entry = s.recent.pop() catch { std.NotFound => return }
+    if entry.descriptor is .File { path } && s.tabs.any({ t =>
+        t.leaves.any({ l => l.content.file() is .Some(name) && name == path })
+    }) {
+        s.open_file(path, true)
+        s.enter(mut cmds)
+        return
+    }
+    s.opened += 1
+    let id = client.workspaces.TabId { text: "new-${s.opened}" }
+    let tab = Tab.new(id, entry.title, entry.descriptor)
+    if entry.descriptor is .File { path }
+        && s.closed.find_index({ e => e.file() is .Some(name) && name == path }) is .Some(j) {
+        tab.leaves[0].content = s.closed.remove(j) catch { std.NotFound => return }
+    }
+    s.selected = std.num.min(entry.index, s.tabs.len())
+    kit.reorder.insert_item(mut s.tabs, s.selected, move tab)
+    s.refresh_strip()
+    s.enter(mut cmds)
 }

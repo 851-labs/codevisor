@@ -31,17 +31,17 @@ pub fn State.hear_system(mut state: State, message: server.values.Value) needs {
 }
 
 priv fn State.hear_retry(mut state: State, message: server.values.Value) needs { server.harness.EmitHost } {
-    if !state.turn.is_active { return }
+    let .Active { turn } = state.phase else { return }
     if message.is_text("error", SIGNED_OUT) {
-        if state.trouble.code == SIGNED_OUT { return }
-        state.trouble.code = SIGNED_OUT
+        if turn.progress.fault is .SignedOut { return }
+        state.phase.update(.SignedOut)
         return server.harness.Pending.drop(state.client.ask("interrupt", .None))
     }
     let retrying = server.values.object()
         .with_some_real("attempt", above_zero(message.number_of("attempt")))
         .with_text("message", reason_for(message))
         .with_some_real("of", above_zero(message.number_of("max_retries")))
-    state.emitter.update(server.values.object().with("retrying", retrying).with_text("turnId", state.turn.id))
+    state.emitter.update(server.values.object().with("retrying", retrying).with_text("turnId", turn.id))
 }
 
 priv fn above_zero(number: Option<f64>) -> Option<f64> { if (number ?? 0.0) > 0.0 { number } else { .None } }

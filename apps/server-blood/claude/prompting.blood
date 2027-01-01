@@ -18,17 +18,25 @@ pub fn Session.prompt(session: Session, prompt: server.harness.Prompt, gate: ser
 pub fn Session.steer(session: Session, prompt: server.harness.Prompt, id: Option<str>) -> bool needs { std.sys.Random } { session.change { mut state => state.steer(content_of(prompt), id) } }
 
 pub fn Session.interrupt_step(session: Session) -> bool needs { server.harness.HarnessHost } fails { server.harness.Failure } {
-    let queued: Option<Vec<str>> = session.change { mut state => if state.can_take_steer() && state.steers.len() > 0 { .Some(state.queued_steers()) } else { .None } }
-    let .Some(messages) = queued else { return false }
+    let queued: Option<(str, Vec<str>)> = session.change { mut state =>
+        let .Active { turn } = state.phase else { return .None }
+        if !state.can_take_steer() || state.steers.len() == 0 { return .None }
+        .Some((turn.id.clone(), state.queued_steers()))
+    }
+    let .Some((id, messages)) = queued else { return false }
     let withdrawn: Vec<str> = [message.clone() for message in messages if session.withdraw_message(message)]
     if withdrawn.len() == 0 { return true }
 
-    session.change { mut state =>
-        state.is_step_interrupted = true
+    let pending: Option<server.harness.Pending> = session.change { mut state =>
         state.requeue_steers(withdrawn)
+        if !state.phase.interrupt_step(id) { return .None }
+        .Some(state.client.ask("interrupt", .Some(server.values.object())))
     }
-    let _ = session.request("interrupt", server.values.object())?
-    true
+    let .Some(request) = move pending else { return true }
+    match try server.harness.Pending.receive(move request) {
+        .Ok(_) => true,
+        .Err(refusal) => fail refusal.failure(),
+    }
 }
 
 pub fn Session.withdraw_steer(session: Session, id: str) -> bool {
@@ -46,7 +54,7 @@ priv fn Session.withdraw_message(session: Session, message: str) -> bool {
     }
 }
 
-priv fn State.queued_steers(state: State) -> Vec<str> { if state.is_step_interrupted { [] } else { [steer.message.clone() for steer in state.steers] } }
+priv fn State.queued_steers(state: State) -> Vec<str> { if state.phase.interrupting_step() { [] } else { [steer.message.clone() for steer in state.steers] } }
 
 priv fn State.message_of(state: State, id: str) -> Option<str> {
     let at = state.steers.find_index({ steer => steer.id == id })?

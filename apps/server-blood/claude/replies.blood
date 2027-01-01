@@ -6,8 +6,9 @@ pub fn State.hear_reply(mut state: State, message: server.values.Value) needs { 
     let is_failure = if parent is .None { state.observe_reply(message, reply) } else { false }
     if !server.harness.is_list(reply, "content") { return }
     let stop = reply.owned("stop_reason")
-    if parent is .None && stop is .Some(reason) { state.turn.has_full_reply = !is_failure && reason == "end_turn" }
-    if is_failure { state.turn.has_full_reply = false }
+    if is_failure { state.phase.update(.ReplyChanged { completion: .Partial }) } else if parent is .None && stop is .Some(reason) {
+        state.phase.update(.ReplyChanged { completion: if reason == "end_turn" { .Complete } else { .Partial } })
+    }
 
     let id = reply.owned("id")
     let prose = prose_in(reply.items_of("content"))
@@ -35,19 +36,15 @@ priv fn State.observe_reply(mut state: State, message: server.values.Value, repl
     let stopped = stopped_reply_text(reply)
     let limit = limit_text(stopped.clone() ?? "")
     if message.owned("error") is .Some(code) {
-        if limit is .Some(_) && (code == "rate_limit" || code == "billing_error") { state.trouble.limit = limit.clone() }
-        state.trouble.code = code
-        state.trouble.text = prose_in(reply.items_of("content"))
+        state.phase.update(.Failure { fault: fault_of(code), text: prose_in(reply.items_of("content")), limit })
         return true
     }
-    if limit is .Some(_) {
-        state.trouble.code = "rate_limit"
-        state.trouble.limit = limit.clone()
+    if limit is .Some(detail) {
+        state.phase.update(.Limited { detail: detail.clone() })
         return true
     }
     if stopped is .Some(text) && is_api_error(text) {
-        state.trouble.code = "overloaded"
-        state.trouble.text = .Some(text.clone())
+        state.phase.update(.Failure { fault: .Overloaded, text: .Some(text.clone()), limit: .None })
         return true
     }
     false

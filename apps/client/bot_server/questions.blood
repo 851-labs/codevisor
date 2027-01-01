@@ -50,17 +50,7 @@ impl client.calls.Question<client.workspaces.BotEvent> for Question {
 pub layer Live(line: view Mutex<client.calls.Line<Question, client.workspaces.BotEvent>>): client.workspaces.Bots
     needs { std.sys.Clock, std.sys.Random } {
     fn stamp() -> (str, i64) {
-        // Empty stamps show a retry in the sidebar and never reach the server.
-        let bytes = std.sys.Random.bytes(16) ?? return ("", 0)
-        let text = std.bytes.Bytes.new()
-        for i in 0..16 {
-            if i == 4 || i == 6 || i == 8 || i == 10 { text.push_byte(45) }
-            let b = bytes[i].to_u64()
-            if i == 6 { b = b % 16 + 64 }
-            if i == 8 { b = b % 64 + 128 }
-            text.push_hex(b, 2, .Lower)
-        }
-        (std.bytes.to_str(text.view_of()) ?? "", std.sys.Clock.wall().ns / 1_000_000)
+        client.filing_stamp.new()
     }
     fn ask(machine: client.workspaces.MachineId, question: client.workspaces.BotRequest) -> core.RequestId {
         line.with { mut l => l.ask(machine, Question { ask: question.clone() }) }

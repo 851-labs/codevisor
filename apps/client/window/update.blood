@@ -74,7 +74,7 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let out = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
                 s.pages[i].on(move m, mut c)
             }
-            s.on_page_out(out, mut cmds)
+            s.on_page_out(i, move out, mut cmds)
         }
         .Native(m) => s.natives.on(move m, mut cmds) { move m => .Native(move m) }
         .Tooltip(m) => s.tooltips.on(move m, mut cmds) { move m => .Tooltip(move m) }
@@ -89,6 +89,7 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             s.learn(move what, now)
         }
+        .SkipWorkingWarning => s.choose(.AskBeforeClosing, .On(false))
         .QuitNow => cmds.quit()
     }
 }
@@ -97,8 +98,27 @@ fn State.run_in_page(mut s: State, i: u64, action: client.pages.Action, mut cmds
     let out = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
         s.pages[i].run(action, mut c)
     }
-    s.on_page_out(out, mut cmds)
+    s.on_page_out(i, move out, mut cmds)
 }
-priv fn State.on_page_out(s: State, out: Option<client.pages.Out>, mut cmds: ui.Cmds<Msg>) {
-    match out { .Some(.ClosedLast) => s.quit(mut cmds), .None => {} }
+priv fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Out>, mut cmds: ui.Cmds<Msg>) {
+    match move out {
+        .Some(.ClosedLast) => {
+            let alert = ui.Alert.new<Msg>("Close this window?", "Are you sure you want to close this window?")
+            alert.button("Close", .Normal, .QuitNow)
+            alert.cancel("Cancel")
+            cmds.alert(move alert)
+        }
+        .Some(.Working(target)) => {
+            let yes = Msg.Page(s.pages[i].id().to_owned(), .Confirm(move target))
+            if !s.chosen.preferences.is_on(.AskBeforeClosing) { return s.handle(move yes, mut cmds) }
+            let alert = ui.Alert.new<Msg>(
+                "Are you sure you want to close this chat?", "The agent is still working. Closing this chat will stop it."
+            )
+            alert.button("Close", .Destructive, move yes)
+            alert.cancel("Cancel")
+            alert.box("Do not ask me again", .SkipWorkingWarning)
+            cmds.alert(move alert)
+        }
+        .None => {}
+    }
 }

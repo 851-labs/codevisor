@@ -6,8 +6,10 @@ pub fn State.remember_bots(mut s: State) needs { client.workspaces.MachineServic
 pub bundle News = {
     client.projects.Projects
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
+    client.workspaces.Filing
     client.workspaces.Bots, client.workspaces.Terminals, client.workspaces.Skills, client.workspaces.Plugins
-    client.chats.Chats, client.media.Library, client.media.Exports, client.preferences.Store, client.device.Host
+    client.links.Browser, client.chats.Chats
+    client.media.Library, client.media.Exports, client.preferences.Store, client.device.Host
 }
 /// An immediate echo may be ready after its request ID reaches the pane. Take it before submitting the next frame.
 pub fn State.echo(s: State) -> Vec<Msg> needs { client.workspaces.Terminals } {
@@ -39,6 +41,7 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
     let visible = s.side is .Code && s.shown is .NewChat
     if move s.draft.ask(s.known, visible) is .Some(m) { out.push(.Draft(move m)) }
     let events: Vec<client.contents.PaneEvent> = []
+    for e in move client.links.Browser.take_events() { events.push(.Browser(e)) }
     for e in move client.chats.Chats.take_events() {
         for m in move s.bots.chat_events(e) { out.push(.Bots(move m)) }
         events.push(.Chat(move e))
@@ -47,10 +50,13 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
     for e in move client.workspaces.Review.take_events() { events.push(.Review(move e)) }
     for e in move client.workspaces.Terminals.take_events() { events.push(.Terminal(move e)) }
     for e in move client.workspaces.Files.take_events() { out.push(.Inspector(client.inspector.Msg.event(move e))) }
+    for event in move client.workspaces.Filing.take_events() { out.push(.Sidebar(.Answer(move event))) }
+    if move s.sidebar.ask(s.known) is .Some(m) { out.push(.Sidebar(move m)) }
     let bots = client.workspaces.Bots.take_events()
     if !bots.is_empty() { out.push(.Bots(.Answers(move bots))) }
     for m in move s.bots.ask(s.known, s.side is .Bots) { out.push(.Bots(move m)) }
     s.deliver(mut events, mut out)
+    for page in s.pages { if page.stop_closed() { out.push(.Page(page.id().to_owned(), .Stopped)) } }
     if s.page_index() is .Some(i) && s.known.workspace(s.pages[i].id()) is .Some(space) {
         if move s.inspector.ask(space) is .Some(m) { out.push(.Inspector(move m)) }
         for m in move s.pages[i].ask(space) { out.push(.Page(space.id.clone(), move m)) }
@@ -71,6 +77,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
     let changed = updates.any({ u => u is .Machines(_) | .BotSessions { .. } | .Missed { .. } })
     for update in move updates {
         s.adding.observe(update)
+        s.sidebar.hear(update)
         s.chosen.skills.observe(update)
         s.chosen.plugins.observe(update)
         s.bots.hear(update, s.known, now)
@@ -83,6 +90,11 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
                 if !(machine.reach is .Online) { continue }
                 if s.known.machine(machine.id) is .Some(old) && old.reach is .Online { continue }
                 s.recover(machine.id, .Reconnected)
+            }
+        }
+        if update is .Workspaces { workspaces, .. } {
+            for page in mut s.pages {
+                if workspaces.find_index({ w => w.id == page.id() }) is .Some(i) { page.reconcile(workspaces[i], now) }
             }
         }
         if s.known.apply(move update) is .Some(.Missed { machine }) { s.recover(machine, .Missed) }

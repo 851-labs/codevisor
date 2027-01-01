@@ -2,13 +2,14 @@ namespace client.settings.pages
 
 test "only a new account finishes Add Account and the first timeout cannot end a retry" {
     let p = Plugins.new()
+    let fields = api.SavePluginAccountRequest { label: .Some("Workspace"), values: std.Map.new() }
     let first = core.RequestId.new(1)
     let retry = core.RequestId.new(2)
-    p.learn(.Started(first, .SignIn("notes", .Add(["existing"]))))
+    p.learn(.Started(first, .SignIn("notes", .Add(["existing"], fields.clone()))))
     p.learn(.Answer(client.workspaces.PluginEvent { id: first, answer: .Ok(.Browser) }))
     p.learn(.Timeout(first))
     assert p.screen is .SignIn(_, _, .Expired)
-    p.learn(.Started(retry, .SignIn("notes", .Add(["existing"]))))
+    p.learn(.Started(retry, .SignIn("notes", .Add(["existing"], fields.clone()))))
     p.learn(.Answer(client.workspaces.PluginEvent { id: retry, answer: .Ok(.Browser) }))
     p.learn(.Timeout(first))
     assert p.screen is .SignIn(_, _, .Waiting(id)) && id == retry
@@ -21,7 +22,9 @@ test "only a new account finishes Add Account and the first timeout cannot end a
     p.learn(.Answer(client.workspaces.PluginEvent {
         id: check, answer: .Ok(.Accounts(api.PluginAccountsResponse { accounts: [account.clone()] }))
     }))
-    assert p.screen is .SignIn(_, _, .Different)
+    assert p.screen is .SignIn(_, .Add(_, body), .Pending(attempt)) && attempt == retry && body == fields
+    p.observe(.Machines([]))
+    assert p.task is .Queued(.Accounts(server)) && server == "notes"
     account.id = "added"
     p.learn(.Started(check, .Accounts("notes")))
     p.learn(.Answer(client.workspaces.PluginEvent {
@@ -68,7 +71,8 @@ test "automatic authentication checks the address before creating the server" {
 test "an older server returning the same account ID with a new identity asks before continuing" {
     let p = Plugins.new()
     let id = core.RequestId.new(1)
-    p.screen = .SignIn("notes", .Again("slot", "First"), .Waiting(id))
+    let fields = api.SavePluginAccountRequest { values: std.Map.new() }
+    p.screen = .SignIn("notes", .Again("slot", "First", fields), .Waiting(id))
     p.learn(.Started(id, .Accounts("notes")))
     let account = api.PluginAccount {
         id: "slot", plugin: "notes", identity: .Some("Second"), method: .Oauth2, values: std.Map.new()
@@ -150,4 +154,31 @@ test "an account that needs a secret never puts the secret into client answers" 
     let editor = account_draft("scratch", .Existing(account), spec)
     assert editor.submit_account() is .Queued(.SaveAccount(_, .Existing(a), body)) && a.id == "existing"
         && (try body.values.get("required")) is .Err(_)
+}
+
+test "a guide validates the current step, keeps earlier answers and saves under its assigned ID" {
+    let spec = api.PluginAccountSpec { label: "Workspace", fields: [
+        api.ConfigField { key: "name", label: "Name", type_: .String, required: true }
+    ] }
+    let guide = api.ResolvedPluginAccountGuide {
+        title: "Setup", summary: "", account_id: "assigned", steps: [
+            api.ResolvedPluginAccountGuideStep { title: "Workspace", detail: "", fields: ["name"] }
+            api.ResolvedPluginAccountGuideStep { title: "Confirm", detail: "", fields: [] }
+        ]
+    }
+    let p = Plugins.new()
+    let draft = account_draft("scratch", .New([]), spec)
+    draft.setup = .Guide(guide, 0)
+    p.screen = .Account(draft)
+    p.on(.Submit)
+    assert p.task is .Invalid(_)
+    p.on(.Write("name", "Research"))
+    p.on(.Submit)
+    assert p.screen is .Account(a) && a.setup is .Guide(_, 1)
+    p.on(.Earlier(0))
+    assert p.screen is .Account(a) && a.setup is .Guide(_, 0)
+    p.on(.Submit)
+    p.on(.Submit)
+    assert p.task is .Queued(.SaveAccount(_, _, body)) && body.id == .Some("assigned")
+        && body.values.get("name")? == api.Json.of("Research")
 }

@@ -158,7 +158,7 @@ priv fn State.show_subagent(state: State, call: str, task: str, description: str
 pub fn subagent_note(task: str) -> server.values.Value { server.values.object().with("codevisorSubagent", server.values.object().with_text("taskId", task)) }
 
 priv fn State.remember_wake(mut state: State, wake: Wake) {
-    if state.turn.is_active { return }
+    if state.phase.is_active() { return }
     match state.background.wakes.find_index({ known => known.task == wake.task }) {
         .Some(at) => { state.background.wakes[at] = wake.clone() },
         .None => state.background.wakes.push(wake.clone()),

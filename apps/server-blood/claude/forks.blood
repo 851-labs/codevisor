@@ -86,7 +86,7 @@ pub fn State.settle_forks(mut state: State, report: Option<str>) -> bool needs {
 
 pub fn State.mirror_fork(mut state: State, row: str, serial: u64) -> bool needs { Hearing } {
     let .Some(fork) = state.forks.rows.get_cloned(row) else { return false }
-    if state.is_retired || fork.serial != serial || !fork.mirror.is_running { return false }
+    if state.phase.is_retired() || fork.serial != serial || !fork.mirror.is_running { return false }
     state.show_mirrored(row, fork)
     true
 }

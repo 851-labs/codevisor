@@ -585,3 +585,68 @@ test "clone access, a sign-in code and a background result all keep the same tar
         assert d.shows("Message") && d.shows("Project")
     }
 }
+
+test "the final pane asks to close the window and Cancel leaves it in place" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .Close)
+    assert d.alert() is .Some(.Alert { title, .. }) && title == "Close this window?"
+    d.answer_alert("Cancel")
+    assert tabs(d) == ["Chart token spend per model"]
+}
+
+test "a working chat is stopped only after confirmation and the checkbox is remembered" {
+    let snapshot = client.samples.snapshot()
+    let working = snapshot.workspaces[0].tabs[0].clone()
+    snapshot.workspaces[1].tabs.push(working)
+    let d = open_window(1280.0, snapshot)
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .NextTab)
+    press(mut d, .Close)
+    assert d.alert() is .Some(.Alert { title, .. }) && title == "Are you sure you want to close this chat?"
+    d.answer_alert("Cancel", true)
+    assert tabs(d).len() == 2 && d.page.state.chosen.preferences.is_on(.AskBeforeClosing)
+    press(mut d, .Close)
+    d.answer_alert("Close", true)
+    assert tabs(d).len() == 1 && !d.page.state.chosen.preferences.is_on(.AskBeforeClosing)
+}
+
+test "a pinned workspace moves to a named section and keeps its open page when folded" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        open_workspace_by_id(mut d)
+        deliver_bots(mut d)
+        d.send_msg(.Sidebar(.Arrange(.Pin(client.samples.WITH_TABS.clone()))))
+        deliver_bots(mut d)
+        assert d.shows("Pinned")
+        d.send_msg(.Sidebar(.Arrange(.New(.Some(client.samples.WITH_TABS.clone())))))
+        d.send_msg(.Sidebar(.Arrange(.Name("Today"))))
+        d.click("Create Section")
+        deliver_bots(mut d)
+        assert d.shows("Today") && !d.shows("Pinned")
+        d.click("Today")
+        rest(mut d)
+        assert !d.shows("Add skin tones to the picker, unread")
+        assert d.page.state.title() == "Add skin tones to the picker"
+        d.click("Today")
+        rest(mut d)
+        assert d.shows("Add skin tones to the picker, unread")
+    }
+}
+
+test "chat links reach the browser service and the workspace editor" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    provide { client.samples.Everything } {
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        rest(mut d)
+        d.click("report")
+        for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Couldn’t open link")
+        d.click("Dismiss")
+        d.click("README")
+        for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        rest(mut d)
+        assert tabs(d) == ["Chart token spend per model", "README.md"]
+    }
+}
