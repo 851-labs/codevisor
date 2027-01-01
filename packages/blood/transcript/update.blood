@@ -223,7 +223,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .ShowMenu(row) => {
             let m = ui.Menu.new<Msg>()
             let i = s.row_index(row) ?? return .None
-            if !s.rows[i].text.is_empty() {
+            if s.rows[i].shape is .Actions && !s.rows[i].text.is_empty() {
                 m.item("Copy as Plain Text", .CopyPlain(row))
                 kit.add_menu_symbol(mut m, .DocOnDoc)
                 m.item("Copy as Markdown", .CopyAnswer(row))
@@ -303,6 +303,7 @@ priv fn Row.add_menu_items(row: Row, mut m: ui.Menu<Msg>) {
         m.item(one.label, .RunRowAction { row: row.id, key: one.key.clone() })
         kit.add_menu_symbol(mut m, one.symbol)
         m.enabled(one.is_enabled)
+        if one.is_destructive { m.destructive() }
     }
 }
 priv fn State.show_copied(mut s: State, button: CopiedButton, mut cmds: ui.Cmds<Msg>) {

@@ -20,44 +20,63 @@ fn change_outgoing(
             }
         }
         post(l, chat, [.Waiting(words_of(l.state.followed[i].outgoing))])
-        let f = l.state.followed[i]
-        if f.is_sending || !f.has_unsent() { return .None }
-        l.state.followed[i].is_sending = true
-        .Some(l.state.followed[i].number)
+        start_sending(mut l, i)
     }
 }
-/// Sends the prompts of a chat, one after another, until none is left. One that doesn't get there is sent again. The
-/// server knows it by its id, so it is never there twice.
+/// The number of a chat whose task has to begin, when something is to be sent and none does it yet.
+fn start_sending(mut l: worker.SharedState<Hub, client.chats.ChatEvent>, i: u64) -> Option<u64> {
+    let f = l.state.followed[i]
+    if f.is_sending || !f.has_unsent() { return .None }
+    l.state.followed[i].is_sending = true
+    .Some(l.state.followed[i].number)
+}
+/// What goes to the machine next.
+enum Outbound { Change(client.chats.QueueChange), Prompt(client.chats.Prompt) }
+/// Sends all of a chat, one after another, until nothing is left. What doesn't get there is sent again. The server
+/// knows a prompt by its id, so it is never there twice.
 fn deliver(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>) needs {
     api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock, std.sys.Random
 } {
     let retry = api.live.Retry.new()
     let misses = 0u64
     loop {
-        let (machine, chat, prompt) = worker.shared_lock(state).with({ mut l => next_unsent(mut l, number) }) ?? return
+        let (machine, chat, next) = worker.shared_lock(state).with({ mut l => next_unsent(mut l, number) }) ?? return
         retry.begin()
-        let answer: Result<api.PromptAcceptedResponse, api.Failure> = match client.calls.Addresses.address(machine) {
-            .Ok(at) => api.Transport.send(at, api.post_session_prompt(chat.text, api.PromptRequest {
-                text: prompt.text.clone(), message_id: .Some(prompt.id.clone())
-                delivery: if prompt.delivery == .Queue { .Some(.Queue) } else { .None }
-                client_action_id: .Some(prompt.id.clone())
-                attachments: references(prompt.attachments)
-            })).read<api.PromptAcceptedResponse>()
-            .Err(why) => .Err(why)
+        let has_answer = match client.calls.Addresses.address(machine) {
+            .Ok(at) => match next {
+                .Change(change) => settle_change(number, state, at, chat, change)
+                .Prompt(prompt) => send_prompt(number, state, at, chat, prompt)
+            }
+            .Err(why) => !why.is_for_later()
         }
-        if answer is .Err(why) && why.is_for_later() {
+        if !has_answer {
             misses += 1
             if misses >= MISSES_BEFORE_DELAY { tell_delay(number, state) }
             if retry.wait() { continue }
             return
         }
         misses = 0
-        worker.shared_lock(state).with { mut l =>
-            let i = l.state.index_of(number) ?? return
+    }
+}
+/// Whether the machine has answered. Otherwise it is sent again.
+priv fn send_prompt(
+    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>
+    at: api.Address, chat: client.workspaces.ChatId, prompt: client.chats.Prompt
+) -> bool needs { api.Transport, worker.Wake } {
+    let answer = api.Transport.send(at, api.post_session_prompt(chat.text, api.PromptRequest {
+        text: prompt.text.clone(), message_id: .Some(prompt.id.clone())
+        delivery: if prompt.delivery == .Queue { .Some(.Queue) } else { .None }
+        client_action_id: .Some(prompt.id.clone())
+        attachments: references(prompt.attachments)
+    })).read<api.PromptAcceptedResponse>()
+    if answer is .Err(why) && why.is_for_later() { return false }
+    worker.shared_lock(state).with { mut l =>
+        if l.state.index_of(number) is .Some(i) {
             note_answer(mut l.state.followed[i].outgoing, prompt.id, answer)
             post(l, chat, [.Waiting(words_of(l.state.followed[i].outgoing))])
         }
     }
+    true
 }
 /// A server that restarts is back before anyone has to hear of it.
 priv const MISSES_BEFORE_DELAY: u64 = 3
@@ -70,14 +89,15 @@ priv fn tell_delay(
         post(l, l.state.followed[i].chat.clone(), [.Waiting(words_of(l.state.followed[i].outgoing))])
     }
 }
-/// The first prompt to send. Without one the task ends.
+/// Without more to send the task ends.
 priv fn next_unsent(
     mut l: worker.SharedState<Hub, client.chats.ChatEvent>, number: u64
-) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId, client.chats.Prompt)> {
+) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId, Outbound)> {
     let i = l.state.index_of(number) ?? return .None
     let f = l.state.followed[i]
+    if !f.changes.is_empty() { return .Some((f.machine.clone(), f.chat.clone(), .Change(f.changes[0].clone()))) }
     for o in f.outgoing {
-        if o.stage.is_unsent() { return .Some((f.machine.clone(), f.chat.clone(), o.prompt.clone())) }
+        if o.stage.is_unsent() { return .Some((f.machine.clone(), f.chat.clone(), .Prompt(o.prompt.clone()))) }
     }
     l.state.followed[i].is_sending = false
     report_flush(l)
@@ -86,15 +106,6 @@ priv fn next_unsent(
 /// Tells the app's side that all before a flush is sent, once it is.
 fn report_flush(l: worker.SharedState<Hub, client.chats.ChatEvent>) {
     if l.state.flush_id > 0 && !l.state.has_unsent() { l.mark_flushed(l.state.flush_id) }
-}
-
-fn stop(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>) needs {
-    api.Transport, client.calls.Addresses, worker.Wake
-} {
-    let (machine, chat, _) = worker.shared_lock(state).with({ mut l => l.state.place_of(number) }) ?? return
-    // When it doesn't get there, the turn shows that it goes on, and the person can press it again.
-    let .Ok(at) = client.calls.Addresses.address(machine) else { return }
-    let _ = api.Transport.send(at, api.post_session_cancel(chat.text, api.CancelRequest {}))
 }
 
 fn references(files: Vec<client.chats.Attachment>) -> Option<Vec<api.AttachmentRef>> {

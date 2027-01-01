@@ -57,7 +57,7 @@ enum Ask {
         delivery: client.chats.Delivery, text: str, attachments: Vec<client.chats.Attachment>
         from: Option<transcript.TypedPosition>
     }
-    Stop, LoadEarlier, Details(str), Retry(str), Discard(str)
+    Stop, LoadEarlier, Details(str), Retry(str), Discard(str), Queue(client.chats.QueueChange)
 }
 
 pub enum Msg {
@@ -136,6 +136,7 @@ pub fn State.ask(
         .Details(item) => client.chats.Chats.load_details(s.chat, item)
         .Retry(prompt) => client.chats.Chats.retry(s.chat, prompt)
         .Discard(prompt) => client.chats.Chats.discard(s.chat, prompt)
+        .Queue(change) => client.chats.Chats.change_queue(s.chat, change)
     }
     .Some(.Passed)
 }
@@ -144,17 +145,22 @@ pub fn State.ask(
 priv fn State.agent_availability(s: State) -> client.composer.Availability {
     if s.stage is .Closed | .Removed | .Failed { .. } { return .Unavailable }
     if s.known.gate is .Some(_) { return .Updating }
-    if s.known.is_running() { .Running } else { .Ready }
+    if !s.known.is_running() { return .Ready }
+    if s.known.stop is .Asked { .Stopping } else { .Running }
 }
 /// What a person sees of it: the agent is at it also while the last words come up that it has written.
 fn State.availability(s: State, now: u64) -> client.composer.Availability {
     let agent = s.agent_availability()
     if agent == .Ready && s.transcript.is_writing(now) { .Running } else { agent }
 }
-/// The prompt that the machine refused. The buttons of its card are about it.
-fn State.refused_prompt(s: State) -> Option<str> {
-    for w in s.known.waiting { if w.stage is .Refused { .. } { return .Some(w.prompt.id.clone()) } }
-    .None
+/// What was chosen in the menu of the line under a message.
+fn State.act_on_waiting(mut s: State, row: transcript.RowId, key: str) {
+    let w = s.known.waiting.find({ w => stage_row_id(w.prompt.id) == row }) ?? return
+    let id = w.prompt.id.clone()
+    let refused = w.stage is .Refused { .. }
+    if key == SEND_AGAIN { s.asks.push(.Retry(id)) }
+    else if key == SEND_NOW { s.asks.push(.Queue(.SendNow(id))) }
+    else if key == DELETE { s.asks.push(if refused { .Discard(id) } else { .Queue(.Delete(id)) }) }
 }
 
 pub fn State.ask_models(s: State, space: client.workspaces.Workspace, shows: bool) -> Option<Msg> needs {

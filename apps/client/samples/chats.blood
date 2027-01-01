@@ -54,18 +54,24 @@ pub layer Chats: client.chats.Chats, SandboxPrompts {
     }
     fn retry(_chat: client.workspaces.ChatId, _prompt: str) {}
     fn discard(_chat: client.workspaces.ChatId, _prompt: str) {}
-    fn stop(chat: client.workspaces.ChatId) {
+    fn change_queue(chat: client.workspaces.ChatId, change: client.chats.QueueChange) {
         desk.with { mut d =>
-            for a in mut d.answers { if a.chat == chat { a.is_stopped = true } }
+            let all = d.queue_of(chat)
+            client.chats.change_queue(mut all, change)
+            d.tell_queue(chat, move all)
+            if change is .SendNow(_) { d.stop(chat) }
         }
     }
+    fn stop(chat: client.workspaces.ChatId) { desk.with { mut d => d.stop(chat) } }
     fn take_events() -> Vec<client.chats.ChatEvent> { desk.with { mut d => d.take_events() } }
 }
 struct Sleeper { box: str, queued: Vec<client.chats.Prompt> = [] }
 fn ChatDesk.deliver(mut d: ChatDesk, chat: client.workspaces.ChatId, move p: client.chats.Prompt) {
     let turn = "answer-${p.id}"
+    let rest = d.queue_of(chat)
+    rest.retain { w => w.prompt.id != p.id }
     d.tell(chat, .Item(.Prompt(move p)))
-    d.tell(chat, .Waiting([]))
+    d.tell_queue(chat, move rest)
     d.answers.push(Answer { chat: chat.clone(), turn })
 }
 struct ChatDesk {
@@ -74,6 +80,26 @@ struct ChatDesk {
     events: Vec<client.chats.ChatEvent> = []
     answers: Vec<Answer> = []
     history: std.Map<str, client.chats.Chat> = Map.new()
+    /// What waits in each chat, once something has changed it.
+    queues: std.Map<str, Vec<client.chats.WaitingPrompt>> = Map.new()
+}
+priv fn ChatDesk.queue_of(d: ChatDesk, chat: client.workspaces.ChatId) -> Vec<client.chats.WaitingPrompt> {
+    d.queues.get_cloned(chat.text) ?? sample_chat(chat.text).waiting
+}
+priv fn ChatDesk.tell_queue(
+    mut d: ChatDesk, chat: client.workspaces.ChatId, move all: Vec<client.chats.WaitingPrompt>
+) {
+    let _ = d.queues.insert(chat.text.clone(), all.clone())
+    d.tell(chat, .Waiting(move all))
+}
+fn ChatDesk.stop(mut d: ChatDesk, chat: client.workspaces.ChatId) {
+    for a in mut d.answers { if a.chat == chat { a.is_stopped = true } }
+}
+/// The agent has done what it did. It goes on with the first that may begin.
+priv fn ChatDesk.deliver_next(mut d: ChatDesk, chat: client.workspaces.ChatId) {
+    let all = d.queue_of(chat)
+    let next = all.find({ w => w.stage is .Accepted }) ?? all.find({ w => w.stage is .Queued }) ?? return
+    d.deliver(chat, next.prompt.clone())
 }
 /// An answer on its way, and how much of it was said.
 priv struct Answer { chat: client.workspaces.ChatId, turn: str, said: u64 = 0, is_stopped: bool = false }
@@ -99,7 +125,7 @@ priv fn ChatDesk.take_events(mut d: ChatDesk) -> Vec<client.chats.ChatEvent> {
             // A letter of several bytes comes whole.
             while a.said < ANSWER.len() && ANSWER.byte(a.said) & 0xc0 == 0x80 { a.said += 1 }
             d.answers.push(move a)
-        }
+        } else { d.deliver_next(a.chat) }
     }
     std.mem.take(mut d.events)
 }
@@ -350,6 +376,10 @@ priv fn submit_prompt(
             let pending = [client.chats.WaitingPrompt { prompt: p.clone(), stage: .Sending }
                 for p in d.asleep[i].queued]
             d.tell(chat, .Waiting(move pending))
+        } else if delivery is .Queue && d.answers.any({ a => a.chat == chat }) {
+            let all = d.queue_of(chat)
+            all.push(client.chats.WaitingPrompt { prompt: move prompt, stage: .Queued })
+            d.tell_queue(chat, move all)
         } else { d.deliver(chat, move prompt) }
         id
     }

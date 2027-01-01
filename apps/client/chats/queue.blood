@@ -1,0 +1,57 @@
+/// What a person does with the messages that wait on the machine.
+namespace client.chats
+
+/// By the id of the prompt.
+@derive(Eq, Show) pub enum QueueChange {
+    /// The agent gets it now. What it does for another message is interrupted if it has to be.
+    SendNow(str)
+    Delete(str)
+    /// One that has left the queue in the meantime is queued anew with the new words.
+    Edit { id: str, text: str, attachments: Vec<Attachment> }
+    /// All that are `Queued`, the next one first.
+    Order(Vec<str>)
+}
+/// What the person told the agent to do with the turn that runs.
+@derive(Copy, Eq, Show) pub enum Stop {
+    None
+    /// The machine was asked, and the turn goes on until it says that it is over.
+    Asked
+}
+/// Changes the list as the machine will. Those that wait for the agent's next step keep their places.
+pub fn change_queue(mut all: Vec<WaitingPrompt>, change: QueueChange) {
+    match change {
+        .SendNow(id) => if index_of_waiting(all, id) is .Some(i) { all[i].stage = .Accepted }
+        .Delete(id) => all.retain { w => w.prompt.id != id }
+        .Edit { id, text, attachments } => if index_of_waiting(all, id) is .Some(i) {
+            all[i].prompt.text = text.clone()
+            all[i].prompt.attachments = attachments.clone()
+        }
+        .Order(ids) => {
+            let places = [i for i in 0..all.len() if all[i].stage is .Queued]
+            let queued = [all[i].clone() for i in places]
+            let sorted: Vec<WaitingPrompt> = []
+            for id in ids { if queued.find({ w => w.prompt.id == id }) is .Some(w) { sorted.push(w.clone()) } }
+            for w in queued { if !ids.contains(w.prompt.id) { sorted.push(w.clone()) } }
+            for i in 0..places.len() { all[places[i]] = sorted[i].clone() }
+        }
+    }
+}
+/// Only what waits on the machine can be changed there.
+priv fn index_of_waiting(all: Vec<WaitingPrompt>, id: str) -> Option<u64> {
+    all.find_index({ w => w.prompt.id == id && w.stage is .Queued | .AwaitingStep })
+}
+
+test "the queue changes as the person says, and what isn't in it stays where it is" {
+    let all: Vec<WaitingPrompt> = [WaitingPrompt {
+        prompt: Prompt { id: id.clone(), text: id.clone() }, stage: stage.clone()
+    } for (id, stage) in [("step", Stage.AwaitingStep), ("a", .Queued), ("b", .Queued), ("c", .Queued), ("new", .Sending)]]
+    let ids: fn(Vec<WaitingPrompt>) -> str = { all => std.text.join([w.prompt.id.clone() for w in all], " ") }
+    change_queue(mut all, .Order(["c", "gone", "a"]))
+    assert ids(all) == "step c a b new"
+    change_queue(mut all, .Delete("a"))
+    change_queue(mut all, .Edit { id: "b", text: "better", attachments: [] })
+    change_queue(mut all, .Edit { id: "new", text: "too early", attachments: [] })
+    assert ids(all) == "step c b new" && all[2].prompt.text == "better" && all[3].prompt.text == "new"
+    change_queue(mut all, .SendNow("step"))
+    assert all[0].stage is .Accepted && all[3].stage is .Sending
+}

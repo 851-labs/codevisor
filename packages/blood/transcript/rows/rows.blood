@@ -28,7 +28,7 @@ pub struct Row {
     priv reply_style: ReplyStyle = .Answer
     /// Markdown for a reply, plain text for a prompt, what the buttons under an answer copy.
     pub text: str = ""
-    /// The name of a file.
+    /// The name of a file, or why a message wasn't delivered.
     priv title: str = ""
     priv card: Option<Card> = .None
     /// Before the words about a delivery.
@@ -72,6 +72,7 @@ pub struct Row {
     pub key: str, pub label: str, pub symbol: kit.Symbol, pub is_enabled: bool = true
     /// Otherwise it is only in the menus.
     pub has_button: bool = true
+    pub is_destructive: bool = false
 }
 /// What the person wrote, as plain text in a bubble.
 pub fn Row.prompt(value: str) -> Row { prompt_with_quotes(value) }
@@ -94,9 +95,13 @@ pub fn Row.hidden(move row: Row) -> Row {
 }
 /// A quiet line about what happened, such as "Stopped". It stays.
 pub fn Row.note(words: str) -> Row { Row { shape: .Note, text: words.clone() } }
-/// Where the message above is, such as "Waiting to send".
+/// Where the message above is, such as "Waiting to send". With `extra_actions` it is a button that opens them as a menu.
 pub fn Row.delivery(words: str, symbol: kit.Symbol) -> Row {
     Row { shape: .Delivery, text: words.clone(), symbol: symbol.clone() }
+}
+/// The message above won't get there by itself. `why` is the tooltip.
+pub fn Row.undelivered(words: str, symbol: kit.Symbol, why: str) -> Row {
+    Row { title: why.clone(), ..Row.delivery(words, symbol) }
 }
 /// A file or a part of one, in a panel with its name. Code in a reply is Markdown.
 pub fn Row.code(file: str, source: str) -> Row {

@@ -63,6 +63,30 @@ test "where a message is can be read under it" {
     d.draw_frames(30)
     assert paints(d, "Waiting to send")
 }
+test "the line under a message that needs the person is a button with a menu" {
+    let s = State {}
+    s.push(Row.prompt("Hello"))
+    let row = Row.undelivered("Not Delivered", .Clock, "The machine is full")
+    row.extra_actions = [
+        RowAction { key: "again", label: "Try Again", symbol: .ArrowClockwise }
+        RowAction { key: "delete", label: "Delete", symbol: .Trash, is_destructive: true }
+    ]
+    s.push(move row)
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.draw_frames(30)
+    assert paints(d, "Not Delivered")
+    assert d.shows("Not Delivered")
+    d.click("Not Delivered")
+    let errands = std.mem.take(mut d.scene.menus.errands)
+    assert errands.len() == 1
+    let .Popup { wire, .. } = errands[0] else { assert false; return }
+    let items: Vec<str> = []
+    for node in ui.decode_menu(wire.view_of())? {
+        if node is .Item { label, destructive, .. } { items.push("$label $destructive") }
+    }
+    assert items == ["Try Again false", "Delete true"]
+}
 
 test "a message with files keeps its bubble" {
     let s = State {}

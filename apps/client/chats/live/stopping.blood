@@ -1,0 +1,76 @@
+/// The wish to stop: shown from the click on, until the turn is over.
+namespace client.chats.live
+
+/// An agent can need a moment to end what it runs. One that goes on after this didn't stop.
+priv const STOP_TIMEOUT_MS: u64 = 5000
+priv const STOP_ATTEMPTS: u64 = 3
+priv const GOES_ON: str = "The agent is still working. Try Stop again."
+
+/// Takes in that the person wants it to stop. Gives the number of its chat when the machine has to be asked.
+fn want_stop(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, chat: client.workspaces.ChatId
+) -> Option<u64> needs { worker.Wake } {
+    worker.shared_lock(state).with { mut l =>
+        let i = l.state.index_of_chat(chat) ?? return .None
+        if l.state.followed[i].stop is .Asked || !l.state.followed[i].is_running() { return .None }
+        l.state.followed[i].stop = .Asked
+        l.state.followed[i].problem = .None
+        post(l, chat, [.Stop(.Asked), .Problem(.None)])
+        .Some(l.state.followed[i].number)
+    }
+}
+priv fn Followed.is_running(f: Followed) -> bool {
+    let .Some(r) = f.record else { return false }
+    let n = r.items.len()
+    n > 0 && r.items[n - 1] is .Turn(client.chats.Turn { progress: .Running(_), .. })
+}
+/// Whether the turn that was to stop is over, which is news.
+fn Followed.note_stopped(mut f: Followed) -> bool {
+    if f.stop is .None || f.is_running() { return false }
+    f.stop = .None
+    true
+}
+/// Asks the machine, and waits until the turn is over.
+fn stop(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>) needs {
+    api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock, std.sys.Random
+} {
+    let (machine, chat, _) = worker.shared_lock(state).with({ mut l => l.state.place_of(number) }) ?? return
+    let retry = api.live.Retry.new()
+    let attempts = 0u64
+    loop {
+        retry.begin()
+        attempts += 1
+        let answer: Result<(), api.Failure> = match client.calls.Addresses.address(machine) {
+            .Ok(at) => api.Transport.send(at, api.post_session_cancel(chat.text, api.CancelRequest {})).done()
+            .Err(why) => .Err(why)
+        }
+        match answer {
+            .Ok(_) => break
+            .Err(why) => if !why.is_for_later() || attempts == STOP_ATTEMPTS {
+                give_up_stop(number, state, why.message())
+                return
+            }
+        }
+        if !retry.wait() { return }
+    }
+    let deadline = worker.now_ms() + STOP_TIMEOUT_MS
+    while worker.now_ms() < deadline {
+        let waits = worker.shared_lock(state).with { mut l =>
+            l.state.index_of(number) is .Some(i) && l.state.followed[i].stop is .Asked
+        }
+        if !waits { return }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    give_up_stop(number, state, GOES_ON)
+}
+priv fn give_up_stop(
+    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, why: str
+) needs { worker.Wake } {
+    worker.shared_lock(state).with { mut l =>
+        let i = l.state.index_of(number) ?? return
+        if l.state.followed[i].stop is .None { return }
+        l.state.followed[i].stop = .None
+        l.state.followed[i].problem = .Some(why.clone())
+        post(l, l.state.followed[i].chat, [.Stop(.None), .Problem(.Some(why.clone()))])
+    }
+}

@@ -50,7 +50,10 @@ pub fn run_worker(
                 .LoadEarlier(chat) => if number_of(state, chat) is .Some(number) {
                     asking.push(fork { load_earlier(number, state) })
                 }
-                .Stop(chat) => if number_of(state, chat) is .Some(number) { asking.push(fork { stop(number, state) }) }
+                .Queue { chat, change } => if change_queue(state, chat, change) is .Some(number) {
+                    asking.push(fork { deliver(number, state) })
+                }
+                .Stop(chat) => if want_stop(state, chat) is .Some(number) { asking.push(fork { stop(number, state) }) }
                 .Prompt { chat, change } => if change_outgoing(state, chat, change) is .Some(number) {
                     asking.push(fork { deliver(number, state) })
                 }
@@ -83,9 +86,7 @@ priv fn open_chat(
         let number = l.state.open(machine, chat)
         // Whoever opened it again may know nothing of it.
         let f = l.state.followed[l.state.followed.len() - 1]
-        if f.record is .Some(r) {
-            publish(l, chat, [.Whole(r.words(f.outgoing))], [], .Some(f.connection.clone()))
-        }
+        if move f.words() is .Some(all) { publish(l, chat, [.Whole(move all)], [], .Some(f.connection.clone())) }
         number
     }
 }
@@ -232,8 +233,9 @@ priv fn take_record(
     let i = l.state.index_of(number) ?? return
     l.state.followed[i].outgoing.retain { o => !r.items.any({ one => one.id() == o.prompt.id }) }
     l.state.followed[i].record = .Some(move r)
+    let _ = l.state.followed[i].note_stopped()
     let f = l.state.followed[i]
-    if f.record is .Some(all) { post(l, f.chat, [.Whole(all.words(f.outgoing))]) }
+    if move f.words() is .Some(all) { post(l, f.chat, [.Whole(move all)]) }
 }
 priv fn forget(mut l: worker.SharedState<Hub, client.chats.ChatEvent>, number: u64) {
     if l.state.index_of(number) is .Some(i) { l.state.followed[i].record = .None }
@@ -254,6 +256,11 @@ priv fn take_heard(
             }
             r.take(event, mut l.state.followed[i].outgoing, mut changes)
             l.state.followed[i].record = .Some(move r)
+            if event.kind is .SessionQueueUpdated {
+                l.state.followed[i].repeat_changes()
+                changes.push(.Waiting(words_of(l.state.followed[i].outgoing)))
+            }
+            if l.state.followed[i].note_stopped() { changes.push(.Stop(.None)) }
         }
         .CaughtUp => {
             connection(mut l, number, .Current)

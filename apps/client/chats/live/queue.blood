@@ -1,0 +1,114 @@
+/// Changes to the queue of a machine, and the wish to stop: shown at once, and sent until the machine has answered.
+namespace client.chats.live
+
+/// Takes in what the person changes in the queue. Gives the number of its chat when a task has to send now.
+fn change_queue(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>
+    chat: client.workspaces.ChatId, change: client.chats.QueueChange
+) -> Option<u64> needs { worker.Wake, std.sys.Random } {
+    worker.shared_lock(state).with { mut l =>
+        let i = l.state.index_of_chat(chat) ?? return .None
+        l.state.followed[i].problem = .None
+        if change is .Edit { id, text, attachments } && !l.state.followed[i].has_queued(id) {
+            l.state.followed[i].queue_anew(text, attachments)
+        } else {
+            apply_to_queue(mut l.state.followed[i].outgoing, change)
+            l.state.followed[i].changes.push(change.clone())
+        }
+        post(l, chat, [.Problem(.None), .Waiting(words_of(l.state.followed[i].outgoing))])
+        start_sending(mut l, i)
+    }
+}
+priv fn Followed.has_queued(f: Followed, prompt: str) -> bool {
+    index_in(f.outgoing, prompt) is .Some(i) && f.outgoing[i].stage is .Queued
+}
+/// Its turn has begun, or another client took it away. What the person wrote now must not be lost with it.
+priv fn Followed.queue_anew(mut f: Followed, text: str, attachments: Vec<client.chats.Attachment>) needs {
+    std.sys.Random
+} {
+    let id = std.Uuid.text(std.Uuid.v4() ?? std.Uuid.nil())
+    let prompt = client.chats.Prompt { id, text: text.clone(), attachments: attachments.clone(), delivery: .Queue }
+    f.outgoing.push(Outgoing { prompt, stage: .Unsent })
+}
+/// What the machine hasn't answered yet is in none of its lists, so it is changed once more.
+fn Followed.repeat_changes(mut f: Followed) { for change in f.changes { apply_to_queue(mut f.outgoing, change) } }
+
+priv fn apply_to_queue(mut all: Vec<Outgoing>, change: client.chats.QueueChange) {
+    let list = words_of(all)
+    client.chats.change_queue(mut list, change)
+    let before = std.mem.take(mut all)
+    for w in move list {
+        let i = index_in(before, w.prompt.id) ?? continue
+        let is_now = w.stage is .Accepted && before[i].stage is .Queued | .AwaitingStep
+        all.push(Outgoing { prompt: w.prompt.clone(), stage: if is_now { .Accepted } else { before[i].stage.clone() } })
+    }
+}
+
+/// Sends the oldest change, and takes in what the machine says to it. Whether it has answered.
+fn settle_change(
+    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>
+    at: api.Address, chat: client.workspaces.ChatId, change: client.chats.QueueChange
+) -> bool needs { api.Transport, worker.Wake, std.sys.Random } {
+    let answer = send_change(at, chat.text, change)
+    if answer is .Err(why) && why.is_for_later() { return false }
+    // Whatever was refused, the machine knows how its queue is.
+    let refused = answer is .Err(why) && !why.is_gone()
+    let queue: Option<Vec<api.PromptQueueItem>> = if refused { read_queue(at, chat.text) } else { .None }
+    worker.shared_lock(state).with { mut l =>
+        let i = l.state.index_of(number) ?? return
+        let _ = l.state.followed[i].changes.try_remove(0)
+        match answer {
+            .Ok(_) => if change is .SendNow(id) { note_answer(mut l.state.followed[i].outgoing, id, answer) }
+            .Err(why) if why.is_gone() => l.state.followed[i].note_gone(change)
+            .Err(why) => {
+                // One that the agent has already is simply there.
+                let is_taken = change is .Delete(_) && why is .Refused { status: 409, .. }
+                if !is_taken { l.state.followed[i].problem = .Some(why.message()) }
+            }
+        }
+        if queue is .Some(all) {
+            note_queue(mut l.state.followed[i].outgoing, all)
+            l.state.followed[i].repeat_changes()
+        }
+        let f = l.state.followed[i]
+        post(l, chat, [.Waiting(words_of(f.outgoing)), .Problem(f.problem.clone())])
+    }
+    true
+}
+/// It isn't in the queue any more.
+priv fn Followed.note_gone(mut f: Followed, change: client.chats.QueueChange) needs { std.sys.Random } {
+    match change {
+        .Edit { id, text, attachments } => {
+            f.outgoing.retain { o => o.prompt.id != id }
+            f.queue_anew(text, attachments)
+        }
+        .SendNow(id) | .Delete(id) => f.outgoing.retain { o => o.prompt.id != id }
+        .Order(_) => {}
+    }
+}
+priv fn api.Failure.is_gone(why: api.Failure) -> bool { why is .Refused { status: 404, .. } }
+priv fn read_queue(at: api.Address, chat: str) -> Option<Vec<api.PromptQueueItem>> needs { api.Transport } {
+    match move api.Transport.send(at, api.get_session_queue(chat)).read<Vec<api.PromptQueueItem>>() {
+        .Ok(all) => .Some(move all), .Err(_) => .None
+    }
+}
+/// What `SendNow` is answered says what becomes of the message. The others say what the queue event says too.
+priv fn send_change(
+    at: api.Address, chat: str, change: client.chats.QueueChange
+) -> Result<api.PromptAcceptedResponse, api.Failure> needs { api.Transport } {
+    let call = match change {
+        .SendNow(id) => {
+            let now = api.post_session_queue_item_send_now(chat, id)
+            return api.Transport.send(at, now).read<api.PromptAcceptedResponse>()
+        }
+        .Delete(id) => api.delete_session_queue_item(chat, id)
+        .Edit { id, text, attachments } => api.patch_session_queue_item(chat, id, api.UpdateQueuedPromptRequest {
+            text: std.text.trim(text), attachments: .Some(references(attachments) ?? [])
+        })
+        .Order(ids) => api.patch_session_queue(chat, api.ReorderQueuedPromptsRequest { queue_item_ids: ids.clone() })
+    }
+    match api.Transport.send(at, call).done() {
+        .Ok(_) => .Ok(api.PromptAcceptedResponse { accepted: true, session_id: chat.clone() })
+        .Err(why) => .Err(why)
+    }
+}
