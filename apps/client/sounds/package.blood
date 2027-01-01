@@ -15,6 +15,6 @@ Package {
             c_flags: ["-std=c23", "-fobjc-arc"]
             frameworks: ["AVFoundation", "Foundation", "UserNotifications", "AppKit"]
         }
-        windows: Link { c_sources: ["windows/convert.c"], c_flags: ["-std=c23"] }
+        windows: Link { c_sources: ["windows/convert.c"], c_flags: ["-std=c23"], libs: ["ole32", "mfuuid"] }
     }
 }
