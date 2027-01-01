@@ -46,7 +46,7 @@ fn notifications(k: Known) -> client.settings.rows.Page<Msg> {
 }
 /// Why no notification comes although the switches say so.
 priv fn hindrances(k: Known) -> Vec<client.settings.rows.Notice<Msg>> {
-    let computer = client.settings.rows.this_computer()
+    let computer = k.device.facts.system.computer()
     if k.preferences.is_on(.MenuBarMode) {
         let link = client.settings.places.Link.to(.General, "menu-bar-mode")
         return [client.settings.rows.Notice {

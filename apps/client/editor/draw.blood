@@ -270,9 +270,9 @@ fn key_reply(key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
         .Undo => .Send(.Undo), .Redo => .Send(.Redo)
         .SelectAll => .Send(.SelectAll), .Copy => .Send(.Copy), .Cut => .Send(.Cut)
         .Paste | .Command { .. } => .Pass
-        .Pass => match key {
+        .Pass => if mods.cmd || mods.ctrl { .Pass } else { match key {
             .Space => .Send(.Insert(" ")), .Enter => .Send(.Insert("\n")), .Tab => .Send(.Insert("\t"))
             _ => .Pass
-        }
+        } }
     }
 }

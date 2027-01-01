@@ -154,7 +154,7 @@ priv fn State.launch_once(mut s: State, mut session: Session) {
 priv fn State.events(mut s: State, live: bool) {
     for event in move s.screen.take_events() {
         match move event {
-            .Title(name) => s.title = if name.is_empty() { "Terminal" } else { name }
+            .Title(name) => s.title = if name.is_empty() { "Terminal" } else { terminal.readable_title(name) }
             .Folder(path) => s.folder = path
             .Copy(value) => if live && s.prompt is .None { s.prompt = .Clipboard(value) }
             .Shell(mark) => s.shell = .Some(mark)

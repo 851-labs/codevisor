@@ -8,7 +8,7 @@ Package {
         Dep { name: "client.simulators" }
         Dep { name: "api" }, Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "client.workspaces" }
-        Dep { name: "worker", caps: [.Clock] }
+        Dep { name: "worker", caps: [.Clock] }, Dep { name: "terminal" }
     ]
     test_deps: [Dep { name: "http_client.testing", caps: [.Net, .Scheduler] }]
 }
