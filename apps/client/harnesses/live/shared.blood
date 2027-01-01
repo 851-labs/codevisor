@@ -1,0 +1,59 @@
+namespace client.harnesses.live
+
+// Only these harnesses create shared sign-ins. Their machine-local profiles remain independent.
+fn fleet(h: str) -> bool {
+    h == "codex" || h == "claude-code" || h == "antigravity" || h == "muse-code" || h == "grok-build"
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct SharedAction {
+    action: str
+    @std.Json(omit_empty: true) account_id: Option<str> = .None
+    @std.Json(omit_empty: true) label: Option<str> = .None
+    @std.Json(omit_empty: true) method_id: Option<str> = .None
+    @std.Json(omit_empty: true) api_key: Option<str> = .None
+    @std.Json(omit_empty: true) flow_id: Option<str> = .None
+    @std.Json(omit_empty: true) code: Option<str> = .None
+}
+@derive(std.Json) struct Created { account: api.HarnessAccount }
+@derive(std.Json) struct StartedFlow { flow: api.HarnessAuthFlow }
+
+fn AccountCall.shared(q: AccountCall) -> bool {
+    match q {
+        .Create(h) => fleet(h)
+        .Rename(_, a, _) | .Use(_, a) | .SignOut(_, a) | .Remove(_, a)
+        | .Login(_, a, _, _) | .Answer(_, a, _, _) | .Cancel(_, a, _) => a.starts_with("shared-")
+    }
+}
+fn AccountCall.shared_request(q: AccountCall) -> api.Request {
+    match q {
+        .Create(h) => shared(h, SharedAction { action: "create" })
+        .Rename(h, a, name) => shared(h, SharedAction {
+            action: "rename", account_id: .Some(a.clone()), label: .Some(name.clone())
+        })
+        .Use(h, a) => shared(h, SharedAction { action: "activate", account_id: .Some(a.clone()) })
+        .SignOut(h, a) => shared(h, SharedAction { action: "logout", account_id: .Some(a.clone()) })
+        .Remove(h, a) => shared(h, SharedAction { action: "remove", account_id: .Some(a.clone()) })
+        .Login(h, a, method, key) => shared(h, SharedAction {
+            action: "login", account_id: .Some(a.clone()), method_id: .Some(method.clone())
+            api_key: if key.is_empty() { .None } else { .Some(key.clone()) }
+        })
+        .Answer(h, a, flow, code) => shared(h, SharedAction {
+            action: "answer", account_id: .Some(a.clone()), flow_id: .Some(flow.clone()), code: .Some(code.clone())
+        })
+        .Cancel(h, a, flow) => shared(h, SharedAction {
+            action: "cancel", account_id: .Some(a.clone()), flow_id: .Some(flow.clone())
+        })
+    }
+}
+priv fn shared(harness: str, action: SharedAction) -> api.Request {
+    api.Request {
+        method: .Post, path: "/v1/harnesses/${api.segment(harness)}/shared-accounts", body: std.json.encode(action)
+    }
+}
+fn AccountCall.created(q: AccountCall, reply: api.Reply) -> Result<api.HarnessAccount, api.Failure> {
+    if !q.shared() { return reply.read<api.HarnessAccount>() }
+    match move reply.read<Created>() { .Ok(value) => .Ok(move value.account), .Err(why) => .Err(move why) }
+}
+fn AccountCall.started(q: AccountCall, reply: api.Reply) -> Result<api.HarnessAuthFlow, api.Failure> {
+    if !q.shared() { return reply.read<api.HarnessAuthFlow>() }
+    match move reply.read<StartedFlow>() { .Ok(value) => .Ok(move value.flow), .Err(why) => .Err(move why) }
+}

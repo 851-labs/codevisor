@@ -1,0 +1,27 @@
+namespace client.harnesses
+
+enum Watch { Idle, Scheduled }
+
+/// One timer per window. Poll only machines in a transition. A delayed tick cannot repeat a command.
+pub fn Harnesses.schedule(mut h: Harnesses) -> bool {
+    if h.watch is .Scheduled { return false }
+    if !h.machines.each().any({ m => h.waiting_on(m.id) }) { return false }
+    h.watch = .Scheduled
+    true
+}
+priv fn Harnesses.waiting_on(h: Harnesses, machine: client.workspaces.MachineId) -> bool {
+    if h.sign_ins.any({ r => r.machine == machine && r.stage is .Open(_, _, _) }) { return true }
+    let .Some(all) = h.machines.of(machine) else { return false }
+    all.any({ a => a.program is .Working(_) || a.sign_in is .Checking })
+}
+fn Harnesses.poll(mut h: Harnesses) {
+    h.watch = .Idle
+    for run in mut h.sign_ins {
+        if run.stage is .Open(flow, before, left) {
+            if left <= 1 { run.stage = .Unconfirmed(flow.clone(), before.clone()) }
+            else { run.stage = .Open(flow.clone(), before.clone(), left - 1) }
+        }
+    }
+    let ids = [m.id.clone() for m in h.machines.each() if h.waiting_on(m.id)]
+    for id in ids { h.machines.want(.Some(id.clone())) }
+}

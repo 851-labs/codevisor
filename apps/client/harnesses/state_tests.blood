@@ -71,3 +71,41 @@ test "a key is asked for first, and a sign-in that was given up is forgotten on 
     h.run(.CancelSignIn { machine: on("a"), harness: "codex" })
     assert h.sign_in_of(on("a"), "codex") is .None && h.cancelled.len() == 1
 }
+
+test "retry uses the account that was just created and a late browser answer cannot reopen a cancelled sign-in" {
+    let h = known()
+    h.run(.SignIn { machine: on("a"), harness: "codex", account: .None })
+    h.run(.ChooseMethod { machine: on("a"), harness: "codex", method: codex(.On).methods[0].clone() })
+    let _ = h.on(.Sent(.SignIn(on("a"), "codex"), id(4)))
+    let _ = h.on(.Event(.Created(id(4), "two")))
+    let _ = h.on(.Sent(.SignIn(on("a"), "codex"), id(5)))
+    let _ = h.on(.Event(.SignIn(id(5), .Err(GONE))))
+    h.run(.SignInAgain { machine: on("a"), harness: "codex" })
+    assert h.sign_ins[0].stage is .Beginning { account: .Some("two"), ask: .Wanted, .. }
+    let _ = h.on(.Sent(.SignIn(on("a"), "codex"), id(6)))
+    h.run(.CancelSignIn { machine: on("a"), harness: "codex" })
+    let late = Flow { id: "late", account: "two", step: .Browser { url: "https://example.test" } }
+    assert h.on(.Event(.SignIn(id(6), .Ok(late)))) is .None
+    assert h.sign_ins.is_empty() && !h.schedule()
+}
+
+test "a stalled browser can be checked again without a second sign-in" {
+    let h = known()
+    h.run(.SignIn { machine: on("a"), harness: "codex", account: .Some("shared-one") })
+    h.run(.ChooseMethod { machine: on("a"), harness: "codex", method: codex(.On).methods[0].clone() })
+    let _ = h.on(.Sent(.SignIn(on("a"), "codex"), id(4)))
+    let f = Flow.new("flow", "shared-one", .Browser { url: "https://example.test" })
+    let _ = h.on(.Event(.SignIn(id(4), .Ok(f))))
+    for _ in 0..60 {
+        assert h.schedule() && !h.schedule()
+        let _ = h.on(.Poll)
+    }
+    assert h.sign_ins[0].stage is .Unconfirmed(_, _) && !h.schedule()
+    h.run(.SignInAgain { machine: on("a"), harness: "codex" })
+    assert h.sign_ins[0].stage is .Open(flow, _, _) && flow.id == "flow"
+    let signed = Account { id: "shared-two", name: "Work", scope: .AllMachines, is_used: false }
+    let next = Harness { accounts: [signed], ..codex(.On) }
+    let _ = h.on(.Sent(.List(on("a")), id(5)))
+    let _ = h.on(.Event(.Listed(id(5), .Ok([next]))))
+    assert h.sign_ins.is_empty()
+}

@@ -10,6 +10,7 @@ pub struct Known {
     Act(client.harnesses.Act)
     /// A key or a code for a sign-in comes with it.
     Give { machine: client.workspaces.MachineId, harness: str }
+    Label(client.workspaces.MachineId, str, str)
     /// The switch of one, by its id and its name.
     Switch { harness: str, name: str }
     /// The page of one, by its id. Without one it is the list.
@@ -25,6 +26,11 @@ pub struct Known {
 pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
         .Act(act) => .Some(.Act(move act))
+        .Label(machine, harness, account) => {
+            let name = std.text.trim(given.text()).clone()
+            if name.is_empty() { return .None }
+            .Some(.Act(.Begin(there(machine, harness, .Rename(move account, move name)))))
+        }
         .Give { machine, harness } => .Some(.Act(.Give { machine, harness, text: given.text() }))
         .Switch { harness, name } => .Some(.Act(.Begin(
             .Want { harness, name, wanted: if given.is_on() { .On } else { .Off } }
@@ -62,7 +68,7 @@ priv fn ask_about_account(
 ) {
     let text = match scope {
         .AllMachines => "This happens on all your machines. Chats that use it stop until you choose another account."
-        .ThisMachine => "Chats that use it stop until you choose another account."
+        .ThisMachine => "Only this machine changes. Chats using this sign-in stop until you choose another account."
     }
     let alert = ui.Alert.new<Msg>(title, text)
     alert.button(button, .Destructive, .Act(.Begin(move target)))

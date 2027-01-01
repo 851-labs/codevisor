@@ -1,0 +1,75 @@
+namespace client.harnesses.live
+
+pub enum AccountCall {
+    Create(str), Rename(str, str, str), Use(str, str), SignOut(str, str), Remove(str, str)
+    Login(str, str, str, str), Answer(str, str, str, str), Cancel(str, str, str)
+}
+fn AccountCall.request(q: AccountCall) -> api.Request {
+    if q.shared() { return q.shared_request() }
+    match q {
+        .Create(h) => api.post_harness_accounts(h, api.CreateHarnessAccountRequest {})
+        .Rename(h, a, name) => api.patch_harness_account(h, a, api.UpdateHarnessAccountRequest {
+            label: .Some(name.clone())
+        })
+        .Use(h, a) => api.post_harness_account_activate(h, a)
+        .SignOut(h, a) => api.post_harness_account_logout(h, a)
+        .Remove(h, a) => api.delete_harness_account(h, a)
+        .Login(h, a, method, key) => api.post_harness_account_login(h, a, api.StartHarnessLoginRequest {
+            method_id: .Some(method.clone()), api_key: if key.is_empty() { .None } else { .Some(key.clone()) }
+        })
+        .Answer(h, a, flow, code) => api.post_harness_account_login_answer(h, a, flow, api.AnswerHarnessAuthRequest {
+            code: code.clone()
+        })
+        .Cancel(h, a, flow) => api.delete_harness_account_login(h, a, flow)
+    }
+}
+fn AccountCall.event(q: AccountCall, id: core.RequestId, reply: api.Reply) -> client.harnesses.Event {
+    match q {
+        .Create(h) => match q.created(reply) {
+            .Ok(a) => if a.harness_id == h && !a.id.is_empty() { .Created(id, a.id.clone()) }
+                else { .SignIn(id, .Err(.Unreadable { reason: "The machine returned the wrong account." })) }
+            .Err(why) => .SignIn(id, .Err(why.clone()))
+        }
+        .Login(_, a, _, _) | .Answer(_, a, _, _) => .SignIn(id, q.flow(a, reply))
+        .Cancel(_, _, _) | .Rename(_, _, _) | .Use(_, _) | .SignOut(_, _) | .Remove(_, _) => .Done(id, reply.done())
+    }
+}
+priv fn AccountCall.flow(q: AccountCall, account: str, reply: api.Reply) -> Result<client.harnesses.Flow, api.Failure> {
+    let f = match move q.started(reply) { .Ok(value) => move value, .Err(why) => return .Err(move why) }
+    let next: client.harnesses.Flow = match f {
+        .Browser(b) => .new(b.id, b.account_id, .Browser { url: b.url.clone() })
+        .DeviceCode(d) => .new(d.id, d.account_id, .ShowCode {
+            url: d.verification_url.clone(), code: d.user_code.clone()
+        })
+        .PasteCode(p) => .new(p.id, p.account_id, .EnterCode { url: p.url.clone() })
+        .Complete(c) => .new(c.id, c.account_id, .Done)
+        .Terminal(_) => return .Err(.Unreadable { reason: "Finish signing in in the machine’s terminal." })
+        .Unrecognized(_) => return .Err(.Unreadable { reason: "Choose another sign-in method." })
+    }
+    // Shared OAuth uses a temporary machine profile. The flow ID addresses the
+    // attempt, while follow-up requests belong to the requested account.
+    if q.shared() { next.account = account.clone() }
+    if next.step.url() is .Some(url) && !url.starts_with("https://") && !url.starts_with("http://127.0.0.1:") {
+        return .Err(.Unreadable { reason: "The sign-in page is unavailable. Try another method." })
+    }
+    if next.account != account || next.id.is_empty() {
+        return .Err(.Unreadable { reason: "This sign-in belongs to another account. Start again." })
+    }
+    .Ok(move next)
+}
+
+fn status(state: api.HarnessAuthState, detail: Option<str>) -> client.harnesses.SignIn {
+    match state {
+        .Authenticated => .SignedIn, .NotRequired => .NotNeeded, .Checking => .Checking
+        .Unauthenticated => .SignedOut, .Expired => .Expired
+        .Unavailable | .Error | .Unrecognized(_) => .Unclear((detail ?? "Account unavailable").clone())
+    }
+}
+fn account(a: api.HarnessAccount) -> client.harnesses.Account {
+    client.harnesses.Account {
+        id: a.id.clone(), name: a.label.clone(), detail: (a.email ?? a.detail ?? "").clone()
+        is_used: a.is_active, sign_in: status(a.auth_state, a.detail), can_remove: a.profile_kind is .Managed
+        scope: if a.id.starts_with("shared-") { .AllMachines } else { .ThisMachine }
+        can_login: a.can_login, can_logout: a.can_logout
+    }
+}
