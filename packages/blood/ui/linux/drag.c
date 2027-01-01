@@ -199,17 +199,17 @@ static float covers(Box b, float radius, float x, float y) {
 // What the window shows in the boxes.
 static DragPicture picture_of(Window *w, const Box *boxes, uint32_t count, float radius) {
     const UiExtent e = ui_canvas_extent(w->canvas);
-    const float zoom = window_zoom(w), margin = frame_margin(w), px = zoom * w->scale;
+    const float px = window_zoom(w) * w->scale; // The frame is without the margin for the shadow.
     const Box all = { 0.0f, 0.0f, (float)w->w_16 / 16.0f, (float)w->h_16 / 16.0f };
     Box whole = { 0 };
     for (uint32_t i = 0; i < count; i++) whole = both(whole, within(boxes[i], all));
     if (whole.w <= 0.0f || whole.h <= 0.0f) return (DragPicture){ 0 };
-    const int32_t x0 = (int32_t)floorf(whole.x * px + margin * w->scale), y0 = (int32_t)floorf(whole.y * px + margin * w->scale);
-    const int32_t x1 = (int32_t)fminf(ceilf((whole.x + whole.w) * px + margin * w->scale), (float)e.width_px);
-    const int32_t y1 = (int32_t)fminf(ceilf((whole.y + whole.h) * px + margin * w->scale), (float)e.height_px);
+    const int32_t x0 = (int32_t)floorf(whole.x * px), y0 = (int32_t)floorf(whole.y * px);
+    const int32_t x1 = (int32_t)fminf(ceilf((whole.x + whole.w) * px), (float)e.width_px);
+    const int32_t y1 = (int32_t)fminf(ceilf((whole.y + whole.h) * px), (float)e.height_px);
     DragPicture p = {
         .width = (uint32_t)(x1 - x0), .height = (uint32_t)(y1 - y0),
-        .x = x0 - (int32_t)lroundf(w->at_x * px + margin * w->scale), .y = y0 - (int32_t)lroundf(w->at_y * px + margin * w->scale),
+        .x = x0 - (int32_t)lroundf(w->press.x * px), .y = y0 - (int32_t)lroundf(w->press.y * px),
     };
     const size_t size = (size_t)e.width_px * e.height_px * 4u;
     uint8_t *shown = malloc(size);
@@ -220,7 +220,7 @@ static DragPicture picture_of(Window *w, const Box *boxes, uint32_t count, float
         return (DragPicture){ 0 };
     }
     for (uint32_t i = 0; i < count; i++) {
-        const Box b = within(boxes[i], all), in = { b.x * px + margin * w->scale - (float)x0, b.y * px + margin * w->scale - (float)y0, b.w * px, b.h * px };
+        const Box b = within(boxes[i], all), in = { b.x * px - (float)x0, b.y * px - (float)y0, b.w * px, b.h * px };
         for (uint32_t y = (uint32_t)fmaxf(in.y, 0.0f); b.w > 0.0f && y < p.height && (float)y < in.y + in.h; y++) {
             for (uint32_t x = (uint32_t)fmaxf(in.x, 0.0f); x < p.width && (float)x < in.x + in.w; x++) {
                 const uint8_t *from = shown + ((size_t)(y + (uint32_t)y0) * e.width_px + x + (uint32_t)x0) * 4u;
