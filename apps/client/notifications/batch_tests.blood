@@ -1,0 +1,87 @@
+namespace client.notifications
+
+priv fn completion() -> api.SessionSummary {
+    api.SessionSummary {
+        id: "a", title: "Test", project_id: "", server_id: "", harness_id: "", origin: .Codevisor
+        created_at: "", latest_attention_sequence: .Some(1), unread_count: .Some(1)
+    }
+}
+priv fn live(item: api.SessionSummary) -> client.workspaces.MachineUpdate {
+    .Sessions { machine: chat("one").machine.clone(), origin: .Live, sessions: [item.clone()] }
+}
+priv fn folder() -> client.workspaces.Workspace {
+    client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "w" }, machine: chat("one").machine.clone(), title: "Work"
+    }
+}
+priv fn seeded() -> Coordinator {
+    let c = Coordinator.new()
+    let _ = c.change(chat("one"), .Snapshot, Attention {}, .Everyone)
+    move c
+}
+test "a finish and its workspace or tab archive are silent in either delivery order" {
+    let known = client.workspaces.Snapshot {}
+    for by_tab in [true, false] {
+        let w = folder()
+        let item = completion()
+        if by_tab {
+            w.tabs.push(client.workspaces.Tab {
+                id: client.workspaces.TabId { text: "t" }, title: "Test"
+                content: .Chat { id: chat("one").chat.clone(), attention: .None }
+            })
+        } else { item.workspace_id = .Some(w.id.text.clone()) }
+        let hidden: client.workspaces.MachineUpdate = .Workspaces {
+            machine: w.machine.clone(), workspaces: [], archived: [w.clone()]
+        }
+        let c = seeded()
+        assert c.batch(known, [live(item), hidden.clone()]).is_empty()
+        let d = seeded()
+        assert d.batch(known, [hidden.clone(), live(item)]).is_empty()
+        let e = seeded()
+        let result = e.batch(known, [hidden.clone(), live(item), .Workspaces {
+            machine: w.machine.clone(), workspaces: [w.clone()], archived: []
+        }])
+        assert result.len() == 1 && result[0].effect == .Announce(.Finished)
+    }
+}
+test "a different machine cannot restore a workspace and an archive cannot repeat a finish" {
+    let known = client.workspaces.Snapshot { archived: [folder()] }
+    let item = completion()
+    item.workspace_id = .Some("w")
+    let c = seeded()
+    assert c.batch(known, [live(item), .Workspaces {
+        machine: chat("two").machine.clone(), workspaces: [], archived: []
+    }]).is_empty()
+    assert c.batch(client.workspaces.Snapshot {}, [live(item)]).is_empty()
+    let d = seeded()
+    let first = live(item)
+    item.is_archived = .Some(true)
+    assert d.batch(client.workspaces.Snapshot {}, [move first, live(item)]).is_empty()
+}
+test "the first live question after catch-up wins over a finish in the same batch" {
+    let c = Coordinator.new()
+    let item = completion()
+    let first = live(item)
+    item.action_required = .Some(true)
+    let baseline = completion()
+    baseline.unread_count = .Some(0)
+    baseline.latest_attention_sequence = .Some(0)
+    let out = c.batch(client.workspaces.Snapshot {}, [
+        .Sessions { machine: chat("one").machine.clone(), origin: .Baseline, sessions: [move baseline] }
+        move first, live(item)
+    ])
+    assert out.len() == 1 && out[0].effect == .Announce(.ActionRequired)
+}
+test "a read and the next finish together still ring once, even with an older update arriving last" {
+    let c = seeded()
+    let known = client.workspaces.Snapshot {}
+    let item = completion()
+    assert c.batch(known, [live(item)]).len() == 1
+    item.unread_count = .Some(0)
+    item.last_seen_attention_sequence = .Some(1)
+    let read = live(item)
+    item.latest_attention_sequence = .Some(2)
+    item.unread_count = .Some(1)
+    let out = c.batch(known, [read.clone(), live(item), move read])
+    assert out.len() == 1 && out[0].effect == .Announce(.Finished)
+}

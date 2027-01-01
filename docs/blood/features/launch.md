@@ -15,6 +15,22 @@ GET `/v1/first-run`, POST `/v1/first-run/folders/{folder}` and `/v1/first-run/cl
 
 **Reconsider** Getting past a slow local service and completing onboarding are different decisions. Preserve the ability to retry local setup after continuing remotely.
 
+## Left
+
+- [ ] (M) Open an installed Swift profile directly in my workspace after upgrading and after another restart, without repeating setup or any settled permission choices. (waits for client-mac)
+- [ ] (M) Open the app with a fast or delayed server and see one startup screen until my workspace is ready. Keep typing and shortcuts out of covered windows and keep focus when setup closes. (waits for app-life)
+- [ ] (M) Start fresh using Get Started, Return or keypad Enter. See the same landing screen and progress layout as Swift in both themes and skip setup after relaunch.
+- [ ] (M) See real harnesses, recent projects and models appear in order, including empty, skipped, failed or delayed steps. Scroll long lists and enter my workspace only once.
+- [ ] (M) See which projects need the same folder, allow access or choose Not Now, wait for the Mac prompt and keep the answer after restart, including denial. (waits for client-mac)
+- [ ] (M) Continue with remote machines when the local server is slow or down. Create no local project without access and retry local setup on the next launch.
+- [ ] (M) Distinguish opening local data, starting the server and upgrading data. See real upgrade progress and keep the migration record and logs available for an issue report. (waits for app-life)
+- [ ] (M) Recover from local data, update and server errors with the right retry, data folder, report or continue action. Scroll the full error and retry a failed handoff.
+- [ ] (M) See what signing out of Claude Code would mean, transfer the login or choose Sign In or Not Now, and see progress without being asked twice.
+- [ ] (M) Start without Git, install Apple developer tools on Mac, see installer failure or waiting and continue when Git becomes available. (waits for client-mac)
+- [ ] (M) Grant Accessibility and Screen Recording when Computer Use asks, see changes on returning from Settings and restart when required. (waits for client-control)
+- [ ] (M) Drag Codevisor into Full Disk Access or add it by keyboard, confirm the grant and restart or defer without repeated prompts. (waits for client-mac)
+- [ ] (M) Connect Chrome from the requesting chat, open Extensions, drag or load the extension, replace an old copy or use the store and see connection confirmed on the right machine.
+
 ## Parity check
 
 Try launch with setup already finished, a delayed local server and denied folder access. Keep the gate from stealing focus after dismissal. Verify the remote-only recovery path never creates a local project without access.
