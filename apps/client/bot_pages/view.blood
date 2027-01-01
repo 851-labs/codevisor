@@ -5,41 +5,31 @@ pub fn State.thread(s: State) -> Option<view api.Thread> {
     for t in s.threads { if t.thread_id == id { return .Some(t) } }
     .None
 }
+pub fn State.home(s: State) -> bool { s.page is .Conversation }
+pub fn State.jump(s: State) -> Option<(str, Msg)> {
+    if !s.home() { return .Some(("Back to Conversation", .Conversation)) }
+    if s.threads.len() + s.agents.len() > 1 { return .Some(("Threads and Agents", .Pick)) }
+    for a in s.agents { return .Some(("Inspect ${a.title}", .Agent(a.session.clone()))) }
+    for t in s.threads { return .Some(("Thread with ${participants(t, s.bot)}", .Open(t.thread_id.clone()))) }
+    .None
+}
 pub fn State.controls(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    if !s.home() { v.key(.Escape, ui.Mods {}, .Conversation) }
     match s.page {
-        .Full => {
-            v.key(.Escape, ui.Mods {}, .Conversation)
-            kit.button(mut v, "back", "Back to Conversation", kit.Button {}, p, .Conversation)
-            note(mut v, "full", "Full Transcript", p)
-        }
-        .Agent(id) => {
-            for a in s.agents {
-                if a.session != id { continue }
-                note(mut v, "agent", a.title, p)
-                let project = a.project ?? "Loading project…"
-                note(mut v, "project", "$project · ${a.harness}", p)
-                let status = match a.attention {
-                    .Working => "Working…", .Question => "Needs your answer", .Approval => "Needs your approval"
-                    .None => "Ready"
-                    .Failed { reason } => "Failed · $reason", .Unread => "Unread"
-                }
-                note(mut v, "status", status, p)
+        .Full => note(mut v, "full", "Full Transcript", p)
+        .Agent(id) => for a in s.agents {
+            if a.session != id { continue }
+            note(mut v, "agent", a.title, p)
+            let project = a.project ?? "Loading project…"
+            note(mut v, "project", "$project · ${a.harness}", p)
+            let status = match a.attention {
+                .Working => "Working…", .Question => "Needs your answer", .Approval => "Needs your approval"
+                .None => "Ready"
+                .Failed { reason } => "Failed · $reason", .Unread => "Unread"
             }
-            v.key(.Escape, ui.Mods {}, .Conversation)
-            kit.button(mut v, "back", "Back to Conversation", kit.Button {}, p, .Conversation)
+            note(mut v, "status", status, p)
         }
         .Conversation => {
-            kit.button(mut v, "full", "Full Transcript", kit.Button {}, p, .Full)
-            if s.agents.len() + s.threads.len() > 1 {
-                let menu = kit.PopUpButton { is_pull_down: true }
-                kit.pop_up_button(mut v, "pick", "Threads and Agents", "Threads and Agents", menu, p, .Pick)
-                history_controls(s.history, p, mut v)
-                return
-            }
-            for a in s.agents {
-                let show = Msg.Agent(a.session.clone())
-                kit.button(mut v, a.session, "Inspect ${a.title}", kit.Button {}, p, move show)
-            }
             history_controls(s.history, p, mut v)
             match s.list {
                 .Failed(reason) => {
@@ -47,21 +37,11 @@ pub fn State.controls(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
                     kit.button(mut v, "retry", "Reload Threads", kit.Button {}, p, .Retry)
                 }
                 .Needed | .Waiting(_) => note(mut v, "loading", "Loading threads…", p)
-                .Ready => {
-                    for t in s.threads {
-                        let names = participants(t, s.bot)
-                        let open = Msg.Open(t.thread_id.clone())
-                        kit.button(mut v, t.thread_id, "Thread with $names", kit.Button {}, p, move open)
-                    }
-                }
+                .Ready => {}
             }
         }
-        .Thread(id) => {
-            v.key(.Escape, ui.Mods {}, .Conversation)
-            for t in s.visited {
-                if t.id == id { history_controls(t.history, p, mut v) }
-            }
-            kit.button(mut v, "back", "Back to Conversation", kit.Button {}, p, .Conversation)
+        .Thread(id) => for t in s.visited {
+            if t.id == id { history_controls(t.history, p, mut v) }
         }
     }
 }

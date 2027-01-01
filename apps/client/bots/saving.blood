@@ -68,7 +68,13 @@ priv fn Form.receive(mut f: Form, move event: client.workspaces.BotEvent) {
         .Options(answer) => if f.options is .Waiting(id) && id == event.id {
             match move answer {
                 .Ok(options) => {
-                    if f.action is .New { f.look = options.next_bot_mascot.clone() }
+                    if f.action is .New && f.appearance is .Opening | .Customizing(_, _) {
+                        f.look = options.next_bot_mascot.clone()
+                    }
+                    if f.appearance is .Opening { f.appearance = .Identity }
+                    if f.appearance is .Customizing(_, category) {
+                        f.appearance = .Customizing(f.look.clone(), category)
+                    }
                     f.options = .Ready(move options)
                 }
                 .Err(why) => f.options = .Failed(why.message())
@@ -90,6 +96,10 @@ priv fn Form.receive(mut f: Form, move event: client.workspaces.BotEvent) {
 priv fn State.saved(mut s: State, f: Form, move b: api.Bot) {
     let .Some(i) = s.directories.find_index({ d => d.machine == f.machine }) else { return }
     s.cache = .Records
+    if f.action is .New | .Fork | .Restore {
+        let group = s.groups.parent(b.id) ?? "machine:${f.machine.text}"
+        s.folded.retain { one => one != group }
+    }
     s.selected = if b.is_archived { .None } else { .Some(bot_key(f.machine, b)) }
     match s.directories[i].records.find_index({ old => old.id == b.id }) {
         .Some(j) => s.directories[i].records[j] = move b

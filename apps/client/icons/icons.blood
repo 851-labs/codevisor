@@ -4,6 +4,7 @@
 namespace client.icons
 
 @derive(Copy, Eq, Show, std.Variants) pub enum Icon {
+    BotCall, BotThreads, BotActions, ConversationBack
     NewChat, Search, ShowSidebar, ShowInspector, NewTab
     Laptop, Desktop, Server, Sandbox
     EmptyTab, Chat, Terminal, Browser, File, Changes
@@ -33,6 +34,7 @@ pub fn Icon.symbol(i: Icon) -> kit.Symbol {
 priv fn Icon.is_solid(i: Icon) -> bool { i is .Done | .Warning | .Stop | .Liked | .Person | .Play }
 priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
     match i {
+        .BotCall => .Call, .BotThreads => .Chats, .BotActions => .More, .ConversationBack => .Back
         .NewChat => .NewChat, .Search => .Search, .ShowSidebar => .Sidebar, .ShowInspector => .Inspector
         .NewTab => .Add
         .FloatPane => .Float, .ReturnPane => .PictureInPictureExit

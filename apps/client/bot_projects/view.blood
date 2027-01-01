@@ -1,10 +1,7 @@
 namespace client.bot_projects
 
-pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
-    let box = ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_M }
-    v.col("projects", box) { mut v =>
-        let font = p.font_with_face(.Large, ui.FACE_SEMIBOLD)
-        v.text("title", "Bot Projects", v.style(ui.Style { font, color: .Some(p.label) }))
+pub fn State.draw(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.col("projects", ui.Box { w: .Fixed(w), h: .Hug, align: .End, gap: kit.SPACE_S }) { mut v =>
         match s {
             .Closed => return
             .Source(_, text) => {
@@ -14,10 +11,11 @@ pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
                 }
                 let state = kit.ControlState { is_enabled: !std.text.trim(text).is_empty() }
                 kit.button(mut v, "folder", "Use Folder", kit.Button { state }, p, .Folder)
+                kit.button(mut v, "back", "Back to Projects", kit.Button {}, p, .Close)
                 kit.button(mut v, "clone", "Clone Repository", kit.Button { state }, p, .Clone)
             }
             .Ready(page) => {
-                page.rows(.None, p, mut v)
+                page.rows(.None, w, p, mut v)
                 if page.choices.is_empty() { note(mut v, "No projects on this machine", p) }
                 else if !page.choices.any({ x => page.can_add(x) }) {
                     note(mut v, "No other Git repositories on this machine", p)
@@ -26,29 +24,28 @@ pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
                 kit.pop_up_button(mut v, "add", "Add Project", "Add Project", menu, p, .Pick)
             }
             .Queued(page, task) | .Waiting(page, task, _) => {
-                page.rows(.Some(task.clone()), p, mut v)
+                page.rows(.Some(task.clone()), w, p, mut v)
                 let progress = match task {
-                    .List => "Loading projects…", .Create(_) => "Opening folder…", .Clone(_) => "Cloning repository…"
+                    .List => "Loading projects…", .Create(_) => "Opening folder…"
+                    .Clone(_) => "Cloning repository…"
                     .Attach(_) => "Attaching project…", .Detach(_) => "Removing project…"
                 }
                 note(mut v, progress, p)
                 return
             }
             .Failed(page, _, why) => {
-                page.rows(.None, p, mut v)
+                page.rows(.None, w, p, mut v)
                 note(mut v, why, p)
                 kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry)
             }
         }
-        v.key(.Escape, ui.Mods {}, .Close)
-        kit.button(mut v, "done", "Done", kit.Button { role: .Ghost }, p, .Close)
     }
 }
 priv fn note(mut v: ui.View<Msg>, text: str, p: kit.Palette) {
     v.text(text, text, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
 }
 
-priv fn Page.rows(page: Page, pending: Option<Task>, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn Page.rows(page: Page, pending: Option<Task>, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let state = kit.ControlState { is_enabled: pending is .None }
     let rows = page.bot.projects.clone()
     if pending is .Some(.Detach(id)) { rows.retain { x => x.project_id != id } }
@@ -60,9 +57,20 @@ priv fn Page.rows(page: Page, pending: Option<Task>, p: kit.Palette, mut v: ui.V
             })
         }
     }
-    if rows.is_empty() && !(pending is .Some(.List)) { note(mut v, "No projects attached", p) }
-    for x in rows {
-        kit.button(mut v, x.project_id, "Remove ${x.folder_name}", kit.Button { state }, p,
-            .Remove(x.project_id.clone()))
+    kit.form_group(mut v, "card", "Projects", "", w, p) { mut v =>
+        if rows.is_empty() {
+            let empty = if pending is .Some(.List) { "Checking repositories…" } else { "No projects attached" }
+            kit.form_value(mut v, "empty", kit.FormRow { title: empty, w, is_first: true }, "", p)
+        }
+        for i in 0..rows.len() {
+            let x = rows[i]
+            let line = kit.FormRow {
+                title: x.folder_name.clone(), symbol: client.icons.Icon.Project.symbol(), w, is_first: i == 0
+            }
+            kit.form_row(mut v, x.project_id, line, p) { mut v =>
+                let look = kit.Button { state, size: .Small, accessibility_label: "Remove ${x.folder_name}" }
+                kit.button(mut v, "remove", "Remove", look, p, .Remove(x.project_id.clone()))
+            }
+        }
     }
 }
