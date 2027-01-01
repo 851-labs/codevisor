@@ -240,6 +240,7 @@ test "a row's buttons can stand beside its detail, also for the keyboard" {
     d.draw_frames(2)
     assert !acts(d, "0") && acts(d, "1")
     d.send_input(.Focus { id: list_id(d) })
+    d.key(.Up)
     d.draw_frames(2)
     assert acts(d, "0") && acts(d, "1")
     d.page.list.shows_actions_beside_detail = false
