@@ -7,9 +7,9 @@
 
 ## Left
 
-A check stays open until it works on a real Mac and the matching view has been compared with Swift. Live iPhone video and switching to Dark have worked on a Mac. The workspace and split pictures so far use sample devices. The new tab checks the Mac’s advertised simulator support. The Swift picker and Device Settings captures are pending. Run `./b compare simulator-device simulator-picker simulator-settings` once they are published. Linux samples show grouped settings and retain disconnected audio routes. Opening the searchable device menu keeps the current device selected until another is chosen.
+A check stays open until it works on a real Mac and the matching view has been compared with Swift. Live iPhone video and switching to Dark have worked on a Mac. The workspace and split pictures so far use sample devices. The new tab checks the Mac’s advertised simulator support. The Swift picker and Device Settings captures are pending. Run `./b compare simulator-device simulator-picker simulator-settings` once they are published. Linux samples show grouped settings and retain disconnected audio routes. The Linux scratch server hides Simulator. On Mac, starting the host before connecting restores Simulator in New Tab. With Blood alone the running device is listed but its stream still fails on retry. Device Settings opens over the running screen. Closing the popover keeps queued edits until the Mac answers. Opening the searchable device menu keeps the current device selected until another is chosen.
 
-- [ ] (S) Check that Simulator appears in a new tab or split on a supported Mac and stays hidden on other machines. waits for client-mac-2
+- [ ] (S) Open Simulator in a split on a supported Mac. Verify the new tab and split pictures after the startup fix. waits for client-mac-2
 - [ ] (S) Find a device by name, model or OS in the same family order as Swift, see which are running and switch from the current device’s menu without losing my selection. waits for client-mac-2
 - [ ] (S) Reopen a workspace on the same device, or return to the picker if it was removed. Keep my previous choice if the server refuses a switch. waits for client-mac-2
 - [ ] (M) Drag, swipe from an edge and pinch with Option on iPhone. Check tapping, typing, dragging and pinching on iPad. waits for client-mac-2

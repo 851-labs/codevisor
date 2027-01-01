@@ -9,6 +9,7 @@ pub fn State.draw_pane(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<M
     let w = std.num.clamp(size.w - 40.0, 100.0, 480.0)
     let style = v.style(ui.Style { bg: .Some(p.content_background) })
     let box = ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 14.0, style }
+    if s.screen is .Showing(_, _) { box.pad = ui.Insets { bottom: 12.0 } }
     v.col("simulator", box) { mut v =>
         let title = v.style(ui.Style { font: p.font_with_face(.Title2, ui.FACE_SEMIBOLD), color: .Some(p.label) })
         let note = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
@@ -41,10 +42,6 @@ pub fn State.draw_pane(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<M
                 s.management_view(w, size.h, p, mut v)
                 return
             }
-        }
-        if !(s.settings is .Closed) {
-            s.form(size, p, mut v)
-            return
         }
         match s.manager.operation {
             .ConfirmDelete(_) => {
@@ -106,6 +103,8 @@ pub fn State.draw_pane(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<M
                     kit.button(mut v, "retry", "Try Again", primary, p, .Retry)
                 }
                 else { kit.spinner(mut v, "connecting", "Connecting to simulator", 16.0, p) }
+                let action = Msg.Panel(.Toggle(kit.anchor(v, "settings")))
+                kit.button(mut v, "settings", "Device Settings…", button, p, move action)
                 kit.button(mut v, "restart", "Restart", button, p, .Device(.Restart))
                 kit.button(mut v, "shutdown", "Shut Down", button, p, .Device(.Shutdown))
             } else { v.text("status", "${d.state}…", note) }
@@ -141,8 +140,14 @@ pub fn State.draw_pane(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<M
 
 /// The kit positions popovers in window coordinates, outside a split pane’s clip.
 pub fn State.draw_picker(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let size = ui.Size { w: 340.0, h: 600.0 }
+    let look = kit.PopoverStyle { top_inset: 0.0 }
+    kit.popover(mut v, "device-settings", s.popover, size, look, p, { (m: kit.PopoverMsg) -> Msg => .Panel(m) }) {
+        mut v, w, h =>
+        s.form(ui.Size { w, h }, p, mut v)
+    }
     if s.picker.is_open() {
-        let look = kit.ComboMenuStyle { prompt: "Search simulators", min_w: 280.0, max_w: 480.0 }
+        let look = kit.ComboMenuStyle { prompt: "Search simulators", min_w: 280.0, max_w: 480.0, top_inset: 0.0 }
         kit.combo_menu(mut v, "devices", s.picker, s.menu, look, p) { move m => .Switch(move m) }
     }
 }

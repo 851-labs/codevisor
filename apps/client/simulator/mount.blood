@@ -89,7 +89,7 @@ fn State.refreshed(mut s: State, event: client.simulators.Event) -> bool {
         s.manager.preferences.udid = .None
         s.picker = kit.ComboBox.new()
     }
-    if s.manager.running() is .None { s.settings = .Closed }
+    if s.manager.running() is .None { s.popover = .Closed; s.settings = .Closed }
     s.populate()
     true
 }
