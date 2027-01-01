@@ -140,10 +140,13 @@ test "the first snapshot and first open see the same saved split and stale save 
     let page = d.page.state.pages[i]
     let w = d.page.state.known.workspace(page.id()) ?? return assert false
     let after = State.new(client.samples.snapshot())
+    after.request_workspace(w.id.clone())
+    assert after.page_index().is_none()
     after.restore_layouts([(retry[0].key.clone(), retry[0].json.clone())], .None)
     let snapshot = after.snapshot(w)
     assert snapshot.tabs[0].splits.len() == 2 && snapshot.pane_id == page.layout_snapshot().pane_id
-    after.open(w.id, 0)
+    after.open_initial_workspace()
+    assert after.page_index().is_some()
     let mounted = after.snapshot(w)
     assert mounted.pane_id == snapshot.pane_id && mounted.tabs[0].splits.len() == 2
     let (_, unchanged) = after.pending_layouts()

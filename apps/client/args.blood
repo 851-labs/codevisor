@@ -69,7 +69,11 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env, std.sys.Cl
         .Some("feed") => a.first.append_move(show_feed())
         .Some(id) => {
             if a.source is .Samples && launch_sample(id) is .Some(stage) { a.first.append_move(stage.steps()) }
-            else { a.window.open_or_wait(workspaces.WorkspaceId { text: id }) }
+            else {
+                // A cached workspace already has tabs, but its split tree still needs the profile database.
+                a.window.request_workspace(workspaces.WorkspaceId { text: id })
+                if a.source is .Samples { a.window.open_initial_workspace() }
+            }
         }
         .None => {}
     }

@@ -74,6 +74,13 @@ pub fn State.new(move tree: Tree) -> State { State { tree: move tree } }
 /// The pane that commands such as "split" and "close" are for.
 pub fn State.focused(s: State) -> PaneId { s.tree.focused() }
 
+/// Accept the last displayed position even when the host closes before pointer-up.
+pub fn State.finish_resize(mut s: State) -> bool {
+    if s.divider_drag.is_none() { return false }
+    s.divider_drag = .None
+    true
+}
+
 /// How far one key press moves a divider, and with Shift.
 const DIVIDER_STEP: f32 = 10.0
 const DIVIDER_LARGE_STEP: f32 = 50.0
@@ -133,7 +140,7 @@ pub fn State.on<Msg2>(mut s: State, m: Msg, mut cmds: ui.Cmds<Msg2>) -> Option<O
         .Resize { at } => if s.divider_drag is .Some(h) {
             let _ = s.tree.resize(h.divider, h.before_len + at - h.pointer_start, area)
         }
-        .EndResize => s.divider_drag = .None
+        .EndResize => { let _ = s.finish_resize() }
         .SetDivider { divider: grip, to } => { let _ = s.change(now) { mut t => t.resize(grip, to, area) } }
         .ResetDivider(grip) => {
             s.divider_drag = .None

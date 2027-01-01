@@ -56,6 +56,20 @@ fn DeviceSave.changed(mut d: DeviceSave) {
     }
 }
 
+/// At shutdown a drag may never receive pointer-up. Save the last rectangle the user saw.
+/// A cancelled gesture has already restored its starting position.
+pub fn State.finish_layout_drags(mut s: State) {
+    for tab in mut s.tabs {
+        if tab.panes.finish_resize() { s.device.changed() }
+    }
+    for card in mut s.cards {
+        if card.frame is .Drag { current, .. } {
+            card.frame = .Rest(current)
+            s.device.changed()
+        }
+    }
+}
+
 /// No work on idle frames. A newer write can follow a pending one before the final flush.
 pub fn State.take_layout_write(mut s: State, id: core.RequestId) -> Option<LayoutWrite> {
     if !(s.device is .Changed(_)) || s.cards.any({ c => c.frame is .Drag { .. } }) { return .None }
