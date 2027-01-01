@@ -5,6 +5,7 @@ People who switch from the Swift app must recognise every screen, with at least 
 ```sh
 ./b compare --list              # the pictures of the Swift app that there are
 ./b compare chat-done --light   # the Swift app at the left, this client at the right
+./b compare chat-done --places  # and a list of the words and controls that stand somewhere else
 ```
 
 It fetches the pictures, draws this client without a window on the same made-up data, and writes three files to `build/compare`:
@@ -14,6 +15,8 @@ It fetches the pictures, draws this client without a window on the same made-up 
 | `chat-done-light.png`             | both beside each other. This one goes into the pull request    |
 | `chat-done-light-over.png`        | one over the other. What isn't in the same place has two edges |
 | `chat-done-light-differences.png` | everything that isn't the same, in red                         |
+
+`--places` finds each line of words and each control of the Swift app in our picture, and prints what stands somewhere else there, such as `305,274  281x7  1 higher`. Start with that list: a line that is a point off shows on the whole screen as red.
 
 It also prints how much of the picture differs. Use the number to see whether a change brings you closer, not as a goal: a moved row makes all below it differ.
 

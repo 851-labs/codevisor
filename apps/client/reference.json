@@ -448,8 +448,7 @@
     "press Media",
     "press Northern.mp4 · Tool · Video 0:16",
     "press Pause",
-    "press Position",
-    "key home",
+    "drag 640 752 440 752 0.2",
     "move 620 110"
   ],
   "settings-plugin-account": [

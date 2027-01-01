@@ -14,7 +14,8 @@ fn State.heading(s: State, c: Card, w: f32, p: kit.Palette, mut v: ui.View<Msg>)
     let visible = !(c is .Details) && (v.is_hovered(id) || v.is_focused(id) || v.is_pressed(id))
     let style = v.style(ui.Style { focus_for: id, radius: p.metrics.radii.small })
     let after_pull = c is .Details && s.readings.git.data() is .Some(git) && git.pull_request is .Some(.Some(_))
-    let inset: f32 = if after_pull || c is .Parent | .Children | .Tasks | .Mirrors | .Subscriptions | .Context { 4.0 } else { 0.0 }
+    let is_below = after_pull || c is .Parent | .Children | .Tasks | .Mirrors | .Subscriptions | .Context
+    let inset: f32 = if is_below { 4.0 } else { 0.0 }
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(14.0 + inset), style }) { mut v =>
         kit.hit_area(mut v, title, kit.ControlState {}, .Fold(c))
         v.describe_role(.Disclosure)
@@ -68,7 +69,7 @@ fn Readings.draw_stats(r: Readings, online: bool, w: f32, p: kit.Palette, mut v:
         let detail = "$model · ${stats.cpu.cores} cores"
         detail.push(span(stats.cpu.history))
         v.spacer("cpu-gap", .Fixed(1.0), .Fixed(CHART_GAP))
-        v.text_box("model", detail, .Fill, .Hug, v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) }))
+        v.text_box("model", detail, .Fill, .Hug, v.style(small_words(p)))
         stat_rule(mut v, "cpu-rule", p)
         if stats.gpu is .Some(gpu) {
             let words = row("GPU", load_text(gpu.used_percent))
@@ -78,7 +79,7 @@ fn Readings.draw_stats(r: Readings, online: bool, w: f32, p: kit.Palette, mut v:
                 let detail = if gpu.cores is .Some(n) { "$name · $n cores" } else { name.clone() }
                 detail.push(span(gpu.history))
                 v.spacer("gpu-gap", .Fixed(1.0), .Fixed(CHART_GAP))
-                let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
+                let ink = v.style(small_words(p))
                 v.text_box("gpu-model", detail, .Fill, .Hug, ink)
             }
             stat_rule(mut v, "gpu-rule", p)

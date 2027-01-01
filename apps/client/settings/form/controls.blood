@@ -75,7 +75,7 @@ fn State.draw_control<M: std.Clone + std.Storable>(
         }
         .Buttons { status, buttons } => {
             let w: ui.Sizing = if r.is_led_by_control { .Fill } else { .Hug }
-            v.row(key, ui.Box { w, h: .Hug, align: .Center, gap: kit.SPACE_S }) { mut v =>
+            v.row(key, ui.Box { w, h: .Hug, align: .Center, gap: END_GAP }) { mut v =>
                 let is_small = r.lead is .Tile(_)
                 let is_after = r.indent > 0.0 || r.is_led_by_control
                 if is_small && status is .Done(words) { draw_done(words, p, mut v) }

@@ -6,7 +6,7 @@ struct RowPlace { is_first: bool, is_enabled: bool, w: f32, is_pointed: bool = f
 
 priv const ROW_INSET: f32 = 10.0
 /// Between the controls at the end of a row, and the column for its last icon.
-priv const END_GAP: f32 = 10.0
+const END_GAP: f32 = 10.0
 const END_COLUMN: f32 = 22.0
 /// How strong the light is on the row that a link leads to.
 priv const LIGHT_ALPHA: f32 = 0.18

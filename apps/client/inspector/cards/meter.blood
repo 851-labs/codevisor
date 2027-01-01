@@ -7,7 +7,7 @@ namespace client.inspector
 @derive(Copy) struct MeterMarker { at: f32, color: ui.Color }
 
 /// The bar has 2 points over and under it, where a marker sticks out.
-const METER_HEIGHT: f32 = 12.0
+priv const METER_HEIGHT: f32 = 12.0
 /// Between a meter and the words over and under it.
 const METER_GAP: f32 = 5.0
 priv const BAR_HEIGHT: f32 = 8.0
@@ -37,7 +37,8 @@ fn draw_meter(
         }
         if marker is .Some(m) {
             let at = ui.Rect.new(marker_x(m, w) - MARKER_WIDTH / 2.0, 0.0, MARKER_WIDTH, METER_HEIGHT)
-            kit.fill_rounded(mut v, at, MARKER_WIDTH / 2.0, m.color)
+            let look = ui.Style { bg: .Some(m.color), radius: MARKER_WIDTH / 2.0 }
+            kit.decoration(mut v, "marker", at, look) { mut _v => }
         }
     }
 }

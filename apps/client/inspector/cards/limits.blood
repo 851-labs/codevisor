@@ -11,7 +11,7 @@ fn draw_limit(
     let over = phase is .Deficit(_, _) | .Exhausted
     let hint = phase.label(fetched, clock)
     if seconds is .Some(t) {
-        if !hint.is_empty() { hint.push("\n") }
+        if !hint.is_empty() { hint.push(" · ") }
         hint.push(if t > 0.0 { "Resets ${deadline(fetched, t, clock)}" } else { "Resets soon" })
     }
     v.col("window-$i", ui.Box { w: .Fixed(w) }) { mut v =>
@@ -24,7 +24,7 @@ fn draw_limit(
         draw_meter(mut v, "pace", window.label, parts, marker, w, p)
         if !hint.is_empty() {
             v.spacer("caption", .Fixed(1.0), .Fixed(METER_GAP))
-            let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
+            let ink = v.style(small_words(p))
             let caption = hint.replace(" ", " ").replace(" · ", " · ")
             v.text_box("reset", caption, .Fill, .Hug, ink)
         }
