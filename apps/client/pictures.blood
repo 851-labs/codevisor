@@ -4,7 +4,7 @@ namespace client
 
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
     Bots, BotEditor, BotProjects
-    NewChat, Chat, Links
+    NewChat, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Split, Drawer, Palette
     History
     Files, Editor, Review
@@ -14,7 +14,7 @@ priv fn Picture.name(p: Picture) -> str {
     match p {
         .BotProjects => "bot-projects", .BotEditor => "bot-editor", .Bots => "bots"
         .Agents => "child-agents"
-        .History => "chat-history"
+        .Tools => "chat-tools", .History => "chat-history"
         .Editor => "editor", .Files => "files", .Review => "review"
         .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
         .Shortcuts => "settings-shortcuts", .Plugins => "settings-plugins"
@@ -54,6 +54,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .CloseWindow => [
             window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" }), .Run("pane.close")
         ]
+        .Tools => [window.Msg.open(workspaces.WorkspaceId { text: "cache-prompt-prefixes-between-runs" })]
         .Links => [window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" })]
         .Agents | .Chat => [window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" })]
         .Nested => [open, .Sidebar(.List(.Toggle("workspace:${samples.WITH_TABS}")))]

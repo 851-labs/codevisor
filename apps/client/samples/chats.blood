@@ -83,7 +83,7 @@ priv fn turn(id: str, messages: Vec<str>, progress: client.chats.Progress) -> cl
         if id == "tones" && i == 0 {
             all.push(.Did(client.chats.Step {
                 id: "search", title: "Find the picker", kind: .Command, stage: .Done { exit: .Some(0) }
-                summary: "rg withTone src"
+                summary: "rg withTone src", output: "src/tones.ts"
             }))
         }
     }
@@ -105,7 +105,24 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
     let ask = name.replace("-", " ")
     let first = std.text.upper(ask[..1])
     let last: client.chats.Item = match name {
-        "cache-prompt-prefixes-between-runs" | "show-fan-speed-in-the-menu-bar" => turn(
+        "cache-prompt-prefixes-between-runs" => .Turn(client.chats.Turn {
+            id: "cache", progress: .Running(.Working("Running tests")), parts: [
+                .Said(client.chats.Message { id: "start", text: "I’ll check how the cache handles repeated prompts." })
+                .Did(client.chats.Step {
+                    id: "find", title: "Found the cache", kind: .Command, stage: .Done { exit: .Some(0) }
+                    summary: "rg prefix src", output: "src/cache.ts"
+                })
+                .Did(client.chats.Step {
+                    id: "test", title: "Ran cache tests", kind: .Command, summary: "bun test cache"
+                    stage: .Failed { reason: "", exit: .Some(1) }, output: "Expected a cache hit on the second request."
+                })
+                .Said(client.chats.Message { id: "retry", text: "I fixed the cache key. I’ll run the tests again." })
+                .Did(client.chats.Step {
+                    id: "retry", title: "Running tests", kind: .Command, summary: "bun test", stage: .Running
+                })
+            ]
+        })
+        "show-fan-speed-in-the-menu-bar" => turn(
             "work", ["I’ll read the code around it first."], .Running(.Working("Run the tests"))
         )
         "chart-token-spend-per-model" => turn("work", [
