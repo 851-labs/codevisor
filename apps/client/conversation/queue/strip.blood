@@ -50,7 +50,7 @@ priv fn State.draw_queued(
         kit.ghost_button(mut v, "edit", width, 32.0, p.ghost_colors(edit)) { mut v, _ =>
             kit.ghost_button_action(mut v, "Edit queued message $label", edit, .Queue(.Edit(id.clone())))
             kit.place(mut v, "list", ui.Rect.new(0.0, 8.0, 16.0, 16.0)) { mut v =>
-                kit.draw_symbol(mut v, "queued", .ListBullet, 16.0, 12.0, 0, p.tertiary)
+                kit.draw_symbol(mut v, "queued", client.icons.Icon.Queued.symbol(), 16.0, 12.0, 0, p.tertiary)
             }
             let room = std.num.max(0.0, width - 34.0)
             kit.place(mut v, "content", ui.Rect.new(29.0, 7.0, room, 18.0)) { mut v =>
@@ -63,7 +63,7 @@ priv fn State.draw_queued(
             button("Move earlier", .ArrowUp, i > 0, .Earlier(id.clone()), p, mut v)
             button("Move later", .ArrowDown, i + 1 < count, .Later(id.clone()), p, mut v)
         }
-        button("Send now", .ArrowUp, can, .Now(id.clone()), p, mut v)
+        button("Send now", client.icons.Icon.SendNow.symbol(), can, .Now(id.clone()), p, mut v)
         button("Delete queued message", .Trash, can, .Delete(id.clone()), p, mut v)
     }
 }
