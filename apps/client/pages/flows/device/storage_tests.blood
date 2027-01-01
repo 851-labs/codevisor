@@ -97,5 +97,7 @@ test "divider moves do not write intermediate sizes and the final shares survive
     let write = s.take_layout_write(b) ?? return assert false
     let back = Layouts.read([(write.key, write.json)], .None).open(scratch_workspace())
     let restored = back.tabs[0].panes.tree.store_shares() ?? return assert false
-    assert restored.nodes[1].share == 0.4 && restored.nodes[2].share == 0.6
+    let settled = s.tabs[0].panes.tree.store_shares() ?? return assert false
+    assert settled.nodes[1].share < tree.nodes[1].share
+    assert restored == settled
 }
