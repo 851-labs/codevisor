@@ -112,3 +112,27 @@ test "Cancel ignores a late grant and picture from the closing session" {
     send(mut s, .Picture(kit.video.Surface { image, width: 800, height: 600 }, 1))
     assert s.connection is .Off && s.picture is .None
 }
+
+test "Mac system taps wait for a grant and never survive a lost session or run on VNC" {
+    let vnc = State.new()
+    let _ = vnc.take_requests()
+    send(mut vnc, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+    send(mut vnc, .System(.Desktop))
+    assert vnc.take_requests().is_empty()
+    let s = State.open(client.workspaces.MachineId { text: "sample" }, .Native(""))
+    let _ = s.take_requests()
+    send(mut s, .Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }))
+    send(mut s, .System(.Apps))
+    let asks = s.take_requests()
+    assert asks.len() == 1 && asks[0] is .Control
+    send(mut s, .Connection(.Live { control: .Requesting, since_ms: 0, tries: 0 }))
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+    let taps = s.take_requests()
+    assert taps.len() == 1 && taps[0] is .System(.Apps)
+    send(mut s, .Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }))
+    send(mut s, .System(.MissionControl))
+    let _ = s.take_requests()
+    send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 10 }))
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 12, tries: 1 }))
+    assert s.take_requests().is_empty()
+}

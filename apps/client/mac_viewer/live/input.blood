@@ -4,6 +4,13 @@ namespace client.mac_viewer.live
 /// shortcut needs the physical Mac key. Modifier bits follow ScreenSharingInputSurface.
 fn Input.encode(mut input: Input, request: client.desktops.Request, layout: screen_media.Layout) -> Vec<str> {
     let events: Vec<str> = []
+    if request is .System(key) {
+        let code: u16 = match key { .Apps => 131, .MissionControl => 160, .Desktop => 103 }
+        for down in [true, false] {
+            events.push("\"key\":{\"code\":$code,\"down\":$down,\"repeatKey\":false,\"modifiers\":0}")
+        }
+        return events
+    }
     if request is .Key(symbol, down) {
         let mask: u8 = match symbol {
             0xffe1 | 0xffe2 => 1, 0xffe3 | 0xffe4 => 2, 0xffe9 | 0xffea => 4, 0xffeb | 0xffec => 8, _ => 0

@@ -41,3 +41,15 @@ test "A grant at the deadline cannot revive an expired request" {
     m.verdict(r#"{"version":1,"message":{"denied":{"request":"cd","reason":"busy"}}}"#, 3002)
     assert m.lease is .ViewOnly && !m.connection.accepts_input()
 }
+
+test "System taps match the Swift codes in order and do not inherit held modifiers" {
+    let layout = screen_media.Layout { width: 100, height: 50, stripe: 50, count: 1, encoder: .None }
+    let input = Input { lease: "scratch", heartbeat: 0, modifiers: 8 }
+    let cases: Vec<(client.desktops.SystemKey, u16)> = [(.Apps, 131), (.MissionControl, 160), (.Desktop, 103)]
+    for (key, code) in cases {
+        let pair = input.encode(.System(key), layout)
+        assert pair.len() == 2 && pair[0].contains("\"code\":$code,")
+        assert pair[0].contains("\"down\":true") && pair[1].contains("\"down\":false")
+        assert pair[0].contains("\"modifiers\":0") && input.modifiers == 8
+    }
+}
