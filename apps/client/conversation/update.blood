@@ -27,6 +27,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .Find(m) => s.on_find(move m, mut cmds)
         .InitialSelection(selection) => s.initial_selection(selection)
         .Reading(line, id) => s.reading(line, id)
+        .LoadingImage(file, id) => s.loading_image(file, id)
+        .Image(event) => s.image_arrived(move event, now)
         .Body(event) => s.receive_body(event, now)
         .BrowserStarted(id) => if s.browser is .Requested(url) { s.browser = .Opening(id, url.clone()) }
         .BrowserAnswer(answer) => if s.browser is .Opening(id, url) && id == answer.id() {
@@ -93,6 +95,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .LeftFirst => s.earlier = .Resting
         .TypedAt(at) => s.typed = .Some(at)
+        .Transcript(.OpenAttachment { row, index, me }) => return s.preview(row, index, me)
         .Transcript(m) => {
             let toggle: Option<transcript.LineId> = if m is .ToggleStep { line, .. } { .Some(line) } else { .None }
             let out = cmds.scope({ (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut c =>
@@ -109,19 +112,20 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             }
             if toggle is .Some(_) { s.drop_hidden(now) }
             if out is .Some(.AddToChat) { s.add_quote(mut cmds); return .None }
-            return s.on_transcript(move out)
+            return s.on_transcript(move out, now)
         }
     }
     .None
 }
-priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>) -> Option<Out> {
+priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>, now: u64) -> Option<Out> {
     match move out {
         .Some(.RevealQuote { item_id, text }) => s.reveal(Source { item_id, text })
+        .Some(.LoadAttachment(file)) => s.want_image(file, now)
         .Some(.OpenFile(path)) => return .Some(.OpenFile(path))
         .Some(.OpenLink(to)) => if kit.is_web_url(to) { s.browser = .Requested(to) }
         .Some(.Accept) => if s.refused_prompt() is .Some(id) { s.asks.push(.Retry(id)) }
         .Some(.Decline) => if s.refused_prompt() is .Some(id) { s.asks.push(.Discard(id)) }
-        // What the rows of this part don't have: images, films, subagents and speech.
+        // What the rows of this part don't have: subagents and speech.
         .Some(_) | .None => {}
     }
     .None
@@ -170,7 +174,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
     for change in move event.changes { s.known.apply(move change) }
     s.questions.observe(s.known.request)
     if paging {
-        s.transcript.sync_history(rows_of(s.known, changed, s.bodies), earlier_row_id(), now)
+        s.transcript.sync_history(rows_of(s.known, changed, s.bodies, s.tiles), earlier_row_id(), now)
         s.prepend_find()
     } else { s.sync_rows(changed, now) }
     s.drop_hidden(now)
@@ -191,7 +195,7 @@ priv fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
 }
 /// Makes the rows those of the chat. Only the items in `changed` are made again.
 fn State.sync_rows(mut s: State, changed: Changed, now: u64) {
-    s.transcript.sync(rows_of(s.known, changed, s.bodies), now)
+    s.transcript.sync(rows_of(s.known, changed, s.bodies, s.tiles), now)
     s.refresh_find(0)
 }
 

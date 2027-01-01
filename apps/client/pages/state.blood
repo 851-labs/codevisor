@@ -30,7 +30,10 @@ pub enum Msg {
 }
 /// A delayed answer belongs to this tab or split even if selection changes.
 @derive(Eq, Show) pub enum Close { Tab(str), Pane(str, kit.dock.PaneId) }
-@derive(Eq, Show) pub enum Out { ClosedLast, Working(Close), Unread(client.workspaces.WorkspaceChange) }
+@derive(Eq, Show) pub enum Out {
+    ClosedLast, Working(Close), Unread(client.workspaces.WorkspaceChange)
+    Preview(Vec<client.chats.Attachment>, i64, ui.Id)
+}
 
 /// What is in one pane.
 struct Leaf {

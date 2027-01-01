@@ -3,6 +3,8 @@ namespace transcript
 
 /// A picture has an `image`, and anything else a `symbol`.
 @derive(Eq) pub struct RowAttachment {
+    /// A remote thumbnail asks for its pixels only on reaching the viewport.
+    pub request: Option<str> = .None
     pub name: str
     pub image: Option<kit.images.Image> = .None
     pub symbol: kit.Symbol = kit.Symbol.None
@@ -70,6 +72,7 @@ fn draw_attachments(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
         let at = r.shown.given[i]
         let one: view RowAttachment = r.row.attachments[i]
         if !r.is_visible(r.y + at.y, at.h) { continue }
+        if one.request is .Some(file) { v.tell(.LoadAttachment(file.clone())) }
         kit.place_at(mut v, "given$i", r.x + at.x, r.y + at.y) { mut v =>
             let me = kit.hit_id(v.scope_id().child("file"))
             let open = Msg.OpenAttachment { row: r.row.id, index: i, me }

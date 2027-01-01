@@ -1,0 +1,42 @@
+namespace client.conversation
+
+test "a visible thumbnail loads once and either attachment opens the gallery by keyboard" {
+    provide { client.samples.Chats, client.samples.Media } {
+        let d = open_chat("show-fan-speed-in-the-menu-bar-chat")
+        let machine = client.workspaces.MachineId { text: "studio" }
+        let .Some(m) = d.page.state.thumbnail(machine) else { assert false; return }
+        d.send_msg(m)
+        assert d.page.state.thumbnail(machine) is .None
+        for e in move client.media.Library.take_events() { d.send_msg(.Image(move e)) }
+        d.advance_ms(500)
+        assert d.page.state.thumbnail(machine) is .None
+        d.press_with_keyboard("Icon.png")
+        assert d.page.out is .Some(.Preview(files, 0, _)) && files.len() == 2
+        d.press_with_keyboard("Open Northern.mp4")
+        assert d.page.out is .Some(.Preview(files, 1, _)) && files[1].file_id == "film"
+    }
+}
+
+test "the original picture in an answer can open even after the thumbnail failed" {
+    provide { client.samples.Chats, client.samples.Media } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let message = client.chats.Message { id: "m", text: "", attachments: [
+            client.chats.Attachment {
+                file_id: "result", name: "Result.png", mime_type: "image/png", size_bytes: 25, kind: .Image
+            }
+        ] }
+        say(mut d, .Whole(client.chats.Chat { items: [
+            .Turn(client.chats.Turn { id: "t", progress: .Ended { seconds: 1 }, parts: [.Said(move message)] })
+        ] }))
+        d.advance_ms(500)
+        let machine = client.workspaces.MachineId { text: "studio" }
+        let .Some(m) = d.page.state.thumbnail(machine) else { assert false; return }
+        d.send_msg(m)
+        for e in move client.media.Library.take_events() {
+            d.send_msg(.Image(client.media.Event { id: e.id, state: .Failed("Offline") }))
+        }
+        d.advance_ms(500)
+        d.press_with_keyboard("Open Result.png, preview unavailable. Offline")
+        assert d.page.out is .Some(.Preview(files, 0, _)) && files[0].file_id == "result"
+    }
+}

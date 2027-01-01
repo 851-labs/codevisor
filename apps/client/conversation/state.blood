@@ -7,6 +7,7 @@ pub struct State {
     priv search: Search = .Closed
     priv original: Original = .Idle
     priv field: ui.Id = ui.Id.none()
+    priv tiles: Vec<Tile> = []
     priv bodies: Vec<Reading> = []
     priv browser: Browser = .Idle
     priv chat: client.workspaces.ChatId
@@ -51,6 +52,7 @@ pub enum Msg {
     RetryFiles(str), DiscardFiles(str)
     ShowFind, FindTimeout(u64), Find(kit.FindMsg), Field(ui.Id), Searching(core.RequestId), Found(client.find.Answer)
     InitialSelection(client.models.Selection)
+    LoadingImage(str, core.RequestId), Image(client.media.Event)
     Reading(transcript.RowId, core.RequestId), Body(client.chats.BodyEvent)
     BrowserStarted(core.RequestId), BrowserAnswer(client.links.Answer), RetryLink, DismissLink
     Event(client.chats.ChatEvent)
@@ -67,7 +69,9 @@ pub enum Msg {
     OlderPrompt, NewerPrompt
     TypedAt(transcript.TypedPosition)
 }
-@derive(Eq, Show) pub enum Out { OpenFile(str) }
+@derive(Eq, Show) pub enum Out {
+    OpenFile(str), Preview(Vec<client.chats.Attachment>, i64, ui.Id)
+}
 
 /// It asks for the chat as soon as it shows.
 pub fn State.new(chat: client.workspaces.ChatId) -> State {

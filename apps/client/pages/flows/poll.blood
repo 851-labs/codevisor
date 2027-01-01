@@ -49,3 +49,15 @@ pub fn State.ask(mut s: State, space: client.workspaces.Workspace, shows: bool =
     s.touched.clear()
     out
 }
+
+/// Only the selected tab asks for visible chat thumbnails.
+pub fn State.thumbnails(s: State, machine: client.workspaces.MachineId) -> Vec<Msg> needs { client.media.Library } {
+    let out: Vec<Msg> = []
+    let tab = s.tabs[s.selected]
+    for leaf in tab.leaves {
+        if leaf.content is .Chat(chat) && chat.thumbnail(machine) is .Some(m) {
+            out.push(.Content { tab: tab.id.text.clone(), pane: leaf.pane, msg: .Chat(move m) })
+        }
+    }
+    out
+}

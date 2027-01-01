@@ -104,7 +104,26 @@ const conversations = {
     }
   ],
   "Show fan speed in the menu bar": [
-    { isGenerating: true, parts: [text("I’ll read the code around it first.")] }
+    {
+      isGenerating: true,
+      attachments: [
+        {
+          fileId: "icon",
+          name: "Icon.png",
+          mimeType: "image/png",
+          kind: "image",
+          sizeBytes: 28523
+        },
+        {
+          fileId: "film",
+          name: "Northern.mp4",
+          mimeType: "video/mp4",
+          kind: "file",
+          sizeBytes: 311688
+        }
+      ],
+      parts: [text("I’ll read the code around it first.")]
+    }
   ],
   "Chart token spend per model": [
     {
