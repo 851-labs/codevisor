@@ -54,7 +54,7 @@ A random test that fails prints `MISO_REPLAY=` and a token. Before `./b test` an
 
 ## Many worktrees on one Mac
 
-Each worktree has its own `build/`, and all share the compiler and its cache in `~/.codevisor-development/artifacts/blood`. So a second worktree doesn't compile again what the first one has. Everything that compiles asks the repository's queue for cores first (`scripts/heavy.mjs`), four at most, and for memory. A check and the tests of a few packages have cores of their own there, so they hardly wait. Several steps in a row wait once with `node scripts/heavy.mjs sh -c './b check && ./b style'`. The app itself doesn't wait.
+Each worktree has its own `build/`, and all share the compiler and its cache in `~/.codevisor-development/artifacts/blood`. So a second worktree doesn't compile again what the first one has. Everything that compiles asks the repository's queue for cores first (`scripts/heavy.mjs`), four at most, and for memory. A check and the tests of a few packages have cores of their own there, so they hardly wait. Several steps in a row wait once with `node scripts/heavy.mjs sh -c './b check && ./b style'`. The app itself doesn't wait. After each `./b test` the finished test programs go from the worktree's part of the cache: no other worktree can use them, and the next run hardly gains from them. Test results and compiled code stay.
 
 What a fresh worktree costs for work on the server, measured on a Mac with 14 cores while other agents were building. The time leaves out the wait in the queue. The cores' time says more than the minutes, which depend on what else runs:
 
