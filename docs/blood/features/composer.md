@@ -36,7 +36,7 @@ Swift’s client SQLite `composer-drafts` and `composer-pane-drafts` retain text
 
 GET `/v1/composer-skills`, file upload `/v1/files?name=…`, GET `/v1/files/{id}` including preview. Session `/v1/sessions/{id}/config`, `/mode`, `/goal`, `/fork`, `/context` and `/usage-limits`. Refresh on `session.updated`, `harness.lifecycle.updated`, `harness.auth.updated` and `session.updateGate.updated`. Delivery belongs to sessions.
 
-**Reconsider** Return can perform a command when the user expects to send literal text. Keep the highlighted action and Escape route conspicuous.
+The highlighted row says whether Return runs an action or inserts a skill. Escape leaves the word in place. A skills refresh preserves the highlighted action when it moves, and releasing a click over a different result leaves the draft unchanged.
 
 **Linux composer** The plus button opens file and photo choices. Model search opens above the editor so the results stay on screen near the bottom of a small window. Return and Escape put the caret back where the search started. Quoted sources have their own buttons above the typing area so a long quotation cannot push the caret out of view. A single quotation mark holds each position in the text and follows undo, redo and deletion. Copying that selection includes the original source and words.
 
@@ -70,7 +70,6 @@ Return sent the four files to a scratch chat. During a streaming reply I replace
 - [ ] (M) See upload progress and retry a failed file. Send a file without text in a bot pane.
 - [ ] (M) Keep uploads when switching projects and re-upload local files when changing machines. Verify with two live machines.
 - [ ] (S) Add a selection with the primary modifier and L, copy and paste the quote with its source intact and click back to the original passage.
-- [ ] (S) Find commands and skills with / and $ at a word boundary. Check exact and prefix matches, arrow navigation, Tab, Return and Escape. Make it clear whether Return runs an action or inserts a skill, and leave ordinary text and selections intact.
 - [ ] (S) Use /plan, /goal, /persistent, /compact and /fork only where supported. Restore my previous effort, keep a side chat from forking and keep commands out of bot chats.
 - [ ] (S) Move focus with Tab and Shift-Tab without disturbing a selection. Reach every control by keyboard and hear its name, availability and progress with a screen reader.
 - [ ] (S) Hide the field when I open read-only history.
