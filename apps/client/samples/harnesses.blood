@@ -103,7 +103,7 @@ pub layer Harnesses: client.harnesses.HarnessService {
     fn list(machine: client.workspaces.MachineId) -> core.RequestId {
         world.with { mut w =>
             let id = w.ask()
-            w.at(ANSWER_TURNS, .List(id, machine.clone()))
+            if machine.text != WAITING { w.at(ANSWER_TURNS, .List(id, machine.clone())) }
             id
         }
     }

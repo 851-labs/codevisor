@@ -31,6 +31,24 @@ priv fn machine(
 /// The workspace with several tabs.
 pub const WITH_TABS: str = "add-skin-tones-to-the-picker"
 
+/// Which machines there are.
+@derive(Copy, Eq) pub enum World {
+    Usual
+    /// One that takes forever to answer.
+    Waiting
+    /// One that is away.
+    Offline
+}
+const WAITING: str = "waiting"
+pub fn machines_of(world: World) -> client.workspaces.Snapshot {
+    match world {
+        .Usual => snapshot()
+        .Waiting => client.workspaces.Snapshot { machines: [machine(WAITING, "Mac mini", .Desktop, .Online)] }
+        .Offline => client.workspaces.Snapshot {
+            machines: [machine("vps", "VPS", .Server, .Offline { reason: "It hasn’t answered for 5 minutes" })]
+        }
+    }
+}
 pub fn snapshot() -> client.workspaces.Snapshot {
     let out = client.workspaces.Snapshot {
         machines: [

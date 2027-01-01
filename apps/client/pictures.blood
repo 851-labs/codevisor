@@ -5,6 +5,7 @@ namespace client
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
     NewChat, Tabs, Split, Drawer, Review, Files, Editor, Palette
     Settings, Appearance, Notifications, Shortcuts, Developer, SettingsSearch, NarrowSettings
+    Harnesses, HarnessesLoading, HarnessesOffline, Harness, HarnessSignIn
 }
 priv fn Picture.name(p: Picture) -> str {
     match p {
@@ -12,6 +13,9 @@ priv fn Picture.name(p: Picture) -> str {
         .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
         .Shortcuts => "settings-shortcuts", .Developer => "settings-developer"
         .SettingsSearch => "settings-search", .NarrowSettings => "settings-narrow"
+        .Harnesses => "settings-harnesses", .HarnessesLoading => "settings-harnesses-loading"
+        .HarnessesOffline => "settings-harnesses-offline"
+        .Harness => "settings-harness", .HarnessSignIn => "settings-harness-sign-in"
         .NewChat => "new-chat", .Tabs => "tabs", .Split => "split", .Drawer => "drawer", .Palette => "palette"
     }
 }
@@ -27,6 +31,11 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Appearance => [settings_page(.Appearance)], .Notifications => [settings_page(.Notifications)]
         .Shortcuts => [settings_page(.Shortcuts)], .Developer => [settings_page(.Developer)]
         .SettingsSearch => [.Run("settings"), .Settings(.Search("sound"))]
+        .Harnesses | .HarnessesLoading | .HarnessesOffline => [settings_page(.Harnesses)]
+        .Harness => [settings_page(.Harness("claude-code"))]
+        .HarnessSignIn => [settings_page(.Harness("claude-code")), .Settings(.Form(.Send(.Harness(.Act(.SignIn {
+            machine: workspaces.MachineId { text: "studio" }, harness: "claude-code", account: .None
+        })), .Press)))]
         .Files => [open, window.Msg.files()]
         .Review => [
             window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" }), .Run("tab.next")
@@ -38,12 +47,22 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
 priv fn settings_page(move place: settings.places.Place) -> window.Msg {
     .OpenSettings(settings.places.Link { place })
 }
+/// The machines that are there.
+priv fn Picture.world(p: Picture) -> samples.World {
+    match p {
+        .HarnessesLoading => .Waiting, .HarnessesOffline => .Offline
+        .NewChat | .Tabs | .Split | .Drawer | .Review | .Files | .Editor | .Palette | .Settings | .Appearance
+        | .Notifications | .Shortcuts | .Developer | .SettingsSearch | .NarrowSettings | .Harnesses | .Harness
+        | .HarnessSignIn => .Usual
+    }
+}
 /// The others are of a window as it opens at first.
 priv fn Picture.width(p: Picture) -> f32 {
     match p {
         .Drawer | .NarrowSettings => 600.0
         .Editor | .Files | .Review | .NewChat | .Tabs | .Split | .Palette | .Settings | .Appearance | .Notifications
-        | .Shortcuts | .Developer | .SettingsSearch => window.DEFAULT_SIZE.w
+        | .Shortcuts | .Developer | .SettingsSearch | .Harnesses | .HarnessesLoading | .HarnessesOffline | .Harness
+        | .HarnessSignIn => window.DEFAULT_SIZE.w
     }
 }
 
@@ -68,7 +87,7 @@ fn App.next_picture(
     // With nothing drawn, the focus and all motion of the last one are gone. So its place in the row doesn't matter.
     ui.dispatch_with(mut w, mut a, .Start, { _a, mut _v => {} }, on)
     let tools = std.mem.replace(mut a.window.tools, dev_tools.tools.DevTools.new())
-    a.window = window.State.new(samples.snapshot())
+    a.window = window.State.new(samples.machines_of(picture.world()))
     a.window.tools = move tools
     dev_tools.tools.resize_window(sh, ui.Size { w: picture.width(), h: window.DEFAULT_SIZE.h })
     // They come with the next turn, when the window has its size.

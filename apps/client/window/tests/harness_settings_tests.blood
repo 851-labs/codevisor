@@ -19,8 +19,11 @@ test "the list says with one phrase how each harness is, and that a machine is s
         assert d.shows("Looking at your machines…")
         turn(mut d, 4)
         assert d.shows("VPS doesn’t answer. What you change here happens there once it is back.")
-        assert d.shows("Sign in on Mac Studio") && d.shows("Doesn’t work on Mac Studio") && d.shows("Update available")
-        assert d.shows("OpenCode") && d.shows("Off")
+        // A row is one thing to a screen reader, with how it is.
+        for words in [
+            "Claude Code\nSign in on Mac Studio", "Cursor\nUpdate available", "Gemini CLI\nDoesn’t work on Mac Studio"
+            "Pi\nOff"
+        ] { assert d.shows(words) }
     }
 }
 test "a row leads to its page by keyboard, and Escape back to it" {
@@ -80,9 +83,9 @@ test "a harness is added on all machines, and its switch counts at once" {
         turn(mut d, 4)
         d.click("Add")
         turn(mut d, 4)
-        assert d.page.state.chosen.harnesses.wanted("opencode") is .On && d.shows("Installing…")
+        assert d.page.state.chosen.harnesses.wanted("opencode") is .On && d.shows("OpenCode\nInstalling…")
         turn(mut d, 120)
-        assert !d.shows("Installing…")
+        assert !d.shows("OpenCode\nInstalling…")
         d.send_msg(.OpenSettings(client.settings.places.Link.to(.Harness("opencode"), "use")))
         d.advance_ms(200)
         d.key(.Space)
