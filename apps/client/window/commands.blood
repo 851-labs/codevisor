@@ -193,7 +193,7 @@ fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
             s.bots.show(s.known, now)
         }
         .Code => { s.side = .Code; s.panes.show_page(s.shown is .Workspace(_)) }
-        .NewChat => { s.side = .Code; s.show(.NewChat, now) }
+        .NewChat => { s.side = .Code; s.show(.NewChat, now); s.draft.focus(mut cmds) }
         .ShowCommands => {
             let all = [c.for_kit() for c in Command.values() if s.can_run(c) && c != .ShowCommands]
             s.commands.items = kit.commands.palette_items(all, s.commands.keymap, s.places())

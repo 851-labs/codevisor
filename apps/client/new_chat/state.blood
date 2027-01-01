@@ -1,0 +1,120 @@
+namespace client.new_chat
+
+enum Catalog {
+    Initial
+    Loading(core.RequestId)
+    Failed(str)
+    Ready(Vec<api.Project>)
+}
+@derive(Copy, Eq) enum Location { Directory, Worktree }
+enum Target { Scratch, Project { id: str, location: Location } }
+pub enum Step { Scratch, Worktree(str), Start(client.projects.Start) }
+enum Progress {
+    Editing
+    Preparing(str)
+    Checkout(str, str, Option<str>), Next(str, Step)
+    Waiting(str, Step, core.RequestId)
+    Joining(str, client.projects.Start)
+    Failed(str, Step, str)
+}
+pub struct State {
+    priv composer: client.composer.State = client.composer.State.new()
+    priv machine: Option<client.workspaces.MachineId> = .None
+    priv catalog: Catalog = .Initial
+    priv target: Target = .Scratch
+    priv progress: Progress = .Editing
+    priv machines: kit.ComboBox = kit.ComboBox.new()
+    priv projects: kit.ComboBox = kit.ComboBox.new()
+    priv locations: kit.ComboBox = kit.ComboBox.new()
+}
+pub fn State.new() -> State { State {} }
+pub enum Msg {
+    Compose(client.composer.Msg)
+    Machine(kit.ComboMsg), Project(kit.ComboMsg), Location(kit.ComboMsg)
+    Loading(client.workspaces.MachineId, core.RequestId), Event(client.projects.Event)
+    Asked(Step, core.RequestId), Sent(client.workspaces.WorkspaceId), Retry, Edit, Reload, Failed(str)
+}
+pub fn State.focus<M>(s: State, mut c: ui.Cmds<M>) {
+    let id = s.composer.surface_id()
+    if !id.is_none() { c.focus(id) }
+}
+fn State.host(s: State, known: client.workspaces.Snapshot) -> Option<view client.workspaces.Machine> {
+    if s.machine is .Some(id) { return known.machine(id) }
+    for m in known.machines { if m.reach is .Online { return .Some(m) } }
+    .None
+}
+fn State.project(s: State) -> Option<view api.Project> {
+    let .Project { id, .. } = s.target else { return .None }
+    let .Ready(all) = s.catalog else { return .None }
+    for one in all { if one.id == id { return .Some(one) } }
+    .None
+}
+fn State.choose(mut s: State, id: str) {
+    s.target = .Scratch
+    if s.catalog is .Ready(all) {
+        for one in all {
+            if one.id != id { continue }
+            let tree = one.default_run_location is .Some(.NewWorktree)
+                && one.locations.any({ l => l.is_git_repository ?? false })
+            s.target = .Project { id: id.clone(), location: if tree { .Worktree } else { .Directory } }
+        }
+    }
+}
+
+priv fn title(text: str) -> str {
+    let line = text[..text.find("\n") ?? text.len()]
+    let (n, end) = (0u64, 0u64)
+    while end < line.len() {
+        if line.byte(end) & 0xc0 != 0x80 {
+            if n == 48 { return "${line[..end]}…" }
+            n += 1
+        }
+        end += 1
+    }
+    line.clone()
+}
+priv fn start(text: str, project: str, tree: Option<str>) -> Option<Step> needs { client.projects.Projects } {
+    let space = client.projects.Projects.identity()?
+    let chat = client.projects.Projects.identity()?
+    .Some(.Start(client.projects.Start {
+        workspace: client.workspaces.WorkspaceId { text: space }, chat: client.workspaces.ChatId { text: chat }
+        title: title(text), project: project.clone(), worktree: tree.clone()
+    }))
+}
+pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> Option<Msg>
+    needs { client.projects.Projects, client.chats.Chats } {
+    let host = s.host(known)?
+    if s.catalog is .Initial && visible && host.reach is .Online {
+        return .Some(.Loading(host.id.clone(), client.projects.Projects.ask(host.id, .List)))
+    }
+    let step: Step = match s.progress {
+        .Preparing(text) => {
+            if !(s.catalog is .Ready(_)) { return .None }
+            match s.target {
+                .Scratch => .Scratch
+                .Project { id, location: .Worktree } => .Worktree(id.clone())
+                .Project { id, .. } => start(text, id, .None) ?? return .Some(.Failed("Couldn’t create a chat ID."))
+            }
+        }
+        .Checkout(text, project, tree) => start(text, project, tree) ?? return .Some(.Failed("Couldn’t create a chat ID."))
+        .Next(_, step) => step.clone()
+        .Joining(text, session) => {
+            let w = known.workspace(session.workspace)?
+            if w.machine != host.id || !w.tabs.any({ t => t.content is .Chat { id, .. } && id == session.chat }) {
+                return .None
+            }
+            client.chats.Chats.open(host.id, session.chat)
+            let _ = client.chats.Chats.send(session.chat, text)
+            return .Some(.Sent(session.workspace.clone()))
+        }
+        .Editing | .Waiting(_, _, _) | .Failed(_, _, _) => return .None
+    }
+    let request: client.projects.Request = match step {
+        .Scratch => .Scratch, .Worktree(id) => .Worktree(id.clone()), .Start(session) => .Start(session.clone())
+    }
+    .Some(.Asked(step, client.projects.Projects.ask(host.id, request)))
+}
+fn State.availability(s: State, known: client.workspaces.Snapshot) -> client.composer.Availability {
+    if s.catalog is .Failed(_) { return .Unavailable }
+    if s.host(known) is .Some(m) && m.reach is .Online { .Ready } else { .Unavailable }
+}

@@ -1,0 +1,32 @@
+namespace client.new_chat
+
+test "the first line supplies the title and a multibyte character stays whole" {
+    assert title("Fix the picker\nDetails") == "Fix the picker"
+    assert title("12345678901234567890123456789012345678901234567😃x") ==
+        "12345678901234567890123456789012345678901234567😃…"
+}
+test "a reply for a previous machine cannot replace the selected project" {
+    let s = State.new()
+    s.catalog = .Loading(core.RequestId.new(2))
+    s.hear(client.projects.Event { id: core.RequestId.new(1), answer: .Listed(.Ok([])) })
+    assert s.catalog is .Loading(_)
+}
+test "failed setup keeps the prompt and the exact operation that needs a retry" {
+    let s = State.new()
+    let id = core.RequestId.new(4)
+    s.progress = .Waiting("Find the bug", .Worktree("ledger"), id)
+    s.hear(client.projects.Event { id, answer: .Worktree(.Err(.Unreachable { reason: "Disconnected" })) })
+    assert s.progress is .Failed(t, .Worktree(project), _) && t == "Find the bug" && project == "ledger"
+}
+test "session creation waits for its own pane even if a different chat arrived first" {
+    let known = client.samples.snapshot()
+    let s = State.new()
+    provide { client.samples.Everything } {
+        let step = start("Look here", "ledger", .None) ?? return assert false
+        let id = core.RequestId.new(4)
+        s.progress = .Waiting("Look here", step, id)
+        s.hear(client.projects.Event { id, answer: .Started(.Ok(())) })
+        assert s.progress is .Joining(_, _)
+        assert s.ask(known, false) is .None
+    }
+}

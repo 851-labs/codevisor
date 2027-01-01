@@ -34,7 +34,7 @@ priv fn tabs(d: kit.testing.TestWindow<Page, Msg>) -> Vec<str> {
 
 test "a click in the sidebar opens a workspace, and it stays as it was left" {
     let d = open_window(1280.0, client.samples.snapshot())
-    assert d.page.state.title() == "Codevisor" && d.shows("What should we work on?")
+    assert d.page.state.title() == "Codevisor" && d.shows("What should we build?")
     open_workspace(mut d, "Add skin tones to the picker")
     rest(mut d)
     assert d.page.state.title() == "Add skin tones to the picker"
@@ -227,12 +227,14 @@ test "the first turn registers with the desktop once" {
 }
 test "what the machines say shows at once, and a workspace that is gone closes" {
     let d = open_window(1280.0, client.samples.snapshot())
-    open_workspace(mut d, "Chart token spend per model")
-    rest(mut d)
-    let laptop = client.workspaces.MachineId { text: "laptop" }
-    let left = [w.clone() for w in d.page.state.known.workspaces if w.machine == laptop]
-    left.retain { w => w.title != "Chart token spend per model" }
     provide { client.samples.Everything } {
+        // Resolve New Chat’s catalog before testing that no more news remains.
+        for i in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        open_workspace(mut d, "Chart token spend per model")
+        rest(mut d)
+        let laptop = client.workspaces.MachineId { text: "laptop" }
+        let left = [w.clone() for w in d.page.state.known.workspaces if w.machine == laptop]
+        left.retain { w => w.title != "Chart token spend per model" }
         client.samples.SampleWorld.say(.Workspaces { machine: laptop, workspaces: move left })
         for m in move d.page.state.take_news() { d.send_msg(m) }
         assert d.page.state.take_news().is_empty()
@@ -501,4 +503,18 @@ test "the shared bot composer sends with Return and keeps drafts separate from t
         let received = client.chats.Chats.take_events()
         assert received.any({ e => e.changes.any({ c => c is .Item(.Prompt(p)) && p.text == "Check the draft" }) })
     }
+}
+
+test "New Chat accepts the first keystroke and sends into the new workspace" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .NewChat)
+    assert d.focused_name().starts_with("Message")
+    d.type_text("Check emoji search")
+    d.key(.Enter)
+    provide { client.samples.Everything } {
+        for i in 0..12 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    }
+    assert d.page.state.title() == "Check emoji search"
+    assert d.shows("Message")
 }

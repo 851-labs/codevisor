@@ -1,0 +1,79 @@
+namespace client.new_chat
+
+pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mut c: ui.Cmds<Msg>)
+    -> Option<client.workspaces.WorkspaceId> {
+    match move m {
+        .Compose(m) => if s.progress is .Editing {
+            if m is .Mounted { field } { c.focus(field) }
+            let available = s.availability(known)
+            let text = c.scope({ (move m: client.composer.Msg) -> Msg => .Compose(move m) }) { mut cmds =>
+                s.composer.on(move m, available, mut cmds)
+            }
+            if move text is .Some(.Submit(words)) { s.progress = .Preparing(move words) }
+        }
+        .Machine(m) => {
+            let menu = s.machine_menu(known)
+            if s.machines.on(move m, menu, mut c) is .Some(pick) && pick.id != menu.selected {
+                s.machine = .Some(client.workspaces.MachineId { text: pick.id.clone() })
+                s.catalog = .Initial
+                s.target = .Scratch
+            }
+        }
+        .Project(m) => {
+            let menu = s.project_menu()
+            if s.projects.on(move m, menu, mut c) is .Some(pick) { s.choose(pick.id) }
+        }
+        .Location(m) => {
+            let menu = s.location_menu()
+            if s.locations.on(move m, menu, mut c) is .Some(pick) && s.target is .Project { id, .. } {
+                let location: Location = if pick.id == "tree" { .Worktree } else { .Directory }
+                s.target = .Project { id: id.clone(), location }
+            }
+        }
+        .Loading(machine, id) => { s.machine = .Some(move machine); s.catalog = .Loading(id) }
+        .Reload => s.catalog = .Initial
+        .Event(e) => s.hear(move e)
+        .Asked(step, id) => if s.progress is .Preparing(text) | .Next(text, _) | .Checkout(text, _, _) {
+            s.progress = .Waiting(text.clone(), move step, id)
+        }
+        .Retry => if s.progress is .Failed(text, step, _) { s.progress = .Next(text.clone(), step.clone()) }
+        .Failed(reason) => { s.progress = .Editing; s.catalog = .Failed(move reason) }
+        .Edit => { s.progress = .Editing; s.focus(mut c) }
+        .Sent(id) => {
+            s.progress = .Editing
+            s.composer = client.composer.State.new()
+            return .Some(move id)
+        }
+    }
+    .None
+}
+
+fn State.hear(mut s: State, move e: client.projects.Event) {
+    if s.catalog is .Loading(id) && id == e.id {
+        match move e.answer {
+            .Listed(.Ok(all)) => {
+                all.retain { p => !(p.is_bot ?? false) && !(p.is_scratch ?? false) }
+                let first = if all.is_empty() { "" } else { all[0].id.clone() }
+                s.catalog = .Ready(move all)
+                s.choose(first)
+            }
+            .Listed(.Err(why)) => { s.catalog = .Failed(why.message()); s.progress = .Editing }
+            _ => {}
+        }
+        return
+    }
+    let .Waiting(text, step, id) = s.progress else { return }
+    if e.id != id { return }
+    s.progress = match move e.answer {
+        .Scratch(.Ok(p)) => .Checkout(text.clone(), move p.id, .None)
+        .Worktree(.Ok(w)) => .Checkout(text.clone(), move w.project_id, .Some(move w.name))
+        .Started(.Ok(_)) => {
+            let .Start(session) = step else { return }
+            .Joining(text.clone(), session.clone())
+        }
+        .Scratch(.Err(why)) | .Worktree(.Err(why)) | .Started(.Err(why)) => {
+            .Failed(text.clone(), step.clone(), why.message())
+        }
+        .Listed(_) => return
+    }
+}
