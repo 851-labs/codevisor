@@ -5,6 +5,7 @@ namespace transcript
     Prompt, Reply, Work, Actions
     /// The line that says the agent is working.
     Status
+    Generation(ImageActivity)
     /// A quiet line, such as "Stopped".
     Note
     /// A file in a panel.
@@ -97,12 +98,12 @@ fn Row.parse_doc(row: Row, assets: kit.markdown.Assets) -> kit.markdown.Doc {
         .Note => kit.markdown.Doc.status_note(row.text)
         .Code => kit.markdown.Doc.code_file(row.title, row.text)
         // Work brings the document it was made with.
-        .Work | .Actions | .Status | .Card => kit.markdown.Doc {}
+        .Work | .Actions | .Status | .Generation(_) | .Card => kit.markdown.Doc {}
     }
 }
 /// Whether a selection takes the row's words, and Copy puts them on the clipboard.
 fn RowKind.is_text(s: RowKind) -> bool {
-    match s { .Prompt | .Reply | .Work | .Note | .Code => true, .Actions | .Status | .Card => false }
+    match s { .Prompt | .Reply | .Work | .Note | .Code => true, .Actions | .Status | .Generation(_) | .Card => false }
 }
 fn Row.prepare(mut row: Row, assets: kit.markdown.Assets) {
     if row.doc is .None { row.doc = .Some(row.parse_doc(assets)) }
@@ -116,6 +117,7 @@ fn Row.estimate_height(row: Row) -> f32 {
         .Reply => PROMPT_GAP + estimate_reply_height(row.text) + estimate_media_height(row)
         .Work => 38.0
         .Actions => 33.0
+        .Generation(_) => IMAGE_ACTIVITY_HEIGHT + 15.0
         .Status => 43.0
         .Note => 38.0
         .Code => 77.0 + std.text.count(row.text, "\n").to_f32() * kit.markdown.CODE_LINE_HEIGHT

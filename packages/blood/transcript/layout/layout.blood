@@ -101,6 +101,7 @@ fn layout_row<Msg>(mut v: ui.View<Msg>, s: State, f: PageSize, index: u64) -> Ro
                 mut v, s, mut shown, kit.markdown.TextColumn { doc, w, theme: print }, 0, row.lines.len(), 0.0
             )
             .Actions => 26.0
+            .Generation(_) => IMAGE_ACTIVITY_HEIGHT
             .Status => 28.0 + print.size_offset()
             .Card => if row.card is .Some(card) { card.height(mut v, w, f.m) } else { 0.0 }
         }

@@ -57,8 +57,12 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
     if t.progress is .Ended { seconds } {
         if shows_work(t, seconds) { out.push(.Unchanged(row_id(t.id, "work"))) }
         for part in t.parts {
+            if part is .Did(step) && generation(step, t.progress) is .Some(_) {
+                out.push(.Unchanged(row_id(t.id, "tool ${step.id}")))
+            }
             if part is .Asked(a) { out.push(.Unchanged(row_id(t.id, "question ${a.request.id}"))) }
         }
+        if separate_files(t) { out.push(.Unchanged(row_id(t.id, "attachments"))) }
         let n = t.parts.len()
         if n > 0 && t.parts[n - 1] is .Said(last) {
             if last.more is .Some(source) { out.push(.Unchanged(body_id(source))) }
@@ -73,11 +77,15 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
                 if m.more is .Some(source) { out.push(.Unchanged(body_id(source))) }
                 message_row_id(t.id, m.id)
             }
-            .Did(step) => row_id(t.id, "tool ${step.id}")
+            .Did(step) => {
+                if step.stage is .Generated(_) { continue }
+                row_id(t.id, "tool ${step.id}")
+            }
             .Asked(a) => row_id(t.id, "question ${a.request.id}")
         }
         out.push(.Unchanged(id))
     }
+    if separate_files(t) { out.push(.Unchanged(row_id(t.id, "attachments"))) }
     if t.progress is .Stopped | .Failed { .. } { out.push(.Unchanged(row_id(t.id, "end"))) }
 }
 
@@ -99,23 +107,34 @@ priv fn turn_rows(t: client.chats.Turn, bodies: Vec<Reading>, tiles: Vec<Tile> =
     let n = t.parts.len()
     if t.progress is .Ended { seconds } {
         if work_row(t, seconds, bodies) is .Some(row) { out.push(move row) }
-        for part in t.parts { if part is .Asked(a) { out.push(question_row(t.id, a)) } }
+        for part in t.parts {
+            if part is .Asked(a) { out.push(question_row(t.id, a)) }
+            if part is .Did(step) && generation(step, t.progress) is .Some(state) {
+                out.push(transcript.Row.generation(state).with_id(row_id(t.id, "tool ${step.id}")))
+            }
+        }
         if n > 0 && t.parts[n - 1] is .Said(last) {
             if last.more is .Some(source) { out.push(message_control(source, bodies)) }
             let text = message_text(last.text, last.more, bodies).to_owned()
             let row = transcript.Row.reply(text).with_id(message_row_id(t.id, last.id))
-            attach(mut row, last.attachments, tiles)
+            attach(mut row, answer_files(t), tiles)
             out.push(move row)
             let actions = transcript.Row.actions(text)
             actions.can_speak = false
             out.push(actions.with_id(row_id(t.id, "actions")))
         }
+        if separate_files(t) { out.push(file_row(t, tiles)) }
         return out
     }
     let is_writing = t.progress is .Running(.Writing)
     for i in 0..n {
         if t.parts[i] is .Asked(a) { out.push(question_row(t.id, a)); continue }
         if t.parts[i] is .Did(step) {
+            if step.stage is .Generated(_) { continue }
+            if generation(step, t.progress) is .Some(state) {
+                out.push(transcript.Row.generation(state).with_id(row_id(t.id, "tool ${step.id}")))
+                continue
+            }
             let work = tool_step(t.id, step, bodies)
             out.push(transcript.Row.work(work).with_id(row_id(t.id, "tool ${step.id}")))
             continue
@@ -124,9 +143,10 @@ priv fn turn_rows(t: client.chats.Turn, bodies: Vec<Reading>, tiles: Vec<Tile> =
         if m.more is .Some(source) { out.push(message_control(source, bodies)) }
         let text = message_text(m.text, m.more, bodies).to_owned()
         let row = transcript.Row.reply(text).with_id(message_row_id(t.id, m.id))
-        attach(mut row, m.attachments, tiles)
+        if i == n - 1 { attach(mut row, answer_files(t), tiles) }
         out.push(if is_writing && i == n - 1 { row.streaming() } else { move row })
     }
+    if separate_files(t) { out.push(file_row(t, tiles)) }
     match t.progress {
         .Stopped => out.push(transcript.Row.note("Stopped").with_id(row_id(t.id, "end")))
         .Failed { reason } => out.push(transcript.Row.card(transcript.Card {
@@ -151,13 +171,16 @@ priv fn work_row(t: client.chats.Turn, seconds: u64, bodies: Vec<Reading>) -> Op
         .Failed(reason) => notes.push(transcript.WorkStep { detail: "$reason\nReopen to try again." })
     }
     for part in t.parts[..earlier] {
-        if part is .Did(step) { notes.push(tool_step(t.id, step, bodies)) }
+        if part is .Did(step) && !(step.kind is .ImageGeneration) {
+            notes.push(tool_step(t.id, step, bodies))
+        }
         if part is .Said(m) {
             if m.more is .Some(source) { notes.push(message_disclosure(source, bodies)) }
             let text = message_text(m.text, m.more, bodies).to_owned()
             notes.push(transcript.WorkStep { id: .Some(row_id(t.id, "note ${m.id}")), note: move text })
         }
     }
+    if notes.is_empty() { return .Some(transcript.Row.note(title).with_id(id)) }
     let step = transcript.WorkStep { id: .Some(id), title, children: notes }
     let assets = kit.markdown.Assets { workspace_files: true, presentation: .Conversation }
     .Some(transcript.Row.work_with_assets(step, assets).with_id(id))

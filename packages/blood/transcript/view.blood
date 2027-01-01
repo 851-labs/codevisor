@@ -162,6 +162,7 @@ fn draw_row(mut v: ui.View<Msg>, g: DrawContext, shown: RowLayout) {
             .Prompt | .Reply | .Note | .Code => draw_text(mut v, g, r)
             .Work => draw_lines(mut v, g, r, 0, shown.lines.len())
             .Actions => draw_actions(mut v, g, r)
+            .Generation(state) => draw_generation(mut v, g, r, state)
             .Status => if alpha > 0.0 { draw_status(mut v, g, r) }
             .Card => if row.card is .Some(card) { draw_card(mut v, g, r, card) }
         }
@@ -203,6 +204,7 @@ priv fn draw_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
 fn RowKind.accessibility_name(s: RowKind) -> str {
     match s {
         .Prompt => "You", .Reply => "Answer", .Work => "Work", .Actions => "Answer actions", .Status => "Status"
+        .Generation(_) => "Image generation"
         .Note => "Note", .Code => "File", .Card => "Needs an answer"
     }
 }
@@ -211,7 +213,7 @@ priv fn accessibility_text(row: Row, doc: kit.markdown.Doc) -> view str {
     match row.shape {
         .Prompt | .Reply | .Note | .Code => accessibility_excerpt(doc.text)
         .Actions => "Answer actions"
-        .Work | .Status | .Card => row.text[0..]
+        .Work | .Status | .Generation(_) | .Card => row.text[0..]
     }
 }
 /// What the last answer says, for a screen reader.

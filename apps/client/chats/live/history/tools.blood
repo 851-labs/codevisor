@@ -1,6 +1,11 @@
 /// Tool snapshots and incremental changes share one identity, even when they arrive after later messages.
 namespace client.chats.live
 
+@derive(std.Json) priv struct Generation {
+    attachment: Option<client.chats.Attachment> = .None
+    message: Option<str> = .None
+}
+
 fn Said.apply_tool(s: Said, mut turn: client.chats.Turn) -> bool {
     let id = s.tool_call_id ?? return false
     let item = turn.id.clone()
@@ -65,6 +70,7 @@ priv fn Said.update_step(s: Said, mut step: client.chats.Step, item: str) -> boo
     if s.title is .Some(title) && !title.is_empty() { step.title = brief(title) }
     if s.kind is .Some(kind) {
         step.kind = match kind {
+            "image_generation" => .ImageGeneration
             "execute" => .Command
             "read" => if step.kind is .ReadFile(_) { step.kind.clone() } else { .Read }
             "edit" | "move" | "delete" => .Write
@@ -87,6 +93,14 @@ priv fn Said.update_step(s: Said, mut step: client.chats.Step, item: str) -> boo
         step.summary = if command.is_empty() { preview(input) } else { brief(command) }
     }
     let result = s.tool_output()
+    if step.kind is .ImageGeneration && s.raw_output is .Some(raw) {
+        if (try raw.read<Generation>()) is .Ok(g) {
+            if step.stage is .Done { .. } && g.attachment is .Some(file) {
+                step.stage = .Generated(file.clone())
+                result = .Some(api.Json.of(file.name))
+            } else if g.message is .Some(message) { result = .Some(api.Json.of(message)) }
+        }
+    }
     if result is .Some(output) { step.output = preview(output) }
     if s.detail_resource is .Some(resource) {
         step.bodies = [client.chats.Body {
@@ -115,4 +129,21 @@ priv fn brief(text: str) -> str {
     let end = PREVIEW_BYTES
     while end > 0 && text.byte(end) & 0xc0 == 0x80 { end -= 1 }
     "${text[..end]}…"
+}
+
+test "the image tool keeps the attachment out of the text preview" {
+    let image = r#"{"attachment":{"fileId":"one","name":"Wave.png","mimeType":"image/png","kind":"image","sizeBytes":25}}"#
+    let t = client.chats.Turn { id: "turn", progress: .Running(.Thinking) }
+    let event = Said {
+        kind: .Some("image_generation"), status: .Some("completed"), tool_call_id: .Some("g")
+        raw_output: .Some(api.Json { text: image }), state_revision: .Some(3)
+    }
+    assert event.apply_tool(mut t)
+    assert !event.apply_tool(mut t)
+    let .Did(step) = t.parts[0] else { assert false; return }
+    assert step.stage is .Generated(f) && f.file_id == "one" && step.output == "Wave.png"
+    event.status = .Some("failed")
+    event.state_revision = .Some(2)
+    assert !event.apply_tool(mut t)
+    assert t.parts[0] is .Did(s) && s.stage is .Generated(_)
 }

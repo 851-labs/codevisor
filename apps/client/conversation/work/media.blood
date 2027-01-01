@@ -33,16 +33,55 @@ fn attach(mut row: transcript.Row, files: Vec<client.chats.Attachment>, tiles: V
     }
 }
 
+/// A completed generation arrives on the step. The snapshot also sends it with the answer.
+/// Keep the order from the server and show each file just once, even after opening the work.
+fn answer_files(t: client.chats.Turn) -> Vec<client.chats.Attachment> {
+    let files: Vec<client.chats.Attachment> = []
+    for part in t.parts {
+        if part is .Said(m) {
+            for file in m.attachments {
+                if !files.any({ f => f.file_id == file.file_id }) { files.push(file.clone()) }
+            }
+        }
+    }
+    for part in t.parts {
+        if part is .Did(step) && step.stage is .Generated(file) && !files.any({ f => f.file_id == file.file_id }) {
+            files.push(file.clone())
+        }
+    }
+    files
+}
+
+/// If there are no final words the files still have a row of their own.
+fn separate_files(t: client.chats.Turn) -> bool {
+    let n = t.parts.len()
+    if n == 0 || t.parts[n - 1] is .Said(_) { return false }
+    for part in t.parts {
+        if part is .Did(step) && step.stage is .Generated(_) { return true }
+        if part is .Said(m) && !m.attachments.is_empty() { return true }
+    }
+    false
+}
+
+fn file_row(t: client.chats.Turn, tiles: Vec<Tile>) -> transcript.Row {
+    let row = transcript.Row.reply("").with_id(row_id(t.id, "attachments"))
+    attach(mut row, answer_files(t), tiles)
+    move row
+}
+
 fn State.preview(s: State, row: transcript.RowId, index: u64, me: ui.Id) -> Option<Out> {
     for item in s.known.items {
         match item {
             .Prompt(p) => if row_id(p.id, "prompt") == row && index < p.attachments.len() {
                 return .Some(.Preview(p.attachments.clone(), index.to_i64(), me))
             }
-            .Turn(t) => for part in t.parts {
-                if part is .Said(m) && message_row_id(t.id, m.id) == row && index < m.attachments.len() {
-                    return .Some(.Preview(m.attachments.clone(), index.to_i64(), me))
-                }
+            .Turn(t) => {
+                let n = t.parts.len()
+                let id = if n > 0 && t.parts[n - 1] is .Said(m) { message_row_id(t.id, m.id) }
+                    else { row_id(t.id, "attachments") }
+                if id != row { continue }
+                let files = answer_files(t)
+                if index < files.len() { return .Some(.Preview(move files, index.to_i64(), me)) }
             }
         }
     }
@@ -64,6 +103,10 @@ priv fn State.files_with(s: State, id: str, mut changed: Set<str>) -> Option<cli
         }
         if item is .Turn(t) {
             for part in t.parts {
+                if part is .Did(step) && step.stage is .Generated(file) && file.file_id == id {
+                    let _ = changed.insert(t.id.clone())
+                    found = .Some(file.clone())
+                }
                 if part is .Said(m) {
                     for f in m.attachments {
                         if f.file_id == id { let _ = changed.insert(t.id.clone()); found = .Some(f.clone()) }
@@ -125,4 +168,15 @@ fn State.image_arrived(mut s: State, move e: client.media.Event, now: u64) {
     let _ = s.files_with(file.file_id, mut changed)
     s.tiles[at].stage = move next
     if !changed.is_empty() { s.sync_rows(.Items(move changed), now) }
+}
+
+/// Only unfinished and unsuccessful calls need their own panel. Success is the picture itself.
+fn generation(step: client.chats.Step, turn: client.chats.Progress) -> Option<transcript.ImageActivity> {
+    if !(step.kind is .ImageGeneration) { return .None }
+    .Some(match step.stage {
+        .Generated(_) => return .None
+        .Cancelled => .Cancelled
+        .Waiting | .Running => if turn is .Running(_) { .Generating } else { .Cancelled }
+        .Failed { .. } | .Blocked(_) | .Done { .. } => .Failed
+    })
 }

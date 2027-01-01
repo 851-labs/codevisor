@@ -122,7 +122,10 @@ const conversations = {
           sizeBytes: 311688
         }
       ],
-      parts: [text("I’ll read the code around it first.")]
+      parts: [
+        text("I’ll read the code around it first."),
+        { kind: "image_generation", title: "Generating image", status: "in_progress" }
+      ]
     }
   ],
   "Chart token spend per model": [
