@@ -40,12 +40,9 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env } fails { A
         let machine = workspaces.MachineId { text: "local" }
         a.window.simulator = .Some(simulator.State.new(machine, simulators.Preferences {}))
         a.first.push(.Simulator(.Device(.Show)))
-    }
+    } else if !viewer && a.source is .Machines(_) { let _ = a.window.launch.on(.Begin) }
     // The compositor can show the first submitted frame while the next one
     // is still drawing. Start on the requested page, even on a slow device.
-    if a.source is .Machines(_) && a.window.desktop is .None && a.window.simulator is .None {
-        let _ = a.window.launch.on(.Begin)
-    }
     if open is .Some(id) { a.window.open(workspaces.WorkspaceId { text: id }, 0) }
     if o.pictures {
         a.start_pictures(o.names, o.approve)?
