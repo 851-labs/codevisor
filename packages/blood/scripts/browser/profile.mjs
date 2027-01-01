@@ -6,20 +6,26 @@ import { join, resolve } from "node:path"
 
 const output = resolve("build/cef")
 const binary = join(output, "CodevisorProbe.app/Contents/MacOS/CodevisorProbe")
+let phase
 const site = createServer((request, response) => {
   if (request.url === "http://fixture.test/words") {
     if (request.headers.cookie) response.writeHead(403).end()
     else response.writeHead(200).end("words")
     return
   }
-  const seed = request.url === "http://fixture.test/seed"
-  if (!seed && request.url !== "http://fixture.test/check") {
+  const path = phase === "seed" || phase === "rollback" ? phase : "check"
+  if (request.url !== `http://fixture.test/${path}`) {
     response.writeHead(404).end()
     return
   }
   const cookies = new Set(request.headers.cookie?.split("; "))
-  const ready = seed || (cookies.has("fixture=present") && cookies.has("transient=present"))
-  if (seed)
+  const retained = cookies.has("fixture=present") && cookies.has("transient=present")
+  const updated = cookies.has("updated=by-client")
+  const expectUpdate = phase === "rollback" || phase === "relaunch"
+  const ready = phase === "seed" || (retained && (phase === "adapter" || updated === expectUpdate))
+  if (phase === "adapter" && ready)
+    response.setHeader("Set-Cookie", "updated=by-client; Max-Age=7200; Path=/; HttpOnly; SameSite=Lax")
+  if (phase === "seed")
     response.setHeader("Set-Cookie", [
       "fixture=present; Max-Age=7200; Path=/; HttpOnly; SameSite=Lax",
       "transient=present; Path=/; HttpOnly; SameSite=Lax"
@@ -45,6 +51,7 @@ const second = createServer((request, response) => {
 })
 
 async function run(home, route) {
+  phase = route
   const process = spawn(
     binary,
     [
@@ -96,12 +103,18 @@ try {
   if (!before.equals(after)) throw new Error("The restored page snapshot differs from Swift")
   await cp(join(seed, "page.png"), join(output, "swift.png"))
   await cp(join(check, "page.png"), join(output, "page.png"))
+  const original = join(root, "original")
+  await rename(binary, original)
   await rename(join(output, "adapter"), binary)
   execFileSync("codesign", ["-f", "-s", "-", "--timestamp=none", join(output, "CodevisorProbe.app")])
   await run(client, "adapter")
   await run(client, "relaunch")
   if (isolated !== 4) throw new Error("Missing isolated requests on the second proxy")
-  console.log("Swift profile copy retained both cookies on restart and isolated the second machine")
+  await rename(original, binary)
+  execFileSync("codesign", ["-f", "-s", "-", "--timestamp=none", join(output, "CodevisorProbe.app")])
+  await run(client, "rollback")
+  await run(seed, "check")
+  console.log("Swift read the client's update after rollback. The source and second profile stayed isolated.")
 } finally {
   second.close()
   site.close()
