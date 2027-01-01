@@ -69,7 +69,7 @@ it("says what size a turned picture and a turned video are shown at", async () =
   const clip = join(root, "clip.mp4")
   const turned = join(root, "turned.mp4")
   await encode("-f", "lavfi", "-i", "color=red:s=64x48:r=1", "-frames:v", "1", clip)
-  await encode("-i", clip, "-c", "copy", "-metadata:s:v:0", "rotate=90", turned)
+  await encode("-display_rotation", "90", "-i", clip, "-c", "copy", turned)
 
   expect(await mediaSize(picture, "image/jpeg")).toEqual({ width: 48, height: 64 })
   expect(await mediaSize(clip, "video/mp4")).toEqual({ width: 64, height: 48 })
