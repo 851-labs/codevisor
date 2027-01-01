@@ -1,7 +1,7 @@
 /// `codevisor-update <what> <record>`. The app, the server and people at a terminal use it.
 namespace updater
 
-priv const USAGE: str = "usage: codevisor-update prepare <plan> <record> | watch <record> | resume <record> | restore <record> | tidy <record> | status <record> | check <source> | fetch <source>"
+priv const USAGE: str = "usage: codevisor-update prepare <plan> <record> | watch <record> | resume <record> | restore <record> | go-back <record> | tidy <record> | status <record> | check <source> | fetch <source>"
 
 pub fn main() -> u8 {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
@@ -11,6 +11,7 @@ pub fn main() -> u8 {
             ("watch", 2) => follow(args[1], false)
             ("resume", 2) => resume(args[1])
             ("restore", 2) => follow(args[1], true)
+            ("go-back", 2) => go_back(args[1])
             ("tidy", 2) => tidy(args[1])
             ("status", 2) => status(args[1])
             ("check", 2) => provide { updater.live.NativeDownloads } { check(args[1]) }
@@ -35,7 +36,7 @@ priv fn prepare(plan: str, record: str) -> u8 needs { updater.Machine, std.sys.C
     attempt.since_ms = attempt.begun_ms
     updater.Machine.remove(attempt.report)
     if (try attempt.save(record)) is .Err(_) { return give_up(attempt, "$record could not be written") }
-    if leave_guard(record, attempt.runs) { return 0 }
+    if leave_guard("watch", record, attempt.runs) { return 0 }
     updater.Machine.remove(record)
     give_up(attempt, "The guard could not be started")
 }
@@ -45,8 +46,9 @@ priv fn give_up(attempt: updater.Attempt, why: str) -> u8 needs { updater.Machin
     refuse(why, 1)
 }
 
-/// The guard runs from a copy beside the record, because the folder this program is in gets replaced.
-priv fn leave_guard(record: str, runs: updater.Runs) -> bool needs { updater.Machine, std.sys.Env, std.sys.Fs, std.sys.Process } {
+/// The guard runs from a copy beside the record, because the folder this program is in gets replaced. `work` is what it
+/// does there: "watch" or "restore".
+priv fn leave_guard(work: str, record: str, runs: updater.Runs) -> bool needs { updater.Machine, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let .Some(this) = (try std.sys.Process.self_path()).ok() else { return false }
     let .Some(home) = updater.live.folder_of(record) else { return false }
     let name = if std.os.target_os() == 2 { "codevisor-update.exe" } else { "codevisor-update" }
@@ -56,7 +58,7 @@ priv fn leave_guard(record: str, runs: updater.Runs) -> bool needs { updater.Mac
         if (try updater.Machine.copy(this, copy)) is .Err(_) { return false }
         if std.os.target_os() == 2 { take_runtime(this, home) }
     }
-    let words: Vec<str> = ["watch", record.clone()]
+    let words: Vec<str> = [work.clone(), record.clone()]
     match runs {
         .Unit { is_system, .. } => updater.live.launch_outside(copy, words, is_system, [])
         .Desktop { server_unit: .Some(_), .. } => updater.live.launch_outside(copy, words, false, desktop_settings())
@@ -82,7 +84,16 @@ priv fn desktop_settings() -> Vec<str> needs { std.sys.Env } {
 /// For a version that finds an open change when it starts. After a power cut nobody else brings the guard back.
 priv fn resume(record: str) -> u8 needs { updater.Machine, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let .Some(attempt) = updater.Attempt.read(record) else { return 0 }
-    if attempt.state.is_final() || is_guarded(record) || leave_guard(record, attempt.runs) { return 0 }
+    if attempt.state.is_final() || is_guarded(record) || leave_guard("watch", record, attempt.runs) { return 0 }
+    refuse("The guard could not be started", 1)
+}
+
+/// For a version that is asked for the one before it. The guard ends the app, so nobody can wait for it here.
+priv fn go_back(record: str) -> u8 needs { updater.Machine, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let .Some(attempt) = updater.Attempt.read(record) else { return refuse("There was no update", 1) }
+    if !(attempt.state is .Healthy) { return refuse("No update is in place", 1) }
+    if updater.Machine.build_in(attempt.kept) != .Some(attempt.old_build) { return refuse("The version before is gone", 1) }
+    if leave_guard("restore", record, attempt.runs) { return 0 }
     refuse("The guard could not be started", 1)
 }
 

@@ -95,7 +95,7 @@ priv const STEP_MS: i64 = 1000
 /// How long the chats have to come to a point where they can go on later.
 priv const LONGEST_PAUSING_MS: u64 = 60_000
 /// Longer than the guard waits for this app to end.
-priv const LONGEST_LEAVING_MS: u64 = 150_000
+const LONGEST_LEAVING_MS: u64 = 150_000
 
 /// Returns when this app ends, or when it doesn't get that far. Then everything is as before, and its row says why.
 fn update_own(
@@ -103,7 +103,6 @@ fn update_own(
 ) needs {
     client.updates.OwnUpdates, api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock
 } {
-    let machine = client.workspaces.MachineId { text: THIS_COMPUTER }
     let release = match fetch_own(state) {
         .Newer(release) => release
         .Nothing => { fail_own(state, NOTHING_NEWER); return }
@@ -114,12 +113,9 @@ fn update_own(
         l.state.change_own { mut own => own = .Updating { release: .Some(release.clone()), work: work("Preparing…") } }
     }
     // A server of the person's own isn't replaced, so its chats don't have to wait.
-    let server: Option<api.Address> = .None
-    if client.updates.OwnUpdates.brings_server() {
-        show_own(state, work("Waiting for the server…"))
-        server = (client.calls.Addresses.address(machine)).ok()
-    }
-    let refusal = pause_chats(state, server)
+    if client.updates.OwnUpdates.brings_server() { show_own(state, work("Waiting for the server…")) }
+    let server = server_to_pause()
+    let refusal = pause_chats(state, server, .Update)
     if refusal is .None {
         show_own(state, work("Installing…"))
         refusal = client.updates.OwnUpdates.prepare(release)
@@ -138,6 +134,11 @@ fn update_own(
     // The chats go on with this version.
     if server is .Some(at) { let _ = api.Transport.send(at, api.delete_restart_drain()) }
     fail_own(state, refusal ?? "")
+}
+/// The server whose chats have to pause before it is replaced.
+fn server_to_pause() -> Option<api.Address> needs { client.updates.OwnUpdates, client.calls.Addresses } {
+    if !client.updates.OwnUpdates.brings_server() { return .None }
+    (client.calls.Addresses.address(client.workspaces.MachineId { text: THIS_COMPUTER })).ok()
 }
 /// Fetches while another task shows how far it is.
 priv fn fetch_own(
@@ -164,9 +165,23 @@ priv fn show_fetching(
         })
     }
 }
+/// Why this app is about to end.
+@derive(Copy, Eq) enum Change { Update, Return }
+priv fn Change.purpose(c: Change) -> str { match c { .Update => " for the update", .Return => "" } }
+priv fn Change.not_paused(c: Change) -> str {
+    "Your chats couldn’t be paused safely. Wait until they are done, then ${match c {
+        .Update => "update", .Return => "go back"
+    }} again."
+}
+priv fn show(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, change: Change, now: client.updates.Work
+) needs { client.updates.OwnUpdates, worker.Wake } {
+    match change { .Update => show_own(state, now), .Return => show_return(state, .Working(now.clone())) }
+}
 /// Says why not, if the chats don't come to rest. A server that doesn't answer has none that run.
-priv fn pause_chats(
+fn pause_chats(
     state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, server: Option<api.Address>
+    change: Change
 ) -> Option<str> needs {
     client.updates.OwnUpdates, api.Transport, worker.Wake, std.tasks.Tasks, std.sys.Clock
 } {
@@ -176,15 +191,15 @@ priv fn pause_chats(
     let until = worker.now_ms() + LONGEST_PAUSING_MS
     while !(pause.state is .Drained) {
         let next = api.Transport.send(at, api.get_restart_drain()).read<api.RestartDrainState>()
-        pause = next.ok() ?? return .Some(NOT_PAUSED)
+        pause = next.ok() ?? return .Some(change.not_paused())
         match pause.remaining {
             0 => {}
-            1 => show_own(state, work("Pausing 1 chat for the update…"))
-            n => show_own(state, work("Pausing $n chats for the update…"))
+            1 => show(state, change, work("Pausing 1 chat${change.purpose()}…"))
+            n => show(state, change, work("Pausing $n chats${change.purpose()}…"))
         }
         if pause.state is .Drained { break }
-        std.tasks.sleep(std.time.millis(STEP_MS)) ?? return .Some(NOT_PAUSED)
-        if worker.now_ms() >= until { return .Some(NOT_PAUSED) }
+        std.tasks.sleep(std.time.millis(STEP_MS)) ?? return .Some(change.not_paused())
+        if worker.now_ms() >= until { return .Some(change.not_paused()) }
     }
     .None
 }
@@ -242,11 +257,10 @@ fn watch_requests(own_jobs: std.sync.Sink<Job>) needs { client.updates.OwnUpdate
     }
 }
 
-priv const RESTARTING: str = "Restarting…"
+const RESTARTING: str = "Restarting…"
 const LOOKING: str = "Checking for the update…"
 const NOT_CHECKED: str = "Couldn’t check for updates."
 priv const NOTHING_NEWER: str = "There is no newer version any more. Check the channel of your updates in Settings."
-priv const NOT_PAUSED: str = "Your chats couldn’t be paused safely. Wait until they are done, then update again."
 priv const NOT_KEPT: str = "Codevisor could not keep a copy of this version, so it did not update."
 priv const NOT_ENDED: str = "Codevisor didn’t close, so it wasn’t updated. Quit Codevisor, open it and try again."
 priv fn reason_for(why: client.updates.Trouble) -> str {

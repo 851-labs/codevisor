@@ -1,6 +1,7 @@
 /// What the tasks of the worker know together.
 namespace client.updates.live
 
+// Independent: an app that can't update itself can still have a version before it, when Sparkle brought this one.
 struct Hub {
     hosts: Vec<Host> = []
     /// Where updates of servers come from: "stable" or "alpha".
@@ -11,6 +12,7 @@ struct Hub {
     /// Whether this app can bring itself to a newer version.
     updates_itself: bool = false
     notice: client.updates.Notice = .None
+    way_back: Option<client.updates.WayBack> = .None
     /// What the window has heard last.
     told: client.updates.Overview = client.updates.Overview {}
     orders: Vec<(u64, Order)> = []
@@ -25,6 +27,9 @@ enum Order {
     Cancel(client.workspaces.MachineId)
     /// The app on this computer.
     Own
+    LookAtKept
+    /// To the version of this app from before.
+    Return
     All(Vec<Plan>)
 }
 /// A look at all machines. What the person asks for is a new look, and the others take what the machines know.
@@ -63,9 +68,11 @@ fn Hub.follow(mut h: Hub, machines: Vec<client.workspaces.Machine>) -> Vec<clien
     back
 }
 fn Hub.overview(h: Hub) -> client.updates.Overview {
+    let is_replaced = h.this_computer() is .Some(host) && host.own is .Leaving
+    let is_left = h.way_back is .Some(w) && w.going is .Leaving
     client.updates.Overview {
-        check: h.check, all: h.all, notice: h.notice
-        app: if h.this_computer() is .Some(host) && host.own is .Leaving { .MustEnd } else { .Stays }
+        check: h.check, all: h.all, notice: h.notice, way_back: h.way_back.clone()
+        app: if is_replaced || is_left { .MustEnd } else { .Stays }
         machines: [host.overview(h.channel) for host in h.hosts if host.knows_something()]
     }
 }
@@ -108,11 +115,14 @@ fn Hub.begin(mut h: Hub, move job: Job) -> Vec<Order> {
         }
         .Do(.Cancel(target)) => [.Cancel(target.machine.clone())]
         .Do(.UpdateAll) => h.begin_all()
+        .Do(.GoBack) => h.begin_return()
+        .LookAtKept => [.LookAtKept]
         .Flush(_) => []
     }
 }
 priv fn Hub.begin_server(mut h: Hub, move machine: client.workspaces.MachineId, move start: Start) -> Vec<Order> {
     let i = h.index(machine) ?? return []
+    if h.way_back is .Some(w) && w.is_taken() { return [] }
     if h.hosts[i].own.is_here() {
         // What its server says of an update is about the one that this app runs.
         if h.hosts[i].own.is_busy() || start is .Resume(_) { return [] }

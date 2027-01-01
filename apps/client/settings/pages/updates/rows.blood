@@ -8,10 +8,13 @@ pub struct Updates { pub overview: view client.updates.Overview, pub clock: view
     Run(client.updates.Act)
     /// Asks first, because the new version changes something that the person should know.
     Ask { target: client.updates.Target, title: str, warning: str }
+    AskToGoBack { version: str }
     /// All of what a failed update said.
     ShowFailure { title: str, machine: str, reason: str }
     Copy(str)
 }
+
+priv const GOING_BACK: str = "Codevisor restarts with that version. What you did since the update stays. Chats that are working pause and go on afterwards."
 
 /// Of a row with one line. Those with a second line under their name are 58 high, as in the Swift app.
 priv const UPDATE_ROW_HEIGHT: f32 = 41.0
@@ -20,6 +23,7 @@ fn updates(k: Known) -> client.settings.rows.Page<Msg> {
     let o = k.updates.overview
     let sections: Vec<client.settings.rows.Section<Msg>> = [section("", [summary(k.updates)])]
     if !(o.check is .First) { for m in o.machines { sections.push(machine_section(m, o)) } }
+    if o.way_back is .Some(w) { sections.push(section("Previous version", [way_back(w, k.updates)])) }
     client.settings.rows.Page { row_height: .Some(UPDATE_ROW_HEIGHT), ..page_of(move sections) }
 }
 priv fn summary(u: Updates) -> client.settings.rows.Row<Msg> {
@@ -88,6 +92,23 @@ priv fn component_row(
         .found_by("update version ${m.name}")
     if c.state is .Failed { .. } { out.about_problem(c.detail()) } else { out.about(c.detail()) }
 }
+priv fn way_back(w: client.updates.WayBack, u: Updates) -> client.settings.rows.Row<Msg> {
+    let button = client.settings.rows.Button.new("Go Back…", Msg.Updates(.AskToGoBack { version: w.version.clone() }))
+    button.is_enabled = !u.overview.is_busy()
+    let status: client.settings.rows.Status = match w.going {
+        .Working(work) => .Progress { words: work.words.clone(), share: .None }
+        .Leaving => .Progress { words: "Restarting…", share: .None }
+        .Offered | .Failed { .. } => .Quiet
+    }
+    let out = row("go-back", "Codevisor ${w.version}", .Buttons { status, buttons: [move button] })
+        .with_symbol(client.icons.app_symbol()).found_by("previous version restore downgrade undo update")
+    match w.going {
+        .Offered => out.about("You can go back until ${u.clock.day(w.until_ms)}")
+        .Working(work) => out.about(work.words)
+        .Leaving => out.about("Restarting…")
+        .Failed { reason } => out.about_problem("Couldn’t go back: $reason")
+    }
+}
 
 fn on_update(move action: UpdateAction, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
     match move action {
@@ -95,6 +116,12 @@ fn on_update(move action: UpdateAction, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
         .Ask { target, title, warning } => {
             let alert = ui.Alert.new<Msg>(title, warning)
             alert.button("Update", .Normal, .Updates(.Run(.Update(target))))
+            alert.cancel("Cancel")
+            cmds.alert(move alert)
+        }
+        .AskToGoBack { version } => {
+            let alert = ui.Alert.new<Msg>("Go back to Codevisor $version?", GOING_BACK)
+            alert.button("Go Back", .Normal, .Updates(.Run(.GoBack)))
             alert.cancel("Cancel")
             cmds.alert(move alert)
         }

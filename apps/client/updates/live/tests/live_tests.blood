@@ -30,6 +30,11 @@ const AT_REST: str = r#"{"state":"idle","harnessIds":[],"pausing":0,"startedAt":
 priv fn line(o: client.updates.Overview) -> str {
     let out: Vec<str> = [o.title()]
     for m in o.machines { for c in m.each() { out.push("${m.name}: ${c.name} ${c.detail()}") } }
+    if o.way_back is .Some(w) {
+        out.push("${w.version} until ${w.until_ms}${match w.going {
+            .Offered => "", .Working(work) => ": ${work.words}", .Leaving => ": leaving", .Failed { reason } => ": $reason"
+        }}")
+    }
     if o.app is .MustEnd { out.push("ends") }
     if o.notice is .CameBack { out.push("came back") }
     std.text.join(out, " | ")

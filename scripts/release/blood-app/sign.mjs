@@ -54,6 +54,7 @@ function signBrowser(frameworks, sign) {
 }
 
 function librariesIn(folder) {
+  if (!existsSync(folder)) return []
   return readdirSync(folder, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(".dylib"))
     .map((entry) => join(folder, entry.name))

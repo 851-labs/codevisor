@@ -121,7 +121,11 @@ fn Launch.say(l: Launch, progress: Progress) needs { std.sys.Fs, std.sys.Stdio }
 }
 
 /// `update.json`, as far as the new version needs it. Only the guard writes it.
-@derive(std.Json) struct Change { new_build: u64 = 0, state: std.json.Value = .Null, databases: Vec<Kept> = [] }
+@derive(std.Json) struct Change {
+    new_build: u64 = 0, state: std.json.Value = .Null, databases: Vec<Kept> = []
+    /// Where the version before is, and since when this state holds.
+    kept: str = "", since_ms: i64 = 0
+}
 /// A database, and its copy from before the update.
 @derive(Eq, std.Json) struct Kept { path: str, copy: str, existed: bool }
 fn Change.read(app: App) -> Change needs { std.sys.Fs } {
@@ -129,7 +133,7 @@ fn Change.read(app: App) -> Change needs { std.sys.Fs } {
     (try std.json.decode<Change>(text)).ok() ?? Change {}
 }
 /// A state is a word, or an object with one field of that name.
-priv fn Change.is_in(c: Change, state: str) -> bool {
+fn Change.is_in(c: Change, state: str) -> bool {
     c.state.as_str_view() == .Some(state) || c.state.get_view(state) is .Some(_)
 }
 fn Change.is_open_for(c: Change, build: u64) -> bool {

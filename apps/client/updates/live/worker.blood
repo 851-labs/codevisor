@@ -18,7 +18,7 @@ pub fn run_worker(
     let followed = ""
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = [
-            fork { remind(own_jobs) }, fork { watch_requests(own_jobs) }
+            fork { remind(own_jobs) }, fork { watch_requests(own_jobs) }, fork { watch_kept(own_jobs) }
         ]
         while jobs.next() is .Some(job) {
             tasks = without_finished(move tasks)
@@ -47,12 +47,17 @@ priv fn carry_out(
 } {
     let order = worker.shared_lock(state).with({ mut l => l.state.take_order(ticket) }) ?? return
     match move order {
-        .LookAround => look_around(state, own_jobs)
+        .LookAround => {
+            look_at_kept(state)
+            look_around(state, own_jobs)
+        }
         .LookAt(machine) => look_at(state, own_jobs, machine)
         .Server { machine, start } => update_server(state, own_jobs, machine, move start)
         .Harness { machine, id } => update_harness(state, own_jobs, machine, id)
         .Cancel(machine) => cancel(state, own_jobs, machine)
         .Own => update_own(state)
+        .LookAtKept => look_at_kept(state)
+        .Return => go_back(state)
         .All(plans) => update_all(state, own_jobs, plans)
     }
 }

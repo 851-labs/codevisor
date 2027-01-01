@@ -51,6 +51,11 @@ pub fn WallClock.written(c: WallClock, at_ms: i64) -> str {
     let t = c.at(at_ms)
     "${std.time.month_long(t.date.month)} ${t.date.day.to_u64()}, ${t.date.year} at ${c.time_of_day(at_ms)}"
 }
+/// "January 5"
+pub fn WallClock.day(c: WallClock, at_ms: i64) -> str {
+    let day = c.at(at_ms).date
+    "${std.time.month_long(day.month)} ${day.day.to_u64()}"
+}
 /// "15:07" or "3:07 PM"
 pub fn WallClock.time_of_day(c: WallClock, at_ms: i64) -> str {
     let t = c.at(at_ms)
@@ -72,6 +77,7 @@ test "a post says how long ago it was written, and after a week the day" {
     assert c.age_changes_in_ms(read_time("2026-08-12T09:54:10Z")) == 10_000
     assert c.written(read_time("2026-01-05T12:07:00Z")) == "January 5, 2026 at 1:07 PM"
     assert c.written(read_time("2026-07-05T22:07:00Z")) == "July 6, 2026 at 12:07 AM"
+    assert c.day(read_time("2026-07-05T22:07:00Z")) == "July 6"
 }
 
 priv fn read_time(text: str) -> i64 {

@@ -1,0 +1,78 @@
+/// The way back to the version from before the last update. The guard keeps that one for some days.
+namespace client.updates.live
+
+/// What a look at the kept version changes. One that is being taken back stays as it is.
+fn Hub.take_kept(mut h: Hub, kept: client.updates.Kept) {
+    let known = h.way_back.clone()
+    if known is .Some(w) && w.is_taken() { return }
+    let .Version { version, until_ms } = kept else { h.way_back = .None; return }
+    let going: client.updates.Return =
+        if known is .Some(w) && w.version == version { w.going.clone() } else { .Offered }
+    h.way_back = .Some(client.updates.WayBack { version: version.clone(), until_ms, going })
+}
+fn Hub.begin_return(mut h: Hub) -> Vec<Order> {
+    if h.way_back.is_none() || h.overview().is_busy() { return [] }
+    h.change_return(.Working(work("Going back…")))
+    [.Return]
+}
+priv fn Hub.change_return(mut h: Hub, going: client.updates.Return) {
+    if h.way_back.clone() is .Some(w) { h.way_back = .Some(client.updates.WayBack { going: going.clone(), ..w }) }
+}
+fn show_return(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, going: client.updates.Return
+) needs { worker.Wake } {
+    worker.shared_lock(state).with { mut l =>
+        l.state.change_return(going)
+        publish(mut l)
+    }
+}
+
+fn look_at_kept(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>
+) needs { client.updates.OwnUpdates, worker.Wake } {
+    let kept = client.updates.OwnUpdates.kept()
+    worker.shared_lock(state).with { mut l =>
+        l.state.take_kept(kept)
+        publish(mut l)
+    }
+}
+priv const DECIDED_AFTER_MS: i64 = 1000
+priv const GONE_AFTER_MS: i64 = 20_000
+/// The first start after an update is soon known to work. From then on there is a way back, until the server of this
+/// computer gives the version up. It does that after some days, and much earlier when the disk is almost full.
+fn watch_kept(own_jobs: std.sync.Sink<Job>) needs { client.updates.OwnUpdates, std.tasks.Tasks } {
+    let known = client.updates.OwnUpdates.kept()
+    while !(known is .Nothing) {
+        let pause = if known is .Undecided { DECIDED_AFTER_MS } else { GONE_AFTER_MS }
+        std.tasks.sleep(std.time.millis(pause)) ?? return
+        let now = client.updates.OwnUpdates.kept()
+        if now != known && own_jobs.send(.LookAtKept) is .Err(_) { return }
+        known = move now
+    }
+}
+
+priv const GONE: str = "That version is gone. Codevisor keeps it for seven days, or until the disk is almost full."
+/// Returns when this app ends, or when it stays. Then the row says why.
+fn go_back(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>
+) needs {
+    client.updates.OwnUpdates, api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock
+} {
+    // The server of this computer may have given it up since the last look, and then no chat has to pause.
+    if client.updates.OwnUpdates.kept() is .Nothing { return show_return(state, .Failed { reason: GONE }) }
+    let server = server_to_pause()
+    let refusal = pause_chats(state, server, .Return)
+    if refusal is .None {
+        show_return(state, .Working(work(RESTARTING)))
+        refusal = client.updates.OwnUpdates.go_back()
+    }
+    if refusal is .None {
+        show_return(state, .Leaving)
+        // The guard ends this app if it doesn't end by itself.
+        std.tasks.sleep(std.time.millis(LONGEST_LEAVING_MS.to_i64())) ?? return
+        refusal = .Some("Codevisor didn’t close. Quit Codevisor, open it and try again.")
+    }
+    // The chats go on with this version.
+    if server is .Some(at) { let _ = api.Transport.send(at, api.delete_restart_drain()) }
+    show_return(state, .Failed { reason: refusal ?? "" })
+}

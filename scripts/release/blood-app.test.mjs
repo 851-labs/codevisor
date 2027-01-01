@@ -140,6 +140,7 @@ function signedOrder(t, identity) {
   add("Helpers/codevisor-update")
   add("Frameworks/WebPage.dylib")
   add(`Frameworks/${CHROMIUM}/Versions/A/Libraries/libvulkan.dylib`)
+  add("Frameworks/RiveRuntime.framework/Versions/A/RiveRuntime")
   for (const kind of ["", " (GPU)", " (Renderer)"])
     add(`Frameworks/Codevisor Browser Helper${kind}.app/Contents/Info.plist`)
   writeFileSync(
@@ -170,7 +171,7 @@ test("everything inside is signed before what holds it, and the app last", notOn
   const { signed, verification } = signedOrder(t, "fixture")
   const paths = signed.map(({ path }) => path)
   const before = (one, other) => assert.ok(paths.indexOf(one) < paths.indexOf(other), one)
-  assert.equal(new Set(paths).size, 10)
+  assert.equal(new Set(paths).size, 11)
   before(`Frameworks/${CHROMIUM}/Versions/A/Libraries/libvulkan.dylib`, `Frameworks/${CHROMIUM}`)
   assert.equal(paths.at(-1), "")
   for (const { flags } of signed)

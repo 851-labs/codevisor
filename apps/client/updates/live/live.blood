@@ -12,6 +12,8 @@ pub enum Job {
     LookAround { is_new: bool }
     /// A server is at an update that began elsewhere.
     Resume { machine: client.workspaces.MachineId, version: str, build: Option<i64> }
+    /// The version from before the last update may be gone, or is there now.
+    LookAtKept
     Do(client.updates.Act)
     Flush(u64)
 }

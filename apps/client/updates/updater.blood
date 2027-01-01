@@ -34,6 +34,14 @@ namespace client.updates
     CameBack { build: u64 }
 }
 
+/// The version from before the last update, as far as it is still there.
+@derive(Eq, Show) pub enum Kept {
+    Nothing
+    /// Nobody knows yet whether the update worked.
+    Undecided
+    Version { version: str, until_ms: i64 }
+}
+
 /// What another device hears about the update of this app, which its server passes on.
 @derive(Eq, Show) pub enum Report { Installing(Work), Failed { reason: str } }
 
@@ -52,6 +60,10 @@ pub shareable service OwnUpdates {
     /// Keeps this version and leaves the guard behind, which puts the new one in place as soon as the app has ended. If
     /// that fails nothing changes, and it says why.
     fn prepare(release: Release) -> Option<str>
+    fn kept() -> Kept
+    /// Leaves a guard behind, which ends this app and opens the kept version with the data of now. If that fails
+    /// nothing changes, and it says why.
+    fn go_back() -> Option<str>
     /// How far `fetch` is while it runs.
     fn fetching() -> Fetching
     fn outcome() -> Outcome

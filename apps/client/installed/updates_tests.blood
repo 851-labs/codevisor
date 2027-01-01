@@ -106,6 +106,26 @@ test "only a version that failed by itself counts as one that came back" {
         }
     }
 }
+priv fn change_in(state: str) -> str {
+    "{\"new_build\":5,\"kept\":\"/me/old\",\"since_ms\":1000,\"state\":$state}"
+}
+test "the version before the update is there for seven days, once this one works" {
+    provide { std.sys.MemFs } {
+        let (app, setup) = (app_in("/me"), setup_in("/me"))
+        let about = "/me/old/Contents/Resources/server/darwin-arm64"
+        let _ = std.sys.Fs.make_dir_all(about)?
+        std.sys.write_text("$about/BUILD.json", r#"{"version":"1.9.0","buildNumber":4,"target":"darwin-arm64"}"#)?
+        assert app.kept_version(setup) == client.updates.Kept.Nothing
+        let _ = app.write(RECORD, change_in(r#"{"starting":{"starts":1}}"#))
+        assert app.kept_version(setup) == client.updates.Kept.Undecided
+        let _ = app.write(RECORD, change_in(r#""healthy""#))
+        assert app.kept_version(setup) == client.updates.Kept.Version { version: "1.9.0", until_ms: 604_801_000 }
+        let _ = app.write(RECORD, change_in(r#"{"restored":{"why":"asked"}}"#))
+        assert app.kept_version(setup) == client.updates.Kept.Nothing
+        let _ = app.write(RECORD, change_in(r#""healthy""#).replace("/me/old", "/me/gone"))
+        assert app.kept_version(setup) == client.updates.Kept.Nothing
+    }
+}
 priv const UPDATER: str = r#"#!/bin/sh
 if [ "$1" = wait ]; then sleep 30; fi
 echo "said $*"
