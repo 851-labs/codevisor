@@ -40,3 +40,20 @@ Every worker advances the completion counter on return. Only the matching ID can
 | Continuing                                                                         | No paused chats remain                  | Idle with the new timestamp                                                                                                            |
 
 Matching server requests reuse the existing acceptance. Other joins to closed or replaced queues are declined. Cancellation is available while pausing is visible.
+
+## Paused chat continuation
+
+| State                          | Input                    | Next state and effect                                       |
+| ------------------------------ | ------------------------ | ----------------------------------------------------------- |
+| Absent                         | Pause or load saved turn | Saved with turn data                                        |
+| Saved                          | Resume request           | Scheduled at the next staggered slot                        |
+| Scheduled                      | Due                      | Dispatched with a fresh ticket                              |
+| Dispatched                     | Worker refused           | Scheduled for the next tick                                 |
+| Dispatched                     | Worker claims its ticket | Running with the claimed turn. Stale claims do nothing      |
+| Saved, Scheduled or Dispatched | Cancel                   | Remove the pause. A queued worker can no longer claim it    |
+| Running                        | Cancel                   | Detached. Remove the saved turn but let the worker finish   |
+| Running or Detached            | Matching worker finishes | Remove the entry and drain queued prompts                   |
+| Scheduled or Dispatched        | Refresh pause            | Keep the slot or ticket with the new turn data              |
+| Saved, Running or Detached     | Replace pause            | Saved with the new turn. An earlier worker cannot remove it |
+
+Shutdown keeps saved turns for the next startup. Only turn data is written to the existing JSON file. Detached workers have no saved turn.

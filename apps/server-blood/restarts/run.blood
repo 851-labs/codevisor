@@ -48,7 +48,7 @@ fn note_chats_changed(app: server.app.App) needs { server.app.AppHost } {
 fn settle_continuing(app: server.app.App) needs { server.app.AppHost } {
     let now = server.db.now()
     let has_settled = app.restarts.with({ mut state =>
-        if !(state.run is .Continuing { .. }) || state.paused.len() > 0 { return false }
+        if !(state.run is .Continuing { .. }) || state.paused.any({ pause => pause.saved() is .Some(_) }) { return false }
         state.run = Run.idle(now)
         true
     })

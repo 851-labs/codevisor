@@ -8,14 +8,11 @@ struct State {
     destroying: u64,
     last_drain: u64,
     finished: u64,
-    paused: Vec<server.values.Value>,
+    paused: Vec<Pause>,
     snapshot: Vec<str>,
-    waiting: Vec<Waiting>,
     run: Run,
     told_update: str,
 }
-
-struct Waiting { turn: server.values.Value, due_ms: f64, has_started: bool = false }
 
 enum Joining { Later, Settled, Follow { drain: u64 }, Start { drain: u64, generation: u64, scope: Scope } }
 
@@ -32,7 +29,6 @@ pub fn Board.new() -> Board {
         finished: 0,
         paused: [],
         snapshot: [],
-        waiting: [],
         run: Run.idle(""),
         told_update: "",
     }

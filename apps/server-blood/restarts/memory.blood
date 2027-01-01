@@ -7,45 +7,47 @@ pub fn open(app: server.app.App) needs { server.app.AppHost } {
     app.restarts.with({ mut state =>
         state.drain = .Idle { since: now.clone() }
         state.run = Run.idle(now)
-        state.paused = [turn.clone() for turn in paused if turn.has("sessionId")]
+        state.paused = [Pause.Saved { turn: turn.clone() } for turn in paused if turn.has("sessionId")]
         state.snapshot = snapshot.clone()
     })
 }
 
-fn paused_turns(app: server.app.App) -> Vec<server.values.Value> { app.restarts.with({ mut state => state.paused.clone() }) }
+fn paused_turns(app: server.app.App) -> Vec<server.values.Value> { app.restarts.with({ mut state => [turn.clone() for pause in state.paused if pause.saved() is .Some(turn)] }) }
 
-fn paused_chats(app: server.app.App) -> Vec<str> { app.restarts.with({ mut state => [turn.said("sessionId") for turn in state.paused] }) }
+fn paused_chats(app: server.app.App) -> Vec<str> { [turn.said("sessionId") for turn in paused_turns(app)] }
 
 fn paused_turn_of(app: server.app.App, chat: str) -> Option<server.values.Value> {
     app.restarts.with({ mut state =>
-        for turn in state.paused { if turn.said("sessionId") == chat { return Option<server.values.Value>.Some(turn.clone()) } }
+        for pause in state.paused { if pause.chat() == chat { return pause.saved() } }
         Option<server.values.Value>.None
     })
 }
 
 fn remember_paused(app: server.app.App, turns: Vec<server.values.Value>) needs { server.app.AppHost } {
     let chats = [turn.said("sessionId") for turn in turns]
-    let all = app.restarts.with({ mut state =>
-        state.paused = [known.clone() for known in state.paused if !chats.contains(known.said("sessionId"))]
-        state.paused.append_cloned(turns)
-        state.paused.clone()
+    app.restarts.with({ mut state =>
+        let next = [pause.clone() for pause in state.paused if !chats.contains(pause.chat())]
+        for turn in turns {
+            let previous = state.paused.find({ pause => pause.chat() == turn.said("sessionId") })
+            if previous is .Some(pause) { next.push(pause.updated(turn)) }
+            else { next.push(.Saved { turn: turn.clone() }) }
+        }
+        state.paused = move next
     })
-    keep_paused(app, all)
+    persist_pauses(app)
     tell_change(app)
 }
 
 pub fn explain_pause(app: server.app.App, reason: server.values.Value) needs { server.app.AppHost } {
-    remember_paused(app, [turn.clone().with("move", reason.clone()) for turn in paused_turns(app)])
+    app.restarts.with({ mut state =>
+        for pause in mut state.paused { pause.explain(reason) }
+    })
+    persist_pauses(app)
+    tell_change(app)
 }
 
-fn forget_paused(app: server.app.App, chat: str) needs { server.app.AppHost } {
-    if paused_turn_of(app, chat) is .None { return }
-    let all = app.restarts.with({ mut state =>
-        state.paused = [known.clone() for known in state.paused if known.said("sessionId") != chat]
-        state.paused.clone()
-    })
-    keep_paused(app, all)
-    tell_change(app)
+fn persist_pauses(app: server.app.App) needs { server.app.AppHost } {
+    app.in_lane("paused-turns", { => keep_paused(app, paused_turns(app)) })
 }
 
 fn save_snapshot(app: server.app.App, chats: Vec<str>) needs { server.app.AppHost } fails { server.thrown.Thrown } {
