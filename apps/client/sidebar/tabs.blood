@@ -100,9 +100,9 @@ pub fn State.follow(
     }
 }
 
-fn State.target(s: State, id: str) -> Option<Out> {
+fn State.target(s: State, id: str, shown: Selection) -> Option<Out> {
     if s.tab(id) is .Some(tab) { return .Some(.Tab(tab.clone(), .Open)) }
-    if Selection.of_row(id) is .Some(.Workspace(key)) && !s.folded_tabs.contains(key)
+    if shown is .Workspace(key) && shown.row_id() == id && !s.folded_tabs.contains(key)
         && (try s.strips.get(key)) is .Ok(strip) && strip.items.len() > 1 {
         let main = strip.items[strip.main()]
         if main.id != strip.active {
