@@ -31,7 +31,9 @@ pub struct State {
     priv lookup: Lookup = .Idle
     priv serial: u64 = 0
     priv suggestions: Suggestions = .Hidden
+    /// The field of the address and the one for finding, once they were drawn.
     priv anchor: ui.Id = ui.Id.none()
+    priv find_field: ui.Id = ui.Id.none()
     priv downloads: Vec<Transfer> = []
     priv question: Option<Question> = .None
     priv links: Vec<webview.Link> = []
@@ -48,10 +50,24 @@ pub struct State {
 pub enum Msg {
     TakeOver, Devices, Size(SizeMsg), DevTools, Downloads, File(u64, webview.FileAction)
     Answer(u64, str), Reply(u64, kit.DialogMsg)
-    ShowFind(ui.Id), Find(kit.FindMsg), Zoom(webview.Zoom)
+    FindAt(ui.Id), ShowFind, Find(kit.FindMsg), Zoom(webview.Zoom)
     Anchor(ui.Id), Highlight(bool), Choose(str)
-    Edit(str), Submit, Cancel, Focus(ui.Id), Navigate(webview.Navigation), Update(webview.Event)
+    Edit(str), Submit, Cancel, OpenLocation, Navigate(webview.Navigation), Update(webview.Event)
 }
+
+/// What the menu bar and the palette offer for a page.
+@derive(Copy, Eq, Show, std.Variants) pub enum Order {
+    OpenLocation, DevTools, Reload, LoadAnew, ZoomIn, ZoomOut, ResetZoom, Find, FindNext, FindPrevious
+}
+pub fn Msg.to_do(o: Order) -> Msg {
+    match o {
+        .OpenLocation => .OpenLocation, .DevTools => .DevTools
+        .Reload => .Navigate(.Reload), .LoadAnew => .Navigate(.IgnoreCache)
+        .ZoomIn => .Zoom(.In), .ZoomOut => .Zoom(.Out), .ResetZoom => .Zoom(.Reset)
+        .Find => .ShowFind, .FindNext => .Find(.Next), .FindPrevious => .Find(.Previous)
+    }
+}
+pub fn State.allows(s: State, o: Order) -> bool { !(o is .ResetZoom) || s.percent != 100 }
 
 pub fn State.new(saved: str) -> State {
     let address = if saved.trim().is_empty() { HOME.clone() } else { client.web.shared(saved) ?? saved.clone() }
@@ -192,14 +208,15 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
         .Answer(id, text) => if s.question is .Some(q) && q.request.id == id {
             s.question = .Some(Question { answer: text.clone(), ..q.clone() })
         }
-        .ShowFind(id) => {
+        .FindAt(id) => s.find_field = id
+        .ShowFind => {
             s.query.start("", false)
             s.find = .Open(.None)
-            cmds.focus(id)
+            cmds.focus(s.find_field)
         }
         .Find(m) => s.find_command(m.clone(), mut cmds)
         .Zoom(direction) => s.commands.push(.Zoom(direction))
-        .Focus(id) => cmds.focus(id)
+        .OpenLocation => cmds.focus(s.anchor)
         .Anchor(id) => s.anchor = id
         .Highlight(up) => s.highlight(up)
         .Choose(url) => {

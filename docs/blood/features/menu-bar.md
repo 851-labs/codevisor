@@ -13,6 +13,9 @@
 - [x] Choose Open Codevisor or Settings and type immediately. The composer and the settings search field received the first keystroke.
 - [x] End the app with its window open from a script, as the Dock does, as macOS does before it logs out or restarts, and with SIGTERM, each with an agent at work and a message half written. It ended by itself each time, and the message was there after the next start.
 - [x] Quit in the menu bar, with its question, from the main window, the settings, the pages of the first start, and after the settings were closed with ⌘W.
+- [x] Restart with the button in Settings after Screen Recording was allowed. It ended without a question and was open again at once, with the message in the composer. The permission was pretended.
+- [x] Turn “Open at login” on and off in the packaged app. macOS said the same each time.
+- [x] Find the Browser menu while a page on the web has the keyboard, and only then.
 
 ![Commands available with no window open](screens/menu-bar.png)
 
@@ -20,8 +23,7 @@
 
 ## Left
 
-- [ ] (S) Turn on "Open at login" in the installed app and find Codevisor open after logging in. So far macOS was only asked for it by tests that stand in for it.
-- [ ] (S) Restart Codevisor with the button in its settings, after allowing something that macOS only gives to an app that starts anew. The button says that it can't yet.
+- [ ] (S) Log in and find Codevisor open, with "Open at login" turned on. macOS has it on its list, but nobody has logged in to try.
 - [ ] (S) Quit with a web page open that asks before it closes, without losing what was typed there. This waits for client-files.
 
 ## State and wire

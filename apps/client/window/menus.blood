@@ -101,6 +101,13 @@ fn State.menu_bar(s: State) -> ui.Menu<Msg> {
         r.line()
         s.add_items(mut r, [Command.Viewed, .Comment])
     }
+    if s.can_run(.Reload) {
+        m.menu("Browser") { mut b =>
+            s.add_items(mut b, [Command.OpenLocation, .DevTools, .Reload, .LoadAnew])
+            b.line()
+            s.add_items(mut b, [Command.ZoomIn, .ZoomOut, .ResetZoom])
+        }
+    }
     if s.simulator_commands() is .Some(items) { items.add(mut m) { move action => .Simulator(move action) } }
     m.menu("Window") { mut w =>
         w.standard(.Minimize)
@@ -145,6 +152,7 @@ fn command_groups() -> Vec<(str, Vec<Command>)> {
         ("Selection", [Command.AddToChat])
         ("Files", [Command.NewProject, .Save, .ShowFind, .Jump, .Undo, .Redo])
         ("Changes", [Command.Scope, .Files, .Switch, .Previous, .Next, .Viewed, .Comment])
+        ("Browser", [Command.OpenLocation, .DevTools, .Reload, .LoadAnew, .ZoomIn, .ZoomOut, .ResetZoom])
         ("View", [Command.ShowCommands, .Bots, .Code, .Feed, .ToggleSidebar, .ToggleInspector])
         ("Splits", [Command.SplitLeft, .SplitRight, .SplitUp, .SplitDown, .NextPane, .PreviousPane])
         ("Workspaces", [

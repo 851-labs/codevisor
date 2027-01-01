@@ -19,6 +19,7 @@ fn State.close(
     for leaf in tab.leaves {
         if target is .Pane(_, pane) && pane != leaf.pane { continue }
         if leaf.is_main(s.main_chat) {
+            cmds.beep()
             cmds.announce("The main chat must stay open in this workspace.")
             return .None
         }

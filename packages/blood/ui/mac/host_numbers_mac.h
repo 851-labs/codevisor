@@ -25,7 +25,7 @@ enum { UI_TAKES_NOT = 0u, UI_TAKES_COPY = 1u, UI_TAKES_MOVE = 2u, UI_TAKES_LINK 
 enum { UI_ANSWER_POPUP = 1u, UI_ANSWER_BAR = 2u, UI_ANSWER_DIALOG = 3u, UI_ANSWER_LATER = 4u, UI_ANSWER_ITEM = 5u };
 // Beside the number of an alert's button: its box is ticked.
 #define UI_ALERT_TICKED 0x10000u
-enum { UI_ASK_BAR = 1u, UI_ASK_ALERT = 2u, UI_ASK_FILES = 3u, UI_ASK_SHEET = 4u, UI_ASK_PHOTOS = 5u, UI_ASK_FILL = 6u };
+enum { UI_ASK_BAR = 1u, UI_ASK_ALERT = 2u, UI_ASK_FILES = 3u, UI_ASK_SHEET = 4u, UI_ASK_PHOTOS = 5u, UI_ASK_FILL = 6u, UI_ASK_BEEP = 16u };
 
 // The numbers of `panels`.
 typedef enum PanelKind { PANEL_SHARE = 1, PANEL_PREVIEW = 2 } PanelKind;

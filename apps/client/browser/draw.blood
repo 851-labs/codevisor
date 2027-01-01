@@ -72,6 +72,7 @@ pub fn State.toolbar(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>, 
 
 priv fn State.editor(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>, active: bool = true) {
     let id = kit.field_id(v.scope_id().child("input").child("address"))
+    if id != s.anchor { v.tell_first(.Anchor(id)) }
     let error = if s.field is .Invalid(_, reason) { reason.clone() } else { "" }
     let field = kit.TextField { w: width, is_plain: true, prompt: "Search Google or enter an address", error }
     let focused = v.is_focused(id)
@@ -91,7 +92,6 @@ priv fn State.editor(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>, 
         }
     }
     if focused {
-        if s.anchor != id { v.tell_first(.Anchor(id)) }
         if s.suggestions is .Results(_, _) {
             v.key_first(.Up, ui.Mods {}, .Highlight(true))
             v.key_first(.Down, ui.Mods {}, .Highlight(false))
@@ -100,9 +100,12 @@ priv fn State.editor(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>, 
         v.key(.Escape, ui.Mods {}, .Cancel)
     }
     if !active { return }
-    v.key_first(.Char('l'), ui.Mods { cmd: true }, .Focus(id))
+    v.key_first(.Char('l'), ui.Mods { cmd: true }, .OpenLocation)
     v.key_first(.Char('r'), ui.Mods { cmd: true }, .Navigate(.Reload))
-    v.key_first(.Char('r'), ui.Mods { cmd: true, shift: true }, .Navigate(.IgnoreCache))
+    // On a PC these keys reopen a pane.
+    if ui.key_style() is .Mac {
+        v.key_first(.Char('r'), ui.Mods { cmd: true, shift: true }, .Navigate(.IgnoreCache))
+    }
 }
 
 /// The unbundled sample runner has no native engine.

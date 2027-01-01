@@ -72,7 +72,8 @@ test "the toolbar follows page history and offers Stop only during loading" {
     d.click("Back")
     d.click("Forward")
     d.click("Reload")
-    d.key(.Char('r'), ui.Mods { cmd: true, shift: true })
+    if ui.key_style() is .Mac { d.key(.Char('r'), ui.Mods { cmd: true, shift: true }) }
+    else { d.send_msg(.Navigate(.IgnoreCache)) }
     assert d.page.sent == [.Stop, .Back, .Forward, .Reload, .IgnoreCache]
 }
 

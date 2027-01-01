@@ -2,10 +2,11 @@
 namespace client.pages
 
 /// What a person does with tabs and panes, from a key, a menu or a button.
-@derive(Copy, Eq, Show, std.Variants) pub enum Action {
+@derive(Copy, Eq, Show) pub enum Action {
     NewTab, NextTab, PreviousTab, SplitLeft, SplitRight, SplitUp, SplitDown, NextPane, PreviousPane
     CloseTab, Reopen, FindChat, FindNext, FindPrevious, AddToChat
     Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
+    Web(client.browser.Order)
     /// The pane with the keyboard, or its tab when it is the only one there.
     Close
 }
@@ -179,7 +180,7 @@ priv fn Leaf.tab_title(l: Leaf, name: Option<str>) -> str {
     if l.content.has_edits() { "•  ${title}" } else { title.to_owned() }
 }
 /// What the pane with the keyboard is, for the keys that count there.
-@derive(Copy, Eq, Show) pub enum Place { Chat, Shell, Editor, Review, Other }
+@derive(Copy, Eq, Show) pub enum Place { Chat, Shell, Editor, Review, Browser, Other }
 pub fn State.focused_chat(s: State) -> Option<view client.workspaces.ChatId> {
     let t = s.tabs[s.selected]
     if t.leaves[t.focused_leaf()].descriptor is .Chat { id, .. } { return .Some(id) }
@@ -190,8 +191,8 @@ pub fn State.place(s: State) -> Place {
     match t.leaves[t.focused_leaf()].content {
         .Shell(_) => .Shell, .Editor(_) => .Editor, .Review(_) => .Review
         .Run(_) => .Other
-        .Chat(_) => .Chat
-        .Browser(_) | .Side(_) | .Picker(_) | .NewTab(_) | .Placeholder(_) | .Desktop(_) | .Simulator(_) => .Other
+        .Chat(_) => .Chat, .Browser(_) => .Browser
+        .Side(_) | .Picker(_) | .NewTab(_) | .Placeholder(_) | .Desktop(_) | .Simulator(_) => .Other
     }
 }
 /// The chats that a person can read now, one in each pane at most.
@@ -210,10 +211,15 @@ pub fn State.allows(s: State, a: Action) -> bool {
             let t = s.tabs[s.selected]
             t.leaves[t.focused_leaf()].content.can_quote()
         }
-        .FindChat | .FindNext | .FindPrevious => place is .Chat
-        .ShowFind => place is .Shell | .Editor
+        .FindChat => place is .Chat
+        .FindNext | .FindPrevious => place is .Chat | .Browser
+        .ShowFind => place is .Shell | .Editor | .Browser
         .Save | .Jump | .Undo | .Redo => place is .Editor
         .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => place is .Review
+        .Web(order) => {
+            let t = s.tabs[s.selected]
+            t.leaves[t.focused_leaf()].content is .Browser(page) && page.allows(order)
+        }
         .SplitLeft => s.tabs[s.selected].panes.can_split(.Left)
         .SplitRight => s.tabs[s.selected].panes.can_split(.Right)
         .SplitUp => s.tabs[s.selected].panes.can_split(.Top)

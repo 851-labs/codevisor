@@ -24,6 +24,8 @@ fn Command.mac_keys(c: Command) -> (str, str) {
         .Save => "cmd+s", .ShowFind => "cmd+f", .Jump => "ctrl+g", .Undo => "cmd+z", .Redo => "shift+cmd+z"
         .Scope => "shift+cmd+m", .Files => "shift+cmd+f", .Switch => "shift+cmd+u"
         .Previous => "ctrl+up", .Next => "ctrl+down", .Viewed => "shift+cmd+v", .Comment => "shift+cmd+l"
+        .OpenLocation => "cmd+l", .DevTools => "opt+cmd+i", .Reload => "cmd+r", .LoadAnew => "shift+cmd+r"
+        .ZoomIn => "cmd+=", .ZoomOut => "cmd+-", .ResetZoom => "cmd+0"
         .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts => ""
         .Settings => "cmd+,", .Quit => "cmd+q"
     }
@@ -62,6 +64,9 @@ fn Command.pc_keys(c: Command) -> (str, str) {
         .Scope => ("shift+cmd+m", ""), .Files => ("shift+cmd+f", ""), .Switch => ("shift+cmd+u", "")
         .Previous => ("cmd+up", ""), .Next => ("cmd+down", ""), .Viewed => ("shift+cmd+v", "")
         .Comment => ("shift+cmd+l", "")
+        .OpenLocation => ("cmd+l", ""), .DevTools => ("shift+cmd+i or f12", "")
+        .Reload => ("cmd+r or f5", ""), .LoadAnew => ("cmd+f5 or shift+f5", "")
+        .ZoomIn => ("cmd+=", ""), .ZoomOut => ("cmd+-", ""), .ResetZoom => ("cmd+0", "")
         .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts => ("", "")
         .Settings => ("cmd+,", "cmd+,"), .Quit => ("cmd+q", "shift+cmd+q")
     }
@@ -72,6 +77,7 @@ fn Command.place(c: Command) -> str {
         .AddToChat | .FindChat | .FindNext | .FindPrevious => "chat"
         .Save | .ShowFind | .Jump | .Undo | .Redo => "editor"
         .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => "review"
+        .OpenLocation | .DevTools | .Reload | .LoadAnew | .ZoomIn | .ZoomOut | .ResetZoom => "browser"
         .Tab1 | .Tab2 | .Tab3 | .Tab4 | .Tab5 | .Tab6 | .Tab7 | .Tab8 | .Tab9 => "workspace"
         .Back | .Forward => "navigation"
         .ArchiveBot => "bots", .ArchiveWorkspace => "workspace"

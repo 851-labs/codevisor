@@ -12,7 +12,6 @@
 - [ ] (M) Return to a bot’s split from a real Thread or Agent without losing the draft, focus or sizes. The scratch bots had neither.
 - [ ] (M) Open Desktop and Simulator in splits, switch away and back and reopen the same display or device. waits for client-desktops and client-simulators
 - [ ] (M) Find installed plugin panes as they load, open them and reopen them with their settings. waits for client-plugins
-- [ ] (S) Hear a beep as well as an accessible explanation when I try to close a protected pane. waits for app-life
 
 ## Open and arrange
 

@@ -228,7 +228,11 @@ pub fn State.run(mut s: State, a: Action, mut cmds: ui.Cmds<Msg>) -> Option<Out>
         .Save => s.send(client.contents.Msg.save(), mut cmds)
         .AddToChat => s.send(client.contents.Msg.add_quote(), mut cmds)
         .FindChat => s.send(client.contents.Msg.find_chat(), mut cmds)
-        .FindNext | .FindPrevious => s.send(client.contents.Msg.find_step(a is .FindPrevious), mut cmds)
+        .FindNext | .FindPrevious => {
+            let tab = s.tabs[s.selected]
+            let msg = tab.leaves[tab.focused_leaf()].content.find_step(a is .FindPrevious)
+            s.send(move msg, mut cmds)
+        }
         .ShowFind => {
             let tab = s.tabs[s.selected]
             let msg = tab.leaves[tab.focused_leaf()].content.showfind()
@@ -244,6 +248,7 @@ pub fn State.run(mut s: State, a: Action, mut cmds: ui.Cmds<Msg>) -> Option<Out>
         .Next => s.send(client.contents.Msg.next(), mut cmds)
         .Viewed => s.send(client.contents.Msg.viewed(), mut cmds)
         .Comment => s.send(client.contents.Msg.comment(), mut cmds)
+        .Web(order) => s.send(client.contents.Msg.web(order), mut cmds)
         .SplitLeft => s.command(.Split(.Left), mut cmds), .SplitUp => s.command(.Split(.Top), mut cmds)
         .CloseTab => {
             let id = s.selected_id().to_owned()

@@ -31,8 +31,8 @@ test "every command is in the menu bar once, and on the page of shortcuts once" 
     open_workspace(mut d, "Add skin tones to the picker")
     let lines = menu_lines(d.page.state)
     for c in Command.values() {
-        // macOS has its own Undo and Redo where the app has none.
-        if c is .Undo | .Redo { continue }
+        // macOS has its own Undo and Redo where the app has none, and a page on the web brings its own menu.
+        if c is .Undo | .Redo || c.place() == "browser" { continue }
         let shown = 0
         for one in taking_turns(c) {
             let title = d.page.state.command_now(one).title
@@ -52,6 +52,26 @@ test "the menus stand where people look for them" {
     }
     assert menus == ["Codevisor", "File", "Edit", "View", "Go", "Changes", "Window", "Help"]
 }
+priv fn browser_lines(s: State) -> Vec<str> { [line.clone() for line in menu_lines(s) if line.starts_with("Browser: ")] }
+test "a page on the web brings its menu, and takes it along" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    assert browser_lines(d.page.state).is_empty()
+    d.send_msg(.Run("tab.select-9"))
+    let all: Vec<str> = []
+    for name in [
+        "Open Location", "Developer Tools", "Reload Page", "Reload Page Ignoring Cache", "Zoom In", "Zoom Out"
+        "Reset Zoom (off)"
+    ] { all.push("Browser: $name") }
+    assert browser_lines(d.page.state) == all
+    for name in ["Find on Page…", "Find Next", "Find Previous"] {
+        assert menu_lines(d.page.state).contains("Edit: $name")
+    }
+    d.send_msg(.Run("browser.location"))
+    assert d.focused_name().starts_with("Address")
+    d.send_msg(.Run("tab.select-1"))
+    assert browser_lines(d.page.state).is_empty()
+}
 test "a menu says what its command would do now" {
     let d = open_window(1280.0, client.samples.snapshot())
     assert menu_lines(d.page.state).contains("View: Show Inspector (off)")
@@ -59,6 +79,10 @@ test "a menu says what its command would do now" {
     assert menu_lines(d.page.state).contains("View: Hide Sidebar") && menu_lines(d.page.state).contains("View: Hide Inspector")
     d.send_msg(.Run("sidebar"))
     assert menu_lines(d.page.state).contains("View: Show Sidebar")
+    assert menu_lines(d.page.state).contains("File: Close Split")
+    d.send_msg(.Run("settings"))
+    assert menu_lines(d.page.state).contains("File: Close")
+    d.send_msg(.Run("pane.close"))
     d.send_msg(.Run("window.close"))
     let lines = menu_lines(d.page.state)
     for off in ["File: New Tab (off)", "File: Close Window (off)", "View: Show Sidebar (off)"] { assert lines.contains(off) }

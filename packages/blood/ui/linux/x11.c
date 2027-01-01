@@ -282,6 +282,7 @@ static void x11_fill(Window *w, WindowFill fill) {
     else ask_state(w, fill == FILLS_WORKSPACE, ATOM(_NET_WM_STATE_MAXIMIZED_HORZ), ATOM(_NET_WM_STATE_MAXIMIZED_VERT));
     xcb_flush(x11.c);
 }
+static bool x11_beep(void) { xcb_bell(x11.c, 0); xcb_flush(x11.c); return true; }
 static void x11_minimize(Window *w) {
     tell_root(native_of(w)->id, ATOM(WM_CHANGE_STATE), 3u, 0u, 0u, 0u, 0u); // IconicState
     xcb_flush(x11.c);
@@ -847,6 +848,6 @@ static bool clipboard_changes(void) { return x11.fixes_event != 0; }
 const Desktop x11_desktop = {
     .clipboard_changes = clipboard_changes,
     .open = x11_open, .close = x11_close, .show = x11_show, .rename = x11_rename, .limit = x11_limit, .point = x11_point, .move = x11_move, .pull = x11_pull,
-    .menu = x11_menu, .fill = x11_fill, .minimize = x11_minimize, .raise = x11_raise, .foreign = x11_foreign, .frame = x11_frame, .no_frame = x11_no_frame, .caret = x11_caret, .display = x11_display, .refresh_hz = x11_refresh_hz, .lies = x11_lies,
+    .menu = x11_menu, .fill = x11_fill, .minimize = x11_minimize, .beep = x11_beep, .raise = x11_raise, .foreign = x11_foreign, .frame = x11_frame, .no_frame = x11_no_frame, .caret = x11_caret, .display = x11_display, .refresh_hz = x11_refresh_hz, .lies = x11_lies,
     .types = x11_types, .read = x11_read, .write = x11_write, .drag = x11_drag, .answer = x11_answer, .sleeps = x11_sleeps, .slept = x11_slept,
 };

@@ -42,6 +42,7 @@ struct Desktop {
     void (*menu)(Window *w, float x, float y); // What the system offers for a window.
     void (*fill)(Window *w, WindowFill fill); // From the whole screen it goes back to what it was before.
     void (*minimize)(Window *w);
+    bool (*beep)(void); // What the system plays for something that can't be done. None on Wayland.
     // To the front, with the token that somebody gave for what the person did, or "".
     void (*raise)(Window *w, const char *token);
     // By what name dialogs of other apps lie over the window: a portal's `parent_window`, or "".
