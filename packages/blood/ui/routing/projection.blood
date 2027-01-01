@@ -1102,8 +1102,8 @@ fn ring_visible(d: Decl, s: Shown, focus: ui.Id) -> bool {
 }
 
 /// True when `eph.focus` should display visible focus chrome (outset ring and focused
-/// fill): always for keyboard/programmatic focus, and for pointer focus only on enabled
-/// editable fields.
+/// fill): always for keyboard focus, and for pointer focus only on enabled editable fields. What the app
+/// focuses counts as what the person used last.
 @budget(max_heap_allocs: 0)
 fn focus_is_visible(decl: Decl, eph: Ephemera) -> bool {
     if eph.focus.is_none() { return false }

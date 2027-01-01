@@ -10,7 +10,7 @@ priv struct State {
     tips: kit.TooltipState = kit.TooltipState.new()
     note: kit.PopoverState = .Closed
     minimum: f32 = 0.0
-    rows: kit.ComboRows = .Standard
+    has_headings: bool = true
     selected: str = "a"
     find: str = ""
     log: Vec<str> = []
@@ -75,7 +75,7 @@ impl ui.App<Msg> for State {
             }
             v.spacer("below", .Fill, .Fixed(900.0))
             v.end(move page)
-            let look = kit.ComboMenuStyle { prompt: "Search…", min_w: s.minimum, rows: s.rows }
+            let look = kit.ComboMenuStyle { prompt: "Search…", min_w: s.minimum, has_headings: s.has_headings }
             kit.combo_menu(mut v, "menu", s.box, menu(s), look, p) { move m =>
                 .Box(move m)
             }
@@ -550,9 +550,9 @@ test "a picker can reserve space for checked details within its maximum width" {
     assert r.w == 300.0
 }
 
-test "compact rows separate groups without extra keyboard stops or spoken headings" {
+test "a line separates groups without headings, and is no stop of the keyboard" {
     let d = desk()
-    d.page.rows = .Compact
+    d.page.has_headings = false
     open(mut d)
     d.advance_ms(200)
     let r = d.scene.rect_of(pop()) ?? ui.Rect.zero()
@@ -567,7 +567,7 @@ test "compact rows separate groups without extra keyboard stops or spoken headin
 
 test "the secondary click offers a favorite without selecting the option" {
     let d = desk()
-    d.page.rows = .Compact
+    d.page.has_headings = false
     open(mut d)
     d.advance_ms(200)
     let r = d.scene.rect_of(pop()) ?? ui.Rect.zero()

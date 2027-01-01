@@ -6,8 +6,7 @@
 /// ```blood
 /// let look = kit.ComboButton { label: "Branch" }
 /// kit.combo_button(mut v, "branch", s.branch, list, look, p) { move m => .Branch(move m) }
-/// // Compact rows put checks before the icon and divide sections with hairlines.
-/// let menu = kit.ComboMenuStyle { prompt: "Search branches…", rows: .Compact }
+/// let menu = kit.ComboMenuStyle { prompt: "Search branches…" }
 /// kit.combo_menu(mut v, "branch menu", s.branch, list, menu, p) { move m => .Branch(move m) }
 /// // and in `on`, where `list` is the same `ComboMenu`:
 /// .Branch(m) => if s.branch.on(move m, list, mut cmds) is .Some(pick) { s.current = pick.id }
@@ -19,9 +18,10 @@ pub struct ComboBox { priv list: ComboPanelState = ComboPanelState {}, priv popo
 pub fn ComboBox.new() -> ComboBox { ComboBox {} }
 
 pub struct ComboMenuStyle {
-    pub rows: ComboRows = .Standard
     pub prompt: str
-    pub placement: Placement = Placement {}
+    /// Names the sections over their first rows.
+    pub has_headings: bool = false
+    pub placement: Placement = COMBO_PLACEMENT
     /// Reserve room for secondary text beside a checked option, within the available space.
     pub min_w: f32 = 0.0
     /// The widest the menu gets.
@@ -30,9 +30,9 @@ pub struct ComboMenuStyle {
     pub max_rows: u64 = MAX_COMBO_ROWS
     /// The bar over the window's content.
     pub top_inset: f32 = TOOLBAR_HEIGHT
-    /// The second shadow of a combo box's menu.
-    pub has_second_shadow: bool = true
 }
+/// In the middle of its button, with room for the tip that points at it.
+pub const COMBO_PLACEMENT: Placement = Placement { alignment: .Center, gap: 13.0 }
 
 pub struct ComboButton {
     /// What it is for: its name for VoiceOver, and its title while nothing is selected.
@@ -227,7 +227,9 @@ pub fn combo_menu<Msg: std.Clone>(
         move ComboMsg
     ) -> Msg
 ) {
-    let look = ComboPanel { prompt: o.prompt.clone(), max_w: o.max_w, max_rows: o.max_rows, rows: o.rows }
+    let look = ComboPanel {
+        prompt: o.prompt.clone(), max_w: o.max_w, max_rows: o.max_rows, has_headings: o.has_headings
+    }
     let size = if s.popover.is_open() {
         let wanted = combo_panel_size(mut v, menu.options_on(s.list.page), look, p.metrics)
         wanted.w = std.num.min(o.max_w, std.num.max(o.min_w, wanted.w))
@@ -239,13 +241,13 @@ pub fn combo_menu<Msg: std.Clone>(
     let on = id.child("menu")
     let list = kit.scroll.content_id(on.child("list place").child("list"))
     let pop = PopoverStyle {
-        placement: o.placement, radius: p.menu_radius(), has_second_shadow: o.has_second_shadow, top_inset: o.top_inset
+        placement: o.placement, radius: p.menu_radius(), top_inset: o.top_inset
         focus: field_id(
             on.child("head")
         )
     }
-    let a = popover_frame(mut v, s.popover, pop) { room => fit_combo_panel(size, room, p.metrics) }
-    let g = open_popover(mut v, key, s.popover, a, pop, p, o.rows)
+    let a = popover_frame(mut v, s.popover, pop) { room => fit_combo_panel(size, room) }
+    let g = open_popover(mut v, key, s.popover, a, pop, p, true)
     if a.rect is .Some(r) {
         combo_panel_content(mut v, s.list, menu, look, r.w, r.h, p) { move m => send(.List(move m)) }
     }

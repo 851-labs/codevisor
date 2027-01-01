@@ -11,7 +11,7 @@ enum FieldEntry {
     Kept
     /// What had taken the keyboard closed. The field has the selection from before.
     Back
-    /// Its region got the keyboard. The field has the selection from before, and no ring if that was for a click.
+    /// Its region got the keyboard. The field has the selection from before.
     Region
     /// With the pointer, which then places the caret itself.
     Pressed

@@ -139,13 +139,13 @@ fn recent_sheet(
                 tiles(menu, desktop, w, p, mut v)
             }
         }
-        let button = kit.Button { state: kit.ControlState { is_enabled: enabled } }
+        let button = kit.Button { size: .Large, state: kit.ControlState { is_enabled: enabled } }
         v.row("footer", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
             kit.button(mut v, "browse", "Choose Folder…", button, p, .Browse)
             kit.button(mut v, "clone", "Clone Repository…", button, p, .Clone)
             v.rect("space", ui.Box { w: .Fill })
-            kit.button(mut v, "cancel", "Cancel", kit.Button {}, p, .Cancel)
-            primary(mut v, "Add", enabled && !menu.selected.is_empty(), p, .Submit)
+            kit.button(mut v, "cancel", "Cancel", kit.Button { size: .Large }, p, .Cancel)
+            primary(mut v, "Add", enabled && !menu.selected.is_empty(), p, .Submit, .Large)
         }
     }
 }

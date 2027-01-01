@@ -181,7 +181,7 @@ priv fn open_dialog<Msg>(
     let at = dialog_frame(mut v, o)
     let veil = dialog_scrim(mut v, key, o, at, p)
     let panel = v.open_stack("panel", ui.Box { w: .Fixed(at.w), h: .Hug, style: v.style(dialog_motion(o, p)) })
-    if !(o.header is .Leading) { setup_surface(mut v, p) } else {
+    if !(o.header is .Leading) { sheet_surface(mut v, p) } else {
         // Glass, as a system alert is. Reduce Transparency makes it solid.
         v.glass("glass", ui.GlassLook { lift: 1.0, ..p.glass(p.clamped_radius(DIALOG_RADIUS)) }, .Fill, .Fill)
     }
@@ -284,9 +284,12 @@ priv fn dialog_title<Msg>(mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette) ->
 priv fn dialog_buttons<Msg: std.Clone>(
     mut v: ui.View<Msg>, o: Dialog, p: Palette, says: [Msg]
 ) {
-    let b = Button { size: .Large, min_w: MIN_DIALOG_BUTTON_WIDTH }
+    // The buttons of an alert have a width of their own. Those of a sheet are as wide as their titles.
+    let is_alert = o.header is .Leading
+    let b = Button { size: .Large, min_w: if is_alert { MIN_DIALOG_BUTTON_WIDTH } else { 0.0 } }
     let insets = ui.Insets.all(DIALOG_PADDING)
-    v.row("buttons", ui.Box { h: .Fixed(dialog_footer_height(p)), gap: SPACE_S, pad: insets }) { mut v =>
+    let gap = if is_alert { SPACE_S } else { SPACE_M }
+    v.row("buttons", ui.Box { h: .Fixed(dialog_footer_height(p)), gap, pad: insets }) { mut v =>
         if !o.alternate_title.is_empty() { button(mut v, "other", o.alternate_title, Button { role: o.alternate_role, ..b.clone() }, p, says[1].clone()) }
         v.space()
         if !o.cancel_title.is_empty() { button(mut v, "cancel", o.cancel_title, b, p, says[2].clone()) }

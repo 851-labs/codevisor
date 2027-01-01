@@ -9,7 +9,8 @@ pub const SETUP_WIDTH_BROWSER: f32 = 760.0
 const SETUP_PADDING: f32 = 24.0
 /// Between the header, the body and the buttons.
 priv const SETUP_GAP: f32 = 20.0
-priv const SETUP_RADIUS: f32 = 16.0
+/// The corners of a sheet.
+pub const SHEET_RADIUS: f32 = 16.0
 priv const SETUP_SYMBOL_SIZE: f32 = 30.0
 priv const SETUP_TILE_SIDE: f32 = 52.0
 priv const SETUP_TILE_RADIUS: f32 = 12.0
@@ -29,13 +30,14 @@ priv const SETUP_BODY_INSET: f32 = SPACE_XS
 priv const SETUP_LIGHT: f32 = 0.5
 priv const SETUP_LIGHT_DARK: f32 = 0.09
 
-/// Solid, as the page is, and without a shadow: what is under it is dimmed already.
-fn setup_surface<Msg>(mut v: ui.View<Msg>, p: Palette) {
-    let radius = p.clamped_radius(SETUP_RADIUS)
+/// What every sheet lies on, as the first thing in its stack: solid, as the page is, and without a shadow, because what
+/// is under it is dimmed already.
+pub fn sheet_surface<Msg>(mut v: ui.View<Msg>, p: Palette) {
+    let radius = p.clamped_radius(SHEET_RADIUS)
     let light = if p.dark { SETUP_LIGHT_DARK } else { SETUP_LIGHT }
     // The surface lies a point lower in the same shape, so the light thins out in the corners.
     let shine = ui.Style { bg: .Some(kit.white(light)), radius }
-    v.rect("light", ui.Box { w: .Fill, h: .Fixed(SETUP_RADIUS * 2.0), style: v.style(shine) })
+    v.rect("light", ui.Box { w: .Fill, h: .Fixed(SHEET_RADIUS * 2.0), style: v.style(shine) })
     v.stack("solid", ui.Box { h: .Fill, pad: ui.Insets { top: 1.0 } }) { mut v =>
         let style = ui.Style { bg: .Some(p.content_background), radius }
         v.rect("surface", ui.Box { w: .Fill, h: .Fill, style: v.style(style) })

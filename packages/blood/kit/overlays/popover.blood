@@ -184,7 +184,7 @@ priv fn menu_pointer<Msg>(mut v: ui.View<Msg>, panel: ui.Rect, anchor: ui.Rect, 
 
 fn open_popover<Msg>(
     mut v: ui.View<Msg>, key: str, s: PopoverState, a: PopoverFrame, o: PopoverStyle, p: Palette,
-    rows: ComboRows = .Standard
+    has_pointer: bool = false
 ) -> PopoverGroups {
     // A panel whose control left the view goes at once.
     let lost = s.is_open() && a.rect is .None
@@ -194,7 +194,7 @@ fn open_popover<Msg>(
         key, ui.Box { h: .Fill, style: v.style(ui.Style { snap_children: lost || p.reduce_motion, ..under }) }
     )
     let .Some(r) = a.rect else { return PopoverGroups { holder: move holder, inner: .None } }
-    if rows is .Compact && a.place is .Some(anchor) {
+    if has_pointer && a.place is .Some(anchor) {
         menu_pointer(mut v, r, anchor.rect, p)
     }
     let side = v.open_col(

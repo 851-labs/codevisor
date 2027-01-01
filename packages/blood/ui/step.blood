@@ -626,8 +626,8 @@ pub fn Scene.a11y_count<Msg>(w: ui.Scene<Msg>) -> u64 {
     w.a11y.curr.nodes.len()
 }
 
-/// True when logical focus should render visible focus chrome (keyboard or programmatic
-/// focus, or a pointer-focused enabled editable field).
+/// True when logical focus should render visible focus chrome (focus by a key, or by the app after a key,
+/// or a pointer-focused enabled editable field).
 @budget(max_heap_allocs: 0)
 pub fn Scene.focus_visible<Msg>(w: ui.Scene<Msg>) -> bool {
     if w.staged { ui.engine.focus_is_visible(w.draft.decl, w.eph) }

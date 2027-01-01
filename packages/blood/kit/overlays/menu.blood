@@ -10,7 +10,7 @@ const MENU_SYMBOL_SPACE: f32 = 25.0
 const MENU_CHECK_SPACE: f32 = 23.0
 /// A line of small words: a heading, or the detail behind a title.
 priv const SMALL_LINE_HEIGHT: f32 = 13.0
-priv const MENU_FIELD_HEIGHT: f32 = 28.0
+const MENU_FIELD_HEIGHT: f32 = 28.0
 /// How tall the line of text in it is.
 priv const FIELD_LINE: f32 = 16.0
 /// The field's part of the panel. The glass is round enough that both share a center in the corners.
@@ -97,13 +97,20 @@ fn menu_key_bindings<Msg: std.Clone>(
     v.on_key(.Escape, ui.Mods {}, move leave)
 }
 
+/// A command of the palette has its keys at the end. A value to choose has its check at the front, and its detail right
+/// after the title.
+@derive(Copy, Eq) enum MenuRowKind { Command, Choice { has_icons: bool } }
+/// Where the icons of values begin, and what an icon takes.
+const COMBO_CHECK_SPACE: f32 = 36.0
+const COMBO_ICON_SPACE: f32 = 24.0
+/// Between a title and its detail.
+const DETAIL_GAP: f32 = 6.0
+
 /// One row of a menu.
 struct MenuRow {
-    rows: ComboRows = .Standard
+    kind: MenuRowKind = .Command
     title: str
     symbol: Symbol = .None
-    /// The symbol is as dark as the title.
-    has_strong_symbol: bool = false
     /// Another color for it.
     symbol_color: Option<ui.Color> = .None
     /// Small, at the trailing edge.
@@ -136,8 +143,10 @@ fn menu_row<Msg: std.Clone>(
     let flush = r.is_last && !r.is_heading
     if is_highlighted {
         let low: f32 = if flush { MENU_FIELD_HEIGHT / 2.0 } else { p.metrics.radii.row }
+        let is_choice = r.kind is .Choice { .. }
+        let inset: f32 = if is_choice { COMBO_INSET } else { MENU_INSET }
         decoration(
-            mut v, "fill", ui.Rect.new(MENU_INSET, 0.0, w - 2.0 * MENU_INSET, if flush { r.h } else { r.h - 1.0 }),
+            mut v, "fill", ui.Rect.new(inset, 0.0, w - 2.0 * inset, if flush || is_choice { r.h } else { r.h - 1.0 }),
             ui.Style {
                 radii: .Some(ui.CornerRadii.new(p.metrics.radii.row, p.metrics.radii.row, low, low)), squircle: !flush,
                 bg: .Some(p.accent)
@@ -180,33 +189,56 @@ priv fn menu_row_content<Msg>(mut v: ui.View<Msg>, r: MenuRow, w: f32, is_highli
         )
         return
     }
-    let mid = if r.is_last { r.h / 2.0 } else { (r.h - 1.0) / 2.0 }
+    let choice = r.kind is .Choice { .. }
+    let mid = if r.is_last || choice { r.h / 2.0 } else { (r.h - 1.0) / 2.0 }
     // As AppKit does, a symbol goes on whole points.
     let level = std.f32.round(mid)
-    let x = if r.rows is .Compact { 35.0 } else { MENU_ROW_INSET }
+    let x = if choice { COMBO_CHECK_SPACE } else { MENU_ROW_INSET }
     if !r.symbol.is_none() {
-        decoration(mut v, "symbol", ui.Rect.new(x - 1.0, level - 10.0, 20.0, 20.0), ui.Style {}) { mut v =>
-            let ink = if is_highlighted { mark } else {
-                r.symbol_color ?? if r.has_strong_symbol && r.rows is .Standard { p.label } else { mark }
-            }
+        let at = if choice { x + 8.0 } else { x + 9.0 }
+        decoration(mut v, "symbol", ui.Rect.new(at - 10.0, level - 10.0, 20.0, 20.0), ui.Style {}) { mut v =>
+            let ink = if is_highlighted { mark } else { r.symbol_color ?? mark }
             if r.symbol.has_colors() {
                 draw_icon(mut v, "image", r.symbol, IconStyle { x: 10.0, color: ink, is_monochrome: is_highlighted }, p)
             } else { v.system_symbol("image", r.symbol.name(), 20.0, 13.0, 0, .Color { color: ink }) }
         }
     }
-    let start = if r.symbol.is_none() { x } else { x + MENU_SYMBOL_SPACE }
-    let end = w - MENU_ROW_INSET
-    if r.is_checked {
-        let at = if r.rows is .Compact { 13.0 } else { end - 16.0 }
-        decoration(mut v, "check", ui.Rect.new(at, level - 8.0, 16.0, 16.0), ui.Style {}) { mut v =>
-            v.system_symbol("image", Symbol.Checkmark.name(), 16.0, 12.0, 0, .Color { color: mark })
-        }
-        if r.rows is .Standard { end -= MENU_CHECK_SPACE }
+    let start = match r.kind {
+        .Choice { has_icons } => x + if has_icons { COMBO_ICON_SPACE } else { 0.0 }
+        .Command => (if r.symbol.is_none() { x } else { x + MENU_SYMBOL_SPACE }) + TEXT_FIELD_INSET
     }
+    let end = w - MENU_ROW_INSET
     let font = p.font(.Body)
-    let whole = v.measure_text(r.title, font) + TEXT_FIELD_INSET * 2.0
     // AppKit puts a line of text on whole points.
     let top = std.f32.round(mid - 8.0)
+    if choice {
+        if r.is_checked {
+            decoration(mut v, "check", ui.Rect.new(15.0, level - 8.0, 16.0, 16.0), ui.Style {}) { mut v =>
+                v.system_symbol("image", Symbol.Checkmark.name(), 16.0, 12.0, ui.SYMBOL_SEMIBOLD, .Color { color: ink })
+            }
+        }
+        let room = std.num.max(end - start, 0.0)
+        let detail = if r.detail.is_empty() { 0.0 } else { std.f32.ceil(v.measure_text(r.detail, font)) }
+        // A detail is cut before a title that fits without it.
+        let whole = std.f32.ceil(v.measure_text(r.title, font))
+        let beside = if detail > 0.0 { detail + DETAIL_GAP } else { 0.0 }
+        let for_title = std.num.max(room - beside, std.num.min(whole, room))
+        let title = truncate(mut v, r.title, font, for_title, if r.truncates_middle { .Middle } else { .Tail })
+        place_decorative_text(mut v, "title", title, ui.Rect.new(start, top, for_title, 16.0), font, ink)
+        let after = start + std.num.min(whole, for_title) + DETAIL_GAP
+        if detail > 0.0 && end - after > 24.0 {
+            let words = truncate(mut v, r.detail, font, end - after, .Tail)
+            place_decorative_text(mut v, "detail", words, ui.Rect.new(after, top, end - after, 16.0), font, quiet)
+        }
+        return
+    }
+    if r.is_checked {
+        decoration(mut v, "check", ui.Rect.new(end - 16.0, level - 8.0, 16.0, 16.0), ui.Style {}) { mut v =>
+            v.system_symbol("image", Symbol.Checkmark.name(), 16.0, 12.0, 0, .Color { color: mark })
+        }
+        end -= MENU_CHECK_SPACE
+    }
+    let whole = v.measure_text(r.title, font) + TEXT_FIELD_INSET
     if !r.detail.is_empty() && !(r.is_checked && whole > end - start) {
         let text = v.measure_text(r.detail, small)
         let dw = std.num.min(std.f32.ceil(text) + TEXT_FIELD_INSET * 2.0, (end - start) * 0.55)
@@ -215,9 +247,9 @@ priv fn menu_row_content<Msg>(mut v: ui.View<Msg>, r: MenuRow, w: f32, is_highli
         place_decorative_text(mut v, "detail", r.detail, at, small, quiet)
         end -= dw + 7.0
     }
-    let room = std.num.max(end - start - TEXT_FIELD_INSET * 2.0, 0.0)
+    let room = std.num.max(end - start - TEXT_FIELD_INSET, 0.0)
     let title = truncate(mut v, r.title, font, room, if r.truncates_middle { .Middle } else { .Tail })
-    place_decorative_text(mut v, "title", title, ui.Rect.new(start + TEXT_FIELD_INSET, top, room, 16.0), font, ink)
+    place_decorative_text(mut v, "title", title, ui.Rect.new(start, top, room, 16.0), font, ink)
 }
 
 /// `at` moved by `by` in a list of `n` that goes round.
