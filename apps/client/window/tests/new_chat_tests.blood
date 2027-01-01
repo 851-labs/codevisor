@@ -141,7 +141,7 @@ test "the first prompt carries the complete uploaded reference to its chat" {
             if d.page.state.shown is .Workspace(_) { break }
         }
         let expected = client.chats.Attachment {
-            file_id: "file-1", name: "diagram.png", mime_type: "application/octet-stream", size_bytes: 12, kind: .File
+            file_id: "file-1/diagram.png", name: "diagram.png", mime_type: "application/octet-stream", size_bytes: 12, kind: .File
         }
         let events = client.chats.Chats.take_events()
         assert events.any({ e => e.changes.any({ change =>

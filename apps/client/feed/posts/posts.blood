@@ -20,9 +20,17 @@ pub fn Person.key(p: Person) -> str {
 
 /// A picture or a video of a post. `size` is unknown for what older servers took in.
 @derive(Eq, Show) pub struct Media {
-    pub file: str, pub name: str, pub kind: MediaKind, pub bytes: u64, pub size: MediaSize
+    pub file: FileAt, pub name: str, pub kind: MediaKind, pub bytes: u64, pub size: MediaSize
 }
-@derive(Copy, Eq, Show) pub enum MediaKind { Picture, Video }
+@derive(Eq, Show) pub enum FileAt {
+    /// With the machines, by the id that one gave it.
+    Machines(str)
+    /// Only on this computer so far, by its path.
+    Here(str)
+}
+/// Tells files apart, for no path looks like an id.
+pub fn FileAt.key(f: FileAt) -> view str { match f { .Machines(id) => id, .Here(path) => path } }
+@derive(Copy, Eq, Show, std.Json) pub enum MediaKind { Picture, Video }
 @derive(Copy, Eq, Show) pub enum MediaSize { Unknown, Pixels { w: u32, h: u32 } }
 
 /// A stretch of the text, in bytes, that leads somewhere.

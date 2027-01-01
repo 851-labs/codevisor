@@ -10,7 +10,12 @@ priv const SMALL_SIDE: u64 = 480
 /// A picture on this computer, by the name that `ui.Picture` has for it.
 @derive(Eq, Show) pub struct Drawn { pub source: str, pub width: u64, pub height: u64 }
 /// What is here of a picture. The small one shows until the sharp one is drawn.
-enum Here { Small(Drawn), Sharp { small: Drawn, full: Drawn } }
+enum Here {
+    Small(Drawn)
+    Sharp { small: Drawn, full: Drawn }
+    /// It was posted from this computer, and the file is still where it was.
+    Own(Drawn)
+}
 /// What somebody waits for, or couldn't have. It is over when the post doesn't show any more.
 @derive(Copy, Eq) enum Wish {
     Coming(core.RequestId)
@@ -24,16 +29,16 @@ priv fn Wish.request(w: Wish) -> Option<core.RequestId> {
     match w { .Coming(id) | .Late(id) | .Again(id) => .Some(id), .Failed => .None }
 }
 
-/// By the id of the file.
+/// By the keys of the files.
 pub struct Images { priv here: std.BTreeMap<str, Here> = std.BTreeMap.new(), priv wishes: Vec<(str, Wish)> = [] }
 pub fn Images.new() -> Images { Images {} }
 
 /// What can be drawn in the place of a file: the small picture, and the sharp one once it is here.
 pub fn Images.small(s: Images, file: str) -> Option<view Drawn> {
-    match s.here.get_view(file) ?? return .None { .Small(one) | .Sharp { small: one, .. } => .Some(one) }
+    match s.here.get_view(file) ?? return .None { .Small(one) | .Sharp { small: one, .. } | .Own(one) => .Some(one) }
 }
 pub fn Images.sharp(s: Images, file: str) -> Option<view Drawn> {
-    match s.here.get_view(file) ?? return .None { .Sharp { full, .. } => .Some(full), .Small(_) => .None }
+    match s.here.get_view(file) ?? return .None { .Sharp { full, .. } => .Some(full), .Small(_) | .Own(_) => .None }
 }
 /// Why there is none to see, in words that follow a name.
 pub fn Images.status(s: Images, file: str) -> view str from {} {
@@ -44,7 +49,7 @@ pub fn Images.status(s: Images, file: str) -> view str from {} {
 }
 /// The shape of it. Older servers don't say it, so it is known with the small picture.
 pub fn Images.size(s: Images, m: client.feed.posts.Media) -> client.feed.posts.MediaSize {
-    if m.size is .Unknown && s.small(m.file) is .Some(one) && one.width > 0 && one.height > 0 {
+    if m.size is .Unknown && s.small(m.file.key()) is .Some(one) && one.width > 0 && one.height > 0 {
         return .Pixels { w: one.width.to_u32(), h: one.height.to_u32() }
     }
     m.size
@@ -56,14 +61,25 @@ priv fn Images.wish(s: Images, file: str) -> Option<Wish> {
 }
 /// What to ask for next for a file that shows, if anything.
 pub fn Images.wanted(s: Images, m: client.feed.posts.Media) -> Option<client.media.Size> {
-    if s.wish(m.file) is .Some(_) { return .None }
-    match s.here.get_view(m.file) ?? return .Some(.Small) {
+    if s.wish(m.file.key()) is .Some(_) { return .None }
+    let is_own = m.file is .Here(_)
+    // Nothing smaller has to come first from this computer. A video has no other picture than its first frame.
+    let first: client.media.Size = if is_own && m.kind is .Picture { .Full } else { .Small }
+    match s.here.get_view(m.file.key()) ?? return .Some(first) {
         .Small(one) => {
             let is_whole = one.width < SMALL_SIDE && one.height < SMALL_SIDE
-            if m.kind is .Picture && !is_whole { .Some(.Full) } else { .None }
+            if m.kind is .Picture && !is_whole && !is_own { .Some(.Full) } else { .None }
         }
         .Sharp { .. } => .None
+        // The file can go away, and then the one of the machine shows.
+        .Own(_) => if m.kind is .Picture { .Some(.Full) } else { .None }
     }
+}
+/// A machine calls a picture from this computer `file` now, so what shows already is that one too.
+pub fn Images.share(mut s: Images, path: str, file: str) {
+    if s.here.contains(file) { return }
+    let .Some(one) = s.small(path) else { return }
+    s.here.insert(file.clone(), .Own(one.to_owned()))
 }
 pub fn Images.coming(s: Images) -> u64 { s.wishes.count { one => one.1 is .Coming(_) } }
 /// The files to stop waiting for: what doesn't show any more, and what is to be asked for again.
@@ -98,9 +114,10 @@ pub fn Images.take(mut s: Images, move e: client.media.Event) {
         .Failed(_) => s.wishes[i].1 = .Failed
         .Ready(copy) => {
             let one = Drawn { source: "file:${copy.path}", width: copy.width, height: copy.height }
-            let next: Here = if move s.here.remove(file) is .Some(.Small(small)) {
-                .Sharp { small: move small, full: move one }
-            } else { .Small(move one) }
+            let next: Here = match move s.here.remove(file) {
+                .Some(.Small(small)) | .Some(.Own(small)) => .Sharp { small: move small, full: move one }
+                .Some(.Sharp { .. }) | .None => .Small(move one)
+            }
             s.here.insert(file.clone(), move next)
             s.leave(file)
         }
@@ -108,7 +125,7 @@ pub fn Images.take(mut s: Images, move e: client.media.Event) {
 }
 
 priv fn media(kind: client.feed.posts.MediaKind) -> client.feed.posts.Media {
-    client.feed.posts.Media { file: "f", name: "a", kind, bytes: 1, size: .Unknown }
+    client.feed.posts.Media { file: .Machines("f"), name: "a", kind, bytes: 1, size: .Unknown }
 }
 priv fn ready(id: u64, path: str, side: u64) -> client.media.Event {
     let copy = client.media.CopyOnDisk { path: path.clone(), width: side, height: side / 2 }
@@ -150,4 +167,21 @@ test "what couldn't be had is asked for again when a machine is back or the post
     s.leave("f")
     s.take(ready(2, "late", 64))
     assert s.small("f") is .None && s.wanted(one) == .Some(.Small)
+}
+test "what was posted from this computer shows until the machine gives its own" {
+    let s = Images.new()
+    let here = client.feed.posts.Media { file: .Here("/a.png"), ..media(.Picture) }
+    assert s.wanted(here) == .Some(.Full)
+    assert s.wanted(client.feed.posts.Media { kind: .Video, ..here.clone() }) == .Some(.Small)
+    s.asked("/a.png", core.RequestId.new(1))
+    s.take(ready(1, "/a.png", 2000))
+    assert s.wanted(here) is .None && s.size(here) == .Pixels { w: 2000, h: 1000 }
+    s.share("/a.png", "f")
+    s.share("/gone.png", "g")
+    assert s.small("f") is .Some(one) && one.source == "file:/a.png" && s.small("g") is .None
+    assert s.wanted(media(.Picture)) == .Some(.Full) && s.wanted(media(.Video)) is .None
+    s.asked("f", core.RequestId.new(2))
+    s.take(ready(2, "copy", 2000))
+    assert s.sharp("f") is .Some(full) && full.source == "file:copy"
+    assert s.small("f") is .Some(small) && small.source == "file:/a.png"
 }

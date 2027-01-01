@@ -51,7 +51,7 @@ fn State.status_of(s: State, id: str, now: u64) -> post.Status {
     let is_late = now.saturating_sub(since) >= LATE_MS.to_u64() * 1_000_000
     match delivery {
         .Failed(why) => .Failed(why.clone())
-        .Waiting => if is_late { .Waiting } else { .Delivered }
+        .Waiting => if !is_late { .Delivered } else if s.outbox.is_moving(id) { .Sending } else { .Waiting }
         .Sending(_) => if is_late { .Sending } else { .Delivered }
     }
 }
@@ -67,10 +67,10 @@ fn State.publish(mut s: State, move w: compose.Written, mut cmds: ui.Cmds<Msg>) 
     let id = s.new_id.take() ?? return
     let post = posts.Post {
         id: id.clone(), root: root ?? id.clone(), answers, machine, author: posts.Person.you(), text: w.text.clone()
-        links: posts.find_links(w.text, w.mentions), at_ms: s.now_ms(now)
+        links: posts.find_links(w.text, w.mentions), media: [f.media() for f in w.files], at_ms: s.now_ms(now)
     }
     s.timeline.expect(post)
-    s.outbox.add(post, w.mentions, now)
+    s.outbox.add(post, w.mentions, w.files.clone(), now)
     cmds.after(std.time.millis(LATE_MS + 1), .StillSending)
     s.compose.finish(mut cmds)
     // A reply shows under what it answers, where the person is already.
@@ -105,13 +105,29 @@ priv fn State.edit_unsent(mut s: State, id: str, mut cmds: ui.Cmds<Msg>) {
         .Reply((s.timeline.post(other) ?? return).to_owned())
     } else { .Everybody }
     let near = s.people_in(one.post.root)
-    let written = compose.Written { to: move to, text: one.post.text.clone(), mentions: one.mentions.clone() }
+    let written = compose.Written {
+        to: move to, text: one.post.text.clone(), mentions: one.mentions.clone(), files: one.files.clone()
+    }
     if !s.compose.take_back(move written, move near) {
         return s.complain("Something else is being written there", "Post it or clear it first.")
     }
     let _ = s.outbox.take_back(id)
     s.timeline.withdraw(id)
     s.arrange(cmds.now())
+}
+/// How large a file can be for the machine that takes what is being written, if it said so.
+fn State.upload_limit(s: State) -> Option<u64> {
+    let machine = s.machine_for(s.compose.answers()) ?? return .None
+    for (id, most) in s.upload_limits { if id == machine { return .Some(most) } }
+    .None
+}
+/// A machine is about to say what it calls the files of a post from here. The pictures that show stay.
+fn State.share_pictures(mut s: State, post: str) {
+    for f in s.outbox.files(post) { if f.upload is .There { file, .. } { s.images.share(f.path, file) } }
+}
+/// Whether an upload is for something that is written here. Chats send files too.
+pub fn State.expects_file(s: State, e: client.uploads.Event) -> bool {
+    s.compose.expects_file(e) || s.outbox.expects_file(e)
 }
 /// Lets go of posts that a machine has, and of replies to what was deleted.
 fn State.settle_outbox(mut s: State) {

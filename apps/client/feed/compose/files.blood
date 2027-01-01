@@ -1,0 +1,211 @@
+/// The pictures and videos in the sheet: what can be one, where they come from, and how far each is.
+namespace client.feed.compose
+
+pub enum FileMsg {
+    /// Somebody wants to choose some, and did.
+    Choose, Chosen
+    /// They were pasted or dropped.
+    Add(Vec<ui.Parcel>)
+    /// Where a pasted picture can be saved, which is called `held` until then.
+    Saved { held: str, path: Option<str> }
+    /// A machine was asked to take them. Some time later that is worth saying.
+    Sent(Vec<client.feed.attached.Start>), Late
+    Retry(str), Remove(str)
+}
+struct Pasted { place: str, parcel: ui.Parcel }
+fn pasted_at(all: Vec<Pasted>, place: str) -> u64 { all.count { one => one.place == place } }
+
+priv const TYPES: [str; 15] = [
+    "png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "avif", "tiff", "tif", "bmp", "mp4", "m4v", "mov", "webm"
+]
+priv const FULL: str = "A post can have up to ${client.feed.attached.MOST} images and videos."
+/// Most files are with a machine before anybody could read that they are on their way.
+const LATE_MS: u64 = 500
+
+/// The files in the sheet that is open, for the pictures of them.
+pub fn State.files(s: State) -> Vec<client.feed.attached.File> {
+    if s.sheet is .Some(sheet) { sheet.draft.files.clone() } else { [] }
+}
+pub fn State.expects_file(s: State, e: client.uploads.Event) -> bool {
+    if s.sheet is .Some(sheet) && client.feed.attached.expects(sheet.draft.files, e) { return true }
+    s.drafts.keys_cloned().any { place =>
+        s.drafts.get_view(place) is .Some(d) && client.feed.attached.expects(d.files, e)
+    }
+}
+/// A machine has a file, or couldn't take it. That counts for a sheet that was closed since too.
+pub fn State.take_file(mut s: State, e: client.uploads.Event) {
+    for place in s.places() {
+        let has_it = s.change_files(place) { mut files => client.feed.attached.take(mut files, e) }
+        if has_it { s.mark_changed(place) }
+    }
+}
+/// A machine can be reached again, so what couldn't be sent there is worth another try.
+pub fn State.retry_files(mut s: State) {
+    for place in s.places() {
+        let _ = s.change_files(place) { mut files => client.feed.attached.retry_lost(mut files); true }
+    }
+}
+priv fn State.places(s: State) -> Vec<str> {
+    let out = s.drafts.keys_cloned()
+    if s.sheet is .Some(sheet) { out.push(sheet.to.place()) }
+    out
+}
+/// The files of the draft for a place, whether its sheet is open or not.
+priv fn State.change_files(
+    mut s: State, place: str, change: (mut Vec<client.feed.attached.File>) -> bool
+) -> bool {
+    if move s.sheet.take() is .Some(sheet) {
+        let is_it = sheet.to.place() == place
+        let out = is_it && change(mut sheet.draft.files)
+        s.sheet = .Some(move sheet)
+        if is_it { return out }
+    }
+    let .Some(draft) = move s.drafts.remove(place) else { return false }
+    let out = change(mut draft.files)
+    let _ = s.drafts.insert(place.clone(), move draft)
+    out
+}
+
+fn State.on_files(mut s: State, move m: FileMsg, limit: Option<u64>, mut cmds: ui.Cmds<Msg>) {
+    match move m {
+        .Choose => {
+            let panel = ui.FilePanel {
+                message: "Add images and videos to your post", prompt: "Add", types: [t.clone() for t in TYPES], many: true
+            }
+            cmds.open_parcels(panel, .Files(.Chosen))
+        }
+        .Chosen => s.add([item.clone() for item in cmds.parcels()], limit, mut cmds)
+        .Add(items) => s.add(move items, limit, mut cmds)
+        .Saved { held, path } => s.save_pasted(held, path, mut cmds)
+        .Sent(starts) => {
+            let now = cmds.now()
+            for place in s.places() {
+                let _ = s.change_files(place) { mut files => client.feed.attached.begin(mut files, starts, now); true }
+            }
+            cmds.after(std.time.millis(LATE_MS.to_i64() + 1), .Files(.Late))
+        }
+        .Late => {}
+        .Retry(path) => {
+            let place = s.open_place() ?? return
+            let _ = s.change_files(place) { mut files =>
+                for f in mut files { if f.path == path && f.upload is .Failed { .. } { f.upload = .Wanted } }
+                true
+            }
+            s.say(.None)
+        }
+        .Remove(path) => {
+            let place = s.open_place() ?? return
+            let _ = s.change_files(place) { mut files => files.retain { f => f.path != path }; true }
+            s.mark_changed(place)
+            s.say(.None)
+            if s.sheet is .Some(sheet) { sheet.take_keyboard(mut cmds) }
+        }
+    }
+}
+priv fn State.open_place(s: State) -> Option<str> {
+    if s.sheet is .Some(sheet) { .Some(sheet.to.place()) } else { .None }
+}
+/// In the sheet, until something changes there.
+priv fn State.say(mut s: State, why: Option<str>) {
+    let .Some(sheet) = move s.sheet.take() else { return }
+    sheet.refusal = why.clone()
+    s.sheet = .Some(move sheet)
+}
+
+/// Takes those that can be in a post, and says why another can't.
+priv fn State.add(mut s: State, move items: Vec<ui.Parcel>, limit: Option<u64>, mut cmds: ui.Cmds<Msg>) {
+    let .Some(place) = s.open_place() else {
+        for item in items { cmds.release_parcel(item.source) }
+        return
+    }
+    let problem: Option<str> = .None
+    for item in move items {
+        if item.kind is .Words { continue }
+        let kind = match kind_of(item, limit) {
+            .Ok(kind) => kind
+            .Err(unfit) => {
+                problem = .Some(unfit.message())
+                cmds.release_parcel(item.source)
+                continue
+            }
+        }
+        let path = if item.source.starts_with("file:") { item.source[5..].clone() } else { "" }
+        let files = s.files()
+        // The same one again is no mistake to talk about: it is there already.
+        if !path.is_empty() && files.any({ f => f.path == path }) { continue }
+        if files.len() + pasted_at(s.pasted, place) >= client.feed.attached.MOST {
+            problem = .Some(FULL.clone())
+            cmds.release_parcel(item.source)
+            continue
+        }
+        if path.is_empty() {
+            s.pasted.push(Pasted { place: place.clone(), parcel: move item })
+            continue
+        }
+        let file = file_at(path, item, kind)
+        let _ = s.change_files(place) { mut files => files.push(file.clone()); true }
+        s.mark_changed(place)
+    }
+    s.say(problem)
+    if s.sheet is .Some(sheet) {
+        sheet.take_keyboard(mut cmds)
+        if sheet.stage is .Shown { end, .. } { cmds.scroll(end, .Reveal, true) }
+    }
+}
+priv fn file_at(path: str, item: ui.Parcel, kind: client.feed.posts.MediaKind) -> client.feed.attached.File {
+    client.feed.attached.File {
+        path: path.clone(), name: if item.name.is_empty() { "Image.png" } else { item.name.clone() }, kind
+        bytes: item.bytes
+        size: if item.width > 0 && item.height > 0 { .Pixels { w: item.width, h: item.height } } else { .Unknown }
+    }
+}
+/// Why something can't be in a post.
+priv enum Unfit {
+    NoMedia
+    Unreadable(str)
+    /// It is in another app, which doesn't give it as a file.
+    NoFile(str)
+    /// For this computer, or for the machine, which takes so many bytes.
+    TooLarge(str, Option<u64>)
+}
+priv fn Unfit.message(u: Unfit) -> str {
+    match u {
+        .NoMedia => "Only images and videos can be added to a post."
+        .Unreadable(name) => "$name couldn’t be read."
+        .NoFile(name) => "$name can’t be taken from there. Save it as a file first."
+        .TooLarge(name, .None) => "$name is too large to upload."
+        .TooLarge(name, .Some(most)) => {
+            let size = std.num.max(most / (1024 * 1024), 1)
+            "$name is too large to upload. Choose a file smaller than $size MB."
+        }
+    }
+}
+/// What it is in a post.
+priv fn kind_of(item: ui.Parcel, limit: Option<u64>) -> Result<client.feed.posts.MediaKind, Unfit> {
+    if item.kind is .Folder { return .Err(.NoMedia) }
+    let kind: client.feed.posts.MediaKind = if item.kind is .Image { .Picture } else {
+        match client.media.kind(item.name, "") {
+            .Picture => .Picture, .Video => .Video
+            .Audio | .Pdf | .Model | .Markdown | .Html | .Other => return .Err(.NoMedia)
+        }
+    }
+    let name = if item.name.is_empty() { "The image" } else { "“${item.name}”" }
+    if item.state is .TooLarge { return .Err(.TooLarge(name, .None)) }
+    if !(item.state is .Ready) { return .Err(.Unreadable(name)) }
+    if item.source.is_empty() { return .Err(.NoFile(name)) }
+    if limit is .Some(most) && item.bytes > most { return .Err(.TooLarge(name, .Some(most))) }
+    .Ok(kind)
+}
+/// It gets a file of its own, so that it is still there after the next start.
+priv fn State.save_pasted(mut s: State, held: str, path: Option<str>, mut cmds: ui.Cmds<Msg>) {
+    let i = s.pasted.find_index({ one => one.parcel.source == held }) ?? return
+    let .Some(one) = move s.pasted.try_remove(i) else { return }
+    if path is .Some(to) {
+        cmds.save_parcel(held, to)
+        let name = if one.parcel.name.ends_with(".png") { one.parcel.name.clone() } else { "Image.png" }
+        let file = file_at(to, ui.Parcel { name, ..one.parcel }, .Picture)
+        let _ = s.change_files(one.place) { mut files => files.push(file.clone()); true }
+        s.mark_changed(one.place)
+    } else { s.say(.Some("There is no place on this computer to keep the image.")) }
+    cmds.release_parcel(held)
+}

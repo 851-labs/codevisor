@@ -70,7 +70,7 @@ fn PostLayout.draw_media<M: std.Clone>(
                     v.rect("edge", ui.Box { w: .Fill, h: .Fill, style: v.style(edge) })
                 }
                 v.on_click(send(.OpenMedia(i)))
-                v.describe_name("${m.name}${s.images.status(m.file)}")
+                v.describe_name("${m.name}${s.images.status(m.file.key())}")
                 v.skip_tab()
                 v.keep_focus()
             }
@@ -78,11 +78,11 @@ fn PostLayout.draw_media<M: std.Clone>(
     }
 }
 /// The picture in the open container, or what stands for it until it is here.
-priv fn draw_picture<M>(
+pub fn draw_picture<M>(
     mut v: ui.View<M>, m: client.feed.posts.Media, images: client.feed.images.Images, w: f32, h: f32, p: kit.Palette
 ) {
-    if images.small(m.file) is .Some(small) {
-        let picture = if images.sharp(m.file) is .Some(full) {
+    if images.small(m.file.key()) is .Some(small) {
+        let picture = if images.sharp(m.file.key()) is .Some(full) {
             ui.Picture { name: full.source.clone(), until: small.source.clone() }
         } else { ui.Picture { name: small.source.clone() } }
         let size = kit.images.cover(small.width, small.height, ui.Size { w, h })
@@ -110,7 +110,7 @@ priv fn draw_picture<M>(
 }
 
 priv fn one(size: client.feed.posts.MediaSize) -> client.feed.posts.Media {
-    client.feed.posts.Media { file: "f", name: "a.png", kind: .Picture, bytes: 1, size }
+    client.feed.posts.Media { file: .Machines("f"), name: "a.png", kind: .Picture, bytes: 1, size }
 }
 test "pictures keep their shape and fill the width together" {
     let none = client.feed.images.Images.new()

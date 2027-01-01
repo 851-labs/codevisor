@@ -5,6 +5,8 @@ namespace client.feed.outbox
 pub struct Outgoing {
     pub post: client.feed.posts.Post
     pub mentions: Vec<client.feed.posts.Person>
+    /// They have to be on the machine before the post.
+    pub files: Vec<client.feed.attached.File> = []
     pub delivery: Delivery = .Waiting
     /// When somebody sent it, or tried again.
     priv since: u64 = 0
@@ -22,8 +24,13 @@ pub struct Outbox {
 }
 pub fn Outbox.new() -> Outbox { Outbox {} }
 
-pub fn Outbox.add(mut b: Outbox, post: client.feed.posts.Post, mentions: Vec<client.feed.posts.Person>, now: u64) {
-    b.all.push(Outgoing { post: post.clone(), mentions: mentions.clone(), since: now })
+pub fn Outbox.add(
+    mut b: Outbox, post: client.feed.posts.Post, mentions: Vec<client.feed.posts.Person>
+    move files: Vec<client.feed.attached.File>, now: u64
+) {
+    // Somebody who posts means all of it, also what couldn't be sent before.
+    client.feed.attached.retry(mut files)
+    b.all.push(Outgoing { post: post.clone(), mentions: mentions.clone(), files: move files, since: now })
     b.changed.push(post.id.clone())
 }
 /// How far a post is and since when, or nothing when it isn't one of these.
@@ -32,13 +39,50 @@ pub fn Outbox.progress(b: Outbox, id: str) -> Option<(Delivery, u64)> {
     .None
 }
 pub fn Outbox.has(b: Outbox, id: str) -> bool { b.all.any { one => one.post.id == id } }
+/// Whether a machine gets it or its files now.
+pub fn Outbox.is_moving(b: Outbox, id: str) -> bool {
+    b.all.any { one =>
+        one.post.id == id && (one.delivery is .Sending(_) || one.files.any { f => f.upload is .Sending { .. } })
+    }
+}
 /// One that no machine was asked to take, or that failed.
 pub fn Outbox.resting(b: Outbox, id: str) -> Option<view Outgoing> {
     let i = b.all.find_index({ one => one.post.id == id && !(one.delivery is .Sending(_)) }) ?? return .None
     .Some(b.all[i])
 }
+/// What goes with a post from here.
+pub fn Outbox.files(b: Outbox, id: str) -> Vec<client.feed.attached.File> {
+    for one in b.all { if one.post.id == id { return one.files.clone() } }
+    []
+}
 pub fn Outbox.all(b: Outbox) -> view Vec<Outgoing> { b.all }
 
+/// Sends the files of each ahead to the machine that `route` gives for it. `files_sent` takes in what this gives.
+pub fn Outbox.ask_files(b: Outbox, route: client.feed.posts.Post -> Option<client.workspaces.MachineId>) -> Vec<
+    client.feed.attached.Start
+> needs { client.uploads.Uploads } {
+    let out: Vec<client.feed.attached.Start> = []
+    for one in b.all {
+        if !(one.delivery is .Waiting) || one.files.is_empty() { continue }
+        let .Some(machine) = route(one.post) else { continue }
+        out.append_move(client.feed.attached.send(one.files, machine))
+    }
+    out
+}
+pub fn Outbox.files_sent(mut b: Outbox, all: Vec<client.feed.attached.Start>, now: u64) {
+    for one in mut b.all { client.feed.attached.begin(mut one.files, all, now) }
+}
+pub fn Outbox.expects_file(b: Outbox, e: client.uploads.Event) -> bool {
+    b.all.any { one => client.feed.attached.expects(one.files, e) }
+}
+/// A machine has a file, or couldn't take it. Then its post can't go there either.
+pub fn Outbox.take_file(mut b: Outbox, e: client.uploads.Event) {
+    for one in mut b.all {
+        if !client.feed.attached.take(mut one.files, e) { continue }
+        if client.feed.attached.problem(one.files) is .Some(why) { one.delivery = .Failed(why) }
+        b.changed.push(one.post.id.clone())
+    }
+}
 /// Sends each to the machine that `route` gives for it. `sent` takes in what this gives.
 pub fn Outbox.ask(b: Outbox, route: client.feed.posts.Post -> Option<client.workspaces.MachineId>) -> Vec<(
     str, core.RequestId
@@ -47,9 +91,10 @@ pub fn Outbox.ask(b: Outbox, route: client.feed.posts.Post -> Option<client.work
     for one in b.all {
         if !(one.delivery is .Waiting) { continue }
         let .Some(machine) = route(one.post) else { continue }
+        let .Some(files) = client.feed.attached.on_machine(one.files, machine) else { continue }
         let wanted = client.feed.posts.NewPost {
             id: one.post.id.clone(), text: one.post.text.clone(), answers: one.post.answers.clone()
-            mentions: one.mentions.clone()
+            mentions: one.mentions.clone(), files
         }
         out.push((one.post.id.clone(), client.feed.posts.FeedService.post(machine, wanted)))
     }
@@ -82,6 +127,7 @@ pub fn Outbox.retry(mut b: Outbox, id: str, now: u64) {
     for one in mut b.all {
         if one.post.id != id || !(one.delivery is .Failed(_)) { continue }
         one.delivery = .Waiting
+        client.feed.attached.retry(mut one.files)
         one.since = now
         b.changed.push(id.clone())
     }

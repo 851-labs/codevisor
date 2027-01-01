@@ -22,6 +22,8 @@ pub shareable extern service Image {
     fn pdf(path: [u8], page: u64, output: [u8]) -> u64 = "cv_markup_pdf"
     fn frame(w: u64, h: u64, pixels: [u8]) -> u64 = "cv_markup_frame"
     fn open(path: [u8]) -> u64 = "cv_markup_open"
+    /// The first frame of a video, at most `side` pixels wide and high. Only macOS has it, and it can take a while.
+    fn open_video(path: [u8], side: u64) -> u64 = "cv_markup_open_video"
     fn width(handle: u64) -> u64 = "cv_markup_width"
     fn height(handle: u64) -> u64 = "cv_markup_height"
     fn draw(handle: u64, rgb: u32, width: f32, points: [f32]) = "cv_markup_draw"

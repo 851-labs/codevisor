@@ -7,7 +7,7 @@ namespace client
     Bots, BotCall, BotEditor, BotMascot, BotProjects, SandboxBot
     ComputerUse, ComputerSetup, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, AgentRun, Archived, Split, Floating, Drawer, Palette
-    History, Find, Quote, Ordered, Feed, FeedPictures, FeedPost, FeedReply, FeedEmpty, Cards
+    History, Find, Quote, Ordered, Feed, FeedPictures, FeedPost, FeedPostFiles, FeedReply, FeedEmpty, Cards
     Photos, URLs, Activity, OfflineInspector, Harness, Machine, Files, Editor, Review
     Account, AccountEmail, AccountSignedIn, LinkedAccounts, ConnectedAgents, MachineList, MachineEdit
     Settings, Updates, UpdatesUnderWay, ProjectSettings, Appearance, Notifications, Shortcuts, Plugins
@@ -31,6 +31,7 @@ priv fn Picture.name(p: Picture) -> str {
         .AgentRun => "chat-agent"
         .Ordered => "workspace-order", .Feed => "feed", .FeedEmpty => "feed-empty", .Cards => "cards"
         .FeedPictures => "feed-pictures", .FeedPost => "feed-post", .FeedReply => "feed-reply"
+        .FeedPostFiles => "feed-post-files"
         .Archived => "archived"
         .Tools => "chat-tools", .History => "chat-history"
         .Quote => "chat-quote", .Find => "chat-find"
@@ -189,6 +190,15 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             all.push(.Feed(.typed("The release is out, see https://example.com/notes.\n@token-spend thanks! And @p")))
             all
         }
+        .FeedPostFiles => {
+            let all = show_feed()
+            all.push(.Feed(.Write))
+            all.push(.Feed(.typed("Tones and the film are done.")))
+            all.push(.Feed(.attached([
+                art("Northern.mp4", 0, 0), art("${samples.REFUSED}.png", 256, 256)
+            ])))
+            all
+        }
         // Two things that the page in front knows nothing about.
         .Cards => [open, .Machines([samples.harness_notice()]), .Feed(.ChatIsGone)]
         .History => [window.Msg.open(workspaces.WorkspaceId { text: "earlier-work-0" })]
@@ -252,6 +262,12 @@ priv fn account_page(place: settings.places.Place, session: account.Session) -> 
     ]
 }
 /// As somebody does who has turned it on.
+priv fn art(name: str, width: u32, height: u32) -> ui.Parcel {
+    ui.Parcel {
+        kind: if width > 0 { .Image } else { .Other }, source: "file:apps/client/samples/art/$name", name: name.clone()
+        bytes: 9000, width, height
+    }
+}
 fn show_feed() -> Vec<window.Msg> { [.Learned(.Preference(.Changed(.Feed, .On(true)))), .Run("feed")] }
 /// What the pointer does once the page is there. A later picture must not inherit where it was.
 priv fn Picture.hands(p: Picture) -> Vec<(u32, i32, i32)> {

@@ -2,6 +2,7 @@ namespace client.uploads
 
 pub struct Event { pub id: core.RequestId, pub result: Result<client.chats.Attachment, api.Failure> }
 pub service Uploads {
+    /// Where a pasted picture can be saved. It stays there for as long as a draft names it.
     fn paste_path() -> Option<str>
     fn start(machine: client.workspaces.MachineId, path: str, name: str) -> core.RequestId
     fn take_events() -> Vec<Event>

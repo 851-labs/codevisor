@@ -21,6 +21,10 @@ pub enum Msg {
     /// What the machines answered, and what was just asked.
     News(Vec<posts.FeedEvent>), Asked(Vec<timeline.Asked>), Sent(Vec<(outbox.Errand, core.RequestId)>)
     Handed(Vec<(str, core.RequestId)>), NewId(str)
+    /// The files of posts on their way, and what became of one.
+    FilesSent(Vec<attached.Start>), Uploaded(client.uploads.Event)
+    /// Files that were dropped on the posts. They go into a new one.
+    Dropped(Vec<ui.Parcel>)
     /// A post may have been on its way for long enough to say so.
     StillSending
     /// The browser was asked to show a page, and whether it did.
@@ -35,6 +39,8 @@ pub enum Msg {
 }
 /// Somebody writes this in the sheet that is open, for the pictures.
 pub fn Msg.typed(text: str) -> Msg { .Compose(.Edit(ui.AreaMsg { act: .Insert { text: text.clone() } })) }
+/// The same with files that somebody drops there.
+pub fn Msg.attached(move items: Vec<ui.Parcel>) -> Msg { .Compose(.Files(.Add(move items))) }
 /// What didn't work, for the window to say.
 @derive(Eq, Show) pub struct Complaint { pub what: str, pub why: str }
 /// What others have to do.
@@ -85,6 +91,8 @@ pub struct State {
     priv people_state: PeopleState = .Wanted
     priv compose: compose.State = compose.State.new()
     priv outbox: outbox.Outbox = outbox.Outbox.new()
+    /// How large a file can be for each machine that says so, in bytes.
+    priv upload_limits: Vec<(client.workspaces.MachineId, u64)> = []
     /// For the next post. There is none until the first turn, and for the moment after a post.
     priv new_id: Option<str> = .None
     priv clock: client.local_time.WallClock = client.local_time.WallClock {}
@@ -150,7 +158,10 @@ pub fn State.meet(mut s: State, move people: posts.People) {
 /// The machines there are, after something about them changed.
 pub fn State.set_machines(mut s: State, machines: Vec<client.workspaces.Machine>, now: u64) {
     s.timeline.set_machines(machines)
+    s.upload_limits.clear()
+    for m in machines { if m.upload_limit is .Some(most) { s.upload_limits.push((m.id.clone(), most)) } }
     s.images.retry()
+    s.compose.retry_files()
     s.arrange(now)
     s.settle(now)
 }
@@ -160,6 +171,7 @@ pub fn State.refresh(mut s: State, machine: client.workspaces.MachineId) { s.tim
 pub fn State.hear(
     mut s: State, change: posts.Change, from: client.workspaces.MachineId, now: u64
 ) {
+    if change is .Posted(post) { s.share_pictures(post.id) }
     s.timeline.apply(change, from)
     if change is .Posted(_) {
         // A new post is from now.
@@ -238,7 +250,7 @@ fn State.settle(mut s: State, now: u64) {
 
 /// Once in each turn of the window's loop, also while another page shows: the sidebar counts what is new.
 pub fn State.ask(s: State) -> Vec<Msg> needs {
-    posts.FeedService, client.local_time.LocalTime, client.links.Browser
+    posts.FeedService, client.local_time.LocalTime, client.links.Browser, client.uploads.Uploads
 } {
     let out: Vec<Msg> = []
     if s.clock_state is .Wanted { out.push(.Clock(client.local_time.LocalTime.clock())) }
@@ -247,7 +259,10 @@ pub fn State.ask(s: State) -> Vec<Msg> needs {
     let sent = s.errands.ask()
     if !sent.is_empty() { out.push(.Sent(move sent)) }
     if s.new_id is .None { out.push(.NewId(posts.FeedService.new_id())) }
-    if move s.compose.ask(s.timeline.online()) is .Some(m) { out.push(.Compose(move m)) }
+    let taker = s.machine_for(s.compose.answers())
+    for m in move s.compose.ask(s.timeline.online(), taker) { out.push(.Compose(move m)) }
+    let files = s.outbox.ask_files({ post => s.machine_for(post.answers) })
+    if !files.is_empty() { out.push(.FilesSent(move files)) }
     let handed = s.outbox.ask({ post => s.machine_for(post.answers) })
     if !handed.is_empty() { out.push(.Handed(move handed)) }
     if s.web_page is .Wanted(address) { out.push(.PageAsked(client.links.Browser.open(address))) }

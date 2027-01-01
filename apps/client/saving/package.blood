@@ -13,7 +13,7 @@ Package {
         macos: Link {
             c_sources: ["mac/export.m"]
             c_flags: ["-std=c23", "-fobjc-arc"]
-            frameworks: ["CoreGraphics", "ImageIO", "Foundation"]
+            frameworks: ["AVFoundation", "CoreGraphics", "CoreMedia", "ImageIO", "Foundation"]
         }
         linux: Link { c_sources: ["linux/export.c"], c_flags: ["-std=c23"], libs: ["m"] }
         windows: Link {

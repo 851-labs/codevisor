@@ -1,3 +1,4 @@
+#import <AVFoundation/AVFoundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
@@ -6,6 +7,45 @@ static NSURL *file_url(const uint8_t *bytes, uint64_t count) {
     if (!count || memchr(bytes, 0, count)) return nil;
     NSString *name = [[NSString alloc] initWithBytes:bytes length:count encoding:NSUTF8StringEncoding];
     return name ? [NSURL fileURLWithPath:name] : nil;
+}
+
+static CGContextRef drawing_on(CGImageRef image) {
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, width, height, 8, 0, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (!ctx) return NULL;
+    CGContextDrawImage(ctx, CGRectMake(0, 0, width, height), image);
+    CGContextTranslateCTM(ctx, 0, height);
+    CGContextScaleCTM(ctx, 1, -1);
+    CGContextSetLineCap(ctx, kCGLineCapRound);
+    CGContextSetLineJoin(ctx, kCGLineJoinRound);
+    return ctx;
+}
+
+uint64_t cv_markup_open_video(const uint8_t *bytes, uint64_t count, uint64_t side) {
+    @autoreleasepool {
+        NSURL *url = file_url(bytes, count);
+        if (!url || !side) return 0;
+        AVAssetImageGenerator *maker = [AVAssetImageGenerator assetImageGeneratorWithAsset:[AVURLAsset assetWithURL:url]];
+        maker.appliesPreferredTrackTransform = YES;
+        maker.maximumSize = CGSizeMake(side, side);
+        __block CGImageRef image = NULL;
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        [maker generateCGImageAsynchronouslyForTime:kCMTimeZero completionHandler:^(CGImageRef got, CMTime at, NSError *error) {
+            (void)at;
+            (void)error;
+            image = CGImageRetain(got);
+            dispatch_semaphore_signal(done);
+        }];
+        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC))) {
+            [maker cancelAllCGImageGeneration];
+            return 0;
+        }
+        CGContextRef ctx = image ? drawing_on(image) : NULL;
+        CGImageRelease(image);
+        return (uintptr_t)ctx;
+    }
 }
 
 uint64_t cv_markup_open(const uint8_t *bytes, uint64_t count) {
@@ -28,18 +68,7 @@ uint64_t cv_markup_open(const uint8_t *bytes, uint64_t count) {
         CGImageRef image = CGImageSourceCreateThumbnailAtIndex(file, 0, (__bridge CFDictionaryRef)options);
         CFRelease(file);
         if (!image) return 0;
-        width = CGImageGetWidth(image);
-        height = CGImageGetHeight(image);
-        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        CGContextRef ctx = CGBitmapContextCreate(NULL, width, height, 8, 0, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-        CGColorSpaceRelease(space);
-        if (ctx) {
-            CGContextDrawImage(ctx, CGRectMake(0, 0, width, height), image);
-            CGContextTranslateCTM(ctx, 0, height);
-            CGContextScaleCTM(ctx, 1, -1);
-            CGContextSetLineCap(ctx, kCGLineCapRound);
-            CGContextSetLineJoin(ctx, kCGLineJoinRound);
-        }
+        CGContextRef ctx = drawing_on(image);
         CGImageRelease(image);
         return (uintptr_t)ctx;
     }

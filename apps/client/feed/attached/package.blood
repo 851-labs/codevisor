@@ -1,0 +1,10 @@
+/// Model: the pictures and videos that somebody puts into a post, on their way to a machine.
+Package {
+    name: "client.feed.attached"
+    caps: []
+    deps: [
+        Dep { name: "api" }, Dep { name: "core" }
+        Dep { name: "client.feed.posts" }, Dep { name: "client.uploads" }, Dep { name: "client.workspaces" }
+    ]
+    test_deps: [Dep { name: "client.samples" }]
+}

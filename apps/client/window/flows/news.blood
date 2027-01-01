@@ -108,6 +108,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     for e in move client.uploads.Uploads.take_events() {
         if s.draft.accepts_upload(e) { out.push(.Draft(.Compose(.Uploaded(move e)))) }
         else if move s.bots.uploaded(e) is .Some(m) { out.push(.Bots(move m)) }
+        else if s.feed.expects_file(e) { out.push(.Feed(.Uploaded(move e))) }
         else { events.push(.Upload(move e)) }
     }
     for e in move client.answers.Answers.take_events() {
@@ -181,9 +182,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     s.account_news(mut out)
     // Pictures share the sample server. A grouping choice in one picture must stay local to it.
     if !s.tools.pictures.is_on && move s.sidebar.ask(s.known) is .Some(m) { out.push(.Sidebar(move m)) }
-    if s.shows_code_sidebar() {
-        for m in move s.sidebar.ask_git(s.known) { out.push(.Sidebar(move m)) }
-    }
+    if s.shows_code_sidebar() { for m in move s.sidebar.ask_git(s.known) { out.push(.Sidebar(move m)) } }
     if move s.inspector.ask_history() is .Some(m) { out.push(.Inspector(move m)) }
     if s.side is .Code && move s.sidebar.ask_reader() is .Some(m) { out.push(.Sidebar(move m)) }
     let bots = client.workspaces.Bots.take_events()

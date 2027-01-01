@@ -2,16 +2,15 @@
 namespace client.feed
 
 /// Keeps drafts as the disk does.
-priv layer Kept(all: view std.sync.Mutex<Vec<client.drafts.Draft>>): client.drafts.Drafts {
+layer Kept(all: view std.sync.Mutex<Vec<client.drafts.Draft>>): client.drafts.Drafts {
     fn save(draft: client.drafts.Draft) { all.with { mut all => client.drafts.put(mut all, draft) } }
 }
-priv bundle Samples = { client.samples.Feed, client.samples.SampleTime, client.samples.Browser }
-priv fn written(d: kit.testing.TestWindow<Reader, Msg>) -> str { d.page.state.compose.text() }
-priv fn rest(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News } {
+fn written(d: kit.testing.TestWindow<Reader, Msg>) -> str { d.page.state.compose.text() }
+fn rest(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News } {
     hear(mut d)
     d.advance_ms(1000)
 }
-priv fn begin(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News } {
+fn begin(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News } {
     d.type_text("n")
     rest(mut d)
 }

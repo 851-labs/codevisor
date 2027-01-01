@@ -19,24 +19,30 @@ priv const CLOSE: f32 = 28.0
 priv const BUTTON_MARGIN: f32 = 12.0
 const PADDING: f32 = 16.0
 
+/// What the sheet shows of everything else.
+pub struct Around {
+    pub clock: client.local_time.WallClock, pub people: client.feed.posts.People
+    pub images: client.feed.images.Images
+}
 /// Draw it in the root of the window, after everything that it lies over.
-pub fn State.draw(
-    s: State, clock: client.local_time.WallClock, people: client.feed.posts.People, p: kit.Palette
-    mut v: ui.View<Msg>
-) {
+pub fn State.draw(s: State, around: Around, p: kit.Palette, mut v: ui.View<Msg>) {
     let .Some(sheet) = s.sheet else { return }
     let (all_w, all_h) = (v.width(), v.height())
     let w = std.num.max(std.num.min(WIDTH, all_w - SIDE * 2.0), 1.0)
-    let page = sheet.lay_out(s.directory.all, w, p, mut v)
+    let page = sheet.lay_out(s.directory.all, around.images, w, p, mut v)
     let most = std.num.max(all_h * TALLEST - CLOSE_ROW - TOOL_ROW - 1.0, page.h.min(MIN_WRITING))
     let seen = std.num.min(page.h, most)
     let veil = ui.Style {
         bg: .Some(ui.Color.from_rgb(0, 0.4)), overlay: true, fade_enter: true, fade_exit: !p.reduce_motion
     }
+    let me = v.scope_id().child("sheet")
+    // A file can be dropped anywhere, for nothing else can be done until the sheet is closed.
+    let takes_drop = v.drop_over(me)
     let g = v.open_stack("sheet", ui.Box { w: .Fill, h: .Fill, style: v.style(veil) })
     let at = ui.Rect.new(((all_w - w) / 2.0).round(), TOP, w, CLOSE_ROW + seen + 1.0 + TOOL_ROW)
     let surface = ui.Style {
-        bg: .Some(p.window_background), radius: RADIUS, border_w: 1.0, border: .Some(p.separator)
+        bg: .Some(p.window_background), radius: RADIUS, border_w: if takes_drop { 2.0 } else { 1.0 }
+        border: .Some(if takes_drop { p.accent } else { p.separator })
         shadow_blur: 30.0, shadow_dy: 12.0, shadow_alpha: 0.3, enter_dy: if p.reduce_motion { 0.0 } else { -16.0 }
     }
     kit.place_styled(mut v, "panel", at, surface) { mut v =>
@@ -48,7 +54,7 @@ pub fn State.draw(
         kit.place(mut v, "writing", ui.Rect.new(0.0, CLOSE_ROW, w, seen)) { mut v =>
             kit.scroll.area(mut v, "view", p, ui.Box { w: .Fill, h: .Fill }, kit.scroll.ScrollAreaStyle {}) { mut v =>
                 let all = v.open_stack("page", ui.Box { w: .Fixed(w), h: .Fixed(page.h) })
-                sheet.draw_page(page, clock, people, p, mut v)
+                sheet.draw_page(page, around, p, mut v)
                 v.end(move all)
             }
         }
@@ -65,6 +71,10 @@ pub fn State.draw(
     v.on_input { move e => if e.kind is .Down { .. } { .Send(.Close) } else { .Take } }
     v.skip_tab()
     v.keep_focus()
+    v.on_drop { move event =>
+        if event.items.any({ item => item.kind is .Words }) { return .Pass }
+        if event.phase is .Land { .Send(.Files(.Add(move event.items))) } else { .Take }
+    }
 }
 
 priv fn Sheet.draw_close(s: Sheet, p: kit.Palette, mut v: ui.View<Msg>) {
@@ -81,10 +91,20 @@ priv fn Sheet.draw_close(s: Sheet, p: kit.Palette, mut v: ui.View<Msg>) {
 priv fn Sheet.draw_tools(s: Sheet, row: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>) {
     let y = row.y + (row.h - TOOL) / 2.0
     let x = BUTTON_MARGIN
-    for (key, icon, name, tip, msg) in [
-        ("mention", client.icons.Icon.Mention, "Mention an Agent", "Mention an Agent (@)", Msg.StartMention)
+    let has_room = s.draft.files.len() < client.feed.attached.MOST
+    for (key, icon, name, tip, msg, is_on) in [
+        ("files", client.icons.Icon.Image, "Add Photo or Video", "Add Photo or Video", Msg.Files(.Choose), has_room)
+        ("mention", client.icons.Icon.Mention, "Mention an Agent", "Mention an Agent (@)", Msg.StartMention, true)
     ] {
         kit.place(mut v, key, ui.Rect.new(x, y, TOOL, TOOL)) { mut v =>
+            if !is_on {
+                let faint = p.accent.with_alpha(0.35)
+                kit.draw_symbol(mut v, "symbol", icon.symbol(), TOOL / 2.0, 16.0, ui.SYMBOL_REGULAR, faint)
+                v.describe_role(.Button)
+                v.describe_name(name)
+                v.describe(ui.DISABLED, "")
+                return
+            }
             let me = v.scope_id().child("button")
             let (is_pressed, is_hovered) = (v.is_pressed(me), v.is_hovered(me))
             let ground = if is_hovered { p.accent.with_alpha(0.14) } else { ui.Color.clear() }

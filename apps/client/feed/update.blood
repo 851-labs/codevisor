@@ -40,14 +40,24 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Optio
         .ShowThread(key) => s.open_thread(key, .Pointer, mut cmds)
         .Back => s.go_back()
         .Compose(m) => {
+            let limit = s.upload_limit()
             let written = cmds.scope({ (move m: compose.Msg) -> Msg => .Compose(move m) }) { mut c =>
-                s.compose.on(move m, mut c)
+                s.compose.on(move m, limit, mut c)
             }
             if move written is .Some(w) { s.publish(move w, mut cmds) }
         }
         .Write => s.write()
         .Unsent(id, action) => s.on_unsent(id, action, mut cmds)
+        .Dropped(items) => {
+            s.write()
+            return s.handle(.attached(move items), mut cmds)
+        }
         .Handed(all) => s.outbox.sent(all)
+        .FilesSent(all) => s.outbox.files_sent(all, now)
+        .Uploaded(e) => {
+            s.compose.take_file(e)
+            s.outbox.take_file(e)
+        }
         .StillSending => {}
         .NewId(id) => if !id.is_empty() { s.new_id = .Some(move id) }
         .ShowLatest => {
@@ -164,7 +174,10 @@ priv fn State.take_answer(mut s: State, e: posts.FeedEvent, now: u64) {
         .LoadedThread(id, answer) => s.timeline.take_thread(id, answer)
         .LoadedPeople(id, answer) => s.compose.take_people(id, answer)
         .Posted(id, answer) => {
-            if answer is .Ok(post) { s.timeline.apply(.Posted(post.clone()), post.machine) }
+            if answer is .Ok(post) {
+                s.share_pictures(post.id)
+                s.timeline.apply(.Posted(post.clone()), post.machine)
+            }
             s.outbox.take_answer(id, answer)
         }
         .Liked(id, answer) => {

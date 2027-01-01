@@ -68,7 +68,7 @@ priv fn Thread.likes(mut t: Thread, who: Vec<client.feed.posts.Person>) {
 }
 priv fn Thread.media(mut t: Thread, name: str, kind: client.feed.posts.MediaKind, w: u32, h: u32) {
     t.posts[t.posts.len() - 1].media.push(client.feed.posts.Media {
-        file: name.clone(), name: name.clone(), kind, bytes: 420_000, size: .Pixels { w, h }
+        file: .Machines(name.clone()), name: name.clone(), kind, bytes: 420_000, size: .Pixels { w, h }
     })
 }
 

@@ -18,9 +18,10 @@ pub service FeedService {
     fn take_events() -> Vec<FeedEvent>
 }
 /// A post as its writer sends it. Who it mentions is found by the handles in the text, and `mentions` says which of
-/// several people with the same handle is meant.
+/// several people with the same handle is meant. `files` are on the machine already.
 @derive(Eq) pub struct NewPost {
     pub id: str, pub text: str, pub answers: Option<str> = .None, pub mentions: Vec<Person> = []
+    pub files: Vec<str> = []
 }
 pub enum FeedEvent {
     Loaded(core.RequestId, Result<Page, api.Failure>)

@@ -9,6 +9,9 @@ priv const LAST_MARGIN: f32 = 64.0
 
 /// The page, under a bar that is `bar` tall.
 pub fn State.draw(s: State, size: ui.Size, bar: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let me = v.scope_id().child("feed")
+    let takes_drop = v.drop_over(me)
+    let page = v.open_stack("feed", ui.Box { w: .Fill, h: .Fill })
     let under = ui.Rect.new(0.0, bar, size.w, std.num.max(size.h - bar, 1.0))
     if s.shows_thread() && s.list().rows.is_empty() {
         let gone = kit.EmptyState {
@@ -23,12 +26,22 @@ pub fn State.draw(s: State, size: ui.Size, bar: f32, p: kit.Palette, mut v: ui.V
         if !s.shows_thread() { s.draw_waiting(size, bar, p, mut v) }
     }
     if !s.list().rows.is_empty() { s.draw_write_button(size, p, mut v) }
+    if takes_drop {
+        let ring = ui.Style { border: .Some(p.accent), border_w: 3.0, blocks_input: false }
+        kit.decoration(mut v, "drop", under, ring) { mut _v => }
+    }
     kit.tooltip_layer(mut v, s.tips, p) { move m => .Tip(move m) }
+    v.end(move page)
+    v.on_drop { move event =>
+        if event.items.any({ item => item.kind is .Words }) { return .Pass }
+        if event.phase is .Land { .Send(.Dropped(move event.items)) } else { .Take }
+    }
 }
 /// Draws what somebody writes over everything else. For the root of the window, in every frame.
 pub fn State.draw_sheet(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     v.scope("writing", { (move m: compose.Msg) -> Msg => .Compose(move m) }) { mut v =>
-        s.compose.draw(s.clock, s.people, p, mut v)
+        let around = compose.Around { clock: s.clock.clone(), people: s.people.clone(), images: s.images.clone() }
+        s.compose.draw(around, p, mut v)
     }
 }
 /// The one button of the page, in its corner.

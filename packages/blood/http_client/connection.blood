@@ -16,6 +16,8 @@ namespace http_client
     Malformed
     /// Asked for a WebSocket, the server answered with this status.
     Refused { status: u16 }
+    /// What was to be sent couldn't be read to its end.
+    Unread
 }
 pub struct Question {
     pub method: str
@@ -41,6 +43,8 @@ pub linear struct Connection {
 }
 priv const NS_PER_MS: u64 = 1_000_000
 priv const READ_BYTES: u64 = 65536
+/// So much of an upload is in memory at a time.
+priv const PIECE_BYTES: u64 = 262144
 priv const MAX_BODY_BYTES: u64 = 256 * 1024 * 1024
 
 /// `url` is like `http://127.0.0.1:4310`, without a path.
@@ -103,12 +107,32 @@ pub fn Connection.file(mut c: Connection, q: Question, move bytes: Vec<u8>, time
 ) needs { std.sys.Net, std.sys.Poll } fails { HttpFailure } {
     c.exchange(q, .File(move bytes), timeout_ms)?
 }
+/// Sends `count` bytes of `content_type`, piece by piece, so that a large file is never in memory as a whole.
+/// `read` adds at most so many bytes from a place on, and nothing when it can't.
+pub fn Connection.upload(
+    mut c: Connection, q: Question, content_type: str, count: u64, timeout_ms: u64
+    read: (u64, u64, mut std.bytes.Bytes) -> ()
+) -> Answer needs { std.sys.Net, std.sys.Poll } fails { HttpFailure } {
+    let text = c.head_of(q)
+    text.push("Content-Type: $content_type\r\nContent-Length: $count\r\n\r\n")
+    c.send(std.bytes.of_str(text))?
+    let (piece, sent): (std.bytes.Bytes, u64) = (std.bytes.Bytes.new(), 0)
+    while sent < count {
+        piece.clear()
+        read(sent, std.num.min(PIECE_BYTES, count - sent), mut piece)
+        if piece.is_empty() || piece.len() > count - sent { fail HttpFailure.Unread }
+        c.send(piece.view_of())?
+        sent += piece.len()
+    }
+    let (status, body) = c.take_answer(timeout_ms)?
+    Answer { status, body: std.bytes.to_str(body.view_of()) ?? fail HttpFailure.Malformed }
+}
 /// Refuse an unbounded response before reading the body if the server ignores Range.
 pub fn Connection.partial(mut c: Connection, q: Question, limit: u64, timeout_ms: u64) -> (
     str, std.bytes.Bytes
 ) needs { std.sys.Net, std.sys.Poll } fails { HttpFailure } {
-    c.limit(timeout_ms)
     c.send_payload(q, .File([]))?
+    c.limit(timeout_ms)
     let head = c.read_head()?
     c.is_last = true
     if head.status != 206 { fail HttpFailure.Refused { status: head.status } }
@@ -120,8 +144,14 @@ pub fn Connection.partial(mut c: Connection, q: Question, limit: u64, timeout_ms
 priv fn Connection.exchange(mut c: Connection, q: Question, payload: Payload, timeout_ms: u64) -> (
     u16, std.bytes.Bytes
 ) needs { std.sys.Net, std.sys.Poll } fails { HttpFailure } {
-    c.limit(timeout_ms)
     c.send_payload(q, payload)?
+    c.take_answer(timeout_ms)?
+}
+/// The time begins once everything is sent, for a large file can take longer than an answer may.
+priv fn Connection.take_answer(mut c: Connection, timeout_ms: u64) -> (u16, std.bytes.Bytes) needs {
+    std.sys.Net, std.sys.Poll
+} fails { HttpFailure } {
+    c.limit(timeout_ms)
     let head = c.read_head()?
     c.is_last = (head.header("connection") ?? "") == "close"
     let body = match head.body_length()? {
@@ -135,11 +165,15 @@ priv fn Connection.exchange(mut c: Connection, q: Question, payload: Payload, ti
 fn Connection.send_head(mut c: Connection, q: Question) needs { std.sys.Net } fails { HttpFailure } {
     c.send_payload(q, .Json)?
 }
+priv fn Connection.head_of(c: Connection, q: Question) -> str {
+    let text = "${q.method} ${q.path} HTTP/1.1\r\nHost: ${c.host}\r\n"
+    for (name, value) in q.headers { text.push("$name: $value\r\n") }
+    text
+}
 priv fn Connection.send_payload(mut c: Connection, q: Question, payload: Payload) needs {
     std.sys.Net
 } fails { HttpFailure } {
-    let text = "${q.method} ${q.path} HTTP/1.1\r\nHost: ${c.host}\r\n"
-    for (name, value) in q.headers { text.push("$name: $value\r\n") }
+    let text = c.head_of(q)
     if payload is .File(bytes) {
         if q.method == "PUT" || q.method == "POST" {
             text.push("Content-Type: application/octet-stream\r\nContent-Length: ${bytes.len()}\r\n")
