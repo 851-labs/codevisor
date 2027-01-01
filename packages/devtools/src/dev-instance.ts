@@ -86,7 +86,7 @@ export async function resolveDevelopmentInstance(
   const worktreeName = basename(repoRoot)
   const instanceHash = createHash("sha256").update(repoRoot).digest("hex").slice(0, 10)
   const appName = `Codevisor (${worktreeName})`
-  const layout = developmentLayout(repoRoot)
+  const layout = developmentLayout(repoRoot, environment)
   const derivedDataPath = layout.build.macos.derivedData
   const appBundle = join(derivedDataPath, "Build", "Products", "Debug", `${appName}.app`)
   const port = await serverPort(environment, instanceHash)

@@ -64,6 +64,17 @@ describe("resolveDevelopmentInstance", () => {
       )
     )
   })
+
+  it("keeps its data where the given environment says", async () => {
+    const instance = await resolveDevelopmentInstance("/repo/worktrees/cayenne", {
+      CODEVISOR_DEV_PORT: "52000",
+      CODEVISOR_DEV_WWW_PORT: "62000",
+      CODEVISOR_DEV_DATA_DIR: "/trial/data"
+    })
+
+    expect(instance.dataDirectory).toBe("/trial/data")
+    expect(instance.layout.local.data).toBe("/trial/data")
+  })
 })
 
 describe("migrateLegacyDevelopmentState", () => {
