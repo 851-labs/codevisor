@@ -3,8 +3,8 @@ namespace client.feed
 
 fn row_height(row: Row, p: kit.Palette) -> f32 {
     match row {
-        .Post { .. } => 0.0, .More { .. } => p.line_height(.Subheadline) + 18.0
-        .New => p.line_height(.Subheadline) + 12.0, .Away => p.line_height(.Subheadline) + 20.0, .End => 56.0
+        .Post { .. } => 0.0, .More { .. } => post.small_line(p) + 16.0
+        .New => p.line_height(.Caption) + 1.0, .Away => p.line_height(.Subheadline) + 20.0, .End => 56.0
     }
 }
 /// A row that isn't a post.
@@ -32,14 +32,14 @@ fn State.draw_line(s: State, row: Row, key: u64, size: ui.Size, is_current: bool
             }
         }
         .New => {
-            let font = p.font_with_face(.Subheadline, ui.FACE_SEMIBOLD)
-            let (w, line) = (v.measure_text("New", font), p.line_height(.Subheadline))
-            let y = (size.h - line) / 2.0
+            let font = p.font_with_face(.Caption, ui.FACE_SEMIBOLD)
+            let (w, line) = (v.measure_text("New", font), p.line_height(.Caption))
+            let middle = std.f32.floor(size.h / 2.0)
             let side = (inner - w) / 2.0 - 10.0
             let color = p.accent.scale_alpha(0.45)
-            kit.fill_rect(mut v, ui.Rect.new(left, size.h / 2.0, side, 1.0), color)
-            kit.fill_rect(mut v, ui.Rect.new(left + inner - side, size.h / 2.0, side, 1.0), color)
-            kit.place_text(mut v, "new", "New", ui.Rect.new(left + side + 10.0, y, w + 2.0, line), font, p.accent)
+            kit.fill_rect(mut v, ui.Rect.new(left, middle, side, 1.0), color)
+            kit.fill_rect(mut v, ui.Rect.new(left + inner - side, middle, side, 1.0), color)
+            kit.place_text(mut v, "new", "New", ui.Rect.new(left + side + 10.0, 0.0, w + 2.0, line), font, p.accent)
             v.describe_name("New posts above")
         }
         .Away => {
@@ -55,25 +55,34 @@ fn State.draw_line(s: State, row: Row, key: u64, size: ui.Size, is_current: bool
             }
             kit.place_text(mut v, "words", words, ui.Rect.new(x + 20.0, y, w - 18.0, line), font, p.secondary)
         }
-        .End => match s.timeline.ending() {
-            .Loading => kit.place(mut v, "wait", ui.Rect.new((size.w - 16.0) / 2.0, 20.0, 16.0, 16.0)) { mut v =>
-                kit.spinner(mut v, "spinner", "Loading older posts", 16.0, p)
-            }
-            .Failed(reason) => {
-                let font = p.font(.Subheadline)
-                let words = kit.truncate(mut v, "Older posts couldn’t be loaded. $reason", font, inner - 90.0, .Tail)
-                let (w, button) = (v.measure_text(words, font), kit.Button { size: .Small })
-                let retry_w = kit.button_width(mut v, "Try Again", button, p.metrics)
-                let x = left + (inner - w - retry_w - 10.0) / 2.0
-                let line = p.line_height(.Subheadline)
-                let at = ui.Rect.new(x + w + 10.0, (size.h - 20.0) / 2.0, retry_w, 20.0)
-                if is_current { draw_ring(mut v, at, p) }
-                let text_at = ui.Rect.new(x, (size.h - line) / 2.0, w + 2.0, line)
-                kit.place_text(mut v, "why", words, text_at, font, p.secondary)
-                kit.place(mut v, "retry", at) { mut v => kit.button(mut v, "button", "Try Again", button, p, .Retry) }
-            }
-            .More | .Complete => {}
+        .End => {
+            kit.fill_rect(mut v, ui.Rect.new(left, 0.0, inner, 1.0), p.separator)
+            s.draw_end(size, left, inner, is_current, p, mut v)
         }
+    }
+}
+/// What comes after the last thread: more of them, soon, or the reason why not.
+priv fn State.draw_end(
+    s: State, size: ui.Size, left: f32, inner: f32, is_current: bool, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    match s.timeline.ending() {
+        .Loading => kit.place(mut v, "wait", ui.Rect.new((size.w - 16.0) / 2.0, 20.0, 16.0, 16.0)) { mut v =>
+            kit.spinner(mut v, "spinner", "Loading older posts", 16.0, p)
+        }
+        .Failed(reason) => {
+            let font = p.font(.Subheadline)
+            let words = kit.truncate(mut v, "Older posts couldn’t be loaded. $reason", font, inner - 90.0, .Tail)
+            let (w, button) = (v.measure_text(words, font), kit.Button { size: .Small })
+            let retry_w = kit.button_width(mut v, "Try Again", button, p.metrics)
+            let x = left + (inner - w - retry_w - 10.0) / 2.0
+            let line = p.line_height(.Subheadline)
+            let at = ui.Rect.new(x + w + 10.0, (size.h - 20.0) / 2.0, retry_w, 20.0)
+            if is_current { draw_ring(mut v, at, p) }
+            let text_at = ui.Rect.new(x, (size.h - line) / 2.0, w + 2.0, line)
+            kit.place_text(mut v, "why", words, text_at, font, p.secondary)
+            kit.place(mut v, "retry", at) { mut v => kit.button(mut v, "button", "Try Again", button, p, .Retry) }
+        }
+        .More | .Complete => {}
     }
 }
 priv fn draw_ring(mut v: ui.View<Msg>, at: ui.Rect, p: kit.Palette) {
@@ -129,9 +138,27 @@ fn State.draw_empty(s: State, why: timeline.Emptiness, size: ui.Size, p: kit.Pal
             kit.empty_state(mut v, "no machine", page, p, .None, .None)
         }
         .NoPosts => {
-            let text = "Your agents and bots share what they’ve finished here, and you can like, reply, or @mention them."
-            kit.empty_state(mut v, "nothing", kit.EmptyState { symbol, title: "No Posts Yet", text }, p, .None, .None)
+            v.col("nothing", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.col("all", ui.Box { w: .Hug, align: .Center }) { mut v => draw_invitation(p, mut v) }
+            }
         }
+    }
+}
+/// What a feed is for, before anybody posted.
+priv fn draw_invitation(p: kit.Palette, mut v: ui.View<Msg>) {
+    v.describe_name("No Posts Yet")
+    let example = ui.Box { w: .Fixed(post.EXAMPLE_W), h: .Fixed(post.EXAMPLE_H) }
+    v.stack("example", example) { mut v =>
+        post.draw_example(mut v, p)
+        v.decorative()
+    }
+    v.col("words", ui.Box { w: .Hug, max_w: 340.0, gap: 8.0, align: .Center, pad: ui.Insets { top: 12.0 } }) { mut v =>
+        let title = ui.Style { font: p.centered(.Title2, ui.FACE_BOLD), color: .Some(p.label) }
+        v.text("title", "No Posts Yet", v.style(title))
+        v.describe_heading(2)
+        let quiet = ui.Style { font: p.centered(.Body), color: .Some(p.secondary) }
+        let text = "Your agents and bots share what they’ve finished here, and you can like, reply, or @mention them."
+        v.text("text", text, v.style(quiet))
     }
 }
 /// Where posts are about to be. They come after a moment, since most answers are faster than that.

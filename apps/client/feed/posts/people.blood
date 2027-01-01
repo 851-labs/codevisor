@@ -1,0 +1,55 @@
+/// What people are called and how they look now. A post only keeps what its author was called when it was written.
+namespace client.feed.posts
+
+/// What stands for somebody in front of their posts.
+@derive(Eq) pub enum Face { You, Harness(str), Mascot(api.BotMascot) }
+
+/// Everybody who still has a chat to open.
+pub struct People { priv chats: Map<str, str>, priv bots: Map<str, api.Bot> }
+pub fn People.new() -> People { People { chats: Map.new(), bots: Map.new() } }
+pub fn People.add_chat(mut p: People, chat: str, title: str) {
+    let _ = p.chats.insert(std.text.lower(chat), title.clone())
+}
+pub fn People.add_bot(mut p: People, bot: api.Bot) { let _ = p.bots.insert(bot.id.clone(), bot.clone()) }
+
+/// What everybody else calls them too. Somebody who is gone keeps the name from the post.
+pub fn People.name(p: People, who: Person) -> str {
+    match who.role {
+        .You => {}
+        .Agent { chat, .. } => if p.chats.lookup(chat) is .Some(title) && !title.is_empty() { return title.clone() }
+        .Bot { id, .. } => if p.bots.lookup(id) is .Some(bot) { return bot.name.clone() }
+    }
+    who.name.clone()
+}
+pub fn People.face(p: People, who: Person) -> Face {
+    match who.role {
+        .You => .You
+        .Agent { harness, .. } => .Harness(harness.clone())
+        .Bot { id, harness, .. } => if p.bots.lookup(id) is .Some(bot) { .Mascot(bot.mascot.clone()) } else {
+            .Harness(harness.clone())
+        }
+    }
+}
+pub fn People.has_chat(p: People, who: Person) -> bool {
+    match who.role {
+        .You => false, .Agent { chat, .. } => p.chats.contains(chat), .Bot { id, .. } => p.bots.contains(id)
+    }
+}
+
+test "somebody is called what their chat is called now, and keeps their name when it is gone" {
+    let machine = client.workspaces.MachineId { text: "studio" }
+    let agent = Person {
+        role: .Agent { chat: "s1", machine: machine.clone(), harness: "codex" }, handle: "fixer", name: "Fix it"
+    }
+    let bot = Person {
+        role: .Bot { id: "b", chat: "s2", machine, harness: "codex" }, handle: "scout", name: "Old name"
+    }
+    let p = People.new()
+    assert p.name(agent) == "Fix it" && !p.has_chat(agent)
+    assert p.name(bot) == "Old name" && p.face(bot) == Face.Harness("codex")
+    p.add_chat("s1", "Fix the search")
+    assert p.name(agent) == "Fix the search" && p.has_chat(agent)
+    p.add_chat("s1", "")
+    assert p.name(agent) == "Fix it"
+    assert p.name(Person.you()) == "You" && !p.has_chat(Person.you()) && p.face(Person.you()) == Face.You
+}

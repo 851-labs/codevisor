@@ -30,25 +30,28 @@ priv fn Media.from_server(m: api.FeedMedia) -> Media {
 /// Somebody that this version doesn't know yet counts as an agent. So does a bot without its id, which has a chat.
 pub fn Person.from_server(p: api.FeedPerson) -> Person {
     if p.kind is .User { return Person.you() }
-    let role: Role = if p.kind is .Bot && p.bot_id is .Some(id) { .Bot(id.clone()) } else {
-        .Agent {
-            chat: p.agent_id.clone() ?? p.handle.clone(), harness: p.harness_id.clone() ?? ""
-            machine: client.workspaces.MachineId { text: p.machine_id.clone() ?? "" }
-        }
+    let chat = std.text.lower(p.agent_id ?? p.handle)
+    let machine = client.workspaces.MachineId { text: p.machine_id.clone() ?? "" }
+    let harness = p.harness_id.clone() ?? ""
+    let bot = if p.kind is .Bot { p.bot_id.clone() } else { Option<str>.None }
+    let role: Role = match move bot {
+        .Some(id) => .Bot { id: move id, chat, machine, harness }, .None => .Agent { chat, machine, harness }
     }
     Person { role, handle: p.handle.clone(), name: p.name.clone() }
 }
+/// What `feed.changed` carries.
+@derive(std.Json) priv struct FeedChanged { change: api.FeedChange }
 /// What a machine's event says about the feed, or nothing when it is about something else.
 pub fn Change.from_event(event: api.EventEnvelope) -> Option<Change> {
     if event.kind != api.EventKind.FeedChanged { return .None }
-    let change: api.FeedChange = std.json.decode(event.payload.text) catch { _ => return .None }
-    match change {
-        .Post(it) => .Some(.Posted(Post.from_server(it.post)))
-        .Like(it) => .Some(.Liked {
-            post: it.like.post_id.clone(), by: Person.from_server(it.like.by), is_liked: it.like.liked
-            at_ms: read_time(it.like.at)
+    let it: FeedChanged = std.json.decode(event.payload.text) catch { _ => return .None }
+    match it.change {
+        .Post(one) => .Some(.Posted(Post.from_server(one.post)))
+        .Like(one) => .Some(.Liked {
+            post: one.like.post_id.clone(), by: Person.from_server(one.like.by), is_liked: one.like.liked
+            at_ms: read_time(one.like.at)
         })
-        .Deleted(it) => .Some(.Deleted(it.post_id.clone()))
+        .Deleted(one) => .Some(.Deleted(one.post_id.clone()))
         .Unrecognized(_) => .None
     }
 }
@@ -66,7 +69,7 @@ priv fn event(payload: str) -> api.EventEnvelope {
     }
 }
 test "an event becomes what happened to a post" {
-    let .Some(.Posted(p)) = Change.from_event(event(r#"{"type":"post","post":HERE}"#.replace("HERE", POST))) else {
+    let .Some(.Posted(p)) = Change.from_event(event(r#"{"change":{"type":"post","post":HERE}}"#.replace("HERE", POST))) else {
         assert false
         return
     }
@@ -74,6 +77,6 @@ test "an event becomes what happened to a post" {
     assert p.author.key() == "agent:s1" && p.media[0].kind is .Video
     assert [p.text[l.start..l.end].clone() for l in p.links] == ["@user", "https://example.com"]
     assert p.links[0].to == LinkTarget.Person(Person.you())
-    assert Change.from_event(event(r#"{"type":"poll"}"#)) is .None
+    assert Change.from_event(event(r#"{"change":{"type":"poll"}}"#)) is .None
     assert Change.from_event(event("{")) is .None
 }

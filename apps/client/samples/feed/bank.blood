@@ -9,7 +9,7 @@ priv const THREADS_A_PAGE: u64 = 20
 priv const EARLIER_THREADS: u64 = 10_000
 
 priv enum FeedQuestion {
-    Load(core.RequestId, Option<client.feed.posts.Cursor>), LoadThread(core.RequestId, str)
+    Load(core.RequestId, Option<client.feed.posts.Cursor>), LoadNothing(core.RequestId), LoadThread(core.RequestId, str)
     Like(core.RequestId, str, bool), Delete(core.RequestId, str)
 }
 priv struct FeedBank { serial: u64 = 0, pending: Vec<FeedQuestion> = [], threads: Vec<Thread> }
@@ -25,8 +25,9 @@ priv fn FeedBank.add(mut b: FeedBank, question: core.RequestId -> FeedQuestion) 
 priv fn feed_bank() -> std.sync.Mutex<FeedBank> { std.sync.Mutex.new(FeedBank { threads: feed_threads() }) }
 pub layer Feed: client.feed.posts.FeedService {
     let bank: std.sync.Mutex<FeedBank> = feed_bank()
-    fn load(_machine: client.workspaces.MachineId, before: Option<client.feed.posts.Cursor>) -> core.RequestId {
-        bank.with { mut b => b.add({ id => .Load(id, before.clone()) }) }
+    fn load(machine: client.workspaces.MachineId, before: Option<client.feed.posts.Cursor>) -> core.RequestId {
+        let is_fresh = machine.text == FRESH
+        bank.with { mut b => b.add({ id => if is_fresh { .LoadNothing(id) } else { .Load(id, before.clone()) } }) }
     }
     fn load_thread(_machine: client.workspaces.MachineId, post: str) -> core.RequestId {
         bank.with { mut b => b.add({ id => .LoadThread(id, post.clone()) }) }
@@ -49,6 +50,7 @@ pub layer Feed: client.feed.posts.FeedService {
 priv fn FeedBank.answer(mut b: FeedBank, question: FeedQuestion) -> client.feed.posts.FeedEvent {
     match question {
         .Load(id, before) => .Loaded(id, .Ok(b.page(before)))
+        .LoadNothing(id) => .Loaded(id, .Ok(client.feed.posts.Page { posts: [] }))
         .LoadThread(id, post) => {
             let posts: Vec<client.feed.posts.Post> = []
             for t in b.threads {

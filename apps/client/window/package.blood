@@ -36,6 +36,7 @@ Package {
         Dep { name: "dev_tools", allow_ffi: true }, Dep { name: "client.icons", allow_ffi: true }
         Dep { name: "client.chats" }, Dep { name: "client.contents", allow_ffi: true }
         Dep { name: "client.feed", allow_ffi: true }, Dep { name: "client.feed.posts" }
+        Dep { name: "client.mascot", allow_ffi: true }
         Dep { name: "client.inspector", allow_ffi: true }, Dep { name: "client.pages", allow_ffi: true }
         Dep { name: "client.panes", allow_ffi: true }, Dep { name: "client.sidebar", allow_ffi: true }
         Dep { name: "client.device" }, Dep { name: "client.harnesses" }, Dep { name: "client.preferences" }

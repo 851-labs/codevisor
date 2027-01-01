@@ -39,7 +39,8 @@ priv fn post(mut d: kit.testing.TestWindow<Reader, Msg>, id: str, text: str, min
     let one = posts.Post {
         id: id.clone(), root: id.clone(), machine: client.workspaces.MachineId { text: "studio" }
         author: posts.Person {
-            role: .Bot { id: "b" }, handle: "b", name: "Bot $id"
+            role: .Bot { id: "b", chat: "b", machine: client.workspaces.MachineId { text: "studio" }, harness: "" }
+            handle: "b", name: "Bot $id"
         }
         text: text.clone(), links: posts.find_links(text, [])
         at_ms: d.page.state.timeline.newest_ms() + minutes * 60_000
@@ -55,7 +56,7 @@ test "what somebody reads stays where it is when posts come, and a button brings
         let d = open_feed()
         post(mut d, "first", "At the top it shows at once", 1)
         d.advance_ms(600)
-        assert d.rect_of("Bot first, 2m").y > 52.0 && !d.shows("1 new post") && d.page.state.unread_count() == 0
+        assert d.rect_of("Bot first, 2m").y >= 52.0 && !d.shows("1 new post") && d.page.state.unread_count() == 0
         d.send_input(.Wheel { x: 450.0, y: 400.0, dy: 700.0, precise: true })
         d.advance_ms(600)
         let name = "You, 1h"

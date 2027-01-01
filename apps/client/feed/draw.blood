@@ -1,8 +1,7 @@
 /// Draws the page: the column of posts, what lies over it, and what stands there when there is nothing.
 namespace client.feed
 
-/// Before the first post and after the last one.
-priv const TOP_MARGIN: f32 = 4.0
+/// After the last post.
 priv const BOTTOM_MARGIN: f32 = 24.0
 
 /// The page, under a bar that is `bar` tall.
@@ -25,7 +24,7 @@ pub fn State.draw(s: State, size: ui.Size, bar: f32, p: kit.Palette, mut v: ui.V
 
 priv fn State.draw_column(s: State, l: List, size: ui.Size, bar: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let room = column.Room {
-        w: size.w, h: size.h, bar, above: bar + TOP_MARGIN, below: BOTTOM_MARGIN
+        w: size.w, h: size.h, bar, above: bar, below: BOTTOM_MARGIN
         is_motion_reduced: p.reduce_motion || !(v.springs.pref is .Full)
     }
     let o = l.column.open(mut v, room, { move m => .Column(move m) })
@@ -61,7 +60,7 @@ priv fn State.view_of(s: State, l: List, i: u64) -> Option<post.PostView> {
     let post: view posts.Post = one.entries[entry].post
     let above: Option<Row> = if i > 0 { .Some(l.rows[i - 1]) } else { .None }
     .Some(post.PostView {
-        post, text: s.text_of(post_key(post.id)) ?? return .None, line, has_rule
+        post, people: s.people, text: s.text_of(post_key(post.id)) ?? return .None, line, has_rule
         answers: answered(s.timeline, one, entry, above), age: s.clock.age(post.at_ms)
         replies: if entry == 0 { one.entries.len() - 1 } else { 0 }
     })

@@ -53,6 +53,8 @@ On Windows and Linux, use the same Swift pictures to check layout, sizes and ord
 
 A message whose machine is away says "Waiting to send" and goes out when the machine is back. The Swift app gives up after 30 seconds with "Not Delivered", and the person has to send it again.
 
+The feed says above its first post which machines can't be reached. In the Swift app their posts are missing without a word.
+
 Connection Details keeps the Swift card order and 300-point panel. Use an opaque surface for contrast over bright video, and tighter rows to fit a 480-point viewer. Separate skipped pictures from missing tiles and show the key-to-picture delay so the viewer can distinguish presentation delays from network loss.
 
 Sandbox settings lists workspaces using a provider or profile and offers Archive for each one.

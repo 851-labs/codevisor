@@ -6,6 +6,11 @@ const WAITING: str = "waiting"
 pub fn waiting() -> client.workspaces.Snapshot {
     client.workspaces.Snapshot { machines: [machine(WAITING, "Mac mini", .MacMini, .Online(.Relay))] }
 }
+const FRESH: str = "fresh"
+/// One that nobody did anything on yet.
+pub fn fresh() -> client.workspaces.Snapshot {
+    client.workspaces.Snapshot { machines: [machine(FRESH, "Mac mini", .MacMini, .Online(.Relay))] }
+}
 /// One that is away.
 pub fn offline() -> client.workspaces.Snapshot {
     client.workspaces.Snapshot {

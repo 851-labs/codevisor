@@ -295,6 +295,7 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
         }
         .Saved(change) => {
             client.sidebar.apply_change(mut s.known, change)
+            s.feed.people_changed()
             s.sidebar.show(s.known, s.shown, now)
             if change.edit is .Restore && s.shown == .Archived(change.workspace.clone()) {
                 s.open(change.workspace, now)

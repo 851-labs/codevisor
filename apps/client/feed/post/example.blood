@@ -1,0 +1,41 @@
+/// Three posts without words, which fade away. They show what a feed is before there is one.
+namespace client.feed.post
+
+pub const EXAMPLE_W: f32 = 300.0
+pub const EXAMPLE_H: f32 = 156.0
+
+priv const BAR: f32 = 8.0
+/// From one bar to the next, and from one post to the next.
+priv const BAR_STEP: f32 = 16.0
+priv const POST_GAP: f32 = 16.0
+/// From here to the end it fades.
+priv const FADE_FROM: f32 = 0.25
+
+priv fn ink(strength: f32, p: kit.Palette) -> ui.Color { p.label.with_alpha(p.label.alpha() * strength) }
+/// Draws them in the open container, which is `EXAMPLE_W` by `EXAMPLE_H`.
+pub fn draw_example<M>(mut v: ui.View<M>, p: kit.Palette) {
+    let y: f32 = 0.0
+    let faces: Vec<(f32, str)> = []
+    for (color, name, lines) in [
+        ("sunny", 74.0f32, [214.0f32, 150.0]), ("mint", 56.0, [184.0, 0.0]), ("sky", 88.0, [220.0, 120.0])
+    ] {
+        faces.push((y, color.clone()))
+        let x = AVATAR + GUTTER
+        let bar = y + 6.0
+        kit.fill_rect(mut v, ui.Rect.new(x, bar, name, BAR), ink(0.28, p), BAR / 2.0)
+        for w in lines {
+            if w <= 0.0 { continue }
+            bar += BAR_STEP
+            kit.fill_rect(mut v, ui.Rect.new(x, bar, w, BAR), ink(0.13, p), BAR / 2.0)
+        }
+        y = std.num.max(bar + BAR, y + AVATAR) + POST_GAP
+    }
+    // Paint comes before what a container holds.
+    for (top, color) in faces {
+        let look = api.BotMascot { color: color.clone(), hat: "none", eyewear: "none" }
+        draw_avatar(mut v, ui.Rect.new(0.0, top, AVATAR, AVATAR), .Mascot(look), p)
+    }
+    let fade = ui.Gradient { from: p.background.with_alpha(0.0), to: p.background, vertical: true }
+    let under = ui.Rect.new(0.0, EXAMPLE_H * FADE_FROM, EXAMPLE_W, EXAMPLE_H * (1.0 - FADE_FROM))
+    kit.decoration(mut v, "fade", under, ui.Style { gradient: .Some(fade), blocks_input: false }) { mut _v => }
+}

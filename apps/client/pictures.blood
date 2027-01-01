@@ -7,7 +7,7 @@ namespace client
     Bots, BotCall, BotEditor, BotMascot, BotProjects, SandboxBot
     ComputerUse, ComputerSetup, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
-    History, Find, Quote, Ordered, Feed
+    History, Find, Quote, Ordered, Feed, FeedEmpty
     Photos, URLs, Activity, OfflineInspector, Harness, Machine, Files, Editor, Review
     Settings, Updates, UpdatesUnderWay, ProjectSettings, Appearance, Notifications, Shortcuts, Plugins
     SandboxSettings, SandboxProfile, SandboxInUse, SandboxEmpty, SandboxEdit, SandboxNew, SandboxVendor
@@ -27,7 +27,7 @@ priv fn Picture.name(p: Picture) -> str {
         .SandboxBot => "sandbox-bot"
         .BotProjects => "bot-projects", .BotEditor => "bot-editor", .Bots => "bots"
         .Agents => "child-agents"
-        .Ordered => "workspace-order", .Feed => "feed"
+        .Ordered => "workspace-order", .Feed => "feed", .FeedEmpty => "feed-empty"
         .Archived => "archived"
         .Tools => "chat-tools", .History => "chat-history"
         .Quote => "chat-quote", .Find => "chat-find"
@@ -147,7 +147,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             ]
         }
         .SettingsSearch => [.Run("settings"), .Settings(.Search("sound"))]
-        .Feed => show_feed()
+        .Feed | .FeedEmpty => show_feed()
         .History => [window.Msg.open(workspaces.WorkspaceId { text: "earlier-work-0" })]
         .Find => [open, .Run("chat.find")]
         .Photos => [open, window.Msg.gallery_media()], .URLs => [open, window.Msg.gallery_links()]
@@ -241,7 +241,9 @@ fn App.next_picture(
     let tools = std.mem.replace(mut a.window.tools, dev_tools.tools.DevTools.new())
     let snapshot = if picture is .Agents { samples.with_agents() } else if picture is .History {
         samples.long_snapshot(1)
-    } else if picture is .HarnessesLoading { samples.waiting() } else if picture is .HarnessesOffline {
+    } else if picture is .HarnessesLoading { samples.waiting() } else if picture is .FeedEmpty {
+        samples.fresh()
+    } else if picture is .HarnessesOffline {
         samples.offline()
     } else { samples.snapshot() }
     if picture is .ConnectChrome { snapshot.workspaces.push(samples.chrome_workspace()) }

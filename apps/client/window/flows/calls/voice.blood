@@ -73,7 +73,7 @@ fn State.call_pill(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>)
             let target = client.notifications.Target { machine: a.bot.machine.clone(), chat: chat.clone() }
             if s.bots.session_page(a.bot.machine, chat) is .Some((key, _)) && s.bots.find(key) is .Some(b) {
                 kit.place(mut v, "face", ui.Rect.new(0.0, 0.0, 36.0, 36.0)) { mut v =>
-                    client.bots.mascot(mut v, b.mascot, 36.0, false)
+                    client.mascot.draw(mut v, b.mascot, 36.0)
                 }
             }
             let name = kit.truncate(mut v, a.bot.name, p.font(.Headline), 124.0, .Tail)

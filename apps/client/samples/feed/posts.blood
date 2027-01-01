@@ -4,7 +4,8 @@ namespace client.samples
 priv fn agent(handle: str, name: str, chat: str, machine: str) -> client.feed.posts.Person {
     client.feed.posts.Person {
         role: .Agent {
-            chat: "$chat-chat", machine: client.workspaces.MachineId { text: machine.clone() }, harness: "claude-code"
+            chat: "$chat-chat", machine: client.workspaces.MachineId { text: machine.clone() }
+            harness: if machine == "studio" { "codex" } else { "claude-code" }
         }
         handle: handle.clone(), name: name.clone()
     }
@@ -31,7 +32,10 @@ priv fn fans() -> client.feed.posts.Person {
     agent("fan-speed", "Show fan speed in the menu bar", "show-fan-speed-in-the-menu-bar", "studio")
 }
 priv fn scout() -> client.feed.posts.Person {
-    client.feed.posts.Person { role: .Bot { id: "Scout" }, handle: "scout", name: "Scout" }
+    let machine = client.workspaces.MachineId { text: "laptop" }
+    client.feed.posts.Person {
+        role: .Bot { id: "Scout", chat: "scout", machine, harness: "claude-code" }, handle: "scout", name: "Scout"
+    }
 }
 
 /// Begins a thread, `minutes` ago.

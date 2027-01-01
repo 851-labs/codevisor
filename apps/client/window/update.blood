@@ -222,6 +222,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Voice(m) => s.voice_update(move m, cmds.now())
         .Bots(.Call) => s.dial(cmds.now())
         .Bots(m) => {
+            if m is .Answers(_) { s.feed.people_changed() }
             let old = s.destination()
             let goes_in = cmds.scope({ (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut c =>
                 s.bots.on(move m, s.known, mut c)

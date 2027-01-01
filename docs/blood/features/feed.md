@@ -2,12 +2,8 @@
 
 ## Left
 
-Everything that works so far was tried with made-up posts. A line goes when it works with a real server and matches its picture.
+Reading works with real servers. A line goes when it does too, and matches its picture of the Swift app.
 
-- [ ] (S) Turn the feed on in Settings and find it on after a restart. Built, but not tried in the real app.
-- [ ] (M) Read one timeline of the posts on all my machines, see new ones arrive, open threads, scroll back through old ones, and still see the rest when a machine is off or comes back. Built, but not tried with a real server.
-- [ ] (S) Like a post, take a like back, copy its text, select part of it, and delete it with its replies on every machine. Hear why when that fails. Built, but not tried with a real server.
-- [ ] (S) See who wrote a post at a glance: the agent’s app, the bot’s mascot or me, each under its current name. So far there are initials.
 - [ ] (M) Write a post: text that grows and then scrolls, Return to post, Shift+Return for a new line, and my place in the text kept whatever arrives. waits for feed-fixes, who redesigns New Post
 - [ ] (M) Reply to a post from the timeline or the open thread, and see whom I answer. Reply only opens the thread so far.
 - [ ] (S) Type @ and pick an agent or bot from the list with the arrow keys, Return or Tab.
@@ -17,10 +13,9 @@ Everything that works so far was tried with made-up posts. A line goes when it w
 - [ ] (S) Open a picture or video large, and go to the next one in the post.
 - [ ] (M) Add up to four photos or videos with the button, by pasting or by dropping them. See the progress, remove one, try again after a failure, and hear why a file can’t be added.
 - [ ] (S) Keep what I have read after a restart and on my other devices, so that only new posts count as new.
-- [ ] (S) Open the bot from one of its posts. Chats open already.
-- [ ] (S) See what the feed is for while it is empty, with example posts and a New Post button.
+- [ ] (S) Start the first post with a button while the feed is empty. What it is for shows already.
 - [ ] (S) Start a new post from anywhere on the page with a button that stays in the corner.
-- [ ] (S) Hold every state against its picture of the Swift app: the feed, a thread, no posts, and the row with new posts in the sidebar. waits for client-look
+- [ ] (S) Every state looks like its picture of the Swift app: the feed, a thread, no posts, and the row with new posts in the sidebar. waits for client-look
 
 ## Read and respond
 

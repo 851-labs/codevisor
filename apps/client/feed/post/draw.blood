@@ -42,7 +42,7 @@ pub fn PostLayout.draw<M: std.Clone>(
     p: kit.Palette, send: (move Action) -> M from {}
 ) {
     let post: view client.feed.posts.Post = s.post
-    v.describe_name("${post.author.name}, ${s.age}")
+    v.describe_name("${s.people.name(post.author)}, ${s.age}")
     v.describe(0, s.spoken())
     l.draw_ground(mut v, s, look, p)
     l.draw_header(mut v, s, look, tips, p, send)
@@ -73,7 +73,7 @@ pub fn count(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else {
 /// What lies under it: the line between two threads, the ring, and the line of its own thread.
 priv fn PostLayout.draw_ground<M>(l: PostLayout, mut v: ui.View<M>, s: PostView, look: Look, p: kit.Palette) {
     let (left, inner) = column_in(l.w)
-    if s.has_rule { kit.fill_rect(mut v, ui.Rect.new(left, 0.0, inner, 1.0), p.separator) }
+    if s.has_rule { kit.fill_rect(mut v, ui.Rect.new(left, 0.0, inner, RULE), p.separator) }
     if !(look.ground is .Plain) {
         let (top, bottom) = (l.avatar.y - RING_MARGIN + 2.0, l.actions_y + ACTIONS_HEIGHT + RING_MARGIN - 4.0)
         let at = ui.Rect.new(left - RING_MARGIN, top, inner + RING_MARGIN * 2.0, bottom - top)
@@ -98,17 +98,18 @@ priv fn PostLayout.draw_header<M: std.Clone>(
     let (strong, quiet) = (p.font_with_face(.Body, ui.FACE_SEMIBOLD), p.font(.Body))
     let gap: f32 = 5.0
     let age_w = v.measure_text(s.age, quiet)
-    let dot_w = v.measure_text("·", quiet)
+    let dot_w = std.f32.ceil(v.measure_text("·", quiet))
     let room = std.num.max(l.text_w - age_w - dot_w - gap * 2.0, 0.0)
-    let name = kit.truncate(mut v, author.name, strong, room, .Tail)
-    let name_w = v.measure_text(name, strong)
+    let full_name = s.people.name(author)
+    let name = kit.truncate(mut v, full_name, strong, room, .Tail)
+    let name_w = std.f32.ceil(v.measure_text(name, strong))
     let x = l.x
     kit.paint_text(mut v, name, x, l.name_baseline, name_w, strong, p.label)
     x += name_w + gap
     if !author.is_you() {
         // A handle that doesn't fit says less than none.
         let handle = "@${author.handle}"
-        let handle_w = v.measure_text(handle, quiet)
+        let handle_w = std.f32.ceil(v.measure_text(handle, quiet))
         if x - l.x + handle_w <= room {
             kit.paint_text(mut v, handle, x, l.name_baseline, handle_w, quiet, p.secondary)
             x += handle_w + gap
@@ -133,34 +134,34 @@ priv fn PostLayout.draw_header<M: std.Clone>(
         let me = v.scope_id().child("tip")
         kit.tooltip_for(mut v, me, tips, look.written) { move m => send(.Tip(move m)) }
     }
-    draw_avatar(mut v, l.avatar, author, p)
-    if !(author.role is .Agent { .. }) { return }
+    draw_avatar(mut v, l.avatar, s.people.face(author), p)
+    if !s.people.has_chat(author) { return }
     for (key, at) in [("author", ui.Rect { x: l.x, w: name_w, ..line }), ("face", l.avatar)] {
         kit.place(mut v, key, at) { mut v =>
             let me = v.scope_id().child("button")
             if key == "author" && v.is_hovered(me) {
                 kit.fill_rect(mut v, ui.Rect.new(0.0, at.h - 1.5, at.w, 1.0), p.label)
             }
-            kit.invisible_button(mut v, "Open ${author.name}", at.w, at.h, p, send(.OpenAuthor))
+            kit.invisible_button(mut v, "Open $full_name", at.w, at.h, p, send(.OpenAuthor))
             v.cursor(.Pointer)
             v.skip_tab()
             v.keep_focus()
-            kit.tooltip_for(mut v, me, tips, "Open ${author.name}") { move m => send(.Tip(move m)) }
+            kit.tooltip_for(mut v, me, tips, "Open $full_name") { move m => send(.Tip(move m)) }
         }
     }
 }
-/// The circle that stands for somebody.
-pub fn draw_avatar<M>(mut v: ui.View<M>, at: ui.Rect, who: client.feed.posts.Person, p: kit.Palette) {
-    if !who.is_you() {
-        kit.place(mut v, "avatar", at) { mut v =>
-            kit.avatar(mut v, "one", kit.Person { name: who.name.clone() }, kit.Avatar { side: at.w }, p)
-            v.decorative()
-        }
+/// What stands for somebody.
+pub fn draw_avatar<M>(mut v: ui.View<M>, at: ui.Rect, face: client.feed.posts.Face, p: kit.Palette) {
+    if face is .Mascot(look) {
+        kit.place(mut v, "avatar", at) { mut v => client.mascot.draw(mut v, look, at.w) }
         return
     }
-    kit.place_styled(mut v, "avatar", at, ui.Style { corners: .Circle, bg: .Some(p.accent) }) { mut v =>
-        let icon = client.icons.Icon.Person.symbol()
-        kit.draw_symbol(mut v, "you", icon, at.w / 2.0, at.w * 0.45, ui.SYMBOL_REGULAR, p.on_accent)
+    let (symbol, side, ground, ink) = match face {
+        .Harness(id) => (client.icons.for_harness(id), at.w * 0.5, p.fill, p.label)
+        .You | .Mascot(_) => (client.icons.Icon.Person.symbol(), at.w * 0.39, p.accent, p.on_accent)
+    }
+    kit.place_styled(mut v, "avatar", at, ui.Style { corners: .Circle, bg: .Some(ground) }) { mut v =>
+        kit.draw_symbol(mut v, "symbol", symbol, at.w / 2.0, side, ui.SYMBOL_REGULAR, ink)
     }
     v.decorative()
 }

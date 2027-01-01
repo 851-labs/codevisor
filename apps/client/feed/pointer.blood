@@ -110,10 +110,14 @@ fn State.follow(mut s: State, move target: Option<posts.LinkTarget>) -> Option<O
         .None => .None
     }
 }
-/// Only an agent has a chat to open.
+/// Agents and bots have a chat to open.
 fn chat_of(who: posts.Person) -> Option<Out> {
-    let .Agent { chat, machine, .. } = who.role else { return .None }
-    .Some(.OpenChat { machine: machine.clone(), chat: chat.clone() })
+    match who.role {
+        .You => .None
+        .Agent { chat, machine, .. } | .Bot { chat, machine, .. } => .Some(.OpenChat {
+            machine: machine.clone(), chat: chat.clone()
+        })
+    }
 }
 fn State.selected_words(s: State) -> str {
     let .Some(c) = s.chosen else { return "" }
