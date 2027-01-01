@@ -44,3 +44,12 @@ pub fn Screen.detach(r: Screen) -> Option<Msg> {
     let .Pane(id, tab, pane) = r else { return .None }
     .Some(.Page(id.clone(), .Content { tab: tab.clone(), pane, msg: .Desktop(.Detach) }))
 }
+
+pub fn State.desktop_choices(s: State, machine: str) -> client.desktop.Choices {
+    client.desktop.choices(s.chosen.preferences.text(.DesktopChoices), machine)
+}
+
+pub fn State.remember_desktop(mut s: State, machine: str, changes: Vec<client.desktop.Edit>) {
+    let raw = s.chosen.preferences.text(.DesktopChoices)
+    s.choose(.DesktopChoices, .Text(client.desktop.remember(raw, machine, changes)))
+}

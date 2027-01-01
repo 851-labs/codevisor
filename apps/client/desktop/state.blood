@@ -2,6 +2,7 @@ namespace client.desktop
 
 pub enum Msg {
     Mac(client.mac_viewer.controls.Msg), Toast(kit.ToastMsg)
+    Dynamic, Room(u16, u16), Resized(u16, u16), Restore(Choices)
     System(client.desktops.SystemKey)
     StillConnecting(u64), Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Fit(u16, u16), Details(kit.PopoverMsg)
     Clipboard(str), Connection(client.desktops.Connection), Picture(kit.video.Surface, u64), Notice(str)
@@ -23,6 +24,8 @@ pub struct State {
     priv requests: Vec<client.desktops.Request> = []
     priv toasts: kit.ToastState = kit.ToastState.new()
     priv timing: Timing = Timing {}
+    priv resolution: Resolution = .Fixed
+    priv edits: Vec<Edit> = []
     priv tap: Tap = .Idle
     priv details: kit.PopoverState = .Closed
     priv clipboard: Option<str> = .None
@@ -51,6 +54,9 @@ pub fn State.take_requests(mut s: State) -> Vec<client.desktops.Request> { std.m
 pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     match move m {
         .Mac(m) => if s.transport is .Native(_) {
+            if m is .Update(.Displays { current, .. }) && s.controls.changing_to(current) {
+                s.edits.push(.Display(current.clone()))
+            }
             if m is .Update(.Displays { current, .. }) { s.transport = .Native(current.clone()) }
             if m is .Update(.Diagnostics(_)) { s.timing.rate(c.now()) }
             c.scope({ (move m: client.mac_viewer.controls.Msg) -> Msg => .Mac(move m) }) { mut c =>
@@ -60,6 +66,16 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Submitted(ns) => s.timing.submit(ns)
         .Connect => s.connect()
         .Stop => { s.requests.push(.Close); s.details = .Closed; s.connection = .Off; s.picture = .None }
+        .Restore(saved) => if saved.machine == s.machine.text {
+            s.resolution = if saved.dynamic { .Following } else { .Fixed }
+            if s.transport is .Native(_) { s.controls.restore_volume(saved.volume) }
+        }
+        .Dynamic => if s.connection.accepts_input() {
+            s.resolution = if s.resolution.follows() { .Fixed } else { .Following }
+            s.edits.push(.Dynamic(s.resolution.follows()))
+        }
+        .Room(w, h) => s.follow(w, h, mut c)
+        .Resized(w, h) => s.settled(w, h)
         .System(key) => if s.transport is .Native(_) && s.connection is .Live { control, .. } {
             if control is .Granted { s.requests.push(.System(key)) }
             else {
@@ -101,6 +117,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
                 s.details = .Closed
                 s.controls.diagnostics = .None
             }
+            if !state.accepts_input() && s.resolution.follows() { s.resolution = .Following }
             if !state.accepts_input() {
                 s.timing.key = .Idle
                 s.pointer = .Away

@@ -17,3 +17,9 @@ test "separate custom sound paths and old profiles with no switches" {
     assert values.text(.FinishedSound) == "done.caf" && values.text(.QuestionSound) == "help.caf"
     assert values.is_on(.Notifications) && values.is_on(.Banners) && values.is_on(.Sounds)
 }
+
+test "Viewer choices use their own local preference row" {
+    assert local_row(.DesktopChoices)
+    assert preference_key(.DesktopChoices) == "workspace.desktopChoices"
+    assert !client.preferences.Setting.DesktopChoices.is_for_account()
+}

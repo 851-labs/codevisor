@@ -1,0 +1,48 @@
+namespace client.desktop
+
+/// Only user choices. Never persist a grant, pending action, frame or clipboard content.
+@derive(Eq, std.Json) pub struct Choices {
+    pub machine: str
+    pub display: str = ""
+    pub volume: u8 = 100
+    pub dynamic: bool = false
+}
+pub enum Edit { Dynamic(bool), Sound(u8), Display(str) }
+
+pub fn choices(raw: str, machine: str) -> Choices {
+    // An unreadable preference has no usable choices. Start from the safe defaults for this machine.
+    let list = std.json.decode<Vec<Choices>>(raw) ?? return Choices { machine: machine.clone() }
+    for item in move list {
+        if item.machine == machine {
+            if item.display.contains(":") { item.display = "" }
+            item.volume = std.num.min(100u8, item.volume)
+            return move item
+        }
+    }
+    Choices { machine: machine.clone() }
+}
+
+pub fn remember(raw: str, machine: str, changes: Vec<Edit>) -> str {
+    // An unreadable preference has no usable choices. Start from the safe defaults for this machine.
+    let list = std.json.decode<Vec<Choices>>(raw) ?? []
+    let item = choices(raw, machine)
+    for change in changes {
+        match change {
+            .Sound(level) => item.volume = std.num.min(100u8, level)
+            .Display(display) => item.display = display.clone()
+            .Dynamic(enabled) => item.dynamic = enabled
+        }
+    }
+    list.retain { prior => prior.machine != machine }
+    list.push(move item)
+    std.json.encode(list)
+}
+
+test "Display, sound and resolution choices are independent for each machine" {
+    let a = remember("[]", "a", [.Dynamic(true), .Sound(35), .Display("panel")])
+    let b = remember(a, "b", [.Sound(0)])
+    let c = remember(b, "a", [.Sound(25)])
+    assert choices(c, "a") == Choices { machine: "a", display: "panel", dynamic: true, volume: 25 }
+    assert choices(c, "b") == Choices { machine: "b", volume: 0 }
+    assert choices("bad", "a") == Choices { machine: "a" }
+}

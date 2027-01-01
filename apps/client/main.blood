@@ -59,6 +59,9 @@ pub fn main() -> u8 {
                 a.window.restore_copies(projects.live.copies(folders.cache))
                 if move projects.live.last(folders.cache) is .Some(choice) { a.window.restore_target(move choice) }
                 let workers = Workers.open()
+                if a.window.desktop is .Some(.Restoring(_)) {
+                    workers.local.send_latest(.Viewer, { _ => false })
+                }
                 provide {
                     std.tasks.PoolTasks, window_wake.Native, window_wake.WindowWake, api.live.HttpTransport
                     connection.KnownAddresses, connection.LiveMachines(workers.machines)

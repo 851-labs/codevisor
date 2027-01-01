@@ -165,3 +165,15 @@ test "loading, choosing and rejecting inspector preferences use the same pane an
     d.send_msg(.Learned(.Preference(.Failed(id, "Disk full"))))
     assert d.page.state.panes.placement(.Inspector) is .Hidden
 }
+
+test "Desktop changes are immediate and a refused local write restores the previous choices" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.page.state.remember_desktop("one", [.Dynamic(true), .Sound(20)])
+    assert d.page.state.desktop_choices("one").dynamic
+    assert !d.page.state.desktop_choices("two").dynamic
+    let save = d.page.state.chosen.preferences.save_of(.DesktopChoices)
+    let .Saving { id, .. } = save else { return assert false }
+    d.send_msg(.Learned(.Preference(.Failed(id, "Write failed"))))
+    assert !d.page.state.desktop_choices("one").dynamic
+    assert d.page.state.desktop_choices("one").volume == 100
+}

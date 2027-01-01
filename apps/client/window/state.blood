@@ -5,6 +5,7 @@ namespace client.window
 
 @derive(Copy, Eq) enum Side { Code, Bots }
 pub enum Desktop {
+    Restoring(client.desktop.Transport)
     Viewing(client.desktop.State)
     Managing(client.desktop_setup.flow.State, Vec<client.desktop_setup.flow.Msg>)
 }

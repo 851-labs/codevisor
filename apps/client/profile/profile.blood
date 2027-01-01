@@ -1,6 +1,7 @@
 namespace client.profile
 
 pub enum Job {
+    Viewer
     Local(client.launch.Action)
     Set(core.RequestId, str)
     Preference(core.RequestId, str, str)
@@ -20,9 +21,9 @@ pub layer Store(line: view worker.ClientEnd<Job, client.launch.Change>): client.
     fn save(id: core.RequestId, setting: client.preferences.Setting, value: client.preferences.Value)
         -> client.preferences.Answer {
         let field = match setting {
-            .InspectorTab | .InspectorPresented | .InspectorCollapsed | .SidebarMode | .SidebarCollapsed
-            | .SidebarGroups | .SidebarSelections | .SidebarArchive | .SidebarList | .SidebarPinned =>
-                preference_key(setting)
+            .DesktopChoices | .InspectorTab | .InspectorPresented | .InspectorCollapsed | .SidebarMode
+            | .SidebarCollapsed | .SidebarGroups | .SidebarSelections | .SidebarArchive | .SidebarList
+            | .SidebarPinned => preference_key(setting)
             .Notifications => "notificationsEnabled"
             .Banners => "systemNotificationsEnabled"
             .Sounds => "notificationSoundsEnabled"
@@ -90,6 +91,11 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, f
     defer worker.WorkerEnd.release(move line)
     while line.next() is .Some(job) {
         match job {
+            .Viewer => {
+                let key = client.preferences.Setting.DesktopChoices
+                let value = read_preference(folder, key) ?? key.default_value()
+                line.post(.Preference(.Changed(key, move value)))
+            }
             .Flush(id) => line.mark_flushed(id)
             .Local(.Open) => match load(folder) {
                 .None => line.post(.Launch(.Problem(.LocalData("Check the permissions on the data folder."))))
@@ -154,8 +160,8 @@ priv fn open_help(target: client.launch.Target, folder: str) -> client.launch.Op
     .Failed
 }
 
-priv const LOCAL_ROWS: [client.preferences.Setting; 10] = [
-    .InspectorPresented, .InspectorTab, .InspectorCollapsed, .SidebarCollapsed, .SidebarGroups,
+priv const LOCAL_ROWS: [client.preferences.Setting; 11] = [
+    .DesktopChoices, .InspectorPresented, .InspectorTab, .InspectorCollapsed, .SidebarCollapsed, .SidebarGroups,
     .SidebarArchive, .SidebarList, .SidebarPinned, .SidebarSelections, .SidebarMode
 ]
 priv fn local_row(setting: client.preferences.Setting) -> bool {
@@ -171,7 +177,7 @@ priv fn preference_key(setting: client.preferences.Setting) -> str {
 priv fn read_preference(folder: str, setting: client.preferences.Setting)
     -> Option<client.preferences.Value> needs { Database } {
     let key = preference_key(setting)
-    let limit = if setting is .SidebarGroups { 1048576u64 } else { 8192u64 }
+    let limit = if setting is .SidebarGroups | .DesktopChoices { 1048576u64 } else { 8192u64 }
     let bytes = std.buf.filled<u8>(limit, 0)
     let n = Database.preference(std.bytes.of_str(folder), std.bytes.of_str(key), std.bytes.of_str(""),
         mut std.buf.slice_mut<u8>(mut bytes, 0, limit))
@@ -181,7 +187,7 @@ priv fn read_preference(folder: str, setting: client.preferences.Setting)
         return .Some(.On(std.json.decode<bool>(text) ?? return .None))
     }
     if setting is .SidebarSelections { return .Some(.Text(text.clone())) }
-    if setting is .InspectorTab | .SidebarMode {
+    if setting is .InspectorTab | .SidebarMode | .DesktopChoices {
         return .Some(.Text(std.json.decode<str>(text) ?? return .None))
     }
     if setting is .InspectorCollapsed | .SidebarGroups && (try std.json.decode<Vec<str>>(text)) is .Ok(_) {
