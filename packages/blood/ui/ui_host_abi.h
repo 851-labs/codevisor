@@ -208,7 +208,7 @@
 #define UI_MOVE_FREE 0x40000000u
 // EV_DOWN / EV_UP pointer button encoding in HostEvent.mods (bits 16..17; matches
 // ui.engine.BUTTON_SHIFT / BUTTON_MASK in packages/blood/ui/window/core.blood). Bits 16..17 are disjoint
-// from UI_MOD_* bits 0..4; the host distinguishes them by HostEvent.kind from EV_SCROLL
+// from UI_MOD_* bits 0..5; the host distinguishes them by HostEvent.kind from EV_SCROLL
 // (whose UI_WHEEL_PHASE_MASK reuses bits 16..18), EV_QUIT, EV_PREEDIT, EV_COMMIT, and
 // EV_A11Y_ACTION.
 #define UI_BUTTON_LEFT    0u

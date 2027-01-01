@@ -12,6 +12,8 @@
 
 Return accepts a suggestion or submits, ⌘Return queues during work, ⇧Return or ⌥Return inserts a line break. Marked text gets confirmation first. Arrows move suggestions, Esc dismisses or backs out of goal/queue edit. Tab accepts a highlighted suggestion, otherwise advances focus. ⇧Tab holds an active selection or moves focus back. At the first or last line use ↑/↓ to recall prompts. Start only with an empty, attachment-free composer outside goal editing. Skip events, external text resources, blanks and adjacent duplicates. Return to empty past the newest prompt. ⌘L adds selected text from supported surfaces.
 
+On Linux with X11, Return that completes a marked syllable leaves the message in the field. Press Return again to send. The composer checks for confirmation before accepting a suggestion or queueing a message. Other editors still receive the key.
+
 ## Relaunch and service
 
 Client SQLite `composer-drafts` and `composer-pane-drafts` retain text, project/server, staged attachment references, harness configuration, mode, goal edit and previous text. `composer-defaults` v7 stores new-workspace choices by machine. Preserve newer payloads. `composer.favoriteModels` stores favorites. Popup highlight and upload progress are ephemeral.
@@ -30,7 +32,7 @@ Related Swift tests include [ComposerAttachmentRetarget](../../../packages/swift
 
 ## Left
 
-- [ ] (M) Keep my caret, selection, undo and marked text when an answer streams, a picker refreshes or a question arrives. Check dead keys and a real input method, including Return to confirm text.
+- [ ] (M) Keep my caret, selection, undo and marked text when an answer streams, a picker refreshes or a question arrives. Check dead keys and input methods on Wayland, Mac and Windows, including Return to confirm text.
 - [ ] (S) Let a long message grow and scroll as I type. Keep focus when I paste, undo, redo or insert a line with Shift or Option and Return.
 - [ ] (L) Reopen each chat, side chat and New Chat with its own unsent text, files, project, machine, model, mode and goal edit. Keep a refused draft and clear only the one I sent. This waits for client-feed.
 - [ ] (M) Bring my Swift drafts across once, including older attachments stored in the database. Leave newer drafts alone and never bring back one I cleared. This waits for client-feed.

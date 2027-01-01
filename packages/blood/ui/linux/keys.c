@@ -199,15 +199,16 @@ void keys_enter(Window *w, Key key) {
 }
 // The modifiers as X11 numbers them: the real ones come first in every layout.
 static uint32_t held_mods(void) { return xkb_state_serialize_mods(keys.state, XKB_STATE_MODS_EFFECTIVE) & 0xFFu; }
-static void press(Window *w, uint32_t code, typeof(((Key *)0)->how) how) {
-    const Key key = key_of(code, how);
+static void press(Window *w, uint32_t code, typeof(((Key *)0)->how) how, bool confirmed) {
+    Key key = key_of(code, how);
+    if (confirmed) key.mods |= UI_MOD_CONFIRMED;
     if (!ibus_sees(w, code, held_mods(), key)) keys_enter(w, key);
 }
 
-void keys_press(Window *w, uint32_t code) {
+void keys_press(Window *w, uint32_t code, bool confirmed) {
     if (!keys.state) return;
     w->glide.state = GLIDE_NONE;
-    press(w, code, KEY_PRESSED);
+    press(w, code, KEY_PRESSED, confirmed);
     if (!keys.each_second || !xkb_keymap_key_repeats(keys.map, code)) return;
     keys.repeat = (typeof(keys.repeat)){ .state = REPEAT_RUNS, .window = w, .code = code, .due = blood_ui_probe_clock() + (uint64_t)keys.delay_ms * 1000000uLL };
 }
@@ -226,5 +227,5 @@ void keys_run(uint64_t now) {
     const uint64_t each = 1000000000uLL / (uint64_t)keys.each_second;
     // One at a time, also when the app was busy for long: nobody wants the rest after letting go.
     keys.repeat.due = now - keys.repeat.due > each ? now + each : keys.repeat.due + each;
-    press(keys.repeat.window, keys.repeat.code, KEY_REPEATS);
+    press(keys.repeat.window, keys.repeat.code, KEY_REPEATS, false);
 }

@@ -26,6 +26,7 @@ enum TextInputKind {
     /// `View.text_copies` was called.
     copies: bool = false
     kind: TextInputKind = .Editor
+    confirm_return: bool = false
 }
 
 /// A letter on screen: its place in the text in UTF-16 units, and where its left edge and its line
@@ -144,6 +145,11 @@ pub fn View.text_input<Msg>(mut v: ui.View<Msg>, at: ui.Rect, sel_lo: u32, sel_h
     let text_at = v.decl.bytes.len().to_u32()
     v.decl.bytes.push_bytes(selected)
     v.decl.inputs.push(ui.engine.TextInputAt { node: v.last_closed, at, sel_lo, sel_hi, epoch, text_at, text_len: selected.len.to_u32(), spots_from: v.decl.text_spots.len().to_u32(), spots_to: v.decl.text_spots.len().to_u32() })
+}
+
+fn View.confirm_return<Msg>(mut v: ui.View<Msg>) {
+    let n = v.decl.inputs.len()
+    if n > 0 && v.decl.inputs[n - 1].node == v.last_closed { v.decl.inputs[n - 1].confirm_return = true }
 }
 
 /// Whether the editor just given to `View.text_input` has something to undo and to redo. Without this the

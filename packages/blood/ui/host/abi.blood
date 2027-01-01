@@ -8,6 +8,9 @@ namespace ui
 /// Unset (`0`) indicates a single-window close request; `HostEvent.a` is `0`.
 pub const QUIT_APP: u32 = 1u32
 
+/// This key just confirmed marked text. A submitting editor can reserve Return for that confirmation.
+pub const MOD_CONFIRMED: u32 = 32u32
+
 /// Dock/app reopen event kind (`UI_EV_REOPEN` in `ui_host_abi.h`).
 /// `mods` bit 0 and `a` are `1` when visible windows exist, `0` otherwise.
 pub const EV_REOPEN: u32 = 19u32
