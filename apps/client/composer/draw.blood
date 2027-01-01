@@ -1,0 +1,91 @@
+/// The editor and the action row share the same glass in a chat and in New Chat.
+namespace client.composer
+
+priv const PAD: f32 = 12.0
+priv const INSET: f32 = 6.0
+priv const GAP: f32 = 10.0
+priv const SIDE: f32 = 26.0
+priv const RADIUS: f32 = PAD + SIDE / 2.0
+priv const TOP: f32 = PAD + INSET
+priv const CHROME: f32 = TOP * 2.0 + GAP + SIDE
+priv const MAX_TEXT: f32 = 240.0 - INSET * 2.0
+priv const PROMPT: str = "Ask anything"
+
+pub struct Layout { priv w: f32, priv look: ui.AreaLook, priv flow: ui.TextFlow }
+pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Layout {
+    let look = ui.AreaLook {
+        font: p.font(.Body), line_h: p.line_height(.Body), color: p.label, caret: p.accent, bar: p.ink(0.4)
+        selection: p.text_selection, behind: p.text_selection_inactive, front: p.is_key, label: "Message"
+        hint: PROMPT.clone()
+    }
+    let flow = s.editor.flow(look, w - PAD * 2.0, mut v)
+    Layout { w, look: move look, flow: move flow }
+}
+pub fn Layout.height(c: Layout) -> f32 {
+    std.num.clamp(c.flow.height(), c.look.line_h, MAX_TEXT) + CHROME
+}
+pub fn Layout.text_rect(c: Layout, h: f32) -> ui.Rect {
+    ui.Rect.new(PAD, TOP, c.w - PAD * 2.0, std.num.max(c.look.line_h, h - CHROME))
+}
+pub fn Layout.line_height(c: Layout) -> f32 { c.look.line_h }
+pub fn Layout.offset(c: Layout, s: State) -> f32 { s.editor.offset(c.flow, c.height() - CHROME) }
+
+pub fn State.draw(
+    s: State, c: Layout, h: f32, availability: Availability, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    v.glass_box("glass", p.glass(p.clamped_radius(RADIUS)), ui.Box { w: .Fixed(c.w), h: .Fixed(h) }) { mut v =>
+        v.stack("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            s.draw_editor(c, h, p, mut v)
+            let x = c.w - SIDE - PAD
+            let y = h - SIDE - PAD
+            let words = !std.text.trim(s.editor.shown()).is_empty()
+            let send = availability != .Running || words
+            if availability == .Running {
+                let left = if send { x - SIDE - 4.0 } else { x }
+                kit.place(mut v, "stop", ui.Rect.new(left, y, SIDE, SIDE)) { mut v =>
+                    draw_main_button(.Stop, p, mut v)
+                }
+            }
+            if send {
+                kit.place(mut v, "send", ui.Rect.new(x, y, SIDE, SIDE)) { mut v =>
+                    let enabled = words && availability != .Unavailable && !s.composing()
+                    draw_main_button(if enabled { .Send } else { .None }, p, mut v)
+                }
+            }
+        }
+    }
+}
+priv fn State.draw_editor(s: State, c: Layout, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let text = c.text_rect(h)
+    if s.editor.shown().is_empty() {
+        let _ = v.paint_text(PROMPT, ui.PaintText { at: text, font: c.look.font, color: p.on_glass().secondary })
+    }
+    kit.place(mut v, "text", text) { mut v =>
+        let field = v.scope_id().child("editor").child("text")
+        if field != s.field { v.tell_first(.Mounted { field }) }
+        v.scope("editor", { (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut v =>
+            s.editor.draw("text", c.flow, c.look, text.h, c.height() - CHROME, mut v)
+        }
+    }
+}
+@derive(Copy, Eq) priv enum MainAction { Send, Stop, None }
+priv fn draw_main_button(action: MainAction, p: kit.Palette, mut v: ui.View<Msg>) {
+    let is_enabled = action != .None
+    let on = ui.clamp01(v.spring("on", if is_enabled { 1.0 } else { 0.0 }, p.scaled_motion(motion.SNAP)))
+    let fill = ui.Color.mix_srgb(p.ink(0.12), p.accent, on)
+    let style = v.style(ui.Style {
+        corners: .Circle, bg: .Some(fill), focus_for: v.scope_id().child("main")
+        pressed_bg: .Some(ui.Color.mix_srgb(fill, p.ink(1.0), if is_enabled { 0.15 } else { 0.0 }))
+    })
+    v.stack("main", ui.Box { w: .Fixed(SIDE), h: .Fixed(SIDE), style }) { mut v =>
+        match action { .Send => v.on_click(.SendPressed), .Stop => v.on_click(.StopPressed), .None => {} }
+        v.describe_role(.Button)
+        v.describe_name(if action is .Stop { "Stop" } else { "Send" })
+        v.describe(if is_enabled { 0 } else { ui.DISABLED }, "")
+        let icon = if action is .Stop { client.icons.Icon.Stop } else { client.icons.Icon.Send }
+        let ink = ui.Color.mix_srgb(p.ink(0.35), ui.Color.srgb(255, 255, 255, 1.0), on)
+        v.col("icon", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.system_symbol("symbol", icon.symbol().name(), 20.0, 13.0, ui.SYMBOL_SEMIBOLD, .Color { color: ink })
+        }
+    }
+}

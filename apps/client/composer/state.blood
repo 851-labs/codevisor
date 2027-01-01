@@ -1,0 +1,38 @@
+/// The editor stays mounted while its host receives news.
+namespace client.composer
+
+pub struct State {
+    priv editor: ui.TextArea = ui.TextArea {}
+    priv field: ui.Id = ui.Id.none()
+}
+@derive(Copy, Eq, Show) pub enum Availability { Unavailable, Ready, Running }
+pub enum Msg { Edit(ui.AreaMsg), Mounted { field: ui.Id }, SendPressed, StopPressed }
+pub enum Out { Submit(str), Stop }
+
+pub fn State.new() -> State { State {} }
+pub fn State.surface_id(s: State) -> ui.Id { s.field }
+pub fn State.text(s: State) -> str { s.editor.text.clone() }
+pub fn State.composing(s: State) -> bool { s.editor.composing() }
+
+pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    match move m {
+        .Mounted { field } => s.field = field
+        .Edit(m) => {
+            let out = cmds.scope({ (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut c =>
+                s.editor.on(move m, mut c)
+            }
+            if out is .Submit { return s.submit(availability) }
+        }
+        .SendPressed => return s.submit(availability)
+        .StopPressed => if availability == .Running && !s.composing() { return .Some(.Stop) }
+    }
+    .None
+}
+priv fn State.submit(s: State, availability: Availability) -> Option<Out> {
+    if availability == .Unavailable || s.composing() { return .None }
+    let text = std.text.trim(s.editor.text)
+    if text.is_empty() { return .None }
+    .Some(.Submit(text.clone()))
+}
+/// The host has taken ownership of the prompt. Never clear on a later network acknowledgement.
+pub fn State.accepted(mut s: State) { s.editor.reset("") }

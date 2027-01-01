@@ -36,7 +36,7 @@ test "what is typed is sent with Return, shows at once, and its answer comes in"
         d.click("Message")
         d.type_text("And by day?")
         d.key(.Enter)
-        assert d.page.state.editor.shown().is_empty() && d.page.state.asks.len() == 1
+        assert d.page.state.composer.text().is_empty() && d.page.state.asks.len() == 1
         turn(mut d)
         assert d.page.state.known.items.len() + d.page.state.known.waiting.len() > before
         for _ in 0..8 { turn(mut d) }
@@ -224,5 +224,17 @@ test "the keyboard opens a workspace file without starting the browser" {
         d.press_with_keyboard("README")
         assert d.page.out == .Some(Out.OpenFile("README.md"))
         assert d.page.state.browser is .Idle
+    }
+}
+
+test "typing in the middle keeps its position when news arrives and the controls change" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.click("Message")
+        d.type_text("ac")
+        d.key(.Left)
+        say(mut d, .Waiting([]))
+        d.type_text("b")
+        assert d.page.state.composer.text() == "abc"
     }
 }
