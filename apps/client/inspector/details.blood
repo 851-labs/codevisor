@@ -115,6 +115,10 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
     }
     if s.section is .Harness { s.draw_harness(online, w, p, mut v) }
     else {
+        if s.section is .Machine && of.machine is .Some(host) && host.desktop.available()
+            && s.heading(.Desktop, w, p, mut v) {
+            s.draw_desktop(of, online, w, p, mut v)
+        }
         let card: Card = if s.section is .Info { .Details } else { .Stats }
         if s.heading(card, w, p, mut v) {
             let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(10.0, 0.0) }
@@ -133,9 +137,6 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
                     s.readings.draw_stats(of, online, inner, p, mut v)
                 }
             }
-        }
-        if s.section is .Machine && s.heading(.Desktop, w, p, mut v) {
-            s.draw_desktop(of, online, w, p, mut v)
         }
         if s.section is .Info { s.draw_activity(of.workspace, online, w, p, mut v) }
     }

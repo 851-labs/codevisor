@@ -22,8 +22,14 @@ namespace client.workspaces
     Offline { reason: str }
 }
 @derive(Copy, Eq, Show) pub enum SimulatorSupport { Unavailable, Available }
+/// What the server offers, independently of the icon chosen for the machine.
+@derive(Copy, Eq, Show) pub enum DesktopSupport {
+    Missing, Offline, Unsupported, ThisMac, LinuxSetup, Vnc, Mac
+}
+pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | .Vnc | .Mac }
 @derive(Eq, Show) pub struct Machine {
     pub id: MachineId, pub name: str, pub kind: MachineKind, pub reach: Reach
+    pub desktop: DesktopSupport = .Unsupported
     pub simulators: SimulatorSupport = .Unavailable
 }
 

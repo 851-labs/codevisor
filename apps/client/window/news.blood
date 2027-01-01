@@ -193,7 +193,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         let space = s.known.workspace(s.pages[i].id()) ?? continue
         if shows && !s.inspector.reading() && !(s.panes.placement(.Inspector) is .Hidden)
             && s.known.machine(space.machine) is .Some(host) && host.reach is .Online {
-            if s.desktop is .None && s.inspector.poll_desktop(space.machine) {
+            if s.desktop is .None && s.inspector.poll_desktop(host) {
                 out.push(.Inspector(.Desktop(.Changed)))
             }
             for m in move s.inspector.thumbnails(space) { out.push(.Inspector(move m)) }
@@ -206,7 +206,11 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         if shows && move s.inspector.ask(space) is .Some(m) { out.push(.Inspector(move m)) }
         let support: client.workspaces.SimulatorSupport = if s.known.machine(space.machine) is .Some(host)
             && host.reach is .Online { host.simulators } else { .Unavailable }
-        for m in move s.pages[i].ask(space, shows, support) { out.push(.Page(space.id.clone(), move m)) }
+        let desktop: client.workspaces.DesktopSupport = match s.known.machine(space.machine) {
+            .None => .Missing
+            .Some(host) => if host.reach is .Online { host.desktop } else { .Offline }
+        }
+        for m in move s.pages[i].ask(space, shows, support, desktop) { out.push(.Page(space.id.clone(), move m)) }
     }
     for m in move s.preview.ask() { out.push(.Preview(move m)) }
     out.append_move(s.learned())

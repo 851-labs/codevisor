@@ -3,16 +3,16 @@ namespace client.inspector
 enum DesktopCard {
     Idle
     Status(client.desktop_setup.flow.State, Vec<client.desktop_setup.flow.Msg>)
+    Direct(client.workspaces.MachineId, client.desktop.Transport)
     Watching(client.desktop.State)
 }
 pub enum DesktopMsg {
-    Changed, Mac, Check, Stop, Open, Window, Preview(client.desktop.Transport)
+    Changed, Check, Stop, Open, Window, Preview
     Setup(client.desktop_setup.pane.Msg), Viewer(client.desktop.Msg)
 }
 
 fn State.on_desktop(mut s: State, move m: DesktopMsg, mut c: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
-        .Mac => return .Some(.Desktop(.Native("")))
         .Changed => if s.desktop is .Status(flow, _) && flow.phase is .Waiting(_) {
             c.after(std.time.millis(1000), .Desktop(.Check))
         }
@@ -31,8 +31,10 @@ fn State.on_desktop(mut s: State, move m: DesktopMsg, mut c: ui.Cmds<Msg>) -> Op
             queue.push(msg.clone())
             s.desktop = .Status(move flow, move queue)
         }
-        .Preview(target) => if s.desktop is .Status(flow, _) {
-            s.desktop = .Watching(client.desktop.State.open(flow.machine.clone(), target.clone()))
+        .Preview => if s.desktop is .Status(flow, _) && flow.phase is .Ready(_) {
+            s.desktop = .Watching(client.desktop.State.open(flow.machine.clone(), .Vnc))
+        } else if s.desktop is .Direct(machine, target) {
+            s.desktop = .Watching(client.desktop.State.open(machine.clone(), target.clone()))
         }
         .Viewer(msg) => if s.desktop is .Watching(_) {
             let .Watching(part) = move std.mem.replace(mut s.desktop, .Idle) else { return .None }
@@ -42,10 +44,12 @@ fn State.on_desktop(mut s: State, move m: DesktopMsg, mut c: ui.Cmds<Msg>) -> Op
             s.desktop = .Watching(move part)
         }
         .Window => {
+            if s.desktop is .Direct(_, target) { return .Some(.Window(target.clone())) }
             if s.desktop is .Watching(part) { return .Some(.Window(part.transport.clone())) }
             if s.desktop is .Status(flow, _) && flow.phase is .Ready(_) { return .Some(.Window(.Vnc)) }
         }
         .Open => if s.desktop is .Watching(part) { return .Some(.Desktop(part.transport.clone())) }
+            else if s.desktop is .Direct(_, target) { return .Some(.Desktop(target.clone())) }
         .Stop => if s.desktop is .Watching(_) { s.desktop = .Idle }
     }
     .None
@@ -71,10 +75,21 @@ pub fn State.desktop_batch(mut s: State) -> Option<client.desktop.Batch> {
     .Some(move batch)
 }
 
-pub fn State.poll_desktop(mut s: State, machine: client.workspaces.MachineId) -> bool needs {
+pub fn State.poll_desktop(mut s: State, host: client.workspaces.Machine) -> bool needs {
     client.desktop_setup.Setup
 } {
     if !(s.section is .Machine) || s.folded.contains(.Desktop) || s.desktop is .Watching(_) { return false }
+    if !host.desktop.available() { return false }
+    let machine = host.id
+    if host.desktop is .Mac | .Vnc {
+        if s.desktop is .Direct(id, target) && id == machine && (target is .Vnc) == (host.desktop is .Vnc) {
+            return false
+        }
+        let target: client.desktop.Transport = if host.desktop is .Mac { .Native("") } else { .Vnc }
+        s.desktop = .Direct(machine.clone(), move target)
+        return true
+    }
+    if s.desktop is .Direct(_, _) { s.desktop = .Idle }
     if s.desktop is .Idle {
         s.desktop = .Status(client.desktop_setup.flow.State { machine: machine.clone() }, [.Check])
     }
@@ -97,6 +112,14 @@ fn State.draw_desktop(s: State, of: Subject, online: bool, w: f32, p: kit.Palett
         }
         match s.desktop {
             .Idle => kit.spinner(mut v, "waiting", "Checking desktop", 16.0, p)
+            .Direct(_, target) => {
+                let title = if target is .Native(_) { "View Mac Display" } else { "Open Desktop" }
+                kit.button(mut v, "open", title, button, p, .Desktop(.Open))
+                kit.button(mut v, "window", "Open in New Window", button, p, .Desktop(.Window))
+                if of.can_preview {
+                    kit.button(mut v, "preview", "Preview Desktop", button, p, .Desktop(.Preview))
+                }
+            }
             .Watching(part) => {
                 part.preview(w - 2.0 * kit.SPACE_S, p, mut v, .Desktop(.Viewer(.Connect)))
                 kit.button(mut v, "open", "Open Desktop", button, p, .Desktop(.Open))
@@ -107,13 +130,11 @@ fn State.draw_desktop(s: State, of: Subject, online: bool, w: f32, p: kit.Palett
                 if flow.phase is .Ready(_) {
                     kit.button(mut v, "window", "Open in New Window", button, p, .Desktop(.Window))
                     if of.can_preview {
-                        kit.button(mut v, "preview", "Preview Desktop", button, p, .Desktop(.Preview(.Vnc)))
+                        kit.button(mut v, "preview", "Preview Desktop", button, p, .Desktop(.Preview))
                     }
                 }
                 if flow.phase is .Unavailable {
-                    if of.can_preview {
-                        kit.button(mut v, "mac", "Preview Mac Display", button, p, .Desktop(.Preview(.Native(""))))
-                    } else { kit.button(mut v, "mac", "Open Mac Display", button, p, .Desktop(.Mac)) }
+                    v.text("unavailable", "Desktop setup is unavailable.", v.style(ui.Style { font: p.font(.Callout) }))
                 } else {
                     v.scope("setup", { (move m: client.desktop_setup.pane.Msg) -> Msg =>
                         .Desktop(.Setup(move m))

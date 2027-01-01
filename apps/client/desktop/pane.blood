@@ -3,17 +3,22 @@ namespace client.desktop
 /// Restoring a workspace never starts screen capture or asks for control.
 pub enum Pane {
     Choose(Option<str>)
+    Offered(client.workspaces.DesktopSupport, Option<str>)
     Requested(Transport)
     Viewing(State)
 }
 pub enum PaneMsg {
+    Offer(client.workspaces.DesktopSupport)
     Linux, Mac, Setup, Start(client.workspaces.MachineId), Detach, Viewer(Msg)
 }
 
 pub fn Pane.on(mut s: Pane, move m: PaneMsg, mut c: ui.Cmds<PaneMsg>) {
     match move m {
-        .Linux => if s is .Choose(_) { s = .Requested(.Vnc) }
-        .Mac => if s is .Choose(display) { s = .Requested(.Native(display.clone() ?? "")) }
+        .Offer(support) => if s is .Choose(display) | .Offered(_, display) {
+            s = .Offered(support, display.clone())
+        }
+        .Linux => if s is .Offered(.LinuxSetup, _) | .Offered(.Vnc, _) { s = .Requested(.Vnc) }
+        .Mac => if s is .Offered(.Mac, display) { s = .Requested(.Native(display.clone() ?? "")) }
         .Start(machine) => if s is .Requested(target) { s = .Viewing(State.open(machine.clone(), target.clone())) }
         .Setup | .Detach | .Viewer(.Stop) => if s is .Viewing(part) {
             let display: Option<str> = if part.transport is .Native(id) && !id.is_empty() { .Some(id.clone()) }
@@ -42,10 +47,23 @@ pub fn Pane.draw(s: Pane, size: ui.Size, p: kit.Palette, mut v: ui.View<PaneMsg>
         v.describe_name("Desktop")
         if s is .Requested(_) { kit.spinner(mut v, "opening", "Opening desktop", 16.0, p); return }
         let label = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
-        v.text("title", "View the desktop on this machine.", label)
-        kit.button(mut v, "linux", "Open Linux Desktop", kit.Button {}, p, .Linux)
-        kit.button(mut v, "setup", "Desktop Setup", kit.Button {}, p, .Setup)
-        kit.button(mut v, "mac", "View Mac Display", kit.Button {}, p, .Mac)
+        let .Offered(support, _) = s else {
+            kit.spinner(mut v, "checking", "Checking desktop", 16.0, p)
+            return
+        }
+        let title = match support {
+            .Missing => "This machine is no longer available."
+            .Offline => "This machine is offline."
+            .ThisMac => "You can’t view this Mac’s own display here."
+            .Unsupported => "This machine doesn’t support desktop sharing."
+            .LinuxSetup | .Vnc | .Mac => "View the desktop on this machine."
+        }
+        v.text("title", title, label)
+        if support is .LinuxSetup | .Vnc {
+            kit.button(mut v, "linux", "Open Linux Desktop", kit.Button {}, p, .Linux)
+        }
+        if support is .LinuxSetup { kit.button(mut v, "setup", "Desktop Setup", kit.Button {}, p, .Setup) }
+        if support is .Mac { kit.button(mut v, "mac", "View Mac Display", kit.Button {}, p, .Mac) }
     }
 }
 
