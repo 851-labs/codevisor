@@ -168,15 +168,15 @@ test "a guide validates the current step, keeps earlier answers and saves under 
     }
     let p = Plugins.new()
     let draft = account_draft("scratch", .New([]), spec)
-    draft.setup = .Guide(guide, 0)
+    draft.setup = .Guide(guide, 0, 0)
     p.screen = .Account(draft)
     p.on(.Submit)
     assert p.task is .Invalid(_)
     p.on(.Write("name", "Research"))
     p.on(.Submit)
-    assert p.screen is .Account(a) && a.setup is .Guide(_, 1)
+    assert p.screen is .Account(a) && a.setup is .Guide(_, 1, 1)
     p.on(.Earlier(0))
-    assert p.screen is .Account(a) && a.setup is .Guide(_, 0)
+    assert p.screen is .Account(a) && a.setup is .Guide(_, 0, _)
     p.on(.Submit)
     p.on(.Submit)
     assert p.task is .Queued(.SaveAccount(_, _, body)) && body.id == .Some("assigned")
@@ -196,7 +196,7 @@ test "a rejected field returns to its step and keeps only public answers" {
             api.ResolvedPluginAccountGuideStep { title: "Key", detail: "", fields: ["key"] }
             api.ResolvedPluginAccountGuideStep { title: "Token", detail: "", fields: ["token"] }
         ]
-    }, 1)
+    }, 1, 1)
     let p = Plugins.new()
     p.screen = .Account(d)
     p.act(.Submit, ["credential-key", "credential-token"])
@@ -206,7 +206,7 @@ test "a rejected field returns to its step and keeps only public answers" {
     p.learn(.Started(id, request.clone()))
     p.learn(.Answer(client.workspaces.PluginEvent { id, answer: .Ok(.Rejected("key")) }))
     assert p.task is .Invalid(reason) && reason.contains("App key")
-    assert p.screen is .Account(a) && a.setup is .Guide(_, 0) &&
+    assert p.screen is .Account(a) && a.setup is .Guide(_, 0, _) &&
         a.answers.value(client.settings.asked.Field { key: "project", title: "" }) == "Review"
     p.on(.Submit)
     assert p.task is .Invalid(_)

@@ -29,8 +29,7 @@ enum PluginTask {
 pub enum PluginUpdate {
     Inventory(PluginInventory), Peer(Peer)
     Fetching(core.RequestId, str), FormClosed, Poll(core.RequestId), Timeout(core.RequestId)
-    Started(core.RequestId, client.workspaces.PluginRequest)
-    Answer(client.workspaces.PluginEvent)
+    Started(core.RequestId, client.workspaces.PluginRequest), Answer(client.workspaces.PluginEvent)
 }
 @derive(Eq) pub enum PluginAction {
     Menu(str, Vec<(str, str)>), Preview(Preview)
@@ -176,7 +175,7 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
         .Ok(.Chrome(status)) => if q is .Chrome(server) { p.screen = .Chrome(server.clone(), status) }
         .Ok(.Guide(guide)) => if p.screen is .Account(d) && !guide.steps.is_empty() {
             let draft = d.clone()
-            draft.setup = .Guide(guide, 0)
+            draft.setup = .Guide(guide, 0, 0)
             p.screen = .Account(draft)
         }
         .Ok(.Saved) => if q is .SaveAccount(server, _, _) { p.task = .Queued(.Accounts(server.clone())) }
@@ -360,9 +359,10 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
         .Add => { p.folds = ServerFolds {}; p.screen = .Add(client.workspaces.ServerDraft {}) }
         .Preview(page) => p.preview(page)
         .Fold(group) => p.folds.toggle(group)
-        .Earlier(index) => if p.screen is .Account(d) && d.setup is .Guide(guide, current) && index < current {
+        .Earlier(index) => if p.screen is .Account(d) && d.setup is .Guide(guide, _, last)
+            && index <= last {
             let draft = d.clone()
-            draft.setup = .Guide(guide.clone(), index)
+            draft.setup = .Guide(guide.clone(), index, last)
             p.screen = .Account(draft)
         }
         .Configure(id, mode) => for s in p.servers {

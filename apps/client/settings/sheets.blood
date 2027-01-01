@@ -242,8 +242,13 @@ fn State.on_account_sheet(mut s: State, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>
         next.close(mut cmds)
         return [.Page(.Plugin(.Ask(.Catalog)))]
     }
+    if kind is .Guided { index, .. } && index > 0 && m is .Close(.Back) {
+        let out = s.leave_page(mut cmds)
+        out.push(.Page(.Plugin(.Earlier(index - 1))))
+        return out
+    }
     let complete = match kind {
-        .Editing { complete, .. } | .Server { complete, .. } => complete
+        .Guided { complete, .. } | .Editing { complete, .. } | .Server { complete, .. } => complete
         .Waiting | .Reading(_) | .Install { .. } => return []
     }
     if m is .Close(.Confirm) {
@@ -255,7 +260,9 @@ fn State.on_account_sheet(mut s: State, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>
     let next = dialog
     next.close(mut cmds)
     s.form.clear_group()
-    if kind is .Editing { server, .. } { return [.Page(.Plugin(.Ask(.Accounts(server.clone()))))] }
+    if kind is .Guided { server, .. } | .Editing { server, .. } {
+        return [.Page(.Plugin(.Ask(.Accounts(server.clone()))))]
+    }
     [.Page(.Plugin(.Home))]
 }
 
@@ -284,6 +291,13 @@ fn AccountLayer.draw_sheet(
             "fields", "page", "sections", "section 0", "group", "rows", field.clone(), "all", "row", "line"
             "trailing", "end", "control", "field"
         ]
+    }
+    if kind is .Guided { title, action, index, complete, .. } {
+        opts.title = title.clone()
+        opts.confirm_title = action.clone()
+        opts.cancel_title = "Cancel"
+        if index > 0 { opts.back_title = "Back" }
+        opts.can_confirm = complete
     }
     if kind is .Editing { title, action, complete, .. } {
         opts.title = title.clone()

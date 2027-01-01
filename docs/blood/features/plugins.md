@@ -55,6 +55,12 @@ After sign-in starts from a form, Review and Try Again returns to the public ans
 
 Before install, Capabilities lists nonempty Tools, Skills, Events and Panes in that order. Each count opens a read-only list from the same catalog entry. Back or Escape returns to the review without installing. Tool effects stay visible where the server supplies them, so you can see what a tool can change.
 
+### Guided accounts
+
+The setup sheet lets you go back or revisit reached steps. Required fields enable Continue and the final Connect action. Optional fields can stay empty at any step. A generated secret shows where it comes from, never its value. After a refusal the guide returns to the named field, keeps public answers and asks for cleared credentials again.
+
+On Linux a scratch provider exercised a three-step guide with required, optional and generated fields. It rejected an earlier key on the final call, accepted a retry and returned a connected account.
+
 ## In an answer
 
 A plugin request stays on the turn that asked for it. Connect opens the existing plugin review or account page for that workspace. Swift presents its sheets over the answer. Reusing Settings gives the connection one place to return to after switching chats or leaving the browser. The server reports Connected and notifies the agent. A setup request does not require a question response and survives the end of the turn.
@@ -65,7 +71,6 @@ Reinstalling a plugin can restore a local off switch. Read it before offering ac
 
 - [ ] (M) See catalog icons, open a website from a card and recover from a missing plugin or failed load.
 - [ ] (M) Review the two icons, publisher, website, permissions and configuration in the Swift install sheet, and inspect skills, events and panes from a live plugin.
-- [ ] (M) Complete a guided connection with required, optional and generated fields, revisit earlier steps and retry a rejected credential.
 - [ ] (M) Recognize a successful renewal of the same account and recover from an expired browser attempt or a different identity.
 - [ ] (S) See saved credential hints and the same compact account fields as on Mac.
 - [ ] (S) See the other machines’ switches catch up after a disconnect or a refused change.
