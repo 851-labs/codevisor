@@ -26,7 +26,7 @@ import { removeMachine } from "./machine-removal.js"
 import { oauthClientRoutes } from "./oauth-clients.js"
 import { oauthRelayRoutes } from "./oauth-relay.js"
 import { oauthServerRoutes } from "./oauth-server-routes.js"
-import { connectAccount, nativeHandoff, nativeScheme } from "./pages/account.js"
+import { attemptQuery, connectAccount, nativeHandoff, nativeScheme } from "./pages/account.js"
 import { loginURL, validAuthRedirect } from "./pages/auth-navigation.js"
 import { loginPage } from "./pages/login.js"
 import { devLoginPage, devicePage, homePage } from "./pages/pages.js"
@@ -167,11 +167,12 @@ app.get("/login/:provider", async (c) => {
   if (!validAuthRedirect(redirect)) {
     return c.json({ error: "invalid redirect" }, 400)
   }
-  const scheme = nativeScheme(
-    new URL(redirect, c.env.PUBLIC_BASE_URL).searchParams.get("app") ?? undefined
-  )
+  const target = new URL(redirect, c.env.PUBLIC_BASE_URL).searchParams
+  const scheme = nativeScheme(target.get("app") ?? undefined)
+  const suffix = attemptQuery(target.get("attempt") ?? undefined)
+  if (scheme && suffix === undefined) return c.body(null, 400)
   const errorCallbackURL = scheme
-    ? `/auth/handoff?app=${scheme}&error=sign_in_failed`
+    ? `/auth/handoff?app=${scheme}${suffix}&error=sign_in_failed`
     : `${loginURL(redirect)}&error=sign_in_failed`
   if (
     provider === "apple"
