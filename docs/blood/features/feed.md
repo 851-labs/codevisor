@@ -4,6 +4,7 @@
 
 Reading, posting, replying and mentioning work with real servers. A line goes when it does too, and matches its picture of the Swift app.
 
+- [ ] (S) On Windows, show the first picture of a video before it is posted. Now it is gray with a play sign until then.
 - [ ] (S) Drop a photo straight from the Photos app. Now it says to save it as a file first.
 
 ## Read and respond
