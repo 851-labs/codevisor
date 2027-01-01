@@ -1,0 +1,37 @@
+namespace client.window
+
+fn State.pane_windows(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
+    for page in s.pages {
+        for pane in page.windows() {
+            let spec = dev_tools.window.spec("Pane", ui.Size { w: 820.0, h: 680.0 }, s.appearance)
+            spec.least = ui.Size { w: 320.0, h: 332.0 }
+            spec.faces = kit.theme_fonts()
+            for command in [Command.Close, .CloseWindow] {
+                if s.commands.keymap.keys_in(command.id(), []) is .Some(keys) && keys.chords().len() == 1 {
+                    spec.own_keys.push(keys.chords()[0].to_menu_keys())
+                }
+            }
+            let close = Msg.Page(page.id().to_owned(), .ReturnWindow(pane.key))
+            sh.window(.Pane(pane.key), pane.title, move spec, move close)
+            sh.raised(pane.raised)
+        }
+    }
+}
+
+fn State.draw_pane_window(s: State, key: ui.Id, mut v: ui.View<Msg>) {
+    let p = s.tools.palette(v.look())
+    let size = ui.Size { w: v.width(), h: v.height() }
+    for page in s.pages {
+        if !page.owns_window(key) { continue }
+        for command in [Command.Close, .CloseWindow] {
+            if s.commands.keymap.keys_in(command.id(), []) is .Some(keys) && keys.chords().len() == 1 {
+                let chord = keys.chords()[0]
+                v.key_first(chord.key, chord.mods, .Page(page.id().to_owned(), .ReturnWindow(key)))
+            }
+        }
+        v.scope("detached", { (move m: client.pages.Msg) -> Msg => .Page(page.id().to_owned(), move m) }) { mut v =>
+            page.draw_window(key, s.commands.keymap, size, p, mut v)
+        }
+        return
+    }
+}

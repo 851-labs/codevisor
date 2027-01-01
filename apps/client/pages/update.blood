@@ -27,6 +27,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             workspace: s.id.clone(), machine: s.machine.clone(), edit: .Unread(move chat)
         }))
         .ClosedAnswer(e) => { s.closed_answer(move e, mut cmds); return .None }
+        .ReturnWindow(key) => { s.return_window(key, mut cmds); return .None }
         .FloatFocused => {
             let id = s.selected_id().to_owned()
             let pane = s.tabs[s.selected].panes.focused()
@@ -137,8 +138,9 @@ priv fn State.on_content(
     let (i, j) = s.locate_content(tab, pane) ?? return
     let tab = s.tabs[i].id.text.clone()
     let pane = s.tabs[i].leaves[j].pane
-    if m is .NewTab(.Mounted(id)) && (s.selected != i || s.tabs[i].panes.focused() != pane) {
-        m = .NewTab(.MountedQuietly(id))
+    if m is .NewTab(.Mounted(id)) {
+        if s.in_window(tab, pane) { cmds.focus(id) }
+        else if s.selected != i || s.tabs[i].panes.focused() != pane { m = .NewTab(.MountedQuietly(id)) }
     }
     let before = s.tabs[i].leaves[j].content.has_edits()
     let out = cmds.scope({ (move msg: client.contents.Msg) -> Msg => .Content {

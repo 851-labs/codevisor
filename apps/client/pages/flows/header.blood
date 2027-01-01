@@ -33,6 +33,10 @@ fn State.pane_menu(s: State, pane: kit.dock.PaneId, mut cmds: ui.Cmds<Msg>) {
     menu.item("Float", .Card(tab.id.text.clone(), pane, .Float))
     kit.add_menu_symbol(mut menu, client.icons.Icon.FloatPane.symbol())
     menu.enabled(!main && tab.panes.tree.docked_count() > 1)
+    if !tab.hosted() {
+        menu.item("Move to New Window", .Card(tab.id.text.clone(), pane, .Window))
+        menu.enabled(!main && tab.panes.tree.docked_count() > 1)
+    }
     if leaf.content is .Chat(_) && leaf.descriptor is .Chat { id, .. } {
         menu.line()
         menu.item("Mark as Unread", .Unread(id.clone()))

@@ -1,0 +1,33 @@
+namespace client.pages
+
+test "a pane window keeps its identity, stays live and returns to its slot after restoring the tree" {
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "example" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }
+        tabs: [client.workspaces.Tab {
+            id: client.workspaces.TabId { text: "a" }, title: "Terminal", content: .Terminal
+        }]
+    }
+    let s = State.new(w)
+    let c = ui.Cmds.new<Msg>()
+    let first = s.tabs[0].panes.focused()
+    let _ = s.on(.Card("a", first, .Window), mut c)
+    assert s.windows().is_empty()
+    let _ = s.run(.SplitRight, mut c)
+    let right = s.tabs[0].panes.focused()
+    let _ = s.on(.Card("a", right, .Window), mut c)
+    assert s.windows().len() == 1 && s.pending_content()
+    assert s.tabs[0].panes.focused() == first && s.tabs[0].panes.tree.is_hidden(right)
+    let key = s.windows()[0].key
+    let _ = s.on(.Card("a", right, .Raise), mut c)
+    assert s.windows()[0].raised == 2 && s.windows()[0].key == key
+    let saved = s.device_layout() ?? return assert false
+    let back = State.from_layout(w, saved)
+    assert back.windows().len() == 1 && back.windows()[0].key == key
+    let _ = back.on(.ReturnWindow(key), mut c)
+    assert back.windows().is_empty() && back.tabs[0].panes.focused() == right
+    assert back.tabs[0].panes.tree.docked_count() == 2
+    let _ = back.on(.FloatFocused, mut c)
+    let _ = back.on(.ReturnWindow(key), mut c)
+    assert back.cards.len() == 1 && back.windows().is_empty()
+}

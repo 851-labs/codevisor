@@ -1,7 +1,7 @@
 /// The window: what is known, what shows, and the parts around it.
 namespace client.window
 
-@derive(Copy, Eq) pub enum WindowId { Main, Viewer(u64) }
+@derive(Copy, Eq) pub enum WindowId { Main, Viewer(u64), Pane(ui.Id) }
 
 @derive(Copy, Eq) enum Side { Code, Bots }
 pub enum Desktop {
