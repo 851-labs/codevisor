@@ -18,10 +18,27 @@ The branch `swift-reference` has no history in common with main. Never merge it.
 
 ## Finding a comparison
 
-Run `./b compare --list` for available names, then `./b compare settings-general` for both themes. For a Swift-only entry supply a window image with `--light --picture FILE` or `--dark --picture FILE`. Settings uses its own window size. The sheet pictures include the parent window.
+The table includes planned captures. Run `./b compare --list` for available names, then `./b compare settings-general` for both themes. For a Swift-only entry supply a window image with `--light --picture FILE` or `--dark --picture FILE`. Settings uses its own window size. The sheet pictures include the parent window.
 
 | Screen                                       | Name                                                                          | Who uses it                            |
 | -------------------------------------------- | ----------------------------------------------------------------------------- | -------------------------------------- |
+| Long draft at the scroll limit               | `chat-draft`                                                                  | Composer                               |
+| Slash commands and mentions                  | `chat-slash`, `chat-mentions`                                                 | Composer                               |
+| New Chat and selectors                       | `new-chat`, `new-project-menu`, `new-machine-menu`, `new-location-menu`       | Projects, composer                     |
+| Base branch in Project Settings              | `new-branch-menu`                                                             | Projects                               |
+| Add Project on Mac Studio                    | `new-project`, `new-clone`, `new-folder`                                      | Projects                               |
+| Sandbox choices                              | `new-sandbox-full`, `new-sandbox-linux`                                       | Sandboxes                              |
+| Starting a sandbox and clone failure         | `new-sandbox-progress`, `new-sandbox-log`, `new-sandbox-failed`               | Sandboxes                              |
+| Worktree setup                               | `new-worktree-running`, `new-worktree-failed`                                 | Projects                               |
+| Bot list and conversation                    | `bots`, `bots-conversation`, `bots-split`                                     | Bots, panes                            |
+| Bot editors                                  | `bots-new`, `bots-edit`, `bots-mascot`                                        | Bots                                   |
+| Terminal and browser                         | `pane-terminal`, `pane-browser`                                               | Terminal, browser                      |
+| Editor and changes                           | `pane-editor`, `pane-tree`, `pane-changes`                                    | Editor, files, review                  |
+| File previews                                | `pane-image`, `pane-video`                                                    | Files                                  |
+| Split headers                                | `pane-two`, `pane-three`                                                      | Panes                                  |
+| Screen sharing and diagnostics               | `sharing-viewer`, `sharing-details`                                           | Screen sharing                         |
+| Simulator and device picker                  | `simulator-device`, `simulator-picker`                                        | Simulators                             |
+| Allow Computer Use                           | `computer-use`                                                                | Setup                                  |
 | Completed and working chats                  | `chat-done`, `chat-working`                                                   | Transcript                             |
 | Error and multiple-choice question           | `chat-failed`, `chat-question`                                                | Errors, composer                       |
 | Plan and command approval                    | `chat-plan`, `chat-approval`                                                  | Composer, transcript                   |
@@ -68,3 +85,9 @@ General shows the permission grants of the capture Mac. Compare the layout indep
 Swift has no separate Appearance, Feed or Simulators page in its Settings sidebar. The Feed switch is on Developer. An empty Plugins list in Swift leaves the Built-in Tools header directly above the Plugins header. Keep the empty state legible in the client.
 
 The media fixture uses `ffmpeg` to extract a preview from the client sample video. The model and effort menus need a client window picture because the headless client omits these popups.
+
+The finished chat in `chat-draft` uses an undoable edit with 20 lines and no final newline. The caret belongs after `Draft line 20`. Verify that the last line is visible before publishing.
+
+New Chat uses Run location to choose between the project directory and a new worktree. Swift puts the base branch picker under Projects. The clone and folder sheets target the made-up Mac Studio. The browser opens a page on the reference server’s own loopback port. The terminal replays the sample test output without running a shell.
+
+The device tours use the client sample color charts. The viewer uses the Swift toolbar and diagnostics cards with synthetic metrics. No live endpoint is attached, so controls that require a connection may be absent. The Computer Use sheet uses the app’s preview permission values. Never interact with system permission dialogs.

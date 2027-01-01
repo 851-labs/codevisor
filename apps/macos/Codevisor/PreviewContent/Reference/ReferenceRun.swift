@@ -15,6 +15,7 @@
 
     let machines: [Machine]
     let preferences: [String: JSONValue]
+    let device: String?
     let appearance: String
     let width: Double
     let height: Double

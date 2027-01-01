@@ -5,12 +5,32 @@ import { test } from "node:test"
 import { botsOn, conversation } from "./bots.mjs"
 import { paneAnswer, sampleDiff, simulatorList, terminalReplay } from "./panes.mjs"
 import { chatsOn, navigation } from "./records.mjs"
+import { tours } from "./scenes.mjs"
 import { newSandbox, sandboxLog } from "./setup.mjs"
 import { transcriptOf } from "./transcripts.mjs"
 import { machines } from "./world.mjs"
 
 const sample = (name) =>
   readFile(new URL("../../apps/client/samples/" + name + ".blood", import.meta.url), "utf8")
+
+test("the finished chat draft ends immediately after line 20", async () => {
+  const steps = tours["chat-draft"].shots["chat-draft"]
+  assert.deepEqual(steps[0], tours.chats.shots["chat-done"][0])
+  const value = steps.find(([, command]) => command.startsWith("draft "))[1].slice(6)
+  const client = JSON.parse(
+    await readFile(new URL("../../apps/client/reference.json", import.meta.url), "utf8")
+  )
+  const inputs = client["chat-draft"].slice(2, -1)
+  assert.equal(
+    inputs.map((input) => (input === "key shift+enter" ? "\n" : input.slice(5))).join(""),
+    value
+  )
+  assert.equal(value.length, 279)
+  assert.deepEqual(
+    value.split("\n"),
+    Array.from({ length: 20 }, (_, i) => "Draft line " + String(i + 1).padStart(2, "0"))
+  )
+})
 
 test("the bot tour alone adds the client cast with corresponding sessions and panes", async () => {
   const source = await sample("bots")

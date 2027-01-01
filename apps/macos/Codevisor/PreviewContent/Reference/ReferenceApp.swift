@@ -29,20 +29,44 @@
 
   private struct ReferenceRoot: View {
     @Environment(\.openSettings) private var openSettings
+    @Bindable private var sheets = ReferenceSheetState.shared
     @State private var commands: ReferenceCommands?
     let environment: AppEnvironment
 
     var body: some View {
-      RootView()
-        .frame(minWidth: 480, minHeight: 600)
-        .appWindowRoot(environment)
-        .modifier(ReferenceLook())
-        .task {
-          ReferenceWindows.placeMainWindow()
-          await ReferenceEnvironment.connect(environment)
-          commands = ReferenceCommands(environment: environment, openSettings: { openSettings() })
-          ReferenceWindows.announce()
+      Group {
+        if let run = ReferenceRun.current, run.device == "simulator", let machine = run.machines.first {
+          ReferenceSimulator(machine: machine)
+        } else if let device = ReferenceRun.current?.device, device.hasPrefix("viewer") {
+          ReferenceViewer(details: device == "viewer-details")
+        } else {
+          RootView()
         }
+      }
+      .frame(minWidth: 480, minHeight: 600)
+      .sheet(isPresented: $sheets.showNewProject) {
+        NewProjectSheet(serverId: "cloud:mac-studio") { _ in }
+      }
+      .sheet(item: $sheets.botEditor) { target in
+        BotEditorSheet(target: target, environment: environment, store: nil) { _ in }
+      }
+      .sheet(isPresented: $sheets.computerUse) {
+        if let project = environment.projectList.projects.first {
+          ComputerUseSetupSheet(
+            request: .init(id: "sample", kind: .computerUse, state: .pending),
+            controller: SessionController(
+              project: project, configCache: environment.configCache,
+              serverClient: environment.machines.client(for: project.serverId)))
+        }
+      }
+      .appWindowRoot(environment)
+      .modifier(ReferenceLook())
+      .task {
+        ReferenceWindows.placeMainWindow()
+        await ReferenceEnvironment.connect(environment)
+        commands = ReferenceCommands(environment: environment, openSettings: { openSettings() })
+        ReferenceWindows.announce()
+      }
     }
   }
 

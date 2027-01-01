@@ -81,6 +81,10 @@ async function takeTour(name, appearance) {
     ...tour.machines?.[machine.deviceId]
   }))
   const servers = world.map((machine) => serveMachine(machine, missing))
+  for (const [index, machine] of world.entries()) {
+    if (machine.panes)
+      machine.previewURL = "http://127.0.0.1:" + servers[index].port + "/reference/browser"
+  }
   const app = await launch(bundle, tour, appearance, world, servers, scratch)
   try {
     await waitUntilReady(join(scratch, "ready"), app)
@@ -154,6 +158,7 @@ async function launch(bundle, tour, appearance, world, servers, scratch) {
         online,
         url: `http://127.0.0.1:${servers[index].port}`
       })),
+      device: tour.device,
       localMachine: tour.window === "second",
       preferences: tour.preferences ?? {},
       appearance,
@@ -179,6 +184,7 @@ async function launch(bundle, tour, appearance, world, servers, scratch) {
     {
       env: {
         ...process.env,
+        ...(tour.previewPermissions && { XCODE_RUNNING_FOR_PREVIEWS: "1" }),
         CFFIXED_USER_HOME: home,
         CODEVISOR_REFERENCE: configuration,
         CODEVISOR_DEV_PORT: String(servers[0].port)
