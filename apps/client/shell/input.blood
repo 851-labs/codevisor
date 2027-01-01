@@ -78,7 +78,8 @@ fn State.pointer(mut s: State, kind: terminal.MouseKind, at: terminal.Place, mod
 }
 fn State.wheel(mut s: State, dy: f32, at: terminal.Place, mods: ui.Mods) {
     if dy == 0.0 { return }
-    let n = std.num.clamp((dy.abs() / kit.cells.CODE_LINE_HEIGHT).to_u64(), 1, 100)
+    let rows = std.num.max((dy.abs() / kit.cells.CODE_LINE_HEIGHT).to_u64(), 1)
+    let n = std.num.min(rows, 100)
     if !mods.shift && !(s.screen.modes().mouse is .None) {
         for _ in 0..n { s.pointer(if dy < 0.0 { .WheelUp } else { .WheelDown }, at, mods) }
     } else if s.screen.is_alternate() && s.screen.modes().wheel_keys {
@@ -86,6 +87,17 @@ fn State.wheel(mut s: State, dy: f32, at: terminal.Place, mods: ui.Mods) {
         for _ in 0..n { s.send(arrow.clone()) }
     } else {
         let first = s.first()
-        s.scroll(if dy < 0.0 { first.saturating_sub(n) } else { first + n })
+        s.scroll(if dy < 0.0 { first.saturating_sub(rows) } else { first.saturating_add(rows) })
     }
+}
+
+test "large trackpad deltas keep their full distance through scrollback" {
+    let s = State.new()
+    for _ in 0..400 { s.screen.feed(b"line\r\n") }
+    let bottom = s.screen.top()
+    let at = s.screen.cursor().at
+    s.wheel(-200.0 * kit.cells.CODE_LINE_HEIGHT, at, ui.Mods {})
+    assert s.first() == bottom - 200
+    s.wheel(200.0 * kit.cells.CODE_LINE_HEIGHT, at, ui.Mods {})
+    assert s.position is .Bottom
 }

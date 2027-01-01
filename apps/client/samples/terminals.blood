@@ -91,8 +91,11 @@ priv fn Shell.answer(mut s: Shell, request: client.workspaces.TerminalRequest)
                 echo.push("\r\n")
                 if command == "pwd" { echo.push("picker\r\n") }
                 if command == "ls" { echo.push("README.md   package.json   src\r\n") }
-                if command == "help" { echo.push("Sample terminal · ls, pwd, log, exit\r\n") }
+                if command == "help" { echo.push("Sample terminal · ls, pwd, log, flood, exit\r\n") }
                 if command == "log" { for n in 0..500 { echo.push("Building module $n\r\n") } }
+                if command == "flood" {
+                    for n in 0..10_000 { echo.push("\u{1b}[32mPASS\u{1b}[0m  src/module$n.ts  (12 tests)  38 ms\r\n") }
+                }
                 echo.push(PROMPT)
             } else if data == "\u{7f}" {
                 if !s.command.is_empty() {
