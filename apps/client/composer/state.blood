@@ -25,9 +25,14 @@ pub enum Msg {
     DraftStarted(Target, core.RequestId), DraftPick(DraftPick)
     Asked(core.RequestId), Model(client.models.Event), OpenPicker, Pick(client.models.OptionId, str)
     File(FileMsg), Uploaded(client.uploads.Event)
-    Reveal(u64), AddQuote(Quote), Edit(ui.AreaMsg), Mounted { field: ui.Id }, SendPressed, StopPressed
+    Reveal(u64), AddQuote(Quote), Edit(ui.AreaMsg), Mounted { field: ui.Id }, SendPressed, QueuePressed, StopPressed
 }
-pub enum Out { RevealQuote { item_id: str, text: str }, Submit(str, Vec<client.chats.Attachment>), Stop }
+pub enum Out {
+    RevealQuote { item_id: str, text: str }
+    Submit(str, Vec<client.chats.Attachment>)
+    Queue(str, Vec<client.chats.Attachment>)
+    Stop
+}
 
 pub fn State.new() -> State { State {} }
 pub fn State.surface_id(s: State) -> ui.Id { s.field }
@@ -73,6 +78,11 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
             if out is .Edited { s.recall = .Writing; s.quotes.refresh(s.editor.text) }
             s.insert_quotes(mut cmds)
             if out is .Submit { return s.submit(availability) }
+        }
+        .QueuePressed => if availability == .Running && s.editor.focused {
+            if move s.submit(availability) is .Some(.Submit(words, files)) {
+                return .Some(.Queue(move words, move files))
+            }
         }
         .SendPressed => return s.submit(availability)
         .StopPressed => if availability == .Running && !s.composing() { return .Some(.Stop) }

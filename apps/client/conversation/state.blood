@@ -37,7 +37,10 @@ pub struct State {
     Asked { height: f32 }
 }
 enum Ask {
-    Send { text: str, attachments: Vec<client.chats.Attachment>, from: Option<transcript.TypedPosition> }
+    Send {
+        delivery: client.chats.Delivery, text: str, attachments: Vec<client.chats.Attachment>
+        from: Option<transcript.TypedPosition>
+    }
     Stop, LoadEarlier, Details(str), Retry(str), Discard(str)
 }
 
@@ -93,8 +96,13 @@ pub fn State.ask(
     }
     if s.asks.is_empty() { return .None }
     match s.asks[0] {
-        .Send { text, attachments, .. } =>
-            return .Some(.Sent { id: client.chats.Chats.send(s.chat, text, attachments) })
+        .Send { delivery, text, attachments, .. } => {
+            let id = match delivery {
+                .Automatic => client.chats.Chats.send(s.chat, text, attachments)
+                .Queue => client.chats.Chats.queue(s.chat, text, attachments)
+            }
+            return .Some(.Sent { id })
+        }
         .Stop => client.chats.Chats.stop(s.chat), .LoadEarlier => client.chats.Chats.load_earlier(s.chat)
         .Details(item) => client.chats.Chats.load_details(s.chat, item)
         .Retry(prompt) => client.chats.Chats.retry(s.chat, prompt)

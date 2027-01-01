@@ -47,18 +47,10 @@ pub layer Chats: client.chats.Chats, SandboxPrompts {
         desk.with { mut d => d.tell(chat, .Earlier { items: move older, has_earlier: false }) }
     }
     fn send(chat: client.workspaces.ChatId, text: str, attachments: Vec<client.chats.Attachment>) -> str {
-        desk.with { mut d =>
-            d.count += 1
-            let id = "sent-${d.count}"
-            let prompt = client.chats.Prompt { id: id.clone(), text: text.clone(), attachments: attachments.clone() }
-            if d.asleep.find_index({ m => "chat-${m.box}" == chat.text }) is .Some(i) {
-                d.asleep[i].queued.push(move prompt)
-                let pending = [client.chats.WaitingPrompt { prompt: p.clone(), stage: .Sending }
-                    for p in d.asleep[i].queued]
-                d.tell(chat, .Waiting(move pending))
-            } else { d.deliver(chat, move prompt) }
-            id
-        }
+        submit_prompt(desk, chat, text, attachments, .Automatic)
+    }
+    fn queue(chat: client.workspaces.ChatId, text: str, attachments: Vec<client.chats.Attachment>) -> str {
+        submit_prompt(desk, chat, text, attachments, .Queue)
     }
     fn retry(_chat: client.workspaces.ChatId, _prompt: str) {}
     fn discard(_chat: client.workspaces.ChatId, _prompt: str) {}
@@ -345,4 +337,24 @@ pub layer Inspections: client.inspections.Inspections {
         }
     }
     fn take_events() -> Vec<client.inspections.Event> { desk.with { mut d => std.mem.take(mut d.events) } }
+}
+
+priv fn submit_prompt(
+    desk: std.sync.Mutex<ChatDesk>, chat: client.workspaces.ChatId, text: str
+    attachments: Vec<client.chats.Attachment>, delivery: client.chats.Delivery
+) -> str {
+    desk.with { mut d =>
+        d.count += 1
+        let id = "sent-${d.count}"
+        let prompt = client.chats.Prompt {
+            id: id.clone(), text: text.clone(), attachments: attachments.clone(), delivery
+        }
+        if d.asleep.find_index({ m => "chat-${m.box}" == chat.text }) is .Some(i) {
+            d.asleep[i].queued.push(move prompt)
+            let pending = [client.chats.WaitingPrompt { prompt: p.clone(), stage: .Sending }
+                for p in d.asleep[i].queued]
+            d.tell(chat, .Waiting(move pending))
+        } else { d.deliver(chat, move prompt) }
+        id
+    }
 }
