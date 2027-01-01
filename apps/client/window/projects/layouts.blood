@@ -24,7 +24,7 @@ pub fn State.finish_layout(
     mut s: State, batch: core.RequestId, outcome: Result<(), client.pages.LayoutFailure>
 ) -> Option<Msg> {
     let report: Option<Msg> = .None
-    if s.history.layouts.navigation_saved(batch, outcome) && outcome is .Err(.Write(why)) {
+    if s.history.kept.layouts.navigation_saved(batch, outcome) && outcome is .Err(.Write(why)) {
         report = .Some(.LayoutFailed(why.clone()))
     }
     for page in mut s.pages {
