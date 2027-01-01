@@ -26,3 +26,12 @@ test "the cache separates machines and thumbnails and never interprets the name 
     assert thumb != cache_path("cache", "two", "../file", .Small)
     assert thumb == cache_path("cache", "one", "../file", .Small)
 }
+
+test "missing previews and disconnected machines explain different failures" {
+    let absent = api.Failure.Refused { status: 404, message: "No attachment" }
+    assert failure_message(absent, .Small) == "File not found"
+    assert failure_message(absent, .Full) == "No attachment"
+    assert failure_message(.Unreachable { reason: "No route" }, .Small) == "Machine offline"
+    assert failure_message(.Interrupted { reason: "Lost" }, .Small) == "Connection interrupted"
+    assert failure_message(.Refused { status: 403, message: "Private" }, .Small) == "Private"
+}

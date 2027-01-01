@@ -13,22 +13,13 @@ fn attach(mut row: transcript.Row, files: Vec<client.chats.Attachment>, tiles: V
         }
         let one = transcript.RowAttachment { name: f.name.clone(), path: f.file_id.clone(), symbol: icon.symbol() }
         if kind is .Picture | .Video && !f.file_id.is_empty() {
-            one.is_film = kind is .Video
-            let image = kit.images.Image {
-                source: "", name: f.name.clone(), width: 0, height: 0, load_state: .Loading
-            }
-            if tiles.find_index({ t => t.file.file_id == f.file_id }) is .Some(i) {
+            one.face = if tiles.find_index({ t => t.file.file_id == f.file_id }) is .Some(i) {
                 match tiles[i].stage {
-                    .Requested | .Loading(_) => {}
-                    .Ready(picture) => image = picture.clone()
-                    .Failed(reason) => {
-                        one.name = "${f.name}, preview unavailable. $reason"
-                        row.attachments.push(move one)
-                        continue
-                    }
+                    .Requested | .Loading(_) => .Loading
+                    .Ready(picture) => if kind is .Video { .Film(picture.clone()) } else { .Picture(picture.clone()) }
+                    .Failed(reason) => .Unavailable(reason.clone())
                 }
-            } else { one.request = .Some(f.file_id.clone()) }
-            one.image = .Some(move image)
+            } else { .OnDemand }
         }
         row.attachments.push(move one)
     }

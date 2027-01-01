@@ -1,13 +1,14 @@
 /// The files of a message: over its bubble, on the side of the bubble, pictures before the others.
 namespace transcript
 
-/// A picture has an `image`, and anything else a `symbol`.
+/// A preview is requested when the attachment first enters the viewport.
+@derive(Eq) pub enum AttachmentFace {
+    File, OnDemand, Loading, Picture(kit.images.Image), Film(kit.images.Image), Unavailable(str)
+}
+
 @derive(Eq) pub struct RowAttachment {
-    /// A remote thumbnail asks for its pixels only on reaching the viewport.
-    pub request: Option<str> = .None
     pub name: str
-    pub image: Option<kit.images.Image> = .None
-    pub is_film: bool = false
+    pub face: AttachmentFace = .File
     pub symbol: kit.Symbol = kit.Symbol.None
     /// What a click opens, or empty.
     pub path: str = ""
@@ -22,9 +23,7 @@ priv const CHIP_TEXT_LEFT: f32 = 28.0
 priv const CHIP_RIGHT_PADDING: f32 = 10.0
 
 priv fn RowAttachment.size<Msg>(one: RowAttachment, mut v: ui.View<Msg>, w: f32, m: kit.Metrics) -> ui.Size {
-    if one.image is .Some(image) {
-        return preview_size(image, w)
-    }
+    if !(one.face is .File) { return one.face.size(w) }
     let name = std.f32.ceil(v.measure_text(one.name, m.font(.Body))) + 1.0
     ui.Size {
         w: std.num.min(std.num.min(MAX_CHIP_WIDTH, w), CHIP_TEXT_LEFT + name + CHIP_RIGHT_PADDING), h: CHIP_HEIGHT
@@ -49,10 +48,20 @@ fn layout_attachments<Msg>(
 fn estimate_attachments_height(all: [RowAttachment]) -> f32 {
     let total: f32 = 0.0
     for one in all {
-        let h = if one.image is .Some(image) { preview_size(image, 360.0).h } else { CHIP_HEIGHT }
+        let h = if one.face is .File { CHIP_HEIGHT } else { one.face.size(360.0).h }
         total += h + ATTACHMENT_GAP
     }
     total
+}
+
+priv fn AttachmentFace.size(face: AttachmentFace, column: f32) -> ui.Size {
+    match face {
+        .Picture(image) | .Film(image) => preview_size(image, column)
+        .File | .OnDemand | .Loading | .Unavailable(_) => {
+            let w = std.num.min(320.0, std.num.max(1.0, column - 40.0))
+            ui.Size { w, h: std.f32.round(w * 9.0 / 16.0) }
+        }
+    }
 }
 
 priv fn preview_size(image: kit.images.Image, column: f32) -> ui.Size {
@@ -68,14 +77,19 @@ fn draw_attachments(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
         let at = r.shown.given[i]
         let one: view RowAttachment = r.row.attachments[i]
         if !r.is_visible(r.y + at.y, at.h) { continue }
-        if one.request is .Some(file) { v.tell(.LoadAttachment(file.clone())) }
+        if one.face is .OnDemand { v.tell(.LoadAttachment(one.path.clone())) }
         kit.place_at(mut v, "given$i", r.x + at.x, r.y + at.y) { mut v =>
             let me = kit.hit_id(v.scope_id().child("file"))
             let open = Msg.OpenAttachment { row: r.row.id, index: i, me }
-            if one.image is .Some(image) {
-                kit.images.thumbnail(mut v, "file", image, ui.Size { w: at.w, h: at.h }, g.p, move open, .Inline)
-                if one.is_film && image.load_state is .Ready { play_badge(mut v, at) }
-            } else { draw_chip(mut v, g, one, at.w, me, move open) }
+            let size = ui.Size { w: at.w, h: at.h }
+            match one.face {
+                .Picture(image) | .Film(image) => {
+                    kit.images.thumbnail(mut v, "file", image, size, g.p, move open, .Inline)
+                    if one.face is .Film(_) { play_badge(mut v, at) }
+                }
+                .File => draw_chip(mut v, g, one, at.w, me, move open)
+                .OnDemand | .Loading | .Unavailable(_) => preview_notice(mut v, g.p, one, size, me, move open)
+            }
             kit.tooltip_for(mut v, me, g.s.tips, one.name) { move m => .Tip(move m) }
         }
     }
@@ -115,4 +129,39 @@ test "attachment previews fit the opposite inset and keep their aspect ratio" {
     image.width = 640
     image.height = 360
     assert preview_size(image, 640.0) == ui.Size { w: 320.0, h: 180.0 }
+}
+
+/// A missing preview need not mean a missing original. Keep its target and keyboard focus.
+priv fn preview_notice(
+    mut v: ui.View<Msg>, p: kit.Palette, one: RowAttachment, size: ui.Size, me: ui.Id, move open: Msg
+) {
+    let alpha = if v.is_pressed(me) { 0.24f32 } else if v.is_hovered(me) { 0.18 } else { kit.markdown.FILL_ALPHA }
+    let style = v.style(ui.Style {
+        radius: p.clamped_radius(8.0), bg: .Some(p.ink(alpha)), focus_for: me, clip_children: true
+    })
+    let box = ui.Box { style, w: .Fixed(size.w), h: .Fixed(size.h) }
+    v.stack("file", box) { mut v =>
+        let middle = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_S }
+        let name = "Open ${one.name}"
+        v.col("notice", middle) { mut v =>
+            if one.face is .Unavailable(reason) {
+                let font = p.font(.Callout)
+                let room = std.num.max(1.0, size.w - 16.0)
+                let detail = kit.truncate(mut v, reason, font, room, .Tail)
+                let label = kit.truncate(mut v, one.name, p.font(.Body), room, .Middle)
+                v.text("name", label, v.style(ui.Style { color: .Some(p.label), font: p.font(.Body) }))
+                v.text("reason", detail, v.style(ui.Style { color: .Some(p.secondary), font }))
+            } else { kit.spinner(mut v, "progress", "Loading preview", 16.0, p) }
+        }
+        if one.face is .Unavailable(reason) { name.push(", preview unavailable. $reason") }
+        kit.hit_area(mut v, name, kit.ControlState { is_enabled: !one.path.is_empty() }, move open)
+    }
+}
+
+test "failure keeps the loading frame even in a narrow pane" {
+    let missing = AttachmentFace.Unavailable("File not found")
+    for width in [190.0f32, 640.0f32] {
+        assert missing.size(width) == AttachmentFace.OnDemand.size(width)
+        assert missing.size(width) == AttachmentFace.Loading.size(width)
+    }
 }
