@@ -19,7 +19,8 @@ pub enum Sync {
     Preparing(Change), Pending(Vec<api.SyncEntry>), Writing(core.RequestId, Vec<api.SyncEntry>), Refused(str)
 }
 pub enum Arrange {
-    Rename(str), Dissolve(str), Pin(str), Move(str, str), New(Option<str>), Name(str), Confirm, Cancel, Retry
+    Before(str, Option<str>), Rename(str), Dissolve(str), Pin(str), Move(str, str),
+    New(Option<str>), Name(str), Confirm, Cancel, Retry
     Sent(core.RequestId), Stamp(str, i64)
 }
 pub fn Groups.read(mut g: Groups, move entries: Vec<api.SyncEntry>) {
@@ -66,7 +67,7 @@ pub fn Groups.answer(mut g: Groups, id: core.RequestId, move result: Result<api.
     }
 }
 
-pub enum Change { Move(str, str), Name(Target, str), Pin(str), Dissolve(str) }
+pub enum Change { Before(str, Option<str>), Move(str, str), Name(Target, str), Pin(str), Dissolve(str) }
 priv fn change(key: str, move value: api.Json, deleted: bool, stamp: api.SyncTimestamp) -> api.SyncEntry {
     api.SyncEntry { key: key.clone(), value, deleted: .Some(deleted), timestamp: stamp.clone() }
 }
@@ -81,6 +82,23 @@ priv fn Groups.prepare(mut g: Groups, what: Change, uuid: str, now: i64) {
     }
     let entries: Vec<api.SyncEntry> = []
     match what {
+        .Before(id, before) => {
+            let lower = ""
+            let upper = ""
+            let name = ""
+            for (position, key, title) in g.names {
+                if key == PINNED { continue }
+                if key == id { name = title.clone(); continue }
+                if before == .Some(key.clone()) { upper = position.clone() }
+                else if upper.is_empty() { lower = position.clone() }
+            }
+            let .Some(position) = client.bot_order.between(lower, upper, id) else {
+                g.sync = .Refused("Could not move this section")
+                return
+            }
+            let group = Group { name, position }
+            entries.push(change("section:$id", api.Json.of(group), false, stamp))
+        }
         .Move(member, to) => entries.push(membership(member, to, stamp))
         .Pin(member) => {
             if !g.names.any({ item => item.1 == PINNED }) {
@@ -112,12 +130,15 @@ priv fn Groups.prepare(mut g: Groups, what: Change, uuid: str, now: i64) {
     g.sync = .Pending(move entries)
 }
 pub fn Groups.on(mut g: Groups, move m: Arrange) {
-    if m is .New(_) | .Move(_, _) | .Pin(_) | .Confirm | .Dissolve(_) | .Rename(_) {
+    if m is .Before(_, _) | .New(_) | .Move(_, _) | .Pin(_) | .Confirm | .Dissolve(_) | .Rename(_) {
         if !(g.sync is .Ready) { return }
     }
     match move m {
         .Name(text) => if g.prompt is .Name { target, .. } {
             g.prompt = .Name { target: target.clone(), draft: move text }
+        }
+        .Before(id, target) => if id != PINNED && g.names.any({ n => n.1 == id }) {
+            g.sync = .Preparing(.Before(id.clone(), target.clone()))
         }
         .Rename(id) => for (pos, key, title) in g.names {
             if key == id && key != PINNED {

@@ -42,6 +42,14 @@ fn State.filing_menu(s: State, key: Option<str>, mut menu: ui.Menu<Msg>) {
     } else {
         for (_, section, _) in s.groups.names {
             if section == pinned || key != .Some("section:$section") { continue }
+            let ids = [id.clone() for (_, id, _) in s.groups.names if id != pinned]
+            if ids.find_index({ one => one == section }) is .Some(i) {
+                if i > 0 { menu.item("Move Up", .Arrange(.Before(section.clone(), .Some(ids[i - 1].clone())))) }
+                if i + 1 < ids.len() {
+                    let before: Option<str> = if i + 2 < ids.len() { .Some(ids[i + 2].clone()) } else { .None }
+                    menu.item("Move Down", .Arrange(.Before(section.clone(), before)))
+                }
+            }
             menu.item("Rename Section…", .Arrange(.Rename(section.clone())))
             menu.item("Delete Section", .Arrange(.Dissolve(section.clone())))
         }
@@ -64,4 +72,33 @@ fn State.draw_prompt(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) -> b
         kit.button(mut v, "cancel", "Cancel", kit.Button {}, p, .Arrange(.Cancel))
     }
     true
+}
+
+pub fn State.draw_dragged(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.scope("drag", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
+        s.list.draw_dragged(p.on_pane(), mut v)
+    }
+}
+fn State.drop(
+    mut s: State, id: str, parent: Option<str>, before: Option<str>, known: client.workspaces.Snapshot
+) {
+    if !(s.groups.sync is .Ready) { return }
+    if group_for(id, known, s.groups) is .Some(.Section(section)) {
+        let target: Option<str> = .None
+        if before is .Some(key) && group_for(key, known, s.groups) is .Some(.Section(next)) {
+            target = .Some(next.clone())
+        }
+        s.groups.on(.Before(section.clone(), move target))
+        return
+    }
+    let .Some(.Workspace(key)) = Selection.of_row(id) else { return }
+    if parent == s.groups.parent(key.text) { return }
+    if parent is .Some(row) && group_for(row, known, s.groups) is .Some(.Section(section)) {
+        s.groups.on(.Move(key.text.clone(), section.clone()))
+    } else if s.groups.parent(key.text).is_some() && known.workspace(key) is .Some(w) {
+        if parent.is_none() || parent == .Some(Group.Machine(w.machine.clone()).id())
+            || parent == .Some(Group.project(w).id()) {
+            s.groups.on(.Move(key.text.clone(), ""))
+        }
+    }
 }

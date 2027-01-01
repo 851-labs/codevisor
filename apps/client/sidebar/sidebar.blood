@@ -24,7 +24,9 @@ pub struct State {
     priv folded: Vec<Group> = []
 }
 pub fn State.new() -> State {
-    let options = kit.navigation.Options { top: kit.TOOLBAR_HEIGHT, focuses_headings: true }
+    let options = kit.navigation.Options {
+        top: kit.TOOLBAR_HEIGHT, focuses_headings: true, can_drag_rows: true
+    }
     State { list: kit.navigation.State.new("Workspaces", options) }
 }
 /// Shows what is known now. `now` is the time of the frame, for the rows that move.
@@ -80,6 +82,10 @@ pub fn State.on(
         .Some(.Selected { id, .. }) => return Selection.of_row(id).map({ move one => match move one {
             .NewChat => Out.NewChat, .Workspace(id) => Out.Open(id)
         } })
+        .Some(.Dropped { id, group, before }) => {
+            s.drop(id, group, before, known)
+            s.show(known, selection, cmds.now())
+        }
         .Some(.Toggled(id)) => {
             let group = group_for(id, known, s.groups) ?? return .None
             if s.folded.contains(group) { s.folded.retain { one => one != group } } else { s.folded.push(group) }

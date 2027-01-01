@@ -55,6 +55,11 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             s.draw_toolbar(f, w, p, mut v)
         }
         s.draw_drawer(f, ui.Size { w, h }, p, mut v)
+        if s.side is .Code {
+            v.scope("moving", { (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut v =>
+                s.sidebar.draw_dragged(p, mut v)
+            }
+        }
         if s.page_index() is .Some(i) {
             let id = s.pages[i].id().to_owned()
             v.scope("dragged", { (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut v =>

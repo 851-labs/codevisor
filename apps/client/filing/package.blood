@@ -2,5 +2,5 @@
 Package {
     name: "client.filing"
     caps: []
-    deps: [Dep { name: "api" }, Dep { name: "core" }]
+    deps: [Dep { name: "client.bot_order" }, Dep { name: "api" }, Dep { name: "core" }]
 }
