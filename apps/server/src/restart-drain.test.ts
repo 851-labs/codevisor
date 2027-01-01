@@ -164,6 +164,7 @@ describe("restart drain", () => {
 
     expect((await prompt(server, sessionId, "prompt until cancelled")).status).toBe(202)
     await waitFor(() => agents.prompts.length === 1)
+    await waitFor(async () => (await lastAssistant(server, sessionId)) !== undefined)
     expect((await prompt(server, sessionId, "queued earlier", "queue")).status).toBe(202)
 
     const applied = await jsonRequest(server, "/v1/update/apply", { method: "POST" })

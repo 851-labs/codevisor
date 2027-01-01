@@ -38,6 +38,7 @@ export const fakeVNC = async (directory: string = privateDirectory()): Promise<F
     connections.push(connection)
     connection.write("RFB 003.008\n")
     connection.on("data", (chunk) => connection.write(chunk))
+    connection.on("error", () => connection.destroy())
   })
   const socket = await listenPrivately(server, directory)
   onTestFinished(async () => {
