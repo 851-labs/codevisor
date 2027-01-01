@@ -261,7 +261,9 @@ fn State.draw_node(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.R
     )
     let at = ui.Rect.new(from, (r.h - line) / 2.0, room, line)
     kit.place_decorative_text(mut v, "name", short, at, font, ink.scale_alpha(faint))
-    if !detail.is_empty() { draw_detail(mut v, r, detail, from + v.measure_text(short, font), end, p) }
+    if !detail.is_empty() {
+        draw_detail(mut v, r, detail.to_owned(), from + v.measure_text(short, font), end, p)
+    }
 }
 
 /// The symbol goes in the middle of the whole row, like the words, also while only a part of the row shows.

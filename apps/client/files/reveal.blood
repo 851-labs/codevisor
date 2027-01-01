@@ -10,7 +10,7 @@ pub fn State.follow(mut s: State, path: Option<view str>, now: u64) {
     }
     if s.active is .Shown(old) | .Seeking(old) && old == file { return }
     s.active = .Seeking(file.to_owned())
-    s.tree.mark_current(file)
+    s.tree.mark_current(file.to_owned())
     s.reveal(now)
 }
 
