@@ -160,3 +160,30 @@ test "the saved chat keeps the latest model, mode and harness until its backup i
     store.keep_selection(.Delete("backup-demo"))
     assert store.sessions.lookup("backup-demo").is_none()
 }
+
+test "group archive checks every backup and rejects a changed list without losing a chat" {
+    let store = Orchard {}
+    let second = client.sandboxes.Instance {
+        id: "two", workspace: "Review totals", provider: "orchard", profile: "small"
+        version: .Current("1"), power: .Paused
+    }
+    store.account.instances.push(second.clone())
+    store.account.instances.push(client.sandboxes.Instance { id: "other", provider: "remote", ..second.clone() })
+    let original = store.account.clone()
+    let plan = store.account.group("orchard")
+    assert store.change(.ReviewGroup(plan.clone())) is .Snapshot(_)
+    assert store.account == original
+    store.account.instances[1].power = .Waking
+    let changed = store.account.clone()
+    assert store.change(.ArchiveAll(plan.clone())) is .Failed(_)
+    assert store.change(.ReviewGroup(changed.group("orchard"))) is .Failed(_)
+    assert store.account == changed
+    store.account = original.clone()
+    assert store.change(.ArchiveAll(plan.clone())) is .Snapshot(_)
+    assert store.account.instances.len() == 1 && store.account.instances[0].id == "other"
+    assert store.account.providers == original.providers
+    assert store.account.backups.len() == original.backups.len() + 2
+    assert store.account.backups[1].id == "backup-two"
+    assert store.change(.ArchiveAll(plan.clone())) is .Failed(_)
+    assert store.account.backups.len() == original.backups.len() + 2
+}
