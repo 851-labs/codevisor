@@ -185,7 +185,7 @@ priv fn State.draw_editor(s: State, c: Layout, h: f32, p: kit.Palette, mut v: ui
     }
 }
 priv fn draw_stop(p: kit.Palette, mut v: ui.View<Msg>) {
-    let id = v.scope_id().child("main")
+    let id = kit.hit_id(v.scope_id().child("main"))
     let over = v.is_hovered(id)
     let style = v.style(ui.Style {
         corners: .Circle, border_w: 1.0, focus_for: id
@@ -193,9 +193,7 @@ priv fn draw_stop(p: kit.Palette, mut v: ui.View<Msg>) {
         hover_bg: .Some(p.ink(0.06)), pressed_bg: .Some(p.ink(0.12))
     })
     v.stack("main", ui.Box { w: .Fixed(SIDE), h: .Fixed(SIDE), style }) { mut v =>
-        v.on_click(.StopPressed)
-        v.describe_role(.Button)
-        v.describe_name("Stop")
+        kit.hit_area(mut v, "Stop", kit.ControlState {}, .StopButton)
         v.col("icon", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             let color = if over { p.label } else { p.secondary }
             v.system_symbol("symbol", client.icons.Icon.Stop.symbol().name(), 20.0, 10.0, ui.SYMBOL_BOLD, .Color { color })

@@ -59,7 +59,8 @@ pub enum Msg {
     Rechecking(core.RequestId)
     Pick(client.models.OptionId, str)
     File(FileMsg), Uploaded(client.uploads.Event)
-    Reveal(u64), AddQuote(Quote), Edit(ui.AreaMsg), Mounted { field: ui.Id }, SendPressed, QueuePressed, StopPressed
+    Reveal(u64), AddQuote(Quote), Edit(ui.AreaMsg), Mounted { field: ui.Id }
+    SendPressed, QueuePressed, StopPressed, StopButton
 }
 pub enum Out {
     Preview(Gallery)
@@ -161,7 +162,15 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
             }
             out => move out
         }
-        .SendPressed => return s.submit(availability)
+        .SendPressed => {
+            if s.submission(availability) is .Send && !s.field.is_none() { cmds.focus(s.field) }
+            return s.submit(availability)
+        }
+        .StopButton => {
+            if !(s.purpose is .Message) || availability != .Running || s.composing() { return .None }
+            if !s.field.is_none() { cmds.focus(s.field) }
+            return .Some(.Stop)
+        }
         .StopPressed => if s.purpose is .Message && availability == .Running && !s.composing() { return .Some(.Stop) }
     }
     .None

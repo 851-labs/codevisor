@@ -60,6 +60,8 @@ If a saved model is missing from a populated catalog, New Chat shows its name an
 
 A copied quote carries the source item and text, even when two passages have identical words. After paste or reopening the draft, clicking the chip locates the original. Archived history presents the transcript without mounting the editor or its shortcuts. Unlike the Swift reference, the read-only transcript omits Retry because it would send a new prompt from an archived chat.
 
+Tab and Shift-Tab keep the selection and its direction. Activating Send or Stop returns focus to Message, so typing can continue when the button disappears. Escape can stop a turn from elsewhere without moving focus. On Linux the accessibility tree exposes the controls, availability and context progress.
+
 ## Left
 
 - [ ] (M) Confirm marked text without sending, and keep selection and undo with dead keys and input methods on Mac and Windows.
@@ -76,7 +78,7 @@ A copied quote carries the source item and text, even when two passages have ide
 - [ ] (M) See upload progress and retry a failed file. Send a file without text in a bot pane.
 - [ ] (M) Keep uploads when switching projects and re-upload local files when changing machines. Verify with two live machines.
 - [ ] (S) Use /plan, /goal, /persistent, /compact and /fork only where supported. Restore my previous effort, keep a side chat from forking and keep commands out of bot chats.
-- [ ] (S) Move focus with Tab and Shift-Tab without disturbing a selection. Reach every control by keyboard and hear its name, availability and progress with a screen reader.
+- [ ] (S) Check spoken names, availability and progress with a screen reader.
 - [ ] (S) Check a queue edit with attachments while a question arrives, and show why a queue change was refused. Check the narrowest split and a queue longer than three messages.
 
 ## Swift references
