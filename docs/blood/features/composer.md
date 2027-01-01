@@ -46,12 +46,15 @@ In cards under 320 points wide, the three pickers share a separate row. This kee
 
 New Chat searches models across all available harnesses. The panel counts group headings and keeps its height when filtering so a search never shifts the draft. With the scratch server, Refresh Harnesses retained the chosen model, effort and mode. Escape from No results returned typing to the same draft. Switching harnesses and retrying an unavailable catalog have only been exercised in samples and tests.
 
+In one Linux session I pasted a PNG, chose a text file in the desktop file chooser and dragged two images onto the card from GTK. Reopening kept the uploaded references. With the local PNG moved aside, Preview read the uploaded copy, then Escape returned to Message. A drop now targets the completed card and tints it while accepted. Text drops stay with the editor.
+
+Return sent the four files to a scratch chat. During a streaming reply I replaced a selection, undid the replacement with its selection restored, redid it and inserted text in the middle. Ctrl+Return queued the exact edited message. Stop ended that answer and the next queued turn began with the new draft still focused.
+
 ## Left
 
-- [ ] (M) Keep my caret, selection, undo and marked text when an answer streams, a picker refreshes or a question arrives. Check dead keys and input methods on Mac and Windows, including Return to confirm text.
-- [ ] (L) Check files, goal edits and refused sends across restarts in chat, Side Chat and New Chat, including a change of project.
+- [ ] (M) Confirm marked text without sending, and keep selection and undo with dead keys and input methods on Mac and Windows.
+- [ ] (L) Recover goal edits and refused messages after a restart, including after a change of project.
 - [ ] (S) Check my drafts and attachments after updating the signed Mac app, including a remote chat and a side chat. This waits for the Mac update test.
-- [ ] (M) Send with Return, queue with the primary modifier and Return, or stop the running answer without losing the next message. Check all three with a busy agent.
 - [ ] (S) Check Send with a missing model, while connecting and while a sandbox is being checked, full or unavailable. The empty and ready messages work in a live chat.
 - [ ] (S) Show when the agent or Codevisor is updating or installing. Keep waiting messages visible, offer Install or Retry when appropriate and show a provider’s refusal without suggesting a retry. Check with an actual installer and provider.
 - [ ] (M) Check the narrow controls with a busy agent and match the Swift card rim, shadow and spacing in both appearances. This waits for client-look.
@@ -62,8 +65,8 @@ New Chat searches models across all available harnesses. The panel counts group 
 - [ ] (M) Tell me when my model disappears and let me dismiss the notice. Refresh after an account, installation or session change without replacing a choice I just made.
 - [ ] (S) Open Manage Harnesses or the right Sign In page and see newly available models when I return. This waits for client-settings.
 - [ ] (M) Follow context during an answer and see account limits without reopening the chat. The ring refreshes after each answer.
-- [ ] (M) Attach photos and files from the system chooser, clipboard or desktop. See thumbnails and progress, retry or remove failures and send files with or without a message in chat, New Chat and bot panes.
-- [ ] (M) Preview an uploaded file even after the local copy is gone. Keep uploads when switching projects on one machine and ignore old completions when moving files to another machine.
+- [ ] (M) See upload progress and retry a failed file. Send a file without text in a bot pane.
+- [ ] (M) Keep uploads when switching projects and re-upload local files when changing machines. Verify with two live machines.
 - [ ] (S) Add a selection with the primary modifier and L, copy and paste the quote with its source intact and click back to the original passage.
 - [ ] (S) Find commands and skills with / and $ at a word boundary. Check exact and prefix matches, arrow navigation, Tab, Return and Escape. Make it clear whether Return runs an action or inserts a skill, and leave ordinary text and selections intact.
 - [ ] (S) Use /plan, /goal, /persistent, /compact and /fork only where supported. Restore my previous effort, keep a side chat from forking and keep commands out of bot chats.
