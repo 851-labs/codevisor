@@ -114,7 +114,7 @@ test "a Git failure keeps the server order and leaves browsing available" {
     let c = ui.Cmds.new<Msg>()
     let id = core.RequestId.new(1)
     let _ = s.on(.Listing(id), mut c)
-    let rows = [
+    let rows: Vec<client.workspaces.Entry> = [
         client.workspaces.Entry { path: "src", name: "src", is_folder: true }
         client.workspaces.Entry { path: "generated", name: "generated", is_folder: true }
     ]

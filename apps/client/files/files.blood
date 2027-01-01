@@ -210,6 +210,10 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
     let small = kit.Button { size: .Small }
     v.col("browser", ui.Box { h: .Fill, gap: kit.SPACE_S }) { mut v =>
         let status = s.status()
+        if s.marks is .Known(changes) && changes.truncated && s.load is .Ready(_) {
+            if !status.is_empty() { status.push(" · ") }
+            status.push("Some Git changes hidden")
+        }
         let style = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
         if !status.is_empty() { v.text("status", status, style) }
         if s.load is .Failed(_, _) | .Offline(_, _) { kit.button(mut v, "retry", "Try Again", small, p, .Refresh) }
@@ -223,15 +227,20 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
             .Active(_, .Visible(_)) => v.text("progress", "Transferring…", style)
             .Status(message) => kit.button(mut v, "dismiss", message, small, p, .Dismiss)
         }
+        let extra = if status.is_empty() { 0.0 } else { kit.LIST_ROW_HEIGHT }
+        if s.load is .Failed(_, _) | .Offline(_, _) { extra += p.height(.Small) + kit.SPACE_S }
+        let progress = match s.transfer {
+            .Dragging(_) | .Active(_, .Visible(_)) => kit.LIST_ROW_HEIGHT
+            .Status(_) => p.height(.Small) + kit.SPACE_S
+            .Idle | .Choosing(_) | .Saving(_) | .Sending(_) | .Active(_, .Quiet(_)) => 0.0
+        }
+        let room = std.num.max(1.0, h - extra - progress - p.height(.Large) - kit.SPACE_S)
         if s.load is .Ready(_) | .Failed(.Directory(.Some(_)), _) | .Offline(.Directory(.Some(_)), _)
             | .Waiting(.Directory(.Some(_))) | .Loading(.Directory(.Some(_)), _) {
-            let extra = if status.is_empty() { 0.0 } else { kit.LIST_ROW_HEIGHT }
-            let progress = if s.transfer is .Idle | .Choosing(_) | .Saving(_) { 0.0 } else { kit.LIST_ROW_HEIGHT }
-            let room = std.num.max(1.0, h - extra - progress - p.height(.Large) - kit.SPACE_S)
             v.scope("tree", { (move m: kit.tree.Msg) -> Msg => .Tree(move m) }) { mut v =>
                 s.visible().draw_with(icons(), s.drag, p, mut v, w, room)
             }
-        }
+        } else { v.spacer("space", .Fill, .Fixed(room)) }
         v.row("actions", ui.Box { gap: 6.0, align: .Center }) { mut v =>
             kit.search_field(mut v, "query", s.query, look, p, { move q => .Search(move q) })
             let button = kit.IconButton { role: .Ghost }
