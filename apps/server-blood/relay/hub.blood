@@ -5,14 +5,16 @@ pub linear enum Carrier { Hub { hub: Hub }, Line { outbox: server.http.Outbox, m
 pub linear struct Hub { priv state: std.sync.Shared<std.sync.Mutex<HubState>> }
 
 priv linear struct HubState {
-    outbox: Option<server.http.Outbox>,
-    resume: Option<str>,
-    connection: str,
+    link: HubLink,
     generation: u64,
-    pending: Vec<Envelope>,
-    pending_bytes: u64,
-    retained: Vec<Envelope>,
-    retained_bytes: u64,
+    queue: Vec<Envelope>,
+    bytes: u64,
+}
+
+priv linear enum HubLink {
+    Offline,
+    Connected { outbox: server.http.Outbox, connection: str, token: Option<str> },
+    Suspended { connection: str, token: str },
 }
 
 priv const ENVELOPE_BYTES: u64 = 128
@@ -21,7 +23,7 @@ priv const MOST_RETAINED_BYTES: u64 = 262144
 priv const GATHERING_NS: u64 = 5000000
 
 pub fn Hub.new() -> Hub {
-    Hub { state: std.sync.Shared.new_mutex(HubState { outbox: .None, resume: .None, connection: "", generation: 0, pending: [], pending_bytes: 0, retained: [], retained_bytes: 0 }) }
+    Hub { state: std.sync.Shared.new_mutex(HubState { link: .Offline, generation: 0, queue: [], bytes: 0 }) }
 }
 
 pub fn Hub.share(hub: Hub) -> Hub { Hub { state: hub.state.share() } }
@@ -29,117 +31,136 @@ pub fn Hub.share(hub: Hub) -> Hub { Hub { state: hub.state.share() } }
 pub fn Hub.release(move hub: Hub) {
     let Hub { state } = move hub
     std.sync.Shared.release_mutex_with(move state, { move last =>
-        let HubState { outbox, resume, connection, generation, pending, pending_bytes, retained, retained_bytes } = move last
-        if move outbox is .Some(outbox) { server.http.Outbox.release(move outbox) }
+        let HubState { link, .. } = move last
+        HubLink.release(move link)
     })
 }
 
-pub fn Hub.resume_token(hub: Hub) -> Option<str> { hub.state.with_mutex({ mut state => state.resume.clone() }) }
+pub fn Hub.resume_token(hub: Hub) -> Option<str> { hub.state.with_mutex({ mut state => state.link.token() }) }
 
-pub fn Hub.is_ready(hub: Hub) -> bool { hub.state.with_mutex({ mut state => state.outbox is .Some(_) || state.resume is .Some(_) }) }
+pub fn Hub.is_ready(hub: Hub) -> bool { hub.state.with_mutex({ mut state => !(state.link is .Offline) }) }
 
 pub fn Hub.welcome(hub: Hub, outbox: server.http.Outbox, frame: server.values.Value) -> Option<u64> needs { std.sys.Clock } {
     let connection = frame.said("connectionId")
     let resumed = hub.state.with_mutex({ mut state =>
-        let is_resumed = frame.is_on("resumed") && connection == state.connection
-        let held = state.retained.len()
-        state.resume = frame.owned("resume")
-        state.connection = connection.clone()
+        let replay = state.link.can_resume(frame)
+        let count = state.queue.len()
+        if !replay { state.clear_queue() }
         state.generation += 1
-        state.hold(outbox)
-        state.pending = std.mem.replace(mut state.retained, [])
-        state.pending_bytes = std.mem.replace(mut state.retained_bytes, 0)
-        if !is_resumed { state.forget_pending() }
-        if is_resumed { Option<u64>.Some(held) } else { Option<u64>.None }
+        state.switch_to(.Connected { outbox: outbox.share(), connection: connection.clone(), token: frame.owned("resume") })
+        if replay { Option<u64>.Some(count) } else { Option<u64>.None }
     })
     outbox.wake()
     resumed
 }
 
 pub fn Hub.lose(hub: Hub) -> bool {
-    hub.state.with_mutex({ mut state =>
-        state.let_go()
-        let pending = std.mem.replace(mut state.pending, [])
-        state.pending_bytes = 0
-        for envelope in pending { state.retain(envelope) }
-        state.resume is .Some(_)
-    })
+    hub.state.with_mutex({ mut state => state.suspend() })
 }
 
 pub fn Hub.forget(hub: Hub) {
-    hub.state.with_mutex({ mut state =>
-        state.let_go()
-        state.forget_pending()
-        state.forget_resume()
-    })
+    hub.state.with_mutex({ mut state => state.disconnect() })
 }
 
 pub fn Hub.control(hub: Hub, frame: server.values.Value) -> bool {
     hub.state.with_mutex({ mut state =>
-        if state.outbox is .Some(outbox) {
-            outbox.send_json(frame)
-            true
-        } else { false }
+        match state.link {
+            .Connected { outbox, .. } => {
+                outbox.send_json(frame)
+                true
+            },
+            .Suspended { .. } | .Offline => false,
+        }
     })
 }
 
 pub fn Hub.flush(hub: Hub) {
     hub.state.with_mutex({ mut state =>
-        let pending = std.mem.replace(mut state.pending, [])
-        state.pending_bytes = 0
-        if state.outbox is .Some(outbox) { for batch in batches_of(pending) { outbox.send_binary(message_of(batch).view_of()) } }
-    })
-}
-
-pub fn Hub.waiting_bytes(hub: Hub) -> u64 {
-    hub.state.with_mutex({ mut state =>
-        let sending = if state.outbox is .Some(outbox) { outbox.waiting_bytes() } else { 0 }
-        sending + state.pending_bytes
-    })
-}
-
-fn Hub.carry(hub: Hub, header: server.values.Value, payload: Vec<u8>) needs { std.sys.Clock } {
-    let envelope = Envelope { header: header.clone(), payload: payload.clone() }
-    hub.state.with_mutex({ mut state =>
-        if state.outbox is .None { return if state.resume is .Some(_) { state.retain(envelope) } }
-        let is_first = state.pending.len() == 0
-        state.pending_bytes += envelope.payload.len() + ENVELOPE_BYTES
-        state.pending.push(envelope.clone())
-        let is_full = state.pending_bytes >= MOST_PENDING_BYTES
-        if state.outbox is .Some(outbox) {
-            if is_full { outbox.wake() } else if is_first { outbox.wake_at(std.sys.Clock.now() + GATHERING_NS) }
+        if state.link is .Connected { outbox, .. } {
+            let pending = std.mem.replace(mut state.queue, [])
+            state.bytes = 0
+            for batch in batches_of(pending) { outbox.send_binary(message_of(batch).view_of()) }
         }
     })
 }
 
-priv fn HubState.hold(mut state: HubState, outbox: server.http.Outbox) {
-    state.let_go()
-    let previous = std.mem.replace(mut state.outbox, .Some(outbox.share()))
-    if move previous is .Some(known) { server.http.Outbox.release(move known) }
+pub fn Hub.waiting_bytes(hub: Hub) -> u64 { hub.progress().queued }
+
+fn Hub.carry(hub: Hub, header: server.values.Value, payload: Vec<u8>) needs { std.sys.Clock } {
+    let envelope = Envelope { header: header.clone(), payload: payload.clone() }
+    hub.state.with_mutex({ mut state => state.enqueue(envelope) })
 }
 
-priv fn HubState.let_go(mut state: HubState) {
-    let previous = std.mem.replace(mut state.outbox, .None)
-    if move previous is .Some(known) { server.http.Outbox.release(move known) }
+priv fn HubState.enqueue(mut state: HubState, envelope: Envelope) needs { std.sys.Clock } {
+    match state.link {
+        .Offline => {},
+        .Suspended { .. } => {
+            if state.bytes + envelope.payload.len() > MOST_RETAINED_BYTES { return state.disconnect() }
+            state.bytes += envelope.payload.len()
+            state.queue.push(envelope.clone())
+        },
+        .Connected { outbox, .. } => {
+            state.bytes += envelope.payload.len() + ENVELOPE_BYTES
+            state.queue.push(envelope.clone())
+            if state.bytes >= MOST_PENDING_BYTES { outbox.wake() } else if state.queue.len() == 1 { outbox.wake_at(std.sys.Clock.now() + GATHERING_NS) }
+        },
+    }
 }
 
-priv fn HubState.forget_pending(mut state: HubState) {
-    state.pending = []
-    state.pending_bytes = 0
+priv fn HubState.suspend(mut state: HubState) -> bool {
+    match state.link {
+        .Offline => return false,
+        .Suspended { .. } => return true,
+        .Connected { connection, token, .. } => {
+            let bytes: u64 = 0
+            for envelope in state.queue { bytes += envelope.payload.len() }
+            if token is .Some(held) && bytes <= MOST_RETAINED_BYTES {
+                state.bytes = bytes
+                state.switch_to(.Suspended { connection: connection.clone(), token: held.clone() })
+                return true
+            }
+            state.disconnect()
+            false
+        },
+    }
 }
 
-priv fn HubState.forget_resume(mut state: HubState) {
-    state.resume = .None
-    state.connection = ""
-    state.retained = []
-    state.retained_bytes = 0
+priv fn HubState.disconnect(mut state: HubState) {
+    state.switch_to(.Offline)
+    state.clear_queue()
 }
 
-priv fn HubState.retain(mut state: HubState, envelope: Envelope) {
-    if state.resume is .None { return }
-    if state.retained_bytes + envelope.payload.len() > MOST_RETAINED_BYTES { return state.forget_resume() }
-    state.retained_bytes += envelope.payload.len()
-    state.retained.push(envelope.clone())
+priv fn HubState.clear_queue(mut state: HubState) {
+    state.queue = []
+    state.bytes = 0
+}
+
+priv fn HubState.switch_to(mut state: HubState, move link: HubLink) {
+    let previous = std.mem.replace(mut state.link, move link)
+    HubLink.release(move previous)
+}
+
+priv fn HubLink.release(move link: HubLink) {
+    match move link {
+        .Offline => {},
+        .Suspended { .. } => {},
+        .Connected { outbox, .. } => server.http.Outbox.release(move outbox),
+    }
+}
+
+priv fn HubLink.can_resume(link: HubLink, frame: server.values.Value) -> bool {
+    match link {
+        .Offline | .Connected { .. } => false,
+        .Suspended { connection, .. } => connection != "" && frame.is_on("resumed") && frame.is_text("connectionId", connection),
+    }
+}
+
+priv fn HubLink.token(link: HubLink) -> Option<str> {
+    match link {
+        .Offline => .None,
+        .Suspended { token, .. } => .Some(token.clone()),
+        .Connected { token, .. } => token.clone(),
+    }
 }
 
 priv fn batches_of(envelopes: Vec<Envelope>) -> Vec<Vec<Envelope>> {
@@ -160,7 +181,37 @@ priv fn batches_of(envelopes: Vec<Envelope>) -> Vec<Vec<Envelope>> {
 
 fn Hub.progress(hub: Hub) -> Progress {
     hub.state.with_mutex({ mut state =>
-        let queued = if state.outbox is .Some(outbox) { outbox.waiting_bytes() } else { 0 }
-        Progress { generation: state.generation, suspended: state.outbox is .None && state.resume is .Some(_), queued: queued + state.pending_bytes }
+        let queued = match state.link {
+            .Connected { outbox, .. } => outbox.waiting_bytes() + state.bytes,
+            .Offline | .Suspended { .. } => 0,
+        }
+        Progress { generation: state.generation, suspended: state.link is .Suspended { .. }, queued }
     })
+}
+
+test "only a matching suspended connection can replay retained frames" {
+    let welcome = server.values.object().with_flag("resumed", true)
+    let offline: HubLink = .Offline
+    assert !offline.can_resume(welcome)
+    HubLink.release(move offline)
+    let held: HubLink = .Suspended { connection: "first", token: "sample" }
+    assert !held.can_resume(welcome)
+    assert !held.can_resume(welcome.clone().with_text("connectionId", "other"))
+    assert held.can_resume(welcome.clone().with_text("connectionId", "first"))
+    HubLink.release(move held)
+}
+
+test "a suspended relay survives repeated losses until the retention limit" {
+    provide { std.sys.Clock.Live } {
+        let hub = Hub.new()
+        hub.state.with_mutex({ mut state => state.switch_to(.Suspended { connection: "first", token: "sample" }) })
+        hub.carry(server.values.object(), Vec.filled(MOST_RETAINED_BYTES, 0))
+        assert hub.lose()
+        assert hub.progress().suspended
+        assert hub.waiting_bytes() == 0
+        hub.carry(server.values.object(), [1])
+        assert !hub.is_ready()
+        assert hub.resume_token() is .None
+        hub.release()
+    }
 }
