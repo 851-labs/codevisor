@@ -1,0 +1,197 @@
+namespace client.settings.pages
+
+fn sandbox_button(title: str, move action: SandboxAction) -> client.settings.rows.Button<Msg> {
+    client.settings.rows.Button.new(title, Msg.Sandbox(move action))
+}
+fn sandbox_row(id: str, title: str, move buttons: Vec<client.settings.rows.Button<Msg>>)
+    -> client.settings.rows.Row<Msg> {
+    row(id, title, .Buttons { status: .Quiet, buttons })
+}
+fn sandbox_field(id: str, title: str, value: str, field: SandboxField) -> client.settings.rows.Row<Msg> {
+    client.settings.rows.Row.field(id, title, value, Msg.Sandbox(.Field(field)))
+}
+fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
+    let s = k.sandboxes
+    if s.change is .Initial | .Waiting(_, .Load, _) { return client.settings.rows.Page { body: .Loading("Loading sandboxes…") } }
+    let page = match s.screen {
+        .Overview => s.overview()
+        .Confirm(removal) => s.confirmation(removal)
+        .Vendor => {
+            let group = section("Choose a provider", [
+                sandbox_row("orchard", "Orchard Cloud", [sandbox_button("Choose", .Vendor(.Cloud))])
+                    .about("Linux machines with an optional GPU. This provider is simulated.")
+            ])
+            for m in k.machines {
+                if m.reach is .Online && m.kind is .Laptop | .Desktop {
+                    group.rows.push(sandbox_row("host-${m.id.text}", m.name, [
+                        sandbox_button("Use Mac", .Vendor(.Mac(m.id.text.clone())))
+                    ]))
+                }
+            }
+            if group.rows.len() == 1 { group.note = "No eligible Mac is online. Connect one to host a local sandbox." }
+            group.buttons = [sandbox_button("Cancel", .Cancel)]
+            page_of([move group])
+        }
+        .Provider(provider) => {
+            let group = section("Orchard", [
+                sandbox_field("name", "Provider name", provider.name, .Name)
+                client.settings.rows.Row.value("key", "Provider key", "Generated for this sample")
+            ])
+            group.note = "Orchard is a mock provider. No credentials leave this computer."
+            finish_form(move group)
+        }
+        .Profile(_, profile) => profile_form(profile)
+        .Environment(env) => environment_form(env)
+        .Plugin(_, p) => plugin_form(p)
+        .Details(id) => s.details(id)
+        .Restore(id) => {
+            let group = section("Restore into a new sandbox", [])
+            for p in s.account.providers {
+                for f in p.profiles {
+                    group.rows.push(sandbox_row("restore-${f.id}", f.name, [
+                        sandbox_button("Restore", .Into(id.clone(), f.id.clone()))
+                    ]).about(f.size.cost()))
+                }
+            }
+            if group.rows.is_empty() { group.note = "Add a provider and profile before restoring a chat." }
+            group.buttons = [sandbox_button("Cancel", .Cancel)]
+            page_of([move group])
+        }
+    }
+    match s.change {
+        .Invalid(reason) => page.notices.push(client.settings.rows.Notice {
+            id: "invalid", kind: .Warning, title: reason.clone()
+        })
+        .Failed(_, reason) => page.notices.push(client.settings.rows.Notice {
+            id: "error", kind: .Error, title: "Couldn’t change sandboxes", text: reason.clone()
+            button: .Some(sandbox_button("Try Again", .Again))
+        })
+        .Queued(op, _) | .Waiting(_, op, _) => {
+            let word = match op {
+                .Load => "Loading sandboxes…", .Check(_) => "Checking versions…", .Apply(_) => "Updating sandbox…"
+                .ArchiveCheck(_) => "Checking backup…", .Archive(_) => "Archiving…", .Destroy(_) => "Removing sandbox…"
+                .Restore(_, _) => "Restoring chat…", .Share(_, _) => "Sharing backup…", .Delete(_) => "Removing backup…"
+                .Save(_) => "Saving changes…"
+            }
+            if page.body is .Sections(groups) {
+                let busy = groups.clone()
+                for group in mut busy { group.off_reason = word.clone() }
+                page.body = .Sections(move busy)
+            }
+        }
+        .Initial | .Ready => {}
+    }
+    page
+}
+priv fn Sandboxes.overview(s: Sandboxes) -> client.settings.rows.Page<Msg> {
+    if s.account.access is .Disabled {
+        return client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
+            icon: .Sandbox, title: "Enable sandboxes?"
+            text: "Provider keys and sign-ins are stored in the cloud for your machines. This demo uses only mock data."
+            button: .Some(sandbox_button("Enable Sandboxes", .Consent))
+        }) }
+    }
+    let groups: Vec<client.settings.rows.Section<Msg>> = []
+    let first = section("Providers", [])
+    first.note = "Orchard is simulated. No machines are rented and no accounts are changed."
+    for p in s.account.providers {
+        first.rows.push(sandbox_row("provider-${p.id}", p.name, [
+            sandbox_button("Edit", .Provider(p.id.clone())), sandbox_button("Delete…", .Ask(.Provider(p.id.clone())))
+        ]).with_icon(.Sandbox))
+    }
+    if first.rows.is_empty() { first.rows.push(client.settings.rows.Row.value("none", "No providers yet", "")) }
+    first.buttons = [sandbox_button("Add Provider…", .New), sandbox_button("Integrations…", .Integrations)]
+    groups.push(move first)
+    for p in s.account.providers {
+        let group = section("${p.name} Profiles", [])
+        for f in p.profiles {
+            group.rows.push(sandbox_row("profile-${f.id}", f.name, [
+                sandbox_button("Edit", .Profile(p.id.clone(), f.id.clone()))
+                sandbox_button("Delete…", .Ask(.Profile(p.id.clone(), f.id.clone())))
+            ]).about(f.size.cost()))
+        }
+        group.buttons = [sandbox_button("Add Profile…", .AddProfile(p.id.clone()))]
+        groups.push(move group)
+    }
+    let running = section("Sandboxes", [])
+    for box in s.account.instances {
+        let buttons: Vec<client.settings.rows.Button<Msg>> = []
+        buttons.push(sandbox_button("Details…", .Details(box.id.clone())))
+        if box.version is .Available(_, _, _) { buttons.push(sandbox_button("Update", .Apply(box.id.clone()))) }
+        buttons.push(sandbox_button("Archive…", .Archive(box.id.clone())))
+        buttons.push(sandbox_button("Remove…", .Ask(.Instance(box.id.clone()))))
+        running.rows.push(sandbox_row("instance-${box.id}", box.workspace, move buttons).about(version_text(box.version)))
+    }
+    if !running.rows.is_empty() { groups.push(move running) }
+    let saved = section("Chat Backups", [])
+    for b in s.account.backups {
+        let local = b.recipients.contains("laptop")
+        let buttons: Vec<client.settings.rows.Button<Msg>> = []
+        if local {
+            buttons.push(sandbox_button("Delete…", .Ask(.Backup(b.id.clone()))))
+            if !b.recipients.contains("studio") { buttons.push(sandbox_button("Share with Studio", .Share(b.id.clone()))) }
+            buttons.push(sandbox_button("Restore…", .Restore(b.id.clone())))
+        }
+        let about = if !local { "Open the backup on the other signed-in device, then share it with this computer." }
+            else if b.recipients.len() > 1 { "Available on this computer and Studio." } else { "Available on this computer." }
+        saved.rows.push(sandbox_row("backup-${b.id}", b.workspace, move buttons).about(about))
+    }
+    if !saved.rows.is_empty() { groups.push(move saved) }
+    page_of(move groups)
+}
+priv fn version_text(version: client.sandboxes.Version) -> str {
+    match version {
+        .Available(from, to, _) => "Version $from · $to available"
+        .Current(v) => "Up to date · $v"
+        .Partial(v) => "Version $v · Some components didn’t report a version."
+        .Missing => "No version received. Check the connection and try again."
+    }
+}
+fn Sandboxes.details(s: Sandboxes, id: str) -> client.settings.rows.Page<Msg> {
+    let group = section("Sandbox version", [])
+    for box in s.account.instances {
+        if box.id != id { continue }
+        group.rows.push(client.settings.rows.Row.value("version", box.workspace, version_text(box.version)))
+        if box.version is .Available(_, _, detail) { group.note = detail.clone() }
+        group.buttons = [sandbox_button("Done", .Cancel), sandbox_button("Check Again", .Check(id.clone()))]
+    }
+    page_of([move group])
+}
+fn Sandboxes.confirmation(s: Sandboxes, removal: Removal) -> client.settings.rows.Page<Msg> {
+    let (title, about, button) = match removal {
+        .Provider(_) => ("Delete provider and profiles?", "All profiles on this provider will be removed. Saved chats stay. Remove active sandboxes first.", "Delete Provider")
+        .Profile(_, _) => ("Delete this profile?", "The provider and chat backups stay. Remove sandboxes using this profile first.", "Delete Profile")
+        .Instance(_) => ("Remove the running sandbox?", "The machine and unsaved work are deleted. No new backup will be made. The profile and existing backups stay.", "Remove Sandbox")
+        .Backup(_) => ("Delete the saved chat?", "The backup will no longer be available to restore on your devices. Running machines and profiles stay.", "Delete Saved Chat")
+        .Integration(_) => ("Revoke this integration?", "New sandboxes will no longer receive this sign-in. Your other integrations stay.", "Revoke")
+        .Archive(_, _) => ("Archive this sandbox?", "Save a chat backup on authorized devices before removing the machine. The provider and profile stay.", "Archive Sandbox")
+    }
+    let group = section(title, [])
+    group.note = about
+    for p in s.account.providers {
+        if removal is .Provider(id) && p.id == id {
+            group.rows.push(client.settings.rows.Row.value("provider", p.name, "${p.profiles.len()} profiles"))
+        }
+        for f in p.profiles {
+            if removal is .Profile(_, key) && key == f.id {
+                group.rows.push(client.settings.rows.Row.value("profile", f.name, p.name))
+            }
+        }
+    }
+    for box in s.account.instances {
+        let affected = match removal {
+            .Provider(id) => box.provider == id, .Profile(_, key) => box.profile == key
+            .Instance(id) | .Archive(id, _) => box.id == id
+            .Backup(_) | .Integration(_) => false
+        }
+        if affected { group.rows.push(client.settings.rows.Row.value("work-${box.id}", box.workspace, "Workspace")) }
+    }
+    if removal is .Backup(id) && s.account.backups.find({ b => b.id == id }) is .Some(b) {
+        group.rows.push(client.settings.rows.Row.value("saved", b.workspace, "Saved chat"))
+    }
+    if removal is .Integration(label) { group.rows.push(client.settings.rows.Row.value("plugin", label, "Integration")) }
+    let yes = sandbox_button(button, .Confirm)
+    yes.kind = if removal is .Archive(_, _) { .Primary } else { .Destructive }
+    group.buttons = [sandbox_button("Cancel", .Cancel), move yes]
+    page_of([move group])
+}

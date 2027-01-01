@@ -1,8 +1,46 @@
 /// Orchard is an in-memory provider. Nothing here opens a connection.
 namespace client.samples
 
-pub layer Sandboxes: client.sandboxes.Sandboxes needs { SampleWorld, SandboxPrompts } {
+pub service Catalog {
+    fn profiles() -> Vec<api.SandboxProfile>
+}
+pub layer Sandboxes: client.sandboxes.Sandboxes, client.sandboxes.SandboxSettings, Catalog
+    needs { SampleWorld, SandboxPrompts } {
     let store: std.sync.Mutex<Orchard> = std.sync.Mutex.new(Orchard {})
+    fn profiles() -> Vec<api.SandboxProfile> {
+        store.with { mut s =>
+            let out: Vec<api.SandboxProfile> = []
+            for p in s.account.providers {
+                for f in p.profiles {
+                    out.push(api.SandboxProfile {
+                        id: f.id.clone(), name: f.name.clone(), provider: .Unrecognized("Orchard")
+                        values: Map.new(), created_at: ""
+                    })
+                }
+            }
+            out
+        }
+    }
+    fn request(operation: client.sandboxes.Operation) -> core.RequestId {
+        let updates: Vec<client.workspaces.MachineUpdate> = []
+        let id = store.with { mut s =>
+            s.serial += 1
+            let id = core.RequestId.new(s.serial)
+            let reply = s.change(operation)
+            if operation is .Restore(_, _) && reply is .Snapshot(_) { return id }
+            if operation is .Destroy(box) | .Archive(box) && reply is .Snapshot(_) {
+                s.machines.retain { m => m.id != box }
+                updates.push(s.roster())
+            }
+            s.answers.push(client.sandboxes.Answer { id, reply })
+            id
+        }
+        for update in updates { SampleWorld.say(update) }
+        id
+    }
+    fn answers() -> Vec<client.sandboxes.Answer> {
+        store.with { mut s => std.mem.take(mut s.answers) }
+    }
     fn ask(request: client.sandboxes.Request) -> core.RequestId {
         store.with { mut s =>
             s.serial += 1
@@ -27,6 +65,11 @@ pub layer Sandboxes: client.sandboxes.Sandboxes needs { SampleWorld, SandboxProm
                         prompts.push((space.chat.clone(), text.clone()))
                     }
                     s.publish(box, space, mut updates)
+                    if s.machines.find({ m => m.id == box }) is .Some(m) && m.use is .Restore(title) {
+                        prompts.push((space.chat.clone(), title.clone()))
+                        s.answers.push(client.sandboxes.Answer { id: e.id, reply: .Snapshot(s.account.clone()) })
+                    }
+
                 }
             }
             events
@@ -37,7 +80,9 @@ pub layer Sandboxes: client.sandboxes.Sandboxes needs { SampleWorld, SandboxProm
     }
 }
 
-priv struct Orchard {
+struct Orchard {
+    account: client.sandboxes.Account = initial_account()
+    answers: Vec<client.sandboxes.Answer> = []
     serial: u64 = 0
     events: Vec<client.sandboxes.Event> = []
     machines: Vec<Instance> = []
@@ -50,7 +95,7 @@ priv struct Instance {
     visibility: Visibility = .Private
 }
 priv enum Visibility { Private, Published }
-priv enum Purpose { Prepare, Chat(str), Restore(str) }
+enum Purpose { Prepare, Chat(str), Restore(str) }
 
 priv fn Orchard.emit(mut s: Orchard, id: core.RequestId, move change: client.sandboxes.Change) {
     s.events.push(client.sandboxes.Event { id, change: move change })
@@ -78,11 +123,9 @@ priv fn Orchard.ask(mut s: Orchard, id: core.RequestId, r: client.sandboxes.Requ
                 s.finish(id, box, s.machines[i].use.clone())
             } else { s.emit(id, .Failed(box.clone(), .UnknownMachine)) }
         }
-        .CheckVersion(_) | .Update(_) | .CheckArchive(_) | .Archive(_) | .Share(_, _) | .DeleteBackup(_) =>
-            s.emit(id, .Refused("This operation isn’t available on Orchard."))
     }
 }
-priv fn Orchard.allocate(mut s: Orchard, id: core.RequestId, target: client.sandboxes.Target, move use: Purpose) {
+fn Orchard.allocate(mut s: Orchard, id: core.RequestId, target: client.sandboxes.Target, move use: Purpose) {
     let box = "orchard-${id.number}"
     let problem: Option<client.sandboxes.Problem> = match target.profile {
         "full" => .Some(.Full), "offline" => .Some(.Unavailable), "host" => .Some(.NoHost)
@@ -133,15 +176,31 @@ priv fn Orchard.publish(
     mut s: Orchard, box: str, space: client.sandboxes.Workspace, mut out: Vec<client.workspaces.MachineUpdate>
 ) {
     let i = s.machines.find_index({ m => m.id == box }) ?? return
-    s.machines[i].visibility = .Published
-    let all = snapshot().machines
-    for m in s.machines {
-        if m.visibility is .Published { all.push(machine(m.id, "Orchard · Linux", .Sandbox, .Online)) }
+    if s.machines[i].visibility is .Private {
+        let target = s.machines[i].target
+        let title = match s.machines[i].use {
+            .Chat(text) | .Restore(text) => text.clone(), .Prepare => return
+        }
+        let owner = s.account.providers.find({ p => p.profiles.any({ f => f.id == target.profile }) }) ?? return
+        s.account.instances.push(client.sandboxes.Instance {
+            id: box.clone(), workspace: title, provider: owner.id.clone(), profile: target.profile.clone()
+            version: .Current("1.3"), power: .Running
+        })
     }
-    out.push(.Machines(move all))
-    let title = if s.machines[i].use is .Chat(text) { text.clone() } else { "Restored chat" }
+    s.machines[i].visibility = .Published
+    out.push(s.roster())
+    let title = match s.machines[i].use {
+        .Chat(text) | .Restore(text) => text.clone(), .Prepare => return
+    }
     let w = workspace(box, s.machines[i].target.project, title, .None)
     w.id.text = space.workspace.clone()
     w.tabs = [chat(space.chat, title, .None)]
     out.push(.Workspaces { machine: w.machine.clone(), workspaces: [move w], archived: [] })
+}
+priv fn Orchard.roster(s: Orchard) -> client.workspaces.MachineUpdate {
+    let all = snapshot().machines
+    for m in s.machines {
+        if m.visibility is .Published { all.push(machine(m.id, "Orchard · Linux", .Sandbox, .Online)) }
+    }
+    .Machines(move all)
 }

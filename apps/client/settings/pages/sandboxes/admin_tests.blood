@@ -1,0 +1,50 @@
+namespace client.settings.pages
+
+priv fn loaded() -> Sandboxes {
+    let provider = client.sandboxes.Provider {
+        id: "sample", name: "Orchard", host: .Cloud
+        profiles: [client.sandboxes.Profile { id: "small", name: "Linux", size: .Small, image: "Linux 24" }]
+    }
+    let s = Sandboxes.new()
+    s.account = client.sandboxes.Account { access: .Enabled, providers: [move provider] }
+    s.change = .Ready
+    s
+}
+test "a rejected provider deletion restores the exact provider and profiles" {
+    let s = loaded()
+    let original = s.account.clone()
+    s.on(.Ask(.Provider("sample")))
+    assert s.account == original
+    s.on(.Confirm)
+    assert s.account.providers.is_empty()
+    let id = core.RequestId.new(5)
+    let .Queued(op, before) = s.change else { return assert false }
+    s.learn(.Started(id, op.clone(), before.clone()))
+    s.learn(.Answer(client.sandboxes.Answer { id: core.RequestId.new(4), reply: .Snapshot(original.clone()) }))
+    assert s.account.providers.is_empty()
+    s.learn(.Answer(client.sandboxes.Answer { id, reply: .Failed("The workspace is still running.") }))
+    assert s.account == original && s.change is .Failed(_, _)
+}
+test "saving a profile never changes the saved GitHub token" {
+    let s = loaded()
+    s.account.environment.git = .Saved
+    s.on(.Profile("sample", "small"))
+    s.on(.Input(.Name, "Build"))
+    s.on(.Input(.Size, "gpu"))
+    s.on(.Save)
+    assert s.account.environment.git is .Saved
+    let profile = s.account.providers[0].profiles[0]
+    assert profile.name == "Build" && profile.size is .Gpu
+}
+test "archive confirmation follows a successful archive check and cancellation does not dispose" {
+    let s = loaded()
+    s.on(.Archive("one"))
+    let id = core.RequestId.new(1)
+    let .Queued(.ArchiveCheck(box), before) = s.change else { return assert false }
+    s.learn(.Started(id, .ArchiveCheck(box.clone()), before.clone()))
+    let backup = client.sandboxes.Backup { id: "saved", workspace: "Ledger", recipients: ["laptop"] }
+    s.learn(.Answer(client.sandboxes.Answer { id, reply: .Checked(backup) }))
+    assert s.screen is .Confirm(.Archive(_, _))
+    s.on(.Cancel)
+    assert s.screen is .Overview && s.change is .Ready
+}

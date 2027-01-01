@@ -4,8 +4,7 @@ namespace client.sandboxes
 pub enum Request {
     Prepare(Target), Cancel(core.RequestId), Abandon(str), Claim(str, str), Start(Target, str)
     Resume(str), Status(str), Reconnect(str), Wake(str)
-    CheckVersion(str), Update(str), CheckArchive(str), Archive(str), Restore(str, Target)
-    Share(str, str), DeleteBackup(str)
+    Restore(str, Target)
 }
 @derive(Eq) pub struct Workspace { pub machine: str, pub workspace: str, pub chat: str }
 @derive(Eq) pub enum Version {
@@ -18,7 +17,6 @@ pub enum Request {
 }
 pub enum Change {
     Progress(str, Stage, str), Prepared(str), Failed(str, Problem), Ready(str, Workspace), Paused(str)
-    Version(Version), ArchiveCheck(Backup), Archived(Backup), Shared(Backup), Deleted, Refused(str)
 }
 pub struct Event { pub id: core.RequestId, pub change: Change }
 pub service Sandboxes {

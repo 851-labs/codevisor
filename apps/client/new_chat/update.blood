@@ -114,7 +114,10 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
 fn State.hear(mut s: State, move e: client.projects.Event) {
     if s.profiles is .Loading(request) && request == e.id && e.answer is .Profiles(result) {
         s.profiles = match result {
-            .Ok(page) => .Ready(page.profiles.clone())
+            .Ok(page) => {
+                if s.place is .Sandbox(id) && !page.profiles.any({ p => p.id == id }) { s.place = .Host }
+                .Ready(page.profiles.clone())
+            }
             .Err(why) => .Failed(why.message())
         }
         return
