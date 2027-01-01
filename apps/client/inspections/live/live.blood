@@ -46,8 +46,9 @@ impl client.calls.Question<client.inspections.Event> for Question {
             .Links(_, _) => .Links(reply.read())
             .Media(_, _) => .Media(reply.read())
             .Photos(_, _) => .Photos(reply.read())
-            .Health => match move reply.done() {
-                .Ok(_) => .Health(.Ok(0))
+            .Health => match move reply.read<api.HealthResponse>() {
+                .Ok(health) => if health.ok { .Health(.Ok(0)) }
+                    else { .Health(.Err(.Unreachable { reason: "Health check failed" })) }
                 .Err(reason) => .Health(.Err(move reason))
             }
             .Stats => .Stats(reply.read())

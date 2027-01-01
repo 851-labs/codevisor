@@ -143,3 +143,17 @@ test "retrying unavailable output leaves other cards alone and a rejected stop b
     a.changed(id, .Ok(()))
     assert a.local is .Due(list) && list.background_tasks.is_empty()
 }
+
+test "the creator is retained after detaching a chat but it no longer appears as a child" {
+    let a = Activity {}
+    let child = api.AgentSummary {
+        agent_id: "one", title: "First", state: .Idle, project_id: "p", harness: "claude-code"
+        created_by_agent_id: .Some("parent")
+    }
+    assert a.shows_child(child)
+    child.standalone = .Some(true)
+    assert !a.shows_child(child)
+    child.standalone = .Some(false)
+    child.archived = .Some(true)
+    assert !a.shows_child(child)
+}
