@@ -13,10 +13,7 @@ Items checked only with sample data stay here until they work against a real ser
 - [ ] (M) See how much context is used, free or reserved for compaction in an active chat. Check messages, input, cached input, output, reasoning, memory, prompts, tools, agents, skills and instructions against the provider’s counts. waits for a connected test provider
 - [ ] (S) Retry a failed usage or context request without losing the other card. waits for a scratch provider that fails one request
 - [ ] (M) See how a missing graphics reading differs from zero load. waits for a scratch machine without a graphics reading
-- [ ] (M) See background tasks from the main chat and remote machines together. Tell a finished task from one that disappeared or is still waiting for a remote update.
-- [ ] (M) Follow long task output as it arrives and copy all of it, including lines above the visible area. waits for a scratch harness with task output
 - [ ] (M) Jump from a task to the exact tool in the chat or to its terminal, even when the turn is folded or the chat is not open.
-- [ ] (M) Stop a local or remote task, see that the stop is pending and confirm the task is gone after success. waits for a scratch harness with stoppable tasks
 - [ ] (S) Browse photos from a server that predates video support. waits for an older scratch server
 - [ ] (S) See the site icon next to the name and verify a link opens in my default browser.
 - [ ] (M) Open a link inside the current workspace and come back to the chat. waits for client-files
@@ -33,6 +30,7 @@ Items checked only with sample data stay here until they work against a real ser
 
 ## Inspect the active workspace
 
+- Keep a stopping task visible until the server confirms the stop. Follow new output only while the reader is at the bottom. Copy Output is also a button so a keyboard user can copy every line the server returned without selecting text across a scrolling region.
 - Show each section only when it has rows. An empty, waiting or failed list has no card. Keep cached rows when a machine goes away and say so once per tab. The Linux sample is `inspector-offline`. Mark a paused automation in its row and show the reason in place of its next wake, because the service can retain a scheduled date while paused.
 - Reserve the size row during a checkout measurement so the machine stays in place. Switching chats dismisses archive and automation confirmations and retries from the previous chat. The checkout’s tasks and mirrors stay available.
 - Media and Links fetch another page when the end comes into view. Keep the previous pages on screen during refresh so switching tabs does not drop the last rows. Pin “Offline · Last known” above the scroll area so it stays visible even on long lists. Link previews come from the workspace machine. A missing preview leaves the original link usable.

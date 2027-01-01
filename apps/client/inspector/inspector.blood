@@ -127,8 +127,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 s.readings.schedule_clock(mut cmds)
                 cmds.after(std.time.millis(120000), .UpdateUsage(id))
             }
-            if output && s.readings.activity.detail is .Output(_, view_id, .Ready(current, _)) && current == id {
-                if !view_id.scroll.is_none() { cmds.scroll(view_id.scroll, .End, false) }
+            if output && s.readings.activity.detail is .Output(_, _, .Ready(current, _)) && current == id {
                 cmds.after(std.time.millis(1000), .Work(.Follow(id)))
             }
             // Measurements have a three-second cadence. Only the visible Machine page starts a new read.

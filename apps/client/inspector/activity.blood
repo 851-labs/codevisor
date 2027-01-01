@@ -7,7 +7,9 @@ enum Operation {
     Sending(core.RequestId, client.inspections.Action)
     Rejected(client.inspections.Action, str)
 }
-@derive(Copy) struct Panel { state: kit.PopoverState, scroll: ui.Id = ui.Id.none() }
+@derive(Copy) enum OutputPosition { Initial, Shown(core.RequestId) }
+@derive(Copy) struct Panel { state: kit.PopoverState, position: OutputPosition = .Initial }
+@derive(Copy) pub enum ScrollOutput { Follow(ui.Id), Stay }
 enum Detail {
     Closed
     Output(client.inspections.Task, Panel, Reading<api.BackgroundTaskOutput>)
@@ -21,14 +23,14 @@ fn Detail.panel(d: Detail) -> kit.PopoverState {
         .Output(_, p, _) | .Task(_, p) | .Mirror(_, p) | .Automation(_, p) => p.state
     }
 }
-fn Detail.update(mut d: Detail, m: kit.PopoverMsg, scroll: ui.Id, mut cmds: ui.Cmds<Msg>) {
+fn Detail.update(mut d: Detail, m: kit.PopoverMsg, mut cmds: ui.Cmds<Msg>) {
     let state = d.panel()
     state.on(m, mut cmds)
     if !state.is_open() { d = .Closed; return }
-    let p = Panel { state, scroll }
+    let p = Panel { state }
     d = match move std.mem.replace(mut d, .Closed) {
         .Closed => .Closed
-        .Output(task, _, data) => .Output(move task, p, move data)
+        .Output(task, old, data) => .Output(move task, Panel { state, position: old.position }, move data)
         .Task(task, _) => .Task(move task, p)
         .Mirror(id, _) => .Mirror(move id, p)
         .Automation(id, _) => .Automation(move id, p)
@@ -51,7 +53,8 @@ pub enum Intent {
     Task(client.inspections.Task, ui.Id)
     Automation(str, ui.Id)
     Mirror(str, ui.Id)
-    Panel(kit.PopoverMsg, ui.Id)
+    Panel(kit.PopoverMsg)
+    Presented(core.RequestId, ScrollOutput)
     ChildMenu(str)
     OutputMenu
     CopyOutput
@@ -95,11 +98,15 @@ fn Activity.start(mut a: Activity, work: Work, id: core.RequestId) {
         .Change => if a.operation is .Requested(op) { a.operation = .Sending(id, op.clone()) }
     }
 }
+fn Detail.close_task(mut d: Detail, task: client.inspections.Task) {
+    if d is .Output(active, _, _) | .Task(active, _) && active == task { d = .Closed }
+}
+
 fn Activity.changed(mut a: Activity, id: core.RequestId, move result: Result<(), api.Failure>) {
     if a.operation is .Sending(current, op) && id == current {
         match move result {
             .Ok(_) => {
-                if op is .Stop(_) { a.detail = .Closed }
+                if op is .Stop(task) { a.detail.close_task(task) }
                 a.refresh()
                 if op is .Archive(chat) && a.children is .Due(rows) {
                     a.children = .Due(api.AgentList { items: [r.clone() for r in rows.items if r.agent_id != chat] })
@@ -126,7 +133,10 @@ fn Activity.changed(mut a: Activity, id: core.RequestId, move result: Result<(),
                 }
                 a.operation = .Idle
             }
-            .Err(why) => a.operation = .Rejected(op.clone(), read_failure(why))
+            .Err(why) => {
+                if op is .Stop(task) { a.detail.close_task(task) }
+                a.operation = .Rejected(op.clone(), read_failure(why))
+            }
         }
     }
 }
@@ -143,7 +153,15 @@ fn Activity.on(mut a: Activity, move m: Intent, mut cmds: ui.Cmds<Msg>) -> Optio
         .Task(task, anchor) => a.detail = .Task(move task, Panel { state: .Opening { anchor } })
         .Automation(id, anchor) => a.detail = .Automation(move id, Panel { state: .Opening { anchor } })
         .Mirror(id, anchor) => a.detail = .Mirror(move id, Panel { state: .Opening { anchor } })
-        .Panel(m, scroll) => a.detail.update(m, scroll, mut cmds)
+        .Panel(m) => a.detail.update(m, mut cmds)
+        .Presented(id, action) => {
+            if a.detail is .Output(_, _, .Ready(current, _)) && current == id {
+                let .Output(task, p, data) = std.mem.replace(mut a.detail, .Closed) else { return .None }
+                p.position = .Shown(id)
+                if action is .Follow(scroll) { cmds.scroll(scroll, .End, false) }
+                a.detail = .Output(move task, p, move data)
+            }
+        }
         .ChildMenu(chat) => if a.operation is .Idle {
             let menu = ui.Menu.new<Msg>()
             menu.item("Archive Agent", .Work(.Propose(.Archive(move chat))))
@@ -163,7 +181,7 @@ fn Activity.on(mut a: Activity, move m: Intent, mut cmds: ui.Cmds<Msg>) -> Optio
             a.detail.refresh()
         }
         .Propose(action) => if a.operation is .Idle {
-            a.detail.update(.Dismiss { restore: true }, ui.Id.none(), mut cmds)
+            if !(action is .Stop(_)) { a.detail.update(.Dismiss { restore: true }, mut cmds) }
             a.operation = if action is .Stop(_) { .Requested(move action) } else { .Confirm(move action) }
         }
         .Accept => if a.operation is .Confirm(action) | .Rejected(action, _) {
@@ -183,7 +201,7 @@ priv fn request(
 fn Activity.ask(a: Activity, space: client.workspaces.Workspace, focus: Focus, mut out: Vec<Msg>)
     needs { client.inspections.Inspections } {
     if a.operation is .Requested(action) { request(mut out, space.machine, .Change, .Change(action.clone())) }
-    if a.detail is .Output(task, _, data) && data.needs_read() {
+    if a.detail is .Output(task, _, data) && data.needs_read() && !a.operation.pending(.Stop(task.clone())) {
         request(mut out, space.machine, .Output, .Output(task.clone()))
     }
     if space.main_chat is .Some(chat) {
