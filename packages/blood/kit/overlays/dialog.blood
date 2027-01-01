@@ -61,7 +61,18 @@ pub fn DialogState.on<Msg>(mut s: DialogState, m: DialogMsg, mut c: ui.Cmds<Msg>
 /// `Center` is for a question. `Top` hangs from the top of the window like a sheet, for a task with more in it.
 @derive(Copy, Eq) pub enum DialogPosition { Center, Top }
 
+/// Setup puts the symbol above the centered title and leaves room around a permission form.
+///
+/// ```blood
+/// let setup = kit.Dialog {
+///     header: .Setup, symbol: .Display, title: "Allow Computer Use", position: .Top, w: 460.0
+///     confirm_title: "Continue", can_confirm: false
+/// }
+/// ```
+@derive(Copy, Eq) pub enum DialogHeader { Leading, Setup }
+
 pub struct Dialog {
+    pub header: DialogHeader = .Leading
     pub title: str
     /// Under the title. A long one scrolls together with the body.
     pub text: str = ""
@@ -119,8 +130,9 @@ struct OpenDialog {
     /// The width of the body.
     w: f32
 }
-priv const DIALOG_SCROLL: kit.scroll.ScrollAreaStyle = kit.scroll.ScrollAreaStyle {
-    pad: ui.Insets { left: DIALOG_PADDING, top: 0.0, right: DIALOG_PADDING, bottom: 0.0 }
+priv fn Dialog.padding(o: Dialog) -> f32 { if o.header is .Setup { 24.0 } else { DIALOG_PADDING } }
+priv fn Dialog.scroll(o: Dialog) -> kit.scroll.ScrollAreaStyle {
+    kit.scroll.ScrollAreaStyle { pad: ui.Insets { left: o.padding(), right: o.padding() } }
 }
 
 /// Everything over the body, and the open column for it.
@@ -131,10 +143,10 @@ priv fn open_dialog<Msg>(mut v: ui.View<Msg>, key: str, o: Dialog, p: Palette) -
     // Glass, as a system alert is. Reduce Transparency makes it solid.
     v.glass("glass", ui.GlassLook { lift: 1.0, ..p.glass(p.clamped_radius(DIALOG_RADIUS)) }, .Fill, .Fill)
     let on = v.open_col("on", ui.Box { h: .Hug })
-    let w = at.w - DIALOG_PADDING * 2.0
+    let w = at.w - o.padding() * 2.0
     let head = dialog_title(mut v, o, w, p)
     let most = std.num.max(at.h - head - dialog_footer_height(p), MIN_DIALOG_BODY_HEIGHT)
-    let area = kit.scroll.open_area(mut v, "inside", ui.Box { h: .Hug, max_h: most }, DIALOG_SCROLL)
+    let area = kit.scroll.open_area(mut v, "inside", ui.Box { h: .Hug, max_h: most }, o.scroll())
     if !o.text.is_empty() {
         let look = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
         v.text_box("text", o.text, .Fill, .Hug, look)
@@ -151,7 +163,7 @@ priv fn close_dialog<Msg: std.Clone>(
 ) {
     let OpenDialog { scrim: veil, panel, on, area, body, .. } = move g
     v.end(move body)
-    kit.scroll.close_area(mut v, move area, p, DIALOG_SCROLL)
+    kit.scroll.close_area(mut v, move area, p, o.scroll())
     dialog_buttons(mut v, o, p, says)
     v.end(move on)
     v.end(move panel)
@@ -201,6 +213,7 @@ priv fn dialog_motion(o: Dialog, p: Palette) -> ui.Style {
 
 /// The title with its symbol, in as many lines as it needs. Returns how tall that is.
 priv fn dialog_title<Msg>(mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette) -> f32 {
+    if o.header is .Setup { return setup_header(mut v, o, w, p) }
     let font = p.font_with_face(.Large, ui.FACE_SEMIBOLD)
     let lead: f32 = if o.symbol.is_none() { 0.0 } else { DIALOG_SYMBOL_SIZE + SPACE_S }
     let lines = v.wrap_rich(o.title, [ui.RichSpan { end: o.title.len().to_u32(), font }], w - lead).lines.len()
@@ -222,9 +235,9 @@ priv fn dialog_buttons<Msg: std.Clone>(
     mut v: ui.View<Msg>, o: Dialog, p: Palette, says: [Msg]
 ) {
     let b = Button { size: .Large, min_w: MIN_DIALOG_BUTTON_WIDTH }
-    v.row(
-        "buttons", ui.Box { h: .Fixed(dialog_footer_height(p)), gap: SPACE_S, pad: ui.Insets.all(DIALOG_PADDING) }
-    ) { mut v =>
+    let pad = ui.Insets { top: 16.0, left: o.padding(), right: o.padding(), bottom: 24.0 }
+    let insets = if o.header is .Setup { pad } else { ui.Insets.all(DIALOG_PADDING) }
+    v.row("buttons", ui.Box { h: .Fixed(dialog_footer_height(p)), gap: SPACE_S, pad: insets }) { mut v =>
         if !o.alternate_title.is_empty() { button(mut v, "other", o.alternate_title, b, p, says[1].clone()) }
         v.space()
         if !o.cancel_title.is_empty() { button(mut v, "cancel", o.cancel_title, b, p, says[2].clone()) }
@@ -235,4 +248,22 @@ priv fn dialog_buttons<Msg: std.Clone>(
         v.key(.Escape, ui.Mods {}, says[2].clone())
         if o.can_confirm && !o.is_destructive { v.key(.Enter, ui.Mods {}, says[0].clone()) }
     }
+}
+
+priv fn setup_header<Msg>(mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette) -> f32 {
+    let font = p.font_with_face(.Title3, ui.FACE_SEMIBOLD)
+    let lines = v.wrap_rich(o.title, [ui.RichSpan { end: o.title.len().to_u32(), font }], w).lines.len()
+    let icon: f32 = if o.symbol.is_none() { 0.0 } else { 40.0 }
+    let h = 24.0 + icon + std.num.max(lines, 1).to_f32() * p.line_height(.Title3) + 16.0
+    let box = ui.Box { h: .Fixed(h), align: .Center, gap: 10.0, pad: ui.Insets { top: 24.0 } }
+    v.col("head", box) { mut v =>
+        if !o.symbol.is_none() {
+            v.system_symbol("symbol", o.symbol.name(), 30.0, 30.0, ui.SYMBOL_MEDIUM, .Color { color: p.secondary })
+            v.decorative()
+        }
+        let ink = v.style(ui.Style { font, color: .Some(p.label), text_align: .Some(.Center) })
+        v.text_box("title", o.title, .Fixed(w), .Hug, ink)
+        v.describe_heading(1)
+    }
+    h
 }

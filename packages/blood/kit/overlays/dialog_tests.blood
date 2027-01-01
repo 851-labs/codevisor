@@ -97,3 +97,14 @@ test "A long text scrolls between the title and the buttons, inside the window" 
     let done = d.rect_of("Done")
     assert done.y > 300.0 && done.bottom() <= 376.0
 }
+
+test "the setup header keeps its title and keyboard actions at the top of a form" {
+    let d = opened(kit.Dialog {
+        header: .Setup, title: "Allow Computer Use", symbol: .Display, position: .Top, w: 460.0
+        confirm_title: "Continue", can_confirm: false
+    })
+    assert d.shows("Allow Computer Use") && d.focused_name().starts_with("Cancel")
+    d.key(.Escape)
+    assert d.page.log == [kit.DialogResult.Cancel]
+    assert d.focused_name().starts_with("Open")
+}
