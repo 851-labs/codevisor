@@ -125,3 +125,9 @@ test "bars start at zero, stacked too, unless a value is below it" {
         assert start_of(kind, [[40.0, 0.1 + 0.2 - 0.3, 61.0], [3.0, 0.3 - 0.1 - 0.2, 2.0]]) == 0.0
     }
 }
+
+test "percentage sparklines do not magnify a change from two to four percent" {
+    let points: Vec<f64> = [2.0, 4.0]
+    assert charts.SparkScale.Percent.bounds(points) == (0.0, 100.0)
+    assert charts.SparkScale.Auto.bounds(points) == (2.0, 4.0)
+}

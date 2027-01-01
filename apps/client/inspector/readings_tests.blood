@@ -89,3 +89,11 @@ test "the Swift photos key opens Media and sections from newer clients survive c
     s.restore_collapsed("unreadable")
     assert s.section is .Media && s.folded.contains(.Subscriptions)
 }
+
+test "context counts keep small values exact and round thousands to tenths" {
+    assert tokens(0) == "0"
+    assert tokens(999) == "999"
+    assert tokens(1000) == "1k"
+    assert tokens(62550) == "62.6k"
+    assert tokens(199999) == "200k"
+}

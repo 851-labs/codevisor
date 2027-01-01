@@ -1,11 +1,18 @@
 /// A small line without an axis, to stand beside a number or in a row of a table.
 namespace charts
 
+/// Auto follows the sample range. Percent keeps the same vertical scale as readings arrive.
+@derive(Copy) pub enum SparkScale { Auto, Percent }
 @derive(Copy) pub struct Sparkline {
+    pub scale: SparkScale = .Auto
     pub size: ui.Size = ui.Size { w: 80.0, h: 20.0 }
     pub hue: kit.Hue = .Blue
     /// A light area under the line.
     pub filled: bool = false
+}
+
+fn SparkScale.bounds(s: SparkScale, values: Vec<f64>) -> (f64, f64) {
+    match s { .Auto => span(values) ?? (0.0, 0.0), .Percent => (0.0, 100.0) }
 }
 
 priv const LAST_DOT: f32 = 5.0
@@ -23,7 +30,7 @@ pub fn sparkline<Msg>(
     v.stack(key, ui.Box { w: .Fixed(s.size.w), h: .Fixed(s.size.h) }) { mut v =>
         v.describe_role(.Image)
         v.describe_name(describe_sparkline(label, values, unit))
-        let (lo, hi) = span(values) ?? (0.0, 0.0)
+        let (lo, hi) = s.scale.bounds(values)
         // The dot has to fit at every end.
         let half = LAST_DOT / 2.0
         let (w, h) = (s.size.w - LAST_DOT, s.size.h - LAST_DOT)

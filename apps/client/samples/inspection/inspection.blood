@@ -16,18 +16,28 @@ pub layer Inspections: client.inspections.Inspections {
                 .Git(_) => .Git(.Ok(api.WorkspaceGit { branch: .Some("feature/search") }))
                 .Size(_) => .Size(.Ok(api.WorkspaceSize { bytes: .Some(386000000) }))
                 .Limits(_) => .Limits(.Ok(api.HarnessUsageLimits {
-                    state: .Available, harness_id: "codex", account_label: .Some("Example"), plan: .Some("Plus")
+                    state: .Available, harness_id: "codex", account_email: .Some("you@example.com"), plan: .Some("max")
                     windows: [api.HarnessUsageWindow {
-                        id: "session", label: "5-hour limit", used_percent: 36.0, duration_minutes: .Some(300)
-                        resets_at: .Some("2026-01-01T15:00:00Z")
+                        id: "session", label: "5-hour limit", used_percent: 41.0, duration_minutes: .Some(300)
+                        resets_at: .Some("2026-01-01T14:00:00Z")
+                    }, api.HarnessUsageWindow {
+                        id: "week", label: "Weekly limit", used_percent: 91.0, duration_minutes: .Some(10080)
+                        resets_at: .Some("2026-01-04T15:42:00Z")
+                    }, api.HarnessUsageWindow {
+                        id: "model", label: "Weekly Fable", used_percent: 30.0, duration_minutes: .Some(10080)
+                        resets_at: .Some("2026-01-04T15:42:00Z")
                     }]
                     fetched_at: "2026-01-01T12:00:00Z"
                 }))
                 .Context(_) => .Context(.Ok(.Some(api.SessionContext {
-                    total_tokens: 17000, max_tokens: 100000, mcp_tools: []
+                    total_tokens: 62600, max_tokens: 200000, mcp_tools: []
                     categories: [
-                        api.SessionContextCategory { name: "Messages", tokens: 15000 }
-                        api.SessionContextCategory { name: "Instructions", tokens: 2000 }
+                        api.SessionContextCategory { name: "Messages", tokens: 41300 }
+                        api.SessionContextCategory { name: "System tools", tokens: 12400 }
+                        api.SessionContextCategory { name: "System prompt", tokens: 3100 }
+                        api.SessionContextCategory { name: "Memory files", tokens: 2700 }
+                        api.SessionContextCategory { name: "MCP tools", tokens: 1800 }
+                        api.SessionContextCategory { name: "Skills", tokens: 1300 }
                     ]
                 })))
                 .Local(chat) => .Local(.Ok(client.inspections.SessionTasks {
@@ -60,18 +70,27 @@ pub layer Inspections: client.inspections.Inspections {
                 .Media(_, _) => .Media(.Ok(inspector_media()))
                 .Photos(_, _) => .Photos(.Ok(api.WorkspacePhotoPage { photos: [] }))
                 .Stats => .Stats(.Ok(api.MachineStats {
-                    sampled_at: "2026-01-01T12:00:00Z", uptime_seconds: 89460.0
+                    sampled_at: "2026-01-01T12:00:00Z", uptime_seconds: 367200.0
                     cpu: api.MachineStatsCpu {
-                        cores: 12, used_percent: .Some(23.0)
+                        cores: 14, used_percent: .Some(47.0)
                         history: [
                             api.MachineLoadSample { at: "2026-01-01T11:59:48Z", used_percent: 8.0 }
                             api.MachineLoadSample { at: "2026-01-01T11:59:51Z", used_percent: 16.0 }
                             api.MachineLoadSample { at: "2026-01-01T11:59:54Z", used_percent: 13.0 }
                             api.MachineLoadSample { at: "2026-01-01T11:59:57Z", used_percent: 36.0 }
-                            api.MachineLoadSample { at: "2026-01-01T12:00:00Z", used_percent: 23.0 }
+                            api.MachineLoadSample { at: "2026-01-01T12:00:00Z", used_percent: 47.0 }
                         ]
                     }
-                    memory: api.MachineStatsUsage { used_bytes: 11800000000, total_bytes: 24000000000 }
+                    gpu: .Some(api.MachineStatsGpu {
+                        model: .Some("Graphics"), cores: .Some(20), used_percent: .Some(4.0)
+                        history: [
+                            api.MachineLoadSample { at: "2026-01-01T11:59:51Z", used_percent: 2.0 }
+                            api.MachineLoadSample { at: "2026-01-01T11:59:54Z", used_percent: 3.0 }
+                            api.MachineLoadSample { at: "2026-01-01T11:59:57Z", used_percent: 8.0 }
+                            api.MachineLoadSample { at: "2026-01-01T12:00:00Z", used_percent: 4.0 }
+                        ]
+                    })
+                    memory: api.MachineStatsUsage { used_bytes: 31400000000, total_bytes: 48000000000 }
                     disk: .Some(api.MachineStatsUsage { used_bytes: 192000000000, total_bytes: 512000000000 })
                 }))
             }
