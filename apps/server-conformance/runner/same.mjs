@@ -25,7 +25,7 @@ export const link = (to, name, type) => (root) => {
   const target = join(root, name)
   if (process.platform !== "win32") return fs.symlinkSync(source, target, type)
   if (fs.statSync(source, { throwIfNoEntry: false })?.isFile()) return fs.linkSync(source, target)
-  fs.symlinkSync(source, target, "junction")
+  return fs.symlinkSync(source, target, "junction")
 }
 export const hardLink = (to, name) => (root) => fs.linkSync(join(root, to), join(root, name))
 export const mode = (name, bits) => (root) => fs.chmodSync(join(root, name), bits)
