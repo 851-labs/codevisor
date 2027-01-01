@@ -6,6 +6,11 @@
   standard account before installing developer tools. The managed Windows Server rehearsal had a
   management server and its own Node runtime. It cannot establish the bare desktop result.
 - [ ] Run the interactive checks below on real graphics hardware on both processors.
+- [ ] With a microphone and speakers, try Win+H with disposable text. Check Japanese conversion,
+  Pinyin, AltGr, dead keys and Win+period in the composer, search and terminal. Cancel a composition
+  before submitting. The cancelled text must never reach the server.
+- [ ] Record Narrator's actual words for a selected workspace, folded machine, chat tab and Settings
+  checkbox. Receive one reply, move focus away and back, then reconnect. Hear the reply only once.
 
 ### Clean installation
 
@@ -46,6 +51,17 @@ Use a current x64 or Arm64 build with the matching processor. Start with `./b cl
 | 8–10 | Turn Narrator on with Win+Ctrl+Enter. Navigate the sidebar and search by keyboard. Minimize and restore, then turn Narrator off. | Hear the control name, role and selection once. Focus stays visible and returns to the same control. |
 
 Record the Windows build, processor, display scales and GPU, the first failing step and what happened. Mark unavailable devices or commands as untested. Repeat on the other processor. For hardware speed, separately run `./b speed` on AC power and keep the machine details with the results.
+
+### Windows Server 2025 desktop rehearsal
+
+On the x64 sample desktop, Japanese Microsoft IME, Microsoft Pinyin, US-International and
+Win+period produced 日本, 中文, é, €, and 😊 in the terminal, terminal search, command palette
+and Settings search. Win+H opened. There was no microphone or playback endpoint.
+
+With Narrator running, UI Automation reported the Workspaces list, the “Add skin tones to the
+picker” radio button, “Nothing has been said here yet.” as text, the Search settings edit and
+the Open at login, Menu bar mode and Ask before quitting checkboxes. Speech recap did not open.
+These are provider labels and roles. Spoken output, the composer and reply delivery remain open.
 
 ## Comparing the pictures
 

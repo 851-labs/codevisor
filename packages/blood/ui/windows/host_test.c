@@ -206,6 +206,47 @@ static void test_provider(uint64_t host) {
     assert(SUCCEEDED(IRawElementProviderSimple_GetPatternProvider(item, 10000, &invoke)) && invoke);
     assert(SUCCEEDED(IInvokeProvider_Invoke((IInvokeProvider *)invoke)));
     IUnknown_Release(invoke);
+    IUnknown *pattern = NULL;
+    assert(SUCCEEDED(IRawElementProviderSimple_GetPatternProvider(item, 10010, &pattern)) && !pattern);
+    node.role = UI_A11Y_ROLE_RADIO;
+    node.flags = UI_A11Y_FLAG_CHECKED;
+    assert(blood_ui_a11y_update(host, &node, 1, NULL, 0, text, sizeof text - 1, 42, 0));
+    assert(SUCCEEDED(IRawElementProviderSimple_GetPatternProvider(item, 10010, &pattern)) && pattern);
+    ISelectionItemProvider *selection = (ISelectionItemProvider *)pattern;
+    BOOL selected = FALSE;
+    assert(SUCCEEDED(ISelectionItemProvider_get_IsSelected(selection, &selected)) && selected);
+    assert(SUCCEEDED(ISelectionItemProvider_Select(selection)));
+    assert(FAILED(ISelectionItemProvider_RemoveFromSelection(selection)));
+    node.role = UI_A11Y_ROLE_LIST_ITEM;
+    node.flags = 0;
+    assert(blood_ui_a11y_update(host, &node, 1, NULL, 0, text, sizeof text - 1, 42, 0));
+    assert(SUCCEEDED(ISelectionItemProvider_get_IsSelected(selection, &selected)) && !selected);
+    assert(SUCCEEDED(ISelectionItemProvider_Select(selection)));
+    node.flags = UI_A11Y_FLAG_DISABLED;
+    assert(blood_ui_a11y_update(host, &node, 1, NULL, 0, text, sizeof text - 1, 42, 0));
+    assert(FAILED(ISelectionItemProvider_Select(selection)));
+    node.flags = UI_A11Y_FLAG_SELECTED;
+    assert(blood_ui_a11y_update(host, &node, 1, NULL, 0, text, sizeof text - 1, 42, 0));
+    assert(SUCCEEDED(IRawElementProviderSimple_GetPropertyValue(item, 30079, &v)) && v.vt == VT_BOOL && v.boolVal);
+    VariantClear(&v);
+    node.flags = UI_A11Y_FLAG_COLLAPSED;
+    assert(blood_ui_a11y_update(host, &node, 1, NULL, 0, text, sizeof text - 1, 42, 0));
+    assert(FAILED(ISelectionItemProvider_Select(selection)));
+    ISelectionItemProvider_Release(selection);
+    assert(SUCCEEDED(IRawElementProviderSimple_GetPatternProvider(item, 10005, &pattern)) && pattern);
+    IExpandCollapseProvider *group = (IExpandCollapseProvider *)pattern;
+    enum ExpandCollapseState state;
+    assert(SUCCEEDED(IExpandCollapseProvider_get_ExpandCollapseState(group, &state)) && state == ExpandCollapseState_Collapsed);
+    assert(SUCCEEDED(IExpandCollapseProvider_Collapse(group)));
+    assert(SUCCEEDED(IExpandCollapseProvider_Expand(group)));
+    node.flags = UI_A11Y_FLAG_EXPANDED;
+    assert(blood_ui_a11y_update(host, &node, 1, NULL, 0, text, sizeof text - 1, 42, 0));
+    assert(SUCCEEDED(IRawElementProviderSimple_GetPropertyValue(item, 30070, &v)) && v.vt == VT_I4 &&
+           v.lVal == ExpandCollapseState_Expanded);
+    VariantClear(&v);
+    assert(SUCCEEDED(IExpandCollapseProvider_Expand(group)));
+    IExpandCollapseProvider_Release(group);
+    node.flags = 0;
     node.role = UI_A11Y_ROLE_SECRET_FIELD;
     node.value_len = 6;
     assert(blood_ui_a11y_update(host, &node, 1, NULL, 0, text, sizeof text - 1, 42, 0));
@@ -320,21 +361,23 @@ int main(void) {
     int n = blood_ui_poll(host, 0, ev, 32);
     blood_ui_stop_clock(0);
     int timed = 0;
-    bool typed = false, moved = false, invoked = false, refreshed = false;
+    int presses = 0;
+    bool typed = false, moved = false, refreshed = false;
     for (int i = 0; i < n; i++) {
         if (ev[i].t_ns == 123456789 && (ev[i].kind == UI_INBOX_EV_MENU || ev[i].kind == UI_INBOX_EV_TEXT))
             ++timed;
         if (ev[i].kind == UI_EV_LOOK)
             refreshed = true;
         if (ev[i].kind == UI_EV_A11Y_ACTION && ev[i].mods == UI_A11Y_ACT_PRESS && ev[i].a == 42)
-            invoked = true;
+            ++presses;
         if (ev[i].kind == 8 && ev[i].b == 0xe9)
             typed = true;
         if (ev[i].kind == 3)
             moved = true;
     }
     assert(timed == 2);
-    assert(typed && moved && invoked && refreshed);
+    assert(presses == 3); // Invoke, Select and Expand. No press for a no-op, disabled or stale item.
+    assert(typed && moved && refreshed);
     test_layout_text(host, hwnd);
 
     // Runner.rest pumps once for all windows. Each window drains its own events later.
