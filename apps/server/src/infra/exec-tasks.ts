@@ -9,6 +9,7 @@ import type { ExecTask } from "@codevisor/api"
 import { shellInvocation } from "@codevisor/processes/commands"
 
 import { OutputTail } from "./exec-output-tail.js"
+import { launchWindowsCommand } from "./windows-exec.js"
 
 export interface ExecCommand {
   readonly command: string
@@ -134,14 +135,19 @@ const KILL_GRACE_MS = 2_000
 const spawnShell = (
   options: ExecTasksOptions,
   command: Pick<ExecCommand, "command" | "cwd">
-): ShellChild =>
-  spawn(...shellInvocation(options.shell, command.command), {
-    cwd: command.cwd,
-    env: options.env(),
-    detached: process.platform !== "win32",
-    windowsHide: true,
-    stdio: ["ignore", "pipe", "pipe"]
-  })
+): ShellChild => {
+  const launch = (source: string): ShellChild =>
+    spawn(...shellInvocation(options.shell, source), {
+      cwd: command.cwd,
+      env: options.env(),
+      detached: process.platform !== "win32",
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"]
+    })
+  return process.platform === "win32"
+    ? launchWindowsCommand(command.command, launch)
+    : launch(command.command)
+}
 
 class RunningTask {
   readonly done: Promise<void>
