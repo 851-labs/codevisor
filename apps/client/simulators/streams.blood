@@ -1,0 +1,75 @@
+namespace client.simulators
+
+@derive(Eq) pub struct Target { pub machine: client.workspaces.MachineId, pub udid: str }
+@derive(Copy, Eq) pub struct StreamId { pub number: u64 }
+@derive(Copy, Eq) pub struct PaneId { pub number: u64 }
+pub enum Phase { Connecting, Streaming, Reconnecting, Failed(str) }
+pub enum Effect {
+    Open(StreamId, Target)
+    Release(StreamId, PaneId)
+    Close(StreamId)
+}
+priv struct Stream {
+    id: StreamId
+    target: Target
+    phase: Phase = .Connecting
+    panes: Vec<PaneId>
+}
+pub struct Streams {
+    priv active: Vec<Stream> = []
+    priv last: u64 = 0
+}
+
+pub fn Manager.target(s: Manager) -> Option<Target> {
+    let device = s.running() ?? return .None
+    .Some(Target { machine: s.machine.clone(), udid: move device.udid })
+}
+
+/// One subscription per visible pane. A switch releases input before retiring the last subscription.
+pub fn Streams.show(mut s: Streams, pane: PaneId, target: Option<Target>) -> Vec<Effect> {
+    let out: Vec<Effect> = []
+    for stream in mut s.active {
+        if !stream.panes.contains(pane) { continue }
+        if target is .Some(next) && next == stream.target { return [] }
+        stream.panes.retain { p => p != pane }
+        out.push(.Release(stream.id, pane))
+        if stream.panes.is_empty() { out.push(.Close(stream.id)) }
+    }
+    s.active.retain { entry => !entry.panes.is_empty() }
+    let next = target ?? return move out
+    for stream in mut s.active {
+        if stream.target == next { stream.panes.push(pane); return move out }
+    }
+    s.last += 1
+    let id = StreamId { number: s.last }
+    s.active.push(Stream { id, target: next.clone(), panes: [pane] })
+    out.push(.Open(id, next.clone()))
+    move out
+}
+
+/// Only a picture from the current subscription can enable input.
+pub fn Streams.update(mut s: Streams, id: StreamId, move phase: Phase) -> Vec<Effect> {
+    for stream in mut s.active {
+        if stream.id != id || stream.phase is .Failed(_) { continue }
+        let release = stream.phase is .Streaming && !(phase is .Streaming)
+        stream.phase = move phase
+        if release { return [Effect.Release(id, p) for p in stream.panes] }
+        break
+    }
+    []
+}
+
+pub fn Streams.accepts(s: Streams, pane: PaneId, id: StreamId) -> bool {
+    s.active.any { stream => stream.id == id && stream.phase is .Streaming && stream.panes.contains(pane) }
+}
+
+pub fn Streams.retry(mut s: Streams, id: StreamId) -> Vec<Effect> {
+    for stream in mut s.active {
+        if stream.id != id || !(stream.phase is .Failed(_)) { continue }
+        s.last += 1
+        stream.id = StreamId { number: s.last }
+        stream.phase = .Connecting
+        return [.Close(id), .Open(stream.id, stream.target.clone())]
+    }
+    []
+}
