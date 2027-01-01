@@ -43,6 +43,14 @@ test "chords and names" {
     assert wrong_line("0 mark") == 1 && wrong_line("0 side mark a") == 1
 }
 
+test "drive spells the same modifiers as the Windows keyboard" {
+    if std.os.target() == .Windows {
+        assert steps("0 key ctrl+b")[0].action == steps("0 key cmd+b")[0].action
+        assert steps("0 hold alt")[0].action == steps("0 hold opt")[0].action
+        assert steps("0 with win click 10 20")[1].action is .Event { mods, .. } && mods == 8
+    } else { assert steps("0 key ctrl+b")[0].action is .Event { mods, .. } && mods == 8 }
+}
+
 test "keys that are held go with the pointer" {
     let s = steps("0 with cmd+shift click 10 20")
     assert s.len() == 3
