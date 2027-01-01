@@ -1,0 +1,27 @@
+namespace client.chats
+
+@derive(Copy, Eq, Show) pub enum SetupState { Pending, SetUp, Declined }
+@derive(Copy, Eq, Show) pub enum SetupRequest { ComputerUse(SetupState), Chrome(SetupState) }
+
+/// The turn owns the interaction and its ID. History and live questions share this presentation.
+pub fn Interaction.setup_request(a: Interaction) -> Option<SetupRequest> {
+    let state: SetupState = match a.outcome {
+        .Waiting => .Pending
+        .Answered(_) => .SetUp
+        .Dismissed => .Declined
+        .Advanced => return .None
+    }
+    a.request.setup(state)
+}
+
+pub fn Questionnaire.setup(request: Questionnaire, state: SetupState) -> Option<SetupRequest> {
+    for q in request.questions {
+        let .Setup(presentation) = q.kind else { continue }
+        match presentation {
+            .ComputerUsePermissions => return .Some(.ComputerUse(state))
+            .BrowserExtensionSetup | .BrowserExtensionWaiting | .BrowserExtensionUpdate => return .Some(.Chrome(state))
+            .PluginSetup | .IosInstall | .Unrecognized(_) => {}
+        }
+    }
+    .None
+}

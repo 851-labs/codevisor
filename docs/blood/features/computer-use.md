@@ -40,6 +40,8 @@ Swift uses hover and resize handles. The Blood card also exposes placement, sizi
 
 ### Permission requests
 
+The requesting turn carries its setup history in `setupRequests`. Its live events are `question` and `question_resolved`. A later response belongs to the turn with that question ID even when a new turn has started. The optional `assistantItemId` names the continuation. Page-level `setupActivities` describe worktree, project and sandbox work.
+
 The typed Computer Use question opens a sheet only for the selected interactive chat. The request keeps its chat and question IDs across updates. Not Now and Continue dismiss immediately. A refused answer reopens the same question with the error unless the server has already replaced or cleared it. Closing a chat also closes its request.
 
 The native permission worker reads the operating system again after each action and when the window becomes active. While the sheet is open it also refreshes once a second. Only Accessibility gates Continue. A Screen Recording grant that first appeared during this run shows a restart action.
@@ -109,14 +111,14 @@ The local preview samples a 64-pixel crop of that same pointer with its tip at t
 
 ## Left
 
-- [ ] (M) Grant or decline access on the Mac being controlled, see when a restart is needed and continue after restarting. Check that I can still work manually when no agent is connected.
-- [ ] (L) Ask an agent to open an app, choose the right window and read its controls and screenshot, including long windows and dialogs. Today the app must already be running.
+- [ ] (M) Grant or decline access on the Mac being controlled, see when a restart is needed and continue after restarting. Check the request in its chat turn. The inline card waits for client-transcript.
+- [ ] (L) Ask an agent to open an app, choose the right window and read its controls and screenshot, including long windows and dialogs. A running app already returns a screenshot. Today the app must already be running.
 - [ ] (L) Find controls by name or role, press them or change their values. Refuse an old selection if the control moved, disappeared or became unavailable.
-- [ ] (L) Type, paste, use shortcuts, click, drag and scroll in the intended window without interrupting my work in another app. Handle a change of focus or a closed window safely.
-- [ ] (M) See who controls each app in the Mac menu bar and stop just one activity. Check the icons, labels and colors with multiple chats, then quit one app and end another chat.
-- [ ] (L) Watch the selected app and its agent cursor locally and remotely without sending input. Drop the old picture as soon as the target changes or stops. This waits for client-desktops.
+- [ ] (L) Type, paste, use shortcuts, click, drag and scroll in the intended window without interrupting my work in another app. A background click can report delivery without pressing the button. The coordinate check waits for client-mac.
+- [ ] (M) See who controls each app in the Mac menu bar and stop just one activity. Stopping one of two activities works. Check icons, labels and colors, then quit one app and end the other chat.
+- [ ] (L) Watch the selected app and its agent cursor locally and remotely without sending input. Drop the old picture as soon as the target changes or stops. This waits for client-screen-host.
 - [ ] (M) Move, resize, expand and dismiss the live view while control continues. Check the placement and keyboard controls against the Mac view in both appearances.
-- [ ] (M) See why a preview is unavailable when no app is active, the host is old, all viewer slots are taken or the connection drops. Check recovery when the host returns. This waits for client-desktops.
+- [ ] (M) See why a preview is unavailable when no app is active, the host is old, all viewer slots are taken or the connection drops. Check recovery when the host returns. This waits for client-screen-host.
 - [ ] (S) Wait for a real app to change after an action and distinguish a quiet window from an app that cannot report changes.
-- [ ] (M) Record a window or display with my chosen cursor, frame rate, duration and size. Stop it and open the completed video from the right chat.
+- [ ] (M) Record a window or display with my chosen cursor, frame rate, duration and size. Window recording produces an MP4. Check display capture and open the completed video from the right chat.
 - [ ] (M) Refuse an ambiguous or missing recording target, cancel before capture or on chat closure, and discard unfinished video if the target disappears. Check the time and file size limits.

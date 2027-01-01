@@ -1,0 +1,66 @@
+namespace client.chats.live
+
+test "Computer Use and Chrome history retain their own question outcomes on the original turn" {
+    let a = r#"{"questionId":"access","presentation":"computerUsePermissions","outcome":"cancelled"}"#
+    let b = r#"{"questionId":"chrome","presentation":"browserExtensionWaiting","outcome":"autoResolved"}"#
+    let item = answer("first", "", ",\"setupRequests\":[$a,$b]")
+    let record = Record.of(std.json.decode<api.TranscriptPage>(page(1, [item], ""))?)
+    let .Turn(turn) = record.items[0] else { assert false; return }
+    assert turn.id == "first" && turn.parts.len() == 2
+    assert turn.parts[0] is .Asked(x) && x.request.id == "access" && x.setup_request() == .Some(.ComputerUse(.Declined))
+    assert turn.parts[1] is .Asked(x) && x.request.id == "chrome" && x.setup_request() == .Some(.Chrome(.SetUp))
+}
+
+test "a late permission answer updates its requesting turn and a stale history page cannot reopen it" {
+    let q = r#"{"id":"computer_use_permissions","question":"Allow?","options":[],"allowsOther":false,"presentation":"computerUsePermissions"}"#
+    let ask = "\"questionId\":\"one\",\"questions\":[$q]"
+    let more = ",\"pendingQuestion\":{\"sessionUpdate\":\"question\",$ask}"
+    let setup = r#","setupRequests":[{"questionId":"one","presentation":"computerUsePermissions"}]"#
+    let first = answer("first", "", setup)
+    let next = answer("next", "Working", r#","isGenerating":true"#)
+    let snapshot = std.json.decode<api.TranscriptPage>(page(1, [first, next], more))?
+    let r = Record.of(snapshot)
+    assert r.items[0] is .Turn(t) && t.parts[0] is .Asked(a) && a.setup_request() == .Some(.ComputerUse(.Pending))
+    let changes: Vec<client.chats.Change> = []
+    let outgoing: Vec<Outgoing> = []
+    let text = "{\"sessionUpdate\":\"question_resolved\",\"outcome\":\"answered\",$ask}"
+    r.take(api.EventEnvelope {
+        id: 2, server_id: "s", kind: .SessionOutput, subject_id: "s"
+        created_at: "2026-01-01T00:00:11.000Z", payload: api.Json { text }
+    }, mut outgoing, mut changes)
+    client.chats.prepend_history(mut r.items, items_of(snapshot))
+    assert r.request().is_none() && r.items.len() == 2
+    assert r.items[0] is .Turn(t) && t.parts[0] is .Asked(a) && a.setup_request() == .Some(.ComputerUse(.SetUp))
+    assert r.items[1] is .Turn(t) && t.parts.len() == 1 && t.parts[0] is .Said(_)
+}
+
+test "a dismissed Chrome request in history stays dismissed when an old status arrives" {
+    let q = r#"{"id":"browser","question":"Connect?","options":[],"allowsOther":false,"presentation":"browserExtensionSetup"}"#
+    let setup = r#","setupRequests":[{"questionId":"x","presentation":"browserExtensionSetup","outcome":"cancelled"}]"#
+    let item = answer("first", "", setup)
+    let r = Record.of(std.json.decode<api.TranscriptPage>(page(1, [item], ""))?)
+    let changes: Vec<client.chats.Change> = []
+    let pending = "{\"sessionUpdate\":\"question\",\"questionId\":\"x\",\"questions\":[$q]}"
+    r.receive_status(api.Json { text: "{\"pendingQuestion\":$pending}" }, mut changes)
+    assert r.request().is_none() && changes.is_empty()
+    assert r.items[0] is .Turn(t) && t.parts[0] is .Asked(a) && a.setup_request() == .Some(.Chrome(.Declined))
+}
+
+test "the answer stays above the continuation named by a setup resolution" {
+    let q = r#"{"id":"browser","question":"Connect?","options":[],"allowsOther":false,"presentation":"browserExtensionSetup"}"#
+    let ask = "\"questionId\":\"one\",\"questions\":[$q]"
+    let more = ",\"pendingQuestion\":{\"sessionUpdate\":\"question\",$ask}"
+    let setup = r#","isGenerating":true,"setupRequests":[{"questionId":"one","presentation":"browserExtensionSetup"}]"#
+    let r = Record.of(std.json.decode<api.TranscriptPage>(page(1, [answer("first", "", setup)], more))?)
+    let changes: Vec<client.chats.Change> = []
+    let outgoing: Vec<Outgoing> = []
+    let result = r#""sessionUpdate":"question_resolved","outcome":"autoResolved","assistantItemId":"next""#
+    let text = "{$result,$ask}"
+    r.take(api.EventEnvelope {
+        id: 2, server_id: "s", kind: .SessionOutput, subject_id: "s"
+        created_at: "2026-01-01T00:00:11.000Z", payload: api.Json { text }
+    }, mut outgoing, mut changes)
+    assert r.items.len() == 2 && r.items[0] is .Turn(t) && t.progress is .Ended { .. }
+    assert r.items[0] is .Turn(t) && t.parts[0] is .Asked(a) && a.setup_request() == .Some(.Chrome(.SetUp))
+    assert r.items[1] is .Turn(t) && t.id == "next" && t.progress is .Running(.Thinking)
+}
