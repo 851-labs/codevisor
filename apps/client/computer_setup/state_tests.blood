@@ -19,10 +19,10 @@ test "only the active request takes the sheet and a stale reply cannot settle it
     s.follow(.Some(here.clone()))
     assert s.showing(.Some(here.clone()))
     assert !s.showing(.None)
-    s.prompts[0].stage = .Waiting(core.RequestId.new(5))
+    s.prompts[0].stage = .Waiting(core.RequestId.new(5), here.clone())
     event.changes = [.Request(question("first"))]
     s.receive(mut event)
-    assert s.prompts[0].stage is .Waiting(_)
+    assert s.prompts[0].stage is .Waiting(_, _)
     event.changes = [.Request(question("second"))]
     s.receive(mut event)
     assert !s.answered(client.answers.Event { id: core.RequestId.new(5), result: .Ok(.Sent) })
@@ -46,4 +46,29 @@ test "screen recording alone cannot enable Continue" {
     assert reply("ticket", .Cancel) is .Dismiss(id) && id == "ticket"
     assert reply("ticket", .Confirm) is .Answer { entries, .. }
         && entries.lookup("computer_use_permissions") is .Some(entry) && entry.answers == ["Continue"]
+}
+
+test "a local grant cannot answer a request on another Mac" {
+    let chat = client.workspaces.ChatId { text: "remote-chat" }
+    let remote = client.computer.Target { machine: client.workspaces.MachineId { text: "other" }, chat: chat.clone() }
+    let s = State.new()
+    let event = client.chats.ChatEvent { chat, changes: [.Request(question("first"))] }
+    s.receive(mut event)
+    s.follow(.Some(remote.clone()))
+    let device = client.device.Device.new()
+    device.on(.Facts(client.device.Facts { access: [(.Accessibility, .Granted), (.ScreenRecording, .AfterRestart)] }))
+    let c = ui.Cmds.new<Msg>()
+    let local = client.computer.Target {
+        machine: client.workspaces.MachineId { text: "local" }, chat: remote.chat.clone()
+    }
+    s.follow(.Some(local.clone()))
+    assert !s.showing(.Some(local.clone()))
+    s.on(.Act("first", .Sheet(.Close(.Confirm))), .Some(local.clone()), mut device, mut c)
+    assert !can_continue(remote, device)
+    s.on(.Act("first", .Sheet(.Close(.Confirm))), .Some(remote.clone()), mut device, mut c)
+    assert s.showing(.Some(remote.clone()))
+    s.on(.Act("first", .Restart), .Some(remote.clone()), mut device, mut c)
+    assert device.progress(.Restart) is .None
+    s.on(.Act("first", .Sheet(.Close(.Cancel))), .Some(remote.clone()), mut device, mut c)
+    assert s.prompts[0].stage is .Sending(own, .Dismiss(id)) && own.machine == remote.machine && id == "first"
 }

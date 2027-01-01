@@ -1,11 +1,12 @@
 namespace client.computer_setup
 
+struct Active { target: client.computer.Target, dialog: kit.DialogState }
 enum Stage {
     Ready
-    Open(kit.DialogState)
-    Refused(kit.DialogState, str)
+    Open(Active)
+    Refused(Active, str)
     Sending(client.computer.Target, client.answers.Reply)
-    Waiting(core.RequestId)
+    Waiting(core.RequestId, client.computer.Target)
     Answered
 }
 struct Prompt {
@@ -57,7 +58,9 @@ pub enum Msg { Act(str, Action), Updated }
 pub fn State.follow(mut s: State, target: Option<client.computer.Target>) {
     let .Some(t) = target else { return }
     for prompt in mut s.prompts {
-        if prompt.chat == t.chat && prompt.stage is .Ready { prompt.stage = .Open(sheet()) }
+        if prompt.chat == t.chat && prompt.stage is .Ready {
+            prompt.stage = .Open(Active { target: t.clone(), dialog: sheet() })
+        }
     }
 }
 fn sheet() -> kit.DialogState {
@@ -67,10 +70,10 @@ fn sheet() -> kit.DialogState {
 }
 pub fn State.showing(s: State, target: Option<client.computer.Target>) -> bool {
     let .Some(t) = target else { return false }
-    s.prompts.any({ x => x.chat == t.chat && x.stage is .Open(_) | .Refused(_, _) })
+    s.prompts.any({ x => x.stage.belongs(t) })
 }
 fn can_continue(t: client.computer.Target, device: client.device.Device) -> bool {
-    t.machine.text != "local" || device.access(.Accessibility) is .Granted
+    t.machine.text == "local" && device.access(.Accessibility) is .Granted
 }
 fn reply(id: str, choice: kit.DialogResult) -> client.answers.Reply {
     if !(choice is .Confirm) { return .Dismiss(id.clone()) }
@@ -83,7 +86,7 @@ pub fn State.on(mut s: State, move msg: Msg, target: Option<client.computer.Targ
     let .Act(id, action) = msg else { return }
     let .Some(t) = target else { return }
     for x in mut s.prompts {
-        if x.chat != t.chat || x.id != id { continue }
+        if x.chat != t.chat || x.id != id || !x.stage.belongs(t) { continue }
         let dialog = x.stage.dialog() ?? return
         if t.machine.text == "local" && !(device.access(.Accessibility) is .NotNeeded)
             && action is .Sheet(.Shown { .. }) | .Poll {
@@ -102,8 +105,10 @@ pub fn State.on(mut s: State, move msg: Msg, target: Option<client.computer.Targ
             .Sheet(m) => {
                 if m is .Close(.Confirm) && !can_continue(t, device) { return }
                 if dialog.on(m, mut cmds) is .Some(choice) { x.stage = .Sending(t.clone(), reply(id, choice)) }
-                else if x.stage is .Refused(_, reason) { x.stage = .Refused(dialog, reason.clone()) }
-                else { x.stage = .Open(dialog) }
+                else if x.stage is .Refused(_, reason) {
+                    x.stage = .Refused(Active { target: t.clone(), dialog }, reason.clone())
+                }
+                else { x.stage = .Open(Active { target: t.clone(), dialog }) }
             }
         }
         return
@@ -115,16 +120,16 @@ pub fn State.send(mut s: State) needs { client.answers.Answers } {
             let target = t.clone()
             let answer = reply.clone()
             let id = client.answers.Answers.send(target.machine, target.chat, answer)
-            x.stage = .Waiting(id)
+            x.stage = .Waiting(id, target)
         }
     }
 }
 pub fn State.answered(mut s: State, e: client.answers.Event) -> bool {
     for x in mut s.prompts {
-        if x.stage is .Waiting(id) && id == e.id {
+        if x.stage is .Waiting(id, target) && id == e.id {
             x.stage = match e.result {
                 .Ok(_) => .Answered
-                .Err(reason) => .Refused(sheet(), reason.message())
+                .Err(reason) => .Refused(Active { target: target.clone(), dialog: sheet() }, reason.message())
             }
             return true
         }
@@ -134,7 +139,14 @@ pub fn State.answered(mut s: State, e: client.answers.Event) -> bool {
 
 fn Stage.dialog(s: Stage) -> Option<kit.DialogState> {
     match s {
-        .Open(d) | .Refused(d, _) => .Some(d)
-        .Ready | .Sending(_, _) | .Waiting(_) | .Answered => .None
+        .Open(d) | .Refused(d, _) => .Some(d.dialog)
+        .Ready | .Sending(_, _) | .Waiting(_, _) | .Answered => .None
+    }
+}
+
+fn Stage.belongs(s: Stage, target: client.computer.Target) -> bool {
+    match s {
+        .Open(active) | .Refused(active, _) => active.target == target
+        .Ready | .Sending(_, _) | .Waiting(_, _) | .Answered => false
     }
 }

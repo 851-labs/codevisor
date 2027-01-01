@@ -44,7 +44,7 @@ The requesting turn carries its setup history in `setupRequests`. Its live event
 
 The typed Computer Use question opens a sheet only for the selected interactive chat. The request keeps its chat and question IDs across updates. Not Now and Continue dismiss immediately. A refused answer reopens the same question with the error unless the server has already replaced or cleared it. Closing a chat also closes its request.
 
-The native permission worker reads the operating system again after each action and when the window becomes active. While the sheet is open it also refreshes once a second. Only Accessibility gates Continue. A Screen Recording grant that first appeared during this run shows a restart action.
+The native permission worker reads the operating system again after each action and when the window becomes active. While the sheet is open it also refreshes once a second. Continue requires Accessibility on the Mac running the chat. A remote request can be declined here, but the permissions on this computer cannot approve it. The sheet and retries stay with the machine and chat where the sheet opened. A Screen Recording grant that first appeared during this run shows a restart action.
 
 A request from another machine tells the person where to enable access. Opening local System Settings there would grant access on the wrong computer. On an unsupported local system the sheet explains why Continue is unavailable and leaves Not Now available.
 
