@@ -1,0 +1,92 @@
+namespace server.vnc
+
+enum Sharing {
+    Off,
+    Ready { shared: Option<Vec<u8>> },
+    Offering { digest: Vec<u8>, shared: Option<Vec<u8>> },
+    Paused { digest: Vec<u8> },
+}
+
+enum ShareEvent {
+    Enable,
+    Disable,
+    Offer { digest: Vec<u8> },
+    Placed { digest: Vec<u8> },
+    Finished { result: Completion },
+}
+
+fn Sharing.enabled(sharing: Sharing) -> bool {
+    match sharing {
+        .Off | .Paused { .. } => false,
+        .Ready { .. } | .Offering { .. } => true,
+    }
+}
+
+fn Sharing.on(mut sharing: Sharing, event: ShareEvent) {
+    match event {
+        .Enable => match sharing {
+            .Off => sharing = .Ready { shared: .None },
+            .Paused { digest } => sharing = .Offering { digest: digest.clone(), shared: .None },
+            .Ready { .. } | .Offering { .. } => (),
+        },
+        .Disable => match sharing {
+            .Ready { .. } => sharing = .Off,
+            .Offering { digest, .. } => sharing = .Paused { digest: digest.clone() },
+            .Off | .Paused { .. } => (),
+        },
+        .Offer { digest } => if sharing is .Ready { shared } {
+            if shared is .Some(known) && known == digest { return }
+            sharing = .Offering { digest: digest.clone(), shared: shared.clone() }
+        },
+        .Placed { digest } => match sharing {
+            .Ready { .. } => sharing = .Ready { shared: .Some(digest.clone()) },
+            .Offering { digest: pending, .. } => sharing = .Offering { digest: pending.clone(), shared: .Some(digest.clone()) },
+            .Off | .Paused { .. } => (),
+        },
+        .Finished { result } => match sharing {
+            .Offering { digest, shared } => {
+                let known: Option<Vec<u8>> = match result {
+                    .Delivered => .Some(digest.clone()),
+                    .Interrupted => shared.clone(),
+                }
+                sharing = .Ready { shared: known }
+            },
+            .Paused { .. } => sharing = .Off,
+            .Off | .Ready { .. } => (),
+        },
+    }
+}
+
+enum DesktopChange {
+    Quiet,
+    Settling { at: u64 },
+    Deferred { next: Option<u64> },
+}
+
+enum DesktopEvent { Changed { at: u64 }, Elapsed, Defer, Inspect, Stop }
+
+fn DesktopChange.due(change: DesktopChange) -> Option<u64> {
+    match change {
+        .Quiet => .None,
+        .Settling { at } => .Some(at),
+        .Deferred { next } => next.clone(),
+    }
+}
+
+fn DesktopChange.on(mut change: DesktopChange, event: DesktopEvent) {
+    match event {
+        .Changed { at } => match change {
+            .Quiet | .Settling { .. } => change = .Settling { at },
+            .Deferred { .. } => change = .Deferred { next: .Some(at) },
+        },
+        .Elapsed => match change {
+            .Quiet | .Settling { .. } => change = .Quiet,
+            .Deferred { .. } => change = .Deferred { next: .None },
+        },
+        .Defer => change = .Deferred { next: change.due() },
+        .Inspect => if change is .Deferred { next } {
+            change = if next is .Some(at) { .Settling { at } } else { .Quiet }
+        },
+        .Stop => change = .Quiet,
+    }
+}

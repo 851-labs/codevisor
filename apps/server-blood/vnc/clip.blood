@@ -1,18 +1,14 @@
 namespace server.vnc
 
 linear struct Clip {
-    priv is_offered: bool,
     priv x11: Vec<(str, str)>,
     priv news: std.sync.Channel<News>,
     priv outbox: server.http.Outbox,
     priv watcher: Option<server.processes.Child>,
     priv life: Life,
     priv transfer: Transfer,
-    priv is_sharing: bool,
-    priv shared: Option<Vec<u8>>,
-    priv sending: Option<Vec<u8>>,
-    priv has_changed: bool,
-    priv settles_at: Option<u64>,
+    priv sharing: Sharing,
+    priv change: DesktopChange,
 }
 
 enum News {
@@ -24,7 +20,7 @@ enum News {
     Placed { id: str, items: Vec<Vec<Copied>>, error: Option<str> },
 }
 
-@derive(Copy, Eq) priv enum Life { Starting, Open, Closed }
+@derive(Copy, Eq) priv enum Life { Unsupported, Starting, Open, Closed }
 
 priv const SETTLE_NS: u64 = 150000000
 
@@ -33,16 +29,16 @@ fn Clip.new(app: server.app.App, display: Display, outbox: server.http.Outbox) -
     let is_offered = display.is_scalable() || (std.os.target() == .Windows && display.socket == WINDOWS)
     let x11 = display.x11() ?? []
     let watcher: Option<server.processes.Child> = if is_offered { start_watching(app, x11, news.sink(), outbox) } else { .None }
-    let life: Life = if watcher is .Some(_) { .Starting } else { .Closed }
+    let life: Life = if !is_offered { .Unsupported } else if watcher is .Some(_) { .Starting } else { .Closed }
     Clip {
-        is_offered, x11, news: move news, outbox: outbox.share(), watcher: move watcher, life, transfer: Transfer.new(),
-        is_sharing: false, shared: .None, sending: .None, has_changed: false, settles_at: .None,
+        x11, news: move news, outbox: outbox.share(), watcher: move watcher, life, transfer: Transfer.new(),
+        sharing: .Off, change: .Quiet,
     }
 }
 
 fn Clip.close(move clip: Clip) needs { server.app.AppHost } {
     clip.shut()
-    let Clip { is_offered, x11, news, outbox, watcher, life, transfer, is_sharing, shared, sending, has_changed, settles_at } = move clip
+    let Clip { x11, news, outbox, watcher, life, transfer, sharing, change } = move clip
     if move watcher is .Some(child) { server.processes.Child.release(move child) }
     std.sync.Channel.release(move news)
     server.http.Outbox.release(move outbox)
@@ -50,18 +46,18 @@ fn Clip.close(move clip: Clip) needs { server.app.AppHost } {
 
 fn Clip.due(clip: Clip) -> Option<u64> {
     let deadline = clip.transfer.due()
-    let settles = clip.settles_at ?? return deadline
+    let settles = clip.change.due() ?? return deadline
     .Some(std.num.min(settles, deadline ?? settles))
 }
 
 fn Clip.receive(mut clip: Clip, app: server.app.App, text: str, may_control: bool) -> bool needs { server.app.AppHost } {
-    if !clip.is_offered { return false }
+    if clip.life == .Unsupported { return false }
     let frame = server.values.parse_json_text(text) ?? return false
     let kind = frame.said("type")
     if !kind.starts_with("clipboard") { return false }
     if clip.life == .Closed { return true }
     if kind == "clipboard-viewer" {
-        if frame.flag_of("sharing") is .Some(is_sharing) { clip.set_sharing(is_sharing) }
+        if frame.flag_of("sharing") is .Some(is_sharing) { clip.sharing.on(if is_sharing { .Enable } else { .Disable }) }
     }
     if kind == "clipboard" && frame.number_of("version") == .Some(1.0) {
         if notice_in(frame.record("message")) is .Some(notice) { clip.take_notice(app, notice, may_control) }
@@ -73,23 +69,18 @@ fn Clip.catch_up(mut clip: Clip, app: server.app.App, may_control: bool) needs {
     while clip.news.try_recv() is .Ok(news) {
         if clip.life != .Closed { clip.take_news(app, news, may_control) }
     }
-    if clip.life == .Closed { return }
+    if clip.life == .Closed || clip.life == .Unsupported { return }
     let now = std.sys.Clock.now()
-    if clip.settles_at is .Some(at) && at <= now {
-        clip.settles_at = .None
+    if clip.change.due() is .Some(at) && at <= now {
+        clip.change.on(.Elapsed)
         clip.look_at_desktop(app, may_control)
     }
     clip.transfer.tick(now)
     clip.carry_out(app, may_control)
 }
 
-priv fn Clip.set_sharing(mut clip: Clip, is_sharing: bool) {
-    if is_sharing && !clip.is_sharing { clip.shared = .None }
-    clip.is_sharing = is_sharing
-}
-
 priv fn Clip.take_notice(mut clip: Clip, app: server.app.App, notice: Notice, may_control: bool) needs { server.app.AppHost } {
-    if notice is .Begin { .. } && clip.transfer.is_sending() { clip.transfer.cancel(.None) }
+    if notice is .Begin { .. } && clip.transfer.is_sending() { clip.transfer.cancel() }
     clip.transfer.receive(notice, may_control, std.sys.Clock.now())
     clip.carry_out(app, may_control)
 }
@@ -98,12 +89,12 @@ priv fn Clip.take_news(mut clip: Clip, app: server.app.App, news: News, may_cont
     let now = std.sys.Clock.now()
     match news {
         .Watching => clip.open(),
-        .Changed => clip.settles_at = .Some(now + SETTLE_NS),
+        .Changed => clip.change.on(.Changed { at: now + SETTLE_NS }),
         .Stopped => if std.os.target() == .Windows || clip.life == .Starting { clip.shut() },
         .Looked { items, error } => if error is .None { clip.offer(items, now) },
         .Fetched { id, items, error } => clip.transfer.was_read(id, items, error, now),
         .Placed { id, items, error } => {
-            if error is .None { clip.shared = .Some(digest_of(items)) }
+            if error is .None { clip.sharing.on(.Placed { digest: digest_of(items) }) }
             clip.transfer.was_written(id, error)
         },
     }
@@ -116,20 +107,18 @@ priv fn Clip.open(mut clip: Clip) {
 }
 
 priv fn Clip.offer(mut clip: Clip, items: Vec<Vec<Copied>>, now: u64) needs { std.sys.Random } {
-    if !clip.is_sharing || clip.transfer.is_busy() { return }
-    let digest = digest_of(items)
-    if clip.shared is .Some(known) && known == digest { return }
-    clip.sending = .Some(digest)
-    clip.transfer.offer(items, now)
+    if !clip.sharing.enabled() || clip.transfer.is_busy() { return }
+    clip.sharing.on(.Offer { digest: digest_of(items) })
+    if clip.sharing is .Offering { .. } { clip.transfer.offer(items, now) }
 }
 
 priv fn Clip.look_at_desktop(mut clip: Clip, app: server.app.App, may_control: bool) needs { server.app.AppHost } {
-    if !clip.is_sharing || !may_control { return }
+    if !clip.sharing.enabled() || !may_control { return }
     if clip.transfer.is_busy() {
-        clip.has_changed = true
+        clip.change.on(.Defer)
         return
     }
-    clip.has_changed = false
+    clip.change.on(.Inspect)
     clip.work(app, .Look)
 }
 
@@ -139,15 +128,12 @@ priv fn Clip.carry_out(mut clip: Clip, app: server.app.App, may_control: bool) n
             .Say { message } => clip.outbox.send_json(message),
             .Read { id } => clip.work(app, .Fetch(id.clone())),
             .Write { id, items } => clip.work(app, .Place { id: id.clone(), items: items.clone() }),
-            .Finish { error } => clip.note_finish(app, error, may_control),
+            .Finish { result } => {
+                clip.sharing.on(.Finished { result })
+                if clip.change is .Deferred { .. } { clip.look_at_desktop(app, may_control) }
+            },
         }
     }
-}
-
-priv fn Clip.note_finish(mut clip: Clip, app: server.app.App, error: Option<str>, may_control: bool) needs { server.app.AppHost } {
-    let sent = std.mem.replace(mut clip.sending, .None)
-    if error is .None && sent is .Some(digest) { clip.shared = .Some(digest.clone()) }
-    if clip.has_changed { clip.look_at_desktop(app, may_control) }
 }
 
 priv fn Clip.work(clip: Clip, app: server.app.App, wish: Wish) needs { server.app.AppHost } {
@@ -163,11 +149,11 @@ priv fn Clip.work(clip: Clip, app: server.app.App, wish: Wish) needs { server.ap
 }
 
 priv fn Clip.shut(mut clip: Clip) needs { server.app.AppHost } {
-    if clip.life == .Closed { return }
-    clip.transfer.cancel(.None)
+    if clip.life == .Closed || clip.life == .Unsupported { return }
+    clip.transfer.cancel()
     for deed in clip.transfer.deeds() { if deed is .Say { message } { clip.outbox.send_json(message) } }
     clip.life = .Closed
-    clip.settles_at = .None
+    clip.change.on(.Stop)
     if clip.watcher is .Some(child) { child.end_input() }
 }
 

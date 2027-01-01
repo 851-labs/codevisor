@@ -1,0 +1,44 @@
+namespace server.vnc
+
+test "interrupting a clipboard send leaves the same copy eligible" {
+    let sharing = Sharing.Ready { shared: .None }
+    sharing.on(.Offer { digest: [1] })
+    let transfer = Transfer.new()
+    transfer.receive(.Read { id: "sample" }, true, 0)
+    transfer.was_read("sample", [[Copied { kind: "text", data: [1] }]], .None, 1)
+    assert transfer.is_sending()
+    transfer.cancel()
+    for deed in transfer.deeds() {
+        if deed is .Finish { result } { sharing.on(.Finished { result }) }
+    }
+    assert sharing is .Ready { shared: .None }
+    sharing.on(.Offer { digest: [1] })
+    assert sharing is .Offering { .. }
+    sharing.on(.Finished { result: .Delivered })
+    sharing.on(.Offer { digest: [1] })
+    assert sharing is .Ready { .. }
+}
+
+test "resuming clipboard sharing clears the previous copy without losing a pending offer" {
+    let sharing = Sharing.Off
+    sharing.on(.Enable)
+    sharing.on(.Placed { digest: [1] })
+    sharing.on(.Offer { digest: [2] })
+    sharing.on(.Disable)
+    assert !sharing.enabled()
+    sharing.on(.Enable)
+    assert sharing is .Offering { shared: .None, .. }
+    sharing.on(.Finished { result: .Interrupted })
+    sharing.on(.Offer { digest: [1] })
+    assert sharing is .Offering { .. }
+}
+
+test "a deferred inspection preserves a newer settle deadline" {
+    let change = DesktopChange.Quiet
+    change.on(.Defer)
+    change.on(.Changed { at: 20 })
+    change.on(.Inspect)
+    assert change.due() == .Some(20)
+    change.on(.Elapsed)
+    assert change is .Quiet
+}

@@ -1,10 +1,12 @@
 namespace server.vnc
 
+@derive(Copy, Eq) enum Completion { Delivered, Interrupted }
+
 enum Deed {
     Say { message: server.values.Value },
     Read { id: str },
     Write { id: str, items: Vec<Vec<Copied>> },
-    Finish { error: Option<str> },
+    Finish { result: Completion },
 }
 
 @derive(Copy, Eq) priv enum Stage { Idle, Sending, Receiving, Waiting }
@@ -43,13 +45,13 @@ fn Transfer.offer(mut transfer: Transfer, items: Vec<Vec<Copied>>, now: u64) nee
 }
 
 fn Transfer.tick(mut transfer: Transfer, now: u64) {
-    if transfer.is_busy() && now >= transfer.deadline { transfer.cancel(.Some("Clipboard transfer timed out. Try again.")) }
+    if transfer.is_busy() && now >= transfer.deadline { transfer.cancel() }
 }
 
-fn Transfer.cancel(mut transfer: Transfer, reason: Option<str>) {
+fn Transfer.cancel(mut transfer: Transfer) {
     if !transfer.is_busy() { return }
     let id = transfer.id.clone()
-    transfer.finish(reason)
+    transfer.finish(.Interrupted)
     transfer.say("cancel", about(id))
 }
 
@@ -62,7 +64,7 @@ fn Transfer.receive(mut transfer: Transfer, notice: Notice, may_receive: bool, n
         .Ack { id, next } => if transfer.is_at(.Sending, id) && !transfer.awaits_end { transfer.take_ack(next, now) },
         .End { id } => if transfer.is_at(.Receiving, id) { transfer.take_end(may_receive) },
         .Result { id, error } => if transfer.is_at(.Sending, id) { transfer.take_result(error) },
-        .Cancel { id } => if transfer.is_busy() && transfer.id == id { transfer.finish(.Some("Clipboard transfer was cancelled.")) },
+        .Cancel { id } => if transfer.is_busy() && transfer.id == id { transfer.finish(.Interrupted) },
     }
 }
 
@@ -77,7 +79,7 @@ fn Transfer.was_written(mut transfer: Transfer, id: str, error: Option<str>) {
     if !transfer.is_at(.Waiting, id) { return }
     if error is .Some(message) { return transfer.reject_current(message) }
     transfer.say("result", about(id))
-    transfer.finish(.None)
+    transfer.finish(.Delivered)
 }
 
 priv fn Transfer.is_at(transfer: Transfer, stage: Stage, id: str) -> bool { transfer.stage == stage && transfer.id == id }
@@ -114,7 +116,7 @@ priv fn Transfer.acknowledge(mut transfer: Transfer, now: u64) {
 }
 
 priv fn Transfer.take_ack(mut transfer: Transfer, next: u64, now: u64) {
-    if next != transfer.acknowledged || next > transfer.sent { return transfer.cancel(.Some("Invalid clipboard acknowledgment.")) }
+    if next != transfer.acknowledged || next > transfer.sent { return transfer.cancel() }
     transfer.acknowledged += 1
     transfer.deadline = now + PATIENCE_NS
     if next == transfer.count {
@@ -142,15 +144,15 @@ priv fn Transfer.take_end(mut transfer: Transfer, may_receive: bool) {
 }
 
 priv fn Transfer.take_result(mut transfer: Transfer, error: Option<str>) {
-    if error is .None && !transfer.awaits_end { return transfer.cancel(.Some("Invalid clipboard completion.")) }
-    transfer.finish(error)
+    if error is .None && !transfer.awaits_end { return transfer.cancel() }
+    transfer.finish(if error is .None { .Delivered } else { .Interrupted })
 }
 
 priv fn Transfer.start(mut transfer: Transfer, items: Vec<Vec<Copied>>, id: str, now: u64) {
     let data = archived(items)
     if data.len() > MOST_COPIED_BYTES {
         transfer.reject(id, TOO_LARGE)
-        transfer.deeds.push(.Finish(.Some(TOO_LARGE.clone())))
+        transfer.deeds.push(.Finish(.Interrupted))
         return
     }
     let bytes = data.len()
@@ -179,13 +181,13 @@ priv fn Transfer.reject(mut transfer: Transfer, id: str, error: str) {
 
 priv fn Transfer.reject_current(mut transfer: Transfer, error: str) {
     let id = transfer.id.clone()
-    transfer.finish(.Some(error.clone()))
+    transfer.finish(.Interrupted)
     transfer.reject(id, error)
 }
 
-priv fn Transfer.finish(mut transfer: Transfer, error: Option<str>) {
+priv fn Transfer.finish(mut transfer: Transfer, result: Completion) {
     transfer.stage = .Idle
     transfer.id = ""
     transfer.data = []
-    transfer.deeds.push(.Finish(error.clone()))
+    transfer.deeds.push(.Finish(result))
 }
