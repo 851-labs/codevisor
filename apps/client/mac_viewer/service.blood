@@ -5,3 +5,13 @@ pub service MacViewer {
     fn send(move request: client.desktops.Request)
     fn take_events() -> Vec<client.desktops.Event>
 }
+
+@derive(Eq) pub struct Display {
+    pub id: str, pub name: str, pub width: u64, pub height: u64
+}
+pub enum Update {
+    Displays { choices: Vec<Display>, current: str }
+    Refused { display: str, reason: str }
+    Volume(u8)
+    AudioUnavailable
+}

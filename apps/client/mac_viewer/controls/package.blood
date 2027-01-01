@@ -1,0 +1,9 @@
+/// Part: display choice and sound in the native desktop toolbar.
+Package {
+    name: "client.mac_viewer.controls"
+    caps: []
+    deps: [
+        Dep { name: "client.mac_viewer" }
+        Dep { name: "kit", allow_ffi: true }, Dep { name: "ui", allow_ffi: true }
+    ]
+}

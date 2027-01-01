@@ -1,0 +1,79 @@
+namespace client.mac_viewer.controls
+
+pub enum Request { Choose(str), Sound(u8) }
+pub enum Msg {
+    Update(client.mac_viewer.Update), Menu, Choose(str), Volume(f32), ToggleSound, Dismiss
+}
+enum Selection {
+    Waiting
+    Showing(str)
+    Switching { previous: str, target: str }
+    Refused { previous: str, reason: str }
+}
+@derive(Copy, Eq) enum Sound { Playing(u8), Muted(u8), Unavailable }
+pub struct State {
+    priv selection: Selection = .Waiting
+    priv choices: Vec<client.mac_viewer.Display> = []
+    priv sound: Sound = .Playing(100)
+    priv requests: Vec<Request> = []
+}
+
+pub fn State.new() -> State { State {} }
+pub fn State.take_requests(mut s: State) -> Vec<Request> { std.mem.take(mut s.requests) }
+
+fn Selection.display(s: Selection) -> str {
+    match s {
+        .Waiting => ""
+        .Showing(id) => id.clone()
+        .Switching { target, .. } => target.clone()
+        .Refused { previous, .. } => previous.clone()
+    }
+}
+
+fn Sound.volume(s: Sound) -> u8 { if s is .Playing(n) { n } else { 0 } }
+
+priv fn State.volume(mut s: State, volume: u8) {
+    if s.sound is .Unavailable || s.sound.volume() == volume { return }
+    s.sound = if volume == 0 { .Muted(s.sound.volume()) } else { .Playing(std.num.min(100u8, volume)) }
+    s.requests.retain { r => !(r is .Sound(_)) }
+    s.requests.push(.Sound(s.sound.volume()))
+}
+
+pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
+    match move m {
+        .Update(.Displays { choices, current }) => {
+            s.choices = move choices
+            if s.selection is .Switching { target, .. } && target != current { return }
+            s.selection = .Showing(move current)
+        }
+        .Update(.Refused { display, reason }) => {
+            if s.selection is .Switching { previous, target } && target == display {
+                s.selection = .Refused { previous: previous.clone(), reason: move reason }
+            }
+        }
+        .Update(.Volume(level)) => {
+            if level > 0 { s.sound = .Playing(std.num.min(100u8, level)) }
+            else if s.sound is .Playing(old) { s.sound = .Muted(old) }
+        }
+        .Update(.AudioUnavailable) => s.sound = .Unavailable
+        .Menu => {
+            let menu = ui.Menu.new<Msg>()
+            let selected = s.selection.display()
+            for d in s.choices {
+                menu.item("${d.name}  ·  ${d.width} × ${d.height}", .Choose(d.id.clone()))
+                menu.checked(d.id == selected)
+            }
+            if !s.choices.is_empty() { c.pop_up(move menu) }
+        }
+        .Choose(id) => {
+            if s.selection is .Waiting | .Switching { .. } || !s.choices.any({ d => d.id == id }) { return }
+            let previous = s.selection.display()
+            if previous == id { return }
+            s.selection = .Switching { previous, target: id.clone() }
+            s.requests.push(.Choose(move id))
+        }
+        .Volume(level) => s.volume(std.f32.round(std.num.clamp(level, 0.0, 1.0) * 100.0).to_u8())
+        .ToggleSound => s.volume(if s.sound is .Muted(before) { before } else { 0 })
+        .Dismiss => if s.selection is .Refused { previous, .. } { s.selection = .Showing(previous.clone()) }
+    }
+}

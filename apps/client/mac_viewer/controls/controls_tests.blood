@@ -1,0 +1,34 @@
+namespace client.mac_viewer.controls
+
+test "A switch shows at once, ignores old replies and restores the previous display on refusal" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    let choices: Vec<client.mac_viewer.Display> = [
+        client.mac_viewer.Display { id: "a", name: "Desk", width: 800, height: 600 }
+        client.mac_viewer.Display { id: "b", name: "Studio", width: 1200, height: 900 }
+    ]
+    s.on(.Update(.Displays { choices: choices.clone(), current: "a" }), mut c)
+    s.on(.Choose("b"), mut c)
+    assert s.selection.display() == "b" && s.take_requests().len() == 1
+    s.on(.Update(.Displays { choices, current: "a" }), mut c)
+    assert s.selection is .Switching { .. }
+    s.on(.Update(.Refused { display: "b", reason: "Display asleep" }), mut c)
+    assert s.selection.display() == "a"
+    s.on(.Dismiss, mut c)
+    assert s.selection is .Showing(_)
+}
+
+test "Mute restores the last level and a slider drag queues only the last change" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.on(.Volume(0.65), mut c)
+    s.on(.Volume(0.25), mut c)
+    s.on(.ToggleSound, mut c)
+    assert s.sound == .Muted(25)
+    s.on(.ToggleSound, mut c)
+    let jobs = s.take_requests()
+    assert jobs.len() == 1 && jobs[0] is .Sound(25)
+    s.on(.Update(.AudioUnavailable), mut c)
+    s.on(.Volume(1.0), mut c)
+    assert s.take_requests().is_empty()
+}

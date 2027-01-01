@@ -1,0 +1,27 @@
+namespace client.mac_viewer.controls
+
+pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let selected = s.selection.display()
+    let title = if s.selection is .Waiting { "Displays…" } else { "Unavailable" }
+    for d in s.choices { if d.id == selected { title = d.name.clone(); break } }
+    let switching = s.selection is .Switching { .. }
+    let enabled = !s.choices.is_empty() && !switching
+    let picker = kit.PopUpButton {
+        w: 132.0, size: .Small, is_borderless: true, state: kit.ControlState { is_enabled: enabled }
+    }
+    kit.pop_up_button(mut v, "display", "Display", title, picker, p, .Menu)
+    if switching { kit.spinner(mut v, "pending", "Switching display", 14.0, p) }
+    if s.selection is .Refused { reason, .. } {
+        let dismiss = kit.Button { size: .Small, help: reason.clone(), accessibility_label: "Dismiss: $reason" }
+        kit.button(mut v, "failed", "Switch failed", dismiss, p, .Dismiss)
+    }
+    let state = kit.ControlState { is_enabled: !(s.sound is .Unavailable) }
+    let action = match s.sound {
+        .Playing(_) => "Mute", .Muted(_) => "Unmute", .Unavailable => "No sound"
+    }
+    kit.button(mut v, "sound", action, kit.Button { size: .Small, state }, p, .ToggleSound)
+    let slider = kit.Slider { w: 74.0, step: 0.05, state }
+    kit.slider(mut v, "volume", "Remote sound volume", s.sound.volume().to_f32() / 100.0, slider, p) { x =>
+        .Volume(x)
+    }
+}
