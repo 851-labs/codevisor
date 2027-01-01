@@ -279,3 +279,37 @@ test("starts an agent on a sandbox the cloud creates", async () => {
     status: 202
   })
 })
+
+test("starts a cloud sandbox on this machine's release channel unless the request names one", async () => {
+  const cloud = await openSandboxCloud(
+    { "GET /api/sandboxes": [], "GET /api/sandbox-profiles": { profiles: [PROFILE] } },
+    ({ method, path }) =>
+      method === "POST" && path === "/api/sandboxes"
+        ? { status: 201, value: CLOUD_SANDBOX }
+        : undefined
+  )
+  const studio = await join(cloud, "Studio", { id: "machine-studio" })
+  const request = { profileId: PROFILE.id, projectId: "p" }
+
+  await studio.post("/v1/sandboxes", request)
+  await jsonRequest(studio.server, "/v1/sync/settings", {
+    method: "PUT",
+    body: JSON.stringify({
+      entries: [
+        {
+          key: "updateChannel",
+          value: "alpha",
+          timestamp: { wallMs: Date.now(), counter: 0, deviceId: "phone" }
+        }
+      ]
+    })
+  })
+  await studio.post("/v1/sandboxes", request)
+  await studio.post("/v1/sandboxes", { ...request, releaseChannel: "stable" })
+
+  expect(askedOf(cloud, "POST", "/api/sandboxes")).toEqual([
+    request,
+    { ...request, releaseChannel: "alpha" },
+    { ...request, releaseChannel: "stable" }
+  ])
+})

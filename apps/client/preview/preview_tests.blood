@@ -43,3 +43,29 @@ test "swiping discards markup only after a horizontal gesture ends" {
     s.on(.Close, mut c)
     assert !s.is_open()
 }
+
+test "Save As snapshots the drawing before a change of selection and ignores a late result" {
+    let s = opened()
+    let c = ui.Cmds.new<Msg>()
+    s.on(reply(1, .Ready(client.media.CopyOnDisk { path: "a", width: 100, height: 100 })), mut c)
+    s.on(.Mark, mut c)
+    for (kind, x) in [(ui.DragKind.Start, 10.0f32), (.End, 90.0)] {
+        s.on(.Draw(ui.DragEvent {
+            kind, x, y: 20.0, rect: ui.Rect.new(0.0, 0.0, 100.0, 100.0)
+            start_x: 10.0, start_y: 20.0, dx: x - 10.0, dy: 0.0
+        }), mut c)
+    }
+    s.on(.SaveAs, mut c)
+    s.on(.Next, mut c)
+    let names: Vec<str> = ["new.png"]
+    s.chosen(names.view_of())
+    assert s.save is .Submit(r) && r.source == "a" && r.to == "new.png"
+        && r.content is .Marked(lines) && lines.len() == 1 && lines[0].points.len() == 4
+    s.on(.Writing(core.RequestId.new(2)), mut c)
+    s.on(.Saved(client.media.Saved { id: core.RequestId.new(1), result: .Saved("old.png") }), mut c)
+    assert s.save is .Writing(_)
+    s.on(.Saved(client.media.Saved { id: core.RequestId.new(2), result: .Failed("full") }), mut c)
+    assert s.save is .Done(.Failed(why)) && why == "full"
+    s.on(.Dismiss, mut c)
+    assert s.save is .Idle
+}

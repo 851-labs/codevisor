@@ -70,7 +70,7 @@ The kinds of packages, and who may use whom: `packages/blood/docs/STRUCTURE.md`.
 
 ## Rules
 
-- **No implicit state machines.** What excludes each other is one enum with named cases that carry their data: `Load { Waiting(since), Failed(reason), Ready(items) }`, never `is_loading` with `error: Option<str>`. The only bools in a `State` are answers that have nothing to do with each other.
+- **No implicit state machines.** What excludes each other is one enum with named cases that carry their data: `Load { Waiting(since), Failed(reason), Ready(items) }`, never `is_loading` with `error: Option<str>`. The only bools in a `State` are answers that have nothing to do with each other. `./b style` refuses new ones in the client and the server.
 - **`State`, `Msg`, `Out`, `on`, `draw`.** Only `on` changes the state. `draw` reads it, and does no work that `on` could have done once.
 - **Everything outside goes through a service:** the server, files, processes, the clock. `on` asks and never waits, and the answer comes back as a message. The live layer is given in `main.blood`, the mock is in `samples`. What goes to a server goes through `client.calls`: see "Asking a server" in `packages/blood/docs/SERVICES.md`, and copy `calls/calls_tests.blood`.
 - **Platform code has its own files.** Native code is in a folder called `mac`, `linux` or `windows` of a package that wraps just that one thing, behind a service. Nothing else asks which platform it is on.

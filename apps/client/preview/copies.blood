@@ -1,0 +1,47 @@
+namespace client.preview
+
+enum Save {
+    Idle, Choosing(str, client.media.Representation), Submit(client.media.Export)
+    Writing(core.RequestId), Done(client.media.ResultOfSave)
+}
+fn Save.busy(s: Save) -> bool { s is .Choosing(_, _) | .Submit(_) | .Writing(_) }
+priv fn Gallery.copy_request(g: Gallery) -> Option<(str, client.media.Representation)> {
+    if g.stage is .Unsupported(path) { return .Some((path.clone(), .Original)) }
+    let .Image(image, _, mode) = g.stage else { return .None }
+    let path = image.source.strip_prefix("file:") ?? return .None
+    let .Mark(marks, _, _) = mode else { return .Some((path, .Original)) }
+    let lines: Vec<client.media.Line> = []
+    for stroke in marks.strokes() {
+        let points: Vec<f32> = []
+        for point in stroke.points { points.push(point.x); points.push(point.y) }
+        lines.push(client.media.Line { rgb: stroke.ink.rgb(), width: stroke.width, points })
+    }
+    .Some((path, .Marked(move lines)))
+}
+fn State.save_as(mut s: State, mut c: ui.Cmds<Msg>) {
+    if s.save.busy() { return }
+    let .Some(g) = s.shown else { return }
+    let .Some((source, content)) = g.copy_request() else { return }
+    let name = if content is .Marked(_) { "Marked.png" } else { g.items[g.at].name.clone() }
+    s.save = .Choosing(move source, move content)
+    c.save_file(ui.FilePanel { name }, .Chosen)
+}
+fn State.chosen(mut s: State, paths: [str]) {
+    if !(s.save is .Choosing(_, _)) { return }
+    let .Choosing(source, content) = std.mem.replace(mut s.save, .Idle) else { return }
+    if !paths.is_empty() { s.save = .Submit(client.media.Export { source, content, to: paths[0].clone() }) }
+}
+fn State.status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let label = match s.save {
+        .Idle | .Choosing(_, _) => return
+        .Writing(_) | .Submit(_) => "Saving copy…"
+        .Done(.Saved(_)) => "Copy saved"
+        .Done(.Failed(reason)) => reason.clone()
+    }
+    v.row("status", ui.Box { w: .Fill, justify: .Center, align: .Center, gap: kit.SPACE_S }) { mut v =>
+        v.text("message", label, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
+        if s.save is .Done(_) {
+            kit.button(mut v, "dismiss", "Dismiss", kit.Button { role: .Ghost, size: .Small }, p, .Dismiss)
+        }
+    }
+}

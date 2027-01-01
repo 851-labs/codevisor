@@ -7,6 +7,7 @@ import {
   SaveSandboxAccountRequest,
   SaveSandboxProfileRequest
 } from "@codevisor/api"
+import type { SandboxReleaseChannel } from "@codevisor/sandboxes"
 import { Schema } from "effect"
 
 import { CloudSandboxError, type CloudSandboxClient } from "../infra/cloud-sandbox-client.js"
@@ -86,7 +87,7 @@ const routedCreation = async (
     const wanted = decodeBody(CreateSandboxRequest, body)
     if (managesHere(await catalog.settings.profile(wanted.profileId)))
       return createSandboxHere(route, service.sandboxes, wanted)
-    return forward(route, cloud, "/api/sandboxes", body)
+    return forward(route, cloud, "/api/sandboxes", onOwnChannel(body, service.releaseChannel?.()))
   }
   if (isRoute(url, request, "/v1/sandbox-accounts", "POST")) {
     const body = await readJson(request)
@@ -104,6 +105,11 @@ const routedCreation = async (
   }
   return false
 }
+
+const onOwnChannel = (body: unknown, releaseChannel: SandboxReleaseChannel | undefined): unknown =>
+  releaseChannel === undefined || typeof body !== "object" || body === null
+    ? body
+    : { releaseChannel, ...body }
 
 const forwardedById = async (
   route: RouteContext,

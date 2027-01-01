@@ -143,6 +143,7 @@ export const startSandboxes = (
         })
       )
   }
+  const releaseChannel = machineReleaseChannel(options.dataDir, options.db, options.env)
   const machines = makeSandboxes({
     records: managed,
     management: makeSandboxManagement({
@@ -181,7 +182,7 @@ export const startSandboxes = (
     gitSignIns,
     machineName: options.machineName,
     bootstrap: bootstrapSettings(options.env),
-    releaseChannel: machineReleaseChannel(options.dataDir, options.db, options.env),
+    releaseChannel,
     clock: { now: Date.now, sleep: (ms) => delay(ms) },
     newId: randomUUID,
     log: (line) => console.log(line)
@@ -229,6 +230,7 @@ export const startSandboxes = (
   })
   return {
     sandboxes: machines,
+    releaseChannel,
     ...(cloudGuest ? { checkpoint: scheduleCheckpoints(cloudSandboxes) } : {}),
     wakeMachine: (machineId) => wakeSandboxPeer(options, cloudSandboxes, machines, machineId),
     storeArchive: (request, local) =>

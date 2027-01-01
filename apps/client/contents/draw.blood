@@ -18,7 +18,7 @@ pub fn State.draw(
             part.draw(keys, size, p, mut v)
         }
         .NewTab(part) => v.scope("new tab", { (move m: client.new_tab.Msg) -> Msg => .NewTab(m) }) { mut v =>
-            part.draw(p, mut v)
+            part.draw(size, p, mut v)
         }
         .Placeholder(content) => {
             let page = kit.EmptyState { symbol: s.symbol(), title: title.clone(), text: placeholder_text(content) }

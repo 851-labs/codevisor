@@ -41,7 +41,7 @@ test "a click in the sidebar opens a workspace, and it stays as it was left" {
     assert tabs(d) == ["Add skin tones to the picker", "Terminal", "localhost:3000"]
     d.key(.Char('t'), ui.Mods { cmd: true })
     rest(mut d)
-    assert tabs(d).len() == 4 && d.shows("Open in This Tab")
+    assert tabs(d).len() == 4 && d.shows("Search new tab options")
     open_workspace(mut d, "Chart token spend per model")
     rest(mut d)
     assert tabs(d) == ["Chart token spend per model"]
@@ -57,15 +57,15 @@ test "a pane splits, becomes something, and closes before its tab does" {
     open_workspace(mut d, "Chart token spend per model")
     d.key(.Char('d'), ui.Mods { cmd: true })
     rest(mut d)
-    assert d.shows("Open in This Tab") && d.shows("Chart token spend per model")
+    assert d.shows("Search new tab options") && d.shows("Chart token spend per model")
     d.click("Terminal")
     rest(mut d)
-    assert d.page.state.title() == "Terminal" && !d.shows("Open in This Tab")
+    assert d.page.state.title() == "Terminal" && !d.shows("Search new tab options")
     // The program in the terminal has these.
     let letters: [u32; 5] = ['c', 'd', 'w', 'k', 'z']
     for ch in letters { d.key(.Char(ch), ui.control_key()) }
     rest(mut d)
-    assert d.page.state.title() == "Terminal" && !d.shows("Open in This Tab")
+    assert d.page.state.title() == "Terminal" && !d.shows("Search new tab options")
     press(mut d, .Close)
     rest(mut d)
     assert tabs(d) == ["Chart token spend per model"]
@@ -158,7 +158,7 @@ test "the palette runs what can be done now" {
     d.type_text("split right")
     d.key(.Enter)
     rest(mut d)
-    assert d.shows("Open in This Tab")
+    assert d.shows("Search new tab options")
 }
 test "each command has a name and a key of its own" {
     let (ids, keys): (Set<str>, Set<str>) = (Set.new(), Set.new())
@@ -517,4 +517,26 @@ test "New Chat accepts the first keystroke and sends into the new workspace" {
     }
     assert d.page.state.title() == "Check emoji search"
     assert d.shows("Message")
+}
+
+test "the new split takes the query, handles no results and opens the selected match" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .SplitRight)
+    rest(mut d)
+    assert d.focused_name().starts_with("Search new tab options")
+    d.type_text("missing")
+    rest(mut d)
+    assert d.shows("No matching options")
+    d.key(.Escape)
+    d.type_text("new")
+    rest(mut d)
+    d.key(.Down)
+    d.key(.Down)
+    d.key(.Enter)
+    rest(mut d)
+    assert d.focused_name().starts_with("Terminal")
+    press(mut d, .Close)
+    rest(mut d)
+    assert d.page.state.title() == "Chart token spend per model"
 }

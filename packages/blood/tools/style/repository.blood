@@ -3,6 +3,10 @@ namespace tools.style
 
 const CLIENT: str = "apps/client"
 priv const SHARED: str = "packages/blood"
+/// The server and its updater, where only the rule `hidden` counts.
+priv const SERVERS: [str; 2] = ["apps/server-blood", "apps/updater-blood"]
+/// The finds of `hidden` that wait for their turn.
+const KNOWN_STATES: str = "packages/blood/tools/style/hidden/known.txt"
 /// What of packages/blood follows others.
 @derive(std.Json) struct Upstream { packages: Vec<str> }
 
@@ -20,6 +24,9 @@ struct Repo {
     where_is: Map<str, str> = Map.new()
     /// The files in apps/client that aren't Blood.
     others: Vec<str> = []
+    /// What the rule `hidden` reads: our code without its tests, that of the server too.
+    stateful: Vec<tools.style.hidden.File> = []
+    known_states: str = ""
     upstream: Upstream
 }
 fn Repo.read(root: str) -> Option<Repo> needs { std.sys.Fs } {
@@ -35,7 +42,16 @@ fn Repo.read(root: str) -> Option<Repo> needs { std.sys.Fs } {
             } else if top == CLIENT { others.push(path) }
         }
     }
-    .Some(Repo.new(files, others, upstream))
+    let servers: Vec<(str, str)> = []
+    for top in SERVERS {
+        for file in tools.common.files("$root/$top", ".blood") {
+            servers.push((file[root.len() + 1..].clone(), tools.common.read_text(file) ?? continue))
+        }
+    }
+    let r = Repo.new(files, others, upstream)
+    r.add_servers(servers)
+    r.known_states = tools.common.read_text("$root/$KNOWN_STATES") ?? ""
+    .Some(r)
 }
 fn Repo.new(move files: Vec<(str, str)>, move others: Vec<str>, move upstream: Upstream) -> Repo {
     let r = Repo { others, upstream }
@@ -51,16 +67,25 @@ fn Repo.new(move files: Vec<(str, str)>, move others: Vec<str>, move upstream: U
             if !is_tests(path) { r.followed.insert(path.clone(), code) }
             continue
         }
+        r.add_stateful(path, text, code)
         r.sources.insert(path.clone(), code)
         r.prose.insert(path.clone(), prose)
         r.texts.insert(path.clone(), text.clone())
     }
     r
 }
+priv fn Repo.add_servers(mut r: Repo, files: Vec<(str, str)>) {
+    for (path, text) in files { if !is_generated(path) { r.add_stateful(path, text, split(text).code) } }
+}
+priv fn Repo.add_stateful(mut r: Repo, path: str, source: str, code: str) {
+    if is_tests(path) || path.ends_with("/package.blood") { return }
+    r.stateful.push(tools.style.hidden.File { path: path.clone(), source: source.clone(), code: code.clone() })
+}
 priv fn Repo.is_followed(r: Repo, path: str) -> bool {
     r.upstream.packages.any { name => path.starts_with("$SHARED/$name/") }
 }
 fn Repo.is_ours(r: Repo, where: str) -> bool { !r.is_followed("$where/") }
+fn is_of_server(message: str) -> bool { SERVERS.any { top => message.contains("$top/") } }
 fn is_generated(path: str) -> bool { std.text.contains(path, "/generated/") }
 fn is_tests(path: str) -> bool { path.ends_with("_tests.blood") }
 fn in_client(path: str) -> bool { path == CLIENT || path.starts_with("$CLIENT/") }

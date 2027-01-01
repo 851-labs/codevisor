@@ -1,0 +1,63 @@
+/// One small server for each sign, and the same without the mistake.
+namespace tools.style.hidden
+
+priv fn found(text: str, weight: Weight = .Sure) -> Vec<str> {
+    let file = File { path: "apps/server-blood/link/link.blood", source: text.clone(), code: text.clone() }
+    [f.sign.clone() for f in find([file]) if f.weight == weight]
+}
+priv const LINK: str = "struct Link {\n    is_open: bool\n    held: Option<str>\n}\n"
+
+test "switches that change one by one are a state, in whatever functions" {
+    let changes = "fn open(mut l: Link) {\n    l.is_open = true\n}\nfn hold(mut l: Link) {\n    l.held = .None\n}\n"
+    assert found("$LINK$changes") == ["switches"]
+    assert found("$LINK$changes", .Suspect) == []
+    assert found("/// Independent: one is how it looks, the other what it says.\n$LINK$changes") == []
+    assert found("/// Independent: \n$LINK$changes") == ["switches"]
+}
+test "switches that never change are only a suspicion" {
+    assert found("${LINK}fn open(l: Link) -> bool { l.is_open }\n") == []
+    assert found(LINK, .Suspect) == ["flags"]
+}
+test "a field of a part is found through the types" {
+    let more = "struct All {\n    link: Link\n}\nstruct Other {\n    is_open: bool\n}\n"
+    let changes = "fn open(mut a: All) {\n    a.link.is_open = true\n    a.link.held = .Some(\"\")\n}\n"
+    assert found("$LINK$more$changes") == ["switches"]
+}
+test "a place in a list counts as well" {
+    let changes = "fn open(mut all: Vec<Link>) {\n    all[0].is_open = true\n    all[0].held = .None\n}\n"
+    assert found("$LINK$changes") == ["switches"]
+}
+test "the same question in two functions is a state, and in one it isn't" {
+    let one = "fn a(l: Link) -> bool {\n    l.is_open && l.held is .None\n}\n"
+    assert found("$LINK$one") == []
+    assert found("$LINK$one${one.replace("fn a", "fn b")}") == ["combination"]
+}
+test "switches that exclude each other wherever one is made are a state" {
+    let open = "fn a() -> Link { Link { is_open: true, held: .None } }\n"
+    let held = "fn b() -> Link { Link { is_open: false, held: .Some(\"\") } }\n"
+    let shut = "fn c() -> Link { Link { is_open: false, held: .None } }\n"
+    assert found("$LINK$open$held") == []
+    assert found("$LINK$open$held$shut") == ["opposites"]
+    assert found("$LINK$open$held$shut${"fn d() -> Link { Link { is_open: true, held: .Some(\"\") } }\n"}") == []
+}
+test "a text with fixed words is a state once it changes" {
+    let job = "struct Job {\n    phase: str\n}\nfn done(j: Job) -> bool { j.phase == \"done\" }\n"
+    assert found("${job}fn end(mut j: Job) { j.phase = \"done\" }\n") == ["words"]
+    assert found("${job}fn new() -> Job { Job { phase: \"new\" } }\n") == ["words"]
+    assert found("${job.replace("phase", "title")}fn new() -> Job { Job { title: \"new\" } }\n") == []
+    assert found("${job}fn name(mut j: Job, name: str) { j.phase = name.clone() }\n") == []
+}
+test "a key with a constant in front, and -1 for nothing" {
+    assert found("fn a(s: Set<str>, id: str) -> bool { s.contains(\"$${LANE}$$id\") }\n") == ["keys"]
+    assert found("fn a(s: Set<str>, id: str) -> bool { s.contains(\"$$id\") }\n") == []
+    assert found("fn a() -> i64 {\n    return -1\n}\n") == ["minus"]
+    assert found("fn a() -> i64 {\n    // Not a state: the system wants it so.\n    return -1\n}\n") == []
+    assert found("fn a(b: u64) -> u64 { b -1 }\n") == []
+}
+test "what was there before may wait, and what is gone leaves the list" {
+    let text = "fn a() -> i64 {\n    return -1\n}\n"
+    let finds = find([File { path: "a/b.blood", source: text.clone(), code: text.clone() }])
+    assert check(finds, "", "known.txt").len() == 1
+    assert check(finds, "# all\nminus a/b.blood a\n", "known.txt") == []
+    assert check([], "minus a/b.blood a\n", "known.txt") == ["known.txt: `minus a/b.blood a` is gone: take out its line"]
+}

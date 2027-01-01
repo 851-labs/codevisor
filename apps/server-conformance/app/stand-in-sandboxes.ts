@@ -111,7 +111,10 @@ export const openContainers = async (cloud: StandInCloud) => {
   return {
     guests,
     program,
-    command: (words: ReadonlyArray<string>) => execFileSync(program, words),
+    command: (words: ReadonlyArray<string>) => {
+      if (process.platform === "win32") return execFileSync(process.execPath, [script, ...words])
+      return execFileSync(program, words)
+    },
     refuseNext: (reason: string) => refusals.push(reason),
     calls: () => lines(join(folder, "calls")).map((line) => parsed<Array<string>>(line)),
     running: () =>

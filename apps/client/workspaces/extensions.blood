@@ -19,6 +19,8 @@ pub service Skills {
 @derive(Eq) pub enum PluginRequest {
     Servers, Status(str), Catalog, Details(str), SignInOptions(str)
     Install(str, Authentication), Remove(str), Enable(str, bool), Tools(str)
+    Configure(str, str, AccountMode), SaveAccount(str, AccountMode, api.SavePluginAccountRequest)
+    Authorize(str, Login, api.SavePluginAccountRequest)
     Accounts(str), RemoveAccount(str, str), Disconnect(str), Subscriptions, Unsubscribe(str)
     SignIn(str, Login), Detect(str), Create(ServerDraft), Update(str, api.UpdateMcpServerRequest)
 }
@@ -32,9 +34,10 @@ pub service Skills {
 @derive(Eq) pub enum ServerOrigin { New, Existing(api.McpServer, Vec<str>) }
 @derive(Eq) pub enum McpTarget { Http(str, Authentication), Local(str, str) }
 @derive(Copy, Eq) pub enum Authentication { Automatic, OAuth, None }
+@derive(Eq) pub enum AccountMode { New(Vec<str>), Existing(api.PluginAccount) }
 @derive(Eq) pub enum Login { Server, Add(Vec<str>), Again(str, str) }
 pub enum PluginAnswer {
-    Browser, Details(api.PluginCatalogEntry), Options(api.PluginCatalogSignIn)
+    Saved, Browser, Details(api.PluginCatalogEntry), Options(api.PluginCatalogSignIn)
     Servers(Vec<api.McpServer>), Catalog(api.PluginCatalogResponse), Changed(api.McpServer)
     Enabled(api.MachineMcpState), Tools(Vec<api.McpTool>), Accounts(api.PluginAccountsResponse)
     Subscriptions(api.PluginEventSubscriptionsResponse), Removed, Detected(api.McpAuthDetection)

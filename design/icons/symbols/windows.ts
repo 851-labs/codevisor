@@ -8,7 +8,7 @@ import type { Box } from "../source/shapes.ts"
 import { DETAIL, arrowUp, crossed, holding, tile, turned, window } from "./shared.ts"
 import { ADDED, marked } from "./states.ts"
 
-const FRAME = { width: 0.95 }
+export const FRAME = { width: 0.95 }
 
 const withPanel = (name: string, title: string, panel: ReadonlyArray<Corner>): Icon => ({
   name,
@@ -158,21 +158,21 @@ export const plainWindow = withPanel("window", "Window", titleBar)
 const inset = slab({ left: 8.4, top: 8.1, right: 12.7, bottom: 11 })
 const pictureInPicture = withPanel("picture-in-picture", "Picture in picture", inset)
 
-const openTo = (x: number): Corner[] => [
+export const openTo = (x: number): Corner[] => [
   at(14.55, 6.3),
   at(14.55, 3.15, 2.35, EASE),
   at(1.45, 3.15, 2.35, EASE),
   at(1.45, 12.85, 1.45, EASE),
   at(x, 12.85)
 ]
-const floating = body({ left: 9.5, top: 8.8, right: 15.1, bottom: 13.2 }, 1.1, 0.9)
+const floating = body({ left: 9.2, top: 8.5, right: 14.9, bottom: 13.4 }, 1.1, 1.1)
 
 const float: Icon = {
   name: "float",
   title: "Float",
   outlined: (pen) => [
-    primary("window", pen.line(openTo(7), FRAME)),
-    secondary("floating", pen.mass(floating))
+    primary("window", pen.line(openTo(7.1), FRAME)),
+    secondary("floating", pen.ring(floating, FRAME))
   ]
 }
 

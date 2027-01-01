@@ -22,6 +22,7 @@ pub shareable extern service Https {
     fn close(handle: u64) = "codevisor_https_close"
     fn trust(handle: u64, certificate: [u8]) = "codevisor_https_trust"
     fn reach_through(handle: u64, line: [u8]) = "codevisor_https_reach_through"
+    fn dns_name(der: [u8], mut out: [u8]) -> u64 = "codevisor_https_dns_name"
     fn certificate(url: [u8], timeout_ms: u64, mut out: [u8]) -> u64 = "codevisor_https_certificate"
 }
 

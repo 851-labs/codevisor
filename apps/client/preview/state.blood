@@ -2,6 +2,7 @@
 namespace client.preview
 
 pub struct State {
+    priv save: Save = .Idle
     priv shown: Option<Gallery> = .None
     priv cancel: Vec<core.RequestId> = []
 }
@@ -15,7 +16,7 @@ struct Gallery {
 enum Stage {
     Request, Loading(core.RequestId, Option<f32>), Waiting(core.RequestId)
     Image(kit.images.Image, kit.viewer.ZoomState, Mode)
-    Failed(str), Unsupported
+    Failed(str), Unsupported(str)
 }
 enum Mode { Inspect, Mark(kit.viewer.Markup, kit.viewer.Tool, kit.viewer.Ink) }
 enum Swipe { Rest, Tracking(f32, f32) }
@@ -24,6 +25,7 @@ pub enum Msg {
     Started(core.RequestId), Event(client.media.Event), Cancelled(u64)
     Zoom(kit.viewer.ZoomMsg), Swipe(ui.ScrollPhase, f32, f32)
     Mark, Tool(kit.viewer.Tool), Ink(kit.viewer.Ink), Draw(ui.DragEvent), Undo, Redo, Cancel
+    SaveAs, Chosen, Writing(core.RequestId), Saved(client.media.Saved), Dismiss
     Copy, Tip(kit.TooltipMsg)
 }
 pub fn State.new() -> State { State {} }
@@ -32,8 +34,10 @@ fn Stage.pending(stage: Stage) -> Option<core.RequestId> {
     if stage is .Loading(id, _) | .Waiting(id) { return .Some(id) }
     .None
 }
-pub fn State.ask(s: State) -> Vec<Msg> needs { client.media.Library } {
+pub fn State.ask(s: State) -> Vec<Msg> needs { client.media.Library, client.media.Exports } {
     let out: Vec<Msg> = []
+    for e in move client.media.Exports.take_results() { out.push(.Saved(move e)) }
+    if s.save is .Submit(request) { out.push(.Writing(client.media.Exports.save(request))) }
     if !s.cancel.is_empty() {
         for id in s.cancel { client.media.Library.cancel(id) }
         out.push(.Cancelled(s.cancel.len()))
@@ -60,7 +64,7 @@ priv fn Gallery.accept(mut g: Gallery, move e: client.media.Event) {
                     }
                     .Image(move image, kit.viewer.ZoomState.new(.Never), .Inspect)
                 }
-            } else { .Unsupported }
+            } else { .Unsupported(move copy.path) }
         }
     }
 }
@@ -83,6 +87,11 @@ priv fn Gallery.fingers(mut g: Gallery, phase: ui.ScrollPhase, x: f32, y: f32, m
 }
 
 pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
+    if m is .SaveAs { s.save_as(mut c); return }
+    if m is .Chosen { s.chosen(c.paths()); return }
+    if m is .Writing(id) && s.save is .Submit(_) { s.save = .Writing(id); return }
+    if m is .Saved(e) && s.save is .Writing(id) && e.id == id { s.save = .Done(e.result.clone()); return }
+    if m is .Dismiss && s.save is .Done(_) { s.save = .Idle; return }
     if m is .Cancelled(n) {
         for _ in 0..n { let _ = s.cancel.remove(0) catch { std.NotFound => break } }
         return
@@ -100,6 +109,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     }
     let .Some(g) = std.mem.take(mut s.shown) else { return }
     match move m {
+        .SaveAs | .Chosen | .Writing(_) | .Saved(_) | .Dismiss => {}
         .Open(_, _, _) | .Close | .Cancelled(_) => {}
         .Mounted(id) => { g.focus = id; c.focus(id) }
         .Next => g.step(true, mut s.cancel)

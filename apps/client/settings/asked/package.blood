@@ -1,0 +1,5 @@
+/// Tool: fields that a service describes, such as the key that a plugin needs, as rows of a page with their answers.
+Package {
+    name: "client.settings.asked", caps: []
+    deps: [Dep { name: "client.settings.rows", allow_ffi: true }]
+}

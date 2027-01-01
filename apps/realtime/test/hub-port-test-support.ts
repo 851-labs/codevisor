@@ -29,6 +29,7 @@ export const machineRow = (overrides: Partial<MachineRow> = {}): MachineRow => (
   name: "Machine",
   os: "macOS",
   app_version: "1",
+  release_channel: null,
   public_key: "key",
   last_seen_at: "now",
   active_generation: 0,

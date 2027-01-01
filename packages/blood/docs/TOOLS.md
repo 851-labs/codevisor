@@ -38,7 +38,7 @@ Blood runs one test command at a time in a store, its memory of a worktree. So a
 
 A random test that fails prints `MISO_REPLAY=` and a token. Before `./b test` and the file of the test, that takes the same few steps again.
 
-`./b style` checks what the compiler doesn't, in a second or two. `./b style --help` lists the rules.
+`./b style` checks what the compiler doesn't, in a second or two. `./b style --help` lists the rules. `./b style --server` says only what is about the server and its updater, and `node apps/server-blood/dev.mjs check` begins with it.
 
 ## The server's API
 

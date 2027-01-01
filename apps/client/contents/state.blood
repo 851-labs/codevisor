@@ -29,7 +29,7 @@ pub fn State.new(content: client.workspaces.TabContent) -> State {
     match content {
         .File { path } => .Editor(client.editor.State.new(path))
         .Changes => .Review(client.review.State.new())
-        .Empty => .NewTab(client.new_tab.State {})
+        .Empty => .NewTab(client.new_tab.State.new())
         .Terminal => .Shell(client.shell.State.new())
         .Chat { id, .. } => .Chat(client.conversation.State.new(id))
         .NewChat | .Browser { .. } => .Placeholder(content.clone())
@@ -40,7 +40,7 @@ pub fn State.surface(s: State) -> Option<ui.Id> {
     let id = match s {
         .Chat(part) => part.surface_id(), .Shell(part) => part.surface_id(), .Editor(part) => part.surface_id()
         .Review(part) => part.surface_id()
-        .NewTab(_) | .Placeholder(_) => return .None
+        .NewTab(part) => part.surface_id(), .Placeholder(_) => return .None
     }
     if id.is_none() { .None } else { .Some(id) }
 }
@@ -55,10 +55,16 @@ pub fn State.symbol(s: State) -> kit.Symbol {
 }
 /// A message for a part that the pane doesn't show any more is late, and nothing happens.
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
-    let old = std.mem.replace(mut s, .NewTab(client.new_tab.State {}))
+    let old = std.mem.replace(mut s, .NewTab(client.new_tab.State.new()))
     match (move old, move m) {
         (.NewTab(part), .NewTab(m)) => {
-            let .Chosen { title, content } = part.on(m)
+            let result = cmds.scope({ (move m: client.new_tab.Msg) -> Msg => .NewTab(move m) }) { mut c =>
+                part.on(move m, mut c)
+            }
+            let .Some(.Chosen { title, content }) = move result else {
+                s = .NewTab(move part)
+                return .None
+            }
             s = State.new(content)
             .Some(.Becomes { title, content })
         }
@@ -142,7 +148,7 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace, tab: str, pane: u
 }
 pub fn State.close_file(mut s: State) {
     if s is .Editor(_) {
-        let .Editor(e) = std.mem.replace(mut s, .NewTab(client.new_tab.State {})) else { return }
+        let .Editor(e) = std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
         e.close()
         s = .Editor(move e)
     }
@@ -166,17 +172,17 @@ pub fn Msg.comment() -> Msg { .Review(.Comment) }
 
 pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
     if s is .Shell(_) {
-        let .Shell(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State {})) else { return }
+        let .Shell(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
         part.recover(why)
         s = .Shell(move part)
     }
     if s is .Editor(_) {
-        let .Editor(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State {})) else { return }
+        let .Editor(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
         part.recover(why)
         s = .Editor(move part)
     }
     if s is .Review(_) {
-        let .Review(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State {})) else { return }
+        let .Review(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
         part.recover(why)
         s = .Review(move part)
     }

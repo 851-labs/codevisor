@@ -26,6 +26,7 @@ import { newSandbox } from "./new-sandbox.js"
 import { provision } from "./pipeline.js"
 import { discardLeftoverSnapshots, startSandbox, stopSandbox } from "./power.js"
 import { isStanding, type StoredSandbox } from "./records.js"
+import { releaseChannelFor } from "./release-channel.js"
 import { canRecover, ensureRunner, repairRunner } from "./runner-recovery.js"
 import { pinnedRunnerHarness, runnerNames } from "./runner-setup.js"
 import { applyRunnerUpdate } from "./runner-update.js"
@@ -48,7 +49,7 @@ export interface SandboxManager {
   ) => ReturnType<typeof applyRunnerUpdate>
   readonly checkpoint: (deviceId: string) => Promise<void>
   readonly refreshAccounts: () => Promise<void>
-  readonly create: (request: CreateSandboxRequest) => Promise<Sandbox>
+  readonly create: (request: CreateSandboxRequest, startedBy?: string) => Promise<Sandbox>
   readonly start: (id: string) => Promise<Sandbox>
   readonly stop: (id: string) => Promise<Sandbox>
   readonly checkArchive: (id: string, candidate: ArchiveCandidate) => Promise<void>
@@ -149,7 +150,11 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     return sandbox
   }
 
-  const create = async (asked: CreateSandboxRequest, failed?: StoredSandbox): Promise<Sandbox> => {
+  const create = async (
+    asked: CreateSandboxRequest,
+    failed?: StoredSandbox,
+    startedBy?: string
+  ): Promise<Sandbox> => {
     const replacing = failed?.replacingDevice
     let request = asked
     let previousDeviceIds = failed?.previousDeviceIds
@@ -166,7 +171,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     if (profile === undefined)
       throw new SandboxFailure(404, `No sandbox profile ${request.profileId}`)
     const { provider, options } = await connectProfile(deps, profile)
-    const releaseChannel = request.releaseChannel ?? (await syncedChannel(deps))
+    const releaseChannel = await releaseChannelFor(deps, request.releaseChannel, startedBy)
     const plan = await planProvision(provider, options, releaseChannel)
     const id = request.id?.toLowerCase() ?? runtime.newId()
     if (failed === undefined && (await deps.records.get(id)) !== undefined) {
@@ -229,7 +234,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
   }
 
   return {
-    create,
+    create: (request, startedBy) => create(request, undefined, startedBy),
     updateRunner: (id, deviceId, channel) =>
       applyRunnerUpdate(deps, id, deviceId, channel, exclusively),
     refreshAccounts: async () => {
@@ -481,10 +486,4 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       }
     }
   }
-}
-
-const syncedChannel = async (deps: ManagerDeps): Promise<"stable" | "alpha"> => {
-  const settings = await deps.environment.entries("settings")
-  const channel = settings.find((entry) => entry.key === "updateChannel" && entry.deleted !== true)
-  return channel?.value === "alpha" ? "alpha" : "stable"
 }

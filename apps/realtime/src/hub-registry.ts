@@ -28,7 +28,8 @@ export const registerMachine = (
     features.peerAware ? 1 : 0,
     features.connectedAgents ? 1 : 0,
     isEndpointId(device.tunnelEndpointId) ? device.tunnelEndpointId : null,
-    isMachineIcon(device.icon) ? device.icon : null
+    isMachineIcon(device.icon) ? device.icon : null,
+    device.releaseChannel ?? null
   )
   return generation
 }
@@ -113,13 +114,14 @@ export const recordMachineOrigin = (
 const machineSql = {
   register: `INSERT INTO machines
        (device_id, name, os, app_version, public_key, last_seen_at, active_generation, server_id,
-        peer_aware, connected_agents, tunnel_endpoint_id, reported_icon)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        peer_aware, connected_agents, tunnel_endpoint_id, reported_icon, release_channel)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(device_id) DO UPDATE SET
        name = excluded.name,
        os = excluded.os,
        reported_icon = excluded.reported_icon,
        app_version = excluded.app_version,
+       release_channel = excluded.release_channel,
        public_key = excluded.public_key,
        last_seen_at = excluded.last_seen_at,
        active_generation = excluded.active_generation,

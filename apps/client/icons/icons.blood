@@ -7,7 +7,8 @@ namespace client.icons
     NewChat, Search, ShowSidebar, ShowInspector, NewTab
     Laptop, Desktop, Server, Sandbox
     EmptyTab, Chat, Terminal, Browser, File, Changes
-    Project, Working, Disconnected
+    Project, Working, Disconnected, Workspace, Harness, NeedsAnswer, Running, ChatFailed, Unread, Updates
+    ClaudeCode, Codex, OpenCode
     ChangedFiles, SplitDiff, UnifiedDiff, NextChange, PreviousChange, Viewed, Unviewed, Expand, Collapse
     ShowUnchanged, Upload
     Code, Image, Scope, Comment, Function, Dismiss, Send, Stop, Failed
@@ -33,6 +34,9 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .Laptop => .Laptop, .Desktop => .Desktop, .Server => .Server, .Sandbox => .Sandbox
         .EmptyTab => .TabEmpty, .Chat => .Chat, .Terminal => .Terminal, .Browser => .Web, .File => .File
         .Changes => .Changes
+        .ClaudeCode => .Bot, .Codex => .Ai, .OpenCode => .Terminal
+        .Workspace => .Workspace, .Harness => .Harness, .NeedsAnswer => .ChatQuestion, .Running => .Working
+        .ChatFailed => .ChatAlert, .Unread => .Dot, .Updates => .Update
         .Project => .Folder, .Working => .More, .Disconnected => .Disconnected
         .ChangedFiles => .List, .SplitDiff => .Split, .UnifiedDiff => .Unified
         .NextChange => .MoveDown, .PreviousChange => .MoveUp, .Viewed => .Complete, .Unviewed => .Preview
@@ -45,6 +49,9 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .General => .Settings, .Appearance => .Appearance, .Notifications => .Notifications, .Shortcuts => .Keyboard
         .Plugins => .Plugin, .Skills => .Skills, .Developer => .Tools
     }
+}
+pub fn for_harness(id: str) -> Icon {
+    match id { "claude-code" => .ClaudeCode, "codex" => .Codex, "opencode" => .OpenCode, _ => .Harness }
 }
 pub fn for_machine(kind: client.workspaces.MachineKind) -> Icon {
     match kind { .Laptop => .Laptop, .Desktop => .Desktop, .Server => .Server, .Sandbox => .Sandbox }

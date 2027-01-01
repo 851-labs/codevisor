@@ -7,7 +7,7 @@ pub bundle News = {
     client.projects.Projects
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
     client.workspaces.Bots, client.workspaces.Terminals, client.workspaces.Skills, client.workspaces.Plugins
-    client.chats.Chats, client.media.Library, client.preferences.Store, client.device.Host
+    client.chats.Chats, client.media.Library, client.media.Exports, client.preferences.Store, client.device.Host
 }
 /// An immediate echo may be ready after its request ID reaches the pane. Take it before submitting the next frame.
 pub fn State.echo(s: State) -> Vec<Msg> needs { client.workspaces.Terminals } {
@@ -60,6 +60,7 @@ priv fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>, mut 
     }
 }
 fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.MachineUpdate>, now: u64) {
+    let rows = updates.any({ u => u is .Machines(_) | .Workspaces { .. } })
     let changed = updates.any({ u => u is .Machines(_) | .BotSessions { .. } | .Missed { .. } })
     for update in move updates {
         s.chosen.skills.observe(update)
@@ -82,7 +83,8 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
     if changed && s.side is .Bots { s.bots.show(s.known, now) }
     s.pages.retain { page => s.known.workspace(page.id()) is .Some(_) }
     let is_gone = s.shown is .Workspace(id) && s.known.workspace(id) is .None
-    if is_gone { s.show(.NewChat, now) } else { s.sidebar.show(s.known, s.shown, now) }
+    if rows { s.sidebar.show(s.known, s.shown, now) }
+    if is_gone { s.show(.NewChat, now) }
 }
 
 priv fn State.recover(mut s: State, machine: client.workspaces.MachineId, why: client.workspaces.Recovery) {

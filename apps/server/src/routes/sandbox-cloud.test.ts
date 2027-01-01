@@ -34,15 +34,36 @@ const fakeCloud = (
   return { cloud, calls }
 }
 
-const serverWith = async (cloud: CloudSandboxes) => {
+const serverWith = async (cloud: CloudSandboxes, releaseChannel?: () => "stable" | "alpha") => {
   const harness = await sandboxHarness()
   return startWithApp({
     ...harness.services,
-    sandboxes: { sandboxes: harness.machines, catalog: harness.catalog, cloud }
+    sandboxes: {
+      sandboxes: harness.machines,
+      catalog: harness.catalog,
+      cloud,
+      ...(releaseChannel && { releaseChannel })
+    }
   })
 }
 
 describe("a machine passing cloud sandboxes through to Codevisor Cloud", () => {
+  it("starts a sandbox on this machine's release channel unless the request names one", async () => {
+    const { cloud, calls } = fakeCloud(() => record("new", "e2b"))
+    const server = await serverWith(cloud, () => "alpha")
+    const start = (body: object) =>
+      jsonRequest(server, "/v1/sandboxes", { method: "POST", body: JSON.stringify(body) })
+    const request = { profileId: "cloud-profile", projectId: "project-1" }
+
+    await start(request)
+    await start({ ...request, releaseChannel: "stable" })
+
+    expect(calls.map(({ body }) => body)).toEqual([
+      { ...request, releaseChannel: "alpha" },
+      { ...request, releaseChannel: "stable" }
+    ])
+  })
+
   it("requests an environment upload when a shared login changes, ignoring repeated syncs", async () => {
     const { services, machines, catalog } = await sandboxHarness()
     const environmentChanged = vi.fn()

@@ -32,7 +32,12 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.sidebar.on(move m, s.known, s.shown, mut c)
             }
             match move out {
-                .Some(.NewChat) => s.show(.NewChat, now), .Some(.Open(id)) => s.open(id, now), .None => return
+                .Some(.Updates) => {
+                    s.open_settings(.Some(client.settings.places.Link.to(.Developer, "update-channel")), mut cmds)
+                    return
+                }
+                .Some(.NewChat) => s.show(.NewChat, now)
+                .Some(.Open(id)) => s.open(id, now), .None => return
             }
             if s.shown is .NewChat { s.draft.focus(mut cmds) }
             // What was chosen in a drawer shows under it.

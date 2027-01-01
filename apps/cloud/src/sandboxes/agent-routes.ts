@@ -38,22 +38,25 @@ sandboxAgentRoutes.post("/api/agents", bodyLimit({ maxSize: 256_000 }), (c) =>
     const profile = profileNamed(await context.deps.catalog.profiles(), sandbox)
     const project = projectFor(request, await accountProjects(context))
     const model = request.model
-    const created = await context.manager.create({
-      profileId: profile.id,
-      projectId: project.projectId ?? services.runtime.newId(),
-      ...(project.projectName === undefined ? {} : { projectName: project.projectName }),
-      ...(project.repoUrl === undefined ? {} : { repoUrl: project.repoUrl }),
-      name: request.title,
-      agent: {
-        prompt: request.prompt,
-        title: request.title,
-        harness,
-        ...(model === undefined ? {} : { model }),
-        ...(request.labels === undefined ? {} : { labels: request.labels }),
-        ...(request.standalone === true ? { standalone: true } : {}),
-        ...creator
-      }
-    })
+    const created = await context.manager.create(
+      {
+        profileId: profile.id,
+        projectId: project.projectId ?? services.runtime.newId(),
+        ...(project.projectName === undefined ? {} : { projectName: project.projectName }),
+        ...(project.repoUrl === undefined ? {} : { repoUrl: project.repoUrl }),
+        name: request.title,
+        agent: {
+          prompt: request.prompt,
+          title: request.title,
+          harness,
+          ...(model === undefined ? {} : { model }),
+          ...(request.labels === undefined ? {} : { labels: request.labels }),
+          ...(request.standalone === true ? { standalone: true } : {}),
+          ...creator
+        }
+      },
+      caller.deviceId
+    )
     const started: StartedSandboxAgent = {
       sandboxId: created.id,
       title: request.title,
