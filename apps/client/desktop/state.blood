@@ -282,8 +282,11 @@ priv fn State.remember_session(mut s: State, next: client.desktops.Connection, m
         if control is .ViewOnly { s.requests.push(.Control) }
     }
     if next.accepts_input() && s.copies is .OnGrant { s.share(mut c) }
-    if next.accepts_input() && !s.connection.accepts_input() && s.transport is .Native(_) && s.around.keeps_system_keys {
-        let text = "⌘Tab, ⌘Space and other system shortcuts stay on this Mac. To send them too, allow Codevisor in System Settings → Privacy & Security → Accessibility."
+    let has_begun = next.accepts_input() && !s.connection.accepts_input()
+    if has_begun && s.transport is .Native(_) && s.around.keeps_system_keys {
+        let place = "System Settings → Privacy & Security → Accessibility"
+        let how = "To send them too, allow Codevisor in $place."
+        let text = "⌘Tab, ⌘Space and other system shortcuts stay on this Mac. $how"
         s.toasts.show(kit.Toast { text }, mut c) { m => .Toast(m) }
     }
 }
