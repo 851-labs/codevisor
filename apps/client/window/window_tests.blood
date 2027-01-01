@@ -1125,12 +1125,12 @@ test "full disk access cannot be confirmed until the system reports a grant" {
     d.advance_ms(100)
     assert d.shows("Allow Full Disk Access")
     d.send_msg(.Disk(.Sheet(.Close(.Confirm))))
-    assert d.page.state.disk.is_open()
+    assert d.page.state.launch.disk.is_open()
     facts.number = 3
     facts.access[0] = (.FullDiskAccess, .AfterRestart)
     d.send_msg(.Learned(.Device(.Facts(move facts))))
     d.advance_ms(100)
     assert d.shows("Restart Codevisor to use Full Disk Access.")
     d.key(.Escape, ui.Mods {})
-    assert !d.page.state.disk.is_open()
+    assert !d.page.state.launch.disk.is_open()
 }
