@@ -1,0 +1,46 @@
+namespace client.screen_host
+
+struct Ending { token: str, key: str, reason: str, holder: Option<str> }
+
+fn Host.remember(mut h: Host, reason: str, holder: Option<str>) {
+    let v = h.session.viewer() ?? return
+    if h.ended.len() >= 16 { let _ = h.ended.remove(0) catch { std.NotFound => return } }
+    h.ended.push(Ending {
+        token: v.token.clone(), key: v.app.key.clone(), reason: reason.clone(), holder: holder.clone()
+    })
+}
+
+fn Host.terminal(h: Host, token: Option<str>) -> Reply {
+    for end in h.ended {
+        if token == .Some(end.token.clone()) {
+            return Reply { status: "failed", reason: .Some(end.reason.clone()), holder_name: end.holder.clone() }
+        }
+    }
+    Reply { status: "stopped" }
+}
+
+fn Host.refusal(h: Host, ticket: u64, q: Request, app: App) -> Option<Reply> {
+    if q.intent != .Some("open") {
+        for end in h.ended {
+            if end.key == app.key && end.reason == "stopped-on-host" {
+                return .Some(Reply { status: "failed", reason: .Some(end.reason.clone()) })
+            }
+        }
+    }
+    if h.session.viewer() is .Some(old) && (old.ticket > ticket || (old.app.key != app.key && q.intent != .Some("open"))) {
+        return .Some(Reply { status: "busy", reason: .Some("in-use"), holder_name: .Some(old.app.name.clone()) })
+    }
+    .None
+}
+
+fn Host.replace(mut h: Host, app: App) {
+    let i = h.ended.len()
+    while i > 0 {
+        i -= 1
+        if h.ended[i].key == app.key { let _ = h.ended.remove(i) catch { std.NotFound => return } }
+    }
+    if h.session.viewer() is .Some(old) && old.app.key != app.key {
+        h.remember("taken-over", .Some(app.name.clone()))
+    }
+    h.end()
+}

@@ -17,9 +17,11 @@ let package = Package(
   targets: [
     .target(name: "CodevisorClient"),
     .target(
+      name: "CGVirtualDisplayPrivate", publicHeadersPath: "include", linkerSettings: [.linkedFramework("CoreGraphics")]),
+    .target(
       name: "CodevisorMacHost",
       dependencies: [
-        "CodevisorClient", .product(name: "ScreenSharingHost", package: "ScreenSharing"),
+        "CodevisorClient", "CGVirtualDisplayPrivate", .product(name: "ScreenSharingHost", package: "ScreenSharing"),
       ],
       swiftSettings: features),
     .testTarget(name: "CodevisorMacHostTests", dependencies: ["CodevisorMacHost", "CodevisorClient"]),

@@ -1,0 +1,71 @@
+namespace client.screen_host
+
+fn Host.heartbeat(mut h: Host, ticket: u64, q: Request) {
+    let v = h.session.viewer()
+    if !(v is .Some(owner) && q.session == .Some(owner.token.clone())) || h.session is .Opening(_) {
+        let reply = h.terminal(q.session)
+        h.answer(ticket, move reply)
+        return
+    }
+    let viewer = v ?? return
+    viewer.expires = h.now + 25000
+    let reply = Reply {
+        status: if h.session is .Connecting(_, _) { "connecting" } else { "viewing" }
+        displays: viewer.displays.clone(), display: .Some(viewer.display.clone())
+    }
+    match h.session {
+        .Connecting(_, request) => {
+            let pending = request.clone()
+            h.session = .Connecting(viewer.clone(), move pending)
+        }
+        .Controlling(_) => h.session = .Controlling(viewer.clone())
+        .Switching(_, target) => {
+            let next = target.clone()
+            h.session = .Switching(viewer.clone(), move next)
+            reply.reason = .Some("display-switching")
+        }
+        .Watching(_) => h.session = .Watching(viewer.clone())
+        .Idle | .Opening(_) => {}
+    }
+    if q.display_id is .Some(id) && id != viewer.display.id && !(h.session is .Switching(_, _)) {
+        reply.reason = .Some("display-unavailable")
+        for d in viewer.displays {
+            if d.id == id && !(h.session is .Connecting(_, _)) {
+                h.change(viewer, d)
+                reply.reason = .Some("display-switching")
+                break
+            }
+        }
+    }
+    h.answer(ticket, move reply)
+}
+
+priv fn Host.change(mut h: Host, viewer: Viewer, display: Display) {
+    h.session = .Switching(viewer.clone(), display.clone())
+    h.effects.push(.Native(209, viewer.ticket, std.json.encode(display)))
+}
+
+fn Host.switched(mut h: Host) {
+    if h.session is .Switching(old, target) {
+        let viewer = old.clone()
+        viewer.display = target.clone()
+        h.effects.push(.Native(210, viewer.ticket, viewer.display.name.clone()))
+        h.session = .Watching(move viewer)
+    }
+}
+
+fn Host.displays(mut h: Host, screens: [Display]) {
+    if h.session is .Idle | .Opening(_) | .Connecting(_, _) | .Switching(_, _) { return }
+    let viewer = h.session.viewer() ?? return
+    viewer.displays = screens.to_vec()
+    for d in screens {
+        if d.id != viewer.display.id { continue }
+        if d.width != viewer.display.width || d.height != viewer.display.height { h.change(viewer, d); return }
+        viewer.display = d.clone()
+        if h.session is .Controlling(_) { h.session = .Controlling(move viewer) }
+        else { h.session = .Watching(move viewer) }
+        return
+    }
+    if screens.is_empty() { h.remember("no-display", .None); h.end() }
+    else { h.change(viewer, screens[0]) }
+}

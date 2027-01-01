@@ -72,11 +72,7 @@ public final class ScreenSharingV2HostLink {
   }
 
   public func updateVideoConfiguration(_ configuration: ScreenSharingVideoConfiguration) {
-    guard configuration != self.configuration else { return }
-
-    self.configuration = configuration
-    metrics.label("captureSize", "\(configuration.width) × \(configuration.height)")
-    guard feedBox.current != nil else { return }
+    guard select(configuration) else { return }
 
     Task { [weak self] in
       do {
@@ -87,6 +83,17 @@ public final class ScreenSharingV2HostLink {
         self.metrics.label("encoderError", "The host Mac couldn't encode the new display size.")
       }
     }
+  }
+
+  public func prepareVideoConfiguration(_ configuration: ScreenSharingVideoConfiguration) async throws {
+    if select(configuration) { try await rebuild() }
+  }
+
+  private func select(_ configuration: ScreenSharingVideoConfiguration) -> Bool {
+    guard configuration != self.configuration else { return false }
+    self.configuration = configuration
+    metrics.label("captureSize", "\(configuration.width) × \(configuration.height)")
+    return feedBox.current != nil
   }
 
   public func statistics() async -> [String: String] {

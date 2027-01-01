@@ -13,9 +13,10 @@ public func macBridgeCall(
   guard count <= 32 * 1024 * 1024, capacity <= 8 * 1024 * 1024 + 16,
     input != nil || count == 0, output != nil || capacity == 0
   else { return 0 }
-  if op == 204 || op == 211 {
+  if op == 200 { return ScreenEvents.take(output, capacity) }
+  if (201...211).contains(op) {
     let bytes = Data(UnsafeBufferPointer(start: input, count: Int(count)))
-    DispatchQueue.main.async { SimulatorRequests.shared.receive(op, ticket, bytes) }
+    DispatchQueue.main.async { ScreenDevices.shared.receive(op, ticket, bytes) }
     return 1
   }
   let bridge = Companion.shared

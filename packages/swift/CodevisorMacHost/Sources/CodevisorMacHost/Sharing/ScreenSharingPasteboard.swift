@@ -1,0 +1,1 @@
+../../../../CodevisorCoreMac/Sources/CodevisorCoreMac/ScreenSharing/ScreenSharingPasteboard.swift

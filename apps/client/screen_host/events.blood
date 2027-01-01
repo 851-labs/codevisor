@@ -1,0 +1,86 @@
+namespace client.screen_host
+
+fn Host.event(mut h: Host, event: Event) {
+    for i in 0..h.pending.len() {
+        if h.pending[i].ticket != event.ticket { continue }
+        let p = h.pending.remove(i) catch { std.NotFound => return }
+        h.admit(p.request, event)
+        return
+    }
+    let v = h.session.viewer() ?? return
+    if event.ticket != v.ticket { return }
+    match event.kind {
+        "offer" if h.session is .Opening(_) && event.media is .Some(_) => {
+            h.answer(v.ticket, Reply {
+                status: "connecting", display: .Some(v.display.clone()), displays: v.displays.clone()
+                session: .Some(v.token.clone()), media: event.media.clone(), video_codec: .Some(v.codec.clone())
+            })
+            h.session = .Connecting(move v, .None)
+        }
+        "control" if h.session is .Connecting(_, .None) => {
+            h.session = .Connecting(move v, event.token.clone())
+        }
+        "viewing" if h.session is .Connecting(_, _) => {
+            if h.session is .Connecting(_, .Some(id)) { h.effects.push(.Native(207, v.ticket, id.clone())) }
+            v.expires = h.now + 25000
+            h.effects.push(.Native(206, v.ticket, ""))
+            h.session = .Watching(move v)
+        }
+        "control" if h.session is .Watching(_) => {
+            if event.token is .Some(id) { h.effects.push(.Native(207, v.ticket, id.clone())) }
+        }
+        "displays" => h.displays(event.displays)
+        "switched" => h.switched()
+        "controlling" | "released" if h.session is .Watching(_) | .Controlling(_) => {
+            let active = if event.kind == "controlling" { "1" } else { "0" }
+            h.effects.push(.Native(208, v.ticket, active))
+            if event.kind == "controlling" { h.session = .Controlling(move v) }
+            else { h.session = .Watching(move v) }
+        }
+        "stopped-on-host" | "session-switched" | "display-asleep" => {
+            h.cancel_starts(.None)
+            h.remember(event.kind, .None)
+            h.end()
+        }
+        "ended" | "failed" => h.end()
+        _ => {}
+    }
+}
+
+priv fn Host.admit(mut h: Host, q: Request, event: Event) {
+    let ticket = event.ticket
+    if event.kind != "ready" {
+        h.answer(ticket, Reply {
+            status: "failed", reason: .Some(event.kind.clone()), challenge: event.challenge.clone()
+        })
+        return
+    }
+    if q.operation == "capabilities" {
+        let reply = Reply {
+            status: if h.session is .Idle { "available" } else { "busy" }
+            displays: event.displays.clone(), challenge: event.challenge.clone()
+        }
+        if h.session.viewer() is .Some(v) { reply.holder_name = .Some(v.app.name.clone()) }
+        h.answer(ticket, move reply)
+        return
+    }
+    let app = q.app ?? return
+    let .Some(token) = event.token else { h.answer(ticket, Reply { status: "failed" }); return }
+    let .Some(codec) = event.codec else { h.answer(ticket, Reply { status: "failed" }); return }
+    if h.refusal(ticket, q, app) is .Some(reply) {
+        h.answer(ticket, reply.clone())
+        return
+    }
+    for d in event.displays {
+        if q.display_id is .Some(id) && id != d.id { continue }
+        h.replace(app)
+        let start = Start { display: d.clone(), viewer: app.clone(), codec: codec.clone() }
+        h.session = .Opening(Viewer {
+            ticket, id: q.viewer_id.clone(), app: app.clone(), display: d.clone()
+            displays: event.displays.clone(), token: token.clone(), codec: codec.clone(), expires: h.now + 25000
+        })
+        h.effects.push(.Native(202, ticket, std.json.encode(start)))
+        return
+    }
+    h.answer(ticket, Reply { status: "unavailable", reason: .Some("no-display") })
+}
