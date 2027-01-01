@@ -5,23 +5,19 @@ struct Layout { indent: str, width: u64 }
 priv const USUAL_WIDTH: u64 = 2
 priv const SPACE: str = " "
 
-priv struct Cursor { source: Vec<u8>, token: Token, has_break: bool, is_broken: bool }
+priv struct Cursor { source: Vec<u8>, token: Token, gap: Gap }
 
 priv struct Tidying { layout: Layout, eol: str, base: u64, start: u64, end: u64, from: u64, depth: i64, changes: Vec<Change>, whole: Vec<u8> }
 
 fn Layout.of(text: str) -> Layout {
     let source = std.bytes.of_str(text)
     let at: u64 = 0
-    let line: u64 = 0
-    let has_line = false
+    let previous_break: Option<u64> = .None
     loop {
         let token = token_at(source, at)
         if token.kind == .End { return Layout { indent: std.text.repeat(SPACE, USUAL_WIDTH), width: USUAL_WIDTH } }
-        if token.kind == .LineBreak {
-            line = token.end
-            has_line = true
-        }
-        if token.kind == .Text && has_line && token.start > line && is_name(source, token.end) {
+        if token.kind == .LineBreak { previous_break = .Some(token.end) }
+        if token.kind == .Text && previous_break is .Some(line) && token.start > line && is_name(source, token.end) {
             let width = token.start - line
             let is_tabbed = std.bytes.find_byte(source, line, token.start, '\t') < token.start
             return Layout { indent: if is_tabbed { "\t" } else { std.text.repeat(SPACE, width) }, width }
@@ -38,7 +34,7 @@ fn Layout.changes_for(layout: Layout, text: str, start: u64, end: u64) -> Vec<Ch
     while until < whole.len() && !is_break(whole[until]) { until += 1 }
     let part = whole[from..until].to_vec()
     let tidying = Tidying { layout: layout.clone(), eol: line_end(whole), base: depth_of(part, layout.width), start, end, from, depth: 0, changes: [], whole }
-    let cursor = Cursor { source: part, token: Token { kind: .End, start: 0, end: 0 }, has_break: false, is_broken: false }
+    let cursor = Cursor { source: part, token: Token { kind: .End, start: 0, end: 0 }, gap: .Inline }
     tidying.run(mut cursor)
     tidying.changes
 }
@@ -50,50 +46,49 @@ priv fn Tidying.run(mut tidying: Tidying, mut cursor: Cursor) {
     while first.kind != .End {
         let end = first.end
         let second = cursor.next()
-        let text = ""
-        let must_break = false
-        while !cursor.has_break && second.is_comment() {
+        let comment: Trailing = .Flexible
+        while !cursor.gap.has_break() && second.is_comment() {
             tidying.note(cursor, end, second.start, SPACE)
             end = second.end
-            must_break = second.kind == .LineComment
-            text = if must_break { tidying.fresh_line() } else { "" }
+            comment = if second.kind == .LineComment { .Line { text: tidying.fresh_line() } } else { .Flexible }
             second = cursor.next()
         }
-        let between = tidying.between(mut cursor, first.kind, second, must_break)
+        let between = tidying.between(mut cursor, first.kind, second, comment)
+        let text = comment.fallback()
         tidying.note(cursor, end, second.start, if second.kind == .End { "" } else { between ?? text })
         first = second
     }
 }
 
-priv fn Tidying.between(mut tidying: Tidying, mut cursor: Cursor, first: Kind, second: Token, must_break: bool) -> Option<str> {
+priv fn Tidying.between(mut tidying: Tidying, mut cursor: Cursor, first: Kind, second: Token, comment: Trailing) -> Option<str> {
     if closes(second.kind) {
         if first == opener_of(second.kind) { return .None }
         tidying.depth -= 1
         return .Some(tidying.fresh_line())
     }
-    let chosen = tidying.after(mut cursor, first, second, must_break)
-    if cursor.has_break && second.is_comment() { .Some(tidying.fresh_line()) } else { chosen }
+    let chosen = tidying.after(mut cursor, first, second, comment)
+    if cursor.gap.has_break() && second.is_comment() { .Some(tidying.fresh_line()) } else { chosen }
 }
 
-priv fn Tidying.after(mut tidying: Tidying, mut cursor: Cursor, first: Kind, second: Token, must_break: bool) -> Option<str> {
+priv fn Tidying.after(mut tidying: Tidying, mut cursor: Cursor, first: Kind, second: Token, comment: Trailing) -> Option<str> {
     match first {
         .OpenBrace | .OpenBracket => {
             tidying.depth += 1
             .Some(tidying.fresh_line())
         },
         .Comma | .LineComment => .Some(tidying.fresh_line()),
-        .BlockComment => if cursor.has_break { .Some(tidying.fresh_line()) } else { if must_break { .None } else { .Some(SPACE.clone()) } },
-        .Colon => if must_break { .None } else { .Some(SPACE.clone()) },
+        .BlockComment => if cursor.gap.has_break() { .Some(tidying.fresh_line()) } else { if comment is .Line { .. } { .None } else { .Some(SPACE.clone()) } },
+        .Colon => if comment is .Line { .. } { .None } else { .Some(SPACE.clone()) },
         .Null | .True | .False | .Number | .CloseBrace | .CloseBracket => {
-            if second.is_comment() { return if must_break { .None } else { .Some(SPACE.clone()) } }
-            if second.kind != .Comma && second.kind != .End { cursor.is_broken = true }
+            if second.is_comment() { return if comment is .Line { .. } { .None } else { .Some(SPACE.clone()) } }
+            if second.kind != .Comma && second.kind != .End { cursor.gap.reject() }
             .None
         },
         .Unknown => {
-            cursor.is_broken = true
+            cursor.gap.reject()
             .None
         },
-        _ => .None,
+        .Text | .LineBreak | .Blank | .End => .None,
     }
 }
 
@@ -105,18 +100,18 @@ priv fn Tidying.fresh_line(tidying: Tidying) -> str {
 priv fn Tidying.note(mut tidying: Tidying, cursor: Cursor, start: u64, end: u64, text: str) {
     let first = tidying.from + start
     let last = tidying.from + end
-    if cursor.is_broken || first >= tidying.end || last <= tidying.start { return }
+    if !cursor.gap.editable() || first >= tidying.end || last <= tidying.start { return }
     if std.text.from_utf8_lossy(tidying.whole[first..last]) != text { tidying.changes.push(Change { start: first, end: last, text: text.clone() }) }
 }
 
 priv fn Cursor.next(mut cursor: Cursor) -> Token {
-    cursor.has_break = false
+    cursor.gap = .Inline
     loop {
         cursor.token = token_at(cursor.source, cursor.token.end)
-        if cursor.token.kind == .LineBreak { cursor.has_break = true }
+        if cursor.token.kind == .LineBreak { cursor.gap = .NewLine }
         if cursor.token.kind != .LineBreak && cursor.token.kind != .Blank { break }
     }
-    cursor.is_broken = cursor.token.kind == .Unknown || cursor.token.fault != .Clean
+    if cursor.token.kind == .Unknown || cursor.token.fault != .Clean { cursor.gap.reject() }
     cursor.token
 }
 
@@ -147,4 +142,15 @@ priv fn line_end(source: [u8]) -> str {
     while at < source.len() && !is_break(source[at]) { at += 1 }
     if at >= source.len() || source[at] == '\n' { return "\n" }
     if at + 1 < source.len() && source[at + 1] == '\n' { "\r\n" } else { "\r" }
+}
+
+test "the formatter preserves the line of a bad token and resumes at the next gap" {
+    let source = std.bytes.of_str("@\n@ true")
+    let cursor = Cursor { source, token: Token { kind: .End, start: 0, end: 0 }, gap: .Inline }
+    let _ = cursor.next()
+    assert cursor.gap is .BrokenInline
+    let _ = cursor.next()
+    assert cursor.gap is .BrokenLine
+    let _ = cursor.next()
+    assert cursor.gap is .Inline
 }
