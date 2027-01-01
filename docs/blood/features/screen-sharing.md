@@ -12,6 +12,16 @@
 
 Indicate Screen Sharing active, display and viewer, control state and Stop Sharing in menu bar. Validate requesting session before capture, arbitrate ownership, follow attached displays, support virtual display sizing and Retina, cursor and audio streams. Recover stalled capture and relinquish input, sleep assertions and temporary displays on end. No global viewer chord.
 
+### Plan for the Blood app
+
+Keep a small native Swift service on the sharing Mac. Blood owns the session state, the selected display and the per-machine choices. The service owns the macOS permissions, capture, encoding and input. This keeps the existing system permission identity and lets the service release a pressed key or stop sharing even if the Blood window disappears.
+
+1. Extract the host side of `ScreenSharingHostService` and the v2 host link behind a local, versioned interface. Blood asks for the available displays and capabilities, starts a named session, changes its display or control lease, and ends it. Each event carries the session identity. Ignore events for an ended session. Keep the existing authenticated media transport and avoid copying video through the window process.
+2. Before capture, the service validates the requesting session with the existing host proof and ownership checks. Report permission failures to Blood. Keep the native menu bar indicator with the current viewer, display, control state and Stop Sharing. Stopping there ends the session even if Blood is unresponsive.
+3. Reuse ScreenCaptureKit, the v2 tile encoders and the separate cursor and Opus streams. Follow display changes and own virtual displays, Retina sizing and sleep assertions in Swift. Only the current control lease may inject events. Release held input on revocation, switching and loss of the controlling peer.
+4. Keep capture stall detection and restart in Swift. On stop, service disconnect or session replacement, cancel pending capture work, revoke input, stop audio and video, release sleep assertions and remove temporary displays. Report a terminal reason to Blood. A viewer must never retry an intentional stop.
+5. Exercise the bridge with a fake host first. On an authorized test Mac verify refusal before capture, competing viewers, display removal, a capture stall, loss of the Blood process and menu bar stop. Check that the indicator and temporary resources disappear in each terminal case.
+
 ## Storage and service
 
 User defaults `screenSharing.*` per machine remember display, picture size, last connection, view-only, shared clipboard, local screenshots, sound and volume (on/full), HDR and dynamic resolution (off initially). Pane also stores preferred display. Control grants are live.
