@@ -1,14 +1,12 @@
 namespace client.composer
 
-priv const MAX_ROWS: u64 = 5
 priv const ROW: f32 = 29.0
-priv const HELP: f32 = 20.0
 
 fn State.find_suggestions(mut s: State) {
     if !s.editor.focused || s.composing() || !(s.purpose is .Message) { s.suggestions = .Closed; return }
     let .Some(t) = token(s.editor) else { s.suggestions = .Closed; return }
     if s.suggestions is .Dismissed(old) && old == t { return }
-    let rows = match s.picker {
+    let matches = match s.picker {
         .Ready(h) | .Refused(h, _) => t.matches(s.skills, h)
         .Draft(d) => {
             let .Ready { all, selected } = d.catalog else {
@@ -22,29 +20,27 @@ fn State.find_suggestions(mut s: State) {
             return
         }
     }
+    let rows: Vec<Suggestion> = []
+    for row in matches { if row.action is .Configure(_, _) { rows.push(row.clone()) } }
     if s.picker is .Ready(h) && h.goals == .Supported && t.trigger is .Slash && "goal".starts_with(t.query)
         && s.goal is .Known(_) | .Failed(_, _) {
-        let commands: Vec<Suggestion> = [Suggestion { title: "/goal", detail: "Edit the chat goal", action: .Goal }]
-        commands.append_move(move rows)
-        rows = move commands
+        rows.push(Suggestion { title: "/goal", detail: "Toggle goal mode", action: .Goal })
     }
+    for row in matches { if row.action is .Persistent(_, _, _, _) { rows.push(row.clone()) } }
     if s.picker is .Ready(h) && !(s.session is .New) && t.trigger is .Slash && "compact".starts_with(t.query)
         && h.skills is .Some(native) && native.commands is .Some(commands) && commands.contains("compact") {
-        let actions: Vec<Suggestion> = [Suggestion {
+        rows.push(Suggestion {
             title: "/compact", detail: "Summarize the chat to free up context", action: .Compact
-        }]
-        actions.append_move(move rows)
-        rows = move actions
+        })
     }
     if s.location == .IdleMain && s.session is .Existing && s.fork is .Idle && t.trigger is .Slash
         && "fork".starts_with(t.query) && s.picker is .Ready(h) && h.skills is .Some(native)
         && native.commands is .Some(commands) && commands.contains("fork") {
-        let actions: Vec<Suggestion> = [Suggestion {
-            title: "/fork", detail: "Continue in a new chat", action: .Fork
-        }]
-        actions.append_move(move rows)
-        rows = move actions
+        rows.push(Suggestion {
+            title: "/fork", detail: "Continue this chat in a new chat", action: .Fork
+        })
     }
+    for row in move matches { if row.action is .Insert(_) { rows.push(move row) } }
     let index = 0u64
     // A skills reply can insert an exact match before the item under the keyboard.
     if s.suggestions is .Open(old, prior, at) && old == t && at < prior.len() {
@@ -56,6 +52,8 @@ fn State.find_suggestions(mut s: State) {
     s.suggestions = .Open(move t, move rows, index)
 }
 fn State.suggest(mut s: State, move m: SuggestionMsg, a: Availability, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    if m is .Anchor(id) { s.command_card = id; return .None }
+    if m is .List(id) { s.command_list = id; return .None }
     if s.composing() || !(s.suggestions is .Open(_, _, _)) { return .None }
     let .Open(t, rows, at) = std.mem.replace(mut s.suggestions, .Closed) else { return .None }
     if token(s.editor) != .Some(t.clone()) { return .None }
@@ -63,6 +61,7 @@ fn State.suggest(mut s: State, move m: SuggestionMsg, a: Availability, mut cmds:
     if m is .Up | .Down {
         if m is .Up { at = at.saturating_sub(1) }
         else if at + 1 < rows.len() { at += 1 }
+        if !s.command_list.is_none() { cmds.scroll(s.command_list.child("row $at"), .Reveal, false) }
         s.suggestions = .Open(move t, move rows, at)
         return .None
     }
@@ -113,54 +112,18 @@ fn State.menu_height<M>(s: State, p: kit.Palette, mut v: ui.View<M>) -> f32 {
         let look = kit.ComboPanel { prompt: prompt.clone(), max_w: 0.0, max_rows: 6 }
         return kit.combo_panel_size(mut v, menu.options, look, p.metrics).h + 30.0
     }
-    let .Open(_, rows, _) = s.suggestions else { return if s.fork is .Idle { 0.0 } else { ROW + 6.0 } }
-    if rows.is_empty() { return ROW + 6.0 }
-    ROW * std.num.min(rows.len(), MAX_ROWS).to_f32() + HELP + 6.0
+    if s.fork is .Idle { 0.0 } else { ROW + 6.0 }
 }
 fn State.menu_rows(s: State, width: f32, height: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     if s.search is .Open { .. } { s.draw_search(width, height, p, mut v); return }
-    let .Open(_, rows, at) = s.suggestions else {
-        match s.fork {
-            .Idle => {}
-            .Pending | .Waiting(_) => v.text("fork", "Forking chat…", v.style(ui.Style { color: .Some(p.secondary) }))
-            .Failed(why) => {
-                let title = kit.truncate(mut v, why, p.font(.Body), width - 94.0, .Tail)
-                let look = kit.Button { role: .Ghost, w: width, h: ROW, accessibility_label: "Dismiss: $why" }
-                kit.button(mut v, "dismiss", "$title · Dismiss", look, p, .CloseFailure)
-            }
+    match s.fork {
+        .Idle => {}
+        .Pending | .Waiting(_) => v.text("fork", "Forking chat…", v.style(ui.Style { color: .Some(p.secondary) }))
+        .Failed(why) => {
+            let title = kit.truncate(mut v, why, p.font(.Body), width - 94.0, .Tail)
+            let look = kit.Button { role: .Ghost, w: width, h: ROW, accessibility_label: "Dismiss: $why" }
+            kit.button(mut v, "dismiss", "$title · Dismiss", look, p, .CloseFailure)
         }
-        return
-    }
-    v.key_first(.Escape, ui.Mods {}, .Suggest(.Dismiss))
-    if rows.is_empty() {
-        let label = match s.skills {
-            .Loaded(_) => "No matches · Esc to dismiss"
-            .Unknown | .Fetching(_) => "Loading skills…"
-            .Failed(why) => why.clone()
-        }
-        v.text("notice", label, v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Body) }))
-        return
-    }
-    v.key_first(.Up, ui.Mods {}, .Suggest(.Up))
-    v.key_first(.Down, ui.Mods {}, .Suggest(.Down))
-    v.key_first(.Enter, ui.Mods {}, .Suggest(.Accept))
-    v.key_first(.Tab, ui.Mods {}, .Suggest(.Accept))
-    let first = (at + 1).saturating_sub(MAX_ROWS)
-    v.col("suggestions", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        for i in first..std.num.min(rows.len(), first + MAX_ROWS) {
-            let row = rows[i]
-            let name = if row.detail.is_empty() { row.title.clone() } else { "${row.title}   ${row.detail}" }
-            let title = kit.truncate(mut v, name, p.font(.Body), width - 18.0, .Tail)
-            let button = kit.Button {
-                role: if i == at { .Plain } else { .Ghost }, w: width, h: ROW, accessibility_label: name
-            }
-            kit.button(mut v, "row $i ${row.title}", title, button, p, .Suggest(.Select(i, row.title.clone())))
-        }
-        let hint = rows[at].hint()
-        let font = p.font(.Caption)
-        let short = kit.truncate(mut v, hint, font, std.num.max(0.0, width - 8.0), .Tail)
-        v.text_box("hint", short, .Fill, .Fixed(HELP), v.style(ui.Style { color: .Some(p.secondary), font }))
-        v.describe_help(hint, hint)
     }
 }
 

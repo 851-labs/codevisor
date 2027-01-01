@@ -1,0 +1,115 @@
+/// Like the card, the command list is glass. It floats over the conversation so the insertion point never moves.
+namespace client.composer
+
+priv const CMD_ROW: f32 = 28.0
+priv const CMD_INSET: f32 = 6.0
+priv const CMD_GAP: f32 = 2.0
+priv const CMD_ABOVE: f32 = 8.0
+
+fn command_keys(has_rows: bool, mut v: ui.View<Msg>) {
+    v.key_first(.Escape, ui.Mods {}, .Suggest(.Dismiss))
+    if !has_rows { return }
+    v.key_first(.Up, ui.Mods {}, .Suggest(.Up))
+    v.key_first(.Down, ui.Mods {}, .Suggest(.Down))
+    v.key_first(.Enter, ui.Mods {}, .Suggest(.Accept))
+    v.key_first(.Tab, ui.Mods {}, .Suggest(.Accept))
+}
+
+fn State.draw_commands(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Open(t, rows, at) = s.suggestions else { return }
+    let place = v.place_of(s.command_card) ?? return
+    if !place.is_seen() { return }
+    let r = place.rect
+    let content = 2.0 * CMD_INSET + std.num.max(1, rows.len()).to_f32() * (CMD_ROW + CMD_GAP) - CMD_GAP
+    let room = r.y - CMD_ABOVE - 8.0
+    let below = v.height() - r.bottom() - CMD_ABOVE - 8.0
+    let under = room < content.min(220.0) && below > room
+    let h = std.num.min(content.min(220.0), if under { below } else { room })
+    if h < CMD_ROW { return }
+    let y = if under { r.bottom() + CMD_ABOVE } else { r.y - CMD_ABOVE - h }
+    let radius = p.clamped_radius(25.0)
+    let style = ui.Style { overlay: true, fade_enter: !p.reduce_motion }
+    kit.place_styled(mut v, "commands", ui.Rect.new(r.x, y, r.w, h), style) { mut v =>
+        let box = ui.Box { w: .Fill, h: .Fill }
+        v.glass_box("surface", p.glass(radius), box) { mut v =>
+            if rows.is_empty() {
+                let text = match s.skills {
+                    .Loaded(_) => "No matches"
+                    .Unknown | .Fetching(_) => "Loading skills…"
+                    .Failed(why) => why.clone()
+                }
+                kit.place_text(mut v, "notice", text, ui.Rect.new(16.0, 10.0, r.w - 32.0, 18.0), p.font(.Body), p.secondary)
+                return
+            }
+            let clip = v.style(ui.Style { clip_children: true, radius })
+            v.stack("clip", ui.Box { style: clip, ..box }) { mut v =>
+                kit.scroll.area(mut v, "matches ${t.query}", p, box, kit.scroll.ScrollAreaStyle {}) { mut v =>
+                    let list = ui.Box { w: .Fill, h: .Fixed(content), pad: ui.Insets.all(CMD_INSET), gap: CMD_GAP }
+                    v.col("items", list) { mut v =>
+                        if s.command_list != v.scope_id() { v.tell_first(.Suggest(.List(v.scope_id()))) }
+                        for i in 0..rows.len() {
+                            rows[i].draw_row(i, i == at, r.w - 2.0 * CMD_INSET, radius, p, mut v)
+                        }
+                    }
+                }
+            }
+        }
+        v.describe_name("Commands and skills")
+        v.keep_focus()
+    }
+    v.pin_to(s.command_card, place)
+}
+
+fn Suggestion.origin(row: Suggestion) -> str {
+    let .Some(source) = row.source else { return "" }
+    match source {
+        .Builtin => "Built-in"
+        .Project => "Project"
+        .User => "Personal"
+        .Plugin => "Plugin"
+        .Codevisor => "Codevisor"
+        .Unrecognized(value) => value.clone()
+    }
+}
+
+priv fn Suggestion.draw_row(
+    row: Suggestion, i: u64, chosen: bool, w: f32, radius: f32, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let style = ui.Style {
+        radius: std.num.max(0.0, radius - CMD_INSET), bg: if chosen { .Some(p.accent) } else { .None }
+        hover_bg: .Some(if chosen { p.accent } else { p.fill }), pressed_bg: .Some(p.accent)
+    }
+    v.stack("row $i", ui.Box { w: .Fill, h: .Fixed(CMD_ROW), style: v.style(style) }) { mut v =>
+        let source = row.origin()
+        let parts = [row.title.clone(), row.detail.clone(), source.clone()]
+        let label = std.text.join([s.clone() for s in parts if !s.is_empty()], ", ")
+        kit.hit_area(mut v, label, kit.ControlState {}, .Suggest(.Select(i, row.title.clone())))
+        v.skip_tab()
+        v.keep_focus()
+        v.describe_help(label, row.hint())
+        if chosen { v.describe(ui.SELECTED, "") }
+        let font = p.font(.Body)
+        let medium = p.font_with_face(.Body, ui.FACE_MEDIUM)
+        let bright = chosen || v.is_pressed(kit.hit_id(v.scope_id()))
+        let title = kit.truncate(mut v, row.title, medium, std.num.max(0.0, w - 20.0), .Tail)
+        let x = 20.0 + std.f32.ceil(v.measure_text(title, medium))
+        let right = w - 10.0
+        let y = (CMD_ROW - p.line_height(.Body)) / 2.0
+        let name = ui.Rect.new(10.0, y, w - 20.0, CMD_ROW)
+        kit.place_decorative_text(mut v, "title", title, name, medium, if bright { p.on_accent } else { p.label })
+        if !source.is_empty() {
+            let width = std.f32.ceil(v.measure_text(source, font))
+            if right - width >= x {
+                let color = if bright { p.on_accent.scale_alpha(0.7) } else { p.tertiary }
+                let rect = ui.Rect.new(right - width, y, width, CMD_ROW)
+                kit.place_decorative_text(mut v, "source", source, rect, font, color)
+                right -= width + 10.0
+            }
+        }
+        if right > x {
+            let copy = kit.truncate(mut v, row.detail, font, right - x, .Tail)
+            let color = if bright { p.on_accent.scale_alpha(0.85) } else { p.secondary }
+            kit.place_decorative_text(mut v, "detail", copy, ui.Rect.new(x, y, right - x, CMD_ROW), font, color)
+        }
+    }
+}
