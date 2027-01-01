@@ -35,7 +35,9 @@ fn State.card(
         if at is .Some(_) || tree.docked_count() <= 1 || !tree.panes().contains(pane) { return }
         let size = s.tabs[i].panes.dimensions()
         if size.w > 0.0 && (size.w < 304.0 || size.h < 204.0) { return }
-        let frame = Frame.Initial(s.cards.len())
+        let level = 0u64
+        for other in s.cards { if other.tab == id && !(other.frame is .Window(_, _)) { level += 1 } }
+        let frame = Frame.Initial(level)
         if a is .Window {
             if s.tabs[i].hosted() { return }
             let key = s.window_key(i, pane) ?? return
@@ -143,9 +145,8 @@ fn Frame.drag(mut f: Frame, handle: Handle, size: ui.Size, event: ui.DragEvent) 
 
 fn State.draw_cards(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     for c in s.cards {
-        if c.frame is .Window(_, _) { continue }
-        let i = s.index_of(c.tab) ?? continue
-        let tab = s.tabs[i]
+        if c.frame is .Window(_, _) || c.tab != s.selected_id() { continue }
+        let tab = s.tabs[s.selected]
         let leaf = tab.leaves[tab.leaves.find_index({ l => l.pane == c.pane }) ?? continue]
         let r = clamp_frame(c.frame.rect(size), size)
         let radius = p.clamped_radius(12.0)
@@ -157,28 +158,12 @@ fn State.draw_cards(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.P
             // The opaque pane clips its contents. The glass behind it draws its rim outside that clip.
             v.glass("frame", p.glass(radius), .Fill, .Fill)
             v.col("body", ui.Box { w: .Fill, h: .Fill, style: v.style(style) }) { mut v =>
-                kit.dock.header(mut v, p) { mut v =>
-                    let look = ui.Style { font: p.font(.Body), color: .Some(p.label) }
-                    v.text_box("title", leaf.title, .Fill, .Fixed(p.line_height(.Body)), v.style(look))
-                    c.grip(.Move, size, mut v)
-                    let button = kit.IconButton { side: 22.0, symbol_size: 12.0, role: .Ghost }
-                    kit.icon_button(
-                        mut v, "dock", "Return to Workspace", client.icons.Icon.ReturnPane.symbol(), button, p,
-                        .Card(c.tab.clone(), c.pane, .Return)
-                    )
-                    let close = kit.IconButton {
-                        state: kit.ControlState { is_enabled: !leaf.is_main(s.main_chat) }, ..button
-                    }
-                    kit.icon_button(
-                        mut v, "close", "Close Pane", client.icons.Icon.Dismiss.symbol(), close, p,
-                        .ClosePane(c.tab.clone(), c.pane)
-                    )
-                }
+                c.header(leaf, size, r.w, p, mut v)
                 v.stack("content", ui.Box { h: .Fill }) { mut v =>
                     v.scope("part", { (move m: client.contents.Msg) -> Msg => .Content {
                         tab: c.tab.clone(), pane: c.pane, msg: move m
                     } }) { mut v =>
-                        let body = ui.Size { w: r.w, h: std.num.max(1.0, r.h - kit.dock.HEADER_HEIGHT) }
+                        let body = ui.Size { w: r.w, h: std.num.max(1.0, r.h - CARD_BAR) }
                         leaf.content.draw(leaf.title, keys, body, p, mut v)
                     }
                 }
@@ -189,7 +174,7 @@ fn State.draw_cards(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.P
             v.focus_region(at)
             if tab.panes.focused() != c.pane {
                 if v.focus_within(at) { v.tell(.Card(c.tab.clone(), c.pane, .Raise)) }
-            } else if i == s.selected { v.main_stop() }
+            } else { v.main_stop() }
             v.on_input { move e =>
                 if e.kind is .Down { button: .Left, .. } { return .Send(.Card(c.tab.clone(), c.pane, .Raise)) }
                 .Pass
@@ -234,4 +219,37 @@ priv fn Card.grip(c: Card, handle: Handle, size: ui.Size, mut v: ui.View<Msg>) {
     for (key, dx, dy) in steps {
         v.on_key(key, ui.Mods {}, .Card(c.tab.clone(), c.pane, .Step(handle, size, dx, dy)))
     }
+}
+
+priv const CARD_BAR: f32 = 40.0
+
+priv fn Card.header(c: Card, leaf: Leaf, size: ui.Size, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let pad = ui.Insets { left: 12.0, right: 6.0 }
+    let box = ui.Box { w: .Fill, h: .Fixed(CARD_BAR - 0.5), gap: 6.0, align: .Center, pad }
+    v.row("header", box) { mut v =>
+        let font = ui.Font.sized(11.5, p.metrics.type.face(ui.FACE_MEDIUM))
+        let title = kit.truncate(mut v, leaf.title, font, std.num.max(0.0, width - 94.0), .Tail)
+        v.row("move", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+            v.text_box("title", title, .Fill, .Hug, v.style(ui.Style { font, color: .Some(p.label) }))
+        }
+        c.grip(.Move, size, mut v)
+        let button = kit.IconButton { side: 28.0, role: .Ghost, symbol_weight: ui.SYMBOL_SEMIBOLD }
+        let group = ui.Box { w: .Fixed(32.0), h: .Fixed(28.0) }
+        let glass = p.glass(p.capsule_radius(28.0))
+        v.glass_box("actions", glass, group) { mut v =>
+            v.row("cell", ui.Box { justify: .Center }) { mut v =>
+                let options = kit.IconButton { symbol_size: 13.0, opens_menu: true, ..button }
+                kit.icon_button(mut v, "menu", "Floating pane actions", .Ellipsis, options, p,
+                    .PaneMenu(c.tab.clone(), c.pane))
+            }
+        }
+        v.glass_box("close", glass, group) { mut v =>
+            v.row("cell", ui.Box { justify: .Center }) { mut v =>
+                let options = kit.IconButton { symbol_size: 12.0, ..button }
+                kit.icon_button(mut v, "dismiss", "Close ${leaf.title}", client.icons.Icon.Dismiss.symbol(), options, p,
+                    .ClosePane(c.tab.clone(), c.pane))
+            }
+        }
+    }
+    v.rect("under", ui.Box { h: .Fixed(0.5), style: v.style(ui.Style { bg: .Some(p.separator) }) })
 }

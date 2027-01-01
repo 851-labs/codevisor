@@ -102,6 +102,8 @@ pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | 
     pub parent: Parent = .Root
     pub created: str = ""
     /// Session timing, in milliseconds since the epoch. Attention determines whether to show it.
+    /// Limit an explicit read to the last update the person saw when opening the pane menu.
+    pub attention_sequence: i64 = 0
     pub working_since_ms: Option<i64> = .None
     pub id: TabId, pub title: str, pub content: TabContent, pub resource: Option<str> = .None
 }
@@ -184,7 +186,7 @@ test "a workspace shows the most urgent of its chats" {
 }
 
 @derive(Eq, Show) pub enum Edit {
-    Rename(str), Unread(ChatId), Archive, Restore
+    Rename(str), Unread(ChatId), MarkRead(ChatId, i64), Archive, Restore
     Order { position: str, revision: Option<i64> }
 }
 @derive(Eq, Show) pub struct WorkspaceChange {

@@ -197,3 +197,29 @@ test "all four split and focus commands follow the title and restore typing to t
         assert d.page.state.title() == "Chart token spend per model" && d.focused_name().starts_with("Message")
     }
 }
+
+test "a floating card belongs to its tab and returns to its slot without allowing another split" {
+    let d = open_window(1540.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    press(mut d, .SplitRight)
+    rest(mut d)
+    let id = client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }
+    d.send_msg(.Page(id, .FloatFocused))
+    rest(mut d)
+    assert d.shows("Floating pane actions") && d.shows("Move Floating Pane")
+    assert d.focused_name().starts_with("Search new tab options")
+    press(mut d, .NextTab)
+    rest(mut d)
+    assert !d.shows("Floating pane actions") && !d.shows("Move Floating Pane")
+    press(mut d, .PreviousTab)
+    rest(mut d)
+    assert d.shows("Floating pane actions")
+    let i = d.page.state.page_index() ?? return assert false
+    assert !d.page.state.pages[i].allows(.SplitRight)
+    let page = d.page.state.pages[i]
+    let tab = page.selected_id().to_owned()
+    d.send_msg(.Page(page.id().to_owned(), .Card(tab, kit.dock.PaneId { n: 2 }, .Return)))
+    rest(mut d)
+    assert d.shows("Resize columns") && !d.shows("Move Floating Pane")
+    assert d.focused_name().starts_with("Search new tab options")
+}
