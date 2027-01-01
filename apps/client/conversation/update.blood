@@ -34,7 +34,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.transcript.highlight = .None
         }
         .Find(m) => s.on_find(move m, mut cmds)
-        .InitialSelection(selection) => s.initial_selection(selection)
+        .FromDraft(selection) => {
+            if move selection is .Some(choice) { s.initial_selection(choice) }
+            let field = s.composer.surface_id()
+            if field.is_none() { s.draft_focus = .AwaitingField } else { cmds.focus(field) }
+        }
         .Reading(line, id) => s.reading(line, id)
         .LoadingImage(file, id) => s.loading_image(file, id)
         .Image(event) => s.image_arrived(move event, now)
@@ -73,6 +77,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.advance_plan()
         }
         .Composer(m) => {
+            if s.draft_focus is .AwaitingField && m is .Mounted { field } {
+                s.draft_focus = .Idle
+                cmds.focus(field)
+            }
             let availability = s.availability()
             let out = cmds.scope({ (move m: client.composer.Msg) -> Msg => .Composer(move m) }) { mut c =>
                 s.composer.on(move m, availability, mut c)

@@ -140,8 +140,8 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                     .Some(.Open(space, chat, choice)) => {
                         s.panes.reveal_page(now)
                         s.open(space, now)
-                        if s.page_index() is .Some(i) && move choice is .Some(selected) {
-                            let next = client.contents.Msg.Chat(.InitialSelection(move selected))
+                        if s.page_index() is .Some(i) {
+                            let next = client.contents.Msg.Chat(.FromDraft(move choice))
                             if move s.pages[i].chat_message(chat, move next) is .Some(m) {
                                 s.handle(.Page(move space, move m), mut cmds)
                             }

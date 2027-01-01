@@ -1,8 +1,12 @@
 /// A chat as it is open in a pane. What was said comes from `client.chats.Chats`, and what is typed is here.
 namespace client.conversation
 
+/// Only the composer that takes over from New Chat should claim the keyboard on mount.
+enum DraftFocus { Idle, AwaitingField }
+
 pub struct State {
     priv install: client.chats.Installation = .Unknown
+    priv draft_focus: DraftFocus = .Idle
     priv questions: client.questions.State = client.questions.State.new()
     priv find: kit.FindState = kit.FindState.new()
     priv search: Search = .Closed
@@ -54,7 +58,7 @@ pub enum Msg {
     Locating(core.RequestId), LoadSource, DismissSource, SourceTimeout(u64), ClearOriginal(u64)
     RetryFiles(str), DiscardFiles(str)
     ShowFind, FindTimeout(u64), Find(kit.FindMsg), Field(ui.Id), Searching(core.RequestId), Found(client.find.Answer)
-    InitialSelection(client.models.Selection)
+    FromDraft(Option<client.models.Selection>)
     LoadingImage(str, core.RequestId), Image(client.media.Event)
     Reading(transcript.RowId, core.RequestId), Body(client.chats.BodyEvent)
     BrowserStarted(core.RequestId), BrowserAnswer(client.links.Answer), RetryLink, DismissLink
