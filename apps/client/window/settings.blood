@@ -113,7 +113,14 @@ fn State.learn(mut s: State, move what: Learned, now: u64) {
             s.chosen.sandboxes.learn(move update)
         }
         .Skill(update) => s.chosen.skills.learn(move update)
-        .Device(u) => s.chosen.device.on(move u)
+        .Device(u) => {
+            if s.chosen.device.removed_sound(u) is .Some(path) {
+                for setting in [client.preferences.Setting.FinishedSound, client.preferences.Setting.QuestionSound] {
+                    if s.chosen.preferences.text(setting) == path { s.choose(setting, setting.default_value()) }
+                }
+            }
+            s.chosen.device.on(move u)
+        }
         .Preference(u) => {
             let before = [s.chosen.preferences.text(one) for one in APPLIED_HERE]
             s.chosen.preferences.on(move u)

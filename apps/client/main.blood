@@ -86,7 +86,14 @@ pub fn main() -> u8 {
                     let controls_workspace = a.window.controls_workspace()
                     workers.run_while(folders, controls_workspace) {
                         while r.next(mut a, windows, draw_window, on, {
-                            (mut a, _id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(mut sh, mut w, t)
+                            (mut a, _id, mut sh, mut w, move t) -> (bool, u64) => {
+                                let key = sh.panel_has_key_focus()
+                                if key && a.activation is .Away && std.os.target_os() == MAC_OS {
+                                    workers.audio.send_latest(.Refresh, { job => job is .Refresh })
+                                }
+                                a.activation = if key { .Active } else { .Away }
+                                a.run_turn(mut sh, mut w, t)
+                            }
                         }, { (mut a, app, mut w) -> u64 =>
                             a.output.close()
                             dev_tools.tools.run_without_window(mut a.window.tools, app, mut w)
@@ -106,7 +113,9 @@ pub fn main() -> u8 {
 }
 
 /// The window, and the pictures of it that are still to take.
+enum Activation { Active, Away }
 struct App {
+    activation: Activation = .Active
     streams: simulators.Streams = simulators.Streams.new()
     output: playback.Output = playback.Output.new()
     transition: Transition = .Idle

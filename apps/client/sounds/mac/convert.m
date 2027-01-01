@@ -64,3 +64,18 @@ uint64_t cv_sound_permission(uint64_t action) {
         return value;
     }
 }
+
+void cv_sound_removed(const uint8_t *input, uint64_t n) {
+    @autoreleasepool {
+        NSString *path = [[NSString alloc] initWithBytes:input length:n encoding:NSUTF8StringEncoding];
+        NSString *base = path.lastPathComponent.stringByDeletingPathExtension;
+        if (!base.length) return;
+        base = [base stringByReplacingOccurrencesOfString:@"[^A-Za-z0-9_-]" withString:@"-"
+                                                  options:NSRegularExpressionSearch range:NSMakeRange(0, base.length)];
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSURL *library = [fm URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject;
+        NSURL *folder = [library URLByAppendingPathComponent:@"Sounds" isDirectory:YES];
+        if (folder) [fm removeItemAtURL:[folder URLByAppendingPathComponent:
+            [NSString stringWithFormat:@"Codevisor-%@.caf", base]] error:nil];
+    }
+}

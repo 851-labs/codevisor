@@ -4,6 +4,7 @@ pub enum Job { Task(core.RequestId, client.device.Task), Refresh, Flush(u64) }
 pub shareable extern service Audio {
     fn convert(source: [u8], destination: [u8]) -> u64 = "cv_sound_convert"
     fn permission(action: u64) -> u64 = "cv_sound_permission"
+    fn removed(path: [u8]) = "cv_sound_removed"
 }
 
 priv fn stem(path: str) -> str {
@@ -61,6 +62,7 @@ priv fn perform(folder: str, task: client.device.Task) -> client.device.Answer n
         .RemoveSound(path) => {
             if !catalog(folder, true).any({ s => s.path == path }) { return .Failed("Sound not found.") }
             std.sys.Fs.remove(path) catch { _ => return .Failed("Couldn’t remove the sound.") }
+            Audio.removed(std.bytes.of_str(path))
             .Done
         }
         .Ask(.Notifications) => {

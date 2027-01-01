@@ -52,3 +52,4 @@ done:
     return result;
 }
 uint64_t cv_sound_permission(uint64_t action) { (void)action; return 4; }
+void cv_sound_removed(const uint8_t *path, uint64_t n) { (void)path; (void)n; }

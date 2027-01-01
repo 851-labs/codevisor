@@ -26,7 +26,11 @@ pub layer Live: client.notifications.Desktop needs { ui.WindowHost } {
     }
     fn test_banner(id: u64) -> client.notifications.Trial {
         desk.with { mut d =>
-            if d.trial is .Some(previous) && previous.0 == id { return previous.1.clone() }
+            if d.trial is .Some(previous) && previous.0 == id {
+                let host = d.host
+                d.poll(host)
+                if d.trial is .Some(current) { return current.1.clone() }
+            }
             let host = d.host
             d.trial = .Some((id, .Pending))
             d.send(host, .Test(client.notifications.Content {
@@ -99,6 +103,10 @@ priv fn Desk.send(mut d: Desk, host: u64, request: client.notifications.Request)
     }
 }
 priv fn Desk.receive(mut d: Desk, host: u64) -> Vec<client.notifications.Event> needs { ui.WindowHost } {
+    d.poll(host)
+    std.mem.take(mut d.events)
+}
+priv fn Desk.poll(mut d: Desk, host: u64) needs { ui.WindowHost } {
     if !d.tickets.is_empty() {
         for kind in [SENT, OPENED, CLOSED, FAILED] {
             while true {
@@ -122,5 +130,4 @@ priv fn Desk.receive(mut d: Desk, host: u64) -> Vec<client.notifications.Event> 
             }
         }
     }
-    std.mem.take(mut d.events)
 }

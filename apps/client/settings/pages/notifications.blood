@@ -64,7 +64,6 @@ priv fn sound_choice(
         let section = if s.is_own { "Your Sounds" } else { "System" }
         options.push(client.settings.rows.Choice { section, ..client.settings.rows.Choice.new(s.path, s.name) })
     }
-    // One that was removed stays chosen until another is, and doesn't play.
     if !options.any({ o => o.id == now }) { options.push(.new(now, sound_name(now))) }
     let control: client.settings.rows.Control<Msg> = .Choice {
         options: move options, selected: now, msg: .Choose(setting), more: [.new("Add Sound…", .AskForSound)]
@@ -73,7 +72,7 @@ priv fn sound_choice(
 }
 /// "Glass" of "/System/Library/Sounds/Glass.aiff".
 priv fn sound_name(path: str) -> str {
-    let parts = std.text.split(path, "/")
+    let parts = std.text.split(path.replace("\\", "/"), "/")
     let file: view str = parts[parts.len() - 1]
     let end = std.text.rfind(file, ".") ?? file.len()
     file[0..end].clone()
@@ -90,6 +89,11 @@ priv fn own_sounds(k: Known) -> client.settings.rows.Section<Msg> {
             row("sound ${s.path}", s.name, .Buttons { status: .Quiet, buttons: move buttons })
                 .in_state(k.task_state(.RemoveSound(s.path.clone())))
         )
+    }
+    for task in k.device.imports() {
+        let .AddSound(path) = task else { continue }
+        rows.push(row("import $path", sound_name(path), .Buttons { status: .Quiet, buttons: [] })
+            .in_state(k.task_state(task)))
     }
     if rows.is_empty() { rows.push(.value("no-sounds", "No sounds of your own yet", "")) }
     section("Your Sounds", move rows).noted("A sound can be up to five seconds long.").with_buttons(
