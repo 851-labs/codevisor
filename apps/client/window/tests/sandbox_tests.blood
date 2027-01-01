@@ -88,3 +88,48 @@ test "the New Bot machine menu creates one sandbox on the selected profile" {
         assert d.shows("Pebble, No messages yet")
     }
 }
+
+test "a saved sandbox profile is a child page with its own name and returns to the list" {
+    let d = open_window(900.0, client.samples.snapshot())
+    provide { client.samples.Everything } {
+        d.send_msg(.OpenSettings(client.settings.places.Link { place: .Sandboxes }))
+        settle_setup(mut d)
+        assert d.shows("Linux") && d.shows("Add Profile…")
+        d.click("Linux")
+        settle_setup(mut d)
+        assert title(d) == "Linux" && d.shows("Profile name") && d.shows("Image") && d.shows("Size")
+        d.key(.Escape)
+        settle_setup(mut d)
+        assert title(d) == "Sandboxes" && d.shows("Add Profile…")
+        d.click("Edit…")
+        settle_setup(mut d)
+        assert d.shows("Integrations") && d.shows("Provider settings")
+    }
+}
+
+test "the sandbox sheets cancel without saving and submit the active profile field" {
+    let d = open_window(900.0, client.samples.snapshot())
+    provide { client.samples.Everything } {
+        d.send_msg(.OpenSettings(client.settings.places.Link { place: .Sandboxes }))
+        settle_setup(mut d)
+        d.click("Add Provider…")
+        settle_setup(mut d)
+        assert d.shows("Choose a Sandbox Vendor")
+        d.key(.Escape)
+        settle_setup(mut d)
+        assert d.shows("Add Profile…") && !d.shows("Choose a Sandbox Vendor")
+        d.click("Add Profile…")
+        settle_setup(mut d)
+        assert d.shows("New Profile") && d.focused_name().starts_with("Profile name")
+        d.type_text("Discarded")
+        d.click("Cancel")
+        settle_setup(mut d)
+        assert !d.shows("Discarded") && d.shows("Add Profile…")
+        d.click("Add Profile…")
+        settle_setup(mut d)
+        d.type_text("Build Linux")
+        d.click("Add Profile")
+        settle_setup(mut d)
+        assert d.shows("Build Linux") && !d.shows("New Profile")
+    }
+}

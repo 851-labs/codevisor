@@ -15,9 +15,24 @@ fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
     if s.change is .Initial | .Waiting(_, .Load, _) { return client.settings.rows.Page { body: .Loading("Loading sandboxes…") } }
     let page = match s.screen {
         .Overview => s.overview()
+        .Manage(id) => s.manage(id)
+        .Backups => {
+            let groups: Vec<client.settings.rows.Section<Msg>> = []
+            s.activity(mut groups)
+            let end = section("", [])
+            if s.account.backups.is_empty() {
+                end.rows.push(client.settings.rows.Row.value("empty", "No chat backups yet", ""))
+            }
+            end.buttons = [sandbox_button("Done", .Cancel)]
+            groups.push(move end)
+            page_of(move groups)
+        }
         .Confirm(removal) => s.confirmation(removal)
-        .Vendor => {
-            let group = section("Choose a provider", [
+        .Vendor => page_of([section("", [
+            client.settings.rows.Row.open("orchard", "Orchard", .Quiet, Msg.Sandbox(.Hosts)).with_icon(.Sandbox)
+        ])])
+        .Hosts => {
+            let group = section("Choose a host", [
                 sandbox_row("orchard", "Orchard Cloud", [sandbox_button("Choose", .Vendor(.Cloud))])
                     .about("Linux machines with an optional GPU. This provider is simulated.")
             ])
@@ -52,7 +67,12 @@ fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
         }
         .Profile(id, profile) => {
             let mac = s.account.providers.any({ p => p.id == id && p.host is .Mac(_) })
-            profile_form(profile, mac)
+            profile_form(id, profile, mac)
+        }
+        .Create(id, profile) => {
+            let p = s.account.providers.find({ p => p.id == id })
+            let title = if p is .Some(one) { one.name.clone() } else { "Provider unavailable" }
+            page_of([profile_fields(title, profile, .Create)])
         }
         .Environment(env) => environment_form(env)
         .Plugin(_, p) => plugin_form(p)
@@ -71,6 +91,9 @@ fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
             page_of([move group])
         }
     }
+    s.with_status(move page)
+}
+fn Sandboxes.with_status(s: Sandboxes, move page: client.settings.rows.Page<Msg>) -> client.settings.rows.Page<Msg> {
     match s.change {
         .Invalid(reason) => page.notices.push(client.settings.rows.Notice {
             id: "invalid", kind: .Warning, title: reason.clone()
@@ -97,7 +120,7 @@ fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
     }
     page
 }
-priv fn Sandboxes.overview(s: Sandboxes) -> client.settings.rows.Page<Msg> {
+pub fn Sandboxes.overview(s: Sandboxes) -> client.settings.rows.Page<Msg> {
     if s.account.access is .Disabled {
         return client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
             icon: .Sandbox, title: "Enable sandboxes?"
@@ -105,28 +128,62 @@ priv fn Sandboxes.overview(s: Sandboxes) -> client.settings.rows.Page<Msg> {
             button: .Some(sandbox_button("Enable Sandboxes", .Consent))
         }) }
     }
-    let groups: Vec<client.settings.rows.Section<Msg>> = []
-    let first = section("Providers", [])
-    first.note = "Orchard is simulated. No machines are rented and no accounts are changed."
-    for p in s.account.providers {
-        first.rows.push(sandbox_row("provider-${p.id}", p.name, [
-            sandbox_button("Edit", .Provider(p.id.clone())), sandbox_button("Delete…", .Ask(.Provider(p.id.clone())))
-        ]).with_icon(.Sandbox))
+    if s.account.providers.is_empty() && s.account.backups.is_empty() && s.account.instances.is_empty() {
+        return client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
+            icon: .Sandbox, title: "No Sandbox Providers", text: "Add a provider to run chats in a sandbox."
+            button: .Some(sandbox_button("Add Provider…", .New))
+        }) }
     }
-    if first.rows.is_empty() { first.rows.push(client.settings.rows.Row.value("none", "No providers yet", "")) }
-    first.buttons = [sandbox_button("Add Provider…", .New), sandbox_button("Integrations…", .Integrations)]
-    groups.push(move first)
+    let groups: Vec<client.settings.rows.Section<Msg>> = []
     for p in s.account.providers {
-        let group = section("${p.name} Profiles", [])
+        let group = section(p.name, [])
         for f in p.profiles {
-            group.rows.push(sandbox_row("profile-${f.id}", f.name, [
-                sandbox_button("Edit", .Profile(p.id.clone(), f.id.clone()))
-                sandbox_button("Delete…", .Ask(.Profile(p.id.clone(), f.id.clone())))
-            ]).about(f.size.cost()))
+            group.rows.push(client.settings.rows.Row.open("profile-${f.id}", f.name, .Quiet,
+                Msg.Go(client.settings.places.Link { place: .SandboxProfile(f.id.clone()) }))
+                .found_by("profile machine size ${f.size.cost()}"))
         }
-        group.buttons = [sandbox_button("Add Profile…", .AddProfile(p.id.clone()))]
+        if group.rows.is_empty() {
+            group.rows.push(client.settings.rows.Row.value("empty-${p.id}", "No profiles yet", ""))
+        }
+        let remove = sandbox_button("Delete…", .Ask(.Provider(p.id.clone())))
+        remove.kind = .Destructive
+        group.buttons = [
+            move remove, sandbox_button("Edit…", .Manage(p.id.clone()))
+            sandbox_button("Add Profile…", .AddProfile(p.id.clone()))
+        ]
         groups.push(move group)
     }
+    if groups.is_empty() {
+        let add = section("", [])
+        add.rows.push(client.settings.rows.Row.value("none", "No providers yet", ""))
+        add.buttons.push(sandbox_button("Integrations…", .Integrations))
+        groups.push(move add)
+        s.activity(mut groups)
+    }
+    page_of(move groups)
+}
+priv fn Sandboxes.manage(s: Sandboxes, id: str) -> client.settings.rows.Page<Msg> {
+    let groups: Vec<client.settings.rows.Section<Msg>> = []
+    for p in s.account.providers {
+        if p.id != id { continue }
+        let group = section(p.name, [
+            client.settings.rows.Row.open("provider-$id", "Provider settings", .Quiet, Msg.Sandbox(.Provider(id.clone())))
+            client.settings.rows.Row.open("integrations", "Integrations", .Quiet, Msg.Sandbox(.Integrations))
+        ])
+        group.note = "Orchard is simulated. No machines are rented and no accounts are changed."
+        group.buttons = [sandbox_button("Done", .Cancel)]
+        groups.push(move group)
+        let options = section("Profile options", [])
+        for f in p.profiles {
+            options.rows.push(client.settings.rows.Row.open("options-${f.id}", f.name, .Quiet,
+                Msg.Sandbox(.Profile(p.id.clone(), f.id.clone()))).about(f.size.cost()))
+        }
+        if !options.rows.is_empty() { groups.push(move options) }
+    }
+    s.activity(mut groups)
+    page_of(move groups)
+}
+fn Sandboxes.activity(s: Sandboxes, mut groups: Vec<client.settings.rows.Section<Msg>>) {
     let running = section("Sandboxes", [])
     for box in s.account.instances {
         let buttons: Vec<client.settings.rows.Button<Msg>> = []
@@ -164,7 +221,6 @@ priv fn Sandboxes.overview(s: Sandboxes) -> client.settings.rows.Page<Msg> {
         saved.rows.push(sandbox_row("backup-${b.id}", b.workspace, move buttons).about(about))
     }
     if !saved.rows.is_empty() { groups.push(move saved) }
-    page_of(move groups)
 }
 priv fn version_text(version: client.sandboxes.Version) -> str {
     match version {

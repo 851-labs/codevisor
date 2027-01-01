@@ -28,6 +28,7 @@ pub fn State.on(
                 if move done is .Some(.Sent(msg, given)) { return s.run(move msg, given, mut cmds) }
             }
         }
+        .SandboxSheet(m) => return s.on_sheet(m, mut cmds)
         .Form(m) => {
             // A click can submit the page before the focused field sends its blur message.
             if m is .Send(.Skill(.Save), _) | .Send(.Plugin(.Submit), _) | .Send(.Sandbox(.Save), _) {
@@ -83,7 +84,7 @@ priv fn State.run(
     [Out.Page(move one) for one in move all]
 }
 /// What is typed there is saved before the page goes.
-priv fn State.leave_page(mut s: State, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
+fn State.leave_page(mut s: State, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
     let left = s.form.unsaved(s.page) ?? return []
     let .Sent(m, given) = move left else { return [] }
     s.run(move m, given, mut cmds)

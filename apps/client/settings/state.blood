@@ -10,6 +10,7 @@ pub enum Msg {
     /// The keyboard goes from the search or the list to the page.
     EnterPage
     Form(form.Msg<pages.Msg>)
+    SandboxSheet(kit.DialogMsg)
     Go(places.Link)
     /// Back with -1, Forward with 1.
     GoInHistory(i32)
@@ -29,6 +30,7 @@ pub struct State {
     /// What `place` has on it now, so that `draw` only shows it.
     priv page: rows.Page<pages.Msg>
     priv form: form.State
+    priv sandbox: SandboxLayer = .Closed
     priv list: kit.navigation.State
     priv search: Search = .Idle
     priv history: History = History {}
@@ -66,6 +68,7 @@ pub fn State.open(
 /// Call it after everything that changes what is known.
 pub fn State.refresh(mut s: State, known: pages.Known, now: u64) {
     s.page = pages.page(s.place, known)
+    s.update_sandbox(known.sandboxes)
     if s.place is .Plugins {
         for key in s.form.entered() {
             if !known.plugins.keeps_field(key) { s.form.forget(key) }

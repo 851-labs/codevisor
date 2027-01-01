@@ -93,3 +93,46 @@ test "missing targets cannot open a destructive confirmation" {
     s.on(.Confirm)
     assert s.change is .Ready && s.account.providers.len() == 1
 }
+
+test "the profile page saves just the changed field and rolls back a refusal" {
+    let s = loaded()
+    let original = s.account.clone()
+    s.on(.Commit("small", .Image, "Linux 26"))
+    let .Queued(op, before) = s.change else { return assert false }
+    assert before == original && s.account.providers[0].profiles[0].image == "Linux 26"
+    let id = core.RequestId.new(7)
+    s.learn(.Started(id, op.clone(), before.clone()))
+    s.learn(.Answer(client.sandboxes.Answer { id, reply: .Failed("Image unavailable.") }))
+    assert s.change is .Failed(_, _) && s.account == original
+    s.on(.Commit("small", .Name, ""))
+    assert s.change is .Invalid(_) && s.account == original
+    s.on(.Commit("small", .Name, "Linux"))
+    assert s.change is .Ready && s.account == original
+    s.on(.Commit("small", .Size, "gpu"))
+    assert s.account.providers[0].profiles[0].size is .Gpu
+    let page = s.profile_page("small")
+    assert page.row("cost") is .Some(_)
+}
+test "a link to chat backups survives the first provider response" {
+    let s = Sandboxes.new()
+    s.show_backups()
+    let id = core.RequestId.new(2)
+    s.learn(.Started(id, .Load, client.sandboxes.Account {}))
+    s.learn(.Answer(client.sandboxes.Answer { id, reply: .Snapshot(loaded().account.clone()) }))
+    assert s.screen is .Backups && s.change is .Ready
+}
+
+test "an enabled empty account offers a vendor and then the available hosts" {
+    let s = loaded()
+    s.account.providers = []
+    let page = s.overview()
+    assert page.body is .Empty(e) && e.title == "No Sandbox Providers" && e.button is .Some(_)
+    s.on(.New)
+    assert s.dialog() is .Some(.Choose)
+    s.on(.Hosts)
+    assert s.dialog() is .None && s.screen is .Hosts
+    s.on(.Vendor(.Cloud))
+    assert s.screen is .Provider(_) && s.account.providers.is_empty()
+    s.on(.Cancel)
+    assert s.screen is .Overview && s.account.providers.is_empty()
+}

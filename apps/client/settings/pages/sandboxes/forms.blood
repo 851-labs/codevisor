@@ -7,7 +7,7 @@ fn finish_form(move group: client.settings.rows.Section<Msg>) -> client.settings
     group.buttons.push(move save)
     page_of([move group])
 }
-fn profile_form(f: client.sandboxes.Profile, mac: bool) -> client.settings.rows.Page<Msg> {
+fn profile_form(provider: str, f: client.sandboxes.Profile, mac: bool) -> client.settings.rows.Page<Msg> {
     let sizes: Vec<client.settings.rows.Choice> = [
         client.settings.rows.Choice.new("small", "2 CPUs · 4 GB")
         client.settings.rows.Choice.new("large", "4 CPUs · 8 GB")
@@ -34,6 +34,9 @@ fn profile_form(f: client.sandboxes.Profile, mac: bool) -> client.settings.rows.
         release[report].0, Msg.Sandbox(.Field(.Release))))
     group.note = if mac { "The sample Mac supports up to 4 CPUs and 8 GB of memory. No GPU is available." }
         else { "The host supports up to 4 CPUs, 8 GB of memory and one GPU. Choose an image with Git preinstalled." }
+    let remove = sandbox_button("Delete…", .Ask(.Profile(provider.clone(), f.id.clone())))
+    remove.kind = .Destructive
+    group.buttons.push(move remove)
     finish_form(move group)
 }
 fn environment_form(env: client.sandboxes.Environment) -> client.settings.rows.Page<Msg> {

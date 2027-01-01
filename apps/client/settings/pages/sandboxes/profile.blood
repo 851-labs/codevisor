@@ -1,0 +1,41 @@
+namespace client.settings.pages
+
+/// Unlike a new profile, an existing one saves one field at a time on Return or blur.
+fn Sandboxes.profile_page(s: Sandboxes, id: str) -> client.settings.rows.Page<Msg> {
+    if s.change is .Initial | .Waiting(_, .Load, _) {
+        return client.settings.rows.Page { body: .Loading("Loading sandbox profile…") }
+    }
+    for p in s.account.providers {
+        let .Some(f) = p.profiles.find({ f => f.id == id }) else { continue }
+        let group = profile_fields(p.name, f, .Saved)
+        group.buttons = [client.settings.rows.Button.destructive("Delete…",
+            Msg.Sandbox(.RemoveProfile(p.id.clone(), id.clone())))]
+        return s.with_status(page_of([move group]))
+    }
+    s.with_status(client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
+        icon: .Sandbox, title: "Profile unavailable", text: "Go back to Sandboxes and choose another profile."
+    }) })
+}
+
+
+enum ProfileMode { Create, Saved }
+priv fn ProfileMode.field(mode: ProfileMode, id: str, field: SandboxField) -> Msg {
+    if mode is .Create { .Sandbox(.Field(field)) } else { .Sandbox(.EditField(id.clone(), field)) }
+}
+fn profile_fields(title: str, f: client.sandboxes.Profile, mode: ProfileMode) -> client.settings.rows.Section<Msg> {
+    let sizes: Vec<client.settings.rows.Choice> = [
+        client.settings.rows.Choice.new("small", "Small")
+        client.settings.rows.Choice.new("large", "Large")
+        client.settings.rows.Choice.new("gpu", "GPU")
+    ]
+    let size = match f.size { .Small => "small", .Large => "large", .Gpu => "gpu" }
+    let group = section(title, [
+        client.settings.rows.Row.field("name", "Profile name", f.name, mode.field(f.id, .Name))
+        client.settings.rows.Row.field("image", "Image", f.image, mode.field(f.id, .Image))
+        client.settings.rows.Row.choice("size", "Size", sizes, size, mode.field(f.id, .Size))
+    ])
+    if f.size is .Gpu {
+        group.rows.push(client.settings.rows.Row.value("cost", "GPU cost while running", f.size.cost()))
+    }
+    group
+}
