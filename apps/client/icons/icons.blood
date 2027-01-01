@@ -15,7 +15,7 @@ pub const MARK: str = codevisor_mark.SYMBOL
     /// The screen of a machine, as opposed to the machine.
     Desktop
     Simulator, SimulatorHome, SimulatorKeyboard, Screenshot, RotateLeft, RotateRight, DeviceSettings, DeviceActions
-    FloatPane, ReturnPane
+    FloatPane, ReturnPane, SplitRight, SplitLeft, SplitDown, SplitUp
     Project, Working, Disconnected, Workspace, Harness, Running, ChatFailed, Unread, Updates
     NeedsAnswer, NeedsApproval, Pin, Unpin, Archive
     ChangedFiles, SplitDiff, UnifiedDiff, NextChange, PreviousChange, Viewed, Unviewed, Expand, Collapse
@@ -45,6 +45,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .NewChat => .NewChat, .Search => .Search, .ShowSidebar => .Sidebar, .ShowInspector => .Inspector
         .NewTab => .Add
         .FloatPane => .Float, .ReturnPane => .PictureInPictureExit
+        .SplitRight => .SplitRight, .SplitLeft => .SplitLeft, .SplitDown => .SplitDown, .SplitUp => .SplitUp
         .Laptop => .Laptop, .IMac => .AllInOne, .MacMini => .MiniComputer, .MacStudio => .StudioComputer
         .MacPro => .Workstation, .Pc => .Tower, .Server => .Server, .Sandbox => .Sandbox
         .NetworkStorage => .DiskNetwork, .Chip => .Processor, .Cloud => .Cloud, .Globe => .Web, .Home => .Home
