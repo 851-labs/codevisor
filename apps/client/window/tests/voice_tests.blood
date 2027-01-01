@@ -67,3 +67,35 @@ test "voice settings load on the local machine, play, replay and remove a saved 
         assert d.page.state.chosen.voice.options.settings is .Ready(v) && !v.has_api_key
     }
 }
+
+test "the phone stays out of hosted agents and a click on the pill reopens the same muted call" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        d.page.state.chosen.preferences.choose(.Voice, .On(true))
+        for id in ["audit", "orbit"] {
+            let t = client.notifications.Target {
+                machine: client.workspaces.MachineId { text: "laptop" }, chat: client.workspaces.ChatId { text: id.clone() }
+            }
+            d.send_msg(.OpenAlert(t.clone()))
+            deliver_bots(mut d)
+            settle_phone(mut d)
+            assert d.page.state.visible_chat() == .Some(t)
+            assert d.shows("Call") == (id == "orbit")
+        }
+        let home = d.page.state.visible_chat()
+        d.click("Call")
+        settle_phone(mut d)
+        d.click("Mute")
+        settle_phone(mut d)
+        let .Live(chat) = d.page.state.chosen.voice.call else { return assert false }
+        let began = chat.since
+        press(mut d, .NewChat)
+        settle_phone(mut d)
+        assert d.page.state.visible_chat() != home
+        d.click_at(560.0, 672.0)
+        settle_phone(mut d)
+        assert d.page.state.visible_chat() == home
+        assert d.page.state.chosen.voice.call is .Live(c) && c.since == began && c.mic is .Muted
+        assert !d.shows("Call")
+    }
+}

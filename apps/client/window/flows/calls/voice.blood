@@ -12,11 +12,19 @@ fn State.callable(s: State) -> Option<client.voice.Bot> {
 }
 
 @derive(std.Json) struct Position { x: f32, y: f32 }
-fn State.move_call(mut s: State, e: ui.DragEvent, rect: ui.Rect, size: ui.Size) {
+fn State.move_call(mut s: State, e: ui.DragEvent, rect: ui.Rect, size: ui.Size, mut cmds: ui.Cmds<Msg>) {
     if e.kind is .Start { s.chosen.voice.anchor = .Moving(rect.x, rect.y, rect.x, rect.y); return }
     let .Moving(left, top, _, _) = s.chosen.voice.anchor else { return }
     s.chosen.voice.anchor = .Resting
     if e.kind is .Cancel { return }
+    if e.strayed <= 3.0 {
+        if e.kind is .End && s.chosen.voice.call.attempt() is .Some(a) {
+            let chat = client.workspaces.ChatId { text: std.text.lower(a.bot.session) }
+            let target = client.notifications.Target { machine: a.bot.machine.clone(), chat: move chat }
+            s.open_alert(target, mut cmds)
+        } else if e.kind is .Move { s.chosen.voice.anchor = .Moving(left, top, left, top) }
+        return
+    }
     let x = std.num.clamp(left + e.dx, 8.0, size.w - rect.w - 8.0)
     let y = std.num.clamp(top + e.dy, 8.0, size.h - rect.h - 8.0)
     if e.kind is .Move { s.chosen.voice.anchor = .Moving(left, top, x, y); return }

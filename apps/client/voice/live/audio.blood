@@ -40,13 +40,17 @@ fn message(text: str, mut caption: str) -> Option<client.voice.Sound> {
         }
         "response.created" => { caption = ""
             .Some(.Caption("")) }
-        "response.audio_transcript.delta" | "response.output_audio_transcript.delta" => {
+        "session.output_transcript.delta" | "response.audio_transcript.delta" | "response.output_audio_transcript.delta" => {
             let delta = c.str_or("delta", "") ?? ""
             caption = "${caption}${delta}"
             .Some(.Caption(caption.clone()))
         }
-        "response.audio_transcript.done" | "response.output_audio_transcript.done"
-        | "conversation.item.input_audio_transcription.completed" => .Some(.Caption(c.str_or("transcript", "") ?? ""))
+        "session.output_transcript.done" | "response.audio_transcript.done" | "response.output_audio_transcript.done"
+        | "conversation.item.input_audio_transcription.completed" => {
+            let text = c.str_or("transcript", "") ?? ""
+            caption = ""
+            .Some(.Caption(move text))
+        }
         _ => .None
     }
 }

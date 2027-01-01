@@ -18,13 +18,8 @@ Voice choice and credential state come from `voice` sync. User defaults `voice.c
 - [ ] (S) Choose the voice and hear it, stop it, and hear it again after it ended. Say when it can't be played.
 - [ ] (S) Have the page only while the Voice experiment is on, and go back to another page when it is switched off.
 
-- [ ] (M) Start a call from the bot, see it connect, mute and unmute, then hang up. Hide the phone in threads, hosted agents and during that bot’s call.
-- [ ] (M) Hear the bot and see listening, speaking, sound levels, captions and elapsed time during a real conversation.
-- [ ] (M) Move to a different page during a call, drag the controls and return to the bot without restarting the timer.
 - [ ] (M) Recover from an offline machine, a timeout, a lost connection or the provider ending the call.
 - [ ] (M) Grant microphone access on first use or open system settings after refusing. Get a clear error if audio is unavailable. Mac verification waits for client-mac.
-- [ ] (M) Cancel while connecting or switch bots, even when the next call fails, without leaving the previous call running.
-- [ ] (M) Take over a call on another device and see the first device release the microphone.
 - [ ] (M) Keep hearing the call when I change audio devices.
 - [ ] (M) Keep the call controls visible outside the window and restore their position after changing displays.
 
@@ -57,3 +52,11 @@ Run `./b test apps/client/voice apps/client/window/tests/voice_tests.blood` for 
 With a scratch server and a private PipeWire null sink, opening a thread hid Call. Returning to the bot restored it. Calling without a key offered Retry and Dismiss. Retrying with a local test provider went from Connecting with mute disabled to a timed call with captions. The provider answered the server’s session request with a real WebRTC peer. The app and the server used the normal call routes.
 
 The speaker monitor received decoded audio. With synthetic input connected to the echo canceller, the peer measured PCM16 peaks above 10,000 before mute, 1 while muted and above 9,000 after unmuting. End call restored the phone button and closed the provider session. This checks transport, controls and device routing. Provider quality, physical echo cancellation and comparison with a Swift call remain open.
+
+### Returning to a call
+
+The summary takes a click back to the original machine and bot. As in the Swift handle, a movement of up to three points still counts as a click. Dragging farther only moves the controls, even if the pointer returns to the start. Keyboard activation opens the bot directly. A call stays muted and keeps its start time through these moves.
+
+Both servers use `session.output_transcript.delta` for live speech. The client also understands the older response transcript events. Only the current turn's words are kept in the pill. Finishing the turn clears the buffer for the next one.
+
+The Linux checks use an isolated server, two scratch profiles, a local WebRTC peer and virtual sound devices. They cover a delayed answer after cancellation, switching bots and a second client calling the same bot. The first client releases its input when the server closes its line. A peer lost without a normal close can only be described as a lost connection. No account or provider credential is needed.
