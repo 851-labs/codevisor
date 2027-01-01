@@ -3,6 +3,7 @@ namespace client.chats.live
 
 /// What is known of a chat: all up to `cursor`, from its first item here on.
 struct Record {
+    usage: api.SessionUsage = api.SessionUsage {}
     question: Option<client.chats.Questionnaire> = .None
     resolved: Set<str> = Set.new()
     plan: Plan = .None
@@ -20,6 +21,7 @@ struct Record {
 }
 fn Record.of(page: api.TranscriptPage, wall_ms: i64 = 0) -> Record {
     let r = Record { items: items_of(page, wall_ms), before: page.next_before.clone(), cursor: page.event_cursor }
+    r.usage = page.usage.clone() ?? api.SessionUsage {}
     r.gate = page.update_gate.clone()
     r.load_requests(page)
     if page.session_plan is .Some(plan) { r.todo = tasks(plan.entries) }
@@ -33,8 +35,14 @@ fn Record.of(page: api.TranscriptPage, wall_ms: i64 = 0) -> Record {
 fn Record.words(r: Record, outgoing: Vec<Outgoing>) -> client.chats.Chat {
     client.chats.Chat {
         items: r.items.clone(), waiting: words_of(outgoing), has_earlier: r.before is .Some(_)
-        todo: r.todo.clone(), request: r.request(), goal: r.goal.clone(), gate: r.gate_words()
+        context: r.context(), todo: r.todo.clone(), request: r.request(), goal: r.goal.clone(), gate: r.gate_words()
     }
+}
+priv fn Record.context(r: Record) -> Option<client.chats.ContextUsage> {
+    let used = r.usage.used?
+    let size = r.usage.size?
+    if used < 0 || size <= 0 { return .None }
+    .Some(client.chats.ContextUsage { used, size })
 }
 fn items_of(page: api.TranscriptPage, wall_ms: i64 = 0) -> Vec<client.chats.Item> {
     [item_of(i, page.pending_question, wall_ms) for i in page.items]
@@ -138,6 +146,15 @@ fn Record.take(
     }
     // One that can't be read is of a newer server, about something that doesn't show here.
     let said = event.payload.read<Said>() ?? return
+    if event.kind is .SessionUpdated && said.parent_tool_call_id is .None && said.session_update is .Some("usage_update") {
+        // Some agents send only totals or cost between context measurements.
+        let update = event.payload.read<api.SessionUsage>() ?? return
+        let before = r.context()
+        if update.used is .Some(n) && n >= 0 { r.usage.used = .Some(n) }
+        if update.size is .Some(n) && n > 0 { r.usage.size = .Some(n) }
+        if before != r.context() && r.context() is .Some(value) { changes.push(.Context(value)) }
+        return
+    }
     if event.kind is .SessionOutput && said.parent_tool_call_id is .None {
         if said.session_update is .Some("plan") {
             let plan = event.payload.read<api.SessionPlan>() ?? return

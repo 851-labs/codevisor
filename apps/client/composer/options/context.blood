@@ -1,6 +1,12 @@
 namespace client.composer
 
 struct Context { used: i64, size: i64 }
+
+/// A live measurement supersedes any session read started before it.
+pub fn State.observe_context(mut s: State, value: client.chats.ContextUsage) {
+    let next = Context { used: value.used, size: value.size }
+    s.usage = if s.usage is .Streaming(_) { .Streaming(.Some(move next)) } else { .Idle(.Some(move next)) }
+}
 enum Usage {
     Idle(Option<Context>)
     Streaming(Option<Context>)

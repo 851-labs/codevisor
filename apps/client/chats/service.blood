@@ -41,6 +41,7 @@ pub service Chats {
 @derive(Eq, Show) pub enum Connection { Current, Offline, Recovering(Recovery), Removed(str) }
 
 @derive(Eq, Show) pub enum Change {
+    Context(ContextUsage)
     Todo(Vec<Task>)
     Request(Option<Request>), Goal(Option<Goal>), Gate(Option<Gate>)
     /// All that it has, in place of what was known.
@@ -69,6 +70,7 @@ pub fn add_change(mut changes: Vec<Change>, move change: Change) {
         .Problem(_) => changes.find_index({ c => c is .Problem(_) })
         .Request(_) => changes.find_index({ c => c is .Request(_) })
         .Gate(_) => changes.find_index({ c => c is .Gate(_) })
+        .Context(_) => changes.find_index({ c => c is .Context(_) })
         .Todo(_) => changes.find_index({ c => c is .Todo(_) })
         .Goal(_) => changes.find_index({ c => c is .Goal(_) })
         .Whole(_) | .Earlier { .. } | .Failed { .. } | .Closed => .None
@@ -80,6 +82,7 @@ pub fn add_change(mut changes: Vec<Change>, move change: Change) {
 pub fn Chat.apply(mut c: Chat, move change: Change) {
     match move change {
         .Whole(all) => c = move all
+        .Context(value) => c.context = .Some(move value)
         .Item(item) => c.put(move item)
         .Waiting(all) => c.waiting = move all
         .Stop(stop) => c.stop = stop
@@ -129,6 +132,7 @@ priv fn turn(id: str, text: str) -> Item {
 test "changes that wait for a busy window come to the same as each by itself" {
     let changes: Vec<Change> = [
         .Item(prompt("b")), .Item(turn("t", "He")), .Waiting([]), .Item(prompt("c")), .Item(turn("t", "Hello"))
+        .Context(ContextUsage { used: 4, size: 10 }), .Context(ContextUsage { used: 5, size: 10 })
         .Gate(.None), .Gate(.Some(.Installing("Demo")))
         .Request(.None), .Goal(.None), .Request(.Some(.PlanApproval("Plan")))
         .Goal(.Some(Goal { objective: "Finish", status: .Active, budget: .None, used: 0 }))
@@ -139,7 +143,7 @@ test "changes that wait for a busy window come to the same as each by itself" {
     let each = Chat { items: [prompt("a")] }
     let merged: Vec<Change> = []
     for c in changes { each.apply(c.clone()); add_change(mut merged, c.clone()) }
-    assert merged.len() == 8
+    assert merged.len() == 9
     let once = Chat { items: [prompt("a")] }
     for c in move merged { once.apply(move c) }
     assert once == each
