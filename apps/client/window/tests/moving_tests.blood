@@ -295,9 +295,15 @@ test "the settings open beside the cover of the start, and wait for the data of 
     let d = open_window(1280.0, client.samples.snapshot())
     d.send_msg(.Launch(.Begin))
     d.send_msg(.Run("settings"))
-    assert d.page.state.front() == .Settings && d.shows("Opening Codevisor") && !d.shows("Search settings")
+    assert d.page.state.front() == .Settings && d.shows("Opening Codevisor")
+    assert !d.shows("General") && !d.shows("Search settings")
     d.send_msg(.Launch(.Problem(.Server("Unavailable"))))
-    assert d.page.state.launch.covered() && d.shows("Search settings") && !d.page.state.can_run(.NewChat)
+    assert d.page.state.launch.covered() && !d.page.state.can_run(.NewChat)
+    assert d.shows("General") && !d.shows("Opening Codevisor")
+    // Search opens on demand, even while the main window is covered.
+    d.key(.Char('f'), ui.Mods { cmd: true })
+    d.advance_ms(200)
+    assert d.shows("Search settings") && d.focused_name().starts_with("Search settings")
     d.send_msg(.Launch(.Continue))
     assert d.page.state.can_run(.NewChat)
 }
