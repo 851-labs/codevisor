@@ -46,28 +46,42 @@ static void measure(const char *stage) {
     fprintf(stderr, "%s host=%llu tree=%llu processes=%zu\n", stage, footprint(getpid()), total, processes.size());
 }
 
-static BOOL checkPage(NSString *home, NSInteger port, BOOL seed) {
-    UnorderedWindow *window = [[UnorderedWindow alloc] initWithContentRect:NSMakeRect(0, 0, 960, 600)
-        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
-    CVChromiumView *page = seed ? (__bridge_transfer CVChromiumView *)seed_page(port)
-        : BloodBrowserPage(@"demo-machine", @"http://fixture.test/check", @"127.0.0.1", port, NO, @"", @"");
+static BOOL load(NSView *container, CVChromiumView *page) {
     __block NSString *result = nil;
     page.stateChanged = ^(NSString *url, NSString *title, BOOL loading, BOOL back, BOOL forward) {
         if (!loading && ([title isEqual:@"Fixture ready"] || [title isEqual:@"Missing state"])) result = title;
     };
     page.loadFailed = ^(NSInteger code, NSString *why, NSString *url) { result = why; };
-    window.contentView = page;
+    page.frame = container.bounds;
+    [container addSubview:page];
     until(^BOOL{ return result != nil; }, 30);
-    BOOL valid = [result isEqual:@"Fixture ready"];
+    return [result isEqual:@"Fixture ready"];
+}
+
+static BOOL snapshot(NSString *home, CVChromiumView *page) {
+    __block NSData *shot = nil;
+    BloodPageSnapshot(page, ^(NSData *png) { shot = png ?: NSData.data; });
+    until(^BOOL{ return shot != nil; }, 10);
+    return shot.length && [shot writeToFile:[home stringByAppendingPathComponent:@"page.png"] atomically:YES];
+}
+
+static BOOL checkPage(NSString *home, NSInteger port, BOOL seed) {
+    UnorderedWindow *window = [[UnorderedWindow alloc] initWithContentRect:NSMakeRect(0, 0, 960, 600)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+    CVChromiumView *page = seed ? (__bridge_transfer CVChromiumView *)seed_page(port)
+        : BloodBrowserPage(@"demo-machine", @"http://fixture.test/check", @"127.0.0.1", port, NO, @"", @"");
+    BOOL valid = load(window.contentView, page);
+    if (valid) {
+        @autoreleasepool { valid = snapshot(home, page); }
+    }
     if (valid && !seed) {
         measure("page");
-        __block NSData *shot = nil;
-        BloodPageSnapshot(page, ^(NSData *png) { shot = png ?: NSData.data; });
-        until(^BOOL{ return shot != nil; }, 10);
-        valid = shot.length && [shot writeToFile:[home stringByAppendingPathComponent:@"page.png"] atomically:YES];
-        shot = nil;
+        CVChromiumView *second = BloodBrowserPage(@"demo-machine", @"http://fixture.test/check", @"127.0.0.1", port, NO, @"", @"");
+        valid = load(window.contentView, second);
         page.hidden = YES;
-        measure("hidden");
+        if (valid) measure("page_with_hidden_tab");
+        [second closeBrowser];
+        [second removeFromSuperview];
     }
     [page closeBrowser];
     window.contentView = nil;

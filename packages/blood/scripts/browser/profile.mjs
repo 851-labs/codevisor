@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { cp, mkdir, mkdtemp, rm } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
 import { createServer } from "node:http"
 import { join, resolve } from "node:path"
 
@@ -65,6 +65,10 @@ try {
     filter: (file) => !file.split("/").at(-1).startsWith("Singleton")
   })
   await run(check, "check")
+  const before = await readFile(join(seed, "page.png"))
+  const after = await readFile(join(check, "page.png"))
+  if (!before.equals(after)) throw new Error("The restored page snapshot differs from Swift")
+  await cp(join(seed, "page.png"), join(output, "swift.png"))
   await cp(join(check, "page.png"), join(output, "page.png"))
   console.log("Swift profile copy retained both cookies")
 } finally {

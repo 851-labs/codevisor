@@ -40,3 +40,7 @@ xcrun swiftc -target arm64-apple-macos14 -parse-as-library -Osize -import-objc-h
  -o "$bundle/Contents/MacOS/CodevisorProbe"
 codesign -f -s - --timestamp=none "$bundle"
 node "$tests/profile.mjs"
+du -Ask "$bundle/Contents/Frameworks" "$bundle/Contents/Resources"
+ditto -c -k --keepParent "$bundle" build/cef/CodevisorProbe.zip
+stat -f "%z bytes in %N" "$bundle/Contents/MacOS/CodevisorProbe" build/cef/CodevisorProbe.zip
+rm build/cef/CodevisorProbe.zip
