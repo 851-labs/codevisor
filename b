@@ -112,6 +112,9 @@ compare)
     ;;
 package)
     shift
+    case "$platform" in
+    linux-*) BLOOD_FLAGS="--symbols ${BLOOD_FLAGS:-}" ;;
+    esac
     BLOOD_FLAGS="--release ${BLOOD_FLAGS:-}"
     build_app release host
     case "$platform" in
