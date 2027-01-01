@@ -331,8 +331,8 @@ const replyItem = (chat, turn, index) => ({
 })
 
 export const transcriptOf = (chat, eventCursor) => {
-  const turns = turnsOf(chat)
-  const { pendingQuestion, pendingPlanApproval, goal, sessionPlan } = turns.at(-1)
+  const turns = chat.recovery === "empty" ? [] : turnsOf(chat)
+  const { pendingQuestion, pendingPlanApproval, goal, sessionPlan } = turns.at(-1) ?? {}
   return {
     items: chat.worktree
       ? [promptItem(chat, turns[0], 0)]
@@ -340,7 +340,9 @@ export const transcriptOf = (chat, eventCursor) => {
           promptItem(chat, turn, index),
           replyItem(chat, turn, index)
         ]),
-    hasMore: false,
+    ...(chat.backgroundTasks && { backgroundTasks: chat.backgroundTasks }),
+    hasMore: chat.recovery === "older",
+    ...(chat.recovery === "older" && { nextBefore: "previous" }),
     hasNewer: false,
     eventCursor,
     stateUpdates: [],

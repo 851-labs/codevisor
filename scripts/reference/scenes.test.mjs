@@ -15,7 +15,7 @@ const sample = (name) =>
 
 test("the finished chat draft ends immediately after line 20", async () => {
   const steps = tours["chat-draft"].shots["chat-draft"]
-  assert.deepEqual(steps[0], tours.chats.shots["chat-done"][0])
+  assert.deepEqual(steps[1], tours.chats.shots["chat-done"][0])
   const value = steps.find(([, command]) => command.startsWith("draft "))[1].slice(6)
   const client = JSON.parse(
     await readFile(new URL("../../apps/client/reference.json", import.meta.url), "utf8")
@@ -96,4 +96,33 @@ test("Device Settings matches the sample phone and requires a known device", () 
   assert.equal(settings("one").liquidGlass, 0.35)
   assert.equal(settings("one").reduceMotion, false)
   assert.equal(settings("one").audioOutputs[0].name, "Speakers")
+})
+
+test("the fork and child are confined to the family picture", () => {
+  const machine = machines.find(({ deviceId }) => deviceId === "this-mac")
+  const sessions = navigation({ ...machine, family: true }).sessions
+  const chart = sessions.find(({ title }) => title === "Chart token spend per model")
+  const child = sessions.find(({ title }) => title === "Compare token prices")
+  assert.equal(child.createdByAgentId, chart.id)
+  assert.equal(
+    chart.forkedFromAgentId,
+    sessions.find(({ title }) => title === "Cache prompt prefixes between runs").id
+  )
+  assert.equal(child.sidebarState, "idle")
+  const activity = navigation({ ...machine, inspection: true }).sessions
+  assert.ok(!activity.some((chat) => chat.forkedFromAgentId || chat.createdByAgentId))
+})
+
+test("empty and paged recovery sessions keep the same existing chat", () => {
+  const local = machines.find(({ deviceId }) => deviceId === "this-mac")
+  const page = (recovery) => {
+    const machine = { ...local, recovery }
+    const chat = chatsOn(machine).find(({ title }) => title === "Add skin tones to the picker")
+    return transcriptOf(chat, 1)
+  }
+  assert.deepEqual(page("empty").items, [])
+  assert.ok(page("older").items.length > 0)
+  assert.equal(page("older").nextBefore, "previous")
+  assert.equal(page("older").hasMore, true)
+  assert.equal(page("offline").hasMore, false)
 })

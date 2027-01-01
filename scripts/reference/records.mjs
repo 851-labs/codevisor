@@ -1,6 +1,7 @@
 import { basename } from "node:path"
 
 import { botChats } from "./bots.mjs"
+import { family, fork, indexTask, pullRequest } from "./inspection.mjs"
 import { hasExample, transcriptOf } from "./transcripts.mjs"
 import {
   account,
@@ -88,6 +89,7 @@ export const sessionRecord = (chat, machine) => ({
   serverId: serverId(machine),
   harnessId: chat.harness,
   agentSessionId: `demo-${chat.id}`,
+  ...chat.relationship,
   title: chat.title,
   origin: "codevisor",
   workspaceId: chat.workspaceId,
@@ -163,9 +165,15 @@ const tabRecords = (chat) =>
 export const chatsOn = (machine) =>
   machine.emptyProjects
     ? []
-    : [...chats, ...botChats(machine)]
+    : [...chats, ...botChats(machine), ...(machine.family ? family : [])]
         .filter((chat) => chat.project.machine === machine.deviceId)
         .map((chat) => {
+          if (machine.inspection && chat.title === "Cache prompt prefixes between runs")
+            return { ...chat, backgroundTasks: [indexTask] }
+          if (machine.family && chat.title === "Chart token spend per model")
+            return { ...chat, relationship: fork }
+          if (machine.recovery && chat.title === "Add skin tones to the picker")
+            return { ...chat, state: "idle", recovery: machine.recovery }
           if (machine.panes && chat.title === "Add skin tones to the picker")
             return {
               ...chat,
@@ -336,7 +344,8 @@ export const sessionContext = () => {
   }
 }
 
-export const workspaceGit = (chat) => ({
+export const workspaceGit = (chat, machine) => ({
+  ...(machine?.inspection && chat.title === "Fix search for flag emoji" && { pullRequest }),
   branch: chat.project.branch,
   isRepository: true
 })

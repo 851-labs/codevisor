@@ -20,6 +20,7 @@ const streamRecoveryMilliseconds = 3000
 const settleMilliseconds = 2500
 const stepMilliseconds = 3000
 const lostMilliseconds = 12_000
+const visibleTimeoutMilliseconds = 45_000
 
 const { values: options, positionals: wanted } = parseArgs({
   allowPositionals: true,
@@ -113,7 +114,7 @@ async function take(app, servers, world, steps) {
   for (const step of steps) {
     if (step[0] === "cut") await cutOff(step[1], servers, world)
     else if (step[0] === "await") {
-      const deadline = Date.now() + lostMilliseconds
+      const deadline = Date.now() + visibleTimeoutMilliseconds
       while (!(await stage.tree(app.pid)).includes(step[1])) {
         if (Date.now() >= deadline) throw new Error("Not visible: " + step[1])
         await delay(500)

@@ -24,7 +24,7 @@
     private func visibleView<T: NSView>(_ type: T.Type) -> T? {
       func descendant(in view: NSView) -> T? {
         if view.isHiddenOrHasHiddenAncestor { return nil }
-        if let result = view as? T { return result }
+        if let result = view as? T, !result.visibleRect.isEmpty { return result }
         for subview in view.subviews {
           if let result = descendant(in: subview) { return result }
         }
@@ -44,8 +44,15 @@
         guard let model = visibleView(VirtualizedTranscriptScrollView.self)?.find.model else { return }
         model.present()
         model.updateQuery(value)
+      case "older":
+        guard let view = visibleView(VirtualizedTranscriptScrollView.self),
+          let controller = view.sessionController
+        else { return }
+        view.scrollAsUserInput(toTop: 0)
+        Task { _ = await controller.loadOlderHistory() }
       case "draft":
-        guard let composer = visibleView(SubmittingTextView.self) else { return }
+        let focused = NSApp.windows.filter(\.isVisible).compactMap { $0.firstResponder as? SubmittingTextView }.first
+        guard let composer = focused ?? visibleView(SubmittingTextView.self) else { return }
         composer.replaceAsUndoableEdit(NSRange(location: 0, length: composer.string.utf16.count), with: value)
       case "split": ReferenceSplits.prepare(value, in: environment)
       case "computeruse": ReferenceSheetState.shared.computerUse = true

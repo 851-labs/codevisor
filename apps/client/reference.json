@@ -10,6 +10,16 @@
   "sidebar-projects": ["rightclick 90 104", "press Group by Project", "move 620 110"],
   "sidebar-offline": [],
   "inspector-info": ["press Add skin tones to the picker, unread", "move 620 110"],
+  "inspector-family": ["press Chart token spend per model", "move 620 110"],
+  "inspector-mirrors": ["press Redesign the pricing page", "move 620 110"],
+  "inspector-automation": ["press Show fan speed in the menu bar, working", "move 620 110"],
+  "inspector-pr": ["press Fix search for flag emoji, waits for your answer", "move 620 110"],
+  "inspector-tasks": ["press Cache prompt prefixes between runs, working", "move 620 110"],
+  "inspector-output": [
+    "press Cache prompt prefixes between runs, working",
+    "press Show Output",
+    "move 620 110"
+  ],
   "inspector-harness": [
     "press Add skin tones to the picker, unread",
     "press Harness",
