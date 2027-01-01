@@ -75,7 +75,7 @@ fn State.draw_control<M: std.Clone + std.Storable>(
         }
         .Buttons { status, buttons } => {
             let w: ui.Sizing = if r.is_led_by_control { .Fill } else { .Hug }
-            v.row(key, ui.Box { w, h: .Hug, align: .Center, gap: kit.SPACE_S }) { mut v =>
+            v.row(key, ui.Box { w, h: .Hug, align: .Center, gap: END_GAP }) { mut v =>
                 let is_small = r.lead is .Tile(_)
                 let is_after = r.indent > 0.0 || r.is_led_by_control
                 if is_small && status is .Done(words) { draw_done(words, p, mut v) }
@@ -178,7 +178,7 @@ fn State.draw_button<M: std.Clone + std.Storable>(
     }
     // A circle with a triangle in it needs more room than a sign.
     let symbol_size: f32 = if icon is .PlaySound { 20.0 } else { 13.0 }
-    let look = kit.IconButton { role: .Ghost, opens_menu: b.opens_menu, symbol_size, state }
+    let look = kit.IconButton { role: .Ghost, side: END_COLUMN, opens_menu: b.opens_menu, symbol_size, state }
     // All that a row can do is behind it, so it is as strong as the title.
     let is_strong = icon is .MachineActions | .SkillActions
     let ink = if is_strong { kit.Palette { secondary: p.label, ..p } } else { p }
@@ -193,6 +193,13 @@ priv fn draw_status<Msg>(status: client.settings.rows.Status, w: f32, p: kit.Pal
             match share {
                 .Some(_) => kit.progress(mut v, "progress", words, share, kit.Progress { w: PROGRESS_WIDTH }, p)
                 .None => kit.spinner(mut v, "progress", words, STATUS_SIDE, p)
+            }
+            return
+        }
+        .Offline("") => {
+            v.stack("reach", ui.Box { w: .Fixed(END_COLUMN), h: .Fixed(p.line_height(.Body)) }) { mut v =>
+                let at = ui.Rect.new((END_COLUMN - QUIET_SIGN) / 2.0, 1.0, QUIET_SIGN, QUIET_SIGN)
+                kit.fill_rounded(mut v, at, QUIET_SIGN / 2.0, p.quaternary)
             }
             return
         }
@@ -213,7 +220,12 @@ priv fn draw_status<Msg>(status: client.settings.rows.Status, w: f32, p: kit.Pal
     }
     if status is .Busy(_) { kit.spinner(mut v, "busy", words, STATUS_SIDE, p) }
     let short = kit.truncate(mut v, words, p.font(.Body), std.num.max(w - STATUS_SIDE - kit.LABEL_GAP, 0.0), .Middle)
-    if icon is .Some(icon) {
+    if icon is .Some(icon) && words.is_empty() {
+        // Only a sign: in the same column as the buttons of other rows.
+        v.stack("status", ui.Box { w: .Fixed(END_COLUMN), h: .Fixed(p.line_height(.Body)) }) { mut v =>
+            kit.draw_symbol(mut v, "image", icon.symbol(), END_COLUMN / 2.0, STATUS_SIDE, 0, color)
+        }
+    } else if icon is .Some(icon) {
         kit.status_line(mut v, "status", icon.symbol(), short, color, p)
     } else {
         let ink = ui.Style { font: p.font(.Body), color: .Some(color) }
@@ -222,6 +234,8 @@ priv fn draw_status<Msg>(status: client.settings.rows.Status, w: f32, p: kit.Pal
     if short != words { v.describe_name(words) }
 }
 priv const STATUS_SIDE: f32 = 14.0
+/// The gray circle where there is nothing to say.
+priv const QUIET_SIGN: f32 = 13.0
 /// The same in green, for a row that is about one thing and has nothing else at its end then.
 priv fn draw_done<Msg>(words: str, p: kit.Palette, mut v: ui.View<Msg>) {
     v.row("status", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.SPACE_S }) { mut v =>

@@ -8,7 +8,7 @@ fn Projects.storage_rows(s: Projects, machines: Vec<client.workspaces.Machine>)
         let id = "storage-${m.id.text}"
         let item = if s.host(m.id) is .Some(i) { storage_row(id, m, s.hosts[i].storage) }
             else { client.settings.rows.Row.value(id, m.name, "Loading…") }
-        rows.push(item.with_icon(client.icons.for_machine(m.kind)))
+        rows.push(item.with_icon(client.icons.for_machine(m.kind)).with_close_icon())
     }
     if rows.is_empty() { return .None }
     let note = "Where Codevisor keeps workspaces and cloned projects. Folders you added yourself never move."

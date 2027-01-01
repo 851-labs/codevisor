@@ -110,6 +110,10 @@ pub struct FormRow {
     pub is_read_by_control: bool = false
     pub tone: FormRowTone = .Usual
     pub lead: FormLead = .None
+    /// Between the symbol and the title.
+    pub lead_gap: f32 = SPACE_M
+    /// The detail is small, a little further from the title, as under the name of a plugin.
+    pub has_small_detail: bool = false
     /// All but the first draw a line above.
     pub is_first: bool = false
     /// The title is level with the first of several controls at the end, which are under each other.
@@ -181,7 +185,7 @@ pub fn form_row<Msg>(
     if !r.detail.is_empty() { beside = std.f32.floor(beside) }
     let align: ui.Align = if r.is_top_aligned { .Start } else { .Center }
     let line = v.open_row("line", ui.Box {
-        h: .Hug, min_h: least - ROUNDS_UP * 2.0, gap: SPACE_M, align, style: pad
+        h: .Hug, min_h: least - ROUNDS_UP * 2.0, gap: r.lead_gap, align, style: pad
     })
     if !r.is_led_by_control { draw_row_words(r, above, below, p, mut v) }
     let room = if r.is_led_by_control { ui.Box { w: .Fill } } else {
@@ -209,9 +213,10 @@ priv fn draw_row_words<Msg>(r: FormRow, above: f32, below: f32, p: Palette, mut 
     v.text_box("title", r.title, .Fill, .Hug, v.style(ui.Style { font: title_font, color: .Some(title_ink) }))
     glide_height(mut v, "about", r.detail.hash(), r.w, false, p) { mut v =>
         if !r.detail.is_empty() {
-            let pad = ui.Insets { top: SPACE_XXS }
+            let pad = ui.Insets { top: if r.has_small_detail { 3.0 } else { SPACE_XXS } }
             let color = if r.tone is .Problem { p.red } else { p.secondary }
-            let ink = ui.Style { font: p.font(.Callout), color: .Some(color), pad }
+            let style: TextStyle = if r.has_small_detail { .Caption } else { .Callout }
+            let ink = ui.Style { font: p.font(style), color: .Some(color), pad }
             v.text_box("detail", r.detail, .Fill, .Hug, v.style(ink))
             let spoken = spoken_shortcuts(r.detail)
             if spoken != r.detail { v.describe_name(spoken) }

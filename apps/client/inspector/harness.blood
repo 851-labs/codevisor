@@ -97,7 +97,6 @@ fn State.draw_harness(
         }
     }
     if online && r.limits.problem() { retry_button(mut v, "Usage", .Usage, online, p) }
-    if has_usage && has_context { v.spacer("section-gap", .Fixed(1.0), .Fixed(3.0)) }
     if has_context && s.heading(.Context, w, p, mut v) {
         kit.group(mut v, "context", "", r.context.caption(online), b, p) { mut v =>
             if r.context.data() is .Some(.Some(context)) { draw_context(mut v, context, inner, p) }

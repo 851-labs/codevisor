@@ -203,7 +203,7 @@ pub fn State.draw(s: State, of: Subject, size: ui.Size, page: kit.Palette, mut v
     p.separator = p.label.with_alpha(0.05)
     let room = std.num.max(size.w - 20.0, 1.0)
     let pad = ui.Insets { left: 10.0, right: 10.0, top: of.bar + 8.0 }
-    let gap = if s.section is .Files { kit.SPACE_S } else if s.section is .Info { 18.0 } else { 17.0 }
+    let gap = if s.section is .Files { kit.SPACE_S } else { 17.0 }
     v.col("all", ui.Box { h: .Fill, gap, pad }) { mut v =>
         v.arrow_keys()
         let sections = s.sections()

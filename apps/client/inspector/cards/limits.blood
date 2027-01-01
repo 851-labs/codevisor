@@ -11,32 +11,24 @@ fn draw_limit(
     let over = phase is .Deficit(_, _) | .Exhausted
     let hint = phase.label(fetched, clock)
     if seconds is .Some(t) {
-        if !hint.is_empty() { hint.push("\n") }
+        if !hint.is_empty() { hint.push(" · ") }
         hint.push(if t > 0.0 { "Resets ${deadline(fetched, t, clock)}" } else { "Resets soon" })
     }
     v.col("window-$i", ui.Box { w: .Fixed(w) }) { mut v =>
-        metric(mut v, "limit", row(window.label, load_text(.Some(used))), w, p)
-        v.stack("pace", ui.Box { w: .Fixed(w), h: .Fixed(10.0) }) { mut v =>
-            let palette = p
-            if over { palette.accent = p.red }
-            kit.progress(mut v, "used", window.label, .Some(used.to_f32() / 100.0), kit.Progress { w }, palette)
-            if seconds is .Some(t) && duration > 0.0 && t > 0.0 && t < duration {
-                let x = std.num.clamp(w * (1.0 - t / duration).to_f32(), 2.0, w - 2.0)
-                let rect = ui.Rect.new(x - 2.0, 0.0, 4.0, 10.0)
-                kit.decoration(mut v, "marker", rect, ui.Style {}) { mut v =>
-                    kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, 4.0, 10.0), 2.0, p.background)
-                    let tint = if over { p.red } else { p.green }
-                    kit.fill_rounded(mut v, ui.Rect.new(1.0, 0.0, 2.0, 10.0), 1.0, tint)
-                }
-            }
-        }
+        metric_over(mut v, "limit", row(window.label, load_text(.Some(used))), TALL_ROW_PADDING, METER_GAP, w, p)
+        let marker: Option<MeterMarker> = if seconds is .Some(t) && duration > 0.0 && t > 0.0 && t < duration {
+            .Some(MeterMarker { at: (1.0 - t / duration).to_f32(), color: if over { p.red } else { p.green } })
+        } else { .None }
+        let color = if used >= 90.0 { p.red } else if used >= 75.0 { p.orange } else { p.accent }
+        let parts = [MeterPart { start: 0.0, end: used.to_f32() / 100.0, color }]
+        draw_meter(mut v, "pace", window.label, parts, marker, w, p)
         if !hint.is_empty() {
-            v.spacer("caption", .Fixed(1.0), .Fixed(4.0))
-            let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
+            v.spacer("caption", .Fixed(1.0), .Fixed(METER_GAP))
+            let ink = v.style(small_words(p))
             let caption = hint.replace(" ", " ").replace(" · ", " · ")
             v.text_box("reset", caption, .Fill, .Hug, ink)
         }
-        v.spacer("end", .Fixed(1.0), .Fixed(14.0))
+        v.spacer("end", .Fixed(1.0), .Fixed(TALL_ROW_PADDING))
     }
 }
 fn tokens(n: i64) -> str {

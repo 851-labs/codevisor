@@ -14,7 +14,8 @@ fn State.heading(s: State, c: Card, w: f32, p: kit.Palette, mut v: ui.View<Msg>)
     let visible = !(c is .Details) && (v.is_hovered(id) || v.is_focused(id) || v.is_pressed(id))
     let style = v.style(ui.Style { focus_for: id, radius: p.metrics.radii.small })
     let after_pull = c is .Details && s.readings.git.data() is .Some(git) && git.pull_request is .Some(.Some(_))
-    let inset: f32 = if after_pull || c is .Parent | .Children | .Tasks | .Mirrors | .Subscriptions { 4.0 } else { 0.0 }
+    let is_below = after_pull || c is .Parent | .Children | .Tasks | .Mirrors | .Subscriptions | .Context
+    let inset: f32 = if is_below { 4.0 } else { 0.0 }
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(14.0 + inset), style }) { mut v =>
         kit.hit_area(mut v, title, kit.ControlState {}, .Fold(c))
         v.describe_role(.Disclosure)
@@ -38,7 +39,7 @@ fn facts(mut v: ui.View<Msg>, key: str, rows: Vec<kit.Description>, w: f32, p: k
     kit.description_list(mut v, key, key, rows, w, kit.DescriptionList { has_dividers: true }, p)
 }
 priv fn stat_rule(mut v: ui.View<Msg>, key: str, p: kit.Palette) {
-    v.spacer("gap-$key", .Fixed(1.0), .Fixed(12.0))
+    v.spacer("gap-$key", .Fixed(1.0), .Fixed(TALL_ROW_PADDING))
     kit.divider(mut v, key, p)
 }
 priv fn load_chart(
@@ -53,40 +54,42 @@ priv fn load_chart(
 }
 priv fn meter(mut v: ui.View<Msg>, name: str, u: api.MachineStatsUsage, w: f32, p: kit.Palette) {
     if u.total_bytes <= 0 { return }
-    let fraction = u.used_bytes.to_f32() / u.total_bytes.to_f32()
-    let palette = p
-    if fraction >= 0.9 { palette.accent = p.red }
-    else if fraction >= 0.75 { palette.accent = p.orange }
-    kit.progress(mut v, name, name, .Some(fraction), kit.Progress { w }, palette)
+    let end = u.used_bytes.to_f32() / u.total_bytes.to_f32()
+    let color = if end >= 0.9 { p.red } else if end >= 0.75 { p.orange } else { p.accent }
+    draw_meter(mut v, name, name, [MeterPart { start: 0.0, end, color }], .None, w, p)
 }
+/// Between a chart and the words over and under it.
+priv const CHART_GAP: f32 = 6.0
 fn Readings.draw_stats(r: Readings, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     if r.stats.data() is .Some(stats) {
         let cpu = row("CPU", load_text(stats.cpu.used_percent))
-        metrics(mut v, "Processor", [cpu], w, p)
+        metric_over(mut v, "Processor", cpu, TALL_ROW_PADDING, CHART_GAP, w, p)
         load_chart(mut v, "CPU history", stats.cpu.history, w, p)
         let model = stats.cpu.model ?? "Processor"
         let detail = "$model · ${stats.cpu.cores} cores"
         detail.push(span(stats.cpu.history))
-        v.spacer("cpu-gap", .Fixed(1.0), .Fixed(6.0))
-        v.text_box("model", detail, .Fill, .Hug, v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) }))
+        v.spacer("cpu-gap", .Fixed(1.0), .Fixed(CHART_GAP))
+        v.text_box("model", detail, .Fill, .Hug, v.style(small_words(p)))
         stat_rule(mut v, "cpu-rule", p)
         if stats.gpu is .Some(gpu) {
-            metrics(mut v, "Graphics", [row("GPU", load_text(gpu.used_percent))], w, p)
+            let words = row("GPU", load_text(gpu.used_percent))
+            metric_over(mut v, "Graphics", words, TALL_ROW_PADDING, CHART_GAP, w, p)
             load_chart(mut v, "GPU history", gpu.history, w, p)
             if gpu.model is .Some(name) {
                 let detail = if gpu.cores is .Some(n) { "$name · $n cores" } else { name.clone() }
                 detail.push(span(gpu.history))
-                v.spacer("gpu-gap", .Fixed(1.0), .Fixed(6.0))
-                let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
+                v.spacer("gpu-gap", .Fixed(1.0), .Fixed(CHART_GAP))
+                let ink = v.style(small_words(p))
                 v.text_box("gpu-model", detail, .Fill, .Hug, ink)
             }
             stat_rule(mut v, "gpu-rule", p)
         }
-        metrics(mut v, "Memory", [row("Memory", capacity(stats.memory, 1073741824))], w, p)
+        let memory = row("Memory", capacity(stats.memory, 1073741824))
+        metric_over(mut v, "Memory", memory, TALL_ROW_PADDING, METER_GAP, w, p)
         meter(mut v, "Memory used", stats.memory, w, p)
         stat_rule(mut v, "memory-rule", p)
         if stats.disk is .Some(disk) {
-            metrics(mut v, "Disk", [row("Disk", capacity(disk, 1000000000))], w, p)
+            metric_over(mut v, "Disk", row("Disk", capacity(disk, 1000000000)), TALL_ROW_PADDING, METER_GAP, w, p)
             meter(mut v, "Disk used", disk, w, p)
             stat_rule(mut v, "disk-rule", p)
         }

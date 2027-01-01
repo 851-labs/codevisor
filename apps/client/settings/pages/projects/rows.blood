@@ -63,7 +63,7 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
                     let source = p.repo_key.clone() ?? location(p)
                     let go = Msg.Go(client.settings.places.Link { place: .Project(group.clone()) })
                     let link = client.settings.rows.Row.open(group, p.name, .Quiet, move go)
-                    list.push(link.about(source).with_quiet_icon(client.icons.Icon.Project.solid()))
+                    list.push(link.about(source).with_quiet_icon(client.icons.Icon.Project.solid()).with_close_icon())
                 }
             }
             list.sort_by { a, b => std.text.lower(a.title).cmp(std.text.lower(b.title)).then(a.id.cmp(b.id)) }
@@ -108,7 +108,7 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
                         row(id, h.name, .Copyable { display: detail, value: path, label: "Copy Folder Path on ${h.name}" })
                     }
                     if k.machines.find({ m => m.id == h.machine }) is .Some(m) {
-                        copies.push(item.with_icon(client.icons.for_machine(m.kind)))
+                        copies.push(item.with_icon(client.icons.for_machine(m.kind)).with_close_icon())
                     } else { copies.push(move item) }
                     buttons.push(move button)
                 }

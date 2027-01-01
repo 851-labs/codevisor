@@ -85,6 +85,9 @@ pub struct Row<M> {
     pub words: str = ""
     /// An icon of ours, or the logo of what the row is about.
     pub lead: kit.FormLead = .None
+    /// Machines and projects stand closer to their icon than anything else.
+    pub lead_gap: f32 = kit.SPACE_M
+    pub has_small_detail: bool = false
     pub control: Control<M>
     /// For a full document, the heading of its section labels it and the row title is spoken.
     pub editor_layout: EditorLayout = .Below

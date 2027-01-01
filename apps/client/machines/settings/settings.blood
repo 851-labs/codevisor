@@ -144,7 +144,7 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.sett
         state = client.settings.waiting.row_state(ask, failed, Msg.Act(.Begin(.Machine(m.id.clone(), deed.clone()))))
     }
     client.settings.rows.Row.new("machine ${m.id.text}", m.name, .Buttons { status, buttons: move buttons })
-        .with_icon(client.icons.for_machine(m.kind)).about(about).found_by("computer server device rename disconnect")
+        .with_icon(client.icons.for_machine(m.kind)).with_close_icon().about(about).found_by("computer server device rename disconnect")
         .in_state(move state)
 }
 
