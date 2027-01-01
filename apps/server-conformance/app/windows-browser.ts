@@ -15,7 +15,13 @@ export const windowsProfile = (profile: string): NodeJS.ProcessEnv => {
   mkdirSync(local, { recursive: true })
   mkdirSync(roaming, { recursive: true })
   return {
-    ...process.env,
+    SystemRoot: process.env["SystemRoot"],
+    ProgramFiles: process.env["ProgramFiles"],
+    "ProgramFiles(x86)": process.env["ProgramFiles(x86)"],
+    TEMP: profile,
+    TMP: profile,
+    PATH: process.env["PATH"],
+    CODEVISOR_CLOUD_URL: "http://127.0.0.1:1",
     HOME: profile,
     USERPROFILE: profile,
     LOCALAPPDATA: local,

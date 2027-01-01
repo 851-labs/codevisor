@@ -8,6 +8,7 @@ import type { CallToolResult } from "@modelcontextprotocol/server"
 import { WebSocket } from "ws"
 
 import { parsed } from "../app/reading.js"
+import { windowsProfile } from "../app/windows-browser.js"
 
 interface Caller {
   readonly sessionId: string
@@ -50,10 +51,11 @@ export const makeBrowserUseProvider = (directory: string, _serverUrl: string) =>
   const child = spawn(desk, [config], {
     stdio: ["pipe", "pipe", "inherit"],
     env: {
+      ...(process.platform === "win32" ? windowsProfile(home) : {}),
       PATH: process.env["PATH"],
       TMPDIR: process.env["TMPDIR"],
-      HOME: homedir(),
-      SHELL: "/bin/sh"
+      HOME: process.platform === "win32" ? home : homedir(),
+      SHELL: process.platform === "win32" ? process.env["ComSpec"] : "/bin/sh"
     }
   })
   const waiting = new Map<number, (reply: Reply) => void>()
