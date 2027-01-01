@@ -1,0 +1,42 @@
+namespace server.restarts
+
+test "a cancelled drain cannot publish over idle or its same-scope successor" {
+    let board = Board.new()
+    defer Board.release(move board)
+    let .Start { drain, generation, .. } = board.join(all_chats(), "one") else { assert false; return }
+    assert board.start_cancelling(.Requested)
+    assert !board.mark_drained(drain, 10)
+    board.become_idle("idle")
+    assert !board.is_active()
+    assert board.join(all_chats(), "wait") is .Later
+    board.end_cancelling()
+    assert !board.mark_drained(drain, 10)
+    let .Start { drain: next, .. } = board.join(all_chats(), "two") else { assert false; return }
+    assert !board.mark_drained(drain, 10)
+    assert !board.count_live(generation, 1)
+    assert !board.start_cancelling(.Failed { generation })
+    board.finish_drain(drain)
+    assert board.mark_drained(next, 20)
+    board.finish_drain(next)
+    assert board.is_drained()
+}
+
+test "only the current expired drain can time out" {
+    let board = Board.new()
+    defer Board.release(move board)
+    let .Start { drain, .. } = board.join(all_chats(), "one") else { assert false; return }
+    assert board.mark_drained(drain, 10)
+    board.finish_drain(drain)
+    board.extend_patience(20)
+    assert !board.has_given_up(10)
+    assert board.has_given_up(20)
+    assert !board.has_given_up(21)
+    assert board.start_cancelling(.Requested)
+    board.become_idle("idle")
+    board.end_cancelling()
+    let .Start { drain: next, .. } = board.join(all_chats(), "two") else { assert false; return }
+    assert board.mark_drained(next, 40)
+    assert !board.start_cancelling(.TimedOut)
+    assert board.has_given_up(40)
+    assert board.start_cancelling(.TimedOut)
+}

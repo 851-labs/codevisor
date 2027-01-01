@@ -1,0 +1,87 @@
+namespace server.restarts
+
+struct Progress { scope: Scope, live: u64, started_at: str }
+
+@derive(Copy, Eq) enum Visible { Idle, Draining, Drained }
+
+fn Visible.name(visible: Visible) -> str {
+    match visible {
+        .Idle => IDLE.clone(),
+        .Draining => DRAINING.clone(),
+        .Drained => DRAINED.clone(),
+    }
+}
+
+enum Drain {
+    Idle { since: str },
+    Draining { progress: Progress, id: u64 },
+    Interrupted { progress: Progress },
+    Drained { progress: Progress, finishing: Option<u64>, patience: RestartWait },
+    CancellingDrain { progress: Progress },
+    CancellingDrained { progress: Progress },
+    Releasing { since: str },
+}
+
+enum RestartWait { Scoped, Until { ns: u64 }, Expired }
+enum Cancellation { Requested, Failed { generation: u64 }, TimedOut }
+
+fn Drain.visible(drain: Drain) -> Visible {
+    match drain {
+        .Idle { .. } | .Releasing { .. } => .Idle,
+        .Draining { .. } | .Interrupted { .. } => .Draining,
+        .Drained { .. } => .Drained,
+        .CancellingDrain { .. } => .Draining,
+        .CancellingDrained { .. } => .Drained,
+    }
+}
+
+fn Drain.progress(drain: Drain) -> Progress {
+    match drain {
+        .Idle { since } | .Releasing { since } => Progress { scope: all_chats(), live: 0, started_at: since.clone() },
+        .Draining { progress, .. } | .Interrupted { progress } | .Drained { progress, .. } | .CancellingDrain { progress } | .CancellingDrained { progress } => progress.clone(),
+    }
+}
+
+fn Drain.pending(drain: Drain) -> Option<u64> {
+    match drain {
+        .Draining { id, .. } => .Some(id),
+        .Drained { finishing, .. } => finishing.clone(),
+        .Idle { .. } | .Interrupted { .. } | .CancellingDrain { .. } | .CancellingDrained { .. } | .Releasing { .. } => .None,
+    }
+}
+
+fn Drain.cancelling(drain: Drain) -> bool {
+    match drain {
+        .CancellingDrain { .. } | .CancellingDrained { .. } | .Releasing { .. } => true,
+        .Idle { .. } | .Interrupted { .. } | .Draining { .. } | .Drained { .. } => false,
+    }
+}
+
+fn Drain.finish(mut drain: Drain, completed: u64) {
+    if drain.pending() != .Some(completed) { return }
+    match drain {
+        .Draining { progress, .. } => drain = .Interrupted { progress: progress.clone() },
+        .Drained { progress, patience, .. } => drain = .Drained { progress: progress.clone(), finishing: .None, patience: patience.clone() },
+        .Idle { .. } | .Interrupted { .. } | .CancellingDrain { .. } | .CancellingDrained { .. } | .Releasing { .. } => {},
+    }
+}
+
+fn Drain.settle(mut drain: Drain, completed: u64, gives_up_ns: u64) -> bool {
+    let .Draining { progress, id } = drain else { return false }
+    if id != completed { return false }
+    let patience: RestartWait = if progress.scope.is_all { .Until { ns: gives_up_ns } } else { .Scoped }
+    drain = .Drained { progress: progress.clone(), finishing: .Some(completed), patience }
+    true
+}
+
+fn Drain.extend(mut drain: Drain, ends: u64) {
+    let .Drained { progress, finishing, patience: .Until { .. } } = drain else { return }
+    drain = .Drained { progress: progress.clone(), finishing: finishing.clone(), patience: .Until { ns: ends } }
+}
+
+fn Drain.expire(mut drain: Drain, now: u64) -> bool {
+    let .Drained { progress, finishing, patience: .Until { ns } } = drain else { return false }
+    if now < ns { return false }
+    drain = .Drained { progress: progress.clone(), finishing: finishing.clone(), patience: .Expired }
+    true
+}

@@ -3,16 +3,10 @@ namespace server.restarts
 pub linear struct Board { priv state: std.sync.Shared<std.sync.Mutex<State>>, held: server.app.Notes }
 
 struct State {
-    phase: str,
-    scope: Scope,
-    live: u64,
-    started_at: str,
+    drain: Drain,
     generation: u64,
-    is_cancelling: bool,
     destroying: u64,
-    gives_up_ns: Option<u64>,
     last_drain: u64,
-    in_flight: u64,
     finished: u64,
     paused: Vec<server.values.Value>,
     snapshot: Vec<str>,
@@ -31,16 +25,10 @@ const DRAINED: str = "drained"
 
 pub fn Board.new() -> Board {
     let state = State {
-        phase: IDLE.clone(),
-        scope: all_chats(),
-        live: 0,
-        started_at: "",
+        drain: .Idle { since: "" },
         generation: 0,
-        is_cancelling: false,
         destroying: 0,
-        gives_up_ns: .None,
         last_drain: 0,
-        in_flight: 0,
         finished: 0,
         paused: [],
         snapshot: [],
@@ -61,28 +49,36 @@ pub fn Board.release(move board: Board) {
 
 fn Board.with<R: ?Discard>(board: Board, work: (mut State) -> R) -> R { board.state.with_mutex(work) }
 
-fn Board.is_active(board: Board) -> bool { board.with({ mut state => state.phase != IDLE }) }
+fn Board.is_active(board: Board) -> bool { board.with({ mut state => state.drain.visible() != .Idle }) }
 
-fn Board.is_drained(board: Board) -> bool { board.with({ mut state => state.phase == DRAINED }) }
+fn Board.is_drained(board: Board) -> bool { board.with({ mut state => state.drain.visible() == .Drained }) }
 
 fn Board.is_current(board: Board, generation: u64) -> bool { board.with({ mut state => state.generation == generation }) }
 
-fn Board.pauses(board: Board, harness: Option<str>) -> bool { board.with({ mut state => state.phase != IDLE && state.scope.covers(harness) }) }
+fn Board.pauses(board: Board, harness: Option<str>) -> bool { board.with({ mut state => state.drain.visible() != .Idle && state.drain.progress().scope.covers(harness) }) }
 
-fn Board.scope(board: Board) -> Scope { board.with({ mut state => state.scope.clone() }) }
+fn Board.scope(board: Board) -> Scope { board.with({ mut state => state.drain.progress().scope.clone() }) }
 
 fn Board.join(board: Board, wanted: Scope, now: str) -> Joining {
     board.with({ mut state =>
-        if state.is_cancelling { return Joining.Later }
-        let widened = if state.phase == IDLE { wanted.clone() } else { state.scope.widened(wanted) }
-        if state.phase != IDLE && widened.is_same(state.scope) { return if state.in_flight == 0 { Joining.Settled } else { Joining.Follow { drain: state.in_flight } } }
-
-        if state.phase == IDLE { state.started_at = now.clone() }
-        state.scope = widened.clone()
-        state.phase = DRAINING.clone()
+        if state.drain.cancelling() { return Joining.Later }
+        let progress = state.drain.progress()
+        if state.drain is .Idle { .. } {
+            progress.scope = wanted.clone()
+            progress.started_at = now.clone()
+        } else {
+            let widened = progress.scope.widened(wanted)
+            if widened.is_same(progress.scope) {
+                return match state.drain.pending() {
+                    .None => Joining.Settled,
+                    .Some(id) => Joining.Follow { drain: id },
+                }
+            }
+            progress.scope = widened
+        }
         state.last_drain += 1
-        state.in_flight = state.last_drain
-        Joining.Start { drain: state.last_drain, generation: state.generation, scope: widened }
+        state.drain = .Draining { progress: progress.clone(), id: state.last_drain }
+        Joining.Start { drain: state.last_drain, generation: state.generation, scope: progress.scope.clone() }
     })
 }
 
@@ -90,54 +86,55 @@ fn Board.is_turn_of(board: Board, drain: u64) -> bool { board.with({ mut state =
 
 fn Board.finish_drain(board: Board, drain: u64) {
     board.with({ mut state =>
-        state.finished = drain
-        if state.in_flight == drain { state.in_flight = 0 }
+        state.finished = std.num.max(state.finished, drain)
+        state.drain.finish(drain)
     })
 }
 
 fn Board.is_finished(board: Board, drain: u64) -> bool { board.with({ mut state => state.finished >= drain }) }
 
-fn Board.later_drain(board: Board, drain: u64) -> Option<u64> { board.with({ mut state => if state.in_flight > drain { Option<u64>.Some(state.in_flight) } else { Option<u64>.None } }) }
-
-fn Board.mark_drained(board: Board, scope: Scope, gives_up_ns: u64) -> bool {
+fn Board.later_drain(board: Board, drain: u64) -> Option<u64> {
     board.with({ mut state =>
-        if !state.scope.is_same(scope) { return false }
-        state.phase = DRAINED.clone()
-        if scope.is_all { state.gives_up_ns = .Some(gives_up_ns) }
+        let id = state.drain.pending()?
+        if id > drain { .Some(id) } else { .None }
+    })
+}
+
+fn Board.mark_drained(board: Board, drain: u64, gives_up_ns: u64) -> bool { board.with({ mut state => state.drain.settle(drain, gives_up_ns) }) }
+
+fn Board.extend_patience(board: Board, gives_up_ns: u64) { board.with({ mut state => state.drain.extend(gives_up_ns) }) }
+
+fn Board.has_given_up(board: Board, now_ns: u64) -> bool { board.with({ mut state => state.drain.expire(now_ns) }) }
+
+fn Board.count_live(board: Board, generation: u64, live: u64) -> bool {
+    board.with({ mut state =>
+        if state.generation != generation { return false }
+        let .Draining { progress, id } = state.drain else { return false }
+        if progress.live == live { return false }
+        state.drain = .Draining { progress: Progress { live, ..progress.clone() }, id }
         true
     })
 }
 
-fn Board.extend_patience(board: Board, gives_up_ns: u64) { board.with({ mut state => { if state.gives_up_ns is .Some(_) { state.gives_up_ns = .Some(gives_up_ns) } } }) }
-
-fn Board.has_given_up(board: Board, now_ns: u64) -> bool {
+fn Board.start_cancelling(board: Board, why: Cancellation) -> bool {
     board.with({ mut state =>
-        let ends = state.gives_up_ns ?? return false
-        if now_ns < ends { return false }
-        state.gives_up_ns = .None
-        true
-    })
-}
-
-fn Board.count_live(board: Board, live: u64) -> bool {
-    board.with({ mut state =>
-        let is_new = state.live != live
-        state.live = live
-        is_new
-    })
-}
-
-fn Board.start_cancelling(board: Board) -> bool {
-    board.with({ mut state =>
-        if state.is_cancelling || state.phase == IDLE { return false }
-        state.is_cancelling = true
+        match why {
+            .Requested => {},
+            .Failed { generation } => if generation != state.generation { return false },
+            .TimedOut => if !(state.drain is .Drained { patience: .Expired, .. }) { return false },
+        }
+        let progress = state.drain.progress()
+        match state.drain {
+            .Draining { .. } | .Interrupted { .. } => state.drain = .CancellingDrain { progress },
+            .Drained { .. } => state.drain = .CancellingDrained { progress },
+            .Idle { .. } | .Releasing { .. } | .CancellingDrain { .. } | .CancellingDrained { .. } => return false,
+        }
         state.generation += 1
-        state.in_flight = 0
         true
     })
 }
 
-fn Board.is_cancelling(board: Board) -> bool { board.with({ mut state => state.is_cancelling }) }
+fn Board.is_cancelling(board: Board) -> bool { board.with({ mut state => state.drain.cancelling() }) }
 
 fn Board.is_destroying(board: Board) -> bool { board.with({ mut state => state.destroying > 0 }) }
 
@@ -152,13 +149,9 @@ fn Board.begin_destroying(board: Board, generation: u64) -> bool {
 fn Board.end_destroying(board: Board) { board.with({ mut state => { state.destroying = state.destroying.saturating_sub(1) } }) }
 
 fn Board.become_idle(board: Board, now: str) {
-    board.with({ mut state =>
-        state.phase = IDLE.clone()
-        state.scope = all_chats()
-        state.live = 0
-        state.started_at = now.clone()
-        state.gives_up_ns = .None
-    })
+    board.with({ mut state => state.drain = .Releasing { since: now.clone() } })
 }
 
-fn Board.end_cancelling(board: Board) { board.with({ mut state => { state.is_cancelling = false } }) }
+fn Board.end_cancelling(board: Board) {
+    board.with({ mut state => if state.drain is .Releasing { since } { state.drain = .Idle { since: since.clone() } } })
+}
