@@ -1,5 +1,4 @@
 # The finds from before the rule `hidden`, as: sign, file, name. Take out the line of what you correct.
-minus apps/server-blood/plugins/clock/clock.blood amount
 minus apps/server-blood/processes/child_output.blood FOREVER
 minus apps/server-blood/sessions/transcripts.blood body_page
 minus apps/server-blood/sessions/transcripts.blood position_in

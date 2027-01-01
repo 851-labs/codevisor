@@ -99,11 +99,20 @@ priv fn delay_of(args: server.values.Value) -> f64 fails { server.http.Refused }
     total * MS_IN_SECOND
 }
 
+priv enum Amount { Omitted, Given { number: f64 }, Invalid }
+
+priv fn read_amount(args: server.values.Value, unit: str) -> Amount {
+    let .Some(value) = args.part(unit) else { return .Omitted }
+    let .Some(number) = value.as_number() else { return .Invalid }
+    if number >= 0.0 && std.f64.is_finite(number) { .Given { number } } else { .Invalid }
+}
+
 priv fn amount(args: server.values.Value, unit: str) -> f64 fails { server.http.Refused } {
-    let .Some(value) = args.part(unit) else { return 0.0 }
-    let number = value.as_number() ?? -1.0
-    if !(number >= 0.0) || !std.f64.is_finite(number) { fail refused("$unit must be a number of zero or more") }
-    number
+    match read_amount(args, unit) {
+        .Omitted => 0.0,
+        .Given { number } => number,
+        .Invalid => fail refused("$unit must be a number of zero or more"),
+    }
 }
 
 priv fn time_of(args: server.values.Value, zone: time.TimeZone, now: f64) -> f64 fails { server.http.Refused } {
@@ -134,3 +143,14 @@ priv fn moment(text: str) -> Option<f64> {
 priv fn seconds_in(ms: Option<f64>) -> i64 { ((ms ?? 0.0) / MS_IN_SECOND).floor().to_i64() }
 
 priv fn refused(message: str) -> server.http.Refused { server.http.bad_request("Clock: $message") }
+
+test "an omitted clock unit contributes zero and a malformed one rejects the delay" {
+    let args = server.values.object().with_real("minutes", 0.5).with_real("days", 0.0)
+    let .Ok(delay) = try delay_of(args) else {
+        assert false
+        return
+    }
+    assert delay == 30000.0
+    assert (try delay_of(args.clone().with_text("seconds", "0"))) is .Err(_)
+    assert (try delay_of(args.with_real("hours", -2.0))) is .Err(_)
+}
