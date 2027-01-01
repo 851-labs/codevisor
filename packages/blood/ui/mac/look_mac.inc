@@ -105,7 +105,8 @@ static void *g_look_context = &g_look_context;
 static const char g_look_observer_key;
 
 // MISO_LOOK forces options for captures and tests, separated by commas: contrast, reduce-motion,
-// reduce-transparency, differentiate, legacy-scrollers, inactive, full-screen. System colors keep their real values.
+// reduce-transparency, differentiate, legacy-scrollers, inactive, full-screen, and desktop-tint for a window that stays
+// behind others. System colors keep their real values.
 static bool look_forced(const char *word) {
     const char *all = getenv("MISO_LOOK");
     size_t n = strlen(word);

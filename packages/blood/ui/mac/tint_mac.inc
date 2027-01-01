@@ -94,7 +94,7 @@ static bool tint_pixel(CGImageRef image, size_t x, size_t y, uint8_t out[3]) {
 - (bool)isWanted {
     NSWindow *win = self.window;
     if (!win.visible || win.miniaturized || win.inLiveResize || win.frame.size.width < TINT_LEAST_W) return false;
-    if (!(win.occlusionState & NSWindowOcclusionStateVisible)) return false;
+    if (!(win.occlusionState & NSWindowOcclusionStateVisible) && !look_forced("desktop-tint")) return false;
     if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency) return false;
     NSAppearanceName name = [win.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
     if (![name isEqualToString:NSAppearanceNameDarkAqua]) return false;
@@ -193,7 +193,7 @@ static void tint_write(const uint8_t from[3], float *px) {
 }
 // Puts the tint into the colors of this dark window, and sees to it that it stays right.
 static void tint_apply(MacShell *s, NSWindow *win, uint64_t host, bool plain, float *out, uint64_t count) {
-    if (s->is_panel || s->in_pane || getenv("MISO_BACKGROUND") != NULL) return;
+    if (s->is_panel || s->in_pane || (getenv("MISO_BACKGROUND") != NULL && !look_forced("desktop-tint"))) return;
     tint_load();
     UiDesktopTint *tint = objc_getAssociatedObject(win, &g_tint_key);
     if (!tint) {
