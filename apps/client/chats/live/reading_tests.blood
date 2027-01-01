@@ -100,6 +100,24 @@ test "a prompt in the middle of a turn ends what was before it and goes on after
     assert h.hear("session.updated", r#"{"turnState":"ended","stopReason":"end_turn","chatItemId":"u"}"#)
         == "One? | t: So (15s) | Wait? | u:  (1s)"
 }
+test "an agent can keep writing above a follow-up without adding thinking time to the continuation" {
+    let h = hearing(page(1, [user("a", "One")], ""))?
+    let _ = h.hear("session.updated", r#"{"turnState":"started","chatItemId":"t"}"#)
+    let first = r#"{"sessionUpdate":"agent_message_patch","chatItemId":"t","messageId":"m","text":"So","offset":0}"#
+    let _ = h.hear("session.output", first)
+    let _ = h.hear("session.output", r#"{"role":"user","messageId":"b","text":"Wait","assistantItemId":"u"}"#)
+    let more = r#"{"sessionUpdate":"agent_message_patch","chatItemId":"t","messageId":"m","text":" far","offset":2}"#
+    assert h.hear("session.output", more) == "One? | t: So far (2s) | Wait? | u:  (Writing)"
+    let _ = h.hear("session.output", more)
+    let end = h.hear("session.updated", r#"{"turnState":"ended","stopReason":"end_turn","chatItemId":"u"}"#)
+    let before = r#","startedAt":"2026-01-01T00:00:12Z","endedAt":"2026-01-01T00:00:14Z""#
+    let after = r#","startedAt":"2026-01-01T00:00:14Z","endedAt":"2026-01-01T00:00:17Z""#
+    let reopened = hearing(page(7, [
+        user("a", "One"), answer("t", "So far", before), user("b", "Wait"), answer("u", "", after)
+    ], ""))?
+    assert end == "One? | t: So far (2s) | Wait? | u:  (3s)"
+    assert end == line(reopened.shown)
+}
 test "an error says why, and the end of its turn doesn’t take that away" {
     let h = hearing(page(4, [user("a", "One"), answer("t", "", r#","isGenerating":true"#)], ""))?
     let _ = h.hear("session.error", r#"{"message":"No such model","chatItemId":"t"}"#)

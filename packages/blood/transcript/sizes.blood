@@ -11,6 +11,7 @@ const OVERDRAW: f32 = 40.0
 /// The corners of a message that a person sent.
 const BUBBLE_RADIUS: f32 = 15.0
 /// The room beside, over and under its words. One line comes out 32 points tall, about as tall as a file over it.
+const BUBBLE_OPPOSITE_GAP: f32 = 40.0
 const BUBBLE_SIDE_PADDING: f32 = kit.SPACE_M
 const BUBBLE_TOP_PADDING: f32 = 5.0
 const BUBBLE_BOTTOM_PADDING: f32 = 4.0
