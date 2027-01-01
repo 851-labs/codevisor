@@ -299,5 +299,19 @@ int main(void) {
     }
     assert(timed == 2);
     assert(typed && moved && invoked && refreshed);
+
+    // Runner.rest pumps once for all windows. Each window drains its own events later.
+    for (int live = 0; live < 2; ++live) {
+        assert(PostMessageW(hwnd, WM_CHAR, 'k', 1));
+        if (live)
+            assert(!blood_ui_poll_live(host, 0, NULL, 0, NULL, 0));
+        else
+            assert(!blood_ui_poll(host, 0, ev, 0));
+        n = blood_ui_drain(host, ev, ARRAYSIZE(ev));
+        int keys = 0;
+        for (int i = 0; i < n; ++i)
+            if (ev[i].kind == UI_INBOX_EV_TEXT && ev[i].b == 'k') ++keys;
+        assert(keys == 1);
+    }
     blood_ui_close(host);
 }
