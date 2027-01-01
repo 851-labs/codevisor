@@ -22,7 +22,7 @@ fn Media.control(mut m: Media, move next: Lease, now: u64) {
         .Requesting { .. } => .Requesting
         .Granted(_) => .Granted
     }
-    if next is .ViewOnly { m.clipboard = .Idle }
+    if next is .ViewOnly { m.clipboard = .Idle; m.receiving = .Manual }
     m.lease = move next
     let _ = m.connection.on(.ControlChanged(control), now)
     m.events.push(.Desktop(.Connection(m.connection.clone())))
@@ -54,6 +54,7 @@ priv fn send_control(handle: u64, text: str) -> bool needs { screen_media.channe
 }
 
 fn Media.release(mut m: Media, now: u64) needs { screen_media.channel.Native } {
+    if m.receiving is .Listening { let _ = advertise(m.handle, false) }
     let cancel = m.clipboard.stop("Clipboard transfer was cancelled.")
     m.clip(move cancel)
     if m.lease is .Granted(input) {
@@ -77,6 +78,7 @@ fn Media.tick(mut m: Media, now: u64) needs { screen_media.channel.Native } {
     if m.lease is .Granted(state) && now >= state.heartbeat {
         let id = std.json.encode(state.lease)
         if !send_control(m.handle, "\"heartbeat\":{\"lease\":$id}") {
+            if m.receiving is .Listening { let _ = advertise(m.handle, false) }
             m.control(.ViewOnly, now)
         } else {
             let input = state.clone()
@@ -88,6 +90,10 @@ fn Media.tick(mut m: Media, now: u64) needs { screen_media.channel.Native } {
 
 fn Media.input(mut m: Media, request: client.desktops.Request, now: u64)
     needs { screen_media.channel.Native, std.sys.Random } {
+    if request is .ReceiveCopies(enabled) {
+        m.subscribe(enabled)
+        return
+    }
     if request is .Release { m.release(now); return }
     if !(m.connection is .Live { .. }) || !(m.displays.change is .Idle) { return }
     if request is .Control && m.lease is .ViewOnly {

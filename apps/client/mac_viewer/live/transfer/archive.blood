@@ -1,6 +1,6 @@
 namespace client.mac_viewer.live
 
-/// The host explicitly confirms rich content on channel 3. Sharing remains off.
+/// The host explicitly confirms rich content on channel 3.
 @derive(Copy, Eq) enum Format { Plain, Archive }
 priv const ARCHIVE_LIMIT: u64 = 33554432
 priv const UTF8_TYPE: str = "public.utf8-plain-text"

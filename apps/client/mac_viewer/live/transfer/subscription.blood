@@ -1,0 +1,42 @@
+namespace client.mac_viewer.live
+
+enum Subscription { Manual, Listening }
+
+/// Only canonical UUIDs may be echoed into wire messages.
+fn transfer_id(id: str) -> bool {
+    if id.len() != 36 { return false }
+    let i: u64 = 0
+    for b in std.bytes.of_str(id) {
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b != '-' { return false }
+        } else if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f') { return false }
+        i += 1
+    }
+    true
+}
+
+fn advertise(handle: u64, enabled: bool) -> bool needs { screen_media.channel.Native } {
+    let sharing = if enabled { "true" } else { "false" }
+    let options = "{\"version\":1,\"message\":{\"viewer\":{\"sharing\":$sharing,\"richContent\":true}}}"
+    screen_media.channel.call(handle, 13, std.bytes.of_str(options)) is .Some(_)
+}
+
+fn Media.subscribe(mut m: Media, enabled: bool) needs { screen_media.channel.Native } {
+    if !(m.lease is .Granted(_)) || !m.connection.accepts_input() {
+        if enabled { m.events.push(.Desktop(.CopiesUnavailable)) }
+        return
+    }
+    if !enabled {
+        m.receiving = .Manual
+        if m.clipboard is .Receiving { .. } {
+            let action = m.clipboard.stop("Clipboard transfer was cancelled.")
+            m.clip(move action)
+        }
+    }
+    if advertise(m.handle, enabled) {
+        if enabled { m.receiving = .Listening }
+    } else {
+        m.receiving = .Manual
+        m.events.push(.Desktop(.CopiesUnavailable))
+    }
+}

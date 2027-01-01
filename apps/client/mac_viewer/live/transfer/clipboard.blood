@@ -1,6 +1,6 @@
 namespace client.mac_viewer.live
 
-/// Only local actions can begin a transfer. The host cannot start a read or a write.
+/// Host offers require a live subscription. Remote read requests are never accepted.
 enum Clipboard {
     Idle
     Requested { format: Format, id: str, until: u64 }
@@ -53,13 +53,20 @@ fn Clipboard.check(mut c: Clipboard, now: u64) -> ClipAction {
     .Ignore
 }
 
-fn Clipboard.receive(mut c: Clipboard, payload: str, now: u64) -> ClipAction {
-    if c is .Idle || payload.len() > 81920 { return .Ignore }
+fn Clipboard.receive(mut c: Clipboard, payload: str, now: u64,
+    subscription: Subscription = .Manual, allowed: Format = .Plain) -> ClipAction {
+    if (c is .Idle && subscription is .Manual) || payload.len() > 81920 { return .Ignore }
     let expiry = c.check(now)
     if !(expiry is .Ignore) { return move expiry }
     let reply = std.json.decode<ClipEnvelope>(payload) ?? return .Ignore
     if reply.version != 1 { return .Ignore }
     let msg = reply.message
+    if c is .Idle && subscription is .Listening && msg.begin is .Some(offer) {
+        let id = std.text.lower(offer.id)
+        if !transfer_id(id) { return .Ignore }
+        c = .Requested { format: allowed, id: move id, until: now + 10000 }
+        return c.incoming(msg, now)
+    }
     if c is .Requested { id, .. } | .Receiving { id, .. }
         | .Sending { id, .. } | .Finishing { id, .. } {
         if msg.cancel is .Some(cancel) && std.text.lower(cancel.id) == id {
@@ -98,7 +105,8 @@ fn Media.clip(mut m: Media, move action: ClipAction) needs { screen_media.channe
         .Ignore => {}
         .Received(id, text) => {
             let _ = send_clip(m.handle, "\"result\":{\"id\":\"$id\"}")
-            m.events.push(.Desktop(.Clipboard(move text)))
+            if m.receiving is .Listening { m.events.push(.Desktop(.SharedCopy(move text))) }
+            else { m.events.push(.Desktop(.Clipboard(move text))) }
         }
         .Notice(text) => m.events.push(.Desktop(.Notice(move text)))
         .Cancel(id, reason) => {

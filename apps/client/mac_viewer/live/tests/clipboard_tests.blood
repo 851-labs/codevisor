@@ -40,9 +40,11 @@ test "Revoking control discards pending clipboard bytes before a late acknowledg
         connection: .Live { since_ms: 0, control: .Granted, tries: 0 }
         lease: .Granted(Input { lease: "scratch", heartbeat: 1000 })
     }
+    m.receiving = .Listening
     assert m.clipboard.begin("abc", "example", 0) is .Send(_)
     m.verdict(r#"{"version":1,"message":{"revoked":{"lease":"scratch","reason":"expired"}}}"#, 1)
     assert m.clipboard.receive(ack(0), 2) is .Ignore && m.clipboard is .Idle
+    assert m.receiving is .Manual
 }
 
 test "A local read accepts just one matching plain text transfer, even across a UTF-8 boundary" {
@@ -119,4 +121,21 @@ test "An archive never bypasses a plain text request or the 32 MiB limit" {
     assert sink.receive(start, 1) is .Cancel(_, _)
     assert sink.read("abc", 2, .Archive) is .Send(_)
     assert sink.receive(large, 3) is .Cancel(_, _) && sink is .Idle
+}
+
+test "An opted in viewer accepts bounded host offers but never reads for the host" {
+    let c = Clipboard.Idle
+    let id = "FA34A445-26AB-4B10-8782-FD401E1C5FFB"
+    let offer = "{\"version\":1,\"message\":{\"begin\":{\"id\":\"$id\",\"bytes\":2}}}"
+    let read = "{\"version\":1,\"message\":{\"read\":{\"id\":\"$id\"}}}"
+    assert c.receive(offer, 0) is .Ignore && c is .Idle
+    assert c.receive(read, 1, .Listening) is .Ignore && c is .Idle
+    let bad = r#"{"version":1,"message":{"begin":{"id":"not-a-transfer","bytes":2}}}"#
+    assert c.receive(bad, 2, .Listening) is .Ignore && c is .Idle
+    assert c.receive(offer, 3, .Listening) is .Send(_)
+    let chunk = "{\"version\":1,\"message\":{\"chunk\":{\"id\":\"$id\",\"index\":0,\"data\":\"aGk=\"}}}"
+    assert c.receive(chunk, 4, .Listening) is .Send(_)
+    let end = "{\"version\":1,\"message\":{\"end\":{\"id\":\"$id\"}}}"
+    assert c.receive(end, 5, .Listening) is .Received(_, "hi")
+    assert c.receive(end, 6, .Listening) is .Ignore
 }
