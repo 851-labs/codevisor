@@ -93,8 +93,20 @@
     "press Edit…",
     "move 600 22"
   ],
-  "settings-mcp-editor": ["key cmd+,", "press Plugins", "press Add MCP…", "move 600 22"],
-  "settings-plugin-catalog": ["key cmd+,", "press Plugins", "press Browse Plugins", "move 600 22"],
+  "settings-mcp-editor": [
+    "key cmd+,",
+    "press Plugins",
+    "press Add Plugin",
+    "press Add MCP…",
+    "move 600 22"
+  ],
+  "settings-plugin-catalog": [
+    "key cmd+,",
+    "press Plugins",
+    "press Add Plugin",
+    "press Browse Plugins…",
+    "move 600 22"
+  ],
   "settings-harnesses": ["key cmd+,", "press Harnesses", "move 600 22"],
   "settings-plugins": ["key cmd+,", "press Plugins", "move 600 22"],
   "settings-sandbox-new": ["key cmd+,", "press Sandboxes", "press Add Profile…", "move 600 22"],
@@ -103,14 +115,14 @@
     "key cmd+,",
     "press Plugins",
     "press Notebook",
-    "press Accounts",
     "press Add Account",
     "move 600 22"
   ],
   "settings-plugin-install": [
     "key cmd+,",
     "press Plugins",
-    "press Browse Plugins",
+    "press Add Plugin",
+    "press Browse Plugins…",
     "press Library",
     "move 600 22"
   ],
@@ -353,7 +365,8 @@
   "settings-plugin-account": [
     "key cmd+,",
     "press Plugins",
-    "press Browse Plugins",
+    "press Add Plugin",
+    "press Browse Plugins…",
     "press Library",
     "press Add Account",
     "move 600 22"
@@ -361,7 +374,8 @@
   "settings-plugin-account-edit": [
     "key cmd+,",
     "press Plugins",
-    "press Browse Plugins",
+    "press Add Plugin",
+    "press Browse Plugins…",
     "press Library",
     "press Add Account",
     "type Design",

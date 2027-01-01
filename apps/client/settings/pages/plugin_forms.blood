@@ -172,6 +172,7 @@ fn AccountDraft.go_to(mut d: AccountDraft, key: str) {
 
 fn Plugins.change(mut p: Plugins, field: PluginField, text: str) {
     if field is .Machine {
+        p.lists = []
         p.target = .Chosen(client.workspaces.MachineId { text: text.clone() })
         p.servers = []
         p.screen = .Installed

@@ -1,0 +1,61 @@
+namespace client.settings.pages
+
+fn check_login(id: str, login: client.workspaces.Login) -> PluginTask {
+    if login is .Server { .Queued(.Servers) } else { .Queued(.Accounts(id.clone())) }
+}
+
+/// A background read leaves the previous rows interactive. Never drop a write in progress.
+fn Plugins.interrupts_check(p: Plugins, a: PluginAction) -> bool {
+    let q = match p.task {
+        .Queued(request) | .Waiting(_, request) => request
+        .Needed | .Invalid(_) | .Ready | .Failed(_, _) => return false
+    }
+    if p.screen is .Installed { return q is .Servers }
+    if p.screen is .Accounts(_, _, _) { return q is .Accounts(_) | .Status(_) }
+    if !(p.screen is .SignIn(_, _, _, _)) { return false }
+    let interrupts = a is .CancelLogin | .Ask(.SignIn(_, _)) | .Ask(.Accounts(_))
+    interrupts && (q is .Accounts(_) | .Servers)
+}
+
+/// A browser can finish before its opening request returns. Keep checking just that attempt.
+pub fn PluginUpdate.attempt(u: PluginUpdate) -> Option<core.RequestId> {
+    if u is .Answer(e) && e.answer is .Ok(.Browser) { return .Some(e.id) }
+    if u is .Poll(id) { return .Some(id) }
+    .None
+}
+pub fn Plugins.awaiting(p: Plugins, id: core.RequestId) -> bool {
+    let .SignIn(_, _, progress, _) = p.screen else { return false }
+    (progress is .Waiting(current) | .Pending(current)) && current == id
+}
+
+test "only a live browser attempt polls and only one check can be in flight" {
+    let p = Plugins.new()
+    let id = core.RequestId.new(10)
+    let before = core.RequestId.new(9)
+    p.learn(.Started(id, .SignIn("library", .Server)))
+    p.learn(.Answer(client.workspaces.PluginEvent { id, answer: .Ok(.Browser) }))
+    p.learn(.Poll(before))
+    assert p.task is .Ready && p.awaiting(id)
+    p.learn(.Poll(id))
+    assert p.task is .Queued(.Servers)
+    let check = core.RequestId.new(11)
+    p.learn(.Started(check, .Servers))
+    p.learn(.Poll(id))
+    assert p.task is .Waiting(active, .Servers) && active == check
+    p.on(.CancelLogin)
+    assert p.screen is .Server(_) && p.task is .Ready
+    p.learn(.Answer(client.workspaces.PluginEvent { id: check, answer: .Ok(.Servers([])) }))
+    p.learn(.Poll(id))
+    assert !p.awaiting(id) && p.task is .Ready
+}
+
+test "retry takes precedence over a background account check" {
+    let p = Plugins.new()
+    let id = core.RequestId.new(10)
+    p.learn(.Started(id, .SignIn("library", .Server)))
+    p.learn(.Answer(client.workspaces.PluginEvent { id, answer: .Ok(.Browser) }))
+    p.learn(.Poll(id))
+    p.on(.Ask(.SignIn("library", .Server)))
+    p.learn(.Poll(id))
+    assert p.task is .Queued(.SignIn(_, .Server))
+}

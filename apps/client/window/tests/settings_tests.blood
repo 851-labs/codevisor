@@ -129,7 +129,7 @@ test "plugin credentials never reach the client.sqlite settings store" {
     } {
         d.send_msg(.OpenSettings(client.settings.places.Link { place: .Plugins }))
         for _ in 0..3 { for m in move d.page.state.learned() { d.send_msg(m) } }
-        for name in ["Notebook", "Accounts", "Add Account"] {
+        for name in ["Notebook", "Add Account"] {
             d.advance_ms(300)
             d.click(name)
             for _ in 0..5 { for m in move d.page.state.learned() { d.send_msg(m) } }
