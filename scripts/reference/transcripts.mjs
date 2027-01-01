@@ -53,7 +53,24 @@ const command = (title, line, output, fields = {}) => ({
   ...fields
 })
 
+const planDocument = [
+  "Count requests for each client over a rolling minute.",
+  "Return a retry time when a client reaches its limit.",
+  "Test the boundary with a simulated clock.",
+  "Check that clients on the same network have separate limits."
+]
+  .map((line, i) => `${i + 1}. ${line}`)
+  .join("\n")
+
 const conversations = {
+  "Add rate limiting to the API": [
+    {
+      seconds: 16,
+      pendingPlanApproval: true,
+      planDocument,
+      parts: [text("I’ve drafted a plan for the API limits.")]
+    }
+  ],
   "Add skin tones to the picker": [
     {
       prompt: "Let people pick a skin tone for hands and faces, and remember it.",
@@ -157,8 +174,106 @@ const plainTurn = {
   parts: [text("Done. The tests pass, and the change is in one commit.")]
 }
 
+const examples = {
+  "Fix search for flag emoji": {
+    isGenerating: true,
+    parts: [text("I’ll run the flag search tests.")],
+    pendingQuestion: {
+      sessionUpdate: "question",
+      questionId: "flag-tests",
+      message: "bun test flags",
+      questions: [
+        {
+          header: "Permission",
+          id: "approval",
+          isApproval: true,
+          allowsOther: false,
+          question: "Allow Bash?",
+          options: [{ label: "Allow" }, { label: "Deny" }]
+        }
+      ]
+    }
+  },
+  "Rotate the TLS certificates": {
+    isGenerating: true,
+    parts: [text("I’ll check which certificates expire first.")],
+    goal: {
+      objective: "Rotate the TLS certificates",
+      status: "active",
+      tokensUsed: 1400,
+      tokenBudget: 8000,
+      timeUsedSeconds: 95,
+      createdAt: ago(95),
+      updatedAt: ago(2)
+    }
+  },
+  "Redesign the pricing page": {
+    isGenerating: true,
+    parts: [text("I’ll start with the plan cards and check the layout on narrow screens.")],
+    sessionPlan: {
+      entries: ["Check the existing prices", "Lay out the plan cards", "Test on a phone"].map(
+        (content, index) => ({
+          content,
+          status: ["completed", "in_progress", "pending"][index],
+          priority: "medium"
+        })
+      )
+    }
+  },
+  "Show fan speed in the menu bar": {
+    isGenerating: true,
+    parts: [
+      text("I’ll read the code around it first."),
+      {
+        thought: "The menu bar item needs a short label. I’ll check how often the sensor refreshes."
+      }
+    ]
+  },
+  "Chart token spend per model": {
+    isGenerating: true,
+    parts: [
+      text("I’ll find where usage is recorded."),
+      {
+        title: "Search for token counts",
+        kind: "search",
+        rawInput: { query: "tokens", path: "src" },
+        content: [
+          {
+            type: "content",
+            content: { type: "text", text: "src/usage.ts:12: const tokens = input + output" }
+          }
+        ]
+      },
+      {
+        title: "Read the chart guide",
+        kind: "fetch",
+        rawInput: { url: "https://example.org/guide" },
+        content: [
+          { type: "content", content: { type: "text", text: "Group usage by model and day." } }
+        ]
+      },
+      text("I found both input and output counts. I’ll group them by model."),
+      {
+        title: "Check usage totals",
+        kind: "agent",
+        status: "in_progress",
+        rawInput: {
+          description: "Check usage totals",
+          prompt: "Verify the totals against the daily report.",
+          subagent_type: "Explore"
+        }
+      }
+    ]
+  }
+}
+
+export const hasExample = (chat) => Object.hasOwn(examples, chat.title)
+
 const turnsOf = (chat) =>
-  (conversations[chat.title] ?? [plainTurn]).map((turn) => ({ prompt: `${chat.title}.`, ...turn }))
+  (chat.example && examples[chat.title]
+    ? [examples[chat.title]]
+    : (conversations[chat.title] ?? [plainTurn])
+  ).map((turn) => ({ prompt: `${chat.title}.`, ...turn }))
 
 const itemId = (chat, sequence) => demoId(Number(chat.id.slice(-12)) * itemsPerChat + sequence)
 
@@ -206,13 +321,17 @@ const replyItem = (chat, turn, index) => ({
   hasDetails: turn.parts.length > 1,
   turnId: `turn-${chat.id}-${index}`,
   startedAt: turn.isGenerating ? ago(workingSeconds) : ago(startedAgo),
+  ...(turn.planDocument && {
+    planDocument: turn.planDocument,
+    planProposedAt: ago(startedAgo - turn.seconds)
+  }),
   ...ending(turn),
   revision: 1
 })
 
 export const transcriptOf = (chat, eventCursor) => {
   const turns = turnsOf(chat)
-  const { pendingQuestion } = turns.at(-1)
+  const { pendingQuestion, pendingPlanApproval, goal, sessionPlan } = turns.at(-1)
   return {
     items: turns.flatMap((turn, index) => [
       promptItem(chat, turn, index),
@@ -223,12 +342,22 @@ export const transcriptOf = (chat, eventCursor) => {
     eventCursor,
     stateUpdates: [],
     setupActivities: [],
+    ...(pendingPlanApproval && { pendingPlanApproval }),
+    ...(sessionPlan && { sessionPlan }),
+    ...(goal && { goal }),
     ...(pendingQuestion && { pendingQuestion })
   }
 }
 
 const detailPayload = (part, index) => {
   const state = { isSnapshot: true, statePosition: index, stateRevision: index + 1 }
+  if (part.thought)
+    return {
+      sessionUpdate: "agent_thought_chunk",
+      messageId: "thought-" + index,
+      content: { type: "text", text: part.thought },
+      ...state
+    }
   if (isText(part)) {
     const content = { type: "text", text: part.text }
     return {

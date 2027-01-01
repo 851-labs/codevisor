@@ -62,13 +62,107 @@ export const tours = {
     preferences: { "workspace.inspectorPresented": true },
     shots: {
       "chat-done": [open(doneChat)],
-      ...Object.fromEntries(inspectorTabs.map((tab) => [`inspector-${tab}`, [inspector(tab)]])),
-      "chat-working": [inspector("info"), open("Cache prompt prefixes between runs")],
-      "chat-media": [open("Show fan speed in the menu bar")],
+      ...Object.fromEntries(inspectorTabs.map((tab) => [`inspector-${tab}`, [inspector(tab)]]))
+    }
+  },
+  "chat-states": {
+    independent: true,
+    preferences: { "workspace.inspectorPresented": true, "workspace.inspectorTab": "info" },
+    shots: {
+      "chat-working": [open("Cache prompt prefixes between runs"), ["await", "Ran 2 commands"]],
       "chat-question": [open("Fix search for flag emoji")],
       "chat-failed": [open("Add an RSS feed to the blog")],
       "chat-without-inspector": [prefer("workspace.inspectorPresented", false), open(doneChat)]
     }
+  },
+  "chat-media": {
+    size: [1280, 1000],
+    preferences: { "workspace.inspectorPresented": true },
+    shots: {
+      "chat-media": [
+        open(doneChat),
+        open("Show fan speed in the menu bar"),
+        ["await", "Generating image"]
+      ]
+    }
+  },
+  "chat-history": {
+    preferences: { "workspace.inspectorPresented": true },
+    shots: {
+      "chat-calls": [
+        open(doneChat),
+        open("Cache prompt prefixes between runs"),
+        ["await", "Ran 2 commands"],
+        ["press", "Ran 2 commands"]
+      ],
+      "chat-read": [["press", "Read search.ts"]],
+      "chat-edit": [
+        ["press", "Read search.ts"],
+        ["press", "Edited cache.ts"]
+      ],
+      "chat-terminal": [
+        ["press", "Edited cache.ts"],
+        ["press", "Ran cache tests"]
+      ]
+    }
+  },
+  "chat-model": {
+    preferences: { "workspace.inspectorPresented": true },
+    shots: { "chat-model": [open(doneChat), ["press", "Model"]] }
+  },
+  "chat-effort": {
+    preferences: { "workspace.inspectorPresented": true },
+    shots: { "chat-effort": [open(doneChat), ["press", "Model parameters"]] }
+  },
+  "chat-input": {
+    preferences: { "workspace.inspectorPresented": true },
+    shots: {
+      "chat-find": [open(doneChat), ["say", "find tone"]]
+    }
+  },
+  "chat-research": {
+    preferences: { "workspace.inspectorPresented": true },
+    machines: Object.fromEntries(machines.map(({ deviceId }) => [deviceId, { examples: true }])),
+    shots: {
+      "chat-tools": [
+        open(doneChat),
+        open("Chart token spend per model"),
+        ["await", "Searched code"],
+        ["press", "Searched code"]
+      ],
+      "chat-search": [["press", "Search for token counts"]],
+      "chat-web": [
+        ["press", "Search for token counts"],
+        ["press", "Read the chart guide"]
+      ],
+      "chat-agent": [
+        ["press", "Read the chart guide"],
+        ["press", "Waiting for Check usage totals"]
+      ]
+    }
+  },
+  "chat-examples": {
+    preferences: { "workspace.inspectorPresented": true },
+    independent: true,
+    machines: Object.fromEntries(machines.map(({ deviceId }) => [deviceId, { examples: true }])),
+    shots: {
+      "chat-approval": [open(doneChat), open("Fix search for flag emoji"), ["await", "Allow"]],
+      "chat-goal": [open("Rotate the TLS certificates"), ["await", "Pause goal"]],
+      "chat-todo": [
+        open("Redesign the pricing page"),
+        ["await", "Progress, 1 of 3 done"],
+        ["press", "Progress, 1 of 3 done"]
+      ],
+      "chat-thinking": [open("Show fan speed in the menu bar"), ["await", "Thinking"]],
+      "chat-archived": [
+        ["press", "Expand Archived"],
+        ["press", "Add an RSS feed to the blog"]
+      ]
+    }
+  },
+  "chat-plan": {
+    preferences: { "workspace.inspectorPresented": true },
+    shots: { "chat-plan": [open("Add rate limiting to the API")] }
   },
   sidebar: {
     shots: {

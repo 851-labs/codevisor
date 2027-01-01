@@ -19,7 +19,7 @@ import {
 } from "./records.mjs"
 import { settingsRoutes, syncedSettings } from "./settings.mjs"
 import { detailsOf, transcriptOf } from "./transcripts.mjs"
-import { account, appVersion, latestAppVersion, projects } from "./world.mjs"
+import { account, ago, appVersion, latestAppVersion, projects } from "./world.mjs"
 
 const keepaliveMilliseconds = 15_000
 const eventCursor = 1
@@ -45,7 +45,19 @@ const chatRoutes = {
   transcript: (chat) => transcriptOf(chat, eventCursor),
   "usage-limits": usageLimits,
   context: sessionContext,
-  queue: () => [],
+  queue: (chat) =>
+    chat.example && chat.title === "Rotate the TLS certificates"
+      ? [
+          {
+            id: "00000000-0000-0000-0000-000000000780",
+            sessionId: chat.id,
+            text: "Check the staging server too.",
+            createdAt: ago(8),
+            updatedAt: ago(8),
+            attachments: []
+          }
+        ]
+      : [],
   read: sessionRecord,
   details: (chat, _machine, itemId) => detailsOf(chat, itemId, eventCursor)
 }
@@ -136,7 +148,7 @@ const syncAnswer = async (path, request) => {
 
 const fileAnswer = (url) => {
   const match = url.pathname.match(/^\/v1\/files\/([^/]+)$/)
-  return uploadedFile(match?.[1]) ?? notFound
+  return uploadedFile(match?.[1], url.searchParams.get("preview") === "1") ?? notFound
 }
 
 const answer = async (machine, url, request) => {

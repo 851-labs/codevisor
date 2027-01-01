@@ -63,7 +63,35 @@ export const workspaceLinks = (chat) => ({
   ]
 })
 
-export const uploadedFile = (id) => {
+let filmFrame
+export const uploadedFile = (id, preview = false) => {
+  if (id === "film" && preview) {
+    if (!filmFrame) {
+      const { stdout, success } = Bun.spawnSync([
+        "ffmpeg",
+        "-loglevel",
+        "error",
+        "-threads",
+        "1",
+        "-ss",
+        "0.1",
+        "-i",
+        join(root, uploads.film.path),
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale=480:-2",
+        "-f",
+        "image2pipe",
+        "-vcodec",
+        "png",
+        "pipe:1"
+      ])
+      if (!success || !stdout.length) throw new Error("No preview frame for Northern.mp4")
+      filmFrame = new Blob([stdout], { type: "image/png" })
+    }
+    return filmFrame
+  }
   const upload = uploads[id]
   return upload && Bun.file(join(root, upload.path), { type: upload.ref.mimeType })
 }

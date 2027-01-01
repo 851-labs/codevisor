@@ -1,6 +1,6 @@
 import { basename } from "node:path"
 
-import { transcriptOf } from "./transcripts.mjs"
+import { hasExample, transcriptOf } from "./transcripts.mjs"
 import {
   account,
   ago,
@@ -93,6 +93,7 @@ export const sessionRecord = (chat, machine) => ({
   cwd: chat.project.folderPath,
   createdAt: ago(chatAge),
   updatedAt: ago(chatAge),
+  isArchived: chat.archived ?? false,
   sidebarState: chat.state,
   sidebarStateChangedAt: ago(chatAge),
   ...(chat.state === "inProgress" && { workingStartedAt: ago(95) }),
@@ -112,7 +113,7 @@ const workspaceRecord = (chat, machine) => ({
   handle: chat.title.toLowerCase().replaceAll(" ", "-"),
   hasCustomName: false,
   rootDirectory: chat.project.folderPath,
-  isArchived: false,
+  isArchived: chat.archived ?? false,
   createdAt: ago(chatAge),
   sidebarPosition: chat.position,
   mainSessionId: chat.id
@@ -159,7 +160,20 @@ const tabRecords = (chat) =>
   }))
 
 export const chatsOn = (machine) =>
-  machine.emptyProjects ? [] : chats.filter((chat) => chat.project.machine === machine.deviceId)
+  machine.emptyProjects
+    ? []
+    : chats
+        .filter((chat) => chat.project.machine === machine.deviceId)
+        .map((chat) => {
+          if (!machine.examples) return chat
+          if (chat.title === "Add an RSS feed to the blog") return { ...chat, archived: true }
+          if (!hasExample(chat)) return chat
+          return {
+            ...chat,
+            example: true,
+            state: chat.state === "waitingForUser" ? chat.state : "inProgress"
+          }
+        })
 
 export const navigation = (machine) => ({
   eventCursor,

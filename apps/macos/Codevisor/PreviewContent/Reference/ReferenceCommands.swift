@@ -21,10 +21,29 @@
       }
     }
 
+    private func visibleView<T: NSView>(_ type: T.Type) -> T? {
+      func descendant(in view: NSView) -> T? {
+        if view.isHiddenOrHasHiddenAncestor { return nil }
+        if let result = view as? T { return result }
+        for subview in view.subviews {
+          if let result = descendant(in: subview) { return result }
+        }
+        return nil
+      }
+      for window in NSApp.windows where window.isVisible {
+        if let root = window.contentView, let match = descendant(in: root) { return match }
+      }
+      return nil
+    }
+
     private func run(_ command: String) {
       let words = command.split(separator: " ", maxSplits: 1).map(String.init)
       let value = words.count > 1 ? words[1] : ""
       switch words.first {
+      case "find":
+        guard let model = visibleView(VirtualizedTranscriptScrollView.self)?.find.model else { return }
+        model.present()
+        model.updateQuery(value)
       case "check": ReferenceWindows.checkWindows()
       case "sheet": ReferenceSheetState.shared.selection = ReferenceSheet(rawValue: value)
       case "catalog": SettingsRouter.shared.panePath = [.pluginCatalog]
