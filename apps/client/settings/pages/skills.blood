@@ -16,7 +16,7 @@ enum Editor {
     Select(str, Vec<api.RemoteSkillCandidate>, Vec<str>)
 }
 @derive(Eq) pub enum SkillAction {
-    New, Edit(str), Remove(str), Confirm(str), Source
+    AddMenu, Actions(str), New, Edit(str), Remove(str), Confirm(str), Source
     Name, Description, Content, Location, Text(Field, str)
     All(bool), Toggle(str), Select(str, bool), Back, Cancel, Save, Retry
 }
@@ -25,6 +25,21 @@ pub enum SkillUpdate { Started(core.RequestId, client.workspaces.SkillRequest), 
 
 fn skill_action(move action: SkillAction, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
     match action {
+        .AddMenu => {
+            let menu = ui.Menu.new<Msg>()
+            menu.item("Add from URL…", .Skill(.Source))
+            menu.item("Add Manually…", .Skill(.New))
+            cmds.pull_down(move menu)
+            []
+        }
+        .Actions(dir) => {
+            let menu = ui.Menu.new<Msg>()
+            menu.item("Edit…", .Skill(.Edit(dir.clone())))
+            menu.line()
+            menu.item("Remove…", .Skill(.Remove(dir.clone())))
+            cmds.pull_down(move menu)
+            []
+        }
         .Remove(dir) => {
             let alert = ui.Alert.new<Msg>("Remove $dir?", "This removes the skill from all your machines.")
             alert.button("Remove Skill", .Destructive, .Skill(.Confirm(dir.clone())))
@@ -149,7 +164,7 @@ pub fn Skills.on(mut s: Skills, move a: SkillAction) {
             }
             .Closed => {}
         }
-        .Remove(_) | .Name | .Description | .Content | .Location | .Toggle(_) | .Retry => {}
+        .AddMenu | .Actions(_) | .Remove(_) | .Name | .Description | .Content | .Location | .Toggle(_) | .Retry => {}
     }
 }
 
@@ -167,6 +182,13 @@ fn skills(k: Known) -> client.settings.rows.Page<Msg> {
     let machine = k.machines[0]
     let form = skill_section(s)
     let page = page_of([form])
+    if s.editor is .Closed {
+        let add = skill_button("Add Skill", .AddMenu)
+        add.opens_menu = true
+        add.is_enabled = s.load is .Ready | .Failed(_, _) | .Invalid(_)
+        page.add = .Some(move add)
+        if !s.items.is_empty() { page.row_height = .Some(53.0) }
+    }
     if !(machine.reach is .Online) {
         page.notices.push(client.settings.rows.Notice { id: "offline", kind: .Warning, title: "${machine.name} is offline" })
     }
@@ -196,19 +218,20 @@ priv fn skill_section(s: Skills) -> client.settings.rows.Section<Msg> {
     let submit = "Save"
     match s.editor {
         .Closed => {
-            form.scope = .Some(.Account)
+            form.title = ""
             for item in s.items {
                 let dir = item.directory_name
                 let status: client.settings.rows.Status = if item.invalid == .Some(true) {
                     .Warning("Invalid SKILL.md")
                 } else { .Quiet }
                 form.rows.push(row("skill-$dir", item.name, .Buttons { status, buttons: [
-                    skill_button("Edit", .Edit(dir.clone())), skill_button("Remove…", .Remove(dir.clone()))
-                ] }).about(item.description ?? ""))
+                    client.settings.rows.Button {
+                        title: "Actions for ${item.name}", icon: .Some(.SkillActions)
+                        opens_menu: true, msg: Msg.Skill(.Actions(dir.clone()))
+                    }
+                ] }).with_icon(.SkillBook).found_by(item.description ?? ""))
             }
-            if s.items.is_empty() { form.rows.push(client.settings.rows.Row.value("empty", "No skills yet", "")) }
-            form.note = "Skills available in a chat also depend on its project and agent."
-            form.buttons = [skill_button("Add Manually", .New), skill_button("Add from URL…", .Source)]
+            if s.items.is_empty() { form.rows.push(client.settings.rows.Row.value("empty", "No skills yet.", "")) }
             return form
         }
         .New(d) => {

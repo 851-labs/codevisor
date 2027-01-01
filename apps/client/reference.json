@@ -47,9 +47,27 @@
   "settings-projects": ["key cmd+,", "press Projects", "move 600 22"],
   "settings-sandboxes": ["key cmd+,", "press Sandboxes", "move 600 22"],
   "settings-skills": ["key cmd+,", "press Skills", "move 600 22"],
-  "settings-skill-create": ["key cmd+,", "press Skills", "press Add Manually", "move 600 22"],
-  "settings-skill-import": ["key cmd+,", "press Skills", "press Add from URL…", "move 600 22"],
-  "settings-skill-edit": ["key cmd+,", "press Skills", "press Edit", "move 600 22"],
+  "settings-skill-create": [
+    "key cmd+,",
+    "press Skills",
+    "press Add Skill",
+    "press Add Manually…",
+    "move 600 22"
+  ],
+  "settings-skill-import": [
+    "key cmd+,",
+    "press Skills",
+    "press Add Skill",
+    "press Add from URL…",
+    "move 600 22"
+  ],
+  "settings-skill-edit": [
+    "key cmd+,",
+    "press Skills",
+    "press Actions for release-notes",
+    "press Edit…",
+    "move 600 22"
+  ],
   "settings-mcp-editor": ["key cmd+,", "press Plugins", "press Add MCP…", "move 600 22"],
   "settings-plugin-catalog": ["key cmd+,", "press Plugins", "press Browse Plugins", "move 600 22"],
   "settings-harnesses": ["key cmd+,", "press Harnesses", "move 600 22"],
