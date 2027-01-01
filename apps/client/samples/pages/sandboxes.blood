@@ -15,7 +15,7 @@ priv fn sandboxes() -> client.sandboxes.Setup {
         client.settings.asked.Pick { id: "t4", title: "T4", about: "$0.59 for each hour that it runs." }
     ]), start: "none" }
     let image = client.settings.asked.Field { key: "image", title: "Image", need: .Advanced, prompt: "ubuntu:24.04" }
-    let size_fields = [cores, memory, gpu, image]
+    let size_fields: Vec<client.settings.asked.Field> = [cores, memory, gpu, image]
     client.sandboxes.Setup {
         vendors: [
             client.sandboxes.Vendor {
@@ -52,17 +52,17 @@ pub layer Sandboxes: client.sandboxes.SandboxService {
             match deed {
                 .Agree { .. } => w.now.consent = .Given
                 .SaveProvider { id, vendor, name, values } => {
-                    let id = id ?? "new-$name"
+                    let id: str = if id is .Some(old) { old.clone() } else { "new-$name" }
                     w.now.providers.retain { one => one.id != id }
                     w.now.providers.push(client.sandboxes.Provider {
-                        id, vendor: vendor.clone(), name: name.clone(), values: values.clone(), secrets: ["token"]
+                        id: id.clone(), vendor: vendor.clone(), name: name.clone(), values: values.clone(), secrets: ["token"]
                     })
                 }
                 .SaveSize { id, provider, name, values } => {
-                    let id = id ?? "new-$name"
+                    let id: str = if id is .Some(old) { old.clone() } else { "new-$name" }
                     w.now.sizes.retain { one => one.id != id }
                     w.now.sizes.push(client.sandboxes.Size {
-                        id, provider: provider.clone(), name: name.clone(), values: values.clone()
+                        id: id.clone(), provider: provider.clone(), name: name.clone(), values: values.clone()
                     })
                 }
                 .DeleteProvider(id) => w.now.providers.retain { one => one.id != id }

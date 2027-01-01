@@ -30,9 +30,11 @@ pub layer Account: client.account.AccountService {
     }
     fn sign_in(step: client.account.Step) -> core.RequestId {
         world.with { mut w =>
-            let (.WithPassword { password: secret, .. } | .Create { password: secret, .. } | .Verify { code: secret, .. }
-                | .ResetPassword { code: secret, .. } | .WithBrowser(_) | .SendAgain(secret) | .SendResetCode(secret)) = step
-            let is_wrong = secret == "wrong"
+            let is_wrong = match step {
+                .WithPassword { password, .. } | .Create { password, .. } => password == "wrong"
+                .Verify { code, .. } | .ResetPassword { code, .. } => code == "wrong"
+                .WithBrowser(_) | .SendAgain(_) | .SendResetCode(_) => false
+            }
             if is_wrong {
                 return w.later.answer({ id => .Stepped(id, .Err(.Refused { status: 400, message: "This isn’t right." })) })
             }

@@ -3,14 +3,13 @@ namespace client.samples.pages
 
 priv struct MachineWorld {
     later: Later<client.machines.Event> = Later {}
-    all: Vec<client.machines.Details> = [
-        details("laptop", "laptopcomputer", "26.2", true), client.machines.Details {
-            trust: .KeyChanged, ..details("studio", "macstudio", "26.1", false)
-        }
-        details("vps", "server.rack", "Ubuntu 24.04", false)
-    ]
+    all: Vec<client.machines.Details> = machines()
     disk: str = "internal"
     moving: client.machines.Moving = .Rest
+}
+priv fn machines() -> Vec<client.machines.Details> {
+    let studio = client.machines.Details { trust: .KeyChanged, ..details("studio", "macstudio", "26.1", false) }
+    [details("laptop", "laptopcomputer", "26.2", true), studio, details("vps", "server.rack", "Ubuntu 24.04", false)]
 }
 priv fn details(id: str, icon: str, system: str, is_this: bool) -> client.machines.Details {
     client.machines.Details {

@@ -83,7 +83,7 @@ priv fn State.find_again(mut s: State, known: pages.Known) {
     s.search = .Found { query: query.clone(), matches, at }
 }
 pub fn State.is_at(s: State, place: places.Place) -> bool { s.search is .Idle && s.place == place }
-pub fn State.place(s: State) -> view places.Place from { s } { s.place }
+pub fn State.place(s: State) -> places.Place { s.place.clone() }
 pub fn State.title(s: State) -> str { s.title.clone() }
 
 /// The rows of the list, and which of them shows.

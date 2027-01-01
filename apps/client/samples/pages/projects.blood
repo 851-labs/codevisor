@@ -6,11 +6,14 @@ priv struct ProjectWorld {
     gone: Vec<(client.workspaces.MachineId, str)> = []
     base: client.projects.Branch = client.projects.Branch { remote: "origin", name: "main" }
 }
-priv fn ProjectWorld.of(w: ProjectWorld, machine: client.workspaces.MachineId) -> Vec<client.projects.Project> {
-    let repository = { (id: str, folder: str) -> client.projects.Project => client.projects.Project {
+priv fn repository(id: str, folder: str) -> client.projects.Project {
+    let base = client.projects.Branch { remote: "origin", name: "main" }
+    client.projects.Project {
         id: id.clone(), name: id.clone(), folder: folder.clone(), key: "github.com/example/$id"
-        git: .Repository { url: "https://github.com/example/$id", base: client.projects.Branch { remote: "origin", name: "main" } }
-    } }
+        git: .Repository { url: "https://github.com/example/$id", base }
+    }
+}
+priv fn ProjectWorld.of(w: ProjectWorld, machine: client.workspaces.MachineId) -> Vec<client.projects.Project> {
     let all = match machine.text {
         "laptop" => [
             repository("ledger", "~/code/ledger"), repository("emojis", "~/code/emojis")

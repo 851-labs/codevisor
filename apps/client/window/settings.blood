@@ -35,11 +35,11 @@ fn State.open_settings(mut s: State, link: Option<client.settings.places.Link>, 
 }
 fn State.on_settings(mut s: State, move m: client.settings.Msg, mut cmds: ui.Cmds<Msg>) {
     let .Some(settings) = std.mem.take(mut s.settings) else { return }
-    let before = settings.place().clone()
+    let before = settings.place()
     let out = cmds.scope({ (move m: client.settings.Msg) -> Msg => .Settings(move m) }) { mut c =>
         settings.on(move m, s.known_to_settings(), mut c)
     }
-    let place = settings.place().clone()
+    let place = settings.place()
     s.settings = .Some(move settings)
     if place != before {
         s.chosen.data.open(place)

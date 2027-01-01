@@ -63,7 +63,7 @@ pub layer Plugins: client.plugins.PluginService {
         }
     }
     fn inside(plugin: str) -> core.RequestId {
-        let tools = [
+        let tools: Vec<client.plugins.Part> = [
             client.plugins.Part { kind: .Tool, name: "search", about: "Finds what has these words." }
             client.plugins.Part { kind: .Tool, name: "create", about: "Makes a new one." }
             client.plugins.Part { kind: .Event, name: "assigned", about: "Something was given to you." }
@@ -97,7 +97,7 @@ pub layer Plugins: client.plugins.PluginService {
                     .Connection(id, .Err(.Refused { status: 400, message: "This key doesn’t work." }))
                 })
             }
-            let (.Plugin(plugin) | .Account { plugin, .. }) = what.clone()
+            let plugin = match what { .Plugin(id) => id.clone(), .Account { plugin, .. } => plugin.clone() }
             for one in mut w.all {
                 if one.id != plugin { continue }
                 one.machines = on(.Works, .Works)
