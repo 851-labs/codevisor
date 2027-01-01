@@ -6,9 +6,7 @@
 - [ ] (S) Reopen one of the last 20 files for this machine and checkout. Move reopened files to the top and keep the order across restarts.
 - [ ] (S) In Open File, distinguish loading, searching, empty folders, no matches and failed listings. Retry, show hidden files and tell long paths apart.
 - [ ] (S) Keep both the search limit and skipped folders visible with real results, even when there are matches.
-- [ ] (S) See the first folder directly under Files, with the same row spacing, file order and colored file icons as in Swift. Keep search and upload within reach.
 - [ ] (M) Reveal the active file when I switch tabs. Keep my selection and expanded folders when another tool changes the checkout.
-- [ ] (M) See Git colors for files changed in my checkout.
 - [ ] (S) Tell an empty folder from a missing checkout, a folder I can’t read or an offline machine. Retry just the failed folder.
 - [ ] (S) Grow or shrink a selection with Shift, toggle individual rows and return to one row with an arrow key. Start a new name search after a pause.
 - [ ] (S) Use ⌘↑ for the parent, ⌘↓ or ⌘O to open and ⌘A to select all.
@@ -28,7 +26,7 @@
 
 ## State and service
 
-User defaults `fileRecents.{machine}.{root}` keep 20 within-root files. Pane location survives via layout. Selection, search and progress are transient. Under `/v1/fs` use `/entries?path=…&showHidden=…`, `/search`, `/file` (GET, HEAD and transfer writes), `/archive`, `/mkdir`, `/move`, `/delete`. Attachments use `/v1/files/{id}`. Refresh affected directories after operations and checkout changes. No independent tree event socket.
+User defaults `fileRecents.{machine}.{root}` keep 20 within-root files. Pane location survives via layout. Selection, search and progress are transient. Under `/v1/fs` use `/entries?path=…&showHidden=…`, `/search`, `/file` (GET, HEAD and transfer writes), `/archive`, `/mkdir`, `/move`, `/delete`. Attachments use `/v1/files/{id}`. GET `/v1/workspaces/{id}/files` provides Git marks separately from listings. Refresh affected directories after operations and checkout changes. No independent tree event socket.
 
 **Reconsider** Search limit and partially unreadable results can look complete. Keep both qualifications visible even with matches.
 

@@ -1,18 +1,30 @@
 namespace client.samples
 
 priv fn entry(path: str, name: str) -> client.workspaces.Entry {
-    let git: client.workspaces.GitStatus = match name {
-        "picker.ts" | "package.json" => .Modified, "logo.png" => .Added, _ => .Clean
+    client.workspaces.Entry { path: path.clone(), name: name.clone() }
+}
+priv fn change(path: str, status: api.WorkspaceFileChangeStatus) -> api.WorkspaceFileChange {
+    api.WorkspaceFileChange {
+        path: path.clone(), status: .Some(status.clone())
+        uncommitted: true, added: 1, removed: 0
     }
-    client.workspaces.Entry { path: path.clone(), name: name.clone(), git }
 }
 priv enum FilesQuestion {
+    Changes(core.RequestId)
     Listed(core.RequestId, client.workspaces.Listing)
     Transferred(core.RequestId, client.workspaces.Operation)
 }
 priv struct FilesQueue { serial: u64 = 0, pending: Vec<FilesQuestion> = [] }
 pub layer Files: client.workspaces.Files {
     let queue: std.sync.Mutex<FilesQueue> = std.sync.Mutex.new(FilesQueue {})
+    fn changes(machine: client.workspaces.MachineId, workspace: client.workspaces.WorkspaceId) -> core.RequestId {
+        queue.with { mut q =>
+            q.serial += 1
+            let request = core.RequestId.new(q.serial)
+            q.pending.push(.Changes(request))
+            request
+        }
+    }
     fn list(machine: client.workspaces.MachineId, root: Option<str>,
         what: client.workspaces.Listing) -> core.RequestId {
         queue.with { mut q =>
@@ -36,6 +48,14 @@ pub layer Files: client.workspaces.Files {
         let out: Vec<client.workspaces.FileEvent> = []
         for question in move pending {
             match move question {
+                .Changes(id) => out.push(.Changes(id, .Ok(api.WorkspaceFileChanges {
+                    files: [
+                        change("logo.png", .Added)
+                        change("package.json", .Modified)
+                        change("src/picker.ts", .Modified)
+                    ]
+                    truncated: false
+                })))
                 .Listed(id, what) => out.push(.Listed(id, sample_list(what)))
                 .Transferred(id, operation) => out.push(.Transferred(id, sample_transfer(operation)))
             }

@@ -106,7 +106,7 @@ fn State.relayout(mut s: State, fallback: Option<u64>, move o: RelayoutOptions =
     if place is .None && grown != 0.0 { place = .Some(at + grown) }
     folds.sort_by({ a, b => a.first_row.cmp(b.first_row) })
     let nodes: view NodeStore = s.nodes
-    s.rows.set_layout_animated(.Uniform { h: ROW_HEIGHT, count: nodes.rows.len() }, move folds, place, now) { i =>
+    s.rows.set_layout_animated(.Uniform { h: s.options.row_height, count: nodes.rows.len() }, move folds, place, now) { i =>
         nodes.row_of(old[i].node)
     }
     let rows: view kit.list.Rows = s.rows

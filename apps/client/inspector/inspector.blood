@@ -59,6 +59,7 @@ fn State.sections(s: State) -> Vec<Section> {
 }
 fn State.select(mut s: State, section: Section) {
     if section != s.section {
+        if section is .Files { s.files.refresh_marks() }
         if s.section is .Media { s.stop_images() }
         s.readings.refresh()
         s.readings.clock.request()
@@ -177,7 +178,8 @@ pub fn State.draw(s: State, of: Subject, w: f32, page: kit.Palette, mut v: ui.Vi
     let p = page.on_pane()
     let room = std.num.max(w - 20.0, 1.0)
     let pad = ui.Insets { left: 10.0, right: 10.0, top: kit.TOOLBAR_HEIGHT + 8.0 }
-    v.col("all", ui.Box { h: .Fill, gap: 17.0, pad }) { mut v =>
+    let gap = if s.section is .Files { kit.SPACE_S } else { 17.0 }
+    v.col("all", ui.Box { h: .Fill, gap, pad }) { mut v =>
         let sections = s.sections()
         let titles = [one.segment(of.workspace.harness) for one in sections]
         let selected = sections.find_index({ one => one == s.section }) ?? 0

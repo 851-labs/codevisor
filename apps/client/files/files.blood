@@ -10,6 +10,7 @@ enum Transfer {
     Active(client.workspaces.Operation, client.workspaces.Wait), Status(str)
 }
 pub struct State {
+    priv marks: Marks = .Needed
     priv tree: kit.tree.State
     priv matches: kit.tree.State
     priv drag: kit.reorder.DragSession = kit.reorder.DragSession.new()
@@ -21,13 +22,14 @@ pub struct State {
 pub enum Msg {
     Tree(kit.tree.Msg), Search(str), Refresh, Menu, Drop(ui.DropPhase, Vec<ui.Parcel>)
     Upload, Chosen, Download, CopyPath, Dismiss
+    Checking(core.RequestId)
     Listing(core.RequestId), Sending(core.RequestId), Slow(core.RequestId), Event(client.workspaces.FileEvent)
 }
 pub enum Out { Open(str, bool) }
 pub fn State.new() -> State {
     State {
         tree: kit.tree.State.new("Files", kit.tree.Options {
-            can_drag: false, can_rename: false, compacts_folders: true
+            can_drag: false, can_rename: false, compacts_folders: true, keeps_order: true, row_height: 23.0
         })
         matches: kit.tree.State.new("Matches", kit.tree.Options {
             can_drag: false, can_rename: false, keeps_order: true, empty_text: "No Matches"
@@ -40,6 +42,9 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> ne
     }
     if s.load is .Waiting(what) {
         return .Some(.Listing(client.workspaces.Files.list(space.machine, space.root, what)))
+    }
+    if s.marks is .Needed && space.root is .Some(_) && s.load is .Ready(_) {
+        return .Some(.Checking(client.workspaces.Files.changes(space.machine, space.id)))
     }
     .None
 }
@@ -59,15 +64,15 @@ fn State.listed(
             let nodes: Vec<kit.tree.Node> = []
             for e in move entries {
                 let detail = if what is .Search(_) { e.path.clone() } else { "" }
-                let status: kit.tree.FileStatus = match e.git {
-                    .Clean => .None, .Added => .Added, .Modified => .Modified, .Renamed => .Renamed
-                    .Deleted => .Deleted, .Conflict => .Conflict, .Ignored => .Ignored
-                }
-                nodes.push(kit.tree.Node { id: e.path, name: e.name, is_folder: e.is_folder, detail, status })
+                nodes.push(kit.tree.Node { id: e.path, name: e.name, is_folder: e.is_folder, detail })
             }
             match what {
                 .Directory(parent) => s.tree.set_children(parent.clone(), move nodes, now)
                 .Search(_) => s.matches.set_children(.None, move nodes, now)
+            }
+            if s.marks is .Known(changes) {
+                if what is .Directory(_) { paint(mut s.tree, changes, .Apply) }
+                else { paint(mut s.matches, changes, .Apply) }
             }
             let directory = what is .Directory(_)
             s.load = .Ready(coverage)
@@ -105,6 +110,17 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 _ => {}
             }
         }
+        .Checking(id) => s.marks = .Checking(id)
+        .Event(.Changes(id, answer)) => if s.marks is .Checking(expected) && id == expected {
+            s.marks = match move answer {
+                .Ok(changes) => {
+                    paint(mut s.tree, changes, .Apply)
+                    paint(mut s.matches, changes, .Apply)
+                    .Known(move changes)
+                }
+                .Err(_) => .Unavailable
+            }
+        }
         .Listing(id) => if s.load is .Waiting(what) {
             s.load = .Loading(what.clone(), .Quiet(id))
             cmds.after(std.time.millis(100), .Slow(id))
@@ -123,6 +139,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.query = move q
         }
         .Refresh => {
+            s.refresh_marks()
             if s.load is .Failed(what, _) | .Offline(what, _) { s.load = .Waiting(what.clone()) }
             else if s.query.is_empty() { s.load = .Waiting(.Directory(.None)) }
             else { s.load = .Waiting(.Search(s.query.clone())) }
@@ -163,6 +180,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             if !(s.transfer is .Active(_, w) && w.id() == id) { return .None }
             s.transfer = match move result {
                 .Ok(text) => {
+                    s.refresh_marks()
                     if s.transfer is .Active(.Upload { to, .. }, _) {
                         s.load = if !s.query.is_empty() { .Waiting(.Search(s.query.clone())) }
                         else if to.is_empty() { .Waiting(.Directory(.None)) }
@@ -191,12 +209,11 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
     let look = kit.SearchField { w: std.num.max(60.0, w - 34.0), prompt: "Find files" }
     let small = kit.Button { size: .Small }
     v.col("browser", ui.Box { h: .Fill, gap: kit.SPACE_S }) { mut v =>
-        v.row("actions", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-            kit.search_field(mut v, "query", s.query, look, p, { move q => .Search(move q) })
-            let button = kit.IconButton { role: .Ghost }
-            kit.icon_button(mut v, "upload", "Upload", client.icons.Icon.Upload.symbol(), button, p, .Upload)
-        }
         let status = s.status()
+        if s.marks is .Known(changes) && changes.truncated && s.load is .Ready(_) {
+            if !status.is_empty() { status.push(" · ") }
+            status.push("Some Git changes hidden")
+        }
         let style = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
         if !status.is_empty() { v.text("status", status, style) }
         if s.load is .Failed(_, _) | .Offline(_, _) { kit.button(mut v, "retry", "Try Again", small, p, .Refresh) }
@@ -210,14 +227,24 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
             .Active(_, .Visible(_)) => v.text("progress", "Transferring…", style)
             .Status(message) => kit.button(mut v, "dismiss", message, small, p, .Dismiss)
         }
+        let extra = if status.is_empty() { 0.0 } else { kit.LIST_ROW_HEIGHT }
+        if s.load is .Failed(_, _) | .Offline(_, _) { extra += p.height(.Small) + kit.SPACE_S }
+        let progress = match s.transfer {
+            .Dragging(_) | .Active(_, .Visible(_)) => kit.LIST_ROW_HEIGHT
+            .Status(_) => p.height(.Small) + kit.SPACE_S
+            .Idle | .Choosing(_) | .Saving(_) | .Sending(_) | .Active(_, .Quiet(_)) => 0.0
+        }
+        let room = std.num.max(1.0, h - extra - progress - p.height(.Large) - kit.SPACE_S)
         if s.load is .Ready(_) | .Failed(.Directory(.Some(_)), _) | .Offline(.Directory(.Some(_)), _)
             | .Waiting(.Directory(.Some(_))) | .Loading(.Directory(.Some(_)), _) {
-            let extra = if status.is_empty() { 0.0 } else { kit.LIST_ROW_HEIGHT }
-            let progress = if s.transfer is .Idle | .Choosing(_) | .Saving(_) { 0.0 } else { kit.LIST_ROW_HEIGHT }
-            let room = std.num.max(1.0, h - extra - progress - p.height(.Large) - kit.SPACE_S)
             v.scope("tree", { (move m: kit.tree.Msg) -> Msg => .Tree(move m) }) { mut v =>
-                s.visible().draw(s.drag, p, mut v, w, room)
+                s.visible().draw_with(icons(), s.drag, p, mut v, w, room)
             }
+        } else { v.spacer("space", .Fill, .Fixed(room)) }
+        v.row("actions", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            kit.search_field(mut v, "query", s.query, look, p, { move q => .Search(move q) })
+            let button = kit.IconButton { role: .Ghost }
+            kit.icon_button(mut v, "upload", "Upload", client.icons.Icon.Upload.symbol(), button, p, .Upload)
         }
     }
     v.on_menu(.Menu)
@@ -261,6 +288,7 @@ priv fn State.drop(mut s: State, phase: ui.DropPhase, items: Vec<ui.Parcel>, mut
 
 /// A read can be repeated. An upload may already have landed before the connection broke.
 pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
+    s.refresh_marks()
     if why is .Missed {
         // A cached subtree can have changed even if the parent listing is identical.
         for id in move s.tree.ids() { if s.tree.is_open(id) { s.reopen.push(move id) } }

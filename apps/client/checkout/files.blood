@@ -37,25 +37,31 @@ priv fn entries(root: str, reply: api.Reply) -> Result<client.workspaces.Entries
     .Ok(.Found(move out, coverage))
 }
 
-pub struct FileQuestion { priv root: str, priv what: client.workspaces.Listing }
+pub enum FileQuestion { List(str, client.workspaces.Listing), Changes(client.workspaces.WorkspaceId) }
 impl client.calls.Question<client.workspaces.FileEvent> for FileQuestion {
     fn request(q: Self) -> api.Request {
-        match q.what {
-            .Directory(parent) => {
-                let r = api.Request.new(.Get, "/v1/fs/entries")
-                r.add_query("path", joined(q.root, parent ?? ""))
-                move r
-            }
-            .Search(query) => {
-                let r = api.Request.new(.Get, "/v1/fs/search")
-                r.add_query("path", q.root)
-                r.add_query("query", query)
-                move r
+        match q {
+            .Changes(workspace) => api.get_workspace_files(workspace.text)
+            .List(root, what) => match what {
+                .Directory(parent) => {
+                    let r = api.Request.new(.Get, "/v1/fs/entries")
+                    r.add_query("path", joined(root, parent ?? ""))
+                    move r
+                }
+                .Search(query) => {
+                    let r = api.Request.new(.Get, "/v1/fs/search")
+                    r.add_query("path", root)
+                    r.add_query("query", query)
+                    move r
+                }
             }
         }
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.FileEvent {
-        .Listed(id, entries(q.root, reply))
+        match q {
+            .Changes(_) => .Changes(id, reply.read<api.WorkspaceFileChanges>())
+            .List(root, _) => .Listed(id, entries(root, reply))
+        }
     }
 }
 
@@ -64,10 +70,13 @@ pub layer LiveFiles(
     copies: view worker.ClientEnd<Transfer, client.workspaces.FileEvent>
 ): client.workspaces.Files {
     let local: std.sync.Mutex<Vec<client.workspaces.FileEvent>> = std.sync.Mutex.new([])
+    fn changes(machine: client.workspaces.MachineId, workspace: client.workspaces.WorkspaceId) -> core.RequestId {
+        line.with { mut l => l.ask(machine, .Changes(workspace.clone())) }
+    }
     fn list(machine: client.workspaces.MachineId, root: Option<str>,
         what: client.workspaces.Listing) -> core.RequestId {
         if root is .Some(folder) {
-            return line.with { mut l => l.ask(machine, FileQuestion { root: folder.clone(), what: what.clone() }) }
+            return line.with { mut l => l.ask(machine, .List(folder.clone(), what.clone())) }
         }
         let id = line.with { mut l => l.next_id() }
         local.with { mut events => events.push(.Listed(id, .Ok(.NoFolder))) }

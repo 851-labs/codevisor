@@ -28,6 +28,7 @@ pub struct Options {
     pub can_drag: bool = true
     /// Folders that hold nothing but one folder share a row with it: "src/main/java".
     pub compacts_folders: bool = false
+    pub row_height: f32 = ROW_HEIGHT
     /// Nodes stay in the order in which the owner gives them, and aren't sorted by their names.
     pub keeps_order: bool = false
     /// The folders around the first rows stay in view. They have the color of content behind them.
