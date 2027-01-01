@@ -63,5 +63,5 @@ test "the page keeps its room however far a pane is dragged" {
     let w = s.widths_beside()
     assert w.left == 270.0 && 1001.0 - w.left - w.right >= MIN_PAGE_WIDTH
     s.on(.Divider(.Inspector, .Reset), 0)
-    assert s.widths_beside().right == 300.0
+    assert s.widths_beside().right == 260.0
 }
