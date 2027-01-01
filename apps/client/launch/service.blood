@@ -10,3 +10,10 @@ pub service Setup {
     fn ask(question: Question) -> core.RequestId
     fn take_events() -> Vec<Answer>
 }
+
+pub enum Action { Open, Finish }
+pub enum Change { Launch(Msg), Preference(client.preferences.Update) }
+pub service Local {
+    fn send(action: Action)
+    fn take_events() -> Vec<Change>
+}

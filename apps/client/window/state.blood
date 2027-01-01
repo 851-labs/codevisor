@@ -48,7 +48,7 @@ pub enum Msg {
 pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg { .Sidebar(client.sidebar.Msg.open(id)) }
 
 pub struct State {
-    pub launch: client.launch.State = client.launch.State.new()
+    pub launch: client.welcome.State = client.welcome.State.new()
     priv receipt: Receipt = .None
     pub simulator: Option<client.simulator.State> = .None
     pub desktop: Option<Desktop> = .None

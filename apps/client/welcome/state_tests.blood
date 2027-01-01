@@ -1,6 +1,6 @@
-namespace client.launch
+namespace client.welcome
 
-priv fn started(profile: Profile) -> State {
+priv fn started(profile: client.launch.Profile) -> State {
     let s = State.new()
     let _ = s.on(.Begin)
     let _ = s.on(.Opened(profile.clone()))
@@ -25,7 +25,7 @@ test "a fast answer and a late socket update cannot begin setup twice" {
     let id = core.RequestId.new(1)
     let _ = s.on(.Sent(id))
     let _ = s.on(.Updated(complete_setup()))
-    let _ = s.on(.Answer(Answer { id, result: .Ok(api.FirstRunStatus { state: .Running }) }))
+    let _ = s.on(.Answer(client.launch.Answer { id, result: .Ok(api.FirstRunStatus { state: .Running }) }))
     assert s.gate is .Setup(p, .None) && p.projects == .Done(["Paper"]) && !p.finished()
     assert s.on(.Start) is .None
     let _ = s.on(.Catalog(.Done(["Local"])))
@@ -56,7 +56,7 @@ test "a pending folder answer stays visible until accepted and supports retry" {
     let id = core.RequestId.new(2)
     let _ = s.on(.Sent(id))
     assert s.question() is .None
-    let _ = s.on(.Answer(Answer { id, result: .Err(.Unreachable { reason: "Away" }) }))
+    let _ = s.on(.Answer(client.launch.Answer { id, result: .Err(.Unreachable { reason: "Away" }) }))
     assert s.gate is .Setup(_, .Refused(_, _))
     let _ = s.on(.Retry)
     assert s.question() is .Some(.Folder("d", .Decline))

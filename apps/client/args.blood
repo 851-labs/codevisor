@@ -19,7 +19,7 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError 
             "--display" => { display = .Some(value.clone()); .Value }
             "--simulator" => .Flag
             "--samples" | "--many" => .Flag
-            "--server-data" | "--cache" => .Value
+            "--client-data" | "--server-data" | "--cache" => .Value
             "--open" => { open = .Some(value.clone()); .Value }
             _ => .Unknown
         }
@@ -43,6 +43,7 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError 
     }
     // The compositor can show the first submitted frame while the next one
     // is still drawing. Start on the requested page, even on a slow device.
+    if a.source is .Machines(_) && a.window.desktop is .None { let _ = a.window.launch.on(.Begin) }
     if open is .Some(id) { a.window.open(workspaces.WorkspaceId { text: id }, 0) }
     if o.pictures {
         a.start_pictures(o.names, o.approve)?
@@ -56,7 +57,9 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError 
 priv fn source_of(args: [str]) -> Source {
     let server_data = value_after(args, "--server-data")
     if server_data.is_empty() { return .Samples }
-    .Machines(Folders { server_data, cache: value_after(args, "--cache") })
+    let folder = value_after(args, "--client-data")
+    let profile = if folder.is_empty() { "$server_data/client" } else { folder }
+    .Machines(Folders { server_data, cache: value_after(args, "--cache"), profile })
 }
 priv fn value_after(args: [str], name: str) -> str {
     for i in 1..args.len { if args[i - 1] == name { return args[i].clone() } }

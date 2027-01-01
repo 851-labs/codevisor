@@ -20,7 +20,10 @@ pub fn draw_window(_id: WindowId, s: State, mut v: ui.View<Msg>) {
 priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     if s.launch.covered() {
         v.scope("launch", { (move m: client.launch.Msg) -> Msg => .Launch(move m) }) { mut v =>
-            client.welcome.draw(s.launch.gate, p, mut v)
+            let bg = v.style(ui.Style { bg: .Some(p.window_background) })
+            v.stack("window", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v =>
+                client.welcome.draw(s.launch.gate, p, mut v)
+            }
         }
         return
     }

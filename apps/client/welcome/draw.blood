@@ -3,14 +3,14 @@ namespace client.welcome
 pub fn draw(g: client.launch.Gate, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
     let title = match g {
         .Ready => return
-        .Opening => "Opening Codevisor"
+        .Opening | .Reading => "Opening Codevisor"
         .Updating(_) => "Updating Codevisor"
         .Server(_, .Offline(_)) | .Problem(.Server(_)) => "The local server couldn’t start"
         .Server(_, .Slow) => "Starting is taking longer than usual"
         .Server(_, .Starting) => "Starting Codevisor"
         .Checking | .Asking(_) => "Getting things set up"
         .Setup(progress, _) => if progress.finished() { "You’re all set" } else { "Getting things set up" }
-        .Saving => "Saving your settings"
+        .Saving | .Writing => "Saving your settings"
         .Problem(.LocalData(_)) => "Codevisor couldn’t open your data"
         .Problem(.Upgrade(_)) => "Codevisor couldn’t update your data"
         .Problem(.FirstRun(_)) => "Setup couldn’t finish"
@@ -55,8 +55,10 @@ pub fn draw(g: client.launch.Gate, p: kit.Palette, mut v: ui.View<client.launch.
                     note(reason, p, mut v)
                     retry(p, mut v)
                 }
+                .Server(_, .Slow) => kit.button(mut v, "continue", "Continue Anyway", kit.Button {}, p, .Continue)
                 .Updating(detail) => note(detail, p, mut v)
-                _ => kit.spinner(mut v, "wait", title, 18.0, p)
+                .Opening | .Reading | .Saving | .Writing | .Server(_, .Starting) | .Checking | .Asking(_)
+                | .Ready => kit.spinner(mut v, "wait", title, 18.0, p)
             }
         }
     }
@@ -86,7 +88,7 @@ priv fn row(title: str, step: client.launch.Step, p: kit.Palette, mut v: ui.View
         }
         let color = if step is .Pending | .Skipped { p.secondary } else { p.label }
         v.text("name", title, v.style(ui.Style { font: p.font(.Body), color: .Some(color) }))
-        let ink = ui.Style { color: .Some(p.secondary), font: p.font(.Callout), text_align: .Right }
+        let ink = ui.Style { color: .Some(p.secondary), font: p.font(.Callout), text_align: .Some(.Right) }
         v.text_box("detail", detail, .Fill, .Fixed(22.0), v.style(ink))
     }
 }
