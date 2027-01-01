@@ -4,16 +4,25 @@ namespace client.window
 const DEFAULT_WIDTH: f32 = 1280.0
 pub const DEFAULT_SIZE: ui.Size = ui.Size { w: DEFAULT_WIDTH, h: 820.0 }
 priv const MIN_SIZE: ui.Size = ui.Size { w: 480.0, h: 400.0 }
+/// Where the Swift app kept the place of its window.
+priv const FORMER_PLACE: str = "main-AppWindow-1"
 
 pub fn windows(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
+    sh.lives(s.life())
+    sh.on_reopen(.Run(Command.ShowWindow.id()))
+    sh.on_quit(.Quitting(.Begin), s.quitting is .SavingSettings)
+    if s.windows.main is .Open { s.ask_for_main(mut sh) }
+    s.viewer_windows(mut sh)
+    s.pane_windows(mut sh)
+}
+priv fn State.ask_for_main(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
     let spec = dev_tools.window.spec("Codevisor", s.tools.headless.size ?? DEFAULT_SIZE, s.appearance)
     spec.least = MIN_SIZE
+    spec.former_kind = FORMER_PLACE
     spec.faces = kit.theme_fonts()
     sh.window(.Main, s.title(), move spec, .Run(Command.CloseWindow.id()))
     sh.on_open(.Start)
-    s.viewer_windows(mut sh)
-    s.pane_windows(mut sh)
-    sh.on_quit(.Run(Command.Quit.id()), false)
+    sh.raised(s.windows.raised)
 }
 pub fn draw_window(id: WindowId, s: State, mut v: ui.View<Msg>) {
     if id is .Pane(key) { s.draw_pane_window(key, mut v); return }

@@ -203,7 +203,11 @@ test "on every system a key does one thing in each place, and leaves alone what 
             for c in Command.values() {
                 let name = "$style $place $c"
                 let label = keymap.label_in(c.id(), now)
-                if c is .NewBot | .NewProject { assert label.is_empty(); continue }
+                // Only in the menus and the palette.
+                if c is .NewBot | .NewProject | .SplitLeft | .SplitUp | .ShowWindow | .Shortcuts {
+                    assert label.is_empty()
+                    continue
+                }
                 let counts = c.place().is_empty() || now.contains(c.place()) || c is .ShowFind && place == "shell"
                 assert (name.clone(), !label.is_empty()) == (name.clone(), counts)
                 assert (name.clone(), label.is_empty() || taken.insert(label)) == (name, true)
@@ -673,13 +677,16 @@ test "clone access, a sign-in code and a background result all keep the same tar
     }
 }
 
-test "the final pane asks to close the window and Cancel leaves it in place" {
+test "the final pane asks to close the window, which leaves the app, and Cancel leaves it in place" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Chart token spend per model")
     press(mut d, .Close)
     assert d.alert() is .Some(.Alert { title, .. }) && title == "Close this window?"
     d.answer_alert("Cancel")
     assert tabs(d) == ["Chart token spend per model"]
+    press(mut d, .Close)
+    d.answer_alert("Close")
+    assert d.page.state.windows.main == .Closed && !d.scene.is_quitting()
 }
 
 test "a working chat is stopped only after confirmation and the checkbox is remembered" {
@@ -1204,7 +1211,7 @@ test "reopening the same machine raises its window and closing a parked window l
     let b = client.workspaces.MachineId { text: "second" }
     d.page.state.open_viewer(a, "First", .Vnc)
     d.page.state.open_viewer(a, "First", .Vnc)
-    assert d.page.state.viewers.len() == 1 && d.page.state.viewers[0].raised == 2
+    assert d.page.state.windows.viewers.len() == 1 && d.page.state.windows.viewers[0].raised == 2
     d.page.state.open_viewer(b, "Second", .Native(""))
     assert d.page.state.screen() is .Some(.Window(2))
     d.send_msg(.Viewer(1, .Resume))

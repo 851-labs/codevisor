@@ -1,0 +1,9 @@
+/// Tool: Codevisor's mark, as a symbol that the engine draws.
+Package {
+    name: "codevisor_mark"
+    caps: []
+    ffi: Ffi {
+        macos: Link { c_sources: ["mark.c"], c_flags: ["-std=c23"] }
+        linux: Link { c_sources: ["mark.c"], c_flags: ["-std=c23"] }
+    }
+}

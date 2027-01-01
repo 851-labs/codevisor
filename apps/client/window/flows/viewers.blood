@@ -11,62 +11,63 @@ pub enum ViewerAction { Close, Resume, Input(client.desktop.Msg) }
 fn State.open_viewer(
     mut s: State, machine: client.workspaces.MachineId, title: str, move target: client.desktop.Transport
 ) {
-    if s.viewers.find_index({ v => v.machine == machine }) is .Some(i) {
-        s.viewers[i].raised += 1
-        if s.viewers[i].display is .Paused(_) {
+    if s.windows.viewers.find_index({ v => v.machine == machine }) is .Some(i) {
+        s.windows.viewers[i].raised += 1
+        if s.windows.viewers[i].display is .Paused(_) {
             s.park_viewers()
-            s.viewers[i].display = .Active(client.desktop.State.open(machine.clone(), move target))
+            s.windows.viewers[i].display = .Active(client.desktop.State.open(machine.clone(), move target))
         }
         return
     }
     s.park_viewers()
-    s.next_viewer += 1
-    s.viewers.push(ViewerWindow {
-        id: s.next_viewer, machine: machine.clone(), title: title.clone()
+    s.windows.next_viewer += 1
+    s.windows.viewers.push(ViewerWindow {
+        id: s.windows.next_viewer, machine: machine.clone(), title: title.clone()
         display: .Active(client.desktop.State.open(machine.clone(), move target))
     })
 }
 fn State.park_viewers(mut s: State) {
-    for v in mut s.viewers {
+    for v in mut s.windows.viewers {
         if v.display is .Active(part) { v.display = .Paused(part.transport.clone()) }
     }
 }
 fn State.viewer_action(mut s: State, id: u64, move action: ViewerAction, mut c: ui.Cmds<Msg>) {
-    let i = s.viewers.find_index({ v => v.id == id }) ?? return
+    let i = s.windows.viewers.find_index({ v => v.id == id }) ?? return
     match move action {
-        .Close => s.viewers.retain { v => v.id != id }
-        .Resume => if s.viewers[i].display is .Paused(target) {
+        .Close => s.windows.viewers.retain { v => v.id != id }
+        .Resume => if s.windows.viewers[i].display is .Paused(target) {
             let transport = target.clone()
             s.park_viewers()
-            s.viewers[i].display = .Active(client.desktop.State.open(s.viewers[i].machine.clone(), move transport))
+            let machine = s.windows.viewers[i].machine.clone()
+            s.windows.viewers[i].display = .Active(client.desktop.State.open(move machine, move transport))
         }
-        .Input(.Stop) => if s.viewers[i].display is .Active(part) {
-            s.viewers[i].display = .Paused(part.transport.clone())
+        .Input(.Stop) => if s.windows.viewers[i].display is .Active(part) {
+            s.windows.viewers[i].display = .Paused(part.transport.clone())
         }
-        .Input(m) => if s.viewers[i].display is .Active(_) {
-            let old = std.mem.replace(mut s.viewers[i].display, .Paused(.Vnc))
+        .Input(m) => if s.windows.viewers[i].display is .Active(_) {
+            let old = std.mem.replace(mut s.windows.viewers[i].display, .Paused(.Vnc))
             let .Active(part) = move old else { return }
             c.scope({ (move m: client.desktop.Msg) -> Msg => .Viewer(id, .Input(move m)) }) { mut c =>
                 part.on(m.clone(), mut c)
             }
-            s.viewers[i].display = .Active(move part)
+            s.windows.viewers[i].display = .Active(move part)
         }
     }
 }
 pub fn State.screen_window(s: State) -> WindowId {
-    for v in s.viewers { if v.display is .Active(_) { return .Viewer(v.id) } }
+    for v in s.windows.viewers { if v.display is .Active(_) { return .Viewer(v.id) } }
     .Main
 }
 fn State.viewer_batch(mut s: State, id: u64) -> Option<client.desktop.Batch> {
-    let i = s.viewers.find_index({ v => v.id == id && v.display is .Active(_) }) ?? return .None
-    let old = std.mem.replace(mut s.viewers[i].display, .Paused(.Vnc))
+    let i = s.windows.viewers.find_index({ v => v.id == id && v.display is .Active(_) }) ?? return .None
+    let old = std.mem.replace(mut s.windows.viewers[i].display, .Paused(.Vnc))
     let .Active(part) = move old else { return .None }
     let batch = part.batch()
-    s.viewers[i].display = .Active(move part)
+    s.windows.viewers[i].display = .Active(move part)
     .Some(move batch)
 }
 fn State.viewer_windows(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
-    for v in s.viewers {
+    for v in s.windows.viewers {
         let spec = dev_tools.window.spec("Desktop", DEFAULT_SIZE, s.appearance)
         spec.least = ui.Size { w: 480.0, h: 400.0 }
         spec.faces = kit.theme_fonts()
@@ -75,10 +76,10 @@ fn State.viewer_windows(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
     }
 }
 fn State.draw_viewer(s: State, id: u64, mut v: ui.View<Msg>) {
-    let i = s.viewers.find_index({ item => item.id == id }) ?? return
+    let i = s.windows.viewers.find_index({ item => item.id == id }) ?? return
     let p = s.tools.palette(v.look())
     let size = ui.Size { w: v.width(), h: v.height() }
-    if s.viewers[i].display is .Active(part) {
+    if s.windows.viewers[i].display is .Active(part) {
         v.scope("viewer", { (move m: client.desktop.Msg) -> Msg => .Viewer(id, .Input(move m)) }) { mut v =>
             part.draw(size, p, mut v)
         }

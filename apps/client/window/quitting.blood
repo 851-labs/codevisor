@@ -1,0 +1,45 @@
+/// How the app ends: who is asked, and what is saved before.
+namespace client.window
+
+/// How far quitting is, once nobody has to be asked any more.
+@derive(Copy, Eq) enum Quitting { No, SavingSettings }
+
+pub enum QuitMsg {
+    /// Without a question: the person said so, or the system did.
+    Begin
+    /// The settings could not be saved in time.
+    GiveUpSaving
+    /// The box beside the question was ticked.
+    StopAsking
+}
+
+/// A store that doesn't answer can't keep the app from ending.
+priv const LONGEST_SAVE: std.time.Duration = std.time.millis(3000)
+
+/// The person wants to quit. What the system or a tool quits comes as `QuitMsg.Begin` and asks nobody.
+fn State.ask_to_quit(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !s.controls_workspace() || !s.chosen.preferences.is_on(.AskBeforeQuitting) { return s.quit(mut cmds) }
+    let alert = ui.Alert.new<Msg>("Are you sure you want to quit?", "")
+    alert.button("Quit", .Normal, .Quitting(.Begin))
+    alert.cancel("Cancel")
+    alert.box("Do not ask me again", .Quitting(.StopAsking))
+    cmds.alert(move alert)
+}
+fn State.on_quitting(mut s: State, m: QuitMsg, mut cmds: ui.Cmds<Msg>) {
+    match m {
+        .Begin => s.quit(mut cmds)
+        .GiveUpSaving => cmds.quit()
+        .StopAsking => s.choose(.AskBeforeQuitting, .On(false))
+    }
+}
+/// Ends the app once the settings are saved.
+priv fn State.quit(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !s.chosen.preferences.is_saving() { return cmds.quit() }
+    if s.quitting is .SavingSettings { return }
+    s.quitting = .SavingSettings
+    cmds.after(LONGEST_SAVE, .Quitting(.GiveUpSaving))
+}
+/// A setting was saved, or couldn't be.
+fn State.go_on_quitting(s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.quitting is .SavingSettings && !s.chosen.preferences.is_saving() { cmds.quit() }
+}

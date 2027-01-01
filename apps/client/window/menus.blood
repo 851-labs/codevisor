@@ -1,0 +1,108 @@
+/// The menus of the app: the menu bar, and the menu of its item there in menu bar mode. Both come from the commands.
+namespace client.window
+
+fn State.simulator_commands(s: State) -> Option<client.simulator.Commands> {
+    if s.preview.is_open() || s.settings.is_some() { return .None }
+    if s.simulator is .Some(part) { return part.commands() }
+    .None
+}
+/// Gives the system the menu bar when something in it is different.
+fn State.refresh_menu_bar(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let says = "${s.appearance == .System} ${s.appearance == .Dark}"
+    for c in Command.values() {
+        says.push(" ${s.can_run(c)}")
+        if s.title_now(c) is .Some(title) { says.push(title) }
+    }
+    let device = s.simulator_commands()
+    if says == s.commands.menu_bar && s.commands.simulator == device { return }
+    s.commands.simulator = device
+    cmds.menu_bar(s.menu_bar())
+    s.commands.menu_bar = move says
+}
+priv fn State.add_items(s: State, mut m: ui.Menu<Msg>, all: [Command]) {
+    for c in all { s.command_now(c).add_to_menu(mut m, s.commands.keymap, .Run(c.id())) }
+}
+/// In the order that people know from other apps of their Mac, with what comes from macOS at its usual place.
+fn State.menu_bar(s: State) -> ui.Menu<Msg> {
+    let m = ui.Menu.new<Msg>()
+    m.menu("Codevisor") { mut a =>
+        a.standard(.About)
+        a.line()
+        s.add_items(mut a, [Command.Settings])
+        kit.add_app_menu_items(mut a) { mut a => s.add_items(mut a, [Command.Quit]) }
+    }
+    m.menu("File") { mut f =>
+        s.add_items(mut f, [Command.NewChat, .NewTab, .NewBot, .NewProject])
+        f.line()
+        s.add_items(mut f, [Command.Close, .CloseWindow])
+        f.line()
+        s.add_items(mut f, [Command.Save])
+        f.line()
+        s.add_items(mut f, [if s.side is .Bots { Command.ArchiveBot } else { .ArchiveWorkspace }])
+    }
+    m.menu("Edit") { mut e =>
+        if s.can_run(.Undo) { s.add_items(mut e, [Command.Undo, .Redo]) } else { e.standard(.Undo); e.standard(.Redo) }
+        e.line()
+        for one in [ui.MenuCommand.Cut, .Copy, .Paste, .SelectAll] { e.standard(one) }
+        e.line()
+        s.add_items(mut e, [Command.AddToChat])
+        e.line()
+        let find = if s.can_run(.FindChat) { Command.FindChat } else { Command.ShowFind }
+        s.add_items(mut e, [find, .FindNext, .FindPrevious])
+        e.line()
+        s.add_items(mut e, [Command.Jump])
+    }
+    m.menu("View") { mut w =>
+        s.add_items(mut w, [Command.Bots, .Code, .Feed])
+        w.line()
+        s.add_items(mut w, [Command.ToggleSidebar, .ToggleInspector])
+        w.line()
+        s.add_items(mut w, [Command.ShowCommands])
+        w.line()
+        w.menu("Split") { mut p =>
+            s.add_items(mut p, [Command.SplitLeft, .SplitRight, .SplitUp, .SplitDown])
+            p.line()
+            s.add_items(mut p, [Command.NextPane, .PreviousPane])
+        }
+        w.menu("Appearance") { mut a => kit.add_appearance_items(mut a, s.appearance) { look => .SetAppearance(look) } }
+        w.line()
+        w.standard(.FullScreen)
+    }
+    m.menu("Go") { mut g =>
+        s.add_items(mut g, [Command.Back, .Forward])
+        g.line()
+        s.add_items(mut g, [Command.NextWorkspace, .PreviousWorkspace])
+        g.line()
+        s.add_items(mut g, [Command.NextRow, .PreviousRow])
+    }
+    m.menu("Changes") { mut r =>
+        s.add_items(mut r, [Command.Scope, .Files, .Switch])
+        r.line()
+        s.add_items(mut r, [Command.Next, .Previous])
+        r.line()
+        s.add_items(mut r, [Command.Viewed, .Comment])
+    }
+    if s.simulator_commands() is .Some(items) { items.add(mut m) { move action => .Simulator(move action) } }
+    m.menu("Window") { mut w =>
+        w.standard(.Minimize)
+        w.standard(.Zoom)
+        w.line()
+        s.add_items(mut w, [Command.NextTab, .PreviousTab])
+        w.line()
+        s.add_items(mut w, [Command.ShowWindow])
+        w.standard(.BringAllToFront)
+    }
+    m.menu("Help") { mut h => s.add_items(mut h, [Command.Shortcuts]) }
+    m
+}
+
+/// What keeps the app going without its window.
+fn State.life(s: State) -> ui.app.Life<Msg> {
+    if !s.controls_workspace() { return .Windows }
+    if !s.runs_in_menu_bar() { return .Dock }
+    let m = ui.Menu.new<Msg>()
+    s.add_items(mut m, [Command.ShowWindow, Command.Settings])
+    m.line()
+    s.add_items(mut m, [Command.Quit])
+    .MenuBar { item: ui.BarItem { icon: client.icons.MARK, label: "Codevisor" }, menu: m }
+}

@@ -161,9 +161,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Preview(m) => s.on_preview(move m, mut cmds)
         .Machines(updates) => s.hear_machines(move updates, now)
-        .Run(id) => if command_named(id) is .Some(c) {
-            if !s.setup_blocks_commands() || c is .Quit | .CloseWindow { s.run(c, mut cmds) }
-        }
+        .Run(id) => if command_named(id) is .Some(c) { s.run(c, mut cmds) }
         .Keys(m) => if !s.setup_blocks_commands() {
             let places = s.places()
             let ran = s.commands.strokes.on(m, s.commands.keymap, places, mut cmds) { move m => .Keys(m) }
@@ -293,7 +291,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.learn(move what, mut cmds)
         }
         .SkipWorkingWarning => s.choose(.AskBeforeClosing, .On(false))
-        .QuitNow => cmds.quit()
+        .Quitting(m) => s.on_quitting(m, mut cmds)
     }
 }
 fn State.run_in_page(mut s: State, i: u64, action: client.pages.Action, mut cmds: ui.Cmds<Msg>) {
@@ -316,7 +314,7 @@ priv fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Ou
         .Some(.Unread(change)) => s.handle(.Sidebar(.Edit(move change)), mut cmds)
         .Some(.ClosedLast) => {
             let alert = ui.Alert.new<Msg>("Close this window?", "Are you sure you want to close this window?")
-            alert.button("Close", .Normal, .QuitNow)
+            alert.button("Close", .Normal, .Run(Command.CloseWindow.id()))
             alert.cancel("Cancel")
             cmds.alert(move alert)
         }
@@ -392,7 +390,7 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
     }
 }
 
-priv fn State.setup_blocks_commands(s: State) -> bool {
+fn State.setup_blocks_commands(s: State) -> bool {
     if s.launch.covered() || s.launch.disk.is_open() { return true }
     let target = s.computer_target()
     s.launch.chrome.showing(target) || s.computer_setup.showing(target)

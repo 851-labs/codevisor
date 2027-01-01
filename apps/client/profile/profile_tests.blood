@@ -70,3 +70,46 @@ test "the Swift crash switch is independent of analytics and missing consent sta
         assert (try std.sys.Fs.read(path)) is .Err(_)
     }
 }
+test "whoever told the Swift app not to ask is not asked here" {
+    let source = r#"{"confirmBeforeQuitting":false,"confirmBeforeClosingWorkingChat":false}"#
+    let values = client.preferences.Preferences.new()
+    values.on(std.json.decode<Settings>(source)?.preferences())
+    assert !values.is_on(.AskBeforeQuitting) && !values.is_on(.AskBeforeClosing)
+}
+/// An installed app, without the real one.
+priv layer Installed: SystemDefaults {
+    let kept: std.sync.Mutex<Vec<(str, Flag)>> = std.sync.Mutex.new([])
+    fn flag(name: str) -> Flag {
+        kept.with { mut all =>
+            for (one, value) in all { if one == name { return value } }
+            .Off
+        }
+    }
+    fn keep(name: str, is_on: bool) -> bool {
+        kept.with { mut all =>
+            all.retain { item => item.0 != name }
+            all.push((name.clone(), if is_on { Flag.On } else { Flag.Off }))
+        }
+        true
+    }
+    fn forget(name: str) { kept.with { mut all => all.retain { item => item.0 != name } } }
+}
+test "the installed app keeps menu bar mode where the Swift app did, and knows its former name" {
+    provide { Database, Installed } {
+        assert !menu_bar_mode("") && SystemDefaults.keep(FORMER_MENU_BAR_MODE, true)
+        assert menu_bar_mode("")
+        assert keep_menu_bar_mode("", false) && !menu_bar_mode("")
+        assert keep_menu_bar_mode("", true) && menu_bar_mode("")
+        assert SystemDefaults.flag("CodevisorRunsInMenuBar") is .On
+        assert SystemDefaults.flag(FORMER_MENU_BAR_MODE) is .Off
+    }
+}
+@tag("live") test "a build for developers keeps menu bar mode in its own folder" {
+    provide { std.sys.Host, Database } {
+        let folder = "profile-${std.Uuid.text(std.Uuid.v4()?)}"
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        assert load(folder) is .Some(_) && !starts_in_menu_bar(folder)
+        provide { LiveDefaults } { assert keep_menu_bar_mode(folder, true) }
+        assert starts_in_menu_bar(folder)
+    }
+}
