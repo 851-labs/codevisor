@@ -1,12 +1,15 @@
 namespace client.web
 
 @derive(std.Json) pub struct Proxy { pub machine: str, pub endpoint: str, pub username: str, pub password: str }
-pub enum Route { Fixture, Proxy(Proxy), Offline, Failed, Diagnosis(str) }
+@derive(std.Json, Eq) pub struct Navigation { pub url: str, pub title: str }
+pub enum Route { Fixture, Proxy(Proxy), Offline, Failed, Diagnosis(str), Saved(Option<Navigation>) }
 pub struct Reply { pub id: core.RequestId, pub route: Route }
 
 /// Bind each session to the connection that issued it. Only samples may skip the proxy.
 pub service Routes {
     fn connect(machine: client.workspaces.MachineId) -> core.RequestId
     fn diagnose(machine: client.workspaces.MachineId, authority: str) -> core.RequestId
+    fn restore(machine: client.workspaces.MachineId, pane: str) -> core.RequestId
+    fn publish(machine: client.workspaces.MachineId, pane: str, navigation: Navigation)
     fn take() -> Vec<Reply>
 }

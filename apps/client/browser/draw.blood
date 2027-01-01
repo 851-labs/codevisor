@@ -22,7 +22,7 @@ pub fn State.draw(
                 kit.empty_state(mut v, "failure", empty, p, .Some(.Navigate(.Visit(s.address.clone()))), move back)
             }
             .Closed => kit.empty_state(mut v, "closed", kit.EmptyState { title: "Page Closed" }, p, .None, .None)
-            .Unopened | .Connecting(_) => {}
+            .Unopened | .Restoring(_) | .Connecting(_) => {}
             .Sample => s.sample(size, p, mut v)
             .Starting(page) | .Loading(page) | .WaitingForPaint(page) | .Painting(page) | .Ready(page)
             | .Hidden(page, _) | .Checking(page, _, _) | .Frozen(page) => {

@@ -1,0 +1,18 @@
+namespace client.browser
+
+/// Older shared panes may have their last address only in the browser state store.
+pub fn State.resume(mut s: State, machine: client.workspaces.MachineId, pane: str) -> bool
+    needs { client.web.Routes } {
+    if !(s.load is .Unopened) || s.next.is_some() || !(s.driver is .Person) || s.address != HOME { return false }
+    s.load = .Restoring(client.web.Routes.restore(machine, pane))
+    true
+}
+
+fn State.restore_visit(mut s: State, route: client.web.Route) {
+    let .Saved(.Some(location)) = route else { return }
+    if !kit.is_web_url(location.url) { return }
+    let address = client.web.shared(location.url) ?? return
+    s.display = display_address(address)
+    s.address = move address
+    s.title = location.title.clone()
+}
