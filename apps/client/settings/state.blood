@@ -66,7 +66,7 @@ enum Search {
     /// The same under the empty field.
     Open
     /// What was found, with the one that shows. None shows if nothing was found.
-    Found { query: str, matches: Vec<Match>, at: u64 }
+    Found { query: str, matches: Vec<Found>, at: u64 }
 }
 
 /// At this row or page, or else at the general ones. The keyboard is in the list, where typing starts the search.
@@ -151,7 +151,7 @@ priv fn page_item(id: str, title: str, place: places.Place) -> kit.navigation.It
 }
 priv const GROUP_GAP: f32 = 12.0
 /// The page is under the title, as the same words can be on several.
-priv fn Match.item(m: Match) -> kit.navigation.Item {
+priv fn Found.item(m: Found) -> kit.navigation.Item {
     kit.navigation.Item {
         subtitle: m.page.clone(), height: MATCH_HEIGHT, ..page_item(m.link.to_text(), m.title, m.link.place)
     }

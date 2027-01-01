@@ -194,10 +194,9 @@ priv fn State.draw_layers(s: State, size: ui.Size, p: kit.Palette, mut v: ui.Vie
         }
     }
     s.draw_cards(size, p, mut v)
-    let look = kit.CommandPaletteStyle { prompt: "Search commands" }
-    kit.command_palette(
-        mut v, "palette", s.commands.palette.shown, s.commands.palette.items, look, size, p
-    ) { move m => .Palette(move m) }
+    v.scope("palette", { (move m: client.palette.Msg) -> Msg => .Palette(move m) }) { mut v =>
+        s.commands.palette.draw(s.commands.keymap.chords_of(Command.ShowCommands.id()), size, p, mut v)
+    }
     if s.windows.between.adds_in is .Main { s.draw_adding(size, p, mut v) }
     if s.front() is .Main { kit.native_layer(mut v, s.overlays.natives, p) { move m => .Native(move m) } }
 }

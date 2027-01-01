@@ -6,13 +6,8 @@ struct Commands {
     keyboard: Region = .Page
     keymap: kit.commands.Keymap
     strokes: kit.commands.KeySequenceState = kit.commands.KeySequenceState.new()
-    palette: Palette = Palette {}
+    palette: client.palette.State = client.palette.State.new()
     menu_bar: MenuBar = MenuBar {}
-}
-struct Palette {
-    shown: kit.CommandPalette = kit.CommandPalette.new()
-    /// What it lists since it opened.
-    items: Vec<kit.CommandPaletteItem> = []
 }
 fn Commands.new() -> Commands {
     Commands { keymap: kit.commands.Keymap.new([c.for_kit() for c in Command.values()]) }
@@ -37,12 +32,12 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
         .Back => ("history.back", "Back"), .Forward => ("history.forward", "Forward")
         .NextRow => ("sidebar.next", "Next Sidebar Item"), .PreviousRow => ("sidebar.previous", "Previous Sidebar Item")
         .ArchiveWorkspace => ("workspace.archive", "Archive Workspace")
-        .NewBot => ("bot.new", "New Bot"), .ArchiveBot => ("bot.archive", "Archive Bot")
-        .Bots => ("bots", "Show Bots"), .Code => ("code", "Show Code"), .Feed => ("feed", "Show Feed")
+        .NewBot => ("bot.new", "New Bot…"), .ArchiveBot => ("bot.archive", "Archive Bot")
+        .Bots => ("bots", "Switch to Bots"), .Code => ("code", "Switch to Code"), .Feed => ("feed", "Show Feed")
         .NewProject => ("project.new", "New Project…")
         .NewChat => ("chat.new", "New Chat"), .NewTab => ("tab.new", "New Tab")
         .Close => ("pane.close", "Close"), .CloseWindow => ("window.close", "Close Window")
-        .ShowCommands => ("commands", "Search…")
+        .ShowCommands => ("commands", "Command Palette…")
         .ToggleSidebar => ("sidebar", "Toggle Sidebar"), .ToggleInspector => ("inspector", "Toggle Inspector")
         .CloseTab => ("tab.close", "Close Tab"), .Reopen => ("pane.reopen", "Reopen Closed Pane")
         .FocusLeft => ("pane.focus-left", "Focus Split Left"), .FocusRight => ("pane.focus-right", "Focus Split Right")
@@ -254,11 +249,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
             s.show(.NewChat, now)
             s.go_to(.Page, mut cmds)
         }
-        .ShowCommands => {
-            let all = [s.command_now(c) for c in Command.values() if c != .ShowCommands]
-            s.commands.palette.items = kit.commands.palette_items(all, s.commands.keymap, s.places())
-            s.commands.palette.shown.open("")
-        }
+        .ShowCommands => s.open_palette(now)
         .ToggleSidebar => {
             let before = s.panes.prefers_sidebar()
             s.panes.toggle(.Sidebar, now)

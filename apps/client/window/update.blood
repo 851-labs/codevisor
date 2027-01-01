@@ -204,10 +204,10 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if ran is .Some(r) && command_named(r.command) is .Some(c) { s.run(c, mut cmds) }
         }
         .Palette(m) => {
-            let ran = s.commands.palette.shown.on(move m, s.commands.palette.items, mut cmds) { move m =>
-                .Palette(move m)
+            let to = cmds.scope({ (move m: client.palette.Msg) -> Msg => .Palette(move m) }) { mut c =>
+                s.commands.palette.on(move m, mut c)
             }
-            if ran is .Some(id) && command_named(id) is .Some(c) { s.run(c, mut cmds) }
+            if move to is .Some(target) { s.go(move target, mut cmds) }
         }
         .Sidebar(m) => {
             if m is .Edit(change) && change.edit is .Unread(chat) {

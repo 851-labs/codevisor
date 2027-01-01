@@ -60,7 +60,7 @@ pub enum Msg {
     Machines(Vec<client.workspaces.MachineUpdate>)
     OpenAlert(client.notifications.Target)
     /// A command of the menu bar, by its name.
-    Run(str), Keys(kit.commands.KeySequenceMsg), Palette(kit.CommandPaletteMsg)
+    Run(str), Keys(kit.commands.KeySequenceMsg), Palette(client.palette.Msg)
     Sidebar(client.sidebar.Msg), Feed(client.feed.Msg), Inspector(client.inspector.Msg), Panes(client.panes.Msg)
     /// For the page of a workspace, which may not show any more.
     Page(client.workspaces.WorkspaceId, client.pages.Msg)

@@ -1,59 +1,49 @@
-/// The search over every row of every page. The best match comes first: a title that begins with the words, then one
-/// that has them, then whatever else says them.
+/// The search over every row of every page. The closest title comes first, also when it is mistyped.
 namespace client.settings
 
-/// `page` says where it is.
-struct Match { link: places.Link, title: str, page: str, rank: u32 }
-
-fn find(query: str, known: pages.Known) -> Vec<Match> {
-    let words = std.text.split_whitespace(std.text.lower(query))
-    let out: Vec<Match> = []
-    if words.is_empty() { return out }
+/// A page or a row of one, for a search.
+pub struct Found {
+    pub link: places.Link
+    pub title: str
+    pub symbol: kit.Symbol
+    /// Where it is: the name of its page, or what the page itself belongs to.
+    pub page: str
+    /// What else says what it is. It isn't shown.
+    pub more: str = ""
+}
+/// Every page, each with its rows after it.
+pub fn all_rows(known: pages.Known) -> Vec<Found> {
+    let out: Vec<Found> = []
     for place in pages.all(known) {
-        let name = pages.title(place, known)
-        if rank_of(words, name, "", "") is .Some(rank) {
-            // A page is found by its own name before the rows on it are.
-            let page = if place.parent() is .Some(parent) { parent.title() } else { "Page" }
-            let link = places.Link { place: place.clone() }
-            out.push(Match { link, title: name.clone(), page, rank })
-        }
+        let (name, symbol) = (pages.title(place, known), client.icons.for_place(place).symbol())
+        out.push(Found {
+            link: places.Link { place: place.clone() }, title: name.clone(), symbol: symbol.clone()
+            page: if place.parent() is .Some(parent) { parent.title() } else { PAGE.clone() }
+        })
         let page = pages.page(place, known)
         let .Sections(all) = page.body else { continue }
         for section in all {
             for r in section.rows {
                 // It only leads to a page that is found itself.
                 if r.control is .Open { .. } { continue }
-                let more = "${r.shown_detail()} ${r.words} ${section.title}"
-                let .Some(rank) = rank_of(words, r.title, more, name) else { continue }
-                let link = places.Link.to(place, r.id)
-                out.push(Match { link, title: r.title.clone(), page: name.clone(), rank: rank + 1 })
+                out.push(Found {
+                    link: places.Link.to(place, r.id), title: r.title.clone(), page: name.clone()
+                    symbol: if r.symbol.is_none() { symbol.clone() } else { r.symbol.clone() }
+                    more: "${r.shown_detail()} ${r.words} ${section.title}"
+                })
             }
         }
     }
-    // Equals stay in the order of the pages.
-    out.sort_by { a, b => a.rank.cmp(b.rank) }
     out
 }
-/// How well something matches, 0 for best. Every word has to be somewhere: in the title, in `more`, or in the name of
-/// the page.
-priv fn rank_of(words: Vec<str>, title: str, more: str, page: str) -> Option<u32> {
-    let title = std.text.lower(title)
-    let all = std.text.lower("$title $more $page")
-    if !words.all({ word => all.contains(word) }) { return .None }
-    let phrase = std.text.join(words, " ")
-    if title.starts_with(phrase) { return .Some(0) }
-    if title.contains(" $phrase") { return .Some(2) }
-    if words.all({ word => title.contains(word) }) { return .Some(4) }
-    // The beginning of a word says more than the middle of one.
-    if words.all({ word => all.contains(" $word") }) { .Some(6) } else { .Some(8) }
-}
+priv const PAGE: str = "Page"
 
-test "a title that begins with the words comes before one that has them, and that before other texts" {
-    let words: Vec<str> = ["ask"]
-    assert rank_of(words, "Ask before quitting", "", "") == .Some(0)
-    assert rank_of(words, "Never ask", "", "") == .Some(2)
-    assert rank_of(words, "Unmask", "", "") == .Some(4)
-    assert rank_of(words, "Quitting", "It can ask you", "") == .Some(6)
-    assert rank_of(words, "Quitting", "A task", "") == .Some(8)
-    assert rank_of(["ask", "tomato"], "Ask before quitting", "", "") is .None
+fn find(query: str, known: pages.Known) -> Vec<Found> {
+    let q = kit.SearchQuery.new(query)
+    if q.is_empty() { return [] }
+    let all = all_rows(known)
+    let distances = [q.distance(kit.SearchText.new(one.title, "${one.more} ${one.page}")) for one in all]
+    // A page comes before a row that is as close, and other equals stay in the order of the pages.
+    let found = kit.closest(distances) { (i, far) -> u64 => far * 2 + if all[i].link.row.is_empty() { 0 } else { 1 } }
+    [all[i].clone() for i in found]
 }

@@ -1,0 +1,135 @@
+/// What there is to find, and which of it a search shows.
+namespace client.palette
+
+/// Where an entry leads.
+@derive(Eq, Show) pub enum Target {
+    /// By its id.
+    Command(str)
+    Workspace(client.workspaces.WorkspaceId)
+    Tab(client.workspaces.WorkspaceId, client.workspaces.TabId)
+    /// A file of the workspace in the window, by its path.
+    File(str)
+    Setting(client.settings.places.Link)
+    /// By its key in the list of bots.
+    Bot(str)
+}
+/// The groups of the list, in the order of the list without a search. What is after `Workspaces` is only searched.
+@derive(Copy, Eq, Show, std.Variants) pub enum Section {
+    /// What can be done with the workspace in the window. Its heading is the name of that.
+    Workspace
+    General, View, Inspector, Find, Changes, Browser, Layout, Navigate, Developer, Bots, Workspaces
+    Chats, Tabs, Files, Settings
+}
+priv fn Section.title(s: Section, workspace: str) -> str {
+    match s {
+        .Workspace => workspace.clone(), .General => "General", .View => "View", .Inspector => "Inspector"
+        .Find => "Find", .Changes => "Changes", .Browser => "Browser", .Layout => "Tabs & Splits"
+        .Navigate => "Navigate", .Developer => "Developer", .Bots => "Go to Bot", .Workspaces => "Go to Workspace"
+        .Chats => "Go to Chat", .Tabs => "Go to Tab", .Files => "Files", .Settings => "Settings"
+    }
+}
+@budget(max_heap_allocs: 0)
+priv fn Section.is_only_searched(s: Section) -> bool { s is .Chats | .Tabs | .Files | .Settings }
+
+/// The machine that the app runs on goes without saying.
+priv const LOCAL: str = "local"
+
+/// Something to find.
+pub struct Entry {
+    priv target: Target
+    priv section: Section
+    priv row: kit.CommandPaletteItem
+    priv text: kit.SearchText
+}
+/// Names it in what is saved, so it stays as it is.
+priv fn Target.id(t: Target) -> str {
+    match t {
+        .Command(id) => "command $id", .Workspace(id) => "workspace ${id.text}", .Tab(w, t) => "tab ${w.text} ${t.text}"
+        .File(path) => "file $path", .Setting(link) => link.to_text(), .Bot(key) => "bot $key"
+    }
+}
+/// `detail` says where it is, after the title. It is searched, and so is `more`, which isn't shown.
+pub fn Entry.new(
+    target: Target, section: Section, title: str, symbol: kit.Symbol, detail: str = "", more: str = ""
+) -> Entry {
+    let row = kit.CommandPaletteItem {
+        id: target.id(), title: title.clone(), symbol: symbol.clone(), detail: detail.clone()
+    }
+    Entry { target: target.clone(), section, row, text: kit.SearchText.new(title, "$detail $more ${section.title("")}") }
+}
+/// A command as the keymap shows it, with its keys. Its section finds it too.
+pub fn Entry.of_command(item: kit.CommandPaletteItem, section: Section) -> Entry {
+    let text = kit.SearchText.new(item.title, "${item.keywords} ${section.title("")}")
+    let row = kit.CommandPaletteItem { id: Target.Command(item.id.clone()).id(), ..item.clone() }
+    Entry { target: .Command(item.id.clone()), section, row, text }
+}
+/// Everything that the machines have. `order` is that of the sidebar, with its icons. A tab with the title of its
+/// workspace is only there once.
+pub fn entries_of(
+    known: client.workspaces.Snapshot, order: Vec<(client.workspaces.WorkspaceId, kit.Symbol)>
+) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for (id, symbol) in order {
+        let w = known.workspace(id) ?? continue
+        let (machine, said): (str, Vec<str>) = ("", [])
+        if known.machine(w.machine) is .Some(m) {
+            if m.id.text != LOCAL { machine = m.name.clone() }
+            // It opens all the same, with what was seen last. This comes first, because the end can be cut.
+            if m.reach is .Offline { .. } { said.push("Disconnected") }
+        }
+        said.push(w.project.clone())
+        said.push(move machine)
+        said.retain { one => !one.is_empty() && one != w.title }
+        let place = std.text.join(said, " · ")
+        out.push(Entry.new(.Workspace(w.id.clone()), .Workspaces, w.title, symbol, place))
+        for t in w.tabs {
+            if t.title == w.title { continue }
+            let section: Section = if t.content is .Chat { .. } { .Chats } else { .Tabs }
+            let target = Target.Tab(w.id.clone(), t.id.clone())
+            out.push(Entry.new(target, section, t.title, client.icons.for_tab(t.content), w.title))
+        }
+    }
+    out
+}
+fn entry_of_file(f: client.workspaces.Entry) -> Entry {
+    let folder = if f.path.len() > f.name.len() { f.path[..f.path.len() - f.name.len() - 1].clone() } else { "" }
+    Entry.new(.File(f.path.clone()), .Files, f.name, client.icons.for_file(f.path), folder)
+}
+
+/// How many steps of `SearchQuery.distance` a setting stands back. A command that has the word comes before it.
+priv const SETTING_STEPS: u64 = 15
+/// How many of a section a search shows. Whoever wants another one types on.
+priv const MOST_OF_SECTION: u64 = 12
+
+/// What the list shows for `query`. Without one it is every command and destination in the order of the sections.
+/// `workspace` is the name of the one in the window.
+fn find(all: Vec<Entry>, query: str, usage: kit.Usage, workspace: str) -> Vec<kit.CommandPaletteItem> {
+    let q = kit.SearchQuery.new(query)
+    if q.is_empty() {
+        let order = [s for s in Section.values() if !s.is_only_searched()]
+        return in_sections(all, [i for i in 0..all.len()], order, all.len(), workspace)
+    }
+    let found = kit.closest([q.distance(e.text) for e in all]) { (i, far) -> u64 =>
+        // The title itself is always the first. Whoever types "feed" wants to see it, though, and not its setting.
+        let (is_setting, near) = (all[i].section is .Settings, kit.MOST_USAGE_STEPS - usage.steps(all[i].row.id))
+        if is_setting { far + near + SETTING_STEPS } else if far == 0 { 0 } else { far + near }
+    }
+    // The section with the best match is the first.
+    let order: Vec<Section> = []
+    for i in found { if !order.contains(all[i].section) { order.push(all[i].section) } }
+    in_sections(all, found, order, MOST_OF_SECTION, workspace)
+}
+priv fn in_sections(
+    all: Vec<Entry>, found: Vec<u64>, order: Vec<Section>, most: u64, workspace: str
+) -> Vec<kit.CommandPaletteItem> {
+    let out: Vec<kit.CommandPaletteItem> = []
+    for section in order {
+        let (title, count) = (section.title(workspace), 0u64)
+        for i in found {
+            if all[i].section != section || count == most { continue }
+            out.push(kit.CommandPaletteItem { section: title.clone(), ..all[i].row.clone() })
+            count += 1
+        }
+    }
+    out
+}

@@ -110,6 +110,7 @@ Which control has the keyboard is known to the engine alone. Nobody keeps a copy
 
 `Command` is the only list. The menu bar, the palette, the tooltips and the settings read it, and a command that can't run now is off in the menu and missing in the palette.
 
+- **The palette** has each command once, in the order, the section and with the icon of `palette_commands` in `window/flows/palette.blood`. A test fails for a new command that isn't there. Below the commands come bots and workspaces. Chats, tabs, files and settings show when somebody types. What is found as it was typed hides guesses, and what somebody uses often comes first. `client.palette` ranks them, and `State.go` takes the keyboard along to where they lead.
 - **Names of keys** are those of the Mac in the code: `cmd` is ⌘, and Ctrl on Windows and Linux. What has other keys there is in `pc_keys`, beside `mac_keys`, and so are those for a terminal, whose program gets Ctrl with a letter. Ctrl+Alt types signs on many of those keyboards, so nothing uses it with a sign.
 - **The closer place wins.** A key that means something in a terminal means that there, and its usual command is still in the menu, in the palette and, for the palette itself, on ⇧⌘P.
 - **Keyboard layouts.** A shortcut with a letter goes by the letter that the key types. One with a sign that the layout types only with ⌥ or not at all, such as `[` on a German keyboard, goes by the place of the key on a US keyboard, as in the menus of macOS. Labels show the key that the person has to press.

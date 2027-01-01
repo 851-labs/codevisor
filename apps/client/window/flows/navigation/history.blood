@@ -188,3 +188,10 @@ fn State.chats_in_front(s: State) -> Vec<client.workspaces.ChatPlace> {
     let chats = s.pages[i].readable_chats()
     [client.workspaces.ChatPlace { machine: space.machine.clone(), chat: chat.clone() } for chat in chats]
 }
+
+fn child_target(m: client.pages.Msg) -> Option<client.notifications.Target> {
+    if m is .Content { msg: .Chat(.VisitChild(machine, chat)), .. } {
+        return .Some(client.notifications.Target { machine: machine.clone(), chat: chat.clone() })
+    }
+    .None
+}

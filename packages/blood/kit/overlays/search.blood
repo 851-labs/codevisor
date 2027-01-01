@@ -1,0 +1,149 @@
+/// How well a text fits what a person typed, also when they mistyped it.
+namespace kit
+
+/// What is searched. Prepare it once and keep it, since that takes longer than to search in it.
+pub struct SearchText { priv title: str, priv more: str, priv letters: Vec<std.text.Char> }
+/// `more` are words that find it too, such as its project.
+pub fn SearchText.new(title: str, more: str = "") -> SearchText {
+    let (title, more) = (strip_accents(title), strip_accents(more))
+    let letters: Vec<std.text.Char> = [c for c in "$title $more".chars()]
+    SearchText { title, more, letters }
+}
+
+/// What a person typed.
+pub struct SearchQuery { priv words: Vec<str>, priv name: str, priv letters: str, priv typed: Vec<Vec<std.text.Char>> }
+pub fn SearchQuery.new(text: str) -> SearchQuery {
+    let words = std.text.split_whitespace(strip_accents(text))
+    SearchQuery {
+        name: std.text.join(words, " "), letters: std.text.join(words, ""), typed: [[c for c in w.chars()] for w in words]
+        words
+    }
+}
+pub fn SearchQuery.is_empty(q: SearchQuery) -> bool { q.words.is_empty() }
+
+/// The steps from the best match to the worst. Those with room between them have degrees, which never reach the next.
+priv const SAME_TITLE: u64 = 0
+priv const TITLE_BEGINS: u64 = 10
+priv const WORDS_BEGIN: u64 = 14
+priv const IN_TITLE: u64 = 20
+priv const IN_MORE: u64 = 30
+priv const LETTERS_IN_ORDER: u64 = 40
+priv const MISTYPED: u64 = 70
+
+/// How far `t` is from what was typed: 0 is the title itself. Nothing if it isn't what the person looks for. First come
+/// titles that begin with it, have its words, or have it somewhere, then texts that only `more` finds, then titles
+/// with its letters in order, as "nt" finds "New Tab", and last those with a typing mistake in a longer word.
+pub fn SearchQuery.distance(q: SearchQuery, t: SearchText) -> Option<u64> {
+    if t.title == q.name { return .Some(SAME_TITLE) }
+    if q.words.all({ w => t.title.contains(w) }) {
+        if t.title.starts_with(q.name) { return .Some(TITLE_BEGINS) }
+        return .Some(if q.words.all({ w => begins_word(t.title, w) }) { WORDS_BEGIN } else { IN_TITLE })
+    }
+    if q.words.all({ w => t.title.contains(w) || begins_word(t.more, w) }) { return .Some(IN_MORE) }
+    if fuzzy_score(t.title, q.letters) is .Some(score) {
+        return .Some(std.num.min(LETTERS_IN_ORDER + score, MISTYPED - 1))
+    }
+    let count: u64 = 0
+    for w in q.typed { count += least_mistakes(w, t.letters)? }
+    .Some(MISTYPED + count)
+}
+/// The positions of what was found, those with the lowest `rank` of their place and distance first. What is found by a
+/// guess, as its letters in order or with a mistake, only shows when nothing was found as it was typed.
+pub fn closest(distances: Vec<Option<u64>>, rank: (u64, u64) -> u64) -> Vec<u64> {
+    let found: Vec<(u64, u64, bool)> = []
+    for i in 0..distances.len() {
+        let far = distances[i] ?? continue
+        found.push((rank(i, far), i, far >= LETTERS_IN_ORDER))
+    }
+    if found.any({ f => !f.2 }) { found.retain { f => !f.2 } }
+    found.sort()
+    [f.1 for f in found]
+}
+/// Whether one of the words in `text` begins with it. The parts of a path are words too.
+@budget(max_heap_allocs: 0)
+priv fn begins_word(text: str, word: str) -> bool {
+    let from: u64 = 0
+    while from < text.len() {
+        let at = from + (text[from..].find(word) ?? return false)
+        if at == 0 { return true }
+        // It is in small letters, and a byte from 0x80 on is part of a letter.
+        let before = text.byte(at - 1)
+        if !(before >= 'a' && before <= 'z' || before >= '0' && before <= '9' || before >= 0x80) { return true }
+        from = at + word.len()
+    }
+    false
+}
+
+/// How many mistakes a word can have. In a short one they make another word.
+@budget(max_heap_allocs: 0)
+priv fn most_mistakes(letters: u64) -> u64 { if letters < 4 { 0 } else if letters < 8 { 1 } else { 2 } }
+
+/// The fewest mistakes with which `word` begins one of the words of `text`. A mistake is a letter that is wrong,
+/// missing or too many, or two that changed places.
+priv fn least_mistakes(word: Vec<std.text.Char>, text: Vec<std.text.Char>) -> Option<u64> {
+    let most = most_mistakes(word.len())
+    let best: Option<u64> = .None
+    for at in 0..text.len() {
+        if !is_word_letter(text[at]) || (at > 0 && is_word_letter(text[at - 1])) { continue }
+        let end = std.num.min(text.len(), at + word.len() + most)
+        // One of the first two letters is right, or it is another word.
+        let near = text[at] == word[0] || (at + 1 < end && text[at + 1] == word[0])
+            || (word.len() > 1 && (text[at] == word[1] || (at + 1 < end && text[at + 1] == word[1])))
+        if !near { continue }
+        let n = mistakes(word.view_of(), text.view_of()[at..end])
+        if n <= most && n < (best ?? most + 1) { best = .Some(n) }
+    }
+    best
+}
+/// How many mistakes lead from `word` to the closest beginning of `text`.
+priv fn mistakes(word: [std.text.Char], text: [std.text.Char]) -> u64 {
+    // The mistakes from the first i letters of the word to the first j of the text, for i - 2, i - 1 and i.
+    let (before, last): (Vec<u64>, Vec<u64>) = ([], [j for j in 0..text.len + 1])
+    for i in 1..word.len + 1 {
+        let row: Vec<u64> = [i]
+        for j in 1..text.len + 1 {
+            let wrong: u64 = if word[i - 1] == text[j - 1] { 0 } else { 1 }
+            let n = std.num.min(std.num.min(last[j], row[j - 1]) + 1, last[j - 1] + wrong)
+            let changed_places = i > 1 && j > 1 && word[i - 1] == text[j - 2] && word[i - 2] == text[j - 1]
+            if changed_places { n = std.num.min(n, before[j - 2] + 1) }
+            row.push(n)
+        }
+        before = std.mem.replace(mut last, move row)
+    }
+    let least = last[0]
+    for n in last { least = std.num.min(least, n) }
+    least
+}
+
+priv fn found(typed: str) -> Vec<str> {
+    let (q, out): (SearchQuery, Vec<str>) = (SearchQuery.new(typed), [])
+    for (title, more) in [("Settings…", ""), ("New Terminal", ""), ("Toggle Inspector", "View")] {
+        if q.distance(SearchText.new(title, more)) is .Some(_) { out.push(title.clone()) }
+    }
+    out
+}
+test "a word is found with a typing mistake" {
+    for typed in ["settings", "setings", "settigns", "sttings", "settinhs", "wettings"] {
+        assert (typed.clone(), found(typed)) == (typed.clone(), ["Settings…"])
+    }
+    for typed in ["termnal", "terminla", "new trminal", "newterminal"] {
+        assert (typed.clone(), found(typed)) == (typed.clone(), ["New Terminal"])
+    }
+    for typed in ["inspetcor", "togle insp", "viwe"] {
+        assert (typed.clone(), found(typed)) == (typed.clone(), ["Toggle Inspector"])
+    }
+    // Short words and other words are none.
+    for typed in ["sat", "nex", "thermometer", "sidebar"] { assert found(typed) == [] }
+}
+priv fn steps(typed: str, more: str = "") -> u64 {
+    SearchQuery.new(typed).distance(SearchText.new("Split Right", more)) ?? 1000
+}
+test "what is closest comes first" {
+    assert steps("split right") == 0
+    let all = [
+        steps("split"), steps("right"), steps("plit"), steps("view", "View"), steps("sr"), steps("splot"), 1000
+    ]
+    for i in 1..all.len() { assert all[i - 1] < all[i] }
+    // Nobody sees the other words, so a piece of one would look like a mistake.
+    assert steps("iew", "View") == 1000 && steps("pages", "src/pages") < 1000
+}

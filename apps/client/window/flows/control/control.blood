@@ -14,7 +14,7 @@ pub fn State.direct(s: State, request: client.control.Request) -> Vec<Msg> fails
     if s.side is .Bots && s.bots.sheet_open() { fail refused("Dismiss the window's sheet first") }
     if s.launch.chrome.showing(s.computer_target()) { fail refused("Dismiss the Chrome sheet first") }
     if s.computer_setup.showing(s.computer_target()) { fail refused("Dismiss the Computer Use sheet first") }
-    if s.adding.state.modal() || s.preview.is_open() || s.commands.palette.shown.is_open() ||
+    if s.adding.state.modal() || s.preview.is_open() || s.commands.palette.is_open() ||
         s.overlays.natives.is_open() {
         fail refused("Dismiss the window's sheet first")
     }

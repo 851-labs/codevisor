@@ -1,0 +1,112 @@
+/// What the palette finds in this window, and how a person gets there.
+namespace client.window
+
+/// The commands in the palette, in the order of its list. What only a menu or a key is for isn't there.
+fn palette_commands() -> Vec<(client.palette.Section, Vec<(Command, client.icons.Icon)>)> {
+    [
+        (client.palette.Section.Workspace, [
+            (Command.ArchiveWorkspace, client.icons.Icon.Archive), (.ArchiveBot, .Archive)
+        ])
+        (.General, [
+            (Command.NewChat, client.icons.Icon.NewChat), (.NewBot, .NewBot), (.NewProject, .NewProject)
+            (.Settings, .General), (.Updates, .Updates), (.Shortcuts, .Shortcuts)
+        ])
+        (.View, [
+            (Command.ToggleSidebar, client.icons.Icon.ShowSidebar), (.ToggleInspector, .ShowInspector)
+            (.Bots, .Bot), (.Code, .Code), (.Feed, .Feed)
+        ])
+        (.Find, [
+            (Command.FindChat, client.icons.Icon.Search), (.FindNext, .NextChange), (.FindPrevious, .PreviousChange)
+            (.Save, .Download), (.ShowFind, .Search), (.Jump, .ToLine), (.AddToChat, .Reply)
+        ])
+        (.Changes, [
+            (Command.Scope, client.icons.Icon.Scope), (.Files, .ChangedFiles), (.Switch, .SplitDiff)
+            (.Next, .NextChange), (.Previous, .PreviousChange), (.Viewed, .Viewed), (.Comment, .Comment)
+        ])
+        (.Layout, [
+            (Command.NewTab, client.icons.Icon.OneMoreTab), (.CloseTab, .CloseTab), (.Close, .ClosePane)
+            (.Reopen, .UndoMark), (.PreviousTab, .PreviousTab), (.NextTab, .NextTab)
+            (.PreviousPane, .PreviousPane), (.NextPane, .NextPane), (.SplitLeft, .SplitLeft), (.SplitRight, .SplitRight)
+            (.SplitUp, .SplitUp), (.SplitDown, .SplitDown), (.FocusLeft, .SplitLeft), (.FocusRight, .SplitRight)
+            (.FocusUp, .SplitUp), (.FocusDown, .SplitDown)
+        ])
+        (.Navigate, [
+            (Command.Back, client.icons.Icon.Back), (.Forward, .Expand), (.PreviousRow, .PreviousChange)
+            (.NextRow, .NextChange), (.PreviousWorkspace, .PreviousChange), (.NextWorkspace, .NextChange)
+            (.NextRegion, .Shortcuts), (.PreviousRegion, .Shortcuts)
+        ])
+    ]
+}
+
+/// Opens it with everything there is now. `bots` come from their machines when somebody wants to see them.
+fn State.open_palette(mut s: State, now: u64) {
+    s.bots.show(s.known, now)
+    let around = client.palette.Around {}
+    if s.side is .Bots { around.workspace = s.bots.selected_name() ?? "Bot" }
+    else if s.page_index() is .Some(i) && s.known.workspace(s.pages[i].id()) is .Some(w) {
+        around = client.palette.Around { workspace: w.title.clone(), has_files: w.root is .Some(_) }
+    }
+    s.commands.palette.open(s.palette_entries(), move around)
+}
+/// What the window can do, what the machines have, and the settings.
+priv fn State.palette_entries(s: State) -> Vec<client.palette.Entry> {
+    let (out, places): (Vec<client.palette.Entry>, Vec<str>) = ([], s.places())
+    for (section, all) in palette_commands() {
+        for (c, icon) in all {
+            if s.is_idle(c) { continue }
+            let one = s.command_now(c)
+            one.symbol = icon.symbol()
+            for item in kit.commands.palette_items([move one], s.commands.keymap, places) {
+                out.push(client.palette.Entry.of_command(item, section))
+            }
+        }
+    }
+    for b in s.bots.found() {
+        let where = if s.known.machine(b.machine) is .Some(m) { m.name.clone() } else { "" }
+        let bot = client.icons.Icon.Bot.symbol()
+        out.push(client.palette.Entry.new(.Bot(b.key.clone()), .Bots, b.name, bot, "", where))
+    }
+    out.append_move(client.palette.entries_of(s.known, s.sidebar.in_order(s.known)))
+    for row in client.settings.all_rows(s.known_to_settings()) {
+        // The commands are here themselves, with their keys.
+        if row.link.place is .Shortcuts && !row.link.row.is_empty() { continue }
+        let to = client.palette.Target.Setting(row.link.clone())
+        out.push(client.palette.Entry.new(to, .Settings, row.title, row.symbol, row.page, row.more))
+    }
+    out
+}
+/// What could run and would change nothing that a person sees, or only go where another command says it better.
+priv fn State.is_idle(s: State, c: Command) -> bool {
+    c is .Bots && s.side is .Bots || c is .Code && s.side is .Code
+        || c is .FocusLeft | .FocusRight | .FocusUp | .FocusDown && !s.can_run(.NextPane)
+}
+/// The machines or the bots are different while it is open.
+fn State.refresh_palette(mut s: State) {
+    if s.commands.palette.is_open() { s.commands.palette.refresh(s.palette_entries()) }
+}
+
+/// Goes where the palette leads, and takes the keyboard along.
+fn State.go(mut s: State, move to: client.palette.Target, mut cmds: ui.Cmds<Msg>) {
+    s.choose(.PaletteUsage, .Text(s.commands.palette.usage_text()))
+    match to {
+        .Command(id) => return if command_named(id) is .Some(c) { s.run(c, mut cmds) }
+        .Setting(link) => return s.open_settings(.Some(link.clone()), cmds.now())
+        .Workspace(_) | .Tab(_, _) | .File(_) | .Bot(_) => {}
+    }
+    let (now, old) = (cmds.now(), s.destination())
+    match move to {
+        .Workspace(id) => s.open(id, now)
+        .Tab(id, tab) => {
+            s.open(id, now)
+            if s.page_index() is .Some(i) { s.pages[i].show_tab(tab.text) }
+        }
+        .File(path) => if s.page_index() is .Some(i) { s.pages[i].open_file(path, true) }
+        .Bot(key) => {
+            s.run(.Bots, mut cmds)
+            s.bots.reopen(key, s.known, now)
+        }
+        .Command(_) | .Setting(_) => {}
+    }
+    s.record(old)
+    s.go_to(.Page, mut cmds)
+}

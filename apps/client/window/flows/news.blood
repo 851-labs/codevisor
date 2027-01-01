@@ -165,7 +165,8 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     for e in move client.workspaces.Terminals.take_events() { events.push(.Terminal(move e)) }
     for e in move client.inspections.Inspections.take_events() { out.push(.Inspector(.Answer(move e))) }
     for e in move client.workspaces.Files.take_events() {
-        if s.inspector.awaits_files(e) { out.push(.Inspector(client.inspector.Msg.event(move e))) }
+        if s.commands.palette.accepts(e.id()) { out.push(.Palette(.Files(move e))) }
+        else if s.inspector.awaits_files(e) { out.push(.Inspector(client.inspector.Msg.event(move e))) }
         else { events.push(.Files(move e)) }
     }
     for a in move client.pane_sync.Panes.take_events() { out.push(.Page(a.workspace.clone(), .Written(move a))) }
@@ -220,6 +221,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
             for m in move s.pages[i].thumbnails(space.machine) { out.push(.Page(space.id.clone(), move m)) }
         }
         if shows && move s.inspector.ask(space) is .Some(m) { out.push(.Inspector(move m)) }
+        if shows && move s.commands.palette.ask(space) is .Some(m) { out.push(.Palette(move m)) }
         let support = s.known.tab_options(space.machine, .Workspace)
         for m in move s.pages[i].ask(space, shows, support) { out.push(.Page(space.id.clone(), move m)) }
     }
@@ -323,6 +325,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         let key = id.clone()
         if s.known.workspace(key).is_some() { s.open(key, now) } else { s.show(.NewChat, now) }
     }
+    s.refresh_palette()
 }
 
 priv fn State.recover(mut s: State, machine: client.workspaces.MachineId, why: client.workspaces.Recovery) {
@@ -384,13 +387,6 @@ fn State.ready_fork(mut s: State) -> Option<Msg> {
             s.history.fork = .None
             return .Some(move open)
         }
-    }
-    .None
-}
-
-fn child_target(m: client.pages.Msg) -> Option<client.notifications.Target> {
-    if m is .Content { msg: .Chat(.VisitChild(machine, chat)), .. } {
-        return .Some(client.notifications.Target { machine: machine.clone(), chat: chat.clone() })
     }
     .None
 }

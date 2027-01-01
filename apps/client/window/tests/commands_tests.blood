@@ -62,5 +62,7 @@ test "a menu says what its command would do now" {
     d.send_msg(.Run("window.close"))
     let lines = menu_lines(d.page.state)
     for off in ["File: New Tab (off)", "File: Close Window (off)", "View: Show Sidebar (off)"] { assert lines.contains(off) }
-    for on in ["File: New Chat", "View: Search…", "Window: Open Codevisor", "Help: Keyboard Shortcuts"] { assert lines.contains(on) }
+    for on in ["File: New Chat", "View: Command Palette…", "Window: Open Codevisor", "Help: Keyboard Shortcuts"] {
+        assert lines.contains(on)
+    }
 }

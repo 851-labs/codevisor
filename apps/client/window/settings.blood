@@ -134,16 +134,17 @@ fn State.apply_preference(mut s: State, setting: client.preferences.Setting) {
             // A line for a command that this version doesn't have stays in the store until the keys change.
             let _ = s.commands.keymap.from_text(s.chosen.preferences.text(.Shortcuts))
         }
+        .PaletteUsage => s.commands.palette.set_usage(s.chosen.preferences.text(setting))
         // Asked for when it matters, or by a part that isn't here yet.
         .AskBeforeQuitting | .AskBeforeClosing | .MenuBarMode | .KeepArchived | .ShareAnalytics | .ShareCrashReports
         | .Notifications | .Banners | .Sounds | .FinishedSound | .QuestionSound | .UpdateChannel | .ConnectedAgents
         | .DeveloperMode | .IosDistribution | .SentryEvents | .Voice | .CallAnchor | .HarnessNotices => {}
     }
 }
-priv const APPLIED_HERE: [client.preferences.Setting; 15] = [
+priv const APPLIED_HERE: [client.preferences.Setting; 16] = [
     .Appearance, .Shortcuts, .InspectorPresented, .InspectorTab, .InspectorCollapsed,
     .SidebarMode, .SidebarCollapsed, .SidebarSelections, .Feed, .SidebarGroups,
-    .SidebarArchive, .SidebarList, .SidebarPinned, .FavoriteModels, .OpenProgress
+    .SidebarArchive, .SidebarList, .SidebarPinned, .FavoriteModels, .OpenProgress, .PaletteUsage
 ]
 fn State.refresh_settings(mut s: State, now: u64) {
     let visible = s.settings is .Some(page) && page.place() is .Sandboxes
