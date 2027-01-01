@@ -1,0 +1,46 @@
+namespace server.installs
+
+test "a claimed install rejects another start and a stale failure dismissal" {
+    let board = Board.new()
+    let action: Action = .Install { method: "example" }
+    assert board.advance("sample", .Start { action: action.clone() }) is .Some(_)
+    assert board.advance("sample", .PlanRemoval) is .None
+    assert board.advance("sample", .Register { terminal: "first", started: "now" }) is .Some(_)
+    assert board.advance("sample", .Start { action: action.clone() }) is .None
+    assert board.advance("sample", .Finish { problem: .Some("failed") }) is .Some(_)
+    assert board.advance("sample", .Start { action }) is .Some(_)
+    assert board.advance("sample", .Register { terminal: "second", started: "later" }) is .Some(_)
+    assert board.advance("sample", .Dismiss) is .None
+    assert (board.operation("sample") ?? server.values.missing()).is_text("terminalId", "second")
+    Board.release(move board)
+}
+
+test "a removal reservation excludes a swap and a prepared update" {
+    let board = Board.new()
+    let _ = board.advance("sample", .PlanRemoval)
+    assert board.advance("sample", .Swap { target: .None, started: "now", origin: .Direct }) is .None
+    assert board.advance("sample", .Prepare { target: .None, started: "now" }) is .None
+    let _ = board.advance("sample", .DropPlan)
+    assert board.advance("sample", .Prepare { target: .Some("v2"), started: "now" }) is .Some(_)
+    assert board.advance("sample", .Apply) is .Some(_)
+    assert board.advance("sample", .Cancel) is .None
+    assert board.advance("sample", .PlanRemoval) is .None
+    let _ = board.advance("sample", .Finish { problem: .Some("failed") })
+    assert (board.operation("sample") ?? server.values.missing()).is_text("targetVersion", "v2")
+    Board.release(move board)
+}
+
+test "a finished uninstall leaves the next reservation in control of the prompt gate" {
+    let board = Board.new()
+    defer Board.release(move board)
+    let action: Action = .Uninstall { path: "example" }
+    let _ = board.advance("sample", .PlanRemoval)
+    let _ = board.advance("sample", .Start { action })
+    let _ = board.advance("sample", .Register { terminal: "first", started: "now" })
+    assert board.is_gated("sample")
+    let _ = board.advance("sample", .Finish { problem: .None })
+    assert !board.is_gated("sample")
+    let _ = board.advance("sample", .PlanRemoval)
+    assert board.advance("sample", .Finish { problem: .None }) is .None
+    assert board.is_gated("sample")
+}

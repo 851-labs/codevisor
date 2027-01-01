@@ -35,8 +35,7 @@ pub fn finish_operation(app: server.app.App, packed: server.values.Value) needs 
     let .Some(operation) = unpacked(packed) else { return }
     let _ = carry_out(app, operation, packed.said("terminalId"))
     match operation.action {
-        .Install { .. } => release_gate(app, operation.harness),
-        .Uninstall { .. } => release_uninstall(app, operation.harness),
+        .Install { .. } | .Uninstall { .. } => release_gate(app, operation.harness),
         .Update { .. } => {},
     }
 }
@@ -47,21 +46,12 @@ pub fn stop_operation(app: server.app.App, terminal: str) needs { server.app.App
 }
 
 priv fn open_operation(app: server.app.App, operation: Operation) -> str needs { server.app.AppHost } fails { server.http.Refused } {
-    let board = app.installs
-    let is_blocked = !(operation.action is .Uninstall { .. }) && board.uninstalling.has(operation.harness)
-    if is_blocked || board.is_running(operation.harness) || !board.starting.add(operation.harness) {
-        fail server.http.refused(409, "An operation is already running for ${operation.harness}")
-    }
-    defer { let _ = board.starting.drop(operation.harness) }
+    if app.installs.advance(operation.harness, .Start { action: operation.action.clone() }) is .None { fail already_running(operation.harness) }
     let terminal = server.db.new_id()
     tell_terminal(app, "registerExternalTerminal", server.values.object().with_text("terminalId", terminal).with_text("sessionId", "harness-lifecycle:${operation.harness}").with_flag("normalizeNewlines", true).with_flag("stoppable", false))
     show_output(app, terminal, "$$ ${operation.command}\r\n")
-    set_operation(app, operation.harness, .Some(operation.shown(terminal)))
+    let _ = advance(app, operation.harness, .Register { terminal: terminal.clone(), started: server.db.now() })
     terminal
-}
-
-priv fn Operation.shown(operation: Operation, terminal: str) -> server.values.Value needs { std.sys.Clock } {
-    operation.tagged(server.values.object().with_text("phase", operation.action.phase()).with_text("startedAt", server.db.now()).with_text("terminalId", terminal))
 }
 
 fn Action.phase(action: Action) -> str {
@@ -72,8 +62,8 @@ fn Action.phase(action: Action) -> str {
     }
 }
 
-priv fn Operation.tagged(operation: Operation, move state: server.values.Value) -> server.values.Value {
-    match operation.action {
+fn Action.tagged(action: Action, move state: server.values.Value) -> server.values.Value {
+    match action {
         .Install { method } => state.with_text("methodId", method),
         .Update { method, target } => state.with_some_text("methodId", method).with_some_text("targetVersion", target),
         .Uninstall { .. } => state,
@@ -85,10 +75,10 @@ priv fn carry_out(app: server.app.App, operation: Operation, terminal: str) -> b
     let problem = problem_of(app, operation, terminal, mut tail)
     if problem is .Some(reason) {
         let shown = std.text.trim("$reason\n${std.text.trim(server.harness.plain_text(tail))}").clone()
-        set_operation(app, operation.harness, .Some(operation.tagged(failed_operation(operation.action.phase(), shown).with_text("terminalId", terminal))))
+        let _ = advance(app, operation.harness, .Finish { problem: .Some(shown) })
         return false
     }
-    set_operation(app, operation.harness, .None)
+    let _ = advance(app, operation.harness, .Finish { problem: .None })
     true
 }
 
@@ -225,7 +215,7 @@ test "uninstall carries its removal check only to the worker" {
     let packed = operation.packed("terminal")
     let .Some(work) = unpacked(packed) else { assert false; return }
     assert work.action is .Uninstall { path: "example" }
-    assert !work.tagged(server.values.object()).has("removes")
+    assert !work.action.tagged(server.values.object()).has("removes")
     assert unpacked(packed.without("removes")) is .None
 }
 

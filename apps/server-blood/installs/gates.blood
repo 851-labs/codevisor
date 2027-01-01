@@ -24,6 +24,7 @@ pub fn gate_of(app: server.app.App, chat: str) -> Option<server.values.Value> {
 }
 
 fn release_gate(app: server.app.App, harness: str) needs { server.app.AppHost } {
+    if app.installs.is_gated(harness) { return }
     let has_failed = has_failed_to_install(app, harness)
     for chat in app.installs.held_chats.names() {
         let is_ours = if app.installs.held_chats.get(chat) is .Some(held) { held.said("harness") == harness } else { false }

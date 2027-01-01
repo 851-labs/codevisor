@@ -4,27 +4,26 @@ priv struct Replacement { command: str, method: str }
 
 pub fn prepare_update(app: server.app.App, harness: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
     let _ = known_harness(harness)?
-    if app.installs.uninstalling.has(harness) { fail server.http.refused(409, "Uninstall in progress") }
-    if is_occupied(app, harness) { fail already_running(harness) }
-    let state = server.values.object().with_text("phase", "updating").with_text("startedAt", server.db.now()).with_some_text("targetVersion", latest_version(app, harness))
-    let _ = app.installs.prepared.add(harness)
-    set_operation(app, harness, .Some(state.clone()))
-    state
+    let step = Step.Prepare { target: latest_version(app, harness), started: server.db.now() }
+    let .Some(state) = advance(app, harness, step) else {
+        if app.installs.current(harness).removing() { fail server.http.refused(409, "Uninstall in progress") }
+        fail already_running(harness)
+    }
+    state.shown() ?? fail already_running(harness)
 }
 
 pub fn apply_update(app: server.app.App, harness: str) -> bool needs { server.app.AppHost } {
-    let target: Option<str> = if app.installs.operations.get(harness) is .Some(known) { known.owned("targetVersion") } else { .None }
-    clear_prepared(app, harness)
+    if advance(app, harness, .Apply) is .None { return false }
     match try update_now(app, harness) {
         .Ok(is_done) => is_done,
         .Err(refused) => {
-            set_operation(app, harness, .Some(failed_operation("updating", refused.message).with_some_text("targetVersion", target)))
+            let _ = advance(app, harness, .Finish { problem: .Some(refused.message.clone()) })
             false
         },
     }
 }
 
-pub fn cancel_update(app: server.app.App, harness: str) needs { server.app.AppHost } { if app.installs.prepared.has(harness) { clear_prepared(app, harness) } }
+pub fn cancel_update(app: server.app.App, harness: str) needs { server.app.AppHost } { let _ = advance(app, harness, .Cancel) }
 
 fn known_harness(harness: str) -> server.values.Value fails { server.http.Refused } {
     let .Some(definition) = server.catalog.find(harness) else { fail server.http.refused(409, "Unknown harness: $harness") }
@@ -32,11 +31,6 @@ fn known_harness(harness: str) -> server.values.Value fails { server.http.Refuse
 }
 
 fn already_running(harness: str) -> server.http.Refused { server.http.refused(409, "An operation is already running for $harness") }
-
-fn is_occupied(app: server.app.App, harness: str) -> bool {
-    let phase = app.installs.phase(harness)
-    phase != "" && phase != "failed"
-}
 
 fn seen_harness(app: server.app.App, harness: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
     match try found_harness(app, harness) {
@@ -48,11 +42,6 @@ fn seen_harness(app: server.app.App, harness: str) -> Option<server.values.Value
 fn latest_version(app: server.app.App, harness: str) -> Option<str> needs { server.app.AppHost } {
     let .Some(info) = known_update(app, harness) else { return .None }
     info.owned("latestVersion")
-}
-
-priv fn clear_prepared(app: server.app.App, harness: str) needs { server.app.AppHost } {
-    let _ = app.installs.prepared.drop(harness)
-    set_operation(app, harness, .None)
 }
 
 priv fn update_now(app: server.app.App, harness: str) -> bool needs { server.app.AppHost } fails { server.http.Refused } {

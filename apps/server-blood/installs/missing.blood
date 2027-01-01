@@ -2,7 +2,6 @@ namespace server.installs
 
 pub const NOT_INSTALLED: str = "notInstalled"
 
-priv const INSTALLING: str = "installing"
 priv const NOT_FOUND: str = " not found on PATH"
 
 pub fn refuse_missing(app: server.app.App, session: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
@@ -38,9 +37,9 @@ priv fn belongs_here(app: server.app.App, harness: str) -> bool needs { server.a
 }
 
 priv fn install_failure(app: server.app.App, harness: str) -> Option<str> {
-    let operation = app.installs.operations.get(harness)?
-    if !operation.is_text("phase", "failed") || !operation.is_text("failedPhase", INSTALLING) { return .None }
-    operation.owned("error")
+    let .Failed { failure } = app.installs.current(harness) else { return .None }
+    let .Command { action, reason, .. } = failure else { return .None }
+    if action is .Install { .. } { .Some(reason.clone()) } else { .None }
 }
 
 pub fn missing_words(app: server.app.App, harness: str) -> str {

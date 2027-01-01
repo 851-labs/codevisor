@@ -16,3 +16,27 @@
 | Worker finishes | Release                                         | Release install gate or uninstall reservation as applicable                                             |
 
 Only the internal worker message carries the removal path. Phase names, terminal events and method and version fields are unchanged.
+
+## Harness installation lifecycle
+
+| From                        | Event                                       | To and effect                                                                    |
+| --------------------------- | ------------------------------------------- | -------------------------------------------------------------------------------- |
+| Idle or Failed              | Plan removal                                | PlanningRemoval. Keep previous failure visible and hold prompts                  |
+| PlanningRemoval             | Plan unavailable                            | Restore prior failure or Idle. Release prompts                                   |
+| PlanningRemoval             | Discovery fails                             | Failed with removal diagnostic                                                   |
+| Idle or Failed              | Prepare update                              | Prepared with time and optional version. Announce updating                       |
+| Prepared                    | Cancel                                      | Idle                                                                             |
+| Prepared                    | Apply                                       | Applying. Announce idle while retaining the reservation and target               |
+| Applying                    | Source unavailable                          | Failed with update diagnostic and prepared target                                |
+| Idle or Failed, or Applying | Direct or prepared bundle swap respectively | Swapping with time and optional target                                           |
+| Idle or Failed              | Start install                               | Starting with install method and previous failure if any. Hold prompts           |
+| Applying                    | Start update                                | Starting with update command metadata                                            |
+| PlanningRemoval             | Start removal                               | Starting with verified removal path and any previous failure                     |
+| Starting                    | Terminal registered                         | Running with action, time and terminal                                           |
+| Running or Swapping         | Finish                                      | Idle on success or Failed with action-specific details. Release applicable gates |
+| Idle or Failed              | Pending setup requires display              | SettingUp. Remember any prior failure                                            |
+| SettingUp                   | Finish                                      | Restore prior state on success or report update failure                          |
+| Failed                      | Dismiss                                     | Idle                                                                             |
+| Any                         | Inapplicable event                          | Leave state unchanged                                                            |
+
+The board holds one lifecycle per harness. Claims, failure dismissal and completion each check and change it under the same mutex. Terminal registration and public announcements happen outside the mutex. A per-harness lane keeps published transitions in order.

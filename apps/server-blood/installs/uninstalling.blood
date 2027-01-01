@@ -13,26 +13,24 @@ pub fn can_uninstall(app: server.app.App, found: server.values.Value) -> bool ne
 pub fn begin_uninstall(app: server.app.App, harness: str) needs { server.app.AppHost } fails { server.http.Refused } {
     let definition = known_harness(harness)?
     if is_busy(app, harness) { fail server.http.refused(409, "Finish or stop active chats before uninstalling") }
-    if is_occupied(app, harness) || !app.installs.uninstalling.add(harness) { fail server.http.refused(409, "Another operation is in progress") }
-    errdefer release_uninstall(app, harness)
+    if app.installs.advance(harness, .PlanRemoval) is .None { fail server.http.refused(409, "Another operation is in progress") }
+    errdefer release_gate(app, harness)
     let plan = match try seen_harness(app, harness) {
         .Ok(found) => plan_for(app, definition, found),
         .Err(refused) => fail failed_uninstall(app, harness, refused),
     }
     let operation = match plan {
-        .Unavailable { problem } => fail server.http.refused(409, problem),
+        .Unavailable { problem } => {
+            let _ = app.installs.advance(harness, .DropPlan)
+            fail server.http.refused(409, problem)
+        },
         .Ready { target, command, env } => Operation { harness: harness.clone(), action: .Uninstall { path: target.clone() }, command: command.clone(), env: env.clone() },
     }
     if (try begin_operation(app, operation)) is .Err(refused) { fail failed_uninstall(app, harness, refused) }
 }
 
-fn release_uninstall(app: server.app.App, harness: str) needs { server.app.AppHost } {
-    let _ = app.installs.uninstalling.drop(harness)
-    release_gate(app, harness)
-}
-
 priv fn failed_uninstall(app: server.app.App, harness: str, refused: server.http.Refused) -> server.http.Refused needs { server.app.AppHost } {
-    set_operation(app, harness, .Some(failed_operation("uninstalling", refused.message)))
+    let _ = advance(app, harness, .Finish { problem: .Some(refused.message.clone()) })
     refused.clone()
 }
 

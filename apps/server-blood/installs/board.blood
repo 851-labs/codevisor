@@ -1,12 +1,9 @@
 namespace server.installs
 
 pub linear struct Board {
-    pub operations: server.app.Notes,
+    operations: std.sync.Shared<std.sync.Mutex<std.Map<str, Lifecycle>>>,
     pub updates: server.app.Notes,
-    pub starting: server.app.Names,
-    pub uninstalling: server.app.Names,
     pub setting_up: server.app.Names,
-    pub prepared: server.app.Names,
     pub processes: server.app.Notes,
     pub checks: server.app.Notes,
     pub held_chats: server.app.Notes,
@@ -16,12 +13,9 @@ pub linear struct Board {
 
 pub fn Board.new() -> Board {
     Board {
-        operations: server.app.Notes.new(),
+        operations: std.sync.Shared.new_mutex(std.Map.new<str, Lifecycle>()),
         updates: server.app.Notes.new(),
-        starting: server.app.Names.new(),
-        uninstalling: server.app.Names.new(),
         setting_up: server.app.Names.new(),
-        prepared: server.app.Names.new(),
         processes: server.app.Notes.new(),
         checks: server.app.Notes.new(),
         held_chats: server.app.Notes.new(),
@@ -34,10 +28,7 @@ pub fn Board.share(board: Board) -> Board {
     Board {
         operations: board.operations.share(),
         updates: board.updates.share(),
-        starting: board.starting.share(),
-        uninstalling: board.uninstalling.share(),
         setting_up: board.setting_up.share(),
-        prepared: board.prepared.share(),
         processes: board.processes.share(),
         checks: board.checks.share(),
         held_chats: board.held_chats.share(),
@@ -47,13 +38,10 @@ pub fn Board.share(board: Board) -> Board {
 }
 
 pub fn Board.release(move board: Board) {
-    let Board { operations, updates, starting, uninstalling, setting_up, prepared, processes, checks, held_chats, let_down, memory } = move board
-    server.app.Notes.release(move operations)
+    let Board { operations, updates, setting_up, processes, checks, held_chats, let_down, memory } = move board
+    std.sync.Shared.release_mutex(move operations)
     server.app.Notes.release(move updates)
-    server.app.Names.release(move starting)
-    server.app.Names.release(move uninstalling)
     server.app.Names.release(move setting_up)
-    server.app.Names.release(move prepared)
     server.app.Notes.release(move processes)
     server.app.Notes.release(move checks)
     server.app.Notes.release(move held_chats)
@@ -61,13 +49,26 @@ pub fn Board.release(move board: Board) {
     server.harness.Memory.release(move memory)
 }
 
-pub fn Board.phase(board: Board, harness: str) -> str { if board.operations.get(harness) is .Some(operation) { operation.said("phase") } else { "" } }
-
-pub fn Board.is_running(board: Board, harness: str) -> bool {
-    let phase = board.phase(harness)
-    phase == "installing" || phase == "updating" || phase == "uninstalling"
+fn Board.current(board: Board, harness: str) -> Lifecycle {
+    board.operations.with_mutex({ mut all => all.get_cloned(harness) ?? Lifecycle.Idle })
 }
 
-pub fn Board.is_installing(board: Board, harness: str) -> bool { board.phase(harness) == "installing" }
+pub fn Board.operation(board: Board, harness: str) -> Option<server.values.Value> { board.current(harness).shown() }
 
-pub fn Board.is_gated(board: Board, harness: str) -> bool { board.uninstalling.has(harness) || board.setting_up.has(harness) || board.is_installing(harness) }
+fn Board.names(board: Board) -> Vec<str> { board.operations.with_mutex({ mut all => [key.clone() for key in all.keys_view()] }) }
+
+fn Board.advance(board: Board, harness: str, step: Step) -> Option<Lifecycle> {
+    board.operations.with_mutex({ mut all =>
+        let state = all.get_cloned(harness) ?? Lifecycle.Idle
+        let .Some(next) = state.changed(step) else { return Option<Lifecycle>.None }
+        if next is .Idle { let _ = all.remove(harness) } else { let _ = all.put(harness.clone(), next.clone()) }
+        .Some(next.clone())
+    })
+}
+
+pub fn Board.is_installing(board: Board, harness: str) -> bool { board.current(harness).installing() }
+
+pub fn Board.is_gated(board: Board, harness: str) -> bool {
+    let state = board.current(harness)
+    state.removing() || state.installing() || board.setting_up.has(harness)
+}
