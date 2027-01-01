@@ -32,11 +32,9 @@ const applyDeclaredMigrations = (
   config: CodevisorDatabaseConfig,
   applied: Set<number>,
   names: Array<string>
-): void => {
-  for (const migration of migrations) {
-    if (applied.has(migration.id)) {
-      continue
-    }
+): boolean => {
+  const pending = migrations.filter(({ id }) => !applied.has(id))
+  for (const migration of pending) {
     sqlite.exec(migration.sql)
     migration.run?.(sqlite, config)
     sqlite
@@ -44,6 +42,7 @@ const applyDeclaredMigrations = (
       .run(migration.id, migration.name)
     names.push(migration.name)
   }
+  return pending.some(({ leavesNothingBehind }) => leavesNothingBehind !== true)
 }
 
 const initializeUpdateState = (sqlite: Database.Database): void => {
@@ -84,10 +83,10 @@ export const runDatabaseMigrations = (
   sqlite.pragma("foreign_keys = OFF")
   try {
     const transaction = sqlite.transaction((): ReadonlyArray<OrphanResolution> => {
-      applyDeclaredMigrations(sqlite, config, applied, names)
+      const mayLeaveOrphans = applyDeclaredMigrations(sqlite, config, applied, names)
       initializeUpdateState(sqlite)
       if (isNewDatabase) markFirstRunProjectsPending(sqlite)
-      if (names.length === 0) return []
+      if (!mayLeaveOrphans) return []
       return validateSchemaAndResetAdoption(sqlite)
     })
     logOrphanResolutions(transaction())

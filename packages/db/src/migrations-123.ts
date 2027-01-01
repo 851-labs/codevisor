@@ -4,6 +4,7 @@ export const migrations123: ReadonlyArray<Migration> = [
   {
     id: 123,
     name: "keep the feed's posts, likes and deletions",
+    leavesNothingBehind: true,
     sql: `
       create table if not exists feed_posts (
         id text primary key,

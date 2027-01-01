@@ -3,7 +3,7 @@ namespace server.spaces
 pub fn space_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     if request.is("GET", "/v1/workspaces") { return .Some(server.http.ok(server.values.list(listed_spaces(app, request)?))) }
     if request.is("POST", "/v1/workspaces") { return .Some(created_space(app, connection.shaped("CreateWorkspaceRequest")?)?) }
-    if request.is("GET", "/v1/workspace-snapshot") { return .Some(server.http.ok(app.with_store({ mut store => server.workspaces.workspace_snapshot(mut store.db)? })?)) }
+    if request.is("GET", "/v1/workspace-snapshot") { return .Some(server.http.ok(app.reading({ mut db => server.workspaces.workspace_snapshot(mut db)? })?)) }
     if media_reply(app, request)? is .Some(page) { return .Some(server.http.ok(page)) }
     if folder_reply(app, request)? is .Some(shown) { return .Some(server.http.ok(shown)) }
     if request.id_at("POST", "/v1/workspaces/:id/archive")? is .Some(id) {
@@ -34,7 +34,7 @@ priv fn changed_space(app: server.app.App, request: server.http.Request, mut con
 
 priv fn listed_spaces(app: server.app.App, request: server.http.Request) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     let shown: Vec<server.values.Value> = []
-    for workspace in app.with_store({ mut store => server.workspaces.workspaces(mut store.db)? })? {
+    for workspace in app.reading({ mut db => server.workspaces.workspaces(mut db)? })? {
         if server.sessions.matches_labels(workspace.record("labels"), request)? { shown.push(workspace.clone()) }
     }
     shown

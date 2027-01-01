@@ -12,7 +12,7 @@ pub fn is_git_folder(app: server.app.App, folder: str) -> bool needs { server.ap
 
 pub fn project_or_fail(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     let wanted = std.text.lower(id)
-    for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? {
+    for project in app.reading({ mut db => server.workspaces.projects(mut db)? })? {
         if std.text.lower(project.said("id")) == wanted { return project.clone() }
     }
     fail server.http.not_found("Project not found: $id")

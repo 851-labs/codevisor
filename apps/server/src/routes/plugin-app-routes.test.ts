@@ -172,7 +172,8 @@ describe("plugin app views", () => {
 
     const listed = await post(setup, boot!.endpoints.toolsList, {})
     const kept = await post(setup, boot!.endpoints.log, { level: "error", data: { failed: 1 } })
-    const lines = logged.mock.calls.map(([line]) => JSON.parse(String(line)))
+    const said = logged.mock.calls.map(([line]) => String(line))
+    const lines = said.filter((line) => line.startsWith("{")).map((line) => JSON.parse(line))
 
     expect(listed.body).toMatchObject({ tools: [{ name: "show_alerts" }, { name: "refresh" }] })
     expect(kept).toEqual({ status: 200, body: {} })

@@ -16,7 +16,7 @@ static size_t copy_out(const void *source, size_t length, uint8_t *out, size_t c
   return length;
 }
 
-enum { SLOW_MS = 100, QUIET_SECONDS = 60, SHOWN_LETTERS = 90, REMEMBERED = 64 };
+enum { SLOW_MS = 50, QUIET_SECONDS = 60, SHOWN_LETTERS = 90, REMEMBERED = 64 };
 
 typedef struct {
   uint32_t mark;
@@ -38,12 +38,54 @@ static bool told_lately(const char *text) {
   return is_repeat;
 }
 
+typedef struct {
+  struct timespec began;
+  int statements;
+  char first[SHOWN_LETTERS + 1];
+} Change;
+
+static _Thread_local Change change = {{0, 0}, -1, ""};
+
+static _Thread_local char latest[SHOWN_LETTERS + 1];
+
+void codevisor_sqlite_tell_held(uint64_t ms) {
+  fprintf(stderr, "The database was held for %llu ms, last by: %s\n", (unsigned long long)ms, latest);
+}
+
+static int64_t ms_since(struct timespec then) {
+  struct timespec now;
+  timespec_get(&now, TIME_UTC);
+  return (int64_t)(now.tv_sec - then.tv_sec) * 1000 + (now.tv_nsec - then.tv_nsec) / 1000000;
+}
+
+static bool is_write(const char *text) {
+  return strncmp(text, "insert", 6) == 0 || strncmp(text, "update", 6) == 0 || strncmp(text, "delete", 6) == 0;
+}
+
+static void follow_change(const char *text, int64_t ms) {
+  if (strncmp(text, "begin immediate", 15) == 0) {
+    timespec_get(&change.began, TIME_UTC);
+    change.statements = 0;
+    change.first[0] = 0;
+    return;
+  }
+  if (change.statements < 0) return;
+  change.statements++;
+  if (change.first[0] == 0 && is_write(text)) snprintf(change.first, sizeof change.first, "%.*s", (int)strcspn(text, "\n"), text);
+  if (strcmp(text, "commit") != 0) return;
+  int64_t held = ms_since(change.began);
+  if (held >= SLOW_MS && held > ms) fprintf(stderr, "Slow database change: %s and %d more calls took %lld ms\n", change.first, change.statements, (long long)held);
+  change.statements = -1;
+}
+
 static int warn_when_slow(unsigned kind, void *context, void *run, void *spent) {
   int64_t ms = *(int64_t *)spent / 1000000;
-  if (ms < SLOW_MS) return 0;
   const char *text = sqlite3_sql(run);
-  if (text == NULL || told_lately(text)) return 0;
+  if (text == NULL) return 0;
   while (*text == ' ' || *text == '\n') text++;
+  snprintf(latest, sizeof latest, "%.*s", (int)strcspn(text, "\n"), text);
+  follow_change(text, ms);
+  if (ms < SLOW_MS || told_lately(text)) return 0;
   int length = (int)strcspn(text, "\n");
   fprintf(stderr, "Slow database call: %.*s took %lld ms\n", length < SHOWN_LETTERS ? length : SHOWN_LETTERS, text, (long long)ms);
   return 0;

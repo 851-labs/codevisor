@@ -21,7 +21,10 @@ pub bundle AppHost = {
 
 pub linear struct App {
     pub settings: Settings,
-    pub store: std.sync.Shared<std.sync.Mutex<Store>>,
+    priv store: std.sync.Shared<std.sync.Mutex<Store>>,
+    priv turnstile: Turnstile,
+    pub saving: server.delivery.Saving,
+    priv readers: Readers,
     pub feed: Feed,
     pub runner: server.link.Link,
     pub cabinet: server.attachments.Cabinet,
@@ -114,6 +117,9 @@ pub fn App.share(app: App) -> App {
     App {
         settings: app.settings.clone(),
         store: app.store.share(),
+        turnstile: app.turnstile.share(),
+        saving: app.saving.share(),
+        readers: app.readers.share(),
         feed: app.feed.share(),
         runner: app.runner.share(),
         cabinet: app.cabinet.clone(),
@@ -204,7 +210,10 @@ pub fn App.share(app: App) -> App {
 }
 
 pub fn App.release(move app: App) needs { Parting } {
-    let App { settings, store, feed, runner, cabinet, annotator, pausing, crew, lanes, clones, setups, worktree_setups, repo_urls, recaps, prompt_turns, prompt_actions, retrying, resuming, resume_slots, archiving, pull_requests, environments, trees, installs, refreshing, deliveries, signins, abilities, limits, rounds, git_checks, provider_flows, provider_pool, restarts, updates, suggestions, clients, handoffs, lines, proxy, gauges, checked_bundles, progress, departures, jobs, toolbox, gateways, turn_clients, suppressed, upstreams, vault, cloud, tickets, remote_browsers, git_sign_ins, shared, catalog, watching, plugin_cards, settling, app_keys, audited_apps, simulators, iphone, asking, repls, computer, recordings, calls, voice_previews, browsers, panes, screens, tasks, remote_tasks, copies, git, vm_tools, sandboxes, vnc_seats, desktops, fault_limiter, managed, bot_homes, storage, stressed, viewers, stage } = move app
+    let App { settings, store, turnstile, saving, readers, feed, runner, cabinet, annotator, pausing, crew, lanes, clones, setups, worktree_setups, repo_urls, recaps, prompt_turns, prompt_actions, retrying, resuming, resume_slots, archiving, pull_requests, environments, trees, installs, refreshing, deliveries, signins, abilities, limits, rounds, git_checks, provider_flows, provider_pool, restarts, updates, suggestions, clients, handoffs, lines, proxy, gauges, checked_bundles, progress, departures, jobs, toolbox, gateways, turn_clients, suppressed, upstreams, vault, cloud, tickets, remote_browsers, git_sign_ins, shared, catalog, watching, plugin_cards, settling, app_keys, audited_apps, simulators, iphone, asking, repls, computer, recordings, calls, voice_previews, browsers, panes, screens, tasks, remote_tasks, copies, git, vm_tools, sandboxes, vnc_seats, desktops, fault_limiter, managed, bot_homes, storage, stressed, viewers, stage } = move app
+    Turnstile.release(move turnstile)
+    server.delivery.Saving.release(move saving)
+    Readers.release(move readers)
     std.sync.Shared.release_mutex_with(move store, { move last => Store.close(move last) })
     Feed.release(move feed)
     server.link.Link.release(move runner)
@@ -293,10 +302,20 @@ pub fn App.release(move app: App) needs { Parting } {
     std.sync.Shared.release_atomic(move stage)
 }
 
-pub fn App.with_store<R: ?Discard>(app: App, work: (mut Store) -> R fails E) -> R fails E { app.store.with_mutex(work)? }
+/// The one connection that writes. Everybody else waits meanwhile, so the log tells when it took long.
+pub fn App.with_store<R: ?Discard>(app: App, work: (mut Store) -> R fails E) -> R needs { std.sys.Clock, server.sqlite.Engine } fails E {
+    app.turnstile.enter()
+    let since = std.sys.Clock.now()
+    defer {
+        app.turnstile.leave()
+        let held = (std.sys.Clock.now() - since) / NS_PER_MS
+        if held >= LONGEST_HOLD_MS { server.sqlite.tell_held(held) }
+    }
+    app.store.with_mutex(work)?
+}
 
 pub fn App.say(app: App, kind: str, subject: str, payload: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
-    app.store.with_mutex({ mut store => store.say(kind, subject, payload)? })
+    app.with_store({ mut store => store.say(kind, subject, payload)? })?
 }
 
 pub fn App.is_open(app: App) -> bool { app.stage.with { stage => stage.load(.Acquire) } == OPEN }
@@ -314,12 +333,16 @@ pub fn App.was_asked_to_stop(app: App) -> bool { app.departures.has(ASKED) }
 
 pub fn App.begin_closing(app: App) { app.stage.with { stage => stage.store(CLOSING, .Release) } }
 
-fn App.new(settings: Settings, move db: server.db.Database, move runner: server.link.Link, move trees: server.processes.Trees) -> App needs { std.sys.Random } {
+fn App.new(settings: Settings, move db: server.db.Database, move runner: server.link.Link, move trees: server.processes.Trees) -> App needs { std.sys.Random, server.db.Host } {
     let feed = Feed.new()
+    let readers = Readers.of(mut db)
     let environments = server.environment.Environments.new()
     App {
         settings: settings.clone(),
         store: std.sync.Shared.new_mutex(Store.new(move db, feed)),
+        turnstile: Turnstile.new(),
+        saving: server.delivery.Saving.new(),
+        readers: move readers,
         feed: move feed,
         runner: move runner,
         cabinet: server.attachments.cabinet_in(settings.data),
@@ -410,6 +433,7 @@ fn App.new(settings: Settings, move db: server.db.Database, move runner: server.
 }
 
 priv const ASKED: str = "asked"
+priv const LONGEST_HOLD_MS: u64 = 50
 priv const RECOVERING: u8 = 0
 priv const OPEN: u8 = 1
 priv const CLOSING: u8 = 2

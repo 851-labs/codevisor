@@ -93,7 +93,7 @@ priv fn hold_folders(app: server.app.App, held: Vec<Held>, remaining: u64) needs
 
 priv fn setting_for(app: server.app.App, most: u64) -> Setting needs { server.app.AppHost } fails { server.db.Failure } {
     let taken: Vec<str> = []
-    for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? { if server.projects.local_location(app, project) is .Some(location) { taken.push(location.said("folderPath")) } }
+    for project in app.reading({ mut db => server.workspaces.projects(mut db)? })? { if server.projects.local_location(app, project) is .Some(location) { taken.push(location.said("folderPath")) } }
     Setting { now_ms: server.text.now_ms().to_i64(), home: app.settings.home.clone(), taken, data: app.settings.data.clone(), most }
 }
 

@@ -116,6 +116,19 @@ The `browser` kit leaves out three tests that read a picture's data inside the a
 never sees that data, because the server hands it a file. `app/browser-pictures.test.ts` covers the
 same pictures through the whole server.
 
+## Load
+
+`load/load.mjs` starts a server with a home folder of its own and lets 30 chats work at once. Each has
+a scripted Codex (`load/codex.mjs`) that writes, runs commands and prints, and a busy terminal. Three
+apps follow every chat. Meanwhile it asks for things and shows how long the answers took.
+
+```sh
+node load/load.mjs --chats 30 --apps 3 --seconds 60 <server program>
+```
+
+It works with both servers. Nothing should take longer than 50 ms. The disk matters as much as the
+processor, so leave the machine alone meanwhile.
+
 ## Rules
 
 Tests must never touch the accounts, keychain or browser of the person who runs them.

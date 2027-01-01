@@ -8,6 +8,7 @@ export const migrations122: ReadonlyArray<Migration> = [
   {
     id: 122,
     name: "give every workspace a stable handle",
+    leavesNothingBehind: true,
     sql: `
       alter table workspaces add column handle text not null default '';
       create unique index workspace_handles on workspaces(project_id, handle) where handle <> '';

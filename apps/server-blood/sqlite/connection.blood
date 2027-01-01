@@ -32,6 +32,8 @@ priv fn configure(mut c: Connection) needs { Engine } fails { sql.Error } {
     run_script(mut c, "pragma temp_store = MEMORY")?
 }
 
+pub fn tell_held(ms: u64) needs { Engine } { Engine.tell_held(ms) }
+
 pub fn close_connection(move c: Connection) needs { Engine } {
     forget_statements(mut c)
     let _ = Engine.close(c.db)

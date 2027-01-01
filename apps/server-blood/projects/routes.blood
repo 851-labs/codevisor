@@ -13,11 +13,11 @@ pub fn project_reply(app: server.app.App, request: server.http.Request, mut conn
 
     if request.id_at("PATCH", "/v1/projects/:id")? is .Some(id) {
         let changes = connection.shaped("UpdateProjectRequest")?
-        let project = app.store.with_mutex({ mut store => store.atomic({ mut store =>
+        let project = app.with_store({ mut store => store.atomic({ mut store =>
             let updated = server.workspaces.update_project(mut store.db, id, changes)?
             let _ = store.say("project.updated", updated.said("id"), updated)?
             updated
-        })? })
+        })? })?
         return .Some(server.http.ok(probed(app, project)?))
     }
     if request.id_at("DELETE", "/v1/projects/:id")? is .Some(id) {
@@ -29,7 +29,7 @@ pub fn project_reply(app: server.app.App, request: server.http.Request, mut conn
 
 priv fn listed_projects(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
     let env = git_environment(app)?
-    let projects = with_current_origins(app, app.with_store({ mut store => server.workspaces.projects(mut store.db)? })?, env, false)
+    let projects = with_current_origins(app, app.reading({ mut db => server.workspaces.projects(mut db)? })?, env, false)
     let shown: Vec<server.values.Value> = []
     for project in projects { shown.push(probed(app, project)?) }
     server.values.list(shown)
@@ -38,7 +38,7 @@ priv fn listed_projects(app: server.app.App) -> server.values.Value needs { serv
 priv fn scratch_reply(app: server.app.App, request: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     let id = request.owned("id")
     if id is .Some(wanted) {
-        for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? {
+        for project in app.reading({ mut db => server.workspaces.projects(mut db)? })? {
             if std.text.lower(project.said("id")) == std.text.lower(wanted) { return server.http.ok(probed(app, project)?) }
         }
     }

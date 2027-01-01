@@ -10,7 +10,7 @@ pub fn update_all_instructions(app: server.app.App) needs { server.app.AppHost }
 
 pub fn sync_all_instructions(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } {
     let changed: Vec<server.values.Value> = []
-    let .Ok(bots) = try app.with_store({ mut store => server.bots.bots(mut store.db)? }) else { return changed }
+    let .Ok(bots) = try app.reading({ mut db => server.bots.bots(mut db)? }) else { return changed }
     for bot in bots { if sync_instructions(app, bot) { changed.push(bot.clone()) } }
     changed
 }
@@ -54,7 +54,7 @@ priv fn block_for(app: server.app.App, bot: server.values.Value) -> str needs { 
 }
 
 priv fn other_bots_of(app: server.app.App, bot: server.values.Value) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
-    let others = [server.values.object().with_copy_as("botId", other, "id").with_copy("name", other).with_some_text("about", other.owned("about")) for other in app.with_store({ mut store => server.bots.bots(mut store.db)? })? if !other.is_on("isArchived") && other.said("id") != bot.said("id")]
+    let others = [server.values.object().with_copy_as("botId", other, "id").with_copy("name", other).with_some_text("about", other.owned("about")) for other in app.reading({ mut db => server.bots.bots(mut db)? })? if !other.is_on("isArchived") && other.said("id") != bot.said("id")]
     for other in app.with_store({ mut store => server.bots.fleet_bots(mut store.db)? })? {
         others.push(server.values.object().with_copy("botId", other).with_copy("name", other).with_some_text("about", other.owned("about")).with_copy_as("machine", other, "machineName"))
     }
@@ -62,7 +62,7 @@ priv fn other_bots_of(app: server.app.App, bot: server.values.Value) -> Vec<serv
 }
 
 priv fn repositories_of(app: server.app.App, bot: server.values.Value) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
-    let projects = app.with_store({ mut store => server.workspaces.projects(mut store.db)? })?
+    let projects = app.reading({ mut db => server.workspaces.projects(mut db)? })?
     let repositories: Vec<server.values.Value> = []
     for checkout in bot.items_of("projects") {
         for project in projects {

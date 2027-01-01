@@ -11,7 +11,7 @@ pub fn bot_reply(app: server.app.App, request: server.http.Request, mut connecti
 
 priv fn record_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     if request.id_at("PUT", "/v1/sessions/:id/bot/about")? is .Some(chat) { return .Some(describe_bot(app, chat, connection.shaped("DescribeBotRequest")?)?) }
-    if request.is("GET", "/v1/bots") { return .Some(server.http.ok(server.values.list(app.with_store({ mut store => server.bots.bots(mut store.db)? })?))) }
+    if request.is("GET", "/v1/bots") { return .Some(server.http.ok(server.values.list(app.reading({ mut db => server.bots.bots(mut db)? })?))) }
     if request.is("POST", "/v1/bots") { return .Some(create_bot(app, connection.shaped("CreateBotRequest")?)?) }
     if request.id_at("POST", "/v1/bots/:id/fork")? is .Some(id) { return .Some(fork_bot(app, id, connection.shaped("ForkBotRequest")?)?) }
     if request.id_at("GET", "/v1/bots/:id")? is .Some(id) { return .Some(server.http.ok(known_bot(app, id)?)) }

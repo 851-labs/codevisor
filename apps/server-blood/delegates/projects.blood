@@ -15,7 +15,7 @@ fn agent_project(app: server.app.App, request: server.values.Value, inherited: O
         return scratch.said("id")
     }
     if asked is .None { if inherited is .Some(project) { return project.clone() } }
-    let projects = app.with_store({ mut store => server.workspaces.projects(mut store.db)? })?
+    let projects = app.reading({ mut db => server.workspaces.projects(mut db)? })?
     if asked is .Some(wanted) { for project in projects { if is_project(project, wanted) { return project.said("id") } } }
 
     let .Some(source) = request.record("callerDefaults").object_of("project") else { fail server.http.refused(422, project_hint(app, asked, projects)) }

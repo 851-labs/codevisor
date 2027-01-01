@@ -82,7 +82,7 @@ priv fn upload_projects(app: server.app.App, held: server.values.Value) needs { 
     if !held.has("holdsProjects") { return }
     if !held.is_on("holdsProjects") { app.sandboxes.uploaded.drop("projects") }
     let shown: Vec<server.values.Value> = []
-    for project in stored(try app.with_store({ mut store => server.workspaces.projects(mut store.db)? }))? {
+    for project in stored(try app.reading({ mut db => server.workspaces.projects(mut db)? }))? {
         if project.is_on("isScratch") || project.is_on("isBot") || server.projects.is_scratch(app, project) || server.projects.is_of_bot(app, project) { continue }
         shown.push(copy_links(server.values.object(), project, ["id", "name", "repoUrl"]))
     }

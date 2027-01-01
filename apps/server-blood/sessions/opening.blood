@@ -21,7 +21,7 @@ priv fn existing_or_new(app: server.app.App, chat: str, payload: server.values.V
 
 priv fn ensure_project(app: server.app.App, project: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
     let .Some(id) = project.owned("id") else { return }
-    for known in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? { if is_same(known.said("id"), id) { return } }
+    for known in app.reading({ mut db => server.workspaces.projects(mut db)? })? { if is_same(known.said("id"), id) { return } }
     let made = app.with_store({ mut store => server.workspaces.create_project(mut store.db, project)? })?
     let _ = app.say("project.created", made.said("id"), made)?
 }

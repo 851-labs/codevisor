@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest"
 
 import { jsonRequest, listSubjectEvents, run, tempDirs, waitFor } from "../test-support.js"
 import { createBot, decodeBot, endedTurns, setUp, type Running } from "./bot-test-support.js"
+import { promptRunsSettled } from "./prompt-queue.js"
 
 const decodePage = decode(BotConversationPage)
 
@@ -297,6 +298,7 @@ describe("bot conversation edges", () => {
       messageId: "client-1"
     })
     await waitFor(() => endedTurns(running, bot.sessionId) === 1)
+    await promptRunsSettled(running.services.db)
     await prompt(running, bot.sessionId, { text: "what is this", messageId: "client-1" })
     await waitFor(() => running.agents.prompts.length === 2)
 

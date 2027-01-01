@@ -3,7 +3,7 @@ namespace server.spaces
 priv const PANE: str = "/v1/workspaces/:workspaceId/panes/:paneId"
 
 fn pane_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
-    if request.is("GET", "/v1/workspace-panes") { return .Some(server.http.ok(server.values.list(app.with_store({ mut store => server.workspaces.panes(mut store.db)? })?))) }
+    if request.is("GET", "/v1/workspace-panes") { return .Some(server.http.ok(server.values.list(app.reading({ mut db => server.workspaces.panes(mut db)? })?))) }
     if request.at("POST", "$PANE/promote-chat")? is .Some(found) {
         return .Some(promoted_pane(app, found.said("workspaceId"), found.said("paneId"), connection.shaped("PromoteWorkspacePaneToChatRequest")?)?)
     }
@@ -76,5 +76,6 @@ priv fn updated_pane(app: server.app.App, workspace: str, id: str, payload: serv
 }
 
 priv fn has_pane(app: server.app.App, workspace: str, id: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
-    app.with_store({ mut store => server.workspaces.panes(mut store.db)? })?.any({ pane => server.sessions.is_same(pane.said("id"), id) && server.sessions.is_same(pane.said("workspaceId"), workspace) })
+    let .Some(pane) = app.reading({ mut db => server.workspaces.pane(mut db, id)? })? else { return false }
+    server.sessions.is_same(pane.said("workspaceId"), workspace)
 }

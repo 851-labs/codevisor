@@ -27,7 +27,7 @@ pub fn checkout_of(app: server.app.App, workspace: server.values.Value) -> Optio
 }
 
 pub fn branch_owned_in(app: server.app.App, folder: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
-    for workspace in app.with_store({ mut store => server.workspaces.workspaces(mut store.db)? })? {
+    for workspace in app.reading({ mut db => server.workspaces.workspaces(mut db)? })? {
         if !workspace.is_on("isArchived") && workspace.said("rootDirectory") == folder { return owned_branch(app, workspace)? }
     }
     .None

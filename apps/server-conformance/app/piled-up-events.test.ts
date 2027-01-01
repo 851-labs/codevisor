@@ -72,6 +72,10 @@ const busyChat = async () => {
     machine.agents.prompts.map(([, input]) => (typeof input === "string" ? input : input.text))
   await machine.ask(chat.id, "prompt until cancelled")
   await vi.waitFor(() => expect(texts()).toHaveLength(1), PATIENCE)
+  await vi.waitFor(async () => {
+    const page = await run(machine.services.db.getTranscriptPage(chat.id, undefined, 1))
+    expect(page.items.at(-1)).toHaveProperty("turnId")
+  }, PATIENCE)
   const pile = async (events: ReadonlyArray<string>) => {
     for (const text of events) await run(queued(text))
   }

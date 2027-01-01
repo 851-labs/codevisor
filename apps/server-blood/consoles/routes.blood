@@ -8,11 +8,11 @@ pub fn console_reply(app: server.app.App, request: server.http.Request, mut conn
 }
 
 priv fn create_console(app: server.app.App, wanted: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
-    let home = home_of(app, wanted.said("sessionId"))?
-    if home.is_archived(app)? { fail server.http.refused(409, "Restore the workspace before starting a terminal") }
+    let session = wanted.said("sessionId")
+    if is_archived(app, session)? { fail server.http.refused(409, "Restore the workspace before starting a terminal") }
 
     let created = app.runner.ask(server.link.Request { method: "createTerminal", params: server.values.object().with("request", wanted.clone()) })?
-    if home.is_archived(app)? {
+    if is_archived(app, session)? {
         let _ = app.runner.ask(server.link.Request { method: "closeTerminal", params: server.values.object().with_text("terminalId", created.said("terminalId")) })?
         fail server.http.refused(409, "Workspace was archived while starting the terminal")
     }

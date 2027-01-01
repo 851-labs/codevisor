@@ -2,7 +2,12 @@ namespace server.chats
 
 priv const CREATE_FORK_MAP: str = "create temp table fork_item_map (old_id text primary key, new_id text not null)"
 priv const DROP_FORK_MAP: str = "drop table fork_item_map"
-priv const SOURCE_ITEMS: str = "select id from chat_items where session_id = ? order by position"
+priv const COPIED_AT_ONCE: i64 = 4
+priv const END_POSITION: str = "select max(position) + 1 from chat_items where session_id = ?"
+priv const NEXT_ITEMS: str = """
+    select id, position from chat_items
+      where session_id = ? and position >= ? and position < ? order by position limit ?
+    """
 priv const MAP_ITEM: str = "insert into fork_item_map (old_id, new_id) values (?, ?)"
 priv const COPY_ITEMS: str = """
     insert into chat_items (id, session_id, position, role, message_id, status, created_at,
@@ -79,16 +84,42 @@ priv const SAVE_COPIED_STATE: str = """
         current_item_id = null
     """
 
-pub fn copy_transcript(mut db: server.db.Database, source: str, target: str, marker: server.values.Value) needs { server.db.Host } fails { server.db.Failure } { db.atomic({ mut db => try copy_chat(mut db, source, target, marker) })? }
+/// Copies the next few messages from position `from` and before `end`, and says where the next ones begin. A long chat is hundreds of
+/// megabytes, and others can use the database between two calls.
+pub fn copy_items(mut db: server.db.Database, source: str, target: str, from: i64, end: i64) -> Option<i64> needs { server.db.Host } fails { server.db.Failure } { db.atomic({ mut db => try copy_some(mut db, source, target, from, end) })? }
 
-priv fn copy_chat(mut db: server.db.Database, source: str, target: str, marker: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+/// The position after the last message.
+pub fn end_position(mut db: server.db.Database, session: str) -> i64 needs { server.db.Host } fails { server.db.Failure } { db.whole(END_POSITION, [sql.text(session)])? ?? 0 }
+
+pub fn finish_copy(mut db: server.db.Database, source: str, target: str, marker: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db =>
+        try {
+            let _ = db.run(COPY_FILES, [sql.text(target), sql.text(source)])?
+            add_marker(mut db, target, marker)?
+        }
+    })?
+}
+
+pub fn copy_transcript(mut db: server.db.Database, source: str, target: str, marker: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db =>
+        try {
+            let end = end_position(mut db, source)?
+            let at: i64 = 0
+            while copy_items(mut db, source, target, at, end)? is .Some(next) { at = next }
+            finish_copy(mut db, source, target, marker)?
+        }
+    })?
+}
+
+priv fn copy_some(mut db: server.db.Database, source: str, target: str, from: i64, end: i64) -> Option<i64> needs { server.db.Host } fails { server.db.Failure } {
+    let items = db.rows(NEXT_ITEMS, [sql.text(source), .Int(from), .Int(end), .Int(COPIED_AT_ONCE)])?
+    if items.len() == 0 { return .None }
     db.script(CREATE_FORK_MAP)?
-    for item in db.texts(SOURCE_ITEMS, [sql.text(source)])? { let _ = db.run(MAP_ITEM, [sql.text(item), sql.text(server.db.new_id())])? }
+    for item in items { let _ = db.run(MAP_ITEM, [sql.text(item.said("id")), sql.text(server.db.new_id())])? }
     let _ = db.run(COPY_ITEMS, [sql.text(target), sql.text(source)])?
     for query in [COPY_PARTS, COPY_CHANGES, COPY_MEDIA, COPY_ENTRIES, COPY_HEADS, COPY_TEXT, COPY_BODY_FIELDS, COPY_BODY_CHUNKS] { let _ = db.run(query, [])? }
-    let _ = db.run(COPY_FILES, [sql.text(target), sql.text(source)])?
-    add_marker(mut db, target, marker)?
     db.script(DROP_FORK_MAP)?
+    .Some((items[items.len() - 1].number_of("position") ?? 0.0).to_i64() + 1)
 }
 
 priv fn add_marker(mut db: server.db.Database, target: str, marker: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {

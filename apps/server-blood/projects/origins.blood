@@ -32,7 +32,7 @@ pub fn refresh_origins(app: server.app.App) needs { server.app.AppHost } {
 
 priv const REFRESHING: str = "origins"
 
-priv fn every_project(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? }
+priv fn every_project(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.reading({ mut db => server.workspaces.projects(mut db)? })? }
 
 priv fn with_current_origin(app: server.app.App, project: server.values.Value, env: server.values.Value, tells: bool) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
     let .Some(location) = local_location(app, project) else { return project.clone() }

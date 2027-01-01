@@ -4,6 +4,7 @@ export const migrations124: ReadonlyArray<Migration> = [
   {
     id: 124,
     name: "compact fleet updates and index expiry",
+    leavesNothingBehind: true,
     sql: `
       create index fleet_outbox_created on fleet_outbox(created_at);
       create index fleet_deliveries_received on fleet_deliveries(received_at);

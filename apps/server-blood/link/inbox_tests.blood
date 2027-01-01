@@ -33,3 +33,21 @@ test "an event that arrives is handed out by its route and then confirmed" {
     assert inbox.next_event("chat") is .None
     assert inbox.done(first).acked == .Some(1)
 }
+
+test "several events of a route are handed out together, up to one that ends a turn" {
+    let inbox = Inbox.new()
+    defer Inbox.release(move inbox)
+    let _ = inbox.begin("j", 0, 0)
+    for seq in [1u64, 2, 3, 4] { inbox.arrive(arrival("chat", seq)) }
+    let second = inbox.next_events("chat", 2, { _ => false })
+    assert second.len() == 2
+
+    inbox.arrive(arrival("chat", 5))
+    assert !inbox.has_handled("chat", 1)
+    assert inbox.next_events("chat", 16, { _ => true }).len() == 1
+    assert inbox.has_handled("chat", 2)
+    assert !inbox.has_handled("chat", 3)
+    assert inbox.next_events("chat", 16, { _ => false }).len() == 2
+    inbox.arrive(arrival("chat", 6))
+    assert !inbox.has_handled("chat", 4)
+}

@@ -1,0 +1,78 @@
+namespace server.db
+
+priv const TABLE: str = "create table notes (id integer primary key, text text)"
+priv const NOTE: str = "insert into notes (text) values ('kept')"
+priv const COUNT: str = "select count(*) from notes"
+
+test "reading and moving the log don't wait for a save that is under way" {
+    provide { std.sys.Host, server.sqlite.Engine } {
+        let folder = std.r#test.TempDir.with_prefix("server-log")?
+        defer folder.close_quiet()
+        let path = folder.join("codevisor.sqlite")?
+        let db = Database.open(path, "", Places { root: "" })?
+        defer Database.close(move db)
+        db.leave_log()?
+        db.script(TABLE)?
+        let _ = db.run(NOTE, [])?
+
+        let depth = db.enter()?
+        let _ = db.run(NOTE, [])?
+        let reader = Database.open_reader(path, "", Places { root: "" })?
+        defer Database.close(move reader)
+        assert reader.whole(COUNT, [])? == .Some(1)
+        let mover = Database.open_for_log(path)?
+        defer Database.close(move mover)
+        let log = mover.move_log()?
+        assert log.pages > 0
+        assert log.waiting() == 0
+        db.leave(depth, true)?
+
+        assert reader.whole(COUNT, [])? == .Some(2)
+    }
+}
+
+test "the log starts again from its beginning once everything is moved" {
+    provide { std.sys.Host, server.sqlite.Engine } {
+        let folder = std.r#test.TempDir.with_prefix("server-log")?
+        defer folder.close_quiet()
+        let path = folder.join("codevisor.sqlite")?
+        let db = Database.open(path, "", Places { root: "" })?
+        defer Database.close(move db)
+        db.leave_log()?
+        db.script(TABLE)?
+        for _ in 0..40 { let _ = db.run(NOTE, [])? }
+        let mover = Database.open_for_log(path)?
+        defer Database.close(move mover)
+
+        let long = mover.move_log()?
+        assert mover.restart_log()?
+        let _ = db.run(NOTE, [])?
+        let short = mover.move_log()?
+
+        assert long.pages > 40
+        assert short.pages < 5
+    }
+}
+
+test "a reader that still uses the log keeps it from starting again" {
+    provide { std.sys.Host, server.sqlite.Engine } {
+        let folder = std.r#test.TempDir.with_prefix("server-log")?
+        defer folder.close_quiet()
+        let path = folder.join("codevisor.sqlite")?
+        let db = Database.open(path, "", Places { root: "" })?
+        defer Database.close(move db)
+        db.leave_log()?
+        db.script(TABLE)?
+        let reader = Database.open_reader(path, "", Places { root: "" })?
+        defer Database.close(move reader)
+        reader.hold()?
+        assert reader.whole(COUNT, [])? == .Some(0)
+        let _ = db.run(NOTE, [])?
+        let mover = Database.open_for_log(path)?
+        defer Database.close(move mover)
+
+        assert !mover.restart_log()?
+        reader.let_go(true)?
+        assert mover.restart_log()?
+    }
+}

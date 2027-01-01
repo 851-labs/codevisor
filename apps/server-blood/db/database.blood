@@ -36,6 +36,10 @@ pub fn Database.open(path: str, server_id: str, places: Places) -> Database need
     move db
 }
 
+pub fn Database.open_reader(path: str, server_id: str, places: Places) -> Database needs { server.sqlite.Engine } fails { Failure } {
+    opened_with(path, .ReadOnly, server_id, places)?
+}
+
 pub fn Database.open_to_read(path: str) -> Database needs { server.sqlite.Engine } fails { Failure } {
     opened_with(path, .ReadOnly, "", Places { root: "" })?
 }

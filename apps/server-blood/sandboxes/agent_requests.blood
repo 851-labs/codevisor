@@ -101,7 +101,7 @@ priv fn cloud_project(app: server.app.App, request: server.values.Value, plan: A
 }
 
 priv fn project_matching(app: server.app.App, wanted: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
-    for project in stored(try app.with_store({ mut store => server.workspaces.projects(mut store.db)? }))? { if server.delegates.is_project(project, wanted) { return .Some(project.clone()) } }
+    for project in stored(try app.reading({ mut db => server.workspaces.projects(mut db)? }))? { if server.delegates.is_project(project, wanted) { return .Some(project.clone()) } }
     .None
 }
 

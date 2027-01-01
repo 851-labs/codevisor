@@ -49,6 +49,22 @@ service of this account, so it refuses to start where there is a Codevisor alrea
 `.github/workflows/rehearse-server-update.yml` shows how to get the published server, build the other two and serve the
 feed it needs.
 
+### A heavy data folder
+
+`scripts/heavy-folder.mjs` makes the home folder of somebody who uses Codevisor a lot, with made-up
+content. The released server creates it, its own database code writes every row, and it adds worktrees,
+archives and attachments while it runs. Without other numbers that's 1,700 archived chats, six of them
+with 5,400 messages, 11,000 calls that wait for machines that are gone, seven bots and 140 worktrees.
+
+```sh
+node scripts/heavy-folder.mjs <unpacked released server> <new home> [GB] [chats]   # 6.5 GB take about an hour
+node scripts/watch-server.mjs <home> <minutes> <report.json> <server program>      # when it answers, and how fast
+node scripts/compare-folders.mjs <home before> <home after>                        # every row and every file
+```
+
+`watch-server.mjs` starts the server on that home, asks two questions all the time and opens what an
+app opens. Servers started this way report nothing and join no account.
+
 | Variable           | What it names                                                                                      |
 | ------------------ | -------------------------------------------------------------------------------------------------- |
 | `PUBLISHED_SERVER` | The unpacked archive that `https://updates.codevisor.dev/server/stable.json` names for this system |

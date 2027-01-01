@@ -1,0 +1,90 @@
+/// Lets one in at a time. An ordinary lock goes to whoever asks at the right moment, so under load somebody can be
+/// overtaken for a tenth of a second. Here it goes straight to the one in front, once that one was overtaken a few times.
+namespace server.app
+
+pub linear struct Turnstile { state: std.sync.Shared<std.sync.Mutex<Turns>> }
+
+linear struct Turns { door: Door, next_id: u64, waiting: Vec<Waiting> }
+
+@derive(Copy, Eq) enum Door { Free, Taken }
+
+@derive(Copy, Eq) enum Call { TryAgain, YourTurn }
+
+linear struct Waiting { id: u64, calls: std.sync.Sink<Call>, overtaken: u64 }
+
+const MOST_OVERTAKEN: u64 = 3
+
+pub fn Turnstile.new() -> Turnstile { Turnstile { state: std.sync.Shared.new_mutex(Turns { door: .Free, next_id: 0, waiting: Vec.new_linear<Waiting>() }) } }
+
+pub fn Turnstile.share(turnstile: Turnstile) -> Turnstile { Turnstile { state: turnstile.state.share() } }
+
+pub fn Turnstile.release(move turnstile: Turnstile) {
+    let Turnstile { state } = move turnstile
+    std.sync.Shared.release_mutex_with(move state, { move last =>
+        let Turns { door, next_id, waiting } = move last
+        std.Vec.drain_with(move waiting, { move one => Waiting.release(move one) })
+    })
+}
+
+pub fn Turnstile.enter(turnstile: Turnstile) {
+    if turnstile.state.with_mutex({ mut turns => turns.takes() }) { return }
+    let calls = std.sync.Channel.unbounded<Call>()
+    defer std.sync.Channel.release(move calls)
+    let place = turnstile.state.with_mutex({ mut turns => turns.takes_or_waits(calls.sink()) })
+    let .Some(id) = place else { return }
+    while (try calls.recv()) is .Ok(call) {
+        if call == .YourTurn || turnstile.state.with_mutex({ mut turns => turns.tries_again(id) }) { return }
+    }
+}
+
+pub fn Turnstile.leave(turnstile: Turnstile) { turnstile.state.with_mutex({ mut turns => turns.pass_on() }) }
+
+fn Turns.takes(mut turns: Turns) -> bool {
+    if turns.door == .Taken { return false }
+    turns.door = .Taken
+    true
+}
+
+fn Turns.takes_or_waits(mut turns: Turns, move calls: std.sync.Sink<Call>) -> Option<u64> {
+    if turns.takes() {
+        std.sync.Sink.release(move calls)
+        return .None
+    }
+    turns.next_id += 1
+    turns.waiting.push_linear(Waiting { id: turns.next_id, calls: move calls, overtaken: 0 })
+    .Some(turns.next_id)
+}
+
+fn Turns.tries_again(mut turns: Turns, id: u64) -> bool {
+    let .Some(at) = turns.waiting.find_index({ one => one.id == id }) else { return true }
+    if turns.takes() {
+        turns.drop_at(at)
+        return true
+    }
+    turns.waiting[at].overtaken += 1
+    false
+}
+
+fn Turns.pass_on(mut turns: Turns) {
+    if turns.waiting.len() == 0 {
+        turns.door = .Free
+        return
+    }
+    if turns.waiting[0].overtaken < MOST_OVERTAKEN {
+        turns.door = .Free
+        let _ = turns.waiting[0].calls.send(.TryAgain)
+        return
+    }
+    let _ = turns.waiting[0].calls.send(.YourTurn)
+    turns.drop_at(0)
+}
+
+fn Turns.drop_at(mut turns: Turns, at: u64) {
+    let dropped: Option<Waiting> = try turns.waiting.remove(at)
+    if move dropped is .Some(one) { Waiting.release(move one) }
+}
+
+fn Waiting.release(move waiting: Waiting) {
+    let Waiting { id, calls, overtaken } = move waiting
+    std.sync.Sink.release(move calls)
+}

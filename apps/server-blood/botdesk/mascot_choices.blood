@@ -16,6 +16,6 @@ fn mascot_options(app: server.app.App) -> server.values.Value needs { server.app
 fn mascot_choices() -> server.values.Value { server.values.parse_json_text(CHOICES) ?? server.values.object() }
 
 priv fn next_color(app: server.app.App) -> str needs { server.app.AppHost } fails { server.db.Failure } {
-    let count = app.with_store({ mut store => server.bots.bots(mut store.db)? })?.len()
+    let count = app.reading({ mut db => server.bots.bots(mut db)? })?.len()
     COLORS[count % COLORS.len()].clone()
 }

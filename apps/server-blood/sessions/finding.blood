@@ -2,7 +2,7 @@ namespace server.sessions
 
 pub fn is_same(left: str, right: str) -> bool { std.text.lower(left) == std.text.lower(right) }
 
-pub fn all_sessions(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.workspaces.sessions(mut store.db)? })? }
+pub fn all_sessions(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.reading({ mut db => server.workspaces.sessions(mut db)? })? }
 
 pub fn summary_of(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.workspaces.session_summary(mut store.db, id)? })? }
 

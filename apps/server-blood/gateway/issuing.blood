@@ -62,7 +62,7 @@ priv fn address_of(app: server.app.App, id: str) -> server.values.Value needs { 
 priv fn project_named(app: server.app.App, wanted: Option<str>) -> Option<str> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
     let .Some(name) = wanted else { return .None }
     let key = std.text.lower(name)
-    let projects = app.with_store({ mut store => server.workspaces.projects(mut store.db)? })?
+    let projects = app.reading({ mut db => server.workspaces.projects(mut db)? })?
     for project in projects { if std.text.lower(project.said("id")) == key || std.text.lower(project.said("name")) == key { return .Some(project.said("id")) } }
     if projects.len() == 0 { fail server.http.not_found("No project named $name: this machine has no projects") }
     let names = [project.said("name") for project in projects]

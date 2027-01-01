@@ -2,7 +2,7 @@ namespace server.migrations
 
 priv fn steps_122_122() -> Vec<Migration> {
     [
-        Migration { id: 122, name: "give every workspace a stable handle", then: .Some(.NameWorkspaces), script: """
+        Migration { id: 122, name: "give every workspace a stable handle", then: .Some(.NameWorkspaces), leftovers: .Impossible, script: """
             alter table workspaces add column handle text not null default '';
             create unique index workspace_handles on workspaces(project_id, handle) where handle <> '';
             """ },

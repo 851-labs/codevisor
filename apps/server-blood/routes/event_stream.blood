@@ -25,7 +25,7 @@ priv fn open_stream(app: server.app.App, request: server.http.Request, server_id
     let since = asked_number(request, "since")
     if since < NO_CURSOR { return EventStream { server_id: server_id.clone(), session: session.clone(), cursor: since.to_i64(), told: since.to_i64(), is_socket, is_over: false } }
 
-    let latest = app.with_store({ mut store => server.chats.read_batch(mut store.db, i64.MAX, session)? })?.cursor
+    let latest = app.reading({ mut db => server.chats.read_batch(mut db, i64.MAX, session)? })?.cursor
     EventStream { server_id: server_id.clone(), session: session.clone(), cursor: latest, told: 0, is_socket, is_over: false }
 }
 
@@ -55,10 +55,11 @@ priv fn EventStream.step(mut stream: EventStream, app: server.app.App, mut conne
 
 priv fn EventStream.drain(mut stream: EventStream, app: server.app.App, mut connection: server.http.Connection, is_heartbeat: bool) needs { server.app.AppHost } fails { server.http.Gone, server.db.Failure } {
     loop {
-        let batch = app.with_store({ mut store => server.workspaces.sync_batch(mut store.db, stream.cursor, stream.session)? })?
+        let batch = app.reading({ mut db => server.workspaces.sync_batch(mut db, stream.cursor, stream.session)? })?
         if batch.is_on("requiresSnapshot") { return stream.finish(mut connection, whole_number(batch, "cursor"))? }
         if batch.items_of("events").len == 0 { break }
         for event in batch.items_of("events") { stream.pass(mut connection, event)? }
+        if stream.cursor >= whole_number(batch, "cursor") { break }
     }
     if is_heartbeat { stream.write(mut connection, stream.control("keepalive", stream.told))? }
 }

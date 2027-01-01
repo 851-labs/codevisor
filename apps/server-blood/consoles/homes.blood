@@ -1,30 +1,3 @@
 namespace server.consoles
 
-struct Home { workspaces: Vec<str> }
-
-fn home_of(app: server.app.App, session: str) -> Home needs { server.app.AppHost } fails { server.db.Failure } {
-    let key = std.text.lower(session)
-    let workspaces: Vec<str> = []
-    for chat in app.with_store({ mut store => server.workspaces.sessions(mut store.db)? })? {
-        if !owns_key(chat, key) { continue }
-        workspaces.push(chat.said("workspaceId"))
-        break
-    }
-    for pane in app.with_store({ mut store => server.workspaces.panes(mut store.db)? })? {
-        if pane.is_text("paneType", "terminal") && std.text.lower(pane.said("resourceId")) == key { workspaces.push(pane.said("workspaceId")) }
-    }
-    Home { workspaces }
-}
-
-fn Home.is_archived(home: Home, app: server.app.App) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
-    if home.workspaces.is_empty() { return false }
-    app.with_store({ mut store => server.workspaces.workspaces(mut store.db)? })?.any({ workspace => workspace.is_on("isArchived") && home.workspaces.contains(workspace.said("id")) })
-}
-
-priv fn owns_key(chat: server.values.Value, key: str) -> bool {
-    for name in ["id", "agentSessionId"] {
-        let id = std.text.lower(chat.said(name))
-        if id != "" && (key == id || key.starts_with("$id:")) { return true }
-    }
-    false
-}
+fn is_archived(app: server.app.App, session: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } { app.reading({ mut db => server.workspaces.is_terminal_archived(mut db, session)? })? }

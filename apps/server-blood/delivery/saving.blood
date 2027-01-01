@@ -1,0 +1,101 @@
+/// Saves together what arrives together. Many busy chats send a thousand small events a second, and each save of its own
+/// writes some twenty pages to the disk.
+namespace server.delivery
+
+pub linear struct Saving { priv desk: std.sync.Shared<std.sync.Mutex<Desk>> }
+
+priv linear struct Desk { lead: Lead, waiting: Vec<Parcel> }
+
+@derive(Copy, Eq) priv enum Lead { Nobody, Somebody }
+
+priv linear struct Parcel { session: str, entries: Vec<Entry>, told: std.sync.Sink<Word> }
+
+struct Entry { change: Change, receipt: Option<Receipt> }
+
+priv enum Word { TakeTheLead, Saved { closed: Vec<server.values.Value> }, Failed { failure: server.db.Failure } }
+
+/// Nobody sees this delay in text that streams in, and it gathers most of what comes at the same time.
+priv const GATHER_MS: i64 = 6
+/// A save takes no more in after this time, so that it holds the database only briefly.
+priv const LONGEST_SAVE_NS: u64 = 12_000_000
+/// With this many waiting there is nothing to gather.
+priv const ENOUGH: u64 = 8
+
+pub fn Saving.new() -> Saving { Saving { desk: std.sync.Shared.new_mutex(Desk { lead: .Nobody, waiting: Vec.new_linear<Parcel>() }) } }
+
+pub fn Saving.share(saving: Saving) -> Saving { Saving { desk: saving.desk.share() } }
+
+pub fn Saving.release(move saving: Saving) {
+    let Saving { desk } = move saving
+    std.sync.Shared.release_mutex_with(move desk, { move last =>
+        let Desk { lead, waiting } = move last
+        std.Vec.drain_with(move waiting, { move parcel => Parcel.release(move parcel) })
+    })
+}
+
+/// The first to come leads: it gathers, saves for everybody and passes the lead on.
+fn save_together(app: server.app.App, session: str, entries: Vec<Entry>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let words = std.sync.Channel.unbounded<Word>()
+    defer std.sync.Channel.release(move words)
+    if app.saving.desk.with_mutex({ mut desk => desk.takes(Parcel { session: session.clone(), entries: entries.clone(), told: words.sink() }) }) { lead(app) }
+    while (try words.recv()) is .Ok(word) {
+        match word {
+            .TakeTheLead => lead(app),
+            .Saved { closed } => return closed.clone(),
+            .Failed { failure } => fail failure.clone(),
+        }
+    }
+    fail server.db.failed_with("Saving ended")
+}
+
+priv fn Desk.takes(mut desk: Desk, move parcel: Parcel) -> bool {
+    desk.waiting.push_linear(move parcel)
+    let leads = desk.lead == .Nobody
+    desk.lead = .Somebody
+    leads
+}
+
+priv fn lead(app: server.app.App) needs { server.app.AppHost } {
+    if app.saving.desk.with_mutex({ mut desk => desk.waiting.len() }) < ENOUGH { std.sys.Clock.sleep(std.time.millis(GATHER_MS)) }
+    let parcels = Vec.new_linear<Parcel>()
+    let outcomes: Vec<Word> = []
+    let saved = try app.with_store({ mut store => store.atomic({ mut store => save_waiting(app, mut store, mut parcels, mut outcomes) })? })
+    for at in 0..parcels.len() {
+        let word: Word = if saved is .Err(failure) { .Failed { failure: failure.clone() } } else { outcomes[at].clone() }
+        let _ = parcels[at].told.send(move word)
+    }
+    std.Vec.drain_with(move parcels, { move parcel => Parcel.release(move parcel) })
+    app.saving.desk.with_mutex({ mut desk => desk.passes_the_lead() })
+}
+
+/// One that fails doesn't take the others with it.
+priv fn save_waiting(app: server.app.App, mut store: server.app.Store, mut parcels: Vec<Parcel>, mut outcomes: Vec<Word>) needs { server.db.Host } {
+    let until = std.sys.Clock.now() + LONGEST_SAVE_NS
+    while parcels.len() == 0 || std.sys.Clock.now() < until {
+        let next = app.saving.desk.with_mutex({ mut desk => desk.next() })
+        let .Some(parcel) = move next else { return }
+        let outcome = try store.atomic({ mut store => parcel.save(mut store, app.settings.id)? })
+        outcomes.push(match outcome {
+            .Ok(closed) => .Saved { closed: closed.clone() },
+            .Err(failure) => .Failed { failure: failure.clone() },
+        })
+        parcels.push_linear(move parcel)
+    }
+}
+
+priv fn Desk.next(mut desk: Desk) -> Option<Parcel> { if desk.waiting.len() == 0 { .None } else { try desk.waiting.remove(0) } }
+
+priv fn Desk.passes_the_lead(mut desk: Desk) {
+    if desk.waiting.len() == 0 { desk.lead = .Nobody } else { let _ = desk.waiting[0].told.send(.TakeTheLead) }
+}
+
+priv fn Parcel.save(parcel: Parcel, mut store: server.app.Store, server_id: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let closed: Vec<server.values.Value> = []
+    for entry in parcel.entries { closed.append_cloned(saved(mut store, server_id, parcel.session, entry.change, entry.receipt)?) }
+    closed
+}
+
+priv fn Parcel.release(move parcel: Parcel) {
+    let Parcel { session, entries, told } = move parcel
+    std.sync.Sink.release(move told)
+}

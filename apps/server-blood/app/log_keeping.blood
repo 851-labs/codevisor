@@ -1,0 +1,52 @@
+namespace server.app
+
+priv const LOG_LOOK_EVERY_MS: i64 = 250
+/// 128 MB. Under constant load the log never empties by itself.
+priv const LONGEST_LOG_PAGES: i64 = 32_768
+/// 32 MB more before the next try, when a reader was in the way.
+priv const PAGES_TO_NEXT_TRY: i64 = 8_192
+/// 1 GB.
+priv const MOST_LOG_PAGES: i64 = 262_144
+priv const QUICK_PASS_NS: u64 = 15_000_000
+priv const FEW_PAGES: i64 = 128
+priv const MOST_PASSES: u64 = 8
+
+fn App.keep_log(app: App) needs { AppHost } {
+    let .Ok(.Some(path)) = try app.with_store({ mut store => store.db.file()? }) else { return }
+    let db = match move try server.db.Database.open_for_log(path) {
+        .Ok(opened) => move opened,
+        .Err(failure) => return std.sys.Stdio.eprintln("The database keeps its own log: ${failure.message}"),
+    }
+    defer server.db.Database.close(move db)
+    if (try app.with_store({ mut store => store.db.leave_log()? })) is .Err(_) { return }
+    let log = server.db.log_file(path)
+    let seen: i64 = 0
+    let longest = LONGEST_LOG_PAGES
+    while !app.is_closing() {
+        std.sys.Clock.sleep(std.time.millis(LOG_LOOK_EVERY_MS))
+        let written = written_ns(log)
+        if written == seen { continue }
+        seen = written
+        if (try app.shorten_log(mut db, mut longest)) is .Err(failure) { std.sys.Stdio.eprintln("Moving the database's log failed: ${failure.message}") }
+    }
+}
+
+priv fn App.shorten_log(app: App, mut db: server.db.Database, mut longest: i64) needs { AppHost } fails { server.db.Failure } {
+    let log = db.move_log()?
+    if log.pages < longest { return }
+    let is_quick = false
+    for _ in 0..MOST_PASSES {
+        if log.waiting() <= FEW_PAGES && is_quick { break }
+        let since = std.sys.Clock.now()
+        log = db.move_log()?
+        is_quick = std.sys.Clock.now() - since < QUICK_PASS_NS
+    }
+    // A disk that is slow right now would make everybody wait. A log without an end is worse, though.
+    let has_restarted = (is_quick || log.pages > MOST_LOG_PAGES) && app.with_store({ mut store => db.restart_log()? })?
+    longest = if has_restarted { LONGEST_LOG_PAGES } else { log.pages + PAGES_TO_NEXT_TRY }
+}
+
+priv fn written_ns(path: str) -> i64 needs { std.sys.Fs } {
+    let .Ok(info) = try std.sys.Fs.stat(path) else { return 0 }
+    info.modified.ns
+}

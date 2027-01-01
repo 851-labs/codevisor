@@ -1,0 +1,53 @@
+/// Connections that only read. SQLite lets them read beside the one that writes, so reading never waits for a save and a
+/// long read stops nobody.
+namespace server.app
+
+pub linear struct Readers { priv shelf: std.sync.Shared<std.sync.Mutex<ReaderShelf>>, priv seats: std.sync.Receiver<()>, priv seat: std.sync.Sink<()> }
+
+priv linear struct ReaderShelf { path: str, server_id: str, places: server.db.Places, idle: Vec<server.db.Database>, seats: std.sync.Channel<()> }
+
+/// Each has a cache of its own, so more of them cost memory.
+priv const MOST_READERS: u64 = 8
+
+fn Readers.of(mut db: server.db.Database) -> Readers needs { server.db.Host } {
+    let path: Option<Option<str>> = try db.file()
+    let seats = std.sync.Channel.unbounded<()>()
+    let seat = seats.sink()
+    for _ in 0..MOST_READERS { let _ = seat.send(()) }
+    let taken = seats.with_receiver(|receiver| { receiver.share() })
+    let shelf = ReaderShelf { path: (path ?? .None) ?? "", server_id: db.server_id.clone(), places: db.places.clone(), idle: Vec.new_linear<server.db.Database>(), seats: move seats }
+    Readers { shelf: std.sync.Shared.new_mutex(move shelf), seats: move taken, seat: move seat }
+}
+
+fn Readers.share(readers: Readers) -> Readers { Readers { shelf: readers.shelf.share(), seats: readers.seats.share(), seat: readers.seat.share() } }
+
+fn Readers.release(move readers: Readers) needs { server.db.Host } {
+    let Readers { shelf, seats, seat } = move readers
+    std.sync.Receiver.release(move seats)
+    std.sync.Sink.release(move seat)
+    std.sync.Shared.release_mutex_with(move shelf, { move last =>
+        let ReaderShelf { path, server_id, places, idle, seats } = move last
+        std.sync.Channel.release(move seats)
+        std.Vec.drain_with(move idle, { move db => server.db.Database.close(move db) })
+    })
+}
+
+/// What `work` reads belongs together: nothing written meanwhile shows. Everything saved before shows.
+pub fn App.reading<R: ?Discard>(app: App, work: (mut server.db.Database) -> R fails E) -> R needs { server.db.Host } fails { server.db.Failure, E } {
+    let _ = try app.readers.seats.recv()
+    defer { let _ = app.readers.seat.send(()) }
+    let db = app.readers.take()?
+    defer app.readers.put_back(move db)
+    db.hold()?
+    defer { let _ = try db.let_go(true) }
+    work(mut db)?
+}
+
+priv fn Readers.take(readers: Readers) -> server.db.Database needs { server.db.Host } fails { server.db.Failure } {
+    let idle: Option<server.db.Database> = readers.shelf.with_mutex({ mut shelf => try shelf.idle.pop() })
+    if move idle is .Some(db) { return move db }
+    let (path, server_id, places) = readers.shelf.with_mutex({ mut shelf => (shelf.path.clone(), shelf.server_id.clone(), shelf.places.clone()) })
+    server.db.Database.open_reader(path, server_id, places)?
+}
+
+priv fn Readers.put_back(readers: Readers, move db: server.db.Database) { readers.shelf.with_mutex({ mut shelf => shelf.idle.push_linear(move db) }) }

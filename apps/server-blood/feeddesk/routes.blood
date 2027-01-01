@@ -19,7 +19,7 @@ pub fn feed_reply(app: server.app.App, request: server.http.Request, mut connect
 
 priv fn listed(app: server.app.App, request: server.http.Request) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
     let query = server.feed.Query { before: request.asked("before"), agent: request.asked("agentId"), limit: limit_of(request.said("limit")) }
-    app.with_store({ mut store => server.feed.page(mut store.db, query)? })?
+    app.reading({ mut db => server.feed.page(mut db, query)? })?
 }
 
 priv fn create_post(app: server.app.App, asked: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
@@ -51,7 +51,7 @@ priv fn create_post(app: server.app.App, asked: server.values.Value) -> server.v
 
 priv fn read_thread(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
     let root = known_post(app, id)?.said("rootId")
-    app.with_store({ mut store => server.feed.thread(mut store.db, root)? })? ?? fail server.http.not_found("Thread not found: $root")
+    app.reading({ mut db => server.feed.thread(mut db, root)? })? ?? fail server.http.not_found("Thread not found: $root")
 }
 
 priv fn like_post(app: server.app.App, id: str, asked: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
@@ -69,12 +69,12 @@ priv fn remove_post(app: server.app.App, id: str, agent: Option<str>) needs { se
 }
 
 priv fn known_post(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
-    app.with_store({ mut store => server.feed.post(mut store.db, id)? })? ?? fail server.http.not_found("Post not found: $id")
+    app.reading({ mut db => server.feed.post(mut db, id)? })? ?? fail server.http.not_found("Post not found: $id")
 }
 
 fn thread_around(app: server.app.App, post: Option<server.values.Value>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
     let .Some(known) = post else { return [] }
-    let found = app.with_store({ mut store => server.feed.thread(mut store.db, known.said("rootId"))? })? ?? return []
+    let found = app.reading({ mut db => server.feed.thread(mut db, known.said("rootId"))? })? ?? return []
     found.items_of("posts").to_vec()
 }
 

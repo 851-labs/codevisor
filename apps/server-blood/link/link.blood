@@ -100,6 +100,8 @@ pub fn Link.next_route(link: Link) -> Option<str> { link.inbox.next_route() }
 
 pub fn Link.next_event(link: Link, route: str) -> Option<Arrived> { link.inbox.next_event(route) }
 
+pub fn Link.next_events(link: Link, route: str, most: u64, is_last: (server.values.Value) -> bool) -> Vec<Arrived> { link.inbox.next_events(route, most, is_last) }
+
 pub fn Link.applied(link: Link, arrived: Arrived, stop_reason: str) needs { std.sys.Fs } {
     if arrived.answers is .Some(key) { link.state.with_mutex({ mut state => if state.answers.contains(key) { state.answers.insert(key.clone(), stop_reason.clone()) } }) }
     let progress = link.inbox.done(arrived)

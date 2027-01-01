@@ -11,7 +11,10 @@ pub service Watcher {
 
 pub bundle Host = { server.db.Host, Watcher }
 
-pub struct Migration { pub id: i64, pub name: str, pub script: str = "", pub then: Option<Followup> = .None }
+/// What a change may leave behind. Looking for it reads the whole database, which takes half a minute for a large one.
+@derive(Copy, Eq) pub enum Leftovers { Possible, Impossible }
+
+pub struct Migration { pub id: i64, pub name: str, pub script: str = "", pub then: Option<Followup> = .None, pub leftovers: Leftovers = .Possible }
 
 priv const CREATE_LEDGER: str = "create table if not exists schema_migrations (id integer primary key, name text not null)"
 priv const APPLIED: str = "select id from schema_migrations"
@@ -59,14 +62,16 @@ priv fn bring_up_to_date(mut db: server.db.Database) -> Vec<str> needs { Host } 
 
 priv fn change_schema(mut db: server.db.Database, applied: Vec<i64>) -> Vec<str> needs { Host } fails { server.db.Failure } {
     let names: Vec<str> = []
+    let leftovers: Leftovers = .Impossible
     for migration in all_migrations() {
         if applied.contains(migration.id) { continue }
         apply(mut db, migration)?
+        if migration.leftovers == .Possible { leftovers = .Possible }
         names.push(migration.name.clone())
     }
     let _ = db.run(FIRST_UPDATE_STATE, [])?
     if applied.len() == 0 { db.expect_first_run_projects()? }
-    if names.len() == 0 { return names }
+    if leftovers == .Impossible { return names }
     resolve_orphans(mut db)?
     let _ = db.run(FORGET_ADOPTION, [])?
     names

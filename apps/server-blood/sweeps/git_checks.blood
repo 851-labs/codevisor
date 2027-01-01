@@ -56,12 +56,12 @@ priv fn known(seen: Seen) -> Option<server.values.Value> { if seen.pull_request.
 priv fn nothing_seen() -> Seen { Seen { head: server.values.object().with("branch", server.values.null()), pull_request: server.values.null() } }
 
 priv fn unrooted_checkouts(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
-    app.with_store({ mut store =>
-        let rooted = [workspace.said("defaultCheckoutId") for workspace in server.workspaces.workspaces(mut store.db)? if !workspace.is_on("isArchived")]
+    app.reading({ mut db =>
+        let rooted = [workspace.said("defaultCheckoutId") for workspace in server.workspaces.workspaces(mut db)? if !workspace.is_on("isArchived")]
         let unrooted: Vec<server.values.Value> = []
-        for checkout in server.workspaces.checkouts(mut store.db)? {
+        for checkout in server.workspaces.checkouts(mut db)? {
             if !checkout.has("worktreeName") || checkout.has("retiredAt") || rooted.contains(checkout.said("id")) { continue }
-            if server.workspaces.is_checkout_in_use(mut store.db, checkout.said("id"))? { unrooted.push(checkout.clone()) }
+            if server.workspaces.is_checkout_in_use(mut db, checkout.said("id"))? { unrooted.push(checkout.clone()) }
         }
         unrooted
     })?

@@ -15,12 +15,15 @@ priv linear enum Source {
     GitChecks { checks: std.sync.Channel<str> },
     Rounds,
     Gauging,
+    Log,
     Working { following: Following },
 }
 
 priv linear struct Hearing { app: App, source: Source }
 
-priv const EVENT_WORKERS: u64 = 4
+/// Each waits for its save, and what waits at the same time is saved together.
+priv const EVENT_WORKERS: u64 = 16
+priv const EVENTS_AT_ONCE: u64 = 8
 priv const BACKLOG_PATIENCE_NS: u64 = 30000000000
 priv const LOOK_NS: u64 = 5000000
 priv const FIRST_RETRY_MS: u64 = 50
@@ -40,6 +43,7 @@ fn App.start_hearing(app: App, move keeper: server.link.Keeper, move asks: std.s
 }
 
 fn App.start_routines(app: App) needs { AppHost } {
+    app.start_ear(.Log)
     app.start_ear(.Rounds)
     if app.settings.has_gauges { app.start_ear(.Gauging) }
     app.start_ear(.Attention { following: app.feed.follow(server.sweeps.ATTENTION_KINDS.to_vec()) })
@@ -93,6 +97,7 @@ priv fn Hearing.end(move hearing: Hearing) needs { AppHost } {
         .GitChecks { checks } => std.sync.Channel.release(move checks),
         .Rounds => {},
         .Gauging => {},
+        .Log => {},
         .Working { following } => Following.end(move following),
     }
     App.release(move app)
@@ -114,22 +119,35 @@ priv fn Hearing.listen(hearing: Hearing) needs { AppHost } {
         .GitChecks { checks } => while (try checks.recv()) is .Ok(name) { server.sweeps.run_check(hearing.app, name) },
         .Rounds => hearing.app.keep_rounds(),
         .Gauging => server.gauges.keep_gauging(hearing.app),
+        .Log => hearing.app.keep_log(),
         .Working { following } => server.boot.stay_awake_for_work(following),
     }
 }
 
 priv fn App.deliver_events(app: App) needs { AppHost } {
     while app.runner.next_route() is .Some(route) {
-        while app.runner.next_event(route) is .Some(arrived) {
-            if server.managed.is_managed(app) {
-                server.managed.take_event(app, arrived)
-                continue
-            }
-            app.deliver(arrived)
-            app.runner.applied(arrived, stop_reason_of(arrived.event))
+        if server.managed.is_managed(app) {
+            while app.runner.next_event(route) is .Some(arrived) { server.managed.take_event(app, arrived) }
+            continue
+        }
+        loop {
+            let arrived = app.runner.next_events(route, EVENTS_AT_ONCE, { event => server.delivery.ends_turn(event) })
+            if arrived.len() == 0 { break }
+            if !app.has_applied(route, arrived) { for one in arrived { app.deliver(one) } }
+            for one in arrived { app.runner.applied(one, stop_reason_of(one.event)) }
         }
     }
 }
+
+/// A failure falls back to one at a time, which tries again until it works.
+priv fn App.has_applied(app: App, route: str, arrived: Vec<server.link.Arrived>) -> bool needs { AppHost } {
+    let .Ok(applied) = try app.reading({ mut db => server.chats.applied_through(mut db, arrived[0].journal, route)? }) else { return false }
+    let events = [server.delivery.Incoming { event: one.event.clone(), receipt: receipt_of(one) } for one in arrived if one.seq.to_i64() > applied]
+    if events.len() == 0 { return true }
+    (try server.delivery.apply_events(app, route, events)) is .Ok(_)
+}
+
+priv fn receipt_of(arrived: server.link.Arrived) -> server.delivery.Receipt { server.delivery.Receipt { journal: arrived.journal.clone(), route: arrived.route.clone(), seq: arrived.seq } }
 
 priv fn App.deliver(app: App, arrived: server.link.Arrived) needs { AppHost } {
     let tries: u64 = 0
@@ -144,7 +162,7 @@ priv fn App.deliver(app: App, arrived: server.link.Arrived) needs { AppHost } {
 priv fn App.apply_once(app: App, arrived: server.link.Arrived) needs { AppHost } fails { server.db.Failure } {
     let applied = app.with_store({ mut store => server.chats.applied_through(mut store.db, arrived.journal, arrived.route)? })?
     if arrived.seq.to_i64() <= applied { return }
-    server.delivery.apply_event(app, arrived.route, arrived.event, .Some(server.delivery.Receipt { journal: arrived.journal.clone(), route: arrived.route.clone(), seq: arrived.seq }))?
+    server.delivery.apply_event(app, arrived.route, arrived.event, .Some(receipt_of(arrived)))?
 }
 
 priv fn stop_reason_of(event: server.values.Value) -> str { event.record("payload").owned("stopReason") ?? "end_turn" }

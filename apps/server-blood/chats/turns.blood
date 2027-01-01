@@ -32,11 +32,21 @@ priv const CLAIMED_SESSIONS: str = """
     where state = 'processing' and steered = 0 and claim_order is not null order by claim_order
     """
 priv const TURN_SESSIONS: str = "select session_id from session_turns order by rowid"
+priv const UNSETTLED_SESSIONS: str = """
+    select session_id from chat_items where status = 'streaming'
+    union select session_id from session_turns
+    union select session_id from prompt_queue_items where state = 'processing'
+    union select id from sessions
+      where pending_question is not null or coalesce(background_tasks, '[]') <> '[]' or sidebar_state = 'inProgress'
+    """
 priv const FORGET_TURNS: str = "delete from session_turns"
 priv const ORPHAN_RUNNING: str = "update prompt_queue_items set claim_order = null where claim_order is not null"
 priv const CLEAR_CONTEXT: str = "delete from plugin_app_contexts where session_id = ? and view_id = ? and revision = ?"
 
 pub fn has_live_turn(mut db: server.db.Database, session: str) -> bool needs { server.db.Host } fails { server.db.Failure } { db.has(LIVE_TURN, [sql.text(session)])? }
+
+/// The chats that were busy when the last server ended. Somebody can have thousands, and a start shouldn't read them all.
+pub fn unsettled_sessions(mut db: server.db.Database) -> Vec<str> needs { server.db.Host } fails { server.db.Failure } { db.texts(UNSETTLED_SESSIONS, [])? }
 
 pub fn live_turn_sessions(mut db: server.db.Database) -> Vec<str> needs { server.db.Host } fails { server.db.Failure } {
     let sessions = std.Set.new<str>()

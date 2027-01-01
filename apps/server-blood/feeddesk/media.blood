@@ -33,7 +33,7 @@ fn copy_missing_media(app: server.app.App, holder: server.values.Value) needs { 
 pub fn copy_missed_media(app: server.app.App) needs { server.app.AppHost } {
     let online = [peer.id.clone() for peer in server.fleet.peers(app) if peer.presence.is_on("online")]
     if online.is_empty() { return }
-    let holders: Option<Vec<server.values.Value>> = try app.with_store({ mut store => server.feed.media_holders(mut store.db)? })
+    let holders: Option<Vec<server.values.Value>> = try app.reading({ mut db => server.feed.media_holders(mut db)? })
     for holder in holders ?? [] {
         if app.is_closing() { return }
         if online.contains(holder.said("machineId")) { let _: Option<()> = try copy_missing_media(app, holder) }
@@ -44,7 +44,7 @@ pub fn read_media(app: server.app.App, call: server.fleet.FleetCall, args: serve
     call.require_verified("read the feed")?
     if !server.shapes.matches("FleetFeedMediaRequest", args) { fail server.http.bad_request("Expected { fileId, offset }") }
     let id = args.said("fileId")
-    let holders = app.with_store({ mut store => server.feed.media_holders(mut store.db)? })?
+    let holders = app.reading({ mut db => server.feed.media_holders(mut db)? })?
     if !holders.any({ holder => holder.items_of("media").to_vec().any({ item => item.is_text("fileId", id) }) }) { fail not_in_feed() }
     let file = metadata_of(app, id)? ?? fail not_in_feed()
     let bytes = server.http.allowed(try app.cabinet.read(file))?
