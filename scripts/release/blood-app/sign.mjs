@@ -23,6 +23,10 @@ export function signApp(folder, { identity = ourCertificate() } = {}) {
     "--identifier",
     `${IDENTITY.bundleIdentifier}.update`
   )
+  const macOS = join(folder, "Contents/MacOS")
+  for (const entry of readdirSync(macOS, { withFileTypes: true })) {
+    if (entry.isFile() && entry.name.endsWith(".dylib")) sign(join(macOS, entry.name))
+  }
   sign(folder, "--entitlements", join(release, "app-entitlements.plist"))
   checkApp(folder)
 }

@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync
@@ -14,11 +15,11 @@ import { join } from "node:path"
 import { test } from "node:test"
 
 import { bundleApp } from "./blood-app/bundle.mjs"
-import { unsignedPrograms } from "./blood-app/sign.mjs"
+import { signApp, unsignedPrograms } from "./blood-app/sign.mjs"
 
 const onMac = { skip: process.platform === "darwin" ? false : "needs the tools of macOS" }
 
-function bundled(t, serverFolder = "server/darwin-arm64") {
+function bundled(t, serverFolder = "server/darwin-arm64", libraries) {
   const root = mkdtempSync(join(tmpdir(), "blood-app-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   for (const name of ["program", "updater", "AppIcon.icns", "Assets.car"])
@@ -28,6 +29,11 @@ function bundled(t, serverFolder = "server/darwin-arm64") {
   const folder = join(root, "app")
   bundleApp({
     folder,
+    libraries: libraries?.map((name) => {
+      const file = join(root, name)
+      writeFileSync(file, name)
+      return file
+    }),
     program: join(root, "program"),
     updater: join(root, "updater"),
     icons: root,
@@ -83,3 +89,50 @@ test("every program of the server that has no signature of ours gets one", onMac
   writeFileSync(join(server, "main.js"), "")
   assert.deepEqual(unsignedPrograms(server), [join(server, "bin/codevisor-server")])
 })
+
+const libraries = ["libCodevisorMacHost.dylib", "libscreen_channel.dylib"]
+
+test("only requested client libraries sit next to Codevisor", onMac, (t) => {
+  const standin = bundled(t)
+  const client = bundled(t, "server/darwin-arm64", libraries)
+  for (const name of libraries) {
+    assert.equal(existsSync(join(standin, "MacOS", name)), false)
+    assert.equal(readFileSync(join(client, "MacOS", name), "utf8"), name)
+  }
+})
+
+test(
+  "both client libraries get the app signature before the app and no entitlements",
+  {
+    skip: process.platform === "win32"
+  },
+  (t) => {
+    const root = mkdtempSync(join(tmpdir(), "blood-sign-"))
+    const folder = join(root, "app")
+    const macOS = join(folder, "Contents/MacOS")
+    mkdirSync(macOS, { recursive: true })
+    mkdirSync(join(folder, "Contents/Resources/server"), { recursive: true })
+    for (const name of ["Codevisor", ...libraries]) writeFileSync(join(macOS, name), name)
+    const log = join(root, "calls")
+    const tool = join(root, "codesign")
+    writeFileSync(tool, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$(dirname "$0")/calls"\n', {
+      mode: 0o755
+    })
+    const original = process.env.PATH
+    t.after(() => {
+      process.env.PATH = original
+      rmSync(root, { recursive: true, force: true })
+    })
+    process.env.PATH = `${root}:${original}`
+    signApp(folder, { identity: "fixture" })
+    const calls = readFileSync(log, "utf8").trim().split("\n")
+    assert.equal(calls.length, 5)
+    const flags = "--force --options runtime --timestamp --sign fixture"
+    assert.deepEqual(
+      calls.slice(1, 3).toSorted(),
+      libraries.map((name) => `${flags} ${join(macOS, name)}`).toSorted()
+    )
+    assert.ok(calls[3].startsWith(flags) && calls[3].endsWith(` ${folder}`))
+    assert.ok(calls[4].startsWith("--verify "))
+  }
+)
