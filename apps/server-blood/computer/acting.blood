@@ -19,17 +19,17 @@ pub fn answer(run: server.gateway.Run, tool: str, args: server.values.Value) -> 
 
 pub fn finish_turn(app: server.app.App, chat: str) needs { server.app.AppHost } {
     app.computer.end_preview(chat)
-    if has_own_lines() { say_farewell(app, chat, notice("finishTurn", chat), false) }
+    if has_own_lines() { say_farewell(app, chat, notice("finishTurn", chat), .Keep) }
 }
 
 pub fn close_chat(app: server.app.App, chat: str) needs { server.app.AppHost } {
     app.computer.end_preview(chat)
     server.repls.reset(app, .Computer, chat)
-    say_farewell(app, chat, notice("closeSession", chat), true)
+    say_farewell(app, chat, notice("closeSession", chat), .Close)
     forget_recordings(app, chat)
 }
 
-pub fn close_all(app: server.app.App) needs { server.app.AppHost } { for chat in app.computer.chats() { close_line(app, chat) } }
+pub fn close_all(app: server.app.App) needs { server.app.AppHost } { for owner in app.computer.owners() { close_owner(app, owner) } }
 
 pub fn check(app: server.app.App) needs { server.app.AppHost } fails { server.companion.Refusal } {
     let line = line_for(app, SETUP)?
