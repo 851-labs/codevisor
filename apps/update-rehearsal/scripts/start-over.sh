@@ -17,6 +17,14 @@ parts=(
 
 app_processes() { pgrep -f "^$app/" || true; }
 
+remove_despite_last_writes() {
+  for _ in {1..20}; do
+    rm -rf "$1" 2>/dev/null && return 0
+    sleep 0.5
+  done
+  rm -rf "$1"
+}
+
 quit() {
   osascript -e 'quit app id "com.851labs.HerdMan"' 2>/dev/null || true
   for _ in {1..40}; do
@@ -42,7 +50,7 @@ if [[ "${1:-}" == save ]]; then
   cp -cRp "$app" "$saved/app"
 else
   for part in "${parts[@]}"; do
-    rm -rf "${HOME:?}/$part"
+    remove_despite_last_writes "${HOME:?}/$part"
     if [[ -e "$saved/$part" ]]; then cp -cRp "$saved/$part" "$HOME/$part"; fi
   done
   defaults import com.851labs.HerdMan "$saved/preferences.plist"

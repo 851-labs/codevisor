@@ -1,0 +1,32 @@
+namespace updater
+
+/// Here every version closes itself right after the guard looked at its report, and before it looks for the program.
+priv layer ClosesInBetween(report: str): Machine needs { Machine, std.sys.Fs } {
+    fn build_in(path: str) -> Option<u64> { Machine.build_in(path) }
+    fn is_genuine(path: str) -> bool { Machine.is_genuine(path) }
+    fn exchange(path: str, other: str) fails { Refusal } { Machine.exchange(path, other)? }
+    fn move_folder(from: str, to: str) fails { Refusal } { Machine.move_folder(from, to)? }
+    fn copy(from: str, to: str) fails { Refusal } { Machine.copy(from, to)? }
+    fn remove(path: str) { Machine.remove(path) }
+    fn settle() { Machine.settle() }
+    fn free_bytes(path: str) -> Option<u64> { Machine.free_bytes(path) }
+    fn is_running(process: u64) -> bool {
+        let _ = try Report { build: 2, process, progress: .Closed, step: 100 }.save(report)
+        false
+    }
+    fn runs_from(path: str) -> bool { Machine.runs_from(path) }
+    fn start(path: str, runs: Runs) fails { Refusal } { Machine.start(path, runs)? }
+    fn stop(path: str, runs: Runs) fails { Refusal } { Machine.stop(path, runs)? }
+}
+
+test "a version that is closed between two looks didn't crash" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-last-word")?
+        defer dir.close_quiet()
+        let trial = trial(dir.path(), HANGS, .Beside)?
+        defer trial.finish()
+        provide { ClosesInBetween(trial.attempt.report.clone()) } {
+            assert trial.ends() == State.Starting { starts: 1 }
+        }
+    }
+}
