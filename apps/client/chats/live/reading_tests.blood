@@ -77,6 +77,7 @@ test "a prompt that was sent from here gets its turn, which works, writes and en
     assert h.hear("session.updated", r#"{"turnState":"started","turnId":"x","chatItemId":"t"}"#) == "Hi? | t:  (Thinking)"
     let call = r#"{"sessionUpdate":"tool_call","toolCallId":"c","title":"ls","status":"in_progress"}"#
     assert h.hear("session.output", call) == "Hi? | t:  (Working { 0: ls })"
+    assert h.shown.items[1] is .Turn(t) && t.elapsed == .Live(1)
     assert h.hear("session.output", call.replace("in_progress", "completed")) == "Hi? | t:  (Thinking)"
     let patch = r#"{"sessionUpdate":"agent_message_patch","messageId":"m","text":"Hel","offset":0,"generation":0,"chatItemId":"t"}"#
     assert h.hear("session.output", patch) == "Hi? | t: Hel (Writing)"
@@ -259,4 +260,21 @@ test "an installation error keeps its explanation through a generic turn end" {
     let opened = hearing(page(1, [answer("t", "", r#","stopKind":"notInstalled","stopDetail":"Missing agent""#)], ""))?
     assert h.shown == opened.shown
     assert h.shown.items[0] is .Turn(t) && t.progress == .NotInstalled("Missing agent")
+}
+
+test "reopening a working turn counts from its recorded start and ignores a clock behind it" {
+    let extra = r#","startedAt":"2026-01-01T00:00:00.000Z","isGenerating":true"#
+    let raw = page(1, [answer("t", "", extra)], "")
+    let stamp = r#""updatedAt":"2026-01-01T00:00:00.000Z""#
+    let newer = raw.replace(stamp, r#""updatedAt":"2026-01-01T00:02:45.990Z""#)
+    let start = std.time.parse_rfc3339("2026-01-01T00:00:00.000Z")?.ns / 1_000_000
+    let later = Record.of(std.json.decode<api.TranscriptPage>(newer)?, start + 10_000)
+    assert later.items[0] is .Turn(t) && t.elapsed == .Live(165)
+    let older = raw.replace(stamp, r#""updatedAt":"2025-12-31T23:59:59.000Z""#)
+    let earlier = Record.of(std.json.decode<api.TranscriptPage>(older)?)
+    assert earlier.items[0] is .Turn(t) && t.elapsed == .Live(0)
+    let quiet = Record.of(std.json.decode<api.TranscriptPage>(raw)?, start + 42_500)
+    assert quiet.items[0] is .Turn(t) && t.elapsed == .Live(42)
+    assert initial_age(start, start, start + 162_500, -120_000) == 42
+    assert initial_age(start, start - 1000, start - 2000) == 0
 }

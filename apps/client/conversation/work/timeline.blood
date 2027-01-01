@@ -1,0 +1,104 @@
+/// Consecutive calls fold together between notes. A single call keeps its own disclosure.
+namespace client.conversation
+
+@derive(Copy, Eq) enum Category { Command, Read, Write, Search, Agent, Other, Web, Fetch, Move, Delete }
+priv fn category(kind: client.chats.StepKind) -> Category {
+    match kind {
+        .Command => .Command, .Read | .ReadFile(_) => .Read, .Write => .Write
+        .Search => .Search, .Agent => .Agent
+        .WebSearch => .Web, .Fetch => .Fetch, .Move => .Move
+        .Delete => .Delete, .Other(_) | .ImageGeneration => .Other
+    }
+}
+priv fn phrase(kind: Category, n: u64) -> str {
+    match kind {
+        .Read => if n == 1 { "read a file" } else { "read $n files" }
+        .Command => if n == 1 { "ran a command" } else { "ran $n commands" }
+        .Search => "searched code"
+        .Web => if n == 1 { "searched the web" } else { "ran $n web searches" }
+        .Write => if n == 1 { "edited a file" } else { "edited $n files" }
+        .Agent => if n == 1 { "ran an agent" } else { "ran $n agents" }
+        .Other => if n == 1 { "ran a tool" } else { "ran $n tools" }
+        .Fetch => if n == 1 { "fetched a resource" } else { "fetched $n resources" }
+        .Move => if n == 1 { "moved a file" } else { "moved $n files" }
+        .Delete => if n == 1 { "deleted a file" } else { "deleted $n files" }
+    }
+}
+
+priv fn describe(order: Vec<(Category, u64)>) -> str {
+    let words = ""
+    for i in 0..order.len() {
+        let term = phrase(order[i].0, order[i].1)
+        if i == 0 { words = "${std.text.upper(term[..1])}${term[1..]}"; continue }
+        words.push(if order.len() == 2 { " and " } else if i + 1 == order.len() { ", and " } else { ", " })
+        words.push(term)
+    }
+    words
+}
+
+/// A last message stays in a normal reply row for streaming, selection and quoting.
+fn timeline_end(t: client.chats.Turn) -> u64 {
+    if !(t.progress is .Running(_)) { return 0 }
+    let n = t.parts.len()
+    if n > 0 && t.parts[n - 1] is .Said(_) { n -= 1 }
+    let work = false
+    for part in t.parts[..n] {
+        if part is .Asked(_) { return 0 }
+        if part is .Did(step) && !(step.kind is .ImageGeneration) { work = true }
+    }
+    if work { n } else { 0 }
+}
+
+fn add_steps(mut notes: Vec<transcript.WorkStep>, t: client.chats.Turn, end: u64, bodies: Vec<Reading>) {
+    let i: u64 = 0
+    while i < end {
+        let part = t.parts[i]
+        i += 1
+        if part is .Said(m) {
+            if m.more is .Some(source) { notes.push(message_disclosure(source, bodies)) }
+            let text = message_text(m.text, m.more, bodies).to_owned()
+            if !text.trim().is_empty() {
+                notes.push(transcript.WorkStep { id: .Some(row_id(t.id, "note ${m.id}")), note: move text })
+            }
+            continue
+        }
+        let .Did(first) = part else { continue }
+        if first.kind is .ImageGeneration { continue }
+        let agent = first.kind is .Agent
+        let calls: Vec<transcript.WorkStep> = [tool_step(t.id, first, bodies)]
+        let order: Vec<(Category, u64)> = [(category(first.kind), 1)]
+        while i < end {
+            let .Did(step) = t.parts[i] else { break }
+            if step.kind is .ImageGeneration || (step.kind is .Agent) != agent { break }
+            i += 1
+            calls.push(tool_step(t.id, step, bodies))
+            let kind = category(step.kind)
+            if order.find_index({ pair => pair.0 == kind }) is .Some(at) { order[at].1 += 1 }
+            else { order.push((kind, 1)) }
+        }
+        if calls.len() == 1 { notes.append_move(move calls); continue }
+        let symbol = calls[calls.len() - 1].symbol.clone()
+        notes.push(transcript.WorkStep {
+            id: .Some(row_id(t.id, "group ${first.id}")), title: describe(order), symbol, children: move calls
+        })
+    }
+}
+
+fn working_row(t: client.chats.Turn, end: u64, bodies: Vec<Reading>) -> transcript.Row {
+    let notes: Vec<transcript.WorkStep> = []
+    add_steps(mut notes, t, end, bodies)
+    let id = row_id(t.id, "working")
+    let seconds = match t.elapsed { .Live(n) | .Fixed(n) => n }
+    let step = transcript.WorkStep {
+        id: .Some(id), title: transcript.working_title(seconds), is_timeline: true, open: true, children: move notes
+    }
+    let assets = kit.markdown.Assets { workspace_files: true, presentation: .Conversation }
+    transcript.Row.work_with_assets(step, assets).with_id(id)
+}
+
+fn State.observe_timer(mut s: State, now: u64) {
+    let n = s.known.items.len()
+    if n > 0 && s.known.items[n - 1] is .Turn(t) && t.progress is .Running(_) && t.elapsed is .Live(initial) {
+        s.transcript.watch_work(row_id(t.id, "working"), now, initial, timeline_end(t) > 0)
+    } else { s.transcript.stop_clock() }
+}

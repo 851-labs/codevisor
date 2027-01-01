@@ -25,6 +25,25 @@ fn draw_lines(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, from: u64, to:
         let spot = r.shown.lines[i]
         let line: view Line = r.row.lines[spot.line]
         let top = r.y + spot.y
+        if line.placement is .Entry {
+            let middle = top + if line.is_text() { 10.0 } else { spot.h / 2.0 }
+            let size: f32 = if line.is_text() { 5.0 } else { 16.0 }
+            let ink = kit.markdown.TextColor.Secondary.color(g.p)
+            let x = r.x + 9.0
+            let rule = g.p.separator
+            if i != from {
+                kit.fill_rect(mut v, ui.Rect.new(x - 1.0, top, 2.0, middle - top - size / 2.0 - 2.0), rule)
+            }
+            if line.is_text() {
+                kit.fill_rect(mut v, ui.Rect.new(x - 2.5, middle - 2.5, 5.0, 5.0), ink, 2.5)
+            }
+            let next = next_after_section(r.shown, r.row, i, to)
+            if next < to {
+                let start = middle + size / 2.0 + 2.0
+                let h = r.y + r.shown.lines[next].y - start
+                if h > 0.0 { kit.fill_rect(mut v, ui.Rect.new(x - 1.0, start, 2.0, h), rule) }
+            }
+        }
         if line.is_text() {
             paint_text(mut v, g, r, line, spot, top)
         } else if line.is_in_group || line.is_strip() {
@@ -111,9 +130,11 @@ priv fn draw_text_access(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, lin
 const SYMBOL_SLOT: f32 = 24.0
 /// A line of work: its symbol, what happened, and an arrow when there is more.
 priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout, y: f32) {
-    let inset: f32 = if line.is_in_group { SYMBOL_SLOT } else { 0.0 }
+    if line.placement is .Header && r.is_visible(y, spot.h)
+        && g.s.clock is .Ready(clock) && clock.id == r.row.id { v.tell(.WorkInView(clock.id)) }
+    let inset: f32 = if line.is_in_group { SYMBOL_SLOT } else if line.placement is .Entry { 2.0 } else { 0.0 }
     let w = g.plan.page_size.column - inset
-    let has = line.opens_message || line.children_end > spot.line + 1
+    let has = !(line.placement is .Header) && (line.opens_message || line.children_end > spot.line + 1)
     let ink = kit.markdown.TextColor.Secondary.color(g.p)
     if !line.symbol.is_none() {
         // Its image starts before the column. What shows of it doesn't.
@@ -205,7 +226,7 @@ fn file_name(path: str) -> view str {
 
 /// Makes the head just drawn a button, if the line has something to open.
 priv fn add_toggle(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout) {
-    if !line.opens_message && line.children_end <= spot.line + 1 {
+    if line.placement is .Header || !line.opens_message && line.children_end <= spot.line + 1 {
         v.describe(0, line.title)
         return
     }
@@ -228,7 +249,7 @@ priv fn draw_line_with_leading_arrow(
     let head = v.open_stack("head", ui.Box { w: .Fixed(wide + 22.0), h: .Fixed(spot.h), style })
     let ink = g.p.mixed_ink(if g.p.dark { 0.8 } else { 0.75 })
     kit.paint_text(mut v, title, x, g.row_baseline(spot.h) + 0.5, wide, font, ink)
-    let has = line.opens_message || line.children_end > spot.line + 1
+    let has = !(line.placement is .Header) && (line.opens_message || line.children_end > spot.line + 1)
     if has {
         Chevron.Leading.draw(
             mut v, spot.open_progress, kit.markdown.TextColor.Secondary.color(g.p), spot.open_progress

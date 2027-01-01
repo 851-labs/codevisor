@@ -22,7 +22,7 @@ fn body_step(
 ) -> transcript.WorkStep {
     let id = body_id(source)
     let name = match source.field {
-        "rawInput" => "input", "rawOutput" => "output", "content" if kind is .Write => "diff"
+        "rawInput" => "input", "rawOutput" => "output", "content" if kind is .Write | .Move | .Delete => "diff"
         _ => source.field.clone()
     }
     let step = transcript.WorkStep { id: .Some(id), title: "Show full $name", detail: "Loading…" }

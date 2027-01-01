@@ -17,8 +17,8 @@ struct Record {
     /// When the turn began, in milliseconds, or 0.
     began: i64 = 0
 }
-fn Record.of(page: api.TranscriptPage) -> Record {
-    let r = Record { items: items_of(page), before: page.next_before.clone(), cursor: page.event_cursor }
+fn Record.of(page: api.TranscriptPage, wall_ms: i64 = 0) -> Record {
+    let r = Record { items: items_of(page, wall_ms), before: page.next_before.clone(), cursor: page.event_cursor }
     r.gate = page.update_gate.clone()
     r.load_requests(page)
     for i in page.items {
@@ -34,8 +34,8 @@ fn Record.words(r: Record, outgoing: Vec<Outgoing>) -> client.chats.Chat {
         request: r.request(), goal: r.goal.clone(), gate: r.gate_words()
     }
 }
-fn items_of(page: api.TranscriptPage) -> Vec<client.chats.Item> {
-    [item_of(i, page.pending_question) for i in page.items]
+fn items_of(page: api.TranscriptPage, wall_ms: i64 = 0) -> Vec<client.chats.Item> {
+    [item_of(i, page.pending_question, wall_ms) for i in page.items]
 }
 fn files_of(refs: Option<Vec<api.AttachmentRef>>) -> Vec<client.chats.Attachment> {
     let attachments: Vec<client.chats.Attachment> = []
@@ -56,7 +56,7 @@ priv fn prompt_source(origin: Option<api.TranscriptItemOrigin>) -> client.chats.
         .Some(.Unrecognized(_)) | .None => .Written
     }
 }
-priv fn item_of(i: api.TranscriptItem, pending: Option<api.QuestionPayload>) -> client.chats.Item {
+priv fn item_of(i: api.TranscriptItem, pending: Option<api.QuestionPayload>, wall_ms: i64) -> client.chats.Item {
     let attachments = files_of(i.attachments)
     let more = remaining_text(i.text, i.text_resource)
     if i.role is .User {
@@ -79,7 +79,10 @@ priv fn item_of(i: api.TranscriptItem, pending: Option<api.QuestionPayload>) -> 
     let progress: client.chats.Progress = if i.is_generating {
         .Running(if i.text.is_empty() { .Thinking } else { .Writing })
     } else { end_of(i.stop_reason ?? "", i.stop_kind, i.stop_detail ?? "", seconds) }
-    .Turn(client.chats.Turn { id: i.id.clone(), parts, progress
+    let elapsed = if i.is_generating {
+        initial_age(milliseconds(i.started_at ?? i.created_at), milliseconds(i.updated_at), wall_ms)
+    } else { 0 }
+    .Turn(client.chats.Turn { id: i.id.clone(), parts, progress, elapsed: .Live(elapsed)
         details: if i.has_details { .OnServer } else { .Here }
     })
 }
@@ -89,8 +92,13 @@ priv fn milliseconds(time: str) -> i64 {
     // A time that can't be read only leaves out how long the turn took.
     (std.time.parse_rfc3339(time) catch { _ => return 0 }).ns / 1_000_000
 }
+/// A quiet command may have last changed minutes ago. Use the machine's latest stamp as a lower bound.
+/// The connection can supply machine time minus local time when it knows the offset.
+fn initial_age(start: i64, updated: i64, wall_ms: i64, offset_ms: i64 = 0) -> u64 {
+    seconds_between(start, std.num.max(updated, wall_ms + offset_ms))
+}
 priv fn seconds_between(from: i64, to: i64) -> u64 {
-    if from == 0 || to <= from { 0 } else { ((to - from + 500) / 1000).to_u64() }
+    if from == 0 || to <= from { 0 } else { ((to - from) / 1000).to_u64() }
 }
 /// How a turn ended.
 priv fn end_of(reason: str, kind: Option<api.TurnStopKind>, detail: str, seconds: u64) -> client.chats.Progress {
@@ -171,7 +179,7 @@ fn Record.take(
     if event.kind is .SessionUpdated | .SessionAttentionUpdated { r.receive_status(event.payload, mut changes) }
     match event.kind {
         .SessionOutput if said.role is .Some("user") => r.take_prompt(said, mut outgoing, mut changes)
-        .SessionOutput => r.take_output(said, mut changes)
+        .SessionOutput => r.take_output(said, event.created_at, mut changes)
         .SessionUpdated => r.take_turn(said, milliseconds(event.created_at), mut changes)
         .SessionError => if r.turn_index(said) is .Some(i) {
             let detail = said.message ?? STOPPED_WITH_ERROR
@@ -270,13 +278,14 @@ priv fn Record.take_turn(mut r: Record, said: Said, at: i64, mut changes: Vec<cl
     }
 }
 /// Something that the agent says or does.
-priv fn Record.take_output(mut r: Record, said: Said, mut changes: Vec<client.chats.Change>) {
+priv fn Record.take_output(mut r: Record, said: Said, stamp: str, mut changes: Vec<client.chats.Change>) {
     let tool = said.session_update is .Some("tool_call" | "tool_call_update")
     if tool {
         let i = r.turn_index(said) ?? return
         let .Turn(turn) = r.items[i] else { return }
         let next = turn.clone()
         if !said.apply_tool(mut next) { return }
+        if next.progress is .Running(_) { next.elapsed = .Live(seconds_between(r.began, milliseconds(stamp))) }
         if next.progress is .Running(activity) && said.parent_tool_call_id is .None {
             let active = active_tool(next)
             if active is .Some(title) { next.progress = .Running(.Working(title)) }

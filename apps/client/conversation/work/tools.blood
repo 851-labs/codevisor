@@ -3,7 +3,8 @@ namespace client.conversation
 
 fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transcript.WorkStep {
     let icon: client.icons.Icon = match step.kind {
-        .Command => .Terminal, .Read | .ReadFile(_) => .File, .Write => .Changes, .Search => .Search
+        .Command => .Terminal, .Read | .ReadFile(_) => .File, .Write => .Markup
+        .Move => .Changes, .Delete => .Remove, .Search | .WebSearch => .Search, .Fetch => .Browser
         .Agent => .Chat, .ImageGeneration => .Image, .Other(_) => .Working
     }
     let file = if step.kind is .ReadFile(path) && step.stage is .Done { .. } {
