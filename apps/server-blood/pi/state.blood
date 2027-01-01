@@ -6,7 +6,6 @@ pub linear struct State {
     pub emitter: server.harness.Emitter,
     pub choices: Choices,
     pub turn: Option<Turn>,
-    pub is_cancelled: bool,
     pub steering: u64,
     pub questions: Vec<HeldQuestion>,
     pub mapper: Mapper,
@@ -22,7 +21,29 @@ fn Attachment.metadata(attachment: Attachment, move options: server.values.Value
     }
 }
 
-pub linear struct Turn { pub id: str, pub initiated_by: str, pub finished: Option<std.sync.Sink<str>> }
+pub linear struct Turn { pub id: str, phase: Phase, source: Initiator }
+
+@derive(Copy) enum Phase { Active, Cancelling }
+
+linear enum Initiator { Prompt { finished: std.sync.Sink<str> }, Steer, Agent }
+
+fn Initiator.name(source: Initiator) -> str {
+    match source {
+        .Prompt { .. } | .Steer => "user",
+        .Agent => "agent",
+    }
+}
+
+fn State.cancel_turn(mut state: State) {
+    let taken: Option<Turn> = std.mem.replace(mut state.turn, .None)
+    let .Some(turn) = move taken else { return }
+    turn.phase = .Cancelling
+    release_turn(std.mem.replace(mut state.turn, .Some(move turn)))
+}
+
+fn Turn.reply_to(turn: Turn, id: str) -> Option<Phase> {
+    if turn.id == id { .Some(turn.phase) } else { .None }
+}
 
 pub fn State.new(client: server.harness.Client, emitter: server.harness.Emitter) -> State {
     State {
@@ -31,7 +52,6 @@ pub fn State.new(client: server.harness.Client, emitter: server.harness.Emitter)
         emitter: emitter.share(),
         choices: Choices {},
         turn: .None,
-        is_cancelled: false,
         steering: 0,
         questions: [],
         mapper: Mapper {},
@@ -39,41 +59,45 @@ pub fn State.new(client: server.harness.Client, emitter: server.harness.Emitter)
 }
 
 pub fn State.release(move state: State) {
-    let State { attachment, client, emitter, choices, turn, is_cancelled, steering, questions, mapper } = move state
+    let State { attachment, client, emitter, choices, turn, steering, questions, mapper } = move state
     server.harness.Client.release(move client)
     server.harness.Emitter.release(move emitter)
     release_turn(move turn)
 }
 
-pub fn State.start_turn(mut state: State, initiated_by: str, move finished: Option<std.sync.Sink<str>>) needs { server.harness.EmitHost } {
+fn State.start_turn(mut state: State, move source: Initiator) -> str needs { server.harness.EmitHost } {
     let id = server.harness.new_id()
     state.mapper.start_run()
-    state.is_cancelled = false
-    release_turn(std.mem.replace(mut state.turn, .Some(Turn { id: id.clone(), initiated_by: initiated_by.clone(), finished: move finished })))
+    let initiated_by = source.name()
+    release_turn(std.mem.replace(mut state.turn, .Some(Turn { id: id.clone(), source: move source, phase: .Active })))
     state.emitter.update(server.values.object().with_text("initiatedBy", initiated_by).with_text("turnId", id).with_text("turnState", "started"))
+    id
 }
 
 pub fn State.end_turn(mut state: State, detail: Option<str>, now_ms: f64) needs { server.harness.EmitHost } {
     let ended: Option<Turn> = std.mem.replace(mut state.turn, .None)
     let .Some(turn) = move ended else { return }
     state.dismiss_questions()
-    let reason = if state.is_cancelled { "cancelled" } else { "end_turn" }
+    let reason = match turn.phase { .Cancelling => "cancelled", .Active => "end_turn" }
     let shown = server.values.object()
-        .with_text("initiatedBy", turn.initiated_by)
+        .with_text("initiatedBy", turn.source.name())
         .with_text("stopReason", reason)
         .with_text("turnId", turn.id)
         .with_text("turnState", "ended")
-    let failed: Option<str> = if state.is_cancelled { .None } else { failure_detail(state.mapper.outcome) }
+    let failed: Option<str> = match turn.phase { .Cancelling => .None, .Active => failure_detail(state.mapper.outcome) }
     let why = server.text.either(detail, failed)
     state.emitter.update(if why is .Some(text) { shown.with_all(stop_for(text, now_ms)) } else { shown })
-    if turn.finished is .Some(finished) { let _ = finished.send(reason) }
+    if turn.source is .Prompt { finished } { let _ = finished.send(reason) }
     release_turn(.Some(move turn))
 }
 
 pub fn release_turn(move turn: Option<Turn>) {
     let .Some(known) = move turn else { return }
-    let Turn { id, initiated_by, finished } = move known
-    if move finished is .Some(sink) { std.sync.Sink.release(move sink) }
+    let Turn { id, phase, source } = move known
+    match move source {
+        .Prompt { finished } => std.sync.Sink.release(move finished),
+        .Agent | .Steer => {},
+    }
 }
 
 test "an attached Pi session can lack an optional command listing" {
@@ -81,4 +105,13 @@ test "an attached Pi session can lack an optional command listing" {
     let metadata = ready.metadata(server.values.object())
     assert metadata.is_text("sessionId", "sample")
     assert !metadata.has("skills")
+}
+
+test "late command replies cannot finish a successor" {
+    let next = Turn { id: "next", source: .Agent, phase: .Active }
+    assert next.reply_to("prior") is .None
+    assert next.reply_to("next") is .Some(.Active)
+    next.phase = .Cancelling
+    assert next.reply_to("next") is .Some(.Cancelling)
+    release_turn(.Some(move next))
 }

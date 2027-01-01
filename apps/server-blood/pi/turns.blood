@@ -3,19 +3,19 @@ namespace server.pi
 pub fn Session.prompt(session: Session, prompt: server.harness.Prompt, gate: server.harness.Gate) -> str needs { server.harness.HarnessHost } fails { server.harness.Failure } {
     let endings = std.sync.Channel.unbounded<str>()
     defer std.sync.Channel.release(move endings)
-    session.change { mut state => state.start_turn("user", .Some(endings.sink())) }
-    session.run(prompt, gate)
+    session.run(prompt, gate, endings)
     endings.recv() ?? "cancelled"
 }
 
 pub fn Session.steer(session: Session, prompt: server.harness.Prompt) -> bool {
-    let is_running = session.change { mut state =>
-        let is_running = state.turn is .Some(_) && !state.is_cancelled
-        if is_running { state.steering += 1 }
-        is_running
+    let fields = prompt_fields(prompt).with_text("streamingBehavior", "steer")
+    let asked: Option<server.harness.Pending> = session.change { mut state =>
+        if !(state.turn is .Some(turn) && turn.phase is .Active) { return .None }
+        state.steering += 1
+        .Some(state.client.ask("prompt", .Some(fields.clone())))
     }
-    if !is_running { return false }
-    let accepted = try session.command("prompt", prompt_fields(prompt).with_text("streamingBehavior", "steer"))
+    let .Some(pending) = move asked else { return false }
+    let accepted = try server.harness.Pending.receive(move pending)
     session.change { mut state => state.steering -= 1 }
     match accepted {
         .Ok(answer) => answer.owned("disposition") is .Some(_),
@@ -24,8 +24,11 @@ pub fn Session.steer(session: Session, prompt: server.harness.Prompt) -> bool {
 }
 
 pub fn Session.cancel(session: Session) -> server.harness.Stopped {
-    session.change { mut state => state.is_cancelled = true }
-    let _ = try session.command("abort", server.values.object())
+    let pending = session.change { mut state =>
+        state.cancel_turn()
+        state.client.ask("abort", .Some(server.values.object()))
+    }
+    let _ = try server.harness.Pending.receive(move pending)
     server.harness.Stopped {}
 }
 
@@ -54,22 +57,31 @@ pub fn Session.read_thinking_levels(session: Session) fails { server.harness.Fai
     session.change { mut state => state.choices.levels = levels.clone() }
 }
 
-priv fn Session.run(session: Session, prompt: server.harness.Prompt, gate: server.harness.Gate) needs { server.harness.HarnessHost } {
-    let asked = if server.harness.compact_request(prompt.text) is .Some(instructions) {
-        let fields = server.values.object()
-        session.client.ask("compact", .Some(if instructions == "" { fields } else { fields.with_text("customInstructions", instructions) }))
-    } else {
-        session.client.ask("prompt", .Some(prompt_fields(prompt)))
+priv fn Session.run(session: Session, prompt: server.harness.Prompt, gate: server.harness.Gate, endings: std.sync.Channel<str>) needs { server.harness.HarnessHost } {
+    let compact = server.harness.compact_request(prompt.text)
+    let is_compaction = compact is .Some(_)
+    let fields = if compact is .Some(instructions) {
+        let options = server.values.object()
+        if instructions == "" { options } else { options.with_text("customInstructions", instructions) }
+    } else { prompt_fields(prompt) }
+    let (id, asked) = session.change { mut state =>
+        let id = state.start_turn(.Prompt { finished: endings.sink() })
+        let pending = state.client.ask(if is_compaction { "compact" } else { "prompt" }, .Some(fields.clone()))
+        (id, move pending)
     }
     gate.open()
-    let is_compaction = server.harness.compact_request(prompt.text) is .Some(_)
     let now_ms = server.text.now_ms()
-    match try server.harness.Pending.receive(move asked) {
-        .Ok(accepted) => if is_compaction || accepted.is_text("disposition", "handled") { session.change { mut state => state.end_turn(.None, now_ms) } },
-        .Err(refusal) => session.change { mut state =>
-            let is_expected = is_compaction && state.is_cancelled
-            state.end_turn(if is_expected { .None } else { .Some(refusal.message.clone()) }, now_ms)
-        },
+    let answer = try server.harness.Pending.receive(move asked)
+    session.change { mut state =>
+        let .Some(turn) = state.turn else { return }
+        let .Some(phase) = turn.reply_to(id) else { return }
+        match answer {
+            .Ok(accepted) => if is_compaction || accepted.is_text("disposition", "handled") { state.end_turn(.None, now_ms) },
+            .Err(refusal) => {
+                let is_expected = is_compaction && phase is .Cancelling
+                state.end_turn(if is_expected { .None } else { .Some(refusal.message.clone()) }, now_ms)
+            },
+        }
     }
 }
 
