@@ -13,15 +13,15 @@ Orchard is a simulation. These items stay open until the connected app works and
 - [ ] (M) Keep working in the same chat as the machine appears, moves to a new device or reconnects. Explain why I cannot create a worktree there. Verification waits for Swift pictures and provider access.
 - [ ] (M) Wake a paused machine by hand or by sending. Hold further messages until the same machine reconnects. Verification waits for Swift pictures and provider access.
 - [ ] (S) Tell whether my machine failed, is being removed, was archived or has an unknown status and show the next safe action. Verification waits for Swift pictures and provider access.
-- [ ] (M) Find my providers, other profiles and chat backups in long lists and keep changes across restarts on my host or in Cloud. Account storage waits for provider access.
+- [ ] (M) Keep my grouped providers, other profiles and backups across restarts on my host or in Cloud. Account storage waits for provider access.
 - [ ] (S) See what keys and sign-ins Cloud will hold and choose whether to enable sandboxes. Verification waits for Cloud access and a Swift picture.
 - [ ] (M) Add my first provider from empty settings, pick a vendor, sign in and choose an eligible Mac or see why none is available. Sign-in waits for provider access and matching sheet styling from client-look.
 - [ ] (L) Follow each provider’s setup steps, including required and advanced fields, generated values and host limits. Orchard filters the size menu by host. Verification waits for provider access.
 - [ ] (M) See the current hourly price when I save a provider size, including a GPU. Live prices wait for provider access.
 - [ ] (M) Start a chat from my rebuilt image. Verification waits for provider access.
-- [ ] (M) Load or retry integrations, turn them on or off, choose a project and repository and add or replace a GitHub token.
-- [ ] (L) Connect a bundled plugin or HTTPS MCP server with a label, account and bearer token or OAuth sign-in. Tell me when a plugin is missing.
-- [ ] (M) Confirm revocation, keep unrelated sign-ins and explain refused integration changes.
+- [ ] (M) Load or retry integrations, turn them on or off, choose a project and repository and add or replace a GitHub token. Verification waits for provider access.
+- [ ] (L) Connect a bundled plugin or HTTPS MCP server with a label, account and bearer token or OAuth sign-in. Tell me when a plugin is missing. Verification waits for provider access.
+- [ ] (M) Confirm revocation, keep unrelated sign-ins and explain refused integration changes. Verification waits for provider access.
 - [ ] (M) Pick a saved profile for a bot and keep my edits if its machine cannot start.
 - [ ] (M) Check each machine’s version, see partial or missing reports, review update details, apply an update and check again after a failure.
 - [ ] (M) Retrieve an archived chat from a second authorized device. Verification waits for provider access.
@@ -136,6 +136,15 @@ Back and Escape return to the list. Choose Edit… under the provider to find Pr
 settings, Integrations, Profile options, running sandboxes and Chat Backups. Profile
 options includes prices, Git preinstallation and sample controls. Keeping those controls
 on the provider page leaves the everyday profile editor as compact as the Swift one.
+
+Editing one provider shows just its running machines. Account backups remain available
+from every provider, and each restore choice names its provider and price. Settings search
+includes profiles that lost their provider.
+
+Orchard accepts made-up values in the masked GitHub and MCP fields. Only the fact that a
+value was added survives submission. Editing the server address or OAuth client clears the
+old sign-in. Duplicate labels require Edit Plugin so adding a connection cannot silently
+replace another account.
 
 While a provider or profile is in use, the page names each workspace and offers Archive.
 Swift can archive several workspaces as part of deleting a provider. Orchard asks separately

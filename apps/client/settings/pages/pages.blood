@@ -95,6 +95,7 @@ pub fn all(known: Known) -> Vec<client.settings.places.Place> {
             out.push(place.clone())
             if place is .Projects { known.projects.add_places(mut out) }
             if place is .Sandboxes {
+                for f in known.sandboxes.account.other_profiles { out.push(.SandboxProfile(f.id.clone())) }
                 for p in known.sandboxes.account.providers {
                     for f in p.profiles { out.push(.SandboxProfile(f.id.clone())) }
                 }
@@ -123,6 +124,9 @@ pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
             return [.Project(move action)]
         }
         .Sandbox(action) => {
+            if action is .Git | .Secret && std.text.trim(given.text()).is_empty() {
+                return [.Sandbox(.BlankSecret)]
+            }
             if action is .EditField(id, field) { return [.Sandbox(.Commit(id.clone(), field, given.text()))] }
             if action is .RemoveProfile(provider, id) {
                 return [
