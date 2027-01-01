@@ -17,6 +17,7 @@ pub struct Known {
     pub harnesses: view client.harnesses.Harnesses
     pub skills: view Skills
     pub voice: view client.voice.line.Options, pub calling: bool
+    pub updates: Updates
 }
 pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command> }
 
@@ -37,6 +38,7 @@ pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command
     /// The keys of a command, by its id.
     SetKeys(str)
     Harness(client.harnesses.settings.Msg)
+    Updates(UpdateAction)
 }
 @derive(Copy, Eq) pub enum Question { DeleteAppData, ResetAllKeys }
 /// For the window.
@@ -52,11 +54,13 @@ pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command
     /// Of this command, or of all.
     ResetKeys(Option<str>)
     Harness(client.harnesses.Act)
+    Updates(client.updates.Act)
 }
 
 pub fn page(place: client.settings.places.Place, known: Known) -> client.settings.rows.Page<Msg> {
     match place {
-        .General => general(known), .Appearance => appearance(known), .Notifications => notifications(known)
+        .General => general(known), .Updates => updates(known)
+        .Appearance => appearance(known), .Notifications => notifications(known)
         .Voice => if known.preferences.is_on(.Voice) { voice(known) } else { page_of([]) }
         .Projects => projects(known, .List)
         .Project(group) => if known.projects.showing(group) { projects(known, known.projects.screen) }
@@ -154,6 +158,7 @@ pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
             .Press | .Switch(_) | .Choice(_) | .Text(_) => {}
         }
         .Harness(m) => return on_harness(move m, given, mut cmds)
+        .Updates(action) => return on_update(move action, mut cmds)
     }
     []
 }

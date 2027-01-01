@@ -58,8 +58,7 @@ test "what is typed shows its row, and Return gives that the keyboard" {
 }
 test "the arrow keys go from the list to the page and back" {
     let d = open_settings()
-    d.key(.Down)
-    d.key(.Down)
+    for _ in 0..3 { d.key(.Down) }
     d.advance_ms(200)
     assert title(d) == "Appearance"
     d.key(.Right)
@@ -126,6 +125,7 @@ test "plugin credentials never reach the client.sqlite settings store" {
     let d = open_settings()
     provide {
         NoPluginWrites, client.samples.Computer, client.samples.Skills, client.samples.Plugins, client.samples.Harnesses
+        client.samples.Updates, client.samples.SampleTime
     } {
         d.send_msg(.OpenSettings(client.settings.places.Link { place: .Plugins }))
         for _ in 0..3 { for m in move d.page.state.learned() { d.send_msg(m) } }

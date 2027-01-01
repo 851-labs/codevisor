@@ -1,0 +1,110 @@
+/// What can be updated on each machine, and how far an update is.
+namespace client.settings.pages
+
+/// What the updates page shows.
+pub struct Updates { pub overview: view client.updates.Overview, pub clock: view client.local_time.WallClock }
+/// What its buttons do.
+@derive(Eq) pub enum UpdateAction {
+    Run(client.updates.Act)
+    /// Asks first, because the new version changes something that the person should know.
+    Ask { target: client.updates.Target, title: str, warning: str }
+    /// All of what a failed update said.
+    ShowFailure { title: str, machine: str, reason: str }
+    Copy(str)
+}
+
+/// Of a row with one line. Those with a second line under their name are 58 high, as in the Swift app.
+priv const UPDATE_ROW_HEIGHT: f32 = 43.0
+
+fn updates(k: Known) -> client.settings.rows.Page<Msg> {
+    let o = k.updates.overview
+    let sections: Vec<client.settings.rows.Section<Msg>> = [section("", [summary(k.updates)])]
+    if !(o.check is .First) { for m in o.machines { sections.push(machine_section(m, o)) } }
+    client.settings.rows.Page { row_height: .Some(UPDATE_ROW_HEIGHT), ..page_of(move sections) }
+}
+priv fn summary(u: Updates) -> client.settings.rows.Row<Msg> {
+    let o = u.overview
+    let (detail, is_checking) = match o.check {
+        .First => ("Checking every machine’s Codevisor and harnesses.", true)
+        .Done { at_ms } => ("Last checked ${u.clock.time_of_day(at_ms)}", false)
+        .Again { last_ms } => ("Last checked ${u.clock.time_of_day(last_ms)}", true)
+    }
+    let check = client.settings.rows.Button.new("Check Again", Msg.Updates(.Run(.Check)))
+    check.is_enabled = !is_checking && !o.is_busy()
+    let buttons: Vec<client.settings.rows.Button<Msg>> = [move check]
+    if !(o.check is .First) && o.count() > 0 {
+        buttons.push(client.settings.rows.Button {
+            kind: .Primary, is_enabled: !o.is_busy()
+            ..client.settings.rows.Button.new("Update All", Msg.Updates(.Run(.UpdateAll)))
+        })
+    }
+    let status: client.settings.rows.Status = if is_checking {
+        .Progress { words: "Checking for updates", share: .None }
+    } else if o.all is .Running { .Progress { words: "Updating", share: .None } } else { .Quiet }
+    row("updates", o.title(), .Buttons { status, buttons: move buttons }).about(detail)
+        .found_by("version upgrade new release latest check")
+}
+priv fn machine_section(
+    m: client.updates.OnMachine, o: client.updates.Overview
+) -> client.settings.rows.Section<Msg> {
+    let rows: Vec<client.settings.rows.Row<Msg>> = []
+    for c in m.each() { if !(c.state is .Current) { rows.push(component_row(c, m, o)) } }
+    if rows.is_empty() { rows.push(.sentence("current ${m.id.text}", "Everything is up to date.")) }
+    section(m.name, move rows)
+}
+priv fn component_row(
+    c: client.updates.Component, m: client.updates.OnMachine, o: client.updates.Overview
+) -> client.settings.rows.Row<Msg> {
+    let target = client.updates.Target { machine: m.id.clone(), subject: c.subject.clone() }
+    let (id, symbol): (str, kit.Symbol) = match c.subject {
+        .Codevisor => ("codevisor ${m.id.text}", client.icons.app_symbol())
+        .Harness(id) => ("$id ${m.id.text}", client.icons.for_harness(id))
+    }
+    let status: client.settings.rows.Status = .Quiet
+    let buttons: Vec<client.settings.rows.Button<Msg>> = []
+    match c.state {
+        .Current | .Unchecked { .. } => {}
+        .Available { version } => {
+            let update = client.settings.rows.Button.new("Update", Msg.Updates(if c.warning.is_empty() {
+                .Run(.Update(target))
+            } else { .Ask { target, title: "Update ${c.name} to $version?", warning: c.warning.clone() } }))
+            update.is_enabled = !(o.all is .Running)
+            buttons.push(move update)
+        }
+        .Working(work) => {
+            status = .Progress { words: work.words.clone(), share: work.share }
+            if work.can_cancel { buttons.push(.new("Cancel", Msg.Updates(.Run(.Cancel(target))))) }
+        }
+        .Failed { reason } => {
+            buttons.push(.new("Details…", Msg.Updates(.ShowFailure {
+                title: "${c.name} couldn’t update", machine: m.name.clone(), reason: reason.clone()
+            })))
+            let again = client.settings.rows.Button.new("Try Again", Msg.Updates(.Run(.Update(target))))
+            again.is_enabled = !(o.all is .Running)
+            buttons.push(move again)
+        }
+    }
+    let out = row(id, c.name, .Buttons { status, buttons: move buttons }).with_symbol(move symbol)
+        .found_by("update version ${m.name}")
+    if c.state is .Failed { .. } { out.about_problem(c.detail()) } else { out.about(c.detail()) }
+}
+
+fn on_update(move action: UpdateAction, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
+    match move action {
+        .Run(act) => return [.Updates(act)]
+        .Ask { target, title, warning } => {
+            let alert = ui.Alert.new<Msg>(title, warning)
+            alert.button("Update", .Normal, .Updates(.Run(.Update(target))))
+            alert.cancel("Cancel")
+            cmds.alert(move alert)
+        }
+        .ShowFailure { title, machine, reason } => {
+            let alert = ui.Alert.new<Msg>(title, "$machine\n\n$reason")
+            alert.button("Copy", .Normal, .Updates(.Copy(reason)))
+            alert.cancel("Done")
+            cmds.alert(move alert)
+        }
+        .Copy(text) => cmds.copy_text(text)
+    }
+    []
+}

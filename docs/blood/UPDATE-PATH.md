@@ -116,19 +116,21 @@ It must not ask for permissions that were already given, show the welcome screen
 
 While the way back is open: no server migrations, no new formats, no removed files.
 
+**The notice “App Background Activity”** doesn't come from the update. macOS shows it once, when an app registers its server agent for the first time, and keeps “notified” with the identity of the app. The Blood version has the same identity and the same agent, so macOS finds the old entry. The notice in the first pictures of the rehearsal was from the Swift app, and stood there because nobody had closed it. Once it was closed, it came back neither with the Swift app nor after the update.
+
 ### What the client doesn't do yet
 
 The rehearsal shows that these things survive, because nothing touches them. The client has to read them before people can cross:
 
-| Missing                                                                                                                                          | Step | Who builds it, in [the areas](features/README.md) |
-| ------------------------------------------------------------------------------------------------------------------------------------------------ | ---- | ------------------------------------------------- |
-| Taking the last Swift version first when its mark is missing                                                                                     | 3    | Updates                                           |
-| The rest of the settings. Notifications, sidebar, inspector and the last workspace come across already                                           | 5    | Settings                                          |
-| Sign-in and this device's key out of the Keychain                                                                                                | 5    | Cloud account                                     |
-| Starting in the menu bar. The setting comes across already                                                                                       | 6    | Menu bar, Dock and app lifetime                   |
-| Window place, the open tabs and message drafts. Splits come across already. Readers for window place and drafts exist, but nothing uses them yet | 6    | Layout, composer, window                          |
-| Checking for updates with the Blood updater, "Go back to the previous version", and step 10                                                      | 10   | Updates                                           |
-| Ending without a question when macOS or the guard asks, as today's app does                                                                      | -    | Menu bar, Dock and app lifetime                   |
+| Missing                                                                                 | Where it stands                                                                                                         | Step | Who builds it, in [the areas](features/README.md) |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---- | ------------------------------------------------- |
+| Taking the last Swift version first when its mark is missing                            | Not built                                                                                                               | 3    | Updates                                           |
+| The update channel, how long archived chats are kept, and “Connect over LAN”            | The other settings come across, each from the place where today's app has it. The client opens the same `client.sqlite` | 5    | Settings, Updates (channel)                       |
+| Sign-in, this device's key and the list of machines                                     | Nothing on main. They come with the cloud account, and need nothing new from the last Swift version                     | 5    | Cloud account                                     |
+| The open tabs                                                                           | Splits come across. Taking over the tabs is next, now that the client writes the same storage                           | 6    | Layout                                            |
+| Starting in the menu bar, the window's place, and drafts                                | On main, tried in tests. Not yet tried with the installed app                                                           | 6    | Menu bar, Dock and app lifetime, window, composer |
+| Updating the app with the Blood updater, “Go back to the previous version”, and step 10 | The page for the servers and harnesses of all machines is on main                                                       | 10   | Updates                                           |
+| Ending without a question when macOS or the guard asks                                  | On main: only the Quit command asks. Not yet tried with the installed app                                               | -    | Menu bar, Dock and app lifetime                   |
 
 ## The way back
 

@@ -1,0 +1,138 @@
+/// A machine as far as its updates are known, and what its rows say of that.
+namespace client.updates.live
+
+struct Host {
+    machine: client.workspaces.Machine
+    look: Looking = .Rest
+    info: Option<api.UpdateInfo> = .None
+    /// Why its version couldn't be read when that was asked for last, or empty.
+    trouble: str = ""
+    server: Server = .Rest
+    harnesses: Vec<api.Harness> = []
+    run: Option<api.UpdateRunState> = .None
+    pause: Pause = .OfAll
+    /// The harnesses that somebody began to update here, until the machine reports it.
+    begun: Vec<(str, Begun)> = []
+    /// Failures from before the person looked again.
+    dismissed: Vec<(str, api.HarnessLifecycleState)> = []
+}
+/// Whether somebody is asking the machine right now.
+enum Looking {
+    Rest, Running
+    /// Something changed since it was asked, so it is asked once more.
+    Outdated
+}
+@derive(Eq) enum Server { Rest, Updating(client.updates.Work), Failed(str) }
+enum Begun { Waiting, Refused(str) }
+/// Chats that wait only for a harness can go on with the version that they have.
+enum Pause { OfAll, OfHarnesses }
+
+fn Host.is_online(h: Host) -> bool { h.machine.reach is .Online | .CatchingUp }
+priv fn Host.begun_with(h: Host, harness: str) -> Option<view Begun> {
+    let i = h.begun.find_index({ one => one.0 == harness }) ?? return .None
+    .Some(h.begun[i].1)
+}
+fn Host.begin(mut h: Host, harness: str, move how: Option<Begun>) {
+    h.begun.retain { one => one.0 != harness }
+    if move how is .Some(b) { h.begun.push((harness.clone(), move b)) }
+}
+/// The person looks again, so what failed is offered again.
+fn Host.dismiss_failures(mut h: Host) {
+    if h.server is .Failed(_) { h.server = .Rest }
+    h.begun.retain { one => one.1 is .Waiting }
+    h.dismissed = []
+    for one in h.harnesses {
+        if one.lifecycle is .Some(l) && l.phase is .Failed { h.dismissed.push((one.id.clone(), l.clone())) }
+    }
+}
+
+fn Host.overview(h: Host) -> client.updates.OnMachine {
+    let harnesses: Vec<client.updates.Component> = []
+    for one in h.harnesses { if h.harness(one) is .Some(c) { harnesses.push(move c) } }
+    client.updates.OnMachine {
+        id: h.machine.id.clone(), name: h.machine.name.clone(), codevisor: h.codevisor(), harnesses
+    }
+}
+priv fn Host.codevisor(h: Host) -> Option<client.updates.Component> {
+    let state: client.updates.State = match h.server {
+        .Updating(work) => .Working(work.clone())
+        .Failed(reason) => .Failed { reason: reason.clone() }
+        .Rest => if !h.trouble.is_empty() { .Unchecked { reason: h.trouble.clone() } }
+            else if h.info is .Some(info) && info.update_available {
+                .Available { version: info.latest_version.clone() }
+            }
+            else { .Current }
+    }
+    if h.info is .None && state is .Current { return .None }
+    let installed = if h.info is .Some(info) { installed_version(info) } else { "" }
+    .Some(client.updates.Component { subject: .Codevisor, name: "Codevisor", installed, state })
+}
+/// Nothing for one that is current, as there are many.
+priv fn Host.harness(h: Host, one: api.Harness) -> Option<client.updates.Component> {
+    let is_wanted = one.desired_enabled ?? one.enabled
+    let info = if one.update_info is .Some(i) { i.clone() } else { api.HarnessUpdateInfo { update_available: false } }
+    let under_way = h.work_on(one)
+    if under_way is .None && !(info.update_available && is_wanted) { return .None }
+    let offer = client.updates.State.Available { version: info.latest_version ?? "" }
+    let state: client.updates.State = match h.begun_with(one.id) {
+        .Some(.Refused(reason)) => .Failed { reason: reason.clone() }
+        .Some(.Waiting) => .Working(under_way ?? work("Updating…"))
+        .None => if move under_way is .Some(w) { .Working(move w) }
+            else if h.failure_of(one) is .Some(reason) { .Failed { reason } }
+            else { move offer }
+    }
+    .Some(client.updates.Component {
+        subject: .Harness(one.id.clone()), name: one.name.clone(), installed: info.installed_version ?? ""
+        warning: info.notes ?? "", state
+    })
+}
+priv fn Host.failure_of(h: Host, one: api.Harness) -> Option<str> {
+    let .Some(l) = one.lifecycle else { return .None }
+    if !(l.phase is .Failed) || h.dismissed.any({ d => d.0 == one.id && d.1 == l }) { return .None }
+    .Some((l.error ?? "The update failed.").clone())
+}
+/// What the machine does with it now. An update of several goes through them one after another.
+priv fn Host.work_on(h: Host, one: api.Harness) -> Option<client.updates.Work> {
+    let is_changing = one.lifecycle is .Some(l) && l.phase is .Installing | .Updating
+    if h.run is .Some(run) && run.harness_ids.any({ id => id == one.id }) {
+        match run.state {
+            .Pausing => return .Some(client.updates.Work {
+                can_cancel: h.pause is .OfHarnesses, ..work(pausing_words(run.pausing))
+            })
+            .Updating => if is_changing && run.current_harness_id != .Some(one.id.clone()) {
+                return .Some(work("Waiting to update…"))
+            }
+            .Continuing => return .Some(work("Continuing chats…"))
+            .Idle | .Restarting | .Holding | .Unrecognized(_) => {}
+        }
+    }
+    if !is_changing { return .None }
+    let target: Option<str> = if one.lifecycle is .Some(l) { l.target_version.clone() } else { .None }
+    .Some(work(if target is .Some(version) { "Updating to $version…" } else { "Updating…" }))
+}
+priv fn pausing_words(chats: i64) -> str {
+    match chats { 0 => "Pausing chats…", 1 => "Pausing 1 chat…", n => "Pausing $n chats…" }
+}
+fn Host.is_running(h: Host) -> bool {
+    let run = h.run ?? return false
+    match run.state {
+        .Idle | .Holding | .Unrecognized(_) => false
+        .Pausing | .Updating | .Restarting | .Continuing => true
+    }
+}
+
+/// Everything that Update All does on one machine.
+struct Plan { machine: client.workspaces.MachineId, harnesses: Vec<str>, server: ServerPart }
+enum ServerPart { Stays, Updates }
+/// Nothing if all of it is current. What a person has to know something about stays out.
+fn Host.plan(h: Host) -> Option<Plan> {
+    if !h.is_online() { return .None }
+    let harnesses: Vec<str> = []
+    let server: ServerPart = .Stays
+    for c in h.overview().each() {
+        if c.is_working() || !c.is_behind() || !c.warning.is_empty() { continue }
+        match c.subject { .Codevisor => server = .Updates, .Harness(id) => harnesses.push(id.clone()) }
+    }
+    if harnesses.is_empty() && server is .Stays { return .None }
+    .Some(Plan { machine: h.machine.id.clone(), harnesses, server })
+}

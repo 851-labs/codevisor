@@ -1,0 +1,2 @@
+/// Words: what is newer for Codevisor and the harnesses on each machine, and how far an update is.
+Package { name: "client.updates", caps: [], deps: [Dep { name: "client.workspaces" }, Dep { name: "client.local_time" }] }

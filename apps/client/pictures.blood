@@ -9,7 +9,7 @@ namespace client
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered, Feed
     Photos, URLs, Activity, Harness, Machine, Files, Editor, Review
-    Settings, ProjectSettings, Appearance, Notifications, Shortcuts, Plugins
+    Settings, Updates, UpdatesUnderWay, ProjectSettings, Appearance, Notifications, Shortcuts, Plugins
     SandboxSettings, SandboxProfile, SandboxInUse, SandboxEmpty, SandboxEdit, SandboxNew, SandboxVendor
     Skills, Developer
     SettingsSearch, NarrowSettings
@@ -36,6 +36,7 @@ priv fn Picture.name(p: Picture) -> str {
         .Harness => "inspector-harness", .Machine => "inspector-machine"
         .Editor => "editor", .Files => "files", .Review => "review"
         .ProjectSettings => "settings-projects"
+        .Updates => "settings-updates", .UpdatesUnderWay => "settings-updates-under-way"
         .SandboxSettings => "settings-sandboxes"
         .SandboxEmpty => "settings-sandboxes-empty"
         .SandboxNew => "settings-sandbox-new"
@@ -116,6 +117,11 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Appearance => [settings_page(.Appearance)], .Notifications => [settings_page(.Notifications)]
         .Shortcuts => [settings_page(.Shortcuts)], .Plugins => [settings_page(.Plugins)]
         .ProjectSettings => [settings_page(.Projects)]
+        .Updates => [settings_page(.Updates)]
+        .UpdatesUnderWay => [
+            .Learned(.Preference(.Changed(.UpdateChannel, .Text(samples.STILL_CHANNEL.clone()))))
+            settings_page(.Updates)
+        ]
         .SandboxSettings => [settings_page(.Sandboxes)]
         .SandboxEmpty | .SandboxEdit => {
             let id = core.RequestId.new(1)

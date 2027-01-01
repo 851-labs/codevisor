@@ -211,7 +211,7 @@ test "on every system a key does one thing in each place, and leaves alone what 
                 let name = "$style $place $c"
                 let label = keymap.label_in(c.id(), now)
                 // Only in the menus and the palette.
-                if c is .NewBot | .NewProject | .SplitLeft | .SplitUp | .ShowWindow | .Shortcuts {
+                if c is .NewBot | .NewProject | .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts {
                     assert label.is_empty()
                     continue
                 }

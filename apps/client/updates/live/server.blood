@@ -1,0 +1,155 @@
+/// How the update of a server goes, as it looks from here. It ends and starts again on the way, so nobody can just wait
+/// for an answer. Each look takes what it reports, how its data is, and which build answers.
+namespace client.updates.live
+
+/// So long nothing new may happen before the update counts as failed.
+priv const PATIENCE_MS: u64 = 3 * 60_000
+/// A report that says the same again counts for so long, and the change of its data for so long.
+priv const MAX_REPORTING_MS: u64 = 18 * 60_000
+priv const MAX_MIGRATING_MS: u64 = 10 * 60_000
+
+/// What an update leads to. The build decides, if it is known.
+@derive(Eq) struct Goal { version: str, build: Option<i64> = .None }
+/// How the server was before.
+struct Before {
+    version: str = "", build: Option<i64> = .None, boot_id: str = ""
+    /// When the last update failed, if one did. That report isn't about this one.
+    failed_at: str = ""
+}
+struct Look { now_ms: u64, update: Option<api.UpdateInfo>, health: Option<api.HealthResponse> }
+@derive(Eq, Show) enum End { Updated, Failed(str) }
+
+struct Following {
+    before: Before
+    goal: Goal
+    work: client.updates.Work
+    began_ms: u64
+    deadline_ms: u64
+    migration: Migration = .NotSeen
+}
+enum Migration { NotSeen, Since(u64) }
+
+fn Following.new(move before: Before, move goal: Goal, now_ms: u64) -> Following {
+    Following { before, goal, work: work("Updating…"), began_ms: now_ms, deadline_ms: now_ms + PATIENCE_MS }
+}
+fn work(words: str) -> client.updates.Work { client.updates.Work { words: words.clone() } }
+
+/// Takes in how it looks now. Says so when it is over.
+fn Following.take(mut f: Following, look: Look) -> Option<End> {
+    if look.update is .Some(info) && info.last_apply is .Some(report) && f.is_about_this(report) {
+        match report.state {
+            .Failed => if (report.target_version ?? f.goal.version.clone()) == f.goal.version {
+                return .Some(.Failed(reason_of(report)))
+            }
+            .Draining => {
+                f.show(words_or(report.message, "Pausing chats for the update…"), .None, look.now_ms)
+                f.keep_waiting(look.now_ms, f.began_ms + MAX_REPORTING_MS)
+                return f.give_up(look)
+            }
+            .Installing => {
+                // A newer build can come out while the machine downloads.
+                if report.target_build_number is .Some(build) { f.goal.build = .Some(build) }
+                f.show(words_or(report.message, "Installing…"), share_of(report.progress), look.now_ms)
+                f.keep_waiting(look.now_ms, f.began_ms + MAX_REPORTING_MS)
+            }
+            .Unrecognized(_) => {}
+        }
+    }
+    let .Some(health) = look.health else {
+        f.show("Restarting…", .None, look.now_ms)
+        return f.give_up(look)
+    }
+    match health.database {
+        .Failed => .Some(.Failed(problem_of(health)))
+        .Migrating => {
+            let since = match f.migration { .NotSeen => look.now_ms, .Since(at) => at }
+            f.migration = .Since(since)
+            let (words, share) = migration_words(health)
+            f.show(words, share, look.now_ms)
+            f.keep_waiting(look.now_ms, since + MAX_MIGRATING_MS)
+            f.give_up(look)
+        }
+        .Ready | .Unrecognized(_) => if f.has_arrived(look, health) { .Some(.Updated) } else { f.give_up(look) }
+    }
+}
+/// One that drains is always about the update under way.
+priv fn Following.is_about_this(f: Following, report: api.UpdateApplyState) -> bool {
+    report.state is .Draining || report.at != f.before.failed_at
+}
+/// Something new is a sign of life.
+priv fn Following.show(mut f: Following, words: str, share: Option<f32>, now_ms: u64) {
+    let next = client.updates.Work { words: words.clone(), share }
+    if next == f.work { return }
+    f.work = move next
+    f.deadline_ms = std.num.max(f.deadline_ms, now_ms + PATIENCE_MS)
+}
+priv fn Following.keep_waiting(mut f: Following, now_ms: u64, until_ms: u64) {
+    if now_ms < until_ms { f.deadline_ms = std.num.max(f.deadline_ms, now_ms + PATIENCE_MS) }
+}
+
+priv fn Following.has_arrived(f: Following, look: Look, health: api.HealthResponse) -> bool {
+    if f.goal.build is .Some(goal) && health.build_number is .Some(build) { return build >= goal }
+    if !f.goal.version.is_empty() && health.version == f.goal.version { return true }
+    f.has_restarted(health) && look.update is .Some(info) && !info.update_available
+}
+priv fn Following.has_restarted(f: Following, health: api.HealthResponse) -> bool {
+    let has_booted = health.boot_id is .Some(id) && !f.before.boot_id.is_empty() && id != f.before.boot_id
+    let is_newer = health.build_number is .Some(now) && f.before.build is .Some(old) && now > old
+    has_booted || is_newer || (!f.before.version.is_empty() && health.version != f.before.version)
+}
+/// Nothing, as long as there is time.
+priv fn Following.give_up(f: Following, look: Look) -> Option<End> {
+    if look.now_ms < f.deadline_ms { return .None }
+    let .Some(health) = look.health else {
+        return .Some(.Failed("The server did not come back after updating. Check it on the machine directly."))
+    }
+    if look.update is .Some(info) && !info.update_available { return .Some(.Updated) }
+    if !f.has_restarted(health) {
+        return .Some(.Failed(
+            "The server is still running the previous version and never restarted. Check it on the machine directly."
+        ))
+    }
+    let (now, latest) = match look.update {
+        .Some(info) => (installed_version(info), info.latest_version.clone())
+        .None => (health.version.clone(), "a newer release")
+    }
+    .Some(.Failed("The server restarted into $now, but $latest is still available. Try updating again."))
+}
+
+/// An Alpha has the version of the next release, so its build tells them apart.
+fn installed_version(info: api.UpdateInfo) -> str {
+    let is_plain = info.channel == "alpha" && !std.text.contains(info.current_version, "-")
+    if is_plain && info.current_build_number is .Some(build) { return "${info.current_version}-alpha.$build" }
+    info.current_version.clone()
+}
+fn reason_of(report: api.UpdateApplyState) -> str {
+    words_or(report.message, "The machine reported a failed install without a reason. Check its update logs.")
+}
+priv fn problem_of(health: api.HealthResponse) -> str {
+    let error: Option<str> = if health.migration is .Some(m) { m.error.clone() } else { .None }
+    words_or(error, "The server couldn’t finish updating its data.")
+}
+priv fn migration_words(health: api.HealthResponse) -> (str, Option<f32>) {
+    let .Some(m) = health.migration else { return ("Updating server data…", .None) }
+    let share: Option<f32> = if m.total > 0 { .Some(m.completed.to_f32() / m.total.to_f32()) } else { .None }
+    (words_or(.Some(m.name.clone()), "Updating server data…"), share)
+}
+priv fn share_of(progress: Option<f64>) -> Option<f32> {
+    let .Some(part) = progress else { return .None }
+    if part >= 0.0 && part <= 1.0 { .Some(part.to_f32()) } else { .None }
+}
+priv fn words_or(text: Option<str>, otherwise: str) -> str {
+    if text is .Some(t) && !std.text.trim(t).is_empty() { std.text.trim(t) } else { otherwise.clone() }
+}
+/// The update that a server is at, if it is at one.
+fn active_goal(info: api.UpdateInfo) -> Option<Goal> {
+    let report = info.last_apply?
+    match report.state {
+        .Draining | .Installing => {}
+        .Failed | .Unrecognized(_) => return .None
+    }
+    .Some(Goal {
+        version: (report.target_version ?? info.latest_version).clone()
+        build: if report.target_build_number is .Some(build) { .Some(build) } else { info.latest_build_number }
+    })
+}

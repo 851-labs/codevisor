@@ -49,11 +49,15 @@ pub fn WallClock.age_changes_in_ms(c: WallClock, at_ms: i64) -> i64 {
 /// "January 5, 2026 at 3:07 PM"
 pub fn WallClock.written(c: WallClock, at_ms: i64) -> str {
     let t = c.at(at_ms)
+    "${std.time.month_long(t.date.month)} ${t.date.day.to_u64()}, ${t.date.year} at ${c.time_of_day(at_ms)}"
+}
+/// "15:07" or "3:07 PM"
+pub fn WallClock.time_of_day(c: WallClock, at_ms: i64) -> str {
+    let t = c.at(at_ms)
     let (hour, minute) = (t.time.hour.to_u64(), t.time.minute.to_u64())
     let two = if minute < 10 { "0$minute" } else { "$minute" }
     let half = if hour < 12 { "AM" } else { "PM" }
-    let time = if c.is_24h { "$hour:$two" } else { "${(hour + 11) % 12 + 1}:$two $half" }
-    "${std.time.month_long(t.date.month)} ${t.date.day.to_u64()}, ${t.date.year} at $time"
+    if c.is_24h { "$hour:$two" } else { "${(hour + 11) % 12 + 1}:$two $half" }
 }
 
 test "a post says how long ago it was written, and after a week the day" {

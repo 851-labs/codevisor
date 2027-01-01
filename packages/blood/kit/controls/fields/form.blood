@@ -73,11 +73,20 @@ priv fn close_group<Msg>(mut v: ui.View<Msg>, move g: OpenGroup, footer: str, p:
     v.end(move outer)
 }
 
+/// What the words of a row say, which decides their color.
+@derive(Copy, Eq, Show) pub enum FormRowTone {
+    Usual
+    /// The title is a sentence and no name, such as that there is nothing to do: grey.
+    Sentence
+    /// The detail says what went wrong: red.
+    Problem
+}
 /// A setting's name with what stands at the trailing edge.
 pub struct FormRow {
     pub title: str
     /// Smaller, under the title.
     pub detail: str = ""
+    pub tone: FormRowTone = .Usual
     /// Before the title. In a group either all rows have one or none.
     pub symbol: Symbol = .None
     /// All but the first draw a line above.
@@ -126,11 +135,13 @@ pub fn form_row<Msg>(
     let words = v.open_col(
         "words", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { pad: ui.Insets.xy(0.0, around) }) }
     )
-    v.text_box("title", r.title, .Fill, .Hug, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
+    let title_ink = if r.tone is .Sentence { p.secondary } else { p.label }
+    v.text_box("title", r.title, .Fill, .Hug, v.style(ui.Style { font: p.font(.Body), color: .Some(title_ink) }))
     glide_height(mut v, "about", r.detail.hash(), r.w, false, p) { mut v =>
         if !r.detail.is_empty() {
             let pad = ui.Insets { top: SPACE_XXS }
-            let ink = ui.Style { font: p.font(.Subheadline), color: .Some(p.secondary), pad }
+            let color = if r.tone is .Problem { p.red } else { p.secondary }
+            let ink = ui.Style { font: p.font(.Subheadline), color: .Some(color), pad }
             v.text_box("detail", r.detail, .Fill, .Hug, v.style(ink))
             let spoken = spoken_shortcuts(r.detail)
             if spoken != r.detail { v.describe_name(spoken) }

@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "client.local_time" }
         Dep { name: "client.harnesses" }
+        Dep { name: "client.updates" }
         Dep { name: "client.launch" }
         Dep { name: "client.control" }
         Dep { name: "client.computer" }

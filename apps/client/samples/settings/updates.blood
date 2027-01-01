@@ -1,0 +1,120 @@
+/// Updates on the made-up machines. Each runs in a few moments and then is there.
+namespace client.samples
+
+pub const SAMPLE_CHECK_MS: i64 = SAMPLE_NOW_MS
+priv fn newer(subject: client.updates.Subject, name: str, installed: str, version: str) -> client.updates.Component {
+    client.updates.Component {
+        subject: subject.clone(), name: name.clone(), installed: installed.clone()
+        state: .Available { version: version.clone() }
+    }
+}
+/// What the Swift app shows on the same machines.
+pub fn updates() -> client.updates.Overview {
+    let app = newer(.Codevisor, "Codevisor", "0.1.107", "0.1.108")
+    let codex = newer(.Harness("codex"), "Codex", "0.40.0", "0.41.0")
+    let claude = newer(.Harness("claude-code"), "Claude Code", "2.1.4", "2.1.6")
+    let opencode = newer(.Harness("opencode"), "OpenCode", "2.0.23", "2.0.24")
+    client.updates.Overview {
+        check: .Done { at_ms: SAMPLE_CHECK_MS }
+        machines: [
+            on("laptop", "This Mac", app, [claude, codex.clone()]), on("studio", "Mac Studio", app, [codex])
+            on("vps", "VPS", app, [opencode])
+        ]
+    }
+}
+priv fn on(
+    id: str, name: str, app: client.updates.Component, move harnesses: Vec<client.updates.Component>
+) -> client.updates.OnMachine {
+    client.updates.OnMachine {
+        id: client.workspaces.MachineId { text: id.clone() }, name: name.clone()
+        codevisor: .Some(app.clone()), harnesses
+    }
+}
+/// Every other state that a row can have.
+pub fn updates_under_way() -> client.updates.Overview {
+    let o = updates()
+    o.check = .Again { last_ms: SAMPLE_CHECK_MS }
+    let work = client.updates.Work { words: "Downloading…", share: .Some(0.45) }
+    o.machines[0].codevisor = .Some(newer(.Codevisor, "Codevisor", "0.1.107", "0.1.108"))
+    o.machines[0].harnesses[0].state = .Working(client.updates.Work { words: "Pausing 2 chats…", can_cancel: true })
+    o.machines[0].harnesses[1].state = .Working(client.updates.Work { words: "Waiting to update…" })
+    o.machines[1].codevisor = .Some(client.updates.Component {
+        state: .Working(move work), ..newer(.Codevisor, "Codevisor", "0.1.107", "")
+    })
+    o.machines[1].harnesses[0].state = .Failed {
+        reason: "No space left on the disk\nnpm ERR! code ENOSPC\nnpm ERR! syscall write"
+    }
+    o.machines[2].codevisor = .None
+    o.machines[2].harnesses = []
+    o
+}
+
+/// A made-up channel. Whoever follows it sees updates under way that stay as they are, for a picture.
+pub const STILL_CHANNEL: str = "still"
+priv const STEPS: u64 = 60
+priv enum Course { Rest, Running { step: u64 }, Still }
+priv struct UpdateWorld { overview: client.updates.Overview, told: bool = false, course: Course = .Rest }
+priv fn UpdateWorld.each(mut w: UpdateWorld, change: (client.updates.Target, mut client.updates.Component) -> ()) {
+    for m in mut w.overview.machines {
+        if m.codevisor is .Some(c) {
+            let next = c.clone()
+            change(client.updates.Target { machine: m.id.clone(), subject: .Codevisor }, mut next)
+            m.codevisor = .Some(move next)
+        }
+        for c in mut m.harnesses {
+            change(client.updates.Target { machine: m.id.clone(), subject: c.subject.clone() }, mut c)
+        }
+    }
+    w.told = false
+}
+/// The next moment of what is under way. All that runs at once ends at once.
+priv fn UpdateWorld.go_on(mut w: UpdateWorld) {
+    let step: u64 = match w.course {
+        .Still => return
+        .Rest => 0
+        .Running { step } => step + 1
+    }
+    if !w.overview.is_busy() { return }
+    w.course = .Running { step }
+    let (is_done, share) = (step >= STEPS, step.to_f32() / STEPS.to_f32())
+    w.each { _, mut c =>
+        if !c.is_working() { return }
+        c.state = if is_done { .Current } else {
+            .Working(client.updates.Work { words: "Installing…", share: .Some(share) })
+        }
+    }
+    if is_done { w.overview.all = .Idle; w.course = .Rest }
+}
+pub layer Updates: client.updates.Updates {
+    let world: std.sync.Mutex<UpdateWorld> = std.sync.Mutex.new(UpdateWorld { overview: updates() })
+    fn follow(_machines: Vec<client.workspaces.Machine>, channel: str) {
+        world.with { mut w =>
+            w = if channel == STILL_CHANNEL { UpdateWorld { overview: updates_under_way(), course: .Still } }
+                else { UpdateWorld { overview: updates() } }
+        }
+    }
+    fn look_at(_machine: client.workspaces.MachineId) {}
+    fn run(act: client.updates.Act) {
+        world.with { mut w => match act {
+            .Check => w.told = false
+            .Update(target) => w.each { at, mut c => if at == target { begin(mut c) } }
+            .Cancel(target) => w.each { at, mut c => if at == target { c.state = .Available { version: "2.1.6" } } }
+            .UpdateAll => {
+                w.overview.all = .Running
+                w.each { _, mut c => if c.is_offered() { begin(mut c) } }
+            }
+        } }
+    }
+    fn take_overview() -> Option<client.updates.Overview> {
+        world.with { mut w =>
+            w.go_on()
+            if w.told { return .None }
+            w.told = true
+            .Some(w.overview.clone())
+        }
+    }
+}
+priv fn begin(mut c: client.updates.Component) {
+    if c.state is .Available { version, .. } { c.installed = version.clone() }
+    c.state = .Working(client.updates.Work { words: "Updating…" })
+}

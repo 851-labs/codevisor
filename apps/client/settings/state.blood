@@ -39,6 +39,8 @@ pub struct State {
     priv offset: f32 = 0.0
     priv tooltips: kit.TooltipState
     priv ids: Ids = Ids {}
+    /// So many updates are offered, for the list.
+    priv update_count: u64 = 0
     /// The search gets the keyboard once it is on screen.
     priv awaits_search: bool = false
 }
@@ -73,6 +75,7 @@ pub fn State.refresh(mut s: State, known: pages.Known, now: u64) {
     s.page = pages.page(s.place, known)
     s.update_sandbox(known.sandboxes)
     s.update_skill(known.skills)
+    s.update_count = known.updates.overview.count()
     if s.place is .Plugins {
         for key in s.form.entered() {
             if !known.plugins.keeps_field(key) { s.form.forget(key) }
@@ -105,8 +108,10 @@ fn State.apply_list(mut s: State, known: pages.Known, now: u64) {
                 for place in group {
                     if place is .Voice && !known.preferences.is_on(.Voice) { continue }
                     let icon = client.icons.for_place(place).symbol()
+                    let count: u64 = if place is .Updates { s.update_count } else { 0 }
                     rows.push(kit.navigation.Item {
-                        parent: heading.clone(), ..kit.navigation.Item.new(place.id(), place.title(), icon)
+                        parent: heading.clone(), detail: if count > 0 { "$count" } else { "" }
+                        ..kit.navigation.Item.new(place.id(), place.title(), icon)
                     })
                 }
             }

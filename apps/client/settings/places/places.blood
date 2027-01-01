@@ -2,7 +2,7 @@
 namespace client.settings.places
 
 @derive(Eq, Show) pub enum Place {
-    General, Appearance, Notifications, Shortcuts, Voice, Developer
+    General, Updates, Appearance, Notifications, Shortcuts, Voice, Developer
     Harnesses, Plugins, Skills, Projects, Sandboxes
     /// One of them, by its id.
     Harness(str), SandboxProfile(str), Project(str)
@@ -10,7 +10,7 @@ namespace client.settings.places
 /// The pages of the list, in its order. A group without a title is the first.
 pub fn groups() -> Vec<(str, Vec<Place>)> {
     [
-        ("", [.General, .Appearance, .Notifications, .Shortcuts, .Voice, .Developer])
+        ("", [.General, .Updates, .Appearance, .Notifications, .Shortcuts, .Voice, .Developer])
         ("Agents", [.Harnesses, .Plugins, .Skills, .Projects, .Sandboxes])
     ]
 }
@@ -26,8 +26,8 @@ pub fn Place.parent(p: Place) -> Option<Place> {
         .Project(_) => .Some(.Projects)
         .SandboxProfile(_) => .Some(.Sandboxes)
         .Harness(_) => .Some(.Harnesses)
-        .General | .Appearance | .Notifications | .Shortcuts | .Voice | .Developer | .Harnesses | .Plugins | .Skills
-        | .Projects | .Sandboxes => .None
+        .General | .Updates | .Appearance | .Notifications | .Shortcuts | .Voice | .Developer | .Harnesses | .Plugins
+        | .Skills | .Projects | .Sandboxes => .None
     }
 }
 /// The row of its parent that leads to it.
@@ -35,8 +35,8 @@ pub fn Place.row_in_parent(p: Place) -> str {
     match p {
         .SandboxProfile(id) => "profile-$id"
         .Harness(id) | .Project(id) => id.clone()
-        .General | .Appearance | .Notifications | .Shortcuts | .Voice | .Developer | .Harnesses | .Plugins | .Skills
-        | .Projects | .Sandboxes => ""
+        .General | .Updates | .Appearance | .Notifications | .Shortcuts | .Voice | .Developer | .Harnesses | .Plugins
+        | .Skills | .Projects | .Sandboxes => ""
     }
 }
 /// The one of the list that shows as chosen.
@@ -45,7 +45,7 @@ pub fn Place.in_list(p: Place) -> Place { p.parent() ?? p.clone() }
 /// For one below another page this is what it is before its own name is known.
 pub fn Place.title(p: Place) -> str {
     match p {
-        .General => "General", .Appearance => "Appearance", .Notifications => "Notifications"
+        .General => "General", .Updates => "Updates", .Appearance => "Appearance", .Notifications => "Notifications"
         .Shortcuts => "Shortcuts", .Voice => "Voice", .Developer => "Developer", .Harnesses | .Harness(_) => "Harnesses"
         .Plugins => "Plugins", .Skills => "Skills", .Projects | .Project(_) => "Projects", .Sandboxes => "Sandboxes"
         .SandboxProfile(_) => "Sandbox profile"
@@ -54,7 +54,7 @@ pub fn Place.title(p: Place) -> str {
 /// What a link calls it. It stays when the title changes.
 pub fn Place.id(p: Place) -> str {
     match p {
-        .General => "general", .Appearance => "appearance", .Notifications => "notifications"
+        .General => "general", .Updates => "updates", .Appearance => "appearance", .Notifications => "notifications"
         .Shortcuts => "shortcuts", .Voice => "voice",
         .Developer => "developer", .Harnesses => "harnesses", .Plugins => "plugins"
         .Skills => "skills", .Projects => "projects", .Sandboxes => "sandboxes"
@@ -77,7 +77,7 @@ pub fn Place.from_id(id: str) -> Option<Place> {
 priv fn Place.below(p: Place, item: str) -> Option<Place> {
     match p {
         .Harnesses => .Some(.Harness(item.clone()))
-        .General | .Appearance | .Notifications | .Shortcuts | .Plugins | .Skills | .Project(_)
+        .General | .Updates | .Appearance | .Notifications | .Shortcuts | .Plugins | .Skills | .Project(_)
         | .Voice | .Developer | .Harness(_) | .SandboxProfile(_) => .None
         .Projects => .Some(.Project(item.clone()))
         .Sandboxes => .Some(.SandboxProfile(item.clone()))

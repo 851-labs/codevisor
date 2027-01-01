@@ -1,0 +1,46 @@
+/// The updates page as somebody uses it, on the made-up machines.
+namespace client.window
+
+priv fn open_updates(channel: str) -> kit.testing.TestWindow<Page, Msg> {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Learned(.Preference(.Changed(.UpdateChannel, .Text(channel.clone())))))
+    d.send_msg(.Run("updates"))
+    d
+}
+/// Turns of the made-up world, each of which brings an update further.
+priv fn turns(mut d: kit.testing.TestWindow<Page, Msg>, count: u64) needs { client.updates.Updates } {
+    provide { client.samples.Computer, client.samples.Skills, client.samples.Plugins, client.samples.Harnesses } {
+        provide { client.samples.Preferences, client.samples.SampleTime } {
+            for _ in 0..count { for m in move d.page.state.learned() { d.send_msg(m) } }
+        }
+    }
+    d.advance_ms(300)
+}
+
+test "the command opens the page, and Update All brings everything to its newest version" {
+    let d = open_updates("stable")
+    assert title(d) == "Updates" && d.shows("Checking every machine’s Codevisor and harnesses.")
+    provide { client.samples.Updates } {
+        turns(mut d, 1)
+        assert d.shows("7 updates available") && d.shows("0.1.107 → 0.1.108") && d.shows("Last checked 14:30")
+        d.click("Update All")
+        turns(mut d, 2)
+        assert d.shows("Updating…") && !d.shows("7 updates available")
+        turns(mut d, 70)
+        assert d.shows("Everything is up to date") && !d.shows("Update All") && !d.shows("0.1.107 → 0.1.108")
+    }
+}
+test "a row says how far its update is, offers Cancel only where that works, and says in red what failed" {
+    let d = open_updates(client.samples.STILL_CHANNEL)
+    provide { client.samples.Updates } {
+        turns(mut d, 1)
+        for text in ["Pausing 2 chats…", "Waiting to update…", "Downloading… 45%"] { assert d.shows(text) }
+        assert d.shows("Update failed: No space left on the disk") && !d.shows("npm ERR! code ENOSPC")
+        d.click("Cancel")
+        turns(mut d, 1)
+        assert !d.shows("Pausing 2 chats…") && !d.shows("Cancel") && d.shows("2.1.4 → 2.1.6")
+        d.click("Try Again")
+        turns(mut d, 1)
+        assert d.shows("Updating…") && !d.shows("Update failed: No space left on the disk")
+    }
+}

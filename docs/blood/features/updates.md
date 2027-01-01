@@ -21,6 +21,23 @@ Update All skips major updates carrying notes. Ask separately before installing 
 
 Related Swift tests include [UpdateCenter](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/UpdateCenterTests.swift), [AppUpdateHandoff](../../../packages/swift/CodevisorCoreMac/Tests/CodevisorCoreMacTests/AppUpdateHandoffTests.swift), [AppUpdateModel](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/AppUpdateModelTests.swift).
 
+## Left
+
+The page is there for the servers and harnesses of every machine: look, update one or all, watch, cancel, see what failed. What a worker finds on the machines is in `apps/client/updates`.
+
+- [ ] (L) Update the app itself: choose Update under “This Mac”, see it download and prepare, let it pause and continue my chats, and find Codevisor open again with everything in its place. So far the row of this Mac asks only its server, which then waits for an app that doesn’t answer yet.
+- [ ] (M) Let Update All take the app last, and not at all when a harness before it failed. Then say which one and why, and let the paused chats go on.
+- [ ] (S) Get the versions of the channel that I chose. Alpha from today’s app isn’t read yet, so the page looks for Stable. Lock the choice while an update is checked or installed.
+- [ ] (M) See after the restart what Update All still has to do, and let it go on.
+- [ ] (M) Update this Mac from another device, and see there how far it is.
+- [ ] (M) Go back to the previous version from Settings while that is possible, and see until when.
+- [ ] (M) Open the new version with data of a very old one: get the last Swift version first, without doing anything.
+- [ ] (S) See sandboxes in a group of their own for each provider, and update those. waits for client-foundation
+- [ ] (S) See “1 update available” at the foot of the sidebar and open the page from there. waits for client-sidebar
+- [ ] (S) Be told what to do when another copy of Codevisor runs, when the disk is full, and when Codevisor couldn’t open again.
+- [ ] (M) Update the app on Linux and Windows in the same way.
+- [ ] (S) See the page as in the Swift app to the last point: the second line of a row is one point smaller, and the spinner stands beside its button instead of in it. Both come from the shared rows. waits for client-settings
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/Updates` — [AppUpdateCommands.swift](../../../apps/macos/Codevisor/Features/Updates/AppUpdateCommands.swift), [UpdateCenterView.swift](../../../apps/macos/Codevisor/Features/Updates/UpdateCenterView.swift), [SparkleUpdateController.swift](../../../apps/macos/Codevisor/Features/Updates/SparkleUpdateController.swift), [HeadlessUserDriver.swift](../../../apps/macos/Codevisor/Features/Updates/HeadlessUserDriver.swift), [MacServerAgentController.swift](../../../apps/macos/Codevisor/Features/Updates/MacServerAgentController.swift), [AppRelauncher.swift](../../../apps/macos/Codevisor/Features/Updates/AppRelauncher.swift)

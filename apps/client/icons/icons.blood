@@ -5,6 +5,7 @@ namespace client.icons
 
 /// The app itself in one color, for the menu bar. It is a logo, and no icon of the set.
 pub const MARK: str = codevisor_mark.SYMBOL
+pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
 
 @derive(Copy, Eq, Show, std.Variants) pub enum Icon {
     BotCall, Mute, Unmute, HangUp, BotThreads, BotActions, ConversationBack
@@ -100,7 +101,7 @@ pub fn for_machine(kind: client.workspaces.MachineKind) -> Icon {
 }
 pub fn for_place(place: client.settings.places.Place) -> Icon {
     match place {
-        .General => .General, .Appearance => .Appearance, .Notifications => .Notifications
+        .General => .General, .Updates => .Updates, .Appearance => .Appearance, .Notifications => .Notifications
         .Shortcuts => .Shortcuts, .Projects | .Project(_) => .Project, .Sandboxes | .SandboxProfile(_) => .Sandbox
         .Harnesses | .Harness(_) => .Harness
         .Voice => .Mute
