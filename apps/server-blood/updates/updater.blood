@@ -57,7 +57,7 @@ fn Updater.fetch(updater: Updater, channel: str) -> Release needs { server.app.A
     let output = updater.ask("fetch", channel, LONGEST_FETCH_NS)?
     let fetching = server.values.parse_json_text(output.stderr) ?? server.values.object()
     if fetching.is_text("state", "ready") && offered(fetching) is .Some(release) { return release.clone() }
-    fail server.thrown.Thrown.plain(reason_of(fetching, updater.fetched) ?? server.processes.Launch { program: updater.program, args: ["fetch"] }.complaint(output))
+    fail server.thrown.Thrown.plain(reason_of(fetching, updater.fetched) ?? server.processes.Launch { program: updater.program.clone(), args: ["fetch"] }.complaint(output))
 }
 
 /// Keeps what is needed to go back and leaves a guard behind, which waits for this server to end. When it fails, nothing
@@ -65,7 +65,7 @@ fn Updater.fetch(updater: Updater, channel: str) -> Release needs { server.app.A
 fn Updater.prepare(updater: Updater, plan: server.values.Value) needs { server.app.AppHost } fails { server.thrown.Thrown } {
     let path = server.files.join(updater.folder, PLAN)
     server.boot.write_state(path, plan)?
-    let launch = server.processes.Launch { program: updater.program, args: ["prepare", path, updater.record()], timeout_ns: LONGEST_KEEPING_NS }
+    let launch = server.processes.Launch { program: updater.program.clone(), args: ["prepare", path, updater.record()], timeout_ns: LONGEST_KEEPING_NS }
     let output = launch.asked()?
     if output.status == .Code(0) { return }
     fail server.thrown.Thrown.plain("Codevisor could not keep a copy of this version, so it did not update. ${launch.complaint(output)}")
@@ -74,7 +74,7 @@ fn Updater.prepare(updater: Updater, plan: server.values.Value) needs { server.a
 priv fn Updater.ask(updater: Updater, what: str, channel: str, limit_ns: u64) -> std.sys.Output needs { server.app.AppHost } fails { server.thrown.Thrown } {
     let path = server.files.join(updater.folder, SOURCE)
     server.boot.write_state(path, updater.source(channel))?
-    (server.processes.Launch { program: updater.program, args: [what.clone(), path], timeout_ns: limit_ns }).asked()?
+    (server.processes.Launch { program: updater.program.clone(), args: [what.clone(), path], timeout_ns: limit_ns }).asked()?
 }
 
 /// What the updater says it found: `updater.Fetching`.

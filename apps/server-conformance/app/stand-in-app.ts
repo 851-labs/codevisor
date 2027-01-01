@@ -1,16 +1,17 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { createServer } from "node:http"
 import { join } from "node:path"
 
 import type { UpdateInfo } from "@codevisor/api"
 import type { CodevisorServerUpdater } from "@codevisor/server/src/server-context-types.js"
 
-import { parsed, portOf } from "./reading.js"
+import { parsed } from "./reading.js"
+import { offered, openStandInUpdater } from "./stand-in-updater.js"
 
 const LOOK_MS = 20
+const NEXT_BUILD = 2
 
 export interface StandInApp {
-  readonly buildNumber: number | undefined
+  readonly buildNumber: number
   readonly settings: Readonly<Record<string, unknown>>
   readonly quit: () => Promise<void>
 }
@@ -25,19 +26,12 @@ export const openStandInApp = async (
   const statusPath = join(dataDirectory, "app-update-status.json")
   const report = (state: unknown): void => writeFileSync(statusPath, JSON.stringify(state))
 
-  const feed = createServer((_request, response) => {
-    updater.check({ channel: "stable", force: true }).then(
-      (info) => {
-        response.end(appcast(info))
-      },
-      () => response.writeHead(500).end()
-    )
+  const program = await openStandInUpdater(folder, async () => {
+    const info = await updater.check({ channel: "stable", force: true })
+    return info.updateAvailable
+      ? offered("offered", info.latestVersion, info.latestBuildNumber ?? NEXT_BUILD)
+      : { state: "up_to_date", staged: "" }
   })
-  await new Promise<void>((resolve) => feed.listen(0, "127.0.0.1", resolve))
-  writeFileSync(
-    join(dataDirectory, "app-update-feed"),
-    `http://127.0.0.1:${portOf(feed)}/appcast.xml`
-  )
 
   let reported = ""
   const reportProgress = (info: UpdateInfo): void => {
@@ -64,12 +58,11 @@ export const openStandInApp = async (
 
   const installed = await updater.check({ channel: "stable" }).catch(() => undefined)
   return {
-    buildNumber: installed?.currentBuildNumber,
-    settings: { appHosted: true, requestPath },
+    buildNumber: installed?.currentBuildNumber ?? NEXT_BUILD - 1,
+    settings: { appHosted: true, requestPath, ...program.settings },
     quit: async () => {
       clearInterval(watching)
-      feed.closeAllConnections()
-      await new Promise((resolve) => feed.close(resolve))
+      await program.quit()
     }
   }
 }
@@ -88,9 +81,3 @@ const takeUpdate = async (updater: CodevisorServerUpdater, targetVersion: string
 }
 
 const soon = (): string => new Date(Date.now() + 1).toISOString()
-
-const appcast = (info: UpdateInfo): string => `<rss><channel><item>
-  <sparkle:shortVersionString>${info.latestVersion}</sparkle:shortVersionString>
-  <sparkle:version>${info.latestBuildNumber ?? 1}</sparkle:version>
-  <enclosure url="http://127.0.0.1/update.zip" length="1"/>
-</item></channel></rss>`

@@ -70,7 +70,7 @@ fn updater_of(app: server.app.App) -> Option<Updater> needs { std.sys.Fs } {
 
 /// A server beside an app gets its newer versions with the app. The packages of a server have the names that their archives
 /// always had.
-fn system_name(system: std.os.Target, is_app: bool) -> Option<str> {
+fn system_name(system: std.os.Os, is_app: bool) -> Option<str> {
     let processor = if std.os.host_cpu() == .X86_64 { "x64" } else { "arm64" }
     let name = match system {
         .MacOs => if is_app { "macos" } else { "darwin" },

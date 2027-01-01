@@ -30,19 +30,20 @@ test "people who get Alphas get a newer Stable version too" {
 
 @tag("live")
 test "a version that came back is a failure, unless the person wanted it" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc } {
         let folder = server.files.make_temporary_folder("updater-")?
         defer server.files.remove_tree_quietly(folder)
-        let updater = Updater { program: "", key: "", system: "", build: 5, fetched: "", folder }
+        let updater = Updater { program: "", key: "", system: "", build: 5, fetched: "", folder: folder.clone() }
         assert updater.failure() is .None
-        for (state, build, words) in [
+        let changes: Vec<(str, u64, str)> = [
             (r#"{"restored":{"why":"crashed"}}"#, 6, "did not work on this machine"),
             (r#"{"restore_failed":{"why":"silent"}}"#, 6, "did not work on this machine"),
             (r#"{"not_installed":{"why":"still_running"}}"#, 6, "Nothing has changed"),
             (r#"{"restored":{"why":"asked"}}"#, 6, ""),
             (r#"{"restored":{"why":"crashed"}}"#, 5, ""),
             (r#""healthy""#, 6, ""),
-        ] {
+        ]
+        for (state, build, words) in changes {
             server.files.write_text(updater.record(), "{\"new_build\":$build,\"since_ms\":1798761600000,\"state\":$state}")?
             let failure = updater.failure() ?? server.values.object()
             assert failure.said("message").contains(words) && (words == "") == (failure.said("message") == "")
