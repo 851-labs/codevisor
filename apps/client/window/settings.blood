@@ -241,6 +241,8 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
             if s.chosen.device.completed_test(u) is .Some(id) {
                 cmds.after(std.time.millis(3000), .Learned(.ClearTest(id)))
             }
+            // Nobody is asked: they said so with the button.
+            if s.chosen.device.starts_again(u) { s.on_quitting(.Begin, mut cmds) }
             if s.chosen.device.imported_sound(u) is .Some(sound) {
                 match sound.0 {
                     .Library => {}

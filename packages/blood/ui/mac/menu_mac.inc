@@ -989,6 +989,11 @@ uint64_t blood_ui_ask(uint64_t host, uint64_t kind, uint64_t token, const uint8_
     if (kind >= NOTICE_SHOW && kind <= NOTICE_SENT) return notice_request(host, kind, token, bytes, len);
     {
         BORROW_SHELL(s, host);
+        if (kind == UI_ASK_BEEP) {
+            if (!s || s->headless) return 0;
+            NSBeep();
+            return 1;
+        }
         if (s && s->in_pane && bytes && kind == UI_ASK_ALERT && guest_is_lost()) {
             NSData *wire = [NSData dataWithBytes:bytes length:len];
             add_errand(0, ^{ guest_asks_alone(host, (uint32_t)token, wire); });

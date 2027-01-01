@@ -58,7 +58,9 @@ pub fn Facts.new() -> Facts { Facts {} }
     /// In the browser that the person uses.
     OpenWebPage(str)
     PlaySound(str), AddSound(Import), RemoveSound(str), SendTestNotification
-    Restart, RestartInMenuBar(bool), DeleteAppData
+    /// Done once the app starts again as soon as it has ended. Whoever asked for it ends it then.
+    Restart
+    DeleteAppData
 }
 @derive(Eq, Show) pub enum Answer { Pending, Done, Imported(str), Failed(str) }
 pub service Host {
@@ -160,6 +162,12 @@ test "only success on the current removal retires a sound" {
     d.begin(.RemoveSound("Bell.caf"))
     assert d.removed_sound(.Answer(first, .Done)) is .None
     assert d.removed_sound(.Answer(core.RequestId.new(2), .Done)) == .Some("Bell.caf")
+}
+
+/// Whether the app starts again as soon as it has ended, so that it can end now.
+pub fn Device.starts_again(d: Device, u: Update) -> bool {
+    let .Answer(id, .Done) = u else { return false }
+    d.runs.any({ run => run.id == id && run.task is .Restart })
 }
 
 @derive(Copy, Eq) pub struct TestReceipt { priv id: core.RequestId }

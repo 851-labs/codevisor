@@ -21,10 +21,11 @@ fn State.find_command(mut s: State, move m: kit.FindMsg, mut cmds: ui.Cmds<Msg>)
 
 fn State.find_bar(s: State, width: f32, active: bool, p: kit.Palette, mut v: ui.View<Msg>) {
     let field = kit.find_field_id(v.scope_id().child("search").child("bar"))
+    if field != s.find_field { v.tell_first(.FindAt(field)) }
     if active {
         v.key_first(.Char('m'), ui.Mods { cmd: true, opt: true }, .Devices)
         v.key_first(.Char('i'), ui.Mods { cmd: true, opt: true }, .DevTools)
-        v.key_first(.Char('f'), ui.Mods { cmd: true }, .ShowFind(field))
+        v.key_first(.Char('f'), ui.Mods { cmd: true }, .ShowFind)
         v.key_first(.Char('g'), ui.Mods { cmd: true }, .Find(.Next))
         v.key_first(.Char('g'), ui.Mods { cmd: true, shift: true }, .Find(.Previous))
         let zoom: Vec<u32> = ['+', '=']

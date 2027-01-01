@@ -7,10 +7,17 @@
 - Hold up to five workspace page slots, freeze hidden page sizes and discard evicted geometry. Keep active window, sidebar selection, focused pane and chat attention in agreement. Recalculate layout on return after width changes. Don’t expose hidden controls to keyboard navigation.
 - Show notices distinctly from errors. Allow manual dismissal. Default to three visible entries and ten-second expiry. Coalesce a repeated latest error. Recovery actions for blocking startup failures remain reachable outside the banner system.
 
+## Verified on Mac
+
+- [x] See the whole window of the packaged app beside the Swift one, light and dark. The traffic lights, the bars and the three parts of the window are in the same places. That Mac always shows scroll bars, and macOS 26 rounds the corners more than the newer macOS of the Swift picture.
+
+![The Swift app at the left, this client at the right, light](screens/window-light.png)
+
+![The Swift app at the left, this client at the right, dark](screens/window-dark.png)
+
 ## Left
 
-- [ ] (S) Find the window where the Swift app had it, with its size, display and full screen, after the first start of the new one. Tried with tests, not yet in the installed app.
-- [ ] (S) Compare the whole window with its picture of the Swift app in a real window, with its traffic lights and round corners, in light and in dark.
+- [ ] (S) Find the window in full screen or on a second screen when the Swift app had it there. Its place came across in a real update. These two are tried with tests only.
 
 ## State and service
 

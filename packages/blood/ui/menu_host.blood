@@ -110,7 +110,7 @@ struct HostAsk {
 }
 
 @derive(Copy, Eq)
-enum AskKind { Popup(ui.MenuStyle), Fill, Bar, Alert { box: u32 }, Files { ask: u64, looks: bool }, Pick(u32), Release(u64), Save(u64), Copy, Say, Answer(u32), DragOut { at: ui.Id, radius: f32 } }
+enum AskKind { Popup(ui.MenuStyle), Fill, Bar, Alert { box: u32 }, Files { ask: u64, looks: bool }, Pick(u32), Release(u64), Save(u64), Copy, Say, Beep, Answer(u32), DragOut { at: ui.Id, radius: f32 } }
 
 priv fn Cmds.ask_menu<Msg>(mut c: ui.Cmds<Msg>, kind: ui.AskKind, move menu: ui.Menu<Msg>) {
     if !(kind is .Bar) && menu.is_empty() { return }
@@ -124,6 +124,12 @@ pub fn Cmds.announce<Msg>(mut c: ui.Cmds<Msg>, text: str) {
     let wire = std.bytes.Bytes.new()
     wire.push_str(text)
     c.asks.push(ui.HostAsk { kind: .Say, wire: move wire, choices: ui.engine.Choices {} })
+}
+
+/// Plays the sound that the system has for something that can't be done. Say why with `announce` or in the window:
+/// not everybody hears it, and Wayland has none.
+pub fn Cmds.beep<Msg>(mut c: ui.Cmds<Msg>) {
+    c.asks.push(ui.HostAsk { kind: .Beep, wire: std.bytes.Bytes.new(), choices: ui.engine.Choices {} })
 }
 
 /// Opens `menu` at the pointer. Call it for the message of `View.on_menu`.
@@ -295,6 +301,8 @@ pub const ASK_SHEET: u64 = 4
 pub const ASK_PHOTOS: u64 = 5
 /// Puts items into the open menu with this token: `[submenu: u32 LE]`, or 0 for the menu itself, and their wire.
 pub const ASK_FILL: u64 = 6
+/// 7 to 15 are those of `desktop.blood` and of alerts.
+const ASK_BEEP: u64 = 16
 
 /// Which message each choice sends, as an index into the `sends` messages of its menu or dialog.
 /// Choice `base` is the first.
@@ -406,6 +414,7 @@ enum Errand {
     Save { parcel: u64, path: std.bytes.Bytes }
     Copy { wire: std.bytes.Bytes }
     Say { wire: std.bytes.Bytes }
+    Beep
     DragOut { at: ui.Id, radius: f32, wire: std.bytes.Bytes }
 }
 
@@ -602,6 +611,7 @@ fn take_asks<Msg>(mut w: ui.Scene<Msg>, mut sink: ui.Cmds<Msg>) {
             .Save(parcel) => w.menus.errands.push(.Save { parcel, path: move wire })
             .Copy => w.menus.errands.push(.Copy { wire: move wire })
             .Say => w.menus.errands.push(.Say { wire: move wire })
+            .Beep => w.menus.errands.push(.Beep)
             .DragOut { at, radius } => w.menus.errands.push(.DragOut { at, radius, wire: move wire })
         }
     }
@@ -740,6 +750,7 @@ fn run_errands<Msg>(host: u64, mut w: ui.Scene<Msg>) needs { ui.WindowHost } {
             .Pick { id } => { let _ = ui.WindowHost.pick_menu_item(host, id.to_u64()) }
             .Copy { wire } => { let _ = ui.WindowHost.send_parcel(host, 0.0, 0.0, 0.0, 0.0, -1.0, wire.view_of()) }
             .Say { wire } => { let _ = ui.WindowHost.a11y_announce(host, wire.view_of(), 1) }
+            .Beep => { let _ = ui.WindowHost.ask(host, ASK_BEEP, 0, [0]) }
             .DragOut { at, radius, wire } => {
                 let .Some(r) = w.rect_of(at) else { continue }
                 if ui.WindowHost.send_parcel(host, r.x, r.y, r.w, r.h, radius, wire.view_of()) == 1 {

@@ -130,9 +130,10 @@ uint64_t blood_ui_popup_menu(uint64_t host, uint64_t token, uint64_t style, floa
 }
 uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { (void)host; (void)id; return 0; }
 uint64_t blood_ui_ask(uint64_t host, uint64_t kind, uint64_t token, const uint8_t *wire, uint64_t len) {
-    enum { ASK_NOTICE = 8 }; // ../window/desktop.blood.
+    enum { ASK_NOTICE = 8, ASK_BEEP = 16 }; // ../window/desktop.blood and ../menu_host.blood.
     BORROW(w, host);
     if (!w || !w->desktop || (len && !wire)) return 0;
+    if (kind == ASK_BEEP) return w->desktop->beep && w->desktop->beep();
     if (kind == UI_ASK_FILES) return portal_files(w, (uint32_t)token, wire, len);
     if (kind >= ASK_BANNER && kind <= ASK_SENT) return portal_alert(w, kind, token, wire, len);
     return kind == ASK_NOTICE && portal_notice(w, wire, len);

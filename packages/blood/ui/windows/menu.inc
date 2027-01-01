@@ -1,5 +1,5 @@
 enum { ANSWER_POPUP = 1, ANSWER_BAR = 2, ANSWER_DIALOG = 3 };
-enum { ASK_BAR = 1, ASK_ALERT = 2, ASK_FILES = 3 };
+enum { ASK_BAR = 1, ASK_ALERT = 2, ASK_FILES = 3, ASK_BEEP = 16 };
 
 static bool answer(WinShell *s, unsigned kind, uint32_t id, uint32_t token) {
     return push_event_shell(
@@ -207,6 +207,8 @@ uint64_t blood_ui_ask(uint64_t host, uint64_t kind, uint64_t token, const uint8_
         return toast_request(s->hwnd, host, kind, token, bytes, n);
     if (kind == ASK_TRAY || kind == ASK_NOTICE)
         return tray_request(s, kind, bytes, n);
+    if (kind == ASK_BEEP)
+        return !s->headless && MessageBeep(MB_OK);
     if (kind == ASK_ALERT)
         return ask_alert(s, token, bytes, n);
     if (kind == ASK_FILES)

@@ -79,6 +79,14 @@ test "quitting doesn't ask when the person doesn't want it, and never when the s
     e.send_msg(.Run("quit"))
     assert e.scene.is_quitting()
 }
+test "the button that restarts ends the app without a question, and only when it starts again" {
+    for (answer, ends) in [(client.device.Answer.Failed("No."), false), (.Done, true)] {
+        let d = open_window(1280.0, client.samples.snapshot())
+        d.page.state.chosen.device.begin(.Restart)
+        d.send_msg(.Learned(.Device(.Answer(core.RequestId.new(1), answer.clone()))))
+        assert d.alert() is .None && d.scene.is_quitting() == ends
+    }
+}
 test "a store that doesn't answer keeps the app only for a while" {
     let d = open_window(1280.0, client.samples.snapshot())
     d.page.state.choose(.Sounds, .On(false))
