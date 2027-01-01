@@ -6,6 +6,7 @@ pub struct State {
     priv recall: Recall = .Writing
     priv pending_quotes: Vec<Quote> = []
     priv usage: Option<f32> = .None
+    priv handoff: Handoff = .Awaiting
     priv picker: Picker = .Initial
     /// Formatted once per configuration change, including while a reply streams.
     priv picker_title: str = ""
