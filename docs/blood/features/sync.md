@@ -5,9 +5,14 @@
 The window opens with the workspaces that were seen last, and follows the server of this computer through lost connections. Tabs and splits are in [layout](layout.md), the switch from the Swift app is in [launch](launch.md).
 
 - [ ] (M) See an offline edit at once in the sidebar, the page, the search and the inspector, also when older news from the machine arrives after it.
-- [ ] (M) Have my choices about analytics, crash reports, experiments and how long to keep archived chats follow me to my other machines.
 - [ ] (M) Use the same pins, groups and order on my other computers, and keep the newer choice when both changed it. Tried with one computer so far.
 - [ ] (S) Connect at once after this computer wakes up or changes its network.
+
+## Settings on all machines
+
+Each machine merges the settings and feature-flags lists separately. Local changes go through the profile store before they leave the computer. The client keeps their timestamps through a restart and compares the time, counter and device ID in Swift order. Reading a newer choice does not give it a fresh timestamp. Only known settings of the right type travel. Deleting a reporting choice leaves reporting off.
+
+In a Linux trial with two scratch servers, both received the same analytics and crash reporting opt-outs, Developer commands switch and archive retention time. The open settings window followed changes on the other server. When one machine chose Never and the disconnected one then chose After 30 days, the latter won after reconnect, including in the local database.
 
 ## Checking two machines
 

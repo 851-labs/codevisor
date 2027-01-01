@@ -159,6 +159,7 @@ fn State.refresh_settings(mut s: State, now: u64) {
 /// Something about the settings came from outside: the store, this computer, or a machine.
 pub enum Learned {
     Shared(client.preferences.Setting, client.preferences.Value)
+    SharingFailed(str)
     ClearTest(client.device.TestReceipt)
     Project(client.settings.pages.ProjectUpdate)
     Sandbox(client.settings.pages.SandboxUpdate)
@@ -169,6 +170,9 @@ pub enum Learned {
 fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
     let next: Option<client.settings.places.Link> = .None
     match move what {
+        .SharingFailed(reason) => s.tell(kit.Toast {
+            kind: .Error, text: "A machine couldn’t save your settings", detail: move reason
+        }, mut cmds)
         .Shared(setting, value) => {
             if !(s.chosen.preferences.save_of(setting) is .Saving { .. })
                 && s.chosen.preferences.value(setting) != value { s.choose(setting, move value) }

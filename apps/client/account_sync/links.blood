@@ -9,7 +9,7 @@ pub fn Book.hear(mut b: Book, update: client.workspaces.MachineUpdate) {
     }
     if update is .Event { machine, event } && event.kind is .SyncChanged {
         for link in mut b.links {
-            if link.machine == machine { link.transfer = .Needed }
+            if link.machine == machine && link.list == event.subject_id { link.transfer = .Needed }
         }
     }
 }

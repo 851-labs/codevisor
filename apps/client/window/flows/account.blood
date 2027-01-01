@@ -1,0 +1,16 @@
+namespace client.window
+
+fn State.account_news(mut s: State, mut out: Vec<Msg>) needs { client.workspaces.Filing } {
+    s.history.kept.account.drive(s.known.machines)
+    for event in move client.workspaces.Filing.take_events() {
+        if event is .Preferences(id, result) && s.history.kept.account.owns(id) {
+            let now = client.workspaces.Filing.now_ms()
+            if result is .Err(why) && !why.is_for_later() {
+                out.push(.Learned(.SharingFailed(why.message())))
+            }
+            for (setting, choice) in move s.history.kept.account.answer(id, result, now) {
+                out.push(.Learned(.Shared(setting, move choice)))
+            }
+        } else { out.push(.Sidebar(.Answer(move event))) }
+    }
+}
