@@ -33,7 +33,7 @@ fn Projects.check_deletion(s: Projects, plan: Deletion, machines: Vec<client.wor
     for target in plan.targets {
         if !project_online(machines, target.machine) { return "Reconnect ${target.name} before deleting." }
         let i = s.host(target.machine) ?? return "Check the project locations again."
-        let h = s.hosts[i]
+        let h: view ProjectHost = s.hosts[i]
         if h.busy() { return "Wait for ${target.name} to finish saving." }
         if !(h.catalog is .Ready(_)) { return "Waiting for current locations from ${target.name}." }
     }

@@ -42,7 +42,8 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
         if h.catalog is .Failed(why, _) {
             notices.push(project_row("retry-$id", h.name, [action("Try Again", .Refresh)]).about(why))
         }
-        if h.change is .Failed(_, why) {
+        let reviewing = screen is .Confirm(plan, _) && plan.targets.any({ t => t.machine == h.machine })
+        if !reviewing && h.change is .Failed(_, why) {
             let retry = action("Try Again", .Retry(h.machine.clone()))
             retry.is_enabled = project_online(k.machines, h.machine)
             notices.push(project_row("failed-$id", h.name, [move retry]).about(why))
@@ -127,14 +128,13 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
                     break
                 }
                 if !info.rows.is_empty() { sections.push(move info) }
-                if copies.len() > 1 {
-                    if s.deletion(group, .All) is .Some(_) {
-                        let all = action("Delete…", .RemoveAll)
-                        all.kind = .Removal
-                        buttons = [move all]
-                    } else {
-                        for i in 0..copies.len() { buttons[i].title = "Delete from ${copies[i].title}…" }
-                    }
+                if s.deletion(group, .All) is .Some(_) {
+                    let all = action("Delete…", .RemoveAll)
+                    all.kind = .Removal
+                    all.is_enabled = buttons.any({ b => b.is_enabled })
+                    buttons = [move all]
+                } else {
+                    for i in 0..copies.len() { buttons[i].title = "Delete from ${copies[i].title}…" }
                 }
                 let places = section(if copies.len() > 1 { "Machines" } else { "Location" }, move copies)
                 places.button_pad = ui.Insets { top: kit.SPACE_S, right: 10.0 }
