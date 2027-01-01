@@ -56,12 +56,12 @@ priv fn archive(k: Known) -> client.settings.rows.Section<Msg> {
 priv fn privacy(k: Known) -> client.settings.rows.Section<Msg> {
     let rows: Vec<client.settings.rows.Row<Msg>> = [
         k.switch("share-analytics", "Share usage analytics", .ShareAnalytics)
-            .about("Which features are used, and how often.").found_by("telemetry tracking statistics"),
+            .found_by("telemetry tracking statistics"),
         k.switch("send-crash-reports", "Send crash and error reports", .ShareCrashReports)
-            .about("What went wrong, so that it can be fixed.").found_by("telemetry diagnostics bug")
+            .found_by("telemetry diagnostics bug")
     ]
-    section("Privacy", move rows).counts_for(.Account).noted(
-        "Both are anonymous. Prompts, responses, code, file paths, browser content and terminal commands are never in them."
+    section("Privacy", move rows).noted(
+        "Anonymous. Prompts, responses, code, file paths, browser content, and terminal commands are never included."
     )
 }
 priv fn app_data(computer: str) -> client.settings.rows.Section<Msg> {

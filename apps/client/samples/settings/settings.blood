@@ -1,8 +1,13 @@
 /// A computer and a store of settings that do at once what they are asked, and keep none of it.
 namespace client.samples
 
+priv fn privacy_choices() -> std.sync.Mutex<Vec<client.preferences.Update>> {
+    let changes: Vec<client.preferences.Update> = [.Loaded([(.ShareAnalytics, .On(false)), (.ShareCrashReports, .On(false))])]
+    std.sync.Mutex.new(move changes)
+}
 pub layer Preferences: client.preferences.Store {
-    fn take_changes() -> Vec<client.preferences.Update> { [] }
+    let updates: std.sync.Mutex<Vec<client.preferences.Update>> = privacy_choices()
+    fn take_changes() -> Vec<client.preferences.Update> { updates.with { mut all => std.mem.take(mut all) } }
     fn save(
         id: core.RequestId, setting: client.preferences.Setting, value: client.preferences.Value
     ) -> client.preferences.Answer { .Saved }
