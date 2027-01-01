@@ -202,6 +202,7 @@ static const struct { const char *command; uint32_t mods; int32_t key; } g_comma
 static void push_command(MacShell *s, SEL selector) {
     NSString *name = NSStringFromSelector(selector);
     uint32_t mods = s->ime_key_repeat ? UI_MOD_REPEAT : 0u;
+    if (s->ime_confirmed) mods |= UI_MOD_CONFIRMED;
     if ([name hasSuffix:@"AndModifySelection:"]) {
         name = [name stringByReplacingOccurrencesOfString:@"AndModifySelection:" withString:@":"];
         mods |= UI_MOD_SHIFT;
