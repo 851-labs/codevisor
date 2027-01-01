@@ -4,6 +4,7 @@ pub shareable extern service ProcessTable {
     fn list(mut out: [Row]) -> u64 = "codevisor_process_table"
     fn folder(pid: i32, mut out: [u8]) -> u64 = "codevisor_process_folder"
     fn started(started_us: i64, mut out: [u8]) -> u64 = "codevisor_process_started"
+    fn has_ended(pid: i32, creation: i64, timeout_ms: u32) -> i32 = "codevisor_process_has_ended"
     fn own() -> i32 = "codevisor_process_own"
     fn enter(path: std.ffi.CStr) -> i32 = "codevisor_process_enter"
     fn leave() -> i32 = "codevisor_process_leave"

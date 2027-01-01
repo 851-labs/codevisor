@@ -14,6 +14,20 @@ typedef struct {
 
 static volatile LONG leaving;
 
+static int64_t started_at(FILETIME start) {
+  return ((int64_t)start.dwHighDateTime << 32) | start.dwLowDateTime;
+}
+
+int32_t codevisor_process_has_ended(int32_t pid, int64_t creation, uint32_t timeout_ms) {
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, (DWORD)pid);
+  if (!process) return GetLastError() == ERROR_INVALID_PARAMETER;
+  FILETIME start, end, kernel, user;
+  BOOL known = GetProcessTimes(process, &start, &end, &kernel, &user);
+  BOOL ended = (known && started_at(start) != creation) || WaitForSingleObject(process, timeout_ms) == WAIT_OBJECT_0;
+  CloseHandle(process);
+  return ended;
+}
+
 static int64_t creation_time(DWORD pid) {
   HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
   if (!process) return 0;
@@ -21,7 +35,7 @@ static int64_t creation_time(DWORD pid) {
   BOOL read = GetProcessTimes(process, &start, &end, &kernel, &user);
   CloseHandle(process);
   if (!read || end.dwHighDateTime || end.dwLowDateTime) return 0;
-  return ((int64_t)start.dwHighDateTime << 32) | start.dwLowDateTime;
+  return started_at(start);
 }
 
 static void discard_reused_parents(Entry *rows, size_t count) {

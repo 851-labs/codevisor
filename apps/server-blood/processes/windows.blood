@@ -1,5 +1,7 @@
 namespace server.processes
 
+priv const EXIT_PATIENCE_MS: u32 = 250
+
 fn signal_windows(pid: i32, number: i32) -> bool needs { std.sys.Process } {
     (try std.sys.Process.kill(pid.to_u64(), number)) is .Ok(_)
 }
@@ -15,7 +17,9 @@ fn signal_tree(root: i32, number: i32) -> bool needs { ProcessTable, std.sys.Pro
     let stopped = true
     for member in remaining {
         if member.pid <= 1 || member.pid == root || !family.contains(member.pid) { continue }
-        if table.any({ known => known.is_same(member) }) && !signal_windows(member.pid, number) { stopped = false }
+        if !table.any({ known => known.is_same(member) }) { continue }
+        if signal_windows(member.pid, number) { continue }
+        if ProcessTable.has_ended(member.pid, member.started_us, EXIT_PATIENCE_MS) == 0 { stopped = false }
     }
     stopped
 }
