@@ -1,0 +1,82 @@
+namespace client.bots
+
+priv fn bot_key(machine: client.workspaces.MachineId, bot: api.Bot) -> str { "bot:${machine.text}:${bot.id}" }
+
+fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
+    let rows: Vec<kit.navigation.Item> = []
+    let archived: Vec<kit.navigation.Item> = []
+    s.index = Map.new<str, (u64, u64)>()
+    for i in 0..s.directories.len() {
+        let d = s.directories[i]
+        let m = known.machine(d.machine) ?? continue
+        let group = "machine:${m.id.text}"
+        let heading = kit.navigation.Item.heading(group, m.name)
+        heading.is_expanded = .Some(!s.folded.contains(group))
+        rows.push(move heading)
+        let closed = s.folded.contains(group)
+        if !closed {
+            let message = match m.reach {
+                .Offline { .. } => "Offline", .Connecting | .CatchingUp => "Connecting…"
+                .Online => match d.load {
+                    .Failed(_) => "Retry loading bots"
+                    .Ready => if d.records.any({ b => !b.is_archived }) { "" } else { "No bots yet" }
+                    _ => if d.records.is_empty() { "Loading bots…" } else { "" }
+                }
+            }
+            if !message.is_empty() {
+                let label = kit.navigation.Item.heading("status:${m.id.text}", message)
+                if m.reach is .Online && d.load is .Failed(reason) {
+                    label = kit.navigation.Item.new("retry:${m.id.text}", message, client.icons.Icon.Again.symbol())
+                    label.subtitle = reason.clone()
+                    label.height = 48.0
+                }
+                rows.push(move label)
+            }
+        }
+        for j in 0..d.records.len() {
+            let b = d.records[j]
+            let _ = s.index.insert(bot_key(d.machine, b), (i, j))
+            if !b.is_archived && closed { continue }
+            let item = bot_row(d.machine, b, known)
+            item.parent = .Some(if b.is_archived { "archive" } else { group.clone() })
+            if b.is_archived { archived.push(move item) } else { rows.push(move item) }
+        }
+    }
+    if !archived.is_empty() {
+        let heading = kit.navigation.Item.heading("archive", "Archived")
+        heading.is_expanded = .Some(!s.folded.contains("archive"))
+        rows.push(move heading)
+        if !s.folded.contains("archive") { rows.append_move(move archived) }
+    }
+    s.order = [r.id.clone() for r in rows if r.id.starts_with("bot:")]
+    if s.selected is .Some(key) && s.find(key) is .None { s.selected = .None }
+    s.list.apply(move rows, s.selected.clone(), .None, now)
+}
+
+fn State.find(s: State, key: str) -> Option<view api.Bot> {
+    let (i, j) = s.index.lookup(key) ?? return .None
+    .Some(s.directories[i].records[j])
+}
+priv fn bot_row(
+    machine: client.workspaces.MachineId, b: api.Bot, known: client.workspaces.Snapshot) -> kit.navigation.Item {
+    let row = kit.navigation.Item.new(bot_key(machine, b), b.name, .None)
+    row.height = 52.0
+    row.indentation = 44.0
+    row.subtitle = "No messages yet"
+    for x in known.sessions {
+        if x.machine != machine || x.id != b.session_id { continue }
+        if !x.preview.is_empty() { row.subtitle = x.preview.clone() }
+        match x.attention {
+            .Working => { row.subtitle = "Working…"; row.indicator = .Dot(.Green) }
+            .Question => { row.subtitle = "Needs your answer"; row.indicator = .Dot(.Orange) }
+            .Failed { reason } => { row.subtitle = "Failed · $reason"; row.indicator = .Dot(.Red) }
+            .Unread => { row.indicator = .Dot(.Accent); row.detail = "Unread" }
+            .None => {}
+        }
+        break
+    }
+    row.accessibility_label = if row.detail.is_empty() { "${b.name}, ${row.subtitle}" } else {
+        "${b.name}, ${row.detail} ${row.subtitle}"
+    }
+    row
+}

@@ -1,0 +1,102 @@
+namespace client.bots
+
+enum Load { Needed, Waiting(core.RequestId), Ready, Failed(str) }
+struct Directory {
+    machine: client.workspaces.MachineId
+    load: Load = .Needed
+    records: Vec<api.Bot> = []
+}
+pub enum Msg {
+    List(kit.navigation.Msg)
+    Asked(client.workspaces.MachineId, core.RequestId)
+    Answer(client.workspaces.BotEvent)
+}
+pub struct State {
+    priv directories: Vec<Directory> = []
+    priv index: Map<str, (u64, u64)> = Map.new<str, (u64, u64)>()
+    priv selected: Option<str> = .None
+    priv list: kit.navigation.State
+    priv folded: Vec<str> = ["archive"]
+    priv order: Vec<str> = []
+}
+pub fn State.new() -> State {
+    State { list: kit.navigation.State.new("Bots", kit.navigation.Options { top: kit.TOOLBAR_HEIGHT }) }
+}
+
+pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Vec<Msg> needs { client.workspaces.Bots } {
+    let out: Vec<Msg> = []
+    for d in s.directories {
+        if d.load is .Needed && known.machine(d.machine) is .Some(m) && m.reach is .Online {
+            out.push(.Asked(d.machine.clone(), client.workspaces.Bots.ask(d.machine, .List)))
+        }
+    }
+    out
+}
+pub fn State.hear(mut s: State, update: client.workspaces.MachineUpdate, known: client.workspaces.Snapshot) {
+    if update is .Machines(all) {
+        for m in all {
+            if m.reach is .Online && !(known.machine(m.id) is .Some(old) && old.reach is .Online) { s.reload(m.id) }
+        }
+    }
+    if update is .Missed { machine } { s.reload(machine) }
+    if update is .Event { machine, event } && event.kind is .BotUpdated { s.reload(machine) }
+}
+priv fn State.reload(mut s: State, machine: client.workspaces.MachineId) {
+    for d in mut s.directories { if d.machine == machine { d.load = .Needed } }
+}
+pub fn State.show(mut s: State, known: client.workspaces.Snapshot, now: u64) {
+    s.directories.retain { d => known.machine(d.machine) is .Some(_) }
+    for m in known.machines {
+        if !s.directories.any({ d => d.machine == m.id }) { s.directories.push(Directory { machine: m.id.clone() }) }
+    }
+    s.rebuild(known, now)
+}
+pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) -> bool {
+    match move msg {
+        .Asked(machine, id) => {
+            for d in mut s.directories { if d.machine == machine { d.load = .Waiting(id) } }
+            return false
+        }
+        .Answer(e) => {
+            let .Listed(result) = move e.answer else { return false }
+            let .Some(i) = s.directories.find_index({ d => d.load is .Waiting(id) && id == e.id }) else {
+                return false
+            }
+            match move result {
+                .Ok(records) => {
+                    s.directories[i].records = move records
+                    s.directories[i].load = .Ready
+                }
+                .Err(why) => s.directories[i].load = .Failed(why.message())
+            }
+        }
+        .List(m) => {
+            let action = cmds.scope({ (move one: kit.navigation.Msg) -> Msg => .List(move one) }) { mut c =>
+                s.list.on(move m, mut c)
+            }
+            match move action {
+                .Some(.Selected { id, .. }) => {
+                    if s.index.contains(id) { s.selected = .Some(move id); return true }
+                    for d in mut s.directories { if id == "retry:${d.machine.text}" { d.load = .Needed } }
+                }
+                .Some(.Toggled(id)) => {
+                    if s.folded.contains(id) { s.folded.retain { one => one != id } } else { s.folded.push(move id) }
+                }
+                _ => return false
+            }
+        }
+    }
+    s.rebuild(known, cmds.now())
+    false
+}
+pub fn State.step(mut s: State, back: bool, now: u64) {
+    let n = s.order.len()
+    if n == 0 { return }
+    let next = match s.order.find_index({ id => s.selected is .Some(key) && key == id }) {
+        .Some(i) => (i + if back { n - 1 } else { 1 }) % n
+        .None => if back { n - 1 } else { 0 }
+    }
+    let id = s.order[next].clone()
+    s.selected = .Some(id.clone())
+    s.list.select(id, now)
+}

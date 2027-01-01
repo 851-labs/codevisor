@@ -30,6 +30,12 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             // What was chosen in a drawer shows under it.
             if s.panes.placement(.Sidebar) is .Drawer { s.panes.close_drawer() }
         }
+        .Bots(m) => {
+            let picked = cmds.scope({ (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut c =>
+                s.bots.on(move m, s.known, mut c)
+            }
+            if picked && s.panes.placement(.Sidebar) is .Drawer { s.panes.close_drawer() }
+        }
         .Inspector(m) => {
             let out = cmds.scope({ (move m: client.inspector.Msg) -> Msg => .Inspector(move m) }) { mut c =>
                 s.inspector.on(move m, mut c)

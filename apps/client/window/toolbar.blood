@@ -16,6 +16,16 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
     if !(s.panes.placement(.Sidebar) is .Drawer) {
         s.draw_pane_button("sidebar button", .ToggleSidebar, .ShowSidebar, at, p, mut v)
     }
+    let width = std.num.min(140.0, lead - buttons - kit.SPACE_S)
+    if width >= 100.0 {
+        kit.place(mut v, "side", ui.Rect.new(buttons, y, width, side)) { mut v =>
+            let items = kit.title_segments(["Bots", "Code"])
+            let index: u64 = if s.side is .Bots { 0 } else { 1 }
+            kit.segmented_control(mut v, "area", "Sidebar mode", items, [index], kit.Segmented { w: width }, p) { i =>
+                .Run(if i == 0 { "bots" } else { "code" })
+            }
+        }
+    }
     let .Some(i) = s.page_index() else { return }
     let end = w - right - side - kit.SPACE_S
     let at = ui.Rect.new(end, y, side, side)

@@ -11,6 +11,7 @@ pub service MachineService {
 pub enum MachineUpdate {
     /// All machines, in the order in which they show.
     Machines(Vec<Machine>)
+    BotSessions { machine: MachineId, sessions: Vec<BotSession> }
     /// All workspaces of one machine, after something in them changed.
     Workspaces { machine: MachineId, workspaces: Vec<Workspace> }
     /// Something else happened on a machine. Whoever shows that asks again, or reads it from `event.payload`.
@@ -22,9 +23,14 @@ pub enum MachineUpdate {
 pub fn Snapshot.apply(mut s: Snapshot, move update: MachineUpdate) -> Option<MachineUpdate> {
     match move update {
         .Machines(machines) => {
+            s.sessions.retain { x => machines.any({ m => m.id == x.machine }) }
             // What a machine had goes with it.
             s.workspaces.retain { w => machines.any({ m => m.id == w.machine }) }
             s.machines = move machines
+        }
+        .BotSessions { machine, sessions } => {
+            s.sessions.retain { x => x.machine != machine }
+            s.sessions.append_move(move sessions)
         }
         .Workspaces { machine, workspaces } => {
             s.workspaces.retain { w => w.machine != machine }

@@ -36,7 +36,11 @@ fn State.marks(s: State, item: Item, m: RowMetrics, w: f32) -> RowGuides {
     RowGuides { x: s.padding() + (if s.is_compact { 9.0 } else { 10.0 }) + m.indent, mid, end: w - s.padding() - 10.0 }
 }
 
-fn State.draw_row(s: State, mut v: ui.View<Msg>, p: kit.Palette, row: PlacedRow, f: FrameContext) {
+@inline
+fn State.draw_row(
+    s: State, mut v: ui.View<Msg>, p: kit.Palette, row: PlacedRow, f: FrameContext, motion: bool,
+    decorate: (mut ui.View<Msg>, Item, f32, bool) -> ()
+) {
     let slot: view RowSlot = s.layout.slots[row.slot]
     let item: view Item = slot.item
     let key = "row${slot.key}"
@@ -69,6 +73,7 @@ fn State.draw_row(s: State, mut v: ui.View<Msg>, p: kit.Palette, row: PlacedRow,
     // A row that folds keeps its height and is cut off.
     let face = v.open_stack("face", ui.Box { w: .Fixed(f.w), h: .Fixed(row.metrics.content_height) })
     s.draw_content(mut v, p, l, f.now)
+    decorate(mut v, item, row.metrics.content_height, live && motion)
     if live && !editing { s.draw_buttons(mut v, p, l) }
     v.end(move face)
     v.end(move g)

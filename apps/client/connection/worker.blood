@@ -178,6 +178,10 @@ priv fn post_workspaces(l: worker.SharedState<Hub, client.workspaces.MachineUpda
     let .Some(all) = l.state.machines[i].records else { return }
     let id = l.state.machines[i].machine.id.clone()
     let workspaces = workspaces_of(all, id)
+    let sessions = bot_sessions(all, id)
+    l.post_merged(.BotSessions { machine: id.clone(), sessions }, { old, mut _new =>
+        old is .BotSessions { machine, .. } && machine == id
+    })
     l.post_merged(.Workspaces { machine: id.clone(), workspaces: move workspaces }, { old, mut _new =>
         old is .Workspaces { machine, .. } && machine == id
     })

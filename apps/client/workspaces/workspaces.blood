@@ -62,7 +62,9 @@ priv fn Attention.urgency(a: Attention) -> u8 {
 }
 
 /// All that is known, in the order in which it shows.
-@derive(Eq, Show) pub struct Snapshot { pub machines: Vec<Machine> = [], pub workspaces: Vec<Workspace> = [] }
+@derive(Eq, Show) pub struct Snapshot {
+    pub sessions: Vec<BotSession> = [], pub machines: Vec<Machine> = [], pub workspaces: Vec<Workspace> = []
+}
 pub fn Snapshot.workspace(s: Snapshot, id: WorkspaceId) -> Option<view Workspace> {
     for w in s.workspaces { if w.id == id { return .Some(w) } }
     .None

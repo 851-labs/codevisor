@@ -1,0 +1,32 @@
+namespace client.bot_server
+
+pub struct Question { priv ask: client.workspaces.BotRequest }
+impl client.calls.Question<client.workspaces.BotEvent> for Question {
+    fn request(q: Self) -> api.Request {
+        match q.ask {
+            .List => api.get_bots()
+            .Create(body) => api.post_bots(body)
+            .Update(id, body) => api.patch_bot(id, body)
+            .Fork(id, body) => api.post_bot_fork_(id, body)
+            .Delete(id) => api.delete_bot(id)
+            .Options => api.get_bot_mascots()
+            .Attach(id, project) => api.post_bot_projects(id, api.AddBotProjectRequest { project_id: project.clone() })
+            .Detach(id, project) => api.delete_bot_project(id, project)
+        }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.BotEvent {
+        let answer: client.workspaces.BotAnswer = match q.ask {
+            .List => .Listed(reply.read())
+            .Delete(_) => .Deleted(reply.done())
+            .Options => .Options(reply.read())
+            .Create(_) | .Update(_, _) | .Fork(_, _) | .Attach(_, _) | .Detach(_, _) => .Saved(reply.read())
+        }
+        client.workspaces.BotEvent { id, answer }
+    }
+}
+pub layer Live(line: view Mutex<client.calls.Line<Question, client.workspaces.BotEvent>>): client.workspaces.Bots {
+    fn ask(machine: client.workspaces.MachineId, question: client.workspaces.BotRequest) -> core.RequestId {
+        line.with { mut l => l.ask(machine, Question { ask: question.clone() }) }
+    }
+    fn take_events() -> Vec<client.workspaces.BotEvent> { line.with { mut l => l.take_events() } }
+}
