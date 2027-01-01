@@ -37,7 +37,7 @@ pub enum Icon {
     Tap, TwoFingerTap, TouchAndHold, Drag, TwoFingerScroll, Bot, Reasoning, Subagents
     Ai, Wand, Tools, Build, Bug, Ant, Chart, Flame
     Leaf, PaperPlane, Goal, Workflow, Harness, Headwear, Eyewear, Schedule
-    Location, Light, Dark, Appearance, Step1, Step2, Update, ClaudeCode
+    Location, Light, Dark, Appearance, Step1, Step2, Update
 }
 /// The name that `View.system_symbol` and `kit.Symbol.Custom` take.
 @budget(max_heap_allocs: 0)
@@ -322,6 +322,5 @@ pub fn Icon.symbol_name(i: Icon) -> str {
         .Step1 => "codevisor.step-1"
         .Step2 => "codevisor.step-2"
         .Update => "codevisor.update"
-        .ClaudeCode => "codevisor.claude-code"
     }
 }

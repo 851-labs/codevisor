@@ -13,7 +13,7 @@ One source for the icons of every Codevisor client.
 - **Real curves for natural shapes.** A leaf, a flame or a face is a line through a few points with a direction in each (`source/curve.ts`), not a polygon with round corners.
 - **No more detail than 11 points can show.** The room between two strokes is at least one unit where both run side by side.
 
-Every shape is drawn from its own geometry. Other sets are only for comparing quality.
+Every shape is drawn from its own geometry. Other sets are only for comparing quality. The only ones that aren't ours are the logos of the harnesses, because nobody recognizes a harness by a sign that we made up.
 
 ## How it works
 
@@ -54,6 +54,8 @@ An icon that has to be calm at 11 points can be too simple when it is large. The
 
 - `codevisor_icons.c`: outlines for the renderer, by names such as `codevisor.archive`, `codevisor.archive.fill` and `codevisor.subagents.large`.
 - `catalog.blood`: an enum with every icon.
+
+It also writes `packages/blood/harness_logos`: the logo of each harness, by names such as `harness.codex`. `logos/harnesses.ts` reads them from the symbols of the Swift app and puts them on our grid. So a new logo goes there, as the README beside `packages/swift/CodevisorUI/Symbols` says. Then run `build.ts`.
 
 The rest goes to `design/icons/generated`, which Git ignores:
 

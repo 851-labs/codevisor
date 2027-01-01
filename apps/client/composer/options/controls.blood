@@ -84,7 +84,7 @@ priv fn draw_options(h: client.models.Harness, room: f32, p: kit.Palette, mut v:
         kit.ghost_button(mut v, "models", w, SIDE, colors) { mut v, style =>
             kit.ghost_button_action(mut v, "Harness and model", true, .OpenPicker)
             v.describe(0, model)
-            label.draw(mut v, icon.symbol(), model, w, SIDE, style)
+            label.draw(mut v, icon, model, w, SIDE, style)
         }
     }
     if width > 0.0 {
@@ -92,7 +92,7 @@ priv fn draw_options(h: client.models.Harness, room: f32, p: kit.Palette, mut v:
             kit.ghost_button(mut v, "level", width, SIDE, secondary) { mut v, style =>
                 kit.ghost_button_action(mut v, "Effort", true, .OpenControl(.Effort))
                 v.describe(0, level)
-                extra.draw(mut v, icon.symbol(), level, width, SIDE, style)
+                extra.draw(mut v, icon, level, width, SIDE, style)
             }
         }
     }
@@ -101,7 +101,7 @@ priv fn draw_options(h: client.models.Harness, room: f32, p: kit.Palette, mut v:
             kit.ghost_button(mut v, "pick", mode_w, SIDE, secondary) { mut v, style =>
                 kit.ghost_button_action(mut v, "Mode", true, .OpenControl(.Mode))
                 v.describe(0, mode)
-                extra.draw(mut v, icon.symbol(), mode, mode_w, SIDE, style)
+                extra.draw(mut v, icon, mode, mode_w, SIDE, style)
             }
         }
     }

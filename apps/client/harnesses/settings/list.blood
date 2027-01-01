@@ -10,7 +10,7 @@ pub fn list(k: Known) -> client.settings.rows.Page<Msg> {
         } else {
             own.push(
                 client.settings.rows.Row.open(id, name, k.summary(id), Msg.Show(.Some(id.clone())))
-                    .with_icon(client.icons.for_harness(id)).found_by("harness agent cli")
+                    .with_symbol(client.icons.for_harness(id)).found_by("harness agent cli")
             )
         }
     }
@@ -31,7 +31,8 @@ pub fn list(k: Known) -> client.settings.rows.Page<Msg> {
 /// One that can be added.
 priv fn Known.offered(k: Known, id: str, name: str) -> client.settings.rows.Row<Msg> {
     client.settings.rows.Row.button(id, name, .new("Add", want(id, name, .On)))
-        .with_icon(client.icons.for_harness(id)).found_by("harness agent cli install").in_state(k.choice_state(id, name))
+        .with_symbol(client.icons.for_harness(id)).found_by("harness agent cli install")
+        .in_state(k.choice_state(id, name))
 }
 
 /// What shows instead of the rows while no machine has said anything.
