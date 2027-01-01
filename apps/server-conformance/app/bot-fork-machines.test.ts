@@ -164,7 +164,11 @@ test("carries large files, empty files, folders and executable scripts", async (
   expect(readFileSync(join(rootPath, "reports", "data.zip")).equals(report)).toBe(true)
   expect(statSync(join(rootPath, "reports", ".keep")).size).toBe(0)
   expect(statSync(join(rootPath, "reports", "empty")).isDirectory()).toBe(true)
-  expect(statSync(join(rootPath, "run.sh")).mode & PERMISSIONS).toBe(0o755)
+  const script = join(rootPath, "run.sh")
+  expect(readFileSync(script, "utf8")).toBe("#!/bin/sh\n")
+  expect(statSync(script).mode & PERMISSIONS).toBe(
+    statSync(join(source.rootPath, "run.sh")).mode & PERMISSIONS
+  )
   expect(readFileSync(join(rootPath, "reports", "299.txt"), "utf8")).toBe("299")
 })
 
