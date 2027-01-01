@@ -48,6 +48,8 @@ async function build(into) {
   if (process.platform === "win32") {
     triple = arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc"
     const staticRuntime = "-Ctarget-feature=+crt-static"
+    const compilerSuffix = "_CL_"
+    env[compilerSuffix] = [env[compilerSuffix], "/MT"].filter(Boolean).join(" ")
     if (env.CARGO_ENCODED_RUSTFLAGS !== undefined) {
       env.CARGO_ENCODED_RUSTFLAGS = [env.CARGO_ENCODED_RUSTFLAGS, staticRuntime].filter(Boolean).join("\x1f")
     } else env.RUSTFLAGS = [env.RUSTFLAGS, staticRuntime].filter(Boolean).join(" ")
