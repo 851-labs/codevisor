@@ -75,7 +75,7 @@ priv fn Attempt.google_link(attempt: Attempt, mut screen: Screen) -> str needs {
             screen.type_text("\r")
         }
         if server.text.first_match(screen.shown, GOOGLE_LINK) is .Some(found) { return found.said(1) }
-        if screen.has_ended { fail server.harness.failed(complaint_on(screen.plain()) ?? CLOSED_EARLY.clone()) }
+        if screen.input is .Closed { fail server.harness.failed(complaint_on(screen.plain()) ?? CLOSED_EARLY.clone()) }
     }
     fail server.harness.failed(NO_LINK_IN_TIME.clone())
 }
@@ -91,7 +91,7 @@ priv fn Attempt.agy_problem(attempt: Attempt, mut screen: Screen, place: Place, 
         screen.listen_for(CHECK_EVERY_NS)
         if server.text.first_match(screen.since(mark), GOOGLE_REFUSAL) is .Some(found) { return .Some("Google didn't accept that code (${found.said(1)}). Start again and paste the new code.") }
         if is_signed_in_to_agy(place) { return .None }
-        if screen.has_ended || attempt.app.is_closing() { break }
+        if screen.input is .Closed || attempt.app.is_closing() { break }
     }
     .Some(NOT_ACCEPTED.clone())
 }
@@ -100,7 +100,7 @@ priv fn Screen.listen_for(mut screen: Screen, how_long_ns: u64) needs { server.c
     let until = std.sys.Clock.now() + how_long_ns
     while std.sys.Clock.now() < until {
         let _ = screen.hear(AGY_LOOK_MS)
-        if screen.has_ended { return std.sys.Clock.sleep(std.time.nanos(until.saturating_sub(std.sys.Clock.now()))) }
+        if screen.input is .Closed { return std.sys.Clock.sleep(std.time.nanos(until.saturating_sub(std.sys.Clock.now()))) }
     }
 }
 

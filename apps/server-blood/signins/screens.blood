@@ -9,7 +9,17 @@ priv const ANSI: str = r"\x1b\[[0-9;?>]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x
 
 linear enum Device { Unix { fd: std.os.Fd }, Windows { console: u64 } }
 
-linear struct Screen { device: Device, pid: i32, tree: u64, shown: str, said: u64, unfinished: Vec<u8>, has_ended: bool }
+enum Piece { Waiting, Closed, Data { count: u64 } }
+
+enum Input { Open { unfinished: Vec<u8> }, Closed }
+
+fn piece_of(count: i64) -> Piece {
+    if count < 0 { return .Waiting }
+    if count == 0 { return .Closed }
+    .Data { count: count.to_u64() }
+}
+
+linear struct Screen { device: Device, pid: i32, tree: u64, shown: str, said: u64, input: Input }
 
 fn Screen.open(app: server.app.App, place: Place, args: Vec<str>) -> Screen needs { server.app.AppHost } fails { server.harness.Failure } {
     if std.os.target() == .Windows { return windows_screen(app, place, args, COLUMNS, ROWS)? }
@@ -21,7 +31,7 @@ fn Screen.open(app: server.app.App, place: Place, args: Vec<str>) -> Screen need
         .Ok(started) => started,
         .Err(_) => fail server.harness.failed("Couldn't start ${place.program}"),
     }
-    Screen { device: .Unix { fd: std.os.from_raw(raw) }, pid, tree: app.trees.track(pid), shown: "", said: 0, unfinished: [], has_ended: false }
+    Screen { device: .Unix { fd: std.os.from_raw(raw) }, pid, tree: app.trees.track(pid), shown: "", said: 0, input: .Open { unfinished: [] } }
 }
 
 fn Screen.type_text(screen: Screen, text: str) needs { std.os.Libc, server.conpty.Host } {
@@ -36,20 +46,30 @@ fn Screen.type_text(screen: Screen, text: str) needs { std.os.Libc, server.conpt
 }
 
 fn Screen.hear(mut screen: Screen, patience_ms: i32) -> Option<str> needs { std.os.Libc, server.conpty.Host } {
-    if screen.has_ended { return .None }
+    if screen.input is .Closed { return .None }
     let piece: Vec<u8> = Vec.filled(PIECE_BYTES, 0)
-    let count = screen.read_piece(mut piece, patience_ms)
-    if count < 0 { return .None }
-    if count == 0 {
-        screen.has_ended = true
-        return .None
-    }
-    screen.unfinished.append_copy(piece[..count.to_u64()].to_vec())
-    let ready = server.text.whole_characters(screen.unfinished)
-    let text = std.text.from_utf8_lossy(screen.unfinished[..ready])
-    screen.unfinished = screen.unfinished[ready..].to_vec()
+    let result = screen.read_piece(mut piece, patience_ms)
+    let text = screen.input.receive(result, piece) ?? return .None
     screen.shown = server.text.last_units("${screen.shown}$text", MOST_SHOWN).to_owned()
     screen.said += server.text.unit_length(text)
+    .Some(text)
+}
+
+priv fn Input.receive(mut input: Input, result: Piece, piece: [u8]) -> Option<str> {
+    let .Open { unfinished } = input else { return .None }
+    let bytes = match result {
+        .Waiting => return .None,
+        .Closed => {
+            input = .Closed
+            return .None
+        },
+        .Data { count } => piece[..count].to_vec(),
+    }
+    let buffer = unfinished.clone()
+    buffer.append_copy(bytes)
+    let ready = server.text.whole_characters(buffer)
+    let text = std.text.from_utf8_lossy(buffer[..ready])
+    input = .Open { unfinished: buffer[ready..].to_vec() }
     .Some(text)
 }
 
@@ -61,7 +81,7 @@ fn Screen.since(screen: Screen, mark: u64) -> str {
 }
 
 fn Screen.close(move screen: Screen, app: server.app.App) needs { server.app.AppHost } {
-    let Screen { device, pid, tree, shown, said, unfinished, has_ended } = move screen
+    let Screen { device, pid, tree, shown, said, input } = move screen
     let _: Option<()> = try app.trees.stop(tree, STOP_PATIENCE)
     match move device {
         .Windows { console } => {
@@ -74,13 +94,25 @@ fn Screen.close(move screen: Screen, app: server.app.App) needs { server.app.App
     let _ = try std.sys.ProcSys.wait(pid, mut status, 0)
 }
 
-priv fn Screen.read_piece(screen: Screen, mut piece: [u8], patience_ms: i32) -> i64 needs { std.os.Libc, server.conpty.Host } {
+priv fn Screen.read_piece(screen: Screen, mut piece: [u8], patience_ms: i32) -> Piece needs { std.os.Libc, server.conpty.Host } {
     if std.os.target() == .Windows { return screen.read_windows_piece(mut piece, patience_ms) }
-    let .Unix { fd } = screen.device else { return 0 }
+    let .Unix { fd } = screen.device else { return .Closed }
     let watched = std.os.poll_batch(fd.borrow().raw_fd(), std.os.POLLIN)
     let _ = try std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(1), patience_ms)
-    if watched.items[0].revents == 0 { return -1 }
-    std.os.Libc.read(fd.borrow().raw_fd(), mut piece) ?? 0
+    if watched.items[0].revents == 0 { return .Waiting }
+    piece_of(std.os.Libc.read(fd.borrow().raw_fd(), mut piece) ?? 0)
 }
 
 priv fn plain_screen(shown: str) -> str { server.text.replaced(shown, ANSI, { _ => "" }) }
+
+test "screen timeouts keep partial characters and closing ends the input" {
+    let input = Input.Open { unfinished: [] }
+    let first: Vec<u8> = [195]
+    let second: Vec<u8> = [169]
+    assert input.receive(piece_of(1), first) == .Some("")
+    assert input.receive(piece_of(-1), second) is .None
+    assert input.receive(piece_of(1), second) == .Some("é")
+    assert input.receive(piece_of(0), second) is .None
+    assert input is .Closed
+    assert input.receive(piece_of(1), second) is .None
+}

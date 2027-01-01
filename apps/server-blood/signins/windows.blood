@@ -5,7 +5,7 @@ fn windows_screen(app: server.app.App, place: Place, args: Vec<str>, cols: u32, 
     let .Ok(console) = try server.conpty.open(place.folder, place.program, args, place.env.entries(), cols, rows, false, mut pid) else {
         fail server.harness.failed("Couldn't start ${place.program}")
     }
-    Screen { device: .Windows { console }, pid, tree: app.trees.track(pid), shown: "", said: 0, unfinished: [], has_ended: false }
+    Screen { device: .Windows { console }, pid, tree: app.trees.track(pid), shown: "", said: 0, input: .Open { unfinished: [] } }
 }
 
 fn Screen.send_windows_text(screen: Screen, text: str) needs { server.conpty.Host } {
@@ -20,10 +20,10 @@ fn Screen.send_windows_text(screen: Screen, text: str) needs { server.conpty.Hos
     }
 }
 
-fn Screen.read_windows_piece(screen: Screen, mut piece: [u8], patience_ms: i32) -> i64 needs { server.conpty.Host } {
-    let .Windows { console } = screen.device else { return 0 }
+fn Screen.read_windows_piece(screen: Screen, mut piece: [u8], patience_ms: i32) -> Piece needs { server.conpty.Host } {
+    let .Windows { console } = screen.device else { return .Closed }
     let ready = server.conpty.Host.poll(console, 1, patience_ms)
-    if ready < 0 { return 0 }
-    if ready == 0 { return -1 }
-    server.conpty.Host.read(console, mut piece).to_i64()
+    if ready < 0 { return .Closed }
+    if ready == 0 { return .Waiting }
+    piece_of(server.conpty.Host.read(console, mut piece).to_i64())
 }
