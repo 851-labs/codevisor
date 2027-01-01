@@ -6,6 +6,7 @@ namespace webview
 @derive(Copy, Eq, Show) pub enum Zoom { In, Out, Reset }
 @derive(Copy, Eq, Show) pub enum Step { Start, Forward, Backward }
 @derive(Eq, Show) pub enum Command {
+    Mouse(str), Insert(str), Enable(str)
     Offer(Page), RequestClose, Fetch(Fetch), DevTools, Resize(Metrics), Check(Check), Freeze, Thaw
     Find(str, Step), EndFind, Zoom(Zoom), Answer(Reply), File(u64, FileAction)
 }

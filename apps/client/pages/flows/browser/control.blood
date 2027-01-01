@@ -30,7 +30,7 @@ pub fn State.browser_control(
         s.insert_browser(source, address, false, client.browser.State.owned(address, move target))
         return .Created(move id)
     }
-    let targets: Vec<str> = []
+    let targets: Vec<client.web.PageInfo> = []
     for i in s.browser_tabs {
         for j in 0..s.tabs[i].leaves.len() {
             let leaf = s.tabs[i].leaves[j]
@@ -39,7 +39,8 @@ pub fn State.browser_control(
             let pane = leaf.pane
             let tab = s.tabs[i].id.text.clone()
             match action {
-                .List => { targets.push(move id); continue }
+                .List => { targets.push(page.info(move id)); continue }
+                .Info(key) if page.attached(channel, key) => return .Info(page.info(move id))
                 .Activate(key) if key == id => {
                     let _ = s.tabs[i].panes.tree.focus_on(pane)
                     let _ = s.select(i)
@@ -52,10 +53,10 @@ pub fn State.browser_control(
                     return .Done
                 }
                 .Attach(key) if key == id => s.browser_serial += 1
-                .Detach(key) | .Downloads(key) | .Resize(key, _) | .Reset(key) | .Navigate(key, _)
+                .Detach(key) | .Input(key, _) | .Downloads(key) | .Resize(key, _) | .Reset(key) | .Navigate(key, _)
                     if page.attached(channel, key) => {}
-                .Open(_) | .Activate(_) | .Close(_) | .Quit | .Attach(_) | .Detach(_) | .Navigate(_, _)
-                | .Resize(_, _) | .Reset(_) | .Downloads(_) => continue
+                .Open(_) | .Info(_) | .Activate(_) | .Close(_) | .Quit | .Attach(_) | .Detach(_) | .Navigate(_, _)
+                | .Input(_, _) | .Resize(_, _) | .Reset(_) | .Downloads(_) => continue
             }
             let .Browser(part) = std.mem.replace(mut s.tabs[i].leaves[j].content, .Placeholder(.Empty))
                 else { return .Refused("Browser tab closed") }

@@ -89,6 +89,9 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
     }
     fn command(page: Page, command: Command) {
         match command {
+            .Mouse(params) => Native.action(page.slot, 30, params)
+            .Insert(text) => Native.action(page.slot, 31, text)
+            .Enable(domain) => Native.action(page.slot, 32, domain)
             .Offer(child) => Native.action(page.slot, 29, "${child.slot}")
             .RequestClose => Native.action(page.slot, 28, "")
             .Fetch(request) => Native.action(page.slot, 27, std.json.encode(request))

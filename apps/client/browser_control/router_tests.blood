@@ -46,6 +46,28 @@ priv fn ready(mut r: Router, link: Link) -> Option<Call> {
     .Some(move copy)
 }
 
+test "page input requires a session and only forwards supported mouse fields" {
+    let r = Router {}
+    let .Some(q) = move ready(mut r, server("one")) else { return assert false }
+    assert q.action() is .Some(.Input(_, .Enable(_)))
+    q.method = "Runtime.evaluate"
+    q.params.text = r#"{"expression":"({ url: location.href, title: document.title })"}"#
+    assert q.action() is .Some(.Info(_))
+    q.params.text = r#"{"expression":"document.body"}"#
+    assert q.action().is_none()
+    q.method = "Input.dispatchMouseEvent"
+    q.params.text = r#"{"type":"mousePressed","x":30,"y":40,"button":"left","clickCount":1,"extra":1}"#
+    let .Some(.Input(_, .Mouse(params))) = move q.action() else { return assert false }
+    assert params.contains("mousePressed") && params.contains("clickCount") && !params.contains("extra")
+    q.params.text = r#"{"type":"other","x":30,"y":40}"#
+    assert q.action().is_none()
+    q.method = "Input.insertText"
+    q.params.text = r#"{"text":"Garden"}"#
+    assert q.action() is .Some(.Input(_, .Insert(text))) && text == "Garden"
+    q.session = .None
+    assert q.action().is_none()
+}
+
 test "a channel must connect its own chat, and cannot quit the app or switch chats" {
     let r = Router {}
     let link = server("one")

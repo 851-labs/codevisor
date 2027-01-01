@@ -129,7 +129,9 @@ The client itself chooses a fresh disposable root and mock keychain by default. 
 
 The browser host must match the chat in the channel's open frame with the chat in the connect request. Bind it to the authenticated machine and a new connection number on each reconnect. After permission, call `client.pages.State.authorize_browser` with that `client.web.Channel`. Route only that channel's typed actions through `browser_control`. Call `disconnect_browser` on channel close or socket loss. A layout ID never grants access. The person can take over a page, including by editing its address. Closing the chat also ends control.
 
-The page code alone does not register a host or grant any remote access. Keep the host unregistered until the connection checks and permission UI are wired up. Never forward unrestricted browser protocol messages.
+The Mac host registers while the workspace is available. The attached page owns its queue of visits, viewport changes, mouse events and inserted text. Replacing the attachment drops pending operations. Read the title and address from the controller for the tool’s post-action query. Never forward unrestricted browser protocol messages.
+
+A live Mac check with a test chat and the server’s tool gateway declined the first request, allowed a fresh connection, opened a form, filled it and downloaded the submitted text. Dropping the host socket stopped another click and the returning host needed a new connection. This check used a scripted model and disposable profiles. Sending download progress back to the chat remains open.
 
 ### Restoring a browser tab
 

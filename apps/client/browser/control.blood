@@ -1,12 +1,41 @@
 namespace client.browser
 
 /// Ownership lives on the controller, so a split or tab move carries it along. Restored tabs always start personal.
-enum Driver { Person, Owned(client.web.Target), Attached(client.web.Target, str) }
+enum Driver { Person, Owned(client.web.Target), Attached(client.web.Target, str, Vec<Operation>) }
+enum Operation { Visit(str), Send(webview.Command) }
+
+priv fn State.queue_page(mut s: State, move op: Operation) -> client.web.Answer {
+    let .Attached(_, _, pending) = s.driver else { return .Refused("Unknown browser session") }
+    if pending.len() >= 128 || s.load is .Unavailable(_) { return .Refused("Page unavailable") }
+    let .Attached(target, key, queue) = move std.mem.replace(mut s.driver, .Person)
+        else { return .Refused("Unknown browser session") }
+    queue.push(move op)
+    s.driver = .Attached(move target, move key, move queue)
+    .Done
+}
+
+fn State.send_page(mut s: State, page: webview.Page) needs { webview.Pages } {
+    if s.load is .Starting(_) { return }
+    if s.driver is .Attached(_, _, pending) && !pending.is_empty() {
+        let .Attached(target, key, queue) = move std.mem.replace(mut s.driver, .Person) else { return }
+        s.driver = .Attached(move target, move key, [])
+        for op in move queue {
+            match move op {
+                .Visit(url) => webview.Pages.navigate(page, .Visit(move url))
+                .Send(command) => webview.Pages.command(page, command)
+            }
+        }
+    }
+}
+
+pub fn State.info(s: State, move id: str) -> client.web.PageInfo {
+    client.web.PageInfo { id, title: s.title.clone(), url: s.address.clone() }
+}
 
 pub fn State.target(s: State, channel: client.web.Channel) -> Option<str> {
     let target = match s.driver {
         .Person => return .None
-        .Owned(t) | .Attached(t, _) => t.clone()
+        .Owned(t) | .Attached(t, _, _) => t.clone()
     }
     if s.load is .Closed || target.owner != channel { return .None }
     .Some(target.id.clone())
@@ -20,8 +49,6 @@ pub fn State.owned(address: str, move target: client.web.Target) -> State {
 
 fn State.take_over(mut s: State) {
     s.driver = .Person
-    s.remote_visit = .None
-    s.remote_size = .None
 }
 
 pub fn State.disconnect(mut s: State, channel: client.web.Channel) {
@@ -29,7 +56,7 @@ pub fn State.disconnect(mut s: State, channel: client.web.Channel) {
 }
 
 pub fn State.attached(s: State, channel: client.web.Channel, session: str) -> bool {
-    s.driver is .Attached(t, key) && t.owner == channel && key == session && !(s.load is .Closed)
+    s.driver is .Attached(t, key, _) && t.owner == channel && key == session && !(s.load is .Closed)
 }
 
 pub fn State.control(mut s: State, channel: client.web.Channel, action: client.web.Action, serial: u64)
@@ -39,7 +66,7 @@ pub fn State.control(mut s: State, channel: client.web.Channel, action: client.w
         .Attach(id) if id == target => {
             s.take_over()
             let key = "session-$serial"
-            s.driver = .Attached(client.web.Target { owner: channel.clone(), id: target.clone() }, key.clone())
+            s.driver = .Attached(client.web.Target { owner: channel.clone(), id: target.clone() }, key.clone(), [])
             return .Attached(move key)
         }
         .Detach(id) if s.attached(channel, id) => {
@@ -50,8 +77,15 @@ pub fn State.control(mut s: State, channel: client.web.Channel, action: client.w
         .Navigate(id, url) if s.attached(channel, id) => {
             if !kit.is_web_url(url) { return .Refused("Enter an HTTP or HTTPS address") }
             let address = client.web.navigation(url) ?? return .Refused("Invalid address")
-            s.remote_visit = .Some(address.href())
-            return .Done
+            return s.queue_page(.Visit(address.href()))
+        }
+        .Input(id, input) if s.attached(channel, id) => {
+            let cmd: webview.Command = match input {
+                .Mouse(params) => .Mouse(params.clone())
+                .Insert(text) => .Insert(text.clone())
+                .Enable(domain) => .Enable(domain.clone())
+            }
+            return s.queue_page(.Send(move cmd))
         }
         .Downloads(id) if s.attached(channel, id) => {
             let rows: Vec<client.web.Download> = []
@@ -72,11 +106,10 @@ pub fn State.control(mut s: State, channel: client.web.Channel, action: client.w
             s.device = move d
             .Apply
         }
-        .Open(_) | .List | .Activate(_) | .Close(_) | .Quit | .Attach(_) | .Detach(_) | .Navigate(_, _)
-        | .Resize(_, _) | .Reset(_) | .Downloads(_) => return .Refused("Unknown browser session")
+        .Open(_) | .Info(_) | .List | .Activate(_) | .Close(_) | .Quit | .Attach(_) | .Detach(_) | .Navigate(_, _)
+        | .Input(_, _) | .Resize(_, _) | .Reset(_) | .Downloads(_) => return .Refused("Unknown browser session")
     }
     let cmds = ui.Cmds.new<Msg>()
     let command = s.device.change(op, mut cmds) ?? return .Refused("Invalid viewport")
-    s.remote_size = .Some(move command)
-    .Done
+    s.queue_page(.Send(move command))
 }
