@@ -20,7 +20,7 @@ pub fn compiled(expression: Option<str>, schema: Option<server.values.Value>) ->
     Filter { explained: explained(program.tree, program.tree.root), program: .Some(program), variables }
 }
 
-pub fn Filter.matches(filter: Filter, payload: server.values.Value, context: Context) -> bool needs { std.sys.Fs } {
+pub fn Filter.matches(filter: Filter, payload: server.values.Value, context: Context) -> bool needs { server.clocks.Zones } {
     let .Some(program) = filter.program else { return true }
     let .Ok(answer) = try program.run(filter.variables.given(payload, context)) else { return false }
     answer is .Flag { on } && on

@@ -7,13 +7,13 @@ priv fn given() -> Vec<Entry> {
     [Entry { name: "event", value: event }]
 }
 
-priv fn passes(text: str) -> bool needs { std.sys.Fs } fails { Problem } {
+priv fn passes(text: str) -> bool needs { server.clocks.Zones } fails { Problem } {
     let scope = Scope { variables: [Variable { name: "event", type_name: "dyn" }] }
     check(parse(text, LIMITS)?, scope)?.run(given())? is .Flag { on } && on
 }
 
 test "filters read an event's fields" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, server.clocks.WindowsZones } {
         for text in [
             "event.title == 'Fix login'",
             "event.title.startsWith('Fix') && event.count > 2",
@@ -29,7 +29,7 @@ test "filters read an event's fields" {
 }
 
 test "a side that can't be read doesn't matter once the other decides" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, server.clocks.WindowsZones } {
         assert passes("event.missing == 1 || event.count == 3")?
         assert !passes("event.missing == 1 && event.count == 4")?
         assert (try passes("event.missing == 1")) is .Err(_)
@@ -37,7 +37,7 @@ test "a side that can't be read doesn't matter once the other decides" {
 }
 
 test "a filter that is too large or unknown is refused before it runs" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, server.clocks.WindowsZones } {
         assert (try passes("[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].size() > 0")) is .Err(_)
         assert (try passes("nobody == 1")) is .Err(problem) && problem.is_unknown_name
         assert (try passes("event.title ==")) is .Err(_)

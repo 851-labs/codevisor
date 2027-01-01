@@ -13,7 +13,7 @@ test "a minute schedule reports one run after a day offline" {
 }
 
 test "explicit offsets stay distinct in the repeated hour" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, WindowsZones } {
         let zone = zone_named("America/Los_Angeles") ?? time.TimeZone.utc()
         let early = moment_in("2026-11-01T01:30:00-07:00", zone) ?? 0
         let late = moment_in("2026-11-01T01:30:00-08:00", zone) ?? 0
@@ -23,7 +23,7 @@ test "explicit offsets stay distinct in the repeated hour" {
 }
 
 test "a daily run moves with daylight saving time" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, WindowsZones } {
         let zone = zone_named("America/New_York") ?? time.TimeZone.utc()
         let cron = cron_in("0 9 * * *")?
         let before = (moment_in("2026-03-07T09:00:00", zone) ?? 0) / 1000
@@ -32,7 +32,7 @@ test "a daily run moves with daylight saving time" {
 }
 
 test "local times are read in the given zone" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, WindowsZones } {
         let zone = zone_named("America/New_York") ?? time.TimeZone.utc()
         assert moment_in("2026-11-14T09:00", zone) is .Some(at) && at == 1794664800000
         assert moment_in("tomorrow", zone) is .None

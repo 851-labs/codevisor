@@ -4,12 +4,12 @@ priv struct Held { name: str, value: Datum }
 
 struct Run { program: Program, given: Vec<Entry>, held: Vec<Held> = [] }
 
-pub fn Program.run(program: Program, given: Vec<Entry>) -> Datum needs { std.sys.Fs } fails { Problem } {
+pub fn Program.run(program: Program, given: Vec<Entry>) -> Datum needs { server.clocks.Zones } fails { Problem } {
     let run = Run { program: program.clone(), given: given.clone() }
     run.at(program.tree.root)?
 }
 
-priv fn Run.at(mut run: Run, at: u64) -> Datum needs { std.sys.Fs } fails { Problem } {
+priv fn Run.at(mut run: Run, at: u64) -> Datum needs { server.clocks.Zones } fails { Problem } {
     let node = run.program.tree.node(at)
     if node.macro != .None { return run.macro(node)? }
     match node.op {
@@ -36,7 +36,7 @@ priv fn Run.at(mut run: Run, at: u64) -> Datum needs { std.sys.Fs } fails { Prob
     }
 }
 
-priv fn Run.all(mut run: Run, kids: Vec<u64>) -> Vec<Datum> needs { std.sys.Fs } fails { Problem } {
+priv fn Run.all(mut run: Run, kids: Vec<u64>) -> Vec<Datum> needs { server.clocks.Zones } fails { Problem } {
     let values: Vec<Datum> = []
     for kid in kids { values.push(run.at(kid)?) }
     values
@@ -110,7 +110,7 @@ priv fn index_in(key: Datum, count: u64) -> Option<u64> fails { Problem } {
     .Some(wanted.to_u64())
 }
 
-priv fn Run.entries(mut run: Run, node: Node) -> Datum needs { std.sys.Fs } fails { Problem } {
+priv fn Run.entries(mut run: Run, node: Node) -> Datum needs { server.clocks.Zones } fails { Problem } {
     let entries: Vec<Entry> = []
     for index in 0..node.kids.len() / 2 {
         let key = run.at(node.kids[index * 2])?
@@ -120,12 +120,12 @@ priv fn Run.entries(mut run: Run, node: Node) -> Datum needs { std.sys.Fs } fail
     .Map { entries }
 }
 
-priv fn Run.condition(mut run: Run, at: u64) -> bool needs { std.sys.Fs } fails { Problem } {
+priv fn Run.condition(mut run: Run, at: u64) -> bool needs { server.clocks.Zones } fails { Problem } {
     let .Flag { on } = run.at(at)? else { fail trouble(CONDITION) }
     on
 }
 
-priv fn Run.logic(mut run: Run, node: Node, settles: bool) -> Datum needs { std.sys.Fs } fails { Problem } {
+priv fn Run.logic(mut run: Run, node: Node, settles: bool) -> Datum needs { server.clocks.Zones } fails { Problem } {
     let left = try run.side(node.kids[0])
     if left is .Ok(on) && on == settles { return .Flag { on: settles } }
     let right = run.side(node.kids[1])?
@@ -134,13 +134,13 @@ priv fn Run.logic(mut run: Run, node: Node, settles: bool) -> Datum needs { std.
     .Flag { on: right }
 }
 
-priv fn Run.side(mut run: Run, at: u64) -> bool needs { std.sys.Fs } fails { Problem } {
+priv fn Run.side(mut run: Run, at: u64) -> bool needs { server.clocks.Zones } fails { Problem } {
     let value = run.at(at)?
     let .Flag { on } = value else { fail trouble("Logical operator requires bool operands, got '${value.deep_type().name}'") }
     on
 }
 
-priv fn Run.prefix(mut run: Run, node: Node) -> Datum needs { std.sys.Fs } fails { Problem } {
+priv fn Run.prefix(mut run: Run, node: Node) -> Datum needs { server.clocks.Zones } fails { Problem } {
     let operand = run.at(node.kids[0])?
     if node.op == .Not { if operand is .Flag { on } { return .Flag { on: !on } } } else {
         if operand is .Whole { number } { return whole(try std.i64.checked_sub(0, number))? }
@@ -149,7 +149,7 @@ priv fn Run.prefix(mut run: Run, node: Node) -> Datum needs { std.sys.Fs } fails
     fail trouble("no such overload: ${prefix_sign(node.op)}${operand.deep_type().name}")
 }
 
-priv fn Run.pair(mut run: Run, node: Node) -> Datum needs { std.sys.Fs } fails { Problem } {
+priv fn Run.pair(mut run: Run, node: Node) -> Datum needs { server.clocks.Zones } fails { Problem } {
     let left = run.at(node.kids[0])?
     let right = run.at(node.kids[1])?
     let known_left = run.program.type_at(node.kids[0])
@@ -165,7 +165,7 @@ priv fn fits_pair(op: Op, left: Type, right: Type) fails { Problem } {
     if overloads_of(op, sides.0, sides.1).len() != 1 { fail trouble("no such overload: ${left.name} ${op.sign()} ${right.name}") }
 }
 
-priv fn Run.call(mut run: Run, node: Node) -> Datum needs { std.sys.Fs } fails { Problem } {
+priv fn Run.call(mut run: Run, node: Node) -> Datum needs { server.clocks.Zones } fails { Problem } {
     let given = run.all(node.kids)?
     if node.name == "type" && given.len() == 1 { return .Kind { name: given[0].type().family() } }
     let types = [run.runtime_type(node.kids[index], given[index]) for index in 0..given.len()]
@@ -174,7 +174,7 @@ priv fn Run.call(mut run: Run, node: Node) -> Datum needs { std.sys.Fs } fails {
     called(signature.code, given)?
 }
 
-priv fn Run.method(mut run: Run, node: Node) -> Datum needs { std.sys.Fs } fails { Problem } {
+priv fn Run.method(mut run: Run, node: Node) -> Datum needs { server.clocks.Zones } fails { Problem } {
     let given = run.all(node.kids)?
     let known = run.program.type_at(node.kids[0])
     let types = [run.runtime_type(node.kids[index], given[index]) for index in 1..given.len()]
@@ -190,7 +190,7 @@ priv fn Run.runtime_type(run: Run, at: u64, value: Datum) -> Type {
     if known.has_any() { value.deep_type() } else { known }
 }
 
-priv fn Run.macro(mut run: Run, node: Node) -> Datum needs { std.sys.Fs } fails { Problem } {
+priv fn Run.macro(mut run: Run, node: Node) -> Datum needs { server.clocks.Zones } fails { Problem } {
     if node.macro == .Has { return .Flag { on: run.has(node.kids[0])? } }
     let name = run.program.tree.node(node.kids[1]).name
     if node.macro == .Bind {
@@ -227,7 +227,7 @@ priv fn items_of(range: Datum) -> Vec<Datum> fails { Problem } {
     }
 }
 
-priv fn Run.with(mut run: Run, name: str, value: Datum, body: u64) -> Datum needs { std.sys.Fs } fails { Problem } {
+priv fn Run.with(mut run: Run, name: str, value: Datum, body: u64) -> Datum needs { server.clocks.Zones } fails { Problem } {
     run.held.push(Held { name: name.clone(), value: value.clone() })
     let result = try run.at(body)
     run.held.truncate(run.held.len() - 1)
@@ -237,7 +237,7 @@ priv fn Run.with(mut run: Run, name: str, value: Datum, body: u64) -> Datum need
     }
 }
 
-priv fn Run.finds(mut run: Run, name: str, items: Vec<Datum>, type: Type, body: u64, wanted: bool) -> bool needs { std.sys.Fs } fails { Problem } {
+priv fn Run.finds(mut run: Run, name: str, items: Vec<Datum>, type: Type, body: u64, wanted: bool) -> bool needs { server.clocks.Zones } fails { Problem } {
     let first: Option<Problem> = .None
     for item in items {
         expect_type(name, type, item)?
@@ -250,7 +250,7 @@ priv fn Run.finds(mut run: Run, name: str, items: Vec<Datum>, type: Type, body: 
     false
 }
 
-priv fn Run.kept(mut run: Run, name: str, items: Vec<Datum>, type: Type, body: u64) -> Vec<Datum> needs { std.sys.Fs } fails { Problem } {
+priv fn Run.kept(mut run: Run, name: str, items: Vec<Datum>, type: Type, body: u64) -> Vec<Datum> needs { server.clocks.Zones } fails { Problem } {
     let kept: Vec<Datum> = []
     for item in items {
         expect_type(name, type, item)?
@@ -259,7 +259,7 @@ priv fn Run.kept(mut run: Run, name: str, items: Vec<Datum>, type: Type, body: u
     kept
 }
 
-priv fn Run.changed(mut run: Run, name: str, items: Vec<Datum>, type: Type, body: u64) -> Vec<Datum> needs { std.sys.Fs } fails { Problem } {
+priv fn Run.changed(mut run: Run, name: str, items: Vec<Datum>, type: Type, body: u64) -> Vec<Datum> needs { server.clocks.Zones } fails { Problem } {
     let changed: Vec<Datum> = []
     for item in items {
         expect_type(name, type, item)?
@@ -270,12 +270,12 @@ priv fn Run.changed(mut run: Run, name: str, items: Vec<Datum>, type: Type, body
 
 priv fn expect_type(name: str, type: Type, item: Datum) fails { Problem } { if !type.holds(item) { fail trouble("Variable '$name' is not of type '${type.name}', got '${item.type().name}'") } }
 
-priv fn Run.answer(mut run: Run, name: str, item: Datum, body: u64) -> bool needs { std.sys.Fs } fails { Problem } {
+priv fn Run.answer(mut run: Run, name: str, item: Datum, body: u64) -> bool needs { server.clocks.Zones } fails { Problem } {
     let .Flag { on } = run.with(name, item, body)? else { fail trouble(CONDITION) }
     on
 }
 
-priv fn Run.has(mut run: Run, at: u64) -> bool needs { std.sys.Fs } fails { Problem } {
+priv fn Run.has(mut run: Run, at: u64) -> bool needs { server.clocks.Zones } fails { Problem } {
     let names: Vec<str> = []
     let root = at
     while run.program.tree.op(root) == .Field {

@@ -1,7 +1,7 @@
 namespace server.plugins.filters
 
 test "filters pick the events they describe" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, server.clocks.WindowsZones } {
         assert unmatched(ALERT_SCHEMA, ALERT, [
         r##"labels.host == "db-1" && severity in ["critical", "page"]"##,
         r##"labels.host in {"db-1": true, "db-2": true}"##,
@@ -75,7 +75,7 @@ test "filters read as plain sentences" {
 }
 
 test "no filter means every event" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, server.clocks.WindowsZones } {
         let .Ok(filter) = try compiled(.Some("  "), .None) else { return }
         assert filter.explained == "every event"
         assert filter.matches(server.values.missing(), moment())
@@ -100,7 +100,7 @@ test "slow patterns are refused" {
     ] { assert (pattern_problem(pattern) ?? "") == problem }
 }
 
-priv fn unmatched(schema: str, payload: str, expressions: Vec<str>, wanted: bool) -> str needs { std.sys.Fs } {
+priv fn unmatched(schema: str, payload: str, expressions: Vec<str>, wanted: bool) -> str needs { server.clocks.Zones } {
     let known = server.values.parse_json_text(payload) ?? server.values.missing()
     for expression in expressions {
         let .Ok(filter) = try compiled(.Some(expression.clone()), server.values.parse_json_text(schema)) else { return "refused: $expression" }

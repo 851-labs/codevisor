@@ -49,6 +49,12 @@ Development builds come from Blood's `--dev` mode. They start faster and trap wi
 it needs Git, the repo's Node version and the x64 Visual C++ runtime. The Windows source
 check runs separately from packaging the TypeScript server.
 
+On Windows the server asks ICU for the machine's time zone. The native build bundles the
+IANA time zone files from the [tzdata wheel](https://pypi.org/project/tzdata/2026.6/).
+The build checks the download against the digest in `native/windows/zones.mjs`. Bump the
+version, archive URL and digest together when time zone rules change. Blood reads the
+same TZif format as on Linux. The server needs no Python installation.
+
 For Windows x64 native tests and `node dev.mjs programs codevisor-desk`, use an x64
 Visual Studio developer shell with the Windows SDK, LLVM (clang, llvm-lib and lld-link),
 the pinned Rust toolchain and installed workspace dependencies. Ghostty uses Zig's
