@@ -17,9 +17,27 @@
     "press Machine",
     "move 620 110"
   ],
-  "inspector-media": ["press Add skin tones to the picker, unread", "press Media", "move 620 110"],
-  "inspector-links": ["press Add skin tones to the picker, unread", "press Links", "move 620 110"],
-  "inspector-files": ["press Add skin tones to the picker, unread", "press Files", "move 620 110"],
+  "inspector-media": [
+    "press Add skin tones to the picker, unread",
+    "move 1120 74",
+    "wheel -110 0 0.3",
+    "press Media",
+    "move 620 110"
+  ],
+  "inspector-links": [
+    "press Add skin tones to the picker, unread",
+    "move 1120 74",
+    "wheel -510 0 0.3",
+    "press Links",
+    "move 620 110"
+  ],
+  "inspector-files": [
+    "press Add skin tones to the picker, unread",
+    "move 1120 74",
+    "wheel -510 0 0.3",
+    "press Files",
+    "move 620 110"
+  ],
   "chat-question": ["press Fix search for flag emoji, waits for your answer", "move 620 110"],
   "chat-failed": ["press Add an RSS feed to the blog, failed: The build broke", "move 620 110"]
 }

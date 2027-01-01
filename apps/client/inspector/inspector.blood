@@ -41,7 +41,7 @@ pub struct State {
     priv focus: Focus = .Other
     priv readings: Readings = Readings {}
     priv section: Section = .Info
-    priv tabs: kit.ScrollingTabs = kit.ScrollingTabs.new()
+    priv tabs: kit.ScrollingTabs = kit.ScrollingTabs.new(.Small)
     priv other_cards: Vec<str> = []
     priv folded: Vec<Card> = []
     priv files: client.files.State = client.files.State.new()
@@ -161,9 +161,7 @@ pub fn State.draw(s: State, of: Subject, w: f32, page: kit.Palette, mut v: ui.Vi
         let sections = s.sections()
         let titles = [one.segment(of.workspace.harness) for one in sections]
         let selected = sections.find_index({ one => one == s.section }) ?? 0
-        let tabs = p
-        tabs.metrics.type.body = p.size(.Subheadline)
-        s.tabs.draw(mut v, "Inspector sections", titles, selected, room, tabs) { m => .Tabs(m) }
+        s.tabs.draw(mut v, "Inspector sections", titles, selected, room, p) { m => .Tabs(m) }
         match s.section {
             .Info | .Machine | .Harness => v.scroll(s.section.title(), ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("groups", ui.Box { gap: 6.0 }) { mut v =>

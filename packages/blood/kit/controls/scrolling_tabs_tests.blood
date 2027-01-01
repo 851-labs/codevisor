@@ -109,3 +109,19 @@ test "a row that begins to scroll leaves the page around it where it is" {
     d.draw_frames(60)
     assert d.scene.scroll_of(ui.key("long")) == 0.0
 }
+
+test "small scrolling tabs fit more titles at the same height and reveal keyboard selections" {
+    let d = page(200.0)
+    let before = d.rect_of("Info").w
+    d.page.row = kit.ScrollingTabs.new(.Small)
+    d.redraw()
+    d.advance_ms(800)
+    assert d.rect_of("Info").w < before && d.rect_of("Info").h == kit.TAB_ROW_HEIGHT
+    assert d.tab_to("Changes")
+    for name in NAMES[1..] {
+        d.key(.Right)
+        d.key(.Space)
+        d.advance_ms(800)
+        assert NAMES[d.page.at] == name && clear(d, name)
+    }
+}
