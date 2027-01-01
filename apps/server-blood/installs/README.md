@@ -40,3 +40,17 @@ Only the internal worker message carries the removal path. Phase names, terminal
 | Any                         | Inapplicable event                          | Leave state unchanged                                                            |
 
 The board holds one lifecycle per harness. Claims, failure dismissal and completion each check and change it under the same mutex. Terminal registration and public announcements happen outside the mutex. A per-harness lane keeps published transitions in order.
+
+## Chats waiting on harness operations
+
+| From                         | Event                           | To and effect                                  |
+| ---------------------------- | ------------------------------- | ---------------------------------------------- |
+| Free                         | Hold                            | Held with harness. Publish waiting             |
+| SkipOnce                     | Hold                            | HeldAfterFailure with harness. Publish waiting |
+| Either held state            | Repeated hold                   | Unchanged. Republish queue only                |
+| Held                         | Matching release                | Free. Publish released and schedule drain      |
+| HeldAfterFailure             | Matching release                | SkipOnce. Publish released and schedule drain  |
+| Either held state            | Matching failed install         | SkipOnce. Publish released and schedule drain  |
+| SkipOnce or HeldAfterFailure | Check for automatic install     | Free or Held respectively. Skip this attempt   |
+| Free or Held                 | Check for automatic install     | Unchanged. Check if installation is needed     |
+| Any                          | Release without matching holder | Unchanged                                      |

@@ -6,8 +6,7 @@ pub linear struct Board {
     pub setting_up: server.app.Names,
     pub processes: server.app.Notes,
     pub checks: server.app.Notes,
-    pub held_chats: server.app.Notes,
-    pub let_down: server.app.Names,
+    gates: std.sync.Shared<std.sync.Mutex<std.Map<str, ChatGate>>>,
     pub memory: server.harness.Memory,
 }
 
@@ -18,8 +17,7 @@ pub fn Board.new() -> Board {
         setting_up: server.app.Names.new(),
         processes: server.app.Notes.new(),
         checks: server.app.Notes.new(),
-        held_chats: server.app.Notes.new(),
-        let_down: server.app.Names.new(),
+        gates: std.sync.Shared.new_mutex(std.Map.new<str, ChatGate>()),
         memory: server.harness.Memory.new(),
     }
 }
@@ -31,21 +29,19 @@ pub fn Board.share(board: Board) -> Board {
         setting_up: board.setting_up.share(),
         processes: board.processes.share(),
         checks: board.checks.share(),
-        held_chats: board.held_chats.share(),
-        let_down: board.let_down.share(),
+        gates: board.gates.share(),
         memory: board.memory.share(),
     }
 }
 
 pub fn Board.release(move board: Board) {
-    let Board { operations, updates, setting_up, processes, checks, held_chats, let_down, memory } = move board
+    let Board { operations, updates, setting_up, processes, checks, gates, memory } = move board
     std.sync.Shared.release_mutex(move operations)
     server.app.Notes.release(move updates)
     server.app.Names.release(move setting_up)
     server.app.Notes.release(move processes)
     server.app.Notes.release(move checks)
-    server.app.Notes.release(move held_chats)
-    server.app.Names.release(move let_down)
+    std.sync.Shared.release_mutex(move gates)
     server.harness.Memory.release(move memory)
 }
 

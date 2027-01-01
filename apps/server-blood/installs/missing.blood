@@ -20,7 +20,7 @@ pub fn is_missing(app: server.app.App, session: server.values.Value) -> bool nee
 }
 
 fn is_being_installed(app: server.app.App, session: server.values.Value) -> bool needs { server.app.AppHost } {
-    if app.installs.let_down.drop(session.said("id")) || !is_missing(app, session) { return false }
+    if app.installs.change_gate(session.said("id"), .Check) || !is_missing(app, session) { return false }
     let harness = session.said("harnessId")
     if !belongs_here(app, harness) { return false }
     let _: Option<str> = try begin_install(app, harness, .None)
