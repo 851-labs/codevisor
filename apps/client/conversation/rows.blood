@@ -152,7 +152,8 @@ priv fn work_row(t: client.chats.Turn, seconds: u64, bodies: Vec<Reading>) -> Op
         }
     }
     let step = transcript.WorkStep { id: .Some(id), title, children: notes }
-    .Some(transcript.Row.work_with_assets(step, kit.markdown.Assets { workspace_files: true }).with_id(id))
+    let assets = kit.markdown.Assets { workspace_files: true, presentation: .Conversation }
+    .Some(transcript.Row.work_with_assets(step, assets).with_id(id))
 }
 priv fn duration(seconds: u64) -> str {
     if seconds < 60 { return "${seconds}s" }

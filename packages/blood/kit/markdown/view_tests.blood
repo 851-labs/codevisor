@@ -313,3 +313,27 @@ test "a gesture that went down a page stays with it over code, and one that went
     assert d.scene.scroll_of(page) == at && d.page.view.scroll_areas.gesture_area() is .Some(_)
     d.send_input(.Wheel { x, y, dx: 0.0, dy: 0.0, precise: true, phase: .Ended })
 }
+
+test "conversation code has a compact header and copies all four lines by keyboard" {
+    let code = "one\ntwo\nthree\nfour"
+    let d = desk_of(State.with_assets("```ts\n$code\n```", Assets { presentation: .Conversation }))
+    let (layout, _) = d.page.view.layout(mut d.scene.slab.v, 600.0, kit.Metrics {})
+    assert layout.panels[0].h == 108.0
+    assert layout.texts[0].x == 10.0 && layout.texts[0].line_height == 15.0
+    layout.recycle(mut d.scene.slab.v)
+    d.press_with_keyboard("Copy code")
+    assert d.scene.clipboard == code
+}
+
+test "conversation tables have a single header and padded regular body cells" {
+    let source = "| Search | Finds |\n|---|---|\n| wave | hand |\n| dark wave | hand |"
+    let d = desk_of(State.with_assets(source, Assets { presentation: .Conversation }))
+    let (layout, _) = d.page.view.layout(mut d.scene.slab.v, 600.0, kit.Metrics {})
+    assert layout.frames.len() == 1 && layout.frames[0].at.w == 600.0
+    assert layout.texts[0].x == 12.0 && layout.texts[0].y == 7.0
+    assert layout.texts[4].y - layout.texts[2].y == 31.0
+    let doc = d.page.view.doc
+    assert doc.pieces[0].spans[0].font.face == ui.FACE_SEMIBOLD
+    assert doc.pieces[2].spans[0].font.face == ui.FACE_REGULAR
+    layout.recycle(mut d.scene.slab.v)
+}

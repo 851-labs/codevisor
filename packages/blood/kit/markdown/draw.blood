@@ -3,6 +3,7 @@ namespace kit.markdown
 
 /// Paints the text, and what lies under and beside it. Code and wide tables come with `draw_controls`.
 pub fn DocPainter.paint<Msg>(a: DocPainter, mut v: ui.View<Msg>) {
+    for frame in a.layout.frames { frame.draw(mut v, a) }
     for m in a.layout.rules {
         // Mixed only for a text that has one: that takes longer than drawing a line of it.
         let color = if m.is_faint && a.p.page_background is .Some(_) {
@@ -15,9 +16,11 @@ pub fn DocPainter.paint<Msg>(a: DocPainter, mut v: ui.View<Msg>) {
         kit.fill_rect(mut v, ui.Rect.new(a.x + m.x, a.y + m.y, m.w, m.h), color)
     }
     for panel in a.layout.panels {
-        kit.fill_rect(
-            mut v, ui.Rect.new(a.x, a.y + panel.y, a.w, panel.h), a.p.ink(FILL_ALPHA), a.p.clamped_radius(20.0)
-        )
+        let at = ui.Rect.new(a.x, a.y + panel.y, a.w, panel.h)
+        if a.doc.presentation is .Conversation {
+            kit.fill_rect(mut v, at, a.p.secondary.with_alpha(0.12), a.p.clamped_radius(8.0))
+            kit.fill_rect(mut v, ui.Rect.new(at.x, at.y + 26.0, at.w, 1.0), a.p.ink(SEPARATOR_ALPHA))
+        } else { kit.fill_rect(mut v, at, a.p.ink(FILL_ALPHA), a.p.clamped_radius(20.0)) }
     }
     draw_margins(mut v, a)
     for b in a.layout.texts { if !b.is_clipped { paint_body(mut v, a, b, a.x + b.x, a.y + b.y) } }

@@ -1,0 +1,53 @@
+/// The code and table frames used by conversation Markdown.
+namespace kit.markdown
+
+fn draw_conversation_bar<M: std.Clone>(
+    mut v: ui.View<M>, a: DocPainter, panel: CodePanel, send: (move DocAction) -> M
+) {
+    let top = a.y + panel.y
+    let color = TextColor.Secondary.color(a.p)
+    let name = match a.doc.blocks[panel.block].kind {
+        .Code { language, .. } if !language.is_empty() => std.text.upper(language)
+        _ => "CODE"
+    }
+    let font = a.p.font_with_face(.Caption, ui.FACE_SEMIBOLD)
+    let wrap = panel.max_scroll > 0.0 || panel.is_wrapped
+    let room = std.num.max(0.0, a.w - if wrap { 108.0 } else { 82.0 })
+    if room > 14.0 {
+        let title = kit.truncate(mut v, name, font, room, .Tail)
+        kit.paint_text(mut v, title, a.x + 12.0, top + 17.0, room, font, color)
+    }
+    let at = kit.open_place_at(mut v, "tools", a.x, top)
+    let tools = v.open_row("row", ui.Box {
+        w: .Fixed(a.w), h: .Fixed(26.0), align: .Center, justify: .End, pad: ui.Insets { right: 4.0 }
+    })
+    if wrap {
+        let toggle = ToolButton {
+            key: "wrap", label: if panel.is_wrapped { "Scroll long lines" } else { "Wrap lines" }
+            symbol: .ArrowTurnDownLeft, size: 22.0, color, on: panel.is_wrapped
+        }
+        toggle.draw(mut v, a.p, a.tooltips, send(.Wrap(panel.key))) { move m => send(.Tip(move m)) }
+    }
+    let done = a.copied_block == .Some(panel.key)
+    let copy = kit.Button {
+        role: .Ghost, size: .Mini, symbol: if done { .Checkmark } else { .DocOnDoc }
+        font: .Some(a.p.font(.CaptionStrong)), accessibility_label: if done { "Copied" } else { "Copy code" }
+    }
+    kit.button(mut v, "copy", if done { "Copied" } else { "Copy" }, copy, a.p,
+        send(.Copy { block: panel.block, button: panel.key }))
+    v.end(move tools)
+    v.end(move at)
+}
+
+@derive(Copy) struct TableFrame { at: ui.Rect, header: f32 }
+
+fn TableFrame.draw<Msg>(frame: TableFrame, mut v: ui.View<Msg>, a: DocPainter) {
+    let at = ui.Rect.new(a.x + frame.at.x, a.y + frame.at.y, frame.at.w, frame.at.h)
+    let radius = a.p.clamped_radius(8.0)
+    let fill = a.p.mixed_ink(0.05)
+    kit.fill_rect(mut v, ui.Rect.new(at.x, at.y, at.w, frame.header), fill, radius)
+    kit.fill_rect(mut v, ui.Rect.new(at.x, at.y + frame.header - radius, at.w, radius), fill)
+    let _ = v.paint_rect(ui.PaintRect {
+        at, fill: ui.Color.clear(), radius, border_w: 1.0, border_color: a.p.secondary.with_alpha(0.25)
+    })
+}

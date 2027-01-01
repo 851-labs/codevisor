@@ -71,6 +71,7 @@ priv fn draw_panel<M: std.Clone>(mut v: ui.View<M>, a: DocPainter, panel: CodePa
     v.end(move group)
 }
 priv fn draw_panel_bar<M: std.Clone>(mut v: ui.View<M>, a: DocPainter, panel: CodePanel, send: (move DocAction) -> M) {
+    if a.doc.presentation is .Conversation { draw_conversation_bar(mut v, a, panel, send); return }
     let top = a.y + panel.y
     let color = a.p.mixed_ink(0.85)
     if a.doc.blocks[panel.block].kind is .Code { title, .. } && !title.is_empty() {
@@ -105,5 +106,6 @@ priv fn draw_panel_bar<M: std.Clone>(mut v: ui.View<M>, a: DocPainter, panel: Co
 /// makes it something the pointer can rest on, since only that knows what the wheel does there.
 @budget(max_heap_allocs: 0)
 pub fn DocPainter.title_at(a: DocPainter, panel: CodePanel) -> ui.Rect {
+    if a.doc.presentation is .Conversation { return ui.Rect.new(a.x + 10.0, a.y + panel.y, a.w - 100.0, 26.0) }
     ui.Rect.new(a.x + 48.0, a.y + panel.y + 15.0, a.w - 132.0, 20.0)
 }
