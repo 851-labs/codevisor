@@ -88,6 +88,9 @@ fn State.file_msg(mut s: State, move m: FileMsg, mut cmds: ui.Cmds<Msg>) {
                 .Unreadable(why) => menu.header(why)
                 .Held | .Local | .Sending(_, _) => menu.header("Uploading…")
             }
+            if f.stage is .Local | .Sending(_, _) | .Failed(_, _) && f.source.starts_with("file:") {
+                menu.item("Preview", .File(.Preview(id)))
+            }
             menu.item("Remove", .File(.Remove(id)))
             cmds.context_menu(move menu)
         }

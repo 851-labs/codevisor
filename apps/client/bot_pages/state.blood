@@ -2,7 +2,7 @@ namespace client.bot_pages
 
 pub enum Msg {
     Dock(client.pages.Msg)
-    Preview(str, Vec<client.chats.Attachment>, i64, ui.Id)
+    Preview(str, Vec<client.chats.PreviewFile>, i64, ui.Id)
     Published(Vec<api.BotMessage>), Refresh
     Chat(Page, client.conversation.Msg), Pick, Full, Agent(str), Open(str), Conversation, Older, Retry
     Sent(Target, core.RequestId)

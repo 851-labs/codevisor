@@ -59,6 +59,12 @@ namespace client.chats
     pub kind: api.AttachmentKind
 }
 
+/// A preview can cross a window boundary, but a pending path never enters the wire attachment list.
+@derive(Eq, Show) pub enum PreviewFile {
+    Local { path: str, name: str }
+    Stored(Attachment)
+}
+
 pub fn files_of(refs: Option<Vec<api.AttachmentRef>>) -> Vec<Attachment> {
     let attachments: Vec<Attachment> = []
     if refs is .Some(files) {

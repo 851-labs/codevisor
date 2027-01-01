@@ -61,12 +61,16 @@ fn file_row(t: client.chats.Turn, tiles: Vec<Tile>) -> transcript.Row {
     move row
 }
 
+priv fn stored(files: Vec<client.chats.Attachment>) -> Vec<client.chats.PreviewFile> {
+    [client.chats.PreviewFile.Stored(f.clone()) for f in files]
+}
+
 fn State.preview(s: State, row: transcript.RowId, index: u64, me: ui.Id) -> Option<Out> {
     for item in s.known.items {
         match item {
             .Prompt(p) => if index < p.attachments.len()
                 && (row_id(p.id, "prompt") == row || row_id(p.id, "notice files") == row) {
-                return .Some(.Preview(p.attachments.clone(), index.to_i64(), me))
+                return .Some(.Preview(stored(p.attachments), index.to_i64(), me))
             }
             .Turn(t) => {
                 let n = t.parts.len()
@@ -74,13 +78,13 @@ fn State.preview(s: State, row: transcript.RowId, index: u64, me: ui.Id) -> Opti
                     else { row_id(t.id, "attachments") }
                 if id != row { continue }
                 let files = answer_files(t)
-                if index < files.len() { return .Some(.Preview(move files, index.to_i64(), me)) }
+                if index < files.len() { return .Some(.Preview(stored(files), index.to_i64(), me)) }
             }
         }
     }
     for w in s.known.waiting {
         if row_id(w.prompt.id, "prompt") == row && index < w.prompt.attachments.len() {
-            return .Some(.Preview(w.prompt.attachments.clone(), index.to_i64(), me))
+            return .Some(.Preview(stored(w.prompt.attachments), index.to_i64(), me))
         }
     }
     .None

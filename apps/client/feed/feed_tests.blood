@@ -156,3 +156,25 @@ test "a link goes to the browser, and when that doesn’t work the feed says so"
         assert d.page.outs.is_empty()
     }
 }
+
+test "the feed opens the selected attachment and ignores a vanished index" {
+    provide { client.samples.Feed, client.samples.SampleTime, client.samples.Browser } {
+        let d = open_feed()
+        for _ in 0..30 {
+            plain(mut d, .Down)
+            let .Some(key) = d.page.state.list().at else { continue }
+            let .Some(item) = d.page.state.post_with_key(key) else { continue }
+            if item.media.len() < 2 { continue }
+            let name = item.media[1].name.clone()
+            d.send_msg(.Post(key, .OpenMedia(1)))
+            assert d.page.outs.len() == 1
+            assert d.page.outs[0] is .Preview(files, hosts, 1) && files[1].name == name && !hosts.is_empty()
+            d.send_msg(.Post(key, .OpenMedia(99)))
+            assert d.page.outs.len() == 1
+            plain(mut d, .Space)
+            assert d.page.outs[1] is .Preview(_, _, 0)
+            return
+        }
+        assert false
+    }
+}

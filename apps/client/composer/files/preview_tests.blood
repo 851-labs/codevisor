@@ -20,7 +20,9 @@ test "a remote attachment survives a restart and opens on the correct page among
     let id = s.files[2].id
     let out = s.on(.File(.Preview(id)), .Ready, mut c)
     let .Some(.Preview(g)) = move out else { assert false; return }
-    assert g.machine.text == "one" && g.index == 1 && g.files.len() == 2 && g.files[1].file_id == "last"
+    assert g.machine.text == "one" && g.index == 2 && g.files.len() == 3
+    assert g.files[2] is .Stored(a) && a.file_id == "last"
+    assert g.files[1] is .Local { path, .. } && path == "notes"
     assert s.editor.text == "Check this" && !s.files_ready()
     let _ = s.on(.File(.Remove(id)), .Ready, mut c)
     assert s.on(.File(.Preview(id)), .Ready, mut c) is .None

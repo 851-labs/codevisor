@@ -105,6 +105,21 @@ pub fn Timeline.holder(
     out
 }
 
+/// Try the original machine first, then the machines known to have this post.
+pub fn Timeline.copies(t: Timeline, id: str, first: client.workspaces.MachineId) -> Vec<str> {
+    let out: Vec<str> = [first.text.clone()]
+    let .Some(root) = t.roots.get_view(id) else { return move out }
+    for one in t.threads {
+        if one.id != root { continue }
+        for e in one.entries {
+            if e.post.id != id { continue }
+            for m in e.holders { if !out.contains(m.text) { out.push(m.text.clone()) } }
+            return move out
+        }
+    }
+    move out
+}
+
 /// Something happened on a machine.
 pub fn Timeline.apply(
     mut t: Timeline, change: client.feed.posts.Change, from: client.workspaces.MachineId

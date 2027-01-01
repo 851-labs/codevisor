@@ -92,7 +92,7 @@ fn ZoomState.scale(z: ZoomState) -> f32 { z.target.scale }
 /// Whether all of it shows, as large as it goes.
 fn ZoomState.is_fit(z: ZoomState) -> bool { (z.target.scale / z.fit() - 1.0).abs() < 0.001 }
 /// Whether a drag has somewhere to go.
-priv fn ZoomState.can_pan(z: ZoomState) -> bool {
+pub fn ZoomState.can_pan(z: ZoomState) -> bool {
     let (across, down) = z.spans()
     across.max - across.min > 0.5 || down.max - down.min > 0.5
 }

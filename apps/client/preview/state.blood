@@ -23,7 +23,7 @@ enum Mode { Inspect, Mark(kit.viewer.Markup, kit.viewer.Tool, kit.viewer.Ink) }
 enum Swipe { Rest, Tracking(f32, f32) }
 pub enum Msg {
     Mounted(ui.Id), Open(Vec<client.media.Source>, i64, ui.Id), Close, Next, Previous, Retry
-    Started(core.RequestId), Event(client.media.Event), Cancelled(u64)
+    CheckCopy(core.RequestId), Started(core.RequestId), Event(client.media.Event), Cancelled(u64)
     Video(kit.video.VideoMsg)
     Zoom(kit.viewer.ZoomMsg), Swipe(ui.ScrollPhase, f32, f32)
     Mark, Tool(kit.viewer.Tool), Ink(kit.viewer.Ink), Draw(ui.DragEvent), Undo, Redo, Cancel
@@ -88,6 +88,7 @@ priv fn Gallery.step(mut g: Gallery, forward: bool, mut cancel: Vec<core.Request
     g.swipe = .Rest
 }
 priv fn Gallery.fingers(mut g: Gallery, phase: ui.ScrollPhase, x: f32, y: f32, mut cancel: Vec<core.RequestId>) {
+    if g.stage is .Image(_, z, _) && z.can_pan() { g.swipe = .Rest; return }
     if phase is .Cancelled { g.swipe = .Rest; return }
     if phase is .Began | .MayBegin { g.swipe = .Tracking(0.0, 0.0) }
     let .Tracking(dx, dy) = g.swipe else { return }
@@ -128,7 +129,11 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Previous => g.step(false, mut s.cancel)
         .Retry => if g.stage is .Failed(_) { g.stage = .Request }
         .Started(id) => if g.stage is .Request { g.stage = .Loading(id, .None) }
-        .Event(event) => g.accept(move event)
+        .CheckCopy(id) => if g.stage is .Waiting(ticket) && ticket == id { g.stage = .Request }
+        .Event(event) => {
+            g.accept(move event)
+            if g.stage is .Waiting(id) { c.after(std.time.millis(3500), .CheckCopy(id)) }
+        }
         .Swipe(phase, x, y) => g.fingers(phase, x, y, mut s.cancel)
         .Tip(t) => g.tips.on(move t, mut c) { move tip => .Tip(move tip) }
         .Zoom(zoom) => g.picture(.Zoom(zoom), mut c)
