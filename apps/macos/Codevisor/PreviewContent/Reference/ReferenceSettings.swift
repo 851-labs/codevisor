@@ -5,7 +5,7 @@
 
   enum ReferenceSheet: String, Identifiable {
     case machine, skill, editSkill, importSkill, mcp, harness, email
-    case pluginInstall, pluginAccount, pluginEdit
+    case pluginInstall, pluginAccount, pluginEdit, provider, providerList
     var id: String { rawValue }
   }
 
@@ -22,6 +22,7 @@
     @State private var notebook: ServerMcpServer?
     @State private var accountSpec: ServerPluginAccountSpec?
     @State private var plugins = PluginSettingsModel()
+    @State private var pi: ServerHarness?
     @State private var harness: ServerHarness?
 
     private var client: any CodevisorServerClienting {
@@ -32,7 +33,9 @@
       SettingsView()
         .frame(minHeight: ReferenceRun.current?.height ?? 820)
         .task {
-          harness = try? await client.listHarnesses().first
+          let harnesses = try? await client.listHarnesses()
+          harness = harnesses?.first
+          pi = harnesses?.first { $0.id == "pi" }
           catalogEntry = try? await client.pluginCatalogEntry(id: "library")
           notebook = try? await client.listMcpServers().first { $0.id == "notes" }
           accountSpec = try? await client.pluginCatalogEntry(id: "notes").accounts
@@ -61,6 +64,14 @@
       case .mcp: McpServerEditorSheet { _ in }
       case .harness:
         if let harness { HarnessDetailSheet(harness: harness) }
+      case .provider, .providerList:
+        if let pi {
+          PiProviderAuthenticationView(
+            harness: pi, onChange: { _ in },
+            signInRequest: sheet == .provider ? HarnessMachineSignIn(providerId: "orchard") : nil
+          )
+          .environment(\.settingsMachineId, CodevisorMachine.local.id)
+        }
       case .pluginInstall:
         if let catalogEntry {
           PluginCatalogInstallSheet(

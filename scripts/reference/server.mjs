@@ -18,7 +18,7 @@ import {
 } from "./records.mjs"
 import { settingsRoutes, syncedSettings } from "./settings.mjs"
 import { detailsOf, transcriptOf } from "./transcripts.mjs"
-import { account, appVersion, latestAppVersion } from "./world.mjs"
+import { account, appVersion, latestAppVersion, projects } from "./world.mjs"
 
 const keepaliveMilliseconds = 15_000
 const eventCursor = 1
@@ -63,6 +63,8 @@ const plainRoutes = {
   "/v1/info": serverInfo,
   "/v1/update": updateInfo,
   "/v1/navigation": navigation,
+  "/v1/projects/recommendations": (machine) =>
+    machine.emptyProjects ? [] : [{ name: "orchard", path: "/sample/orchard", sessionCount: 2 }],
   "/v1/sessions": (machine) => chatsOn(machine).map((chat) => sessionRecord(chat, machine)),
   "/v1/harnesses": harnessList,
   "/v1/capabilities": capabilities,
@@ -138,6 +140,16 @@ const fileAnswer = (url) => {
 const answer = async (machine, url, request) => {
   const path = url.pathname
   if (path === "/v1/agents" && request.method === "GET") return { items: [] }
+  const branchList = path.match(/^\/v1\/projects\/([^/]+)\/git\/branches$/)
+  if (branchList) {
+    const project = projects.find(({ id }) => same(id, branchList[1]))
+    if (project) {
+      return [
+        { remote: "origin", branch: "main", isDefault: true },
+        { remote: "origin", branch: project.branch, isDefault: false }
+      ]
+    }
+  }
   if (path === "/v1/fs/entries") return fileEntries(url.searchParams.get("path"))
   const guide = path.match(/^\/v1\/plugins\/notes\/accounts\/([^/]+)\/guide$/)
   if (guide)

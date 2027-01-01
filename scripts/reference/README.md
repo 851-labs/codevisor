@@ -20,26 +20,37 @@ The branch `swift-reference` has no history in common with main. Never merge it.
 
 Run `./b compare --list` for available names, then `./b compare settings-general` for both themes. For a Swift-only entry supply a window image with `--light --picture FILE` or `--dark --picture FILE`. Settings uses its own window size. The sheet pictures include the parent window.
 
-| Screen                               | Name                                                                          | Who uses it                            |
-| ------------------------------------ | ----------------------------------------------------------------------------- | -------------------------------------- |
-| Machines and Edit Machine            | `settings-machines`, `settings-machine-edit`                                  | Settings, connections, shared controls |
-| Cloud sign-in entry                  | `settings-account`                                                            | Settings, connections                  |
-| General and permissions              | `settings-general`                                                            | Settings, first launch                 |
-| Notifications, keyboard shortcuts    | `settings-notifications`, `settings-shortcuts`                                | Settings, keyboard                     |
-| Developer, including the Feed switch | `settings-developer`                                                          | Settings, feed                         |
-| Projects and storage                 | `settings-projects`                                                           | Projects                               |
-| Sandbox profiles                     | `settings-sandboxes`                                                          | Sandboxes                              |
-| Update Center                        | `settings-updates`                                                            | Updater                                |
-| Skill library                        | `settings-skills`                                                             | Plugins                                |
-| Empty lists                          | `settings-skills-empty`, `settings-plugins-empty`, `settings-sandboxes-empty` | Plugins, sandboxes                     |
-| Browse Plugins                       | `settings-plugin-catalog`                                                     | Plugins                                |
-| Linux profile                        | `settings-sandbox-profile`                                                    | Sandboxes                              |
-| Harness list                         | `settings-harnesses`                                                          | Settings                               |
-| Plugins and Notebook connection      | `settings-plugins`, `settings-plugin-notebook`                                | Plugins                                |
-| New sandbox profile, vendor choice   | `settings-sandbox-new`, `settings-provider-new`                               | Sandboxes                              |
-| New, edit and import a skill         | `settings-skill-create`, `settings-skill-edit`, `settings-skill-import`       | Plugins                                |
-| Add MCP under Plugins                | `settings-mcp-editor`                                                         | Plugins                                |
-| Email sign-in under Account          | `settings-cloud-email`                                                        | Connections, first launch              |
+| Screen                                     | Name                                                                          | Who uses it                            |
+| ------------------------------------------ | ----------------------------------------------------------------------------- | -------------------------------------- |
+| Machines and Edit Machine                  | `settings-machines`, `settings-machine-edit`                                  | Settings, connections, shared controls |
+| Cloud sign-in entry                        | `settings-account`                                                            | Settings, connections                  |
+| General and permissions                    | `settings-general`                                                            | Settings, first launch                 |
+| Notifications, keyboard shortcuts          | `settings-notifications`, `settings-shortcuts`                                | Settings, keyboard                     |
+| Developer, including the Feed switch       | `settings-developer`                                                          | Settings, feed                         |
+| No recent folders                          | `settings-project-new-empty`                                                  | Projects                               |
+| Projects, detail and Add Project¹          | `settings-projects-empty`, `settings-project-detail`, `settings-project-new`  | Projects                               |
+| Pi providers and sign-in                   | `settings-providers-empty`, `settings-provider-signin`                        | Settings, connections                  |
+| Projects and storage                       | `settings-projects`                                                           | Projects                               |
+| Sandbox profiles                           | `settings-sandboxes`                                                          | Sandboxes                              |
+| Update Center                              | `settings-updates`                                                            | Updater                                |
+| Skill library                              | `settings-skills`                                                             | Plugins                                |
+| Empty lists                                | `settings-skills-empty`, `settings-plugins-empty`, `settings-sandboxes-empty` | Plugins, sandboxes                     |
+| Browse Plugins                             | `settings-plugin-catalog`                                                     | Plugins                                |
+| Linux profile                              | `settings-sandbox-profile`                                                    | Sandboxes                              |
+| Voice, shown through the developer feature | `settings-voice`                                                              | Settings, bots                         |
+| Orchard provider setup                     | `settings-sandbox-login`                                                      | Sandboxes                              |
+| Preinstall Codevisor in a sandbox image    | `settings-image-install`                                                      | Sandboxes                              |
+| Harness detail and Codex accounts          | `settings-harness-detail`, `settings-harness-accounts`                        | Settings, connections                  |
+| Library install                            | `settings-plugin-install`                                                     | Plugins                                |
+| Add and edit a plugin account              | `settings-plugin-account`, `settings-plugin-account-edit`                     | Plugins                                |
+| Harness list                               | `settings-harnesses`                                                          | Settings                               |
+| Plugins and Notebook connection            | `settings-plugins`, `settings-plugin-notebook`                                | Plugins                                |
+| New sandbox profile, vendor choice         | `settings-sandbox-new`, `settings-provider-new`                               | Sandboxes                              |
+| New, edit and import a skill               | `settings-skill-create`, `settings-skill-edit`, `settings-skill-import`       | Plugins                                |
+| Add MCP under Plugins                      | `settings-mcp-editor`                                                         | Plugins                                |
+| Email sign-in under Account                | `settings-cloud-email`                                                        | Connections, first launch              |
+
+¹ Swift uses a generic document icon for the sample folder because `/sample/orchard` does not exist on disk. Use a folder icon in the client.
 
 General shows the permission grants of the capture Mac. Compare the layout independently of the grant values. Supply only inspected pairs to `publish.mjs --input FOLDER`. It preserves other pictures from the branch. Set `REFERENCE_COAUTHOR` to the model name to include it in the picture commit.
 

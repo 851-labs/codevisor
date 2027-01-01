@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { test } from "node:test"
 
-import { serverId } from "./records.mjs"
+import { harnessList, navigation, serverId } from "./records.mjs"
 import { settingsRoutes, syncedSettings } from "./settings.mjs"
 import { machines } from "./world.mjs"
 
@@ -47,4 +47,25 @@ test("the status on each settings row comes from that machine's report", () => {
     studio.value.harnesses.find((item) => item.id === "claude-code").state,
     "signInRequired"
   )
+})
+
+test("empty projects have no sessions or panes left from the populated fixture", () => {
+  for (const machine of machines) {
+    const state = navigation({ ...machine, emptyProjects: true })
+    for (const key of ["projects", "sessions", "workspaces", "panes"])
+      assert.deepEqual(state[key], [])
+  }
+})
+
+test("the Codex account list offers its own login method", () => {
+  const host = machines.find((machine) => machine.deviceId === "this-mac")
+  const list = harnessList({ ...host, fleet: true })
+  assert.equal(list.find((h) => h.id === "codex").auth.loginMethods[0].id, "chatgpt")
+  assert.equal(list.find((h) => h.id === "claude-code").auth.loginMethods[0].id, "claude")
+})
+
+test("the provider sheet receives complete harness records", () => {
+  const list = harnessList({ deviceId: "this-mac", withProviders: true })
+  assert.ok(list.some(({ id }) => id === "pi"))
+  for (const row of list) assert.ok(row.symbolName)
 })
