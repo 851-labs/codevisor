@@ -1,5 +1,44 @@
 # Inspector, agents, tasks and automations
 
+## Left
+
+Items checked only with sample data stay here until they work against a real server and match the Swift pictures in both appearances.
+
+- [ ] (S) See the local weekday and time for a limit that resets tomorrow or later, and how long my remaining allowance will last.
+- [ ] (M) See my account, plan, credits and both short and weekly limits for the selected chat. Check unlimited credit, exhausted credit and spending ahead of, on or behind pace with a connected provider.
+- [ ] (M) See how much context is used, free or reserved for compaction in an active chat. Check messages, input, cached input, output, reasoning, memory, prompts, tools, agents, skills and instructions against the provider’s counts.
+- [ ] (S) Switch chats while usage loads, keep the last readings during refresh and retry just the part that failed without losing the other card.
+- [ ] (S) Switch projects and worktrees and see just the current folder, branch or detached revision, worktree, size and machine, including long names and a checkout with no size yet.
+- [ ] (M) See the current pull request and open it from Info when its status changes.
+- [ ] (S) Recognize the same tab symbols, caption weights and card dividers as in Swift in both appearances. waits for client-look
+- [ ] (S) Switch rapidly between near and far tabs in a narrow inspector. Keep the selection visible while the pill stretches and colors only the text under it, and skip the slide with Reduce Motion. waits for client-look
+- [ ] (S) Upgrade from Swift and keep my inspector visibility, selected tab and independently collapsed sections. Toggle it with ⌘⌥B and return to Info when the selected tab disappears.
+- [ ] (M) Browse my workspace in Files with the same tree order, file icons and spacing as Swift, and open a file from there. waits for client-files
+- [ ] (M) See my machine’s processor and graphics history, memory, disk and uptime change under load, including a machine with no GPU reading. Keep missing readings distinct from zero.
+- [ ] (M) See connection latency and when it is being measured, separately from the time spent waiting for a stats reply. Keep the last readings through a disconnect.
+- [ ] (M) See background tasks from the main chat and remote machines together. Tell a finished task from one that disappeared or is still waiting for a remote update.
+- [ ] (M) Open task details, follow long output as it arrives and copy the whole output, including lines above the visible area.
+- [ ] (M) Jump from a task to the exact tool in the chat or to its terminal, even when the turn is folded or the chat is not open.
+- [ ] (M) Stop a local or remote task, see that the stop is pending and get the task back if the stop fails. Prevent changes while its machine is offline.
+- [ ] (M) Follow a parent or child agent across workspaces, open its full transcript and tell unavailable history from an empty child list.
+- [ ] (S) Archive a child agent after confirmation and see it return with an explanation if the archive fails.
+- [ ] (M) See images and timed videos from messages and tools, load past 60 items and open previews, including photos from an older server.
+- [ ] (M) Browse past 100 links, see site details and previews, copy a destination and open it in my default browser.
+- [ ] (M) Open a link inside the current workspace and come back to the chat. waits for client-files
+- [ ] (S) Keep existing media and links marked as stale offline, retry a failed page and distinguish a failed load from an empty list.
+- [ ] (M) Open or preview the right desktop from Machine without starting a second viewer. waits for client-desktops
+- [ ] (M) See new tasks, child agents and automations as the chat produces output or the workspace changes, without switching tabs.
+- [ ] (M) Read an automation’s schedule, trigger, event, instructions, pause reason and next wake in local time.
+- [ ] (S) Confirm that removing an automation stops future wakes, and keep it visible if removal fails.
+- [ ] (M) See where files are mirrored, copy the path and distinguish loading, up to date, sync failure and a failed list request.
+- [ ] (M) Confirm which machine’s mirrored files will be removed and recover if the removal fails.
+- [ ] (S) Hide Machine while a sandbox target is pending or starting and return to Info if necessary. waits for client-sandboxes
+- [ ] (S) Open the bot’s full transcript from Debug when Developer Mode is on.
+- [ ] (L) On a phone, drag the page and pill together, pause halfway, reverse direction and land by swipe speed and distance with resistance at either end.
+- [ ] (M) On a phone, tap a far tab and see only the neighboring transition. With Reduce Motion, fade the page and pill on tap but still follow my finger on a drag.
+- [ ] (L) On a phone, use row actions, vertical scrolling and the folder or chat back gesture without accidentally switching pages. Stop a coasting list before swiping to another tab.
+- [ ] (L) On a phone, return to each page’s scroll position and header, have neighboring pages ready and stop hidden pages from checking for updates or showing a desktop.
+
 ## Inspect the active workspace
 
 - ⌘⌥B Show/Hide Inspector while a workspace is open. Select Info, Harness, Machine, Media, Links or Files. Keep selection visible when tab titles overflow, with fades and left/right controls. Expand sections independently. Update with workspace and session. Hide inapplicable cards.
