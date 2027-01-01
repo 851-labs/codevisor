@@ -164,6 +164,6 @@ fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Ms
     if a.devices.update_frames(mut mounts, mut sh, density) { changed = true }
     let delay = simulator.next_check(mut mounts, now)
     a.window.put_simulators(move mounts)
-    if changed { w.invalidate(); a.send(.Main, mut w, .Start) }
+    if changed { w.invalidate(); a.send(.Main, mut w, .SimulatorChanged) }
     delay
 }
