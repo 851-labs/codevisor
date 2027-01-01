@@ -1,0 +1,11 @@
+/// Adapter: the voice endpoints and local audio worker.
+Package {
+    name: "client.voice.live"
+    caps: [.Clock, .Scheduler]
+    deps: [
+        Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.voice" }
+        Dep { name: "client.workspaces" }, Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
+        Dep { name: "worker", caps: [.Clock] }, Dep { name: "client.voice.device", allow_ffi: true }
+        Dep { name: "screen_media.channel", allow_ffi: true }
+    ]
+}

@@ -1,0 +1,112 @@
+namespace client.voice.live
+
+// Server previews are canonical mono PCM16 WAV at 24 kHz. Never open the input for a preview.
+fn preview(encoded: str) -> Option<Vec<u8>> {
+    let wav = std.enc.base64_decode_vec(std.bytes.of_str(encoded), .Standard) ?? return .None
+    if wav.len() <= 44 || wav.len() % 2 != 0 { return .None }
+    if std.text.from_utf8_lossy(wav[0..4]) != "RIFF" || std.text.from_utf8_lossy(wav[8..16]) != "WAVEfmt "
+        || std.text.from_utf8_lossy(wav[36..40]) != "data" { return .None }
+    if wav[20] != 1 || wav[21] != 0 || wav[22] != 1 || wav[23] != 0 || wav[24] != 192 || wav[25] != 93
+        || wav[26] != 0 || wav[27] != 0 || wav[34] != 16 || wav[35] != 0 { return .None }
+    let pcm: Vec<u8> = []
+    pcm.resize_u8((wav.len() - 44) * 2, 0)
+    for i in 0..(pcm.len() / 4) {
+        pcm[i*4] = wav[44+i*2]
+        pcm[i*4+1] = wav[45+i*2]
+        pcm[i*4+2] = wav[44+i*2]
+        pcm[i*4+3] = wav[45+i*2]
+    }
+    .Some(move pcm)
+}
+
+fn peak(pcm: [u8]) -> f32 {
+    let level: u64 = 0
+    for i in 0..(pcm.len() / 2) {
+        let v = pcm[i*2].to_u64() + pcm[i*2+1].to_u64() * 256
+        let magnitude = if v > 32768 { 65536 - v } else { v }
+        if magnitude > level { level = magnitude }
+    }
+    level.to_f32() / 32768.0
+}
+
+fn message(text: str, mut caption: str) -> Option<client.voice.Sound> {
+    let c = std.json.Cursor.new(text)
+    match c.str_or("type", "") ?? "" {
+        "session.closed" => match c.str_or("reason", "") ?? "" {
+            "expired" => .Some(.Failed(.Timeout))
+            "content" => .Some(.Failed(.Provider("OpenAI ended the call.")))
+            "remote_hangup" | "connection_lost" => .Some(.Failed(.Disconnected))
+            _ => .Some(.Finished)
+        }
+        "response.created" => { caption = ""
+            .Some(.Caption("")) }
+        "response.audio_transcript.delta" | "response.output_audio_transcript.delta" => {
+            let delta = c.str_or("delta", "") ?? ""
+            caption = "${caption}${delta}"
+            .Some(.Caption(caption.clone()))
+        }
+        "response.audio_transcript.done" | "response.output_audio_transcript.done"
+        | "conversation.item.input_audio_transcription.completed" => .Some(.Caption(c.str_or("transcript", "") ?? ""))
+        _ => .None
+    }
+}
+
+fn Stream.tick(mut s: Stream, now: u64) -> Option<client.voice.Sound> needs {
+    client.voice.device.Native, screen_media.channel.Native
+} {
+    if s.phase is .Preview(_, _) {
+        let .Preview(pcm, offset) = move std.mem.replace(mut s.phase, .Opening) else { return .Some(.Failed(.Preview)) }
+        let end = if offset + 1920 < pcm.len() { offset + 1920 } else { pcm.len() }
+        let n = client.voice.device.Native.write(s.device, pcm[offset..end])
+        s.phase = if offset + n == pcm.len() { .Draining(now + 200) } else { .Preview(move pcm, offset + n) }
+        return .None
+    }
+    if s.phase is .Draining(until) { return if now >= until { .Some(.Finished) } else { .None } }
+    if s.phase is .Opening {
+        let empty: Vec<u8> = []
+        s.peer = screen_media.channel.Native.call(0, 100, [], mut empty)
+        if s.peer == 0 { return .Some(.Failed(.Unavailable)) }
+        let offer = screen_media.channel.call(s.peer, 101, []) ?? return .Some(.Failed(.Unavailable))
+        s.phase = .Waiting
+        return .Some(.Offer(std.text.from_utf8_lossy(offer)))
+    }
+    let captured = client.voice.device.Native.read(s.device, mut s.mic)
+    if s.phase is .Waiting { return .None }
+    let status = screen_media.channel.call(s.peer, 103, []) ?? return .Some(.Failed(.Disconnected))
+    match std.text.from_utf8_lossy(status) {
+        "connecting" => return .None
+        "connected" => if s.phase is .Connecting {
+            s.phase = .Talking
+            return .Some(.Connected)
+        }
+        "connection timeout" => return .Some(.Failed(.Timeout))
+        _ => return .Some(.Failed(.Disconnected))
+    }
+    if captured == 1920 {
+        let pcm = if s.muted { s.silence.view_of() } else { s.mic.view_of() }
+        let _ = screen_media.channel.call(s.peer, 104, pcm) ?? return .Some(.Failed(.Disconnected))
+        let level = peak(pcm)
+        if level > s.local { s.local = level }
+    }
+    if now >= s.render_at {
+        if s.speaker.is_empty() {
+            s.speaker = screen_media.channel.call(s.peer, 105, []) ?? return .Some(.Failed(.Disconnected))
+            let level = peak(s.speaker)
+            if level > s.remote { s.remote = level }
+        }
+        if client.voice.device.Native.write(s.device, s.speaker) != 0 {
+            s.speaker = []
+            s.render_at = if s.render_at + 40 < now { now + 20 } else { s.render_at + 20 }
+        }
+    }
+    if now >= s.meter_at {
+        s.meter_at = now + 100
+        let levels = client.voice.Sound.Levels { local: s.local, remote: s.remote }
+        s.local = 0.0
+        s.remote = 0.0
+        return .Some(move levels)
+    }
+    let event = screen_media.channel.call(s.peer, 106, []) ?? return .Some(.Failed(.Disconnected))
+    if event.is_empty() { return .None }
+    message(std.text.from_utf8_lossy(event), mut s.caption)
+}

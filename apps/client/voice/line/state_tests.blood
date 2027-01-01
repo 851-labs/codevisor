@@ -1,0 +1,45 @@
+namespace client.voice.line
+
+fn target(host: str) -> client.voice.Bot {
+    client.voice.Bot { name: "Demo", session: "demo", machine: client.workspaces.MachineId { text: host.clone() } }
+}
+fn answer(id: u64, host: str) -> Msg {
+    let call = api.VoiceCall { id: "server", session_id: "DEMO", sdp: "answer" }
+    .Event(.Server(id, .Dialed(target(host).machine, .Ok(move call))))
+}
+test "switch during POST closes the late server session on its original machine" {
+    let s = State {}
+    s.on(.Start(target("first")), 0)
+    s.on(.Event(.Audio(1, .Offer("offer"))), 1)
+    s.on(.Start(target("second")), 2)
+    let _ = s.take()
+    s.on(answer(1, "first"), 3)
+    s.on(.Event(.Audio(1, .Failed(.Timeout))), 4)
+    let jobs = s.take()
+    assert jobs.len() == 1
+    assert jobs[0] is .Ask(r) && r.machine.text == "first" && r.question is .HangUp("server")
+    assert s.call is .Acquiring(a) && a.bot.machine.text == "second"
+}
+test "retry after denied access ignores old callbacks, mute silences the meter and a drop releases the line" {
+    let s = State {}
+    s.on(.Start(target("host")), 0)
+    s.on(.Event(.Audio(1, .Failed(.MicrophoneDenied))), 1)
+    assert s.call is .Failed(_, .MicrophoneDenied)
+    s.on(.Retry, 2)
+    s.on(.Event(.Audio(2, .Offer("offer"))), 3)
+    s.on(answer(2, "host"), 4)
+    s.on(.Event(.Audio(2, .Connected)), 5)
+    s.on(.ToggleMute, 6)
+    s.on(.Event(.Audio(2, .Levels { local: 1.0, remote: 0.5 })), 90000)
+    s.on(.Event(.Audio(1, .Finished)), 90001)
+    assert s.call is .Live(c) && c.since == 5 && c.mic is .Muted && c.local == 0.0 && c.remote == 0.5
+    let _ = s.take()
+    s.on(.Event(.Audio(2, .Failed(.Disconnected))), 90002)
+    assert s.call is .Failed(_, .Disconnected)
+    let jobs = s.take()
+    assert jobs.len() == 2
+    assert jobs[0] is .Send(j) && j.action is .Stop
+    assert jobs[1] is .Ask(r) && r.question is .HangUp("server")
+    s.on(.Stop, 90003)
+    assert s.call is .Idle
+}

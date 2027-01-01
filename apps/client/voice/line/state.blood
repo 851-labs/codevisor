@@ -1,0 +1,127 @@
+namespace client.voice.line
+
+pub struct Attempt { pub id: u64, pub bot: client.voice.Bot }
+pub struct Line { pub attempt: Attempt, pub server: str }
+@derive(Copy, Eq) pub enum Mic { Open, Muted }
+pub struct Conversation {
+    pub line: Line, pub since: u64
+    pub mic: Mic = .Open
+    pub local: f32 = 0.0, pub remote: f32 = 0.0
+    pub caption: str = ""
+}
+pub enum Call {
+    Idle, Acquiring(Attempt), Dialing(Attempt), Connecting(Line), Live(Conversation)
+    Failed(client.voice.Bot, client.voice.Failure)
+}
+pub enum Msg { Start(client.voice.Bot), Retry, ToggleMute, Stop, Event(client.voice.Event) }
+pub enum Effect { Ask(client.voice.Request), Send(client.voice.Job) }
+pub struct State { pub call: Call = .Idle, priv serial: u64 = 0, priv pending: Vec<Effect> = [] }
+
+pub fn Call.attempt(c: Call) -> Option<view Attempt> {
+    match c {
+        .Acquiring(a) | .Dialing(a) => .Some(a)
+        .Connecting(line) => .Some(line.attempt)
+        .Live(chat) => .Some(chat.line.attempt)
+        .Idle | .Failed(_, _) => .None
+    }
+}
+fn State.send(mut s: State, id: u64, move action: client.voice.Action) {
+    s.pending.push(.Send(client.voice.Job { id, action: move action }))
+}
+fn State.ask(mut s: State, id: u64, machine: client.workspaces.MachineId, move q: client.voice.Question) {
+    s.pending.push(.Ask(client.voice.Request { id, machine: machine.clone(), question: move q }))
+}
+pub fn State.take(mut s: State) -> Vec<Effect> { std.mem.replace(mut s.pending, []) }
+
+priv fn State.end(mut s: State) {
+    let call = std.mem.replace(mut s.call, .Idle)
+    match move call {
+        .Acquiring(a) | .Dialing(a) => s.send(a.id, .Stop)
+        .Connecting(line) => s.release(move line)
+        .Live(chat) => s.release(move chat.line)
+        .Idle | .Failed(_, _) => {}
+    }
+}
+priv fn State.release(mut s: State, move line: Line) {
+    s.send(line.attempt.id, .Stop)
+    s.ask(line.attempt.id, line.attempt.bot.machine, .HangUp(move line.server))
+}
+priv fn State.fail(mut s: State, move why: client.voice.Failure) {
+    let a = s.call.attempt() ?? return
+    let bot = a.bot.clone()
+    s.end()
+    s.call = .Failed(move bot, move why)
+}
+priv fn State.begin(mut s: State, move bot: client.voice.Bot) {
+    s.end()
+    s.serial += 1
+    s.call = .Acquiring(Attempt { id: s.serial, bot: move bot })
+    s.send(s.serial, .Start)
+}
+pub fn State.on(mut s: State, move m: Msg, now: u64) {
+    match move m {
+        .Start(bot) => s.begin(move bot)
+        .Stop => s.end()
+        .Retry => if s.call is .Failed(bot, _) { s.begin(bot.clone()) }
+        .ToggleMute => if s.call is .Live(chat) {
+            let c = chat.clone()
+            c.mic = if c.mic is .Muted { .Open } else { .Muted }
+            c.local = 0.0
+            s.send(c.line.attempt.id, .Mute(c.mic is .Muted))
+            s.call = .Live(move c)
+        }
+        .Event(.Audio(id, sound)) => {
+            let a = s.call.attempt() ?? return
+            if id != a.id { return }
+            s.audio(move sound, now)
+        }
+        .Event(.Server(id, .Dialed(machine, reply))) => {
+            if s.call is .Dialing(a) && a.id == id && a.bot.machine == machine {
+                match move reply {
+                    .Err(error) => {
+                        s.fail(if error is .Unreachable { .. } { .Offline } else { .Provider(error.message()) })
+                    }
+                    .Ok(call) => {
+                        if std.text.lower(call.session_id) != std.text.lower(a.bot.session) {
+                            s.ask(id, machine, .HangUp(call.id))
+                            s.fail(.Disconnected)
+                            return
+                        }
+                        s.call = .Connecting(Line { attempt: a.clone(), server: move call.id })
+                        s.send(id, .Accept(move call.sdp))
+                    }
+                }
+            } else if reply is .Ok(call) {
+                // A canceled POST can still establish a server call. Always close it on its original machine.
+                s.ask(id, machine, .HangUp(call.id.clone()))
+            }
+        }
+        .Event(.Server(_, _)) => {}
+    }
+}
+priv fn State.audio(mut s: State, move sound: client.voice.Sound, now: u64) {
+    match move sound {
+        .Offer(sdp) => if s.call is .Acquiring(attempt) {
+            let a = attempt.clone()
+            let body = api.StartVoiceCallRequest { session_id: a.bot.session.clone(), sdp: move sdp }
+            s.ask(a.id, a.bot.machine, .Dial(move body))
+            s.call = .Dialing(move a)
+        }
+        .Connected => if s.call is .Connecting(line) {
+            s.call = .Live(Conversation { line: line.clone(), since: now })
+        }
+        .Levels { local, remote } => if s.call is .Live(chat) {
+            let c = chat.clone()
+            c.local = if c.mic is .Muted { 0.0 } else { local }
+            c.remote = remote
+            s.call = .Live(move c)
+        }
+        .Caption(text) => if s.call is .Live(chat) {
+            let c = chat.clone()
+            c.caption = move text
+            s.call = .Live(move c)
+        }
+        .Failed(why) => s.fail(move why)
+        .Finished => s.end()
+    }
+}

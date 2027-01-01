@@ -1,0 +1,15 @@
+/// One worker owns the handle. Input and output are signed little-endian mono PCM at 48 kHz.
+/// Each call transfers one 20 ms frame or returns zero for backpressure.
+namespace client.voice.device
+
+pub shareable extern service Native {
+    fn open(duplex: u64) -> u64 = "cv_voice_open"
+    fn status(handle: u64) -> u64 = "cv_voice_status"
+    fn read(handle: u64, mut pcm: [u8]) -> u64 = "cv_voice_read"
+    fn write(handle: u64, pcm: [u8]) -> u64 = "cv_voice_write"
+    fn close(handle: u64) = "cv_voice_close"
+}
+@derive(Copy, Eq) pub enum Status { Opening, Ready, Denied, Unavailable }
+pub fn status(handle: u64) -> Status needs { Native } {
+    match Native.status(handle) { 0 => .Opening, 1 => .Ready, 2 => .Denied, _ => .Unavailable }
+}

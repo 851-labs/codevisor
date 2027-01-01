@@ -1,0 +1,116 @@
+#define COBJMACROS
+#define _WIN32_WINNT 0x0A00
+#include <windows.h>
+#include <initguid.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    IAudioClient2 *in, *out;
+    IAudioCaptureClient *mic;
+    IAudioRenderClient *speaker;
+    UINT32 capacity;
+    HRESULT result;
+    uint8_t queue[11520];
+    size_t length;
+} Device;
+
+static HRESULT endpoint(IMMDeviceEnumerator *devices, EDataFlow flow, int call, IAudioClient2 **client) {
+    IMMDevice *device = NULL;
+    HRESULT hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(devices, flow, call ? eCommunications : eMultimedia, &device);
+    if (FAILED(hr)) return hr;
+    hr = IMMDevice_Activate(device, &IID_IAudioClient2, CLSCTX_ALL, NULL, (void **)client);
+    IMMDevice_Release(device);
+    if (FAILED(hr)) return hr;
+    AudioClientProperties props = {sizeof props, FALSE, call ? AudioCategory_Communications : AudioCategory_Media, 0};
+    hr = IAudioClient2_SetClientProperties(*client, &props);
+    if (FAILED(hr)) return hr;
+    WAVEFORMATEX format = {WAVE_FORMAT_PCM, 1, 48000, 96000, 2, 16, 0};
+    return IAudioClient2_Initialize(*client, AUDCLNT_SHAREMODE_SHARED,
+        AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+        600000, 0, &format, NULL);
+}
+
+static HRESULT start(Device *d, int duplex) {
+    IMMDeviceEnumerator *devices = NULL;
+    HRESULT hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL,
+                                  &IID_IMMDeviceEnumerator, (void **)&devices);
+    if (FAILED(hr)) return hr;
+    hr = endpoint(devices, eRender, duplex, &d->out);
+    if (SUCCEEDED(hr) && duplex) hr = endpoint(devices, eCapture, 1, &d->in);
+    IMMDeviceEnumerator_Release(devices);
+    if (SUCCEEDED(hr)) hr = IAudioClient2_GetBufferSize(d->out, &d->capacity);
+    if (SUCCEEDED(hr)) hr = IAudioClient2_GetService(d->out, &IID_IAudioRenderClient, (void **)&d->speaker);
+    if (SUCCEEDED(hr) && duplex) hr = IAudioClient2_GetService(d->in, &IID_IAudioCaptureClient, (void **)&d->mic);
+    if (SUCCEEDED(hr) && duplex) hr = IAudioClient2_Start(d->in);
+    if (SUCCEEDED(hr)) hr = IAudioClient2_Start(d->out);
+    return hr;
+}
+
+uint64_t cv_voice_open(uint64_t duplex) {
+    Device *d = calloc(1, sizeof *d);
+    if (!d) return 0;
+    if (FAILED(CoInitializeEx(NULL, COINIT_MULTITHREADED))) { free(d); return 0; }
+    d->result = start(d, duplex != 0);
+    return (uint64_t)d;
+}
+
+uint64_t cv_voice_status(uint64_t handle) {
+    Device *d = (Device *)handle;
+    if (!d) return 3;
+    if (d->result == E_ACCESSDENIED) return 2;
+    return FAILED(d->result) ? 3 : 1;
+}
+
+uint64_t cv_voice_read(uint64_t h, uint8_t *pcm, uint64_t n) {
+    Device *d = (Device *)h;
+    if (!d || !d->mic || n != 1920 || FAILED(d->result)) return 0;
+    while (d->length < n) {
+        BYTE *data = NULL;
+        UINT32 frames = 0;
+        DWORD flags;
+        d->result = IAudioCaptureClient_GetBuffer(d->mic, &data, &frames, &flags, NULL, NULL);
+        if (FAILED(d->result) || !frames) return 0;
+        size_t size = (size_t)frames * 2;
+        if (size > sizeof d->queue - d->length) size = sizeof d->queue - d->length;
+        if (flags & AUDCLNT_BUFFERFLAGS_SILENT) memset(d->queue + d->length, 0, size);
+        else memcpy(d->queue + d->length, data, size);
+        d->length += size;
+        d->result = IAudioCaptureClient_ReleaseBuffer(d->mic, frames);
+        if (FAILED(d->result)) return 0;
+    }
+    memcpy(pcm, d->queue, n);
+    d->length -= n;
+    memmove(d->queue, d->queue + n, d->length);
+    return n;
+}
+
+uint64_t cv_voice_write(uint64_t h, const uint8_t *pcm, uint64_t n) {
+    Device *d = (Device *)h;
+    if (!d || !d->speaker || !n || n > 1920 || n % 2 || FAILED(d->result)) return 0;
+    UINT32 padding, frames = (UINT32)n / 2;
+    d->result = IAudioClient2_GetCurrentPadding(d->out, &padding);
+    if (FAILED(d->result) || padding + frames > d->capacity) return 0;
+    BYTE *data = NULL;
+    d->result = IAudioRenderClient_GetBuffer(d->speaker, frames, &data);
+    if (FAILED(d->result)) return 0;
+    memcpy(data, pcm, n);
+    d->result = IAudioRenderClient_ReleaseBuffer(d->speaker, frames, 0);
+    return SUCCEEDED(d->result) ? n : 0;
+}
+
+void cv_voice_close(uint64_t handle) {
+    Device *d = (Device *)handle;
+    if (!d) return;
+    if (d->in) IAudioClient2_Stop(d->in);
+    if (d->out) IAudioClient2_Stop(d->out);
+    if (d->mic) IAudioCaptureClient_Release(d->mic);
+    if (d->speaker) IAudioRenderClient_Release(d->speaker);
+    if (d->in) IAudioClient2_Release(d->in);
+    if (d->out) IAudioClient2_Release(d->out);
+    free(d);
+    CoUninitialize();
+}

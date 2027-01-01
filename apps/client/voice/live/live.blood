@@ -1,0 +1,40 @@
+namespace client.voice.live
+
+pub struct Question { priv request: client.voice.Request }
+impl client.calls.Question<client.voice.Event> for Question {
+    fn request(q: Self) -> api.Request {
+        match q.request.question {
+            .Dial(body) => api.Request { method: .Post, path: "/v1/voice/calls", body: std.json.encode(body) }
+            .HangUp(id) => api.Request.new(.Delete, "/v1/voice/calls/${api.segment(id)}")
+            .Settings => api.Request.new(.Get, "/v1/voice/settings")
+            .Change(body) => api.Request { method: .Put, path: "/v1/voice/settings", body: std.json.encode(body) }
+            .Preview(voice) => api.Request {
+                method: .Post, path: "/v1/voice/previews"
+                body: std.json.encode(api.StartVoicePreviewRequest { voice: voice.clone() })
+            }
+        }
+    }
+    fn event(q: Self, _id: core.RequestId, reply: api.Reply) -> client.voice.Event {
+        let answer: client.voice.Reply = match q.request.question {
+            .Dial(_) => .Dialed(q.request.machine.clone(), reply.read())
+            .HangUp(_) => .Ended
+            .Settings | .Change(_) => .Settings(reply.read())
+            .Preview(_) => .Preview(reply.read())
+        }
+        .Server(q.request.id, move answer)
+    }
+}
+pub layer Live(
+    line: view Mutex<client.calls.Line<Question, client.voice.Event>>
+    sound: view worker.ClientEnd<client.voice.Job, client.voice.Event>
+): client.voice.Voice {
+    fn ask(request: client.voice.Request) {
+        let _ = line.with { mut l => l.ask(request.machine, Question { request: request.clone() }) }
+    }
+    fn send(job: client.voice.Job) { sound.send_latest(job.clone(), { _ => false }) }
+    fn take_events() -> Vec<client.voice.Event> {
+        let events = line.with { mut l => l.take_events() }
+        events.append_move(sound.take_events())
+        move events
+    }
+}

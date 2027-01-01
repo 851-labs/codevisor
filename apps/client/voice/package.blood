@@ -1,0 +1,6 @@
+/// Words: calls to a bot and voice settings on this computer.
+Package {
+    name: "client.voice"
+    caps: []
+    deps: [Dep { name: "api" }, Dep { name: "client.workspaces" }]
+}
