@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process"
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { parseArgs } from "node:util"
+import { stageRuntime } from "./windows-runtime.mjs"
 
 const { values } = parseArgs({ options: { version: { type: "string", default: "0.0.1-dev" } } })
 const version = values.version
@@ -38,6 +39,7 @@ if (mac) {
 } else {
   copyFileSync("build/client.exe", join(bin, "Codevisor.exe"))
   copyFileSync("build/screen_channel.dll", join(bin, "screen_channel.dll"))
+  stageRuntime(bin, process.env.VCToolsRedistDir)
   execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
     `Compress-Archive -LiteralPath Codevisor -DestinationPath Codevisor-${version}-windows.zip -ErrorAction Stop`], { cwd: output })
 }
