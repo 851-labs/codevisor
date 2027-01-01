@@ -150,6 +150,10 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
     match move what {
         .Plugin(update) => s.chosen.plugins.learn(move update)
         .Project(update) => {
+            if update is .Answer(id, .Storage(.Ok(info))) {
+                let delay = if info.move_ is .Some(_) { 1000 } else { 30000 }
+                cmds.after(std.time.millis(delay), .Learned(.Project(.Poll(id))))
+            }
             if update is .Answer(_, .Listed(.Ok(_)) | .Updated(_) | .Removed(_)) { s.chosen.project_disk.changed() }
             if update is .Answer(_, .Updated(.Ok(_)) | .Removed(.Ok(_))) { s.draft.reload_projects() }
             s.chosen.projects.learn(move update)

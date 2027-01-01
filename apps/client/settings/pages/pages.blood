@@ -85,6 +85,9 @@ priv fn Known.for_harnesses(k: Known) -> client.harnesses.settings.Known from { 
 pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
     match move m {
         .Project(action) => {
+            if action is .Disk(machine, .Pick) && given is .Choice(id) {
+                return [.Project(.Disk(machine.clone(), .Choose(id.clone())))]
+            }
             if action is .Search { return [.Project(.Filter(given.text()))] }
             return [.Project(move action)]
         }

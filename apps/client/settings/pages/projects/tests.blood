@@ -174,3 +174,75 @@ test "disconnecting a branch source preserves the search and ignores late replie
     s.learn(.Answer(id, .Branches(.Ok([]))))
     assert s.screen is .Detail(_, .Initial, query) && query == "release"
 }
+
+priv fn storage_sample() -> api.MachineStorage {
+    api.MachineStorage {
+        connected: true, disk_id: "system"
+        disks: [
+            api.StorageDiskInfo {
+                id: "system", kind: .Internal, name: "System", folder: "/sample", free_bytes: .Some(382260000000)
+            }
+            api.StorageDiskInfo { id: "spare", kind: .External, name: "External", folder: "/external" }
+        ]
+    }
+}
+test "a storage move needs a connected destination and confirmation, including after a failure" {
+    let id = core.RequestId.new(10)
+    let info = storage_sample()
+    let s = Storage.Ready(id, info.clone())
+    assert storage_status(info) == "/sample · 382.26 GB free"
+    s.choose(.Choose("system"))
+    s.choose(.Choose("unknown"))
+    s.choose(.Confirm)
+    assert s.request(true) is .None
+    s.choose(.Choose("spare"))
+    s.poll(id)
+    assert s is .Confirming(_, _)
+    assert s.request(true) is .None
+    s.choose(.Dismiss)
+    assert s.request(true) is .Some(.Read)
+    s.choose(.Choose("spare"))
+    s.choose(.Confirm)
+    assert s.request(false) is .Some(.Move(disk)) && disk == "spare"
+    let sent = core.RequestId.new(11)
+    s.sent(sent)
+    s.receive(id, .Ok(info.clone()))
+    assert s is .Sending(_, .Move(_), _)
+    s.receive(sent, .Err(.Unreachable { reason: "Offline" }))
+    assert s is .Failed(_)
+    s.choose(.Retry)
+    assert s.request(true) is .Some(.Read)
+    info.connected = false
+    s.sent(id)
+    s.receive(id, .Ok(info.clone()))
+    s.choose(.Choose("spare"))
+    assert s is .Ready(_, _)
+}
+test "the wire format for a move shows progress and allows cancellation only while copying" {
+    let text = "{\"diskId\":\"system\",\"connected\":true,\"disks\":[],\"move\":"
+    let body = "{\"state\":\"copying\",\"diskId\":\"spare\",\"copiedBytes\":500000,\"totalBytes\":1000000}}"
+    // A decoding failure must fail this test before any move is shown.
+    let info = std.json.decode<api.MachineStorage>("$text$body") ?? return assert false
+    assert storage_status(info) == "Moving 500 KB of 1 MB"
+    let id = core.RequestId.new(12)
+    let s = Storage.Ready(id, info.clone())
+    s.poll(id)
+    assert s.request(false) is .None
+    s.choose(.Cancel)
+    assert s.request(true) is .Some(.Cancel)
+    let .Some(job) = info.move_ else { return assert false }
+    info.move_ = .Some(api.StorageMove { state: .Switching, ..job.clone() })
+    s = .Ready(id, info.clone())
+    s.choose(.Cancel)
+    assert s is .Ready(_, _)
+    assert storage_status(info).contains("paused")
+}
+test "offline computers and sandboxes do not offer disk moves" {
+    let s = project_page()
+    let host = project_machine()
+    host.kind = .Sandbox
+    assert s.storage_rows([host.clone()]) is .None
+    host.kind = .Desktop
+    host.reach = .Offline { reason: "Off" }
+    assert s.storage_rows([host.clone()]) is .None
+}

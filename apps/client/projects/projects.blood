@@ -57,7 +57,9 @@ pub enum HistoryAnswer {
     Saved(Result<(), api.Failure>)
 }
 
+@derive(Eq) pub enum DiskAction { Read, Move(str), Cancel }
 pub enum Manage {
+    Storage(DiskAction)
     List
     Branches(str)
     Update(str, api.UpdateProjectRequest)
@@ -65,6 +67,7 @@ pub enum Manage {
 }
 @derive(Copy, Eq) pub enum Removal { Project, Files }
 pub enum Managed {
+    Storage(Result<api.MachineStorage, api.Failure>)
     Listed(Result<Vec<api.Project>, api.Failure>)
     Branches(Result<Vec<api.ProjectGitBranch>, api.Failure>)
     Updated(Result<(), api.Failure>)

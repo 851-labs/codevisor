@@ -9,6 +9,9 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env } fails { A
         .Samples => if args.any({ x => x == "--many" }) { samples.long_snapshot(MANY) } else { samples.snapshot() }
         .Machines(folders) => connection.last_seen(folders.cache, folders.servers())
     }
+    if source is .Samples && args.any({ arg => arg == "--all-online" }) {
+        for machine in mut known.machines { machine.reach = .Online }
+    }
     if source is .Samples && args.any({ arg => arg == "check-the-palette" }) {
         known.workspaces.push(samples.preview_workspace())
     }
@@ -22,7 +25,7 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env } fails { A
             "--desktop" | "--native" => .Flag
             "--display" => { display = .Some(value.clone()); .Value }
             "--simulator" => .Flag
-            "--samples" | "--many" => .Flag
+            "--samples" | "--many" | "--all-online" => .Flag
             "--client-data" | "--server-data" | "--cache" => .Value
             "--open" => { open = .Some(value.clone()); .Value }
             _ => .Unknown

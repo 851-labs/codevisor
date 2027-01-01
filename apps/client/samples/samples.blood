@@ -114,7 +114,7 @@ priv struct Starts {
     events: Vec<client.projects.Event> = []
     spaces: Vec<client.workspaces.Workspace> = []
 }
-priv fn project(name: str, machine: str) -> api.Project {
+fn project(name: str, machine: str) -> api.Project {
     api.Project {
         id: name.clone(), name: name.clone(), created_at: "", origin: .Codevisor
         locations: [api.ProjectLocation {
@@ -136,7 +136,8 @@ pub layer Projects: client.projects.Projects needs { SampleWorld, Catalog } {
             let answer: client.projects.Answer = match request {
                 .Profiles => .Profiles(.Ok(api.SandboxProfilesResponse { profiles: Catalog.profiles() }))
                 .Manage(task) => .Managed(match task {
-                    .List => .Listed(.Ok([project("orchard", machine.text), project("ledger", machine.text)]))
+                    .List => .Listed(.Ok(projects_on(machine.text)))
+                    .Storage(_) => .Storage(.Ok(sample_storage(machine.text)))
                     .Branches(_) => .Branches(.Ok([
                         api.ProjectGitBranch { remote: "origin", branch: "main", is_default: true }
                         api.ProjectGitBranch { remote: "origin", branch: "release", is_default: false }
@@ -183,9 +184,7 @@ pub layer Projects: client.projects.Projects needs { SampleWorld, Catalog } {
                     .Added(.Ok(project(parts[parts.len() - 1], machine.text)))
                 }
                 .List => {
-                    let names: Vec<str> = if machine.text == "laptop" { ["ledger", "emojis"] }
-                        else if machine.text == "studio" { ["website", "menu-bar"] } else { ["api"] }
-                    .Listed(.Ok([project(n, machine.text) for n in names]))
+                    .Listed(.Ok(projects_on(machine.text)))
                 }
                 .Scratch => .Scratch(.Ok(project("scratch", machine.text)))
                 .Worktree(_, id) => .Worktree(.Ok(api.WorktreeSetupStatus {

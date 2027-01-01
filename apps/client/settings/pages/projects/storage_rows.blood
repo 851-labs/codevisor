@@ -1,0 +1,55 @@
+namespace client.settings.pages
+
+fn Projects.storage_rows(s: Projects, machines: Vec<client.workspaces.Machine>)
+    -> Option<client.settings.rows.Section<Msg>> {
+    let rows: Vec<client.settings.rows.Row<Msg>> = []
+    for m in machines {
+        if !(m.reach is .Online) || m.kind is .Sandbox { continue }
+        let id = "storage-${m.id.text}"
+        let item = if s.host(m.id) is .Some(i) { storage_row(id, m, s.hosts[i].storage) }
+            else { client.settings.rows.Row.value(id, m.name, "Loading…") }
+        rows.push(item.with_icon(client.icons.for_machine(m.kind)))
+    }
+    if rows.is_empty() { return .None }
+    let note = "Where Codevisor keeps workspaces and cloned projects. Folders you added yourself never move."
+    .Some(section("Storage", move rows).noted(note))
+}
+
+priv fn storage_row(id: str, m: client.workspaces.Machine, s: Storage) -> client.settings.rows.Row<Msg> {
+    let host = m.id
+    match s {
+        .Initial | .Reading(_) => client.settings.rows.Row.value(id, m.name, "Loading…")
+        .Failed(reason) => {
+            let retry = action("Try Again", .Disk(host.clone(), .Retry))
+            project_row(id, m.name, [move retry]).about(reason)
+        }
+        .Confirming(_, disk) => {
+            let cancel = action("Cancel", .Disk(host.clone(), .Dismiss))
+            let yes = action("Move", .Disk(host.clone(), .Confirm))
+            let title = "Move to “${disk.name}”?"
+            let what = "All workspaces and cloned projects on ${m.name} will move. You can keep working while they copy."
+            let note = "$what At the end, chats pause for a moment and open terminals restart."
+            project_row(id, title, [move cancel, move yes]).about(note)
+        }
+        .Ready(_, info) | .Sending(_, .Read, info) | .Queued(.Read, info) => {
+            let detail = storage_status(info)
+            let shown = if info.move_ is .Some(job) { job.disk_id.clone() } else { info.disk_id.clone() }
+            let name = if info.disks.find({ d => d.id == shown }) is .Some(d) { d.name.clone() } else { "" }
+            if info.move_ is .Some(job) && job.state is .Copying {
+                let cancel = action("Cancel", .Disk(host.clone(), .Cancel))
+                return project_row(id, m.name, [move cancel]).about(detail)
+            }
+            let result = if info.disks.len() > 1 && info.connected && info.move_ is .None {
+                let options = [client.settings.rows.Choice.new(d.id, d.name) for d in info.disks]
+                let choose = Msg.Project(.Disk(host.clone(), .Pick))
+                client.settings.rows.Row.choice(id, m.name, move options, shown, move choose)
+            } else { client.settings.rows.Row.value(id, m.name, name) }
+            if info.failure is .Some(why) { return result.about("$detail · $why") }
+            result.about(detail)
+        }
+        .Queued(op, _) | .Sending(_, op, _) => {
+            let text = if op is .Cancel { "Cancelling…" } else { "Getting ready to move…" }
+            client.settings.rows.Row.value(id, m.name, text)
+        }
+    }
+}

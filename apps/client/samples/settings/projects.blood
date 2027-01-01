@@ -1,0 +1,21 @@
+namespace client.samples
+
+fn projects_on(machine: str) -> Vec<api.Project> {
+    let names: Vec<str> = if machine == "laptop" { ["ledger", "emojis"] }
+        else if machine == "studio" { ["website", "menu-bar"] } else { ["api"] }
+    let items = [project(n, machine) for n in names]
+    for item in mut items { item.locations[0].folder_path = "/Users/you/code/${item.name}" }
+    move items
+}
+
+fn sample_storage(machine: str) -> api.MachineStorage {
+    let free: i64 = if machine == "laptop" { 382260000000 } else if machine == "studio" { 2150000000000 }
+        else { 179000000000 }
+    let name = if machine == "vps" { "System" } else { "Macintosh HD" }
+    api.MachineStorage {
+        disk_id: "system", connected: true
+        disks: [api.StorageDiskInfo {
+            id: "system", name, folder: "/Users/you/code", kind: .Internal, free_bytes: .Some(free)
+        }]
+    }
+}

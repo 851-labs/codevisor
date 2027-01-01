@@ -6,6 +6,7 @@ pub struct Projects {
 }
 pub fn Projects.new() -> Projects { Projects {} }
 struct ProjectHost {
+    storage: Storage = .Initial
     machine: client.workspaces.MachineId
     name: str
     catalog: Inventory = .Initial([])
@@ -37,6 +38,7 @@ enum ProjectSave {
     Failed(client.projects.Manage, str)
 }
 @derive(Eq) pub enum ProjectAction {
+    Disk(client.workspaces.MachineId, DiskChoice)
     Add, Open(str), Back, Refresh, Reload
     Search, Filter(str), Base(Option<api.ProjectWorktreeBase>), Run(api.ProjectRunLocation)
     Remove(client.workspaces.MachineId, str)
@@ -44,6 +46,7 @@ enum ProjectSave {
     Retry(client.workspaces.MachineId)
 }
 pub enum ProjectUpdate {
+    Disk(client.workspaces.MachineId, core.RequestId), Poll(core.RequestId)
     Loading(client.workspaces.MachineId, str, core.RequestId)
     Saving(client.workspaces.MachineId, core.RequestId)
     Branches(Vec<BranchSource>)
@@ -74,6 +77,13 @@ pub fn Projects.news(s: Projects, open: bool, stored: bool,
     for m in machines {
         if !(m.reach is .Online) { continue }
         let i = s.host(m.id)
+        if i is .Some(n) && !(m.kind is .Sandbox) {
+            let visible = open && s.screen is .List
+            if s.hosts[n].storage.request(visible) is .Some(action) {
+                let id = client.projects.Projects.ask(m.id, .Manage(.Storage(move action)))
+                events.push(.Disk(m.id.clone(), id))
+            }
+        }
         if i is .Some(n) && s.hosts[n].change is .Queued(op, _) {
             if !stored && op is .Update(_, _) { continue }
             events.push(.Saving(m.id.clone(), client.projects.Projects.ask(m.id, .Manage(op.clone()))))
