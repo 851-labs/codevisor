@@ -18,17 +18,29 @@ fn Stream.open(machine: client.workspaces.MachineId, display: str) -> Stream nee
     client.calls.Addresses, api.Transport, std.sys.Random, std.sys.Clock
     screen_media.channel.Native, screen_media.decode.Native
 } {
-    let at = client.calls.Addresses.address(machine).ok() ?? return .Failed(.CantReach)
     let id = std.Uuid.text(std.Uuid.v4() ?? return .Failed(.UnsupportedOnThisDevice))
-    let owner = Owner { id, at: move at, display: display.clone() }
+    let state = client.desktops.Connection.Connecting { stage: .ReachingHost, since_ms: worker.now_ms() }
+    Stream.start(machine, display, id, state) { _ => }
+}
+
+fn Stream.start(
+    machine: client.workspaces.MachineId, display: str, id: str, state: client.desktops.Connection
+    progress: client.desktops.Stage -> ()
+) -> Stream needs {
+    client.calls.Addresses, api.Transport, std.sys.Clock, screen_media.channel.Native, screen_media.decode.Native
+} {
+    let at = client.calls.Addresses.address(machine).ok() ?? return .Failed(.CantReach)
+    let owner = Owner { id: id.clone(), at: move at, display: display.clone() }
     let handle = screen_media.channel.open() ?? return .Failed(.UnsupportedOnThisDevice)
-    if owner.start(handle) is .Some(reason) {
+    let intent = if state is .Reconnecting { .. } { "attach" } else { "open" }
+    if owner.start(handle, intent, progress) is .Some(reason) {
         screen_media.channel.close(handle)
         owner.stop()
         return .Failed(reason.clone())
     }
     let now = worker.now_ms()
-    let connection = client.desktops.Connection.Connecting { stage: .WaitingForVideo, since_ms: now }
+    let connection = state.clone()
+    let _ = connection.on(.Enter(.WaitingForVideo), now)
     let media = Media { handle, heartbeat: now + 8000, first_frame: now + 15000, connection: connection.clone() }
     media.codec = owner.codec
     media.displays = std.mem.replace(mut owner.initial, Displays {})
@@ -88,6 +100,7 @@ fn Media.next(mut m: Media, owner: Owner) -> Option<StreamEvent> needs {
     if now >= m.heartbeat {
         let wanted = m.displays.next(now)
         let host = owner.beat(wanted) ?? return .Some(.Desktop(.Connection(.Failed(.CantReach))))
+        if host.status == "reconnecting" { return .Some(.Desktop(.Connection(.Failed(.NetworkBlocked)))) }
         if host.status != "connecting" && host.status != "viewing" {
             return .Some(.Desktop(.Connection(.Failed(host.failure()))))
         }

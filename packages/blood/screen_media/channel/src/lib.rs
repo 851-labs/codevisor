@@ -43,6 +43,8 @@ fn start(endpoint: &NetEndpoint, args: &Value) -> Result<Value> {
     let nonce = field(args, "nonce")?;
     let viewer = field(args, "viewerId")?;
     let display = field(args, "displayId")?;
+    let intent = args["intent"].as_str().unwrap_or("open");
+    ensure!(matches!(intent, "open" | "attach"));
     ensure!([host, nonce].iter().all(|s| s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())));
@@ -58,14 +60,14 @@ fn start(endpoint: &NetEndpoint, args: &Value) -> Result<Value> {
         nonce,
         field(&app, "key")?,
         &viewer.to_lowercase(),
-        "open",
+        intent,
         display,
     ]
     .join("\n");
     let signature = hex::encode(signer().sign(message.as_bytes()).to_bytes());
     let addr = endpoint.addr();
     let mut body = json!({"version":1,"operation":"start","workspaceId":viewer,"paneId":viewer,"viewerId":viewer,
-        "app":app,"engine":"v2","chroma":"420","intent":"open","proof":{"nonce":nonce,"signature":signature},
+        "app":app,"engine":"v2","chroma":"420","intent":intent,"proof":{"nonce":nonce,"signature":signature},
         "media":{"endpointId":addr.endpoint_id,"directAddrs":addr.direct_addrs,"relayUrl":addr.relay_url}});
     if let Some(decoders) = args.get("videoDecoders") {
         body["videoDecoders"] = decoders.clone();
@@ -245,8 +247,8 @@ mod tests {
             ensure!(offer.get("videoDecoders").is_none());
             let decoders=json!({"hardware":[],"software":["h264"]});
             let negotiated=start(&viewer,&json!({"hostKey":addr.endpoint_id,"nonce":"a".repeat(64),
-                "viewerId":"12345678-1234-1234-1234-123456789abc","displayId":"","videoDecoders":decoders}))?;
-            ensure!(negotiated["videoDecoders"]==decoders);
+                "viewerId":"12345678-1234-1234-1234-123456789abc","displayId":"","intent":"attach","videoDecoders":decoders}))?;
+            ensure!(negotiated["videoDecoders"]==decoders && negotiated["intent"]=="attach");
             ensure!(offer["media"]["endpointId"]==offer["app"]["key"]);
             ensure!(offer["media"].get("relayUrl").is_none());
             let grant=json!({"endpointId":addr.endpoint_id,"directAddrs":addr.direct_addrs,"token":"scratch"});
