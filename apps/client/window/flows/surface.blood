@@ -6,8 +6,11 @@ fn State.snapshot(s: State, w: client.workspaces.Workspace) -> client.pages.Layo
 }
 
 fn State.surface(s: State, w: client.workspaces.Workspace) -> api.ClientWorkspaceContext {
-    let layout = s.snapshot(w)
-    let id = w.id.text
+    surface(w.id.text, w.project_id, w.title, s.snapshot(w), .Tabs)
+}
+
+fn surface(id: str, project: str, title: str, move layout: client.pages.LayoutSnapshot, mode: client.control.Mode)
+    -> api.ClientWorkspaceContext {
     let tabs: Vec<api.ClientTabContext> = []
     for tab in move layout.tabs {
         let splits: Vec<api.ClientSplitContext> = []
@@ -29,9 +32,9 @@ fn State.surface(s: State, w: client.workspaces.Workspace) -> api.ClientWorkspac
         })
     }
     api.ClientWorkspaceContext {
-        id: id.clone(), project_id: w.project_id.clone(), name: w.title.clone()
+        id: id.clone(), project_id: project.clone(), name: title.clone()
         tab_id: client.control.wire_id(id, layout.tab_id), pane_id: .Some(client.control.wire_id(id, layout.pane_id))
-        session_id: move layout.session_id, tabs, layout_actions: .Some(client.control.Mode.Tabs.actions())
+        session_id: move layout.session_id, tabs, layout_actions: .Some(mode.actions())
     }
 }
 

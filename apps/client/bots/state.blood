@@ -291,12 +291,11 @@ pub fn State.visible_chat(s: State) -> Option<(client.workspaces.MachineId, clie
     page.visible_chat()
 }
 
-pub fn State.selected_workspace(s: State, machine: client.workspaces.MachineId) -> Option<str> {
+pub fn State.selected_bot(s: State, machine: client.workspaces.MachineId) -> Option<view api.Bot> {
     let key = s.selected ?? return .None
     let (i, j) = s.index.lookup(key) ?? return .None
     let directory = s.directories[i]
     if directory.machine != machine { return .None }
-    let id = directory.records[j].workspace_id
-    if id.is_empty() { return .None }
-    .Some(id.clone())
+    if directory.records[j].workspace_id.is_empty() { return .None }
+    .Some(s.directories[i].records[j])
 }

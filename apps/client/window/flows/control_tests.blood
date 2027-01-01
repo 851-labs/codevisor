@@ -193,3 +193,52 @@ test "the sample grants Accessibility only after a person asks and dismisses on 
         assert !d.shows("Allow Computer Use")
     }
 }
+
+test "the socket edits only the mounted bot dock and rejects a stale resize across moves or selection" {
+    let d = open_window(1540.0, client.samples.snapshot())
+    press(mut d, .Bots)
+    provide { client.samples.Everything } {
+        for _ in 0..4 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    }
+    rest(mut d)
+    let m = client.workspaces.MachineId { text: "laptop" }
+    let before = d.page.state.context(m, true)
+    let w = before.workspaces[0]
+    assert before.workspace_id == .Some(w.id.clone())
+    assert w.layout_actions == .Some(["split", "move", "resize"])
+    let first = w.tabs[0].active_leaf_id.clone() ?? return assert false
+    let edit = api.ClientLayoutRequest {
+        workspace_id: w.id.clone()
+        action: .Split(api.ClientLayoutActionSplit { leaf_id: first.clone(), edge: .Trailing })
+        focus: .Some(true)
+    }
+    send_request(mut d, .Layout(edit.clone()))
+    rest(mut d)
+    let reply = d.page.state.reached(asked("laptop", .Layout(edit.clone())), true)
+    let .Ok(split) = reply else { return assert false }
+    let tab = split.workspaces[0].tabs[0]
+    let second = tab.active_leaf_id.clone() ?? return assert false
+    assert second != first && d.shows("Terminal")
+    let .Some(branches) = tab.splits else { return assert false }
+    let resize = api.ClientLayoutRequest {
+        workspace_id: w.id.clone(), action: .Resize(api.ClientLayoutActionResize {
+            tab_id: tab.id.clone(), branch_path: [], fractions: [0.55, 0.45]
+            expected_children: branches[0].children.clone()
+        })
+    }
+    send_request(mut d, .Layout(resize.clone()))
+    edit.action = .Move(api.ClientLayoutActionMove { leaf_id: second.clone(), target_leaf_id: first, edge: .Top })
+    send_request(mut d, .Layout(edit.clone()))
+    let changed = d.page.state.context(m, true)
+    assert changed.workspaces[0].tabs[0].splits is .Some(b) && b[0].orientation == "vertical"
+    assert (try d.page.state.direct(asked("laptop", .Layout(resize.clone())))) is .Err(_)
+    edit.action = .Detach(api.ClientLayoutActionDetach { leaf_id: second.clone() })
+    assert (try d.page.state.direct(asked("laptop", .Layout(edit.clone())))) is .Err(_)
+    edit.action = .Split(api.ClientLayoutActionSplit { leaf_id: second, edge: .Bottom })
+    let queued = asked("laptop", .Layout(edit.clone()))
+    let .Ok(changes) = move (try d.page.state.direct(queued)) else { return assert false }
+    d.send_msg(.Bots(.Talk("bot:laptop:Pixel", .Full)))
+    for change in move changes { d.send_msg(change) }
+    assert d.page.state.reached(queued, true) is .Err(_)
+    assert !d.page.state.context(m, true).workspaces.any({ one => one.id == w.id })
+}

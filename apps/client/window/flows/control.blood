@@ -77,20 +77,26 @@ pub fn State.context(s: State, machine: client.workspaces.MachineId, active: boo
     let page = if s.side is .Bots { "bot" } else {
         match s.shown { .Workspace(_) => "workspace", .Archived(_) => "archived_workspace", .NewChat => "new_chat" }
     }
-    let surface = api.ClientPageContext { page }
+    let page_info = api.ClientPageContext { page }
     if s.settings is .Some(settings) {
-        surface.presentation = .Some("settings")
-        surface.settings_section = .Some(settings.place().id())
+        page_info.presentation = .Some("settings")
+        page_info.settings_section = .Some(settings.place().id())
     }
     let context = api.ClientContext {
-        is_active: active, page: .Some(surface), workspaces: []
+        is_active: active, page: .Some(page_info), workspaces: []
         capabilities: .Some(api.ClientCapabilities {
             pages: ["home", "new_chat", "settings", "dismiss"]
             settings_sections: [p.id() for p in client.settings.places.Place.values()]
             layout_actions: client.control.Mode.Tabs.actions(), window_actions: ["sidebar"]
         })
     }
-    if s.side is .Bots { context.workspace_id = s.bots.selected_workspace(machine) }
+    if s.side is .Bots && s.bots.selected_bot(machine) is .Some(bot) {
+        let id = client.workspaces.WorkspaceId { text: std.text.lower(bot.workspace_id) }
+        context.workspace_id = .Some(id.text.clone())
+        if move s.bots.layout_snapshot(machine, id) is .Some(snapshot) {
+            context.workspaces.push(surface(id.text, bot.project_id, bot.name, move snapshot, .Splits))
+        }
+    }
     for w in s.known.workspaces {
         if w.machine != machine { continue }
         if s.side is .Code && s.shown == .Workspace(w.id.clone()) { context.workspace_id = .Some(w.id.text.clone()) }
