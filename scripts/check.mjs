@@ -31,6 +31,7 @@ function parseCheckArguments(argv) {
     dryRun: false,
     list: false,
     lanes: undefined,
+    only: undefined,
     prePush: false
   }
   for (const argument of argv) {
@@ -39,18 +40,21 @@ function parseCheckArguments(argv) {
     else if (argument === "--dry-run") options.dryRun = true
     else if (argument === "--list") options.list = true
     else if (argument.startsWith("--base=")) options.base = argument.slice("--base=".length)
+    else if (argument.startsWith("--only=")) options.only = argument.slice("--only=".length)
     else if (argument.startsWith("--lanes="))
       options.lanes = argument.slice("--lanes=".length).split(",")
     else {
       throw new Error(
-        `usage: check.mjs [--all] [--pre-push] [--base=<ref>] [--lanes=<lane,…>] [--dry-run | --list] (unknown argument ${argument})`
+        `usage: check.mjs [--all] [--pre-push] [--base=<ref>] [--lanes=<lane,…>] [--only=<check>] [--dry-run | --list] (unknown argument ${argument})`
       )
     }
   }
   return options
 }
 
-function inSelectedLanes(entry, lanes) {
+function inSelectedLanes(entry, { lanes, only }) {
+  if (only !== undefined && only !== entry.step.name)
+    return { ...entry, run: false, reason: "other check" }
   if (lanes === undefined || lanes.includes(entry.step.lane)) return entry
   return { ...entry, run: false, reason: "other lane" }
 }
@@ -246,7 +250,7 @@ async function main() {
     all: options.all,
     prePush: options.prePush,
     context: gatherContext()
-  }).map((entry) => inSelectedLanes(entry, options.lanes))
+  }).map((entry) => inSelectedLanes(entry, options))
   await mkdir(logDirectory, { recursive: true })
   const passed = await readPassedState()
   const results = []

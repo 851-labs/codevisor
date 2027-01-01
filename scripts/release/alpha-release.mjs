@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { changesAlpha, filesBetween } from "./release-paths.mjs"
+
 export const BUILD_WORKFLOW = ".github/workflows/build.yml"
 export const PROVENANCE_ARTIFACT = "codevisor-release-provenance"
 export const PROVENANCE_ASSET = "release-provenance.json"
@@ -43,7 +45,7 @@ function assertSuccessfulBuildRun(workflowRun, repository) {
     workflowRun.head_repository?.full_name !== repository ||
     workflowRun.path !== BUILD_WORKFLOW ||
     workflowRun.head_branch !== "main" ||
-    !["push", "workflow_dispatch"].includes(workflowRun.event) ||
+    !["push", "schedule", "workflow_dispatch"].includes(workflowRun.event) ||
     workflowRun.status !== "completed" ||
     workflowRun.conclusion !== "success"
   )
@@ -120,6 +122,21 @@ export function newestAlphaTag(tags) {
     .filter(Boolean)
     .toSorted((a, b) => Number(b[2]) - Number(a[2]))
   return builds[0]?.[0]
+}
+
+export function newestPublishedBefore(releases, build) {
+  return releases
+    .filter(({ tagName, isDraft }) => !isDraft && Number(ALPHA_TAG.exec(tagName)?.[2]) < build)
+    .map(({ tagName }) => tagName)
+    .toSorted((a, b) => Number(ALPHA_TAG.exec(b)[2]) - Number(ALPHA_TAG.exec(a)[2]))[0]
+}
+
+function unchangedSince(identity, tags) {
+  const list = ["release", "list", "--limit", "50", "--json", "tagName,isDraft"]
+  const published = newestPublishedBefore(JSON.parse(run("gh", list)), Number(identity.build))
+  const commit = published && tags.get(published)
+  if (!commit) return undefined
+  return filesBetween(commit, identity.source_sha).some(changesAlpha) ? undefined : published
 }
 
 function run(command, args, options = {}) {
@@ -254,6 +271,13 @@ async function next(repository) {
     const pending = pendingPublication(releaseView(identity.tag), identity)
     if (!pending.macos && !pending.ios) {
       await summarize(`Newest Alpha ${identity.tag} is already published.`)
+      return writeOutputs(nothing)
+    }
+    const same = pending.macos ? unchangedSince(identity, tags) : undefined
+    if (same) {
+      await summarize(
+        `Nothing in the Alpha changed since ${same}, so ${identity.tag} is not published.`
+      )
       return writeOutputs(nothing)
     }
     const parts = [

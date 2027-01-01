@@ -14,7 +14,8 @@ import {
   parseRemoteTags,
   pendingPublication,
   releaseAssetNames,
-  verifyAlphaProvenance
+  verifyAlphaProvenance,
+  newestPublishedBefore
 } from "./alpha-release.mjs"
 
 const repository = "example/codevisor"
@@ -211,4 +212,12 @@ test("the newest build wins when a commit carries several Alpha tags", () => {
     "v1.2.3-alpha.1001"
   )
   assert.equal(newestAlphaTag(["v1.2.3"]), undefined)
+})
+
+const release = (build, isDraft = false) => ({ tagName: `v1.0.0-alpha.${build}`, isDraft })
+
+test("an Alpha is compared with the newest one that people really have", () => {
+  const releases = [release(9), release(12), release(11, true), release(10), { tagName: "v1.0.0" }]
+  assert.equal(newestPublishedBefore(releases, 12), "v1.0.0-alpha.10")
+  assert.equal(newestPublishedBefore(releases, 9), undefined)
 })
