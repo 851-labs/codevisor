@@ -7,13 +7,13 @@ namespace client.errors.live
     frames: Vec<u32>
     build: u64
 }
-struct Build {
-    version: str
-    number: u64
-    channel: str
-    system: str
-    revision: str
-    graphics: str
+pub struct Build {
+    pub version: str
+    pub number: u64
+    pub channel: str
+    pub system: str
+    pub revision: str
+    pub graphics: str
 }
 priv fn version_number(text: str) -> bool {
     let parts = std.text.split(text, ".")
