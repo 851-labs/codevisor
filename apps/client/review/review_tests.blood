@@ -155,7 +155,59 @@ test "a missing branch and a missing turn give distinct ways out" {
     s.on(.Compare(.LastTurn), mut c)
     s.on(.Started(id), mut c)
     s.on(.Event(.Loaded(id, .Ok(.NoTurn))), mut c)
-    assert s.load is .NoTurn
+    assert s.load is .NoTurn(.Resting(_))
+    s.on(.Poll(id), mut c)
+    assert s.request() is .Some(.LastTurn)
+    let next = core.RequestId.new(5)
+    s.on(.Started(next), mut c)
+    assert s.accepts(next) && s.load is .NoTurn(.Checking(_))
     s.on(.Compare(.Uncommitted), mut c)
     assert s.request() is .Some(.Uncommitted)
+}
+
+test "refresh checks the same revision once and a late answer cannot replace a different scope" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    let a = core.RequestId.new(1)
+    let b = core.RequestId.new(2)
+    let d = core.RequestId.new(3)
+    s.on(.Started(a), mut c)
+    let diff = patch("one")
+    let .Files(files) = move diff else { return assert false }
+    s.on(.Event(.Loaded(a, .Ok(.Compared(.Some("main"), move files, .Complete, "old..new")))), mut c)
+    s.on(.Mark(0), mut c)
+    s.on(.Poll(a), mut c)
+    assert s.known_revision() == .Some("old..new")
+    s.on(.Started(b), mut c)
+    assert s.request().is_none() && s.files.len() == 2
+    s.on(.Event(.Loaded(b, .Ok(.Unchanged))), mut c)
+    assert s.viewed.len() == 1 && s.files.len() == 2
+    s.on(.Poll(a), mut c)
+    assert s.request().is_none()
+    s.on(.Poll(b), mut c)
+    s.on(.Started(d), mut c)
+    s.on(.Compare(.Staged), mut c)
+    s.on(.Event(.Loaded(d, .Ok(.Unchanged))), mut c)
+    assert s.request() is .Some(.Staged) && s.known_revision().is_none()
+}
+
+test "context opens in steps and a changed rename keeps the previous path" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    let lines: Vec<str> = []
+    for i in 0..90 { lines.push("line $i") }
+    let h = client.workspaces.Hunk { old: 1, new: 1, body: .Context(move lines) }
+    let f = client.workspaces.Change {
+        path: "src/b", previous: .Some("old/a"), fingerprint: "a", language: "ts", patch: .Text([h])
+    }
+    let id = core.RequestId.new(1)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Loaded(id, .Ok(.Files([f])))), mut c)
+    assert s.files[0].folder == "old/a → src/"
+    s.open(1, mut c)
+    assert s.rows.count() == 34 && s.block(33).kind is .Gap(0)
+    s.open(33, mut c)
+    assert s.rows.count() == 66 && s.block(65).kind is .Gap(0)
+    s.open(65, mut c)
+    assert s.rows.count() == 91 && s.block(90).kind is .Code(0)
 }

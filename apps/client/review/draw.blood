@@ -44,7 +44,7 @@ pub fn State.controls(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit
             kit.button(mut v, "cancel", "Cancel", button, p, .Cancel)
         } else {
             let look = kit.PopUpButton { size: .Small, is_borderless: true }
-            let label = if s.load is .Ready(_, .Limited) { "${title(s.mode)} · partial" } else { title(s.mode) }
+            let label = if s.load is .Ready(_, .Limited, _) { "${title(s.mode)} · partial" } else { title(s.mode) }
             kit.pop_up_button(mut v, "scope", "Comparison", label, look, p, .Scope)
             let hint = keys.tooltip("review.scope", "Comparison")
             kit.tooltip(mut v, "scope", s.tips, hint) { move t => .Tip(move t) }
@@ -90,11 +90,11 @@ pub fn State.draw(
                 let page = kit.EmptyState { title: "Branch unavailable", action: "Choose Branch" }
                 kit.empty_state(mut v, "missing", page, p, .Some(.Branches), .None)
             }
-            .NoTurn => {
+            .NoTurn(_) => {
                 let page = kit.EmptyState { title: "No agent turns yet", action: "Show Uncommitted Changes" }
                 kit.empty_state(mut v, "turn", page, p, .Some(.Compare(.Uncommitted)), .None)
             }
-            .Ready(files, _) => if files.is_empty() { empty("No changes · ${title(s.mode)}", p, mut v) } else {
+            .Ready(files, _, _) => if files.is_empty() { empty("No changes · ${title(s.mode)}", p, mut v) } else {
                 let look = kit.list.RowsView {
                     w: size.w, h: std.num.max(1.0, size.h - bar_height)
                     name: "Changed files", has_hover: true, scrolls_sideways: true, keys: .Horizontal
@@ -179,8 +179,9 @@ priv fn State.draw_row(
         }
         .Gap(j) => {
             let .Text(hunks) = f.patch else { return }
-            let n = height(hunks[j].body, s.layout)
-            let label = "Show $n unchanged lines"
+            let total = height(hunks[j].body, s.layout)
+            let n = total - s.context(f, j, total)
+            let label = if n > STEP { "Show $STEP of $n unchanged lines" } else { "Show $n unchanged lines" }
             r.describe(mut v, label, "Expand")
             let fill = p.label.scale_alpha(0.035)
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, r.w, r.h), fill })

@@ -7,7 +7,17 @@ const COMMENT_HEIGHT: f32 = HEADER_HEIGHT - ROW_HEIGHT
 struct File {
     start: u64, folder: str, name: str, counts: Counts, digits: u64
 }
-@derive(Copy, Eq) struct Gap { file: u64, hunk: u64 }
+const STEP: u64 = 32
+struct Gap { file: Revision, hunk: u64, shown: u64 }
+fn State.context(s: State, f: client.workspaces.Change, j: u64, count: u64) -> u64 {
+    if count <= 8 { return count }
+    for gap in s.revealed {
+        if gap.hunk == j && gap.file.path == f.path && gap.file.fingerprint == f.fingerprint {
+            return std.num.min(count, gap.shown)
+        }
+    }
+    0
+}
 
 /// One entry per file and per hunk, even when the hunk fills thousands of screens.
 fn State.index(mut s: State) {
@@ -15,13 +25,14 @@ fn State.index(mut s: State) {
     s.files = []
     s.total = Counts {}
     let n: u64 = 0
-    if s.load is .Ready(files, _) {
+    if s.load is .Ready(files, _, _) {
         for i in 0..files.len() {
             let start = n
             let f = files[i]
             let split = (std.text.rfind(f.path, "/") ?? f.path.len())
             let folder = if split < f.path.len() { f.path[0..split + 1].clone() } else { "" }
             let name = f.path[folder.len()..f.path.len()].clone()
+            if f.previous is .Some(from) && f.patch is .Text(_) { folder = "$from → $folder" }
             let counts = Counts {}
             let last: u64 = 1
             let folded = s.folded.contains(f.path)
@@ -38,13 +49,14 @@ fn State.index(mut s: State) {
                         counts.removed += removed.len()
                     }
                     if folded { continue }
-                    let gap = Gap { file: i, hunk: j }
-                    if h.body is .Context(_) && count > 8 && !s.revealed.contains(gap) {
+                    let shown = if h.body is .Context(_) { s.context(f, j, count) } else { count }
+                    if shown > 0 {
+                        s.blocks.push(Block { start: n, file: i, kind: .Code(j) })
+                        n += shown
+                    }
+                    if shown < count {
                         s.blocks.push(Block { start: n, file: i, kind: .Gap(j) })
                         n += 1
-                    } else {
-                        s.blocks.push(Block { start: n, file: i, kind: .Code(j) })
-                        n += count
                     }
                 }
             } else if !folded {
@@ -60,7 +72,7 @@ fn State.index(mut s: State) {
 }
 fn State.heights(s: State, n: u64) -> kit.list.Heights {
     let headers = [f.start for f in s.files]
-    if !s.comments.is_empty() && s.load is .Ready(files, _) {
+    if !s.comments.is_empty() && s.load is .Ready(files, _, _) {
         for b in s.blocks {
             let .Code(j) = b.kind else { continue }
             let f = files[b.file]

@@ -1,0 +1,17 @@
+namespace client.review
+
+pub fn State.settings(s: State) -> client.workspaces.ReviewSettings {
+    let viewed = [client.workspaces.ViewedFile {
+        path: r.path.clone(), fingerprint: r.fingerprint.clone()
+    } for r in s.viewed]
+    client.workspaces.ReviewSettings { scope: s.mode.wire(), base: s.base.clone(), viewed }
+}
+
+pub fn State.restored(saved: client.workspaces.ReviewSettings) -> State {
+    let mode: client.workspaces.Compare = match saved.scope {
+        .Branch | .Unrecognized(_) => .Branch, .Uncommitted => .Uncommitted, .Staged => .Staged
+        .Unstaged => .Unstaged, .LastTurn => .LastTurn
+    }
+    let viewed = [Revision { path: r.path.clone(), fingerprint: r.fingerprint.clone() } for r in saved.viewed]
+    State { mode, base: saved.base.clone(), viewed }
+}

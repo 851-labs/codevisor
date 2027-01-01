@@ -9,3 +9,8 @@ test "the chosen remote base is encoded once and kept out of other comparisons" 
         assert !compare("/project", scope, .Some(base.clone())).path.contains("base=")
     }
 }
+
+test "a conditional comparison sends the tree pair beside the selected base" {
+    let path = compare("/project", .Branch, .Some("main"), .Some("abc..def")).path
+    assert path.contains("&base=main") && path.ends_with("&revision=abc..def")
+}

@@ -466,3 +466,9 @@ pub fn has_prefix(name: str, letters: str) -> bool {
     }
     std.text.lower(name).starts_with(letters)
 }
+
+/// Restore the visible row after the caller rebuilds a list with different heights above it.
+pub fn Rows.keep_at(mut r: Rows, row: u64, y: f32) {
+    if row >= r.count() || r.scroll.viewport_len <= 0.0 { return }
+    r.scroll.jump_to(r.padding + r.heights.top(row) - y)
+}

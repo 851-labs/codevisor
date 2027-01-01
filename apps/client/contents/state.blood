@@ -265,8 +265,8 @@ pub fn State.ask(
     if s is .Review(part) && part.wants_branches() {
         return .Some(.Review(.Checking(client.workspaces.Review.branches(space.machine, space.root))))
     }
-    if s is .Review(part) && part.request() is .Some(mode) {
-        let id = client.workspaces.Review.diff(space.machine, space.root, mode, part.base())
+    if shows && s is .Review(part) && part.request() is .Some(mode) {
+        let id = client.workspaces.Review.diff(space.machine, space.root, mode, part.base(), part.known_revision())
         return .Some(.Review(.Started(id)))
     }
     .None
@@ -321,3 +321,11 @@ pub fn Msg.find_chat() -> Msg { .Chat(.ShowFind) }
 pub fn Msg.find_step(back: bool) -> Msg { .Chat(.Find(if back { .Previous } else { .Next })) }
 pub fn State.can_quote(s: State) -> bool { s is .Chat(part) && part.can_quote() }
 pub fn Msg.add_quote() -> Msg { .Chat(.AddToChat) }
+
+pub fn State.restore_review(mut s: State, saved: client.workspaces.ReviewSettings) {
+    if s is .Review(_) { s = .Review(client.review.State.restored(saved)) }
+}
+pub fn Msg.changes_review(m: Msg) -> bool {
+    m is .Review(.Compare(_) | .Viewed | .Mark(_) | .BranchRow(_))
+        || m is .Review(.Event(.Loaded(_, .Ok(.Compared(_, _, _, _) | .Files(_)))))
+}
