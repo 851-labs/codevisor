@@ -110,6 +110,12 @@ It is a feature of every change, not a later step.
 
 Don't run all tests here, also not for the engine: many agents share this Mac, and a full run can take it more than an hour. `Check Blood client on Mac` does it on GitHub's Macs after the merge: the checks, the pictures, and the tests of every package that the changes since its last pass can reach, with the live ones. It runs for the newest commit of main, one run at a time, and waits while the Alpha needs a Mac. Each night it does all of them. Pull requests have no such check. When a change is risky, ask for one on your branch before you merge: `gh workflow run check-client-blood-mac.yml --ref <branch>`, and the same with `check-client-blood-windows.yml`. Only tests with `@tag("screen")` need a real screen and run nowhere but here. Don't wait for it after you have shipped. When it fails, its page lists the merges since the last pass. If yours is among them, see whether it was yours, and repair it. `packages/blood/scripts/ci.sh` is what it does, and `sh packages/blood/scripts/ci.sh files test-1` lists the tests of one job.
 
+**When main itself doesn't type-check,** two merges have crossed, and every agent sees it in the same minute. One repairs it, the others go on:
+
+1. `git fetch` and look again. It is often repaired by then.
+2. `gh pr list --search "Repair main in:title"`. If there is one, it is being done: work on, and merge main later.
+3. If there is none, open yours before you test it, with a title that starts with `Repair main:`. Merge it when `./b check` passes. It needs no other tests.
+
 ## Writing Blood
 
 Follow the [Blood style guide](https://github.com/anomalyco/blood/blob/HEAD/docs/style.md), and what is around you. What is easy to get wrong:
