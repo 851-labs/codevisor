@@ -28,5 +28,6 @@ export BLOOD_JOBS="${BLOOD_JOBS:-4}"
 queue() { node "$root/scripts/heavy.mjs" "$@"; }
 half_the_jobs() { echo $(((BLOOD_JOBS + 1) / 2)); }
 export BLOOD_CACHE_DIR="${BLOOD_CACHE_DIR:-$artifacts/cache}"
-# In GB. Above it Blood deletes whole stores, the oldest first, and with them what every other worktree has built.
-export BLOOD_CACHE_MAX_GB="${BLOOD_CACHE_MAX_GB:-40}"
+# In GB. Above it Blood deletes what was used longest ago, but nothing that a compile uses, and no fetched packages. Its own
+# `cache prune` command has no such care and breaks the compiles of other worktrees.
+export BLOOD_CACHE_MAX_GB="${BLOOD_CACHE_MAX_GB:-8}"
