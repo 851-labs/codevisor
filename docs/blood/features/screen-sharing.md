@@ -128,6 +128,8 @@ The setup view uses the Swift pane’s 24-point inset, 12-point spacing and 380-
 
 After confirmation, check the display and ownership again. If either changed, show the current desktop so an earlier Stop Sharing cannot authorize Remove Desktop. A busy host returns to inspection when ready.
 
+After a failed installation or start, Try Again first asks what is still missing. It resumes setup without repeating a completed installation. A refused removal only refreshes status and needs fresh confirmation. Keep the installation label visible while polling so the user knows which step is running.
+
 Check these actions on separate disposable sessions. Run a terminal that updates a counter once a second. Cancel first and check the same terminal keeps counting. Confirm Stop Sharing on an externally started TigerVNC session and verify the server forgets it while the socket and terminal survive. Confirm Remove Desktop on a Codevisor-managed Xfce session and verify the socket disappears, the terminal exits and a second viewer reports that sharing stopped.
 
 ## Desktop toolbar

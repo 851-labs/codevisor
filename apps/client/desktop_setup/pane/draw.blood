@@ -57,17 +57,18 @@ pub fn draw(phase: client.desktop_setup.flow.Phase, machine: str, size: Size, p:
             let busy = match phase {
                 .Checking => progress(.Status, machine)
                 .Pending(_, op, _) => progress(op, machine)
+                .Waiting(.Installed) => progress(.Install, machine)
                 .Waiting(_) => "Waiting for setup on $machine…"
                 .Ready(_) => ""
                 .NoDesktop(_) | .Stopped(_) | .NeedsAdministrator(_, _) | .Unavailable
-                | .Failed(_) | .Asking(_, _) => ""
+                | .Failed(_, _) | .Asking(_, _) => ""
             }
             if !busy.is_empty() {
                 kit.spinner(mut v, "progress", busy, 16.0, p)
                 v.text("caption", busy, label)
                 return
             }
-            let icon = if phase is .Failed(_) | .Stopped(_) { client.icons.Icon.Warning }
+            let icon = if phase is .Failed(_, _) | .Stopped(_) { client.icons.Icon.Warning }
                 else { client.icons.Icon.Desktop }
             let side = if pane { 26.0f32 } else { 17.0f32 }
             v.system_symbol("icon", icon.symbol().name(), side, side, ui.SYMBOL_REGULAR, .Color { color: p.secondary })
@@ -93,9 +94,10 @@ pub fn draw(phase: client.desktop_setup.flow.Phase, machine: str, size: Size, p:
                     let action = if status.unmanaged == .Some(true) { "Stop Sharing…" } else { "Remove Desktop…" }
                     kit.button(mut v, "remove", action, button, p, .Setup(.Remove))
                 }
-                .Failed(reason) => {
+                .Failed(reason, retry) => {
                     v.text("message", reason, quiet)
-                    kit.button(mut v, "retry", "Try Again", button, p, .Setup(.Check))
+                    let action: client.desktop_setup.flow.Msg = if retry is .SetUp { .SetUp } else { .Check }
+                    kit.button(mut v, "retry", "Try Again", button, p, .Setup(action))
                 }
                 .NeedsAdministrator(reason, command) => {
                     v.text("message", reason, quiet)

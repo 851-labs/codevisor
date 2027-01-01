@@ -30,7 +30,17 @@ test "An install still busy on the next check does not send the install again" {
         assert s.phase is .Pending(_, .Status, .Installed)
         status.busy = .None
         s.on(answer(status))
-        assert s.phase is .Failed(_)
+        assert s.phase is .Failed(_, .SetUp)
+        s.on(.SetUp)
+        assert s.phase is .Pending(_, .Status, .Prepare)
+        s.on(answer(status))
+        assert s.phase is .Pending(_, .Install, .Installed)
+        status.missing = []
+        s.on(answer(status))
+        assert s.phase is .Pending(_, .Start, .Finish)
+        status.state = .Running
+        s.on(answer(status))
+        assert s.phase is .Ready(_)
     }
 }
 

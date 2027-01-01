@@ -5,6 +5,7 @@ namespace client.desktop_setup.flow
     Inspect, Prepare, RemovedOld, Installed, Finish, VerifyRemove(Option<i64>), VerifyUnshare(Option<i64>)
 }
 @derive(Copy, Eq) pub enum Confirmation { ReplaceOld, ReplaceUnmanaged, Remove, StopSharing }
+@derive(Copy, Eq) pub enum Retry { Inspect, SetUp }
 pub enum Phase {
     Checking
     Pending(core.RequestId, client.desktop_setup.Operation, Step)
@@ -15,7 +16,7 @@ pub enum Phase {
     Asking(Confirmation, api.DesktopStatus)
     NeedsAdministrator(str, str)
     Unavailable
-    Failed(str)
+    Failed(str, Retry)
 }
 pub enum Msg { Check, SetUp, Remove, Confirm, Cancel, Answer(client.desktop_setup.Event) }
 
@@ -54,18 +55,18 @@ fn State.advance(mut s: State, move status: api.DesktopStatus, step: Step) needs
     }
     if status.busy is .Some(_) { s.phase = .Waiting(step); return }
     if step is .Inspect | .Finish { s.phase = resting(move status); return }
-    if step is .Installed && status.failure is .Some(reason) { s.phase = .Failed(reason.clone()); return }
+    if step is .Installed && status.failure is .Some(reason) { s.phase = .Failed(reason.clone(), .SetUp); return }
     if status.state is .Unrecognized(_) { s.phase = .Unavailable; return }
     if status.old_desktop is .Some(_) {
         s.phase = if step is .Prepare { Phase.Asking(.ReplaceOld, move status) }
-            else { Phase.Failed("The older desktop is still running. Stop it, then try again.") }
+            else { Phase.Failed("The older desktop is still running. Stop it, then try again.", .SetUp) }
     } else if !status.missing.is_empty() {
         if status.package_manager is .None {
-            s.phase = .Failed("Install Xfce and TigerVNC on ${status.system}, then try again.")
+            s.phase = .Failed("Install Xfce and TigerVNC on ${status.system}, then try again.", .SetUp)
         } else if !(status.sudo is .Some(.Passwordless)) {
             s.phase = admin(status, "Installing packages")
         } else if step is .Installed {
-            s.phase = .Failed("Xfce and TigerVNC are still missing after the install.")
+            s.phase = .Failed("Xfce and TigerVNC are still missing after the install.", .SetUp)
         } else { s.ask(.Install, .Installed) }
     } else if status.state is .Running && status.keeps_running == .Some(true) {
         s.phase = .Ready(move status)
@@ -79,10 +80,10 @@ pub fn State.on(mut s: State, move msg: Msg) needs { client.desktop_setup.Setup 
         .Check => match s.phase {
             .Asking(_, _) | .Pending(_, _, _) => {}
             .Waiting(step) => s.ask(.Status, step)
-            .Checking | .Ready(_) | .Stopped(_) | .NoDesktop(_) | .Unavailable | .Failed(_)
+            .Checking | .Ready(_) | .Stopped(_) | .NoDesktop(_) | .Unavailable | .Failed(_, _)
             | .NeedsAdministrator(_, _) => s.ask(.Status, .Inspect)
         }
-        .SetUp => if s.phase is .NoDesktop(_) | .Stopped(_) | .Failed(_) | .NeedsAdministrator(_, _) {
+        .SetUp => if s.phase is .NoDesktop(_) | .Stopped(_) | .Failed(_, .SetUp) | .NeedsAdministrator(_, _) {
             s.ask(.Status, .Prepare)
         }
         .Remove => if s.phase is .Ready(status) | .Stopped(status) {
@@ -100,12 +101,17 @@ pub fn State.on(mut s: State, move msg: Msg) needs { client.desktop_setup.Setup 
             }
         }
         .Answer(event) => {
-            let .Pending(id, _, step) = s.phase.clone() else { return }
+            let .Pending(id, op, step) = s.phase.clone() else { return }
             if id != event.id { return }
             match event.result {
                 .Ok(status) => s.advance(status.clone(), step)
                 .Err(.Refused { status, .. }) if status == 404 || status == 501 => { s.phase = .Unavailable }
-                .Err(reason) => { s.phase = .Failed(reason.message()) }
+                .Err(reason) => {
+                    let retry = if op is .Install | .Start || step is .Prepare | .Installed {
+                        Retry.SetUp
+                    } else { Retry.Inspect }
+                    s.phase = .Failed(reason.message(), retry)
+                }
             }
         }
     }
