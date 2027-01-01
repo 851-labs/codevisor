@@ -241,18 +241,36 @@ test "a searchable choice filters in place, cancels and sends a stable value or 
     assert d.page.sent == ["base 2", "reload"]
 }
 
+priv fn copy_symbol(d: kit.testing.TestWindow<Page, TestMsg>, symbol: kit.Symbol) -> bool {
+    let shown: view ui.engine.Shown = d.scene.slab.shown
+    for parent in d.scene.slab.v.decl.id {
+        if kit.hit_id(parent) != d.scene.focused() { continue }
+        let icon = parent.child("copy").child("symbol").child(symbol.name())
+        for i in 0..shown.id.len() { if shown.id[i] == icon { return shown.alpha[i] > 0.9 } }
+    }
+    false
+}
+
 test "copy a truncated location without the offline description, by mouse and keyboard" {
     let path = "/sample/orchard/folders/with/a/long/name/that/does/not/fit/inside/the/available/space"
     let r: client.settings.rows.Row<str> = .new("folder", "Desktop", .Copyable {
         display: "Offline · $path", value: path.clone(), label: "Copy Folder Path on Desktop"
     })
+    assert r.words.contains(path) && r.words.contains("Copy Folder Path")
     let rows = client.settings.rows.Page.new([client.settings.rows.Section.new("Location", [move r])])
     let d = kit.testing.TestWindow.open(560.0, 700.0, Page { rows })
     d.click("Copy Folder Path on Desktop")
     assert d.scene.clipboard == path
+    assert d.focused_name().starts_with("Copy Folder Path on Desktop")
+    d.advance_ms(1000)
+    assert copy_symbol(d, .Checkmark)
     d.scene.clipboard = ""
     d.key(.Char('c'), ui.Mods { cmd: true })
     assert d.scene.clipboard == path
+    d.advance_ms(800)
+    assert copy_symbol(d, .Checkmark)
+    d.advance_ms(1200)
+    assert copy_symbol(d, .DocOnDoc) && !copy_symbol(d, .Checkmark)
     d.scene.clipboard = ""
     d.press_with_keyboard("Copy Folder Path on Desktop")
     assert d.scene.clipboard == path && d.page.sent.is_empty()

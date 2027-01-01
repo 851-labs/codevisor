@@ -2,7 +2,8 @@
 namespace client.settings.rows
 
 pub fn Row.new<M>(id: str, title: str, move control: Control<M>) -> Row<M> {
-    Row { id: id.clone(), title: title.clone(), control }
+    let words = if control is .Copyable { value, label, .. } { "$label $value" } else { "" }
+    Row { id: id.clone(), title: title.clone(), control, words }
 }
 pub fn Row.switch<M>(id: str, title: str, is_on: bool, move msg: M) -> Row<M> {
     Row.new(id, title, .Switch { is_on, msg })

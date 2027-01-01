@@ -16,7 +16,7 @@ pub enum Msg<M> {
     /// A row that failed is tried once more.
     Again(str)
     Shortcut(str, kit.ShortcutListMsg)
-    CopyValue(str)
+    CopyValue(str, ui.Id), Copied(kit.CopyMsg)
     Tooltip(kit.TooltipMsg)
     /// The arrow keys go on to this control.
     Focus(ui.Id)
@@ -66,6 +66,7 @@ pub struct State {
     priv picker: Picker = .Closed
     priv shortcuts: kit.ShortcutListState
     priv tooltips: kit.TooltipState
+    priv copies: kit.CopyFeedback = kit.CopyFeedback.new()
     priv arrival: Arrival = .Settled
     /// Counts the arrivals, for `Msg.Unlight`.
     priv arrivals: u64 = 0
@@ -87,7 +88,7 @@ pub fn State.return_to(mut s: State, row: str) {
 /// The keyboard goes to the first control of the page.
 pub fn State.enter(mut s: State) { s.arrival = .Coming { goal: .FirstControl, takes_keys: true } }
 /// Another page takes this place. Save what `unsaved` has first.
-pub fn State.start_page(mut s: State) { s = State { arrivals: s.arrivals, ..State.new() } }
+pub fn State.start_page(mut s: State) { s = State { arrivals: s.arrivals, copies: s.copies, ..State.new() } }
 
 /// What was typed and not sent yet, for whoever takes the page away.
 pub fn State.unsaved<M: std.Clone + std.Storable>(s: State, page: client.settings.rows.Page<M>) -> Option<Out<M>> {
@@ -123,11 +124,12 @@ pub fn State.on<M: std.Clone + std.Storable>(
     mut s: State, move m: Msg<M>, page: client.settings.rows.Page<M>, mut cmds: ui.Cmds<Msg<M>>
 ) -> Option<Out<M>> {
     match move m {
-        .CopyValue(id) => {
-            if page.row(id) is .Some(r) && !r.is_off() && r.control is .Copyable { value, .. } {
-                cmds.copy_text(value.clone())
+        .CopyValue(row, id) => {
+            if page.row(row) is .Some(r) && !r.is_off() && r.control is .Copyable { value, .. } {
+                s.copies.on(.Copy { id, text: value.clone() }, mut cmds) { move m => .Copied(move m) }
             }
         }
+        .Copied(m) => s.copies.on(move m, mut cmds) { move m => .Copied(move m) }
         .Send(msg, given) => return .Some(.Sent(move msg, move given))
         .Picker(id, m) => return s.on_picker(id, move m, page, mut cmds)
         .OpenMenu(id) => if page.row(id) is .Some(r) { open_menu(r, mut cmds) }
