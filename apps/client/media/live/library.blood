@@ -1,0 +1,118 @@
+/// Files have worker-owned names. A chat's display name is never part of a path on this machine.
+namespace client.media.live
+
+pub struct Job { priv id: core.RequestId, priv source: client.media.Source, priv size: client.media.Size }
+priv struct Requests { serial: u64 = 0, pending: Vec<core.RequestId> = [] }
+
+pub layer Live(line: view worker.ClientEnd<Job, client.media.Event>): client.media.Library {
+    let requests: std.sync.Mutex<Requests> = std.sync.Mutex.new(Requests {})
+    fn load(source: client.media.Source, size: client.media.Size) -> core.RequestId {
+        let id = requests.with { mut r =>
+            r.serial += 1
+            let id = core.RequestId.new(r.serial)
+            r.pending.push(id)
+            id
+        }
+        line.send(Job { id, source: source.clone(), size }, { j =>
+            client.media.Event { id: j.id, state: .Failed("Too many downloads. Try again.") }
+        })
+        id
+    }
+    fn cancel(id: core.RequestId) {
+        requests.with { mut r => r.pending.retain { ticket => ticket != id } }
+    }
+    fn take_events() -> Vec<client.media.Event> {
+        let all = line.take_events()
+        if all.is_empty() { return [] }
+        requests.with { mut r =>
+            let out: Vec<client.media.Event> = []
+            for e in move all {
+                if r.pending.contains(e.id) {
+                    r.pending.retain { ticket => ticket != e.id }
+                    out.push(move e)
+                }
+            }
+            move out
+        }
+    }
+}
+
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.media.Event>>, cache: str) needs {
+    client.calls.Addresses, worker.Wake, client.saving.Image
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
+} {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    let folder = private_folder(cache)
+    while line.next() is .Some(job) {
+        line.post(client.media.Event { id: job.id, state: download(job, folder) })
+    }
+}
+
+priv fn private_folder(cache: str) -> Option<str> needs { std.sys.Fs } {
+    if cache.is_empty() { return .None }
+    let path = "$cache/attachments"
+    if (try std.sys.Fs.make_dir_all(path)) is .Err(_) { return .None }
+    .Some(path)
+}
+/// A preview must never stand in for an original, including after a restart.
+fn cache_path(dir: str, machine: str, file: str, size: client.media.Size) -> str {
+    let key = "${machine.len()}:$machine$file"
+    let hash = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(key)))
+    if size is .Small { "$dir/$hash.png" } else { "$dir/$hash.original" }
+}
+
+fn request(file: str, size: client.media.Size) -> api.Request {
+    api.get_file(file, api.GetFileQuery { preview: if size is .Small { .Some("1") } else { .None } })
+}
+
+priv fn download(job: Job, folder: Option<str>) -> client.media.State needs {
+    client.calls.Addresses, client.saving.Image, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
+} {
+    let source = job.source
+    if source.origin is .Local(path) { return ready(path, source.kind) }
+    let .Attachment { machines, file } = source.origin else { return .Failed("Open workspace files in Files.") }
+    let .Some(dir) = folder else { return .Failed("No room for a local copy.") }
+    let why = "The file has no source machine."
+    for machine in machines {
+        let path = cache_path(dir, machine, file, job.size)
+        if (try std.sys.Fs.stat(path)) is .Ok(info) && (job.size is .Small || source.bytes <= 0
+            || info.len == source.bytes.to_u64()) {
+            let existing = ready(path, source.kind)
+            if existing is .Ready(_) { return move existing }
+        }
+        let at = match move client.calls.Addresses.address(client.workspaces.MachineId { text: machine.clone() }) {
+            .Ok(at) => move at, .Err(reason) => { why = reason.message(); continue }
+        }
+        let bytes = match move api.live.transfer(at, request(file, job.size), []) {
+            .Ok(data) => move data, .Err(reason) => { why = reason.message(); continue }
+        }
+        let id = std.Uuid.v4() ?? return .Failed("Couldn’t create a local copy.")
+        let temp = "$dir/${std.Uuid.text(id)}.part"
+        if (try store(temp, bytes.view_of())) is .Err(_) || (try std.sys.Fs.rename(temp, path)) is .Err(_) {
+            // The final path is only published after a complete write.
+            let _ = try std.sys.Fs.remove(temp)
+            return .Failed("Couldn’t save the local copy.")
+        }
+        return ready(path, source.kind)
+    }
+    .Failed(move why)
+}
+
+fn store(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600)?
+    defer std.sys.Fs.close_quiet(move f)
+    std.sys.Fs.write_all(f, bytes)?
+}
+
+priv fn ready(path: str, kind: client.media.Kind) -> client.media.State needs { client.saving.Image } {
+    let copy = client.media.CopyOnDisk { path: path.clone() }
+    if kind is .Picture {
+        let handle = client.saving.Image.open(std.bytes.of_str(path))
+        if handle == 0 { return .Failed("Couldn’t open this picture.") }
+        defer client.saving.Image.close(handle)
+        copy.width = client.saving.Image.width(handle)
+        copy.height = client.saving.Image.height(handle)
+    }
+    .Ready(move copy)
+}

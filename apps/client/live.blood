@@ -22,6 +22,8 @@ struct Workers {
     priv browser_end: std.sync.Channel<worker.WorkerEnd<links.live.Job, links.Answer>>
     audio: worker.ClientEnd<sounds.Job, device.Update>
     local: worker.ClientEnd<profile.Job, launch.Change>
+    downloads: worker.ClientEnd<media.live.Job, media.Event>
+    priv downloads_end: std.sync.Channel<worker.WorkerEnd<media.live.Job, media.Event>>
     saves: worker.ClientEnd<saving.Job, media.Saved>
     priv audio_end: std.sync.Channel<worker.WorkerEnd<sounds.Job, device.Update>>
     shots: worker.ClientEnd<simulators.capture.Job, simulators.Saved>
@@ -90,6 +92,7 @@ fn Workers.open() -> Workers {
     let (browser, browser_end) = worker.open<links.live.Job, links.Answer>()
     let (audio, audio_end) = worker.open<sounds.Job, device.Update>()
     let (local, local_end) = worker.open<profile.Job, launch.Change>()
+    let (downloads, downloads_end) = worker.open<media.live.Job, media.Event>()
     let (saves, saves_end) = worker.open<saving.Job, media.Saved>()
     let (shots, shots_end) = worker.open<simulators.capture.Job, simulators.Saved>()
     let (machines, machines_end) = connection.open()
@@ -123,6 +126,7 @@ fn Workers.open() -> Workers {
         browser: move browser, browser_end: move browser_end
         audio: move audio, audio_end: move audio_end
         local: move local, local_end: move local_end
+        downloads: move downloads, downloads_end: move downloads_end
         saves: move saves, saves_end: move saves_end
         shots: move shots, shots_end: move shots_end
         previews: move previews, preview_end: move preview_end
@@ -177,6 +181,8 @@ fn Workers.run_while(
         defer std.tasks.Task.cancel(move browsing)
         let listening = fork { sounds.run(k.audio_end, folders.profile) }
         let opening = fork { profile.run(k.local_end, folders.profile) }
+        let downloading = fork { media.live.run(k.downloads_end, folders.cache) }
+        defer std.tasks.Task.cancel(move downloading)
         let exporting = fork { saving.run(k.saves_end) }
         defer std.tasks.Task.cancel(move listening)
         let captures = fork { simulators.capture.run(k.shots_end) }
@@ -276,6 +282,7 @@ fn Workers.run_while(
 }
 fn Workers.close(move k: Workers) {
     let Workers { search, search_end, browser, browser_end, saves, saves_end, local, local_end, terminals, terminal_end,
+        downloads, downloads_end,
         previews, preview_end, control_line, control_end,
         audio, audio_end,
         mac, mac_end,
@@ -315,6 +322,7 @@ fn Workers.close(move k: Workers) {
     browser.close(move browser_end)
     audio.close(move audio_end)
     local.close(move local_end)
+    downloads.close(move downloads_end)
     saves.close(move saves_end)
     shots.close(move shots_end)
     previews.close(move preview_end)

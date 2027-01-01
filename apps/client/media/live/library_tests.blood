@@ -1,0 +1,28 @@
+namespace client.media.live
+
+test "only the thumbnail asks for a preview and a file id stays in one path segment" {
+    let q = request("a/b", .Small)
+    assert q.method is .Get && q.path == "/v1/files/a%2Fb?preview=1"
+    assert request("a/b", .Full).path == "/v1/files/a%2Fb"
+}
+
+@tag("live") test "the local copy keeps every byte and cannot overwrite a file" {
+    provide { std.sys.Host } {
+        let folder = std.test.TempDir.with_prefix("media")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let path = "${folder.path()}/copy"
+        let bytes: Vec<u8> = [0, 255, 0, 33]
+        store(path, bytes.view_of())?
+        assert (try store(path, [])) is .Err(_)
+        let read = std.sys.Fs.read(path)?
+        assert read == bytes
+    }
+}
+
+test "the cache separates machines and thumbnails and never interprets the name as a path" {
+    let thumb = cache_path("cache", "one", "../file", .Small)
+    assert thumb.starts_with("cache/") && !std.text.contains(thumb, "..")
+    assert thumb != cache_path("cache", "one", "../file", .Full)
+    assert thumb != cache_path("cache", "two", "../file", .Small)
+    assert thumb == cache_path("cache", "one", "../file", .Small)
+}
