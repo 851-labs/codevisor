@@ -373,7 +373,7 @@ test "a screen reader goes through an answer part by part" {
 test "a long answer reaches a screen reader to its end, as the chat scrolls with the cursor" {
     let s = State {}
     let parts = [("Part $i. " + "word ".repeat(60)) for i in 0..80]
-    s.push(Row.reply(parts.join("\n\n")))
+    s.push(Row.reply(std.text.join(parts, "\n\n")))
     s.prepare_at_end()
     let d = desk_of(move s)
     d.draw_frames(3)

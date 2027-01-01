@@ -88,12 +88,13 @@ pub fn DocPainter.describe_texts<Msg>(a: DocPainter, mut v: ui.View<Msg>) {
             .Table { columns } => {
                 if (b.piece - block.first) % columns.len() > 0 { continue }
                 let cells = [a.doc.piece_text(a.doc.pieces[k]).to_owned() for k in b.piece..b.piece + columns.len()]
-                cells.join(", ")
+                std.text.join(cells, ", ")
             }
             .Code { .. } => "Code: $words"
             .Prose { .. } | .ToolOutput | .CodeLine => {
                 // A bullet only marks an item, and a number is a part of it.
-                let numbered = b.piece == block.first && std.text.is_digit(block.marker.chars().next() ?? ' ')
+                let numbered = b.piece == block.first && !block.marker.is_empty()
+                    && std.text.is_ascii_digit(block.marker.byte(0))
                 if numbered { "${block.marker} $words" } else { words.to_owned() }
             }
             .Rule | .Image(_) => continue
