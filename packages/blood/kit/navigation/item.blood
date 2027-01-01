@@ -81,6 +81,8 @@ fn Tint.color(k: Tint, p: kit.Palette) -> ui.Color {
     /// The symbol stands in white on a tile of this color.
     pub tile: Option<kit.TileColor> = .None
     pub actions: Vec<Action> = []
+    /// The row is out of use, such as one in an archive.
+    pub is_dimmed: bool = false
     /// For a group: what a row dragged onto it does.
     pub drop_policy: DropPolicy = DropPolicy.Reorder
     /// A row that stays where it is in a list whose rows can be dragged.
@@ -99,7 +101,7 @@ pub fn Item.heading(id: str, title: str) -> Item {
 }
 /// Room between two groups, `height` high.
 pub fn Item.gap(id: str, height: f32) -> Item { Item { id: id.clone(), title: "", role: .Gap, height } }
-fn Item.spoken(i: Item) -> view str {
+pub fn Item.spoken(i: Item) -> view str {
     if i.accessibility_label.is_empty() { i.title[0..] } else { i.accessibility_label[0..] }
 }
 

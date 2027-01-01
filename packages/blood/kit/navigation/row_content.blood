@@ -30,8 +30,7 @@ fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
     let was: view Item = match old { .Some(i) => s.fading_items[i], .None => item }
     let t = if old.is_some() { ui.clamp01(since(s.fade_start_ns, now) / CONTENT_FADE_NS.to_f32()) } else { 1.0 }
 
-    let opens = item.is_branch() || l.is_hovered && item.is_expanded.is_some()
-        || heading && item.is_expanded == .Some(false)
+    let opens = item.is_branch() || item.is_expanded.is_some() && (l.is_hovered || heading && l.is_selected)
     let end = k.end
     if opens && heading { end -= HEADING_CHEVRON }
     if l.shows_actions { end -= ACTION_STEP * item.actions.len().to_f32() }
