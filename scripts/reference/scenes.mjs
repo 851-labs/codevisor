@@ -364,22 +364,20 @@ export const tours = {
         ["press", "Feed"],
         ["await", "New Post"],
         ["say", "post"]
-      ],
-      "feed-mentions": [
-        ["press", "Feed"],
-        ["say", "mention"],
-        ["press", "New Post"]
-      ],
-      "feed-compose": [
-        ["press", "Feed"],
-        ["press", "New Post"]
       ]
     }
   },
   "empty-feed": {
     preferences: feedPreferences,
     machines: Object.fromEntries(machines.map(({ deviceId }) => [deviceId, { hasPosts: false }])),
-    shots: { "feed-empty": [["press", "Feed"]] }
+    shots: {
+      "feed-empty": [
+        ["press", "Feed"],
+        ["await", "No Posts Yet"]
+      ],
+      "feed-compose": [["press", "New Post"]],
+      "feed-mentions": [["say", "mention"]]
+    }
   },
   settings: {
     window: "second",
