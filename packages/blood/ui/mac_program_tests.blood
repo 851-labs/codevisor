@@ -109,6 +109,19 @@ priv fn passes_with(name: str, args: Vec<str>) -> bool needs { std.sys.Fs, std.s
     }
 }
 
+@tag("live") test "An app without a window hears of the Dock, a second copy of it, its item in the menu bar and quitting" {
+    if std.os.target_os() != 1u8 { return }
+    let m = ui.Menu.new<u64>()
+    m.item("Open", 1)
+    m.item("Quit", 2)
+    let wire = ui.engine.item_wire(ui.BarItem { icon: "circle", label: "Test" }, m.encode_bytes().view_of())
+    let hex = std.bytes.Bytes.new()
+    for b in wire.view_of() { hex.push_hex(b.to_u64(), 2, .Lower) }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        assert passes_with("without_window", [std.text.from_utf8_lossy(hex.view_of())])?
+    }
+}
+
 @tag("live") test "The Edit menu offers Undo, Redo and Cut only when they would do something" {
     if std.os.target_os() != 1u8 { return }
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {

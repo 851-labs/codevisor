@@ -22,7 +22,7 @@ enum { UI_TAKES_NOT = 0u, UI_TAKES_COPY = 1u, UI_TAKES_MOVE = 2u, UI_TAKES_LINK 
 #define UI_LENT_DELETE 4u
 
 // The numbers of `menu_host.blood`.
-enum { UI_ANSWER_POPUP = 1u, UI_ANSWER_BAR = 2u, UI_ANSWER_DIALOG = 3u, UI_ANSWER_LATER = 4u };
+enum { UI_ANSWER_POPUP = 1u, UI_ANSWER_BAR = 2u, UI_ANSWER_DIALOG = 3u, UI_ANSWER_LATER = 4u, UI_ANSWER_ITEM = 5u };
 enum { UI_ASK_BAR = 1u, UI_ASK_ALERT = 2u, UI_ASK_FILES = 3u, UI_ASK_SHEET = 4u, UI_ASK_PHOTOS = 5u, UI_ASK_FILL = 6u };
 
 // The numbers of `panels`.

@@ -100,31 +100,7 @@ fn json(all: Vec<ui.Found>, mut n: ControlNumbers) -> str {
 fn dialog_text(all: ui.Native) -> str {
     match all {
         .Menu { items } => {
-            let out = "menu, waits for `pick N`, or `pick 0` to close it\n"
-            let depth: u64 = 1
-            for item in items {
-                if item is .SubmenuEnd { depth -= 1; continue }
-                out.push("  ".repeat(depth))
-                match item {
-                    .Item { id, label, enabled, checked, .. } => {
-                        out.push("$id ${std.json.encode<str>(label)}")
-                        if checked { out.push(" (checked)") }
-                        if !enabled { out.push(" (disabled)") }
-                    }
-                    .Line => out.push("--")
-                    .SubmenuStart { label, later, .. } => {
-                        if later != 0 { out.push("$later ") }
-                        out.push(label)
-                        if later != 0 { out.push(" (opens)") }
-                        depth += 1
-                    }
-                    .SubmenuEnd => {}
-                    .Header { label } => out.push(label)
-                    .Standard { command } => out.push("$command, which macOS does itself")
-                }
-                out.push("\n")
-            }
-            out
+            "menu, waits for `pick N`, or `pick 0` to close it\n${menu_text(items, 1)}"
         }
         .Alert { title, text, buttons } => {
             let out = "alert ${std.json.encode<str>(title)}, waits for `pick N`, or `pick 0` for Escape\n"
@@ -145,6 +121,88 @@ fn dialog_text(all: ui.Native) -> str {
             out
         }
     }
+}
+/// A line for each item, with its number and its shortcut.
+priv fn menu_text(items: Vec<ui.MenuNode>, depth: u64) -> str {
+    let out = ""
+    let depth = depth
+    for item in items {
+        if item is .SubmenuEnd { depth -= 1; continue }
+        out.push("  ".repeat(depth))
+        match item {
+            .Item { id, label, enabled, checked, .. } => {
+                out.push("$id ${std.json.encode<str>(label)}")
+                let keys = kit.menu_shortcut_of(item)
+                if !keys.is_empty() { out.push(" $keys") }
+                if checked { out.push(" (checked)") }
+                if !enabled { out.push(" (disabled)") }
+            }
+            .Line => out.push("--")
+            .SubmenuStart { label, later, .. } => {
+                if later != 0 { out.push("$later ") }
+                out.push(label)
+                if later != 0 { out.push(" (opens)") }
+                depth += 1
+            }
+            .SubmenuEnd => {}
+            .Header { label } => out.push(label)
+            .Standard { command } => out.push("$command, which macOS does itself")
+        }
+        out.push("\n")
+    }
+    out
+}
+/// The menu bar and the menu of the app's item, whose items `menu PATH` and `item PATH` choose.
+fn menus_text(a: ui.app.AppSight) -> str {
+    let out = if a.bar.nodes.is_empty() { "no menu bar\n" } else { "menu bar\n${menu_text(a.bar.nodes, 1)}" }
+    if a.item is .Some(item) {
+        out.push("\nitem ${std.json.encode<str>(item.label)}, with the icon ${item.icon}\n${menu_text(a.item_menu.nodes, 1)}")
+    }
+    out
+}
+/// The number of the item that `wanted` means: its title, or the last part of its path as in "View > Zoom In".
+fn find_command(items: Vec<ui.MenuNode>, wanted: str) -> Result<u32, str> {
+    // The titles around an item, each after " > ".
+    let path = " > "
+    let lengths: Vec<u64> = []
+    let all: Vec<str> = []
+    for item in items {
+        match item {
+            .SubmenuStart { label, .. } => { lengths.push(path.len()); path.push("$label > ") }
+            .SubmenuEnd => if !lengths.is_empty() {
+                path = path[..lengths[lengths.len() - 1]].clone()
+                lengths.truncate(lengths.len() - 1)
+            }
+            .Item { id, label, enabled, .. } => {
+                if "$path$label".ends_with(" > $wanted") {
+                    return if enabled { .Ok(id) } else { .Err("\"$label\" is disabled") }
+                }
+                all.push(label.clone())
+            }
+            .Line | .Header { .. } | .Standard { .. } => {}
+        }
+    }
+    let near = suggestions(all, wanted)
+    .Err("no command is called \"$wanted\"${but(near)}")
+}
+/// What the app is beside its windows, or nothing for one that ends with them.
+fn app_text(a: ui.app.AppSight) -> str {
+    let out = if a.windows == 0 { "app without a window" } else { "app" }
+    match a.in_dock {
+        .None => if a.windows > 0 && a.native is .None { return "" }
+        .Some(true) => out.push(", in the Dock")
+        .Some(false) => out.push(", not in the Dock")
+    }
+    if a.item is .Some(item) { out.push(", item ${std.json.encode<str>(item.label)} in the menu bar") }
+    out.push("\n")
+    if a.native is .Some(n) { out.push(dialog_text(n)) }
+    out
+}
+fn app_json(a: ui.app.AppSight) -> str {
+    let dock = match a.in_dock { .None => "null", .Some(true) => "true", .Some(false) => "false" }
+    let item = if a.item is .Some(item) { std.json.encode<str>(item.label) } else { "null" }
+    let waits = if a.native is .Some(n) { dialog_text(n) } else { "" }
+    "{\"windows\": ${a.windows}, \"in_dock\": $dock, \"item\": $item, \"waiting\": ${std.json.encode<str>(waits)}}"
 }
 /// Whether `n` can be picked there. A file dialog can only be cancelled that way.
 fn can_pick(all: ui.Native, n: u32) -> bool {
@@ -168,11 +226,9 @@ fn find_control(all: Vec<ui.Found>, n: ControlNumbers, wanted: str) -> Result<ui
         } else { "the tree never had a $wanted" })
     }
     for f in all { if f.name == wanted { return .Ok(f.clone()) } }
-    let near = suggestions(all, wanted)
-    .Err("nothing is called \"$wanted\"${if near.is_empty() { "" } else {
-        ", but there is ${std.text.join(near, ", ")}"
-    }}")
+    .Err("nothing is called \"$wanted\"${but(suggestions([f.name.clone() for f in all], wanted))}")
 }
+priv fn but(near: Vec<str>) -> str { if near.is_empty() { "" } else { ", but there is ${std.text.join(near, ", ")}" } }
 priv fn number_of(word: str) -> Option<u64> {
     if !word.starts_with("#") { return .None }
     dev_tools.options.parse_whole_number(word[1..word.len])
@@ -199,12 +255,12 @@ fn same_name_ids(all: Vec<ui.Found>, f: ui.Found) -> Vec<u64> {
 }
 
 /// Up to three names that somebody could have meant, the best first.
-priv fn suggestions(all: Vec<ui.Found>, wanted: str) -> Vec<str> {
+priv fn suggestions(names: Vec<str>, wanted: str) -> Vec<str> {
     let found: Vec<(u64, str)> = []
-    for f in all {
-        if f.name.is_empty() || f.name.len > MAX_TEXT_CHARS || found.any({ one => one.1 == f.name }) { continue }
-        let score = similarity(std.text.lower(f.name), std.text.lower(wanted))
-        if score >= 30 { found.push((score, f.name.clone())) }
+    for name in names {
+        if name.is_empty() || name.len > MAX_TEXT_CHARS || found.any({ one => one.1 == name }) { continue }
+        let score = similarity(std.text.lower(name), std.text.lower(wanted))
+        if score >= 30 { found.push((score, name.clone())) }
     }
     found.sort_by { a, b => b.0.cmp(a.0) }
     found.truncate(3)

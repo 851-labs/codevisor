@@ -3,21 +3,33 @@
 namespace dev_tools.drive_tests
 
 @derive(Copy, Eq) enum WindowId { Main }
-@derive(Copy) enum Msg { Save, Typed, Ask, Delete, Shut }
+@derive(Copy) enum Msg { Save, Typed, Ask, Delete, Shut, Reopen, Menus, Leave, Quit }
 struct App {
     tools: dev_tools.tools.DevTools
     saves: u64 = 0
     keys: u64 = 0
     deleted: bool = false
     open: bool = true
+    /// It lives in the menu bar, and asks before it quits.
+    stays: bool = false
 }
 
 fn windows(s: App, mut sh: ui.app.Shell<WindowId, Msg>) {
+    if s.stays {
+        let m = ui.Menu.new<Msg>()
+        m.item("Open", .Reopen)
+        m.item("Quit", .Leave)
+        sh.lives(.MenuBar { item: ui.BarItem { icon: "circle", label: "Test" }, menu: move m })
+        sh.on_reopen(.Reopen)
+        sh.on_quit(.Leave, false)
+    }
     if !s.open { return }
     let size = ui.Size { w: 300.0, h: 300.0 }
     sh.window(.Main, "Test", ui.app.WindowSpec { size, least: size, kind: "Test" }, .Shut)
+    sh.on_open(.Menus)
 }
 fn draw(_id: WindowId, s: App, mut v: ui.View<Msg>) {
+    v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Shut)
     v.col("root", ui.Box { h: .Fill }) { mut v =>
         v.button_box("one", "Save", .Fixed(100.0), .Fixed(40.0), ui.StyleId.none(), .Save)
         v.button_box("two", "Save", .Fixed(100.0), .Fixed(40.0), ui.StyleId.none(), .Save)
@@ -38,6 +50,19 @@ fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Delete => s.deleted = true
         .Shut => s.open = false
+        .Reopen => s.open = true
+        .Menus => {
+            let m = ui.Menu.new<Msg>()
+            m.menu("File") { mut a => a.item("Save", .Save); a.item("Close", .Shut) }
+            cmds.menu_bar(move m)
+        }
+        .Leave => {
+            let a = ui.Alert.new<Msg>("Quit?", "")
+            a.button("Quit", .Normal, .Quit)
+            a.cancel("Cancel")
+            cmds.alert(move a)
+        }
+        .Quit => cmds.quit()
     }
     move cmds
 }
@@ -58,6 +83,24 @@ fn client(name: str) -> i32 needs { std.os.Libc } {
         .Ok(fd) => std.os.into_raw(move fd)
         .Err(_) => -1
     }
+}
+/// Sends each request, and compares a part of its answer. Gives whether the app still goes on. `turn` is one turn of it.
+@inline
+fn talk(
+    mut s: App, mut r: ui.app.Runner<WindowId, Msg>, fd: i32, session: [(str, str)]
+    turn: |mut App, mut ui.app.Runner<WindowId, Msg>| -> bool from {}
+) -> bool needs { std.os.Libc, std.test.Asserts } {
+    for (request, expected) in session {
+        let line = std.text.replace(request, "NAME", s.tools.drive_name)
+        assert print_error(fd, "$line\n")
+        let got = ""
+        let goes = true
+        let late = std.perf.now_ns() + 10_000_000_000
+        while !hear(fd, mut got) && goes && std.perf.now_ns() < late { goes = turn(mut s, mut r) }
+        if !got.contains(expected) || goes && got.is_empty() { std.test.fail_msg("$request: $got, and not $expected") }
+        if !goes { return false }
+    }
+    true
 }
 /// Gives whether all of it went out. The app has to read before a socket takes more.
 fn print_error(raw: i32, text: str) -> bool needs { std.os.Libc } {
@@ -82,7 +125,7 @@ fn hear(raw: i32, mut got: str) -> bool needs { std.os.Libc } {
 }
 
 /// Each request with a part of its answer.
-const SESSION: [(str, str); 28] = [
+const SESSION: [(str, str); 30] = [
     ("wait", "{\"ok\": true, \"text\": \"\"}\n")
     ("tree", "window main 300x300\\n#1 button \\\"Save\\\"")
     ("do type ab", "nothing has the keyboard")
@@ -112,28 +155,26 @@ const SESSION: [(str, str); 28] = [
     ("film /tmp/miso-drive/NAME-film.mp4", "\"ok\": true")
     ("do press #2", "\"ok\": true")
     ("cut 0.2", "frames drawn; the sheet has those at 0.00 ")
+    ("stop", "\"ok\": true")
+    // It ends without an answer to this.
+    ("wait", "")
 ]
 
 @tag("live") test "a client reads the tree, presses, types, answers a dialog, takes a picture and stops the app" {
     provide {
-        std.sys.Host, std.os.Libc, ui.WindowHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket
+        std.sys.Host, std.os.Libc, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket
         dev_tools.film.Encoder
     } {
         let s = start("session")
         defer dev_tools.tools.close_headless()
         let r = ui.app.Runner.headless<WindowId, Msg>(.Scale1x)
         let fd = client(s.tools.drive_name)
-        for (request, expected) in SESSION {
-            let line = std.text.replace(request, "NAME", s.tools.drive_name)
-            assert print_error(fd, "$line\n")
-            let got = ""
-            for _ in 0..4000 {
-                if hear(fd, mut got) { break }
-                assert r.next(mut s, windows, draw, on, { (mut s, _id, mut sh, mut w, move t) -> (bool, u64) =>
-                    dev_tools.tools.run_after_turn(mut s.tools, mut sh, mut w, t)
-                })
-            }
-            if !got.contains(expected) { assert "$request: $got" == expected }
+        assert !talk(mut s, mut r, fd, SESSION) { mut s, mut r =>
+            let goes = r.next(mut s, windows, draw, on, { (mut s, _id, mut sh, mut w, move t) -> (bool, u64) =>
+                dev_tools.tools.run_after_turn(mut s.tools, sh, mut w, t)
+            }, { (mut s, app, mut w) -> u64 => dev_tools.tools.run_without_window(mut s.tools, app, mut w) })
+            s.tools.look(r)
+            goes
         }
         let path = "$FOLDER/miso-drive/${s.tools.drive_name}.png"
         assert dev_tools.png.decode(std.sys.Fs.read(path)?)?.w == 300
@@ -143,24 +184,65 @@ const SESSION: [(str, str); 28] = [
         assert dev_tools.png.decode(std.sys.Fs.read("$film.png")?)?.w > 300
         std.sys.Fs.remove("$film.mp4")?
         std.sys.Fs.remove("$film.png")?
+        r.close()
+    }
+}
 
-        assert print_error(fd, "stop\n")
-        let ended = false
-        for _ in 0..200 {
-            ended = !r.next(mut s, windows, draw, on, { (mut s, _id, mut sh, mut w, move t) -> (bool, u64) =>
-                dev_tools.tools.run_after_turn(mut s.tools, mut sh, mut w, t)
-            })
-            if ended { break }
+/// An app in the menu bar, whose window comes and goes.
+const WINDOWLESS: [(str, str); 24] = [
+    ("tree", "\"app without a window, not in the Dock, item \\\"Test\\\" in the menu bar\\n\"")
+    ("menus", "no menu bar\\n\\nitem \\\"Test\\\", with the icon circle\\n  1 \\\"Open\\\"\\n  2 \\\"Quit\\\"")
+    ("do press Save", "the app has no window")
+    ("shot /tmp/miso-drive/NAME.png", "the app has no window")
+    ("film /tmp/miso-drive/NAME.mp4", "the app has no window")
+    ("tree json", "\"windows\": [], \"app\": {\"windows\": 0, \"in_dock\": false, \"item\": \"Test\"")
+    ("do item Opem", "but there is \\\"Open\\\"")
+    ("do item Open", "\"ok\": true")
+    ("tree", "\\n\\napp, in the Dock, item \\\"Test\\\" in the menu bar\\n\"")
+    ("do menu Save", "\"ok\": true")
+    ("tree", "1 saves")
+    ("do dock", "\"ok\": true")
+    ("do key cmd+w", "\"ok\": true")
+    ("tree", "app without a window")
+    // The menu bar is still there for a system that shows one.
+    ("menus", "menu bar\\n  File\\n    1 \\\"Save\\\"")
+    ("do dock", "\"ok\": true")
+    ("do menu File > Close", "\"ok\": true")
+    // The alert stands alone.
+    ("do item Quit", "\"ok\": true")
+    ("tree", "alert \\\"Quit?\\\", waits for `pick N`")
+    ("do pick 2", "\"ok\": true")
+    ("wait", "\"ok\": true")
+    ("do item Quit", "\"ok\": true")
+    ("do pick 1", "")
+    ("wait", "")
+]
+@tag("live") test "an app without a window answers, too, and its item, its menu bar and the Dock take clicks" {
+    provide {
+        std.sys.Host, std.os.Libc, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket
+        dev_tools.film.Encoder
+    } {
+        let s = start("windowless")
+        s.stays = true
+        s.open = false
+        defer dev_tools.tools.close_headless()
+        let r = ui.app.Runner.headless<WindowId, Msg>(.Scale1x)
+        let fd = client(s.tools.drive_name)
+        assert !talk(mut s, mut r, fd, WINDOWLESS) { mut s, mut r =>
+            let goes = r.next(mut s, windows, draw, on, { (mut s, _id, mut sh, mut w, move t) -> (bool, u64) =>
+                dev_tools.tools.run_after_turn(mut s.tools, sh, mut w, t)
+            }, { (mut s, app, mut w) -> u64 => dev_tools.tools.run_without_window(mut s.tools, app, mut w) })
+            s.tools.look(r)
+            goes
         }
-        let got = ""
-        assert ended && hear(fd, mut got) && got.contains("true")
+        assert !s.open
         r.close()
     }
 }
 
 @tag("live") test "half a line, a line without an end and clients that leave don't disturb the app" {
     provide {
-        std.sys.Host, std.os.Libc, ui.WindowHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket
+        std.sys.Host, std.os.Libc, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket
         dev_tools.film.Encoder
     } {
         let s = start("faults")
@@ -193,8 +275,8 @@ const SESSION: [(str, str); 28] = [
             let _ = hear(fine, mut third)
             if first.ends_with("\n") && second.ends_with("\n") && third.ends_with("\n") { break }
             assert r.next(mut s, windows, draw, on, { (mut s, _id, mut sh, mut w, move t) -> (bool, u64) =>
-                dev_tools.tools.run_after_turn(mut s.tools, mut sh, mut w, t)
-            })
+                dev_tools.tools.run_after_turn(mut s.tools, sh, mut w, t)
+            }, { (mut _s, _app, mut _w) -> u64 => 0 })
         }
         assert first.contains("window main") && second.contains("64 KB at most") && third.contains("\"ok\": true")
         r.close()

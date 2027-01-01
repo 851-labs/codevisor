@@ -4,6 +4,7 @@
 ///
 ///     wait                  when everything rests, `busy` says whether it gave up
 ///     tree [json] [full]    what a screen reader finds, with a number for each
+///     menus                 the menu bar, and the menu of the app's own item in it
 ///     do LINE               a line of `dev_tools.script` without its time
 ///     shot PATH             a picture of the window at rest
 ///     film PATH             begins a film of what the window draws, and a sheet of its frames beside it
@@ -56,7 +57,7 @@ fn listen(name: str, parent: str) -> Option<str> needs { Socket } {
 
 /// How the tree of a window is written: as lines, as lines with whole texts, or as JSON, which always has them whole.
 @derive(Copy, Eq) enum TreeForm { Lines, Full, Json }
-@derive(Eq) enum Request { Wait, Tree(TreeForm), Run(str), Screenshot(str), Film(str), Cut(f64), Stop }
+@derive(Eq) enum Request { Wait, Tree(TreeForm), Menus, Run(str), Screenshot(str), Film(str), Cut(f64), Stop }
 
 pub fn absolute(path: str) -> bool {
     if std.os.target() != .Windows { return path.starts_with("/") }
@@ -74,6 +75,7 @@ priv fn parse_request(line: str) -> Result<Request, str> {
     match line[0..space] {
         "wait" if rest.is_empty() => .Ok(.Wait)
         "stop" if rest.is_empty() => .Ok(.Stop)
+        "menus" if rest.is_empty() => .Ok(.Menus)
         "tree" => {
             for w in words { if !(w is "" | "json" | "full") { return .Err("a tree is json or full, not $w") } }
             .Ok(.Tree(if words.contains("json") { .Json } else if words.contains("full") { .Full } else { .Lines }))
@@ -89,7 +91,7 @@ priv fn parse_request(line: str) -> Result<Request, str> {
                 .Some(s) if s >= 0.0 && s <= 60.0 => .Ok(.Cut(s)), _ => .Err("a film goes on for 0 to 60 seconds")
             }
         }
-        _ => .Err("a request is wait, tree, do LINE, shot PATH, film PATH, cut SECONDS or stop")
+        _ => .Err("a request is wait, tree, menus, do LINE, shot PATH, film PATH, cut SECONDS or stop")
     }
 }
 

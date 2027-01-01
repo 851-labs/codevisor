@@ -82,6 +82,7 @@ Blood, in `packages/blood/ui`:
 | `field/line_press.blood` | the mouse in fields of one line |
 | `field/press.blood` | what a held press selects, for both kinds of editor |
 | `field/text_input.blood` | tells input methods and the clipboard about an editor that the app draws itself |
+| `host/app.blood` | the app beside its windows: the Dock, its item in the menu bar, and one copy at a time (`AppHost`) |
 | `inspect/access_lint.blood` | finds controls that a screen reader can't name |
 | `inspect/outline.blood` | what a screen reader finds, as data for tools |
 | `motion/roll.blood` | how scrolled content moves by itself, with AppKit's numbers |
@@ -104,6 +105,7 @@ C, in `packages/blood/ui/mac`. An `.inc` is a part of `shell_mac.m`, `metal_mac.
 | --- | --- |
 | `a11y_parts_mac.h`, `a11y_actions_mac.inc`, `a11y_table_mac.inc`, `a11y_text_mac.inc` | what `a11y_mac.m` tells VoiceOver beyond upstream: actions and rotors, tables, and the text of fields |
 | `access_probe_mac.m` | a program that prints what VoiceOver is told, for `mac_access_tests.blood` |
+| `app_mac.inc` | the app itself as a host without a window, for `host/app.blood` |
 | `caret_mac.inc` | blinks the caret of a window at rest |
 | `host_numbers_mac.h` | the numbers of drags, menus and panels that the shell and `mac_tests` share |
 | `pane_wire_mac.h` | the messages between a window and an app that draws into a pane of it |
@@ -235,6 +237,10 @@ What macOS does decides. We keep our side of a conflict in these places.
 - The first window of a kind stands in the middle, no larger than its display has room for. When macOS makes a window smaller than the app asked, the app gets the real size.
 - Captures and replays can stop the clock of the app, hide time from it, and let pictures come late (`window/probe.blood`). `RunMarks` holds when each part of a turn began, for the frame records.
 - `ui.app.Runner` (`window/runner.blood`) runs all windows of an app as equals. It is smaller than upstream's.
+- **An app can live without a window** (`Shell.lives`): in the Dock, or with an item in the menu bar. Then it is in the Dock only while it has a window. It is a host like a window (`blood_ui_app_open`), with an inbox and a scene but nothing to draw on, so quitting, alerts, menus, timers and the clipboard work there as they do in a window. The Runner answers what belongs to no window in the window in front, and in the app's own scene when there is none. Only then does an alert stand alone.
+- `ui.claim_app` lets one copy of an app run. It locks the file that the Swift app locks, so the two keep each other out as well. A second copy wakes the first and ends.
+- Windows have a role (`WindowRole`): main, auxiliary like Settings, or floating over all apps. A floating one moves by any place that is free and opens where it was. Only main windows fill the screen.
+- **On another system** `AppHost` is four functions. `open` is needed, since the Runner waits on it without windows; `windows/app.inc` and `linux/host.c` have it. `show_in_dock` is 0 where there is no Dock. `set_item` is an icon in the tray, and with 0 an app in the menu bar ends with its last window, because nobody could reach it. On Windows the icon still belongs to a window and goes with it (`windows/tray.inc`), so `set_item` has to take it over there. `claim` is 0 until it can tell, and the app starts then. `CAP_DOCK_ICON` says whether an app can wait in the Dock.
 
 **Tests that Blood can cache**
 - `Scene.headless` opens a window for a test that takes nothing from the process, so `blood test` can keep its verdict (see “Tests” in [STRUCTURE.md](STRUCTURE.md)). A view counts the tokens of its groups itself, from its id (`view_gen` in `view.blood`); upstream asks `std.sync.next_unique_id` for each. `Backend.image_stamp` says when images were last live, for `FakeShell` always the same.
@@ -250,7 +256,7 @@ Small additions in upstream's files, which apps or our own files use:
 - A spring can be held by a hand (`View.spring_held`), have two tokens at once (`View.spring_lanes`), say its speed (`View.spring_speed`) and all of its state (`View.spring_state`), set out from somewhere when it is new or its room changes (`start` of `View.spring_held`), and go along with the room it is laid out in (`room` of `View.spring`).
 - `Cmds.focus_back`, `Cmds.focus_caret` and `Cmds.scroll` move the focus and scroll views. What `Cmds.scope` runs may change the caller's variables, so its result isn't said to come `from { body }`. A drag says how far it strayed and what it began with (`DragEvent.strayed`, `View.drag_from`).
 - The trackpad's pinch is an event (`EV_PINCH`), and an assistive app can select text (`EV_SELECT`).
-- **Event numbers from 1024 on are ours:** `EV_LOOK`, `EV_SELECT`, `EV_DROP`, `EV_PINCH` and `EV_GLASS`. Upstream's desktop hosts count up from 1 and its phones from 256, where it has an `EV_SELECT` and an `EV_PINCH` of its own. A new event of ours takes the next free number here, in `ui_host_abi.h` and in the Blood, and `window_host_tests.blood` checks that both agree.
+- **Event numbers from 1024 on are ours:** `EV_LOOK`, `EV_SELECT`, `EV_DROP`, `EV_PINCH`, `EV_GLASS` and `EV_ACTIVE`. Upstream's desktop hosts count up from 1 and its phones from 256, where it has an `EV_SELECT` and an `EV_PINCH` of its own. A new event of ours takes the next free number here, in `ui_host_abi.h` and in the Blood, and `window_host_tests.blood` checks that both agree.
 - A color in vibrant ink (`Color.vibrant`) keeps that mark in `a`, which is then 2 or more. **Merged code that reads `c.a` as the opacity is wrong here:** it has to call `Color.alpha`, and `Color.is_vibrant` tells the two apart.
 - A stroke can empty itself or fade like the spoke of a spinner (`Drift.Drain`, `Drift.Fade`). A turn of `Drift.Spin` takes whole microseconds, so that it is where it was after any number of them.
 - A text command that a person put on a key of their own arrives as `KeyIn.Command`, while an editor has the caret. `on_input` also gets the phases of a wheel, pastes, drops and selections.

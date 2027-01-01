@@ -57,7 +57,7 @@ test "what shows through is the background behind the window" {
 @tag("live") test "a page that draws nothing fails, also when pictures are approved" {
     provide { std.sys.MemFs, std.sys.SystemStdio, ui.WindowHost, ui.ProbeHost } {
         let a = PictureCheck.new("x", .Named, true)
-        a.check_picture(ui.Window.headless(.Dark), .None, "one-dark", true)
+        a.check_picture(ui.Window.headless(.Dark).host_handle(), .None, "one-dark", true)
         assert a.finish(["one"]) == 1
     }
 }

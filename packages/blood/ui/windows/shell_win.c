@@ -3967,6 +3967,9 @@ static inline bool ui_win_wrong_owner_thread(bool headless, uint32_t owner_tid, 
     return !headless && owner_tid != cur_tid;
 }
 
+// The host of the app itself, in app.inc.
+static uint64_t app_host;
+
 // 3. blood_ui_close
 uint64_t blood_ui_close(uint64_t host) {
     bool wrong_thread = false;
@@ -3986,6 +3989,7 @@ uint64_t blood_ui_close(uint64_t host) {
     }
     // Re-entrant close while this thread holds BORROW_SHELL (e.g. inside WM_SIZE -> tl_win_live_fn)
     // defers teardown until the outermost borrow ends instead of self-deadlocking.
+    if (host == app_host) app_host = 0uLL;
     (void)ui_host_table_close(&g_shells, host, wake_shell_for_close, close_shell_deferred);
     return 0uLL;
 }
@@ -6160,6 +6164,7 @@ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t l
 }
 
 #include "host.inc"
+#include "app.inc"
 uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys_ptr, uint64_t keys_len) { return 0; }
 uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { return 0; }
 uint64_t blood_ui_save_parcel(uint64_t id, const uint8_t *path_ptr, uint64_t path_len) { return 0; }

@@ -53,11 +53,16 @@ static bool inbox_take(Inbox *in, HostEvent *out) {
     return true;
 }
 
+// The app itself, beside its windows (../host/app.blood): one without a canvas, whose inbox works like theirs.
+static _Atomic uint64_t app_host;
+
 static bool push(Window *w, HostEvent e) {
     pthread_mutex_lock(&w->mu);
     const bool added = inbox_add(&w->inbox, e);
     pthread_mutex_unlock(&w->mu);
     (void)eventfd_write(w->wake, 1u);
+    // While the app has windows, it sleeps with them.
+    if (w->handle && w->handle == app_host) desktop_nudge();
     return added;
 }
 void window_push(Window *w, HostEvent e) { (void)push(w, e); }
@@ -71,6 +76,7 @@ uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_
 // Tells the app which glass now lies over something dark or bright, as far as the GPU has found out. True while there
 // is more to come, which nothing wakes us for.
 static bool take_glass(Window *w) {
+    if (!w->canvas) return false;
     UiRenderer *r = ui_canvas_renderer(w->canvas);
     // A stopped clock is one that somebody moves by hand, who wants the same steps from a slow GPU as from a fast one.
     if (host_clock_stands()) ui_renderer_wait(r);
@@ -154,7 +160,7 @@ uint64_t blood_ui_poll(uint64_t host, uint64_t wait_ms, HostEvent *out, uint64_t
 uint64_t blood_ui_drain(uint64_t host, HostEvent *out, uint64_t cap) {
     BORROW(w, host);
     if (!w || !out) return 0;
-    if (w->kind == UI_HEADLESS) ui_renderer_wait(ui_canvas_renderer(w->canvas));
+    if (w->canvas && w->kind == UI_HEADLESS) ui_renderer_wait(ui_canvas_renderer(w->canvas));
     (void)take_glass(w);
     return take_events(w, out, cap);
 }
@@ -245,11 +251,36 @@ uint64_t blood_ui_open(uint64_t w_pt, uint64_t h_pt, const uint8_t *title, uint6
     if (!headless && w->shown == WINDOW_SHOWN) w->desktop->show(w);
     return handle;
 }
+
+uint64_t blood_ui_app_open(uint64_t how) {
+    const bool headless = how & UI_APP_HEADLESS;
+    if (!headless && app_host) return app_host;
+    Window *w = calloc(1, sizeof *w);
+    if (!w) return 0;
+    *w = (Window){ .scale = 1.0f, .ui_scale = 1.0f, .kind = UI_HEADLESS, .wake = eventfd(0u, EFD_CLOEXEC | EFD_NONBLOCK) };
+    pthread_mutex_init(&w->mu, NULL);
+    if (w->wake >= 0) w->handle = ui_host_table_alloc(&g_windows, w);
+    const uint64_t handle = w->handle;
+    if (!handle) destroy(w);
+    else if (!headless) app_host = handle;
+    return handle;
+}
+uint64_t blood_ui_app_show_in_dock(uint64_t app, uint64_t on) { (void)app; (void)on; return 0; }
+// An icon that the panel of the desktop shows is still open here (StatusNotifierItem), and so is one copy at a time.
+// Each answers 0 until then, and an app that nobody could reach any more ends with its last window.
+uint64_t blood_ui_app_set_item(uint64_t app, uint64_t token, const uint8_t *wire, uint64_t len) {
+    (void)token; (void)wire; (void)len;
+    BORROW(w, app);
+    return w && app != app_host;
+}
+uint64_t blood_ui_app_claim(const uint8_t *path, uint64_t len, uint64_t wait_ms) { (void)path; (void)len; (void)wait_ms; return 0; }
+
 uint64_t blood_ui_close(uint64_t host) {
     {
         BORROW(w, host);
         if (w && w->desktop) desktop_keep_place(w);
     }
+    if (host == app_host) app_host = 0;
     (void)ui_host_table_close(&g_windows, host, wake, destroy);
     return 0;
 }
@@ -450,7 +481,7 @@ uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t q
 }
 uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) {
     BORROW(w, host);
-    if (!w) return 0;
+    if (!w || !w->canvas) return 0;
     if (host_clock_stands()) ui_renderer_wait(ui_canvas_renderer(w->canvas));
     return ui_renderer_pending(ui_canvas_renderer(w->canvas), token);
 }

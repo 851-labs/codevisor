@@ -92,6 +92,8 @@ pub struct DevTools {
     priv side_answer: Option<(u32, Vec<str>)> = .None
     /// What `./b drive film` records.
     priv film: dev_tools.film.Film = .Off
+    /// The app beside its windows, from `look`.
+    priv app: ui.app.AppSight = ui.app.AppSight {}
     /// When the app was told to stop.
     priv stop_requested_ns: u64 = 0
     /// A tool quits the app, so nobody is there to answer whether they are sure.
@@ -106,6 +108,11 @@ pub struct SideWindow {
     priv is_moving: bool
     priv native: Option<ui.Native>
     priv target: Option<Result<ui.Rect, str>>
+}
+
+/// Sees what the app is beside its windows. Its owner calls it after every turn.
+pub fn DevTools.look<WindowId: std.Eq, Msg>(mut k: DevTools, r: ui.app.Runner<WindowId, Msg>) {
+    if k.headless.is_on || k.is_running { r.look(mut k.app) }
 }
 
 /// Takes part in the turn of a window beside the main one. The first of them is the one that scripts know.
@@ -196,9 +203,9 @@ pub fn resize_window(sh: ui.Window, size: ui.Size) needs { ui.WindowHost } {
     post(host, ui.engine.EV_RESIZE, 0, (size.w * 16.0).to_i32(), (size.h * 16.0).to_i32())
 }
 /// Quits the app when a tool is done with it.
-pub fn DevTools.end_run(mut k: DevTools, sh: ui.Window) needs { ui.WindowHost } {
+pub fn DevTools.end_run(mut k: DevTools, host: u64) needs { ui.WindowHost } {
     k.is_ending = true
-    let _ = sh.post_event(ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+    post(host, ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
 }
 pub fn DevTools.is_picture_done(k: DevTools) -> bool { k.next_step >= k.steps.len() }
 
@@ -308,9 +315,8 @@ priv fn DevTools.is_blocked(mut k: DevTools, act: dev_tools.script.Action, nativ
     let begins = match act {
         .Event { kind, .. } => !(kind == ui.engine.EV_MOVE || kind == ui.engine.EV_UP)
         .PressLabel { down, .. } => down
-        .PickMenuItem { .. } | .ChooseFile {
-            ..
-        } | .Settle | .Screenshot { .. } | .Mark { .. } | .ResizeWindow { .. } | .Quit => return false
+        .PickMenuItem { .. } | .ChooseFile { .. } | .Settle | .Screenshot { .. } | .Mark { .. } | .ResizeWindow { .. }
+        | .ClickDock | .ChooseCommand { .. } | .Quit => return false
     }
     if native is .None { return false }
     if begins { k.report_error("a menu or a dialog is open: see the tree, and answer it with pick or choose") }
@@ -341,12 +347,27 @@ priv fn DevTools.can_answer(mut k: DevTools, native: Option<ui.Native>, choice: 
     false
 }
 
+/// Chooses in a menu of the app as macOS would.
+priv fn DevTools.choose_command(mut k: DevTools, of: dev_tools.script.MenuOwner, label: str)
+    needs { ui.WindowHost, std.sys.Stdio } {
+    let found = match of {
+        .MenuBar => dev_tools.tree.find_command(k.app.bar.nodes, label)
+        .Item => dev_tools.tree.find_command(k.app.item_menu.nodes, label)
+    }
+    match move found {
+        .Err(why) => k.report_error(why)
+        .Ok(id) => match of {
+            .MenuBar => post(k.app.front, ui.engine.EV_MENU, ui.engine.ANSWER_BAR, id.to_i32(), k.app.bar.token.to_i32())
+            .Item => post(k.app.host, ui.engine.EV_MENU, ui.engine.ANSWER_ITEM, id.to_i32(), k.app.item_menu.token.to_i32())
+        }
+    }
+}
 priv fn post(host: u64, kind: u32, mods: u32, a: i32, b: i32) needs { ui.WindowHost } {
     let _ = ui.WindowHost.post_event(host, kind.to_u64(), mods.to_u64(), a.to_i64(), b.to_i64())
 }
 
 /// Sends every event that is due. Gives how many milliseconds the next one is away.
-priv fn run_due_steps<Msg>(mut k: DevTools, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> u64
+priv fn run_due_steps<Msg>(mut k: DevTools, own: u64, mut w: ui.Scene<Msg>) -> u64
     needs { ui.WindowHost, ui.ProbeHost, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let posted = false
     while k.next_step < k.steps.len() {
@@ -361,8 +382,13 @@ priv fn run_due_steps<Msg>(mut k: DevTools, mut sh: ui.Window, mut w: ui.Scene<M
             k.next_step += 1
             continue
         }
-        let host = if side && k.side_window is .Some(o) { o.host } else { sh.host_handle() }
+        let host = if side && k.side_window is .Some(o) { o.host } else { own }
         let act = k.steps[k.next_step].action
+        if own == k.app.host && act.needs_window() {
+            k.report_error("the app has no window")
+            k.next_step += 1
+            continue
+        }
         let native: Option<ui.Native> = if side && k.side_window is .Some(o) { o.native.clone() } else { w.native() }
         // What an earlier step opened, and what is open, come with the next turn.
         if k.headless.is_on && posted && act is .PickMenuItem { .. } | .ChooseFile { .. } { return 0 }
@@ -435,7 +461,7 @@ priv fn run_due_steps<Msg>(mut k: DevTools, mut sh: ui.Window, mut w: ui.Scene<M
                 if posted { return 0 }
                 let file = name.clone()
                 if k.pictures.is_on {
-                    k.pictures.check_picture(sh, w.rect_of(k.picture_part), file, w.slab.v.look.dark)
+                    k.pictures.check_picture(host, w.rect_of(k.picture_part), file, w.slab.v.look.dark)
                 } else if k.headless.is_on {
                     capture_headless(mut k, host, file, w.slab.v.look.dark)
                 } else { capture_window(mut k, host, file) }
@@ -461,8 +487,18 @@ priv fn run_due_steps<Msg>(mut k: DevTools, mut sh: ui.Window, mut w: ui.Scene<M
                 post(host, ui.engine.EV_RESIZE, 0, is_w.to_i32() * 16, is_h.to_i32() * 16)
                 posted = true
             }
+            .ClickDock => {
+                // macOS shows a window that is only covered or minimized by itself.
+                let _ = ui.WindowHost.post_event(k.app.host, ui.EV_REOPEN.to_u64(), 0, if k.app.windows > 0 { 1 } else { 0 }, 0)
+                posted = true
+            }
+            .ChooseCommand { of, label } => {
+                if posted { return 0 }
+                k.choose_command(of, label)
+                posted = true
+            }
             .Quit => {
-                k.end_run(sh)
+                k.end_run(host)
                 posted = true
             }
         }
@@ -484,7 +520,7 @@ priv fn read_receipts(mut k: DevTools) needs { ui.ProbeHost } {
 }
 
 /// After the script: waits until the page rests, watches it do nothing, prints the report and quits.
-priv fn measure_idle(mut k: DevTools, sh: ui.Window) -> u64 needs { ui.WindowHost, ui.ProbeHost, std.sys.Stdio } {
+priv fn measure_idle(mut k: DevTools, host: u64) -> u64 needs { ui.WindowHost, ui.ProbeHost, std.sys.Stdio } {
     let now = ui.ProbeHost.clock()
     if k.idle_start_ns == 0 {
         if k.ran_ns == 0 { k.ran_ns = now - k.script_start_ns }
@@ -502,19 +538,19 @@ priv fn measure_idle(mut k: DevTools, sh: ui.Window) -> u64 needs { ui.WindowHos
     }
     let json = dev_tools.report.json(
         dev_tools.report.BenchRun {
-            page: k.bench, refresh_hz: k.refresh_hz(sh), duration_ns: k.ran_ns, was_cut_short: k.was_cut_short
+            page: k.bench, refresh_hz: k.refresh_hz(host), duration_ns: k.ran_ns, was_cut_short: k.was_cut_short
             headless: k.headless.is_on, first_frame_ns: k.first_frame_ns, parts: k.parts.clone()
         }
         k.log, idle
     )
     print(json)
     k.bench = ""
-    k.end_run(sh)
+    k.end_run(host)
     0
 }
 
-priv fn DevTools.refresh_hz(k: DevTools, sh: ui.Window) -> u64 needs { ui.ProbeHost } {
-    if k.headless.is_on { dev_tools.headless.REFRESH_HZ } else { ui.ProbeHost.refresh_hz(sh.host_handle()) }
+priv fn DevTools.refresh_hz(k: DevTools, host: u64) -> u64 needs { ui.ProbeHost } {
+    if k.headless.is_on { dev_tools.headless.REFRESH_HZ } else { ui.ProbeHost.refresh_hz(host) }
 }
 
 /// Whether pictures may come after their frame. A bench measures the app and not the wait for them, unless it also
@@ -588,7 +624,7 @@ priv fn DevTools.finish_film(mut k: DevTools) -> Result<str, str>
 }
 
 /// Answers the request that is done, and starts on the next one.
-priv fn DevTools.answer_requests<Msg>(mut k: DevTools, mut sh: ui.Window, w: ui.Scene<Msg>)
+priv fn DevTools.answer_requests<Msg>(mut k: DevTools, host: u64, w: ui.Scene<Msg>)
     needs {
         ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock
         std.sys.Fs, std.sys.Stdio
@@ -602,8 +638,14 @@ priv fn DevTools.answer_requests<Msg>(mut k: DevTools, mut sh: ui.Window, w: ui.
     }
     if k.drive_request is .Some(job) {
         if job is .Tree(form) {
-            if form is .Json { dev_tools.drive.send_text("", ", \"windows\": [${std.text.join(k.trees, ", ")}]") }
-            else { dev_tools.drive.send_text(std.text.join(k.trees, "\n")) }
+            if form is .Json {
+                let windows = std.text.join(k.trees, ", ")
+                dev_tools.drive.send_text("", ", \"windows\": [$windows], \"app\": ${dev_tools.tree.app_json(k.app)}")
+            } else {
+                let app = dev_tools.tree.app_text(k.app)
+                if !app.is_empty() { k.trees.push(move app) }
+                dev_tools.drive.send_text(std.text.join(k.trees, "\n"))
+            }
         } else if job is .Cut(_) {
             if k.film is .On(r) && !r.is_over() { return }
             match k.finish_film() {
@@ -631,9 +673,10 @@ priv fn DevTools.answer_requests<Msg>(mut k: DevTools, mut sh: ui.Window, w: ui.
     let steps: Vec<dev_tools.script.Step> = []
     match asked {
         .Wait => {}
+        .Menus => { dev_tools.drive.send_text(dev_tools.tree.menus_text(k.app)); return }
         .Tree(form) => {
             k.trees.clear()
-            k.describe("main", w, form)
+            if host != k.app.host { k.describe("main", w, form) }
             k.drive_request = .Some(move asked)
             return
         }
@@ -648,7 +691,8 @@ priv fn DevTools.answer_requests<Msg>(mut k: DevTools, mut sh: ui.Window, w: ui.
             steps.push(dev_tools.script.Step { at_ms: 0, action: .Settle })
             steps.push(dev_tools.script.Step { at_ms: 0, action: .Screenshot { name: path.clone() } })
         }
-        .Film(path) => return k.start_film(path, sh.host_handle(), w.slab.v.look.dark)
+        .Film(_) if host == k.app.host => { dev_tools.drive.send_error("the app has no window"); return }
+        .Film(path) => return k.start_film(path, host, w.slab.v.look.dark)
         .Cut(seconds) => {
             if move std.mem.replace(mut k.film, .Off) is .On(r) {
                 let r = move r
@@ -666,7 +710,7 @@ priv fn DevTools.answer_requests<Msg>(mut k: DevTools, mut sh: ui.Window, w: ui.
     if asked is .Stop || steps.any({ s => s.action is .Quit }) {
         dev_tools.drive.send_text("")
         k.stop_requested_ns = now
-        k.end_run(sh)
+        k.end_run(host)
         return
     }
     // What the last step does is done once everything rests again.
@@ -685,29 +729,51 @@ priv fn DevTools.answer_requests<Msg>(mut k: DevTools, mut sh: ui.Window, w: ui.
     k.drive_request = .Some(move asked)
 }
 
-/// Runs after every turn. Gives whether to time the next one, and how long it may sleep.
-pub fn run_after_turn<Msg>(mut k: DevTools, mut sh: ui.Window, mut w: ui.Scene<Msg>, t: ui.Turn) -> (bool, u64)
+/// Runs after every turn of the main window. Gives whether to time the next one, and how long it may sleep.
+pub fn run_after_turn<Msg>(mut k: DevTools, sh: ui.Window, mut w: ui.Scene<Msg>, t: ui.Turn) -> (bool, u64)
     needs {
         ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock
         std.sys.Fs, std.sys.Stdio
     } {
-    if !k.headless.is_on { return run_tools(mut k, mut sh, mut w, t) }
+    k.run_turn(sh.host_handle(), mut w, t)
+}
+/// The same after a turn of an app that has no window. `w` is the scene of the app itself.
+pub fn run_without_window<Msg>(mut k: DevTools, app: u64, mut w: ui.Scene<Msg>) -> u64
+    needs {
+        ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock
+        std.sys.Fs, std.sys.Stdio
+    } {
+    // What asks for something, wakes it.
+    if !k.headless.is_on && !k.is_running && k.hot_folder.is_empty() { return LONGEST_SLEEP_MS }
+    k.app.host = app
+    k.run_turn(app, mut w, ui.Turn {}).1
+}
+priv const LONGEST_SLEEP_MS: u64 = 60_000
+
+priv fn DevTools.run_turn<Msg>(mut k: DevTools, host: u64, mut w: ui.Scene<Msg>, t: ui.Turn) -> (bool, u64)
+    needs {
+        ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock
+        std.sys.Fs, std.sys.Stdio
+    } {
+    if !k.headless.is_on { return run_tools(mut k, host, mut w, t) }
     w.keep_natives()
-    k.answer_requests(mut sh, w)
-    let (timed, wait) = run_tools(mut k, mut sh, mut w, t)
+    k.answer_requests(host, w)
+    let (timed, wait) = run_tools(mut k, host, mut w, t)
     if move std.mem.replace(mut k.film, .Off) is .On(r) {
         let r = move r
-        r.run_turn(sh.host_handle(), w.slab.v.look.dark)
+        r.run_turn(host, w.slab.v.look.dark)
         k.film = .On(move r)
         return (true, 0)
     }
     let answers = k.drive_request is .Some(.Tree(_)) || k.drive_request is .Some(_) && k.is_picture_done()
     let moves = k.side_window is .Some(o) && o.is_moving
-    k.headless.sleep(sh.host_handle(), w, if answers { 0 } else { wait }, moves, k.is_waiting)
+    if answers { wait = 0 }
+    if host == k.app.host { k.headless.sleep_without_window(w, wait, k.is_waiting) }
+    else { k.headless.sleep(host, w, wait, moves, k.is_waiting) }
     (timed, 0)
 }
 
-priv fn run_tools<Msg>(mut k: DevTools, mut sh: ui.Window, mut w: ui.Scene<Msg>, t: ui.Turn) -> (bool, u64)
+priv fn run_tools<Msg>(mut k: DevTools, host: u64, mut w: ui.Scene<Msg>, t: ui.Turn) -> (bool, u64)
     needs { ui.WindowHost, ui.ProbeHost, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let sleep = SLEEP_MS
     w.set_dress(kit.THEMES[k.theme].engine_colors())
@@ -717,16 +783,18 @@ priv fn run_tools<Msg>(mut k: DevTools, mut sh: ui.Window, mut w: ui.Scene<Msg>,
         // It is looked for again in the next turn.
         if !k.should_reload && (std.sys.Fs.exists("${k.hot_folder}/${k.next_image}.dylib") ?? false) {
             k.should_reload = true
-            k.end_run(sh)
+            k.end_run(host)
         }
     }
     if k.pictures.is_on {
-        k.pictures.advance_clock(sh)
+        k.pictures.advance_clock(host)
         sleep = 0
     }
     if !k.is_hud_on && !k.is_running { return (false, sleep) }
     let now = ui.ProbeHost.clock()
-    if t.seq != 0 || t.moving || w.wants_frame_now() || k.is_waiting || k.side_window is .Some(o) && o.is_moving {
+    // The scene of the app itself never draws, so it doesn't move.
+    let moves = host != k.app.host && w.wants_frame_now()
+    if t.seq != 0 || t.moving || moves || k.is_waiting || k.side_window is .Some(o) && o.is_moving {
         k.last_change_ns = now
         let n = k.parts.len()
         if n > 0 {
@@ -735,7 +803,7 @@ priv fn run_tools<Msg>(mut k: DevTools, mut sh: ui.Window, mut w: ui.Scene<Msg>,
         }
     }
     if k.log.max_samples == 0 && k.log.samples.is_empty() {
-        k.log.refresh_ms = 1000.0 / k.refresh_hz(sh).to_f64()
+        k.log.refresh_ms = 1000.0 / k.refresh_hz(host).to_f64()
         if k.bench.is_empty() { k.log.max_samples = dev_tools.hud.HUD_FRAMES }
     }
     k.log.add_turn(t)
@@ -765,9 +833,9 @@ priv fn run_tools<Msg>(mut k: DevTools, mut sh: ui.Window, mut w: ui.Scene<Msg>,
             k.was_cut_short = true
         }
         let next = if k.next_step < k.steps.len() {
-            run_due_steps(mut k, mut sh, mut w)
+            run_due_steps(mut k, host, mut w)
         } else if !k.bench.is_empty() {
-            measure_idle(mut k, sh)
+            measure_idle(mut k, host)
         } else {
             SLEEP_MS
         }

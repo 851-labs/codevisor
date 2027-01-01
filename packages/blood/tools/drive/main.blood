@@ -9,6 +9,7 @@ Runs the client without a window, a Dock icon or a permission, and drives it fro
 
   ./b drive start [--name NAME] [flags of ./b client]
   ./b drive tree [--json] [--full]      what is there, with a number for every control
+  ./b drive menus                       the menu bar, and the menu of the app's own item in it
   ./b drive do 'press #12' 'type hello' 'key cmd+s'
   ./b drive shot OUT.png                a picture of the window at rest
   ./b drive film OUT.mp4 'press #12'    a film of what these do, and OUT.png with its frames side by side
@@ -66,6 +67,11 @@ priv fn DriveFolder.run(p: DriveFolder, verb: str, words: Vec<str>) needs {
                 let windows = answer.get_view("windows") ?? fail DriveError { reason: "the app gave no windows" }
                 print_line(std.json.encode_pretty_with(windows, std.json.PrettyOptions { indent: 1 }))
             } else { print_line(without_end(text_of(answer))) }
+        }
+        "menus" => {
+            let line = p.connect_to(parse(words, [], .None)?.name)?
+            defer Connection.close(move line)
+            print_line(without_end(text_of(line.send_request("menus")?)))
         }
         "do" => {
             let w = parse(words, [], .Some("what to do"))?

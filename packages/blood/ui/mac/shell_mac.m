@@ -97,6 +97,7 @@ typedef struct MacShell {
     bool               headless_daemon;
 
     uint64_t           handle;
+    bool               is_app;       // The app itself, which has no window and draws nothing (app_mac.inc).
     bool               is_panel;
     bool               is_overlay;
     bool               no_key;
@@ -230,6 +231,8 @@ typedef struct MacShell {
 
 static UiHostTable     g_shells = UI_HOST_TABLE_INIT;
 static UiAppDelegate  *g_app_delegate = nil;
+static uint64_t        g_app_host = 0uLL;      // The shell of the app itself, if it has one (app_mac.inc).
+static bool            g_starts_outside_dock = false;
 static bool            g_key_passed_on = false;
 static bool            g_key_is_bound = false;  // The person's own key bindings say what the key being sent does.
 static NSEvent        *g_silent_key;            // The key being offered to an input method, if it types nothing by itself.
@@ -348,6 +351,9 @@ static void share_loop_for_resize(uint64_t host);
 static void unshare_loop_for_resize(uint64_t host);
 static void end_menu_tracking(void);
 static void forget_answers(uint64_t host);
+// app_mac.inc
+static bool app_reopens(bool *seen);
+static void close_app_host(uint64_t app);
 static uint32_t press_mods(NSEvent *e);
 static uint32_t first_press_mods(NSEvent *e, bool first);
 static uint32_t release_mods(NSEvent *e);
@@ -432,7 +438,7 @@ static bool any_live_inbox_pending(void) {
 static bool match_live_windowed_shell(void *ptr, void *ctx) {
     (void)ctx;
     MacShell *cand = (MacShell *)ptr;
-    return !cand->headless;
+    return !cand->headless && !cand->is_app;
 }
 
 static uint64_t shell_hold_ms(MacShell *s);
@@ -842,23 +848,27 @@ static bool dispatch_live_modal_event(MacShell **sp, HostEvent ev) {
     return inbox_push(s, ev);
 }
 
+static void post_wakeup_event_now(void) {
+    if (!NSApp) return;
+    NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                       location:NSZeroPoint
+                                  modifierFlags:0
+                                      timestamp:0
+                                   windowNumber:0
+                                        context:nil
+                                        subtype:0
+                                          data1:0
+                                          data2:0];
+    if (wake) [NSApp postEvent:wake atStart:NO];
+}
+
 static void post_wakeup_event(void) {
     // An open menu looks at the inbox itself, and would let these pile up.
     if ([NSThread isMainThread] && loop_is_shared()) return;
     if (!ui_shell_wake_claim(&g_wake_pending)) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         ui_shell_wake_clear(&g_wake_pending);
-        if (!NSApp) return;
-        NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
-                                           location:NSZeroPoint
-                                      modifierFlags:0
-                                          timestamp:0
-                                       windowNumber:0
-                                            context:nil
-                                            subtype:0
-                                              data1:0
-                                              data2:0];
-        if (wake) [NSApp postEvent:wake atStart:NO];
+        post_wakeup_event_now();
     });
 }
 
@@ -2054,7 +2064,7 @@ typedef struct {
 static bool visit_pick_reopen_shell(void *ptr, void *ctx_ptr) {
     MacShell *cand = (MacShell *)ptr;
     PickReopenCtx *ctx = (PickReopenCtx *)ctx_ptr;
-    if (cand->headless || cand->handle == 0uLL) return false;
+    if (cand->headless || cand->is_app || cand->handle == 0uLL) return false;
     pthread_mutex_lock(&cand->mu);
     bool closing = ui_shell_core_is_closing(&cand->core);
     bool visible = ui_shell_core_is_visible(&cand->core);
@@ -2099,6 +2109,9 @@ static void sync_displays(void);
 }
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
     (void)sender;
+    // The app says which window it shows. AppKit would take the one that was minimized last.
+    bool seen;
+    if (app_reopens(&seen)) return seen;
     PickReopenCtx ctx = { .handle = 0uLL, .prio = 0u };
     (void)ui_host_table_for_each(&g_shells, visit_pick_reopen_shell, &ctx);
     if (ctx.handle != 0uLL) {
@@ -2615,6 +2628,7 @@ static void ensure_app_initialized(void) {
     NSApplicationActivationPolicy policy = initial_activation_policy(NSBundle.mainBundle.infoDictionary);
     NSApplicationActivationPolicy cur = [NSApp activationPolicy];
     if (had_app && cur != NSApplicationActivationPolicyProhibited) policy = cur;
+    if (g_starts_outside_dock && policy == NSApplicationActivationPolicyRegular) policy = NSApplicationActivationPolicyAccessory;
     if (stays_behind) policy = NSApplicationActivationPolicyProhibited;
     if (cur != policy) [NSApp setActivationPolicy:policy];
     g_app_delegate = [[UiAppDelegate alloc] init];
@@ -2623,7 +2637,9 @@ static void ensure_app_initialized(void) {
         name:NSWorkspaceScreensDidWakeNotification object:nil];
     build_native_menus(g_app_delegate);
     [NSApp finishLaunching];
-    if (g_opens_without_focus && !getenv("MISO_BACKGROUND")) [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    if (g_opens_without_focus && !getenv("MISO_BACKGROUND")) {
+        [NSApp setActivationPolicy:g_starts_outside_dock ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
+    }
     take_quit_events();
     take_quit_signal();
     NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
@@ -2829,7 +2845,9 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
                                      NSWindowStyleMaskFullSizeContentView;
             if (auxiliary) mask &= ~NSWindowStyleMaskMiniaturizable;
             win = [[window_class() alloc] initWithContentRect:rect styleMask:mask backing:NSBackingStoreBuffered defer:NO];
-            win.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
+            // One beside the main window shows over that when it fills the screen, and never does so itself.
+            win.collectionBehavior |= auxiliary ? NSWindowCollectionBehaviorFullScreenAuxiliary
+                                                : NSWindowCollectionBehaviorFullScreenPrimary;
             if (auxiliary) win.tabbingMode = NSWindowTabbingModeDisallowed;
             win.titlebarAppearsTransparent = YES;
             win.titleVisibility = NSWindowTitleHidden;
@@ -2958,6 +2976,7 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
             [s->window orderBack:nil];
         } else {
             guest_shows_window();
+            if (s->window.isMiniaturized) [s->window deminiaturize:nil];
             if (opens_without_focus()) { [s->window orderFront:nil]; return 1; }
             [s->window makeKeyAndOrderFront:nil];
             if (!guest_asks_front()) [NSApp activate];
@@ -3448,6 +3467,8 @@ static uint64_t blood_ui_poll_impl(
                         // mouseDown:) never leave an unmatched phantom EV_DOWN in the inbox.
                         if (dst->is_panel && !hit_sibling && dst->metal_view) {
                             dst->pointer_on_sibling = false;
+                            // A panel has no title bar: all of it that is free moves it.
+                            dst->title_press = (e.modifierFlags & NSEventModifierFlagControl) ? nil : e;
                             NSPoint pt = [dst->metal_view convertPoint:e.locationInWindow fromView:nil];
                             inbox_push(dst, (HostEvent){ .kind = 4u, .mods = press_mods(e), .a = (int32_t)lround(pt.x * inv_ui * 16.0), .b = (int32_t)lround(pt.y * inv_ui * 16.0), .t_ns = ts });
                         }
@@ -3464,7 +3485,7 @@ static uint64_t blood_ui_poll_impl(
                         dst->left_drag_owner = 0u;
                         dst->left_drag_sibling = nil;
                         // A second click still zooms when the app hears of it only after the release.
-                        if (dst->title_press.clickCount < 2) dst->title_press = nil;
+                        if (dst->is_panel || dst->title_press.clickCount < 2) dst->title_press = nil;
                         if (drag_owner == 2u) {
                             // Always finish a hosted-sibling drag in AppKit so the sibling never stays stuck pressed.
                             end_shell_borrow(dst);
@@ -3903,6 +3924,7 @@ uint64_t blood_ui_present_frame(
 uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
     BORROW_SHELL(s, host);
     if (!s || s->headless || !s->window || s->is_panel) return 0;
+    if (!(s->window.collectionBehavior & NSWindowCollectionBehaviorFullScreenPrimary)) return 0;
     @autoreleasepool {
         [s->window toggleFullScreen:nil];
     }
@@ -3922,7 +3944,7 @@ uint64_t blood_ui_move_window(uint64_t host) {
     NSEvent *press = nil;
     {
         BORROW_SHELL(s, host);
-        if (!s || s->headless || !s->window || s->is_panel) return 0;
+        if (!s || s->headless || !s->window || s->is_overlay) return 0;
         win = s->window;
         press = s->title_press;
         s->title_press = nil;
@@ -3931,7 +3953,7 @@ uint64_t blood_ui_move_window(uint64_t host) {
     }
     if (!press) return 0;
     @autoreleasepool {
-        if (press.clickCount >= 2) double_click_title(win, host);
+        if (press.clickCount >= 2 && (win.styleMask & NSWindowStyleMaskTitled)) double_click_title(win, host);
         else [win performWindowDragWithEvent:press];
     }
     return 1;
@@ -5199,6 +5221,7 @@ uint64_t blood_ui_close(uint64_t host) {
         BORROW_SHELL(s, host);
         if (s) { panes_close(s); guest_close(s); }
         forget_answers(host);
+        close_app_host(host);
     }
     (void)ui_host_table_close(&g_shells, host, wake_shell_for_close, finish_close_shell_cb);
     if ([NSThread isMainThread]) @autoreleasepool { [g_quit_events answerWhenClosed]; }
@@ -6726,3 +6749,4 @@ uint64_t blood_ui_now_ns(void) { return any_scripted_headless() ? 0uLL : shell_n
 #include "panels_mac.inc"
 #include "photos_mac.inc"
 #include "surface_views_mac.inc"
+#include "app_mac.inc"

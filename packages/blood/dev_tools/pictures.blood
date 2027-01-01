@@ -61,13 +61,13 @@ pub fn PictureCheck.new(app: str, pages: Pages, approve: bool) -> PictureCheck {
 pub fn PictureCheck.begin(a: PictureCheck) needs { ui.ProbeHost } { ui.ProbeHost.stop_clock(a.clock_ns) }
 
 /// The refresh of the screen that isn't there.
-fn PictureCheck.advance_clock(mut a: PictureCheck, sh: ui.Window) needs { ui.WindowHost, ui.ProbeHost } {
+fn PictureCheck.advance_clock(mut a: PictureCheck, host: u64) needs { ui.WindowHost, ui.ProbeHost } {
     a.clock_ns += FRAME_NS
-    a.refresh(sh)
+    a.refresh(host)
 }
-priv fn PictureCheck.refresh(a: PictureCheck, sh: ui.Window) needs { ui.WindowHost, ui.ProbeHost } {
+priv fn PictureCheck.refresh(a: PictureCheck, host: u64) needs { ui.WindowHost, ui.ProbeHost } {
     ui.ProbeHost.stop_clock(a.clock_ns)
-    let _ = ui.WindowHost.post_event(sh.host_handle(), ui.engine.EV_TICK.to_u64(), 0, 0, 0)
+    let _ = ui.WindowHost.post_event(host, ui.engine.EV_TICK.to_u64(), 0, 0, 0)
 }
 
 /// What macOS draws behind the window's content (textBackgroundColor), in light and in dark.
@@ -202,9 +202,9 @@ priv fn PictureCheck.report_failure(mut a: PictureCheck, path: str, what: str) n
 fn PictureCheck.is_capture_due(a: PictureCheck) -> bool { a.clock_ns % PICTURE_INTERVAL_NS >= CAPTURE_DELAY_NS }
 
 /// Compares the part of the window that `part` covers with the approved picture called `name`.
-fn PictureCheck.check_picture(mut a: PictureCheck, sh: ui.Window, part: Option<ui.Rect>, name: str, dark: bool)
+fn PictureCheck.check_picture(mut a: PictureCheck, host: u64, part: Option<ui.Rect>, name: str, dark: bool)
     needs { ui.WindowHost, ui.ProbeHost, std.sys.Fs, std.sys.Stdio } {
-    let new = if part is .Some(_) { read_window(sh.host_handle(), part, dark) } else { dev_tools.png.Image {} }
+    let new = if part is .Some(_) { read_window(host, part, dark) } else { dev_tools.png.Image {} }
     trim_bottom(mut new)
     if new.pixels.is_empty() {
         a.failure_count += 1
@@ -212,7 +212,7 @@ fn PictureCheck.check_picture(mut a: PictureCheck, sh: ui.Window, part: Option<u
     } else { a.compare(name, new) }
     // The next one starts like the first.
     a.clock_ns = (a.clock_ns / PICTURE_INTERVAL_NS + 1) * PICTURE_INTERVAL_NS
-    a.refresh(sh)
+    a.refresh(host)
 }
 
 fn PictureCheck.compare(mut a: PictureCheck, name: str, new: dev_tools.png.Image) needs { std.sys.Fs, std.sys.Stdio } {

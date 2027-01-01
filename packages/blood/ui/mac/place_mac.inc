@@ -30,7 +30,7 @@ static NSRect place_on_displays(NSRect saved, const NSRect *visible, size_t coun
 uint64_t blood_ui_remember_place(uint64_t host, const uint8_t *name, uint64_t len) {
     BORROW_SHELL(s, host);
     // A replay always opens in the same place and leaves the person's alone.
-    if (!s || s->headless || !s->window || s->is_panel || !name || len == 0 || getenv("MISO_BACKGROUND")) return 0;
+    if (!s || s->headless || !s->window || s->is_overlay || !name || len == 0 || getenv("MISO_BACKGROUND")) return 0;
     @autoreleasepool {
         NSString *kind = [[NSString alloc] initWithBytes:name length:(NSUInteger)len encoding:NSUTF8StringEncoding];
         if (!kind) return 0;
@@ -38,11 +38,14 @@ uint64_t blood_ui_remember_place(uint64_t host, const uint8_t *name, uint64_t le
         NSString *worktree = [NSBundle.mainBundle objectForInfoDictionaryKey:@"MisoWorktree"];
         if (worktree) kind = [NSString stringWithFormat:@"%@ in %@", kind, worktree];
         NSWindow *win = s->window;
+        NSSize own = win.frame.size;
         bool found = [win setFrameUsingName:kind];
         // Only one window at a time keeps the place of its kind. Another opens a step beside it.
         bool only = [win setFrameAutosaveName:kind];
         if (!found) return 0;
         NSRect want = win.frame;
+        // Nobody resizes a panel but the app, so only its top left corner counts.
+        if (s->is_panel) want = NSMakeRect(want.origin.x, NSMaxY(want) - own.height, own.width, own.height);
         if (!only) want = NSOffsetRect(want, PLACE_TITLE_BAR, -PLACE_TITLE_BAR);
         want.size.width = MAX(want.size.width, win.contentMinSize.width);
         want.size.height = MAX(want.size.height, win.contentMinSize.height);
@@ -51,6 +54,11 @@ uint64_t blood_ui_remember_place(uint64_t host, const uint8_t *name, uint64_t le
         for (NSScreen *screen in NSScreen.screens) if (count < 16u) visible[count++] = screen.visibleFrame;
         want = place_on_displays(want, visible, count);
         [win setFrame:want display:NO];
+        if (s->is_panel) {
+            s->has_origin = true;
+            s->win_x = (float)want.origin.x;
+            s->win_y = (float)want.origin.y;
+        }
         float sc = s->ui_scale > 0.0f ? s->ui_scale : 1.0f;
         uint32_t w = (uint32_t)lround(want.size.width / sc), h = (uint32_t)lround(want.size.height / sc);
         blood_ui_set_logical_size(host, w, h);

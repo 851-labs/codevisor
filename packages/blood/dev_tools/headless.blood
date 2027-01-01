@@ -33,6 +33,14 @@ fn Headless.request_side_frame<Msg>(u: Headless, host: u64, w: ui.Scene<Msg>) ne
     if u.is_frame_due { request_frame(host, w) }
 }
 
+/// The same for an app that has no window, so it waits for no frame.
+fn Headless.sleep_without_window<Msg>(_u: Headless, w: ui.Scene<Msg>, wait_ms: u64, is_waiting: bool)
+    needs { ui.WindowHost, dev_tools.drive.Socket } {
+    let left = std.num.min(wait_ms * dev_tools.tools.NS_PER_MS, if is_waiting { FAST_POLL_NS } else { POLL_NS })
+    if w.next_deadline_ns() is .Some(due) { left = std.num.min(left, due.saturating_sub(ui.WindowHost.now_ns())) }
+    let _ = dev_tools.drive.Socket.wait_for_request((left + dev_tools.tools.NS_PER_MS - 1) / dev_tools.tools.NS_PER_MS)
+}
+
 /// Sleeps for up to `wait_ms`, until the next frame, a timer or a request. `is_moving` while another window moves, and
 /// `is_waiting` while the app expects an answer from elsewhere.
 fn Headless.sleep<Msg>(mut u: Headless, host: u64, w: ui.Scene<Msg>, wait_ms: u64, is_moving: bool, is_waiting: bool)
