@@ -18,7 +18,13 @@ priv fn menu_lines(s: State) -> Vec<str> {
     out
 }
 
-priv fn keys(d: kit.testing.TestWindow<Page, Msg>, c: Command) -> str { d.page.state.commands.keymap.label(c.id()) }
+/// Those that share one place in the menus: what is open decides which of them stands there.
+priv fn taking_turns(c: Command) -> Vec<Command> {
+    for both in [[Command.FindChat, .ShowFind], [Command.ArchiveBot, .ArchiveWorkspace]] {
+        if both[0] == c || both[1] == c { return [both[0], both[1]] }
+    }
+    [c]
+}
 
 test "every command is in the menu bar once, and on the page of shortcuts once" {
     let d = open_window(1280.0, client.samples.snapshot())
@@ -27,11 +33,8 @@ test "every command is in the menu bar once, and on the page of shortcuts once" 
     for c in Command.values() {
         // macOS has its own Undo and Redo where the app has none.
         if c is .Undo | .Redo { continue }
-        // Two that have the same keys, each at its place, take turns.
-        let turns = Command.values()
-        turns.retain { one => one == c || !keys(d, c).is_empty() && keys(d, one) == keys(d, c) }
         let shown = 0
-        for one in turns {
+        for one in taking_turns(c) {
             let title = d.page.state.command_now(one).title
             shown += lines.count({ line => line.ends_with(": $title") || line.ends_with(": $title (off)") })
         }
