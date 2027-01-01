@@ -29,5 +29,5 @@ pub fn VoiceOver.hear(
     std.sys.arg(mut cmd, path)
     let out = std.sys.Process.run_status(cmd)?
     assert out.status is std.sys.Exit.Code { code: 0 }
-    [t.to_owned() for t in out.stdout.lines()]
+    [t.clone() for t in out.stdout.lines()]
 }
