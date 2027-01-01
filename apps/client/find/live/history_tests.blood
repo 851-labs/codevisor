@@ -4,9 +4,9 @@ priv fn history() -> client.find.History {
     client.find.History { machine: client.workspaces.MachineId { text: "local" }, chat: "one", before: "first" }
 }
 
-test "server counts plain messages and the renderer checks rich candidates including hidden destinations" {
+test "answer counts skip prompts and hidden link destinations and include visible rich text" {
     provide { api.testing.FakeServer } {
-        api.testing.Server.answer(.Get, "/v1/sessions/one/transcript/search", r#"{"count":3,"matches":[{"id":"a","count":2,"prompt":true},{"id":"b","count":1,"prompt":false,"source":"[link](https://lake.example)"},{"id":"c","count":0,"prompt":false,"source":"**La**ke"}]}"#)
+        api.testing.Server.answer(.Get, "/v1/sessions/one/transcript/search", r#"{"count":5,"matches":[{"id":"ask","count":2,"prompt":true},{"id":"a","count":2,"prompt":false},{"id":"b","count":1,"prompt":false,"source":"[link](https://lake.example)"},{"id":"c","count":0,"prompt":false,"source":"**La**ke"}]}"#)
         let .Some(found) = earlier(api.Address { url: "local" }, history(), "lake") else { return assert false }
         assert found.len() == 2 && found[0].item == "a" && found[0].count == 2
         assert found[1].item == "c" && found[1].count == 1

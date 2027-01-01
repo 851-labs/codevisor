@@ -5,10 +5,30 @@ fn answers(mut d: kit.testing.TestWindow<Page, Msg>) needs { client.find.Search 
     for a in move client.find.Search.take_events() { d.send_msg(.Found(move a)) }
     d.draw_frames(2)
 }
+priv fn find_answer(id: str, words: str, more: Option<client.chats.Body> = .None) -> client.chats.Item {
+    let reply = client.chats.Message { id: id.clone(), text: words.clone(), more: more.clone() }
+    .Turn(client.chats.Turn { id: id.clone(), parts: [.Said(move reply)], progress: .Ended { seconds: 1 } })
+}
+
+test "Find counts answer Markdown including code and tables, while quotes still reach prompts" {
+    provide { client.samples.Chats, client.samples.Search } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        say(mut d, .Whole(client.samples.sample_chat(client.samples.WITH_TABS)))
+        d.send_msg(.ShowFind)
+        d.draw_frames(2)
+        d.type_text("tone")
+        answers(mut d)
+        assert d.page.state.search is .Open(r) && r.status() is .Matches { index: 1, count: 11 }
+        assert d.page.state.source_row("ask") is .Some(_)
+    }
+}
+
 test "find starts near the reader, wraps in both directions and keeps the message through a prepend" {
     provide { client.samples.Chats, client.samples.Search } {
         let d = open_chat("chart-token-spend-per-model-chat")
-        say(mut d, .Whole(client.samples.long_chat(32)))
+        let trail = std.text.repeat("Follow the brook.\n\n", 8)
+        let items = [find_answer("answer $i", "Step $i: $trail") for i in 0..32]
+        say(mut d, .Whole(client.chats.Chat { items: move items }))
         d.advance_ms(1500)
         d.send_msg(.ShowFind)
         d.draw_frames(2)
@@ -24,8 +44,8 @@ test "find starts near the reader, wraps in both directions and keeps the messag
         assert d.page.state.search is .Open(r) && r.current == .Some(31)
         let .Match(mark) = d.page.state.transcript.highlight else { return assert false }
         let id = mark.id
-        let older = client.chats.Prompt { id: "before", text: "Step one" }
-        say(mut d, .Earlier { items: [.Prompt(older)], has_earlier: false })
+        let older = find_answer("before", "Step one")
+        say(mut d, .Earlier { items: [move older], has_earlier: false })
         answers(mut d)
         assert d.page.state.search is .Open(r) && r.current == .Some(32)
         assert d.page.state.transcript.highlight is .Match(h) && h.id == id
@@ -113,8 +133,8 @@ test "typing during a scan combines keystrokes and never shows results of an old
 test "find counts an unseen reply and reaches its last occurrence through intervening pages" {
     provide { client.samples.Chats, client.samples.Search } {
         let d = open_chat("chart-token-spend-per-model-chat")
-        let first = client.chats.Prompt { id: "latest", text: "lake" }
-        say(mut d, .Whole(client.chats.Chat { items: [.Prompt(first)], has_earlier: true }))
+        let first = find_answer("latest", "lake")
+        say(mut d, .Whole(client.chats.Chat { items: [move first], has_earlier: true }))
         d.send_msg(.ShowFind)
         d.draw_frames(2)
         d.type_text("lake")
@@ -128,8 +148,8 @@ test "find counts an unseen reply and reaches its last occurrence through interv
         let between = client.chats.Prompt { id: "middle", text: "hill" }
         say(mut d, .Earlier { items: [.Prompt(between)], has_earlier: true })
         assert d.page.state.ask_find() is .None
-        let old = client.chats.Prompt { id: "old", text: "lake Lake" }
-        say(mut d, .Earlier { items: [.Prompt(old)], has_earlier: false })
+        let old = find_answer("old", "lake Lake")
+        say(mut d, .Earlier { items: [move old], has_earlier: false })
         answers(mut d)
         assert d.page.state.search is .Open(r) && r.status() is .Matches { index: 2, count: 3 }
         assert d.page.state.transcript.highlight is .Match(h) && h.lo == 5 && h.hi == 9
@@ -141,8 +161,8 @@ test "find opens a matching message past the preview and highlights the full tex
         let d = open_chat("chart-token-spend-per-model-chat")
         let machine = client.workspaces.MachineId { text: "laptop" }
         let body = client.chats.Body { item: "t", key: "message:m", field: "text", bytes: 106, revision: 1 }
-        let prompt = client.chats.Prompt { id: "p", text: "Cache", more: .Some(body) }
-        say(mut d, .Whole(client.chats.Chat { items: [.Prompt(prompt)] }))
+        let answer = find_answer("t", "Cache", .Some(body))
+        say(mut d, .Whole(client.chats.Chat { items: [move answer] }))
         d.send_msg(.ShowFind)
         d.draw_frames(2)
         d.type_text("second")

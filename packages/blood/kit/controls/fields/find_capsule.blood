@@ -1,0 +1,72 @@
+/// A single glass surface for Find in a read-only conversation. It uses the same keys and field
+/// identity as the bar with Replace, so the owner can focus it before the first frame.
+namespace kit
+
+pub const FIND_CAPSULE_HEIGHT: f32 = 36.0
+priv const STEP: f32 = 26.0
+
+pub fn find_capsule(mut v: ui.View<FindMsg>, key: str, s: FindState, o: FindBar, p: Palette) {
+    let h = FIND_CAPSULE_HEIGHT
+    let round = p.capsule_radius(h)
+    let words = match o.result {
+        .None => ""
+        .Error(_) => "Search failed"
+        .Matches { index, count } => if s.query.value.is_empty() { "" }
+            else if count == 0 { "No results" } else { "$index of $count" }
+    }
+    let n = std.f32.ceil(v.measure_text(words, p.font(.Callout)))
+    let count = if n > 0.0 && o.w >= 200.0 + n { n + 2.0 } else { 0.0 }
+    let lead: f32 = if o.w >= 165.0 { 32.0 } else { 8.0 }
+    let field = std.num.max(1.0, o.w - lead - count - 16.0 - STEP * 3.0)
+    v.stack(key, ui.Box { w: .Fixed(o.w), h: .Fixed(h) }) { mut v =>
+        v.glass("glass", ui.GlassLook { lift: 0.5, ..p.glass(round) }, .Fixed(o.w), .Fixed(h))
+        let p = p.on_glass()
+        v.describe_role(.Group)
+        v.describe_name("Find")
+        if v.focus_within(v.scope_id()) { v.key(.Escape, ui.Mods {}, FindMsg.Close) }
+        let pad = ui.Insets { left: lead, top: 5.0, right: 4.0, bottom: 5.0 }
+        v.col("rows", ui.Box { w: .Fixed(o.w), h: .Fixed(h), pad }) { mut v =>
+            v.row("find", ui.Box { h: .Fixed(STEP), align: .Center }) { mut v =>
+                v.stack("query", ui.Box { w: .Fixed(field), h: .Fill }) { mut v =>
+                    let look = unstyled_field(mut v, if s.query.value.is_empty() { p.secondary } else { p.label },
+                        ui.Insets { left: 0.0, right: 0.0, ..p.field_insets(STEP) }, p)
+                    v.text_field("field", "Find in chat", s.query, ui.FieldSpec { w: .Fill, h: .Fill, style: look }) {
+                        move c => .Query(move c)
+                    }
+                    v.on_key(.Enter, ui.Mods {}, FindMsg.Next)
+                    v.on_key(.Enter, ui.Mods { shift: true }, FindMsg.Previous)
+                    v.on_key(.Escape, ui.Mods {}, FindMsg.Close)
+                    v.describe_role(.SearchField)
+                    if o.result is .Error(why) { v.describe_help("Find in chat", why) }
+                }
+                v.stack("count", ui.Box { w: .Fixed(count + 6.0), h: .Fill }) { mut v =>
+                    if count > 0.0 { paint_line(mut v, words, 6.0, count, p.font(.Callout), p.secondary) }
+                    v.describe_role(.Label)
+                    v.describe_name(words)
+                }
+                let enabled = o.result is .Matches { count: total, .. } && total > 0
+                find_step(mut v, "back", "Previous Match", enabled, p, .Previous)
+                find_step(mut v, "next", "Next Match", enabled, p, .Next)
+                v.stack("gap", ui.Box { w: .Fixed(6.0), h: .Fill }) { _ => }
+                let close = IconButton {
+                    role: .Ghost, side: STEP, symbol_size: 12.0, symbol_weight: ui.SYMBOL_SEMIBOLD
+                }
+                icon_button(mut v, "close", "Close Find", .Xmark, close, p, FindMsg.Close)
+            }
+        }
+        if lead > 8.0 {
+            decoration(mut v, "lens", ui.Rect.new(11.0, 10.0, 16.0, 16.0), ui.Style {}) { mut v =>
+                v.system_symbol("image", Symbol.Magnifyingglass.name(), 16.0, 13.0, 0, .Color { color: p.secondary })
+            }
+        }
+    }
+}
+
+priv fn find_step(mut v: ui.View<FindMsg>, key: str, label: str, enabled: bool, p: Palette, msg: FindMsg) {
+    let step = IconButton { role: .Ghost, side: STEP, state: ControlState { is_enabled: enabled } }
+    v.stack(key, ui.Box { w: .Fixed(STEP), h: .Fixed(STEP) }) { mut v =>
+        icon_button(mut v, "go", label, .None, step, p, msg.clone())
+        let turn: f32 = if msg is .Previous { -1.0 } else { 1.0 }
+        chevron(mut v, turn, STEP, if enabled { p.label } else { p.shade(DISABLED_LABEL) }, 1.6)
+    }
+}

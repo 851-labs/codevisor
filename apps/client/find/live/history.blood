@@ -22,13 +22,6 @@ fn search(move q: client.find.Query, id: core.RequestId) -> client.find.Answer n
     .Whole(id, move hits, move older)
 }
 
-priv fn count_visible(prompt: bool, source: str, needle: str) -> u64 {
-    let text: client.find.Source = if prompt {
-        .Prompt(transcript.Row.prompt(source).text)
-    } else { .Reply(source.clone()) }
-    text.count(needle)
-}
-
 fn earlier(at: api.Address, h: client.find.History, needle: str) -> Option<Vec<client.find.Earlier>> needs {
     api.Transport
 } {
@@ -47,7 +40,10 @@ fn earlier(at: api.Address, h: client.find.History, needle: str) -> Option<Vec<c
         let raw: u64 = 0
         for m in batch.matches {
             raw += m.count
-            let count = if m.source is .Some(source) { count_visible(m.prompt, source, needle) } else { m.count }
+            if m.prompt { continue }
+            let count = if m.source is .Some(source) {
+                client.find.Source.Reply(source.clone()).count(needle)
+            } else { m.count }
             if count > 0 { older.push(client.find.Earlier { item: m.id.clone(), count }) }
         }
         if raw != batch.count { return .None }
@@ -71,14 +67,13 @@ priv fn pages(at: api.Address, h: client.find.History, needle: str) -> Option<Ve
         }
         for i in 0..page.items.len() {
             let item = page.items[page.items.len() - 1 - i]
-            let prompt = item.role is .User
+            if item.role is .User { continue }
             let text = if client.chats.live.remaining_text(item.text, item.text_resource) is .Some(body) {
                 full_text(at, h.chat, body) ?? return .None
             } else { item.text.clone() }
-            let count = count_visible(prompt, text, needle)
+            let count = client.find.Source.Reply(move text).count(needle)
             if count == 0 { continue }
-            let key = if prompt { (item.message_id ?? item.id).clone() } else { item.id.clone() }
-            older.push(client.find.Earlier { item: key.clone(), count })
+            older.push(client.find.Earlier { item: item.id.clone(), count })
         }
         cursor = page.next_before ?? return .Some(move older)
     }
