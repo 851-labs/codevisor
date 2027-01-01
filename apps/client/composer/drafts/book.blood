@@ -1,0 +1,91 @@
+/// A tab can be closed and reopened before the profile worker has written the last key.
+namespace client.composer
+
+pub struct DraftBook {
+    priv kept: Vec<client.drafts.Draft> = []
+    priv writes: Writes = .Clean
+    priv revision: u64 = 0
+}
+
+pub fn DraftBook.new(move all: Vec<client.drafts.Draft>) -> DraftBook {
+    DraftBook { kept: move all }
+}
+
+enum Writes {
+    Clean
+    Changed(Vec<client.drafts.Draft>)
+    Waiting(Vec<client.drafts.Draft>)
+    Due(Vec<client.drafts.Draft>)
+}
+
+pub fn DraftBook.delay(mut b: DraftBook) -> Option<u64> {
+    if !(b.writes is .Changed(_)) { return .None }
+    let .Changed(all) = std.mem.replace(mut b.writes, .Clean) else { return .None }
+    b.writes = .Waiting(move all)
+    .Some(b.revision)
+}
+pub fn DraftBook.elapsed(mut b: DraftBook, revision: u64) {
+    if b.revision == revision { b.finish() }
+}
+pub fn DraftBook.finish(mut b: DraftBook) {
+    match move std.mem.replace(mut b.writes, .Clean) {
+        .Clean => {}
+        .Changed(all) | .Waiting(all) | .Due(all) => b.writes = .Due(move all)
+    }
+}
+pub fn DraftBook.flush(mut b: DraftBook) needs { client.drafts.Drafts } {
+    if !(b.writes is .Due(_)) { return }
+    let .Due(all) = std.mem.replace(mut b.writes, .Clean) else { return }
+    for d in all { client.drafts.Drafts.save(d) }
+}
+
+fn DraftBook.keep(mut b: DraftBook, move draft: client.drafts.Draft) {
+    if client.drafts.find(b.kept, draft.place) is .Some(old) {
+        if old == draft { return }
+    } else if draft.is_empty() { return }
+    client.drafts.put(mut b.kept, draft)
+    // An empty value must reach the worker too. It removes the previous value.
+    let pending: Vec<client.drafts.Draft> = match move std.mem.replace(mut b.writes, .Clean) {
+        .Clean => []
+        .Changed(all) | .Waiting(all) | .Due(all) => move all
+    }
+    b.revision += 1
+    pending.retain { d => d.place != draft.place }
+    let cleared = draft.is_empty()
+    pending.push(move draft)
+    b.writes = if cleared { .Due(move pending) } else { .Changed(move pending) }
+}
+
+enum DraftSync { First, Current, Changed }
+pub fn State.needs_draft(s: State) -> bool { !(s.sync is .Current) }
+
+pub fn State.chat_draft(mut s: State, machine: str, chat: str, mut b: DraftBook) {
+    let place = client.drafts.DraftPlace { text: "chat/$machine/$chat" }
+    match s.sync {
+        .First => {
+            if !s.field.is_none() || !s.editor.text.is_empty() || s.composing() { s.sync = .Current; return }
+            if client.drafts.find(b.kept, place) is .Some(d) {
+                let value = if d.extra.is_empty() { SavedDraft { text: d.text.clone() } }
+                    else {
+                        std.json.decode<SavedDraft>(d.extra) catch {
+                            std.json.Bad { .. } => { s.sync = .Current; return }
+                        }
+                    }
+                s = State.from_draft(move value)
+                let at = ui.edit_snap(s.editor.text, 0, s.editor.text.len, d.caret)
+                s.editor.anchor = at
+                s.editor.head = at
+            }
+        }
+        .Changed => {
+            let value = s.snapshot()
+            let draft = client.drafts.Draft { place: move place, caret: s.editor.head }
+            // Plain typing goes straight to the worker without encoding JSON on the window thread.
+            if value.files.is_empty() && value.editing_goal is .None { draft.text = move value.text }
+            else { draft.extra = std.json.encode(value) }
+            b.keep(move draft)
+        }
+        .Current => return
+    }
+    s.sync = .Current
+}

@@ -64,6 +64,7 @@ pub fn main() -> u8 {
                 let record = projects.storage.read(folders.project_folder()) ?? projects.Checkpoint {
                     target: projects.live.last(folders.cache), copies: projects.live.copies(folders.cache)
                 }
+                a.window.restore_drafts(profile.drafts(folders.profile))
                 a.window.restore_copies(move record.copies)
                 if move record.target is .Some(choice) { a.window.restore_target(move choice) }
                 let testing = trial(args)
@@ -124,6 +125,7 @@ pub fn main() -> u8 {
                                 note_action(m)
                             }
                             let out = on(mut a, move m, move cmds)
+                            a.window.record_drafts()
                             if a.recorder is .Recording { errors.live.Native.busy(0) }
                             if a.recorder is .Recording | .Replaying && !a.window.may_report() {
                                 errors.live.disable(profile.pending_report(folders.profile))
@@ -140,6 +142,7 @@ pub fn main() -> u8 {
                                 a.activation = if key { .Active } else { .Away }
                                 if a.recorder is .Recording { errors.live.Native.busy(1) }
                                 let result = a.run_turn(id, mut sh, mut w, t)
+                                a.window.record_drafts()
                                 if testing is .Some(target) {
                                     if a.recorder is .Recording { errors.live.Native.busy(0) }
                                     a.reporting(workers.reports, folders.profile, target)
@@ -149,6 +152,7 @@ pub fn main() -> u8 {
                         }, { (mut a, app, mut w) -> u64 => a.run_without_window(app, mut w) }) {
                             a.window.tools.look(r)
                         }
+                        a.window.record_drafts(true)
                         a.window.record_projects()
                     }
                 }

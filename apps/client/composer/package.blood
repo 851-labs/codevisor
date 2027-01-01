@@ -3,6 +3,7 @@ Package {
     name: "client.composer"
     caps: []
     deps: [
+        Dep { name: "client.drafts" }
         Dep { name: "core" }, Dep { name: "client.workspaces" }
         Dep { name: "client.models" }
         Dep { name: "client.uploads" }, Dep { name: "api" }

@@ -1,0 +1,55 @@
+namespace client.composer
+
+priv fn typed(mut s: State, text: str) {
+    let c = ui.Cmds.new<Msg>()
+    let _ = s.on(.Edit(ui.AreaMsg { act: .Insert { text: text.clone() } }), .Ready, mut c)
+}
+
+test "a chat reopens immediately with its caret and an older save cannot write over later typing" {
+    let b = DraftBook.new([])
+    let s = State.new()
+    s.chat_draft("desk", "a", mut b)
+    typed(mut s, "ax")
+    s.chat_draft("desk", "a", mut b)
+    let .Some(old) = b.delay() else { return assert false }
+    let c = ui.Cmds.new<Msg>()
+    let _ = s.on(.Edit(ui.AreaMsg { act: .Caret { anchor: 1, head: 1, up: false } }), .Ready, mut c)
+    s.chat_draft("desk", "a", mut b)
+    let .Some(latest) = b.delay() else { return assert false }
+    b.elapsed(old)
+    assert b.writes is .Waiting(_)
+    b.elapsed(latest)
+    assert b.writes is .Due(rows) && rows.len() == 1
+    let restored = State.new()
+    restored.chat_draft("desk", "a", mut b)
+    typed(mut restored, "b")
+    assert restored.text() == "abx"
+    restored.chat_draft("desk", "a", mut b)
+    assert b.kept.len() == 1 && b.kept[0].text == "abx"
+}
+
+test "a send clears only this machine and chat, even before the first save" {
+    let b = DraftBook.new([])
+    for (machine, chat) in [("desk", "a"), ("desk", "b"), ("other", "a")] {
+        let s = State.new()
+        s.chat_draft(machine, chat, mut b)
+        typed(mut s, "$machine $chat")
+        s.chat_draft(machine, chat, mut b)
+        if machine == "desk" && chat == "b" {
+            s.accepted()
+            s.chat_draft(machine, chat, mut b)
+            assert b.writes is .Due(_)
+        }
+    }
+    let fresh = DraftBook.new(move b.kept)
+    let empty = State.new()
+    empty.chat_draft("desk", "b", mut fresh)
+    assert empty.text().is_empty()
+    let other = State.new()
+    other.chat_draft("other", "a", mut fresh)
+    assert other.text() == "other a"
+    let early = State.new()
+    typed(mut early, "already here")
+    early.chat_draft("desk", "a", mut fresh)
+    assert early.text() == "already here"
+}

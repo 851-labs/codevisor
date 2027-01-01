@@ -166,3 +166,8 @@ pub fn State.ask_answer(s: State, machine: client.workspaces.MachineId) -> Optio
     .Some(.Questions(move m))
 }
 pub fn State.accepts_answer(s: State, e: client.answers.Event) -> bool { s.questions.accepts(e) }
+
+pub fn State.needs_draft(s: State) -> bool { s.composer.needs_draft() }
+pub fn State.chat_draft(mut s: State, machine: str, mut book: client.composer.DraftBook) {
+    s.composer.chat_draft(machine, s.chat.text, mut book)
+}
