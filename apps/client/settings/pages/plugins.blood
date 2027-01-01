@@ -13,7 +13,7 @@ enum PluginScreen {
     Account(AccountDraft)
     SignIn(str, client.workspaces.Login, Progress)
     Installed, Server(str), Catalog(str, Vec<api.PluginCatalogEntry>), Entry(api.PluginCatalogEntry, InstallChoice)
-    Tools(str, Vec<api.McpTool>), Accounts(str, Vec<api.PluginAccount>)
+    Tools(str, Vec<api.McpTool>), Accounts(str, Vec<api.PluginAccount>, Hooks)
     Events(Vec<api.PluginEventSubscription>), Add(client.workspaces.ServerDraft)
 }
 enum InstallChoice { Inspect, Choose(api.PluginCatalogSignInOauth) }
@@ -24,11 +24,13 @@ enum PluginTask {
     Failed(client.workspaces.PluginRequest, str), Invalid(str)
 }
 pub enum PluginUpdate {
-    FormClosed, Timeout(core.RequestId), Started(core.RequestId, client.workspaces.PluginRequest)
+    Fetching(core.RequestId, str), FormClosed, Timeout(core.RequestId)
+    Started(core.RequestId, client.workspaces.PluginRequest)
     Answer(client.workspaces.PluginEvent)
 }
 @derive(Eq) pub enum PluginAction {
-    AddName, DropName(u64), Earlier(u64), Configure(str, client.workspaces.AccountMode), Answer(str), Write(str, str)
+    CopyUrl(str), ReloadHooks, AddName, DropName(u64), Earlier(u64)
+    Configure(str, client.workspaces.AccountMode), Answer(str), Write(str, str)
     Check, CancelLogin, Home, Open(str), Inspect(str), Ask(client.workspaces.PluginRequest)
     Confirm(client.workspaces.PluginRequest)
     Toggle(str), Retry, Add, Edit(str), Keep(str, bool), Submit, Field(PluginField), Set(PluginField, str)
@@ -57,6 +59,9 @@ pub fn Plugins.news(
         return out
     }
     let machine = p.machine(machines) ?? return out
+    if open && p.task is .Ready && p.screen is .Accounts(id, _, hooks) {
+        hooks.ask(machine.id, id, mut out)
+    }
     let q: client.workspaces.PluginRequest = match p.task {
         .Needed => if open { .Servers } else { return out }
         .Queued(q) => q.clone()
@@ -88,7 +93,7 @@ pub fn Plugins.observe(mut p: Plugins, update: client.workspaces.MachineUpdate) 
     if !relevant { return }
     p.task = match p.screen {
         .Events(_) => .Queued(.Subscriptions)
-        .Accounts(id, _) => .Queued(.Accounts(id.clone()))
+        .Accounts(id, _, _) => .Queued(.Accounts(id.clone()))
         .Tools(id, _) => .Queued(.Tools(id.clone()))
         .SignIn(id, login, .Waiting(_)) | .SignIn(id, login, .Pending(_)) => check_login(id, login)
         .SignIn(_, _, _) => .Ready
@@ -99,6 +104,10 @@ pub fn Plugins.observe(mut p: Plugins, update: client.workspaces.MachineUpdate) 
 }
 pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
     let e = match move update {
+        .Fetching(id, key) => {
+            p.fetching(id, key)
+            return
+        }
         .FormClosed => {
             if p.collecting() && p.task is .Queued(_) { p.task = .Ready }
             return
@@ -118,6 +127,7 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
         }
         .Answer(event) => move event
     }
+    if p.screen is .Accounts(_, _, _) && p.hook_answer(e) { return }
     let .Waiting(id, request) = p.task else { return }
     if e.id != id { return }
     let q = request.clone()
@@ -144,6 +154,7 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
                 p.screen = .Account(draft)
             }
         }
+        .Ok(.Ingress(_)) => {}
         .Ok(.Opened) => if q is .InstallChrome(server, _) { p.task = .Queued(.Chrome(server.clone())) }
         .Ok(.Chrome(status)) => if q is .Chrome(server) { p.screen = .Chrome(server.clone(), status) }
         .Ok(.Guide(guide)) => if p.screen is .Account(d) && !guide.steps.is_empty() {
@@ -217,7 +228,8 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
                     return
                 }
             }
-            p.screen = .Accounts(server.clone(), list.accounts)
+            let hooks = p.hooks_for(server, list.accounts)
+            p.screen = .Accounts(server.clone(), list.accounts, hooks)
         }
         .Ok(.Subscriptions(list)) => p.screen = .Events(list.subscriptions)
         .Ok(.Removed) => {
@@ -288,6 +300,10 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
             draft.origin = .Existing(server.clone(), names)
             p.screen = .Add(draft)
         }
+        .ReloadHooks => if p.screen is .Accounts(id, accounts, _) {
+            p.screen = .Accounts(id.clone(), accounts.clone(), p.hooks_for(id, accounts))
+        }
+        .CopyUrl(_) => {}
         .AddName => if p.screen is .Add(d) {
             let draft = d.clone()
             draft.names.push((draft.next, ""))
@@ -332,6 +348,8 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
 }
 fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
     match a {
+        .CopyUrl(url) => { cmds.copy_text(url.clone()); [] }
+        .ReloadHooks => [.Plugin(.ReloadHooks)]
         .Answer(key) => [.Plugin(.Write(key.clone(), client.settings.asked.answer(given)))]
         .Field(field) => [.Plugin(.Set(field, given.text()))]
         .Keep(name, _) => [.Plugin(.Keep(name.clone(), given.is_on()))]

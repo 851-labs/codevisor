@@ -267,3 +267,82 @@ priv fn changes(
     }
     .Queued(.Update(s.id.clone(), patch))
 }
+
+/// Account editing remains usable while the machine resolves its public webhook URLs.
+enum Hooks { None, Check(str), Checking(core.RequestId), Accounts(Vec<(str, Hook)>), Failed }
+enum Hook { Needed, Waiting(core.RequestId), Available(Vec<client.workspaces.Webhook>), Failed }
+
+fn Plugins.hooks_for(p: Plugins, id: str, accounts: Vec<api.PluginAccount>) -> Hooks {
+    if accounts.is_empty() { return .None }
+    for s in p.servers {
+        if s.id == id && s.capabilities is .Some(c) && !c.ingress.is_empty() && s.catalog_id is .Some(catalog) {
+            return .Check(catalog.clone())
+        }
+    }
+    .None
+}
+fn Hooks.ask(
+    hooks: Hooks, machine: client.workspaces.MachineId, id: str, mut out: Vec<PluginUpdate>
+) needs { client.workspaces.Plugins } {
+    if hooks is .Check(catalog) {
+        out.push(.Fetching(client.workspaces.Plugins.ask(machine, .Details(catalog.clone()), []), ""))
+    }
+    if hooks is .Accounts(all) {
+        for (account, hook) in all {
+            if !(hook is .Needed) { continue }
+            let request = client.workspaces.PluginRequest.Ingress(id.clone(), account.clone())
+            out.push(.Fetching(client.workspaces.Plugins.ask(machine, request, []), account.clone()))
+        }
+    }
+}
+fn Plugins.fetching(mut p: Plugins, id: core.RequestId, key: str) {
+    let .Accounts(server, items, hooks) = p.screen else { return }
+    if hooks is .Check(_) && key.is_empty() {
+        p.screen = .Accounts(server.clone(), items.clone(), .Checking(id))
+    } else if hooks is .Accounts(all) {
+        let next = all.clone()
+        for pair in mut next {
+            if pair.0 == key && pair.1 is .Needed { pair.1 = .Waiting(id) }
+        }
+        p.screen = .Accounts(server.clone(), items.clone(), .Accounts(next))
+    }
+}
+fn Plugins.hook_answer(mut p: Plugins, e: client.workspaces.PluginEvent) -> bool {
+    let .Accounts(server, items, hooks) = p.screen else { return false }
+    if hooks is .Checking(id) && id == e.id {
+        let next: Hooks = match e.answer {
+            .Ok(.Details(entry)) => if entry.accounts is .Some(spec) && spec.guide is .None {
+                .Accounts([(a.id.clone(), Hook.Needed) for a in items])
+            } else { .None }
+            _ => .Failed
+        }
+        p.screen = .Accounts(server.clone(), items.clone(), next)
+        return true
+    }
+    let .Accounts(all) = hooks else { return false }
+    let index = all.find_index({ pair => pair.1 is .Waiting(id) && id == e.id }) ?? return false
+    let next = all.clone()
+    next[index].1 = if e.answer is .Ok(.Ingress(urls)) { .Available(urls.clone()) } else { .Failed }
+    p.screen = .Accounts(server.clone(), items.clone(), .Accounts(next))
+    true
+}
+fn Hooks.rows(hooks: Hooks, account: str, mut group: client.settings.rows.Section<Msg>) {
+    let .Accounts(all) = hooks else { return }
+    for (key, hook) in all {
+        if key != account { continue }
+        match hook {
+            .Needed | .Waiting(_) => group.rows.push(row("hook-$key", "Webhook URL",
+                .Buttons { status: .Busy("Loading…"), buttons: [] }))
+            .Failed => group.rows.push(client.settings.rows.Row.button(
+                "hook-$key", "Webhook URL unavailable", plug_button("Try Again", .ReloadHooks)
+            ))
+            .Available(urls) => for item in urls {
+                if !item.url.starts_with("https://") { continue }
+                group.rows.push(client.settings.rows.Row.button(
+                    "hook-$key-${item.name}", item.title ?? "Webhook URL",
+                    plug_button("Copy URL", .CopyUrl(item.url.clone()))
+                ).about(item.url))
+            }
+        }
+    }
+}

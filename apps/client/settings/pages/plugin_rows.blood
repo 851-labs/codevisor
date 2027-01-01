@@ -33,7 +33,7 @@ fn plugins(k: Known) -> client.settings.rows.Page<Msg> {
             if q is .Enable(_, _) { return page }
             if q is .Servers && !p.servers.is_empty() { return page }
             let title = match q {
-                .Servers | .Status(_) | .Catalog | .Tools(_) | .Accounts(_) | .Subscriptions => "Loading…"
+                .Ingress(_, _) | .Servers | .Status(_) | .Catalog | .Tools(_) | .Accounts(_) | .Subscriptions => "Loading…"
                 .Remove(_) | .RemoveAccount(_, _) | .Unsubscribe(_) => "Removing…"
                 .SignIn(_, _) => "Opening browser…", .Detect(_) => "Checking sign-in options…",
                 .SignInOptions(_) => "Checking sign-in options…", .Details(_) => "Loading plugin…"
@@ -98,7 +98,7 @@ priv fn plugin_body(
             page_of([group])
         }
         .Account(draft) => account_page(draft)
-        .Accounts(id, items) => {
+        .Accounts(id, items, hooks) => {
             let group = section("Accounts", [])
             for a in items {
                 let title = a.label ?? a.identity ?? "Account"
@@ -116,6 +116,13 @@ priv fn plugin_body(
                 let item = row("account-${a.id}", title, .Buttons { status, buttons })
                 if a.identity is .Some(name) && name != title { item = item.about(name) }
                 group.rows.push(item)
+                hooks.rows(a.id, mut group)
+            }
+            if hooks is .Failed {
+                group.rows.push(client.settings.rows.Row.button("hooks", "Webhook URLs unavailable",
+                    plug_button("Try Again", .ReloadHooks)))
+            } else if hooks is .Check(_) | .Checking(_) {
+                group.rows.push(row("hooks", "Webhooks", .Buttons { status: .Busy("Checking…"), buttons: [] }))
             }
             if items.is_empty() { group.rows.push(client.settings.rows.Row.value<Msg>("empty", "No accounts yet", "")) }
             let before = [a.id.clone() for a in items]
