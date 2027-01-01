@@ -6,7 +6,12 @@ priv const FILE_NAME: str = "seen.json"
 /// Goes up when the file means something else. Another one isn't read.
 priv const VERSION: u32 = 1
 
-@derive(std.Json) struct SeenMachine { id: str, name: str, records: api.NavigationSnapshot }
+@derive(std.Json) struct SeenMachine {
+    id: str
+    name: str
+    @std.Json(omit_empty: true) icon: Option<str> = .None
+    records: api.NavigationSnapshot
+}
 @derive(std.Json) struct Seen { version: u32, machines: Vec<SeenMachine> }
 
 /// What to show before any server has answered: each of `servers` with what was seen of it. `folder` is where
@@ -18,6 +23,7 @@ pub fn last_seen(folder: str, servers: Vec<Server>) -> client.workspaces.Snapsho
         let machine = server.machine()
         if seen.machines.find_index({ m => m.id == server.id.text }) is .Some(i) {
             machine.name = seen.machines[i].name.clone()
+            machine.kind = reported_kind(seen.machines[i].icon)
             out.sessions.append_move(bot_sessions(seen.machines[i].records, server.id))
             out.workspaces.append_move(workspaces_of(seen.machines[i].records, server.id))
         }

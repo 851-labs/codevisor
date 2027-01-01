@@ -45,10 +45,18 @@ const desktopAlert = withDetail(
 )
 
 const lowBox = body({ left: 1.6, top: 6, right: 14.4, bottom: 11.6 }, 1.9, 1.35)
-const tallBox = body({ left: 1.9, top: 3.6, right: 14.1, bottom: 12.4 }, 2.15, 1.45)
-const ports = (pen: Pen): Shape[] => [
-  ...pen.line([at(4.6, 9.5), at(8.4, 9.5)]),
-  ...pen.dot(11.3, 9.5, 0.95)
+const studio = body({ left: 1.5, top: 3.9, right: 14.5, bottom: 11.3 }, 2.1, 1.5)
+const studioPorts = (pen: Pen): Shape[] => [
+  ...[4.7, 6.9].flatMap((x) => pen.line([at(x, 7.1), at(x, 9.2)])),
+  ...pen.dot(11.4, 8.15, 0.9)
+]
+const studioFoot = (pen: Pen): Shape[] => pen.line([at(4.6, 13.3), at(11.4, 13.3)])
+
+const allInOne = body({ left: 1.3, top: 1.7, right: 14.7, bottom: 11.3 }, 2, 1.5)
+const chin = (pen: Pen): Shape[] => pen.line([at(1.5, 8.5), at(14.5, 8.5)], { width: 0.92 })
+const post = (pen: Pen): Shape[] => [
+  ...pen.line([at(8, 11.3), at(8, 14)]),
+  ...pen.line([at(5, 14.1), at(11, 14.1)])
 ]
 
 const tower = body({ left: 3.4, top: 1.6, right: 12.6, bottom: 14.4 }, 2.05, 1.35)
@@ -291,7 +299,8 @@ export const devices: ReadonlyArray<Icon> = [
   desktopAlert,
   off(desktop, "No machine", slash(at(2.5, 1.8), at(14.1, 13.4))),
   withDetail("mini-computer", "Small computer", lowBox, (pen) => pen.dot(11.3, 8.8, 0.95)),
-  withDetail("studio-computer", "Studio computer", tallBox, ports),
+  withDetail("all-in-one", "Computer in its screen", allInOne, chin, post),
+  withDetail("studio-computer", "Studio computer", studio, studioPorts, studioFoot),
   withDetail("workstation", "Workstation", standing, grille, feet),
   withDetail("tower", "PC", tower, drives),
   phone,

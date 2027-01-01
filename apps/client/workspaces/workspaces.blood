@@ -8,7 +8,11 @@ namespace client.workspaces
 /// A chat of an agent. It is its own on its machine, and no other machine has one with the same.
 @derive(Eq, Hash, Show) pub struct ChatId { pub text: str }
 
-@derive(Copy, Eq, Show, std.Variants) pub enum MachineKind { Laptop, Desktop, Server, Sandbox }
+@derive(Copy, Eq, Show, std.Variants) pub enum MachineKind {
+    Laptop, IMac, MacMini, MacStudio, MacPro, Pc, Server, Sandbox
+    /// What a person can also choose for a machine.
+    NetworkStorage, Chip, Cloud, Globe, Terminal, Home, Office, Lab
+}
 /// Whether a machine answers. What was seen of it last stays while it doesn't.
 @derive(Eq, Show) pub enum Reach {
     Online

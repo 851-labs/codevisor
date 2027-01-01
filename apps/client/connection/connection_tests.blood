@@ -67,7 +67,7 @@ test "a change replaces what it names, adds what is new and takes away what is d
     assert r.event_cursor == 4 && lines(r) == ["After (emojis): ", "New (emojis): "]
 }
 
-priv const INFO: str = r#"{"id":"s","name":"Studio","kind":"local","version":"1","platform":"darwin","bindHost":"127.0.0.1"}"#
+priv const INFO: str = r#"{"id":"s","name":"Studio","kind":"local","version":"1","platform":"darwin","bindHost":"127.0.0.1","icon":"macstudio"}"#
 priv fn message(kind: str, id: i64, previous: i64, payload: str) -> str {
     "{\"id\":$id,\"serverId\":\"s\",\"kind\":\"$kind\",\"subjectId\":\"\",\"createdAt\":\"\",\"payload\":$payload,\"previousEventId\":$previous}"
 }
@@ -104,7 +104,7 @@ priv fn wait_for(
             ("/v1/events/socket?since=20&", .Messages([message("keepalive", 20, 20, "{}")]))
         ]))
         let servers: Vec<Server> = [Server {
-            id: client.workspaces.MachineId { text: "m" }, name: "?", kind: .Desktop
+            id: client.workspaces.MachineId { text: "m" }, name: "?", kind: .IMac
             place: .At(api.Address { url: http_client.testing.url(listener) })
         }]
         let (client_end, worker_end) = open()
@@ -132,6 +132,7 @@ priv fn wait_for(
         assert script.with({ s => s.asked.len() }) == 7
         assert last_bots(cache).layout.selected == .Some("bot:m:a")
         let next = last_seen(cache, servers)
+        assert next.machines[0].kind is .MacStudio
         assert next.machines[0].name == "Studio" && next.machines[0].reach is .Connecting
         assert next.workspaces == known.workspaces
         client_end.close(move worker_end)

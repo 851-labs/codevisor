@@ -12,7 +12,12 @@ priv struct Hub {
     seen: Vec<SeenMachine>
 }
 /// One machine. It has records once its server has answered.
-priv struct Known { machine: client.workspaces.Machine, records: Option<api.NavigationSnapshot> = .None }
+priv struct Known {
+    machine: client.workspaces.Machine
+    /// As its server says it.
+    icon: Option<str> = .None
+    records: Option<api.NavigationSnapshot> = .None
+}
 /// Up to where its records are, once it has some.
 priv fn Known.cursor(k: Known) -> Option<i64> { if k.records is .Some(all) { .Some(all.event_cursor) } else { .None } }
 priv fn Known.take_in(mut k: Known, move delta: api.NavigationDelta) {
@@ -100,10 +105,12 @@ priv fn follow(
     let cursor = match known {
         .Some(cursor) => cursor
         .None => match move load(at) {
-            .Ok((name, all)) => {
+            .Ok((info, all)) => {
                 let cursor = all.event_cursor
                 worker.shared_lock(state).with { mut l =>
-                    l.state.machines[i].machine.name = move name
+                    l.state.machines[i].machine.name = info.name.clone()
+                    l.state.machines[i].machine.kind = reported_kind(info.icon)
+                    l.state.machines[i].icon = info.icon.clone()
                     l.state.machines[i].records = .Some(move all)
                     post_workspaces(l, i)
                 }
@@ -121,13 +128,13 @@ priv fn follow(
     stream.close()
     end
 }
-/// The name of a server, and all that it has.
-priv fn load(at: api.Address) -> Result<(str, api.NavigationSnapshot), api.Failure> needs { api.Transport } {
-    let info = match api.Transport.send(at, api.get_info()).read<api.ServerInfo>() {
+/// What a server is, and all that it has.
+priv fn load(at: api.Address) -> Result<(api.ServerInfo, api.NavigationSnapshot), api.Failure> needs { api.Transport } {
+    let info = match move api.Transport.send(at, api.get_info()).read<api.ServerInfo>() {
         .Ok(info) => info, .Err(why) => return .Err(why)
     }
     match move api.Transport.send(at, api.get_navigation()).read<api.NavigationSnapshot>() {
-        .Ok(all) => .Ok((info.name.clone(), move all)), .Err(why) => .Err(why)
+        .Ok(all) => .Ok((move info, move all)), .Err(why) => .Err(why)
     }
 }
 /// Takes in each event until there are no more, and gives why.
@@ -229,7 +236,8 @@ priv fn Hub.note_seen(mut h: Hub) {
         let .Some(all) = k.records else { continue }
         h.seen.retain { one => one.id != k.machine.id.text }
         h.seen.push(SeenMachine {
-            id: k.machine.id.text.clone(), name: k.machine.name.clone(), records: shown_records(all)
+            id: k.machine.id.text.clone(), name: k.machine.name.clone(), icon: k.icon.clone()
+            records: shown_records(all)
         })
     }
 }

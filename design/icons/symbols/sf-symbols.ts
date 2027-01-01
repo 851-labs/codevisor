@@ -109,7 +109,7 @@ export const FROM_SF_SYMBOLS: Readonly<Record<string, string>> = {
   cursorarrow: "pointer",
   "cursorarrow.click.2": "click",
   "cursorarrow.rays": "harness",
-  desktopcomputer: "desktop",
+  desktopcomputer: "all-in-one",
   diamond: "harness",
   display: "desktop",
   "display.trianglebadge.exclamationmark": "desktop-alert",

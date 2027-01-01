@@ -11,7 +11,7 @@ fn Folders.project_folder(f: Folders) -> str {
 }
 fn Folders.servers(f: Folders) -> Vec<connection.Server> {
     [connection.Server {
-        id: workspaces.MachineId { text: "local" }, name: "This computer", kind: .Laptop, place: .Folder(
+        id: workspaces.MachineId { text: "local" }, name: "This computer", kind: .IMac, place: .Folder(
             f.server_data.clone()
         )
     }]
