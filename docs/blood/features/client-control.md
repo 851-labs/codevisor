@@ -35,3 +35,7 @@ The socket worker handles one request at a time. It discards expired work and ke
 The server requires GUIDs for navigation. Shared GUIDs pass through. Local tab, pane and leaf keys get workspace-scoped GUIDs and resolve against the current page snapshot. A resize must still match the path and every ordered group of leaves when the page applies it. The wire format carries no orientation or revision, so a change of orientation alone with identical ordered children is indistinguishable from the original branch.
 
 The fixed protocol calls the desktop platform `macos` and the mobile platform `ios`. Use the host identity and the advertised actions to decide what a connected window can do.
+
+The window thread issues each native action once. It keeps servicing ordinary input while observing the result. X11 can deliver a new size without a root-relative position when a reparenting window manager applies both at once. The adapter queries that position asynchronously. Fullscreen changes can also arrive before the restored size, so the client waits for the frame to settle. If the manager refuses the change or takes too long, the client asks for a fresh read.
+
+On X11 the requested frame must fit the current display’s work area. Headless and Wayland windows only advertise sidebar visibility because they cannot supply the global frame this protocol requires.

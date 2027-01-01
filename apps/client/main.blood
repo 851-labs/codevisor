@@ -17,7 +17,7 @@ priv const EXAMPLE: str = "add-skin-tones-to-the-picker"
 pub fn main() -> u8 {
     // The layers of the platform are chosen here and nowhere else.
     provide {
-        playback.Native, ui.MacUnsafeHost
+        playback.Native, control.native.Native, ui.MacUnsafeHost
         std.sys.Host, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket
         dev_tools.film.Encoder, std.os.Libc
     } {
@@ -71,7 +71,8 @@ pub fn main() -> u8 {
                     NoMedia, NoPreferences, NoComputer, notifications.live.Live
                     samples.Sandboxes, NoSampleWorld
                 } {
-                    workers.run_while(folders) {
+                    let controls_workspace = a.window.desktop is .None
+                    workers.run_while(folders, controls_workspace) {
                         while r.next(mut a, windows, draw_window, on, {
                             (mut a, _id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(mut sh, mut w, t)
                         }, { (mut a, app, mut w) -> u64 =>
@@ -95,6 +96,7 @@ pub fn main() -> u8 {
 /// The window, and the pictures of it that are still to take.
 struct App {
     output: playback.Output = playback.Output.new()
+    transition: Transition = .Idle
     window: window.State
     source: Source
     first: Vec<window.Msg> = []
@@ -112,7 +114,7 @@ priv fn App.run_turn(
     mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
 ) -> (bool, u64)
     needs {
-        playback.Native, ui.MacUnsafeHost
+        playback.Native, control.native.Native, ui.MacUnsafeHost
         window.News, notifications.Desktop, ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
         std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
@@ -132,20 +134,7 @@ priv fn App.run_turn(
         if m.has_echo() { a.window.tools.response() }
         a.send(mut w, move m)
     }
-    for request in move control.Control.take_requests() {
-        if !(request.command is .Context) && w.waiting_alert() is .Some(_) {
-            control.Control.answer(request.ticket, .Err(control.Refusal { message: "Dismiss the window’s sheet first" }))
-            continue
-        }
-        match move (try a.window.direct(request)) {
-            .Err(reason) => control.Control.answer(request.ticket, .Err(move reason))
-            .Ok(changes) => {
-                for change in move changes { a.send(mut w, move change) }
-                let observed = a.window.reached(request, sh.panel_has_key_focus())
-                control.Control.answer(request.ticket, observed)
-            }
-        }
-    }
+    a.direct_window(mut w, sh.host_handle(), sh.panel_has_key_focus())
     if sent {
         for m in move a.window.echo() {
             if m.has_echo() { a.window.tools.response() }
@@ -155,7 +144,7 @@ priv fn App.run_turn(
     if a.window.tools.pictures.is_on && !a.next_picture(sh, mut w) { a.window.tools.end_run(sh.host_handle()) }
     let busy = a.window.advance_movie(mut a.output, mut sh, mut w)
     let (keep, wait) = dev_tools.tools.run_after_turn(mut a.window.tools, sh, mut w, t)
-    (keep, if busy && (wait == 0 || wait > 8) { 8 } else { wait })
+    (keep, if (busy || !(a.transition is .Idle)) && (wait == 0 || wait > 8) { 8 } else { wait })
 }
 fn App.send(mut a: App, mut w: ui.Scene<window.Msg>, move m: window.Msg) {
     ui.dispatch_with(mut w, mut a, move m, { a, mut v => draw_window(.Main, a, mut v) }, on)

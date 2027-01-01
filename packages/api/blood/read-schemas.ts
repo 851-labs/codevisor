@@ -87,7 +87,9 @@ export const makeSchemaReader = (
     if (known !== undefined) return { is: "named", name: known }
     switch (ast._tag) {
       case "Number":
-        return { is: fractions.test(field) ? "fraction" : "whole" }
+        const windowSize =
+          suggestion === "ClientWindowContextWidth" || suggestion === "ClientWindowContextHeight"
+        return { is: fractions.test(field) || windowSize ? "fraction" : "whole" }
       case "Literal":
         return readLiteral(ast)
       case "Arrays":

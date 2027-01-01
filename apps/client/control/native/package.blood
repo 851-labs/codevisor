@@ -1,0 +1,14 @@
+/// Adapter: the window manager of the requesting shell.
+Package {
+    name: "client.control.native"
+    caps: []
+    deps: [Dep { name: "client.control" }, Dep { name: "api" }, Dep { name: "ui", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["cv_control_*"]
+        linux: Link { c_sources: ["linux/window.c"], c_flags: ["-std=c23"], libs: ["xcb"] }
+        macos: Link {
+            c_sources: ["mac/window.m"], c_flags: ["-std=c23", "-fobjc-arc"], frameworks: ["AppKit"]
+        }
+        windows: Link { c_sources: ["windows/window.c"], c_flags: ["-std=c23"], libs: ["user32"] }
+    }
+}
