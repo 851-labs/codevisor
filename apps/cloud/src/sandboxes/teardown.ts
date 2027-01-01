@@ -185,6 +185,9 @@ export const savePackage = async (
     recipients
   }
   const answer = await reach.request("POST", SANDBOX_ARCHIVE_PATH, request)
+  if (checkpoint && field(answer, "chats") === 0 && field(answer, "work") === false) {
+    return { sandbox: running, answer }
+  }
 
   const stored = await deps.services.store.archiveInfo(deps.userId, running.id)
   if (stored === undefined || previous?.createdAt === stored.createdAt) {

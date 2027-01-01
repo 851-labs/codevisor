@@ -125,3 +125,29 @@ it("catches missed turn notifications once and leaves a live device alone on con
   expect((await world.deps.records.existing(original.id)).power).toBeUndefined()
   expect(world.removed).toEqual([])
 })
+
+it("leaves an existing backup alone when a periodic checkpoint has no chats", async () => {
+  const world = await fakeSandboxWorld()
+  const original = await readySandbox(world)
+  const { services, userId, records } = world.deps
+  await world.manager.checkpoint("sandbox-device")
+  const previous = await services.store.archiveInfo(userId, original.id)
+  expect(previous).toBeDefined()
+  const before = await records.existing(original.id)
+  world.saved = { chats: 0, work: false }
+  await world.manager.checkpoint("sandbox-device")
+  expect(await services.store.archiveInfo(userId, original.id)).toEqual(previous)
+  expect(await records.existing(original.id)).toEqual(before)
+})
+
+it("does not claim a backup or record an error for a first checkpoint without chats", async () => {
+  const world = await fakeSandboxWorld()
+  const original = await readySandbox(world)
+  const { services, userId, records } = world.deps
+  world.saved = { chats: 0, work: false }
+  await world.manager.checkpoint("sandbox-device")
+  expect(await services.store.archiveInfo(userId, original.id)).toBeUndefined()
+  const after = await records.existing(original.id)
+  expect(after.backupError).toBeUndefined()
+  expect(after.checkpointAt).toBeUndefined()
+})
