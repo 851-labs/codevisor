@@ -9,13 +9,17 @@ fn Section.title(s: Section) -> str {
 }
 @derive(Copy, Eq) pub enum Card { Details, Stats, Usage, Context, Tasks, Mirrors, Children, Subscriptions }
 pub enum Msg {
+    Gallery(GalleryMsg)
     Work(Intent)
     Tabs(kit.ScrollingTabsMsg), Fold(Card)
     Started(Query, core.RequestId), Answer(client.inspections.Event), Refresh, Resample(core.RequestId)
     Show(Section), Files(client.files.Msg)
 }
-pub enum Out { Open(str, bool), Visit(client.workspaces.MachineId, client.workspaces.ChatId) }
+pub enum Out {
+    Preview(Vec<client.media.Source>, i64, ui.Id)
+    Open(str, bool), Visit(client.workspaces.MachineId, client.workspaces.ChatId) }
 pub struct State {
+    priv cancel: Vec<core.RequestId> = []
     priv focus: Focus = .Other
     priv readings: Readings = Readings {}
     priv section: Section = .Info
@@ -33,12 +37,16 @@ fn State.sections(s: State) -> Vec<Section> {
     sections
 }
 fn State.select(mut s: State, section: Section) {
-    if section != s.section { s.readings.refresh() }
+    if section != s.section {
+        if s.section is .Media { s.stop_images() }
+        s.readings.refresh()
+    }
     s.section = section
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
         .Work(intent) => return s.readings.activity.on(move intent, mut cmds)
+        .Gallery(m) => return s.readings.gallery.on(move m, mut cmds)
         .Show(section) => s.select(section)
         .Tabs(action) => {
             if s.tabs.on(action, mut cmds) is .Some(i) {
@@ -57,6 +65,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             .Git => s.readings.git.begin(id)
             .Size => s.readings.size.begin(id)
             .Stats => s.readings.stats.begin(id)
+            .Links => s.readings.gallery.links.start(id)
+            .Media => s.readings.gallery.media.start(id)
         }
         .Answer(event) => {
             let id = event.id
@@ -88,6 +98,7 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> ne
     .Some(.Files(move m))
 }
 pub fn State.change_workspace(mut s: State) {
+    s.stop_images()
     s.focus = .Other
     s.files = client.files.State.new()
     s.readings = Readings {}
@@ -113,8 +124,7 @@ pub fn State.draw(s: State, of: Subject, w: f32, page: kit.Palette, mut v: ui.Vi
                     s.draw_details(of, room, p, mut v)
                 }
             }
-            .Media => draw_nothing("No Media", p, mut v)
-            .Links => draw_nothing("No Links", p, mut v)
+            .Media | .Links => s.readings.gallery.draw(s.section, of, room, p, mut v)
             .Files => v.scope("files", { (move m: client.files.Msg) -> Msg => .Files(move m) }) { mut v =>
                 let h = v.height() - kit.TOOLBAR_HEIGHT - kit.TAB_ROW_HEIGHT - kit.SPACE_L * 2.0
                 s.files.draw(room, h, p, mut v)
@@ -122,13 +132,11 @@ pub fn State.draw(s: State, of: Subject, w: f32, page: kit.Palette, mut v: ui.Vi
         }
     }
 }
-priv fn draw_nothing(title: str, p: kit.Palette, mut v: ui.View<Msg>) {
-    kit.empty_state(mut v, "nothing", kit.EmptyState { title: title.clone() }, p, .None, .None)
-}
 fn reach_text(r: client.workspaces.Reach) -> str {
     match r { .Online => "Connected", .Connecting => "Connecting…", .CatchingUp => "Catching up…", .Offline { reason } => reason.clone() }
 }
 pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
+    s.stop_images()
     s.files.recover(why)
     s.readings.refresh()
 }

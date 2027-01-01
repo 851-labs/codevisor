@@ -73,7 +73,12 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
             let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(kit.SPACE_M, kit.SPACE_XS) }
             let inner = w - kit.SPACE_M * 2.0
             kit.group(mut v, "data", "", "", b, p) { mut v =>
-                if s.section is .Info { facts(mut v, "Details", s.readings.info(of, online), inner, p) }
+                if s.section is .Info {
+                    facts(mut v, "Details", s.readings.info(of, online), inner, p)
+                    if s.readings.git.data() is .Some(git) && git.pull_request is .Some(.Some(pr)) {
+                        s.readings.gallery.open_pull(pr.url, p, mut v)
+                    }
+                }
                 else { s.readings.draw_stats(of, online, inner, p, mut v) }
             }
         }

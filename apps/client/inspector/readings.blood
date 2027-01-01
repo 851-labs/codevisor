@@ -41,6 +41,7 @@ fn Reading.finish<T: std.Storable>(mut r: Reading<T>, id: core.RequestId, move r
     }
 }
 struct Readings {
+    gallery: Gallery = Gallery {}
     activity: Activity = Activity {}
     limits: Reading<api.HarnessUsageLimits> = .Needed
     context: Reading<Option<api.SessionContext>> = .Needed
@@ -50,6 +51,7 @@ struct Readings {
 }
 fn Readings.refresh(mut r: Readings) {
     r.activity.refresh()
+    r.gallery.refresh()
     r.limits.refresh()
     r.context.refresh()
     r.git.refresh()
@@ -65,6 +67,9 @@ fn Readings.receive(mut r: Readings, move event: client.inspections.Event) {
         .Mirrors(result) => r.activity.mirrors.finish(event.id, move result)
         .Changed(result) => r.activity.changed(event.id, move result)
         .Output(result) => r.activity.detail.finish(event.id, move result)
+        .Media(result) => r.gallery.media_reply(event.id, move result)
+        .Photos(result) => r.gallery.photos_reply(event.id, move result)
+        .Links(result) => r.gallery.links_reply(event.id, move result)
         .Limits(result) => r.limits.finish(event.id, move result)
         .Context(result) => r.context.finish(event.id, move result)
         .Git(result) => r.git.finish(event.id, move result)
@@ -76,11 +81,12 @@ fn Reading.busy<T>(r: Reading<T>) -> bool { r is .Loading(_) | .Refreshing(_, _)
 fn Readings.resample(mut r: Readings, id: core.RequestId) {
     if r.stats is .Ready(previous, _) && previous == id { r.stats.refresh() }
 }
-pub enum Query { Git, Size, Stats, Limits, Context }
+pub enum Query { Git, Size, Stats, Limits, Context, Media, Links }
 pub fn State.measure(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
     needs { client.inspections.Inspections } {
     let out: Vec<Msg> = []
     let r = s.readings
+    r.gallery.ask(s.section, space, mut out)
     if s.section is .Harness && s.focus is .Chat(chat) {
         if r.limits is .Needed | .Due(_) {
             let id = client.inspections.Inspections.ask(space.machine, .Limits(chat.text.clone()))

@@ -145,3 +145,6 @@ pub fn State.advance_movie(mut s: State, mut output: playback.Output, mut sh: ui
     if changed { w.invalidate() }
     busy
 }
+
+pub fn Msg.gallery_media() -> Msg { .Inspector(.Show(.Media)) }
+pub fn Msg.gallery_links() -> Msg { .Inspector(.Show(.Links)) }

@@ -341,3 +341,24 @@ pub layer Notifications: client.notifications.Desktop {
         events.with { mut queue => std.mem.replace(mut queue, []) }
     }
 }
+
+fn inspector_media() -> api.WorkspaceMediaPage {
+    api.WorkspaceMediaPage {
+        media: [
+            api.WorkspaceMediaItem {
+                session_id: "chat", item_id: "icon", created_at: "", source: .Message
+                attachment: api.AttachmentRef {
+                    file_id: "app", name: "Icon.png", mime_type: "image/png", size_bytes: 4096, kind: .Image
+                }
+            }
+            api.WorkspaceMediaItem {
+                session_id: "chat", item_id: "movie", created_at: "", source: .Tool
+                duration_seconds: .Some(16)
+                attachment: api.AttachmentRef {
+                    file_id: "movie", name: "Northern.mp4", mime_type: "video/mp4"
+                    size_bytes: 311688, kind: .File
+                }
+            }
+        ]
+    }
+}

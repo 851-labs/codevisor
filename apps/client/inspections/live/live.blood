@@ -17,6 +17,15 @@ impl client.calls.Question<client.inspections.Event> for Question {
             })
             .Output(task) => api.Request.new(.Get, "${task_path(task)}/output")
             .Change(action) => change(action)
+            .Media(id, cursor) => api.get_workspace_media(id, api.GetWorkspaceMediaQuery {
+                limit: .Some(60), before: cursor.clone()
+            })
+            .Photos(id, cursor) => api.get_workspace_photos(id, api.GetWorkspacePhotosQuery {
+                limit: .Some(60), before: cursor.clone()
+            })
+            .Links(id, cursor) => api.get_workspace_links(id, api.GetWorkspaceLinksQuery {
+                limit: .Some(100), before: cursor.clone()
+            })
             .Stats => api.get_machine_stats()
         }
     }
@@ -33,6 +42,9 @@ impl client.calls.Question<client.inspections.Event> for Question {
             .Children(_) => .Children(reply.read())
             .Output(_) => .Output(reply.read())
             .Change(_) => .Changed(reply.done())
+            .Links(_, _) => .Links(reply.read())
+            .Media(_, _) => .Media(reply.read())
+            .Photos(_, _) => .Photos(reply.read())
             .Stats => .Stats(reply.read())
         }
         client.inspections.Event { id, answer: move answer }
