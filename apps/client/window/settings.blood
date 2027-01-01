@@ -85,6 +85,9 @@ fn State.choose(mut s: State, setting: client.preferences.Setting, move value: c
 /// What follows from a setting in this window.
 priv fn State.apply_preference(mut s: State, setting: client.preferences.Setting) {
     match setting {
+        .InspectorPresented => s.panes.restore_inspector(s.chosen.preferences.is_on(setting))
+        .InspectorTab => s.inspector.restore_tab(s.chosen.preferences.text(setting))
+        .InspectorCollapsed => s.inspector.restore_collapsed(s.chosen.preferences.text(setting))
         .Appearance => s.appearance = kit.appearance_from_id(s.chosen.preferences.text(.Appearance))
         .Shortcuts => {
             // A line for a command that this version doesn't have stays in the store until the keys change.
@@ -96,7 +99,9 @@ priv fn State.apply_preference(mut s: State, setting: client.preferences.Setting
         | .DeveloperMode | .Feed | .IosDistribution | .SentryEvents | .Voice => {}
     }
 }
-priv const APPLIED_HERE: [client.preferences.Setting; 2] = [.Appearance, .Shortcuts]
+priv const APPLIED_HERE: [client.preferences.Setting; 5] = [
+    .Appearance, .Shortcuts, .InspectorPresented, .InspectorTab, .InspectorCollapsed
+]
 fn State.refresh_settings(mut s: State, now: u64) {
     let .Some(settings) = std.mem.take(mut s.settings) else { return }
     settings.refresh(s.known_to_settings(), now)
@@ -134,10 +139,10 @@ fn State.learn(mut s: State, move what: Learned, now: u64) {
             s.chosen.device.on(move u)
         }
         .Preference(u) => {
-            let before = [s.chosen.preferences.text(one) for one in APPLIED_HERE]
+            let before = [s.chosen.preferences.value(one) for one in APPLIED_HERE]
             s.chosen.preferences.on(move u)
             for i in 0..before.len() {
-                if s.chosen.preferences.text(APPLIED_HERE[i]) != before[i] { s.apply_preference(APPLIED_HERE[i]) }
+                if s.chosen.preferences.value(APPLIED_HERE[i]) != before[i] { s.apply_preference(APPLIED_HERE[i]) }
             }
         }
     }

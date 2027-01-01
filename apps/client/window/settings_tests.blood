@@ -147,3 +147,21 @@ test "plugin credentials never reach the client.sqlite settings store" {
         for _ in 0..5 { for m in move d.page.state.learned() { d.send_msg(m) } }
     }
 }
+
+test "loading, choosing and rejecting inspector preferences use the same pane and card state" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }))
+    d.send_msg(.Learned(.Preference(.Loaded([
+        (.InspectorPresented, .On(false)), (.InspectorTab, .Text("photos"))
+        (.InspectorCollapsed, .Text(r#"["Tasks"]"#))
+    ]))))
+    assert d.page.state.panes.placement(.Inspector) is .Hidden
+    assert d.page.state.inspector.tab() == "photos"
+    assert d.page.state.inspector.collapsed() == r#"["Tasks"]"#
+    d.send_msg(.Run("inspector"))
+    assert d.page.state.panes.placement(.Inspector) is .Beside
+    let save = d.page.state.chosen.preferences.save_of(.InspectorPresented)
+    let .Saving { id, .. } = save else { return assert false }
+    d.send_msg(.Learned(.Preference(.Failed(id, "Disk full"))))
+    assert d.page.state.panes.placement(.Inspector) is .Hidden
+}
