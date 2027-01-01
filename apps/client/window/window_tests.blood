@@ -301,7 +301,7 @@ test "bots keep their selection and leave Code's tabs in place" {
         for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
     }
     rest(mut d)
-    assert d.shows("Choose a bot")
+    assert d.shows("Pixel") && !d.shows("VPS") && !d.shows("Unread")
     assert d.shows("Pixel, Working…")
     assert d.shows("Orbit, Needs your answer")
     assert d.shows("Scout, Unread All checks passed.")
@@ -355,7 +355,7 @@ priv fn edit_scenario() needs { News } {
     d.click("Archive Bot")
     deliver_bots(mut d)
     assert !d.shows("Gem, No messages yet")
-    d.click("Archived")
+    d.click("Archived, 2")
     rest(mut d)
     d.click("Gem, No messages yet")
     d.click("Unarchive Bot")

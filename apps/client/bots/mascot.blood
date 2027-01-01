@@ -26,10 +26,17 @@ fn mascot<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, moving: bool) {
 priv fn Pose.face(a: Pose, mut c: ui.canvas.Ctx, b: api.BotMascot, ink: ui.Color) {
     let glasses = swatch(b.eyewear_color ?? "", ink)
     for x in [36.0f32, 64.0] {
+        let rim = b.eyewear == "specs" || b.eyewear == "monocle" && x > 50.0
+        if rim && a.scale < 0.65 {
+            let eye = x + a.glance * 0.5
+            a.line(mut c, eye, 58.0, eye, 62.0, 7.0, ink)
+            c.arc(a.at(x, 60.0), 12.5 * a.scale, 0.0, 6.283185, ui.canvas.StrokeStyle { width: 1.1, ink })
+            continue
+        }
         let eye = x + a.glance
         a.line(mut c, eye, 54.0, eye, 65.0, 10.0, ink)
         a.line(mut c, eye - 1.0, 54.0, eye, 54.0, 3.0, ui.Color.from_rgb(0xffffff, 1.0))
-        if b.eyewear == "specs" || b.eyewear == "monocle" && x > 50.0 {
+        if rim {
             c.arc(a.at(x, 60.0), 13.0 * a.scale, 0.0, 6.283185, ui.canvas.StrokeStyle { width: 3.0 * a.scale, ink })
         }
     }

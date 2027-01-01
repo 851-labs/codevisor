@@ -56,7 +56,8 @@ priv fn bot(name: str, color: str, hat: str, glasses: str) -> api.Bot {
 }
 
 priv fn choices() -> api.BotMascotOptions {
-    let colors = [api.BotMascotColorChoice { id: id.clone(), title: id.clone(), gradient: [] }
+    let colors = [api.BotMascotColorChoice {
+        id: id.clone(), title: if id == "sunny" { "Sunny" } else { id.clone() }, gradient: [] }
         for id in ["sunny", "mint", "lilac", "tomato", "lime", "ruby", "sky"]]
     let fabric = [api.BotMascotSwatch { id: id.clone(), title: id.clone(), hex: "" } for id in ["blue", "red", "green"]]
     api.BotMascotOptions {

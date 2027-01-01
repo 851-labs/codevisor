@@ -85,7 +85,10 @@ priv fn Form.picker(f: Form, field: Field, label: str, p: kit.Palette, mut v: ui
     }
     v.row(label, ui.Box { w: .Fixed(284.0), h: .Hug, align: .Center }) { mut v =>
         note(mut v, label, p)
+        v.decorative()
         v.rect("space", ui.Box { w: .Fill })
-        kit.pop_up_button(mut v, "pick", label, f.value(field), kit.PopUpButton { w: 180.0 }, p, .Editor(.Pick(field)))
+        let value = f.value(field)
+        let shown = if value == "auto" { "Automatic" } else { value.clone() }
+        kit.pop_up_button(mut v, "pick", label, shown, kit.PopUpButton { w: 180.0 }, p, .Editor(.Pick(field)))
     }
 }

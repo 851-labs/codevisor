@@ -30,3 +30,31 @@ test "a late error cannot replace a newer save and a refusal keeps the edited na
     assert s.editor is .Failed(f, why) && f.name == "Reed" && why == "Name taken"
     assert palette("future") == palette("sunny")
 }
+
+test "restore keeps the last bot from an offline machine and omits other empty machines" {
+    let known = client.workspaces.Snapshot {
+        machines: [
+            client.workspaces.Machine {
+                id: client.workspaces.MachineId { text: "a" }, name: "Studio", kind: .Desktop
+                reach: .Offline { reason: "Disconnected" }
+            }
+            client.workspaces.Machine {
+                id: client.workspaces.MachineId { text: "b" }, name: "Laptop", kind: .Laptop
+                reach: .Offline { reason: "Disconnected" }
+            }
+        ]
+    }
+    let saved = [api.Bot {
+        id: id.clone(), name: id.clone(), session_id: id.clone(), server_id: "a", workspace_id: "", project_id: ""
+        root_path: "", symbol_name: "", harness_id: "", projects: [], created_at: "", is_archived: false
+        mascot: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
+    } for id in ["Ink", "Reed"]]
+    let s = State.new()
+    s.restore(client.workspaces.BotLists {
+        layout: client.workspaces.BotLayout { selected: .Some("bot:a:Reed") }
+        directories: [client.workspaces.BotDirectory { machine: "a", records: saved }]
+    }, known)
+    s.show(known, 0)
+    assert s.list.selected() is .Some(key) && key == "bot:a:Reed"
+    assert [r.title.clone() for r in s.list.items()] == ["Studio · Offline", "Ink", "Reed"]
+}
