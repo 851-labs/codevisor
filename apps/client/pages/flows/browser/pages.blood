@@ -16,7 +16,14 @@ pub fn State.browser_turn(
             if !(leaf.content is .Browser(_)) { continue }
             let .Browser(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
             let icon = part.icon
-            if part.turn(mut window, shown && selected == i, machine, replies) {
+            let outside: Option<ui.Id> = .None
+            for card in s.cards {
+                if card.tab == opener && card.pane == leaf.pane && card.frame is .Window(key, _) {
+                    outside = .Some(key)
+                }
+            }
+            let visible = outside.is_some() || shown && selected == i
+            if part.turn(mut window, visible, machine, replies, outside) {
                 for link in move part.take_links() { links.push((opener.clone(), move link)) }
                 if part.completed_visit() is .Some(visit) {
                     leaf.visited(visit.title, visit.address, mut s.edits)

@@ -5,7 +5,16 @@ namespace webview
 @derive(Eq, Show) pub enum Navigation { Visit(str), Back, Forward, Reload, IgnoreCache, Stop }
 @derive(Copy, Eq, Show) pub enum Zoom { In, Out, Reset }
 @derive(Copy, Eq, Show) pub enum Step { Start, Forward, Backward }
-@derive(Eq, Show) pub enum Command { Find(str, Step), EndFind, Zoom(Zoom), Answer(Reply), File(u64, FileAction) }
+@derive(Eq, Show) pub enum Command {
+    DevTools, Resize(Metrics), Check(Check), Freeze, Thaw
+    Find(str, Step), EndFind, Zoom(Zoom), Answer(Reply), File(u64, FileAction)
+}
+@derive(Eq, Show, std.Json) pub struct Check { pub id: u64, pub expression: str }
+@derive(Eq, Show, std.Json) pub struct Metrics {
+    pub id: u64, pub width: u64, pub height: u64, pub ratio: f64, pub mobile: bool, pub touch: bool
+}
+@derive(std.Json) pub struct ResizeResult { pub id: u64, pub ok: bool }
+@derive(std.Json) pub struct Activity { pub id: u64, pub safe: bool }
 @derive(Copy, Eq, Show) pub enum FileAction { Cancel, Open, Reveal, Clear }
 @derive(std.Json) pub struct Download {
     pub id: u64, pub name: str, pub state: u64, pub received: u64, pub total: u64
@@ -24,6 +33,7 @@ pub struct Event { pub page: Page, pub generation: u64, pub change: Change }
 pub enum Change {
     Started(str), Address(str), Title(str), Icon(Icon), History(History)
     Download(Download), Question(Question), Dismissed(u64), Link(Link), Matches(u64), Index(u64), Percent(u64)
+    Resized(ResizeResult), Pressure, Activity(Activity)
     Changed, Painted, CaptureFailed, Finished, Failed(i32), Closed
 }
 
@@ -39,22 +49,28 @@ pub service Pages {
     fn icon(host: u64, icon: Icon, old: ui.ImageId) -> ui.ImageId
     fn release(host: u64, image: ui.ImageId)
     fn focus(page: Page)
+    fn transfer(page: Page, from: u64, to: u64) -> bool
     fn close(host: u64, page: Page)
     fn take(page: Page, generation: u64, address: str) -> Vec<Event>
 }
 
 enum Runtime { Cold, Running, Unavailable, Stopped }
 pub struct Window {
+    pub now: u64 = 0
+    pub wait: u64 = 0
     priv runtime: Runtime = .Cold
     priv serial: u32 = 1024
     priv current: Vec<Page> = []
     priv icons: Vec<(Page, ui.ImageId)> = []
-    priv pictures: Vec<(Page, ui.ImageId)> = []
+    priv windows: Vec<(ui.Id, u64)> = []
+    priv parents: Vec<(Page, u64)> = []
+    priv pictures: Vec<(Page, ui.ImageId, u64)> = []
     priv previous: Vec<Page> = []
     priv host: u64 = 0
 }
 pub fn Window.new() -> Window { Window {} }
 pub fn Window.begin(mut w: Window, host: u64) {
+    w.wait = 0
     w.host = host
     w.previous = std.mem.take(mut w.current)
 }
@@ -64,15 +80,17 @@ pub fn Window.open(mut w: Window, address: str, proxy: str = "") -> Option<Page>
     w.serial += 1
     let page = Page { slot: w.serial }
     if !Pages.open(w.host, page, address, proxy) { return .None }
+    w.parents.push((page, w.host))
     .Some(page)
 }
 pub fn Window.keep(mut w: Window, page: Page) { w.current.push(page) }
 pub fn Window.picture(mut w: Window, page: Page) -> Option<Picture> needs { Pages } {
     let index = w.pictures.find_index({ p => p.0 == page })
     let old = if index is .Some(i) { w.pictures[i].1 } else { ui.ImageId.none() }
-    let picture = Pages.picture(w.host, page, old) ?? return .None
+    let host = w.parent(page)
+    let picture = Pages.picture(host, page, old) ?? return .None
     if index is .Some(i) { w.pictures[i].1 = picture.image }
-    else { w.pictures.push((page, picture.image)) }
+    else { w.pictures.push((page, picture.image, host)) }
     .Some(picture)
 }
 
@@ -89,15 +107,16 @@ pub fn Window.icon(mut w: Window, page: Page, icon: Icon) -> ui.ImageId needs { 
 pub fn Window.finish(mut w: Window) needs { Pages } {
     for pair in w.icons { if !w.current.contains(pair.0) { Pages.release(w.host, pair.1) } }
     w.icons.retain { pair => w.current.contains(pair.0) }
-    for pair in w.pictures { if !w.current.contains(pair.0) { Pages.release(w.host, pair.1) } }
+    for pair in w.pictures { if !w.current.contains(pair.0) { Pages.release(pair.2, pair.1) } }
     w.pictures.retain { pair => w.current.contains(pair.0) }
-    for page in w.previous { if !w.current.contains(page) { Pages.close(w.host, page) } }
+    for page in w.previous { if !w.current.contains(page) { Pages.close(w.parent(page), page) } }
+    w.parents.retain { pair => w.current.contains(pair.0) }
 }
 pub fn Window.stop(mut w: Window) needs { Pages } {
     if w.runtime is .Running {
         for pair in w.icons { Pages.release(w.host, pair.1) }
-        for pair in w.pictures { Pages.release(w.host, pair.1) }
-        for page in w.current { Pages.close(w.host, page) }
+        for pair in w.pictures { Pages.release(pair.2, pair.1) }
+        for page in w.current { Pages.close(w.parent(page), page) }
         Pages.stop()
     }
     w.runtime = .Stopped

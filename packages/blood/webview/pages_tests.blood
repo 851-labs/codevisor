@@ -11,6 +11,7 @@ priv layer Mock: Pages, Recorder {
         calls.with { mut s => s.opened.push(page) }
         true
     }
+    fn transfer(page: Page, from: u64, to: u64) -> bool { true }
     fn close(host: u64, page: Page) { calls.with { mut s => s.closed.push(page) } }
     fn focus(page: Page) {}
     fn navigate(page: Page, action: Navigation) {}
@@ -53,5 +54,20 @@ test "a window starts once, keeps moved pages and closes only removed pages" {
         w.stop()
         assert Recorder.read().starts == 1 && Recorder.read().stops == 1
         assert w.open("https://example.org/").is_none()
+    }
+}
+
+test "moving a page waits for the second host and returns without reopening the browser" {
+    provide { Mock } {
+        let w = Window.new()
+        w.begin(1)
+        let page = w.open("https://example.org/") ?? return assert false
+        let key = ui.key("outside")
+        assert !w.place(page, .Some(key))
+        w.remember(key, 2)
+        assert w.place(page, .Some(key)) && w.parent(page) == 2
+        assert !w.place(page, .Some(key))
+        assert w.place(page, .None) && w.parent(page) == 1
+        assert Recorder.read().opened == [page] && Recorder.read().closed.is_empty()
     }
 }

@@ -23,7 +23,10 @@ fn State.clean_cards(mut s: State) {
     let cards = std.mem.take(mut s.cards)
     for c in move cards {
         let i = s.index_of(c.tab) ?? continue
-        if s.tabs[i].panes.tree.is_hidden(c.pane) { s.cards.push(move c) }
+        let tab = s.tabs[i]
+        let outside = c.frame is .Window(_, _) && tab.leaves.len() == 1
+            && tab.leaves[0].pane == c.pane && tab.leaves[0].content is .Browser(_)
+        if outside || tab.panes.tree.is_hidden(c.pane) { s.cards.push(move c) }
     }
 }
 
@@ -35,7 +38,9 @@ fn State.card(
     if a is .Float | .Window {
         if s.tabs[i].leaves.any({ l => l.pane == pane && l.is_main(s.main_chat) }) { return }
         let tree = s.tabs[i].panes.tree
-        if at is .Some(_) || tree.docked_count() <= 1 || !tree.panes().contains(pane) { return }
+        if at is .Some(_) || !tree.panes().contains(pane) { return }
+        let browser = a is .Window && s.tabs[i].leaves.len() == 1 && s.tabs[i].leaves[0].content is .Browser(_)
+        if tree.docked_count() <= 1 && !browser { return }
         let size = s.tabs[i].panes.dimensions()
         if size.w > 0.0 && (size.w < 304.0 || size.h < 204.0) { return }
         let level = 0u64

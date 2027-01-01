@@ -1,0 +1,74 @@
+namespace client.browser
+
+@derive(Copy) enum Purpose { Freeze, Release }
+priv const HIDDEN_MS: u64 = 300000
+
+// Ask the page about activity without returning any form content to the client.
+priv const QUIET: str = "![...document.querySelectorAll('audio,video')].some(e => !e.paused && !e.ended)"
+
+priv fn activity_check(id: u64, purpose: Purpose) -> webview.Command {
+    let expression = QUIET.clone()
+    if purpose is .Release {
+        expression.push(" && ![...document.querySelectorAll('input,textarea,select,[contenteditable]')].some(e => {")
+        expression.push("if(e.isContentEditable)return e.textContent.trim().length > 0;")
+        expression.push("if(e.options)return [...e.options].some(o => o.selected !== o.defaultSelected);")
+        expression.push("if(e.type==='checkbox'||e.type==='radio')return e.checked !== e.defaultChecked;")
+        expression.push("return e.value !== e.defaultValue;})")
+    }
+    .Check(webview.Check { id, expression })
+}
+
+priv fn State.protected_page(s: State) -> bool {
+    s.question.is_some() || s.downloads.any({ d => d.progress is .Active(_, _) })
+}
+
+fn State.retention(mut s: State, page: webview.Page, visible: bool, mut window: webview.Window) -> bool {
+    if visible || s.protected_page() || s.next.is_some() {
+        if s.load is .Frozen(_) { s.commands.push(.Thaw) }
+        if s.load is .Hidden(_, _) | .Checking(_, _, _) | .Frozen(_) {
+            s.load = .Ready(page)
+            return true
+        }
+        return false
+    }
+    if s.load is .Ready(_) { s.load = .Hidden(page, window.now + HIDDEN_MS) }
+    let .Hidden(_, at) = s.load else { return false }
+    if at > window.now {
+        let delay = at - window.now
+        if window.wait == 0 || delay < window.wait { window.wait = delay }
+        return false
+    }
+    s.check_activity(page, .Freeze)
+    true
+}
+
+priv fn State.check_activity(mut s: State, page: webview.Page, purpose: Purpose) {
+    s.inspection += 1
+    s.load = .Checking(page, s.inspection, purpose)
+    s.commands.push(activity_check(s.inspection, purpose))
+}
+
+fn State.inspect_hidden(mut s: State, page: webview.Page) {
+    if s.protected_page() || !s.downloads.is_empty() || s.next.is_some() { return }
+    if s.load is .Frozen(_) { s.commands.push(.Thaw) }
+    if s.load is .Ready(_) | .Hidden(_, _) | .Frozen(_) { s.check_activity(page, .Release) }
+}
+
+fn State.checked(mut s: State, page: webview.Page, a: webview.Activity) {
+    let .Checking(_, id, purpose) = s.load else { return }
+    if a.id != id { return }
+    if !a.safe || s.protected_page() || s.next.is_some() {
+        s.load = .Ready(page)
+        return
+    }
+    if purpose is .Freeze {
+        s.load = .Frozen(page)
+        s.commands.push(.Freeze)
+    } else {
+        // Leaving the slot out of the next frame releases both the browser and its images.
+        let address = s.address.clone()
+        let title = s.title.clone()
+        s = State.new(address)
+        s.title = move title
+    }
+}

@@ -4,6 +4,12 @@ namespace client.pages
 /// The page, in the open container of this size.
 pub fn State.draw(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let tab = s.tabs[s.selected]
+    if tab.leaves.len() == 1 && s.window_of(tab.id.text, tab.leaves[0].pane).is_some() {
+        let state = kit.EmptyState { title: "Open in Another Window", action: "Return to Workspace" }
+        let back = Msg.Card(tab.id.text.clone(), tab.leaves[0].pane, .Return)
+        kit.empty_state(mut v, "outside", state, p, .Some(move back), .None)
+        return
+    }
     let several = tab.panes.tree.docked_count() > 1
     let look = kit.dock.DockStyle { w: size.w, h: size.h, has_focus_ring: false }
     v.scope(tab.id.text, { (move m: Msg) -> Msg => m }) { mut v =>
@@ -52,6 +58,7 @@ pub fn State.draw_dragged(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let t = s.tabs[s.selected]
     let leaf = t.leaves[t.focused_leaf()]
     let pane = leaf.pane
+    if s.window_of(t.id.text, pane).is_some() { return }
     v.scope("tips", { (move m: client.contents.Msg) -> Msg => .Content {
         tab: t.id.text.clone(), pane, msg: move m
     } }) { mut v => leaf.content.draw_tips(p, mut v) }
@@ -93,6 +100,7 @@ fn Tab.draw_header(
 pub fn State.pane_bar(s: State, width: f32) -> client.workspaces.PaneBar {
     let t = s.tabs[s.selected]
     if width < 680.0 || t.leaves.len() != 1 || t.panes.tree.docked_count() != 1 { return .Pane }
+    if s.window_of(t.id.text, t.leaves[0].pane).is_some() { return .Pane }
     if t.leaves[0].content is .Browser(_) { return .Window(0.0) }
     if t.leaves[0].content is .Editor(_) { return .Window(width - 240.0) }
     if t.leaves[0].content is .Review(_) { .Window(100.0) } else { .Pane }

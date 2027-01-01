@@ -12,3 +12,4 @@ uint64_t web_pixels(uint32_t slot, uint8_t *out, size_t capacity, uint32_t *widt
     return 0;
 }
 int32_t web_attach(uint64_t host, uint32_t slot, uint64_t view) { return 0; }
+int32_t web_transfer(uint32_t slot, uint64_t from, uint64_t to) { return 0; }

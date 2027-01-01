@@ -2,6 +2,7 @@ namespace webview
 
 pub extern service Native {
     fn attach(host: u64, slot: u32, view: u64) -> i32 = "web_attach"
+    fn transfer(slot: u32, from: u64, to: u64) -> i32 = "web_transfer"
     fn prepare() = "web_prepare"
     fn start() -> i32 = "web_start"
     fn open(slot: u32, address: [u8], proxy: [u8]) -> u64 = "web_open"
@@ -13,6 +14,9 @@ pub extern service Native {
 }
 
 @derive(std.Json) struct Update {
+    resize: Option<ResizeResult> = .None
+    pressure: Option<bool> = .None
+    activity: Option<Activity> = .None
     downloads: Option<Vec<Download>> = .None
     dialog: Option<Question> = .None
     dismissed: Option<u64> = .None
@@ -51,6 +55,7 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
         if !attached { Native.action(page.slot, 7, "") }
         attached
     }
+    fn transfer(page: Page, from: u64, to: u64) -> bool { Native.transfer(page.slot, from, to) == 1 }
     fn close(host: u64, page: Page) {
         Native.action(page.slot, 7, "")
         let _ = Native.attach(host, page.slot, 0)
@@ -83,6 +88,11 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
     }
     fn command(page: Page, command: Command) {
         match command {
+            .Resize(size) => Native.action(page.slot, 26, std.json.encode(size))
+            .DevTools => Native.action(page.slot, 22, "")
+            .Check(check) => Native.action(page.slot, 23, std.json.encode(check))
+            .Freeze => Native.action(page.slot, 24, "")
+            .Thaw => Native.action(page.slot, 25, "")
             .File(id, operation) => {
                 let action: i32 = match operation { .Cancel => 18, .Open => 19, .Reveal => 20, .Clear => 21 }
                 Native.action(page.slot, action, "$id")
@@ -135,6 +145,13 @@ pub layer Live: Pages needs { Native, ui.WindowHost } {
         }
         if update.back is .Some(back) {
             events.push(Event { page, generation: current, change: .History(history(back, update.forward ?? 0)) })
+        }
+        if update.resize is .Some(r) {
+            events.push(Event { page, generation: current, change: .Resized(r.clone()) })
+        }
+        if update.pressure == .Some(true) { events.push(Event { page, generation: current, change: .Pressure }) }
+        if update.activity is .Some(a) {
+            events.push(Event { page, generation: current, change: .Activity(a.clone()) })
         }
         if update.downloads is .Some(rows) {
             for row in rows { events.push(Event { page, generation: current, change: .Download(row.clone()) }) }

@@ -61,3 +61,25 @@ test "only a separate simulator window remains visible when leaving the workspac
     s.take_simulators(false, mut hidden)
     assert hidden.len() == 1 && !hidden[0].visible
 }
+
+test "a single browser can be detached and returned without a second split" {
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "example" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }
+        tabs: [client.workspaces.Tab {
+            id: client.workspaces.TabId { text: "a" }, title: "Browser"
+            content: .Browser { address: "https://example.org/" }
+        }]
+    }
+    let s = State.new(w)
+    let c = ui.Cmds.new<Msg>()
+    let pane = s.tabs[0].panes.focused()
+    let _ = s.on(.Card("a", pane, .Window), mut c)
+    assert s.windows().len() == 1
+    let key = s.windows()[0].key
+    let saved = s.device_layout() ?? return assert false
+    let back = State.from_layout(w, saved)
+    assert back.window_of("a", pane) == .Some(key)
+    let _ = back.on(.ReturnWindow(key), mut c)
+    assert back.windows().is_empty() && back.tabs[0].leaves[0].content is .Browser(_)
+}

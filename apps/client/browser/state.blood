@@ -5,12 +5,13 @@ namespace client.browser
     Loading(webview.Page), WaitingForPaint(webview.Page)
     Painting(webview.Page), Ready(webview.Page), Failed(webview.Page, i32)
     Diagnosing(webview.Page, i32, core.RequestId), Closed
+    Hidden(webview.Page, u64), Checking(webview.Page, u64, Purpose), Frozen(webview.Page)
 }
 fn Load.page(l: Load) -> Option<webview.Page> {
     match l {
         .Unopened | .Sample | .Connecting(_) | .Unavailable(_) | .Closed => .None
         .Starting(p) | .Loading(p) | .WaitingForPaint(p) | .Painting(p) | .Ready(p) | .Failed(p, _)
-        | .Diagnosing(p, _, _) => .Some(p)
+        | .Hidden(p, _) | .Checking(p, _, _) | .Frozen(p) | .Diagnosing(p, _, _) => .Some(p)
     }
 }
 enum Field { Current, Editing(str), Invalid(str, str) }
@@ -33,11 +34,13 @@ pub struct State {
     priv find: Find = .Closed
     priv query: kit.FindState = kit.FindState.new()
     priv field: Field = .Current
+    priv device: Device = Device {}
+    priv inspection: u64 = 0
     priv generation: u64 = 0
     priv snapshot: kit.web.Snapshot = .Waiting
 }
 pub enum Msg {
-    Downloads, File(u64, webview.FileAction)
+    Devices, Size(SizeMsg), DevTools, Downloads, File(u64, webview.FileAction)
     Answer(u64, str), Reply(u64, kit.DialogMsg)
     ShowFind(ui.Id), Find(kit.FindMsg), Zoom(webview.Zoom)
     Anchor(ui.Id), Highlight(bool), Choose(str)
@@ -58,7 +61,7 @@ pub fn State.enqueue(mut s: State, move action: webview.Navigation) {
 
 pub fn State.turn(
     mut s: State, mut window: webview.Window, visible: bool
-    machine: client.workspaces.MachineId, replies: Vec<client.web.Reply>
+    machine: client.workspaces.MachineId, replies: Vec<client.web.Reply>, outside: Option<ui.Id>
 ) -> bool needs { webview.Pages, client.web.Routes } {
     let changed = false
     if s.load is .Closed { return false }
@@ -94,6 +97,12 @@ pub fn State.turn(
         return true
     }
     let .Some(page) = s.load.page() else { return changed }
+    if window.place(page, outside) {
+        s.snapshot = .Waiting
+        if s.load is .Ready(_) | .Hidden(_, _) { webview.Pages.capture(page) }
+        changed = true
+    }
+    if s.retention(page, visible, mut window) { changed = true }
     if s.load is .Diagnosing(_, code, id) {
         for reply in replies {
             if reply.id != id { continue }
@@ -121,7 +130,7 @@ pub fn State.turn(
             s.icon = window.icon(page, icon)
         }
         if event.change is .Finished && s.load is .Loading(_) | .Painting(_) { webview.Pages.capture(page) }
-        if event.change is .Changed | .Percent(_) | .Index(_) && visible && s.load is .Ready(_) {
+        if event.change is .Changed | .Resized(_) | .Percent(_) | .Index(_) && visible && s.load is .Ready(_) {
             webview.Pages.capture(page)
         }
         if event.change is .Painted {
@@ -134,6 +143,7 @@ pub fn State.turn(
                 image: picture.image, size: picture.size, background: picture.background
             }
         }
+        if event.change is .Pressure && !visible { s.inspect_hidden(page) }
         let diagnose = event.change is .Failed(-111) | .Failed(-324) | .Failed(-379)
         s.receive(move event)
         if diagnose && s.load is .Failed(_, code) && authority(s.address) is .Some(host) {
@@ -156,6 +166,12 @@ fn State.text(s: State) -> view str from { s } {
 
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<webview.Navigation> {
     match m {
+        .Devices => if s.device.status is .Normal { s.device.status = .Applied } else {
+            if move s.device.change(.Reset, mut cmds) is .Some(command) { s.commands.push(move command) }
+            s.device.status = .Normal
+        }
+        .Size(size) => if move s.device.change(size, mut cmds) is .Some(command) { s.commands.push(move command) }
+        .DevTools => s.commands.push(.DevTools)
         .Downloads => s.download_menu(mut cmds)
         .File(id, action) => s.file(id, action)
         .Reply(id, m) => s.reply(id, m, mut cmds)
@@ -236,7 +252,9 @@ fn State.receive(mut s: State, move e: webview.Event) {
             let total = if old is .Matches { count, .. } { count } else { 0 }
             s.find = .Open(.Matches { index: n, count: total })
         }
-        .Icon(_) | .Changed => {}
+        .Icon(_) | .Changed | .Pressure => {}
+        .Resized(r) => if !(s.device.status is .Normal) { s.device.answer(r) }
+        .Activity(a) => s.checked(e.page, a)
         .CaptureFailed => if s.load is .WaitingForPaint(_) { s.load = .Failed(e.page, -2) }
         .History(history) => s.history = history
         .Painted => {

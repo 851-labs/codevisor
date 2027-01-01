@@ -255,8 +255,17 @@ priv fn App.run_turn(
         webview.Pages, web.Routes, ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
         std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
-    if a.window.listens(id) { let _ = a.hear_without_main(sh.host_handle(), mut w) }
-    if id is .Pane(_) | .Call { return (true, 0) }
+    if id is .Pane(key) { a.browser.remember(key, sh.host_handle()) }
+    if a.window.listens(id) {
+        let _ = a.hear_without_main(sh.host_handle(), mut w)
+        a.browser.now = worker.now_ms()
+        if a.window.browser_turn(mut a.browser, sh.host_handle()) {
+            w.invalidate()
+            ui.app.send_alone(mut w, mut a, .BrowserChanged, on)
+        }
+    }
+    if id is .Pane(_) { return (true, a.browser.wait) }
+    if id is .Call { return (true, 0) }
     desktops.Desktops.keep_windows(a.window.vnc_windows())
     if id is .Viewer(n) {
         if a.window.vnc_viewer(n) { a.transfer_screen(.Window(n), mut sh, mut w, t) }
@@ -272,13 +281,14 @@ priv fn App.run_turn(
     for m in move first { a.send(id, mut w, move m) }
     for m in move a.window.take_later(id) { a.send(id, mut w, move m) }
     a.window.remember_bots()
+    let now_ms = worker.now_ms()
+    a.browser.now = now_ms
     if a.window.browser_turn(mut a.browser, sh.host_handle()) { w.invalidate(); a.send(id, mut w, .BrowserChanged) }
     let devices = a.update_simulator(mut sh, mut w)
     if a.window.screen_window() is .Main { a.update_screen(mut sh, mut w, t) }
     // A regular Mac window always passes the panel focus check, even behind another app. The app is as active with its
     // settings in front.
     let active = if std.os.target_os() == MAC_OS { a.activation is .Active(_) } else { sh.panel_has_key_focus() }
-    let now_ms = worker.now_ms()
     let news = a.take_news(sh.host_handle(), active, now_ms)
     let sent = news.any({ m => m.starts_terminal_request() })
     for m in move news {
@@ -311,6 +321,7 @@ priv fn App.run_turn(
     if a.window.tools.pictures.is_on && !a.next_picture(sh, mut w) { a.window.tools.end_run(sh.host_handle()) }
     let busy = a.window.advance_movie(mut a.output, mut sh, mut w)
     let (keep, wait) = a.run_tools(id, sh, mut w, t)
+    if a.browser.wait > 0 && (wait == 0 || a.browser.wait < wait) { wait = a.browser.wait }
     let poll = a.window.inspector_wait(now_ms)
     if poll > 0 && (wait == 0 || poll < wait) { wait = poll }
     if devices > 0 && (wait == 0 || devices < wait) { wait = devices }
