@@ -93,3 +93,15 @@ test "only bot finishes include a preview" {
     assert Kind.Finished.content("Build", .Some(bot.clone())) == Content { title: "Build", body: "Ready\n📎 a.txt, b.txt" }
     assert Kind.ActionRequired.content("Build", .Some(bot)) == Content { title: "Action required", body: "Build" }
 }
+
+test "opening a transcript suppresses alerts but waits for its text before acknowledging the sequence" {
+    let c = Coordinator.new()
+    let child = chat("one")
+    let _ = c.change(child, .Snapshot, Attention {}, .Followers)
+    c.follow(1, .Some(child.clone()))
+    c.opening(1, child)
+    assert c.change(child, .Live, Attention { unread: 1, latest: 7 }, .Followers) == .None
+    assert !c.watching(child)
+    assert c.focus(1, child) == .ReadThrough(7)
+    assert c.watching(child)
+}

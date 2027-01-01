@@ -66,6 +66,15 @@ test "alerts follow the open transcript and a parent alert returns to the worksp
     }
     d.send_msg(.Inspector(client.inspector.Msg.read(child.machine, child.chat, "Review")))
     assert d.page.state.attention_chat() == .Some(child.clone())
+    assert d.page.state.chats_in_front().is_empty()
+    let loaded = client.chats.ChatEvent {
+        chat: child.chat.clone(), changes: [.Whole(client.samples.sample_chat(child.chat.text))]
+    }
+    let event = d.page.state.inspector.history_event(loaded) ?? return assert false
+    d.send_msg(.Inspector(move event))
+    assert d.page.state.chats_in_front() == [client.workspaces.ChatPlace {
+        machine: child.machine.clone(), chat: child.chat.clone()
+    }]
     d.send_msg(.OpenAlert(child.clone()))
     assert d.page.state.attention_chat() == .Some(child)
     d.send_msg(.OpenAlert(parent.clone()))

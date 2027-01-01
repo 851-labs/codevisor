@@ -1,7 +1,7 @@
 namespace client.notifications
 
 @derive(Eq) pub enum Effect { None, Clear, ReadThrough(i64), Announce(Kind) }
-@derive(Copy, Eq) enum Reading { Automatic, Held }
+@derive(Copy, Eq) enum Reading { Opening, Automatic, Held }
 enum Focus { Away, Here { owner: u64, target: Target, reading: Reading } }
 @derive(Copy) struct Entry { attention: Attention, audience: Audience }
 pub struct Coordinator {
@@ -20,8 +20,12 @@ pub fn Coordinator.follow(mut c: Coordinator, owner: u64, target: Option<Target>
 pub fn Coordinator.leave(mut c: Coordinator, owner: u64) {
     if c.focus is .Here { owner: current, .. } && current == owner { c.focus = .Away }
 }
+/// Keep the covered chat out of focus without acknowledging unseen text.
+pub fn Coordinator.opening(mut c: Coordinator, owner: u64, target: Target) {
+    c.focus = .Here { owner, target: target.clone(), reading: .Opening }
+}
 pub fn Coordinator.focus(mut c: Coordinator, owner: u64, target: Target) -> Effect {
-    let reading = if c.focus is .Here { target: t, .. } && t == target { c.reading() } else { Reading.Automatic }
+    let reading = if c.watching(target) { c.reading() } else { Reading.Automatic }
     c.focus = .Here { owner, target: target.clone(), reading }
     let a = c.known.lookup(target) ?? return .None
     if reading == .Held { return .None }
@@ -51,6 +55,7 @@ pub fn Coordinator.change(
     }
     let quiet = previous is .Some(before) && !before.quiet() && a.quiet()
     if c.focus is .Here { owner, target: t, reading } && t == target {
+        if reading == .Opening { return if quiet { .Clear } else { .None } }
         if origin == .MarkUnread {
             c.focus = .Here { owner, target: target.clone(), reading: .Held }
             return .None
@@ -79,7 +84,7 @@ pub fn Coordinator.hold(mut c: Coordinator, target: Target) {
     }
 }
 pub fn Coordinator.watching(c: Coordinator, target: Target) -> bool {
-    c.focus is .Here { target: t, .. } && t == target
+    c.focus is .Here { target: t, reading, .. } && t == target && reading != .Opening
 }
 /// An owned agent may have no tab when the user clicks its banner.
 pub fn Coordinator.owned(c: Coordinator, target: Target) -> bool {
