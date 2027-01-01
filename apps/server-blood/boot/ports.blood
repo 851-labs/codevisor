@@ -58,9 +58,12 @@ pub fn remember_port(data: str, port: u16, boot_id: str) needs { server.app.AppH
     if (try write_state(server.files.join(data, PORT_FILE), record)) is .Err(thrown) { std.sys.Stdio.eprintln("Could not record the listening port: ${thrown.message}") }
 }
 
-pub fn claim_port(host: str, candidates: Vec<Port>) -> server.http.Listener needs { std.sys.Net } fails { server.thrown.Thrown } {
+/// Windows lets two programs listen on one port if one of them wants every address and the other one just `127.0.0.1`. Who
+/// talks to this computer then reaches the second one, so a port counts as taken there as soon as anybody has it.
+pub fn claim_port(host: str, candidates: Vec<Port>) -> server.http.Listener needs { std.sys.Net, server.gauges.Machine } fails { server.thrown.Thrown } {
     for choice in candidates {
         let candidate = choice.number()
+        if candidate != 0 && server.gauges.Machine.has_listener(candidate.to_u32()) == 1 { continue }
         match move try server.http.open_listener(host, candidate) {
             .Ok(listener) => {
                 if is_ours(host, listener.port) { return listener }
