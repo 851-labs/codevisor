@@ -30,3 +30,11 @@ pub service Simulators {
     fn ask(machine: client.workspaces.MachineId, move request: Request) -> core.RequestId
     fn take_events() -> Vec<Event>
 }
+
+pub enum Update { Picture(rfb.Bitmap), Geometry(DeviceState), Failed(str) }
+pub service Video {
+    fn open(target: Target)
+    fn close()
+    fn send(input: Input)
+    fn updates() -> Vec<Update>
+}

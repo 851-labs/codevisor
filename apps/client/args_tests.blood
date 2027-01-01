@@ -32,3 +32,12 @@ namespace client
         assert (try App.from_args(["--desktop", "--native", "--display", "computer-use:demo"])) is .Err(_)
     }
 }
+
+@tag("live") test "the simulator opens the manager in a dedicated window" {
+    provide { std.sys.Host } {
+        let a = App.from_args(["--samples", "--simulator"])?
+        assert a.window.title() == "Simulator"
+        assert a.first.len() == 1 && a.first[0] is .Simulator(.Device(.Show))
+        assert (try App.from_args(["--samples", "--simulator", "--desktop"])) is .Err(_)
+    }
+}

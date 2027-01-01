@@ -75,7 +75,10 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                 kit.button(mut v, "start", "Start", primary, p, .Device(.Start))
                 v.key(.Enter, ui.Mods {}, .Device(.Start))
             } else if client.simulators.power(d) is .Booted {
-                if s.screen is .Failed(why) { v.text("reason", why, note) }
+                if s.screen is .Failed(why) {
+                    v.text("reason", why, note)
+                    kit.button(mut v, "retry", "Try Again", primary, p, .Retry)
+                }
                 else { kit.spinner(mut v, "connecting", "Connecting to simulator", 16.0, p) }
                 kit.button(mut v, "restart", "Restart", button, p, .Device(.Restart))
                 kit.button(mut v, "shutdown", "Shut Down", button, p, .Device(.Shutdown))

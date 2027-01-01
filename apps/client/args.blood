@@ -17,6 +17,7 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError 
         match option {
             "--desktop" | "--native" => .Flag
             "--display" => { display = .Some(value.clone()); .Value }
+            "--simulator" => .Flag
             "--samples" | "--many" => .Flag
             "--server-data" | "--cache" => .Value
             "--open" => { open = .Some(value.clone()); .Value }
@@ -33,6 +34,12 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError 
     if viewer {
         let target: desktop.Transport = if native { .Native(display ?? "") } else { .Vnc }
         a.window.desktop = .Some(desktop.State.open(workspaces.MachineId { text: "local" }, move target))
+    }
+    if args.any({ x => x == "--simulator" }) {
+        if args.any({ x => x == "--desktop" }) { fail ArgumentError { reason: "Choose one viewer." } }
+        let machine = workspaces.MachineId { text: "local" }
+        a.window.simulator = .Some(simulator.State.new(machine, simulators.Preferences {}))
+        a.first.push(.Simulator(.Device(.Show)))
     }
     // The compositor can show the first submitted frame while the next one
     // is still drawing. Start on the requested page, even on a slow device.

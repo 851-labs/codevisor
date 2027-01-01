@@ -7,6 +7,7 @@ Usage: client
 --server-data FOLDER shows the machine whose server keeps its data there, and --cache FOLDER keeps what was seen last.
 ./b client gives both, for the server that ./b server starts.
 --desktop opens a VNC viewer on the selected server. Add --native to view a Mac, optionally with --display ID.
+--simulator opens the simulator manager on the selected server.
 --samples shows machines and workspaces that are made up. So do --shot, --script, --pictures and ./b drive.
 --many shows as many of them as after months of work, for ./b speed.
 --open NAME opens a workspace, as in --open $EXAMPLE.
@@ -57,6 +58,8 @@ pub fn main() -> u8 {
                     checkout.LiveDocuments(workers.documents)
                     checkout.LiveFiles(workers.files, workers.transfers)
                     mac_viewer.live.Live(workers.mac)
+                    simulators.live.Live(workers.devices)
+                    simulators.media.Live(workers.video_starts, workers.video_link)
                     desktops.live.Live(workers.desktops)
                     console.LiveTerminals(workers.terminals)
                     control.live.Live(workers.control_line)
@@ -74,7 +77,7 @@ pub fn main() -> u8 {
                     NoMedia, NoPreferences, NoComputer, notifications.live.Live
                     samples.Sandboxes, NoSampleWorld
                 } {
-                    let controls_workspace = a.window.desktop is .None
+                    let controls_workspace = a.window.desktop is .None && a.window.simulator is .None
                     workers.run_while(folders, controls_workspace) {
                         while r.next(mut a, windows, draw_window, on, {
                             (mut a, _id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(mut sh, mut w, t)
@@ -98,6 +101,7 @@ pub fn main() -> u8 {
 
 /// The window, and the pictures of it that are still to take.
 struct App {
+    streams: simulators.Streams = simulators.Streams.new()
     output: playback.Output = playback.Output.new()
     transition: Transition = .Idle
     window: window.State
@@ -126,6 +130,7 @@ priv fn App.run_turn(
     let first = std.mem.take(mut a.first)
     for m in move first { a.send(mut w, move m) }
     a.window.remember_bots()
+    a.update_simulator(mut sh, mut w)
     a.update_screen(mut sh, mut w, t)
     let news = a.window.take_news()
     if a.source is .Machines(_) {
@@ -170,4 +175,50 @@ priv layer NoSampleWorld: samples.SampleWorld, samples.SandboxPrompts {
     fn catch_up(backup: str, chat: str, title: str) {}
     fn forget(key: str) {}
     fn say(update: workspaces.MachineUpdate) {}
+}
+
+priv fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) needs {
+    simulators.Simulators, simulators.Video, ui.WindowHost
+} {
+    let .Some(s) = move std.mem.take(mut a.window.simulator) else { return }
+    let pane = simulators.PaneId { number: 1 }
+    if s.update() { w.invalidate() }
+    for delivery in move s.take_inputs() {
+        if a.streams.accepts(pane, delivery.stream) { simulators.Video.send(delivery.input) }
+    }
+    let changes = a.streams.show(pane, s.visible_target())
+    a.window.simulator = .Some(move s)
+    for effect in move changes {
+        match move effect {
+            .Release(_, _) => {}
+            .Close(_) => simulators.Video.close()
+            .Open(id, target) => {
+                simulators.Video.open(target)
+                a.send(mut w, .Simulator(.Screen(.Attach(move target, id))))
+            }
+        }
+    }
+    let id = a.streams.stream_for(pane) ?? return
+    for event in move simulators.Video.updates() {
+        let msg: simulator.ScreenEvent = match move event {
+            .Geometry(g) => .Geometry(id, move g)
+            .Failed(why) => .Lost(id, move why)
+            .Picture(frame) => {
+                let slot = ui.ExternalSlot { raw: 43 }
+                let width = frame.width.to_u64()
+                let height = frame.height.to_u64()
+                if sh.upload_external(slot, frame.rgba, width, height, .Rgba8) {
+                    let _ = a.streams.update(id, .Streaming)
+                    .Picture(id, kit.video.Surface { image: ui.ImageId.external(slot), width, height })
+                } else { .Lost(id, "Can’t display the simulator picture.") }
+            }
+        }
+        if msg is .Lost(_, why) {
+            let _ = a.streams.update(id, .Failed(why.clone()))
+            simulators.Video.close()
+            a.send(mut w, .Simulator(.Screen(move msg)))
+            break
+        }
+        a.send(mut w, .Simulator(.Screen(move msg)))
+    }
 }

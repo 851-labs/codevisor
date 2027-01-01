@@ -4,6 +4,8 @@ namespace client.samples
 /// The layers of every service that the window hears from. A new service comes in here and in `client.window.News`.
 pub bundle Everything = {
     Search, Browser, Projects, Sandboxes, SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review,
+    simulators.Host
+    simulators.Screens
     Terminals, Chats,
     Models, Bodies, Inspections, Panes, Control, Uploads, Desktops, MacViewer
     Plugins, Skills, Preferences, Computer, Notifications, Reports

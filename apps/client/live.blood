@@ -40,12 +40,16 @@ struct Workers {
     models: std.sync.Mutex<calls.Line<models.live.Question, models.Event>>
     inspections: std.sync.Mutex<calls.Line<inspections.live.Question, inspections.Event>>
     skills: std.sync.Mutex<calls.Line<library.Question, workspaces.SkillEvent>>
+    video_starts: std.sync.Channel<simulators.media.Start>
+    video_link: std.sync.Mutex<simulators.media.Link>
+    devices: std.sync.Mutex<calls.Line<simulators.live.Question, simulators.Event>>
     starts: std.sync.Mutex<calls.Line<projects.live.Question, projects.Event>>
     priv plugins_end: std.sync.Channel<worker.WorkerEnd<calls.Job<library.PluginQuestion>, workspaces.PluginEvent>>
     priv bodies_end: std.sync.Channel<worker.WorkerEnd<calls.Job<chats.live.BodyQuestion>, chats.BodyEvent>>
     priv models_end: std.sync.Channel<worker.WorkerEnd<calls.Job<models.live.Question>, models.Event>>
     priv inspections_end: std.sync.Channel<worker.WorkerEnd<calls.Job<inspections.live.Question>, inspections.Event>>
     priv skills_end: std.sync.Channel<worker.WorkerEnd<calls.Job<library.Question>, workspaces.SkillEvent>>
+    priv devices_end: std.sync.Channel<worker.WorkerEnd<calls.Job<simulators.live.Question>, simulators.Event>>
     priv starts_end: std.sync.Channel<worker.WorkerEnd<calls.Job<projects.live.Question>, projects.Event>>
     review: std.sync.Mutex<calls.Line<checkout.ReviewQuestion, workspaces.ReviewEvent>>
     priv filing_end: std.sync.Channel<worker.WorkerEnd<calls.Job<sidebar_server.Question>, workspaces.FilingEvent>>
@@ -81,6 +85,7 @@ fn Workers.open() -> Workers {
     let (models, models_end) = calls.Line.open<models.live.Question, models.Event>()
     let (inspections, inspections_end) = calls.Line.open<inspections.live.Question, inspections.Event>()
     let (skills, skills_end) = calls.Line.open<library.Question, workspaces.SkillEvent>()
+    let (devices, devices_end) = calls.Line.open<simulators.live.Question, simulators.Event>()
     let (starts, starts_end) = calls.Line.open<projects.live.Question, projects.Event>()
     let (review, review_end) = calls.Line.open<checkout.ReviewQuestion, workspaces.ReviewEvent>()
     let (documents, docs_end) = calls.Line.open<checkout.DocumentQuestion, workspaces.DocumentEvent>()
@@ -106,6 +111,9 @@ fn Workers.open() -> Workers {
         models: std.sync.Mutex.new(move models), models_end: move models_end
         inspections: std.sync.Mutex.new(move inspections), inspections_end: move inspections_end
         skills: std.sync.Mutex.new(move skills), skills_end: move skills_end
+        video_starts: std.sync.Channel.new<simulators.media.Start>(1)
+        video_link: std.sync.Mutex.new(simulators.media.Link.Idle)
+        devices: std.sync.Mutex.new(move devices), devices_end: move devices_end
         starts: std.sync.Mutex.new(move starts), starts_end: move starts_end
         review: std.sync.Mutex.new(move review), review_end: move review_end
         uploads: move uploads, uploads_end: move uploads_end
@@ -150,12 +158,16 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
         let models = fork { calls.run_worker<models.live.Question, models.Event>(k.models_end) }
         let inspections = fork { calls.run_worker<inspections.live.Question, inspections.Event>(k.inspections_end) }
         let skills = fork { calls.run_worker<library.Question, workspaces.SkillEvent>(k.skills_end) }
+        let devices = fork { calls.run_worker<simulators.live.Question, simulators.Event>(k.devices_end) }
+        let simulator_video = fork { simulators.media.run(k.video_starts) }
+        defer std.tasks.Task.cancel(move simulator_video)
         let starts = fork { calls.run_worker<projects.live.Question, projects.Event>(k.starts_end) }
         defer std.tasks.Task.cancel(move plugins)
         defer std.tasks.Task.cancel(move bodies)
         defer std.tasks.Task.cancel(move models)
         defer std.tasks.Task.cancel(move inspections)
         defer std.tasks.Task.cancel(move skills)
+        defer std.tasks.Task.cancel(move devices)
         defer std.tasks.Task.cancel(move starts)
         let review = fork { calls.run_worker<checkout.ReviewQuestion, workspaces.ReviewEvent>(k.review_end) }
         defer std.tasks.Task.cancel(move filing)
@@ -188,6 +200,7 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
         let _ = k.models.with { mut l => l.flush(deadline) }
         let _ = k.inspections.with { mut l => l.flush(deadline) }
         let _ = k.skills.with { mut l => l.flush(deadline) }
+        let _ = k.devices.with { mut l => l.flush(deadline) }
         let _ = k.starts.with { mut l => l.flush(deadline) }
         let _ = k.review.with { mut l => l.flush(deadline) }
         let _ = k.transfers.flush(deadline, { id => .Flush(id) })
@@ -208,6 +221,7 @@ fn Workers.close(move k: Workers) {
         bodies, bodies_end,
         plugins, plugins_end, skills, skills_end, models, models_end,
         inspections, inspections_end,
+        devices, devices_end, video_starts, video_link,
         starts, starts_end,
         review, review_end, machines_end, files, files_end, uploads, uploads_end, transfers, transfers_end } = move k
     calls.Line.close(std.sync.Mutex.into_inner(move filing), move filing_end)
@@ -218,6 +232,8 @@ fn Workers.close(move k: Workers) {
     calls.Line.close(std.sync.Mutex.into_inner(move models), move models_end)
     calls.Line.close(std.sync.Mutex.into_inner(move inspections), move inspections_end)
     calls.Line.close(std.sync.Mutex.into_inner(move skills), move skills_end)
+    calls.Line.close(std.sync.Mutex.into_inner(move devices), move devices_end)
+    simulators.media.close(move video_starts, move video_link)
     calls.Line.close(std.sync.Mutex.into_inner(move starts), move starts_end)
     calls.Line.close(std.sync.Mutex.into_inner(move review), move review_end)
     calls.Line.close(std.sync.Mutex.into_inner(move documents), move docs_end)

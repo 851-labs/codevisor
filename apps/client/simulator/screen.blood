@@ -86,6 +86,7 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
 /// Fallback for devices without a chrome asset. Swift leaves six points around the display.
 fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevice, size: ui.Size,
     p: kit.Palette, mut v: ui.View<Msg>) {
+    let family = device.device_type.product_family
     let area = ui.Size { w: std.num.max(1.0, size.w - 52.0), h: std.num.max(1.0, size.h - 154.0) }
     let r = image.fit(area)
     let room = ui.Size { w: r.w, h: r.h }
@@ -96,13 +97,22 @@ fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevic
         v.describe_name("${device.name} screen")
         v.describe_role(.Embed)
         v.always_tab()
+        let cmd = ui.Mods { cmd: true }
+        v.on_key(.Char('h'), ui.Mods { cmd: true, shift: true }, .Screen(.Press(a.id, .Home)))
+        if a.allows(family, .SoftwareKeyboard) {
+            v.on_key(.Char('k'), cmd, .Screen(.Press(a.id, .SoftwareKeyboard)))
+        }
+        if family != "Apple TV" && a.geometry is .Some(g) && g.can_rotate {
+            v.on_key(.Left, cmd, .Screen(.Rotate(a.id, false)))
+            v.on_key(.Right, cmd, .Screen(.Rotate(a.id, true)))
+        }
         v.on_input { move e =>
-            if e.mods.cmd || e.kind is .Key { key: .F { n: 6 }, .. } { return .Pass }
+            if e.kind is .Key { key: .F { n: 6 }, .. } { return .Pass }
+            if e.mods.cmd && e.kind is .Key { .. } { return .Pass }
             .Send(.Screen(.Input(a.id, move e)))
         }
         v.text_input(ui.Rect.new(0.0, 0.0, 1.0, 1.0), 0, 0, [], 0)
     }
-    let family = device.device_type.product_family
     let row = ui.Box { w: .Hug, h: .Hug, gap: kit.SPACE_S, align: .Center }
     v.row("buttons", row) { mut v =>
         let b = kit.Button { size: .Small }
@@ -129,5 +139,12 @@ fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevic
             }
         }
     }
-    kit.button(mut v, "choose", "Choose Simulator", kit.Button { role: .Ghost }, p, .Device(.Choose(.None)))
+    v.row("manage", row) { mut v =>
+        let b = kit.Button { size: .Small, role: .Ghost }
+        kit.button(mut v, "choose", "Choose Simulator", b, p, .Device(.Choose(.None)))
+        kit.button(mut v, "restart", "Restart", b, p, .Device(.Restart))
+        kit.button(mut v, "shutdown", "Shut Down", b, p, .Device(.Shutdown))
+        kit.button(mut v, "rename", "Rename…", b, p, .Rename)
+        kit.button(mut v, "delete", "Delete…", b, p, .Device(.Delete))
+    }
 }

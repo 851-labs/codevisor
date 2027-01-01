@@ -1,0 +1,13 @@
+/// Adapter: simulator streams on the Mac viewing channel.
+Package {
+    name: "client.simulators.media"
+    caps: [.Clock, .Random, .Scheduler]
+    deps: [
+        Dep { name: "client.simulators" }, Dep { name: "client.desktops" }, Dep { name: "api" }
+        Dep { name: "client.workspaces" }, Dep { name: "worker", caps: [.Clock] }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
+        Dep { name: "client.mac_viewer.live", caps: [.Clock, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "screen_media.channel", allow_ffi: true }, Dep { name: "screen_media.decode", allow_ffi: true }
+        Dep { name: "rfb" }
+    ]
+}

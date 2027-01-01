@@ -1,0 +1,100 @@
+namespace client.simulators.media
+
+/// Each subscription gets a new inbox, so a late picture can never land on the next device.
+pub linear struct Start {
+    priv target: client.simulators.Target
+    priv end: std.sync.Channel<
+        worker.WorkerEnd<client.mac_viewer.live.SimulatorJob, client.mac_viewer.live.StreamEvent>
+    >
+}
+
+priv fn release(move start: Start) {
+    let Start { end, .. } = move start
+    worker.close_worker_end(move end)
+}
+pub fn close(move starts: std.sync.Channel<Start>, move current: std.sync.Mutex<Link>) {
+    let link = std.sync.Mutex.into_inner(move current)
+    link.close()
+    std.sync.Channel.close_drain(move starts) { move item => release(move item) }
+}
+pub fn run(starts: std.sync.Channel<Start>) needs {
+    client.calls.Addresses, api.Transport, worker.Wake, std.sys.Random, std.sys.Clock
+    screen_media.channel.Native, screen_media.decode.Native
+} {
+    while move (try starts.recv()) is .Ok(start) {
+        defer release(move start)
+        client.mac_viewer.live.run_simulator(start.end, start.target.machine, start.target.udid)
+    }
+}
+
+pub enum Link {
+    Idle
+    Busy
+    Connected(worker.ClientEnd<client.mac_viewer.live.SimulatorJob, client.mac_viewer.live.StreamEvent>)
+}
+priv fn Link.close(mut link: Link) {
+    if link is .Connected(line) {
+        line.send_latest(.Close, { _ => true })
+        line.release()
+    }
+    link = .Idle
+}
+pub layer Live(starts: view std.sync.Channel<Start>, current: view std.sync.Mutex<Link>): client.simulators.Video {
+    fn open(target: client.simulators.Target) {
+        current.with { mut link =>
+            link.close()
+            let (line, end) = worker.open<client.mac_viewer.live.SimulatorJob, client.mac_viewer.live.StreamEvent>()
+            match move starts.try_send(Start { target: target.clone(), end: move end }) {
+                .Ok(_) => link = .Connected(move line)
+                .Err(.Full { item } | .Closed { item }) => {
+                    release(move item)
+                    line.release()
+                    link = .Busy
+                }
+            }
+        }
+    }
+    fn close() { current.with { mut link => link.close() } }
+    fn send(input: client.simulators.Input) {
+        current.with { link =>
+            if link is .Connected(line) && input.encode() is .Some(text) {
+                line.send(.Input(std.bytes.of_str(text)), { _ => .Desktop(.Notice("Simulator input is busy.")) })
+            }
+        }
+    }
+    fn updates() -> Vec<client.simulators.Update> {
+        let out: Vec<client.simulators.Update> = []
+        current.with { mut link =>
+            if link is .Busy { out.push(.Failed("Another simulator is closing.")); link = .Idle }
+            if link is .Connected(line) {
+                for event in move line.take_events() {
+                    match move event {
+                        .Desktop(.Picture { frame, .. }) => out.push(.Picture(move frame))
+                        .Simulator(bytes) => {
+                            let text = std.bytes.to_str(bytes) ?? continue
+                            if move client.simulators.device_state(text) is .Some(g) { out.push(.Geometry(move g)) }
+                        }
+                        .Desktop(.Connection(.Failed(why))) => out.push(.Failed(reason(why)))
+                        .Desktop(.Notice(text)) => out.push(.Failed(move text))
+                        .Desktop(_) => {}
+                    }
+                }
+            }
+        }
+        move out
+    }
+}
+
+priv fn reason(why: client.desktops.Failure) -> str {
+    match why {
+        .CantReach | .NetworkBlocked => "The Mac is unreachable."
+        .UnsupportedOnThisDevice => "Simulator video is unavailable on this computer."
+        .TakenOver(_) | .InUse(_) => "The simulator is in use."
+        .PermissionMissing => "The Mac needs permission to share this simulator."
+        .StoppedOnHost | .SessionSwitched => "The Mac stopped sharing the simulator."
+        .UpdateNeeded => "Update Codevisor on the Mac."
+        .NothingToView(.Some(text)) | .Unclassified(.Some(text)) => text.clone()
+        .NothingToView(.None) | .Unclassified(.None) | .NoDisplay | .DisplayAsleep | .KeptDropping | .NoVideo =>
+            "The simulator screen is unavailable."
+    }
+}

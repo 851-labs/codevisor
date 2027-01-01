@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "client.control" }
         Dep { name: "client.mac_viewer" }
+        Dep { name: "client.samples.simulators" }
         Dep { name: "client.desktops" }, Dep { name: "rfb" }
         Dep { name: "client.errors" }
         Dep { name: "client.find", allow_ffi: true }
