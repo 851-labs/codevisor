@@ -77,7 +77,7 @@ static void capture(int number, siginfo_t *info, void *opaque) {
     save_record(atomic_exchange(&pending, -1), 4, opaque);
     raise(number);
 }
-static const int faults[] = { SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGFPE };
+static const int faults[] = { SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGFPE, SIGTRAP };
 static struct sigaction previous[sizeof faults / sizeof *faults];
 static char file[PATH_MAX];
 static size_t installed;
