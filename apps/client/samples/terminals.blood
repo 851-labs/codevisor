@@ -26,7 +26,7 @@ priv struct Question {
 priv struct Bank { serial: u64 = 0, pending: Vec<Question> = [], shells: Vec<Shell> = [], next: u64 = 0 }
 priv struct Shell {
     target: client.workspaces.Target, session: str, grid: client.workspaces.Grid
-    output: str, sequence: u64 = 1, acknowledged: u64 = 0, command: str = ""
+    output: str, sequence: u64 = 1, wire: u64 = 0, acknowledged: u64 = 0, command: str = ""
 }
 priv const PROMPT: str = "\u{1b}]133;A\u{7}\u{1b}[36mpicker\u{1b}[0m  \u{1b}[35mmain\u{1b}[0m  › \u{1b}]133;B\u{7}"
 priv fn welcome() -> str {
@@ -50,8 +50,11 @@ priv fn Bank.answer(mut b: Bank, target: client.workspaces.Target, request: clie
         }
         let i = b.shells.find_index({ s => s.target == target }) ?? return refused("Session missing")
         b.shells[i].grid = grid
+        if intent is .Resume { session, next, .. } {
+            if session != b.shells[i].session { return refused("Session was replaced") }
+            b.shells[i].wire = std.num.max(b.shells[i].acknowledged, std.num.max(next, 1) - 1)
+        }
         let s = b.shells[i]
-        if intent is .Resume { session, .. } && session != s.session { return refused("Session was replaced") }
         return .Ok(.Attached {
             client: "sample", session: s.session.clone(), acknowledged: s.acknowledged
             sequence: s.sequence, replay: s.output.clone()
@@ -74,6 +77,8 @@ priv fn Bank.answer(mut b: Bank, target: client.workspaces.Target, request: clie
 }
 priv fn Shell.answer(mut s: Shell, request: client.workspaces.TerminalRequest)
     -> Result<client.workspaces.TerminalUpdate, api.Failure> {
+    // The live transport numbers controls and keystrokes together, but acknowledges only written input.
+    if !(request is .Write(_, _, _)) { s.wire += 1 }
     match request {
         .Attach(_, _) | .Close(_) => refused("Session changed")
         .Ping(_) => .Ok(.Pong)
@@ -84,7 +89,8 @@ priv fn Shell.answer(mut s: Shell, request: client.workspaces.TerminalRequest)
             let data = pasted(sent)
             if id != s.session { return refused("Session changed") }
             if number <= s.acknowledged { return .Ok(.Ack(s.acknowledged)) }
-            if number != s.acknowledged + 1 { return refused("Input gap") }
+            if number != s.wire + 1 { return refused("Input gap") }
+            s.wire = number
             s.acknowledged = number
             let echo = ""
             if data == "\r" {

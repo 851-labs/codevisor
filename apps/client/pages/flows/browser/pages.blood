@@ -9,8 +9,8 @@ pub fn State.browser_turn(
     let changed = false
     let selected = s.selected
     let machine = s.machine.clone()
-    for i in 0..s.tabs.len() {
-        let opener = s.tabs[i].id.text.clone()
+    for i in s.browser_tabs {
+        let opener = s.tabs[i].id.text
         for leaf in mut s.tabs[i].leaves {
             if !(leaf.content is .Browser(_)) { continue }
             let .Browser(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }

@@ -645,3 +645,17 @@ test "background browser links follow the source and a closed opener cannot inse
     let _ = s.on(.Tab(.Close(first.clone())), mut cmds)
     assert !s.browser_link(first, "https://example.org", true)
 }
+
+test "the browser turn follows a background page into and out of a split" {
+    let s = workspace()
+    let c = ui.Cmds.new<Msg>()
+    s.open_file("draft.md", true)
+    let id = s.selected_id().to_owned()
+    assert s.browser_link(id, "https://example.com/", true)
+    assert s.browser_tabs.len() == 1 && s.browser_tabs[0] == s.selected + 1
+    let other = s.tabs[s.browser_tabs[0]].id.text.clone()
+    let _ = s.on(.MoveTabIntoSplit(other, .Right), mut c)
+    assert s.browser_tabs.len() == 1 && s.browser_tabs[0] == s.selected
+    let _ = s.run(.Close, mut c)
+    assert s.browser_tabs.is_empty()
+}

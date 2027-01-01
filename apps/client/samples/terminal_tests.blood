@@ -30,3 +30,22 @@ test "terminal answers keep request identity, replay across detach and reject st
         assert restarted[1] is .Answer(_, .Err(.Refused { .. }))
     }
 }
+
+test "the sample terminal accepts keyboard input after resizing and focusing a split" {
+    let target = client.workspaces.Target {
+        machine: client.workspaces.MachineId { text: "sample" }
+        workspace: client.workspaces.WorkspaceId { text: "demo" }, tab: "split", pane: 2
+    }
+    let grid = client.workspaces.Grid { cols: 80, rows: 24 }
+    provide { Terminals } {
+        let _ = client.workspaces.Terminals.ask(target, .Attach(.Open, grid))
+        let start = client.workspaces.Terminals.take_events()
+        let .Answer(_, .Ok(.Attached { session, .. })) = start[0] else { assert false; return }
+        let _ = client.workspaces.Terminals.ask(target, .Resize(session.clone(), grid))
+        let _ = client.workspaces.Terminals.ask(target, .Presence(session.clone(), .Focused))
+        let _ = client.workspaces.Terminals.ask(target, .Write(session.clone(), 3, "log"))
+        let _ = client.workspaces.Terminals.ask(target, .Write(session.clone(), 4, "\r"))
+        let updates = client.workspaces.Terminals.take_events()
+        assert updates[3] is .Answer(_, .Ok(.Output { data, acknowledged: 4, .. })) && data.contains("Building module 499")
+    }
+}

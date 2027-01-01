@@ -257,3 +257,30 @@ test "a detached Side Chat owns its preview and editor while another workspace i
     other.click("Return to Workspace")
     assert other.page.state.pages[i].windows().is_empty()
 }
+
+test "a terminal sends Hidden once after its tab leaves the screen, even after several idle turns" {
+    provide { client.samples.Everything } {
+        let w = client.workspaces.Workspace {
+            id: client.workspaces.WorkspaceId { text: "example" }, title: "Scratch"
+            machine: client.workspaces.MachineId { text: "local" }
+            tabs: [client.workspaces.Tab {
+                id: client.workspaces.TabId { text: "shell" }, title: "Terminal", content: .Terminal
+            }]
+        }
+        let page = client.pages.State.new(w)
+        let c = ui.Cmds.new<client.pages.Msg>()
+        let pane = kit.dock.PaneId { n: 1 }
+        let _ = page.on(.Content { tab: "shell", pane, msg: .Shell(.Presence(.Visible)) }, mut c)
+        for _ in 0..3 {
+            let _ = page.ask(w)
+            assert page.pending_content()
+        }
+        let _ = page.run(.NewTab, mut c)
+        let messages = page.ask(w)
+        assert messages.any({ m => m is .Content { msg: .Shell(.Presence(.Hidden)), .. } })
+        for m in move messages { let _ = page.on(move m, mut c) }
+        let next = page.ask(w)
+        assert !next.any({ m => m is .Content { msg: .Shell(.Presence(.Hidden)), .. } })
+        assert !page.pending_content()
+    }
+}

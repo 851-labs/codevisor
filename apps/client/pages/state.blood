@@ -84,6 +84,8 @@ pub struct State {
     priv selected: u64 = 0
     /// The tabs as the sidebar shows them, made again when one changes.
     priv strip: Vec<kit.tab_bar.Tab> = []
+    // Rebuilt with the rows so a browser turn skips all the unrelated tabs.
+    priv browser_tabs: Vec<u64> = []
     /// The two most recently selected tabs, so the active one can move beside its predecessor.
     priv visits: Vec<str> = []
     priv drag: kit.reorder.DragSession = kit.reorder.DragSession.new()
@@ -144,6 +146,10 @@ fn State.refresh_strip(mut s: State) {
         s.visits = if s.visits.is_empty() { [id] } else { [id, s.visits[0].clone()] }
     }
     s.next_write = s.next_change()
+    s.browser_tabs.clear()
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].leaves.any({ l => l.content is .Browser(_) }) { s.browser_tabs.push(i) }
+    }
     s.strip = [{
         let leaf = t.leaves[t.focused_leaf()]
         let can_close = s.tabs.len() > 1 && !t.leaves.any({ l => l.is_main(s.main_chat) })
