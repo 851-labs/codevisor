@@ -1,0 +1,155 @@
+/// The palette while it is open: what there is to find, and what the search found. It is made when it opens and when a
+/// letter is typed, and `draw` only shows it.
+namespace client.palette
+
+pub enum Msg {
+    List(kit.CommandPaletteMsg)
+    /// The question for files went out with this number.
+    Asked(core.RequestId)
+    /// It takes long enough to say so.
+    Slow(core.RequestId)
+    Files(client.workspaces.FileEvent)
+}
+
+/// What the machine is asked for. There is one question at a time, and what was typed last counts.
+enum Question {
+    None
+    /// It goes out in this turn of the loop.
+    Due(str)
+    Asked(client.workspaces.Wait)
+    /// The person typed on.
+    AskedBefore(client.workspaces.Wait, str)
+    /// The machine is away. It is asked again when it is back.
+    Unreachable(str)
+}
+
+/// What the window shows while it is open.
+pub struct Around {
+    /// The name of the workspace, for the heading over its commands.
+    pub workspace: str = ""
+    /// Whether that has a folder with files to look in.
+    pub has_files: bool = false
+}
+
+pub struct State {
+    priv list: kit.CommandPalette = kit.CommandPalette.presorted()
+    /// The files that the machine found are the last ones, from `first_file` on.
+    priv entries: Vec<Entry> = []
+    priv first_file: u64 = 0
+    priv found: Vec<kit.CommandPaletteItem> = []
+    priv question: Question = .None
+    priv around: Around = Around {}
+    priv usage: kit.Usage = kit.Usage.new()
+}
+pub fn State.new() -> State { State {} }
+pub fn State.is_open(s: State) -> bool { s.list.is_open() }
+/// What was used, as text to save and from it.
+pub fn State.usage_text(s: State) -> str { s.usage.to_text() }
+pub fn State.set_usage(mut s: State, text: str) { s.usage = kit.Usage.from_text(text) }
+
+/// Opens it with everything there is to find.
+pub fn State.open(mut s: State, move entries: Vec<Entry>, move around: Around) {
+    s.list.open("")
+    s.around = move around
+    s.first_file = entries.len()
+    s.entries = move entries
+    s.search()
+}
+/// The machines said something new while it is open. What the person had highlighted stays so if it is still there.
+pub fn State.refresh(mut s: State, move entries: Vec<Entry>) {
+    if s.question is .Unreachable(query) { s.question = .Due(query.clone()) }
+    let files = [f.clone() for f in s.entries[s.first_file..]]
+    s.first_file = entries.len()
+    s.entries = move entries
+    s.entries.append_move(move files)
+    s.search()
+}
+priv fn State.search(mut s: State) {
+    s.found = find(s.entries, s.list.query(), s.usage, s.around.workspace)
+    s.list.items_changed(s.found)
+}
+
+/// Gives back where the person wants to go.
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Target> {
+    match move m {
+        // The keys that opened it close it.
+        .List(.Key(_)) => s.list.dismiss(mut cmds)
+        .List(m) => {
+            let before = s.list.query()
+            let chosen = s.list.on(move m, s.found, mut cmds) { move m => .List(move m) }
+            if chosen is .Some(id) && s.entries.find_index({ e => e.row.id == id }) is .Some(i) {
+                let target = s.entries[i].target.clone()
+                s.usage.add(id)
+                s.forget()
+                return .Some(move target)
+            }
+            if s.is_open() && s.list.query() != before { s.ask_for_files(); s.search() }
+        }
+        .Asked(id) => if s.question is .Due(_) {
+            s.question = .Asked(.Quiet(id))
+            cmds.after(std.time.millis(SLOW_MS), .Slow(id))
+        }
+        .Slow(id) => match s.question {
+            .Asked(w) => s.question = .Asked(w.reveal(id))
+            .AskedBefore(w, q) => s.question = .AskedBefore(w.reveal(id), q.clone())
+            .None | .Due(_) | .Unreachable(_) => {}
+        }
+        .Files(.Listed(id, answer)) => if s.accepts(id) {
+            let is_away = answer is .Err(.Unreachable { .. }) | .Err(.Interrupted { .. })
+            s.question = if s.question is .AskedBefore(_, q) { .Due(q.clone()) }
+                else if is_away { .Unreachable(s.list.query().trim()) } else { .None }
+            s.entries.truncate(s.first_file)
+            if move answer is .Ok(.Found(files, _)) {
+                for f in files { if !f.is_folder { s.entries.push(entry_of_file(f)) } }
+            }
+            s.search()
+        }
+        .Files(.Changes(_, _)) | .Files(.Transferred(_, _)) => {}
+    }
+    if !s.is_open() { s.forget() }
+    .None
+}
+priv const SLOW_MS: i64 = 100
+/// One letter is in too many files.
+priv const MIN_FILE_QUERY: u64 = 2
+
+priv fn State.ask_for_files(mut s: State) {
+    let query = s.list.query().trim()
+    if !s.around.has_files || query.len() < MIN_FILE_QUERY {
+        // An answer that is still to come finds nobody who asked.
+        s.question = .None
+        s.entries.truncate(s.first_file)
+        return
+    }
+    s.question = match s.question {
+        .None | .Due(_) | .Unreachable(_) => .Due(query), .Asked(w) | .AskedBefore(w, _) => .AskedBefore(w, query)
+    }
+}
+/// What it held while it was open.
+priv fn State.forget(mut s: State) {
+    s.entries.clear()
+    s.found.clear()
+    s.first_file = 0
+    s.question = .None
+}
+/// Whether it asked the question with this number.
+pub fn State.accepts(s: State, id: core.RequestId) -> bool {
+    match s.question { .Asked(w) | .AskedBefore(w, _) => w.id() == id, .None | .Due(_) | .Unreachable(_) => false }
+}
+/// Asks what there is to ask, in the workspace that the page shows.
+pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> needs { client.workspaces.Files } {
+    let .Due(query) = s.question else { return .None }
+    .Some(.Asked(client.workspaces.Files.list(space.machine, space.root, .Search(query.clone()))))
+}
+
+/// Over a window of this size, at the end of its root. `keys` opened it and close it again.
+pub fn State.draw(s: State, move keys: Vec<kit.Chord>, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let nothing = if s.question is .Asked(.Visible(_)) | .AskedBefore(.Visible(_), _) { "Searching…" }
+        else if s.question is .Unreachable(_) { "No matches. Files can’t be searched while the machine is offline." }
+        else { "No matching commands or workspaces" }
+    let look = kit.CommandPaletteStyle {
+        prompt: "Search commands and workspaces…", label: "Command palette", shape: .Window, shortcuts: move keys
+        empty_text: move nothing
+    }
+    kit.command_palette(mut v, "palette", s.list, s.found, look, size, p) { move m => .List(move m) }
+}

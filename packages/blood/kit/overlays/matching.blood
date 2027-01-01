@@ -26,8 +26,16 @@ pub struct CommandPaletteItem {
     pub title: str
     pub symbol: Symbol = .None
     pub hint: str = ""
+    /// Quieter, right after the title: where it is.
+    pub detail: str = ""
     pub section: str = ""
     pub keywords: str = ""
+}
+
+/// What a screen reader says for its row.
+fn CommandPaletteItem.spoken(a: CommandPaletteItem) -> str {
+    let name = if a.detail.is_empty() { a.title.clone() } else { "${a.title}, ${a.detail}" }
+    if a.hint.is_empty() { name } else if is_shortcut(a.hint) { tooltip_text(name, a.hint) } else { "$name, ${a.hint}" }
 }
 
 /// Accented letters by the letter under the accent.

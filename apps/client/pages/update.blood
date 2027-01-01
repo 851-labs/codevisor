@@ -244,6 +244,8 @@ fn State.select(mut s: State, i: u64) -> Option<Out> {
     s.refresh_strip()
     .Some(.WentIn)
 }
+/// Shows the tab with this id. Nothing happens when it is gone.
+pub fn State.show_tab(mut s: State, id: str) { if s.index_of(id) is .Some(i) { let _ = s.select(i) } }
 /// Gives the keyboard to the pane on that side. False if there is none.
 pub fn State.focus_toward(mut s: State, side: kit.dock.Side, mut cmds: ui.Cmds<Msg>) -> bool {
     let i = s.selected

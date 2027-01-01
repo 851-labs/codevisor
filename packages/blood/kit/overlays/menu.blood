@@ -11,6 +11,8 @@ const MENU_CHECK_SPACE: f32 = 23.0
 /// A line of small words: a heading, or the detail behind a title.
 priv const SMALL_LINE_HEIGHT: f32 = 13.0
 priv const MENU_FIELD_HEIGHT: f32 = 28.0
+/// How tall the line of text in it is.
+priv const FIELD_LINE: f32 = 16.0
 /// The field's part of the panel. The glass is round enough that both share a center in the corners.
 const MENU_HEADER_HEIGHT: f32 = MENU_FIELD_HEIGHT + 2.0 * MENU_INSET
 priv const MENU_RADIUS: f32 = MENU_HEADER_HEIGHT / 2.0
@@ -20,15 +22,18 @@ fn Palette.menu_radius(p: Palette) -> f32 {
     if p.capsule_radius(MENU_FIELD_HEIGHT) < MENU_FIELD_HEIGHT / 2.0 { p.metrics.radii.panel } else { MENU_RADIUS }
 }
 
+/// Where a search field is in its panel, with its magnifier and its text, and how much it stands out.
+struct FieldPlace {
+    edge: f32 = 6.0, icon: f32 = 13.0, icon_size: f32 = 13.5, text: f32 = 34.0, over_text: f32 = 6.0
+    shade: f32 = 0.031, dark_shade: f32 = 0.112
+}
+
 /// Draws the search field `w` wide and says how to declare it: `v.field("field", …)`, then `menu_key_bindings`.
 /// As AppKit does on glass, the field is a piece of glass itself.
 fn menu_search_field<Msg>(
-    mut v: ui.View<Msg>, query: str, w: f32, p: Palette, is_glass: bool = true, rows: ComboRows = .Standard
+    mut v: ui.View<Msg>, query: str, w: f32, p: Palette, is_glass: bool = true, at: FieldPlace = FieldPlace {}
 ) -> ui.FieldSpec {
-    let compact = rows is .Compact
-    let edge: f32 = if compact { 5.0 } else { MENU_INSET }
-    let lead: f32 = if compact { 24.0 } else { 0.0 }
-    let r = ui.Rect.new(edge, edge, w - 2.0 * edge, MENU_FIELD_HEIGHT)
+    let r = ui.Rect.new(at.edge, at.edge, w - 2.0 * at.edge, MENU_FIELD_HEIGHT)
     if is_glass {
         let pad = ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 }
         let hold = v.open_col("well", ui.Box { h: .Fill, pad })
@@ -37,19 +42,17 @@ fn menu_search_field<Msg>(
     }
     decoration(
         mut v, "fill", r, ui.Style {
-            radius: p.capsule_radius(MENU_FIELD_HEIGHT), bg: .Some(p.ink(if p.dark { 0.112 } else if compact { 0.09 } else { 0.031 }))
+            radius: p.capsule_radius(MENU_FIELD_HEIGHT), bg: .Some(p.ink(if p.dark { at.dark_shade } else { at.shade }))
         }
     ) { mut _v => }
-    let icon = ui.Rect.new(edge + lead + 7.0, edge + 5.0, 18.0, 18.0)
+    let icon = ui.Rect.new(at.icon, at.edge + 5.0, 18.0, 18.0)
     decoration(mut v, "glass", icon, ui.Style {}) { mut v =>
-        v.system_symbol("image", Symbol.Magnifyingglass.name(), 18.0, 13.5, 0, .Color { color: p.on_glass().secondary })
+        v.system_symbol("image", Symbol.Magnifyingglass.name(), 18.0, at.icon_size, 0, .Color { color: p.on_glass().secondary })
     }
-    let inset: f32 = 6.0
-    let pad = ui.Insets {
-        left: edge + lead + 28.0, top: edge + inset, right: MENU_ROW_INSET, bottom: inset
-    }
+    let under = MENU_FIELD_HEIGHT - FIELD_LINE - at.over_text
+    let pad = ui.Insets { left: at.text, top: at.edge + at.over_text, right: MENU_ROW_INSET, bottom: under }
     let style = unstyled_field(mut v, if query.is_empty() { p.on_glass().secondary } else { p.label }, pad, p)
-    ui.FieldSpec { w: .Fill, h: .Fixed(MENU_HEADER_HEIGHT - MENU_INSET), style }
+    ui.FieldSpec { w: .Fill, h: .Fixed(at.edge + MENU_FIELD_HEIGHT), style }
 }
 
 /// The button at the end of a search that empties it. It leaves the caret in the field.

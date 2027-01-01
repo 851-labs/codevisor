@@ -134,6 +134,10 @@ pub fn Keymap.keys_of(m: Keymap, command: str) -> Vec<kit.Shortcut> {
     for r in m.rules { if r.command == command && !out.any({ k => k == r.keys }) { out.push(r.keys.clone()) } }
     out
 }
+/// Those of its keys that are one press, for a layer that hears them too.
+pub fn Keymap.chords_of(m: Keymap, command: str) -> Vec<kit.Chord> {
+    [k.chords()[0] for k in m.keys_of(command) if !k.is_sequence()]
+}
 /// The keys it has unless a person chooses others.
 pub fn Keymap.default_keys(m: Keymap, command: str) -> Vec<kit.Shortcut> {
     let out: Vec<kit.Shortcut> = []

@@ -1,0 +1,174 @@
+/// The rows of the palette of a whole window (`PaletteShape.Window`), at the sizes of the Swift app: a line and a
+/// heading over each section, the place of a thing after its title, and its keys at the end.
+namespace kit
+
+priv const WINDOW_W: f32 = 440.0
+/// As far under the toolbar as the toolbar and a row are tall.
+priv const WINDOW_TOP: f32 = 116.0
+priv const WINDOW_MAX_H: f32 = 460.0
+const WINDOW_RADIUS: f32 = 18.0
+/// Around the search and beside the rows.
+const WINDOW_INSET: f32 = 5.0
+const WINDOW_HEADER_H: f32 = WINDOW_INSET + 28.0
+/// Over the first row and under the last.
+priv const ROWS_PAD: f32 = 4.0
+const WINDOW_ROW_H: f32 = 24.0
+priv const ROW_RADIUS: f32 = 6.0
+/// The corners at the bottom of the last row, which follow those of the panel.
+priv const LAST_ROW_RADIUS: f32 = 14.0
+priv const LINE_ROOM: f32 = 11.0
+priv const HEADING_TOP: f32 = 8.0
+priv const HEADING_LINE: f32 = 15.0
+priv const HEADING_H: f32 = HEADING_TOP + HEADING_LINE + 4.0
+priv const ICON_X: f32 = WINDOW_INSET + 11.0
+priv const ICON_SIDE: f32 = 16.0
+priv const TITLE_X: f32 = ICON_X + ICON_SIDE + 8.0
+priv const PLACE_GAP: f32 = 6.0
+priv const KEYS_GAP: f32 = 8.0
+priv const NOTHING_H: f32 = 64.0
+
+/// The search begins where the titles do.
+fn window_field() -> FieldPlace {
+    FieldPlace {
+        edge: WINDOW_INSET, icon: ICON_X - 1.0, icon_size: 12.0, text: TITLE_X, over_text: 5.0
+        shade: 0.106, dark_shade: 0.098
+    }
+}
+
+/// How tall all rows are, with `headings` of them over a section.
+@budget(max_heap_allocs: 0)
+priv fn rows_height(count: u64, headings: u64) -> f32 {
+    if count == 0 { return NOTHING_H }
+    let lines = if headings > 1 { headings - 1 } else { 0 }
+    ROWS_PAD * 2.0 + count.to_f32() * WINDOW_ROW_H + headings.to_f32() * HEADING_H + lines.to_f32() * LINE_ROOM
+}
+/// Where the panel is in a window of `room`, and how tall its list is. The search never moves.
+@budget(max_heap_allocs: 0)
+fn window_palette_frame(room: ui.Size, count: u64, headings: u64) -> (ui.Rect, f32) {
+    let w = std.num.min(WINDOW_W, std.num.max(1.0, room.w - 28.0))
+    let most = std.num.max(0.0, std.num.min(WINDOW_MAX_H, room.h - WINDOW_TOP - SPACE_M) - WINDOW_HEADER_H)
+    let list = std.num.min(rows_height(count, headings), most)
+    (ui.Rect.new(std.f32.round((room.w - w) / 2.0), WINDOW_TOP, w, WINDOW_HEADER_H + list), list)
+}
+
+/// Where a row begins in the list.
+fn window_palette_row_top(actions: [CommandPaletteItem], found: [u64], row: u64) -> f32 {
+    let y = ROWS_PAD
+    for i in 0..row + 1 {
+        if starts_section(actions, found, i) { y += HEADING_H + if i == 0 { 0.0 } else { LINE_ROOM } }
+        if i < row { y += WINDOW_ROW_H }
+    }
+    y
+}
+
+/// The list, `size` large. It only draws the rows that show, so a thousand workspaces cost what a few do.
+fn window_palette_list<Msg: std.Clone>(
+    mut v: ui.View<Msg>, name: str, actions: Vec<CommandPaletteItem>, found: Vec<u64>, lit: Option<u64>, size: ui.Size
+    p: Palette, send: (move CommandPaletteMsg) -> Msg
+) {
+    let area = v.scope_id().child("list")
+    let offset = if v.place_of(kit.scroll.content_id(area)) is .Some(all) && v.place_of(area) is .Some(shown) {
+        shown.rect.y - all.rect.y
+    } else { 0.0 }
+    let (low, high) = (offset - size.h, offset + size.h * 2.0)
+    kit.scroll.area(
+        mut v, "list", p, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }
+        kit.scroll.ScrollAreaStyle { pad: ui.Insets { top: ROWS_PAD, bottom: ROWS_PAD } }
+    ) { mut v =>
+        v.col("rows", ui.Box { h: .Hug, style: v.style(ui.Style { swap_children: true }) }) { mut v =>
+            // The room of the rows over and under those that are drawn.
+            let (over, under, y) = (0.0f32, 0.0f32, ROWS_PAD)
+            for i in 0..found.len() {
+                let heading = starts_section(actions, found, i)
+                let h = WINDOW_ROW_H + if heading { HEADING_H + if i == 0 { 0.0 } else { LINE_ROOM } } else { 0.0 }
+                let top = y
+                y += h
+                if y < low { over += h; continue }
+                if top > high { under += h; continue }
+                if over > 0.0 { v.rect("over", ui.Box { h: .Fixed(over) }); over = 0.0 }
+                let a = actions[found[i]]
+                if heading { window_palette_heading(mut v, a.section, i == 0, size.w, p) }
+                let (point, pick) = (send(.Hover(a.id.clone())), send(.Pick(a.id.clone())))
+                window_palette_row(mut v, a, (i + 1, found.len()), size.w, lit == .Some(i), p, move point, move pick)
+            }
+            if under > 0.0 { v.rect("under", ui.Box { h: .Fixed(under) }) }
+        }
+        v.describe_role(.List)
+        v.describe_name(name)
+    }
+}
+
+/// For what stands beside the titles: the headings, icons, places and keys.
+priv fn quiet_ink(p: Palette) -> ui.Color {
+    if p.has_increased_contrast { p.on_glass().secondary } else { p.ink(if p.dark { 0.38 } else { 0.4 }) }
+}
+/// What is over the first row of a section.
+fn window_palette_heading<Msg>(mut v: ui.View<Msg>, title: str, is_first: bool, w: f32, p: Palette) {
+    let above = if is_first { 0.0 } else { LINE_ROOM }
+    v.stack("heading:$title", ui.Box { w: .Fixed(w), h: .Fixed(above + HEADING_H) }) { mut v =>
+        if !is_first { fill_rounded(mut v, ui.Rect.new(ICON_X, 5.0, w - ICON_X * 2.0, 1.0), 0.0, p.separator) }
+        let at = ui.Rect.new(TITLE_X, above + HEADING_TOP, w - TITLE_X - ICON_X, HEADING_LINE)
+        let font = ui.Font.sized(12.0, p.metrics.type.regular)
+        place_text(mut v, "title", truncate(mut v, title, font, at.w, .Tail), at, font, quiet_ink(p), 2)
+    }
+}
+
+/// A row with its icon, title, place and keys. `is_last` is the one at the bottom of the panel.
+fn window_palette_row<Msg: std.Clone>(
+    mut v: ui.View<Msg>, a: CommandPaletteItem, place: (u64, u64), w: f32, is_lit: bool, p: Palette
+    move point: Msg, move pick: Msg
+) {
+    let g = v.open_stack(item_key(a.id), ui.Box { w: .Fixed(w), h: .Fixed(WINDOW_ROW_H) })
+    if is_lit {
+        let low = if place.0 == place.1 { LAST_ROW_RADIUS } else { ROW_RADIUS }
+        let radii = ui.CornerRadii.new(ROW_RADIUS, ROW_RADIUS, low, low)
+        let fill = ui.Style { radii: .Some(radii), bg: .Some(p.accent) }
+        decoration(mut v, "fill", ui.Rect.new(WINDOW_INSET, 0.0, w - WINDOW_INSET * 2.0, WINDOW_ROW_H), fill) { mut _v => }
+    }
+    let quiet = if is_lit { p.on_accent } else { quiet_ink(p) }
+    let ink = if is_lit { p.on_accent } else { p.foreground }
+    if !a.symbol.is_none() {
+        decoration(mut v, "symbol", ui.Rect.new(ICON_X, (WINDOW_ROW_H - ICON_SIDE) / 2.0, ICON_SIDE, ICON_SIDE), ui.Style {}) { mut v =>
+            draw_icon(mut v, "image", a.symbol, IconStyle { x: ICON_SIDE / 2.0, color: quiet, is_monochrome: is_lit }, p)
+        }
+    }
+    let font = p.font(.Body)
+    let end = w - ICON_X
+    if !a.hint.is_empty() {
+        let keys = std.f32.ceil(v.measure_text(a.hint, font))
+        place_decorative_text(mut v, "keys", a.hint, ui.Rect.new(end - keys, 4.0, keys + 1.0, 16.0), font, quiet)
+        end -= keys + KEYS_GAP
+    }
+    // The title comes first, and its place gets what is left.
+    let title = truncate(mut v, a.title, font, std.num.max(end - TITLE_X, 0.0), .Tail)
+    let took = std.f32.ceil(v.measure_text(title, font))
+    place_decorative_text(mut v, "title", title, ui.Rect.new(TITLE_X, 4.0, took + 1.0, 16.0), font, ink)
+    let room = end - TITLE_X - took - PLACE_GAP
+    if !a.detail.is_empty() && room > SPACE_XL {
+        let detail = truncate(mut v, a.detail, font, room, .Tail)
+        place_decorative_text(mut v, "detail", detail, ui.Rect.new(TITLE_X + took + PLACE_GAP, 4.0, room, 16.0), font, quiet)
+    }
+    hit_area(mut v, a.spoken(), ControlState {}, move pick)
+    v.skip_tab()
+    if is_lit { v.describe(ui.SELECTED, "") }
+    v.describe_place(place.0, place.1)
+    v.end(move g)
+    let over = point
+    v.on_input() { move e => if e.kind is .Move && !is_lit { .Send(over) } else { .Pass } }
+    // The button in it has the name. This part only follows the pointer.
+    v.skip_tab()
+}
+
+test "the palette of a window has the sizes of the Swift app" {
+    let room = ui.Size { w: 1280.0, h: 820.0 }
+    let (few, _list) = window_palette_frame(room, 2, 1)
+    assert few == ui.Rect.new(420.0, 116.0, 440.0, 33.0 + 8.0 + 27.0 + 48.0)
+    let (two, _list) = window_palette_frame(room, 2, 2)
+    assert two.h - few.h == 27.0 + 11.0
+    let (many, _list) = window_palette_frame(room, 90, 9)
+    assert many.h == 460.0
+    let (none, _list) = window_palette_frame(room, 0, 0)
+    assert none.h == 33.0 + 64.0
+    let (short, _list) = window_palette_frame(ui.Size { w: 380.0, h: 300.0 }, 90, 9)
+    assert short.w == 352.0 && short.bottom() == 288.0
+}

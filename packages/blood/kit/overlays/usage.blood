@@ -1,0 +1,69 @@
+/// What a person uses often and lately, so that a search can show that first. It is for everything that has an id.
+namespace kit
+
+priv struct Use { id: str, weight: f32 }
+/// What counts most is the first. Time goes by with what is used, so a week away from the desk changes nothing.
+pub struct Usage { priv uses: Vec<Use> = [] }
+
+/// How much a use counts after the next one. After 40 more it counts half.
+priv const USE_FADE: f32 = 0.9828
+/// How many it remembers. Those that count least go.
+priv const MAX_USES: u64 = 200
+/// How many steps of `SearchQuery.distance` the most used things are closer. That is more than from a title that
+/// begins with the words to one that has them, and less than to one that only has their letters.
+pub const MOST_USAGE_STEPS: u64 = 15
+
+pub fn Usage.new() -> Usage { Usage {} }
+
+/// Remembers that it was used.
+pub fn Usage.add(mut s: Usage, id: str) {
+    for i in 0..s.uses.len() { s.uses[i].weight *= USE_FADE }
+    let weight: f32 = 1.0
+    if s.uses.find_index({ u => u.id == id }) is .Some(i) {
+        weight += s.uses[i].weight
+        let _ = s.uses.try_remove(i)
+    }
+    let at = s.uses.find_index({ u => u.weight <= weight }) ?? s.uses.len()
+    let _ = s.uses.insert(at, Use { id: id.clone(), weight }) catch { std.NotFound => {} }
+    s.uses.truncate(MAX_USES)
+}
+/// How many steps of `SearchQuery.distance` it is closer because it is used.
+pub fn Usage.steps(s: Usage, id: str) -> u64 {
+    let .Some(i) = s.uses.find_index({ u => u.id == id }) else { return 0 }
+    std.num.min(std.f32.log2(1.0 + s.uses[i].weight) * 5.0, MOST_USAGE_STEPS.to_f32()).to_u64()
+}
+/// What counts most, at most `count` of those that `is_there` knows.
+pub fn Usage.most(s: Usage, count: u64, is_there: str -> bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for u in s.uses { if out.len() < count && is_there(u.id) { out.push(u.id.clone()) } }
+    out
+}
+
+/// A line for each, to save.
+pub fn Usage.to_text(s: Usage) -> str {
+    let out = ""
+    for u in s.uses { out.push("${(u.weight * 1000.0).to_u64()} ${u.id}\n") }
+    out
+}
+/// Reads what `to_text` wrote, and leaves out what it can't read.
+pub fn Usage.from_text(text: str) -> Usage {
+    let s = Usage {}
+    for line in text.split("\n") {
+        let at = line.find(" ") ?? continue
+        let weight = line[..at].parse_u64() ?? continue
+        s.uses.push(Use { id: line[at + 1..].clone(), weight: weight.to_f32() / 1000.0 })
+    }
+    s
+}
+
+test "what was used often and lately counts most" {
+    let s = Usage.new()
+    for _ in 0..4 { s.add("often") }
+    s.add("once")
+    assert s.most(9, { _ => true }) == ["often", "once"] && s.steps("often") > s.steps("once")
+    for _ in 0..90 { s.add("lately") }
+    s.add("once")
+    assert s.most(9, { _ => true }) == ["lately", "once", "often"] && s.most(1, { id => id != "lately" }) == ["once"]
+    assert s.steps("never") == 0 && s.steps("lately") == 15
+    assert Usage.from_text(s.to_text()).most(9, { _ => true }) == ["lately", "once", "often"]
+}

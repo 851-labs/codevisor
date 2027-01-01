@@ -184,3 +184,37 @@ test "machine headings move with their children and project order stays independ
 test "the order of projects without a repository uses the server UUID" {
     assert order_id("project:laptop:abcd") == "ABCD"
 }
+
+/// The workspaces as the list has them, folded or not, with what stands before each.
+pub fn State.in_order(
+    s: State, known: client.workspaces.Snapshot
+) -> Vec<(client.workspaces.WorkspaceId, kit.Symbol)> {
+    let out: Vec<(client.workspaces.WorkspaceId, kit.Symbol)> = []
+    for row in s.rows(known, .NewChat) {
+        let .Some(.Workspace(id)) = Selection.of_row(row.id) else { continue }
+        // The dots of one that works move only in the sidebar.
+        let symbol = if row.symbol.is_none() && known.workspace(id) is .Some(w) { resting_symbol(w) } else {
+            row.symbol.clone()
+        }
+        out.push((id.clone(), move symbol))
+    }
+    out
+}
+
+test "each workspace has an icon for a search, also while it works" {
+    let known = client.workspaces.Snapshot {}
+    for (id, attention) in [("busy", client.workspaces.Attention.Working), ("quiet", .None)] {
+        let chat = client.workspaces.Tab {
+            id: client.workspaces.TabId { text: id.clone() }, title: id.clone()
+            content: .Chat { id: client.workspaces.ChatId { text: id.clone() }, attention: attention.clone() }
+        }
+        known.workspaces.push(client.workspaces.Workspace {
+            id: client.workspaces.WorkspaceId { text: id.clone() }, title: id.clone()
+            machine: client.workspaces.MachineId { text: "m" }, tabs: [move chat]
+        })
+    }
+    let s = State.new()
+    s.show(known, .NewChat, 0)
+    let all = s.in_order(known)
+    assert all.len() == 2 && all.all({ one => !one.1.is_none() })
+}

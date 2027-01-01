@@ -19,7 +19,8 @@ pub enum CommandPaletteMsg {
     Dismiss
     Shown { back: ui.Id, focus: ui.Id, list: ui.Id }
     Query { text: str, list: ui.Id }
-    Move { by: i32, list: ui.Id }
+    /// `h` is how tall the list is, for the palette of a window, which brings the row to its middle.
+    Move { by: i32, list: ui.Id, h: f32 }
     /// The pointer moved onto a row.
     Hover(str)
     Run
@@ -72,7 +73,12 @@ priv const MAX_RECENT_COMMANDS: u64 = 20
 /// What is in its search.
 pub fn CommandPalette.query(s: CommandPalette) -> str { s.query.clone() }
 
+/// `Window` is the palette of a whole app: wider, high up, with a line between its sections. It doesn't come to rest on
+/// whole rows, since its headings are of another height.
+@derive(Copy, Eq) pub enum PaletteShape { Compact, Window }
+
 pub struct CommandPaletteStyle {
+    pub shape: PaletteShape = .Compact
     pub prompt: str = "Search commands and projects"
     /// The list's name for VoiceOver.
     pub label: str = "Commands"
@@ -162,17 +168,22 @@ pub fn CommandPalette.on<Msg>(
             s.generation += 1
             c.scroll(list, .Start, false)
         }
-        .Move { by, list } => {
+        .Move { by, list, h } => {
             let found = s.matching(actions)
             if found.is_empty() { return .None }
             let to = match s.highlighted_index(actions, found) {
+                // That of a window stops at its ends, as the list of a page does.
+                .Some(i) if h > 0.0 => if by > 0 { std.num.min(i + 1, found.len() - 1) } else if i > 0 { i - 1 } else { 0 }
                 .Some(i) => wrap_index(i, by, found.len())
                 .None => if by > 0 { 0 } else { found.len() - 1 }
             }
             let id = actions[found[to]].id.clone()
             s.generation += 1
             // The first one with the heading above it.
-            if to == 0 { c.scroll(list, .Start, false) } else {
+            if to == 0 { c.scroll(list, .Start, false) } else if h > 0.0 {
+                let middle = window_palette_row_top(actions, found, to) + WINDOW_ROW_H / 2.0
+                c.scroll(list, .To { y: std.num.max(0.0, middle - h / 2.0) }, false)
+            } else {
                 c.scroll(list.child("rows").child(item_key(id)), .Reveal, false)
             }
             s.highlighted = .Some(move id)
@@ -239,7 +250,7 @@ pub fn command_palette_focus_id(palette: ui.Id) -> ui.Id {
     field_id(palette.child("place").child("panel").child("on").child("head"))
 }
 /// The key of a command's row, for `Cmds.scroll`.
-priv fn item_key(id: str) -> str { "action:$id" }
+fn item_key(id: str) -> str { "action:$id" }
 
 /// Where the panel is in a space of `room`, and how tall its list of `count` rows is. Filtering never moves the field.
 @budget(max_heap_allocs: 0)
@@ -277,7 +288,11 @@ pub fn command_palette<Msg: std.Clone>(
     let found = s.matching(actions)
     let headings: u64 = 0
     for i in 0..found.len() { if starts_section(actions, found, i) { headings += 1 } }
-    let (r, list_h) = palette_frame(room, found.len() + headings, p.metrics.palette_row(), o.anchor, o.is_plain)
+    let (r, list_h) = match o.shape {
+        .Window => window_palette_frame(room, found.len(), headings)
+        .Compact => palette_frame(room, found.len() + headings, p.metrics.palette_row(), o.anchor, o.is_plain)
+    }
+    let header_h = if o.shape is .Window { WINDOW_HEADER_H } else { MENU_HEADER_HEIGHT }
     let all = v.open_stack(key, ui.Box { w: .Fixed(room.w), h: .Fixed(room.h) })
     // The rows change with every letter, and the panel follows them.
     let tall = if o.is_plain { r.h } else { typed_height(mut v, "height", r.h, room.h, p) }
@@ -310,7 +325,8 @@ pub fn command_palette<Msg: std.Clone>(
         }
     )
     let panel = v.open_stack("panel", ui.Box { w: .Fixed(r.w), h: .Fixed(tall) })
-    if !o.is_plain { v.glass("glass", ui.GlassLook { lift: 1.0, ..p.glass(p.menu_radius()) }, .Fill, .Fill) }
+    let radius = if o.shape is .Window { WINDOW_RADIUS } else { p.menu_radius() }
+    if !o.is_plain { v.glass("glass", ui.GlassLook { lift: 1.0, ..p.glass(radius) }, .Fill, .Fill) }
     let on = v.open_stack("on", ui.Box { h: .Fill })
     let list = kit.scroll.content_id(v.scope_id().child("list place").child("list"))
     let field = field_id(v.scope_id().child("head"))
@@ -318,10 +334,14 @@ pub fn command_palette<Msg: std.Clone>(
         "list place",
         ui.Box {
             h: .Fill, style: v.style(ui.Style { swap_children: true, clip_children: tall != r.h }),
-            pad: ui.Insets { left: 0.0, top: MENU_HEADER_HEIGHT, right: 0.0, bottom: 0.0 }
+            pad: ui.Insets { left: 0.0, top: header_h, right: 0.0, bottom: 0.0 }
         }
     )
-    if !found.is_empty() {
+    if !found.is_empty() && o.shape is .Window {
+        window_palette_list(
+            mut v, o.label, actions, found, s.highlighted_index(actions, found), ui.Size { w: r.w, h: list_h }, p, send
+        )
+    } else if !found.is_empty() {
         // In a page, Return does nothing before the keyboard is there, so only the row under the pointer lights up.
         let look = PaletteListStyle {
             label: o.label.clone(), size: ui.Size { w: r.w, h: list_h }
@@ -333,8 +353,9 @@ pub fn command_palette<Msg: std.Clone>(
         no_results(mut v, o.empty_text, MENU_INSET, MENU_INSET * 2.0, p)
     }
     v.end(move under)
-    let head = v.open_stack("head", ui.Box { w: .Fixed(r.w), h: .Fixed(MENU_HEADER_HEIGHT) })
-    palette_search_field(mut v, s.query, o, r.w, list, p, send)
+    let head = v.open_stack("head", ui.Box { w: .Fixed(r.w), h: .Fixed(header_h) })
+    let h = if o.shape is .Window { list_h } else { 0.0 }
+    palette_search_field(mut v, s.query, o, ui.Size { w: r.w, h }, list, p, send)
     if !s.is_embedded { v.key(.Escape, ui.Mods {}, send(.Dismiss)) }
     for one in o.shortcuts { v.key(one.key, one.mods, send(.Key(one))) }
     v.end(move head)
@@ -346,14 +367,15 @@ pub fn command_palette<Msg: std.Clone>(
 }
 
 priv fn palette_search_field<Msg: std.Clone>(
-    mut v: ui.View<Msg>, query: str, o: CommandPaletteStyle, w: f32, list: ui.Id, p: Palette, send: (
-        move CommandPaletteMsg
-    ) -> Msg
+    mut v: ui.View<Msg>, query: str, o: CommandPaletteStyle, size: ui.Size, list: ui.Id, p: Palette
+    send: (move CommandPaletteMsg) -> Msg
 ) {
-    let spec = menu_search_field(mut v, query, w, p, !o.is_plain)
+    let (at, is_glass) = if o.shape is .Window { (window_field(), false) } else { (FieldPlace {}, !o.is_plain) }
+    let spec = menu_search_field(mut v, query, size.w, p, is_glass, at)
     v.field("field", o.prompt, query, spec) { move text => send(.Query { text: move text, list }) }
     menu_key_bindings(
-        mut v, "Search ${std.text.lower(o.label)}", send(.Move { by: -1, list }), send(.Move { by: 1, list }),
+        mut v, "Search ${std.text.lower(o.label)}", send(.Move { by: -1, list, h: size.h })
+        send(.Move { by: 1, list, h: size.h }),
         send(.Run), send(.Dismiss)
     )
 }
@@ -384,9 +406,6 @@ priv fn palette_list<Msg: std.Clone>(
                     let row = MenuRow { title: a.section.clone(), is_heading: true, h: p.metrics.palette_row() }
                     menu_row(mut v, "heading:${a.section}", row, w, false, p, send(.Coasting), send(.Coasting))
                 }
-                let spoken = if a.hint.is_empty() { a.title.clone() } else if is_shortcut(a.hint) {
-                    tooltip_text(a.title, a.hint)
-                } else { "${a.title}, ${a.hint}" }
                 let is_lit = lit == .Some(i) && (
                     !o.follows_pointer || v.hover_within(v.scope_id().child(item_key(a.id)))
                 )
@@ -394,7 +413,7 @@ priv fn palette_list<Msg: std.Clone>(
                     mut v, item_key(a.id),
                     MenuRow {
                         title: a.title.clone(), symbol: a.symbol.clone(), detail: a.hint.clone()
-                        accessibility_label: spoken,
+                        accessibility_label: a.spoken()
                         position: .Some((i + 1, found.len())), h: p.metrics.palette_row()
                     },
                     w, is_lit, p, send(.Hover(a.id.clone())), send(.Pick(a.id.clone()))

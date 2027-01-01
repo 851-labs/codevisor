@@ -1,0 +1,135 @@
+/// The palette without a window: what it finds, in which order, and what it asks for.
+namespace client.palette
+
+priv fn workspace(id: str) -> client.workspaces.WorkspaceId { client.workspaces.WorkspaceId { text: id.clone() } }
+priv fn entries() -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for (id, title) in [
+        ("tab.new", "New Tab"), ("chat.new", "New Chat"), ("sidebar", "Toggle Sidebar"), ("split", "Split Right")
+    ] {
+        let row = kit.CommandPaletteItem { id: id.clone(), title: title.clone(), hint: "⌘X" }
+        out.push(Entry.of_command(row, .Layout))
+    }
+    for (id, title) in [
+        ("tabs", "Fix the tabs"), ("pricing", "Redesign the pricing page"), ("side", "Sidebar that folds")
+    ] {
+        out.push(Entry.new(.Workspace(workspace(id)), .Workspaces, title, .None, "website"))
+    }
+    let tab = client.workspaces.TabId { text: "t" }
+    out.push(Entry.new(.Tab(workspace("pricing"), move tab), .Chats, "Compare the plans", .None))
+    out
+}
+priv fn titles(query: str, usage: kit.Usage) -> Vec<str> {
+    [f.title.clone() for f in find(entries(), query, usage, "Here")]
+}
+
+test "it finds what is typed with mistakes, and shows a guess only when nothing fits" {
+    let u = kit.Usage.new()
+    assert titles("sidebar", u) == ["Sidebar that folds", "Toggle Sidebar"]
+    assert titles("sidbear", u) == ["Toggle Sidebar", "Sidebar that folds"]
+    assert titles("prcing", u) == ["Redesign the pricing page"] && titles("compare", u) == ["Compare the plans"]
+    assert titles("website", u).len() == 3 && titles("xylophone", u) == []
+    // The name of a section finds what is in it.
+    assert titles("workspace", u).len() == 3
+}
+test "a command comes before the setting with the same word" {
+    let all: Vec<Entry> = [
+        Entry.new(.Setting(client.settings.places.Link { place: .General }), .Settings, "Feed", .None)
+        Entry.of_command(kit.CommandPaletteItem { id: "feed", title: "Show Feed" }, .View)
+    ]
+    assert [f.title.clone() for f in find(all, "feed", kit.Usage.new(), "")] == ["Show Feed", "Feed"]
+}
+test "what is used often comes first, but never before the title itself" {
+    let u = kit.Usage.new()
+    assert titles("new", u) == ["New Tab", "New Chat"]
+    for _ in 0..3 { u.add("command chat.new") }
+    assert titles("new", u) == ["New Chat", "New Tab"] && titles("new tab", u)[0] == "New Tab"
+}
+test "without a search it has the commands and then the workspaces, each under its heading" {
+    let all = find(entries(), "", kit.Usage.new(), "Here")
+    assert [f.title.clone() for f in all] == [
+        "New Tab", "New Chat", "Toggle Sidebar", "Split Right"
+        "Fix the tabs", "Redesign the pricing page", "Sidebar that folds"
+    ]
+    assert all[0].section == "Tabs & Splits" && all[4].section == "Go to Workspace"
+    let pin = Entry.of_command(kit.CommandPaletteItem { id: "pin", title: "Pin Workspace" }, .Workspace)
+    assert find([move pin], "", kit.Usage.new(), "Here")[0].section == "Here"
+}
+
+priv struct Page { state: State, went: Option<Target> = .None }
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            s.state.draw([], ui.Size { w: 800.0, h: 600.0 }, p, mut v)
+        }
+    }
+    fn on(mut s: Page, m: Msg, mut cmds: ui.Cmds<Msg>) { s.went = s.state.on(m.clone(), mut cmds) }
+}
+priv fn open(has_files: bool) -> kit.testing.TestWindow<Page, Msg> {
+    let s = State.new()
+    s.open(entries(), Around { has_files, workspace: "Here" })
+    kit.testing.TestWindow.open(800.0, 600.0, Page { state: move s })
+}
+priv fn file(path: str, name: str) -> client.workspaces.Entry {
+    client.workspaces.Entry { path: path.clone(), name: name.clone() }
+}
+priv fn answer(mut d: kit.testing.TestWindow<Page, Msg>, id: u64, files: Vec<client.workspaces.Entry>) {
+    d.send_msg(.Files(.Listed(core.RequestId.new(id), .Ok(.Found(files.clone(), .Complete)))))
+}
+
+test "Return goes to the first thing that was found" {
+    let d = open(false)
+    d.type_text("pricing")
+    d.key(.Enter)
+    assert d.page.went == .Some(.Workspace(workspace("pricing"))) && !d.page.state.is_open()
+}
+test "files come from the machine, and one question waits for the other" {
+    let d = open(true)
+    d.type_text("p")
+    assert d.page.state.question is .None
+    d.type_text("ic")
+    assert d.page.state.question is .Due("pic")
+    d.send_msg(.Asked(core.RequestId.new(7)))
+    d.type_text("k")
+    assert d.page.state.question is .AskedBefore(_, "pick")
+    // Nobody here asked this one.
+    answer(mut d, 6, [file("other.ts", "picks.ts")])
+    assert !d.shows("picks.ts")
+    answer(mut d, 7, [file("src/picker.ts", "picker.ts"), file("epic.md", "epic.md")])
+    assert d.page.state.question is .Due("pick") && d.shows("picker.ts, src") && !d.shows("epic.md")
+    d.key(.Enter)
+    assert d.page.went == .Some(.File("src/picker.ts"))
+}
+test "a machine that was away is asked again when it is back" {
+    let d = open(true)
+    d.type_text("pick")
+    d.send_msg(.Asked(core.RequestId.new(1)))
+    d.send_msg(.Files(.Listed(core.RequestId.new(1), .Err(.Unreachable { reason: "It’s off" }))))
+    assert d.page.state.question is .Unreachable("pick")
+    assert d.shows("No matches. Files can’t be searched while the machine is offline.")
+    d.page.state.refresh(entries())
+    assert d.page.state.question is .Due("pick")
+}
+test "a workspace of a machine that is away is found, and says so" {
+    let away = client.workspaces.MachineId { text: "m" }
+    let known = client.workspaces.Snapshot {
+        machines: [client.workspaces.Machine {
+            id: away.clone(), name: "Server", kind: .Server, reach: .Offline { reason: "It’s off", last_seen: .None }
+        }]
+        workspaces: [client.workspaces.Workspace { id: workspace("w"), title: "Fix it", machine: away, project: "notes" }]
+    }
+    let found = find(entries_of(known, [(workspace("w"), kit.Symbol.None)]), "fix", kit.Usage.new(), "")
+    assert found.len() == 1 && found[0].detail == "Disconnected · notes · Server"
+}
+test "what is highlighted stays so when the list changes" {
+    let d = open(false)
+    d.key(.Down)
+    d.key(.Down)
+    let all = entries()
+    let _ = all.try_remove(0)
+    d.page.state.refresh(move all)
+    d.redraw()
+    d.key(.Enter)
+    assert d.page.went == .Some(.Command("sidebar"))
+}

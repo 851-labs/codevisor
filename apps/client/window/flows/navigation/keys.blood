@@ -13,7 +13,7 @@ fn Command.mac_keys(c: Command) -> (str, str) {
         .Tab4 => "cmd+4", .Tab5 => "cmd+5", .Tab6 => "cmd+6"
         .Tab7 => "cmd+7", .Tab8 => "cmd+8", .Tab9 => "cmd+9"
         .NewChat => "cmd+n", .NewTab => "cmd+t", .Close => "cmd+w", .CloseWindow => "shift+cmd+w"
-        .ShowCommands => "cmd+k", .ToggleSidebar => "cmd+b", .ToggleInspector => "opt+cmd+b"
+        .ShowCommands => "cmd+k or shift+cmd+p", .ToggleSidebar => "cmd+b", .ToggleInspector => "opt+cmd+b"
         .SplitRight => "cmd+d", .SplitDown => "shift+cmd+d"
         .NextPane => "opt+cmd+]", .PreviousPane => "opt+cmd+[", .NextTab => "ctrl+tab", .PreviousTab => "shift+ctrl+tab"
         .NextWorkspace => "opt+cmd+down", .PreviousWorkspace => "opt+cmd+up"

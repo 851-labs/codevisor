@@ -1,0 +1,60 @@
+/// The palette over the whole window: what it offers, and where it leads.
+namespace client.window
+
+/// Opens it and looks for something.
+priv fn look_for(mut d: kit.testing.TestWindow<Page, Msg>, what: str) {
+    press(mut d, .ShowCommands)
+    if !what.is_empty() { d.type_text(what) }
+    rest(mut d)
+}
+
+test "every command is in the palette once, but for those that only a key or a menu is for" {
+    let all: Vec<Command> = []
+    for (_, commands) in palette_commands() { for (c, _) in commands { all.push(c) } }
+    for c in Command.values() {
+        let elsewhere = c.tab_slot().is_some() || c is .ShowCommands | .Quit | .ShowWindow | .CloseWindow
+            // What is written has them for itself.
+            | .Undo | .Redo
+        assert (c, all.count({ one => one == c })) == (c, if elsewhere { 0 } else { 1 })
+    }
+}
+test "a workspace is found with a typing mistake, and the keyboard goes along" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    look_for(mut d, "skin tonse")
+    assert d.shows("Go to Workspace")
+    d.key(.Enter)
+    rest(mut d)
+    assert d.page.state.title() == "Add skin tones to the picker" && !d.page.state.commands.palette.is_open()
+    assert d.page.state.commands.keyboard == .Page && !d.scene.focused().is_none()
+    // The way back leads to where the person was.
+    press(mut d, .Back)
+    assert d.page.state.title() == "Codevisor"
+}
+test "a setting is found from everywhere and opens on its page" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    look_for(mut d, "apearance")
+    d.key(.Enter)
+    rest(mut d)
+    assert d.page.state.settings is .Some(_) && !d.page.state.commands.palette.is_open()
+}
+test "what was chosen comes first the next time, also after a new start" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    assert d.page.state.chosen.preferences.text(.PaletteUsage).is_empty()
+    look_for(mut d, "sidebar")
+    d.key(.Enter)
+    let saved = d.page.state.chosen.preferences.text(.PaletteUsage).clone()
+    assert (saved.clone(), saved.contains("command sidebar")) == (saved.clone(), true)
+    let next = open_window(1280.0, client.samples.snapshot())
+    next.page.state.choose(.PaletteUsage, .Text(saved.clone()))
+    assert next.page.state.commands.palette.usage_text() == saved
+}
+test "the keys that open the palette close it, and the list is gone with it" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    look_for(mut d, "")
+    assert d.page.state.commands.palette.is_open() && d.shows("General")
+    press(mut d, .ShowCommands)
+    rest(mut d)
+    assert !d.page.state.commands.palette.is_open()
+    d.key(.Char('p'), ui.Mods { cmd: true, shift: true })
+    assert d.page.state.commands.palette.is_open()
+}

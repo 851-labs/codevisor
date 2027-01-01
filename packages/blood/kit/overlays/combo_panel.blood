@@ -60,6 +60,10 @@ pub struct ComboPanel {
 /// Standard menus label each section. Compact pickers use separators and a leading checkmark.
 @derive(Copy, Eq) pub enum ComboRows { Standard, Compact }
 fn ComboRows.header(rows: ComboRows) -> f32 { if rows is .Compact { 36.0 } else { MENU_HEADER_HEIGHT } }
+/// In line with the titles of its rows, which have room for a check before their icon.
+fn ComboRows.field(rows: ComboRows) -> FieldPlace {
+    if rows is .Compact { FieldPlace { edge: 5.0, icon: 36.0, text: 57.0, shade: 0.09 } } else { FieldPlace {} }
+}
 fn ComboRows.height(rows: ComboRows, m: Metrics) -> f32 {
     if rows is .Compact { 24.0 } else { m.menu_row_height }
 }
@@ -302,7 +306,7 @@ fn combo_panel_content<Msg: std.Clone>(
 priv fn combo_head<Msg: std.Clone>(
     mut v: ui.View<Msg>, query: str, o: ComboPanel, w: f32, list: ui.Id, p: Palette, send: (move ComboPanelMsg) -> Msg
 ) {
-    let spec = menu_search_field(mut v, query, w, p, true, o.rows)
+    let spec = menu_search_field(mut v, query, w, p, true, o.rows.field())
     v.field("field", o.prompt, query, spec) { move text => send(.Query { text: move text, list }) }
     menu_key_bindings(
         mut v, o.prompt, send(.Move { by: -1, list }), send(.Move { by: 1, list }), send(.Choose), send(.Escape)

@@ -1,0 +1,10 @@
+/// Part: the palette, which finds commands, workspaces, chats, files and settings, and shows the keys.
+Package {
+    name: "client.palette"
+    caps: []
+    deps: [
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }, Dep { name: "core" }
+        Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.settings.places" }
+        Dep { name: "client.workspaces" }
+    ]
+}

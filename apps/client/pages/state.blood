@@ -199,7 +199,9 @@ pub fn State.allows(s: State, a: Action) -> bool {
         .SplitRight => s.tabs[s.selected].panes.can_split(.Right)
         .SplitUp => s.tabs[s.selected].panes.can_split(.Top)
         .SplitDown => s.tabs[s.selected].panes.can_split(.Bottom)
-        .NewTab | .Close | .NextTab | .PreviousTab | .NextPane | .PreviousPane | .CloseTab => true
+        .NextTab | .PreviousTab => s.tabs.len() > 1
+        .NextPane | .PreviousPane => s.tabs[s.selected].leaves.len() > 1
+        .NewTab | .Close | .CloseTab => true
     }
 }
 
