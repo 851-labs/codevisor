@@ -10,10 +10,7 @@ priv linear struct GateState {
     policy: PathPolicy,
     relays: Option<Vec<server.values.Value>>,
     vouched: Vec<server.values.Value>,
-    endpoint: Option<Endpoint>,
-    binding: str,
-    address: Option<server.values.Value>,
-    home_relay: str,
+    listener: Listener,
 }
 
 struct Wanted { plan: Plan, binding: str }
@@ -57,7 +54,7 @@ test "only unforced tunnel policies follow changes in direct connectivity" {
 priv const SECRET_BYTES: u64 = 32
 
 pub fn Gate.new() -> Gate {
-    Gate { state: std.sync.Shared.new_mutex(GateState { secret: [], trusted: [], addresses: [], pins: .None, policy: .Automatic, relays: .None, vouched: [], endpoint: .None, binding: "", address: .None, home_relay: "" }) }
+    Gate { state: std.sync.Shared.new_mutex(GateState { secret: [], trusted: [], addresses: [], pins: .None, policy: .Automatic, relays: .None, vouched: [], listener: .Closed }) }
 }
 
 pub fn Gate.share(gate: Gate) -> Gate { Gate { state: gate.state.share() } }
@@ -65,9 +62,9 @@ pub fn Gate.share(gate: Gate) -> Gate { Gate { state: gate.state.share() } }
 pub fn Gate.release(move gate: Gate) needs { Tunnels } {
     let Gate { state } = move gate
     std.sync.Shared.release_mutex_with(move state, { move last =>
-        let GateState { secret, trusted, addresses, pins, policy, relays, vouched, endpoint, binding, address, home_relay } = move last
+        let GateState { secret, trusted, addresses, pins, policy, relays, vouched, listener } = move last
         if move pins is .Some(known) { server.relay.Pins.release(move known) }
-        if move endpoint is .Some(open) { Endpoint.release(move open) }
+        match move listener { .Closed => {}, .Open { endpoint, .. } => Endpoint.release(move endpoint) }
     })
 }
 
@@ -86,8 +83,7 @@ pub fn Gate.prepare(gate: Gate, key_path: str, pins_path: str, is_managed_by_app
         state.policy = policy.clone()
         state.relays = .None
         state.vouched = []
-        state.address = .None
-        state.home_relay = ""
+        state.listener.reset_address()
         pins.with_mutex({ mut fresh => std.mem.swap(mut state.pins, mut fresh) })
     })
     std.sync.Shared.release_mutex_with(move pins, { move last => if move last is .Some(old) { server.relay.Pins.release(move old) } })
@@ -111,14 +107,10 @@ pub fn Gate.allow_direct(gate: Gate, is_allowed: bool) -> str {
 
 pub fn Gate.shut(gate: Gate) needs { Tunnels } {
     let open = gate.state.with_mutex({ mut state =>
-        state.binding = ""
         state.relays = .None
-        std.mem.replace(mut state.endpoint, .None)
+        std.mem.replace(mut state.listener, .Closed)
     })
-    if move open is .Some(endpoint) {
-        endpoint.close()
-        Endpoint.release(move endpoint)
-    }
+    Listener.close(move open)
 }
 
 pub fn Gate.admits(gate: Gate, keys: server.relay.Pins, greeting: server.relay.Greeting, endpoint: str) -> bool needs { std.sys.Stdio, server.files.Access, std.sys.Fs, std.sys.Random, std.os.Libc } {
@@ -148,33 +140,27 @@ fn Gate.wanted(gate: Gate) -> Option<Wanted> {
     })
 }
 
-fn Gate.is_bound_as(gate: Gate, binding: str) -> bool { gate.state.with_mutex({ mut state => state.endpoint is .Some(_) && state.binding == binding }) }
+fn Gate.is_bound_as(gate: Gate, binding: str) -> bool { gate.state.with_mutex({ mut state => state.listener.bound_as(binding) }) }
 
 fn Gate.is_open_at(gate: Gate, endpoint: Endpoint) -> bool {
-    gate.state.with_mutex({ mut state => if state.endpoint is .Some(open) { open.is_same(endpoint) } else { false } })
+    gate.state.with_mutex({ mut state => state.listener.owns(endpoint) })
 }
 
 fn Gate.adopt(gate: Gate, endpoint: Endpoint, binding: str) needs { Tunnels } {
     gate.state.with_mutex({ mut state =>
-        let previous = std.mem.replace(mut state.endpoint, .Some(endpoint.share()))
-        state.binding = binding.clone()
-        if move previous is .Some(old) {
-            old.close()
-            Endpoint.release(move old)
-        }
+        let previous = std.mem.replace(mut state.listener, .Open { endpoint: endpoint.share(), binding: binding.clone(), announcement: .Pending })
+        Listener.close(move previous)
     })
 }
 
-fn Gate.known_address(gate: Gate) -> Option<server.values.Value> { gate.state.with_mutex({ mut state => state.address.clone() }) }
-
-fn Gate.note_address(gate: Gate, address: Address) -> bool {
+fn Gate.publish(gate: Gate, send: (server.values.Value) -> ()) {
     gate.state.with_mutex({ mut state =>
-        state.address = .Some(address.shown())
-        let relay: str = (address.relay ?? "").clone()
-        let is_new_home = relay != "" && relay != state.home_relay
-        if is_new_home { state.home_relay = relay.clone() }
-        is_new_home
+        if state.listener.address() is .Some(address) { send(address) }
     })
+}
+
+fn Gate.note_address(gate: Gate, endpoint: Endpoint, address: Address) -> Notice {
+    gate.state.with_mutex({ mut state => state.listener.note(endpoint, address) })
 }
 
 priv fn secret_at(path: str) -> Vec<u8> needs { std.sys.Stdio, server.files.Access, std.sys.Fs, std.sys.Random, std.os.Libc } {

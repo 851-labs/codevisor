@@ -1,0 +1,67 @@
+namespace server.tunnel
+
+linear enum Listener {
+    Closed,
+    Open { endpoint: Endpoint, binding: str, announcement: Announcement },
+}
+
+enum Announcement { Pending, Known { address: server.values.Value, last_home: Option<str> } }
+
+enum Notice { Retired, Same, NewHome { relay: str } }
+
+fn Listener.bound_as(listener: Listener, wanted: str) -> bool {
+    match listener {
+        .Closed => false,
+        .Open { binding, .. } => binding == wanted,
+    }
+}
+
+fn Listener.owns(listener: Listener, source: Endpoint) -> bool {
+    match listener {
+        .Closed => false,
+        .Open { endpoint, .. } => endpoint.is_same(source),
+    }
+}
+
+fn Listener.address(listener: Listener) -> Option<server.values.Value> {
+    match listener {
+        .Closed | .Open { announcement: .Pending, .. } => .None,
+        .Open { announcement: .Known { address, .. }, .. } => .Some(address.clone()),
+    }
+}
+
+fn Listener.reset_address(mut listener: Listener) {
+    let old = move listener
+    listener = match move old {
+        .Closed => .Closed,
+        .Open { endpoint, binding, .. } => .Open { endpoint: move endpoint, binding, announcement: .Pending },
+    }
+}
+
+fn Listener.note(mut listener: Listener, source: Endpoint, next: Address) -> Notice {
+    if !listener.owns(source) { return .Retired }
+    let old = move listener
+    let (endpoint, binding, announcement) = match move old {
+        .Closed => { listener = .Closed; return .Retired },
+        .Open { endpoint, binding, announcement } => (move endpoint, binding, announcement),
+    }
+    let previous: Option<str> = match announcement {
+        .Pending => .None,
+        .Known { last_home, .. } => last_home.clone(),
+    }
+    let relay = (next.relay ?? "").clone()
+    let changed = !relay.is_empty() && previous != .Some(relay.clone())
+    let home: Option<str> = if changed { .Some(relay.clone()) } else { previous }
+    listener = .Open { endpoint: move endpoint, binding, announcement: .Known { address: next.shown(), last_home: home } }
+    if changed { .NewHome { relay } } else { .Same }
+}
+
+fn Listener.close(move listener: Listener) needs { Tunnels } {
+    match move listener {
+        .Closed => {},
+        .Open { endpoint, .. } => {
+            endpoint.close()
+            Endpoint.release(move endpoint)
+        },
+    }
+}
