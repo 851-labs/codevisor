@@ -41,7 +41,11 @@ fn windows_readable(fd: std.os.Fd, patience_ms: i32, lines: Lines) -> bool needs
 fn windows_tunnel_ready(mut watched: std.os.PollBatch, lines: Lines) -> bool needs { Wire } {
     while !lines.is_cut() {
         let ready = server.wire.wait_for_sockets(mut watched, 2, (STOP_CHECK_NS / 1000000).to_i32())
-        if ready != 0 { return ready > 0 }
+        match ready {
+            .Ready { .. } => return true,
+            .Failed => return false,
+            .TimedOut => {},
+        }
     }
     false
 }
