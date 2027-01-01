@@ -63,6 +63,8 @@ fn State.on_settings(mut s: State, move m: client.settings.Msg, mut cmds: ui.Cmd
             .Page(.Project(action)) => s.chosen.projects.on(move action, s.known.machines)
             .Page(.Sandbox(action)) => s.chosen.sandboxes.on(move action)
             .Page(.Skill(action)) => s.chosen.skills.on(move action)
+            .Page(.Begin(.Ask(.FullDiskAccess) | .OpenSystemSettings(.FullDiskAccess))) =>
+                s.handle(.Disk(.Show), mut cmds)
             .Page(.Begin(task)) => s.chosen.device.begin(move task)
             .Page(.Go(link)) => links.push(move link)
             .Page(.SetKeys(command, keys)) => {

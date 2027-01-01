@@ -20,6 +20,7 @@ pub fn perform(task: client.device.Task) -> Option<client.device.Answer> needs {
         .OpenSystemSettings(.Accessibility) => Privacy.access(1, 2)
         .OpenSystemSettings(.ScreenRecording) => Privacy.access(2, 2)
         .Restart => Privacy.access(0, 3)
+        .CheckDisk | .CloseDiskGuide => return .None
         .Ask(_) | .OpenSystemSettings(_) | .OpenAtLogin(_) | .RestartInMenuBar(_) | .DeleteAppData
         | .PlaySound(_) | .AddSound(_) | .RemoveSound(_) | .SendTestNotification => return .None
     }

@@ -10,6 +10,7 @@ pub enum Desktop {
 }
 pub enum Msg {
     Launch(client.launch.Msg)
+    Disk(client.welcome.DiskMsg)
     Arrange(str, client.workspaces.WorkspaceId, client.pages.LayoutAction, bool)
     Destination(client.workspaces.WorkspaceId, api.ClientNavigationRequestDestination)
     Target(client.workspaces.MachineId, Option<str>)
@@ -52,6 +53,7 @@ pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg { .Sidebar(client.side
 
 pub struct State {
     pub launch: client.welcome.State = client.welcome.State.new()
+    priv disk: client.welcome.Disk = client.welcome.Disk.new()
     priv receipt: Receipt = .None
     priv viewers: Vec<ViewerWindow> = []
     priv next_viewer: u64 = 0

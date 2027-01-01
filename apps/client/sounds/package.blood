@@ -8,10 +8,10 @@ Package {
         Dep { name: "client.computer.permissions", allow_ffi: true }
     ]
     ffi: Ffi {
-        symbols: ["cv_sound_*"]
+        symbols: ["cv_sound_*", "cv_disk_access"]
         linux: Link { c_sources: ["linux/convert.c"], c_flags: ["-std=c23"], libs: ["dl"] }
         macos: Link {
-            c_sources: ["mac/convert.m"]
+            c_sources: ["mac/convert.m", "mac/disk.m"]
             c_flags: ["-std=c23", "-fobjc-arc"]
             frameworks: ["AVFoundation", "Foundation", "UserNotifications", "AppKit"]
         }
