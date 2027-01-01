@@ -343,5 +343,10 @@ priv fn State.open_link(s: State, id: RowId, to: str) -> Option<Out> {
 
 priv fn State.code_block_text(s: State, id: RowId, block: u64) -> Option<str> {
     let row = s.row_index(id) ?? return .None
-    s.rows[row].with_document(s.assets) { doc => doc.code_of_block(block) }
+    s.rows[row].with_document(s.assets) { doc =>
+        // Streaming can replace the fence between pressing Copy and handling the click.
+        if block < doc.blocks.len() && doc.blocks[block].kind is .Code { .. } {
+            doc.code_of_block(block)
+        } else { .None }
+    }
 }

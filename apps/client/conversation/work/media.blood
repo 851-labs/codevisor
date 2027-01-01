@@ -180,3 +180,15 @@ fn generation(step: client.chats.Step, turn: client.chats.Progress) -> Option<tr
         .Failed { .. } | .Blocked(_) | .Done { .. } => .Failed
     })
 }
+
+/// Release failed previews after a connection break. Only visible rows ask again.
+fn State.retry_thumbnails(mut s: State, now: u64) {
+    if !s.tiles.any({ t => t.stage is .Failed(_) }) { return }
+    let changed = Set.new<str>()
+    for tile in move std.mem.take(mut s.tiles) {
+        if tile.stage is .Failed(_) {
+            let _ = s.files_with(tile.file.file_id, mut changed)
+        } else { s.tiles.push(move tile) }
+    }
+    if !changed.is_empty() { s.sync_rows(.Items(move changed), now) }
+}

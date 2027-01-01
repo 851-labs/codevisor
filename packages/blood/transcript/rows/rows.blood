@@ -1,6 +1,8 @@
 /// The rows of a conversation, and what a person opened, wrapped or selected in them.
 namespace transcript
 
+@derive(Copy, Eq) pub enum Delivery { Settled, Sending(u64) }
+
 @derive(Copy, Eq, Show) pub enum HistoryHeader { Loading, Reserved }
 @derive(Copy, Eq, Show) pub enum RowKind {
     History(HistoryHeader)
@@ -17,6 +19,7 @@ namespace transcript
 }
 
 pub struct Row {
+    pub delivery: Delivery = .Settled
     /// A transcript that isn't synced gives the row one when it comes in.
     pub id: RowId = RowId {}
     pub shape: RowKind

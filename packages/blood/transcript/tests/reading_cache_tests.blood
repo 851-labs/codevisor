@@ -52,3 +52,28 @@ test "a link, code copy and word selection still work after scrolling the origin
     assert sink.copied == "const clear = true"
     assert s.rows[0].doc is .None && s.rows[1].doc is .None
 }
+
+test "copy code ignores a fence replaced with prose while the answer streams" {
+    let s = State {}
+    let sink = ui.Cmds.new<Msg>()
+    s.push(Row.reply("A paragraph.\n\n```ts\n  const n = 3;\n```\n\nExplanation."))
+    let id = s.rows[0].id
+    let _ = s.on(.CopyCode { row: id, block: 1, button: 1 }, mut sink)
+    assert sink.copied.trim() == "const n = 3;"
+    let _ = s.on(.CopyCode { row: id, block: 0, button: 1 }, mut sink)
+    assert sink.copied.trim() == "const n = 3;"
+}
+
+test "sending follows the prompt across server updates and ends on acknowledgement" {
+    let s = State {}
+    let id = RowId.from_key(90)
+    let times: Vec<u64> = [10, 20]
+    for now in times {
+        let prompt = Row.prompt("Continue").with_id(id)
+        prompt.delivery = .Sending(now)
+        s.sync([.Changed(move prompt)], now)
+        assert s.rows[0].delivery is .Sending(10)
+    }
+    s.sync([.Changed(Row.prompt("Continue").with_id(id))], 30)
+    assert s.rows[0].delivery is .Settled
+}

@@ -200,6 +200,11 @@ priv fn draw_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
     let a = g.text_drawing(r)
     a.paint(mut v)
     draw_quotes(mut v, g, r)
+    if r.row.delivery is .Sending(since) {
+        let x = r.x + g.plan.page_size.column - 48.0
+        let y = shown.h - 4.0
+        kit.place_at(mut v, "sending", x, y) { mut v => draw_sending(mut v, since, g.p) }
+    }
     for panel in shown.text_layout.panels {
         let .Code { title, .. } = r.doc.blocks[panel.block].kind else { continue }
         let at = a.title_at(panel)

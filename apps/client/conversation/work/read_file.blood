@@ -6,6 +6,7 @@ fn file_contents(output: str) -> str {
     let lines = source.split("\n")
     for separator in ["\t", "→", ": "] {
         let found = true
+        let previous: Option<u64> = .None
         let text: Vec<str> = []
         for line in lines {
             if line.is_empty() { text.push(""); continue }
@@ -16,6 +17,9 @@ fn file_contents(output: str) -> str {
             let first = at
             while at < line.len() && line.byte(at) >= '0' && line.byte(at) <= '9' { at += 1 }
             if first == at || !line[at..].starts_with(separator) { found = false; break }
+            let number = std.num.parse_u64(line[first..at]) ?? return source.clone()
+            if previous is .Some(n) && (number <= n || number - n != 1) { found = false; break }
+            previous = .Some(number)
             text.push(line[at + separator.len()..].clone())
         }
         if found { return std.text.join(text, "\n") }
@@ -25,6 +29,8 @@ fn file_contents(output: str) -> str {
 
 test "read output loses only consistent line numbers" {
     assert file_contents("  1→fn f()\n  2→    x\n") == "fn f()\n    x"
+    assert file_contents("2021: beta\n2025: shipped") == "2021: beta\n2025: shipped"
+    assert file_contents("40: first\n41: second") == "first\nsecond"
     assert file_contents("1: a\n2: b") == "a\nb"
     assert file_contents("1\ta\n2\tb") == "a\nb"
     assert file_contents("1\ta\nb") == "1\ta\nb"
