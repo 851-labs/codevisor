@@ -102,3 +102,19 @@ test "the remembered project is never replaced by the first one if it was remove
     assert s.availability(client.samples.snapshot()) == .Unavailable
     assert s.remembered() == .Some(choice)
 }
+
+test "a heading replaces the destination only while editing and ignores an earlier machine response" {
+    let s = State.new()
+    let a = client.workspaces.MachineId { text: "laptop" }
+    let b = client.workspaces.MachineId { text: "studio" }
+    s.seed(a.clone(), "ledger")
+    s.catalog = .Loading(core.RequestId.new(1))
+    s.place = .Sandbox("test")
+    s.seed(b.clone(), "website")
+    s.hear(client.projects.Event { id: core.RequestId.new(1), answer: .Listed(.Ok([])) })
+    assert s.machine == .Some(b.clone()) && s.catalog is .Initial && s.place is .Host
+    assert s.target is .Remembered(id) && id == "website"
+    s.progress = .Preparing(Prompt { text: "Check the website" })
+    s.seed(move a, "ledger")
+    assert s.machine == .Some(b.clone()) && s.target is .Remembered(id) && id == "website"
+}
