@@ -30,6 +30,12 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let now = cmds.now()
     match move m {
         .Computer(m) => s.computer.on(move m)
+        .ChromeSetup(m) => {
+            let target = s.computer_target()
+            cmds.scope({ (move action: client.chrome_setup.Msg) -> Msg => .ChromeSetup(move action) }) { mut c =>
+                s.launch.chrome.on(move m, target, mut c)
+            }
+        }
         .ComputerSetup(m) => s.setup_computer(move m, mut cmds)
         .Start => {}
         .Disk(m) => cmds.scope({ (move action: client.welcome.DiskMsg) -> Msg => .Disk(move action) }) { mut c =>
@@ -149,9 +155,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Preview(m) => s.on_preview(move m, mut cmds)
         .Machines(updates) => s.hear_machines(move updates, now)
         .Run(id) => if command_named(id) is .Some(c) {
-            if (!s.launch.covered() && !s.launch.disk.is_open()) || c is .Quit | .CloseWindow { s.run(c, mut cmds) }
+            if !s.setup_blocks_commands() || c is .Quit | .CloseWindow { s.run(c, mut cmds) }
         }
-        .Keys(m) => if !s.launch.covered() && !s.launch.disk.is_open() {
+        .Keys(m) => if !s.setup_blocks_commands() {
             let places = s.places()
             let ran = s.commands.strokes.on(m, s.commands.keymap, places, mut cmds) { move m => .Keys(m) }
             if ran is .Some(r) && command_named(r.command) is .Some(c) { s.run(c, mut cmds) }
@@ -348,4 +354,10 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
             s.handle(.Page(tab.workspace.clone(), .Tab(move change)), mut cmds)
         }
     }
+}
+
+priv fn State.setup_blocks_commands(s: State) -> bool {
+    if s.launch.covered() || s.launch.disk.is_open() { return true }
+    let target = s.computer_target()
+    s.launch.chrome.showing(target) || s.computer_setup.showing(target)
 }

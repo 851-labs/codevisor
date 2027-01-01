@@ -1,0 +1,53 @@
+namespace client.chrome_setup
+
+priv fn question(id: str) -> Option<client.chats.Request> {
+    .Some(.Question(client.chats.Questionnaire {
+        id: id.clone(), questions: [client.chats.Question {
+            id: "browser_preference", title: "Connect Chrome", kind: .Setup(.BrowserExtensionSetup)
+            options: [client.chats.AnswerOption { label: "Open Extensions" }]
+        }]
+    }))
+}
+test "only Chrome can settle its prompt and a stale response cannot affect a new request" {
+    let chat = client.workspaces.ChatId { text: "test" }
+    let here = client.computer.Target { machine: client.workspaces.MachineId { text: "local" }, chat: chat.clone() }
+    let s = State.new()
+    let event = client.chats.ChatEvent { chat: chat.clone(), changes: [.Request(question("first"))] }
+    s.receive(mut event)
+    assert event.changes[0] is .Request(.None)
+    assert !s.showing(.Some(here.clone()))
+    s.follow(.Some(here.clone()))
+    assert s.showing(.Some(here.clone()))
+    let id = core.RequestId.new(5)
+    s.prompts[0].stage = .Open(here.clone(), sheet(), .Opening(id, .Extensions))
+    event.changes = [.Request(question("first"))]
+    s.receive(mut event)
+    assert s.answered(client.answers.Event { id, result: .Ok(.Browser(.Development)) })
+    let c = ui.Cmds.new<Msg>()
+    s.on(.Act("first", .Sheet(.Close(.Confirm))), .Some(here.clone()), mut c)
+    assert s.showing(.Some(here.clone()))
+    event.changes = [.Request(question("second"))]
+    s.receive(mut event)
+    assert !s.answered(client.answers.Event { id, result: .Ok(.Browser(.Connected)) })
+    s.follow(.Some(here.clone()))
+    s.on(.Act("second", .Sheet(.Close(.Cancel))), .Some(here.clone()), mut c)
+    assert s.prompts[0].stage is .Declining(_)
+    event.changes = [.Request(.None)]
+    s.receive(mut event)
+    assert s.prompts.is_empty()
+}
+
+test "background checks preserve the instructions and a chosen action takes priority" {
+    let chat = client.workspaces.ChatId { text: "one" }
+    let here = client.computer.Target { machine: client.workspaces.MachineId { text: "local" }, chat: chat.clone() }
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.prompts.push(Prompt { chat, id: "request", stage: .Open(here.clone(), sheet(), .Ready(.Store, .Resting)) })
+    s.on(.Act("request", .Poll), .Some(here.clone()), mut c)
+    assert s.prompts[0].stage is .Open(_, _, .Ready(.Store, .Due))
+    s.on(.Act("request", .Open(.Install)), .Some(here.clone()), mut c)
+    assert s.prompts[0].stage is .Open(_, _, .Ready(.Store, .Due))
+    s.on(.Act("request", .Open(.Store)), .Some(here.clone()), mut c)
+    s.on(.Act("request", .Open(.Store)), .Some(here.clone()), mut c)
+    assert s.prompts[0].stage is .Open(_, _, .Queued(.Store))
+}

@@ -137,6 +137,14 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
     if id.starts_with("draft-") { return client.chats.Chat {} }
     if id.starts_with("earlier-work") { return long_chat(LONG_CHAT_TURNS) }
     let name = id.strip_suffix("-chat") ?? id.clone()
+    if name == "check-the-picker-in-chrome" {
+        return client.chats.Chat {
+            items: [prompt("ask", "Check the picker in Chrome."), turn("test", [
+                "I’ll open the preview once Chrome is connected."
+            ], .Running(.WaitingForAnswer))]
+            request: .Some(.Question(chrome_question()))
+        }
+    }
     if name == WITH_TABS {
         return client.chats.Chat { items: [
             prompt("ask", "Let people pick a skin tone for hands and faces, and remember it.")

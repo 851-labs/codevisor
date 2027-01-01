@@ -13,6 +13,7 @@ fn State.computer_target(s: State) -> Option<client.computer.Target> {
 
 pub fn State.follow_computer(mut s: State) {
     let target = s.computer_target()
+    s.launch.chrome.follow(target)
     s.computer_setup.follow(target)
     s.computer.follow(target)
 }

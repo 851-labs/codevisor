@@ -25,7 +25,7 @@ test "only the active request takes the sheet and a stale reply cannot settle it
     assert s.prompts[0].stage is .Waiting(_)
     event.changes = [.Request(question("second"))]
     s.receive(mut event)
-    assert !s.answered(client.answers.Event { id: core.RequestId.new(5), result: .Ok(()) })
+    assert !s.answered(client.answers.Event { id: core.RequestId.new(5), result: .Ok(.Sent) })
     s.follow(.Some(here.clone()))
     assert s.showing(.Some(here.clone()))
     event.changes = [.Closed]

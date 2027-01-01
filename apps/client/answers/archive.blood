@@ -1,0 +1,20 @@
+namespace client.answers
+
+pub struct Bundle { pub file: str, pub icon: str }
+pub struct Download { pub id: core.RequestId, pub result: Result<Bundle, DownloadFailure> }
+pub service Archives {
+    fn prepare(machine: client.workspaces.MachineId) -> core.RequestId
+    fn downloads() -> Vec<Download>
+}
+pub enum DownloadFailure { Busy, NoCache, Server(api.Failure), Damaged, Directory, Write, Sample }
+pub fn DownloadFailure.message(f: DownloadFailure) -> str {
+    match f {
+        .Busy => "Too many downloads. Try again."
+        .NoCache => "A cache folder is required for dragging."
+        .Server(why) => why.message()
+        .Damaged => "The extension archive is damaged."
+        .Directory => "Couldn’t create the download folder."
+        .Write => "Couldn’t save the extension."
+        .Sample => "This sample has no archive. Use Set Up."
+    }
+}

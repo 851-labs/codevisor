@@ -4,6 +4,7 @@ pub enum Out { None, Open, Check, Save, Reveal }
 priv enum Catalog { Idle, Waiting(core.RequestId), Loaded(client.launch.Step) }
 pub struct State {
     pub gate: client.launch.Gate = .Ready
+    pub chrome: client.chrome_setup.State = client.chrome_setup.State.new()
     pub disk: Disk = Disk.new()
     pub help: client.launch.Help = .Idle
     priv catalog: Catalog = .Idle

@@ -1,0 +1,160 @@
+namespace client.chrome_setup
+
+enum Probe { Resting, Due, Waiting(core.RequestId) }
+enum Work {
+    Queued(client.answers.BrowserAction)
+    Opening(core.RequestId, client.answers.BrowserAction)
+    Ready(client.answers.Chrome, Probe)
+    Failed(client.answers.BrowserAction, str)
+}
+enum Stage {
+    Ready
+    Open(client.computer.Target, kit.DialogState, Work)
+    Declining(client.computer.Target)
+    Waiting(core.RequestId, client.computer.Target)
+    Answered
+}
+struct Prompt {
+    chat: client.workspaces.ChatId
+    id: str
+    stage: Stage = .Ready
+    file: File = .Idle
+}
+pub struct State { priv prompts: Vec<Prompt> = [] }
+pub fn State.new() -> State { State {} }
+
+fn State.observe(mut s: State, chat: client.workspaces.ChatId, mut request: Option<client.chats.Request>) {
+    if request is .Some(.Question(q)) && q.questions.len() == 1
+        && q.questions[0].kind is .Setup(
+            .BrowserExtensionSetup | .BrowserExtensionWaiting | .BrowserExtensionUpdate
+        ) {
+        if !s.prompts.any({ x => x.chat == chat && x.id == q.id }) {
+            s.prompts.retain { x => x.chat != chat }
+            s.prompts.push(Prompt { chat: chat.clone(), id: q.id.clone() })
+        }
+        request = .None
+        return
+    }
+    s.prompts.retain { x => x.chat != chat }
+}
+pub fn State.receive(mut s: State, mut e: client.chats.ChatEvent) {
+    for change in mut e.changes {
+        if change is .Earlier { .. } | .Goal(_) | .Waiting(_) | .Item(_) { continue }
+        change = match move std.mem.replace(mut change, .Closed) {
+            .Whole(chat) => { s.observe(e.chat, mut chat.request); .Whole(move chat) }
+            .Request(request) => { s.observe(e.chat, mut request); .Request(move request) }
+            .Closed => { s.prompts.retain { x => x.chat != e.chat }; .Closed }
+            .Failed { reason } => { s.prompts.retain { x => x.chat != e.chat }; .Failed { reason } }
+            .Item(item) => .Item(move item)
+            .Earlier { items, has_earlier } => .Earlier { items: move items, has_earlier }
+            .Waiting(waiting) => .Waiting(move waiting)
+            .Goal(goal) => .Goal(move goal)
+        }
+    }
+}
+
+pub enum Action { Sheet(kit.DialogMsg), Open(client.answers.BrowserAction), Drag(ui.Id), RetryFile, Poll }
+pub enum Msg { Act(str, Action), Updated }
+
+fn sheet() -> kit.DialogState {
+    let d = kit.DialogState.new()
+    d.open()
+    d
+}
+pub fn State.follow(mut s: State, target: Option<client.computer.Target>) {
+    let .Some(t) = target else { return }
+    for x in mut s.prompts {
+        if x.chat == t.chat && x.stage is .Ready { x.stage = .Open(t.clone(), sheet(), .Queued(.Check)) }
+    }
+}
+pub fn State.showing(s: State, target: Option<client.computer.Target>) -> bool {
+    let .Some(t) = target else { return false }
+    s.prompts.any({ x => x.chat == t.chat && x.stage is .Open(own, _, _) && own.machine == t.machine })
+}
+fn Work.permits(s: Work, action: client.answers.BrowserAction) -> bool {
+    match s {
+        .Queued(_) | .Opening(_, _) => false
+        .Failed(failed, _) => action == failed || action == .Check
+        .Ready(.Development, _) => action is .Check | .Extensions | .Folder | .Install
+        .Ready(.Replace, _) => action is .Check | .Extensions | .Store
+        .Ready(.Store, _) => action is .Check | .Store
+        .Ready(.Unavailable | .Unsupported, _) => action == .Check
+        .Ready(.Connected, _) => false
+    }
+}
+pub fn State.on(mut s: State, move m: Msg, target: Option<client.computer.Target>, mut c: ui.Cmds<Msg>) {
+    let .Act(id, action) = m else { return }
+    let .Some(t) = target else { return }
+    for x in mut s.prompts {
+        if x.chat != t.chat || x.id != id { continue }
+        let .Open(own, old, work) = x.stage.clone() else { return }
+        if own.machine != t.machine { return }
+        let d = old
+        if action is .Sheet(.Shown { .. }) | .Poll {
+            if !(work is .Ready(.Connected, _)) { c.after(std.time.millis(2000), .Act(id.clone(), .Poll)) }
+        }
+        match action {
+            .Poll => if work is .Ready(status, .Resting) && status != .Connected {
+                x.stage = .Open(t.clone(), d, .Ready(status, .Due))
+            }
+            .Drag(at) => if work is .Ready(.Development, _) && x.file.clone() is .Ready(bundle) {
+                let parcel = ui.Parcel {
+                    kind: .Other, source: "file:${bundle.file}", name: "Codevisor Chrome Extension.zip"
+                }
+                c.drag_out(parcel, at, 8.0)
+            }
+            .RetryFile => if x.file is .Failed(_) { x.file = .Idle }
+            .Open(a) => if work.permits(a) { x.stage = .Open(t.clone(), d, .Queued(a)) }
+            .Sheet(event) => {
+                if event is .Close(.Confirm) && !(work is .Ready(.Connected, _)) { return }
+                if d.on(event, mut c) is .Some(_) {
+                    if work is .Ready(.Connected, _) { x.stage = .Answered }
+                    else { x.stage = .Declining(t.clone()) }
+                } else { x.stage = .Open(t.clone(), d, work.clone()) }
+            }
+        }
+        return
+    }
+}
+pub fn State.send(mut s: State) needs { client.answers.Answers } {
+    for x in mut s.prompts {
+        if x.stage.clone() is .Open(t, d, .Queued(action)) {
+            let id = client.answers.Answers.send(t.machine, t.chat, .Browser(action))
+            x.stage = .Open(t.clone(), d, .Opening(id, action))
+        } else if x.stage.clone() is .Open(t, d, .Ready(status, .Due)) {
+            let id = client.answers.Answers.send(t.machine, t.chat, .Browser(.Check))
+            x.stage = .Open(t.clone(), d, .Ready(status, .Waiting(id)))
+        } else if x.stage.clone() is .Declining(t) {
+            let id = client.answers.Answers.send(t.machine, t.chat, .Dismiss(x.id.clone()))
+            x.stage = .Waiting(id, t.clone())
+        }
+    }
+}
+pub fn State.answered(mut s: State, e: client.answers.Event) -> bool {
+    for x in mut s.prompts {
+        if x.stage.clone() is .Waiting(id, t) && e.id == id {
+            x.stage = match e.result {
+                .Ok(_) => .Answered
+                .Err(reason) => .Open(t.clone(), sheet(), .Failed(.Check, reason.message()))
+            }
+            return true
+        }
+        if x.stage.clone() is .Open(t, d, .Ready(_, .Waiting(id))) && e.id == id {
+            x.stage = .Open(t.clone(), d, result(e, .Check))
+            return true
+        }
+        if x.stage.clone() is .Open(t, d, .Opening(id, action)) && e.id == id {
+            let next = result(e, action)
+            x.stage = .Open(t.clone(), d, move next)
+            return true
+        }
+    }
+    false
+}
+priv fn result(e: client.answers.Event, action: client.answers.BrowserAction) -> Work {
+    match e.result {
+        .Ok(.Browser(status)) => .Ready(status, .Resting)
+        .Ok(.Sent) => .Failed(.Check, "Couldn’t read the Chrome connection status.")
+        .Err(why) => .Failed(action, why.message())
+    }
+}

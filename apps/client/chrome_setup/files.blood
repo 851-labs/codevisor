@@ -1,0 +1,59 @@
+namespace client.chrome_setup
+
+enum File { Idle, Downloading(core.RequestId), Ready(client.answers.Bundle), Failed(str) }
+
+pub fn State.files(mut s: State) -> bool needs { client.answers.Archives } {
+    if std.os.target_os() != 1 { return false }
+    let changed = false
+    for e in move client.answers.Archives.downloads() {
+        for x in mut s.prompts {
+            if x.file is .Downloading(id) && id == e.id {
+                x.file = match e.result { .Ok(bundle) => .Ready(bundle.clone()), .Err(why) => .Failed(why.message()) }
+                changed = true
+            }
+        }
+    }
+    for x in mut s.prompts {
+        if x.file is .Idle && x.stage is .Open(target, _, .Ready(.Development, _)) {
+            let machine = target.machine.clone()
+            x.file = .Downloading(client.answers.Archives.prepare(machine))
+            changed = true
+        }
+    }
+    changed
+}
+
+fn File.draw(file: File, id: str, p: kit.Palette, mut v: ui.View<Msg>) {
+    let box = ui.Box { h: .Hug, pad: ui.Insets.xy(0.0, 10.0), align: .Center, gap: 12.0 }
+    v.row("archive", box) { mut v =>
+        let ink = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
+        let text = if file is .Ready(_) { "Drag the extension into Chrome" } else { "Load the extension folder" }
+        v.text_box("instruction", text, .Fill, .Hug, ink)
+        if file is .Ready(asset) {
+            let at = v.scope_id().child("zip")
+            v.stack("zip", ui.Box { w: .Fixed(34.0), h: .Fixed(34.0) }) { mut v =>
+                if asset.icon.is_empty() {
+                    let style = kit.IconStyle { x: 17.0, pt: 24.0, color: p.secondary }
+                    kit.draw_icon(mut v, "icon", client.icons.Icon.Plugins.symbol(), style, p)
+                } else { kit.images.paint(mut v, asset.icon, 34.0, 34.0) }
+            }
+            v.describe_name("Codevisor Chrome Extension.zip")
+            v.on_drag({ (e: ui.DragEvent) -> Option<Msg> =>
+                match kit.images.gesture_of(e) {
+                    .Some(.Drag) => .Some(.Act(id.clone(), .Drag(at)))
+                    .Some(.Press) => .Some(.Act(id.clone(), .Open(.Folder)))
+                    .None => .None
+                }
+            })
+        }
+        if file is .Downloading(_) { kit.spinner(mut v, "wait", "Downloading extension", 16.0, p) }
+        kit.button(mut v, "folder", "Show Folder", kit.Button {}, p, .Act(id.clone(), .Open(.Folder)))
+    }
+    if file is .Failed(why) {
+        v.row("retry", box) { mut v =>
+            let muted = v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) })
+            v.text_box("reason", why, .Fill, .Hug, muted)
+            kit.button(mut v, "again", "Try Again", kit.Button {}, p, .Act(id.clone(), .RetryFile))
+        }
+    }
+}

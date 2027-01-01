@@ -70,6 +70,8 @@ struct Workers {
     priv layouts_end: std.sync.Channel<worker.WorkerEnd<calls.Job<pane_sync.live.Question>, pane_sync.Answer>>
     priv bots_end: std.sync.Channel<worker.WorkerEnd<calls.Job<bot_server.Question>, workspaces.BotEvent>>
     priv review_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.ReviewQuestion>, workspaces.ReviewEvent>>
+    archives: worker.ClientEnd<answers.live.Job, answers.Download>
+    priv archives_end: std.sync.Channel<worker.WorkerEnd<answers.live.Job, answers.Download>>
     uploads: worker.ClientEnd<uploads.live.Job, uploads.Event>
     priv uploads_end: std.sync.Channel<worker.WorkerEnd<uploads.live.Job, uploads.Event>>
     transfers: worker.ClientEnd<checkout.Transfer, workspaces.FileEvent>
@@ -92,6 +94,7 @@ fn Workers.open() -> Workers {
     let (shots, shots_end) = worker.open<simulators.capture.Job, simulators.Saved>()
     let (machines, machines_end) = connection.open()
     let (files, files_end) = calls.Line.open<checkout.FileQuestion, workspaces.FileEvent>()
+    let (archives, archives_end) = worker.open<answers.live.Job, answers.Download>()
     let (uploads, uploads_end) = worker.open<uploads.live.Job, uploads.Event>()
     let (transfers, transfers_end) = worker.open<checkout.Transfer, workspaces.FileEvent>()
     let (filing, filing_end) = calls.Line.open<sidebar_server.Question, workspaces.FilingEvent>()
@@ -144,6 +147,7 @@ fn Workers.open() -> Workers {
         devices: std.sync.Mutex.new(move devices), devices_end: move devices_end
         starts: std.sync.Mutex.new(move starts), starts_end: move starts_end
         review: std.sync.Mutex.new(move review), review_end: move review_end
+        archives: move archives, archives_end: move archives_end
         uploads: move uploads, uploads_end: move uploads_end
         transfers: move transfers, transfers_end: move transfers_end
         machines: move machines, machines_end: move machines_end
@@ -183,6 +187,8 @@ fn Workers.run_while(
         defer std.tasks.Task.cancel(move connecting)
         let listing = fork { calls.run_worker<checkout.FileQuestion, workspaces.FileEvent>(k.files_end) }
         defer std.tasks.Task.cancel(move listing)
+        let downloading = fork { answers.live.run(k.archives_end, folders.cache) }
+        defer std.tasks.Task.cancel(move downloading)
         let uploading = fork { uploads.live.run(k.uploads_end) }
         defer std.tasks.Task.cancel(move uploading)
         let copying = fork { checkout.transfers(k.transfers_end) }
@@ -287,6 +293,7 @@ fn Workers.close(move k: Workers) {
         devices, devices_end, video_starts, video_link, shots, shots_end,
         answers, answers_end,
         starts, starts_end,
+        archives, archives_end,
         review, review_end, machines_end, files, files_end, uploads, uploads_end, transfers, transfers_end } = move k
     calls.Line.close(std.sync.Mutex.into_inner(move filing), move filing_end)
     calls.Line.close(std.sync.Mutex.into_inner(move startup), move startup_end)
@@ -315,6 +322,7 @@ fn Workers.close(move k: Workers) {
     mac.close(move mac_end)
     desktops.close(move desktop_end)
     terminals.close(move terminal_end)
+    archives.close(move archives_end)
     uploads.close(move uploads_end)
     transfers.close(move transfers_end)
     calls.Line.close(std.sync.Mutex.into_inner(move files), move files_end)

@@ -4,6 +4,13 @@ pub struct Question { priv chat: str, priv reply: client.answers.Reply }
 impl client.calls.Question<client.answers.Event> for Question {
     fn request(q: Self) -> api.Request {
         match q.reply {
+            .Browser(action) => match action {
+                .Check => api.Request.new(.Get, "/v1/browser-use")
+                .Extensions => api.Request.new(.Post, "/v1/browser-use/extension/chrome")
+                .Install => api.Request.new(.Post, "/v1/browser-use/extension/install")
+                .Folder => api.Request.new(.Post, "/v1/browser-use/extension/folder")
+                .Store => api.Request.new(.Post, "/v1/browser-use/extension/web-store")
+            }
             .Answer { question, entries } => api.post_session_question_answer(q.chat, question,
                 api.SetQuestionAnswerRequest { outcome: .Answered, answers: .Some(entries.clone()) })
             .Dismiss(question) => api.post_session_question_answer(q.chat, question,
@@ -11,8 +18,16 @@ impl client.calls.Question<client.answers.Event> for Question {
             .ClearPlan => api.delete_session_plan_approval(q.chat)
         }
     }
-    fn event(_q: Self, id: core.RequestId, reply: api.Reply) -> client.answers.Event {
-        client.answers.Event { id, result: reply.done() }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.answers.Event {
+        let result: Result<client.answers.Outcome, api.Failure> = if q.reply is .Browser(_) {
+            match reply.read<Browser>() {
+                .Ok(b) => .Ok(.Browser(b.state()))
+                .Err(why) => .Err(why)
+            }
+        } else {
+            match reply.done() { .Ok(_) => .Ok(.Sent), .Err(why) => .Err(why) }
+        }
+        client.answers.Event { id, result: move result }
     }
 }
 pub layer Live(line: view Mutex<client.calls.Line<Question, client.answers.Event>>): client.answers.Answers {
@@ -21,4 +36,31 @@ pub layer Live(line: view Mutex<client.calls.Line<Question, client.answers.Event
         line.with { mut l => l.ask(machine, Question { chat: chat.text.clone(), reply: reply.clone() }) }
     }
     fn take_events() -> Vec<client.answers.Event> { line.with { mut l => l.take_events() } }
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Browser {
+    chrome_available: bool
+    chrome_connected: bool
+    extension_flow_supported: bool = true
+    extension_setup_mode: str = ""
+    unpacked_extension_installed: bool = false
+}
+priv fn Browser.state(b: Browser) -> client.answers.Chrome {
+    if b.chrome_connected { return .Connected }
+    if !b.chrome_available { return .Unavailable }
+    if !b.extension_flow_supported { return .Unsupported }
+    if b.extension_setup_mode == "webStore" {
+        if b.unpacked_extension_installed { return .Replace }
+        return .Store
+    }
+    .Development
+}
+
+test "the browser offer respects a conflicting unpacked extension" {
+    let b = Browser { chrome_available: true, chrome_connected: false, extension_setup_mode: "webStore" }
+    assert b.state() == .Store
+    let unpacked = Browser { unpacked_extension_installed: true, ..b }
+    assert unpacked.state() == .Replace
+    let connected = Browser { chrome_connected: true, ..unpacked }
+    assert connected.state() == .Connected
 }
