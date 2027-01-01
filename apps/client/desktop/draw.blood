@@ -35,7 +35,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                         .UpdateNeeded => "Update Codevisor on the remote computer."
                         .UnsupportedOnThisDevice => "This device can’t show the desktop."
                         .NetworkBlocked => "Couldn’t open a video connection."
-                        .CantReach => "The computer is offline."
+                        .CantReach => "Couldn’t reach screen sharing."
                         .Unclassified(message) => message.clone() ?? "Couldn’t connect to the desktop."
                     }
                     v.text("reason", why, label)
