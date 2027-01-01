@@ -30,7 +30,7 @@ pub struct State {
     /// They are asked for when the person gets there.
     Resting
     /// They come, or the machine is away. Then they are asked for when the person gets there again.
-    Asked
+    Asked { height: f32 }
 }
 enum Ask { Send { text: str, from: Option<transcript.TypedPosition> }, Stop, LoadEarlier, Retry(str), Discard(str) }
 
@@ -46,7 +46,7 @@ pub enum Msg {
     Passed
     Transcript(transcript.Msg), Edit(ui.AreaMsg), SendPressed, StopPressed, OpenAgain
     /// The line over the first item came in sight, or went out of it.
-    ReachedFirst, LeftFirst
+    ReachedFirst { height: f32 }, LeftFirst
     TypedAt(transcript.TypedPosition)
     Mounted { field: ui.Id }
 }
