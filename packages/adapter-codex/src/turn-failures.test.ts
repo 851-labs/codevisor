@@ -68,4 +68,18 @@ describe("Codex turn failures", () => {
   ])("ends the turn with the failure kind for %s", async (_, error, stop) => {
     expect(await failTurn(error)).toMatchObject({ ...stop, turnState: "ended" })
   })
+
+  it("ends the turn normally, with the provider's words, when the provider refuses the prompt", async () => {
+    const message =
+      "Invalid prompt: your prompt was flagged as potentially violating our usage policy. Please try again with a different prompt."
+
+    const ended = await failTurn({ message, codexErrorInfo: "other" })
+
+    expect(ended).toMatchObject({
+      stopReason: "end_turn",
+      stopDetail: message,
+      turnState: "ended"
+    })
+    expect(ended).not.toHaveProperty("stopKind")
+  })
 })

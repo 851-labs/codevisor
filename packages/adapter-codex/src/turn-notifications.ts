@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto"
 
+import { isProviderRefusal } from "@codevisor/agent-runtime"
+
 import { codexErrorDetails } from "./errors.js"
 import { flushPendingGoalSnapshot } from "./goals.js"
 import { isRecord } from "./internal.js"
@@ -173,7 +175,10 @@ const unclassifiedFailure = (
   ending: TurnEnding,
   error: TurnError
 ): error is NonNullable<TurnError> =>
-  error !== undefined && error.stopKind === undefined && ending.stopReason === "end_turn"
+  error !== undefined &&
+  error.stopKind === undefined &&
+  ending.stopReason === "end_turn" &&
+  !isProviderRefusal(error.message)
 
 const emitTurnEnded = async (
   session: CodexSession,

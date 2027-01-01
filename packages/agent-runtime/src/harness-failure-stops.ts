@@ -22,6 +22,11 @@ export const harnessFailureKind = (failure: HarnessFailure): HarnessFailureStopK
   return "harnessFailed"
 }
 
+const refusalText =
+  /\b(?:flagged|violat\w*|against)\b.*\b(?:usage|content|safety) polic(?:y|ies)\b/i
+
+export const isProviderRefusal = (message: string): boolean => refusalText.test(message)
+
 const unauthorizedStatus = 401
 const forbiddenStatus = 403
 
