@@ -4,7 +4,7 @@ namespace client.screen_host
 @derive(std.Json) priv struct Destination { request: Target }
 
 fn simulator(json: str) -> bool {
-    let envelope = std.json.decode<Destination>(json) ?? return false
+    let .Ok(envelope) = try std.json.decode<Destination>(json) else { return false }
     envelope.request.display_id is .Some(id) && id.starts_with("simulator:")
 }
 
