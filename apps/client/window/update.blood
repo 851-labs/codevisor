@@ -109,6 +109,10 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let out = cmds.scope({ (move m: client.inspector.Msg) -> Msg => .Inspector(move m) }) { mut c =>
                 s.inspector.on(move m, mut c)
             }
+            if out is .Some(.Visit(machine, chat)) {
+                let target = client.notifications.Target { machine: machine.clone(), chat: chat.clone() }
+                s.open_alert(target, mut cmds)
+            }
             if out is .Some(.Open(path, permanent)) && s.page_index() is .Some(i) {
                 if s.known.workspace(s.pages[i].id()) is .Some(w)
                     && move s.inspector.preview(w, path) is .Some((items, at, from)) {

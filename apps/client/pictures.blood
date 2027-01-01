@@ -7,7 +7,7 @@ namespace client
     NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered
-    Harness, Machine, Files, Editor, Review
+    Activity, Harness, Machine, Files, Editor, Review
     Settings, Appearance, Notifications, Shortcuts, Plugins, Skills, Developer, SettingsSearch, NarrowSettings
 }
 priv fn Picture.name(p: Picture) -> str {
@@ -19,6 +19,7 @@ priv fn Picture.name(p: Picture) -> str {
         .Archived => "archived"
         .Tools => "chat-tools", .History => "chat-history"
         .Quote => "chat-quote", .Find => "chat-find"
+        .Activity => "inspector-activity"
         .Harness => "inspector-harness", .Machine => "inspector-machine"
         .Editor => "editor", .Files => "files", .Review => "review"
         .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
@@ -60,6 +61,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .SettingsSearch => [.Run("settings"), .Settings(.Search("sound"))]
         .History => [window.Msg.open(workspaces.WorkspaceId { text: "earlier-work-0" })]
         .Find => [open, .Run("chat.find")]
+        .Activity => [window.Msg.open(workspaces.WorkspaceId { text: "cache-prompt-prefixes-between-runs" })]
         .Harness => [open, window.Msg.harness()]
         .Machine => [open, window.Msg.machine_stats()]
         .Files => [open, window.Msg.files()]

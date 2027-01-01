@@ -1,0 +1,18 @@
+namespace client.inspections.live
+
+fn task_path(task: client.inspections.Task) -> str {
+    match task {
+        .Local(chat, id) => "/v1/sessions/${api.segment(chat)}/tasks/${api.segment(id)}"
+        .Remote(space, id) => "/v1/workspaces/${api.segment(space)}/exec-tasks/${api.segment(id)}"
+    }
+}
+fn change(a: client.inspections.Action) -> api.Request {
+    match a {
+        .Stop(task) => api.Request.new(.Post, "${task_path(task)}/stop")
+        .RemoveSubscription(id) => api.delete_plugins_events_subscription(id)
+        .RemoveFiles(workspace, machine) => api.Request.new(
+            .Delete, "/v1/workspaces/${api.segment(workspace)}/mirrors/${api.segment(machine)}"
+        )
+        .Archive(id) => api.post_agent_archive(id, api.ArchiveAgentRequest {})
+    }
+}

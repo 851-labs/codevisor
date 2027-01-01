@@ -1,0 +1,39 @@
+namespace client.inspector
+
+test "only a matching acknowledgement may end a removal and errors retain its target" {
+    let a = Activity {}
+    let id = core.RequestId.new(43)
+    a.operation = .Requested(.RemoveSubscription("schedule"))
+    a.start(.Change, id)
+    a.changed(core.RequestId.new(44), .Ok(()))
+    assert a.operation is .Sending(current, _) && current == id
+    a.changed(id, .Err(.Unreachable { reason: "Offline" }))
+    assert a.operation is .Rejected(.RemoveSubscription(target), _) && target == "schedule"
+}
+
+test "late lines from the previous task do not replace the selected output" {
+    let old = core.RequestId.new(1)
+    let current = core.RequestId.new(2)
+    let detail: Detail = .Output(.Local("chat", "one"), .Needed)
+    detail.start(old)
+    detail = .Output(.Remote("workspace", "two"), .Needed)
+    detail.start(current)
+    detail.finish(old, .Ok(api.BackgroundTaskOutput { lines: ["wrong"] }))
+    assert detail is .Output(_, .Loading(id)) && id == current
+    detail.finish(current, .Ok(api.BackgroundTaskOutput { lines: ["right"] }))
+    detail.refresh()
+    assert detail is .Output(_, .Due(data)) && data.lines[0] == "right"
+}
+
+test "missing tasks and completed tasks are distinct" {
+    let a = Activity {}
+    let task: client.inspections.Task = .Local("chat", "one")
+    assert a.task_status(task) == "Task status unavailable"
+    let id = core.RequestId.new(5)
+    a.local = .Ready(id, client.inspections.SessionTasks {})
+    assert a.task_status(task) == "Task no longer listed"
+    a.local = .Ready(id, client.inspections.SessionTasks {
+        background_tasks: [api.BackgroundTask { id: "one", description: "Test", status: "finished", task_type: "shell" }]
+    })
+    assert a.task_status(task) == "finished"
+}

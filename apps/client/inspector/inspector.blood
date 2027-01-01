@@ -7,13 +7,14 @@ fn Section.title(s: Section) -> str {
         .Info => "Info", .Harness => "Harness"
         .Machine => "Machine", .Media => "Media", .Links => "Links", .Files => "Files" }
 }
-@derive(Copy, Eq) pub enum Card { Details, Stats, Usage, Context }
+@derive(Copy, Eq) pub enum Card { Details, Stats, Usage, Context, Tasks, Mirrors, Children, Subscriptions }
 pub enum Msg {
+    Work(Intent)
     Tabs(kit.ScrollingTabsMsg), Fold(Card)
     Started(Query, core.RequestId), Answer(client.inspections.Event), Refresh, Resample(core.RequestId)
     Show(Section), Files(client.files.Msg)
 }
-pub enum Out { Open(str, bool) }
+pub enum Out { Open(str, bool), Visit(client.workspaces.MachineId, client.workspaces.ChatId) }
 pub struct State {
     priv focus: Focus = .Other
     priv readings: Readings = Readings {}
@@ -37,6 +38,7 @@ fn State.select(mut s: State, section: Section) {
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
+        .Work(intent) => return s.readings.activity.on(move intent, mut cmds)
         .Show(section) => s.select(section)
         .Tabs(action) => {
             if s.tabs.on(action, mut cmds) is .Some(i) {
@@ -59,7 +61,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .Answer(event) => {
             let id = event.id
             let sample = event.answer is .Stats(.Ok(_))
+            let output = event.answer is .Output(.Ok(_))
             s.readings.receive(move event)
+            if output && s.readings.activity.detail is .Output(_, .Ready(current, _)) && current == id {
+                cmds.after(std.time.millis(2000), .Work(.Follow(id)))
+            }
             // Measurements have a three-second cadence. Only the visible Machine page starts a new read.
             if sample && s.readings.stats is .Ready(current, _) && current == id {
                 cmds.after(std.time.millis(3000), .Resample(id))

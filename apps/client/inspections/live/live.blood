@@ -8,6 +8,15 @@ impl client.calls.Question<client.inspections.Event> for Question {
             .Size(id) => api.get_workspace_size(id)
             .Limits(chat) => api.get_session_usage_limits(chat)
             .Context(chat) => api.get_session_context(chat)
+            .Local(chat) => api.get_session(chat)
+            .Children(chat) => api.get_agents(api.GetAgentsQuery { created_by_agent_id: .Some(chat.clone()) })
+            .Remote(id) => api.Request.new(.Get, "/v1/workspaces/${api.segment(id)}/exec-tasks")
+            .Mirrors(id) => api.Request.new(.Get, "/v1/workspaces/${api.segment(id)}/mirrors")
+            .Subscriptions(chat) => api.get_plugins_events_subscriptions(api.GetPluginsEventsSubscriptionsQuery {
+                session_id: .Some(chat.clone())
+            })
+            .Output(task) => api.Request.new(.Get, "${task_path(task)}/output")
+            .Change(action) => change(action)
             .Stats => api.get_machine_stats()
         }
     }
@@ -17,6 +26,13 @@ impl client.calls.Question<client.inspections.Event> for Question {
             .Size(_) => .Size(reply.read())
             .Limits(_) => .Limits(reply.read())
             .Context(_) => .Context(reply.read())
+            .Local(_) => .Local(reply.read())
+            .Remote(_) => .Remote(reply.read())
+            .Mirrors(_) => .Mirrors(reply.read())
+            .Subscriptions(_) => .Subscriptions(reply.read())
+            .Children(_) => .Children(reply.read())
+            .Output(_) => .Output(reply.read())
+            .Change(_) => .Changed(reply.done())
             .Stats => .Stats(reply.read())
         }
         client.inspections.Event { id, answer: move answer }
