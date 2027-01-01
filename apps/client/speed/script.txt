@@ -34,7 +34,7 @@
 7.1 settle
 7.1 mark stream
 7.1 key enter
-# The sample writes four bytes per turn. Leave room for all 89 turns on software rendering.
+# The sample writes four bytes per turn. Leave room for the whole answer on software rendering.
 11.1 settle
 11.1 move 600 400
 11.1 mark read
