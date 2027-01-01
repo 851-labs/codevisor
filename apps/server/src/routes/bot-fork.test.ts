@@ -215,6 +215,18 @@ describe("forking a bot", () => {
     )
   })
 
+  it("gives the fork no more rights than the bot has", async () => {
+    const { running, source } = await startBot()
+    await run(
+      running.services.db.replaceSessionConfigSelections(source.sessionId, { mode: "read-only" })
+    )
+
+    const forked = await fork(running, source, false)
+
+    const { configSelections } = await run(running.services.db.getSessionSummary(forked.sessionId))
+    expect(configSelections).toEqual({ mode: "read-only" })
+  })
+
   it("leaves the source's agents with it when asked to", async () => {
     const { running, source } = await startBot()
     const agent = await startAgent(running, source)

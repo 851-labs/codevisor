@@ -116,7 +116,7 @@ interface ImportParts {
 }
 
 const importSpec = async (fork: BotFork, parts: ImportParts): Promise<BotImportSpec> => {
-  const spec = forkSpec(parts.source, parts.remote.payload)
+  const spec = await forkSpec(fork.services, parts.source, parts.remote.payload)
   const notes = botNotes(parts.source)
   return {
     id: spec.id,

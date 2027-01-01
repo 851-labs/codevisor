@@ -44,6 +44,8 @@ it("forks into the assigned workspace with independent history and a fresh promp
     sizeBytes: 42
   }
   await source.call("config", { configId: "effort", value: "high" })
+  const chosen = { seq: 1, kind: "session.updated", payload: { modeId: "read-only" } }
+  expect((await uploadEvents(machine, source.id, "mode", [chosen])).ok).toBe(true)
   await source.call("prompt", { text: "Save it", attachments: [image] })
   const first = await nextCommand(machine)
   expect((await finishTurn(machine, source.id)).ok).toBe(true)
@@ -64,7 +66,7 @@ it("forks into the assigned workspace with independent history and a fresh promp
     forkedFromAgentId: source.id,
     forkedFromAgentMachineId: machine.deviceId,
     createdBy: "user",
-    configSelections: { effort: "high" },
+    configSelections: { effort: "high", mode: "read-only" },
     unreadCount: 0,
     sidebarState: "idle"
   })

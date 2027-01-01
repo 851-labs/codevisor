@@ -1,5 +1,16 @@
-import { withRunningThoughtLevel, type HarnessAccountContext } from "@codevisor/agent-runtime"
-import type { CreateSessionRequest, Project } from "@codevisor/api"
+import {
+  isModeUnavailable,
+  withRunningThoughtLevel,
+  type HarnessAccountContext
+} from "@codevisor/agent-runtime"
+import {
+  modeChoices,
+  withoutModeChoices,
+  type CreateSessionRequest,
+  type ModeChoices,
+  type Project,
+  type SessionSummary
+} from "@codevisor/api"
 
 import {
   HttpFailure,
@@ -9,6 +20,7 @@ import {
 } from "../server-context.js"
 import { withBotSessionOption } from "./bot-session-modes.js"
 import { sessionEventSink } from "./session-events.js"
+import { withModeOf } from "./session-mode-choices.js"
 
 export const resolveSessionAccount = async (
   services: CodevisorServerServices,
@@ -39,17 +51,50 @@ export const withStartPicks = async (
   payload: CreateSessionRequest
 ): Promise<CreateSessionRequest> => {
   const sourceAgentId = payload.createdByAgentId ?? payload.forkedFromAgentId
-  if (payload.configSelections !== undefined || sourceAgentId === undefined) return payload
+  if (sourceAgentId === undefined) return payload
 
   const parent = await run(services.db.getSessionSummary(sourceAgentId)).catch(() => undefined)
-  if (parent === undefined || parent.harnessId !== payload.harnessId) return payload
+  if (parent === undefined) return payload
+
+  const picks = payload.configSelections ?? (await inheritedPicks(services, payload, parent))
+  const configSelections = await picksInModeOf(services, payload, parent, picks)
+  return configSelections === undefined ? payload : { ...payload, configSelections }
+}
+
+const picksInModeOf = async (
+  services: CodevisorServerServices,
+  payload: CreateSessionRequest,
+  parent: SessionSummary,
+  picks: ModeChoices | undefined
+): Promise<ModeChoices | undefined> => {
+  if (!continuesChat(payload, parent)) {
+    return withModeOf(services, parent, payload.harnessId, picks)
+  }
+  return withNoneAsMissing({ ...modeChoices(parent.configSelections), ...picks })
+}
+
+const continuesChat = (payload: CreateSessionRequest, parent: SessionSummary): boolean =>
+  payload.createdByAgentId === undefined && parent.harnessId === payload.harnessId
+
+const withNoneAsMissing = (choices: ModeChoices): ModeChoices | undefined =>
+  Object.keys(choices).length === 0 ? undefined : choices
+
+const inheritedPicks = async (
+  services: CodevisorServerServices,
+  payload: CreateSessionRequest,
+  parent: SessionSummary
+): Promise<ModeChoices | undefined> => {
+  if (parent.harnessId !== payload.harnessId) return undefined
+
   const unavailable = parent.unavailableConfigSelections ?? {}
-  const inherited = Object.entries(parent.configSelections ?? {}).filter(
+  const inherited = Object.entries(withoutModeChoices(parent.configSelections ?? {})).filter(
     ([configId, value]) => unavailable[configId] !== value
   )
   const runtime = await run(services.db.getSessionRuntimeState(parent.id))
-  const picks = { ...withRunningThoughtLevel(undefined, runtime), ...Object.fromEntries(inherited) }
-  return Object.keys(picks).length === 0 ? payload : { ...payload, configSelections: picks }
+  return withNoneAsMissing({
+    ...withRunningThoughtLevel(undefined, runtime),
+    ...Object.fromEntries(inherited)
+  })
 }
 
 export const startSessionAgent = async (
@@ -81,8 +126,13 @@ export const startSessionAgent = async (
             : { configSelections: payload.configSelections }
         )
       )
-    ))
+    ).catch(refuseWithoutMode))
   )
+}
+
+const refuseWithoutMode = (cause: unknown): never => {
+  if (isModeUnavailable(cause)) throw new HttpFailure(409, cause.message)
+  throw cause
 }
 
 export const forChat = (

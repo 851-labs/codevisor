@@ -70,6 +70,47 @@ describe("a new chat's starting picks", () => {
     ])
   })
 
+  it("gives a fork its source's mode, and a child no more rights than its parent", async () => {
+    const { services } = await makeServices("server-a")
+    const folder = mkdtempSync(join(tmpdir(), "codevisor-session-modes-"))
+    tempDirs.push(folder)
+    const project = await run(services.db.createProject({ folderPath: folder }))
+    const source = await run(
+      services.db.createSession({ projectId: project.id, harnessId: "codex" })
+    )
+    const availableModes = [
+      { id: "plan", name: "Plan", canonicalId: "plan" },
+      { id: "look", name: "Read-only", canonicalId: "readOnly" }
+    ]
+    await run(
+      services.db.saveSessionRuntimeState(source.id, {
+        modes: { availableModes, currentModeId: "plan" }
+      })
+    )
+    const server = await startWithApp(services)
+    const picksOf = async (body: Readonly<Record<string, unknown>>) => {
+      const created = await jsonRequest(server, "/v1/sessions", {
+        body: JSON.stringify({ projectId: project.id, harnessId: "codex", ...body }),
+        method: "POST"
+      })
+      return decode(SessionSummary)(created.body).configSelections
+    }
+    const choose = (picks: Readonly<Record<string, string>>) =>
+      run(services.db.replaceSessionConfigSelections(source.id, picks))
+
+    await choose({ mode: "look" })
+    const picked = { createdByAgentId: source.id, configSelections: { model: "a" } }
+    expect(await picksOf({ forkedFromAgentId: source.id })).toEqual({ mode: "look" })
+    expect(await picksOf(picked)).toEqual({ model: "a", mode: "look" })
+
+    const planning = { mode: "plan", modeBeforePlan: "look" }
+    await choose(planning)
+    expect(await picksOf({ forkedFromAgentId: source.id })).toEqual(planning)
+    const asking = { mode: "access:ask" }
+    expect(await picksOf({ createdByAgentId: source.id })).toEqual(asking)
+    expect(await picksOf({ createdByAgentId: source.id, harnessId: "other" })).toEqual(asking)
+  })
+
   it("starts a child on the effort its parent is running when the parent never picked one", async () => {
     const { services } = await makeServices("server-a")
     const folder = mkdtempSync(join(tmpdir(), "codevisor-session-config-"))

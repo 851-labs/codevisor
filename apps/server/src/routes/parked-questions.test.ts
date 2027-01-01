@@ -21,7 +21,7 @@ import {
   waitFor
 } from "../test-support.js"
 import { field } from "../unknown-values.js"
-import { buildModeId, parkedAnswerPrompt } from "./parked-questions.js"
+import { parkedAnswerPrompt } from "./parked-questions.js"
 
 const openSession = async (server: RunningCodevisorServer, folderName: string): Promise<string> => {
   const folder = join(mkdtempSync(join(tmpdir(), "codevisor-parked-")), folderName)
@@ -72,13 +72,21 @@ const questionOutcomes = (services: Parameters<typeof listSubjectEvents>[0], ses
 const runningTask = { id: "dev", description: "Dev server", status: "running", taskType: "shell" }
 
 const restartedWithParkedQuestion = async (
-  options: { readonly withTask?: boolean; readonly plan?: boolean } = {}
+  options: {
+    readonly withTask?: boolean
+    readonly plan?: boolean
+    readonly beforePlan?: string
+  } = {}
 ) => {
   const { agents, services } = await makeServices("server-a")
   const paths = restartStatePaths()
   const server = await startWithApp(services, undefined, paths)
   const plan = options.plan === true
   const sessionId = await openSession(server, plan ? "plan-modes" : "repo")
+  if (options.beforePlan !== undefined) {
+    const chosen = { mode: "plan", modeBeforePlan: options.beforePlan }
+    await run(services.db.replaceSessionConfigSelections(sessionId, chosen))
+  }
   const asking = plan ? "plan until cancelled" : "ask until cancelled"
   expect((await prompt(server, sessionId, asking)).status).toBe(202)
   await waitFor(async () => (await transcript(server, sessionId)).pendingQuestion !== undefined)
@@ -204,6 +212,25 @@ describe("questions parked by an update restart", () => {
     expect(switched).toBeLessThan(delivered)
   })
 
+  it("goes back to the mode the chat had before the approved plan", async () => {
+    const { agents, services, restarted, sessionId } = await restartedWithParkedQuestion({
+      plan: true,
+      beforePlan: "default"
+    })
+
+    await answer(
+      restarted,
+      sessionId,
+      { outcome: "answered", answers: { exit_plan_mode: { answers: ["Implement plan"] } } },
+      planApproval.questionId
+    )
+    await waitFor(() => agents.prompts.length === 2)
+
+    expect(agents.modes.map(([, modeId]) => modeId)).toEqual(["default"])
+    const { configSelections } = await run(services.db.getSessionSummary(sessionId))
+    expect(configSelections).toEqual({ mode: "default" })
+  })
+
   it("stays in plan mode and sends the rejection when the user keeps planning", async () => {
     const { agents, restarted, sessionId } = await restartedWithParkedQuestion({ plan: true })
 
@@ -224,18 +251,7 @@ describe("questions parked by an update restart", () => {
     )
   })
 
-  it("leaves plan mode for the first non-plan mode when there is no full access mode", () => {
-    const modes = {
-      currentModeId: "plan",
-      availableModes: [
-        { id: "plan", name: "Plan" },
-        { id: "ask", name: "Ask", canonicalId: "ask" as const }
-      ]
-    }
-
-    expect(buildModeId(modes)).toBe("ask")
-    expect(buildModeId({ ...modes, currentModeId: "ask" })).toBeUndefined()
-    expect(buildModeId(undefined)).toBeUndefined()
+  it("tells the agent that the plan was dropped", () => {
     expect(
       parkedAnswerPrompt(
         {

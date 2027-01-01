@@ -1,4 +1,11 @@
-import type { NavigationSnapshot } from "@codevisor/api"
+import {
+  chosenMode,
+  isNamedMode,
+  modesIn,
+  offeredMode,
+  type ModeChoices,
+  type NavigationSnapshot
+} from "@codevisor/api"
 import { jsonRecord, parseJsonRecord } from "@codevisor/chat-store"
 
 import { listCheckoutRows } from "./checkouts.js"
@@ -28,7 +35,8 @@ export const makeNavigationService = (context: ServiceContext) => ({
       const state = new Map(rows.map((row) => [row.state_key, parseJsonRecord(row.payload)]))
       const metadata = state.get("runtime_metadata") ?? {}
       const modes = jsonRecord(metadata.modes)
-      const currentModeId = state.get("current_mode_update")?.currentModeId
+      const announcedModeId = state.get("current_mode_update")?.currentModeId
+      const currentModeId = chosenModeIn(metadata, session.configSelections) ?? announcedModeId
       return {
         sessionId: session.agentSessionId ?? id,
         ...metadata,
@@ -80,6 +88,12 @@ export const makeNavigationService = (context: ServiceContext) => ({
     })()
   })
 })
+
+const chosenModeIn = (metadata: unknown, choices: ModeChoices | undefined): string | undefined => {
+  const chosen = chosenMode(choices)
+  if (chosen === undefined || isNamedMode(chosen)) return chosen
+  return offeredMode(modesIn(metadata), chosen)
+}
 
 const sessionIdsRequiringResume = (sqlite: ServiceContext["sqlite"]): ReadonlyArray<string> =>
   idRows.all(sqlite.prepare(navigationSql.sessionsRequiringResume).all()).map((row) => row.id)

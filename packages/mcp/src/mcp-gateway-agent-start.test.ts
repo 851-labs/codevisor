@@ -15,7 +15,7 @@ describe("agents.start on another machine", () => {
         harnessId: "codex",
         projectId: project.id,
         title: "Plan it",
-        configSelections: { model: "gpt-6" }
+        configSelections: { model: "gpt-6", mode: "plan", modeBeforePlan: "read-only" }
       })
     )
     await run(
@@ -55,7 +55,7 @@ describe("agents.start on another machine", () => {
             ...start,
             callerDefaults: {
               harness: "codex",
-              configSelections: { model: "gpt-6", reasoning: "high" }
+              configSelections: { model: "gpt-6", mode: "access:ask", reasoning: "high" }
             }
           }
         }

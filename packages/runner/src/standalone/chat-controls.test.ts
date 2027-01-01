@@ -8,7 +8,7 @@ import {
   type RuntimeEvent,
   type RuntimeEventSink
 } from "@codevisor/agent-runtime"
-import type { RunnerChatRecovery, SessionGoal } from "@codevisor/api"
+import { chosenMode, type RunnerChatRecovery, type SessionGoal } from "@codevisor/api"
 import { HttpFailure } from "@codevisor/machine-routes"
 import { Effect } from "effect"
 import { expect, it, onTestFinished, vi } from "vitest"
@@ -120,12 +120,7 @@ it("finishes a pending mode change and goal edit before the first prompt and res
 
   const next = launch()
   await next.prompt("second")
-  expect(next.calls).toEqual([
-    "load agent-1",
-    "mode agent-1 plan",
-    "goal agent-1 paused",
-    "prompt agent-1 Go"
-  ])
+  expect(next.calls).toEqual(["load agent-1 in plan", "goal agent-1 paused", "prompt agent-1 Go"])
   expect(next.setGoal.mock.calls[0]?.[1]).toEqual({
     objective: goal.objective,
     status: "paused",
@@ -150,8 +145,7 @@ it.each([true, false])(
     await agent.prompt("second")
     expect(recover).toHaveBeenCalledExactlyOnceWith("chat", "first")
     expect(agent.calls).toEqual([
-      "create codex " + cwd,
-      "mode agent-1 plan",
+      `create codex ${cwd} in ${edit ? "agent" : "plan"}`,
       "goal agent-1 paused",
       ...(edit ? ["mode agent-1 agent"] : []),
       "prompt agent-1 Earlier messages\n\nGo",
@@ -190,21 +184,43 @@ it("keeps harness-initiated completion and the latest inbox mode across restart"
   const next = launch()
   expect(await next.controls.state("chat")).toEqual({ modeId: "plan", goal: completed })
   await next.prompt("follow-up")
-  expect(next.calls).toEqual(["load agent-1", "mode agent-1 plan", "prompt agent-1 Go"])
+  expect(next.calls).toEqual(["load agent-1 in plan", "prompt agent-1 Go"])
 })
 
-it("never prompts a partially restored thread or reuses controls from an earlier assignment", async () => {
+it("holds a prompt back when the harness can't work in the chat's mode, until another is chosen", async () => {
+  const { launch } = setup()
+  await launch().controls.setMode("chat", { modeId: "retired" })
+  const next = launch({
+    loadAgentSession: (...args) => {
+      const mode = chosenMode(args[6]?.configSelections)
+      if (mode !== "retired") return recordingRuntime().runtime.loadAgentSession(...args)
+      return Effect.fail(
+        new AgentRuntimeError({
+          operation: "setMode",
+          message: "The agent doesn't offer the mode “retired”.",
+          modeUnavailable: true
+        })
+      )
+    }
+  })
+
+  await next.prompt("held")
+  expect(next.calls).toEqual([])
+  expect(next.events.map(({ kind, payload }) => [kind, payload])).toEqual([
+    [
+      "session.error",
+      { message: expect.stringMatching(/“retired”.*Nothing was sent\. Choose a mode/) }
+    ]
+  ])
+
+  await next.controls.setMode("chat", { modeId: "plan" })
+  expect(next.calls).toEqual(["mode agent-1 plan"])
+})
+
+it("never reuses controls from an earlier assignment", async () => {
   const { launch, request, cloud, cwd } = setup()
   const first = launch()
   await first.controls.setMode("chat", { modeId: "plan" })
-  const next = launch({
-    setMode: () =>
-      Effect.fail(new AgentRuntimeError({ operation: "setMode", message: "unavailable" }))
-  })
-  await next.prompt("failed")
-  expect(next.calls).toEqual(["load agent-1", "close agent-1"])
-  expect(next.events).toMatchObject([{ kind: "session.error" }])
-
   request.mockResolvedValue({ ...cloud, start: { ...cloud.start, commandId: "moved" } })
   const moved = launch()
   await moved.controls.setGoal("chat", { objective: goal.objective })

@@ -11,6 +11,7 @@ import {
 import { Option, Schema } from "effect"
 
 import { PeerAnswerError } from "../infra/machine-link.js"
+import { AGENT_START, inStartersMode } from "../infra/sandbox-agent-mode.js"
 import { FLEET_SANDBOX_AGENT, startArguments } from "../infra/sandbox-agent-start.js"
 import { cloudSandboxFor, wakeLocalSandbox } from "../infra/sandbox-peers.js"
 import { failureMessage, HttpFailure, run } from "../server-context.js"
@@ -197,11 +198,12 @@ const launchOnChild = async (route: RouteContext, call: FleetCall, request: type
   ) {
     throw new HttpFailure(403, "Invalid sandbox agent creator or destination")
   }
+  const order = startArguments(agent, projectId)
   return invoke(
     route,
     machineId,
-    "codevisor.agents.start",
-    startArguments(agent, projectId),
+    AGENT_START,
+    await inStartersMode(route.services.db, AGENT_START, order, sessionId),
     sessionId
   )
 }

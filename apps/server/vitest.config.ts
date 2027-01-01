@@ -21,6 +21,7 @@ export default defineTestConfig({
         "src/test-support-agents.ts",
         "src/test-support-questions.ts",
         "src/test-support-stubs.ts",
+        "src/scripted-agents-test-support.ts",
         "src/test-support-net.ts",
         "src/cli/support-test-support.ts",
         "src/routes/harness-auth-test-support.ts",

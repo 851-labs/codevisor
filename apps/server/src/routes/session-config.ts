@@ -1,4 +1,10 @@
-import type { SessionConfigOption, SetConfigRequest } from "@codevisor/api"
+import {
+  CHOSEN_MODE,
+  modeChoices,
+  withChosenMode,
+  type SessionConfigOption,
+  type SetConfigRequest
+} from "@codevisor/api"
 
 import type { CodevisorServerServices, EventFanout } from "../server-context.js"
 import { run } from "../server-context.js"
@@ -90,10 +96,14 @@ const persistPick = async (
   const summary = await run(services.db.getSessionSummary(sessionId))
   const without = (record: Readonly<Record<string, string>>): Record<string, string> =>
     Object.fromEntries(Object.entries(record).filter(([id]) => !replaced.includes(id)))
+  const { [CHOSEN_MODE]: mode, ...others } = written
+  const picked = { ...without(summary.configSelections ?? {}), ...others }
   await run(
     services.db.replaceSessionConfigSelections(
       sessionId,
-      { ...without(summary.configSelections ?? {}), ...written },
+      mode === undefined
+        ? picked
+        : withChosenMode({ ...picked, ...modeChoices(summary.configSelections) }, undefined, mode),
       without(summary.unavailableConfigSelections ?? {})
     )
   )

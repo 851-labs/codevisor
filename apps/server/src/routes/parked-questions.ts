@@ -1,5 +1,5 @@
-import { isPlanModeId, type QuestionAnswer, type QuestionOutcome } from "@codevisor/agent-runtime"
-import type { QuestionPayload, SessionModeState } from "@codevisor/api"
+import type { QuestionAnswer, QuestionOutcome } from "@codevisor/agent-runtime"
+import type { QuestionPayload } from "@codevisor/api"
 import { isAgentQuestion } from "@codevisor/db"
 
 import {
@@ -66,16 +66,6 @@ export const parkedAnswerPrompt = (question: QuestionPayload, answer: QuestionAn
 export const leavesPlanMode = (question: QuestionPayload, answer: QuestionAnswer): boolean =>
   planDecision(question, answer) !== undefined
 
-export const buildModeId = (modes: SessionModeState | undefined): string | undefined => {
-  const current = modes?.availableModes.find((mode) => mode.id === modes.currentModeId)
-  if (current === undefined || !isPlanMode(current)) return undefined
-  const available = modes!.availableModes
-  return (
-    available.find((mode) => mode.canonicalId === "fullAccess") ??
-    available.find((mode) => !isPlanMode(mode))
-  )?.id
-}
-
 const planApprovalIds: ReadonlySet<string> = new Set(["exit_plan_mode", "grok_exit_plan_mode"])
 
 const planDecision = (
@@ -89,9 +79,6 @@ const planDecision = (
   if (choice === "Abandon plan") return "abandon"
   return undefined
 }
-
-const isPlanMode = (mode: SessionModeState["availableModes"][number]): boolean =>
-  mode.canonicalId === "plan" || isPlanModeId(mode.id)
 
 const answerSummary = (
   question: QuestionPayload,

@@ -52,6 +52,8 @@
     "ws": "8.18.3"
   },
   "devDependencies": {
+    "@codevisor/adapter-claude": "workspace:*",
+    "@codevisor/adapter-codex": "workspace:*",
     "@codevisor/cloud-crypto": "workspace:*",
     "@codevisor/plugin-test-events": "workspace:*",
     "@codevisor/vitest-config": "workspace:*",

@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto"
 
-import type {
-  AgentSessionMetadata,
-  HarnessAccountContext,
-  InterruptedTurnResume
+import {
+  isModeUnavailable,
+  type AgentSessionMetadata,
+  type HarnessAccountContext,
+  type InterruptedTurnResume
 } from "@codevisor/agent-runtime"
 import {
+  CHOSEN_MODE,
   RESTORED_AGENT_SESSION_LABEL,
   type AgentRef,
   type CreateSessionRequest,
@@ -42,6 +44,7 @@ import {
   withStartPicks
 } from "./session-creation.js"
 import { sessionEventSink } from "./session-events.js"
+import { modeRefusal, settleInheritedMode } from "./session-mode-choices.js"
 import { withSessionMutation } from "./session-operations.js"
 import { publishSessionSkills } from "./session-skills.js"
 
@@ -278,6 +281,7 @@ export const findSession = async (
 
 export interface AgentSessionStart {
   readonly forkFrom?: string
+  readonly modeId?: string
   readonly resumeInterruptedTurn?: InterruptedTurnResume
 }
 
@@ -326,9 +330,11 @@ export const loadAgentSessionFor = async (
     await run(services.db.bindSessionHarnessAccount(session.id, accountContext.id))
   }
   const chatAccount = forChat(accountContext, session.id)
-  const startOptions = withBotSessionOption(project, {
-    configSelections: session.configSelections ?? {}
-  })
+  const configSelections = {
+    ...session.configSelections,
+    ...(start.modeId === undefined ? {} : { [CHOSEN_MODE]: start.modeId })
+  }
+  const startOptions = withBotSessionOption(project, { configSelections })
   const sink = sessionEventSink(services, fanout, serverId, sessionId)
   const toolGateway = await services.mcp?.issueGateway(session.id, session.projectId, sink)
   const load = (agentSessionId: string) =>
@@ -374,6 +380,7 @@ export const loadAgentSessionFor = async (
     try {
       return { agentSessionId: resumedId, metadata: await load(resumedId) }
     } catch (cause) {
+      if (isModeUnavailable(cause)) throw cause
       if (isConversationMissing(cause) || wasRestoredFrom(session, resumedId)) {
         await rememberConversationRecap(services, sessionId)
         return startFresh()
@@ -384,10 +391,14 @@ export const loadAgentSessionFor = async (
       return startFresh()
     }
   }
-  let started: Awaited<ReturnType<typeof startFresh>>
-  if (await hasNothingToResume(services, session)) started = await startFresh()
-  else started = await resumeOrStartFresh()
-  const { agentSessionId, metadata } = started
+  const startOrResume = async () => {
+    if (await hasNothingToResume(services, session)) return startFresh()
+    return resumeOrStartFresh()
+  }
+  const { agentSessionId, metadata } = await startOrResume().catch(async (cause: unknown) => {
+    throw (await modeRefusal(services, session, start.modeId, cause)) ?? cause
+  })
+  await settleInheritedMode(services, fanout, session, metadata.modes)
   if (await sessionIsArchived(services, await run(services.db.getSessionSummary(sessionId)))) {
     await run(services.agents.closeAgentSession(agentSessionId))
     throw new HttpFailure(409, "Workspace was archived while starting its agent")
