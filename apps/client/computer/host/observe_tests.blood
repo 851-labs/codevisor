@@ -19,7 +19,7 @@ fn found() -> Host {
 }
 
 fn sample_window() -> Callback {
-    let text = r#"{"pid":13,"window":2,"title":"Sketch","text":"Canvas","image":"AAAA","width":120,"height":80}"#
+    let text = r#"{"pid":13,"window":2,"title":"Sketch","text":"Canvas","bounds":{"x":1,"y":1,"width":120,"height":80},"image":"AAAA","width":120,"height":80}"#
     Callback { ticket: 8, kind: "window", value: api.Json { text } }
 }
 
@@ -95,4 +95,49 @@ test "inactive controls retire from the menu and preview together" {
     assert h.active.is_empty()
     assert h.effects[0] is .Device(108, 0, "[]")
     assert h.effects[1] is .Publish(items) && items.is_empty()
+}
+
+test "input is bound to the peer and observed snapshot and cancelled by Stop" {
+    let h = found()
+    h.update(sample_window())
+    h.effects = []
+    let json = r#"{"type":"tool","sessionId":"chat","tool":"click","arguments":{"app":"Paint","snapshotId":"window-1-8","x":1,"y":3}}"#
+    h.handle(.Request { peer: 5, ticket: 9, json: json.clone() })
+    assert h.effects[0] is .Answer(9, .Failure { .. })
+    h.handle(.Request { peer: 3, ticket: 10, json: json.replace("window-1-8", "stale") })
+    assert h.effects[1] is .Answer(10, .Failure { .. })
+    h.handle(.Request { peer: 3, ticket: 11, json })
+    assert h.effects[2] is .Device(112, 11, _)
+    h.control_ended(8, false)
+    assert h.pending.is_empty()
+    h.effects = []
+    h.delivered(11)
+    assert h.effects.is_empty()
+}
+
+test "foreground needs a reason and a second action cannot overlap the first" {
+    let h = found()
+    h.update(sample_window())
+    h.effects = []
+    let json = r#"{"type":"tool","sessionId":"chat","tool":"press_key","arguments":{"app":"Paint","key":"Tab","delivery_mode":"foreground"}}"#
+    h.handle(.Request { peer: 3, ticket: 9, json: json.clone() })
+    assert h.effects[0] is .Answer(9, .Failure { .. })
+    let key = json.replace("foreground", "background")
+    h.handle(.Request { peer: 3, ticket: 10, json: key.clone() })
+    h.handle(.Request { peer: 3, ticket: 11, json: key })
+    assert h.effects[1] is .Device(112, 10, _)
+    assert h.effects[2] is .Answer(11, .Failure { .. })
+    h.delivered(10)
+    assert h.effects[3] is .Answer(10, .Result(text)) && std.text.contains(text, "unverifiable")
+}
+
+test "screen coordinates require a screenshot" {
+    let h = found()
+    let w = sample_window()
+    w.value.text = w.value.text.replace(r#""image":"AAAA","#, "")
+    h.update(w)
+    h.effects = []
+    let json = r#"{"type":"tool","sessionId":"chat","tool":"click","arguments":{"app":"Paint","x":2,"y":1}}"#
+    h.handle(.Request { peer: 3, ticket: 9, json })
+    assert h.effects[0] is .Answer(9, .Failure { .. })
 }

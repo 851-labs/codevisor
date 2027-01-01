@@ -7,6 +7,7 @@ namespace client.computer.host
 @derive(std.Json) priv struct Movie { path: str, bytes: u64, seconds: f64 }
 
 fn Host.update(mut h: Host, c: Callback) {
+    if c.kind == "delivered" { h.delivered(c.ticket); return }
     if c.kind == "apps" || c.kind == "candidates" || c.kind == "window" || c.kind == "denied" {
         h.observed(c)
         return
@@ -117,7 +118,7 @@ priv fn Host.answer(mut h: Host, index: u64) {
     let i: u64 = 0
     while i < h.pending.len() {
         let ready = match h.pending[i].reply {
-            .Targets | .Apps | .Candidates(_) | .Window(_, _) => false
+            .Input(_) | .Targets | .Apps | .Candidates(_) | .Window(_, _) => false
             .Start => h.pending[i].ticket == ticket && (ended || h.recordings.entries[index].capture is .Running(_))
             .Stop(id) => id == ticket && ended
         }
@@ -142,6 +143,11 @@ fn Host.tick(mut h: Host) {
     while i < h.pending.len() {
         if h.pending[i].until > h.now { i += 1; continue }
         let ticket = h.pending[i].ticket
+        if h.pending[i].reply is .Input(_) {
+            h.effects.push(.Device(113, ticket, ""))
+            h.failure(ticket, "Input timed out. Read the app state before retrying.")
+            continue
+        }
         if h.pending[i].reply is .Targets { h.effects.push(.Device(105, ticket, "")) }
         h.failure(ticket, "Screen recording did not respond in time. Check recording_status before retrying.")
     }

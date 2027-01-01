@@ -9,6 +9,7 @@ namespace client.computer.host
 @derive(std.Json) struct Query { pid: u64, path: str, window: Option<u64>, screenshot: bool }
 struct Inspection { session: str, agent: str, options: Read }
 @derive(std.Json) struct Window {
+    bounds: Option<Bounds> = .None
     pid: u64, window: u64, title: str, text: str, image: Option<str> = .None
     width: u64 = 0, height: u64 = 0
 }
@@ -90,6 +91,6 @@ priv fn Host.complete(mut h: Host, p: Pending, c: Callback) fails { client.compu
             if request.options.window_id is .Some(id) && w.window != id { fail bad.clone() }
             h.observation(p.peer, p.ticket, request, app, w)
         }
-        .Targets | .Stop(_) | .Start => fail bad.clone()
+        .Targets | .Stop(_) | .Start | .Input(_) => fail bad.clone()
     }
 }
