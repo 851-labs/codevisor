@@ -176,6 +176,11 @@ priv fn with_pane(c: f32, pane: f32, dark: bool) -> u8 {
 }
 @budget(max_heap_allocs: 0)
 priv fn Palette.is_opaque_on_materials(p: Palette) -> bool { p.has_increased_contrast || p.reduce_transparency }
+/// For what is on a card of glass that floats in a page, such as a goal over the message field. SwiftUI writes its names
+/// in black or white there, and the rest weaker than on the page.
+pub fn Palette.on_card(p: Palette) -> Palette {
+    if p.dark { p.with_label_alphas(1.0, 0.385, 0.26, 0.19) } else { p.with_label_alphas(1.0, 0.39, 0.285, 0.11) }
+}
 /// For the title and the tabs in the title bar. In a window that isn't in front, AppKit makes a name there and in the
 /// sidebar as quiet as a detail. Details and colors stay as they are.
 pub fn Palette.on_frame(p: Palette) -> Palette { if p.is_active { p } else { Palette { label: p.secondary, ..p } } }
