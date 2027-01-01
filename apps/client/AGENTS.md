@@ -82,11 +82,13 @@ It is a feature of every change, not a later step.
 
 ## Before you ship
 
-1. `./b check`, `./b style`, and `./b test` for the folders you changed.
+1. `./b check`, `./b style`, and `./b test` with the folders you changed, all in one command. With `--live` only for a change to what those tests use.
 2. `./b pictures`, and look at each difference in `build/pictures`. Approve only what you meant to change.
 3. Use what you changed with `./b drive`, and look at a picture of it. If something moves, film it and look at the frames.
 4. `./b speed` when it could have become slower.
 5. `bun run ship`.
+
+Don't run all tests here, also not for the engine: many agents share this Mac, and a full run can take it more than an hour. The pull request runs everything on GitHub's Macs, in `Check Blood client on Mac`: the checks, the pictures, and all tests with the live ones. Only those with `@tag("screen")` need a real screen and run nowhere but here. Don't repeat that here while you wait for it. Look at it once it is done, also after you have shipped, and repair what it found. `packages/blood/scripts/ci.sh` is what it does, and `sh packages/blood/scripts/ci.sh files test-1` lists the tests of one job.
 
 ## Writing Blood
 

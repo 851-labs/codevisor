@@ -8,7 +8,7 @@ case "${1:-} ${2:-}" in "drive start") ;; "drive "*) shift; exec sh "$scripts/to
 . "$scripts/compiler.sh"
 cd "$root"
 if ! packages=$("$blood" pkg fetch 2>&1); then echo "$packages" >&2; exit 1; fi
-if [ "$(uname -s)" = Darwin ] && [ -z "${CODEVISOR_BUILD_CORES:-}" ]; then
+if [ "$(uname -s)" = Darwin ] && [ -z "${CODEVISOR_BUILD_CORES:-}${CI:-}" ]; then
     pace=
     case "${1:-} ${2:-}" in "check --all" | "test ") pace=long ;; "check "* | "test "*) pace=--short ;; esac
     if [ -n "$pace" ]; then

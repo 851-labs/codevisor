@@ -1,0 +1,54 @@
+name: Check Blood client on Mac
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 9 * * *"
+  pull_request:
+    paths:
+      - apps/client/**
+      - packages/blood/**
+      - packages/devtools/src/blood-*.ts
+      - scripts/blood.lock.json
+      - workspace.blood
+      - package.lock
+      - b
+      - .github/actions/check-client-blood/**
+      - .github/workflows/check-client-blood-mac.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-client-blood-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  parts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      parts: ${{ steps.parts.outputs.parts }}
+      runner: ${{ steps.parts.outputs.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: parts
+        run: sh packages/blood/scripts/ci.sh plan >> "$GITHUB_OUTPUT"
+  check:
+    needs: parts
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.parts.outputs.parts) }}
+    name: ${{ matrix.part }}
+    runs-on: ${{ needs.parts.outputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/check-client-blood
+        with:
+          part: ${{ matrix.part }}

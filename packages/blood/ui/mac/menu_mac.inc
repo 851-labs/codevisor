@@ -363,6 +363,9 @@ static void show_menu_image(NSMenuItem *item, uint32_t kind) {
 #if defined(__MAC_27_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_27_0
     if (kind == UI_ANSWER_BAR || !item.image) return;
     if (@available(macOS 27.0, *)) item.preferredImageVisibility = NSMenuItemImageVisibilityVisible;
+#else
+    (void)item;
+    (void)kind;
 #endif
 }
 
