@@ -132,6 +132,12 @@ New Tab and splits were checked against a running scratch Linux desktop. Switch 
 
 Two Macs that can't reach each other directly still work for a trial if something carries the server's port and the video's UDP port between them. Open a window on the shared Mac that writes down each event with its key code, click count, modifiers and place, and compare that with what was done on the other one. A `--script` without a window clicks, drags, scrolls and types, but it has no key codes: only a real keyboard in a real window proves `View.raw_keys`. For sharpness, compare a picture of the viewer at the size of the shared screen with a screenshot taken there.
 
+### The shortcuts of macOS
+
+While you control a Mac from a Mac, ⌘Tab, ⌘Space and every other shortcut go there, once you have allowed Codevisor in System Settings under Accessibility. Without that macOS keeps them, and the viewer says so when control begins. The shortcuts for screenshots stay here as long as the settings of the desktop say so, also when you changed them in System Settings. After one of them Space, Return and Escape stay here too, for the panel that it opens, until you click the picture again. Press Control–Option–Escape to get the keyboard back.
+
+The engine does this with an event tap (`packages/blood/ui/mac/key_tap_mac.inc`). It runs only while a view with `View.raw_keys` has the keyboard of the key window.
+
 ## Selecting a viewer
 
 Use `./b client --desktop` for the server’s VNC desktop. For a Mac server, use `./b client --desktop --native`. Add `--display ID` to request a particular display. The client keeps the machine and display on Retry. It never falls back to another display or transport. Simulator and Computer Use targets have their own entry points.

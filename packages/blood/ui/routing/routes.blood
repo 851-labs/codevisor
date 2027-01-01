@@ -654,10 +654,10 @@ fn FrameData.key_hold(f: FrameData, d: Decl) -> KeyHold {
     if f.keys.len() != d.keys.len() { return hold }
     for i in 0..d.keys.len() {
         let turn = d.keys[i].turn
-        if !(turn is .Any | .Hold | .Raw) || f.keys[i].occluded { continue }
+        if !(turn is .Any | .Hold | .Raw { .. }) || f.keys[i].occluded { continue }
         if ui.is_behind_modal(f.top_modal, f.keys[i]) { continue }
-        if !(turn is .Raw) { return .Window }
-        hold = .Raw
+        let .Raw { shots_stay } = turn else { return .Window }
+        hold = .Raw { shots_stay }
     }
     hold
 }

@@ -76,8 +76,7 @@ pub fn Pane.draw(s: Pane, size: ui.Size, controls: Controls, p: kit.Palette, mut
 /// Keep image uploads in the window, outside the pane's update and draw passes.
 pub struct Batch {
     pub machine: client.workspaces.MachineId, pub edits: Vec<Edit>
-    /// What the desktop calls the machine.
-    pub name: str
+    pub around: Around
     pub transport: Transport
     pub subscription: Subscription
     pub receipt: bool
@@ -96,7 +95,7 @@ pub fn State.batch(mut s: State) -> Batch {
     Batch {
         subscription, transport: s.transport.clone(), receipt: s.needs_receipt()
         requests: s.take_requests(), controls: move controls
-        machine: s.machine.clone(), name: s.machine_name.clone(), edits: std.mem.take(mut s.edits)
+        machine: s.machine.clone(), around: s.around.clone(), edits: std.mem.take(mut s.edits)
     }
 }
 

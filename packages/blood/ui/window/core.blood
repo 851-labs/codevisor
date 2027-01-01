@@ -317,7 +317,9 @@ pub fn ShellCore.encode(mut c: ui.engine.ShellCore, decl: ui.engine.Decl, shown:
     match shown.key_hold {
         .Free => {}
         .Window => cursor.active |= ui.IME_HOLDS_KEYS
-        .Raw => cursor.active |= ui.IME_HOLDS_KEYS | ui.IME_RAW_KEYS
+        .Raw { shots_stay } => {
+            cursor.active |= ui.IME_HOLDS_KEYS | ui.IME_RAW_KEYS | if shots_stay { ui.IME_SHOTS_STAY } else { 0 }
+        }
     }
     if c.ime_cursor != cursor {
         c.ime_cursor = cursor

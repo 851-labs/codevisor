@@ -73,11 +73,10 @@ fn App.transfer_screen(
 } {
     let batch = a.window.desktop_batch(route) ?? return
     let desktop.Batch {
-        transport: target, receipt, requests, controls, machine, name, edits, subscription
+        transport: target, receipt, requests, controls, machine, around, edits, subscription
     } = move batch
-    if move a.window.machine_name(machine) is .Some(now) && now != name {
-        a.send_screen(mut w, route.message(.Named(move now)))
-    }
+    let now = a.window.around(machine)
+    if now != around { a.send_screen(mut w, route.message(.Around(move now))) }
     if !edits.is_empty() { a.window.remember_desktop(machine.text, edits, std.time.wall_ns() / 1_000_000) }
     let separate = target is .Vnc && route is .Window(_)
     if !separate && !(route is .Dedicated) && requests.any({ r => r is .Open(_) }) {

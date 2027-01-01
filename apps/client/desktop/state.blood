@@ -7,9 +7,16 @@ pub enum Msg {
     LocalScreenshots, ClipboardMenu, Settings(SettingsMsg)
     Dynamic, Room(u16, u16), Resized(u16, u16), Restore(Choices)
     System(client.desktops.SystemKey)
-    Named(str), StillConnecting(u64), Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Details(kit.PopoverMsg)
+    Around(Around), StillConnecting(u64), Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Details(kit.PopoverMsg)
     Clipboard(str), Connection(client.desktops.Connection), Picture(kit.video.Surface, u64), Notice(str)
     Input(ui.InputEvent, ui.Size), Shape(kit.video.Surface, u16, u16)
+}
+/// What the window knows and the desktop has words for.
+@derive(Eq) pub struct Around {
+    /// What the person calls the machine.
+    pub machine: str = ""
+    /// This Mac keeps ⌘Tab and the like for itself, because the person hasn’t allowed the app to take them.
+    pub keeps_system_keys: bool = false
 }
 /// Only an explicit open may request the remembered mode. Reconnects stay view-only.
 enum ModeIntent { None, RestoreControl, Asking }
@@ -27,8 +34,7 @@ pub struct State {
     pub controls: client.mac_viewer.controls.State = client.mac_viewer.controls.State.new()
     pub transport: Transport
     pub machine: client.workspaces.MachineId
-    /// What the person calls it. Empty until the window has said so.
-    priv machine_name: str = ""
+    priv around: Around = Around {}
     priv connection: client.desktops.Connection = .Off
     priv pace: Pace = .Usual
     /// Counts what the person opened, for a timer that belongs to one of them.
@@ -82,7 +88,7 @@ priv fn State.connect(mut s: State) {
     s.timing = Timing {}
     s.requests.push(.Open(s.machine.clone()))
 }
-fn State.name(s: State) -> str { if s.machine_name.is_empty() { "this machine" } else { s.machine_name.clone() } }
+fn State.name(s: State) -> str { if s.around.machine.is_empty() { "this machine" } else { s.around.machine.clone() } }
 pub fn State.take_requests(mut s: State) -> Vec<client.desktops.Request> { std.mem.take(mut s.requests) }
 
 pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
@@ -192,7 +198,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Notice(text) => s.toasts.show(kit.Toast { text: move text }, mut c) { m => .Toast(m) }
         .Toast(m) => { let _ = s.toasts.on(m, mut c) { m => .Toast(m) } }
-        .Named(name) => s.machine_name = move name
+        .Around(around) => s.around = move around
         .StillConnecting(opened) => if s.connection is .Connecting { .. } && s.opened == opened { s.pace = .Slow }
         .Connection(state) => {
             if s.connection is .Off && !(state is .Off) { return }
@@ -276,6 +282,10 @@ priv fn State.remember_session(mut s: State, next: client.desktops.Connection, m
         if control is .ViewOnly { s.requests.push(.Control) }
     }
     if next.accepts_input() && s.copies is .OnGrant { s.share(mut c) }
+    if next.accepts_input() && !s.connection.accepts_input() && s.transport is .Native(_) && s.around.keeps_system_keys {
+        let text = "⌘Tab, ⌘Space and other system shortcuts stay on this Mac. To send them too, allow Codevisor in System Settings → Privacy & Security → Accessibility."
+        s.toasts.show(kit.Toast { text }, mut c) { m => .Toast(m) }
+    }
 }
 
 /// A hidden Linux desktop keeps decoding, but it cannot take control or count a presentation.

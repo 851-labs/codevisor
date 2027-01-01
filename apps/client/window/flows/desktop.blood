@@ -31,9 +31,12 @@ pub fn State.hidden_desktop(s: State, route: Screen) -> bool {
     s.pages[i].id() == space && s.pages[i].hidden_desktop(tab, pane)
 }
 
-pub fn State.machine_name(s: State, id: client.workspaces.MachineId) -> Option<str> {
-    let machine = s.known.machine(id)?
-    .Some(machine.name.clone())
+pub fn State.around(s: State, id: client.workspaces.MachineId) -> client.desktop.Around {
+    client.desktop.Around {
+        machine: if s.known.machine(id) is .Some(machine) { machine.name.clone() } else { "" }
+        // macOS gives them only to an app that the person has allowed to control the computer.
+        keeps_system_keys: s.chosen.device.access(.Accessibility) is .NotAsked | .Denied | .AfterRestart
+    }
 }
 pub fn State.desktop_batch(mut s: State, route: Screen) -> Option<client.desktop.Batch> {
     if route is .Window(id) { return s.viewer_batch(id) }
