@@ -1,0 +1,11 @@
+namespace server.opencode
+
+test "a slow version is asked for a second time" {
+    let answers = std.sync.Channel.unbounded<VersionAnswer>()
+    let _ = answers.send(.TooSlow)
+    let _ = answers.send(.Said { text: "opencode v1.18.34" })
+    assert answer_or_second({ => (try answers.recv()).ok() ?? .Failed }) is .Said { text } && version_in(text) == [1, 18, 34]
+    std.sync.Channel.release(move answers)
+    assert answer_or_second({ => VersionAnswer.Failed }) is .Failed
+    assert answer_or_second({ => VersionAnswer.TooSlow }) is .TooSlow
+}

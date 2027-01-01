@@ -8,6 +8,12 @@ export interface OpenCodeVersionProbeDeps {
   readonly identity?: (command: string) => string | undefined
 }
 
+export const ASSUMED_VERSION = "2.0.0"
+
+export const wasTooSlow = (cause: unknown): boolean =>
+  cause instanceof Error &&
+  (("killed" in cause && cause.killed === true) || ("code" in cause && cause.code === "ETIMEDOUT"))
+
 const runVersion = async (command: string) =>
   (
     await promisify(execFile)(...harnessInvocation(command, ["--version"]), {
@@ -34,7 +40,16 @@ export const makeOpenCodeVersionProbe = (deps: OpenCodeVersionProbeDeps = {}) =>
     if (cached !== undefined && current !== undefined && cached.identity === current) {
       return cached.major
     }
-    const major = run(command).then(parseOpenCodeMajorVersion, () => undefined)
+    const forget = () => {
+      if (cache.get(command)?.major === major) cache.delete(command)
+    }
+    const major = run(command)
+      .catch((cause: unknown) => (wasTooSlow(cause) ? run(command) : Promise.reject(cause)))
+      .catch((cause: unknown) => {
+        forget()
+        return wasTooSlow(cause) ? ASSUMED_VERSION : ""
+      })
+      .then(parseOpenCodeMajorVersion)
     cache.set(command, { identity: current, major })
     return major
   }

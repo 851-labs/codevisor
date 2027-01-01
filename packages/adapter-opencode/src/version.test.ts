@@ -28,3 +28,27 @@ it("asks a binary for its version once, and again after it changes", async () =>
   expect([await probe("/missing"), await probe("/missing")]).toEqual([undefined, undefined])
   expect(runs).toEqual(["/bin/opencode", "/bin/opencode", "/missing", "/missing"])
 })
+
+const tooSlow = () => Object.assign(new Error("timed out"), { killed: true })
+
+it("asks again when OpenCode was too slow to say its version", async () => {
+  const answers = [Promise.reject(tooSlow()), Promise.resolve("1.18.34\n")]
+  const probe = makeOpenCodeVersionProbe({ run: () => answers.shift()!, identity: () => "a" })
+
+  expect([await probe("/bin/opencode"), await probe("/bin/opencode")]).toEqual([1, 1])
+})
+
+it("never takes OpenCode for an older one because it stays slow, and remembers nothing then", async () => {
+  let isSlow = true
+  const probe = makeOpenCodeVersionProbe({
+    run: async () => {
+      if (isSlow) throw tooSlow()
+      return "1.18.34\n"
+    },
+    identity: () => "a"
+  })
+  expect(await probe("/bin/opencode")).toBe(2)
+
+  isSlow = false
+  expect(await probe("/bin/opencode")).toBe(1)
+})

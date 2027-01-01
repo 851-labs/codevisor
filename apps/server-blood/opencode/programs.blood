@@ -39,24 +39,40 @@ pub fn has_server(memory: server.harness.Memory, program: str, env: server.envir
 
 priv fn version_of(memory: server.harness.Memory, program: str, env: server.environment.Environment) -> Vec<u64> needs { server.harness.HarnessHost } {
     let key = "opencode/version/$program/${server.harness.program_identity(program)}"
-    let output = match memory.recall(key) {
-        .Some(known) => (known.as_text() ?? "").to_owned(),
-        .None => asked_version(program, env),
+    if memory.recall(key) is .Some(known) { return version_in(known.as_text() ?? "") }
+    match answer_or_second({ => asked_version(program, env) }) {
+        .Said { text } => {
+            memory.keep(key, server.values.text(text))
+            version_in(text)
+        },
+        .Failed => [],
+        .TooSlow => [FIRST_WITH_SERVER, 0, 0],
     }
-    memory.keep(key, server.values.text(output))
+}
+
+enum VersionAnswer { Said { text: str }, Failed, TooSlow }
+
+fn answer_or_second(ask: () -> VersionAnswer) -> VersionAnswer {
+    let first = ask()
+    if first is .TooSlow { ask() } else { first }
+}
+
+fn version_in(output: str) -> Vec<u64> {
     let .Some(found) = server.text.first_match(output, VERSION_IN_TEXT) else { return [] }
     [server.text.leading_number(found.said(part)) ?? 0 for part in 1..4]
 }
 
-priv fn asked_version(program: str, env: server.environment.Environment) -> str needs { server.harness.HarnessHost } {
+priv fn asked_version(program: str, env: server.environment.Environment) -> VersionAnswer needs { server.harness.HarnessHost } {
     let asking = server.processes.Launch {
         program: program.clone(),
         args: ["--version"],
         env: .Some(env.clone()),
         timeout_ns: VERSION_PATIENCE_NS,
     }
-    let .Ok(output) = try asking.asked() else { return "" }
-    if output.status == .Code(0) { output.stdout.clone() } else { "" }
+    match try asking.asked() {
+        .Ok(output) => if output.status == .Code(0) { .Said { text: output.stdout.clone() } } else { .Failed },
+        .Err(problem) => if problem.is_code("ETIMEDOUT") { .TooSlow } else { .Failed },
+    }
 }
 
 priv fn is_newer(left: Vec<u64>, right: Vec<u64>) -> bool {
