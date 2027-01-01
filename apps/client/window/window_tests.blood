@@ -1018,3 +1018,14 @@ test "the keyboard tab move keeps the active page and leaves the main chat at th
     rest(mut d)
     assert d.page.state.title() == "Add skin tones to the picker"
 }
+
+test "native menu commands cannot open settings behind startup" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Launch(.Begin))
+    d.send_msg(.Run("settings"))
+    assert d.page.state.settings is .None
+    d.send_msg(.Launch(.Problem(.Server("Unavailable"))))
+    d.send_msg(.Launch(.Continue))
+    d.send_msg(.Run("settings"))
+    assert d.page.state.settings is .Some(_)
+}
