@@ -260,3 +260,30 @@ test "remote moves keep local tabs anchored and an old snapshot leaves a pending
     s.reconcile(w, 0)
     assert s.strip()[0].title == "After"
 }
+
+test "the device layout round trips a floating split without restoring an absent server pane" {
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }, tabs: [remote_tab("a"), remote_tab("b")]
+    }
+    let s = State.new(w)
+    let cmds = ui.Cmds.new<Msg>()
+    let _ = s.run(.SplitDown, mut cmds)
+    let _ = s.on(.FloatFocused, mut cmds)
+    let pane = s.cards[0].pane
+    s.cards[0].frame = .Rest(ui.Rect.new(34.0, 56.0, 430.0, 390.0))
+    let _ = s.run(.NextTab, mut cmds)
+    let text = s.device_layout() ?? return assert false
+    let restored = State.from_layout(w, text)
+    assert restored.selected_id() == "b" && restored.tabs[0].panes.tree.is_hidden(pane)
+    assert restored.cards.len() == 1 && restored.cards[0].frame is .Rest(rect) && rect.x == 34.0
+    assert restored.device_layout() == .Some(text.clone())
+    w.tabs = [remote_tab("b"), remote_tab("c")]
+    let changed = State.from_layout(w, text)
+    assert changed.cards.is_empty() && changed.tabs.len() == 3 && changed.selected_id() == "b"
+    assert changed.tabs[0].leaves.len() == 1 && changed.tabs[0].leaves[0].descriptor is .Empty
+    assert changed.tabs[2].id.text == "c" && changed.next_write is .Idle
+    w.machine.text = "other"
+    assert State.from_layout(w, text).tabs.len() == 2
+    assert State.from_layout(w, "bad").tabs.len() == 2
+}

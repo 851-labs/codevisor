@@ -203,3 +203,31 @@ test "a floating pane keeps its place and share through a divider drag" {
     assert tree.close(c)
     assert tree.docked_count() == 2
 }
+
+test "the saved tree keeps hidden leaves and sizes, refuses invalid data and never reuses IDs" {
+    let area = room(1400.0, 900.0)
+    let tree = Tree.new(MIN_PANE_SIZE)
+    let a = tree.focused()
+    let b = tree.split(a, .Right) ?? return assert false
+    let c = tree.split(b, .Bottom) ?? return assert false
+    let frames = tree.layout(area)
+    assert tree.resize(frames.dividers[0].divider, 350.0, area)
+    let before = tree.layout(area)
+    tree.hide([c])
+    let saved = tree.store_shares() ?? return assert false
+    let bytes = std.json.encode(saved)
+    let record = std.json.decode<StoredTree>(bytes) catch { std.json.Bad => return assert false }
+    let restored = record.restore(MIN_PANE_SIZE) ?? return assert false
+    assert restored.panes() == [a, b, c] && restored.focused() == c
+    assert restored.layout(area).pane_rect(c) == before.pane_rect(c)
+    assert restored.split(a, .Left) == tree.split(a, .Left)
+    let corrupt = record.clone()
+    corrupt.nodes[1].id = corrupt.nodes[0].id
+    assert corrupt.restore(MIN_PANE_SIZE) is .None
+    let broken = record.clone()
+    broken.nodes[0].children = 100
+    assert broken.restore(MIN_PANE_SIZE) is .None
+    let lost = record.clone()
+    lost.focus = lost.nodes[0].id
+    assert lost.restore(MIN_PANE_SIZE) is .None
+}
