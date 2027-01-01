@@ -1,21 +1,29 @@
+import { loop, tip, via } from "../source/curve.ts"
 import type { Icon } from "../source/icon.ts"
 import { cut, primary, secondary } from "../source/pen.ts"
 import type { Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
 import { EASE, arc, body, circle, flipped, mirrored, rotated } from "../source/shapes.ts"
 import { crossed, exclamation, headAt, holding, shape } from "./shared.ts"
-import { off } from "./states.ts"
+import { SLASH, off, slash } from "./states.ts"
 
-const picture = body({ left: 1.4, top: 2.6, right: 14.6, bottom: 13.4 }, 2.8, 1.9)
-const hill = [at(1.7, 11.6), at(5.4, 8.4, 0.9), at(7.9, 10.6), at(10.4, 7.8, 0.9), at(14.4, 11.4)]
+const picture = body({ left: 1.4, top: 2.6, right: 14.6, bottom: 13.4 }, 2.15, 1.45)
+const hill = [at(1.7, 11.6), at(5.4, 8.4, 0.5), at(7.9, 10.6), at(10.4, 7.8, 0.5), at(14.4, 11.4)]
 const scene = (pen: Pen): Shape[] => [...pen.dot(5, 5.9, 1.05), ...pen.line(hill)]
-const image = holding("image", "Image", picture, scene)
+const inkedScene = (pen: Pen): Shape[] => [
+  ...pen.dot(5, 5.9, 1.15),
+  ...pen.line([at(3.4, 10.6), at(5.6, 8.5, 0.5), at(7.9, 10.7), at(10.4, 7.9, 0.5), at(12.7, 10.3)])
+]
+const image: Icon = {
+  ...holding("image", "Image", picture, scene),
+  filled: (pen) => [primary("frame", pen.solid(picture), cut(inkedScene(pen)))]
+}
 
-const frontPicture = body({ left: 1.2, top: 5, right: 11.8, bottom: 13.9 }, 2.4, 1.8)
-const pictureBehind = [at(5, 1.9), at(14.8, 1.9, 2.8, EASE), at(14.8, 10.6)]
+const frontPicture = body({ left: 1.4, top: 5.1, right: 11.6, bottom: 13.8 }, 1.8, 1.35)
+const pictureBehind = [at(5.2, 2.1), at(14.6, 2.1, 2.15, EASE), at(14.6, 10.4)]
 const smallScene = (pen: Pen): Shape[] => [
-  ...pen.dot(4.4, 8, 0.9),
-  ...pen.line([at(3.2, 13.4), at(7.6, 9.4, 0.8), at(11.4, 12.6)])
+  ...pen.dot(8.6, 8, 0.95),
+  ...pen.line([at(1.5, 11.6), at(4.7, 9, 0.5), at(9.7, 13.7)])
 ]
 const images: Icon = {
   name: "images",
@@ -27,24 +35,25 @@ const images: Icon = {
   ]
 }
 
-const reel = body({ left: 1.2, top: 3.7, right: 10.2, bottom: 12.3 }, 2.6, 1.9)
-const lens = [at(12.3, 7, 0.4), at(15, 4.9, 0.7), at(15, 11.1, 0.7), at(12.3, 9, 0.4)]
+const reel = body({ left: 1.2, top: 3.7, right: 10.2, bottom: 12.3 }, 2, 1.45)
+const lens = [at(10.2, 7), at(14.7, 4.4, 0.55), at(14.7, 11.6, 0.55), at(10.2, 9)]
+const solidLens = [at(12, 7, 0.4), at(15.1, 4.6, 0.7), at(15.1, 11.4, 0.7), at(12, 9, 0.4)]
 const video: Icon = {
   name: "video",
   title: "Video",
-  outlined: (pen) => [primary("body", pen.ring(reel)), secondary("lens", pen.mass(lens))],
-  filled: (pen) => [primary("body", pen.solid(reel)), secondary("lens", pen.mass(lens))]
+  outlined: (pen) => [primary("body", pen.ring(reel)), secondary("lens", pen.line(lens))],
+  filled: (pen) => [primary("body", pen.solid(reel)), secondary("lens", pen.mass(solidLens))]
 }
 
 const casing = [
-  at(1.2, 4.5, 2.3, EASE),
-  at(4.6, 4.5, 0.8),
-  at(5.9, 2.4, 1.1),
-  at(10.1, 2.4, 1.1),
-  at(11.4, 4.5, 0.8),
-  at(14.8, 4.5, 2.3, EASE),
-  at(14.8, 13.3, 1.9, EASE),
-  at(1.2, 13.3, 1.9, EASE)
+  at(1.2, 4.5, 1.75, EASE),
+  at(4.6, 4.5, 0.6),
+  at(5.9, 2.4, 0.85),
+  at(10.1, 2.4, 0.85),
+  at(11.4, 4.5, 0.6),
+  at(14.8, 4.5, 1.75, EASE),
+  at(14.8, 13.3, 1.45, EASE),
+  at(1.2, 13.3, 1.45, EASE)
 ]
 const camera = holding("camera", "Camera", casing, (pen) => pen.ring(circle(8, 8.7, 2.5)))
 const filledCamera: Icon = {
@@ -52,8 +61,8 @@ const filledCamera: Icon = {
   filled: (pen) => [primary("frame", pen.solid(casing), cut(pen.plain(circle(8, 8.7, 2.7))))]
 }
 
-const finder = [at(2.2, 5.6), at(2.2, 2.2, 3, EASE), at(5.6, 2.2)]
-const finderLow = [at(2.2, 10.4), at(2.2, 13.8, 1.9, EASE), at(5.6, 13.8)]
+const finder = [at(2.2, 5.6), at(2.2, 2.2, 2.3, EASE), at(5.6, 2.2)]
+const finderLow = [at(2.2, 10.4), at(2.2, 13.8, 1.45, EASE), at(5.6, 13.8)]
 const corners = (pen: Pen): Shape[] =>
   [finder, mirrored(finder), finderLow, mirrored(finderLow)].flatMap((line) => pen.line(line))
 
@@ -68,16 +77,16 @@ const screenshot: Icon = {
 const recordScreen: Icon = {
   name: "record-screen",
   title: "Record the screen",
-  outlined: (pen) => [primary("corners", corners(pen)), secondary("record", pen.dot(8, 8, 2.9))]
+  outlined: (pen) => [primary("corners", corners(pen)), secondary("record", pen.dot(8, 8, 2.45))]
 }
 
 const cube = [
-  at(8, 1.2, 1.2),
-  at(13.9, 4.5, 1.2),
-  at(13.9, 11.5, 1.2),
-  at(8, 14.8, 1.2),
-  at(2.1, 11.5, 1.2),
-  at(2.1, 4.5, 1.2)
+  at(8, 1.2, 0.9),
+  at(13.9, 4.5, 0.9),
+  at(13.9, 11.5, 0.9),
+  at(8, 14.8, 0.9),
+  at(2.1, 11.5, 0.9),
+  at(2.1, 4.5, 0.9)
 ]
 const cubeEdges = (pen: Pen): Shape[] => [
   ...pen.line([at(2.5, 4.9), at(8, 8, 0.4), at(13.5, 4.9)]),
@@ -90,39 +99,39 @@ const model: Icon = {
 }
 
 const eyelid = [
-  at(0.8, 8, 1.1),
+  at(0.8, 8, 0.85),
   ...arc(8, 11.9, 8.3, 208, 332).slice(1, -1),
-  at(15.2, 8, 1.1),
+  at(15.2, 8, 0.85),
   ...arc(8, 4.1, 8.3, 28, 152).slice(1, -1)
 ]
 const preview = holding("preview", "Preview", eyelid, (pen) => pen.dot(8, 8, 2.1))
 
 const pages = [
-  at(8, 4.4),
-  at(6.2, 2.7, 1.2),
-  at(1.4, 2.7, 1.2),
-  at(1.4, 12, 1.2),
-  at(6.2, 12, 1.2),
-  at(8, 13.7)
+  at(8, 4.5, 0.3),
+  at(6.3, 2.8, 1.6),
+  at(1.5, 2.8, 0.9),
+  at(1.5, 12, 0.9),
+  at(6.3, 12, 1.6)
 ]
+const bookShape = [...pages, at(8, 13.7, 0.3), ...mirrored(pages.slice(1)).toReversed()]
+const spine = [at(8, 4.6), at(8, 13.6)]
 const book: Icon = {
   name: "book",
   title: "Book",
-  outlined: (pen) => [
-    primary("pages", pen.line(pages), pen.line(mirrored(pages))),
-    secondary("spine", pen.line([at(8, 4.4), at(8, 13.7)]))
+  outlined: (pen) => [primary("pages", pen.ring(bookShape)), secondary("spine", pen.line(spine))],
+  filled: (pen) => [primary("pages", pen.solid(bookShape), cut(pen.line([at(8, 6), at(8, 12.4)])))]
+}
+
+const coverLine = [at(12.9, 11.1), at(3, 11.1, 1.45), at(3, 12.9)]
+const closedBook = body({ left: 3, top: 1.7, right: 13, bottom: 14.3 }, 2, 1.45)
+const skills: Icon = {
+  ...holding("skills", "Skills", closedBook, (pen) => pen.line(coverLine)),
+  filled: (pen) => [
+    primary("frame", pen.solid(closedBook), cut(pen.line([at(5, 11.1), at(11, 11.1)])))
   ]
 }
 
-const coverLine = [at(12.9, 11.1), at(4.8, 11.1, 1.6), at(3.1, 12.7)]
-const skills = holding(
-  "skills",
-  "Skills",
-  body({ left: 3, top: 1.7, right: 13, bottom: 14.3 }, 2.6, 1.9),
-  (pen) => pen.line(coverLine)
-)
-
-const letter = [at(1.9, 13.2), at(6, 1.2, 0.9), at(10.1, 13.2)]
+const letter = [at(1.9, 13.2), at(6, 1.2, 0.5), at(10.1, 13.2)]
 const textSize = (name: string, title: string, sign: (pen: Pen) => Shape[]): Icon => ({
   name,
   title,
@@ -132,42 +141,63 @@ const textSize = (name: string, title: string, sign: (pen: Pen) => Shape[]): Ico
   ]
 })
 
-const bristles = [
-  at(6, 8.6, 0.6),
-  at(10, 8.6, 0.6),
-  at(10.4, 12, 1.6),
-  at(8, 16.2, 0.8),
-  at(5.6, 12, 1.6)
-]
+const brushHandle = rotated([at(7, -1.3, 0.9), at(9, -1.3, 0.9), at(9.5, 7.4), at(6.5, 7.4)], 45)
+const bristles = rotated(
+  loop([
+    tip(6.2, 8.8, 0, 0),
+    tip(9.8, 8.8, 0, 62),
+    via(10.7, 12.2, 98),
+    via(6.4, 16.6, 170),
+    via(5.7, 15.6, -70),
+    via(5.6, 11.4, -100)
+  ]),
+  45
+)
+const brushStick = rotated([at(8, -1.9), at(8, 7)], 45)
+const brushTip = rotated(
+  loop([via(8, 8.3, 0), via(10.5, 11.1, 90), tip(6.1, 15.1, 172, -50), via(5.7, 10.9, -90)]),
+  45
+)
 const paint: Icon = {
   name: "paint",
   title: "Paint",
   outlined: (pen) => [
-    primary("handle", pen.line(rotated([at(8, -0.6), at(8, 6.6)], 45), { width: 1.7 })),
-    secondary("bristles", pen.mass(rotated(bristles, 45)))
+    primary("handle", pen.line(brushStick, { width: 1.5 })),
+    primary("bristles", pen.ring(brushTip, { width: 0.95 }))
+  ],
+  filled: (pen) => [
+    primary("handle", pen.solid(brushHandle)),
+    secondary("bristles", pen.mass(bristles))
   ]
 }
 
-const paints = (pen: Pen): Shape[] => [
-  ...pen.dot(5.2, 6.4, 1),
-  ...pen.dot(8.6, 4.9, 1),
-  ...pen.dot(11.2, 7.4, 1)
+const palette = loop([
+  via(8, 1.9, 0),
+  via(14.2, 7.2, 90),
+  via(11.8, 9.8, 180),
+  via(9.5, 11.6, 90),
+  via(8, 14.1, 180),
+  via(1.8, 8, -90)
+])
+const PAINTS = [
+  { x: 4.9, y: 8.6 },
+  { x: 6.1, y: 5.4 },
+  { x: 9.4, y: 4.8 },
+  { x: 11.7, y: 7 }
 ]
 const color: Icon = {
   name: "color",
   title: "Color",
   outlined: (pen) => [
+    primary("palette", pen.ring(palette)),
+    secondary("paints", ...PAINTS.map(({ x, y }) => pen.dot(x, y, 0.85)))
+  ],
+  filled: (pen) => [
     primary(
       "palette",
-      pen.line([
-        ...arc(8, 8, 6, 100, 368).slice(0, -1),
-        at(13.8, 9.6, 1.3),
-        at(9.9, 9.6, 1.3),
-        at(9.9, 12),
-        at(8.6, 13.9)
-      ])
-    ),
-    secondary("paints", paints(pen))
+      pen.solid(palette),
+      cut(PAINTS.flatMap(({ x, y }) => pen.plain(circle(x, y, 1))))
+    )
   ]
 }
 
@@ -201,15 +231,7 @@ const selectText: Icon = {
   ]
 }
 
-const FLAT = { r: 7.71, away: 2.81, half: 46.9 }
-const ROUND = { r: 3.6, away: 3, half: 43.1 }
-const tips = (...values: Parameters<typeof arc>) => arc(...values).slice(1, -1)
-const oval = [
-  ...tips(8, 8 + FLAT.away, FLAT.r, 270 - FLAT.half, 270 + FLAT.half),
-  ...tips(8 + ROUND.away, 8, ROUND.r, -ROUND.half, ROUND.half),
-  ...tips(8, 8 - FLAT.away, FLAT.r, 90 - FLAT.half, 90 + FLAT.half),
-  ...tips(8 - ROUND.away, 8, ROUND.r, 180 - ROUND.half, 180 + ROUND.half)
-]
+const oval = loop([via(8, 3.2, 0), via(14.5, 8, 90), via(8, 12.8, 180), via(1.5, 8, -90)])
 
 const replace: Icon = {
   name: "replace",
@@ -225,20 +247,24 @@ export const content: ReadonlyArray<Icon> = [
   images,
   holding("image-alert", "Image could not be shown", picture, (pen) => exclamation(pen, 8, 5)),
   video,
-  off(video, "Video could not be shown"),
+  off(video, "Video could not be shown", slash(at(1.4, 2.6), at(12.6, 13.8))),
   filledCamera,
   screenshot,
   recordScreen,
   model,
   preview,
-  off(preview, "Hidden"),
+  off(preview, "Hidden", { ...SLASH, closes: { layer: "sign", at: at(8, 8) } }),
   book,
   skills,
   textSize("text-larger", "Larger text", (pen) => crossed(pen, 12.6, 5, 2.3)),
   textSize("text-smaller", "Smaller text", (pen) => pen.line([at(10.3, 5), at(14.9, 5)])),
   paint,
   color,
-  shape("rectangle", "Rectangle", body({ left: 1.6, top: 3.4, right: 14.4, bottom: 12.6 }, 1, 1)),
+  shape(
+    "rectangle",
+    "Rectangle",
+    body({ left: 1.6, top: 3.4, right: 14.4, bottom: 12.6 }, 0.75, 0.75)
+  ),
   shape("ellipse", "Ellipse", oval),
   move3d,
   selectText,

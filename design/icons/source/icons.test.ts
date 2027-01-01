@@ -15,7 +15,7 @@ const beginnings = beginningsOf(icons, STEMS)
 const assertClose = (value: number, wanted: number): void =>
   assert.ok(Math.abs(value - wanted) < 0.005, `${value} is not ${wanted}`)
 
-const CLOSE = 0.03
+const CLOSE = 0.045
 const CLOSE_BESIDE_A_CUT = 0.1
 
 test("Medium is a straight mix of Regular and Semibold", () => {

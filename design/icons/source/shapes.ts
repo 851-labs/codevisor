@@ -2,7 +2,7 @@ import type { Segment } from "./contour.ts"
 import { at, dot, length, minus, plus, times, unit } from "./polygon.ts"
 import type { Corner, Point } from "./polygon.ts"
 
-export const EASE = 0.18
+export const EASE = 0.12
 
 const DEGREE = Math.PI / 180
 const WIDEST_TURN = 91

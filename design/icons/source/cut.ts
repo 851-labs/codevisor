@@ -66,22 +66,62 @@ export const slashAcross = (from: Point, to: Point, half: number): Cutter[] => {
   }))
 }
 
-export const notchAround = (middle: Point, r: number): Cutter[] => [
-  {
-    beyond: (p) => length(minus(p, middle)) - r,
-    remains: (contour) => contour,
-    fill: (removed, turn) => {
-      const [from, to] = [
-        angleAt(middle, removed[0]!.from),
-        angleAt(middle, endOf(removed.at(-1)!))
-      ]
-      const sweep = turn > 0 ? -((from - to + 360) % 360) : (to - from + 360) % 360
-      const before = removed.flatMap((segment) => splitAt(curved(segment), 0.5))
-      const angles = sharesOf(before).map((share) => from + sweep * share)
-      return { before, after: arcThrough(middle, r, angles) }
+export interface Notch extends Point {
+  readonly toward: Point
+  readonly r: number
+}
+
+export const notchInCorner = (notch: Notch): Cutter[] => {
+  const outsideBy = (p: Point, axis: Axis): number => (notch[axis] - p[axis]) * notch.toward[axis]
+  return [
+    {
+      beyond: (p) => Math.max(outsideBy(p, "x"), outsideBy(p, "y")),
+      remains: (contour) => contour,
+      fill: (removed) => {
+        const halves = removed.flatMap((segment) => splitAt(curved(segment), 0.5))
+        const before = halves.length > 2 ? halves : halves.flatMap((half) => splitAt(half, 0.5))
+        return { before, after: alongNotch(before, notch) }
+      }
     }
+  ]
+}
+
+type Axis = "x" | "y"
+
+const alongNotch = (before: Contour, notch: Notch): Contour => {
+  const [from, to] = [before[0]!.from, endOf(before.at(-1)!)]
+  const bend = {
+    x: notch.x + notch.toward.x * notch.r,
+    y: notch.y + notch.toward.y * notch.r
   }
-]
+  const legEnd = (p: Point): Point =>
+    Math.abs(p.x - notch.x) < Math.abs(p.y - notch.y)
+      ? { x: notch.x, y: bend.y }
+      : { x: bend.x, y: notch.y }
+  const [start, end] = [legEnd(from), legEnd(to)]
+  if (start.x === end.x) return laidStraight(before)
+
+  const angles = [angleAt(bend, start), angleAt(bend, end)] as const
+  const turn = ((angles[1] - angles[0] + 540) % 360) - 180
+  const last = before.length
+  const first = Math.max(1, Math.floor(last / 3))
+  const second = last - first
+  const steps = second - first
+  return [
+    ...straightThrough(from, start, first),
+    ...arcThrough(
+      bend,
+      notch.r,
+      Array.from({ length: steps + 1 }, (_, i) => angles[0] + (turn * i) / steps)
+    ),
+    ...straightThrough(end, to, last - second)
+  ]
+}
+
+const straightThrough = (a: Point, b: Point, count: number): Segment[] =>
+  Array.from({ length: count }, (_, i) =>
+    straightCurve(mix(a, b, i / count), mix(a, b, (i + 1) / count))
+  )
 
 interface Piece {
   readonly stays: boolean

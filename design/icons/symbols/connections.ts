@@ -1,10 +1,11 @@
-import type { Icon } from "../source/icon.ts"
+import type { Draw, Icon } from "../source/icon.ts"
 import { cut, primary, secondary } from "../source/pen.ts"
-import type { Layer, Pen, Shape } from "../source/pen.ts"
+import type { Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
-import type { Command, Corner, Point } from "../source/polygon.ts"
-import { EASE, arc, body, circle, mirrored, moved, rotated } from "../source/shapes.ts"
+import type { Corner } from "../source/polygon.ts"
+import { arc, body, circle, mirrored, rotated } from "../source/shapes.ts"
 import { shrink } from "../source/stroke.ts"
+import { privacy } from "./hands.ts"
 import { cloud } from "./machines.ts"
 import { exclamation } from "./shared.ts"
 import { LOCKED, marked, slash } from "./states.ts"
@@ -21,13 +22,13 @@ const online: Icon = {
   ]
 }
 
-const trunk = body({ left: 5.8, top: 1.8, right: 10.2, bottom: 5.6 }, 1.5, 1.1)
-const leaves = [1.6, 10].map((left) =>
-  body({ left, top: 10.4, right: left + 4.4, bottom: 14.2 }, 1.5, 1.1)
+const trunk = body({ left: 6, top: 1.8, right: 10, bottom: 5.8 }, 1, 1)
+const leaves = [1.8, 10.2].map((left) =>
+  body({ left, top: 10.2, right: left + 4, bottom: 14.2 }, 1, 1)
 )
 const wires = (pen: Pen): Shape[] => [
   ...pen.line([at(8, 5.8), at(8, 8)]),
-  ...pen.line([at(3.8, 10.2), at(3.8, 8, 1.2), at(12.2, 8, 1.2), at(12.2, 10.2)])
+  ...pen.line([at(3.8, 10.2), at(3.8, 8, 1), at(12.2, 8, 1), at(12.2, 10.2)])
 ]
 
 const network: Icon = {
@@ -63,49 +64,45 @@ const connection: Icon = {
   ]
 }
 
-const CONTACT = 6.5
-const plug = [at(CONTACT, 4.6, 1), at(CONTACT, 11.4, 1), at(1.8, 11.4, 3.3), at(1.8, 4.6, 3.3)]
-const cord = [at(-1.4, 8), at(1.6, 8)]
-const prongs = [6.3, 9.7].map((y) => [at(6.7, y), at(8.7, y)])
+const PLUG = { width: 0.88 }
+const PRONGS = [6.4, 9.6]
+const CORD_END = -1.6
 
-interface Plugged {
-  readonly outlined: number
-  readonly filled: (pen: Pen) => number
-  readonly pulled: boolean
+interface Apart {
+  readonly gap: number
+  readonly depth: number
+  readonly prong: number
 }
 
-const plugged = (name: string, title: string, { outlined, filled, pulled }: Plugged): Icon => {
-  const halves = (pen: Pen, apart: number, way: "ring" | "solid"): Layer[] => {
-    const shift = 8 - CONTACT - apart
-    const near = (points: ReadonlyArray<Corner>): Corner[] => rotated(moved(points, shift, 0), -45)
-    const far = (points: ReadonlyArray<Corner>): Corner[] =>
-      rotated(moved(mirrored(points), -shift, 0), -45)
-    const teeth = secondary("prongs", ...prongs.map((prong) => pen.line(near(prong))))
-    return [
-      primary("plug", pen[way](near(plug)), pen.line(near(cord))),
-      pulled ? teeth : { ...teeth, finish: hiddenAt(near([at(CONTACT, 8)])[0]!) },
-      primary("socket", pen[way](far(plug)), pen.line(far(cord)))
+const near = (points: ReadonlyArray<Corner>): Corner[] => rotated(points, -45)
+const far = (points: ReadonlyArray<Corner>): Corner[] => near(mirrored(points))
+
+const plugged = (name: string, title: string, { gap, depth, prong }: Apart): Icon => {
+  const contact = 8 - gap
+  const back = contact - depth
+  const half = [
+    at(contact, 3.9, 0.45),
+    at(contact, 12.1, 0.45),
+    at(back, 12.1, depth - 0.5),
+    at(back, 3.9, depth - 0.5)
+  ]
+  const cord = [at(CORD_END, 8), at(back - 0.2, 8)]
+  const halves =
+    (way: "ring" | "solid"): Draw =>
+    (pen) => [
+      primary("plug", pen[way](near(half), PLUG), pen.line(near(cord))),
+      secondary(
+        "prongs",
+        ...PRONGS.map((y) => pen.line(near([at(contact - 0.2, y), at(contact + prong, y)]), PLUG))
+      ),
+      primary("socket", pen[way](far(half), PLUG), pen.line(far(cord)))
     ]
-  }
-  return {
-    name,
-    title,
-    outlined: (pen) => halves(pen, outlined, "ring"),
-    filled: (pen) => halves(pen, filled(pen), "solid")
-  }
+  return { name, title, outlined: halves("ring"), filled: halves("solid") }
 }
-const hiddenAt =
-  (place: Point) =>
-  (commands: ReadonlyArray<Command>): Command[] =>
-    commands.map((c) => ({ ...c, points: c.points.map(() => place) }))
 
-const connected = plugged("connected", "Connected", {
-  outlined: 0,
-  filled: (pen) => pen.stroke / 2 + 0.45,
-  pulled: false
-})
+const connected = plugged("connected", "Connected", { gap: 0.95, depth: 3.9, prong: 0 })
 const disconnected: Icon = {
-  ...plugged("disconnected", "Disconnected", { outlined: 2.1, filled: () => 2.1, pulled: true }),
+  ...plugged("disconnected", "Disconnected", { gap: 2.6, depth: 3.6, prong: 1.9 }),
   turnsFrom: connected
 }
 
@@ -122,21 +119,21 @@ const link: Icon = {
 }
 
 const crest: Corner[] = [
-  at(8, 1.2, 1.2),
-  at(13.6, 3.4, 1.4),
+  at(8, 1.2, 0.9),
+  at(13.6, 3.4, 1.05),
   at(13.6, 9.4, 4.6),
-  at(8, 14.9, 1.4),
+  at(8, 14.9, 1.05),
   at(2.4, 9.4, 4.6),
-  at(2.4, 3.4, 1.4)
+  at(2.4, 3.4, 1.05)
 ]
 const innerHalf = (): Corner[] => {
-  const inner = shrink(crest, 1.75)
+  const inner = shrink(crest, 2.3)
   const [peak, , , tip, low, high] = inner
   return [
     at(8, peak!.y + 0.1, 0.3),
     at(8, tip!.y - 0.1, 0.3),
-    { ...low!, r: 3 },
-    { ...high!, r: 0.6 }
+    { ...low!, r: 2.6 },
+    { ...high!, r: 0.5 }
   ]
 }
 
@@ -160,7 +157,7 @@ const securityAlert: Icon = {
   filled: (pen) => [primary("shield", pen.solid(crest), cut(exclamation(pen, 8, 4.6)))]
 }
 
-const lockBody = body({ left: 2.7, top: 7.3, right: 13.3, bottom: 14.3 }, 2, 1.9)
+const lockBody = body({ left: 2.7, top: 7.3, right: 13.3, bottom: 14.3 }, 1.5, 1.45)
 const lockWith = (name: string, title: string, shackle: ReadonlyArray<Corner>): Icon => ({
   name,
   title,
@@ -187,75 +184,23 @@ const lockOpen = lockWith("lock-open", "Not locked", [
   at(11.2, 4.6)
 ])
 
+const bow = rotated(circle(3.6, 8, 3.2), -45)
+const bit = (pen: Pen): Shape[] => [
+  ...pen.line(rotated([at(6.9, 8), at(15.9, 8)], -45)),
+  ...[11.3, 14.2].flatMap((x) => pen.line(rotated([at(x, 8.2), at(x, 11)], -45)))
+]
 const key: Icon = {
   name: "key",
   title: "Key",
   outlined: (pen) => [
-    primary("bow", pen.ring(rotated(circle(3.8, 8, 3.2), -45))),
-    secondary(
-      "bit",
-      pen.line(rotated([at(7.2, 8), at(15.4, 8)], -45)),
-      pen.line(rotated([at(12, 8.2), at(12, 10.9)], -45)),
-      pen.line(rotated([at(14.9, 8.2), at(14.9, 11.4)], -45))
-    )
+    primary("bow", pen.ring(bow)),
+    secondary("bit", bit(pen)),
+    primary("eye", pen.plain(rotated(circle(3.1, 8, 0.95), -45)))
   ],
   filled: (pen) => [
-    primary(
-      "bow",
-      pen.solid(rotated(circle(3.8, 8, 3.2), -45)),
-      cut(pen.plain(rotated(circle(3.1, 8, 1.2), -45)))
-    ),
-    secondary(
-      "bit",
-      pen.line(rotated([at(7.2, 8), at(15.4, 8)], -45)),
-      pen.line(rotated([at(12, 8.2), at(12, 10.9)], -45)),
-      pen.line(rotated([at(14.9, 8.2), at(14.9, 11.4)], -45))
-    )
+    primary("bow", pen.solid(bow), cut(pen.plain(rotated(circle(3.1, 8, 1.25), -45)))),
+    secondary("bit", bit(pen))
   ]
-}
-
-const FINGERS = [
-  { x: 4.7, top: 3.7 },
-  { x: 7.1, top: 1.9 },
-  { x: 9.5, top: 2.6 }
-]
-const fingers = (pen: Pen): Shape[] =>
-  FINGERS.flatMap(({ x, top }) =>
-    pen.line([at(x, 8.4), at(x, top, 1.2), at(x + 2.4, top, 1.2), at(x + 2.4, 8)])
-  )
-const palm = [
-  at(11.9, 8),
-  at(11.9, 4.9, 1.2),
-  at(14.3, 4.9, 1.2),
-  at(14.3, 14.5, 5.4, EASE),
-  at(5.4, 14.5, 3.8),
-  at(1.4, 9.2, 1.2),
-  at(3.2, 7.9, 1.2),
-  at(4.7, 10)
-]
-const solidHand = (pen: Pen): Shape[] => [
-  ...[
-    [4.9, 3.6],
-    [7.5, 1.9],
-    [10.1, 2.6],
-    [12.7, 4.9]
-  ].flatMap(([x, top]) => pen.line([at(x!, top!), at(x!, 9)], { width: 1.75, start: 1 })),
-  ...pen.mass([
-    at(3.95, 8, 0.2),
-    at(13.65, 8, 0.2),
-    at(13.65, 15.1, 5.2),
-    at(5.2, 15.1, 3.8),
-    at(1, 9.5, 1.1),
-    at(2.7, 8.1, 1.1),
-    at(3.95, 9.7)
-  ])
-]
-
-const privacy: Icon = {
-  name: "privacy",
-  title: "Privacy",
-  outlined: (pen) => [primary("hand", fingers(pen), pen.line(palm))],
-  filled: (pen) => [primary("hand", solidHand(pen))]
 }
 
 export const connections: ReadonlyArray<Icon> = [

@@ -1,4 +1,5 @@
 ObjC.import("AppKit")
+ObjC.import("CoreImage")
 
 const UTF8 = 4
 const PNG_FILE = 4
@@ -20,6 +21,7 @@ function paintPage(page, file) {
   paintOn(picture, () => {
     paintSvg(page)
     page.pixels.forEach((item) => paintPixels(item, page))
+    page.blurred.forEach((item) => paintBlurred(item, page))
     page.symbols.forEach((item) => paintSymbol(item, page))
     page.texts.forEach((item) => paintText(item, page))
   })
@@ -71,6 +73,13 @@ function paintPixels({ file, x, y, w, h, zoom }, page) {
   const [wide, high] = [w * zoom, h * zoom]
   $.NSGraphicsContext.currentContext.imageInterpolation = NO_SMOOTHING
   image.drawInRect($.NSMakeRect(x, page.height - y - high, wide, high))
+}
+
+function paintBlurred({ file, x, y, w, h, by }, page) {
+  const sharp = $.CIImage.imageWithContentsOfURL($.NSURL.fileURLWithPath(file))
+  const endless = send(sharp, "imageByClampingToExtent")
+  const soft = endless.imageByApplyingGaussianBlurWithSigma(by).imageByCroppingToRect(sharp.extent)
+  $.NSCIImageRep.imageRepWithCIImage(soft).drawInRect($.NSMakeRect(x, page.height - y - h, w, h))
 }
 
 function paintSymbol({ name, x, y, size, weight, ink }, page) {

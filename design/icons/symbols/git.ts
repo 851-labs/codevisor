@@ -13,8 +13,8 @@ const trunk = (pen: Pen, x: number, node: (y: number) => Shape[]): Shape[] => [
   ...pen.line([at(x, 5), at(x, 11)])
 ]
 const branched = (pen: Pen): Shape[] => [
-  ...pen.dot(11.7, 4.4, 2),
-  ...pen.line([at(11.7, 5), at(11.7, 8.7, 2.6), at(4.3, 8.7)])
+  ...pen.dot(11.7, 4.2, 1.85),
+  ...pen.line([at(11.7, 5), at(11.7, 8.7, 2), at(4.3, 8.7)])
 ]
 
 export const branch: Icon = {
@@ -37,7 +37,7 @@ export const branch: Icon = {
 }
 
 const request = (pen: Pen): Shape[] => [
-  ...pen.line([at(12.1, 11.6), at(12.1, 3.6, 2.4), at(8.2, 3.6)]),
+  ...pen.line([at(12.1, 11.6), at(12.1, 3.6, 1.8), at(8.2, 3.6)]),
   ...pen.line([at(10, 1.4), at(7.8, 3.6), at(10, 5.8)])
 ]
 
@@ -51,7 +51,7 @@ export const pullRequest: Icon = {
     ),
     secondary(
       "request",
-      pen.line([at(12.1, 11), at(12.1, 3.6, 2.4), at(8.2, 3.6)]),
+      pen.line([at(12.1, 11), at(12.1, 3.6, 1.8), at(8.2, 3.6)]),
       pen.line([at(10, 1.4), at(7.8, 3.6), at(10, 5.8)]),
       pen.ring(circle(12.1, 12.6, NODE))
     )
