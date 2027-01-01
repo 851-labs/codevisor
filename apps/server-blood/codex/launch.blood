@@ -15,7 +15,7 @@ pub fn connect(
     let program = newest_program(opening.definition, host.shell_env())?
     steps.enter("shell environment")
     let env = host.env_for(opening.folder)?
-    if opening.account is .Some(account) && account.has_oauth { env.remove("OPENAI_API_KEY") }
+    if opening.account is .Some(account) && account.mode.uses_oauth() { env.remove("OPENAI_API_KEY") }
     let launch = server.processes.Launch {
         program,
         args: arguments(opening.options.is_bot),

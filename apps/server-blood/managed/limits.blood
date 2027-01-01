@@ -30,5 +30,5 @@ priv fn usage_account(app: server.app.App, chat: str, binding: server.values.Val
     let account = current.said("accountId")
     if current.is_text("authMethod", "apiKey") { return .Without { limits: server.harness.unavailable_limits(CLAUDE, NEEDS_SUBSCRIPTION).with_text("accountId", account) } }
     let env = server.values.object().with_copy_as("CLAUDE_CODE_OAUTH_TOKEN", current, "accessToken")
-    .With { account: server.link.Account { id: account, harness_id: CLAUDE.clone(), is_managed: true, env: .Some(env) } }
+    .With { account: server.link.Account { id: account, harness_id: CLAUDE.clone(), mode: .Direct { profile: .Managed }, env: .Some(env) } }
 }

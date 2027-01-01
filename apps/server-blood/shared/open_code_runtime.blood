@@ -26,7 +26,7 @@ fn open_code_link(app: server.app.App, profile: str, own: str, base: server.link
         .with_text("XDG_DATA_HOME", "$root/data")
         .with_text("OPENCODE_DB", database_place(source, env))
         .with_text("OPENCODE_AUTH_CONTENT", ""))
-    link.checks_turns = true
+    link.mode = .BeforeTurn { profile: base.mode.profile() }
     link
 }
 

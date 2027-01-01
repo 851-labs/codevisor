@@ -27,7 +27,7 @@ pub fn link_account(app: server.app.App, account: server.values.Value) -> server
     let own = server.link.Account {
         id: account.said("id"),
         harness_id: harness,
-        is_managed: account.is_text("profileKind", "managed"),
+        mode: .Direct { profile: server.harness.Profile.of(account) },
         env: described(added),
         unset: unset_names(account, added),
     }

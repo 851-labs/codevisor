@@ -36,7 +36,7 @@ priv fn codex_link(account: server.values.Value, folder: str, bundle: server.val
     let env = server.values.object().with_text("CODEX_HOME", folder)
     if is_key(bundle) { return linked(account, env.with_copy_as("OPENAI_API_KEY", bundle, "accessToken")) }
     let link = linked(account, env)
-    link.signs_in = true
+    link.mode = .OAuth { profile: .Managed }
     link
 }
 
@@ -73,7 +73,7 @@ priv fn antigravity_link(app: server.app.App, account: server.values.Value, fold
 }
 
 priv fn linked(account: server.values.Value, move env: server.values.Value) -> server.link.Account {
-    server.link.Account { id: account.said("id"), harness_id: account.said("harnessId"), is_managed: true, env: .Some(move env), unset: [] }
+    server.link.Account { id: account.said("id"), harness_id: account.said("harnessId"), mode: .Direct { profile: .Managed }, env: .Some(move env), unset: [] }
 }
 
 priv fn profile_for(app: server.app.App, account: server.values.Value, id: str) -> str needs { server.app.AppHost } fails { server.vault.Refusal } {

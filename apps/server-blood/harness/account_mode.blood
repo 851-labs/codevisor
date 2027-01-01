@@ -1,0 +1,59 @@
+namespace server.harness
+
+@derive(Copy, Eq) pub enum Profile { Default, Managed }
+
+@derive(Copy, Eq) pub enum AccountMode {
+    Direct { profile: Profile },
+    BeforeTurn { profile: Profile },
+    OAuth { profile: Profile },
+    Both { profile: Profile },
+}
+
+pub fn Profile.of(given: server.values.Value) -> Profile {
+    if given.is_text("profileKind", "managed") { .Managed } else { .Default }
+}
+
+pub fn AccountMode.of(given: server.values.Value) -> AccountMode {
+    let profile = Profile.of(given)
+    if given.is_on("beforeTurn") {
+        if given.is_on("oauth") { return .Both { profile } }
+        return .BeforeTurn { profile }
+    }
+    if given.is_on("oauth") { .OAuth { profile } } else { .Direct { profile } }
+}
+
+pub fn AccountMode.profile(mode: AccountMode) -> Profile {
+    match mode {
+        .Direct { profile } | .BeforeTurn { profile } | .OAuth { profile } | .Both { profile } => profile,
+    }
+}
+
+pub fn AccountMode.checks_turns(mode: AccountMode) -> bool {
+    match mode {
+        .BeforeTurn { .. } | .Both { .. } => true,
+        .Direct { .. } | .OAuth { .. } => false,
+    }
+}
+
+pub fn AccountMode.uses_oauth(mode: AccountMode) -> bool {
+    match mode {
+        .OAuth { .. } | .Both { .. } => true,
+        .Direct { .. } | .BeforeTurn { .. } => false,
+    }
+}
+
+pub fn AccountMode.fields(mode: AccountMode, move wire: server.values.Value, env: Option<server.values.Value>) -> server.values.Value {
+    let kind = match mode.profile() { .Default => "default", .Managed => "managed" }
+    wire.with_text("profileKind", kind).with_some("env", env.clone()).with_flag("beforeTurn", mode.checks_turns()).with_flag("oauth", mode.uses_oauth())
+}
+
+test "runner profiles preserve all callback combinations" {
+    let profiles: Vec<Profile> = [.Default, .Managed]
+    for profile in profiles {
+        let modes: Vec<AccountMode> = [.Direct { profile }, .BeforeTurn { profile }, .OAuth { profile }, .Both { profile }]
+        for mode in modes {
+            let wire = mode.fields(server.values.object(), .None)
+            assert AccountMode.of(wire) == mode
+        }
+    }
+}

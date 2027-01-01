@@ -36,7 +36,7 @@ pub fn Callbacks.launch_environment(callbacks: Callbacks, env: server.environmen
 }
 
 pub fn Callbacks.before_turn(callbacks: Callbacks, account: Account) needs { std.sys.Fs } fails { Failure } {
-    if !account.has_turn_hook { return }
+    if !account.mode.checks_turns() { return }
     let _ = callbacks.call("beforeTurn", server.values.object().with_number("account", account.ref))?
 }
 

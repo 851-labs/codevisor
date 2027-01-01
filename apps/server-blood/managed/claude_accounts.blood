@@ -62,7 +62,7 @@ priv fn prepared_claude(app: server.app.App, current: server.values.Value, folde
         .with_text(if current.is_text("authMethod", "apiKey") { "ANTHROPIC_API_KEY" } else { "CLAUDE_CODE_OAUTH_TOKEN" }, bearer)
         .with_text("ANTHROPIC_BASE_URL", server.shared.claude_address(app, .None))
         .with_text("_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL", "true")
-    server.link.Account { id, harness_id: CLAUDE.clone(), is_managed: true, env: .Some(env) }
+    server.link.Account { id, harness_id: CLAUDE.clone(), mode: .Direct { profile: .Managed }, env: .Some(env) }
 }
 
 priv fn claude_chat(sessions: Vec<server.values.Value>, folder: str, session: Option<str>, primary: Option<str>) -> Option<server.values.Value> {
