@@ -1,0 +1,90 @@
+namespace client.checkout
+
+// Independent: the server can send readable text with or without permission to save.
+@derive(std.Json) struct Disk { content: Option<str>, version: str, size: u64, writable: bool }
+@derive(std.Json) pub struct Save { priv content: str, priv version: str }
+pub enum DocumentQuestion { Read(str), Write(str, Save) }
+impl client.calls.Question<client.workspaces.DocumentEvent> for DocumentQuestion {
+    fn request(q: Self) -> api.Request {
+        match q {
+            .Read(path) => {
+                let r = api.Request.new(.Get, "/v1/fs/document")
+                r.add_query("path", path)
+                move r
+            }
+            .Write(path, save) => {
+                let r = api.Request.new(.Put, "/v1/fs/document")
+                r.add_query("path", path)
+                r.body = std.json.encode(save)
+                move r
+            }
+        }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.DocumentEvent {
+        match q {
+            .Read(path) => .Read(id, read(path, reply))
+            .Write(_, _) => .Written(id, written(reply))
+        }
+    }
+}
+priv fn read(path: str, reply: api.Reply) -> Result<client.workspaces.Read, api.Failure> {
+    match move reply.read<Disk>() {
+        .Err(.Refused { status: 404, .. }) => .Ok(.Missing)
+        .Err(e) => .Err(move e)
+        .Ok(disk) => {
+            let .Some(content) = move disk.content else {
+                if disk.size > 4 * 1024 * 1024 { return .Ok(.TooLarge) }
+                return .Ok(.Binary)
+            }
+            .Ok(.Open(client.workspaces.Document {
+                content: move content, version: disk.version, writable: disk.writable
+                language: text.Language.of_file(path).name()
+            }))
+        }
+    }
+}
+priv fn written(reply: api.Reply) -> Result<client.workspaces.Write, api.Failure> {
+    match move reply.read<Disk>() {
+        .Err(.Refused { status: 409, .. } | .Refused { status: 412, .. }) => .Ok(.Changed)
+        .Err(e) => .Err(move e)
+        .Ok(disk) => .Ok(.Saved(disk.version))
+    }
+}
+
+priv fn document_path(folder: Option<str>, path: str) -> Option<str> {
+    let root = folder ?? return .None
+    if relative(root, path) is .Some(_) { return .Some(path.clone()) }
+    if path.starts_with("/") || path.contains("\\") || path.contains(":") { return .None }
+    let file = joined(root, path)
+    if relative(root, file) is .None { return .None }
+    .Some(move file)
+}
+pub layer LiveDocuments(
+    line: view std.sync.Mutex<client.calls.Line<DocumentQuestion, client.workspaces.DocumentEvent>>
+): client.workspaces.Documents {
+    let refused: std.sync.Mutex<Vec<client.workspaces.DocumentEvent>> = std.sync.Mutex.new([])
+    fn read(machine: client.workspaces.MachineId, root: Option<str>, path: str) -> core.RequestId {
+        if move document_path(root, path) is .Some(file) {
+            return line.with { mut l => l.ask(machine, .Read(move file)) }
+        }
+        let id = line.with { mut l => l.next_id() }
+        refused.with { mut events => events.push(.Read(id, .Ok(.Missing))) }
+        id
+    }
+    fn write(machine: client.workspaces.MachineId, root: Option<str>,
+        path: str, version: str, content: str) -> core.RequestId {
+        if move document_path(root, path) is .Some(file) {
+            let save = Save { version: version.clone(), content: content.clone() }
+            return line.with { mut l => l.ask(machine, .Write(move file, move save)) }
+        }
+        let id = line.with { mut l => l.next_id() }
+        let e = api.Failure.Unreadable { reason: "File outside this checkout" }
+        refused.with { mut events => events.push(.Written(id, .Err(move e))) }
+        id
+    }
+    fn take_events() -> Vec<client.workspaces.DocumentEvent> {
+        let out = line.with { mut l => l.take_events() }
+        out.append_move(refused.with { mut events => std.mem.take(mut events) })
+        move out
+    }
+}
