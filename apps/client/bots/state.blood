@@ -283,3 +283,20 @@ pub fn State.answered(s: State, e: client.answers.Event) -> Option<Msg> {
     let (key, m) = s.pages.answered(e)?
     .Some(.Talk(move key, move m))
 }
+
+pub fn State.sheet_open(s: State) -> bool { !(s.editor is .Closed) || !(s.groups.prompt is .Closed) }
+pub fn State.visible_chat(s: State) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId)> {
+    let key = s.selected ?? return .None
+    let page = s.pages.current(key) ?? return .None
+    page.visible_chat()
+}
+
+pub fn State.selected_workspace(s: State, machine: client.workspaces.MachineId) -> Option<str> {
+    let key = s.selected ?? return .None
+    let (i, j) = s.index.lookup(key) ?? return .None
+    let directory = s.directories[i]
+    if directory.machine != machine { return .None }
+    let id = directory.records[j].workspace_id
+    if id.is_empty() { return .None }
+    .Some(id.clone())
+}

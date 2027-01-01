@@ -58,3 +58,21 @@ test "restore keeps the last bot from an offline machine and omits other empty m
     assert s.list.selected() is .Some(key) && key == "bot:a:Reed"
     assert [r.title.clone() for r in s.list.items()] == ["Studio · Offline", "Ink", "Reed"]
 }
+
+test "control stays blocked through editor requests and group prompts" {
+    let s = State.new()
+    let form = Form {
+        action: .Edit, machine: client.workspaces.MachineId { text: "test" }
+        look: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
+    }
+    assert !s.sheet_open()
+    s.editor = .Loading(form.clone())
+    assert s.sheet_open()
+    s.editor = .Saving(core.RequestId.new(1), form)
+    assert s.sheet_open()
+    s.editor = .Closed
+    s.groups.prompt = .Name { target: .Create(.None), draft: "" }
+    assert s.sheet_open()
+    s.groups.prompt = .Closed
+    assert !s.sheet_open()
+}

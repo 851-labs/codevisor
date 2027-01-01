@@ -73,7 +73,7 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             v.stack("page", ui.Box { h: .Fill, style: page }) { mut v =>
                 let size = ui.Size { w: std.num.max(w - f.left - f.right, 1.0), h }
                 s.draw_page(size, p, mut v)
-                if s.computer.visible() && s.side is .Code && s.page_index() is .Some(_) {
+                if s.computer.visible() {
                     let room = ui.Size { w: size.w, h: std.num.max(0.0, h - 224.0) }
                     kit.place(mut v, "preview-room", ui.Rect.new(0.0, 84.0, room.w, room.h)) { mut v =>
                         v.scope("computer", { (move m: client.live_view.Msg) -> Msg => .Computer(move m) }) { mut v =>

@@ -102,3 +102,51 @@ test "the page answers a split once and refuses a resize after the same branch c
     assert (try d.page.state.direct(asked("laptop", .Layout(resize.clone())))) is .Err(_)
     assert d.page.state.context(machine, true) == changed
 }
+
+test "the startup screen hides restored selections and refuses queued changes" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    let host = client.workspaces.MachineId { text: "laptop" }
+    let id = client.samples.WITH_TABS.clone()
+    send_request(mut d, .Navigate(api.ClientNavigationRequest { workspace_id: id.clone() }))
+    let before = d.page.state.context(host, true)
+    d.page.state.launch.gate = .Opening
+    let context = d.page.state.context(host, true)
+    assert context.page is .Some(page) && page.page == "onboarding"
+    assert context.workspaces.is_empty() && context.workspace_id is .None
+    assert (try d.page.state.direct(asked("laptop", .Context))) is .Ok(_)
+    let request = asked("laptop", .Window(.Sidebar(false)))
+    assert (try d.page.state.direct(request)) is .Err(why) && why.message == "Complete onboarding first"
+    d.page.state.launch.gate = .Ready
+    assert d.page.state.context(host, true) == before
+}
+
+test "a bot session cannot accept tab edits even without a loaded page" {
+    let known = client.samples.snapshot()
+    known.sessions.push(client.workspaces.BotSession {
+        machine: client.workspaces.MachineId { text: "laptop" }, id: "helper", workspace: "bot-home"
+        attention: .None, preview: ""
+    })
+    let d = open_window(1280.0, known)
+    let request = asked("laptop", .Layout(api.ClientLayoutRequest {
+        workspace_id: "bot-home", action: .NewTab(api.ClientLayoutActionNewTab {})
+    }))
+    assert (try d.page.state.direct(request)) is .Err(why) && why.message == "Bot conversations show splits only"
+}
+
+test "the selected bot belongs to one machine and its editor blocks control" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    press(mut d, .Bots)
+    provide { client.samples.Everything } {
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    }
+    rest(mut d)
+    let laptop = client.workspaces.MachineId { text: "laptop" }
+    let studio = client.workspaces.MachineId { text: "studio" }
+    assert d.page.state.context(laptop, true).workspace_id is .Some(_)
+    assert d.page.state.context(studio, false).workspace_id is .None
+    assert d.page.state.bots.visible_chat() is .Some((machine, chat)) && machine == laptop && chat.text == "Pixel"
+    d.send_msg(.Run("bot.new"))
+    rest(mut d)
+    let request = asked("laptop", .Window(.Sidebar(false)))
+    assert (try d.page.state.direct(request)) is .Err(why) && why.message == "Dismiss the window's sheet first"
+}
