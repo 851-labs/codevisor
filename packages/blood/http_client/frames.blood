@@ -1,0 +1,91 @@
+/// The frames of a WebSocket, as RFC 6455 has them.
+namespace http_client
+
+@derive(Copy, Eq, Show) enum FrameKind { Continuation, Text, Close, Ping, Pong }
+@derive(Eq, Show) struct Frame { kind: FrameKind, is_last: bool, payload: Vec<u8> }
+
+/// The server takes no more in one message either.
+const MAX_MESSAGE_BYTES: u64 = 100 * 1024 * 1024
+priv const LAST_BIT: u8 = 0x80
+priv const KIND_BITS: u8 = 0x0f
+priv const MASK_BIT: u8 = 0x80
+/// Lengths from here on take two bytes more, or eight.
+priv const TWO_BYTES: u64 = 126
+priv const EIGHT_BYTES: u64 = 127
+priv const NO_CODE: u16 = 1005
+
+priv fn FrameKind.number(k: FrameKind) -> u8 {
+    match k { .Continuation => 0, .Text => 1, .Close => 8, .Ping => 9, .Pong => 10 }
+}
+/// Takes the first frame, once all of it is here. A server sends no mask, and ours sends only text.
+fn take_frame(mut bytes: std.bytes.Bytes) -> Option<Frame> fails { HttpFailure } {
+    let r = std.bytes.Reader.new(bytes.view_of())
+    let first = r.u8() ?? return .None
+    let second = r.u8() ?? return .None
+    let kind: FrameKind = match first & KIND_BITS {
+        0 => .Continuation, 1 => .Text, 8 => .Close, 9 => .Ping, 10 => .Pong, _ => fail HttpFailure.Malformed
+    }
+    let short = second.to_u64()
+    let length = if short == TWO_BYTES { (r.u16_be() ?? return .None).to_u64() }
+        else if short == EIGHT_BYTES { r.u64_be() ?? return .None }
+        else { short }
+    if second & MASK_BIT != 0 || length > MAX_MESSAGE_BYTES { fail HttpFailure.Malformed }
+    let start = r.pos()
+    if bytes.len() - start < length { return .None }
+    let payload = bytes.view_range(start, start + length).to_vec()
+    bytes.consume(start + length)
+    .Some(Frame { kind, is_last: first & LAST_BIT != 0, payload })
+}
+/// What a client sends is masked, with four random bytes.
+fn frame_bytes(kind: FrameKind, payload: [u8], mask: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(payload.len() + 14)
+    out.push_byte(LAST_BIT | kind.number())
+    if payload.len() < TWO_BYTES { out.push_byte(MASK_BIT | payload.len().to_u8()) }
+    else if payload.len() < 65536 {
+        out.push_byte(MASK_BIT | TWO_BYTES.to_u8())
+        out.push_u16_be(payload.len().to_u16())
+    } else {
+        out.push_byte(MASK_BIT | EIGHT_BYTES.to_u8())
+        out.push_u64_be(payload.len())
+    }
+    out.push_bytes(mask)
+    for i in 0..payload.len() { out.push_byte(payload[i] ^ mask[i % 4]) }
+    out
+}
+/// Why the server ended it.
+fn close_code(payload: [u8]) -> u16 {
+    let r = std.bytes.Reader.new(payload)
+    r.u16_be() ?? NO_CODE
+}
+
+test "a frame is taken once all of it is here" {
+    for count in [0u64, 5, 125, 126, 65535, 65536] {
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_byte(0x81)
+        if count < 126 { bytes.push_byte(count.to_u8()) }
+        else if count < 65536 { bytes.push_byte(126); bytes.push_u16_be(count.to_u16()) }
+        else { bytes.push_byte(127); bytes.push_u64_be(count) }
+        if count > 0 {
+            assert take_frame(mut bytes)? is .None
+            for _ in 0..count { bytes.push_byte('a') }
+        }
+        bytes.push_byte(0x8a)
+        let frame = take_frame(mut bytes)? ?? Frame { kind: .Ping, is_last: false, payload: [] }
+        assert (frame.kind, frame.is_last, frame.payload.len()) == (.Text, true, count)
+        // The next one has only begun.
+        assert take_frame(mut bytes)? is .None && bytes.len() == 1
+    }
+}
+test "a frame that a client sends has its length and the mask" {
+    let sent = frame_bytes(.Text, std.bytes.of_str("Hello"), [0x37, 0xfa, 0x21, 0x3d])
+    // The example of the RFC.
+    assert sent.view_of().to_vec() == [0x81, 0x85, 0x37, 0xfa, 0x21, 0x3d, 0x7f, 0x9f, 0x4d, 0x51, 0x58]
+}
+test "binary frames, masked ones and lengths that nobody sends are refused" {
+    for start in [[0x82u8, 0x01], [0x81, 0x81], [0x81, 0x7f]] {
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_bytes(start)
+        bytes.push_u64_be(1 << 60)
+        assert (try take_frame(mut bytes)) == .Err(HttpFailure.Malformed)
+    }
+}

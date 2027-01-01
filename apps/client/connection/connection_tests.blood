@@ -1,0 +1,129 @@
+/// What a machine has, from its server to the sidebar.
+namespace client.connection
+
+priv fn session(id: str, more: str) -> str {
+    "{\"id\":\"$id\",\"projectId\":\"p\",\"serverId\":\"s\",\"harnessId\":\"codex\",\"title\":\"chat $id\",\"origin\":\"codevisor\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"workspaceId\":\"w\"$more}"
+}
+priv fn pane(id: str, kind: str, more: str) -> str {
+    "{\"id\":\"$id\",\"workspaceId\":\"w\",\"providerId\":\"codevisor\",\"paneType\":\"$kind\",\"title\":\"$id\",\"revision\":1,\"createdAt\":\"2026-01-01T00:00:00.000Z\"$more}"
+}
+priv fn workspace(id: str, name: str, more: str) -> str {
+    "{\"id\":\"$id\",\"serverId\":\"s\",\"projectId\":\"p\",\"name\":\"$name\",\"handle\":\"$id\",\"hasCustomName\":false,\"isArchived\":false,\"createdAt\":\"2026-01-01T00:00:00.000Z\"$more}"
+}
+/// All of one machine, or a change of it.
+priv fn records(cursor: i64, workspaces: Vec<str>, sessions: Vec<str>, panes: Vec<str>, more: str) -> str {
+    let project = r#"{"id":"p","name":"emojis","origin":"codevisor","createdAt":"2026-01-01T00:00:00.000Z","locations":[]}"#
+    "{\"eventCursor\":$cursor,\"projects\":[$project],\"sessions\":[${std.text.join(sessions, ",")}],\"workspaces\":[${std.text.join(workspaces, ",")}],\"panes\":[${std.text.join(panes, ",")}],\"checkouts\":[]$more}"
+}
+priv fn read_all(text: str) -> api.NavigationSnapshot fails { std.json.Bad } {
+    std.json.decode<api.NavigationSnapshot>(text)?
+}
+/// A workspace in one line, such as `Fix it (emojis): chat a Question, shell Terminal`.
+priv fn line(w: client.workspaces.Workspace) -> str {
+    let tabs = ["${t.title} ${kind_of(t.content)}" for t in w.tabs]
+    "${w.title} (${w.project}): ${std.text.join(tabs, ", ")}"
+}
+priv fn kind_of(c: client.workspaces.TabContent) -> str {
+    match c {
+        .Chat { attention } => "$attention".replace("Attention.", ""), .File { path } => path.clone()
+        .Browser { address } => address.clone(), .Terminal => "Terminal", .Changes => "Changes", .Empty => "Empty"
+    }
+}
+priv fn lines(r: api.NavigationSnapshot) -> Vec<str> {
+    [line(w) for w in workspaces_of(r, client.workspaces.MachineId { text: "m" })]
+}
+
+test "records become the workspaces and tabs of the sidebar" {
+    let r = read_all(records(1, [
+        workspace("old", "Older", r#","sidebarPosition":"fe00000000008a8""#)
+        workspace("w", "Fix it", r#","sidebarPosition":"fd00000000008a8","mainSessionId":"a""#)
+        workspace("gone", "Gone", "").replace(r#""isArchived":false"#, r#""isArchived":true"#)
+    ], [
+        session("a", r#","sidebarState":"inProgress","actionRequired":true"#), session("b", r#","lastTurnFailure":"usageLimit""#)
+    ], [
+        pane("shell", "terminal", r#","position":"c","liveTitle":"npm test""#)
+        pane("main", "chat", r#","position":"a","resourceId":"A""#), pane("second", "chat", r#","position":"b","resourceId":"b""#)
+        pane("page", "browser", r#","position":"d","metadata":"{\"url\":\"http://localhost:3000\"}""#)
+        pane("code", "file", r#","position":"e","resourceId":"src/a.ts""#), pane("sim", "simulator", "")
+    ], ""))?
+    assert lines(r) == [
+        "Fix it (emojis): Fix it Question, chat b Failed { reason: the usage limit is reached }, npm test Terminal, page http://localhost:3000, code src/a.ts"
+        "Older (emojis): "
+    ]
+}
+test "a change replaces what it names, adds what is new and takes away what is deleted" {
+    let r = read_all(records(1, [workspace("w", "Before", ""), workspace("x", "Other", "")], [], [pane("t", "terminal", "")], ""))?
+    take_delta(mut r, std.json.decode<api.NavigationDelta>(records(
+        4, [workspace("w", "After", ""), workspace("y", "New", "")], [], []
+        r#","deleted":[{"table":"workspaces","id":"x"},{"table":"workspace_panes","id":"t"},{"table":"later","id":"z"}]"#
+    ))?)
+    assert r.event_cursor == 4 && lines(r) == ["After (emojis): ", "New (emojis): "]
+}
+
+priv const INFO: str = r#"{"id":"s","name":"Studio","kind":"local","version":"1","platform":"darwin","bindHost":"127.0.0.1"}"#
+priv fn message(kind: str, id: i64, previous: i64, payload: str) -> str {
+    "{\"id\":$id,\"serverId\":\"s\",\"kind\":\"$kind\",\"subjectId\":\"\",\"createdAt\":\"\",\"payload\":$payload,\"previousEventId\":$previous}"
+}
+/// Takes updates in until `is_there`, or for five seconds.
+priv fn wait_for(
+    mut known: client.workspaces.Snapshot, is_there: client.workspaces.Snapshot -> bool
+) -> bool needs { client.workspaces.MachineService, std.sys.Clock } {
+    let deadline = worker.now_ms() + 5000
+    while worker.now_ms() < deadline {
+        for update in move client.workspaces.MachineService.take_updates() { let _ = known.apply(move update) }
+        if is_there(known) { return true }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    false
+}
+@tag("live") test "a machine is followed through a lost connection and lost events, and seen again at the next start" {
+    provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport, KnownAddresses } {
+        let chat = pane("main", "chat", r#","resourceId":"a""#)
+        let asks = records(9, [], [session("a", r#","actionRequired":true"#)], [], r#","deleted":[]"#)
+        let folder = std.test.TempDir.with_prefix("seen")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let cache = "${folder.path()}/cache"
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/v1/info", .Json(INFO.clone()))
+            ("/v1/navigation", .Json(records(7, [workspace("w", "First", "")], [session("a", "")], [chat], "")))
+            ("/v1/events/socket?since=7&", .LastMessages([
+                message("keepalive", 7, 7, "{}"), message("navigation.changed", 9, 7, asks)
+            ]))
+            ("/v1/events/socket?since=9&", .Messages([message("snapshot_required", 9, 9, "{}")]))
+            ("/v1/info", .Json(INFO.clone()))
+            ("/v1/navigation", .Json(records(20, [workspace("x", "Second", "")], [], [], "")))
+            ("/v1/events/socket?since=20&", .Messages([message("keepalive", 20, 20, "{}")]))
+        ]))
+        let servers: Vec<Server> = [Server {
+            id: client.workspaces.MachineId { text: "m" }, name: "?", kind: .Desktop
+            place: .At(api.Address { url: http_client.testing.url(listener) })
+        }]
+        let (client_end, worker_end) = open()
+        let known = last_seen(cache, servers)
+        assert known.machines[0].name == "?" && known.workspaces.is_empty()
+        provide { LiveMachines(client_end) } {
+            scope {
+                let serving = fork { http_client.testing.serve(listener, script) }
+                let work = fork { run_worker(worker_end, servers, cache) }
+                let asked = wait_for(mut known, { s =>
+                    s.workspaces.len() == 1 && s.workspaces[0].attention() is .Question
+                })
+                let again = wait_for(mut known, { s =>
+                    s.workspaces.len() == 1 && s.workspaces[0].title == "Second" && s.machines[0].reach is .Online
+                })
+                let saved = client_end.flush(worker.now_ms() + 5000, { id => .Flush(id) })
+                std.tasks.Task.cancel(move work)
+                std.tasks.Task.cancel(move serving)
+                assert asked && again && saved
+            }
+        }
+        assert script.with({ s => s.asked.len() }) == 7
+        let next = last_seen(cache, servers)
+        assert next.machines[0].name == "Studio" && next.machines[0].reach is .Connecting
+        assert next.workspaces == known.workspaces
+        client_end.close(move worker_end)
+        let _ = std.sync.Mutex.into_inner(move script)
+    }
+}

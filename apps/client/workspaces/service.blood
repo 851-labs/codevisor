@@ -13,9 +13,11 @@ pub enum MachineUpdate {
     Workspaces { machine: MachineId, workspaces: Vec<Workspace> }
     /// Something else happened on a machine. Whoever shows that asks again, or reads it from `event.payload`.
     Event { machine: MachineId, event: api.EventEnvelope }
+    /// Events of a machine are lost. Whoever shows something else than its workspaces asks again.
+    Missed { machine: MachineId }
 }
-/// Takes an update in. Gives back an event, because that is for others.
-pub fn Snapshot.apply(mut s: Snapshot, move update: MachineUpdate) -> Option<(MachineId, api.EventEnvelope)> {
+/// Takes an update in. Gives it back when it is for others.
+pub fn Snapshot.apply(mut s: Snapshot, move update: MachineUpdate) -> Option<MachineUpdate> {
     match move update {
         .Machines(machines) => {
             // What a machine had goes with it.
@@ -26,7 +28,8 @@ pub fn Snapshot.apply(mut s: Snapshot, move update: MachineUpdate) -> Option<(Ma
             s.workspaces.retain { w => w.machine != machine }
             s.workspaces.append_move(move workspaces)
         }
-        .Event { machine, event } => return .Some((move machine, move event))
+        .Event { machine, event } => return .Some(.Event { machine: move machine, event: move event })
+        .Missed { machine } => return .Some(.Missed { machine: move machine })
     }
     .None
 }

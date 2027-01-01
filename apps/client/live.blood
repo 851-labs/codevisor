@@ -1,0 +1,45 @@
+/// The window on the machines of a person, with the work beside it.
+namespace client
+
+/// What the window shows.
+enum Source { Samples, Machines(Folders) }
+/// `server_data` is where the server of this machine keeps its things, and `cache` where the window keeps what it saw
+/// last. Without a cache it starts empty each time.
+struct Folders { server_data: str, cache: str }
+fn Folders.servers(f: Folders) -> Vec<connection.Server> {
+    [connection.Server {
+        id: workspaces.MachineId { text: "local" }, name: "This computer", kind: .Laptop, place: .Folder(
+            f.server_data.clone()
+        )
+    }]
+}
+
+/// What works beside the window. Each has a line in `open`, `run_while` and `close`, and its layer in `main`.
+struct Workers {
+    machines: worker.ClientEnd<connection.Job, workspaces.MachineUpdate>
+    priv machines_end: std.sync.Channel<worker.WorkerEnd<connection.Job, workspaces.MachineUpdate>>
+}
+/// How long the program waits for what is still to be saved, once its window is gone.
+priv const QUIT_TIMEOUT_MS: u64 = 2000
+fn Workers.open() -> Workers {
+    let (machines, machines_end) = connection.open()
+    Workers { machines: move machines, machines_end: move machines_end }
+}
+/// Runs them while `body` runs, which is the loop of the window.
+@inline
+fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
+    api.Transport, connection.AddressBook, worker.Wake, std.tasks.Tasks
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
+} {
+    let servers = folders.servers()
+    scope {
+        let connecting = fork { connection.run_worker(k.machines_end, servers, folders.cache) }
+        defer std.tasks.Task.cancel(move connecting)
+        body()
+        let _ = k.machines.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
+    }
+}
+fn Workers.close(move k: Workers) {
+    let Workers { machines, machines_end } = move k
+    machines.close(move machines_end)
+}

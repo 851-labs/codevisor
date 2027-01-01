@@ -38,6 +38,20 @@ Which machines there are, what is on them and what happens there comes from `cli
 
 A service whose function gives the answer itself, such as `fn list(folder: str) -> Entries`, can't be done over a network without stopping the window. It always takes both halves: the question with its `RequestId`, and the event.
 
+## How the client stays up to date
+
+`client.connection` is the live layer of `MachineService` and of `client.calls.Addresses`. It has a task for each machine, and each is at one of three things:
+
+1. **It asks for everything:** `GET /v1/navigation`, which ends at a cursor.
+2. **It follows:** the WebSocket `/v1/events/socket?since=CURSOR` brings each event after that cursor. An event names the one before it. `navigation.changed` carries the records that changed, whole, and they replace what was there. Any other event goes to the window as `MachineUpdate.Event`.
+3. **It waits to try again:** after 250 ms, then twice as long each time up to 5 seconds, with up to 250 ms on top so that the machines don't ask together. A connection that held for 30 seconds starts this over. A server that says nothing for 90 seconds is gone, because it speaks every 25.
+
+After a lost connection it goes on from its cursor, so only what changed is sent. When an event is missing, or the server no longer has those after the cursor, it asks for everything and says `MachineUpdate.Missed`. Whoever shows something else of that machine asks again then, as after an `Event`.
+
+**What was seen last.** The workspaces that show, with their tabs, are in `seen.json` in the folder for caches. The worker writes it a second after a change and when the program ends, always as a whole file. `main` reads it before the first window, so the first frame is full, and the machines are `Connecting` until they answer. It is no source: each start asks for everything once, so a mistake in it is gone a moment later. A file with another version isn't read.
+
+**While a machine is away** everything it had stays, and its row says so. A question to it is answered at once with the reason, instead of after a time limit. What it says for the first time after a start makes no notice, because it is from before.
+
 ## What waits between threads
 
 1. Every channel and every list that one thread fills and another empties has a bound, and a line beside it says what happens when it is full.

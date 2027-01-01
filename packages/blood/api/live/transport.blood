@@ -1,0 +1,97 @@
+/// Sends requests over HTTP. A connection is kept after its answer, so that the next request doesn't open another one.
+namespace api.live
+
+/// What a server on this machine needs to take a connection. One that isn't there says so at once.
+const CONNECT_TIMEOUT_MS: u64 = 10_000
+const NO_ANSWER: str = "It doesn’t answer"
+/// How long an answer may take. A server that works on something for longer says so in an event.
+priv const ANSWER_TIMEOUT_MS: u64 = 60_000
+/// So many quiet connections are kept, for all servers together. One more is closed.
+priv const MAX_IDLE: u64 = 16
+
+priv linear struct Idle { url: str, connection: http_client.Connection }
+
+pub layer HttpTransport: api.Transport needs { std.sys.Net, std.sys.Poll } {
+    let idle: std.sync.Channel<Idle> = std.sync.Channel.new<Idle>(MAX_IDLE)
+    defer close_idle(move idle)
+    fn send(to: api.Address, request: api.Request) -> api.Reply {
+        if move take_idle(idle, to.url) is .Some(kept) {
+            let reply = ask(move kept, to, request, idle)
+            // The server can have closed it in this very moment. Only what changes nothing is asked again.
+            if !(reply is .Failed(.Interrupted { .. }) && request.method.only_reads()) { return reply }
+        }
+        match move (try http_client.Connection.open(to.url, CONNECT_TIMEOUT_MS)) {
+            .Ok(c) => ask(move c, to, request, idle)
+            .Err(_) => .Failed(.Unreachable { reason: NO_ANSWER.clone() })
+        }
+    }
+}
+priv fn close_idle(move idle: std.sync.Channel<Idle>) needs { std.sys.Net, std.sys.Poll } {
+    std.sync.Channel.close_drain(move idle) { move one => close_one(move one) }
+}
+priv fn close_one(move one: Idle) needs { std.sys.Net, std.sys.Poll } {
+    let Idle { connection, .. } = move one
+    connection.close()
+}
+/// One to this server that still works. Those to others stay.
+priv fn take_idle(
+    idle: std.sync.Channel<Idle>, url: str
+) -> Option<http_client.Connection> needs { std.sys.Net, std.sys.Poll } {
+    for _ in 0..MAX_IDLE {
+        match move idle.try_recv() {
+            .Ok(one) => {
+                if one.url != url { keep(idle, move one); continue }
+                let Idle { connection, .. } = move one
+                if connection.is_open() { return .Some(move connection) }
+                connection.close()
+            }
+            .Err(_) => return .None
+        }
+    }
+    .None
+}
+priv fn keep(idle: std.sync.Channel<Idle>, move one: Idle) needs { std.sys.Net, std.sys.Poll } {
+    match move idle.try_send(move one) { .Ok(_) => {}, .Err(.Full { item } | .Closed { item }) => close_one(move item) }
+}
+priv fn ask(
+    move c: http_client.Connection, to: api.Address, request: api.Request, idle: std.sync.Channel<Idle>
+) -> api.Reply needs { std.sys.Net, std.sys.Poll } {
+    let q = http_client.Question {
+        method: request.method.text(), path: request.path.clone(), headers: headers(to), body: request.body.clone()
+    }
+    match try c.ask(q, ANSWER_TIMEOUT_MS) {
+        .Ok(answer) => {
+            keep(idle, Idle { url: to.url.clone(), connection: move c })
+            reply_of(answer)
+        }
+        .Err(why) => {
+            c.close()
+            .Failed(failure_of(why))
+        }
+    }
+}
+/// The request was sent, so nobody knows whether it was done.
+priv fn failure_of(why: http_client.HttpFailure) -> api.Failure {
+    match why {
+        .TimedOut => .Interrupted { reason: "It took too long to answer" }
+        .Malformed => .Unreadable { reason: "What came back isn’t from a Codevisor server" }
+        .Ended | .Unreachable | .Refused { .. } => .Interrupted { reason: "The connection ended before the answer came" }
+    }
+}
+fn headers(to: api.Address) -> Vec<(str, str)> {
+    if to.token is .Some(token) { [("Authorization", "Bearer $token")] } else { [] }
+}
+priv fn reply_of(a: http_client.Answer) -> api.Reply {
+    if a.status >= 200 && a.status < 300 {
+        return .Answered(api.Json { text: if a.body.is_empty() { "null" } else { a.body.clone() } })
+    }
+    let said = std.json.Cursor.new(a.body).str_or("error", "") ?? ""
+    .Failed(.Refused { status: a.status, message: if said.is_empty() { "The server said ${a.status}" } else { said } })
+}
+
+test "a server's no keeps its reason, and an empty yes is an answer" {
+    assert reply_of(.{ status: 409, body: r#"{"error":"It’s working"}"# })
+        == .Failed(.Refused { status: 409, message: "It’s working" })
+    assert reply_of(.{ status: 502, body: "<html>" }) == .Failed(.Refused { status: 502, message: "The server said 502" })
+    assert reply_of(.{ status: 204, body: "" }).done() is .Ok(_)
+}

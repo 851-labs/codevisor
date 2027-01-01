@@ -40,9 +40,14 @@ build_app() (
     esac
 )
 case "${1:-}" in
+server)
+    shift
+    exec node "$scripts/server.mjs" "$@"
+    ;;
 client)
     shift
     build_app
+    if [ $# = 0 ]; then set -- --server-data "$(node "$scripts/server.mjs" --folder)" --cache build/client-cache; fi
     for argument in "$@"; do
         case "$argument" in --bench | --script | --shot | --pictures | --headless) export MISO_BACKGROUND=1 ;; esac
     done

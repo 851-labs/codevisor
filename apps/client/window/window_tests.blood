@@ -125,6 +125,13 @@ test "the first turn registers with the desktop once" {
     s.hear_machines([update.clone()], 0)
     assert s.desktop_event is .None
     for w in mut s.known.workspaces { w.tabs.clear() }
+    let reached = s.known.machines.clone()
+    // What a machine says first after the start is from before, too.
+    for m in mut s.known.machines { m.reach = .Connecting }
+    s.hear_machines([update.clone()], 0)
+    assert s.desktop_event is .None
+    s.known.machines = move reached
+    for w in mut s.known.workspaces { w.tabs.clear() }
     s.hear_machines([move update], 0)
     assert s.desktop_event is .Some(.Question)
 }

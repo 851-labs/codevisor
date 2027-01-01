@@ -2,8 +2,11 @@
 Package {
     name: "client"
     entry: "client.main"
-    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
+        Dep { name: "api" }, Dep { name: "core" }, Dep { name: "api.live", caps: [.Net, .Random, .Scheduler] }
+        Dep { name: "client.connection", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
+        Dep { name: "worker", caps: [.Clock] }, Dep { name: "window_wake", caps: [.Clock], allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "dev_tools", allow_ffi: true }
         Dep { name: "client.window", allow_ffi: true }, Dep { name: "client.samples" }
         Dep { name: "client.workspaces" }

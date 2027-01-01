@@ -15,7 +15,8 @@ The code:
   ./b lint, map, show, build                  the compiler's own; the rest is in ./b --help
 
 The client:
-  ./b client [--light|--dark] [...]           build it and open its window
+  ./b server                                  run the server of this worktree, until Ctrl-C
+  ./b client [--light|--dark] [...]           build it and open its window, without words on that server
   ./b client --shot OUT.png                   a picture of its first page, without a window
   ./b client --script FILE [--bench]          play a script, and report every frame of it
   ./b drive start [...]                       run it without a window and use it from here: tree, do, shot, film

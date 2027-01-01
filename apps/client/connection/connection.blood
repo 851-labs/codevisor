@@ -1,0 +1,71 @@
+/// The machines and what they have, live. `main` starts `run_worker` beside the window and provides the layers:
+///
+///     let (client_end, worker_end) = client.connection.open()
+///     provide { client.connection.KnownAddresses, client.connection.LiveMachines(client_end) } {
+///         let work = fork { client.connection.run_worker(worker_end, servers, cache_folder) }
+///
+/// Each machine has a task of its own, which is at one of three things: it asks for all that the machine has, it
+/// follows the events from there, or it waits to try again. An event that is missing starts it over. "How the client
+/// stays up to date" in packages/blood/docs/SERVICES.md says why.
+namespace client.connection
+
+/// Where the server of a machine is.
+@derive(Eq) pub enum Place {
+    /// One that runs here. Its data folder says on which port, and that can be another each time it starts.
+    Folder(str)
+    At(api.Address)
+}
+@derive(Eq) pub struct Server {
+    pub id: client.workspaces.MachineId
+    /// Until the server says its own.
+    pub name: str
+    pub kind: client.workspaces.MachineKind
+    pub place: Place
+}
+fn Server.machine(s: Server) -> client.workspaces.Machine {
+    client.workspaces.Machine { id: s.id.clone(), name: s.name.clone(), kind: s.kind, reach: .Connecting }
+}
+priv const PORT_FILE: str = "server-port.json"
+@derive(std.Json) priv struct PortRecord { port: u16 }
+fn Place.address(p: Place) -> Result<api.Address, api.Failure> needs { std.sys.Fs } {
+    match p {
+        .At(address) => .Ok(address.clone())
+        .Folder(folder) => {
+            let away = api.Failure.Unreachable { reason: "Codevisor’s server isn’t running" }
+            let text = std.sys.Fs.read_text("$folder/$PORT_FILE") ?? return .Err(away)
+            let record = std.json.decode<PortRecord>(text) ?? return .Err(away)
+            .Ok(api.Address { url: "http://127.0.0.1:${record.port}" })
+        }
+    }
+}
+
+pub enum Job { Flush(u64) }
+pub fn open() -> (
+    worker.ClientEnd<Job, client.workspaces.MachineUpdate>
+    std.sync.Channel<worker.WorkerEnd<Job, client.workspaces.MachineUpdate>>
+) { worker.open<Job, client.workspaces.MachineUpdate>() }
+
+pub layer LiveMachines(
+    client_end: worker.ClientEnd<Job, client.workspaces.MachineUpdate>
+): client.workspaces.MachineService {
+    fn take_updates() -> Vec<client.workspaces.MachineUpdate> { client_end.take_events() }
+}
+
+/// How the connection tells everybody where a machine is.
+pub shareable service AddressBook { fn set(machine: client.workspaces.MachineId, at: Result<api.Address, api.Failure>) }
+priv struct Entry { machine: client.workspaces.MachineId, at: Result<api.Address, api.Failure> }
+pub layer KnownAddresses: client.calls.Addresses, AddressBook {
+    let entries: std.sync.Mutex<Vec<Entry>> = std.sync.Mutex.new([])
+    fn address(machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
+        entries.with { all =>
+            for e in all { if e.machine == machine { return e.at.clone() } }
+            .Err(.Unreachable { reason: "It isn’t connected yet" })
+        }
+    }
+    fn set(machine: client.workspaces.MachineId, at: Result<api.Address, api.Failure>) {
+        entries.with { mut all =>
+            all.retain { e => e.machine != machine }
+            all.push(Entry { machine: machine.clone(), at: at.clone() })
+        }
+    }
+}

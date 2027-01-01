@@ -1,0 +1,43 @@
+/// What was seen last, in a file, so that a window is full in its first frame. It is made again from the servers, so
+/// one that can't be read is as good as none.
+namespace client.connection
+
+priv const FILE_NAME: str = "seen.json"
+/// Goes up when the file means something else. Another one isn't read.
+priv const VERSION: u32 = 1
+
+@derive(std.Json) struct SeenMachine { id: str, name: str, records: api.NavigationSnapshot }
+@derive(std.Json) struct Seen { version: u32, machines: Vec<SeenMachine> }
+
+/// What to show before any server has answered: each of `servers` with what was seen of it. `folder` is where
+/// `run_worker` keeps it.
+pub fn last_seen(folder: str, servers: Vec<Server>) -> client.workspaces.Snapshot needs { std.sys.Fs } {
+    let seen = read_seen(folder)
+    let out = client.workspaces.Snapshot {}
+    for server in servers {
+        let machine = server.machine()
+        if seen.machines.find_index({ m => m.id == server.id.text }) is .Some(i) {
+            machine.name = seen.machines[i].name.clone()
+            out.workspaces.append_move(workspaces_of(seen.machines[i].records, server.id))
+        }
+        out.machines.push(move machine)
+    }
+    out
+}
+/// Empty without a file.
+fn read_seen(folder: str) -> Seen needs { std.sys.Fs } {
+    let none = Seen { version: VERSION, machines: [] }
+    // There is none before the first start.
+    let text = std.sys.Fs.read_text("$folder/$FILE_NAME") ?? return none
+    // One that is broken is written again in a moment, from the servers.
+    let seen = std.json.decode<Seen>(text) ?? return none
+    if seen.version == VERSION { seen } else { none }
+}
+/// Puts a whole file in the place of the old one.
+fn write_seen(folder: str, move machines: Vec<SeenMachine>) needs { std.sys.Fs } {
+    let text = std.json.encode(Seen { version: VERSION, machines: move machines })
+    // Without the folder the next line fails too.
+    let _ = try std.sys.Fs.make_dir_all(folder)
+    // Without the file the next window starts empty and fills a moment later. Nobody has to hear of that.
+    let _ = try std.sys.Fs.write_atomic("$folder/$FILE_NAME", std.bytes.of_str(text))
+}

@@ -1,0 +1,163 @@
+/// HTTP to a server on this machine, or to one that a bridge on this machine leads to. There is no TLS here, because
+/// what leaves the machine goes through `packages/net`, which encrypts it.
+///
+/// Everything waits, so only a worker calls it. A wait ends after the time that is given with it, and when its task is
+/// cancelled. The connection has to be closed then, as half of an answer may be in it.
+namespace http_client
+
+@derive(Copy, Eq, Show) pub enum HttpFailure {
+    /// Nobody took the connection, so nothing was asked.
+    Unreachable
+    /// It ended before the whole answer was here.
+    Ended
+    /// The time was over first, or the task was cancelled.
+    TimedOut
+    /// What came isn't what HTTP says, or is too much.
+    Malformed
+    /// Asked for a WebSocket, the server answered with this status.
+    Refused { status: u16 }
+}
+pub struct Question {
+    pub method: str
+    pub path: str
+    pub headers: Vec<(str, str)> = []
+    /// JSON, or empty.
+    pub body: str = ""
+}
+pub struct Answer { pub status: u16, pub body: str }
+
+/// One connection, for one question after another.
+pub linear struct Connection {
+    priv socket: std.os.Fd
+    /// Wakes when something has come through the socket.
+    priv waits: std.sync.IoSlot
+    priv news: std.sync.WaitSource
+    /// When the wait of now ends, on the clock of `waits`.
+    priv deadline_ns: u64
+    priv host: str
+    priv received: std.bytes.Bytes
+    /// The server closes it after this answer.
+    priv is_last: bool
+}
+priv const NS_PER_MS: u64 = 1_000_000
+priv const READ_BYTES: u64 = 65536
+priv const MAX_BODY_BYTES: u64 = 256 * 1024 * 1024
+
+/// `url` is like `http://127.0.0.1:4310`, without a path.
+pub fn Connection.open(url: str, timeout_ms: u64) -> Connection needs {
+    std.sys.Net, std.sys.Poll
+} fails { HttpFailure } {
+    let host = url.strip_prefix("http://") ?? fail HttpFailure.Unreachable
+    let numbers = if host.starts_with("localhost:") { "127.0.0.1${host["localhost".len()..]}" } else { host.clone() }
+    let to = std.sys.SocketAddr.parse(numbers) ?? fail HttpFailure.Unreachable
+    let limit = std.os.Timespec { sec: (timeout_ms / 1000).to_i64(), nsec: (timeout_ms % 1000 * NS_PER_MS).to_i64() }
+    let socket = std.sys.Net.connect(to, .Some(limit)) ?? fail HttpFailure.Unreachable
+    Connection.new(move socket, host)?
+}
+fn Connection.new(move socket: std.os.Fd, host: str) -> Connection needs {
+    std.sys.Net, std.sys.Poll
+} fails { HttpFailure } {
+    let waits = std.sync.IoSlot.new()
+    match try waits.io(socket.borrow(), std.sys.Interest.of(.Readable)) {
+        .Ok(news) => Connection {
+            socket: move socket, waits: move waits, news, deadline_ns: 0, host: host.clone()
+            received: std.bytes.Bytes.new(), is_last: false
+        }
+        .Err(_) => {
+            close_socket(move waits, move socket)
+            fail HttpFailure.Unreachable
+        }
+    }
+}
+pub fn Connection.close(move c: Connection) needs { std.sys.Net, std.sys.Poll } {
+    let Connection { socket, waits, .. } = move c
+    close_socket(move waits, move socket)
+}
+priv fn close_socket(move waits: std.sync.IoSlot, move socket: std.os.Fd) needs { std.sys.Net, std.sys.Poll } {
+    // There is nothing to do about a socket that doesn't close.
+    let _ = try std.sync.IoSlot.close(move waits)
+    std.sys.Net.close_quiet(move socket)
+}
+/// The waits from here on end after this time.
+fn Connection.limit(mut c: Connection, timeout_ms: u64) {
+    c.deadline_ns = std.sync.wait_clock_ns() + timeout_ms * NS_PER_MS
+}
+/// Whether another question can go through it. A server closes one that was quiet for a while.
+pub fn Connection.is_open(mut c: Connection) -> bool needs { std.sys.Net } {
+    if c.is_last || !c.received.is_empty() { return false }
+    if (try std.sys.Net.set_nonblocking(c.socket, true)) is .Err(_) { return false }
+    let is_quiet = (try std.sys.Net.recv_upto(c.socket, mut c.received, 1)) is .Err(e) && e.kind is .WouldBlock
+    is_quiet && (try std.sys.Net.set_nonblocking(c.socket, false)) is .Ok(_)
+}
+pub fn Connection.ask(mut c: Connection, q: Question, timeout_ms: u64) -> Answer needs {
+    std.sys.Net, std.sys.Poll
+} fails { HttpFailure } {
+    c.limit(timeout_ms)
+    c.send_head(q)?
+    let head = c.read_head()?
+    c.is_last = (head.header("connection") ?? "") == "close"
+    let body = match head.body_length()? {
+        .None => std.bytes.Bytes.new()
+        .Known(count) => c.read_count(count)?
+        .Chunks => c.read_chunks()?
+        .UntilEnd => { c.is_last = true; c.read_rest()? }
+    }
+    Answer { status: head.status, body: std.bytes.to_str(body.view_of()) ?? fail HttpFailure.Malformed }
+}
+fn Connection.send_head(mut c: Connection, q: Question) needs { std.sys.Net } fails { HttpFailure } {
+    let text = "${q.method} ${q.path} HTTP/1.1\r\nHost: ${c.host}\r\n"
+    for (name, value) in q.headers { text.push("$name: $value\r\n") }
+    if !q.body.is_empty() { text.push("Content-Type: application/json\r\n") }
+    if q.method != "GET" { text.push("Content-Length: ${q.body.len()}\r\n") }
+    text.push("\r\n")
+    text.push(q.body)
+    c.send(std.bytes.of_str(text))?
+}
+fn Connection.send(mut c: Connection, bytes: [u8]) needs { std.sys.Net } fails { HttpFailure } {
+    std.sys.Net.send(c.socket, bytes) ?? fail HttpFailure.Ended
+}
+/// Waits for more, and says whether there was any before the end.
+priv fn Connection.receive_or_end(mut c: Connection) -> bool needs { std.sys.Net, std.sys.Poll } fails { HttpFailure } {
+    let came = std.sync.wait_any(mut c.waits, [c.news], .Some(c.deadline_ns)) ?? fail HttpFailure.TimedOut
+    if came is .None { fail HttpFailure.TimedOut }
+    (std.sys.Net.recv_upto(c.socket, mut c.received, READ_BYTES) ?? fail HttpFailure.Ended) > 0
+}
+fn Connection.receive(mut c: Connection) needs { std.sys.Net, std.sys.Poll } fails { HttpFailure } {
+    if !c.receive_or_end()? { fail HttpFailure.Ended }
+}
+fn Connection.read_head(mut c: Connection) -> Head needs { std.sys.Net, std.sys.Poll } fails { HttpFailure } {
+    loop {
+        if take_head(mut c.received)? is .Some(head) { if head.status >= 200 || head.status == 101 { return head } }
+        else { c.receive()? }
+    }
+}
+priv fn Connection.read_count(mut c: Connection, count: u64) -> std.bytes.Bytes needs {
+    std.sys.Net, std.sys.Poll
+} fails { HttpFailure } {
+    if count > MAX_BODY_BYTES { fail HttpFailure.Malformed }
+    while c.received.len() < count { c.receive()? }
+    let body = std.bytes.Bytes.with_capacity(count)
+    body.push_bytes(c.received.view_range(0, count))
+    c.received.consume(count)
+    body
+}
+priv fn Connection.read_chunks(mut c: Connection) -> std.bytes.Bytes needs {
+    std.sys.Net, std.sys.Poll
+} fails { HttpFailure } {
+    let body = std.bytes.Bytes.new()
+    loop {
+        match take_chunk(mut c.received, mut body)? {
+            .More => c.receive()?
+            .Taken => if body.len() > MAX_BODY_BYTES { fail HttpFailure.Malformed }
+            .Last => return body
+        }
+    }
+}
+priv fn Connection.read_rest(mut c: Connection) -> std.bytes.Bytes needs {
+    std.sys.Net, std.sys.Poll
+} fails { HttpFailure } {
+    while c.received.len() <= MAX_BODY_BYTES {
+        if !c.receive_or_end()? { return std.mem.replace(mut c.received, std.bytes.Bytes.new()) }
+    }
+    fail HttpFailure.Malformed
+}

@@ -1,0 +1,128 @@
+/// The client against a small server on a socket of this machine.
+namespace http_client
+
+/// A message in two frames with a ping between them, one in one frame, and the end with code 1000.
+priv const FRAMES: [u8; 21] = [
+    0x01, 2, 'h', 'e', 0x89, 1, 'p', 0x80, 3, 'l', 'l', 'o', 0x81, 3, 'y', 'o', 'u', 0x88, 2, 0x03, 0xe8
+]
+/// Takes one connection. It answers each question with the next of `answers`, and ends the connection after the last.
+priv fn serve(listener: std.os.Fd, answers: Vec<str>) -> Vec<str> needs { std.sys.Net, std.sys.Poll } {
+    let asked: Vec<str> = []
+    let fd = std.sys.Net.accept(listener) ?? return asked
+    let c = Connection.new(move fd, "") ?? return asked
+    c.limit(5000)
+    for answer in answers {
+        let mark = std.bytes.of_str("\r\n\r\n")
+        while std.bytes.find(c.received.view_of(), 0, c.received.len(), mark) == c.received.len() {
+            c.receive() ?? break
+        }
+        asked.push(std.bytes.to_str(c.received.view_of()) ?? "")
+        c.received.clear()
+        let accept = "Sec-WebSocket-Accept: ${accept_in(asked[asked.len() - 1])}"
+        let parts = std.text.split(answer.replace("ACCEPT", accept), "FRAMES")
+        c.send(std.bytes.of_str(parts[0])) ?? break
+        if parts.len() > 1 { c.send(FRAMES) ?? break }
+    }
+    c.close()
+    asked
+}
+priv fn accept_in(question: str) -> str {
+    for line in std.text.split(question, "\r\n") {
+        if (try line.strip_prefix("Sec-WebSocket-Key: ")) is .Ok(key) { return accept_of(key) }
+    }
+    ""
+}
+/// What `work` gives with the address of such a server, and what it was asked.
+priv fn with_server(
+    answers: Vec<str>, work: str -> str
+) -> (str, Vec<str>) needs { std.sys.Net, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    let port = std.sys.Net.local_port(listener) ?? 0
+    let out = scope {
+        let serving = fork { serve(listener, answers) }
+        let said = work("http://localhost:$port")
+        (said, std.tasks.Task.join_ok(move serving))
+    }
+    std.sys.Net.close_quiet(move listener)
+    out
+}
+
+@tag("live") test "several questions go through one connection, until the server ends it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (said, asked) = with_server([
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"
+            "HTTP/1.1 404 Not Found\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nno\r\n0\r\n\r\n"
+        ]) { url =>
+            let c = Connection.open(url, 5000) ?? return "no connection"
+            let out = ""
+            for q in [
+                Question { method: "GET", path: "/a", headers: [("Authorization", "Bearer x")] }
+                Question { method: "POST", path: "/b", body: "[1]" }
+            ] {
+                out.push(if c.is_open() { "open " } else { "ended " })
+                match try c.ask(q, 5000) { .Ok(a) => out.push("${a.status} ${a.body} "), .Err(why) => out.push("$why ") }
+            }
+            out.push(if c.is_open() { "open" } else { "ended" })
+            c.close()
+            out
+        }?
+        assert said == "open 200 {} open 404 no ended"
+        assert asked[0].starts_with("GET /a HTTP/1.1\r\nHost: localhost:")
+        assert std.text.contains(asked[0], "Authorization: Bearer x\r\n")
+        assert asked[1].ends_with("Content-Length: 3\r\n\r\n[1]")
+    }
+}
+@tag("live") test "a WebSocket gives whole messages, and says how it ended" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (said, _) = with_server(["HTTP/1.1 101 Switching Protocols\r\nACCEPT\r\n\r\nFRAMES"]) { url =>
+            let s = WebSocket.open(url, "/events", [], 5000) ?? return "no socket"
+            let out = ""
+            for _ in 0..3 {
+                out.push(match try s.next(5000) {
+                    .Ok(.Text(text)) => "$text ", .Ok(.Closed { code }) => "$code", .Err(_) => "failed"
+                })
+            }
+            s.close()
+            out
+        }?
+        assert said == "hello you 1000"
+        let (refused, _) = with_server(["HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n"]) { url =>
+            match move (try WebSocket.open(url, "/events", [], 5000)) {
+                .Ok(s) => { s.close(); "open" }
+                .Err(why) => "$why"
+            }
+        }?
+        assert refused == "HttpFailure.Refused { status: 401 }"
+    }
+}
+@tag("live") test "nobody there is told apart from an end in the middle" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let nobody = match move (try Connection.open("http://localhost:1", 5000)) {
+            .Ok(c) => { c.close(); "open" }
+            .Err(why) => "$why"
+        }
+        assert nobody == "HttpFailure.Unreachable"
+        let (said, _) = with_server(["HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhalf"]) { url =>
+            let c = Connection.open(url, 5000) ?? return "no connection"
+            let got = try c.ask(Question { method: "GET", path: "/" }, 5000)
+            c.close()
+            match got { .Ok(_) => "answered", .Err(why) => "$why" }
+        }?
+        assert said == "HttpFailure.Ended"
+    }
+}
+/// What comes back from one that takes no connection, after 20 ms.
+priv fn ask_silent(listener: std.os.Fd) -> str needs { std.sys.Net, std.sys.Poll } {
+    let c = Connection.open("http://localhost:${std.sys.Net.local_port(listener) ?? 0}", 5000) ?? return "nobody"
+    let got = try c.ask(Question { method: "GET", path: "/" }, 20)
+    c.close()
+    match got { .Ok(_) => "answered", .Err(why) => "$why" }
+}
+@tag("live") test "a server that says nothing is given up after the time that was given" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        let said = ask_silent(listener)
+        std.sys.Net.close_quiet(move listener)
+        assert said == "HttpFailure.TimedOut"
+    }
+}

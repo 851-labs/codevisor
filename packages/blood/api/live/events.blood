@@ -1,0 +1,113 @@
+/// The events of a server as they happen, over a WebSocket. Each names the one before it, so a missing one shows.
+namespace api.live
+
+/// How long the first message may take. Before it the server reads what was missed.
+priv const FIRST_TIMEOUT_MS: u64 = 35_000
+/// A server says something every 25 seconds, so after this it is gone.
+priv const QUIET_TIMEOUT_MS: u64 = 90_000
+
+pub linear struct EventStream {
+    priv socket: http_client.WebSocket
+    priv cursor: i64
+    /// How long the next message may take.
+    priv timeout_ms: u64
+}
+@derive(Eq) pub enum Heard {
+    Event(api.EventEnvelope)
+    /// All that happened before now has come. It comes first after what was missed, and then now and then.
+    CaughtUp
+}
+/// Why there are no more events.
+@derive(Eq, Show) pub enum StreamEnd {
+    /// Some can't be had any more, so what they were about has to be asked for as a whole.
+    Missed
+    /// The connection ended. A new stream goes on from the cursor.
+    Interrupted { reason: str }
+}
+
+/// Opens the stream at `path`, such as `/v1/events/socket`, with all that came after `cursor`.
+pub fn EventStream.open(to: api.Address, path: str, cursor: i64) -> EventStream needs {
+    std.sys.Net, std.sys.Poll, std.sys.Random
+} fails { api.Failure } {
+    let whole = "$path?since=$cursor&sync=1"
+    match move (try http_client.WebSocket.open(to.url, whole, headers(to), CONNECT_TIMEOUT_MS)) {
+        .Ok(socket) => EventStream { socket: move socket, cursor, timeout_ms: FIRST_TIMEOUT_MS }
+        .Err(.Refused { status }) => fail api.Failure.Refused { status, message: "The server said $status" }
+        .Err(_) => fail api.Failure.Unreachable { reason: NO_ANSWER.clone() }
+    }
+}
+/// After the last event that was heard. Keep it with what the events changed.
+pub fn EventStream.cursor(s: EventStream) -> i64 { s.cursor }
+pub fn EventStream.close(move s: EventStream) needs { std.sys.Net, std.sys.Poll } {
+    let EventStream { socket, .. } = move s
+    socket.close()
+}
+/// Waits for the next one.
+pub fn EventStream.next(mut s: EventStream) -> Heard needs {
+    std.sys.Net, std.sys.Poll, std.sys.Random
+} fails { StreamEnd } {
+    loop {
+        match move (try s.socket.next(s.timeout_ms)) {
+            .Ok(.Text(text)) => {
+                s.timeout_ms = QUIET_TIMEOUT_MS
+                if move take_message(mut s.cursor, text)? is .Some(heard) { return move heard }
+            }
+            .Ok(.Closed { .. }) => fail StreamEnd.Interrupted { reason: "The server ended the connection" }
+            .Err(.TimedOut) => fail StreamEnd.Interrupted { reason: "It stopped answering" }
+            .Err(_) => fail StreamEnd.Interrupted { reason: "The connection ended" }
+        }
+    }
+}
+
+/// An event as it comes through this socket.
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Message {
+    id: i64
+    previous_event_id: Option<i64> = .None
+    global_event_id: Option<i64> = .None
+    subject_revision: Option<i64> = .None
+    server_id: str
+    kind: api.EventKind
+    subject_id: str
+    created_at: str
+    payload: api.Json
+}
+/// Nothing for one that was heard before. The cursor goes on with each new one.
+priv fn take_message(mut cursor: i64, text: str) -> Option<Heard> fails { StreamEnd } {
+    let m = std.json.decode<Message>(text) catch {
+        bad => fail StreamEnd.Interrupted { reason: "The server’s news can’t be read: ${bad.format()}" }
+    }
+    match m.kind {
+        .Unrecognized("snapshot_required") => fail StreamEnd.Missed
+        .Unrecognized("keepalive") => if m.id == cursor { return .Some(.CaughtUp) } else { fail StreamEnd.Missed }
+        _ => {}
+    }
+    if m.id <= cursor { return .None }
+    if (m.previous_event_id ?? cursor) != cursor { fail StreamEnd.Missed }
+    cursor = m.id
+    let Message { id, global_event_id, subject_revision, server_id, kind, subject_id, created_at, payload, .. } = move m
+    .Some(.Event(api.EventEnvelope {
+        id, global_event_id, subject_revision, server_id: move server_id, kind: move kind
+        subject_id: move subject_id, created_at: move created_at, payload: move payload
+    }))
+}
+
+/// What comes of a message `id` after `previous`, with the cursor at 7.
+priv fn take_sample(kind: str, id: i64, previous: str) -> (str, i64) {
+    let cursor: i64 = 7
+    let text = "{\"id\":$id,\"serverId\":\"s\",\"kind\":\"$kind\",\"subjectId\":\"x\",\"createdAt\":\"now\",\"payload\":{}$previous}"
+    let said = match move (try take_message(mut cursor, text)) {
+        .Ok(.None) => "seen"
+        .Ok(.Some(.CaughtUp)) => "caught up"
+        .Ok(.Some(.Event(e))) => "event ${e.id}"
+        .Err(why) => "$why"
+    }
+    (said, cursor)
+}
+test "an event is next, was seen before, or shows that one is missing" {
+    assert take_sample("feed.changed", 9, r#","previousEventId":7"#) == ("event 9", 9)
+    assert take_sample("feed.changed", 7, r#","previousEventId":6"#) == ("seen", 7)
+    assert take_sample("feed.changed", 9, r#","previousEventId":8"#) == ("StreamEnd.Missed", 7)
+    assert take_sample("keepalive", 7, "") == ("caught up", 7)
+    assert take_sample("keepalive", 8, "") == ("StreamEnd.Missed", 7)
+    assert take_sample("snapshot_required", 7, "") == ("StreamEnd.Missed", 7)
+}

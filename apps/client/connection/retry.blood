@@ -1,0 +1,17 @@
+/// When to try a server again that went away.
+namespace client.connection
+
+priv const FIRST_DELAY_MS: u64 = 250
+priv const LONGEST_DELAY_MS: u64 = 5000
+/// A connection that held this long was a good one, and the next end counts as the first.
+const STABLE_MS: u64 = 30_000
+
+/// Soon at first, because a server that restarts is back in a moment, and then less and less often. `jitter` is any
+/// number: it keeps the machines of a person from asking in the same moment.
+fn retry_delay_ms(failures: u64, jitter: u64) -> u64 {
+    std.num.min(LONGEST_DELAY_MS, FIRST_DELAY_MS << std.num.min(failures, 5)) + jitter % FIRST_DELAY_MS
+}
+test "a server is tried again soon, and then less and less often" {
+    assert [retry_delay_ms(n, 0) for n in 0..7] == [250, 500, 1000, 2000, 4000, 5000, 5000]
+    assert retry_delay_ms(0, 1249) == 499
+}
