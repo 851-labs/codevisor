@@ -72,3 +72,20 @@ test "a local grant cannot answer a request on another Mac" {
     s.on(.Act("first", .Sheet(.Close(.Cancel))), .Some(remote.clone()), mut device, mut c)
     assert s.prompts[0].stage is .Sending(own, .Dismiss(id)) && own.machine == remote.machine && id == "first"
 }
+
+test "the latest permission probe replaces a failed request and a retry is shown only once" {
+    let d = client.device.Device.new()
+    assert permission_step(d, .Accessibility) is .Waiting
+    d.on(.Facts(client.device.Facts { access: [(.Accessibility, .NotAsked)] }))
+    assert permission_step(d, .Accessibility) is .Ask
+    d.begin(.Ask(.Accessibility))
+    assert permission_step(d, .Accessibility) is .Waiting
+    d.on(.Answer(core.RequestId.new(1), .Failed("Open Privacy Settings")))
+    assert permission_step(d, .Accessibility) is .Failed("Open Privacy Settings")
+    d.begin(.Ask(.Accessibility))
+    d.on(.Answer(core.RequestId.new(1), .Failed("Old request")))
+    assert permission_step(d, .Accessibility) is .Waiting
+    d.on(.Facts(client.device.Facts { access: [(.Accessibility, .Granted), (.ScreenRecording, .AfterRestart)] }))
+    assert permission_step(d, .Accessibility) is .Granted
+    assert permission_step(d, .ScreenRecording) is .Granted
+}

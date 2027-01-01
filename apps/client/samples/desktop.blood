@@ -216,7 +216,8 @@ pub layer Preview: client.computer.Preview {
     fn send(move request: client.computer.Request) {
         events.with { mut queue =>
             queue = []
-            if request is .Follow(target, generation) && target.chat.text == "check-the-palette-chat" {
+            if request is .Follow(target, generation) | .Retry(target, generation)
+                && target.chat.text == "check-the-palette-chat" {
                 queue.push(client.computer.Event { generation, update: .Starting("Color Meter") })
                 let frame = test_card()
                 let update = client.computer.Update.Desktop(.Picture { frame: move frame, number: 1 })

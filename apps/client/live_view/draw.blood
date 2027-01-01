@@ -12,7 +12,7 @@ pub fn State.draw(s: State, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     let aspect = if play is .Live { surface, .. } && surface.height > 0 {
         surface.width.to_f32() / surface.height.to_f32()
     } else { 1.6 }
-    let r = s.placement.rect(room, aspect, s.scale)
+    let r = s.placement.rect(room, aspect, s.sizing.area())
     let style = ui.Style {
         bg: .Some(if live { kit.black(1.0) } else { p.window_background })
         radius: p.clamped_radius(12.0), clip_children: true
@@ -29,6 +29,7 @@ pub fn State.draw(s: State, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             v.on_key(.Escape, ui.Mods {}, if s.placement is .Expanded(_) { .Expand } else { .Dismiss })
         } else { status(play, p, mut v) }
         if controls { s.toolbar(play, r, room, aspect, p, mut v) }
+        if live && s.placement is .Card(_) { resize_handles(r, aspect, mut v) }
         v.describe_name("Computer Use live view")
     }
 }
@@ -49,12 +50,14 @@ priv fn State.toolbar(
         let full = s.placement is .Expanded(_)
         if !full {
             if r.w > 150.0 {
+                let small = r.w * r.w * 0.64 / aspect
+                let large = r.w * r.w * 1.5625 / aspect
                 let smaller = button
-                smaller.state.is_enabled = s.placement.rect(room, aspect, s.scale * 0.8).w < r.w
+                smaller.state.is_enabled = s.placement.rect(room, aspect, .Chosen(small)).w < r.w
                 let larger = button
-                larger.state.is_enabled = s.placement.rect(room, aspect, s.scale * 1.25).w > r.w
-                kit.icon_button(mut v, "less", "Smaller Live View", .Minus, smaller, p, .Size(0.8))
-                kit.icon_button(mut v, "more", "Larger Live View", .Plus, larger, p, .Size(1.25))
+                larger.state.is_enabled = s.placement.rect(room, aspect, .Chosen(large)).w > r.w
+                kit.icon_button(mut v, "less", "Smaller Live View", .Minus, smaller, p, .Size(small))
+                kit.icon_button(mut v, "more", "Larger Live View", .Plus, larger, p, .Size(large))
             }
             kit.icon_button(mut v, "corner", "Move to Next Corner", client.icons.Icon.FloatPane.symbol(), button, p, .Corner)
         }

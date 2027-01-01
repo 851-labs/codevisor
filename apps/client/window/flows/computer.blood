@@ -24,7 +24,6 @@ fn State.setup_computer(mut s: State, move m: client.computer_setup.Msg, mut cmd
     }
 }
 fn State.draw_computer_setup(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
-    if !s.computer_setup.showing(s.computer_target()) { return }
     v.scope("permissions", { (move m: client.computer_setup.Msg) -> Msg => .ComputerSetup(move m) }) { mut v =>
         s.computer_setup.draw(s.computer_target(), s.chosen.device, p, mut v)
     }

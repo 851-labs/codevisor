@@ -1,0 +1,24 @@
+namespace client.computer_setup
+
+enum PermissionStep { Waiting, Ask, Failed(str), Granted }
+
+fn permission_step(device: client.device.Device, permission: client.device.Permission) -> PermissionStep {
+    let access = device.access(permission)
+    if access is .Granted | .AfterRestart { return .Granted }
+    match device.progress(.Ask(permission)) {
+        .Some(.Failed(reason)) => .Failed(reason.clone())
+        .Some(.Pending) => .Waiting
+        .None | .Some(.Done) => if access is .Unknown { .Waiting } else { .Ask }
+    }
+}
+
+fn sheet_action(available: bool, m: kit.DialogMsg) -> Action {
+    if !available && m is .Close(.Confirm) { return .Sheet(.Close(.Cancel)) }
+    .Sheet(m.clone())
+}
+
+test "Not Now cannot turn into a grant on an unavailable machine" {
+    assert sheet_action(false, .Close(.Confirm)) is .Sheet(.Close(.Cancel))
+    assert sheet_action(false, .Close(.Cancel)) is .Sheet(.Close(.Cancel))
+    assert sheet_action(true, .Close(.Confirm)) is .Sheet(.Close(.Confirm))
+}

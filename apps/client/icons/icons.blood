@@ -13,7 +13,7 @@ pub const MARK: str = codevisor_mark.SYMBOL
     NetworkStorage, Chip, Cloud, Globe, Home, Office, Lab, CheckoutSize
     EmptyTab, Chat, Terminal, Browser, File, Changes
     /// The screen of a machine, as opposed to the machine.
-    Desktop
+    Desktop, ComputerUse, Accessibility, ScreenRecording
     Simulator, SimulatorHome, SimulatorKeyboard, Screenshot, RotateLeft, RotateRight, DeviceSettings, DeviceActions
     FloatPane, ReturnPane, SplitRight, SplitLeft, SplitDown, SplitUp
     Project, Working, Disconnected, Workspace, Harness, Running, ChatFailed, Unread, Updates
@@ -32,6 +32,14 @@ pub const MARK: str = codevisor_mark.SYMBOL
 priv const ICON_SIDE: f32 = 16.0
 
 pub fn Icon.symbol(i: Icon) -> kit.Symbol {
+    if std.os.target_os() == 1 {
+        match i {
+            .ComputerUse => return .Custom { name: "macwindow.and.cursorarrow", width: ICON_SIDE }
+            .Accessibility => return .Custom { name: "accessibility", width: ICON_SIDE }
+            .ScreenRecording => return .Custom { name: "rectangle.dashed.badge.record", width: ICON_SIDE }
+            _ => {}
+        }
+    }
     let name = i.drawing().symbol_name()
     .Custom { name: if i.is_solid() { "$name.fill" } else { name }, width: ICON_SIDE }
 }
@@ -53,6 +61,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .CheckoutSize => .Disk
         .EmptyTab => .TabEmpty, .Chat => .Chat, .Terminal => .Terminal, .Browser => .Web, .File => .File
         .Changes => .Changes, .Desktop => .Desktop
+        .ComputerUse => .ComputerUse, .Accessibility => .Accessibility, .ScreenRecording => .RecordScreen
         .Simulator => .Phone, .SimulatorHome => .Home, .SimulatorKeyboard => .Keyboard, .Screenshot => .Screenshot
         .RotateLeft => .RotateLeft, .RotateRight => .RotateRight, .DeviceSettings => .Settings, .DeviceActions => .More
         .Workspace => .Workspace, .Harness => .Harness, .NeedsAnswer => .ChatQuestion

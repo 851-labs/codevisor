@@ -26,16 +26,16 @@ fn Placement.drag(mut p: Placement, e: ui.DragEvent, rect: ui.Rect, room: ui.Siz
     p = .Card(if top { if left { .TopLeft } else { .TopRight } } else { if left { .BottomLeft } else { .BottomRight } })
 }
 
-fn Placement.rect(p: Placement, room: ui.Size, aspect: f32, scale: f32) -> ui.Rect {
+fn Placement.rect(p: Placement, room: ui.Size, aspect: f32, area: Area) -> ui.Rect {
     if p is .Moving(_, _, current) { return current }
     let width = std.num.max(1.0, room.w - 24.0)
     let height = std.num.max(1.0, room.h - 24.0)
     let .Card(c) = p else { return ui.Rect.new(12.0, 12.0, width, height) }
-    let base = std.num.min(320.0, 260.0 * aspect)
     let limit = std.num.min(width * 0.6, height * aspect)
-    let minimum = if aspect >= 1.0 { std.num.max(200.0, 120.0 * aspect) } else { std.num.max(160.0, 200.0 * aspect) }
-    let w = std.num.min(width, std.num.clamp(base * scale, minimum, std.num.max(minimum, limit)))
-    let h = std.num.min(height, std.num.max(120.0, w / aspect))
+    let minimum = if aspect >= 1.0 { std.num.max(200.0, 120.0 * aspect) } else { std.num.max(120.0, 200.0 * aspect) }
+    let desired = std.num.clamp(area.width(aspect), minimum, std.num.max(minimum, limit))
+    let w = std.num.min(std.num.max(120.0, width * 0.6), desired).round()
+    let h = std.num.min(height, std.num.max(120.0, desired / aspect)).round()
     let x = if c is .TopLeft | .BottomLeft { 12.0 } else { room.w - w - 12.0 }
     let y = if c is .TopLeft | .TopRight { 12.0 } else { room.h - h - 12.0 }
     ui.Rect.new(x, y, w, h)

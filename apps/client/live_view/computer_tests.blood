@@ -40,6 +40,8 @@ test "target change, failure and retry each start without pixels" {
     assert !s.has_picture()
     s.on(.Retry)
     assert !s.accepts(1) && s.accepts(2)
+    assert s.visible() && s.session is .Following(_, .Starting(_))
+    assert s.take_requests().any({ r => r is .Retry(_, 2) })
     s.on(.Ended)
     s.on(.Picture(frame(), 3))
     assert !s.has_picture()
@@ -48,15 +50,15 @@ test "target change, failure and retry each start without pixels" {
 test "preview preserves the source aspect and four inset corners" {
     let room = ui.Size { w: 940.0, h: 700.0 }
     let place = Placement.Card(.BottomRight)
-    let r = place.rect(room, 1.6, 1.0)
+    let r = place.rect(room, 1.6, .Automatic)
     assert r.w == 320.0 && r.h == 200.0
     assert r.x + r.w == 928.0 && r.y + r.h == 688.0
     for _ in 0..4 { place.rotate() }
-    assert place.rect(room, 1.6, 1.0) == r
+    assert place.rect(room, 1.6, .Automatic) == r
     place.toggle()
-    assert place.rect(room, 1.6, 1.0).w == 916.0
+    assert place.rect(room, 1.6, .Automatic).w == 916.0
     place.toggle()
-    assert place.rect(room, 1.6, 1.0) == r
+    assert place.rect(room, 1.6, .Automatic) == r
 }
 
 test "the host can hide its cursor without ending the picture" {
@@ -69,4 +71,34 @@ test "the host can hide its cursor without ending the picture" {
     s.on(.Cursor(.None))
     assert s.session is .Following(_, .Live { cursor, .. }) && cursor is .None
     assert s.has_picture()
+}
+
+test "the larger change at a corner resizes the preview from the starting frame and cancel restores it" {
+    let sizing = Sizing.Rest(.Automatic)
+    let e = ui.DragEvent {
+        kind: .Start, x: 0.0, y: 0.0, start_x: 0.0, start_y: 0.0, dx: 0.0, dy: 0.0
+        rect: ui.Rect.new(0.0, 0.0, 14.0, 14.0)
+    }
+    sizing.resize(e, 320.0, 1.6, -1, -1)
+    e.kind = .Move
+    e.dy = -50.0
+    e.dx = -20.0
+    sizing.resize(e, 320.0, 1.6, -1, -1)
+    assert sizing.area().width(1.6).round() == 400.0
+    e.dx = -120.0
+    sizing.resize(e, 400.0, 1.6, -1, -1)
+    assert sizing.area().width(1.6).round() == 440.0
+    e.kind = .Cancel
+    sizing.resize(e, 440.0, 1.6, -1, -1)
+    assert sizing.area() is .Automatic
+}
+
+test "a portrait preview keeps its chosen area when the next frame changes shape" {
+    let room = ui.Size { w: 940.0, h: 700.0 }
+    let place = Placement.Card(.TopRight)
+    let portrait = place.rect(room, 0.5, .Chosen(80000.0))
+    let landscape = place.rect(room, 2.0, .Chosen(80000.0))
+    assert portrait.w == 200.0 && portrait.h == 400.0
+    assert landscape.w == 400.0 && landscape.h == 200.0
+    assert place.rect(room, 0.5, .Chosen(1.0)).w == 120.0
 }
