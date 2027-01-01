@@ -14,11 +14,17 @@ priv const RETIRE_TURN: str = """
     """
 priv const WORKSPACE_SESSIONS: str = "select id from sessions where workspace_id = ?"
 
-pub fn archive_session(mut db: server.db.Database, session: str) needs { server.db.Host } fails { server.db.Failure } {
+pub fn archive_session(mut db: server.db.Database, session: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try archive_and_collect(mut db, session) })?
+}
+
+priv fn archive_and_collect(mut db: server.db.Database, session: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let cursor = latest_event(mut db)?
     let at = server.db.now()
     let _ = db.run(ARCHIVE, [sql.text(at), sql.text(session)])?
     let _ = delete_archive(mut db, session)?
     retire_turn(mut db, session, at)?
+    navigation_changes_after(mut db, cursor)?
 }
 
 pub fn detach_session(mut db: server.db.Database, session: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(DETACH, [sql.text(session)])? }

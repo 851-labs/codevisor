@@ -37,7 +37,7 @@ pub fn archive_chat(app: server.app.App, chat: server.values.Value, waits: bool)
     let id = chat.said("id")
     clear_queue(app, id)?
     server.turns.forget(app, id)?
-    app.with_store({ mut store => server.workspaces.archive_session(mut store.db, id)? })?
+    app.with_store({ mut store => store.tell(server.workspaces.archive_session(mut store.db, id)?) })?
     close_tabs(app, { pane => pane.owned("resourceId") == .Some(id.clone()) })?
     reclaim_chat(app, id, waits)?
     archive_agents_of(app, [id])?

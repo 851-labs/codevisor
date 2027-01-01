@@ -101,10 +101,7 @@ priv fn answer_sessions(mut db: server.db.Database, call: server.db.Call) -> ser
             retire_turn(mut db, call.id(0), server.db.now())?
             .Nothing
         },
-        "archiveSession" => {
-            archive_session(mut db, call.id(0))?
-            .Nothing
-        },
+        "archiveSession" => server.db.found_all(archive_session(mut db, call.id(0))?),
         "detachSession" => {
             detach_session(mut db, call.id(0))?
             .Nothing
