@@ -52,6 +52,12 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         }
         return
     }
+    if s.inspector.reading() {
+        v.scope("history", { (move m: client.inspector.Msg) -> Msg => .Inspector(move m) }) { mut v =>
+            s.inspector.draw_history(p, mut v)
+        }
+        return
+    }
     if !s.panes.is_window_width(w) { v.tell_first(.Resized(w)) }
     let f = s.panes.frame(w, p, mut v)
     let clip = v.style(ui.Style { clip_children: true })

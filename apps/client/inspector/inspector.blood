@@ -11,6 +11,7 @@ fn Section.title(s: Section) -> str {
     Desktop, Details, Stats, Usage, Context, Tasks, Mirrors, Children, Subscriptions
 }
 pub enum Msg {
+    History(history.Msg)
     Desktop(DesktopMsg)
     Gallery(GalleryMsg)
     UpdateUsage(core.RequestId)
@@ -24,6 +25,7 @@ pub enum Out {
     Preview(Vec<client.media.Source>, i64, ui.Id)
     Open(str, bool), Visit(client.workspaces.MachineId, client.workspaces.ChatId) }
 pub struct State {
+    priv reader: history.State = .Closed
     priv desktop: DesktopCard = .Idle
     priv cancel: Vec<core.RequestId> = []
     priv totals: std.Map<str, Option<api.SessionUsage>> = std.Map.new()
@@ -54,6 +56,9 @@ fn State.select(mut s: State, section: Section) {
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
         .Desktop(m) => return s.on_desktop(move m, mut cmds)
+        .History(action) => cmds.scope({ (move x: history.Msg) -> Msg => .History(move x) }) { mut c =>
+            s.reader.on(move action, mut c)
+        }
         .Work(intent) => return s.readings.activity.on(move intent, mut cmds)
         .Gallery(m) => return s.readings.gallery.on(move m, mut cmds)
         .Show(section) => s.select(section)
@@ -120,6 +125,7 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> ne
     .Some(.Files(move m))
 }
 pub fn State.change_workspace(mut s: State) {
+    s.reader = .Closed
     s.stop_images()
     s.desktop = .Idle
     s.focus = .Other
@@ -177,4 +183,22 @@ pub fn State.restore_tab(mut s: State, key: str) {
         let name = if section is .Media { "photos" } else { std.text.lower(section.title()) }
         if name == key { s.select(section); return }
     }
+}
+
+pub fn State.reading(s: State) -> bool { s.reader is .Showing(_) }
+pub fn State.history_event(s: State, e: client.chats.ChatEvent) -> Option<Msg> {
+    if move s.reader.receive(e) is .Some(m) { return .Some(.History(move m)) }
+    .None
+}
+pub fn State.ask_history(s: State) -> Option<Msg> needs { client.chats.Chats } {
+    if move s.reader.ask() is .Some(m) { return .Some(.History(move m)) }
+    .None
+}
+pub fn State.draw_history(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.scope("transcript", { (move m: history.Msg) -> Msg => .History(move m) }) { mut v =>
+        s.reader.draw(p, mut v)
+    }
+}
+pub fn Msg.read(machine: client.workspaces.MachineId, chat: client.workspaces.ChatId, title: str) -> Msg {
+    .History(.Show(machine.clone(), chat.clone(), title.clone()))
 }
