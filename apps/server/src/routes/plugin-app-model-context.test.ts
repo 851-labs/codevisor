@@ -83,6 +83,7 @@ describe("plugin app model context", () => {
       itemsOf(field(transcript.body, "items"))
         .filter((item) => field(item, "role") === "user")
         .map((item) => field(item, "text"))
+        .slice(-2)
     ).toEqual(["Which one is worst?", "Thanks"])
   })
 

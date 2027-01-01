@@ -189,6 +189,18 @@ describe("a shared Linux desktop", () => {
     expect(await ended).toEqual([1011, "The desktop on this machine was removed."])
   })
 
+  it("says that a desktop set up for an older Codevisor has to be set up again", async () => {
+    const { ask, vnc } = await shareDesktop({ socket: undefined, port: 5901 })
+
+    expect((await ask({ operation: "capabilities" })).body).toMatchObject({
+      status: "failed",
+      message:
+        "This machine's desktop was set up for an older version of Codevisor. Set it up again to share it.",
+      displays: []
+    })
+    expect(vnc.connections).toHaveLength(0)
+  })
+
   it("won't share a desktop other accounts can reach", async () => {
     const { ask, vnc } = await shareDesktop()
     chmodSync(vnc.socket, 0o666)

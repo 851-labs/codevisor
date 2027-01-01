@@ -44,7 +44,7 @@ describe("app-sent chat messages", () => {
       `<codevisor-app-context plugin="Grafana" tool="show_alerts" viewId="${viewId}">\n{"selected":2}\n</codevisor-app-context>\n\nSilence the worst one`
     )
     expect(
-      itemsOf(field(transcript.body, "items")).find((item) => field(item, "role") === "user")
+      itemsOf(field(transcript.body, "items")).findLast((item) => field(item, "role") === "user")
     ).toMatchObject({
       text: "Silence the worst one",
       attribution: { kind: "app", viewId, plugin: "Grafana" }

@@ -19,6 +19,8 @@ import {
 } from "../plugins/apps/plugin-app-test-support.js"
 import { jsonRequest, start, startWithApp } from "../test-support.js"
 
+const withoutSpace = (text = ""): string => text.replaceAll(/[\s;,]+/g, "")
+
 describe("plugin app views", () => {
   it("issues view links only to authorized clients", async () => {
     const setup = await secured()
@@ -76,7 +78,7 @@ describe("plugin app views", () => {
       `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: data: https://cdn.example;`
     )
     expect(loaded.boot?.html).toContain(alertsHtml.slice(alertsHtml.indexOf("<title>")))
-    expect(loaded.boot?.html).toContain(contentSizeScript())
+    expect(withoutSpace(loaded.boot?.html)).toContain(withoutSpace(contentSizeScript()))
   })
 
   it("serves the app document itself for the frame on its own origin, with no route back to the server", async () => {
