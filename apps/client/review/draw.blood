@@ -179,8 +179,9 @@ priv fn State.draw_row(
         }
         .Gap(j) => {
             let .Text(hunks) = f.patch else { return }
-            let n = height(hunks[j].body, s.layout)
-            let label = "Show $n unchanged lines"
+            let total = height(hunks[j].body, s.layout)
+            let n = total - s.context(f, j, total)
+            let label = if n > STEP { "Show $STEP of $n unchanged lines" } else { "Show $n unchanged lines" }
             r.describe(mut v, label, "Expand")
             let fill = p.label.scale_alpha(0.035)
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, r.w, r.h), fill })

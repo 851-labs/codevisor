@@ -139,3 +139,16 @@ test "a frame allocates as much for 10,000 rows as for 100, at rest and while th
         assert many.1 <= few.1 + 1000
     }
 }
+
+test "keep the top of a row at the same pixel through a change of heights" {
+    let r = Rows.new(RowsOptions {})
+    r.scroll.viewport_len = 120.0
+    r.set_layout(.Uniform { h: 20.0, count: 20 }, { _ => .None })
+    r.keep_at(9, 5.0)
+    assert r.top(9, 0) == 5.0
+    r.set_layout(.Uniform { h: 30.0, count: 20 }, { _ => .None })
+    r.keep_at(9, 5.0)
+    assert r.top(9, 0) == 5.0
+    r.keep_at(19, 0.0)
+    assert r.top(19, 0) == 90.0
+}

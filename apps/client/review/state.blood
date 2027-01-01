@@ -84,7 +84,10 @@ fn State.open(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) {
             s.select(row, mut cmds)
         }
         .Gap(j) => {
-            s.revealed.push(Gap { file: b.file, hunk: j })
+            let file = revision(f)
+            if s.revealed.find_index({ g => g.file == file && g.hunk == j }) is .Some(i) {
+                s.revealed[i].shown += STEP
+            } else { s.revealed.push(Gap { file, hunk: j, shown: STEP }) }
             s.expand(row, cmds.now())
             s.select(row, mut cmds)
         }
@@ -174,7 +177,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 }
             }
             if diff is .Unchanged { s.unchanged(id, mut cmds); return }
-            s.revealed = []
+            let position = s.position(cmds.now())
             let coverage: client.workspaces.Coverage = .Complete
             let watch = Watch.Static
             if diff is .Compared(base, _, amount, token) {
@@ -185,6 +188,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             s.load = match move diff {
                 .Files(files) | .Compared(_, files, _, _) => {
+                    s.revealed.retain { g => files.any({ f =>
+                        f.path == g.file.path && f.fingerprint == g.file.fingerprint
+                    }) }
                     s.viewed.retain { r => files.any({ f => f.path == r.path && f.fingerprint == r.fingerprint }) }
                     .Ready(files, coverage, move watch)
                 }
@@ -192,6 +198,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 .NoRepository => .NoRepository, .MissingBranch => .MissingBranch, .NoTurn => .NoTurn
             }
             s.index()
+            if position is .Some(last) { s.keep(last) }
         }
         .Compare(mode) => { s.branches = .Closed; s.mode = mode; s.load = .Waiting; s.index() }
         .Switch => {

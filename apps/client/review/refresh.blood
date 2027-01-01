@@ -29,3 +29,18 @@ fn State.unchanged(mut s: State, id: core.RequestId, mut cmds: ui.Cmds<Msg>) {
     s.load = .Ready(move files, coverage, .Resting(move token, id))
     cmds.after(std.time.millis(2000), .Poll(id))
 }
+
+struct Position { path: str, offset: u64, y: f32 }
+fn State.position(s: State, now: u64) -> Option<Position> {
+    let .Ready(files, _, _) = s.load else { return .None }
+    let row = s.rows.row_at(HEADER_HEIGHT, now)?
+    let i = s.block(row).file
+    .Some(Position { path: files[i].path.clone(), offset: row - s.files[i].start, y: s.rows.top(row, now) })
+}
+
+fn State.keep(mut s: State, last: Position) {
+    let .Ready(files, _, _) = s.load else { return }
+    let i = files.find_index({ f => f.path == last.path }) ?? return
+    let end = if i + 1 < files.len() { s.files[i + 1].start } else { s.rows.count() }
+    s.rows.keep_at(std.num.min(s.files[i].start + last.offset, end - 1), last.y)
+}

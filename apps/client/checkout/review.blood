@@ -53,7 +53,7 @@ priv fn changes(reply: api.Reply) -> Result<client.workspaces.Diff, api.Failure>
     let files: Vec<client.workspaces.Change> = []
     for file in result.files {
         files.push(client.workspaces.Change {
-            path: file.path.clone(), fingerprint: file.fingerprint.clone()
+            path: file.path.clone(), previous: file.old_path.clone(), fingerprint: file.fingerprint.clone()
             language: text.Language.of_file(file.path).name(), patch: patch(file)
         })
     }
