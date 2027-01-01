@@ -31,7 +31,7 @@ fn family(known: client.workspaces.Snapshot, groups: client.filing.Groups, shown
         let _ = hidden.insert(Creator { machine: bot.machine.clone(), chat: root })
         for agent in bot.agents {
             let chat = client.workspaces.ChatId { text: agent.session.clone() }
-            let _ = hidden.insert(Creator { machine: bot.machine.clone(), chat })
+            let _ = hidden.insert(Creator { machine: agent.machine(bot.machine), chat })
         }
     }
     for w in known.archived {

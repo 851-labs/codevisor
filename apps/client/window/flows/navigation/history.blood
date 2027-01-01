@@ -83,12 +83,9 @@ fn State.open_alert(mut s: State, target: client.notifications.Target, mut cmds:
         s.handle(.Inspector(client.inspector.Msg.read(target.machine, target.chat, "Transcript")), mut cmds)
         return
     }
-    if !s.known.sessions.any({ home =>
-        home.machine == target.machine && (std.text.lower(home.id) == target.chat.text
-            || home.agents.any({ a => std.text.lower(a.session) == target.chat.text }))
-    }) { return }
-    s.bots.ensure_directory(target.machine)
-    if s.bots.loading_directory(target.machine) {
+    let .Some(owner) = s.bot_owner(target) else { return }
+    s.bots.ensure_directory(owner)
+    if s.bots.loading_directory(owner) {
         s.show_window()
         s.history.alert_link = .Directory(target.clone(), s.destination())
     }

@@ -351,13 +351,16 @@ pub fn State.session_page(
     s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId
 ) -> Option<(str, client.bot_pages.Msg)> {
     for d in s.directories {
-        if d.machine != machine { continue }
         for b in d.records {
-            let key = bot_key(machine, b)
-            if std.text.lower(b.session_id) == chat.text { return .Some((move key, .Conversation)) }
+            let key = bot_key(d.machine, b)
+            if d.machine == machine && std.text.lower(b.session_id) == chat.text {
+                return .Some((move key, .Conversation))
+            }
             let home = s.homes.lookup(key) ?? continue
             for a in home.agents {
-                if std.text.lower(a.session) == chat.text { return .Some((move key, .Agent(a.session.clone()))) }
+                if a.machine(d.machine) == machine && std.text.lower(a.session) == chat.text {
+                    return .Some((move key, .Agent(a.session.clone())))
+                }
             }
         }
     }

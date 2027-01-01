@@ -29,6 +29,7 @@ pub fn last_seen(folder: str, servers: Vec<Server>) -> client.workspaces.Snapsho
         }
         out.machines.push(move machine)
     }
+    out.link_agents()
     out
 }
 /// Empty without a file.

@@ -33,7 +33,10 @@ fn hosted(
         if chat.is_archived ?? false { continue }
         let parent = match parent_of(chat, client.workspaces.MachineId { text: chat.server_id.clone() }) {
             .Root => continue
-            .Created { chat: id, .. } | .Fork { chat: id, .. } => id.text.clone()
+            .Created { chat: id, machine } | .Fork { chat: id, machine } => {
+                if machine.text != chat.server_id { continue }
+                id.text.clone()
+            }
         }
         let _ = parents.insert(chat.id.clone(), parent)
     }

@@ -9,8 +9,8 @@ enum ChildArchive {
 
 priv fn State.can_archive_child(s: State, child: client.conversation.Child) -> bool {
     if s.known.sessions.any({ bot =>
-        bot.machine == child.machine
-            && (bot.id == child.chat.text || bot.agents.any({ a => a.session == child.chat.text }))
+        bot.machine == child.machine && bot.id == child.chat.text
+            || bot.agents.any({ a => a.machine(bot.machine) == child.machine && a.session == child.chat.text })
     }) { return false }
     return s.known.workspaces.any({ w =>
         w.machine == child.machine && w.tabs.any({ t =>
@@ -89,4 +89,17 @@ test "archiving a child verifies the machine and rolls back only its own failed 
     event.id = request
     assert state.archive_answer(event, mut cmds)
     assert state.history.child_archive is .Idle
+}
+
+/// The bot directory can move even while its agent stays on the machine of the notification.
+fn State.bot_owner(s: State, target: client.notifications.Target) -> Option<client.workspaces.MachineId> {
+    for b in s.known.sessions {
+        if b.machine == target.machine && std.text.lower(b.id) == target.chat.text { return .Some(b.machine.clone()) }
+        if b.agents.any({ a =>
+            a.machine(b.machine) == target.machine && std.text.lower(a.session) == target.chat.text
+        }) {
+            return .Some(b.machine.clone())
+        }
+    }
+    .None
 }
