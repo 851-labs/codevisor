@@ -90,6 +90,20 @@ impl std.Json for ChannelCloseReason {
     fn absent() -> Self fails { std.json.Bad } { missing("ChannelCloseReason")? }
 }
 
+@derive(Eq, Show) pub enum CloudMachinePresenceReleaseChannel { Stable, Alpha, Unrecognized(str) }
+pub fn CloudMachinePresenceReleaseChannel.text(x: CloudMachinePresenceReleaseChannel) -> str {
+    match x { .Stable => "stable", .Alpha => "alpha", .Unrecognized(text) => text.clone() }
+}
+pub fn CloudMachinePresenceReleaseChannel.from_text(text: str) -> CloudMachinePresenceReleaseChannel {
+    match text { "stable" => .Stable, "alpha" => .Alpha, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for CloudMachinePresenceReleaseChannel {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<CloudMachinePresenceReleaseChannel>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { CloudMachinePresenceReleaseChannel.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("CloudMachinePresenceReleaseChannel")? }
+}
+
 @derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CloudTunnelInfo {
     pub endpoint_id: str
     @std.Json(omit_empty: true) pub relay_url: Option<str> = .None
@@ -107,6 +121,7 @@ impl std.Json for ChannelCloseReason {
     @std.Json(omit_empty: true) pub icon: Option<str> = .None
     @std.Json(omit_empty: true) pub os: Option<str> = .None
     @std.Json(omit_empty: true) pub app_version: Option<str> = .None
+    @std.Json(omit_empty: true) pub release_channel: Option<CloudMachinePresenceReleaseChannel> = .None
     pub public_key: str
     @std.Json(omit_empty: true) pub server_id: Option<str> = .None
     @std.Json(omit_empty: true) pub machine_peers: Option<bool> = .None

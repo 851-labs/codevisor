@@ -236,6 +236,13 @@ Tart and Apple containers over its realtime connection.
   sandboxes, renews providers with time limits and recovers interrupted setup.
   It reads each record when its turn comes and writes it only if nobody else has
   changed it since, so it can't undo a pause that happens while it checks.
+- **The release channel** of a new sandbox is the one the request names, then that
+  of the machine that starts it, then the account's `updateChannel` setting. When
+  nobody set one, a sandbox is Alpha if every machine of the account that reports a
+  channel runs Alpha.
+- **The clone** runs detached on the sandbox, and Cloud looks at it every two
+  seconds. So it may outlast a provider's command limit, also on an older server
+  that answers only when its clone ends.
 - **Pausing** on Daytona, Modal and Vercel ends every process on the sandbox. Cloud
   first asks its server to pause the chats, as an update does, so their turns
   continue after the wake. E2B and InstaBox keep the processes, and a turn goes on

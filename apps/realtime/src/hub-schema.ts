@@ -115,7 +115,8 @@ export const HUB_MIGRATIONS: readonly string[] = [
      subject TEXT PRIMARY KEY,
      revoked_at INTEGER NOT NULL
    )`,
-  `ALTER TABLE machines ADD COLUMN connected_agents INTEGER NOT NULL DEFAULT 0`
+  `ALTER TABLE machines ADD COLUMN connected_agents INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE machines ADD COLUMN release_channel TEXT`
 ]
 
 export interface MachineRow extends Record<string, SqlStorageValue> {
@@ -123,6 +124,7 @@ export interface MachineRow extends Record<string, SqlStorageValue> {
   name: string
   os: string | null
   app_version: string | null
+  release_channel: string | null
   public_key: string
   last_seen_at: string
   active_generation: number
@@ -169,6 +171,7 @@ export const machinePresence = (row: MachineRow, online: boolean): CloudMachineP
     ...(icon == null ? {} : { icon }),
     ...(row.os !== null ? { os: row.os } : {}),
     ...(row.app_version !== null ? { appVersion: row.app_version } : {}),
+    ...releaseChannel(row),
     publicKey: row.public_key,
     ...(row.server_id === null || row.server_id === undefined ? {} : { serverId: row.server_id }),
     ...(row.peer_aware === 1 ? { machinePeers: true } : {}),
@@ -182,6 +185,11 @@ export const machinePresence = (row: MachineRow, online: boolean): CloudMachineP
     lastSeenAt: row.last_seen_at
   }
 }
+
+const releaseChannel = ({
+  release_channel: channel
+}: MachineRow): Pick<CloudMachinePresence, "releaseChannel"> =>
+  channel === "stable" || channel === "alpha" ? { releaseChannel: channel } : {}
 
 const ephemeralOrigin = (row: MachineRow): Pick<CloudMachinePresence, "ephemeral"> =>
   row.ephemeral_provider == null || row.added_by_device_id == null
