@@ -9,7 +9,6 @@ enum State {
 
 struct Bridge {
     state: State,
-    reply: Vec<u8>,
     endpoint: NetEndpoint,
     rt: Runtime,
 }
@@ -25,7 +24,6 @@ impl Bridge {
             rt,
             endpoint,
             state: State::Ready,
-            reply: vec![],
         })
     }
     fn call(&mut self, operation: u64, bytes: &[u8]) -> Result<Vec<u8>> {
@@ -104,6 +102,24 @@ impl Bridge {
     }
 }
 
+enum Channel {
+    Screen(Box<Bridge>),
+    Voice(Box<voice::Peer>),
+}
+struct Worker {
+    channel: Channel,
+    reply: Vec<u8>,
+}
+
+impl Worker {
+    fn call(&mut self, operation: u64, input: &[u8]) -> Result<Vec<u8>> {
+        match &mut self.channel {
+            Channel::Screen(screen) => screen.call(operation, input),
+            Channel::Voice(peer) => peer.call(operation, input),
+        }
+    }
+}
+
 // One caller per worker. No borrowed data survives the call. A reply is
 // consumed by a separate copy call so the worker allocates exactly once.
 #[unsafe(no_mangle)]
@@ -116,19 +132,28 @@ unsafe extern "C" fn cv_media_v1(
     len: usize,
 ) -> u64 {
     std::panic::catch_unwind(|| {
-        if op == 0 {
-            return Bridge::new().map_or(0, |b| Box::into_raw(Box::new(b)) as u64);
+        if op == 0 || op == 100 {
+            let channel = if op == 0 {
+                Bridge::new().map(|s| Channel::Screen(Box::new(s)))
+            } else {
+                voice::Peer::open().map(|s| Channel::Voice(Box::new(s)))
+            };
+            return channel.map_or(0, |channel| {
+                Box::into_raw(Box::new(Worker { channel, reply: vec![] })) as u64
+            });
         }
         if handle == 0 {
             return 0;
         }
         if op == 99 {
-            let mut b = unsafe { Box::from_raw(handle as *mut Bridge) };
-            b.state = State::Ready;
-            b.rt.block_on(b.endpoint.close());
+            let mut b = unsafe { Box::from_raw(handle as *mut Worker) };
+            if let Channel::Screen(screen) = &mut b.channel {
+                screen.state = State::Ready;
+                screen.rt.block_on(screen.endpoint.close());
+            }
             return 1;
         }
-        let b = unsafe { &mut *(handle as *mut Bridge) };
+        let b = unsafe { &mut *(handle as *mut Worker) };
         if op == 98 {
             if len != b.reply.len() || len == 0 || out.is_null() {
                 return 0;

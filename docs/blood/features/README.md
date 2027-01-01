@@ -40,7 +40,7 @@ The last column names the agent that builds an area in the new client. Ask the l
 | [Plugin catalog, accounts, MCP and events](plugins.md)            | XL   | Machines, sync, account, permissions                  | client-plugins                                       |
 | [Skills library and remote import](skills.md)                     | M    | Machines, sync, composer                              | client-plugins                                       |
 | [Attention, notifications and sounds](notifications.md)           | M    | Sessions, sidebar, settings, menu bar                 | client-welcome                                       |
-| [Voice previews and bot calls](voice.md)                          | M    | Bots, machines, settings, audio permissions           | page: client-settings, calls: free                   |
+| [Voice previews and bot calls](voice.md)                          | M    | Bots, machines, settings, audio permissions           | page: client-settings, calls: client-bots            |
 | [Command palette, menus and keyboard navigation](commands.md)     | M    | Sidebar, layout, focused surfaces                     | client-keyboard                                      |
 | [Menu bar, Dock and app lifetime](menu-bar.md)                    | S    | Launch, settings, notifications, updates              | app-life                                             |
 | [Updates, restart and release handoff](updates.md)                | L    | Launch, machines, sessions, harnesses, sandboxes      | updater, page: client-settings                       |
