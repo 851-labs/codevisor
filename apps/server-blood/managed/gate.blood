@@ -2,11 +2,11 @@ namespace server.managed
 
 pub linear struct Gate { priv state: std.sync.Shared<std.sync.Mutex<Doors>> }
 
-priv struct Doors { startup: Startup, unsettled: u64, running: u64, deferred: Option<Vec<server.values.Value>> }
+priv struct Doors { startup: Startup, unsettled: u64, admission: Admission }
 
 priv const GATE_LOOK_MS: i64 = 20
 
-pub fn Gate.new() -> Gate { Gate { state: std.sync.Shared.new_mutex(Doors { startup: .Connecting, unsettled: 0, running: 0, deferred: .None }) } }
+pub fn Gate.new() -> Gate { Gate { state: std.sync.Shared.new_mutex(Doors { startup: .Connecting, unsettled: 0, admission: .Open { running: 0 } }) } }
 
 pub fn Gate.share(gate: Gate) -> Gate { Gate { state: gate.state.share() } }
 
@@ -37,31 +37,14 @@ pub fn Gate.count_settled(gate: Gate) { gate.state.with_mutex({ mut doors => doo
 
 pub fn Gate.is_settled(gate: Gate) -> bool { gate.state.with_mutex({ mut doors => doors.unsettled == 0 }) }
 
-pub fn Gate.enter(gate: Gate, item: server.values.Value) -> bool {
-    gate.state.with_mutex({ mut doors =>
-        if doors.deferred is .Some(waiting) {
-            let kept = waiting.clone()
-            kept.push(item.clone())
-            doors.deferred = .Some(kept)
-            return false
-        }
-        doors.running += 1
-        true
-    })
-}
+pub fn Gate.enter(gate: Gate, item: server.values.Value) -> bool { gate.state.with_mutex({ mut doors => doors.admission.enter(item) }) }
 
-pub fn Gate.leave(gate: Gate) { gate.state.with_mutex({ mut doors => doors.running = doors.running.saturating_sub(1) }) }
+pub fn Gate.leave(gate: Gate) { gate.state.with_mutex({ mut doors => doors.admission.leave() }) }
 
-pub fn Gate.hold_back(gate: Gate) { gate.state.with_mutex({ mut doors => doors.deferred = .Some([]) }) }
+pub fn Gate.hold_back(gate: Gate) { gate.state.with_mutex({ mut doors => doors.admission.hold() }) }
 
-pub fn Gate.is_quiet(gate: Gate) -> bool { gate.state.with_mutex({ mut doors => doors.running == 0 }) }
+pub fn Gate.is_quiet(gate: Gate) -> bool { gate.state.with_mutex({ mut doors => doors.admission.running() == 0 }) }
 
-pub fn Gate.let_in(gate: Gate) -> Vec<server.values.Value> {
-    gate.state.with_mutex({ mut doors =>
-        let waiting = doors.deferred.clone() ?? []
-        doors.deferred = .None
-        waiting
-    })
-}
+pub fn Gate.let_in(gate: Gate) -> Vec<server.values.Value> { gate.state.with_mutex({ mut doors => doors.admission.resume() }) }
 
 priv fn Gate.is_open(gate: Gate) -> bool { gate.state.with_mutex({ mut doors => doors.startup.ready() }) }

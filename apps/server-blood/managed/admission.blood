@@ -1,0 +1,63 @@
+namespace server.managed
+
+enum Admission {
+    Open { running: u64 },
+    Holding { running: u64, waiting: Vec<server.values.Value> },
+}
+
+fn Admission.running(state: Admission) -> u64 {
+    match state {
+        .Open { running } | .Holding { running, .. } => running,
+    }
+}
+
+fn Admission.enter(mut state: Admission, item: server.values.Value) -> bool {
+    match move std.mem.replace(mut state, Admission.Open { running: 0 }) {
+        .Open { running } => {
+            state = .Open { running: running + 1 }
+            true
+        },
+        .Holding { running, waiting } => {
+            let queue = move waiting
+            queue.push(item.clone())
+            state = .Holding { running, waiting: move queue }
+            false
+        },
+    }
+}
+
+fn Admission.leave(mut state: Admission) {
+    state = match move std.mem.replace(mut state, Admission.Open { running: 0 }) {
+        .Open { running } => .Open { running: running.saturating_sub(1) },
+        .Holding { running, waiting } => .Holding { running: running.saturating_sub(1), waiting: move waiting },
+    }
+}
+
+fn Admission.hold(mut state: Admission) {
+    if state is .Open { running } { state = .Holding { running, waiting: [] } }
+}
+
+fn Admission.resume(mut state: Admission) -> Vec<server.values.Value> {
+    let running = state.running()
+    match move std.mem.replace(mut state, Admission.Open { running }) {
+        .Open { .. } => [],
+        .Holding { waiting, .. } => move waiting,
+    }
+}
+
+test "an update waits only for admitted commands and a failed pause returns the queue once" {
+    let gate: Admission = .Open { running: 0 }
+    assert gate.enter(server.values.object())
+    gate.hold()
+    assert !gate.enter(server.values.text("first"))
+    assert gate.running() == 1
+    gate.leave()
+    assert !gate.enter(server.values.text("second"))
+    assert gate.running() == 0
+    let returned = gate.resume()
+    assert returned.len() == 2
+    assert returned[0].as_text() == .Some("first")
+    assert returned[1].as_text() == .Some("second")
+    assert gate.resume().len() == 0
+    assert gate.enter(server.values.object())
+}
