@@ -1,0 +1,63 @@
+namespace client.composer
+
+/// Swift shares favorites across machines, keyed by harness as well as model.
+@derive(Eq, std.Json) struct FavoriteModel {
+    @std.Json(rename: "harnessID") harness: str
+    @std.Json(rename: "modelValue") model: str
+}
+fn favorite_id(harness: str, model: str) -> str {
+    std.json.encode(FavoriteModel { harness: harness.clone(), model: model.clone() })
+}
+
+pub fn toggle_model(saved: str, key: str) -> Option<str> {
+    let pick = std.json.decode<FavoriteModel>(key) ?? return .None
+    let list = std.json.decode<Vec<FavoriteModel>>(saved) ?? return .None
+    if list.contains(pick) { list.retain { item => item != pick } }
+    else { list.push(move pick) }
+    .Some(std.json.encode(list))
+}
+
+/// Rebuild from the catalog to recover the original grouping after unpinning.
+/// The query, keyboard selection and the message field remain mounted.
+pub fn State.favorite_models(mut s: State, saved: str) {
+    if !(s.search is .Open { option: .Config("model"), .. }) { return }
+    let models = match s.picker {
+        .Ready(h) | .Refused(h, _) => choice_list(h, .Config("model"))
+        .Draft(d) => {
+            let .Ready { all, selected } = d.catalog else { return }
+            draft_models(all, selected)
+        }
+        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_) | .Pending(_, _)
+        | .Saving(_, _, _) => return
+    }
+    let .Some((_, menu)) = move models else { return }
+    // Keep the original grouping and leave an unfamiliar preference untouched.
+    let list = std.json.decode<Vec<FavoriteModel>>(saved) ?? return
+    let rows = std.mem.replace(mut menu.options, [])
+    for model in list {
+        let key = std.json.encode(model)
+        for row in mut rows {
+            if row.favorite is .Available(id) && id == key {
+                row.favorite = .Pinned(key.clone())
+                row.detail = row.section.clone()
+                row.section = "Favorites"
+                menu.options.push(row.clone())
+                break
+            }
+        }
+    }
+    for row in move rows { if !(row.favorite is .Pinned(_)) { menu.options.push(move row) } }
+    let .Open { option, prompt, panel, field, .. } = std.mem.replace(mut s.search, .Closed) else { return }
+    s.search = .Open { option, prompt, menu: move menu, panel, field }
+}
+fn favorite_menu(menu: kit.ComboMenu, key: str, mut c: ui.Cmds<Msg>) {
+    for row in menu.options {
+        let .Available(id) | .Pinned(id) = row.favorite else { continue }
+        if id != key { continue }
+        let m = ui.Menu.new<Msg>()
+        let label = if row.favorite is .Pinned(_) { "Remove from Favorites" } else { "Add to Favorites" }
+        m.item(label, .Search(.Panel(.Favorite(id.clone()))))
+        c.context_menu(move m)
+        return
+    }
+}

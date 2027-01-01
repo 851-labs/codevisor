@@ -14,7 +14,7 @@ fn draft_models(all: Vec<client.models.Harness>, selected: u64) -> Option<(str, 
                 if h.id == all[selected].id && item.value == opt.current { menu.selected = id.clone() }
                 let section = if item.group.is_empty() { h.title.clone() } else { "${h.title} · ${item.group}" }
                 menu.options.push(kit.ComboOption {
-                    id, title: item.title.clone(), section
+                    id, title: item.title.clone(), section, favorite: .Available(favorite_id(h.id, item.value))
                     keywords: "${h.title} ${h.id} ${item.group} ${item.value}"
                 })
             }

@@ -61,7 +61,6 @@ Return sent the four files to a scratch chat. During a streaming reply I replace
 - [ ] (M) Switch harnesses and accounts with a live server. Check effort per model, mode, a rejected pick and retry after an account goes away. Keep the confirmed choices in the first chat.
 - [ ] (M) Remember my New Chat defaults on each machine, including Swift’s saved choices. Opening a draft must leave my defaults and any newer settings intact. This waits for client-settings.
 - [ ] (S) Search across several installed harnesses and parameters by keyboard, pick Default and get back to my text. Check loading, unavailable, no models and a required choice.
-- [ ] (M) Pin favorite models, keep my existing favorites and find them after relaunch. This waits for client-settings.
 - [ ] (M) Tell me when my model disappears and let me dismiss the notice. Refresh after an account, installation or session change without replacing a choice I just made.
 - [ ] (S) Open Manage Harnesses or the right Sign In page and see newly available models when I return. This waits for client-settings.
 - [ ] (M) Follow context during an answer and see account limits without reopening the chat. The ring refreshes after each answer.

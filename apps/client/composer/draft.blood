@@ -198,7 +198,7 @@ fn State.remembered_selection(s: State) -> Option<SavedSelection> {
     let .Draft(d) = s.picker else { return s.restored.clone() }
     let choice = match d.catalog {
         .Recheck(previous) | .Loading(_, previous) | .Failed(_, previous) => previous.clone()
-        _ => s.selection()
+        .Empty | .Ready { .. } => s.selection()
     }
     let .Some(value) = move choice else { return .None }
     .Some(SavedSelection { machine: d.target.machine.text.clone(), choice: move value })

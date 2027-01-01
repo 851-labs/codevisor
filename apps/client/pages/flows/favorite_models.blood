@@ -1,0 +1,20 @@
+namespace client.pages
+
+/// On opening a model list or changing favorites, update any open lists in other splits too.
+pub fn State.favorite_models(mut s: State, saved: str) {
+    for tab in mut s.tabs {
+        for leaf in mut tab.leaves {
+            if leaf.content is .Chat(_) {
+                let old = std.mem.replace(mut leaf.content, .Placeholder(.Empty))
+                let .Chat(chat) = move old else { continue }
+                chat.favorite_models(saved)
+                leaf.content = .Chat(move chat)
+            } else if leaf.content is .Side(_) {
+                let old = std.mem.replace(mut leaf.content, .Placeholder(.Empty))
+                let .Side(side) = move old else { continue }
+                side.draft.favorite_models(saved)
+                leaf.content = .Side(move side)
+            }
+        }
+    }
+}

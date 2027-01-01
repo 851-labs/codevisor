@@ -1,0 +1,28 @@
+namespace client.window
+
+enum ModelAction { Ignore, Open, Toggle(str) }
+
+fn Msg.model_action(m: Msg) -> ModelAction {
+    let .Draft(.Compose(.Search(action)))
+        | .Page(_, .Content { msg: .Side(.Compose(.Search(action))), .. })
+        | .Page(_, .Content { msg: .Chat(.Composer(.Search(action))), .. }) = m else { return .Ignore }
+    if action is .Open(.Config("model")) { return .Open }
+    if action is .Panel(.Favorite(key)) { return .Toggle(key.clone()) }
+    .Ignore
+}
+fn State.model_action(mut s: State, action: ModelAction) {
+    match action {
+        .Ignore => {}
+        .Open => s.show_favorites()
+        .Toggle(key) => {
+            let saved = s.chosen.preferences.text(.FavoriteModels)
+            let json = client.composer.toggle_model(saved, key) ?? return
+            s.choose(.FavoriteModels, .Text(move json))
+        }
+    }
+}
+fn State.show_favorites(mut s: State) {
+    let saved = s.chosen.preferences.text(.FavoriteModels)
+    s.draft.favorite_models(saved)
+    for page in mut s.pages { page.favorite_models(saved) }
+}

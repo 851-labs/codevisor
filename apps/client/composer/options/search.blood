@@ -6,13 +6,14 @@ enum Search {
 }
 pub enum SearchMsg { Open(client.models.OptionId), Focus(ui.Id), Panel(kit.ComboPanelMsg), Close }
 
-priv fn choice_list(h: client.models.Harness, option: client.models.OptionId) -> Option<(str, kit.ComboMenu)> {
+fn choice_list(h: client.models.Harness, option: client.models.OptionId) -> Option<(str, kit.ComboMenu)> {
     for opt in h.options {
         if opt.id != option || opt.choices.is_empty() { continue }
         let menu = kit.ComboMenu { options: [], selected: opt.current.clone() }
         for item in opt.choices {
             menu.options.push(kit.ComboOption {
                 id: item.value.clone(), title: item.title.clone(), section: item.group.clone()
+                favorite: if option is .Config("model") { .Available(favorite_id(h.id, item.value)) } else { .Unsupported }
                 keywords: "${item.group} ${item.value}"
             })
         }
@@ -51,6 +52,7 @@ fn State.search_options(mut s: State, move m: SearchMsg, mut c: ui.Cmds<Msg>) {
         }
         .Close | .Panel(.Escape) | .Open(_) => {}
         .Panel(event) => {
+            if event is .FavoriteMenu(id) { favorite_menu(menu, id, mut c) }
             let choice = panel.on(move event, menu, mut c)
             let .Some(pick) = move choice else {
                 s.search = .Open { option, prompt, menu, panel, field }
