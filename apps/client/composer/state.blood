@@ -143,10 +143,12 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
             s.find_suggestions()
             if out is .Submit { return s.submit(availability) }
         }
-        .QueuePressed => if availability.is_working() && s.editor.focused && s.purpose is .Message {
-            if move s.submit(availability) is .Some(.Submit(words, files)) {
-                return .Some(.Queue(move words, move files))
+        // Without a turn to wait for it is sent as with Return.
+        .QueuePressed => return match move s.submit(availability) {
+            .Some(.Submit(words, files)) if s.purpose is .Message && availability.is_working() => {
+                .Some(.Queue(move words, move files))
             }
+            out => move out
         }
         .SendPressed => return s.submit(availability)
         .StopPressed => if s.purpose is .Message && availability == .Running && !s.composing() { return .Some(.Stop) }

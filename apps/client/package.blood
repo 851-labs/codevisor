@@ -37,7 +37,8 @@ Package {
         Dep { name: "client.desktops" }
         Dep { name: "client.desktops.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.desktop", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
-        Dep { name: "client.find", allow_ffi: true }, Dep { name: "client.find.live", caps: [.Clock, .Net, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "client.find", allow_ffi: true }
+        Dep { name: "client.find.live", caps: [.Clock, .Fs, .Net, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "client.notifications" }, Dep { name: "client.notifications.live", allow_ffi: true }
         Dep { name: "client.projects.storage", caps: [.Clock, .Fs], allow_ffi: true }
         Dep { name: "client.projects" }, Dep { name: "client.projects.live", caps: [.Clock, .Fs, .Random, .Scheduler] }
@@ -64,7 +65,7 @@ Package {
         Dep { name: "client.pane_sync.live", caps: [.Clock, .Random, .Scheduler] }
         Dep { name: "client.sidebar_server", caps: [.Clock, .Random, .Scheduler] }
         Dep { name: "client.bot_server", caps: [.Clock, .Random, .Scheduler] }
-        Dep { name: "client.chats.live", caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "client.chats.live", caps: [.Clock, .Fs, .Net, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "client.checkout", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
         Dep { name: "client.console", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.computer.live", caps: [.Clock, .Net, .Random, .Scheduler], allow_ffi: true }

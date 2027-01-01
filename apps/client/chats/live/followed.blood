@@ -8,8 +8,11 @@ struct Hub {
     /// The one that was opened last is last.
     followed: Vec<Followed> = []
     last_number: u64 = 0
-    /// The last flush that was asked for, and is done once nothing is left to send.
+    /// The last flush that was asked for, and is done once the program can end.
     flush_id: u64 = 0
+    /// What the file says, of all chats.
+    saved: Vec<Unsent> = []
+    saving: Saving = .Idle
 }
 // Independent: a prompt can be on its way before the server has said what is in its chat.
 struct Followed {
@@ -48,7 +51,8 @@ fn Hub.open(
         return .None
     }
     h.last_number += 1
-    h.followed.push(Followed { number: h.last_number, machine: machine.clone(), chat: chat.clone() })
+    let outgoing = [u.outgoing() for u in h.saved if u.chat == chat.text]
+    h.followed.push(Followed { number: h.last_number, machine: machine.clone(), chat: chat.clone(), outgoing })
     .Some(h.last_number)
 }
 /// Takes one away when there are too many: the one opened longest ago that has nothing left to send.
@@ -60,7 +64,6 @@ fn Hub.index_of_chat(h: Hub, chat: client.workspaces.ChatId) -> Option<u64> {
     h.followed.find_index({ f => f.chat == chat })
 }
 fn Hub.index_of(h: Hub, number: u64) -> Option<u64> { h.followed.find_index({ f => f.number == number }) }
-fn Hub.has_unsent(h: Hub) -> bool { h.followed.any({ f => f.has_unsent() }) }
 
 test "one chat more than can be followed ends the oldest, but never one that still sends" {
     let h = Hub {}

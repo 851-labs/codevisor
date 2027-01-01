@@ -5,7 +5,7 @@ priv fn in_queue(id: str, text: str) -> str {
     "{\"id\":\"$id\",\"sessionId\":\"c\",\"text\":\"$text\",\"createdAt\":\"\",\"updatedAt\":\"\"}"
 }
 /// Takes events in until the chat is as wanted, or for five seconds. Gives whether it is.
-priv fn wait_for(
+fn wait_for(
     mut c: client.chats.Chat, is_there: client.chats.Chat -> bool
 ) -> bool needs { client.chats.Chats, std.sys.Clock } {
     let deadline = worker.now_ms() + 5000
@@ -17,7 +17,7 @@ priv fn wait_for(
     false
 }
 @tag("live") test "the queue changes at once and ends as the machine says, and a turn is stopped once it is over" {
-    provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport } {
+    provide { std.sys.Host, sqlite.Native, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport } {
         let listener = http_client.testing.listen()?
         defer std.sys.Net.close_quiet(move listener)
         let (one, two) = (in_queue("a", "One"), in_queue("b", "Two"))
@@ -42,7 +42,7 @@ priv fn wait_for(
         provide { LiveChats(client_end), OneMachine(http_client.testing.url(listener)) } {
             scope {
                 let serving = fork { http_client.testing.serve(listener, script) }
-                let work = fork { run_worker(worker_end) }
+                let work = fork { run_worker(worker_end, "") }
                 client.chats.Chats.open(client.workspaces.MachineId { text: "m" }, chat)
                 let first = read_until(mut shown, mut failed, "t: Hel (Writing) | [One Queued] | [Two Queued]")
                 client.chats.Chats.change_queue(chat, .Order(["b", "a"]))

@@ -16,7 +16,7 @@ namespace client.chats.live
     Refused { reason: str }
 }
 fn OutgoingStage.is_unsent(s: OutgoingStage) -> bool { s is .Unsent | .Delayed }
-@derive(Eq) struct Outgoing { prompt: client.chats.Prompt, stage: OutgoingStage }
+@derive(Eq) struct Outgoing { prompt: client.chats.Prompt, stage: OutgoingStage, sent_at_ms: i64 = 0 }
 
 fn words_of(all: Vec<Outgoing>) -> Vec<client.chats.WaitingPrompt> {
     [client.chats.WaitingPrompt { prompt: o.prompt.clone(), stage: match o.stage {

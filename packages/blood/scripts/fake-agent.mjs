@@ -38,12 +38,12 @@ const streamed = (id, phase, text) => [
   completedItem({ type: "agentMessage", id, phase, text })
 ]
 const command = { type: "commandExecution", id: "$turn-search", command: "rg withTone src" }
-const turn = [
+const turnWithCommand = (commandMs) => [
   startedItem({ type: "reasoning", id: "$turn-thought" }),
   { wait: 700 },
   ...streamed("$turn-first", "commentary", firstWords),
   startedItem(command),
-  { wait: 1500 },
+  { wait: commandMs },
   completedItem({ ...command, status: "completed", exitCode: 0, aggregatedOutput: "src/tones.ts" }),
   ...streamed("$turn-last", "final_answer", answer),
   done()
@@ -52,7 +52,7 @@ const account = { type: "chatgpt", email: "someone@example.com", planType: "plus
 const script = {
   uniqueIds: true,
   models,
-  turns: { "": turn },
+  turns: { "": turnWithCommand(1500), "Take your time": turnWithCommand(30_000) },
   title: [],
   responses: {
     "account/read": { result: { account, requiresOpenaiAuth: true } },

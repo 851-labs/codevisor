@@ -1,0 +1,146 @@
+/// What a person sent and its machine doesn't have yet is in client.sqlite too, so it survives quitting. Each message
+/// has a key of its own.
+namespace client.chats.live
+
+priv const PREFIX: str = "unsent-message."
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") struct Unsent {
+    machine: str
+    chat: str
+    id: str
+    text: str
+    attachments: Vec<client.chats.Attachment> = []
+    waits_for_turn: bool = false
+    sent_at_ms: i64 = 0
+    /// Why the machine doesn't take it. Then the person decides what becomes of it.
+    refused: Option<str> = .None
+}
+/// Whether the file says what it should.
+enum Saving {
+    Idle
+    /// A task writes. It looks again afterwards, so nobody else has to.
+    Busy
+    /// The next change tries again.
+    Failed(str)
+}
+
+fn Followed.unsent(f: Followed) -> Vec<Unsent> {
+    let all: Vec<Unsent> = []
+    for o in f.outgoing {
+        let refused: Option<str> = match o.stage {
+            .Unsent | .Delayed => .None
+            .Refused { reason } => .Some(reason.clone())
+            .Accepted | .AwaitingStep | .Queued | .LeftQueue => continue
+        }
+        all.push(Unsent {
+            machine: f.machine.text.clone(), chat: f.chat.text.clone(), id: o.prompt.id.clone()
+            text: o.prompt.text.clone(), attachments: o.prompt.attachments.clone()
+            waits_for_turn: o.prompt.delivery == .Queue, sent_at_ms: o.sent_at_ms, refused
+        })
+    }
+    all
+}
+fn Unsent.outgoing(u: Unsent) -> Outgoing {
+    let prompt = client.chats.Prompt {
+        id: u.id.clone(), text: u.text.clone(), attachments: u.attachments.clone()
+        delivery: if u.waits_for_turn { .Queue } else { .Automatic }
+    }
+    let stage: OutgoingStage = if u.refused is .Some(reason) { .Refused { reason: reason.clone() } } else { .Unsent }
+    Outgoing { prompt, stage, sent_at_ms: u.sent_at_ms }
+}
+/// Begins with what was left at the last end, oldest first.
+fn Hub.read(folder: str) -> Hub needs { sqlite.Native, std.sys.Fs } {
+    match move (try read_unsent(folder)) {
+        .Ok(saved) => Hub { saved: move saved }
+        .Err(why) => Hub { saving: .Failed(why.reason) }
+    }
+}
+/// Opens the chats that have something to send. One that only has a refused message can wait until somebody looks.
+fn Hub.chats_to_resume(h: Hub) -> Vec<Job> {
+    let all: Vec<Job> = []
+    for u in h.saved {
+        let chat = client.workspaces.ChatId { text: u.chat.clone() }
+        if u.refused is .Some(_) || all.any({ j => j is .Open { chat: other, .. } && other == chat }) { continue }
+        all.push(.Open { machine: client.workspaces.MachineId { text: u.machine.clone() }, chat })
+    }
+    all
+}
+/// What should be in the file. Of a chat that nobody follows, what is there.
+fn Hub.unsent(h: Hub) -> Vec<Unsent> {
+    let all = [u.clone() for u in h.saved if !h.followed.any({ f => f.chat.text == u.chat })]
+    for f in h.followed { all.append_move(f.unsent()) }
+    all
+}
+/// Whether the program can end without losing anything. What a machine that is away doesn't have yet is saved.
+fn Hub.can_end(h: Hub) -> bool {
+    let is_saved = match h.saving { .Idle => h.unsent() == h.saved, .Busy => false, .Failed(_) => true }
+    let has_failed = h.saving is .Failed(_)
+    is_saved && !h.followed.any({ f => !f.changes.is_empty() || f.outgoing.any({ o =>
+        o.stage is .Unsent || o.stage is .Delayed && has_failed
+    }) })
+}
+/// Tells the app's side that it can end, once it can.
+fn report_flush(l: worker.SharedState<Hub, client.chats.ChatEvent>) {
+    if l.state.flush_id > 0 && l.state.can_end() { l.mark_flushed(l.state.flush_id) }
+}
+
+/// Makes the file say what isn't sent now. While another task does that, it is left to that one.
+fn save_unsent(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, folder: str
+) needs { worker.Wake, sqlite.Native, std.sys.Fs } {
+    loop {
+        let (before, now) = worker.shared_lock(state).with({ mut l => begin_saving(mut l) }) ?? return
+        let outcome = try write(folder, changes_between(before, now))
+        let is_done = outcome is .Ok(_)
+        worker.shared_lock(state).with { mut l =>
+            l.state.saving = match outcome { .Ok(_) => .Idle, .Err(why) => .Failed(why.reason.clone()) }
+            if is_done { l.state.saved = now.clone() } else { report_flush(l) }
+        }
+        if !is_done { return }
+    }
+}
+priv fn begin_saving(
+    mut l: worker.SharedState<Hub, client.chats.ChatEvent>
+) -> Option<(Vec<Unsent>, Vec<Unsent>)> {
+    if l.state.saving is .Busy { return .None }
+    let now = l.state.unsent()
+    if now == l.state.saved {
+        l.state.saving = .Idle
+        report_flush(l)
+        return .None
+    }
+    l.state.saving = .Busy
+    .Some((l.state.saved.clone(), now))
+}
+fn changes_between(before: Vec<Unsent>, now: Vec<Unsent>) -> Vec<client.storage.Change> {
+    let all: Vec<client.storage.Change> = []
+    for u in before {
+        if !now.any({ n => n.id == u.id }) { all.push(.Remove { table: .Values, key: "$PREFIX${u.id}" }) }
+    }
+    for u in now {
+        if !before.contains(u) {
+            all.push(.Put { table: .Values, key: "$PREFIX${u.id}", json: std.json.encode(u) })
+        }
+    }
+    all
+}
+/// Without a folder there is nowhere to keep it, as in tests.
+priv fn write(folder: str, changes: Vec<client.storage.Change>) needs {
+    sqlite.Native, std.sys.Fs
+} fails { client.storage.Problem } {
+    if folder.is_empty() || changes.is_empty() { return }
+    let file = client.storage.Database.open(folder)?
+    let outcome = try file.apply(changes.view_of())
+    client.storage.Database.close(move file)
+    outcome?
+}
+/// One that this version can't read stays where it is.
+fn read_unsent(folder: str) -> Vec<Unsent> needs { sqlite.Native, std.sys.Fs } fails { client.storage.Problem } {
+    if folder.is_empty() { return [] }
+    let .Some(file) = move client.storage.Database.open_existing(folder)? else { return [] }
+    let rows = try file.values_from(.Values, PREFIX)
+    client.storage.Database.close(move file)
+    let all: Vec<Unsent> = []
+    for (_, json) in rows? { if move (try std.json.decode<Unsent>(json)) is .Ok(u) { all.push(move u) } }
+    all.sort_by { a, b => a.sent_at_ms.cmp(b.sent_at_ms) }
+    all
+}

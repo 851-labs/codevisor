@@ -29,7 +29,7 @@ priv fn read_until(
     line(c)
 }
 @tag("live") test "an answer and a prompt get through lost connections, each once" {
-    provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport } {
+    provide { std.sys.Host, sqlite.Native, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport } {
         let listener = http_client.testing.listen()?
         defer std.sys.Net.close_quiet(move listener)
         let socket = "/v1/sessions/c/events/socket?since="
@@ -52,7 +52,7 @@ priv fn read_until(
         provide { LiveChats(client_end), OneMachine(http_client.testing.url(listener)) } {
             scope {
                 let serving = fork { http_client.testing.serve(listener, script) }
-                let work = fork { run_worker(worker_end) }
+                let work = fork { run_worker(worker_end, "") }
                 client.chats.Chats.open(machine, chat)
                 let first = read_until(mut shown, mut failed, "One? | t: Hello (Writing)")
                 // The server takes it, but the answer is lost. Nothing is heard of it yet.
@@ -94,7 +94,7 @@ priv fn read_until(
 }
 
 @tag("live") test "an overlapping page preserves a streaming answer in the window and on reopen" {
-    provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport } {
+    provide { std.sys.Host, sqlite.Native, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport } {
         let listener = http_client.testing.listen()?
         defer std.sys.Net.close_quiet(move listener)
         let half = answer("t", "Hel", r#","isGenerating":true,"messageId":"m""#)
@@ -111,7 +111,7 @@ priv fn read_until(
         provide { LiveChats(client_end), OneMachine(http_client.testing.url(listener)) } {
             scope {
                 let serving = fork { http_client.testing.serve(listener, script) }
-                let work = fork { run_worker(worker_end) }
+                let work = fork { run_worker(worker_end, "") }
                 client.chats.Chats.open(machine, chat)
                 let first = read_until(mut shown, mut failed, "t: Hello (Writing)")
                 client.chats.Chats.load_earlier(chat)
