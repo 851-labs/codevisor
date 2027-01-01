@@ -1,0 +1,38 @@
+namespace client.bot_pages
+
+/// The editor always belongs to the bot's conversation, including while a thread covers it.
+pub fn Pages.ask_model(p: Pages, key: str) -> Option<Msg> needs { client.models.Models } {
+    for item in p.pages {
+        if item.key != key { continue }
+        let .Mounted(w, _) = item.state.deck else { return .None }
+        for pane in item.state.panes {
+            if !(pane.page is .Conversation) { continue }
+            let m = pane.chat.ask_models(w, true) ?? return .None
+            return .Some(.Chat(.Conversation, move m))
+        }
+    }
+    .None
+}
+
+pub fn Pages.model_event(p: Pages, e: client.models.Event) -> Option<(str, Msg)> {
+    for item in p.pages {
+        for pane in item.state.panes {
+            if !(pane.page is .Conversation) || !pane.chat.accepts_model(e) { continue }
+            return .Some((item.key.clone(), .Chat(.Conversation, .Composer(.Model(e.clone())))))
+        }
+    }
+    .None
+}
+
+pub fn Pages.model_section(p: Pages, key: str, w: f32, colors: kit.Palette, mut v: ui.View<Msg>) {
+    for item in p.pages {
+        if item.key != key || item.state.deck is .Cached { continue }
+        for pane in item.state.panes {
+            if !(pane.page is .Conversation) { continue }
+            v.scope("session", { (move m: client.conversation.Msg) -> Msg => .Chat(.Conversation, move m) }) { mut v =>
+                pane.chat.model_section(w, colors, mut v)
+            }
+            return
+        }
+    }
+}

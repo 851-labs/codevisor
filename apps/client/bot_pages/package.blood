@@ -3,6 +3,7 @@ Package {
     name: "client.bot_pages"
     caps: []
     deps: [
+        Dep { name: "client.models" }
         Dep { name: "client.pane_sync" }
         Dep { name: "client.mascot", allow_ffi: true }, Dep { name: "transcript", allow_ffi: true }
         Dep { name: "client.pages", allow_ffi: true }

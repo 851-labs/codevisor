@@ -126,6 +126,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
             })
         }
         if move s.launch.models(e) is .Some(m) { out.push(.Launch(move m)); continue }
+        if move s.bots.model_event(e) is .Some(m) { out.push(.Bots(move m)); continue }
         if s.draft.accepts(e) { out.push(.Draft(.Compose(.Model(move e)))) }
         else { events.push(.Model(move e)) }
     }
@@ -190,6 +191,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     if !bots.is_empty() { out.push(.Bots(.Answers(move bots))) }
     if move s.bots.sandbox_news() is .Some(m) { out.push(.Bots(move m)) }
     if move s.bots.ask_composer() is .Some(m) { out.push(.Bots(move m)) }
+    if move s.bots.ask_model() is .Some(m) { out.push(.Bots(move m)) }
     for m in move s.bots.ask(s.known, s.side is .Bots) { out.push(.Bots(move m)) }
     for m in move s.bots.ask_docks(s.side is .Bots, s.known) { out.push(.Bots(move m)) }
     if s.has_feed() { for m in move s.feed.ask() { out.push(.Feed(move m)) } }

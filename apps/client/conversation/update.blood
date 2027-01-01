@@ -333,6 +333,7 @@ pub fn State.present(
     mut s: State, move items: Vec<client.chats.Item>, now: u64, access: Access = .ReadOnly
 ) {
     s.access = access
+    s.composer.model_surface = .Settings
     let chat = client.chats.Chat {
         items, waiting: std.mem.take(mut s.known.waiting), request: s.known.request.clone()
     }

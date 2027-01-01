@@ -91,6 +91,8 @@ priv fn edit_scenario() needs { News } {
     assert d.focused_name().starts_with("Message")
     d.send_msg(.Bots(.Editor(.Begin(.Edit))))
     deliver_bots(mut d)
+    deliver_bots(mut d)
+    assert d.shows("Model") && d.shows("Effort")
     d.send_msg(.Bots(.Editor(.Name("  "))))
     d.send_msg(.Bots(.Editor(.Save)))
     assert d.shows("Bot name")
