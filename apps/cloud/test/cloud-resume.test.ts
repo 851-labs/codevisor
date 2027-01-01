@@ -1,5 +1,5 @@
 import { encodeCloudFrame } from "@codevisor/api"
-import { SELF } from "cloudflare:test"
+import { runInDurableObject, SELF } from "cloudflare:test"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -142,11 +142,25 @@ describe("session resume", () => {
     sendRelay(
       app.socket,
       { machineId: machine.deviceId, frame: { t: "data", channelId: "ch-lost", seq: 1 } },
-      new Uint8Array([5])
+      new Uint8Array(512 * 1024).fill(5)
     )
     app.socket.send(encodeCloudFrame({ t: "ping" }))
     expect((await app.reader.next()).t).toBe("pong")
+    const stub = await hubStub(token)
+    const buffered = () =>
+      runInDurableObject(
+        stub,
+        (_, state) =>
+          state.storage.sql
+            .exec(
+              "SELECT seq FROM session_buffers WHERE connection_id = ?",
+              machine.welcome.connectionId
+            )
+            .toArray().length
+      )
+    expect(await buffered()).toBe(1)
     await expireResumeGrace(token)
+    expect(await buffered()).toBe(0)
     expect((await app.reader.next()).t).toBe("presence")
     expect(await app.reader.next()).toMatchObject({ t: "error", machineId: machine.deviceId })
     expect(await app.reader.next()).toMatchObject({
@@ -163,19 +177,14 @@ describe("session resume", () => {
     const app = await connectApp(token)
     await disconnect(token, machine.socket, "away")
 
-    const chunk = new Uint8Array(64 * 1024).fill(7)
-    for (let index = 0; index < 4; index += 1) {
+    const chunk = new Uint8Array(512 * 1024).fill(7)
+    for (let index = 0; index < 32; index += 1) {
       sendRelay(
         app.socket,
         { machineId: machine.deviceId, frame: { t: "data", channelId: "big", seq: index } },
         chunk
       )
     }
-    sendRelay(
-      app.socket,
-      { machineId: machine.deviceId, frame: { t: "data", channelId: "big", seq: 4 } },
-      chunk
-    )
     expect((await app.reader.next()).t).toBe("presence")
     const overflow = await app.reader.nextFrame("error")
     expect(overflow).toMatchObject({ t: "error", machineId: machine.deviceId })
