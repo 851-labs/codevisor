@@ -172,6 +172,16 @@ export const serveMachine = (machine, missingLog) =>
         if (server.upgrade(request, { data: socketData(machine, url) })) return undefined
       }
 
+      if (url.pathname === "/v1/files/icon") {
+        return new Response(
+          Bun.file(new URL("../../apps/www/public/codevisor-icon.png", import.meta.url))
+        )
+      }
+      if (url.pathname === "/v1/files/film") {
+        return new Response(
+          Bun.file(new URL("../../apps/client/samples/art/Northern.mp4", import.meta.url))
+        )
+      }
       const found = await answer(machine, url.pathname, request)
       if (found !== notFound) return Response.json(found)
 

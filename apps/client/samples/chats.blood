@@ -199,6 +199,18 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
         _ => turn("work", ["Done. The tests pass, and the change is in one commit."], .Ended { seconds: 38 })
     }
     let chat = client.chats.Chat { items: [prompt("ask", "$first${ask[1..]}."), move last] }
+    if name == "show-fan-speed-in-the-menu-bar" {
+        chat.items[0] = .Prompt(client.chats.Prompt {
+            id: "ask", text: "Show fan speed in the menu bar.", attachments: [
+                client.chats.Attachment {
+                    file_id: "icon", name: "Icon.png", mime_type: "image/png", size_bytes: 28523, kind: .Image
+                }
+                client.chats.Attachment {
+                    file_id: "film", name: "Northern.mp4", mime_type: "video/mp4", size_bytes: 311688, kind: .File
+                }
+            ]
+        })
+    }
     if name == "fix-search-for-flag-emoji" {
         chat.request = .Some(.Question(flag_question()))
     }

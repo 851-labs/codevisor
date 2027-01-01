@@ -23,6 +23,7 @@ pub enum PaneEvent {
     Browser(client.links.Answer)
     Model(client.models.Event)
     Answered(client.answers.Event)
+    Image(client.media.Event)
     Body(client.chats.BodyEvent)
     Upload(client.uploads.Event)
     Chat(client.chats.ChatEvent), Document(client.workspaces.DocumentEvent), Review(client.workspaces.ReviewEvent)
@@ -33,6 +34,7 @@ pub enum Out {
     Becomes { title: str, content: client.workspaces.TabContent }
     /// A file of the workspace, in a tab of its own.
     OpenFile(str)
+    Preview(Vec<client.chats.Attachment>, i64, ui.Id)
 }
 
 pub fn State.new(content: client.workspaces.TabContent) -> State {
@@ -96,6 +98,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             }
             s = .Chat(move part)
             match out {
+                .Some(.Preview(files, at, me)) => .Some(.Preview(move files, at, me))
                 .Some(.OpenFile(path)) => .Some(.OpenFile(path))
                 .None => .None
             }
@@ -131,6 +134,7 @@ pub fn State.accepts(s: State, event: PaneEvent) -> bool {
     match event {
         .Found(e) => s is .Chat(part) && part.awaits_find(e)
         .Browser(e) => s is .Chat(part) && part.awaits_browser(e)
+        .Image(e) => s is .Chat(part) && part.expects_image(e.id)
         .Body(e) => s is .Chat(part) && part.accepts_body(e.id)
         .Upload(e) => s is .Chat(part) && part.accepts_upload(e)
         .Answered(e) => s is .Chat(part) && part.accepts_answer(e)
@@ -145,6 +149,7 @@ pub fn Msg.event(move event: PaneEvent) -> Msg {
     match move event {
         .Found(e) => .Chat(.Found(move e))
         .Browser(e) => .Chat(.BrowserAnswer(e))
+        .Image(e) => .Chat(.Image(move e))
         .Body(e) => .Chat(.Body(move e))
         .Upload(e) => .Chat(.Composer(.Uploaded(move e)))
         .Answered(e) => .Chat(.Questions(.Finished(move e)))

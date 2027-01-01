@@ -2,6 +2,7 @@
   "new-chat": [],
   "chat-done": ["press Add skin tones to the picker, unread", "move 620 110"],
   "chat-working": ["press Cache prompt prefixes between runs, working", "move 620 110"],
+  "chat-media": ["press Show fan speed in the menu bar, working", "move 620 110"],
   "sidebar-machines": ["rightclick 90 104", "press Group by Machine", "move 620 110"],
   "sidebar-projects": ["rightclick 90 104", "press Group by Project", "move 620 110"],
   "sidebar-offline": ["rightclick 90 104", "press Group by Machine", "move 620 110"]

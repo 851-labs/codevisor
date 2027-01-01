@@ -297,6 +297,12 @@ priv fn Record.write(mut r: Record, mut turn: client.chats.Turn, said: Said) -> 
     let grew = r.growing[known].take(mut current.text, Patch {
         text: more, offset: said.offset ?? r.growing[known].length, generation: said.generation ?? 0
     })
+    let changed = false
+    if said.attachments is .Some(_) {
+        let files = files_of(said.attachments)
+        changed = current.attachments != files
+        current.attachments = move files
+    }
     turn.parts[at] = .Said(move current)
-    grew
+    grew || changed
 }

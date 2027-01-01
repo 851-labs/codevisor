@@ -36,6 +36,7 @@ export const tours = {
       "chat-done": [open(doneChat)],
       ...Object.fromEntries(inspectorTabs.map((tab) => [`inspector-${tab}`, [inspector(tab)]])),
       "chat-working": [inspector("info"), open("Cache prompt prefixes between runs")],
+      "chat-media": [open("Show fan speed in the menu bar")],
       "chat-question": [open("Fix search for flag emoji")],
       "chat-failed": [open("Add an RSS feed to the blog")],
       "chat-without-inspector": [prefer("workspace.inspectorPresented", false), open(doneChat)]

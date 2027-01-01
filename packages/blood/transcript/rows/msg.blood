@@ -67,6 +67,7 @@ pub enum Msg {
     /// What a line of work links to.
     OpenLineLink { line: LineId, me: ui.Id }
     /// A file over a message.
+    LoadAttachment(str)
     OpenAttachment { row: RowId, index: u64, me: ui.Id }
     /// What the person does with the film of a row, by its place among those.
     Film { row: RowId, index: u64, action: kit.video.VideoMsg }
@@ -115,6 +116,7 @@ pub enum Msg {
     OpenFile(str)
     OpenSubagent(SubagentLink)
     /// An image, by its id.
+    LoadAttachment(str)
     OpenImage(str)
     /// A video on this Mac, by its whole path.
     OpenVideo(str)

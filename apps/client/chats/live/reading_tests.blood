@@ -182,3 +182,15 @@ test "the current question still waits in a snapshot taken after agent output ha
     let h = hearing(page(1, [answer("t", "", items)], extra))?
     assert h.shown.items[0] is .Turn(t) && t.parts[0] is .Asked(a) && a.outcome is .Waiting
 }
+
+test "a patch can attach a picture without adding words and a text patch keeps it" {
+    let h = hearing(page(4, [answer("t", "Hello", r#","isGenerating":true"#)], ""))?
+    let patch = r#"{"sessionUpdate":"agent_message_patch","messageId":"m","chatItemId":"t","offset":5"#
+    let files = r#","attachments":[{"fileId":"one","name":"wave.png","mimeType":"image/png","kind":"image","sizeBytes":25}]}"#
+    let _ = h.hear("session.output", "$patch$files")
+    let words = r#","text":"!"}"#
+    let _ = h.hear("session.output", "$patch$words")
+    let .Turn(t) = h.shown.items[0] else { assert false; return }
+    let .Said(m) = t.parts[0] else { assert false; return }
+    assert m.text == "Hello!" && m.attachments.len() == 1 && m.attachments[0].file_id == "one"
+}

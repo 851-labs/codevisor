@@ -58,8 +58,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             return s.on_panes(m, mut cmds)
         .Panes(m) => out = s.on_panes(m, mut cmds)
         .Content { tab, pane, msg } => {
-            s.on_content(tab, pane, move msg, mut cmds)
-            return .None
+            return s.on_content(tab, pane, move msg, mut cmds)
         }
     }
     s.refresh_strip()
@@ -134,8 +133,8 @@ priv fn State.locate_content(s: State, tab: str, pane: kit.dock.PaneId) -> Optio
 /// A delayed save follows its controller when it moves to another tab.
 priv fn State.on_content(
     mut s: State, tab: str, pane: kit.dock.PaneId, move m: client.contents.Msg, mut cmds: ui.Cmds<Msg>
-) {
-    let (i, j) = s.locate_content(tab, pane) ?? return
+) -> Option<Out> {
+    let (i, j) = s.locate_content(tab, pane) ?? return .None
     let tab = s.tabs[i].id.text.clone()
     let pane = s.tabs[i].leaves[j].pane
     if m is .NewTab(.Mounted(id)) {
@@ -158,14 +157,16 @@ priv fn State.on_content(
         .Some(.Becomes { title, content }) => {
             s.tabs[i].lifetime = .Permanent
             let leaf = s.tabs[i].leaves[j]
-            if leaf.title == title && leaf.descriptor == content && before == edited { return }
+            if leaf.title == title && leaf.descriptor == content && before == edited { return .None }
             s.tabs[i].leaves[j].title = title
             s.tabs[i].leaves[j].descriptor = content
         }
+        .Some(.Preview(files, at, me)) => return .Some(.Preview(move files, at, me))
         .Some(.OpenFile(path)) => s.open_file(path, false)
-        .None => if before == edited { return }
+        .None => if before == edited { return .None }
     }
     s.refresh_strip()
+    .None
 }
 /// The tab after it is selected when it was the one that showed, or else the one before.
 fn State.close_tab(mut s: State, i: u64) -> Option<Out> {
