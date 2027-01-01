@@ -70,7 +70,7 @@ A successful recent-project scan with no results shows a checkmark and “None f
 - [ ] (M) Keep settled permissions when upgrading from the packaged Swift app. (waits for client-mac-2)
 - [ ] (M) Wait for a macOS folder prompt and retry after macOS denies access. The development server already had access. (waits for client-mac)
 - [ ] (S) See the steps of a real update of large data from a Swift version. So far a stand-in told them.
-- [ ] (S) Open the data folder and the issue report from the page of a real failure, and try again when the browser doesn’t open. So far only with made-up data.
+- [ ] (S) Open the issue report from the page of a real failure, and try again when the browser doesn’t open. So far only with made-up data. Show Data Folder opened the Finder from a real one.
 - [ ] (M) Complete a real Claude Code transfer or sign in from the harness page without being asked twice. (waits for client-settings)
 - [ ] (M) Install Apple developer tools on Mac, see installer failure or waiting and continue when Git becomes available. (waits for client-mac)
 - [ ] (M) Grant Accessibility and Screen Recording when Computer Use asks, see changes on returning from Settings and restart when required. (waits for client-mac)
