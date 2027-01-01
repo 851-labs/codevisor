@@ -1,0 +1,69 @@
+namespace server.managed
+
+enum Startup { Connecting, AwaitingBoth, Committed, Connected, AwaitingCommit, Ready }
+
+enum StartupEvent { Require, Commit, Connect }
+
+fn Startup.connected(state: Startup) -> bool {
+    match state {
+        .Connecting | .AwaitingBoth | .Committed => false,
+        .Connected | .AwaitingCommit | .Ready => true,
+    }
+}
+
+fn Startup.ready(state: Startup) -> bool {
+    match state {
+        .Connecting | .AwaitingBoth | .Committed | .AwaitingCommit => false,
+        .Connected | .Ready => true,
+    }
+}
+
+fn Startup.accept(mut state: Startup, event: StartupEvent) {
+    match state {
+        .Connecting => state = match event {
+            .Require => .AwaitingBoth,
+            .Commit => .Committed,
+            .Connect => .Connected,
+        },
+        .AwaitingBoth => state = match event {
+            .Require => .AwaitingBoth,
+            .Commit => .Committed,
+            .Connect => .AwaitingCommit,
+        },
+        .Committed => if event is .Connect { state = .Ready },
+        .Connected => state = match event {
+            .Require => .AwaitingCommit,
+            .Commit => .Ready,
+            .Connect => .Connected,
+        },
+        .AwaitingCommit => if event is .Commit { state = .Ready },
+        .Ready => {},
+    }
+}
+
+test "connection can be announced before commit releases commands" {
+    let gate: Startup = .Connecting
+    gate.accept(.Require)
+    gate.accept(.Connect)
+    gate.accept(.Connect)
+    assert gate.connected()
+    assert !gate.ready()
+    gate.accept(.Commit)
+    gate.accept(.Require)
+    assert gate.ready()
+}
+
+test "commit before connection and a late requirement both retain their meaning" {
+    let early: Startup = .Connecting
+    early.accept(.Commit)
+    early.accept(.Require)
+    assert !early.connected()
+    assert !early.ready()
+    early.accept(.Connect)
+    assert early.ready()
+    let ordinary: Startup = .Connecting
+    ordinary.accept(.Connect)
+    assert ordinary.ready()
+    ordinary.accept(.Require)
+    assert !ordinary.ready()
+}

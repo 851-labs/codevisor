@@ -32,3 +32,16 @@ Success clears the streak and updates the remembered branch only when a push was
 | Chat            | Rejection or no first answer    | Discard any first answer and verify the binding and account before answering |
 | Unspecified     | Managed OAuth request           | Reject with existing moved error                                             |
 | Ordinary server | Either callback                 | Use existing shared account handler                                          |
+
+## Managed startup
+
+| State                | Require commit | Connect        | Commit    | Announce connection | Ready for earlier-event check |
+| -------------------- | -------------- | -------------- | --------- | ------------------- | ----------------------------- |
+| Connecting (initial) | AwaitingBoth   | Connected      | Committed | No                  | No                            |
+| AwaitingBoth         | AwaitingBoth   | AwaitingCommit | Committed | No                  | No                            |
+| Committed            | Committed      | Ready          | Committed | No                  | No                            |
+| Connected            | AwaitingCommit | Connected      | Ready     | Yes                 | Yes                           |
+| AwaitingCommit       | AwaitingCommit | AwaitingCommit | Ready     | Yes                 | No                            |
+| Ready                | Ready          | Ready          | Ready     | Yes                 | Yes                           |
+
+Shutdown stops waiting. Command draining and lost-turn settlement are separate from the connection handshake.
