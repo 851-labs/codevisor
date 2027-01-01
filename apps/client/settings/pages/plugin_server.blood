@@ -235,7 +235,7 @@ fn Plugins.reset_peers(mut p: Plugins, update: client.workspaces.MachineUpdate) 
         .Event { machine, event } => if event.kind is .SyncChanged | .McpUpdated | .ServerFeaturesUpdated {
             p.invalidate(machine)
         }
-        .Workspaces { .. } | .BotSessions { .. } => {}
+        .Workspaces { .. } | .BotSessions { .. } | .Sessions { .. } => {}
     }
 }
 priv fn Plugins.invalidate(mut p: Plugins, machine: client.workspaces.MachineId) {
