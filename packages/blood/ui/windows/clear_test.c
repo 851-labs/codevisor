@@ -108,8 +108,19 @@ bool ui_renderer_read(UiRenderer *r, uint8_t *out, uint64_t len) {
     DROP(copy);
     return SUCCEEDED(hr);
 }
+// The host test checks the real file request up to the renderer boundary.
+unsigned picture_uploads;
 bool ui_renderer_upload(UiRenderer *r, UiTextureKey key, const uint8_t *data, uint32_t w, uint32_t h, uint32_t stride,
                         uint32_t order) {
+    if (key.kind != UI_IMAGE || key.id != (UI_IMAGE_PICTURE | 17u) || w != 32 || h != 32 ||
+        stride != w * 4 || order != PixelOrder_Rgba8 || !data)
+        return false;
+    for (uint32_t i = 0; i < w * h; ++i) {
+        if (data[i * 4 + 3] == 255) {
+            ++picture_uploads;
+            return true;
+        }
+    }
     return false;
 }
 void ui_renderer_release(UiRenderer *r, UiTextureKey key) {}

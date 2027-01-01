@@ -2031,6 +2031,11 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                 return 0;
             }
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
+        case WM_UI_PICTURE:
+            s->cap_frame.valid = false;
+            (void)push_event_shell(s, (HostEvent){ .kind = EV_TICK, .t_ns = mono_ns() });
+            signal_wake(s);
+            return 0;
         case WM_APP_WAKE:
             ui_shell_wake_clear(&s->core.wake);
             return 0;
@@ -5462,6 +5467,7 @@ uint64_t blood_ui_present_frame(
     WinOobFilter oob_owned;
     memset(&oob_owned, 0, sizeof(oob_owned));
     if (icons && icon_count > 0uLL) {
+        ui_gpu_pictures(s->gpu, icons, (uint32_t)icon_count, text_bytes, text_len);
         win_lower_icons(
             s, icons, icon_count,
             runs, rn, text_bytes, text_len, clips, cn,

@@ -3,7 +3,13 @@
 #include "ui_win.h"
 #include "../ui_renderer.h"
 
+#include "pictures.inc"
+
 struct UiGpu {
+    UiPictures *pictures;
+    UiPicturesCome delivery;
+    ImageInst *resolved;
+    uint32_t capacity;
     UiRenderer *renderer;
     UiExtent extent;
     UiText *text;
@@ -27,7 +33,9 @@ UiGpu *ui_gpu_create(const UiWinSurface *native, uint32_t w, uint32_t h, float s
     g->extent = extent(w, h, scale);
     g->renderer = ui_renderer_create(&surface, g->extent);
     g->text = ui_text_create(scale);
-    if (!g->renderer || !g->text) {
+    g->delivery = native->hwnd ? UI_PICTURES_LATER : UI_PICTURES_AT_ONCE;
+    g->pictures = ui_pictures_create(g->renderer, picture_arrived, native->hwnd);
+    if (!g->renderer || !g->text || !g->pictures) {
         ui_gpu_destroy(g);
         return NULL;
     }
@@ -37,6 +45,8 @@ UiGpu *ui_gpu_create(const UiWinSurface *native, uint32_t w, uint32_t h, float s
 void ui_gpu_destroy(UiGpu *g) {
     if (!g)
         return;
+    ui_pictures_destroy(g->pictures);
+    _aligned_free(g->resolved);
     if (g->renderer)
         ui_renderer_destroy(g->renderer);
     if (g->text)
@@ -67,6 +77,31 @@ static const uint8_t *atlas(void *ctx, uint32_t *w, uint32_t *h, uint32_t *first
     ui_text_take_dirty(ctx, first, end);
     return ui_text_atlas(ctx);
 }
+void ui_gpu_pictures(UiGpu *g, const IconRun *icons, uint32_t count, const uint8_t *text, uint64_t len) {
+    UiScene scene = {.icons = icons, .icon_count = count, .text = text, .text_len = len};
+    ui_pictures_collect(g->pictures, &scene, g->delivery);
+}
+
+static const ImageInst *resolve_images(UiGpu *g, const ImageInst *images, uint32_t count) {
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t shown = ui_pictures_shown(g->pictures, images[i].image);
+        if (shown == images[i].image) continue;
+        if (g->capacity < count) {
+            ImageInst *next = _aligned_malloc(sizeof(*next) * count, _Alignof(ImageInst));
+            if (!next) return images;
+            _aligned_free(g->resolved);
+            g->resolved = next;
+            g->capacity = count;
+        }
+        if (images != g->resolved) {
+            memcpy(g->resolved, images, sizeof(*images) * count);
+            images = g->resolved;
+        }
+        g->resolved[i].image = shown;
+    }
+    return images;
+}
+
 static void invalidate(void *ctx) { ui_text_mark_all_dirty(ctx); }
 uint64_t ui_gpu_render(UiGpu *g, const QuadInst *q, uint32_t qn, const TriInst *t, uint32_t tn, const TextRun *runs,
                        uint32_t rn, const uint8_t *bytes, uint64_t len, const StrokeInst *strokes, uint32_t sn,
@@ -82,7 +117,7 @@ uint64_t ui_gpu_render(UiGpu *g, const QuadInst *q, uint32_t qn, const TriInst *
                      .text_len = len,
                      .strokes = strokes,
                      .stroke_count = sn,
-                     .images = images,
+                     .images = resolve_images(g, images, in),
                      .image_count = in,
                      .clips = clips,
                      .clip_count = cn,
