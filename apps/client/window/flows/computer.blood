@@ -1,9 +1,17 @@
 namespace client.window
 
 pub fn State.follow_computer(mut s: State) {
-    if !s.launch.covered() && s.side is .Code && s.controls_workspace() && s.visible_chat() is .Some(t) {
-        s.computer.follow(.Some(client.computer.Target { machine: t.machine.clone(), chat: t.chat.clone() }))
-    } else { s.computer.follow(.None) }
+    if !s.launch.covered() && s.controls_workspace() && s.settings is .None {
+        if s.side is .Bots && !s.bots.sheet_open() && s.bots.visible_chat() is .Some((machine, chat)) {
+            s.computer.follow(.Some(client.computer.Target { machine: machine.clone(), chat: chat.clone() }))
+            return
+        }
+        if s.side is .Code && s.visible_chat() is .Some(t) {
+            s.computer.follow(.Some(client.computer.Target { machine: t.machine.clone(), chat: t.chat.clone() }))
+            return
+        }
+    }
+    s.computer.follow(.None)
 }
 
 pub fn State.controls_workspace(s: State) -> bool { s.desktop is .None && s.simulator is .None }

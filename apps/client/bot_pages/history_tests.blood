@@ -55,3 +55,19 @@ test "the session stream delivers public messages separately from private harnes
     event.chat.text = "other"
     assert pages.chat_events(event).is_empty()
 }
+
+test "the page controls live preview even when two panes share the bot session" {
+    let machine = client.workspaces.MachineId { text: "local" }
+    let s = State { machine: machine.clone(), bot: "helper", session: "main" }
+    s.start()
+    assert s.visible_chat() == .Some((machine.clone(), client.workspaces.ChatId { text: "main" }))
+    s.page = .Full
+    assert s.visible_chat() is .None
+    s.page = .Agent("agent")
+    assert s.visible_chat() is .None
+    s.add(.Agent("agent"), "agent")
+    assert s.visible_chat() == .Some((machine.clone(), client.workspaces.ChatId { text: "agent" }))
+    s.add(.Thread("topic"), "main")
+    s.page = .Thread("topic")
+    assert s.visible_chat() is .None
+}

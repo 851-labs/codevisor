@@ -75,3 +75,17 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         return
     }
 }
+
+/// Full Transcript and Conversation share a session. Only the interactive page can show a live view.
+pub fn State.visible_chat(s: State) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId)> {
+    for pane in s.panes {
+        if pane.page != s.page { continue }
+        let id = match pane.page {
+            .Conversation => s.session.clone()
+            .Agent(session) => session.clone()
+            .Thread(_) | .Full => return .None
+        }
+        return .Some((s.machine.clone(), client.workspaces.ChatId { text: id }))
+    }
+    .None
+}

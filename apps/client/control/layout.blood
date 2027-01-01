@@ -12,10 +12,7 @@ pub fn Mode.actions(mode: Mode) -> Vec<str> {
 
 /// Check the current tree on the window thread immediately before dispatching to the page.
 pub fn refusal(mode: Mode, tabs: Vec<api.ClientTabContext>, action: api.ClientLayoutAction) -> Option<str> {
-    if mode is .Archive { return .Some("Archived workspaces are read-only") }
-    if mode is .Splits && action is .NewTab(_) | .Detach(_) | .ReorderTabs(_) {
-        return .Some("Bot conversations show splits only")
-    }
+    if mode.unavailable(action) is .Some(reason) { return .Some(reason.clone()) }
     match action {
         .NewTab(_) => .None
         .Split(a) => if a.edge is .Unrecognized(_) { .Some("Unknown split edge") } else { missing(tabs, a.leaf_id) }
@@ -63,4 +60,12 @@ priv fn resize(tabs: Vec<api.ClientTabContext>, a: api.ClientLayoutActionResize)
         return .Some("Split changed or is unavailable. Read client context again.")
     }
     .Some("Tab is unavailable")
+}
+
+pub fn Mode.unavailable(mode: Mode, action: api.ClientLayoutAction) -> Option<str> {
+    if mode is .Archive { return .Some("Archived workspaces are read-only") }
+    if mode is .Splits && action is .NewTab(_) | .Detach(_) | .ReorderTabs(_) {
+        return .Some("Bot conversations show splits only")
+    }
+    .None
 }

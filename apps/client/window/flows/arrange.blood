@@ -9,6 +9,10 @@ fn State.arrangement(s: State, ticket: client.control.Ticket, layout: api.Client
     if s.known.archived.any({ w => w.id == id && w.machine == ticket.machine }) {
         fail refused("Archived workspaces are read-only")
     }
+    if s.known.sessions.any({ x => x.machine == ticket.machine && x.workspace == id.text && !x.workspace.is_empty() }) {
+        if client.control.Mode.Splits.unavailable(layout.action) is .Some(why) { fail refused(why) }
+        fail refused("This bot conversation has no split layout available")
+    }
     let .Some(w) = s.known.workspace(id) else { fail refused("Workspace is unavailable on this machine") }
     if w.machine != ticket.machine { fail refused("Workspace is unavailable on this machine") }
     if client.control.refusal(.Tabs, s.surface(w).tabs, layout.action) is .Some(reason) { fail refused(reason) }
