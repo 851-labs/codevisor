@@ -60,7 +60,7 @@ sends no crashes and no counts. Release builds set `CODEVISOR_SOURCE_REVISION`, 
 `GITHUB_SHA` unset for a trial build. To see a trial's crashes, start it with
 `CODEVISOR_ENABLE_DIAGNOSTICS=1`. They arrive in Sentry under the environment `trial`.
 
-`node dev.mjs check .` checks the source without building native libraries. On macOS and Linux it first
+`node dev.mjs check .` checks the source without building native libraries. It first
 looks for states without a name (`./b style --server`): bools and optional values that only make sense
 together, texts with fixed words, `-1` for nothing. Each is one enum instead, or an `Option`.
 `packages/blood/docs/STRUCTURE.md` says more, and how to note an exception. On Windows x64
