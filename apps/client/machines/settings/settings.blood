@@ -129,7 +129,10 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.sett
             .Account => "Codevisor Cloud", .DirectAddress(text) => text.clone(), .Sandbox(_) => ""
         }
     } else { "" }
-    if has_new_key { about = "Nothing is sent to it until you trust its new key." }
+    if m.reach is .Online(.Lan) { about = "Local network" }
+    else if m.reach is .Online(.Relay) { about = "Codevisor Cloud relay" }
+    else if m.reach is .UpdateNeeded { about = "Update Codevisor on this machine to connect." }
+    else if has_new_key { about = "Nothing is sent to it until you trust its new key." }
     else if m.reach is .Offline { reason, .. } && !reason.is_empty() { about = reason.clone() }
     let state: client.settings.rows.RowState<Msg> = .Ready
     if k.settings.deed_on(m.id) is .Some((deed, ask)) {

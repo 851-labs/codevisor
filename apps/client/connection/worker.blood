@@ -86,12 +86,12 @@ pub fn run_worker(
                 }
                 .RetryOffline => worker.shared_lock(state).with { mut l =>
                     for i in 0..servers.len() {
-                        if l.state.machines[i].machine.reach is .Offline { .. } {
+                        if l.state.machines[i].machine.reach is .Offline { .. } | .UpdateNeeded {
                             let _ = retries[i].try_send(())
                         }
                     }
                     for r in running {
-                        if l.state.machines[r.index].machine.reach is .Offline { .. } {
+                        if l.state.machines[r.index].machine.reach is .Offline { .. } | .UpdateNeeded {
                             let _ = r.signal.try_send(.Retry)
                         }
                     }
@@ -140,27 +140,29 @@ fn stay_connected(
                 l.state.machines[i].records = .None
                 l.post(.Missed { machine: server.id.clone() })
             }
-            .Interrupted { reason } => {
-                AddressBook.set(server.id, .Err(.Unreachable { reason: reason.clone() }))
+            .Failed(why) => {
+                let reach = server.failure_reach(why)
+                AddressBook.set(server.id, .Err(.Unreachable { reason: why.message() }))
                 worker.shared_lock(state).with { mut l =>
-                    set_reach(mut l, i, .Offline { reason: move reason, last_seen: .None })
+                    set_reach(mut l, i, move reach)
                 }
             }
         }
         if !wait_for_path(again, start, retry.next_delay_ms()) { return }
     }
 }
+priv enum End { Missed, Failed(api.Failure) }
 /// Asks for what isn't known, and then takes in each event, until the connection ends. Gives why it did.
 priv fn follow(
     i: u64, server: Server, home: Place
     state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
     changed: std.sync.Channel<()>, read: std.sync.Channel<()>
-) -> api.live.StreamEnd needs {
+) -> End needs {
     api.Transport, AddressBook, worker.Wake
     std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
     let at = match server.place.address() {
-        .Ok(at) => at, .Err(why) => return .Interrupted { reason: why.message() }
+        .Ok(at) => at, .Err(why) => return .Failed(why)
     }
     AddressBook.set(server.id, .Ok(at.clone()))
     let known = worker.shared_lock(state).with { mut l => l.state.machines[i].cursor() }
@@ -186,18 +188,21 @@ priv fn follow(
                 if has_marks { let _ = read.try_send(()) }
                 cursor
             }
-            .Err(why) => return .Interrupted { reason: why.message() }
+            .Err(why) => return .Failed(why)
         }
     }
     let origin = if server.sandbox is .Some(_) { server.sandbox.clone() } else { sandbox(at, home) }
     worker.shared_lock(state).with { mut l => l.state.machines[i].machine.sandbox = move origin }
     let stream = api.live.EventStream.open(at, EVENTS_PATH, cursor) catch {
-        why => return .Interrupted { reason: why.message() }
+        why => return .Failed(why)
     }
     worker.shared_lock(state).with { mut l => set_reach(mut l, i, .CatchingUp) }
     let end = hear(mut stream, i, at, server, state, changed, read)
     stream.close()
-    end
+    match move end {
+        .Missed => .Missed
+        .Interrupted { reason } => .Failed(.Interrupted { reason: move reason })
+    }
 }
 /// A cached cursor and a features event both need fresh server info. Never hold the hub lock over HTTP.
 priv fn refresh_features(

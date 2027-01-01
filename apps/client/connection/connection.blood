@@ -32,6 +32,13 @@ fn Server.machine(s: Server) -> client.workspaces.Machine {
         sandbox: s.sandbox.clone()
     }
 }
+/// A relay-only peer can be fully usable. Require an explicit refusal of a required endpoint.
+fn Server.failure_reach(s: Server, why: api.Failure) -> client.workspaces.Reach {
+    if s.place is .At(_) && why is .Refused { status, .. }
+        && (status == 404 || status == 405 || status == 426 || status == 501) { return .UpdateNeeded }
+    .Offline { reason: why.message(), last_seen: .None }
+}
+
 priv const PORT_FILE: str = "server-port.json"
 @derive(std.Json) priv struct PortRecord { port: u16 }
 fn Place.address(p: Place) -> Result<api.Address, api.Failure> needs { std.sys.Fs } {
