@@ -334,3 +334,24 @@ const openDirect = async (url: string, app: AppIdentity) => {
 }
 
 type StandInTake = (take: ReturnType<typeof openAppChannel>["take"]) => void
+
+test("lets a connected agent call tools under its own name, and nothing else", async () => {
+  const { cloud, deviceId } = await joinedMachine()
+  const claude = newApp({ kind: "connected-agent", deviceId: "connected-agent:grant-1" })
+  const call = async (path: string, args: object) => {
+    const origin = { machineId: "server-b", machineName: "Studio", sessionId: "chat-1" }
+    const channel = cloud.open(claude, deviceId, "gateway", {})
+    channel.send({ kind: "chunk", data: JSON.stringify({ path, args, origin }) })
+    channel.send({ kind: "end" })
+    await ended(channel)
+    return channel.values
+  }
+
+  expect(await call("codevisor.projects.list", {})).toContainEqual(
+    expect.objectContaining({ kind: "end", status: 200 })
+  )
+  const between = await call("fleet.upload_files", { sessionId: "chat-1", paths: ["a.txt"] })
+  expect(between).toContainEqual(expect.objectContaining({ kind: "end", status: 403 }))
+  expect(JSON.stringify(between)).toContain("Connected agents can only call tools")
+  expect((await fetchOver(cloud, claude, deviceId, "/v1/sessions")).closed()).toBe("rejected")
+})

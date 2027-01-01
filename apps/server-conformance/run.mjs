@@ -24,8 +24,10 @@ const PROGRAMS = {
 }
 
 const ON_NODE = "--on-node"
+const EVERY_TEST = "--every-test"
 const [kit = "", ...asked] = process.argv.slice(2)
-const given = asked.filter((word) => word !== ON_NODE)
+const given = asked.filter((word) => word !== ON_NODE && word !== EVERY_TEST)
+const skips = !asked.includes(ON_NODE) && !asked.includes(EVERY_TEST)
 if (asked.includes(ON_NODE)) process.env.CODEVISOR_BLOOD_SERVER = join(here, "app/node-server.mjs")
 process.exitCode = runKit(kit, given)
 
@@ -61,7 +63,12 @@ function isFlag(options, at) {
 
 function start(command, words, cwd) {
   const scratch = mkdtempSync(join(tmpdir(), "blood-kit-"))
-  const env = { ...environment(), BLOOD_KIT: kit, BLOOD_KIT_SCRATCH: scratch }
+  const env = {
+    ...environment(),
+    BLOOD_KIT: kit,
+    BLOOD_KIT_SCRATCH: scratch,
+    BLOOD_KIT_SKIPS: skips ? "1" : ""
+  }
   const { status } = spawnSync(command, words, { cwd, stdio: "inherit", env })
   rmSync(scratch, { recursive: true, force: true })
   return status ?? 1

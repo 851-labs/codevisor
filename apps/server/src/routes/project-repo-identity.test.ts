@@ -96,7 +96,16 @@ describe("project repo identity", () => {
     const plainProject = decodeProject(plain.body)
     expect(plainProject.repoUrl).toBeUndefined()
     expect(plainProject.repoKey).toBeUndefined()
+  })
 
+  it("finds the remote a folder project gets later", async () => {
+    const { server } = await start()
+    const plainFolder = mkdtempSync(join(tmpdir(), "codevisor-plain-"))
+    tempDirs.push(plainFolder)
+    await jsonRequest(server, "/v1/projects", {
+      body: JSON.stringify({ folderPath: plainFolder, id: "plain-project" }),
+      method: "POST"
+    })
     await execFileAsync("git", ["init"], { cwd: plainFolder })
     await execFileAsync(
       "git",
@@ -109,7 +118,6 @@ describe("project repo identity", () => {
     const byId = new Map(
       decodeProjects(listed.body).map((project) => [project.id, project.repoKey])
     )
-    expect(byId.get("remote-project")).toBe("github.com/acme/widget")
     expect(byId.get("plain-project")).toBe("github.com/acme/widget-docs")
 
     const relisted = await jsonRequest(server, "/v1/projects", { method: "GET" })

@@ -1,0 +1,521 @@
+{
+  "areas": [
+    {
+      "name": "Chats and turns",
+      "reason": "Hold a turn, a job or a retry inside the process, or watch calls to a fake agent runtime",
+      "coveredBy": ["chat-agents", "chat-accounts", "gateway", "usage-limits", "remote-work"],
+      "tests": {
+        "routes/session-actions": [
+          "session action routes > queues prompts and routes actions, goals, questions, archive, deletion, and replay"
+        ],
+        "routes/session-config": [
+          "session configuration routes > falls back to the session server's project location for branch diffs",
+          "session configuration routes > reads the context of a running agent session and null for any other",
+          "session configuration routes > reports session harness usage limits with workspace and account context",
+          "session configuration routes > serves live harness usage observations without persisting them or asking again"
+        ],
+        "routes/session-orchestration": [
+          "waiting for sessions > wakes when a watched session is deleted and omits it",
+          "waiting for sessions > wakes when a watched turn finishes"
+        ],
+        "routes/session-tasks": [
+          "session task routes > reads the last lines of a task's output, or 404 when the harness has none",
+          "session task routes > stops a single task of a running agent"
+        ],
+        "routes/runtime-account-follow": [
+          "chat agents follow the account their chat is moved to > keeps a chat with a running background task on its agent until its wake-up turn ends",
+          "chat agents follow the account their chat is moved to > restarts an idle chat's agent on the new account right away"
+        ],
+        "routes/auto-resume": [
+          "auto-resume for chats stopped at a usage limit > drops the resume instead of waking a chat whose workspace was archived meanwhile",
+          "auto-resume for chats stopped at a usage limit > resumes on the new account with a hidden continue prompt when the user switches accounts",
+          "auto-resume for chats stopped at a usage limit > shows the pending resume on the chat until the user declines it"
+        ],
+        "routes/execution-jobs": [
+          "background execute jobs > cancels a deleted session's running jobs",
+          "background execute jobs > hands back a still-running handle, then wakes the caller with the job's result",
+          "background execute jobs > lets the caller list, poll, and cancel a job over the API"
+        ],
+        "routes/archived-turn-accounting": [
+          "archived chats and update turn accounting > ends an archived chat's turn even when its prompt never settles"
+        ],
+        "routes/prompt-queue-retry": [
+          "draining a chat's queue when the database fails > keeps one server's retry from holding up another server's drain of the same chat"
+        ],
+        "routes/prompt-skills": [
+          "Codevisor skills in prompts > offers each chat the Codevisor skills its enabled tools allow"
+        ],
+        "routes/session-browser-cleanup": [
+          "browser cleanup at turn completion > prepares the browser before each queued response without disturbing an active prompt",
+          "browser cleanup at turn completion > tells the browser which platform the prompting client runs on"
+        ],
+        "routes/events": [
+          "event routes > buffers event websocket fanout that arrives during replay"
+        ]
+      }
+    },
+    {
+      "name": "Bots",
+      "reason": "Run several machines in one process, or move the process's own clock",
+      "coveredBy": [
+        "machine-bots",
+        "bot-fork-machines",
+        "bot-pictures",
+        "usage-limits",
+        "cloud-sandboxes"
+      ],
+      "tests": {
+        "routes/bot-fork-machines": [
+          "forking a bot onto another machine > clones its projects there and carries its notes, conversation, files and agents",
+          "forking a bot onto another machine > fails without leaving a bot behind when the other machine can't clone a project",
+          "forking a bot onto another machine > refuses a project with no remote, naming it, and leaves the other machine untouched",
+          "forking a bot onto another machine > rejects unsafe paths and discards a broken transfer before creating a bot",
+          "forking a bot onto another machine > returns the same fork without overwriting its files when the request is sent again",
+          "forking a bot onto another machine > transfers large reports, empty files and executable scripts without a project"
+        ],
+        "routes/bot-mascots": [
+          "bot mascot routes > lets an agent preview a partial edit as a PNG without changing the bot until it saves"
+        ],
+        "routes/bot-roster": [
+          "what bots know about each other > lists the bots another machine says it has, and drops the ones it no longer has"
+        ],
+        "routes/bot-sandbox-agents": [
+          "asks the owning Mac to provision but launches from the bot so the child can reply to it",
+          "does not fall back to starting inside the bot when its profile cannot be resolved",
+          "gives each default bot delegation its own sandbox on the bot's cloud profile"
+        ],
+        "routes/bot-threads-fleet": [
+          "bot threads across machines > carries a thread between bots on two machines, with a copy on each",
+          "bot threads across machines > lets an agent on another machine message a bot and hear back",
+          "bot threads across machines > names a bot on another machine Bot when its machine sent no name, and queues a reply it cannot send yet",
+          "bot threads across machines > refuses a message to a bot from an agent that bot started on another machine",
+          "bot threads across machines > takes a thread message only from the machine it names, for a bot that is here"
+        ],
+        "routes/bot-usage-hold": [
+          "bots stopped at a usage limit > delivers held wake-ups when the user declines the auto-resume",
+          "bots stopped at a usage limit > holds wake-ups until the limit resets, then delivers them together in order",
+          "bots stopped at a usage limit > lets the user's own message through, after the wake-ups held before it",
+          "bots stopped at a usage limit > posts no notice for a limit stop, since the turn shows the limit card"
+        ]
+      }
+    },
+    {
+      "name": "Agents and files on other machines",
+      "reason": "Run several machines in one process, or hand the server a fake gateway",
+      "coveredBy": ["fleet", "machine-bots", "feed", "remote-work", "cloud", "cloud-sandboxes"],
+      "tests": {
+        "routes/remote-creators": [
+          "agents started from another machine > get no workspace of their own, whether an agent or a bot on the other machine started them",
+          "agents started from another machine > keep a turn end for an offline creator machine and deliver it once it is back",
+          "agents started from another machine > name their creator and its machine, and send it each turn's own reply",
+          "archiving an agent whose agents run on another machine > archives them there too, and only those its own machine says that agent started",
+          "archiving an agent whose agents run on another machine > closes the tab showing one on its starter's machine once it is archived",
+          "archiving an agent whose agents run on another machine > sends the archive to the other machine when its workspace is archived",
+          "events from another machine > are refused for an archived chat so the sender stops retrying",
+          "events from another machine > are refused when unverified, replayed, misaddressed, or malformed",
+          "events from another machine > wake the named chat once, even when the same event is delivered again",
+          "messages from an agent on another machine > name the agent and its machine on the message, and are refused unless the call comes from there"
+        ],
+        "routes/feed": [
+          "the feed across machines > copies posts with their images to every machine and pings agents where they live",
+          "the feed across machines > gives a machine that missed a thread all of it with the next reply, pinging once a post",
+          "the feed across machines > takes changes and hands out images only between the user's own machines"
+        ],
+        "routes/fleet-agents-moved": [
+          "moving an agent's agents that run on another machine > moves only the agents that machine says the agent started there"
+        ],
+        "routes/fleet-sandbox-actions": [
+          "sandbox actions from other machines > only takes well-formed actions from machines on the account, on machines that run sandboxes"
+        ],
+        "routes/fleet-upload-files": [
+          "upload files requested by another machine > hands a chat's files only to machines on the account that ask properly"
+        ],
+        "routes/gateway-invoke": [
+          "machines routes > answers 400 for a body that is not JSON and 501 without a gateway",
+          "machines routes > cancels adding a machine when the caller hangs up",
+          "machines routes > cancels the call when the calling machine hangs up",
+          "machines routes > lists the account's machines",
+          "machines routes > reports tool errors with their code and details, and other failures as 500",
+          "machines routes > routes invite, add, and remove to the enrollment service",
+          "machines routes > runs a remote gateway call for the calling machine"
+        ],
+        "routes/connected-agent-calls": [
+          "calls from a connected agent > get a readable name when they claim none",
+          "calls from a connected agent > never reach the machine-to-machine fleet paths",
+          "calls from a connected agent > run as the connected agent, an MCP client outside Codevisor, whatever origin it claims"
+        ],
+        "routes/remote-exec": [
+          "remote exec routes > starts, reports, and stops a workspace mirror",
+          "remote exec routes > stops a workspace's background commands when it's archived"
+        ],
+        "routes/agent-start": [
+          "POST /v1/agents > keeps the worktree record when its checkout no longer matches what the start created"
+        ],
+        "routes/agent-start-sandbox": [
+          "POST /v1/agents with a sandbox profile > answers at once with the new sandbox, then starts the agent on it for the caller",
+          "POST /v1/agents with a sandbox profile > hands a profile kept in Codevisor Cloud to the cloud, then starts the agent itself so it stays linked to its caller",
+          "POST /v1/agents with a sandbox profile > leaves no folder behind when a no-project sandbox chat can't start",
+          "POST /v1/agents with a sandbox profile > names the profiles there are when none matches",
+          "POST /v1/agents with a sandbox profile > passes the caller's model along for the same harness, and a chosen model as is",
+          "POST /v1/agents with a sandbox profile > starts a no-project chat in an empty folder on the sandbox",
+          "POST /v1/agents with a sandbox profile > starts an agent with no caller as a plain chat on the sandbox"
+        ]
+      }
+    },
+    {
+      "name": "Projects and workspaces",
+      "reason": "Wait for a job inside the process, move its clock, or break a step in the middle",
+      "coveredBy": ["branch-pull-requests", "remote-work"],
+      "tests": {
+        "archive-jobs": [
+          "archive jobs > does nothing when the workspace is unarchived before its job runs"
+        ],
+        "routes/git-review": [
+          "git review routes > asks gh again once a pull request answer is a minute old"
+        ],
+        "routes/project-repo-identity": [
+          "project repo identity > finds the remote a folder project gets later"
+        ],
+        "routes/workspace-cleanup": [
+          "workspace process cleanup > holds queued prompts after archive and checks workspace state after reading session state"
+        ],
+        "routes/workspace-git": [
+          "workspace git routes > keeps a restored worktree's pull request from before it was archived",
+          "workspace git routes > shows a reused worktree name only the pull requests opened from it"
+        ]
+      }
+    },
+    {
+      "name": "Sign-ins and accounts",
+      "reason": "Hand the server a fake account service",
+      "coveredBy": [
+        "account-sign-ins",
+        "provider-sign-ins",
+        "shared-accounts",
+        "git-hosts",
+        "first-run"
+      ],
+      "tests": {
+        "first-run-claude-login": [
+          "asking about Claude Code's sign-in on first run > answers notNow over HTTP, then stops asking",
+          "asking about Claude Code's sign-in on first run > answers signIn over HTTP, then stops asking",
+          "asking about Claude Code's sign-in on first run > answers transfer over HTTP, then stops asking"
+        ],
+        "first-run-project-import": [
+          "first-run project import > serves the first-run status from the run, or from the marker after a restart"
+        ],
+        "server-close-drain": [
+          "drains the in-flight shared-account reconcile before reporting the app closed"
+        ],
+        "routes/git-auth-install": [
+          "git sign-in without the host's CLI > fails the sign-in when the download doesn't check out",
+          "git sign-in without the host's CLI > installs GitHub CLI first, then shows the device code",
+          "git sign-in without the host's CLI > never starts gh's sign-in when it's cancelled during the install"
+        ],
+        "routes/git-auth-sign-ins": [
+          "taking a git sign-in copied from another machine > installs GitHub CLI, signs it and git in with the token, and puts gh on the agent's PATH",
+          "taking a git sign-in copied from another machine > reports a token the host rejects without repeating it, and a host it can't sign in to"
+        ],
+        "routes/grok-accounts": [
+          "manages Grok's shared account through HTTP while preserving local overrides and encrypted credentials"
+        ],
+        "routes/harness-accounts": [
+          "harness account routes > answers a pasteCode login flow through the accounts route",
+          "harness account routes > capabilities lists sign-in-pending harnesses without inspecting them",
+          "harness account routes > rebinds a session pinned to a dead account when a working account is active"
+        ],
+        "routes/harnesses": [
+          "harness routes > binds sessions to harness accounts and reports expired sign-ins",
+          "harness routes > drives Pi, OpenCode, and account routes through the auth service",
+          "harness routes > returns 501 for OpenCode sign-in flows when the auth service cannot also cancel them"
+        ],
+        "routes/shared-harness-accounts": [
+          "manages shared accounts through authenticated HTTP without exposing credential material",
+          "reconciles received credentials and protects the loopback gateway at the real server router",
+          "reports unavailable account sync when cloud DNS is offline",
+          "scopes provider OAuth to shared settings and filters uninspected plugins at the HTTP boundary",
+          "tells connected apps and auto-resume when this machine switches shared accounts",
+          "tells connected apps once it has signed this machine's Claude Code out"
+        ]
+      }
+    },
+    {
+      "name": "Plugins, tool servers and skills",
+      "reason": "Hand the server a fake plugin, tool server or skill manager",
+      "coveredBy": [
+        "plugin-accounts",
+        "plugin-discovery",
+        "plugin-events",
+        "managed-plugins",
+        "mcps",
+        "native-mcps",
+        "skills"
+      ],
+      "tests": {
+        "plugins/accounts/github-sign-out": [
+          "GitHub sign out > uses only the selected login's credential before revoking it and keeps other logins"
+        ],
+        "plugins/discovery/plugin-directory": [
+          "plugin directory > is ready only once a plugin that needs an account has one"
+        ],
+        "plugins/discovery/plugin-setup": [
+          "plugin setup requests > explains when the machine's plugins can't be read",
+          "plugin setup requests > marks the card connected and tells the agent once an account is added",
+          "plugin setup requests > offers only the connect step for a plugin that is installed but not connected"
+        ],
+        "plugins/events/plugin-event-routes": [
+          "plugin event accounts > labels delivered events with their account, and still delivers when accounts can't be read",
+          "plugin event routes > lists types, subscribes, previews, reads and removes over HTTP"
+        ],
+        "plugins/events/plugin-events-e2e": [
+          "wakes an idle chat exactly once when the test-events plugin emits a matching ping"
+        ],
+        "plugins/events/plugin-events-inbox": [
+          "explains when the cloud doesn't hand out an inbox",
+          "hands relayed webhooks to the plugin that provisioned the inbox, ignoring other inboxes",
+          "keeps a routed ingress out of the paste list and deletes an account's inboxes when it's removed"
+        ],
+        "plugins/plugin-catalog-routes": [
+          "plugin catalog routes > says how each plugin signs in before it is installed"
+        ],
+        "routes/mcp-machine": [
+          "machine-specific MCP availability > does not report success if the MCP is removed during the change"
+        ],
+        "routes/mcps": [
+          "mcp routes > authenticates Codevisor control tools against token-protected server routes",
+          "mcp routes > serves the fixed session-scoped MCP gateway surface"
+        ],
+        "routes/mcps-installations": [
+          "mcp installation routes > manages MCP installations without returning encrypted credentials",
+          "mcp installation routes > opens the browser before the sign-in URL exists and sends it on once it does",
+          "mcp installation routes > sends the browser back to the app that started an MCP sign-in"
+        ],
+        "routes/native-mcps": [
+          "native MCP and skills routes > maps NativeMcpError codes onto HTTP statuses",
+          "native MCP and skills routes > routes native MCP destructive operations to the manager",
+          "native MCP and skills routes > serves scans from the configured managers"
+        ],
+        "routes/skills": [
+          "skills routes > maps SkillsError codes onto HTTP statuses",
+          "skills routes > reads and updates a named skill and rejects invalid update bodies",
+          "skills routes > routes skills CRUD operations to the manager"
+        ]
+      }
+    },
+    {
+      "name": "Settings that sync",
+      "reason": "Seed or watch the tool server manager and the harness installer inside the process",
+      "coveredBy": ["old-identity", "mcps", "harness-installs"],
+      "tests": {
+        "server-identity": [
+          "server boot identity > moves tokens it authorized under the former 'local' identity into the shared vault"
+        ],
+        "routes/feature-flags": [
+          "/v1/feature-flags > refreshes chat tools on local and synced changes to iOS Distribution"
+        ],
+        "routes/sync": ["/v1/sync > reconciles harnesses over HTTP with auth and lifecycle gates"],
+        "routes/sync-readiness": [
+          "/v1/sync/harness-readiness > uninstalls only where this machine can, and never reports the rest as blocked",
+          "/v1/sync/mcp-readiness > enforces a per-machine disable overlay in the same request cycle",
+          "/v1/sync/mcp-readiness > republishes readiness when a server's state changes outside any sync request"
+        ],
+        "routes/sync-reconcilers": [
+          "runBackgroundSyncReconcile > fires end to end from a config mutation over HTTP"
+        ]
+      }
+    },
+    {
+      "name": "Sandboxes",
+      "reason": "Hand the server a fake sandbox service",
+      "coveredBy": ["sandboxes", "cloud-sandboxes", "managed-plugins"],
+      "tests": {
+        "infra/sandbox-manager": [
+          "sandboxes managed account-wide > claims a workspace through the holder and keeps the claim on both machines",
+          "sandboxes managed account-wide > leaves host-local sandboxes to the machine that runs them, even when another machine holds the role",
+          "sandboxes managed account-wide > passes on a teardown that failed on the holder",
+          "sandboxes managed account-wide > says so when nobody holds the role, and passes the holder's refusal on",
+          "sandboxes managed account-wide > sends a destroy to the sandbox-manager holder, which tears it down, and both machines forget it",
+          "sandboxes managed account-wide > wakes a paused sandbox through the holder, answering waking before it's back"
+        ],
+        "managed-sandboxes": [
+          "sandbox operations from a managed server > distinguishes asynchronous destruction from removing an account and its profiles",
+          "sandbox operations from a managed server > keeps provider hosting and importing a personal server's records out of the managed API",
+          "sandbox operations from a managed server > launches a linked agent on retry with only its sandbox online",
+          "sandbox operations from a managed server > launches a linked agent on start with only its sandbox online",
+          "sandbox operations from a managed server > reports a rejected managed credential instead of showing an empty sandbox list",
+          "sandbox operations from a managed server > returns Cloud consent and assignment refusals without falling back to local provisioning",
+          "sandbox operations from a managed server > supplies the assigned checkout only for a new sandbox using that project",
+          "sandbox operations from a managed server > uses a Cloud profile to provision and follow a sandbox without a machine link"
+        ],
+        "routes/sandbox-chats": [
+          "moving a sandbox's chats between machines > hands over each chat with its history, attachment and tabs, and takes them back whole, even when each step is sent twice",
+          "moving a sandbox's chats between machines > refuses chats saved in a format it doesn't read, and callers outside the account"
+        ],
+        "routes/sandbox-cloud": [
+          "a machine passing cloud sandboxes through to Codevisor Cloud > holds actions on a sandbox that hasn't moved yet until the person agrees",
+          "a machine passing cloud sandboxes through to Codevisor Cloud > lists a provider still waiting to move without any of its values",
+          "a machine passing cloud sandboxes through to Codevisor Cloud > lists the cloud's sandboxes beside its own and the ones still waiting to move",
+          "a machine passing cloud sandboxes through to Codevisor Cloud > requests an environment upload when a shared login changes, ignoring repeated syncs",
+          "a machine passing cloud sandboxes through to Codevisor Cloud > sends a cloud provider's sandbox actions to the cloud, and the cloud's refusals back",
+          "a machine passing cloud sandboxes through to Codevisor Cloud > starts a sandbox on this machine's release channel unless the request names one"
+        ],
+        "routes/sandboxes": [
+          "sandbox profiles > creates, edits and deletes profiles checked against their provider's fields",
+          "sandbox profiles > lists each provider's fields and what this machine can host",
+          "sandbox profiles > says why this machine can't start a profile right now",
+          "sandbox provider accounts > checks credentials before saving, and never hands the secret back or logs it",
+          "sandbox provider accounts > deletes a provider with its profiles and sandboxes when asked to, and again once it's gone",
+          "sandbox provider accounts > refuses credentials the provider rejects, and keeps a saved secret an edit leaves blank",
+          "sandbox provider accounts > won't remove an account that a profile or a running sandbox still uses",
+          "sandbox routes > hands a sandbox started before the first send to the chat's workspace",
+          "sandbox routes > leaves other methods on sandbox paths to the rest of the router",
+          "sandbox routes > lets a sandbox package its own chats before it's destroyed",
+          "sandbox routes > publishes the sandbox's workspace changes as server events once requests arrive",
+          "sandbox routes > reads one sandbox, its start log and starts a failed one again",
+          "sandbox routes > refuses a log length that isn't a positive whole number",
+          "sandbox routes > starts sandboxes from a profile, lists and destroys them",
+          "sandbox routes > starts the sandbox again when its archived workspace is unarchived",
+          "sandbox routes > waits for a sandbox within the longest wait it allows",
+          "sandbox routes > wakes a paused sandbox and answers that it's waking"
+        ]
+      }
+    },
+    {
+      "name": "Codevisor Cloud and direct connections",
+      "reason": "Hand the server a fake cloud connection",
+      "coveredBy": ["cloud"],
+      "tests": {
+        "routes/cloud": [
+          "cloud routes > drives the machine's cloud registration through live cloud control",
+          "cloud routes > joins an account with a machine invite instead of a session",
+          "cloud routes > refuses cloud changes without live cloud control",
+          "cloud routes > switches the tunnel's direct paths through live cloud control"
+        ],
+        "routes/net-direct.isolated": [
+          "direct pipe on a running server > closes /v1/direct with 1013 when the bridge declines the socket",
+          "direct pipe on a running server > upgrades /v1/direct into the bridge and serves discovery info"
+        ],
+        "routes/roles": [
+          "roles route > reports roles unavailable without a roles service",
+          "roles route > serves this machine's role views alongside the cloud coordinator's",
+          "roles route > still serves the local view when the cloud can't answer"
+        ]
+      }
+    },
+    {
+      "name": "Screens, simulators and voice",
+      "reason": "Hand the server a fake desktop, screen, simulator or voice service",
+      "coveredBy": [
+        "desktop-setup",
+        "desktop-command",
+        "linux-desktops",
+        "screen-sharing",
+        "simulators",
+        "voice"
+      ],
+      "tests": {
+        "screen-sharing": [
+          "app-owned Screen Sharing sessions > gives the host a one-line app name of at most 64 characters",
+          "app-owned Screen Sharing sessions > passes on why the host refused or ended, who holds the session, what it shares and what it can do",
+          "app-owned Screen Sharing sessions > rejects a malformed app, a start under another key, and a start that doesn't say open or attach",
+          "app-owned Screen Sharing sessions > serves an app's Computer Use and Simulator streams without a workspace or pane",
+          "app-owned Screen Sharing sessions > serves an app's desktop session without a workspace or pane, and a heartbeat or stop that carries its session token",
+          "native Screen Sharing signaling > advertises availability and passes an app's start, heartbeat and stop transiently",
+          "native Screen Sharing signaling > requires machine authentication and rejects browser-originated requests",
+          "native Screen Sharing signaling > returns actionable errors for an absent, incompatible or failed native helper",
+          "native Screen Sharing signaling > tells a host that timed out or stopped apart from one that can't be reached",
+          "viewers without an app identity > leave a VNC machine's requests to its desktop, as before",
+          "viewers without an app identity > still pass on a stop, which only ends things: a viewer cancels a pending start with neither app nor session"
+        ],
+        "simulators": [
+          "simulator routes > advertises simulator-v1 only when simulators can stream here"
+        ],
+        "routes/desktop": [
+          "the desktop routes > answer with the manager's reason when it refuses",
+          "the desktop routes > answer without the screen when looking at it fails",
+          "the desktop routes > map each request to one thing the desktop manager does",
+          "the desktop routes > map the screen's requests to the screen share, and answer with both statuses",
+          "the desktop routes > pass on that replacing a desktop Codevisor didn't set up was asked for, and only then",
+          "the desktop routes > say so when this server can't share a screen",
+          "the desktop routes > tell connected apps the machine's features changed after a start or a removal, even a failed start"
+        ],
+        "routes/screen-sharing-vnc": [
+          "VNC screen sharing provider > logs which folder lets other accounts in, once, however often viewers ask",
+          "VNC screen sharing provider > sets the desktop's scale when a viewer names the desktop's display",
+          "a desktop set up for an older Codevisor, whose config names a local port > is not what {\"name\":\"Desktop\"} is taken for: that is not offered, and logged once as unusable",
+          "a desktop set up for an older Codevisor, whose config names a local port > is not what {\"port\":\"5901\"} is taken for: that is not offered, and logged once as unusable",
+          "a desktop set up for an older Codevisor, whose config names a local port > is not what {\"port\":0} is taken for: that is not offered, and logged once as unusable",
+          "a desktop set up for an older Codevisor, whose config names a local port > is not what {\"socket\":\"\",\"port\":5901} is taken for: that is not offered, and logged once as unusable",
+          "a desktop set up for an older Codevisor, whose config names a local port > is not what {\"socket\":\"run/codevisor-desktop.sock\",\"port\":5901} is taken for: that is not offered, and logged once as unusable",
+          "a desktop set up for an older Codevisor, whose config names a local port > is not what {\"socket\":null,\"port\":5901} is taken for: that is not offered, and logged once as unusable",
+          "a desktop set up for an older Codevisor, whose config names a local port > stays listed and says it needs setting up again, is logged once, and is never dialled",
+          "a desktop that appears or goes away while the server keeps running > lists a desktop's features from one look at it, so they can't disagree mid-rewrite"
+        ],
+        "routes/simulators": [
+          "simulator routes > answers each simulator request from the Mac's simulators",
+          "simulator routes > refuses websites, missing parameters and unknown routes",
+          "simulator routes > reports a bad request, a failed command and anything else as such"
+        ],
+        "routes/vnc-displays": [
+          "a Linux machine with a desktop and a real screen > relays each display to its own server, and reports a viewer of either"
+        ],
+        "routes/voice": [
+          "/v1/voice > answers the call as the user's voice assistant, which messages the bot in a thread and says the bot's replies",
+          "/v1/voice > moves the call when it is started again, keeps a reply that comes after it ends, and remembers the thread next time",
+          "/v1/voice > records a voice saying one line, and keeps the recording for the next time it is played",
+          "/v1/voice > says so when the voice stayed silent, and tries again the next time"
+        ]
+      }
+    },
+    {
+      "name": "Starting, updating and pages",
+      "reason": "Start parts of the server by hand, or hand it a fake updater or page reader",
+      "coveredBy": ["serve", "updates", "app-update-progress", "web-pages", "machine-doors"],
+      "tests": {
+        "restart-drain": [
+          "restart drain > preserves fresh host progress after draining and rejects stale progress"
+        ],
+        "server": [
+          "@codevisor/server > fails startup cleanly when orphan reconciliation cannot read sessions",
+          "@codevisor/server > fails startup cleanly when wiring the app throws",
+          "@codevisor/server > gates HTTP and websocket clients until startup recovery finishes",
+          "@codevisor/server > holds host sleep only while at least one session is active",
+          "@codevisor/server > logs a failed accept on the taken-over socket instead of exiting",
+          "@codevisor/server > refuses to start when the port already has a listener",
+          "@codevisor/server > serves health, info, OpenAPI, update state, pairing, and auth",
+          "@codevisor/server > takes over the boot listener's socket so health flips from migrating to ready"
+        ],
+        "server-updates": [
+          "@codevisor/server self-updates > answers a failed update check with a server error",
+          "@codevisor/server self-updates > reports and applies updates through the configured updater"
+        ],
+        "update-run-routes": [
+          "update runs > lets the user cancel while chats are still pausing",
+          "update runs > pauses only the updating harness's chats, then continues them once",
+          "update runs > pauses the harness's chats during its install and every chat for the server restart"
+        ],
+        "routes/link-previews": [
+          "link preview routes > serves previews and their images, and 404s when there is none"
+        ],
+        "routes/machine-stats": ["machine stats route > serves the machine's stats"],
+        "routes/tool-icons": [
+          "tool icon routes > serves site and MCP artwork for the requested appearance, and 404s when there is none"
+        ]
+      }
+    },
+    {
+      "name": "Test tools",
+      "reason": "Test the test fixtures or a tool for developers",
+      "coveredBy": [],
+      "tests": {
+        "test-support-resources": [
+          "settles a held prompt until cancelled and its queued follow-up before closing the test database",
+          "settles a held slow prompt and its queued follow-up before closing the test database"
+        ],
+        "routes/transcript-stress": [
+          "keeps the transcript driver opt-in and limits mutations to its own fixtures"
+        ]
+      }
+    }
+  ]
+}

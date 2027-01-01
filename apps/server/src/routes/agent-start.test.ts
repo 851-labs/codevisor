@@ -10,6 +10,7 @@ import { productionFoodWorktreeNames } from "@codevisor/worktrees"
 import { Effect } from "effect"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { failSaving } from "../failing-saves-test-support.js"
 import { jsonRequest, run, start, tempDirs, waitFor } from "../test-support.js"
 import { AGENT_START_CLEANUP_MS, rolledBack } from "./agent-start.js"
 import { idOf } from "./response-test-support.js"
@@ -123,25 +124,19 @@ describe("POST /v1/agents", () => {
   it("removes the worktree it allocated when the chat can't be created", async () => {
     const { services, startAgent, state } = await startable()
     const before = await state()
-    vi.spyOn(services.db, "createWorkspaceWithSession").mockReturnValueOnce(
-      Effect.fail(
-        new DatabaseError({ operation: "createWorkspaceWithSession", message: "database locked" })
-      )
-    )
+    failSaving(services, { table: "sessions", message: "disk full" })
 
     const response = await startAgent({})
 
     expect(response.status).toBeGreaterThanOrEqual(400)
-    expect(JSON.stringify(response.body)).toContain("database locked")
+    expect(JSON.stringify(response.body)).toContain("disk full")
     expect(await state()).toEqual(before)
   })
 
   it("removes the chat and worktree it created when the first prompt can't be queued", async () => {
     const { services, startAgent, state } = await startable()
     const before = await state()
-    vi.spyOn(services.db, "createPromptQueueItem").mockReturnValueOnce(
-      Effect.fail(new DatabaseError({ operation: "createPromptQueueItem", message: "disk full" }))
-    )
+    failSaving(services, { table: "prompt_queue_items", message: "disk full" })
 
     const response = await startAgent({})
 

@@ -3,15 +3,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { decode, StartedAgent } from "@codevisor/api"
-import { DatabaseError, scratchWorkspacesRoot } from "@codevisor/db"
-import { Effect } from "effect"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { scratchWorkspacesRoot } from "@codevisor/db"
+import { afterEach, describe, expect, it } from "vitest"
 
+import { failSaving } from "../failing-saves-test-support.js"
 import { jsonRequest, run, start, tempDirs, waitFor } from "../test-support.js"
 import { idOf } from "./response-test-support.js"
 
 afterEach(() => {
-  vi.restoreAllMocks()
   delete process.env["CODEVISOR_WORKTREES_ROOT"]
 })
 
@@ -93,15 +92,11 @@ describe("POST /v1/agents with checkout none", () => {
 
   it("removes the folder and project it made when the chat can't be created", async () => {
     const { services, startAgent } = await machine()
-    vi.spyOn(services.db, "createWorkspaceWithSession").mockReturnValueOnce(
-      Effect.fail(
-        new DatabaseError({ operation: "createWorkspaceWithSession", message: "database locked" })
-      )
-    )
+    failSaving(services, { table: "sessions", message: "disk full" })
 
     const response = await startAgent({ harness: "codex", checkout: "none" })
 
-    expect(JSON.stringify(response.body)).toContain("database locked")
+    expect(JSON.stringify(response.body)).toContain("disk full")
     expect(await run(services.db.listProjects)).toEqual([])
     expect(scratchFolders()).toEqual([])
   })

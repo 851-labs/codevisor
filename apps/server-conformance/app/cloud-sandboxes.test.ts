@@ -1,3 +1,4 @@
+import { createBot, decodeBot } from "@codevisor/server/src/routes/bot-test-support.js"
 import { jsonRequest } from "@codevisor/server/src/test-support.js"
 import { expect, test, vi } from "vitest"
 
@@ -311,5 +312,82 @@ test("starts a cloud sandbox on this machine's release channel unless the reques
     request,
     { ...request, releaseChannel: "alpha" },
     { ...request, releaseChannel: "stable" }
+  ])
+})
+
+test("names the sandbox profiles there are when none matches", async () => {
+  const cloud = await openSandboxCloud(
+    { "GET /api/sandboxes": [], "GET /api/sandbox-profiles": { profiles: [PROFILE] } },
+    ({ method, path }) =>
+      method === "POST" && path === "/api/agents"
+        ? { status: 422, value: { error: 'No sandbox profile matches "gpu box"' } }
+        : undefined
+  )
+  const studio = await join(cloud, "Studio", { id: "machine-studio" })
+
+  expect(
+    await studio.post("/v1/agents", {
+      sandbox: "gpu box",
+      harness: "codex",
+      title: "Check",
+      prompt: "Check it"
+    })
+  ).toEqual({ status: 422, body: { error: 'No sandbox profile matches "gpu box"' } })
+})
+
+const inviteTo = async (cloud: StandInCloud, machineKey: string) => {
+  const answer = await fetch(`${cloud.url}/api/machine/invites`, {
+    method: "POST",
+    headers: { "x-api-key": machineKey, "content-type": "application/json" },
+    body: JSON.stringify({ ephemeral: { provider: "e2b" } })
+  })
+  const { token } = shaped<{ token: string }>(await answer.json())
+  return `cvi1.${Buffer.from(cloud.url).toString("base64url")}.${token}`
+}
+
+test("starts each agent of a bot in a cloud sandbox on a sandbox of its own, like the bot's", async () => {
+  let listed: ReadonlyArray<object> = []
+  const cloud = await openSandboxCloud({}, ({ method, path }) => {
+    if (method === "GET" && path === "/api/sandboxes") return { value: listed }
+    if (method !== "POST" || path !== "/api/agents") return undefined
+    return { status: 202, value: { sandboxId: "child", state: "creating" } }
+  })
+  const studio = await join(cloud, "Studio", { id: "machine-studio" })
+  await studio.get("/v1/sandboxes")
+  const studioKey = cloud.asked.findLast(({ key }) => key !== undefined)?.key ?? ""
+  const guest = await startMachine({ services: ownSkills(), id: "machine-guest" })
+  const joined = await guest.post("/v1/cloud/connect", {
+    inviteCode: await inviteTo(cloud, studioKey),
+    machineName: "Guest"
+  })
+  expect(joined).toMatchObject({ status: 200 })
+  const { deviceId } = shaped<{ deviceId: string }>(joined.body)
+  await cloud.waitForLine(deviceId)
+  const bot = decodeBot((await createBot(guest, { projectIds: [] })).body)
+  const start = (more: object = {}) =>
+    guest.post("/v1/agents", {
+      callerAgentId: bot.sessionId,
+      title: "Check",
+      prompt: "Check it",
+      ...more
+    })
+
+  await vi.waitFor(async () => {
+    expect(await start()).toMatchObject({
+      status: 409,
+      body: { error: "This bot's sandbox profile is unavailable" }
+    })
+  }, SLOW)
+  listed = [
+    { ...CLOUD_SANDBOX, id: "other", deviceId: "another-device", profileId: "wrong" },
+    { ...CLOUD_SANDBOX, deviceId, profileId: PROFILE.id }
+  ]
+  expect((await start()).status).toBe(202)
+  expect((await start({ sandbox: "bigger", checkout: "none" })).status).toBe(202)
+
+  const creator = { callerAgentId: bot.sessionId, callerAgentMachineId: "machine-guest" }
+  expect(askedOf(cloud, "POST", "/api/agents")).toMatchObject([
+    { ...creator, sandbox: PROFILE.id, checkout: "none" },
+    { ...creator, sandbox: "bigger", checkout: "none" }
   ])
 })

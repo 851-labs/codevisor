@@ -11,17 +11,17 @@ pub fn parked_question(app: server.app.App, chat: str) -> Option<server.values.V
 }
 
 pub fn settle_question(app: server.app.App, chat: str, question: server.values.Value, resolution: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
-    let payload = server.values.object()
-        .with_text("sessionUpdate", "question_resolved")
-        .with_copy("questionId", question)
-        .with_copy("questions", question)
-        .with_copy("outcome", resolution)
-        .with_copy("answers", resolution)
-        .with_text("serverId", app.settings.id)
-    let _ = app.say("session.output", chat, payload)?
+    let _ = app.say("session.output", chat, settlement(app, question, resolution))?
 }
 
-pub fn answer_prompt(question: server.values.Value, answer: server.values.Value) -> str {
+pub fn answer_parked(app: server.app.App, chat: str, question: server.values.Value, answer: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store => store.atomic({ mut store =>
+        let _ = store.say("session.output", chat, settlement(app, question, answer))?
+        put_first(mut store, chat, answer_prompt(question, answer))?
+    })? })?
+}
+
+priv fn answer_prompt(question: server.values.Value, answer: server.values.Value) -> str {
     let lines: Vec<str> = ["<codevisor-event type=\"question.answered\">", ENDED_WITHOUT_ANSWER.clone()]
     lines.append_cloned(answer_summary(question, answer))
     lines.push("Continue from where you left off.")
@@ -39,6 +39,16 @@ pub fn build_mode(modes: server.values.Value) -> Option<str> {
     for mode in available { if mode.is_text("canonicalId", "fullAccess") { return mode.owned("id") } }
     for mode in available { if !is_plan_mode(mode) { return mode.owned("id") } }
     .None
+}
+
+priv fn settlement(app: server.app.App, question: server.values.Value, resolution: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with_text("sessionUpdate", "question_resolved")
+        .with_copy("questionId", question)
+        .with_copy("questions", question)
+        .with_copy("outcome", resolution)
+        .with_copy("answers", resolution)
+        .with_text("serverId", app.settings.id)
 }
 
 priv fn is_plan_mode(mode: server.values.Value) -> bool { mode.is_text("canonicalId", "plan") || server.harness.is_plan_mode_id(mode.said("id")) }

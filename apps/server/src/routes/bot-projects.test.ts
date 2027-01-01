@@ -2,9 +2,9 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { decode, SessionSummary } from "@codevisor/api"
-import { Effect } from "effect"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 
+import { failSaving } from "../failing-saves-test-support.js"
 import { jsonRequest, listEvents, waitFor } from "../test-support.js"
 import { createBot, decodeBot, git, listBots, setUp, type Running } from "./bot-test-support.js"
 
@@ -129,9 +129,11 @@ describe("bot projects", () => {
     const webFolder = await running.addProject("web-project", "web")
     await running.addProject("docs-project", "docs")
     const bot = decodeBot((await createBot(running, { projectIds: ["api-project"] })).body)
-    vi.spyOn(running.services.db, "addBotProject").mockReturnValueOnce(
-      Effect.die(new Error("disk full"))
-    )
+    failSaving(running.services, {
+      table: "bot_projects",
+      message: "disk full",
+      when: "new.project_id = 'web-project'"
+    })
 
     const [failed, next] = await Promise.all([
       addProject(running, `/v1/bots/${bot.id}/projects`, "web-project"),
