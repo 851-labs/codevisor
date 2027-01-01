@@ -18,7 +18,7 @@ fn to_moment(datum: Datum) -> Datum fails { Problem } {
     .Moment { ms: known }
 }
 
-fn moment_part(code: str, given: Vec<Datum>) -> Option<Datum> needs { std.sys.Fs } fails { Problem } {
+fn moment_part(code: str, given: Vec<Datum>) -> Option<Datum> needs { server.clocks.Zones } fails { Problem } {
     let .Moment { ms } = given[0] else { return .None }
     let name = getter_in(code)?
     let seconds = server.clocks.floor_div(ms.floor().to_i64(), MS)

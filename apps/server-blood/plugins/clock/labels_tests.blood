@@ -31,7 +31,7 @@ test "cron schedules read as plain English" {
 }
 
 test "a one-time reminder fires once" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, server.clocks.WindowsZones } {
         let source = server.values.object().with_text("eventName", "at").with("arguments", server.values.object().with_text("dueAt", "2026-11-14T14:00:00.000Z").with_text("timezone", "UTC"))
         let due = 1794664800000.0
         assert due_run(source, .None, due - 1.0) is .None

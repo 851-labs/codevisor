@@ -4,9 +4,10 @@ priv const LOCAL_TIME: str = "/etc/localtime"
 priv const ZONE_FOLDER: str = "/zoneinfo/"
 priv const ZONE_FILE: str = "/etc/timezone"
 
-pub fn machine_zone() -> str needs { std.sys.Fs, std.sys.ProcSys } {
+pub fn machine_zone() -> str needs { Zones, std.sys.ProcSys } {
     let environment = server.environment.Environment.inherited()
     if environment.filled("TZ") is .Some(name) && zone_named(name) is .Some(_) { return name.clone() }
+    if std.os.target() == .Windows { return windows_local_zone() ?? "UTC" }
     if linked_zone() is .Some(name) && zone_named(name) is .Some(_) { return name.clone() }
     let written: Option<str> = try server.files.text_of(ZONE_FILE)
     let named = std.text.trim(written ?? "")

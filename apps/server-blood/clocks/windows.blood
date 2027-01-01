@@ -1,0 +1,30 @@
+namespace server.clocks
+
+pub bundle Zones = { std.sys.Fs, WindowsZones }
+
+pub shareable extern service WindowsZones {
+    @target(os: "windows")
+    fn data(name: [u8], mut output: [u8]) -> u64 = "codevisor_zone_data"
+
+    @target(os: "windows")
+    fn local(mut output: [u16], mut status: i32) -> i32 = "ucal_getDefaultTimeZone"
+}
+
+fn windows_zone(name: str) -> Option<time.TimeZone> needs { WindowsZones } {
+    let bytes: Vec<u8> = []
+    let length = WindowsZones.data(std.bytes.of_str(name), mut bytes)
+    if length == 0 { return .None }
+    bytes = Vec.filled(length, 0)
+    if WindowsZones.data(std.bytes.of_str(name), mut bytes) != length { return .None }
+    match try time.TimeZone.parse(bytes) { .Ok(zone) => .Some(zone), .Err(_) => .None }
+}
+
+fn windows_local_zone() -> Option<str> needs { WindowsZones } {
+    let units: Vec<u16> = Vec.filled(256, 0)
+    let status: i32 = 0
+    let count = WindowsZones.local(mut units, mut status)
+    if status > 0 || count <= 0 || count.to_u64() > units.len() { return .None }
+    units.truncate(count.to_u64())
+    let decoded: Option<str> = try std.sys.utf16_to_utf8(units)
+    decoded
+}

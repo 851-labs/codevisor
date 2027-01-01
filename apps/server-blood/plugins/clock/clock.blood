@@ -8,7 +8,7 @@ pub const LONGEST_WAIT_MS: f64 = 60000.0
 priv const MS_IN_SECOND: f64 = 1000.0
 priv const HASH_LENGTH: u64 = 16
 
-pub fn prepared(request: server.values.Value, now: f64) -> Prepared needs { std.sys.Fs, std.sys.ProcSys } fails { server.http.Refused } {
+pub fn prepared(request: server.values.Value, now: f64) -> Prepared needs { server.clocks.Zones, std.sys.ProcSys } fails { server.http.Refused } {
     let args = request.record("arguments")
     let name = zone_name(args)?
     let zone = server.clocks.zone_named(name) ?? fail refused("timezone \"$name\" is not an IANA time zone, e.g. America/New_York")
@@ -21,7 +21,7 @@ pub fn prepared(request: server.values.Value, now: f64) -> Prepared needs { std.
     }
 }
 
-pub fn display(source: server.values.Value) -> server.values.Value needs { std.sys.Fs } {
+pub fn display(source: server.values.Value) -> server.values.Value needs { server.clocks.Zones } {
     let args = source.record("arguments")
     if source.is_text("eventName", "every") {
         let expression = args.said("cron")
@@ -33,7 +33,7 @@ pub fn display(source: server.values.Value) -> server.values.Value needs { std.s
     server.values.object().with_text("label", moment_label(zone, seconds_in(moment(due)))).with_text("firesAt", due)
 }
 
-pub fn due_run(source: server.values.Value, cursor: Option<str>, now: f64) -> Option<Fired> needs { std.sys.Fs } {
+pub fn due_run(source: server.values.Value, cursor: Option<str>, now: f64) -> Option<Fired> needs { server.clocks.Zones } {
     let args = source.record("arguments")
     let fired = moment(cursor ?? "")
     if !source.is_text("eventName", "every") {
@@ -46,20 +46,20 @@ pub fn due_run(source: server.values.Value, cursor: Option<str>, now: f64) -> Op
     .Some(fired_run(source, due.at.to_f64() * MS_IN_SECOND, now, due.missed))
 }
 
-pub fn wait_ms(source: server.values.Value, now: f64) -> f64 needs { std.sys.Fs } {
+pub fn wait_ms(source: server.values.Value, now: f64) -> f64 needs { server.clocks.Zones } {
     let next = next_run(source, now) ?? return LONGEST_WAIT_MS
     std.f64.min(std.f64.max(next - now, 0.0), LONGEST_WAIT_MS)
 }
 
 priv struct Plan { cron: server.clocks.Cron, zone: time.TimeZone, since: f64 }
 
-priv fn plan_of(args: server.values.Value) -> Option<Plan> needs { std.sys.Fs } {
+priv fn plan_of(args: server.values.Value) -> Option<Plan> needs { server.clocks.Zones } {
     let .Ok(cron) = try server.clocks.cron_in(args.said("cron")) else { return .None }
     let zone = server.clocks.zone_named(args.said("timezone")) ?? return .None
     .Some(Plan { cron, zone, since: moment(args.said("since")) ?? 0.0 })
 }
 
-priv fn next_run(source: server.values.Value, now: f64) -> Option<f64> needs { std.sys.Fs } {
+priv fn next_run(source: server.values.Value, now: f64) -> Option<f64> needs { server.clocks.Zones } {
     let args = source.record("arguments")
     if source.is_text("eventName", "every") {
         let plan = plan_of(args) ?? return .None
@@ -113,7 +113,7 @@ priv fn time_of(args: server.values.Value, zone: time.TimeZone, now: f64) -> f64
     due.to_f64()
 }
 
-priv fn zone_name(args: server.values.Value) -> str needs { std.sys.Fs, std.sys.ProcSys } fails { server.http.Refused } {
+priv fn zone_name(args: server.values.Value) -> str needs { server.clocks.Zones, std.sys.ProcSys } fails { server.http.Refused } {
     let given = args.get("timezone")
     if given is .None { return server.clocks.machine_zone() }
     if given is .Some(value) && value.is_null() { return server.clocks.machine_zone() }

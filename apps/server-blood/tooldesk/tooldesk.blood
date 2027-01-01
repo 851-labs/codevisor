@@ -6,7 +6,7 @@ priv linear struct Asking { app: server.app.App, request: server.values.Value, p
 
 pub fn main() -> u8 {
     provide {
-        server.conpty.Host,
+        server.conpty.Host, server.clocks.WindowsZones,
         server.wire.SocketControl,
         std.sys.Host,
         std.sys.Threads.Live,

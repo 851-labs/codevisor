@@ -1,0 +1,13 @@
+namespace server.clocks
+
+@tag("live")
+test "Windows reports a usable local zone and reads fractional offsets" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, WindowsZones } {
+        let local = windows_local_zone() ?? ""
+        assert local != ""
+        assert zone_named(local) is .Some(_)
+        let kathmandu = zone_named("Asia/Kathmandu") ?? time.TimeZone.utc()
+        assert offset_at(kathmandu, 1767225600) == 20700
+    }
+}

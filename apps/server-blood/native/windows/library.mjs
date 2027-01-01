@@ -18,6 +18,7 @@ import { mascotArt } from "../mascot-art.mjs"
 import { netLibrary } from "../net.mjs"
 import { quickjsSources } from "../quickjs.mjs"
 import { sandboxPrograms } from "../sandbox-programs.mjs"
+import { windowsZones } from "./zones.mjs"
 
 export function copyWindowsRuntime(bin) {
   const redist = process.env.VCToolsRedistDir
@@ -68,11 +69,13 @@ async function windowsLibrary(repo, output, ghostty, net) {
     join(native, "windows/machine.c"),
     join(native, "windows/processes.c"),
     join(native, "windows/privacy.c"),
-    join(native, "windows/pty.c")
+    join(native, "windows/pty.c"),
+    join(native, "windows/zones.c")
   ]
   const compiler = process.env.BLOOD_CC || "clang"
   const flags = [
     "-O2",
+    "-I.",
     "-w",
     "-fms-runtime-lib=dll",
     "-DCURL_STATICLIB",
@@ -90,9 +93,11 @@ async function windowsLibrary(repo, output, ghostty, net) {
   ]
   const inputs = [...sources, ...headers].map((file) => readFileSync(file))
   const art = mascotArt(repo) + sandboxPrograms(join(repo, "apps/server-blood"), repo)
-  const key = keyOf(art, compiler, JSON.stringify(flags), ...inputs)
+  const zones = await windowsZones(output)
+  const key = keyOf(art, zones, compiler, JSON.stringify(flags), ...inputs)
   const library = await kept(join(output, "windows", key), async (cwd) => {
     writeFileSync(join(cwd, "resources.c"), art)
+    writeFileSync(join(cwd, "zones.inc"), zones)
     const objects = [...sources, "resources.c"].map((source, index) => {
       const object = `${index}.obj`
       execFileSync(compiler, [...flags, "-c", source, "-o", object], { cwd, stdio: "inherit" })
@@ -100,6 +105,7 @@ async function windowsLibrary(repo, output, ghostty, net) {
     })
     execFileSync("llvm-lib", ["/out:codevisor_native.lib", ...objects], { cwd, stdio: "inherit" })
     rmSync(join(cwd, "resources.c"))
+    rmSync(join(cwd, "zones.inc"))
     for (const file of objects) rmSync(join(cwd, file))
   })
   dropOthers(library)

@@ -4,10 +4,11 @@ priv const FIXED_OFFSET: str = "^([+-])(\\d{2}):?(\\d{2})?$$"
 priv const MOST_HOURS: i64 = 23
 priv const MOST_MINUTES: i64 = 59
 
-pub fn zone_named(name: str) -> Option<time.TimeZone> needs { std.sys.Fs } {
+pub fn zone_named(name: str) -> Option<time.TimeZone> needs { Zones } {
     if std.text.upper(name) == "UTC" || std.text.upper(name) == "GMT" { return .Some(time.TimeZone.utc()) }
     if server.text.first_match(name, FIXED_OFFSET) is .Some(found) { return fixed_zone(name, found) }
     if !time.is_valid_zone_name(name) { return .None }
+    if std.os.target() == .Windows { return windows_zone(name) }
     try { Option<time.TimeZone>.Some(time.load_system(name)?) } catch {
         time.TzError { .. } => .None,
         std.sys.IoError { .. } => .None,
