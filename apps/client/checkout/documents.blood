@@ -2,7 +2,7 @@ namespace client.checkout
 
 // Independent: the server can send readable text with or without permission to save.
 @derive(std.Json) struct Disk { content: Option<str>, version: str, size: u64, writable: bool }
-@derive(std.Json) pub struct Save { priv content: str, priv version: str }
+@derive(std.Json) pub struct Save { priv content: str, @std.Json(omit_empty: true) priv version: Option<str> }
 @derive(std.Json) struct SameVersion { unchanged: bool }
 pub enum DocumentQuestion { Read(str, Option<str>), Write(str, Save) }
 impl client.calls.Question<client.workspaces.DocumentEvent> for DocumentQuestion {
@@ -15,7 +15,7 @@ impl client.calls.Question<client.workspaces.DocumentEvent> for DocumentQuestion
                 move r
             }
             .Write(path, save) => {
-                let r = api.Request.new(.Put, "/v1/fs/document")
+                let r = api.Request.new(if save.version.is_some() { .Put } else { .Post }, "/v1/fs/document")
                 r.add_query("path", path)
                 r.body = std.json.encode(save)
                 move r
@@ -48,7 +48,9 @@ priv fn read(path: str, version: Option<str>, reply: api.Reply) -> Result<client
     }))
 }
 priv fn written(reply: api.Reply) -> Result<client.workspaces.Write, api.Failure> {
-    if reply is .Failed(.Refused { status: 409, .. } | .Refused { status: 412, .. }) { return .Ok(.Changed) }
+    if reply is .Failed(.Refused { status: 404, .. } | .Refused { status: 409, .. } | .Refused { status: 412, .. }) {
+        return .Ok(.Changed)
+    }
     let disk = match move reply.read<Disk>() { .Ok(d) => move d, .Err(e) => return .Err(move e) }
     .Ok(.Saved(disk.version))
 }
@@ -89,9 +91,10 @@ pub layer LiveDocuments(
         id
     }
     fn write(machine: client.workspaces.MachineId, root: Option<str>,
-        path: str, version: str, content: str) -> core.RequestId {
+        path: str, destination: client.workspaces.Destination, content: str) -> core.RequestId {
         if move document_path(root, path) is .Some(file) {
-            let save = Save { version: version.clone(), content: content.clone() }
+            let token: Option<str> = match destination { .Existing(v) => .Some(v.clone()), .Create => .None }
+            let save = Save { version: token, content: content.clone() }
             return line.with { mut l => l.ask(machine, .Write(move file, move save)) }
         }
         let id = line.with { mut l => l.next_id() }

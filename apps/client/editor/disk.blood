@@ -26,8 +26,18 @@ fn State.followed(mut s: State, move answer: Result<client.workspaces.Read, api.
         }
         .Ok(.Binary) => s.sync = .Unavailable("Binary file")
         .Ok(.TooLarge) => s.sync = .Unavailable("Too large to edit")
-        // Files can disappear briefly during a replace. A missed poll must not hide the open buffer.
-        .Ok(.Missing) | .Ok(.Unchanged) | .Err(_) => {}
+        .Ok(.Missing) => s.vanished(mut cmds)
+        .Ok(.Unchanged) | .Err(_) => {}
     }
     s.follow_disk(mut cmds)
+}
+
+fn State.vanished(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.sync = .Vanished
+    cmds.after(std.time.millis(1000), .ConfirmRemoval)
+}
+
+fn State.retry_later(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.sync = .Offline
+    cmds.after(std.time.millis(3000), .Poll(s.epoch))
 }

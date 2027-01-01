@@ -3,9 +3,10 @@ namespace client.editor
 enum Panel {
     Closed, Preview(kit.markdown.State), Find(Vec<text.Match>), Line(str), Reference(kit.markdown.SourceLines)
 }
-@derive(Copy) enum Check { StaleSave, Missed, Reload, Follow }
+@derive(Copy) enum Check { StaleSave, Missed, Reload, Follow, Verify, Resume }
 enum Sync {
     Opening, Reading(client.workspaces.Wait), Unavailable(str), OpenOffline(str)
+    Vanished, Removed, Restoring
     ReadOnly, Current, Draft, Saving(u64), Writing(u64, client.workspaces.Wait), Failed(str), Offline
     Inspecting(client.workspaces.Document, kit.markdown.State)
     CheckDisk(Check), Checking(Check, client.workspaces.Wait), Conflict(client.workspaces.Document)
@@ -30,7 +31,8 @@ pub struct State {
     priv epoch: u32 = 0
 }
 pub enum Msg {
-    Poll(u32), Started(core.RequestId), Slow(core.RequestId), Event(client.workspaces.DocumentEvent)
+    ConfirmRemoval, Restore, Poll(u32)
+    Started(core.RequestId), Slow(core.RequestId), Event(client.workspaces.DocumentEvent)
     OpenFile, NewTab, TogglePreview, Rendered(kit.markdown.Msg), Opening(core.RequestId), Browser(client.links.Answer)
     Inspect, Retry, Save, Keep, Adopt, Reload, Actions
     Press(u64, u32, ui.Mods), Drag(u64), Release, Step(ui.CaretUnit, bool, bool), Erase(ui.CaretUnit, bool)
@@ -68,9 +70,11 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace, shows: bool = tru
         }
         return .Some(.Started(client.workspaces.Documents.read(space.machine, space.root, s.path, known)))
     }
-    if s.sync is .Saving(_) {
+    if s.sync is .Saving(_) | .Restoring {
+        let destination: client.workspaces.Destination = if s.sync is .Restoring { .Create }
+            else { .Existing(s.version.clone()) }
         let request = client.workspaces.Documents.write(
-            space.machine, space.root, s.path, s.version, s.buffer.file_text()
+            space.machine, space.root, s.path, destination, s.buffer.file_text()
         )
         return .Some(.Started(request))
     }
@@ -90,14 +94,14 @@ fn State.adopt(mut s: State, doc: client.workspaces.Document) {
     if panel is .Reference(lines) { s.show_lines(lines) }
 }
 priv fn State.save(mut s: State) {
-    if s.sync is .Draft | .Failed(_) | .Offline { s.sync = .Saving(s.history.version()) }
+    if s.sync is .Offline { s.sync = .CheckDisk(.Resume) }
+    if s.sync is .Draft | .Failed(_) { s.sync = .Saving(s.history.version()) }
 }
 priv fn State.changed(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.epoch += 1
     // Typing supersedes a background read. The next save still checks the loaded version.
     if s.sync is .CheckDisk(.Follow) | .Checking(.Follow, _) { s.sync = .Current }
     if s.sync is .Saving(_) { s.sync = .Saving(s.history.version()) }
-    if s.sync is .Offline && !s.history.is_changed() { s.sync = .Current }
     if s.sync is .Current | .Draft {
         s.sync = if s.history.is_changed() { .Draft } else { .Current }
         if s.sync is .Draft { cmds.after(std.time.millis(800), .AutoSave(s.epoch)) }
@@ -118,8 +122,7 @@ priv fn State.written(
         }
         .Ok(.Changed) => s.sync = .CheckDisk(.StaleSave)
         .Ok(.Conflict(doc)) => s.sync = .Conflict(move doc)
-        .Err(.Unreachable { .. }) => s.sync = .Offline
-        .Err(.Interrupted { .. }) => s.sync = .Failed("Save unconfirmed · check disk before retrying")
+        .Err(e) if e.is_for_later() => s.retry_later(mut cmds)
         .Err(e) => s.sync = .Failed(e.message())
     }
 }
@@ -174,13 +177,17 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.place(s.buffer.line_start(std.num.min(line, s.buffer.line_count() - 1)), ui.Mods {})
             cmds.focus(s.source)
         }
+        .ConfirmRemoval => if s.sync is .Vanished { s.sync = .CheckDisk(.Verify) }
+        .Restore => if s.sync is .Removed { s.sync = .Restoring }
         .Poll(epoch) => {
+            if s.sync is .Offline { s.sync = .CheckDisk(.Resume) }
             if s.epoch == epoch && s.sync is .Current { s.sync = .CheckDisk(.Follow) }
             return
         }
         .Started(id) => {
             if s.sync is .Opening { s.sync = .Reading(.Quiet(id)) }
             else if s.sync is .CheckDisk(reason) { s.sync = .Checking(reason, .Quiet(id)) }
+            else if s.sync is .Restoring { s.sync = .Writing(s.history.version(), .Quiet(id)) }
             else if s.sync is .Saving(ticket) { s.sync = .Writing(ticket, .Quiet(id)) }
             else { return }
             if !(s.sync is .Checking(.Follow, _)) { cmds.after(std.time.millis(100), .Slow(id)) }
@@ -197,6 +204,20 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.followed(move answer, mut cmds)
                 return
             }
+            if answer is .Ok(.Missing) {
+                if reason is .Verify { s.sync = .Removed } else { s.vanished(mut cmds) }
+                return
+            }
+            if answer is .Err(e) && e.is_for_later() && (reason is .Resume | .Verify || s.has_edits()) {
+                s.retry_later(mut cmds)
+                return
+            }
+            if reason is .Resume {
+                if answer is .Ok(.Open(doc)) && doc.writable && doc.content == s.buffer.file_text() {
+                    s.written(s.history.version(), .Ok(.Saved(doc.version.clone())), mut cmds)
+                    return
+                }
+            }
             s.sync = match move answer {
                 .Ok(.Unchanged) => .Failed("Reload the file to check its version")
                 .Ok(.Open(doc)) => {
@@ -209,6 +230,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                         s.changed(mut cmds)
                         return
                     }
+                    if reason is .Resume { s.sync = .Conflict(move doc); return }
                     if !s.history.is_changed() { s.adopt(doc); s.follow_disk(mut cmds); return }
                     .Conflict(move doc)
                 }
@@ -311,19 +333,21 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
 }
 
 pub fn State.has_edits(s: State) -> bool {
-    if s.sync is .CheckDisk(.Missed | .Reload | .Follow) | .Checking(.Missed | .Reload | .Follow, _) {
+    if s.sync is .Vanished | .CheckDisk(.Missed | .Reload | .Follow) | .Checking(.Missed | .Reload | .Follow, _) {
         return s.history.is_changed()
     }
-    s.sync is .Draft | .Saving(_) | .Writing(_, _) | .Failed(_) | .Offline | .Conflict(_) | .Inspecting(_, _)
+    s.sync is .Removed | .Restoring | .Draft | .Saving(_) | .Writing(_, _) | .Failed(_) | .Offline
+        | .Conflict(_) | .Inspecting(_, _)
         | .CheckDisk(_) | .Checking(_, _)
 }
 
 pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
     if s.sync is .OpenOffline(_) { s.sync = .Opening }
+    if s.sync is .Offline { s.sync = .CheckDisk(.Resume) }
     if why is .Missed {
         if s.sync is .Unavailable(_) | .Reading(_) | .ReadOnly { s.sync = .Opening }
         if s.sync is .Checking(reason, _) { s.sync = .CheckDisk(reason) }
-        if s.sync is .Current | .Draft | .Conflict(_) | .Inspecting(_, _) | .Offline {
+        if s.sync is .Current | .Draft | .Conflict(_) | .Inspecting(_, _) {
             s.sync = .CheckDisk(.Missed)
         }
     }
