@@ -39,6 +39,15 @@ It has its own folder, port and data, and needs no virtual machine on a Mac. On 
 account, so it refuses to start where there is a Codevisor already. `.github/workflows/rehearse-server-update.yml` shows
 how to build both servers and the feed it needs.
 
+On Windows x64, set `OLD_SERVER` to a staged TypeScript release (build 7) and `NEW_SERVER` to a staged Blood
+release (build 8) with `libexec/codevisor-update.exe` and its runtime DLL. Keep the Windows launcher, setup scripts,
+and the build metadata in `apps/server/dist` in both releases. The test writes the local archive and checksum
+to `FEED_FOLDER`. Run `scripts/feed.mjs` with that folder, a local certificate for `updates.codevisor.dev` and
+its test key. Set `FEED_AUTHORITY` to the certificate and run `node --test apps/update-rehearsal/server.test.mjs`.
+The test routes the update host to loopback for the test server only. The rehearsal starts on a numbered update to an older install. The original install remains in place
+when a numbered version takes over. Going back to that install clears the selection. Going back to an earlier
+numbered release must restore its build number, even when the original install directory is unknown.
+
 ## What to look at
 
 `difference.txt` has everything that is lost, changed or new. `timeline.log` has the states with their times.

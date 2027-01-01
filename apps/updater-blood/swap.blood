@@ -97,8 +97,11 @@ pub fn Attempt.keep(mut attempt: Attempt) needs { Machine, std.sys.Fs } fails { 
 
 /// Gives up the way back.
 pub fn Attempt.forget_kept(attempt: Attempt) needs { Machine } {
-    let is_launcher = if attempt.place is .Pointer { installed, .. } { attempt.kept == installed } else { false }
-    if !is_launcher { Machine.remove(attempt.kept) }
+    let discard = match attempt.place {
+        .Folder { .. } => true
+        .Pointer { installed, .. } => attempt.state is .Healthy && attempt.kept != installed
+    }
+    if discard { Machine.remove(attempt.kept) }
     for database in attempt.databases { database.forget() }
 }
 

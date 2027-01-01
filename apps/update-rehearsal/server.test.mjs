@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { execFile, execFileSync, spawn } from "node:child_process"
+import { createHash } from "node:crypto"
 import {
   chmodSync,
   cpSync,
@@ -23,6 +24,7 @@ const skip =
   OLD_SERVER && NEW_SERVER && FEED_FOLDER && FEED_AUTHORITY
     ? false
     : "needs two built servers and the made-up feed, see README.md"
+const windows = process.platform === "win32"
 const isService = process.platform === "linux"
 const unit = "codevisor-server.service"
 const unitFile = join(homedir(), ".config/systemd/user", unit)
@@ -31,7 +33,9 @@ const installed = join(root, "codevisor")
 const data = join(root, ".codevisor/data")
 const update = join(data, "update")
 const record = join(update, "update.json")
-const target = `${process.platform}-${process.arch}`
+const target = windows ? "windows-x64" : `${process.platform}-${process.arch}`
+const previous = windows ? join(data, "server-updates", "windows-7") : installed + ".previous"
+const guard = join(update, windows ? "codevisor-update.exe" : "codevisor-update")
 let port
 
 before(async () => {
@@ -39,6 +43,15 @@ before(async () => {
   if (isService && existsSync(unitFile)) throw new Error("This machine has a Codevisor of its own")
   mkdirSync(data, { recursive: true })
   cpSync(OLD_SERVER, installed, { recursive: true, verbatimSymlinks: true })
+  if (windows) {
+    cpSync(OLD_SERVER, previous, { recursive: true, verbatimSymlinks: true })
+    const original = join(installed, "apps/server/dist/BUILD.json")
+    writeFileSync(
+      original,
+      JSON.stringify({ ...JSON.parse(readFileSync(original, "utf8")), buildNumber: 6 })
+    )
+    writeFileSync(join(data, "windows-build"), "7")
+  }
   port = await freePort()
   startOld()
   await answersAs(7)
@@ -66,8 +79,8 @@ test(
     await becomes(8, (state) => state === "healthy")
     console.log(`Healthy after ${Date.now() - asked} ms`)
     assert.equal(await hasProject(), true)
-    assert.equal(buildIn(installed), 8)
-    assert.equal(buildIn(`${installed}.previous`), 7)
+    assert.equal(buildIn(current()), 8)
+    assert.equal(buildIn(previous), 7)
   }
 )
 
@@ -75,11 +88,11 @@ test("somebody goes back, and keeps what the Blood server wrote", { skip }, asyn
   await ask("/v1/projects", { name: "Orchard", folderPath: data })
   const asked = Date.now()
   const env = { ...process.env, ...serverEnvironment() }
-  execFileSync(join(update, "codevisor-update"), ["restore", record], { env, stdio: "ignore" })
+  execFileSync(guard, ["restore", record], { env, stdio: "ignore" })
   await answersAs(7)
   console.log(`Back after ${Date.now() - asked} ms`)
   assert.equal(await hasProject("Orchard"), true)
-  assert.equal(buildIn(installed), 7)
+  assert.equal(buildIn(current()), 7)
 })
 
 test("a version that doesn't start gives its place back", { skip }, async () => {
@@ -103,13 +116,14 @@ test("the next version still gets in, and the old one goes after a week", { skip
   await answersAs(10)
   await becomes(10, (state) => state === "healthy")
   assert.equal(await hasProject("Orchard"), true)
-  assert.equal(buildIn(`${installed}.previous`), 7)
+  assert.equal(buildIn(previous), 7)
 
   const weekAgo = { ...JSON.parse(recordText()), since_ms: Date.now() - 7 * 86_400_000 }
   writeFileSync(record, JSON.stringify(weekAgo))
   for (let left = 900; left > 0 && existsSync(record); left--) await wait(100)
   assert.ok(!existsSync(record), "The record is still there")
-  assert.ok(!existsSync(`${installed}.previous`), "The old version is still there")
+  assert.ok(!existsSync(previous), "The old version is still there")
+  if (windows) assert.equal(buildIn(installed), 6)
   assert.ok(!existsSync(join(update, "codevisor-server.sqlite")), "The copy is still there")
   assert.equal((await health()).buildNumber, 10)
 })
@@ -118,23 +132,38 @@ async function publish(folder) {
   const { version, buildNumber: build } = JSON.parse(
     readFileSync(join(folder, "BUILD.json"), "utf8")
   )
-  const name = `codevisor-server-${build}.tar.gz`
+  const name = windows
+    ? `${build}/codevisor-server-windows-x64.tar.gz`
+    : `codevisor-server-${build}.tar.gz`
+  if (windows) mkdirSync(join(FEED_FOLDER, String(build)), { recursive: true })
   const archive = join(FEED_FOLDER, name)
   await promisify(execFile)("tar", ["-C", folder, "-czf", archive, "."])
   const archiveURL = `https://updates.codevisor.dev/rehearsal/${name}`
-  const manifest = { version, buildNumber: build, targets: { [target]: { archiveURL } } }
+  const asset = { archiveURL }
+  if (windows) {
+    const hash = createHash("sha256").update(readFileSync(archive)).digest("hex")
+    writeFileSync(archive + ".sha256", hash + "\n")
+    asset.checksumURL = archiveURL + ".sha256"
+  }
+  const manifest = { version, buildNumber: build, targets: { [target]: asset } }
   writeFileSync(join(FEED_FOLDER, "server.json"), JSON.stringify(manifest))
 }
 
 function serverLike(buildNumber) {
   const folder = join(root, `build-${buildNumber}`)
   cpSync(NEW_SERVER, folder, { recursive: true, verbatimSymlinks: true })
-  writeFileSync(join(folder, "BUILD.json"), JSON.stringify({ version: "2.0.0", buildNumber }))
+  const metadata = JSON.stringify({ version: "2.0.0", buildNumber, target })
+  writeFileSync(join(folder, "BUILD.json"), metadata)
+  if (windows) writeFileSync(join(folder, "apps/server/dist/BUILD.json"), metadata)
   return folder
 }
 
 function brokenServer() {
   const folder = serverLike(9)
+  if (windows) {
+    writeFileSync(join(folder, "apps/server/dist/main.js"), "process.exit(1)")
+    return folder
+  }
   const program = join(folder, "bin/codevisor-server")
   rmSync(program)
   writeFileSync(program, "#!/bin/sh\nexit 1\n")
@@ -145,18 +174,52 @@ function brokenServer() {
 function serverWords() {
   const database = join(data, "codevisor-server.sqlite")
   const words = ["serve", "--host", "127.0.0.1", "--port", String(port), "--auth", "none"]
-  return [join(installed, "bin/codevisor-server"), ...words, "--db", database]
+  const command = windows
+    ? [
+        join(installed, "runtime/node/node.exe"),
+        join(installed, "apps/server/dist/windows-launcher.js"),
+        "main"
+      ]
+    : [join(installed, "bin/codevisor-server")]
+  return [...command, ...words, "--db", database]
 }
 
 function serverEnvironment() {
-  return { HOME: root, NODE_EXTRA_CA_CERTS: FEED_AUTHORITY }
+  const home = { HOME: root, NODE_EXTRA_CA_CERTS: FEED_AUTHORITY }
+  if (!windows) return home
+  return {
+    ...home,
+    SystemRoot: process.env.SystemRoot,
+    PATH: process.env.PATH,
+    PATHEXT: process.env.PATHEXT,
+    USERPROFILE: root,
+    LOCALAPPDATA: root,
+    APPDATA: root,
+    TEMP: root,
+    TMP: root,
+    TMPDIR: root,
+    CODEVISOR_DATA_DIR: data,
+    CODEVISOR_LOGS_DIR: join(root, "logs"),
+    CODEVISOR_NATIVE_MESSAGING_DIRS: join(root, "hosts"),
+    CODEVISOR_CLOUD_URL: "http://127.0.0.1:1",
+    CODEVISOR_DEV_INSTANCE_ID: "windows-rehearsal",
+    CODEVISOR_SENTRY_DSN: "",
+    CODEVISOR_POSTHOG_HOST: "",
+    SENTRY_ENVIRONMENT: "development",
+    NODE_OPTIONS: `--import=${new URL("./scripts/windows-feed.cjs", import.meta.url).href}`
+  }
 }
 
 function startOld() {
   if (!isService) {
     const [program, ...words] = serverWords()
     const env = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", ...serverEnvironment() }
-    spawn(program, words, { detached: true, env, stdio: "ignore" }).unref()
+    spawn(program, words, {
+      detached: true,
+      env,
+      stdio: windows ? ["ignore", "inherit", "inherit"] : "ignore",
+      windowsHide: true
+    }).unref()
     return
   }
   const given = Object.entries(serverEnvironment()).map(([name, value]) => `${name}=${value}`)
@@ -210,8 +273,16 @@ async function hasProject(name = "Garden") {
   return projects.some((project) => project.name === name)
 }
 
+function current() {
+  if (!windows || !existsSync(join(data, "windows-build"))) return installed
+  const build = Number(readFileSync(join(data, "windows-build"), "utf8"))
+  return join(data, "server-updates", "windows-" + build)
+}
+
 function buildIn(folder) {
-  return JSON.parse(readFileSync(join(folder, "BUILD.json"), "utf8")).buildNumber
+  return JSON.parse(
+    readFileSync(join(folder, windows ? "apps/server/dist/BUILD.json" : "BUILD.json"), "utf8")
+  ).buildNumber
 }
 
 async function answersAs(build) {

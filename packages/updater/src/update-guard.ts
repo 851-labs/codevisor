@@ -9,6 +9,13 @@ import { stagedRuntime, type RestartPlan } from "./self-update.js"
 const LONGEST_COPY_MS = 600_000
 
 export interface GuardedUpdate {
+  readonly pointer?: {
+    readonly path: string
+    readonly versions: string
+    readonly installed: string
+    readonly staged: string
+    readonly launcher: string
+  }
   readonly guard: string
   readonly installRoot: string
   readonly dataDir: string
@@ -35,6 +42,7 @@ export const handToGuard = async (update: GuardedUpdate): Promise<void> => {
   writeFileSync(plan, JSON.stringify(planFor(update)), { mode: 0o600 })
   try {
     await promisify(execFile)(update.guard, ["prepare", plan, recordPath(update.dataDir)], {
+      windowsHide: true,
       timeout: LONGEST_COPY_MS
     })
   } catch (cause) {
@@ -61,9 +69,7 @@ const recordPath = (dataDir: string): string => join(guardFolder(dataDir), "upda
 const planFor = (update: GuardedUpdate) => ({
   old_build: update.oldBuild,
   new_build: update.newBuild,
-  place: { folder: { path: update.installRoot } },
-  staged: stagedRuntime(update.installRoot),
-  kept: `${update.installRoot}.previous`,
+  ...locationFor(update),
   databases: [
     {
       path: update.databasePath,
@@ -79,8 +85,27 @@ const planFor = (update: GuardedUpdate) => ({
   since_ms: 0
 })
 
-const runsFor = ({ installRoot, restart, serveArgs }: GuardedUpdate) =>
-  restart.kind === "systemd"
+const locationFor = ({ pointer, installRoot }: GuardedUpdate) => {
+  if (pointer) {
+    const { path, versions, installed, staged } = pointer
+    return { place: { pointer: { path, versions, installed } }, staged, kept: installRoot }
+  }
+  return {
+    place: { folder: { path: installRoot } },
+    staged: stagedRuntime(installRoot),
+    kept: installRoot + ".previous"
+  }
+}
+
+const runsFor = ({ installRoot, restart, serveArgs, pointer }: GuardedUpdate) => {
+  if (pointer)
+    return {
+      program: {
+        path: "runtime/node/node.exe",
+        args: [pointer.launcher, "main", "serve", ...serveArgs]
+      }
+    }
+  return restart.kind === "systemd"
     ? { unit: { name: restart.unit, is_system: !restart.userManager } }
     : {
         program: {
@@ -88,6 +113,7 @@ const runsFor = ({ installRoot, restart, serveArgs }: GuardedUpdate) =>
           args: [join(installRoot, "main.js"), "serve", ...serveArgs]
         }
       }
+}
 
 const readRecord = (path: string): unknown => {
   try {
