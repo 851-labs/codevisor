@@ -1,0 +1,125 @@
+/// The messages of the transcript, and what it asks of the app.
+namespace transcript
+
+/// What stays put while rows change size.
+@derive(Copy, Eq, Show) pub enum Anchor {
+    /// The end of the conversation, also while an answer grows.
+    End
+    /// The window's top is `within` points below the top of `row`.
+    Row { row: u64, within: f32 }
+}
+
+/// Moves smoothly to `anchor`, which is `distance` below what is drawn now. A step of a wheel is `is_quick`.
+@derive(Copy) pub struct ScrollTarget { priv anchor: Anchor, priv distance: f32, priv is_quick: bool }
+
+/// What the pointer is over, apart from the buttons.
+@derive(Copy, Eq, Show) pub enum Hover { Nothing, Text, Link { row: u64, link: u32 } }
+
+/// A button that copies: under an answer, or over the code with this key.
+@derive(Copy, Eq) pub enum CopiedButton { Answer(RowId), Code(u64) }
+/// What is being read aloud.
+@derive(Copy, Eq) pub enum SpokenRow {
+    Nothing
+    /// The answer in this row.
+    Row(RowId)
+    /// One of the conversation that was here before. It stops once the page shows without it.
+    PreviousConversation
+}
+
+/// A message that a button or a menu keeps names a row by its id. One whose row is gone does nothing.
+pub enum Msg {
+    /// The message of the row with this id has arrived.
+    SendAnimationDone(RowId)
+    /// Rows that went are out of sight now. The window rests here.
+    RemovalDone(Option<ScrollAnchor>)
+    /// Fingers on a trackpad, or the momentum after them. They move the page, or an area of it sideways.
+    Wheel { page: WheelInput, wheel: kit.scroll.AreaWheel }
+    /// The end came into view after something folded.
+    ReachedEnd
+    ScrollTo(ScrollTarget)
+    /// Takes the scroll thumb `at` below its top, and pulls it to a share of its way.
+    ThumbGrabbed { at: f32, share: f32, height: f32 }
+    ThumbDragged(f32)
+    /// Code, a table or a strip of images moves sideways, and the page doesn't.
+    ScrollArea(kit.scroll.AreaWheel)
+    Press { pos: kit.markdown.Pos, clicks: u32, extend: bool, x: f32, y: f32 }
+    /// A key made the selection this, and `go` shows the end that moved.
+    ExtendSelection { selection: kit.markdown.Selection, go: Option<ScrollTarget> }
+    /// `from` is where the window is, in case the drag has to scroll it.
+    Drag { x: f32, y: f32, from: Anchor, height: f32 }
+    /// Scrolls while a drag is held past an edge.
+    DragTimer(u64)
+    Release { pos: kit.markdown.Pos, link: Option<(u64, u32)> }
+    /// The press ended somewhere else.
+    CancelDrag
+    /// What the pointer is over, and whether that is the scroller.
+    Hover { what: Hover, bar: bool }
+    Focus(bool)
+    /// `from` is where the window is, to stay there.
+    ToggleStep { line: LineId, from: Option<ScrollAnchor> }
+    ToggleWrap { code: u64, from: Option<ScrollAnchor> }
+    /// `me` is the control that had the click, for the keyboard to come back to.
+    OpenLink { row: RowId, to: str, me: ui.Id }
+    /// What a line of work links to.
+    OpenLineLink { line: LineId, me: ui.Id }
+    /// A file over a message.
+    OpenAttachment { row: RowId, index: u64, me: ui.Id }
+    /// What the person does with the film of a row, by its place among those.
+    Film { row: RowId, index: u64, action: kit.video.VideoMsg }
+    /// The strip of images that `line` is, which is `at` along and shows `room` points.
+    ImageStripInput { line: LineId, what: kit.images.StripMsg, at: f32, room: f32 }
+    /// The image that the keyboard goes to is in view.
+    ImageInView(ui.Id)
+    /// How to get to the footnote that was asked for, if it is out of sight.
+    FootnoteLocated(Option<ScrollTarget>)
+    /// The answer being read aloud has left the page.
+    SpeechLeft
+    /// The buttons of the card.
+    Accept
+    Decline
+    /// A right click, on a link or beside one.
+    Menu { pos: kit.markdown.Pos, link: Option<(u64, u32)> }
+    CopyLink { row: RowId, to: str }
+    /// The file that a link goes to, selected in the Finder.
+    ShowLinkInFinder { row: RowId, to: str }
+    /// A page of the web in a tab of the inspector, not in the browser.
+    OpenLinkInTab { row: RowId, to: str }
+    CopyCode { row: RowId, block: u64, button: u64 }
+    /// An answer as Markdown, and without its markup.
+    CopyAnswer(RowId)
+    CopyPlain(RowId)
+    CopySelection(kit.markdown.CopyKind)
+    SelectAll
+    /// The button has said for long enough that it copied.
+    CopiedTimeout(CopiedButton)
+    Speak(RowId)
+    ShowMenu(RowId)
+    /// One of the `extra_actions` of a row.
+    RunRowAction { row: RowId, key: str }
+    Tip(kit.TooltipMsg)
+}
+
+/// What the app has to do itself.
+@derive(Eq, Show) pub enum Out {
+    OpenLink(str)
+    /// The same in a tab of the app.
+    OpenLinkInTab(str)
+    OpenFile(str)
+    OpenSubagent(SubagentLink)
+    /// An image, by its id.
+    OpenImage(str)
+    /// A video on this Mac, by its whole path.
+    OpenVideo(str)
+    /// What the person does with a film in the transcript. The window has the player.
+    Video { film: kit.video.Video, action: kit.video.VideoMsg }
+    /// A file on this Mac, for the Finder to select.
+    ShowInFinder(str)
+    /// The words of an answer. Call `State.stop_speaking` when they have been read.
+    Speak(str)
+    /// Stop reading.
+    StopSpeaking
+    /// One of the `extra_actions` of a row was chosen.
+    RunRowAction { row: RowId, key: str }
+    Accept
+    Decline
+}

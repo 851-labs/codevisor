@@ -1,0 +1,158 @@
+/// The transcript's state and messages. Draw works out where everything is; its messages carry what they
+/// need from there, so handling one never measures text.
+namespace transcript
+pub struct State {
+    pub rows: Vec<Row> = []
+    /// Space the window's bars cover.
+    pub top: f32 = 0.0
+    pub bottom: f32 = 0.0
+    /// Whether answers offer to be read aloud.
+    pub can_speak: bool = true
+    pub page: PageStyle = PageStyle {}
+    /// Whether a button goes back to the end once that is out of sight.
+    pub has_scroll_to_end_button: bool = true
+    /// Whether a page around the transcript goes on scrolling where this one ends.
+    pub embedded: bool = false
+    /// The space under the last row while nothing waits for the reader.
+    pub bottom_margin: f32 = BOTTOM_MARGIN
+    /// The files and images that may open from here.
+    pub assets: kit.markdown.Assets = kit.markdown.Assets {}
+    /// What opened the last file or image. It gets the keyboard back.
+    pub focus_on_return: ui.Id = ui.Id.none()
+    priv speaking: SpokenRow = .Nothing
+    /// The keys that turn pages are its own wherever the keyboard is in the window, as in a preview.
+    pub has_window_page_keys: bool = false
+    /// When another conversation, or a row by itself, came up. It fades in.
+    priv appeared_at: u64 = 0
+    /// Steps the reader opened or closed, by their own ids.
+    priv expanded: Map<RowId, bool> = Map.new()
+    /// The strip of images that arrow keys move.
+    priv focused_strip: Option<u64> = .None
+    /// The image of it that gets the keyboard once it shows: its number, and what takes its clicks. What is out of
+    /// sight cannot have the keyboard.
+    priv image_to_focus: Option<(u64, ui.Id)> = .None
+    /// The footnote to go to, until a draw says how far that is.
+    priv footnote_target: Option<kit.markdown.Pos> = .None
+    /// Ids never repeat.
+    priv next_id: u64 = 1
+    /// The guessed height above each row.
+    priv row_offsets: Vec<f32> = [0.0]
+    priv anchor: Anchor = .End
+    /// Moves what is drawn away from `at`, and dies out.
+    priv slide: ui.motion.Track = ui.motion.Track.rest(0.0)
+    /// How much taller the scroller takes the page to be than it is, right after rows came or went.
+    priv height_change: ui.motion.Track = ui.motion.Track.rest(0.0)
+    /// The bounce at an end, with the numbers of the engine's scroll views. It adds to `slide`.
+    priv bounce: ui.engine.Roll = .Rest { at: 0.0 }
+    /// Pulled past an end, before the rubber band.
+    priv overscroll: f32 = 0.0
+    /// The window's height, for the rubber band.
+    priv window_height: f32 = 600.0
+    /// Tells a drag's timer whether it is still wanted.
+    priv drag_timer_id: u64 = 0
+    /// The scroller while it shows, and the trackpad gesture that moves the page.
+    priv scrollbar: Option<ui.engine.Bar> = .None
+    priv trackpad_gesture: ui.engine.Swipe = ui.engine.Swipe {}
+    priv selection: Option<kit.markdown.Selection> = .None
+    /// The pointer while it drags out a selection.
+    priv drag: Option<(f32, f32)> = .None
+    priv has_dragged: bool = false
+    priv pressed_at: Option<(f32, f32)> = .None
+    /// How far past an edge the drag is.
+    priv drag_overshoot: f32 = 0.0
+    priv hover: Hover = .Nothing
+    priv focused: bool = false
+    /// The panels of code that a person wrapped, or with `wraps_code` those that they didn't want so.
+    priv toggled_wraps: Set<u64> = Set.new()
+    /// Whether code breaks its lines until a person says otherwise.
+    pub wraps_code: bool = false
+    /// Code, tables and strips of images, which move sideways.
+    priv scroll_areas: kit.scroll.HorizontalAreas = kit.scroll.HorizontalAreas.new()
+    /// The button that just copied something.
+    priv copied: Option<CopiedButton> = .None
+    /// Folds and wraps at once, on a page that has no motion of its own.
+    priv disables_motion: bool = false
+    /// One row on a page that scrolls by itself.
+    priv is_embedded_row: bool = false
+    priv tips: kit.TooltipState = kit.TooltipState.new()
+    /// Where the pointer took the scroll thumb, from its top, and where it has pulled it, 0 to 1.
+    priv thumb_drag: Option<(f32, f32)> = .None
+    priv empty_doc: kit.markdown.Doc = kit.markdown.Doc {}
+    /// Messages between the composer and their bubble.
+    priv send_animations: Vec<SendAnimation> = []
+}
+
+/// Rows this near the window have their documents ready.
+priv const PREPARED_ROWS: u64 = 14
+
+/// An empty one that stands at its end.
+pub fn State.new() -> State { State {} }
+
+/// Adds a row at the end, for a page that isn't synced with a model. Otherwise use `sync`.
+pub fn State.push(mut s: State, move row: Row) {
+    row.id = RowId { raw: s.next_id }
+    s.next_id += 1
+    s.row_offsets.push(s.row_offsets[s.row_offsets.len() - 1] + row.estimate_height())
+    s.rows.push(move row)
+}
+/// Adds a row that opens up, as when a message is sent.
+fn State.push_animated(mut s: State, move row: Row, now: u64) {
+    row.open_animation = .Some(row_animation(now))
+    row.prepare(s.assets)
+    s.push(move row)
+}
+/// How far what is drawn is from its place, and how fast that changes.
+fn State.current_offset(s: State, now: u64) -> motion.Pose {
+    let a = s.slide.sample(now)
+    let b = s.bounce.at(now)
+    motion.Pose { x: a.x - b.x, v: a.v - b.v }
+}
+fn State.is_moving(s: State, now: u64) -> bool { s.slide.is_active(now) || s.bounce.busy(now) }
+/// Stops what is drawn in its place.
+fn State.stop_motion(mut s: State) {
+    s.slide.snap(0.0)
+    s.bounce = .Rest { at: 0.0 }
+}
+/// Moves what is drawn from `from` to its place.
+fn State.animate_from(mut s: State, from: motion.Pose, spring: motion.Spring, now: u64) {
+    s.bounce = .Rest { at: 0.0 }
+    s.slide.start_from(from, 0.0, .Spring(spring), now)
+}
+/// Call after filling a transcript, so that the first frame only has to lay out what it shows.
+fn State.prepare_at_end(mut s: State) {
+    s.anchor = .End
+    s.prepare_nearby_rows()
+}
+
+/// Goes to the end and stays there while rows grow. From elsewhere, the last page slides in.
+pub fn State.scroll_to_end(mut s: State, now: u64) {
+    if !(s.anchor is .End) {
+        s.animate_from(motion.Pose { x: s.window_height, v: 0.0 }, motion.REFLOW.enter, now)
+        s.prepare_nearby_rows()
+    }
+    s.anchor = .End
+    s.overscroll = 0.0
+}
+
+/// Whether it stays at the end while more is written. It stops when the reader scrolls up.
+pub fn State.is_at_end(s: State) -> bool { s.anchor is .End }
+
+/// Writes more of the reply in row `index`. New words appear one after another.
+fn State.append_to_reply(mut s: State, index: u64, more: str, now: u64) {
+    s.parse_reply(index, "${s.rows[index].text}$more", now)
+}
+
+/// Prepares the rows around the window, a few pages each way.
+fn State.prepare_nearby_rows(mut s: State) {
+    let n = s.rows.len()
+    let middle = match s.anchor { .End => n, .Row { row, .. } => std.num.min(row, n) }
+    let from = middle.saturating_sub(PREPARED_ROWS)
+    for i in from..std.num.min(n, middle + PREPARED_ROWS + PREPARED_ROWS) { s.rows[i].prepare(s.assets) }
+}
+
+/// The answer has been read, or something else stopped it.
+pub fn State.stop_speaking(mut s: State) { s.speaking = .Nothing }
+/// Fades in what is on the page now.
+pub fn State.start_fade_in(mut s: State, now: u64) { s.appeared_at = now }
+/// Whether an answer is read aloud, to stop it when something else begins.
+pub fn State.is_speaking(s: State) -> bool { !(s.speaking is .Nothing) }

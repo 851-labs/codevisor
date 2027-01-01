@@ -1,0 +1,111 @@
+/// How tall an answer probably is before it is laid out. The scroller and jumps go by this, so it reads the
+/// Markdown line by line, as far as its height goes, and measures no text.
+namespace transcript
+
+/// Characters in a line of the reading column, on average. Guesses are for the Mac's type, whatever the theme: a row
+/// is measured as soon as it comes near.
+priv const CHARS_PER_LINE: u64 = 104
+priv const TEXT_LINE_HEIGHT: f32 = 23.0
+
+@derive(Copy, Eq) enum BlockKind { Nothing, Text, Item, Heading, Table, Code }
+
+fn estimate_reply_height(source: str) -> f32 {
+    let b: [u8] = source
+    let (y, run): (f32, u64) = (0.0, 0)
+    let last: BlockKind = .Nothing
+    let (code, apart): (bool, bool) = (false, true)
+    let i: u64 = 0
+    while i < b.len() {
+        // Quotes and lists begin a little further in.
+        i = std.text.skip_bytes(source, i, { c => c is ' ' | '>' | '\t' })
+        let start = i
+        let letters: u64 = 0
+        while i < b.len() && b[i] != '\n' {
+            if (b[i] & 0xC0) != 0x80 { letters += 1 }
+            i += 1
+        }
+        let end = i
+        i += 1
+        let first: u8 = if start < end { b[start] } else { 0 }
+        let fence = (first == '`' || first == '~') && start + 2 < end && b[start + 1] == first && b[start + 2] == first
+        if code {
+            if fence {
+                code = false
+                last = .Code
+            } else {
+                y += kit.markdown.CODE_LINE_HEIGHT
+            }
+            continue
+        }
+        if start == end {
+            y += estimate_text_height(run)
+            run = 0
+            apart = true
+            continue
+        }
+        let part: BlockKind = if fence {
+            .Code
+        } else if first == '#' {
+            .Heading
+        } else if first == '|' {
+            .Table
+        } else if is_list_item(b, start, end) {
+            .Item
+        } else {
+            .Text
+        }
+        // Lines of one paragraph run on.
+        if part is .Text && !apart && (last is .Text || last is .Item) {
+            run += letters + 1
+            continue
+        }
+        y += estimate_text_height(run)
+        run = 0
+        y += gap_between_blocks(last, part)
+        match part {
+            .Code => {
+                code = true
+                y += 62.0
+            }
+            .Table => { y += 36.0 }
+            .Nothing | .Text | .Item | .Heading => { run = letters }
+        }
+        last = part
+        apart = false
+    }
+    std.num.max(TEXT_LINE_HEIGHT, y + estimate_text_height(run))
+}
+@budget(max_heap_allocs: 0)
+priv fn gap_between_blocks(above: BlockKind, part: BlockKind) -> f32 {
+    if above is .Nothing { return 0.0 }
+    if part is .Code || above is .Code { return kit.markdown.CODE_MARGIN }
+    if part is .Heading { return kit.SPACE_L }
+    if part == above && part is .Table | .Item { return 0.0 }
+    if above is .Heading { kit.SPACE_XS } else { kit.markdown.BLOCK_GAP }
+}
+@budget(max_heap_allocs: 0)
+priv fn estimate_text_height(letters: u64) -> f32 {
+    if letters == 0 { 0.0 } else { ((letters - 1) / CHARS_PER_LINE + 1).to_f32() * TEXT_LINE_HEIGHT }
+}
+/// `- `, `* `, `+ ` or a number with a dot begins an item.
+priv fn is_list_item(b: [u8], start: u64, end: u64) -> bool {
+    let i = start
+    if b[i] == '-' || b[i] == '*' || b[i] == '+' { i += 1 } else {
+        while i < end && std.text.is_ascii_digit(b[i]) { i += 1 }
+        if i == start || i >= end || b[i] != '.' { return false }
+        i += 1
+    }
+    i < end && b[i] == ' '
+}
+
+test "an answer's height before its layout" {
+    assert estimate_reply_height("") == 23.0
+    assert estimate_reply_height("A line.") == 23.0
+    assert estimate_reply_height("A line\nthat runs on.") == 23.0
+    assert estimate_reply_height("A line.\n\n```swift\nlet a = 1\n```\n\nAnother.") == 164.0
+    assert estimate_reply_height("- one\n- two\n- three") == 69.0
+    let long = "```swift\n"
+    for i in 0..10000 { long.push("let value$i = $i\n") }
+    long.push("```\n")
+    assert estimate_reply_height(long) == 200062.0
+}

@@ -1,0 +1,462 @@
+namespace transcript
+
+const W: f32 = 1000.0
+const H: f32 = 700.0
+
+/// A conversation that fills the window.
+struct Talk { view: State }
+impl ui.App<Msg> for Talk {
+    fn draw(a: Talk, mut v: ui.View<Msg>) { a.view.draw(kit.standard_palette(true), mut v, W, H) }
+    fn on(mut a: Talk, m: Msg, mut c: ui.Cmds<Msg>) { let _ = a.view.on(m.clone(), mut c) }
+}
+fn desk_of(move view: State) -> kit.testing.TestWindow<Talk, Msg> {
+    kit.testing.TestWindow.open(W, H, Talk { view: move view })
+}
+
+fn wheel(mut d: kit.testing.TestWindow<Talk, Msg>, dy: f32) {
+    d.send_input(.Wheel { x: 500.0, y: 300.0, dy, precise: true })
+}
+fn swipe(mut d: kit.testing.TestWindow<Talk, Msg>, dy: f32, phase: ui.ScrollPhase) {
+    d.send_input(.Wheel { x: 500.0, y: 300.0, dy, precise: true, phase })
+}
+fn coast(mut d: kit.testing.TestWindow<Talk, Msg>, dy: f32) {
+    d.send_input(.Wheel { x: 500.0, y: 300.0, dy, precise: true, momentum_phase: .Changed })
+}
+fn thumb_of(mut d: kit.testing.TestWindow<Talk, Msg>) -> Option<Thumb> {
+    let plan = plan_of(mut d)
+    let t = plan.thumb(d.page.view, d.scene.now_ns, false)
+    plan.release(mut d.scene.slab.v)
+    t
+}
+
+/// How many scroller knobs the last frame painted.
+fn knobs(d: kit.testing.TestWindow<Talk, Msg>) -> u64 {
+    let n: u64 = 0
+    for it in d.scene.slab.v.decl.paints {
+        if it.mark.at.w == ui.engine.BAR_THIN && it.mark.at.x > W - 20.0 && it.mark.at.h > 20.0
+            && it.mark.fill == kit.scroll.thumb_color(kit.standard_palette(true)) {
+            n += 1
+        }
+    }
+    n
+}
+
+/// Whether the last frame painted a run of just these words.
+fn paints(d: kit.testing.TestWindow<Talk, Msg>, words: str) -> bool {
+    let sought: [u8] = words
+    for it in d.scene.slab.v.decl.paint_texts {
+        let same = it.byte_len.to_u64() == sought.len()
+        for i in 0..sought.len() {
+            if same && d.scene.slab.v.decl.bytes.items[it.byte_off.to_u64() + i] != sought[i] { same = false }
+        }
+        if same { return true }
+    }
+    false
+}
+
+test "a message with files keeps its bubble" {
+    let s = State {}
+    let row = Row.prompt("Look at this")
+    row.attachments.push(RowAttachment { name: "Spacing.pdf" })
+    s.push(move row)
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.redraw()
+    d.draw_frames(30)
+    let fill = kit.standard_palette(true).ink(kit.markdown.FILL_ALPHA)
+    assert d.scene.slab.v.decl.paints.any({ it => it.mark.fill == fill && it.mark.at.h == 30.0 })
+}
+
+test "all that the agent wrote between its steps shows" {
+    let s = State {}
+    s.push(Row.work(WorkStep {
+        title: "Worked for 9s", open: true
+        children: [
+            WorkStep { note: "First" }, WorkStep {
+                title: "Ran a command", symbol: .Terminal
+            }, WorkStep { note: "Second" }
+            WorkStep { title: "Ran 2 commands", symbol: .Terminal }, WorkStep { note: "Third" }
+        ]
+    }))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.redraw()
+    d.draw_frames(30)
+    for words in ["First", "Second", "Third"] { assert paints(d, words) }
+}
+
+fn talk(n: u64) -> State {
+    let s = State {}
+    for i in 0..n / 2 {
+        s.push(Row.prompt("Question $i"))
+        s.push(Row.reply("Answer $i has **some** words.\n\nAnd a second paragraph."))
+    }
+    s.prepare_at_end()
+    move s
+}
+fn plan_of(mut d: kit.testing.TestWindow<Talk, Msg>) -> FrameLayout {
+    FrameLayout.new(mut d.scene.slab.v, d.page.view, W, H, d.page.view.bottom, kit.Metrics {})
+}
+/// One event, without the frames that `TestWindow.key` waits.
+fn press(mut d: kit.testing.TestWindow<Talk, Msg>, key: ui.KeyIn) { d.send_input(.Key { key }) }
+fn hold_focus(mut d: kit.testing.TestWindow<Talk, Msg>) {
+    d.send_input(.Down { x: 500.0, y: 300.0 })
+    d.send_input(.Up { x: 500.0, y: 300.0 })
+}
+/// The first row drawn.
+fn first_row(mut d: kit.testing.TestWindow<Talk, Msg>) -> u64 {
+    let plan = plan_of(mut d)
+    let row = plan.rows[0].row
+    plan.release(mut d.scene.slab.v)
+    row
+}
+/// Where the top of row `row` is drawn, if it is.
+fn top_of(mut d: kit.testing.TestWindow<Talk, Msg>, row: u64) -> Option<f32> {
+    let plan = plan_of(mut d)
+    let y: Option<f32> = .None
+    for shown in plan.rows { if shown.row == row { y = .Some(shown.y) } }
+    plan.release(mut d.scene.slab.v)
+    y
+}
+fn work_row() -> Row {
+    Row.work(
+        WorkStep {
+            title: "Worked", children: [WorkStep { title: "Read a file", symbol: .Book, detail: "SECRET output" }]
+        }
+    )
+}
+fn row_at(s: State) -> u64 { match s.anchor { .End => std.u64.MAX, .Row { row, .. } => row } }
+
+test "a long conversation opens at its end and reads only what is near" {
+    let d = desk_of(talk(10_000))
+    assert d.page.view.is_at_end()
+    assert d.page.view.rows.count({ r => r.doc is .Some(_) }) <= 60
+}
+
+test "scrolling up leaves the end and scrolling back returns to it" {
+    let d = desk_of(talk(200))
+    wheel(mut d, -300.0)
+    assert !d.page.view.is_at_end()
+    let first = row_at(d.page.view)
+    wheel(mut d, -900.0)
+    assert row_at(d.page.view) < first
+    for _ in 0..20 { wheel(mut d, 200.0) }
+    assert d.page.view.is_at_end()
+}
+
+test "an answer stays pinned until the person scrolls away" {
+    let d = desk_of(talk(60))
+    d.page.view.push_animated(Row.reply(""), d.scene.now_ns)
+    let row = d.page.view.rows.len() - 1
+    for i in 0..30 {
+        d.page.view.append_to_reply(row, "More words $i.\n\n", d.scene.now_ns)
+        d.scene.invalidate()
+        d.draw_frames(2)
+    }
+    assert d.page.view.is_at_end()
+    wheel(mut d, -200.0)
+    let at = d.page.view.anchor
+    for i in 0..30 {
+        d.page.view.append_to_reply(row, "Later words $i.\n\n", d.scene.now_ns)
+        d.scene.invalidate()
+        d.draw_frames(2)
+    }
+    assert d.page.view.anchor == at
+}
+
+test "the button goes back to the end" {
+    let d = desk_of(talk(200))
+    wheel(mut d, -2000.0)
+    d.draw_frames(60)
+    d.click_at(W / 2.0, H - 28.0)
+    assert d.page.view.is_at_end()
+}
+
+test "work opens and folds" {
+    let s = State {}
+    s.push(Row.work(
+        WorkStep { title: "Worked", children: [WorkStep { title: "Read a file", symbol: .Book, detail: "text" }] }
+    ))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.click_at(SIDE_MARGINS + 70.0, TOP_MARGIN + 10.0)
+    assert d.page.view.rows[0].lines[0].open
+    d.click_at(SIDE_MARGINS + 70.0, TOP_MARGIN + 10.0)
+    assert !d.page.view.rows[0].lines[0].open
+}
+
+test "a selection crosses messages and copies as text" {
+    let s = State {}
+    s.push(Row.prompt("First question"))
+    s.push(Row.reply("Some **bold** text.\n\nMore."))
+    s.push(Row.actions("ignored"))
+    s.push(Row.prompt("Last"))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.send_input(.Down { x: 500.0, y: 300.0 })
+    d.send_input(.Up { x: 500.0, y: 300.0 })
+    d.send_input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    assert d.page.view.selected_text() == "First question\n\nSome bold text.\nMore.\n\nLast"
+    d.send_input(.Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } })
+    assert d.scene.clipboard == "First question\n\nSome bold text.\nMore.\n\nLast"
+    d.send_msg(.CopySelection(.Markdown))
+    assert d.scene.clipboard == "First question\n\nSome **bold** text.\n\nMore.\n\nLast"
+}
+
+test "dragging selects what is under it" {
+    let s = State {}
+    s.push(Row.reply("abcdefghij klmnop\n\nSecond paragraph"))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    let x = (W - COLUMN_WIDTH) / 2.0
+    d.send_input(.Move { x: x + 1.0, y: TOP_MARGIN + 10.0 })
+    d.send_input(.Down { x: x + 1.0, y: TOP_MARGIN + 10.0 })
+    d.send_input(.Move { x: x + 40.0, y: TOP_MARGIN + 11.0 })
+    d.send_input(.Move { x: x + COLUMN_WIDTH, y: TOP_MARGIN + 11.0 })
+    d.send_input(.Up { x: x + COLUMN_WIDTH, y: TOP_MARGIN + 11.0 })
+    assert d.page.view.selected_text() == "abcdefghij klmnop"
+}
+
+test "a link answers the pointer and the click" {
+    let s = State {}
+    s.push(Row.reply("[a long link to follow](https://example.com)"))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    let x = (W - COLUMN_WIDTH) / 2.0 + 20.0
+    d.send_input(.Move { x, y: TOP_MARGIN + 10.0 })
+    assert d.page.view.hover is .Link { .. }
+    assert d.scene.cursor() is .Pointer
+    let sink = ui.Cmds.new<Msg>()
+    assert d.page.view.on(
+        .Release { pos: kit.markdown.Pos { text_index: 0, byte: 3 }, link: .Some((0, 0)) }, mut sink,
+    ) == .Some(.OpenLink("https://example.com"))
+}
+
+test "nothing of a growing answer reaches the row below it" {
+    let s = talk(20)
+    let d = desk_of(move s)
+    let row = d.page.view.rows.len()
+    d.page.view.push_animated(Row.reply(""), d.scene.now_ns)
+    d.page.view.push_animated(Row.status("Working…"), d.scene.now_ns)
+    let cut = false
+    let whole: [u8] = SAMPLE
+    let at: u64 = 0
+    while at < whole.len() {
+        let end = std.num.min(at + 5, whole.len())
+        d.page.view.append_to_reply(row, SAMPLE[at..end], d.scene.now_ns)
+        at = end
+        d.scene.invalidate()
+        for _ in 0..3 {
+            d.draw_frames(1)
+            let plan = plan_of(mut d)
+            for shown in plan.rows {
+                if shown.row != row { continue }
+                let inside = shown.h - shown.gap_above
+                let tall: f32 = 0.0
+                for b in shown.text_layout.texts { tall = std.num.max(tall, b.y + b.height()) }
+                // Text past the edge is clipped, and a panel ends at the edge.
+                if tall > inside + 0.5 {
+                    assert shown.is_clipped
+                    cut = true
+                }
+                for p in shown.text_layout.panels { assert p.y >= inside || p.y + p.h <= inside + 0.5 }
+            }
+            plan.release(mut d.scene.slab.v)
+        }
+    }
+    assert cut
+}
+
+test "the actions take the working line's place without a jump" {
+    let d = desk_of(talk(20))
+    d.page.view.push_animated(Row.status("Working…"), d.scene.now_ns)
+    d.scene.invalidate()
+    d.draw_frames(60)
+    let before = top_of(mut d, 19) ?? 0.0
+    // As the app does it, the new row has the old one's id.
+    let next = [RowUpdate.Unchanged(row.id) for row in d.page.view.rows]
+    let last = d.page.view.rows[next.len() - 1].id
+    let _ = next.pop()?
+    next.push(.Changed(Row.actions("text").with_id(last)))
+    d.page.view.sync(move next, d.scene.now_ns)
+    d.scene.invalidate()
+    d.draw_frames(1)
+    assert ((top_of(mut d, 19) ?? 0.0) - before).abs() < 2.0
+    d.draw_frames(60)
+    // The buttons are ten points shorter.
+    assert ((top_of(mut d, 19) ?? 0.0) - before - 10.0).abs() < 0.5
+}
+
+test "a screen reader hears each thing once" {
+    let row = work_row()
+    let doc = kit.markdown.Doc {}
+    assert accessibility_text(row, row.doc ?? doc) == "Worked"
+    let actions = Row.actions("The whole answer")
+    assert accessibility_text(actions, doc) == "Answer actions"
+    let s = State {}
+    s.push(Row.reply("Read [the notes](https://example.com) first."))
+    s.push(move row)
+    s.prepare_at_end()
+    s.push(Row.actions("Read the notes first."))
+    let d = desk_of(move s)
+    let heard = std.text.from_utf8_lossy(d.scene.a11y.curr.name_bytes())
+    assert !heard.contains("SECRET")
+    let names: Vec<str> = []
+    for id in d.scene.slab.v.decl.id {
+        let said = d.scene.a11y.speak(id)
+        if said.contains("button") || said.contains("link") { names.push(move said) }
+    }
+    assert names == [
+        "the notes, link", "Worked, button, collapsed", "Copy answer, button", "Read aloud, button",
+        "More actions, button, pull-down",
+    ]
+}
+
+test "the pointer never lands inside an emoji" {
+    let s = State {}
+    s.push(Row.reply("ab 👨‍👩‍👧 cd"))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    let x = (W - COLUMN_WIDTH) / 2.0
+    let plan = plan_of(mut d)
+    let hits = [plan.hit(mut d.scene.slab.v, d.page.view, x + i.to_f32(), TOP_MARGIN + 10.0) for i in 0..160]
+    assert hits.any { h => h is .Some(hit) && hit.pos.byte >= 21 }
+    assert !hits.any { h => h is .Some(hit) && hit.pos.byte > 3 && hit.pos.byte < 21 }
+    plan.release(mut d.scene.slab.v)
+}
+
+test "the light passes without drawing the page" {
+    let s = talk(4)
+    s.push(Row.status("Working…"))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.draw_frames(4)
+    // It moves on every frame, and none of them has to draw the page again.
+    assert d.scene.wants_frame_now() && d.scene.pending is .Idle
+    let next = [RowUpdate.Unchanged(row.id) for row in d.page.view.rows]
+    let _ = next.pop()?
+    d.page.view.sync(move next, d.scene.now_ns)
+    d.scene.invalidate()
+    d.draw_frames(60)
+    assert !d.scene.wants_frame()
+}
+
+test "a file's name opens the file" {
+    let s = State {}
+    s.push(Row.work(WorkStep { title: "Read Trails.swift", symbol: .Book, file: "Fieldbook/Trails.swift" }))
+    s.prepare_at_end()
+    let sink = ui.Cmds.new<Msg>()
+    let line = s.rows[0].line_id(0)
+    assert s.on(.OpenLineLink { line, me: ui.key("file") }, mut sink) == .Some(.OpenFile("Fieldbook/Trails.swift"))
+}
+
+test "a selection crosses messages by dragging" {
+    let s = State {}
+    s.push(Row.prompt("First question"))
+    s.push(Row.reply("Some words here.\n\nMore."))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    let left = (W - COLUMN_WIDTH) / 2.0
+    d.send_input(.Move { x: left, y: TOP_MARGIN + 15.0 })
+    d.send_input(.Down { x: left, y: TOP_MARGIN + 15.0 })
+    let y = (top_of(mut d, 1) ?? 0.0) + 44.0 + 10.0
+    d.send_input(.Move { x: left + 100.0, y })
+    d.send_input(.Move { x: left + COLUMN_WIDTH, y })
+    d.send_input(.Up { x: left + COLUMN_WIDTH, y })
+    assert d.page.view.selected_text() == "First question\n\nSome words here."
+}
+
+test "a right click takes the word under it, or keeps the selection it is in" {
+    let s = State {}
+    s.push(Row.reply("Some **bold** words here."))
+    s.prepare_at_end()
+    let sink = ui.Cmds.new<Msg>()
+    let pos = kit.markdown.Pos { text_index: 0, byte: 6 }
+    assert s.on(.Menu { pos, link: .None }, mut sink) is .None && sink.asks.len() == 1
+    assert s.selected_text() == "bold"
+    let _ = s.on(.SelectAll, mut sink)
+    let _ = s.on(.Menu { pos, link: .None }, mut sink)
+    assert s.selected_text() == "Some bold words here."
+    let _ = s.on(.CopyPlain(s.rows[0].id), mut sink)
+    assert sink.copied == "Some bold words here."
+}
+
+test "whatever Tab reaches in a row of work has a whole focus ring" {
+    let s = State {}
+    let read = WorkStep { title: "Read a file", symbol: .Book, detail: "output" }
+    s.push(Row.work(WorkStep { title: "Worked for 45s", children: [read] }))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    hold_focus(mut d)
+    let heads: u64 = 0
+    for _ in 0..4 {
+        d.key(.Tab)
+        let head = d.scene.focused()
+        if !d.focused_name().contains("Worked for") && !d.focused_name().contains("Read a file") { continue }
+        heads += 1
+        d.draw_frames(60)
+        assert kit.testing.focus_ring_error(d.scene) is .None
+        let i = d.scene.slab.shown.focus_anchor.to_u64()
+        let (ring, clip) = (d.scene.slab.shown.presented[i].inset(-3.0), d.scene.slab.shown.clip[i])
+        assert ring.x >= clip.x && ring.y >= clip.y && ring.right() <= clip.right() && ring.bottom() <= clip.bottom()
+        if d.scene.focused() == head && heads == 1 { d.key(.Space) }
+        d.draw_frames(60)
+    }
+    assert heads >= 2
+}
+
+test "the number of a footnote brings the note into sight" {
+    let long = std.text.repeat("A paragraph.\n\n", 60)
+    let s = State {}
+    s.push(Row.reply("Said[^1].\n\n$long\n\n[^1]: Because"))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.send_input(.Wheel { x: 300.0, y: 200.0, dx: 0.0, dy: -100000.0, precise: true })
+    d.draw_frames(90)
+    assert d.scene.place_named("Note 1") is .Some(_)
+    d.click("Note 1")
+    d.draw_frames(90)
+    assert d.page.view.footnote_target is .None && d.scene.place_named("Note 1") is .None
+}
+
+test "a footnote of a step leads to its own note, not to that of the step before" {
+    let long = std.text.repeat("A paragraph.\n\n", 60)
+    let s = State {}
+    let steps: Vec<WorkStep> = [
+        WorkStep { note: "One[^a].\n\n[^a]: First" }, WorkStep { note: "Two[^b].\n\n$long\n\n[^b]: Second" }
+    ]
+    s.push(Row.work(WorkStep { title: "Worked", open: true, children: steps }))
+    s.prepare_at_end()
+    let .Some(doc) = s.rows[0].doc else { assert false; return }
+    assert doc.links == ["note:1", "note:2"]
+    assert [n.number for n in doc.notes] == [1, 1]
+    let row = s.rows[0].id
+    let d = desk_of(move s)
+    d.send_input(.Wheel { x: 300.0, y: 200.0, dx: 0.0, dy: -100000.0, precise: true })
+    d.draw_frames(90)
+    assert d.scene.place_named("Note 1") is .Some(_)
+    d.send_msg(.OpenLink { row, to: "note:2", me: ui.Id.none() })
+    d.draw_frames(90)
+    assert d.page.view.footnote_target is .None && d.scene.place_named("Note 1") is .None
+}
+
+test "an answer has the I-beam and what is beside it the arrow, but not while text is selected from there" {
+    let d = desk_of(talk(2))
+    let row = d.rect_of("Answer")
+    let (x, y) = ((W - COLUMN_WIDTH) / 2.0 + 20.0, row.bottom() - 12.0)
+    assert d.cursor_at(x, y) is .Text && d.cursor_at(8.0, y) is .Default && d.cursor_at(x, H - 5.0) is .Default
+    d.send_input(.Down { x: 8.0, y })
+    assert d.cursor_at(x + 60.0, y) is .Text && d.cursor_at(8.0, H - 5.0) is .Text
+    d.send_input(.Up { x: 8.0, y: H - 5.0 })
+    assert d.cursor() is .Default
+}
+test "the time of an answer is left out where it has no room" {
+    for (width, fits) in [(COLUMN_WIDTH, true), (150.0f32, false)] {
+        let s = State { page: PageStyle { column_width: width } }
+        let row = Row.actions("Done")
+        row.time = .Some(TimeLabel { text: "2 minutes ago", tooltip: "Sunday, 27 December 2026 at 09:58" })
+        s.push(move row)
+        let d = desk_of(move s)
+        assert d.shows("More actions") && d.shows("2 minutes ago") == fits && paints(d, "2 minutes ago") == fits
+    }
+}

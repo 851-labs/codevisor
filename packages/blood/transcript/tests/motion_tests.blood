@@ -1,0 +1,156 @@
+/// Rows that come, change and go never make the page jump.
+namespace transcript
+
+priv fn call_step(key: u64, title: str) -> WorkStep {
+    WorkStep { id: .Some(.from_key(key)), title: title.clone(), detail: "x" }
+}
+priv fn while_working(calls: u64) -> Vec<RowUpdate> {
+    let rows: Vec<RowUpdate> = [.Changed(Row.prompt("Do it").with_id(.from_key(1)))]
+    for i in 0..calls { rows.push(.Changed(Row.work(call_step(10 + i, "Ran command $i")).with_id(.from_key(10 + i)))) }
+    rows.push(.Changed(Row.status("Thinking").with_id(.from_key(2))))
+    rows
+}
+priv fn when_done(calls: u64) -> Vec<RowUpdate> {
+    let steps = [call_step(10 + i, "Ran command $i") for i in 0..calls]
+    let work = WorkStep { id: .Some(.from_key(5)), title: "Worked for 7s", children: move steps }
+    [
+        .Changed(Row.prompt("Do it").with_id(.from_key(1))), .Changed(Row.work(work).with_id(.from_key(5)))
+        .Changed(Row.reply("Done").with_id(.from_key(6))), .Changed(Row.actions("Done").with_id(.from_key(7)))
+    ]
+}
+/// Where the page ends, and where the first row is if it can be seen.
+priv fn ends(mut d: kit.testing.TestWindow<Talk, Msg>) -> (f32, Option<f32>) {
+    let plan = plan_of(mut d)
+    let last = plan.rows.len() - 1
+    let end = plan.rows[last].y + plan.rows[last].h
+    let top: Option<f32> = if plan.rows[0].row == 0 { .Some(plan.rows[0].y) } else { .None }
+    plan.release(mut d.scene.slab.v)
+    (end, top)
+}
+/// The most that the end of the page and its first row move in one frame while `next` comes.
+priv fn jumps(mut d: kit.testing.TestWindow<Talk, Msg>, move next: Vec<RowUpdate>) -> (f32, f32) {
+    let (most, first) = (0.0f32, 0.0f32)
+    let (end, top) = ends(mut d)
+    d.page.view.sync(move next, d.scene.now_ns)
+    d.redraw()
+    for _ in 0..70 {
+        let (now, up) = ends(mut d)
+        most = std.num.max(most, (now - end).abs())
+        if top is .Some(a) && up is .Some(b) { first = std.num.max(first, (b - a).abs()) }
+        end = now
+        top = up
+        d.draw_frames(1)
+    }
+    (most, first)
+}
+
+test "finished work folds up in one motion" {
+    let d = desk_of(State.new())
+    d.page.view.sync(while_working(6), d.scene.now_ns)
+    d.redraw()
+    d.advance_ms(2000)
+    let tall = ends(mut d).0
+    let (most, first) = jumps(mut d, when_done(6))
+    let rest = ends(mut d).0
+    assert tall - rest > 60.0
+    // The first frame starts from what was there, and none takes more than a small part of the way.
+    assert most < (tall - rest) * 0.2
+    assert first < 0.01
+    d.advance_ms(1000)
+    assert !d.scene.wants_frame()
+    assert d.page.view.rows.all({ row => row.removed_rows.is_empty() })
+}
+test "a long conversation stays at its end while finished work folds up" {
+    let d = desk_of(State.new())
+    d.page.view.sync(while_working(40), d.scene.now_ns)
+    d.redraw()
+    d.advance_ms(2000)
+    let (most, _) = jumps(mut d, when_done(40))
+    assert most < H * 0.2
+}
+test "one more call opens its room smoothly, and the line under it only moves down" {
+    let d = desk_of(State.new())
+    d.page.view.sync(while_working(2), d.scene.now_ns)
+    d.redraw()
+    d.advance_ms(2000)
+    let (most, first) = jumps(mut d, while_working(3))
+    assert most < 8.0 && first < 0.01
+}
+test "words take the place of the line that said an answer would come" {
+    let d = desk_of(State.new())
+    d.page.view.sync(while_working(2), d.scene.now_ns)
+    d.redraw()
+    d.advance_ms(2000)
+    let next = while_working(2)
+    let _ = next.pop()?
+    next.push(.Changed(Row.reply("Here").streaming().with_id(.from_key(6))))
+    let (most, first) = jumps(mut d, move next)
+    assert most < 8.0 && first < 0.01
+}
+
+/// The page while a reply is written, with `status` under it.
+priv fn while_writing(move status: Option<Row>) -> kit.testing.TestWindow<Talk, Msg> {
+    let d = desk_of(State.new())
+    let rows: Vec<RowUpdate> = [
+        .Changed(Row.prompt("Do it").with_id(.from_key(1)))
+        .Changed(Row.reply("Here").streaming().with_id(.from_key(6)))
+    ]
+    if move status is .Some(row) { rows.push(.Changed(move row)) }
+    d.page.view.sync(move rows, d.scene.now_ns)
+    d.redraw()
+    d.advance_ms(2000)
+    d
+}
+/// The most that the end of the page moves in one frame while the line under the turn becomes `status`.
+priv fn status_jump(mut d: kit.testing.TestWindow<Talk, Msg>, move status: Option<Row>) -> f32 {
+    let end = ends(mut d).0
+    let most: f32 = 0.0
+    d.page.view.set_status(move status, d.scene.now_ns)
+    d.redraw()
+    for _ in 0..70 {
+        let now = ends(mut d).0
+        most = std.num.max(most, (now - end).abs())
+        end = now
+        d.draw_frames(1)
+    }
+    most
+}
+priv fn status(words: str) -> Row { Row.status(words).with_id(.from_key(2)) }
+
+test "the line under a reply opens smoothly, and moves nothing when it hides, comes back or counts" {
+    let d = while_writing(.None)
+    let most = status_jump(mut d, .Some(status("Thinking")))
+    assert most > 0.0 && most < 8.0 && paints(d, "Thinking")
+    assert status_jump(mut d, .Some(status("Thinking").hidden())) < 0.01 && !paints(d, "Thinking")
+    d.advance_ms(1000)
+    assert !d.scene.wants_frame()
+    assert status_jump(mut d, .Some(status("Thinking"))) < 0.01 && paints(d, "Thinking")
+    assert status_jump(mut d, .Some(status("Running a command · 5s"))) < 0.01
+    // The next second is there at once.
+    d.page.view.set_status(.Some(status("Running a command · 6s")), d.scene.now_ns)
+    d.redraw()
+    assert paints(d, "Running a command · 6s")
+    assert status_jump(mut d, .None) < 8.0 && d.page.view.rows.len() == 2
+}
+
+test "code that wraps at the end of the page pushes it down smoothly, and it comes back to its end" {
+    let s = State {}
+    for i in 0..20 { s.push(Row.prompt("Question $i")) }
+    s.push(Row.reply("```\n${std.text.repeat("word ", 200)}\n```\n\nAfter"))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.advance_ms(1000)
+    let rest = ends(mut d).0
+    for label in ["Wrap lines", "Scroll long lines"] {
+        let end = ends(mut d).0
+        d.click(label)
+        for _ in 0..70 {
+            let now = ends(mut d).0
+            assert (now - end).abs() < 40.0 && now >= rest - 0.5
+            end = now
+            d.draw_frames(1)
+        }
+        assert if label == "Wrap lines" { end > rest + 50.0 } else { (end - rest).abs() < 0.5 }
+    }
+    assert d.page.view.is_at_end()
+}

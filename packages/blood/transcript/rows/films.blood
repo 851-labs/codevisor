@@ -1,0 +1,56 @@
+/// The films and files that an agent sent, over what it said of them. The window has one player, which plays one of the
+/// films at a time. Only those in sight are drawn, so one that goes out of sight stops.
+namespace transcript
+
+/// A film in a row. One that the server didn't find shows that it can't play.
+@derive(Eq) pub struct RowFilm { pub video: kit.video.Video, pub is_missing: bool = false }
+
+/// No film is taller than this, whatever its shape.
+priv const MAX_FILM_HEIGHT: f32 = 420.0
+/// One that isn't there has no shape to show, only room to say so and to try again.
+priv const MISSING_FILM_HEIGHT: f32 = 240.0
+/// How tall one is before it is measured.
+priv const ESTIMATED_FILM_HEIGHT: f32 = 380.0
+
+/// Puts the films of a reply under one another, and its pictures and files under them, from the left. Gives how tall
+/// that is, with the space to the words.
+fn layout_media<Msg>(mut v: ui.View<Msg>, row: Row, w: f32, m: kit.Metrics, mut shown: RowLayout) -> f32 {
+    let y: f32 = 0.0
+    for film in row.films {
+        let most = if film.is_missing { MISSING_FILM_HEIGHT } else { MAX_FILM_HEIGHT }
+        let size = film.video.fit(ui.Size { w, h: most })
+        shown.films.push(ui.Rect.new(0.0, y, size.w, size.h))
+        y += size.h + ATTACHMENT_GAP
+    }
+    if row.attachments.is_empty() { return y }
+    let first = shown.given.len()
+    let h = layout_attachments(mut v, row.attachments, w, m, mut shown.given, true)
+    for i in first..shown.given.len() { shown.given[i] = shown.given[i].offset(0.0, y) }
+    y + h
+}
+/// The same, before there is anything to measure with.
+@budget(max_heap_allocs: 0)
+fn estimate_media_height(row: Row) -> f32 {
+    if row.films.is_empty() && row.attachments.is_empty() { return 0.0 }
+    row.films.len().to_f32() * (ESTIMATED_FILM_HEIGHT + ATTACHMENT_GAP) + estimate_attachments_height(row.attachments)
+}
+
+/// Draws the films where `layout_media` put them: each a player with its first picture until it plays.
+fn draw_films(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
+    for i in 0..r.shown.films.len() {
+        let at = r.shown.films[i]
+        if !r.is_visible(r.y + at.y, at.h) { continue }
+        let film: view RowFilm = r.row.films[i]
+        let row = r.row.id
+        kit.place(mut v, "film$i", at.offset(r.x, r.y)) { mut v =>
+            let missing = if film.is_missing { kit.video.Player.with_failure(film.video.path) } else {
+                kit.video.Player.new()
+            }
+            let player: view kit.video.Player = if film.is_missing { missing } else { g.player }
+            let look = kit.video.PlayerLook { size: ui.Size { w: at.w, h: at.h } }
+            kit.video.video_player(mut v, "player", film.video, player, look, g.p) { move m =>
+                .Film { row, index: i, action: move m }
+            }
+        }
+    }
+}

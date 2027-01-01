@@ -1,0 +1,88 @@
+/// Shift and the arrow keys: they move the end of the selection that moved last, as in `NSTextView`, and go on
+/// from one message into the next.
+namespace transcript
+
+/// What a key does to the selection, when it is one of these. Without a selection the arrows scroll.
+fn FrameLayout.selection_key_message(plan: FrameLayout, mut v: ui.View<Msg>, s: State) -> Option<Msg> {
+    let .Some(asked) = v.input_request else { return .None }
+    let .Key { key, .. } = asked.event.kind else { return .None }
+    let .Some((reach, back)) = kit.markdown.caret_move_of(key, asked.event.mods) else { return .None }
+    let .Some(chosen) = s.selection else { return .None }
+    let (anchor, old) = chosen.anchor_and_caret(reach, back)
+    let new = if reach is .All {
+        kit.markdown.Caret { pos: if back { kit.markdown.Pos { text_index: 0, byte: 0 } } else { s.last_position() } }
+    } else {
+        plan.next_caret(mut v, s, old, reach, back)
+    }
+    let at = plan.scroll_position()
+    let go: Option<ScrollTarget> = if s.is_embedded_row {
+        .None
+    } else if reach is .All {
+        .Some(if back { to_start(at.up, at.window_height) } else { to_end(at.down, at.window_height) })
+    } else {
+        plan.scroll_to_show(mut v, s, new)
+    }
+    .Some(.ExtendSelection { selection: kit.markdown.Selection.from_anchor(anchor, new), go })
+}
+fn State.last_position(s: State) -> kit.markdown.Pos {
+    kit.markdown.Pos.end_of(s.rows.len().saturating_sub(1))
+}
+
+/// Where a key takes the caret, on into the next message if it has to.
+priv fn FrameLayout.next_caret(
+    plan: FrameLayout, mut v: ui.View<Msg>, s: State, from: kit.markdown.Caret, by: kit.markdown.CaretMove, left: bool,
+) -> kit.markdown.Caret {
+    let row = from.pos.text_index
+    let shown = layout_row(mut v, s, plan.page_size, row)
+    let doc = shown.doc(s)
+    let back = by.is_backward(doc.text, from.pos.byte, left)
+    let here = shown.text_layout.move_caret(mut v, doc, from, by, back)
+    let x: f32 = if by is .Line { shown.text_layout.target_x(mut v, doc, from) } else { 0.0 }
+    // Past the first or the last line it goes to the very start or end.
+    let stop = if by is .Line { shown.text_layout.text_end(doc, from, back, x) } else { from }
+    shown.release(mut v)
+    if here is .Some(c) { return c }
+    let i = row
+    while if back { i > 0 } else { i + 1 < s.rows.len() } {
+        i = if back { i - 1 } else { i + 1 }
+        if !s.rows[i].shape.is_text() { continue }
+        let next = layout_row(mut v, s, plan.page_size, i)
+        let found = next.text_layout.enter_text(mut v, next.doc(s), i, by, back, x)
+        next.release(mut v)
+        if found is .Some(c) { return c }
+    }
+    stop
+}
+
+/// The move that brings the caret's line into the window, if it is out of it.
+fn FrameLayout.scroll_to_show(
+    plan: FrameLayout, mut v: ui.View<Msg>, s: State, c: kit.markdown.Caret
+) -> Option<ScrollTarget> {
+    let shown = layout_row(mut v, s, plan.page_size, c.pos.text_index)
+    let line: Option<(f32, f32)> = match shown.text_layout.line_of(shown.doc(s), c) {
+        .Some(on) => {
+            let b: view kit.markdown.LaidText = shown.text_layout.texts[on.text]
+            .Some((shown.gap_above + b.y + b.line_top(on.line), b.line_height_at(on.line)))
+        }
+        .None => .None
+    }
+    shown.release(mut v)
+    let .Some((top, tall)) = line else { return .None }
+    let at = plan.scroll_position()
+    let (low, high) = (s.top + CARET_MARGIN, at.window_height - plan.page_size.cover - CARET_MARGIN)
+    for near in plan.rows {
+        if near.row != c.pos.text_index { continue }
+        // Where it comes to rest, so that a held key adds up.
+        let y = near.y - at.offset + top
+        let by = if y < low { y - low } else if y + tall > high { y + tall - high } else { return .None }
+        return .Some(scroll_target(at, by, true))
+    }
+    let above = !plan.rows.is_empty() && c.pos.text_index < plan.rows[0].row
+    .Some(ScrollTarget {
+        anchor: .Row {
+            row: c.pos.text_index, within: top - low
+        }, distance: if above { 0.0 - at.window_height } else { at.window_height }, is_quick: true
+    })
+}
+/// What stays free above and below the line that a key goes to.
+priv const CARET_MARGIN: f32 = kit.SPACE_S

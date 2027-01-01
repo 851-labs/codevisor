@@ -1,0 +1,77 @@
+/// What the functions that draw a transcript share, and the small things they draw everywhere.
+namespace transcript
+
+/// What is the same for everything drawn in one frame.
+struct DrawContext {
+    s: view State
+    plan: view FrameLayout
+    p: kit.Palette
+    now: u64
+    /// Things move. With Reduce Motion they don't.
+    animates: bool
+    selection: Option<kit.markdown.Selection>
+    selection_color: ui.Color
+    /// The one video that the window has open, which may be a film of the transcript.
+    player: view kit.video.Player
+}
+
+/// One row while it is drawn: its data, its layout, and where its content starts in the open container.
+/// Only what is between `visible_top` and `visible_bottom` there can be seen.
+struct RowDrawing {
+    row: view Row, shown: view RowLayout, doc: view kit.markdown.Doc, x: f32, y: f32, visible_top: f32
+    visible_bottom: f32
+}
+
+/// The same row from inside a container whose top is at `y`, and which ends `h` below.
+fn RowDrawing.in_container(r: RowDrawing, x: f32, y: f32, h: f32) -> RowDrawing {
+    RowDrawing {
+        row: r.row, shown: r.shown, doc: r.doc, x, y: 0.0, visible_top: r.visible_top - y, visible_bottom: std.num.min(
+            r.visible_bottom - y, h
+        )
+    }
+}
+fn RowDrawing.is_visible(r: RowDrawing, top: f32, h: f32) -> bool { top < r.visible_bottom && top + h > r.visible_top }
+
+/// Gives the control `key` of the open container a tooltip.
+fn tooltip(mut v: ui.View<Msg>, g: DrawContext, key: str, text: str) {
+    if text.is_empty() { return }
+    let id = v.scope_id().child(key)
+    kit.tooltip_for(mut v, id, g.s.tips, text) { move m => .Tip(move m) }
+}
+/// Gives words that were just drawn as `key` a tip. The wheel still moves the page over them.
+fn text_tooltip(mut v: ui.View<Msg>, g: DrawContext, key: str, text: str) {
+    let (place, moving) = (g.plan.scroll_position(), g.plan.moving_area(g.s))
+    v.on_input { move e =>
+        if g.s.is_embedded_row || !(e.kind is .Wheel { .. }) { return .Pass }
+        on_input(g.s, move e, .None, moving, place, .None)
+    }
+    v.skip_tab()
+    tooltip(mut v, g, key, text)
+}
+
+/// The text of a row, ready to draw.
+fn DrawContext.text_drawing(g: DrawContext, r: RowDrawing) -> kit.markdown.DocPainter {
+    let hover: Option<u32> = if g.s.hover is .Link { row, link } && row == r.shown.row { .Some(link) } else { .None }
+    kit.markdown.DocPainter {
+        doc: r.doc, layout: r.shown.text_layout, x: r.x, y: r.y, visible_top: r.visible_top
+        visible_bottom: r.visible_bottom
+        w: g.plan.page_size.column
+        p: g.p, now: g.now
+        is_animated: g.animates, selected_bytes: match g.selection {
+            .Some(s) => s.bytes(r.shown.row), .None => .None
+        }, selection_color: g.selection_color
+        hovered_link: hover, reveals: r.row.word_fades, copied_block: if g.s.copied is .Some(.Code(key)) {
+            .Some(key)
+        } else { .None }
+        scroll_areas: g.s.scroll_areas, tooltips: g.s.tips
+    }
+}
+/// What the text of a row asks for, as a message that names the row.
+fn DrawContext.text_message(g: DrawContext, row: RowId, move act: kit.markdown.DocAction) -> Msg {
+    match move act {
+        .Wrap(code) => .ToggleWrap { code, from: g.plan.anchor_by_id(g.s) }
+        .Copy { block, button } => .CopyCode { row, block, button }
+        .OpenLink { to, source_id: me } => .OpenLink { row, to, me }
+        .Tip(m) => .Tip(m)
+    }
+}

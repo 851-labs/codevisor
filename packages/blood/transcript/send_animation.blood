@@ -1,0 +1,313 @@
+/// The animation of a message that moves from the composer to its bubble. It stays one object the whole time: the words
+/// that were typed are the words in the bubble, and the bubble grows around them as they leave.
+///
+/// Where it goes is looked up in every frame, so scrolling, a pane that opens and rows that grow all
+/// carry it along. With Reduce Motion the message is in its bubble at once.
+namespace transcript
+
+/// Where a message was typed: the top left corner of its first line, from the column's left edge and the
+/// transcript's top, and how it was wrapped, scrolled and cut off there.
+@derive(Copy, Eq) pub struct TypedPosition {
+    pub x: f32, pub y: f32, pub width: f32, pub line_height: f32 = 16.0, pub scroll_offset: f32 = 0.0
+    pub visible_height: f32 = 1.0e6
+}
+
+/// Up and across. Across is softer, so the message leaves the composer before it swings to its side.
+priv const VERTICAL_SPRING: motion.Spring = motion.Spring { duration: 0.42, bounce: 0.12 }
+priv const HORIZONTAL_SPRING: motion.Spring = motion.Spring { duration: 0.48, bounce: 0.08 }
+
+struct SendAnimation {
+    /// The id of its row.
+    row: RowId
+    from: TypedPosition
+    /// The text as it was typed, and where the row's text starts in it.
+    typed: str
+    leading_blanks: u64 = 0
+    /// 0 in the composer, 1 in the bubble.
+    vertical: ui.motion.Track = ui.motion.Track.rest(0.0)
+    horizontal: ui.motion.Track = ui.motion.Track.rest(0.0)
+}
+
+priv fn SendAnimation.is_active(f: SendAnimation, now: u64) -> bool {
+    f.vertical.is_active(now) || f.horizontal.is_active(now)
+}
+
+/// Whether the row is still opening or closing.
+priv fn Row.is_animating(row: Row, now: u64) -> bool {
+    match row.open_animation { .Some(track) => track.is_active(now), .None => false }
+}
+
+/// Moves the last message from where it was typed to its row. Another message than `typed` stays where it is.
+pub fn State.animate_send(mut s: State, typed: str, from: TypedPosition, now: u64) {
+    let i = s.rows.len()
+    while i > 0 && !(s.rows[i - 1].shape is .Prompt) { i -= 1 }
+    if i == 0 || s.rows[i - 1].text != std.text.trim(typed) { return }
+    let leading_blanks = std.text.skip_bytes(typed, 0, { c => c is ' ' | '\n' | '\t' })
+    s.scroll_to_end(now)
+    // A conversation that begins with it doesn't fade in around it.
+    s.appeared_at = 0
+    let f = SendAnimation { row: s.rows[i - 1].id, from, typed: typed.clone(), leading_blanks }
+    f.vertical.retarget(1.0, .Spring(VERTICAL_SPRING), now)
+    f.horizontal.retarget(1.0, .Spring(HORIZONTAL_SPRING), now)
+    s.send_animations.push(move f)
+}
+/// Whether a message still moves to its row.
+pub fn State.is_animating_send(s: State) -> bool { !s.send_animations.is_empty() }
+/// The message has arrived.
+fn State.finish_send_animation(mut s: State, id: RowId) { s.send_animations.retain { f => f.row != id } }
+
+/// Whether `row` is drawn by its send animation instead of the list.
+fn State.is_drawn_by_animation(s: State, id: RowId, full: bool) -> bool {
+    if full { for f in s.send_animations { if f.row == id { return true } } }
+    false
+}
+
+@budget(max_heap_allocs: 0)
+priv fn lerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// The bubble around the message at `x` and `y` of its way, from the text it had in the composer.
+@budget(max_heap_allocs: 0)
+fn bubble_rect(from: ui.Rect, to: ui.Rect, x: f32, y: f32) -> ui.Rect {
+    // The size follows the way up and stops at its goal, or the bubble would grow and shrink at the end.
+    let size = ui.clamp01(x)
+    let tall = ui.clamp01(y)
+    let w = lerp(from.w, to.w, size)
+    // Its trailing edge has to end in its place, so that is what moves.
+    ui.Rect.new(lerp(from.right(), to.right(), x) - w, lerp(from.y, to.y, y), w, lerp(from.h, to.h, tall))
+}
+
+/// Draws every message in the air, above the glass it came from. The composer is below the transcript, so this
+/// goes beside what cuts the rows off.
+fn draw_send_animations(mut v: ui.View<Msg>, g: DrawContext) {
+    let s = g.s
+    if s.send_animations.is_empty() { return }
+    for f in s.send_animations {
+        let opens = match s.row_index(f.row) { .Some(i) => s.rows[i].is_animating(g.now), .None => false }
+        if g.animates && (f.is_active(g.now) || opens) { v.keep_moving() } else { v.tell(.SendAnimationDone(f.row)) }
+    }
+    if !g.animates { return }
+    let deep = std.num.max(g.plan.page_size.h, v.height())
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let layer = v.open_stack(
+        "flights", ui.Box { w: .Fill, h: .Fixed(deep), pad: ui.Insets { top: s.top }, style: over }
+    )
+    v.decorative()
+    // Only the bars above cut it off.
+    let clip = v.open_stack(
+        "clip", ui.Box { w: .Fill, h: .Fixed(deep), style: v.style(ui.Style { clip_children: true }) },
+    )
+    for f in s.send_animations {
+        for shown in g.plan.rows {
+            if s.rows[shown.row].id == f.row && !shown.text_layout.texts.is_empty() {
+                draw_send_animation(mut v, g, shown, f)
+            }
+        }
+    }
+    v.end(move clip)
+    v.end(move layer)
+}
+
+priv fn draw_send_animation(mut v: ui.View<Msg>, g: DrawContext, shown: RowLayout, f: SendAnimation) {
+    let typed_layout = v.text_flow(f.typed, g.p.font(.Body), f.from.line_height, f.from.width)
+    let x = f.horizontal.sample(g.now).x
+    let y = f.vertical.sample(g.now).x
+    // Everything here counts from below the bars.
+    let left = g.plan.page_size.x + f.from.x
+    let top = f.from.y - g.s.top
+    let text_width: f32 = 0.0
+    for line in typed_layout.lines { text_width = std.num.max(text_width, line.x + line.w) }
+    let text_height = std.num.min(typed_layout.height(), f.from.visible_height)
+    let row_y = shown.y + shown.gap_above - g.s.top
+    let to = ui.Rect.new(
+        g.plan.page_size.x + shown.full_bubble.x, row_y + shown.full_bubble.y, shown.full_bubble.w, shown.full_bubble.h
+    )
+    let more = bubble_extra_padding(typed_layout.lines.len())
+    let from = ui.Rect.new(
+        left - BUBBLE_SIDE_PADDING, top - BUBBLE_TOP_PADDING - more, text_width + BUBBLE_SIDE_PADDING * 2.0
+        text_height + BUBBLE_TOP_PADDING + BUBBLE_BOTTOM_PADDING + more * 2.0
+    )
+    let r = bubble_rect(from, to, x, y)
+    let stack = v.open_stack_ix(f.row.raw, ui.Box { w: .Fill, h: .Fill })
+    // The bubble comes up from the glass under the words, and lifts off on the way.
+    let progress = ui.clamp01(y)
+    let lift = 4.0 * progress * (1.0 - progress)
+    let bubble = ui.Style {
+        radius: g.p.clamped_radius(std.num.min(BUBBLE_RADIUS, r.h / 2.0)), bg: .Some(
+            g.p.mixed_ink(kit.markdown.FILL_ALPHA)
+        )
+        opacity: ui.clamp01(y * 3.0)
+        shadow_blur: 24.0 * lift, shadow_dy: 8.0 * lift, shadow_alpha: g.p.shadow(0.22 * lift)
+    }
+    kit.place_at(mut v, "bubble at", r.x, r.y) { mut v =>
+        v.rect("bubble", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h), style: v.style(bubble) })
+    }
+    let words = v.open_stack("words", ui.Box { w: .Fill, h: .Fill })
+    SendPath {
+        f, typed_layout, from, to, row_y, bubble: r, left, top, size: g.p.size(.Body), x, y
+    }.draw_words(mut v, g, shown)
+    v.end(move words)
+    v.end(move stack)
+}
+
+/// The words of a message between the two places where they are laid out: `typed_layout` as typed and the row's own.
+priv struct SendPath {
+    f: view SendAnimation
+    typed_layout: view ui.TextFlow
+    /// The bubble in the composer, in the page, and now.
+    from: ui.Rect
+    to: ui.Rect
+    bubble: ui.Rect
+    /// The top of the row, over its files.
+    row_y: f32
+    /// Where the typed text starts.
+    left: f32
+    top: f32
+    size: f32
+    /// How far across and up the message is.
+    x: f32
+    y: f32
+}
+/// Some words that stay side by side as they move: bytes `start..end`, on line `typed_line` as typed and `bubble_line`
+/// in the bubble, with their left edge in both.
+@derive(Copy) priv struct WordRun {
+    start: u64, end: u64, typed_line: u64, bubble_line: u64, typed_x: f32, bubble_x: f32, line: RunKind = .Plain
+}
+/// What a line of the bubble has to do with the words of others.
+@derive(Copy) priv enum RunKind {
+    Plain
+    /// Its words make room at the start for some of the line above.
+    MakesRoom
+    /// These words are the ones that come. They keep their distance to `far`, where the line's own words start.
+    ChangesLine { near_x: f32, far: f32 }
+}
+
+/// Words that stay side by side move as one piece, so a short message is set once, as it was.
+priv fn SendPath.draw_words(w: SendPath, mut v: ui.View<Msg>, g: DrawContext, shown: RowLayout) {
+    let doc = shown.doc(g.s)
+    let b: view kit.markdown.LaidText = shown.text_layout.texts[0]
+    let piece: view kit.markdown.Piece = doc.pieces[b.piece]
+    let value = doc.piece_text(piece)
+    let bytes: [u8] = value
+    let edge = g.plan.page_size.x + b.x
+    let skip = w.f.leading_blanks
+    let runs: Vec<WordRun> = []
+    let joins = false
+    let l: u64 = 0
+    for k in 0..b.visible_lines {
+        let line = b.text.lines[k]
+        let end = line.end.to_u64()
+        let i = skip_blanks(bytes, line.start.to_u64(), end)
+        let first = runs.len()
+        while i < end {
+            while l + 1 < w.typed_layout.lines.len() && w.typed_layout.lines[l + 1].start <= i + skip { l += 1 }
+            let typed_end = w.typed_layout.lines[l].end - skip
+            let bubble_x = edge + v.rich_x(b.text, value, b.spans(piece)[0..], line, i.to_u32())
+            let typed_x = w.left + w.typed_layout.x_on(l, i + skip)
+            let z = word_end(bytes, i, end, typed_end)
+            loop {
+                let next = skip_blanks(bytes, z, end)
+                if next == z || next >= end || next >= typed_end { break }
+                let next_bubble_x = edge + v.rich_x(b.text, value, b.spans(piece)[0..], line, next.to_u32())
+                let shift = next_bubble_x - w.left - w.typed_layout.x_on(l, next + skip)
+                if (shift - (bubble_x - typed_x)).abs() > 0.5 { break }
+                z = word_end(bytes, next, end, typed_end)
+            }
+            runs.push(WordRun { start: i, end: z, typed_line: l, bubble_line: k, typed_x, bubble_x })
+            i = skip_blanks(bytes, z, end)
+        }
+        if runs.len() == first || runs[first].typed_line >= k { continue }
+        let own = first
+        while own < runs.len() && runs[own].typed_line < k { own += 1 }
+        if own == runs.len() || runs[own].typed_line != k { continue }
+        let (typed_x, bubble_x) = (runs[own].typed_x, runs[own].bubble_x)
+        for c in first..runs.len() {
+            runs[c].line = if c < own { .ChangesLine { near_x: typed_x, far: bubble_x } } else { .MakesRoom }
+        }
+        joins = true
+    }
+    for c in runs { w.draw_run(mut v, g, b, value, c) }
+    if !joins { return }
+    // They slide in with their line from under the bubble's edge.
+    let ink = kit.markdown.TextColor.Label.color(g.p).scale_alpha(ui.clamp01((w.x - LINE_CHANGE_FADE_END) / 0.08))
+    kit.place_styled(mut v, "joining", w.bubble, ui.Style { clip_children: true }) { mut v =>
+        for c in runs {
+            let .ChangesLine { near_x: typed_x, far: bubble_x } = c.line else { continue }
+            let x = w.run_x(typed_x, bubble_x, true) - (bubble_x - c.bubble_x) - w.bubble.x
+            let base = lerp(w.typed_y(c.bubble_line), w.bubble_y(b, c.bubble_line), w.y) - w.bubble.y
+            kit.paint_text(mut v, value[c.start..c.end], x, base, 1200.0, g.p.font(.Body), ink)
+        }
+    }
+}
+/// The baseline of line `l` as typed, and of line `k` in the bubble.
+@budget(max_heap_allocs: 0)
+priv fn SendPath.typed_y(w: SendPath, l: u64) -> f32 {
+    let h = w.f.from.line_height
+    w.top + std.num.clamp(
+        l.to_f32() * h - w.f.from.scroll_offset, 0.0 - h, w.f.from.visible_height
+    ) + typed_baseline(h, w.size)
+}
+@budget(max_heap_allocs: 0)
+priv fn SendPath.bubble_y(w: SendPath, b: kit.markdown.LaidText, k: u64) -> f32 { w.row_y + b.y + b.line_baseline(k) }
+/// Where words that stay on their line are. A line is in place early. One that `makes_room` for words waits for them
+/// to leave the line above, or its start would be empty until they come.
+@budget(max_heap_allocs: 0)
+priv fn SendPath.run_x(w: SendPath, typed_x: f32, bubble_x: f32, makes_room: bool) -> f32 {
+    let wait = if makes_room { 0.1 } else { 0.0 }
+    let progress = ui.clamp01((w.x - wait) / (0.6 - wait))
+    w.bubble.x + lerp(typed_x - w.from.x, bubble_x - w.to.x, progress * progress * (3.0 - 2.0 * progress))
+}
+priv fn skip_blanks(b: [u8], from: u64, end: u64) -> u64 {
+    let i = from
+    while i < end && (b[i] == ' ' || b[i] == '\t') { i += 1 }
+    i
+}
+priv fn SendPath.draw_run(
+    w: SendPath, mut v: ui.View<Msg>, g: DrawContext, b: kit.markdown.LaidText, value: str, c: WordRun
+) {
+    let line_h = w.f.from.line_height
+    let room = w.f.from.visible_height
+    let line_y = c.typed_line.to_f32() * line_h - w.f.from.scroll_offset
+    // Lines that were scrolled out of the composer appear on the way.
+    let seen = if line_y > -8.0 && line_y + 8.0 < room { 1.0 } else { ui.clamp01(w.y * 1.5 - 0.3) }
+    let (start_y, end_y) = (w.typed_y(c.typed_line), w.bubble_y(b, c.bubble_line))
+    let color = kit.markdown.TextColor.Label.color(g.p)
+    let words: view str = value[c.start..c.end]
+    let font = g.p.font(.Body)
+    if c.typed_line == c.bubble_line {
+        let x = w.run_x(c.typed_x, c.bubble_x, c.line is .MakesRoom)
+        kit.paint_text(mut v, words, x, lerp(start_y, end_y, w.y), 1200.0, font, color.scale_alpha(seen))
+        return
+    }
+    // Words that change lines would cross the others. They stay level with the line they are on. They go out
+    // where they were, and come in where they belong once the line has made room.
+    let (out, in) = line_change_opacity(w.x)
+    let lines_up = c.typed_line.to_f32() - c.bubble_line.to_f32()
+    if out > 0.0 {
+        let base = lerp(start_y, end_y + lines_up * b.line_height, w.y)
+        kit.paint_text(
+            mut v, words, c.typed_x + w.bubble.x - w.from.x, base, 1200.0, font, color.scale_alpha(seen * out)
+        )
+    }
+    if in > 0.0 && !(c.line is .ChangesLine { .. }) {
+        let base = lerp(start_y - lines_up * line_h, end_y, w.y)
+        kit.paint_text(mut v, words, c.bubble_x + w.bubble.x - w.to.x, base, 1200.0, font, color.scale_alpha(in))
+    }
+}
+/// How far across a word that changes lines has left its old place.
+priv const LINE_CHANGE_FADE_END: f32 = 0.13
+/// How much of a word that changes lines shows at its old place, and at its new one, at `x` of the way.
+@budget(max_heap_allocs: 0)
+fn line_change_opacity(x: f32) -> (f32, f32) {
+    (ui.clamp01(1.0 - x / LINE_CHANGE_FADE_END), ui.clamp01((x - 0.48) / 0.32))
+}
+/// Where the composer's own text sits in a line of `h`.
+@budget(max_heap_allocs: 0)
+priv fn typed_baseline(h: f32, size: f32) -> f32 { (h + size * (kit.ASCENT - kit.DESCENT)) / 2.0 }
+
+/// The end of the word at `i`, cut where either layout breaks its line.
+priv fn word_end(b: [u8], i: u64, end: u64, other: u64) -> u64 {
+    let z = i
+    while z < end && z < other && b[z] != ' ' && b[z] != '\t' { z += 1 }
+    if z == i { z = i + std.text.scalar_len(b[i]) }
+    std.num.min(z, end)
+}

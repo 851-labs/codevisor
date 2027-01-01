@@ -1,0 +1,269 @@
+/// Draws rows of work: calls, their groups, what they printed, and the arrows that open them.
+namespace transcript
+
+/// Where the lines after the section of spot `i` go on.
+priv fn next_after_section(shown: RowLayout, row: Row, i: u64, to: u64) -> u64 {
+    let end = row.lines[shown.lines[i].line].children_end
+    let next = i + 1
+    while next < to && shown.lines[next].line < end { next += 1 }
+    next
+}
+
+/// The text of pieces `first..last`, for a screen reader.
+priv fn accessibility_excerpt_of(doc: kit.markdown.Doc, first: u64, last: u64) -> view str {
+    if first >= last { return "" }
+    let start = doc.pieces[first].start.to_u64()
+    let end = std.num.min(doc.pieces[last - 1].end.to_u64(), start + 4000)
+    doc.text[start..std.num.max(start, doc.text.floor_char_boundary(end))]
+}
+
+/// Draws spots `anchor..to` of a row of work. Every section is a clipped group that opens downward.
+fn draw_lines(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, from: u64, to: u64) {
+    // A section can only be painted on before it has anything in it, so all its marks and words come first.
+    let i = from
+    while i < to {
+        let spot = r.shown.lines[i]
+        let line: view Line = r.row.lines[spot.line]
+        let top = r.y + spot.y
+        if line.is_text() {
+            paint_text(mut v, g, r, line, spot, top)
+        } else if line.is_in_group || line.is_strip() {
+            draw_side_rule(mut v, g, r.x, top, spot.h * spot.appear_progress)
+        }
+        i = next_after_section(r.shown, r.row, i, to)
+    }
+    i = from
+    while i < to {
+        let spot = r.shown.lines[i]
+        let line: view Line = r.row.lines[spot.line]
+        let top = r.y + spot.y
+        let next = next_after_section(r.shown, r.row, i, to)
+        // One that comes in shows once the others have made room.
+        let comes: Option<ui.Group> = if spot.appear_progress < 1.0 {
+            let style = v.style(ui.Style { opacity: ui.clamp01(spot.appear_progress * 2.0 - 1.0) })
+            .Some(v.open_stack("new${spot.line}", ui.Box { w: .Fill, h: .Fill, style }))
+        } else { .None }
+        if line.is_text() {
+            draw_text_access(mut v, g, r, line, spot, top)
+        } else if line.is_strip() {
+            draw_strip(mut v, g, r, spot.line, top)
+        } else if line.has_leading_arrow {
+            draw_line_with_leading_arrow(mut v, g, r, line, spot, top)
+        } else {
+            draw_work_line(mut v, g, r, line, spot, top)
+        }
+        if move comes is .Some(comes) { v.end(move comes) }
+        if spot.open_progress > 0.002 {
+            let down = top + spot.h * spot.appear_progress
+            let at = kit.open_place_at(mut v, "at${spot.line}", 0.0, down)
+            let opacity = std.num.clamp(spot.open_progress * 1.3 - 0.3, 0.0, 1.0)
+            let style = v.style(ui.Style { clip_children: true, opacity })
+            let section = v.open_stack("section", ui.Box { w: .Fill, h: .Fixed(spot.visible_children_height), style })
+            draw_lines(mut v, g, r.in_container(r.x, down, spot.visible_children_height), i + 1, next)
+            v.end(move section)
+            v.end(move at)
+        }
+        i = next
+    }
+}
+
+/// The rule beside what belongs to a group.
+priv fn draw_side_rule(mut v: ui.View<Msg>, g: DrawContext, x: f32, y: f32, h: f32) {
+    kit.fill_rect(mut v, ui.Rect.new(x + kit.SPACE_S, y, 1.0, h), g.p.mixed_ink(kit.markdown.SEPARATOR_ALPHA))
+}
+
+/// The words of what a step printed, or of what the agent wrote on the way.
+priv fn paint_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout, top: f32) {
+    if spot.bodies_end <= spot.first_body { return }
+    let first: view kit.markdown.LaidText = r.shown.text_layout.texts[spot.first_body]
+    let a = g.text_drawing(r)
+    for k in spot.first_body..spot.bodies_end {
+        let b: view kit.markdown.LaidText = r.shown.text_layout.texts[k]
+        let printed = r.doc.blocks[b.block].kind is .ToolOutput
+        let inset: f32 = if line.has_leading_arrow { 4.0 } else if printed { 3.0 } else { 0.0 }
+        if printed && !line.has_leading_arrow { draw_side_rule(mut v, g, r.x, top, spot.h) }
+        kit.markdown.paint_body(mut v, a, b, r.x + b.x, top + inset + b.y - first.y)
+    }
+}
+/// What of it a screen reader and the keyboard can reach.
+priv fn draw_text_access(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout, top: f32) {
+    if spot.bodies_end <= spot.first_body || spot.h <= 0.0 { return }
+    let first: view kit.markdown.LaidText = r.shown.text_layout.texts[spot.first_body]
+    let at = kit.open_place_at(mut v, "said${spot.line}", r.x + first.x, top)
+    let text = v.open_stack("text", ui.Box { w: .Fixed(first.w), h: .Fixed(spot.h) })
+    let (from, to) = (r.doc.blocks[line.first_block].first, r.doc.blocks[line.blocks_end - 1].last)
+    v.describe(ui.READ_ONLY, accessibility_excerpt_of(r.doc, from, to))
+    v.end(move text)
+    v.end(move at)
+    if r.doc.links.is_empty() { return }
+    let a = g.text_drawing(r)
+    let root = v.scope_id()
+    for k in spot.first_body..spot.bodies_end {
+        let b: view kit.markdown.LaidText = r.shown.text_layout.texts[k]
+        if b.is_clipped { continue }
+        kit.markdown.draw_links(mut v, a, root, k, r.x + b.x, top + b.y - first.y) { move act =>
+            g.text_message(r.row.id, move act)
+        }
+    }
+}
+
+/// The room of a line's symbol. The words begin after it, and so does what is under them.
+const SYMBOL_SLOT: f32 = 24.0
+/// A line of work: its symbol, what happened, and an arrow when there is more.
+priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout, y: f32) {
+    let inset: f32 = if line.is_in_group { SYMBOL_SLOT } else { 0.0 }
+    let w = g.plan.page_size.column - inset
+    let has = line.children_end > spot.line + 1
+    let ink = kit.markdown.TextColor.Secondary.color(g.p)
+    if !line.symbol.is_none() {
+        // Its image starts before the column. What shows of it doesn't.
+        kit.Glyph {
+            symbol: line.symbol, color: ink
+        }.draw(mut v, "icon${spot.line}", r.x + inset, y + spot.h / 2.0 - 8.0)
+    }
+    let at = kit.open_place_at(mut v, "line${spot.line}", r.x + inset, y)
+    let lit = has && v.is_focused(v.scope_id().child("head"))
+    // All of the row is the button, also beside its words.
+    let head = v.open_stack("head", ui.Box { w: .Fixed(w), h: .Fixed(spot.h) })
+    let x: f32 = if line.symbol.is_none() { 0.0 } else { SYMBOL_SLOT }
+    let base = g.row_baseline(spot.h)
+    let link = line.link_text()
+    let words = if link is .Some(link) { draw_line_link(mut v, g, link, x, base, w) } else {
+        draw_line_title(mut v, g, line, x, base, w - x - kit.SPACE_XS - if has { 18.0 } else { 0.0 })
+    }
+    if has {
+        let look: Chevron = if lit || line.symbol.is_none() { .Trailing } else { .TrailingOnHover }
+        let arrow_space: f32 = 13.0
+        let arrow = std.num.min(w - arrow_space, words.1 + 7.5)
+        look.draw(mut v, spot.open_progress, ink, arrow, spot.h / 2.0 - 6.0)
+        if lit { draw_focus_ring(mut v, g, arrow + arrow_space, spot.h) }
+        kit.set_accessibility_label(mut v, line.title)
+    }
+    v.end(move head)
+    add_toggle(mut v, g, r, line, spot)
+    if link is .Some(link) && words.1 > words.0 {
+        // The name opens it. The rest of the line folds.
+        let over = kit.open_place_at(mut v, "file", words.0, 0.0)
+        let me = v.scope_id().child("button")
+        let msg = Msg.OpenLineLink { line: r.row.line_id(spot.line), me }
+        kit.invisible_button(mut v, "Open ${link.name}", words.1 - words.0, spot.h, g.p, move msg)
+        v.describe_role(.Link)
+        tooltip(mut v, g, "button", link.tooltip)
+        v.end(move over)
+    }
+    v.end(move at)
+}
+/// The focus ring of a head goes around its words and arrow. It stays within the line's height, since the
+/// section above and below may be cut off right there.
+priv fn draw_focus_ring(mut v: ui.View<Msg>, g: DrawContext, w: f32, h: f32) {
+    let style = v.style(ui.Style { radius: g.p.metrics.radii.field, focus_for: v.scope_id() })
+    let reach: f32 = 3.0
+    kit.place_at(mut v, "ring", 0.0, reach) { mut v =>
+        v.rect("around", ui.Box { w: .Fixed(w), h: .Fixed(h - reach * 2.0), style })
+        v.decorative()
+    }
+}
+/// Draws the title of a line, and answers where it starts and ends.
+priv fn draw_line_title(mut v: ui.View<Msg>, g: DrawContext, line: Line, x: f32, base: f32, room: f32) -> (f32, f32) {
+    let ink = kit.markdown.TextColor.Secondary.color(g.p)
+    let font = g.p.font(.Body)
+    if line.text_change is .Some(flip) && flip.is_animating(g.now) {
+        let laid = flip.layout(mut v, font, room)
+        laid.paint(mut v, x, base, font, ink)
+        return (x, x + std.f32.ceil(laid.w))
+    }
+    let short = kit.truncate_if_needed(mut v, line.title, font, room, .Tail)
+    let words = kit.truncated_or_full(short, line.title)
+    let wide = v.measure_text(words, font)
+    kit.paint_text(mut v, words, x, base, wide, font, ink)
+    (x, x + std.f32.ceil(wide))
+}
+/// The same for one with a link, with a quiet dashed line under the name.
+priv fn draw_line_link(mut v: ui.View<Msg>, g: DrawContext, link: LinkText, x: f32, base: f32, w: f32) -> (f32, f32) {
+    let font = g.p.font(.Body)
+    let ink = kit.markdown.TextColor.Secondary.color(g.p)
+    let start = x + v.measure_text(link.prefix, font)
+    let short = kit.truncate_if_needed(mut v, link.name, font, w - start - 21.0, .Middle)
+    let name = kit.truncated_or_full(short, link.name)
+    let end = start + v.measure_text(name, font)
+    kit.paint_text(mut v, link.prefix, x, base, start - x, font, ink)
+    // The name is a button of its own in AppKit, and sits half a point lower.
+    kit.paint_text(mut v, name, start, base + 0.5, end - start, font, ink)
+    let dot = start
+    while dot < end {
+        kit.fill_rect(mut v, ui.Rect.new(dot, base + 2.0, std.num.min(3.0, end - dot), 1.0), g.p.mixed_ink(0.25))
+        dot += 6.0
+    }
+    (start, end + 3.0)
+}
+/// The last part of a path.
+fn file_name(path: str) -> view str {
+    let from = if std.bytes.rfind_byte(path, '/') is .Some(before) { before + 1 } else { 0 }
+    path[from..]
+}
+
+/// Makes the head just drawn a button, if the line has something to open.
+priv fn add_toggle(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout) {
+    if line.children_end <= spot.line + 1 {
+        v.describe(0, line.title)
+        return
+    }
+    v.describe(if line.open { ui.EXPANDED } else { ui.COLLAPSED }, "")
+    v.on_click(.ToggleStep { line: r.row.line_id(spot.line), from: g.plan.anchor_by_id(g.s) })
+}
+
+/// A line of activity: its arrow in front of a title, in the color of a button without a border.
+priv fn draw_line_with_leading_arrow(
+    mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout, y: f32
+) {
+    let font = g.p.font(.Body)
+    // A closed arrow is narrower.
+    let x = 12.25 + 4.25 * std.num.clamp(spot.open_progress, 0.0, 1.0)
+    let short = kit.truncate_if_needed(mut v, line.title, font, g.plan.page_size.column - 20.0, .Tail)
+    let title = kit.truncated_or_full(short, line.title)
+    let wide = v.measure_text(title, font)
+    let at = kit.open_place_at(mut v, "line${spot.line}", r.x, y)
+    let style = v.style(ui.Style { radius: g.p.metrics.radii.field, focus_for: v.scope_id().child("head") })
+    let head = v.open_stack("head", ui.Box { w: .Fixed(wide + 22.0), h: .Fixed(spot.h), style })
+    let ink = g.p.mixed_ink(if g.p.dark { 0.8 } else { 0.75 })
+    kit.paint_text(mut v, title, x, g.row_baseline(spot.h) + 0.5, wide, font, ink)
+    let has = line.children_end > spot.line + 1
+    if has {
+        Chevron.Leading.draw(
+            mut v, spot.open_progress, kit.markdown.TextColor.Secondary.color(g.p), spot.open_progress
+            spot.h / 2.0 - 6.0
+        )
+        kit.set_accessibility_label(mut v, "${if line.open { "Collapse" } else { "Expand" }} ${line.title}")
+    }
+    v.end(move head)
+    add_toggle(mut v, g, r, line, spot)
+    v.end(move at)
+}
+
+/// The arrow of a line. In front of a title it is larger. Behind one, a `Quiet` arrow waits for the pointer
+/// while its section is closed.
+@derive(Copy, Eq) priv enum Chevron { Leading, Trailing, TrailingOnHover }
+/// It turns as its section opens.
+priv fn Chevron.draw(look: Chevron, mut v: ui.View<Msg>, open: f32, ink: ui.Color, x: f32, y: f32) {
+    let opacity: f32 = if look is .TrailingOnHover { std.num.clamp(open * 3.0, 0.0, 1.0) } else { 1.0 }
+    let at = kit.open_place_at(mut v, "chevron", x, y)
+    let style = v.style(ui.Style { opacity, hover_opacity: .Some(1.0), inherit_hover: true })
+    v.canvas_static_styled("arrow", ui.Size { w: 12.0, h: 12.0 }, style) { mut c =>
+        let middle = ui.canvas.Pt.new(6.0, 6.0)
+        let turn = open * motion.TAU / 4.0
+        // The arrow in front of a title sits lower the further it is open.
+        let (reach, half, tip_x, down, width): (f32, f32, f32, f32, f32) = if look is .Leading {
+            (4.5, 4.85, 7.85, 0.5 + open, 1.25)
+        } else {
+            (3.6, 3.6, 8.0, 0.0, 1.2)
+        }
+        let a = ui.canvas.Pt.new(tip_x - reach, 6.0 - half).rotate(middle, turn).translate(0.0, down)
+        let tip = ui.canvas.Pt.new(tip_x, 6.0).rotate(middle, turn).translate(0.0, down)
+        let z = ui.canvas.Pt.new(tip_x - reach, 6.0 + half).rotate(middle, turn).translate(0.0, down)
+        let pen = ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND }
+        c.line(a, tip, pen)
+        c.line(tip, z, pen)
+    }
+    v.decorative()
+    v.end(move at)
+}

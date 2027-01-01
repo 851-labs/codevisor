@@ -1,0 +1,107 @@
+/// Messages that come after the rows have changed: from a menu that was open, or a button drawn a moment ago.
+namespace transcript
+
+fn id(key: u64) -> RowId { .from_key(key) }
+fn answers(keys: [u64]) -> Vec<RowUpdate> {
+    [RowUpdate.Changed(Row.reply("Answer $key, [see](https://example.com/$key)").with_id(id(key))) for key in keys]
+}
+/// Ten and eleven, with older ones that arrived later in front of them.
+fn older(mut sink: ui.Cmds<Msg>) -> State {
+    let s = State {}
+    s.sync(answers([10, 11]), 0)
+    let _ = s.on(.ShowMenu(id(11)), mut sink)
+    s.sync(answers([8, 9, 10, 11]), 1)
+    move s
+}
+
+test "an open menu copies the answer it was opened on" {
+    let sink = ui.Cmds.new<Msg>()
+    let s = older(mut sink)
+    let _ = s.on(.CopyAnswer(id(11)), mut sink)
+    assert s.copied == .Some(.Answer(id(11))) && sink.copied.starts_with("Answer 11")
+    let _ = s.on(.CopyPlain(id(10)), mut sink)
+    assert sink.copied == "Answer 10, see"
+    let _ = s.on(.CopyLink { row: id(11), to: "https://example.com/11" }, mut sink)
+    assert sink.copied == "https://example.com/11"
+    let ten = "https://example.com/10"
+    assert s.on(.OpenLinkInTab { row: id(10), to: ten.clone() }, mut sink) == .Some(.OpenLinkInTab(ten.clone()))
+    assert s.on(.OpenLink { row: id(10), to: ten.clone(), me: ui.Id.none() }, mut sink) == .Some(.OpenLink(ten))
+    assert s.on(.Speak(id(11)), mut sink) == .Some(.Speak("Answer 11, see"))
+}
+
+test "a link to a video plays it, and its menu selects it in the Finder and copies its whole path" {
+    let sink = ui.Cmds.new<Msg>()
+    let s = State {}
+    s.assets.video_folder = .Some("/w")
+    s.sync([RowUpdate.Changed(Row.reply("It is [here](out/a.mp4).").with_id(id(1)))], 0)
+    let to = "out/a.mp4"
+    let opened = s.on(.OpenLink { row: id(1), to: to.clone(), me: ui.Id.none() }, mut sink)
+    assert opened == .Some(.OpenVideo("/w/out/a.mp4"))
+    assert s.on(.ShowLinkInFinder { row: id(1), to: to.clone() }, mut sink) == .Some(.ShowInFinder("/w/out/a.mp4"))
+    let _ = s.on(.CopyLink { row: id(1), to }, mut sink)
+    assert sink.copied == "/w/out/a.mp4"
+}
+test "a choice about an answer that is gone does nothing" {
+    let sink = ui.Cmds.new<Msg>()
+    let s = older(mut sink)
+    s.sync(answers([10]), 2)
+    let gone = id(11)
+    let to = "https://example.com/11"
+    for m in [
+        Msg.CopyAnswer(gone), .CopyPlain(gone), .CopyLink { row: gone, to: to.clone() }, .Speak(gone)
+        .OpenLinkInTab { row: gone, to: to.clone() }
+        .OpenLink { row: gone, to, me: ui.Id.none() }, .CopyCode { row: gone, block: 0, button: 1 }
+        .CopyCode { row: id(10), block: 99, button: 1 }
+    ] {
+        assert s.on(m.clone(), mut sink) is .None
+    }
+    assert sink.copied.is_empty() && s.copied is .None && !s.is_speaking()
+}
+
+fn work(titles: [str]) -> RowUpdate {
+    let shot = kit.images.Image { source: "shot", name: "Shot", width: 200, height: 100 }
+    let steps = [
+        WorkStep { id: .Some(.from_key(std.hash.fnv1a(title))), title: title.clone(), file: title.clone(), detail: "x" }
+        for title in titles
+    ]
+    steps.push(WorkStep { id: .Some(id(50)), title: "Viewed", images: [move shot] })
+    .Changed(Row.work(WorkStep { id: .Some(id(5)), title: "Worked", children: move steps }).with_id(id(5)))
+}
+fn line_named(s: State, title: str) -> LineId {
+    let row: view Row = s.rows[0]
+    for i in 0..row.lines.len() {
+        if row.lines[i].title == title { return row.line_id(i) }
+    }
+    LineId { row: row.id, key: 0 }
+}
+
+test "a line of work is still the same one after another came in front of it" {
+    let sink = ui.Cmds.new<Msg>()
+    let s = State {}
+    s.sync([work(["B.swift"])], 0)
+    let b = line_named(s, "B.swift")
+    let strip = LineId { row: id(5), key: id(50).image_strip_id().raw }
+    let open = Msg.ImageStripInput { line: strip, what: .Open { index: 0, tile: ui.Id.none() }, at: 0.0, room: 100.0 }
+    s.sync([work(["A.swift", "B.swift"])], 1)
+    assert s.on(.OpenLineLink { line: b, me: ui.Id.none() }, mut sink) == .Some(.OpenFile("B.swift"))
+    let _ = s.on(.ToggleStep { line: b, from: .None }, mut sink)
+    assert s.line_index(line_named(s, "B.swift")) is .Some((row, i)) && s.rows[row].lines[i].open
+    assert s.on(open.clone(), mut sink) == .Some(.OpenImage("shot"))
+    s.sync([.Changed(Row.work(WorkStep { title: "Worked" }).with_id(id(5)))], 2)
+    assert s.on(.OpenLineLink { line: b, me: ui.Id.none() }, mut sink) is .None
+    assert s.on(.ToggleStep { line: b, from: .Some(ScrollAnchor { row: id(9), within: 0.0 }) }, mut sink) is .None
+    assert s.on(open.clone(), mut sink) is .None
+}
+fn done(can: bool) -> Vec<RowUpdate> {
+    let r = Row.actions("Done").with_id(id(1))
+    if can { r.extra_actions.push(RowAction { key: "retry", label: "Retry", symbol: .ArrowClockwise }) }
+    [RowUpdate.Changed(move r)]
+}
+test "a row that says the same takes what can be done with it now" {
+    let s = State.new()
+    s.sync(done(true), 0)
+    s.sync(done(false), 1)
+    assert s.rows[0].extra_actions.is_empty()
+    s.sync(done(true), 2)
+    assert s.rows[0].extra_actions.len() == 1
+}

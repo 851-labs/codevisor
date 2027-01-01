@@ -1,0 +1,132 @@
+/// The steps of a turn, and the lines a row of work shows for them.
+namespace transcript
+
+/// Work a person can open: a tool call, a group of them, or a whole turn. `detail` is what it printed and
+/// `note` is Markdown the agent wrote on the way.
+pub struct WorkStep {
+    /// The subagent that it gave work to. The title of that is a link then, like the name of a file.
+    pub subagent: Option<SubagentLink> = .None
+    /// Names the step for good, so that it stays open while the rows around it change.
+    pub id: Option<RowId> = .None
+    pub title: str = ""
+    pub symbol: kit.Symbol = .None
+    /// The file it read. Its line then says "Read" and the name of the file, which is a link. Give it a
+    /// `title` that says the same, for a screen reader.
+    pub file: str = ""
+    pub detail: str = ""
+    pub note: str = ""
+    /// Images it looked at, in a strip.
+    pub images: Vec<kit.images.Image> = []
+    /// Its arrow comes first and its title is as strong as a label.
+    pub has_leading_arrow: bool = false
+    pub open: bool = false
+    pub children: Vec<WorkStep> = []
+}
+
+/// A subagent, by the harness's name for it.
+@derive(Eq, Show) pub struct SubagentLink { pub id: str, pub title: str }
+/// How a line with a link reads: `prefix`, and `name` is the link.
+struct LinkText { prefix: str, name: str, tooltip: str }
+fn Line.link_text(l: Line) -> Option<LinkText> {
+    if l.subagent is .Some(link) {
+        let title = if link.title.is_empty() { "Subagent" } else { link.title.clone() }
+        return .Some(LinkText { prefix: "Asked a subagent: ", name: title, tooltip: "Show what it does" })
+    }
+    if l.file.is_empty() { return .None }
+    .Some(LinkText { prefix: "Read ", name: file_name(l.file).to_owned(), tooltip: l.file.clone() })
+}
+
+/// One line of work. Its children follow it, up to `children_end`.
+struct Line {
+    id: Option<RowId> = .None
+    title: str
+    symbol: kit.Symbol = .None
+    file: str = ""
+    subagent: Option<SubagentLink> = .None
+    open: bool = false
+    children_end: u64 = 0
+    /// Sits under a group, beside its rule.
+    is_in_group: bool = false
+    /// Blocks of the row's document, for a line that is text.
+    first_block: u64 = 0
+    blocks_end: u64 = 0
+    images: Vec<kit.images.Image> = []
+    has_leading_arrow: bool = false
+    /// Its title on the way from another one.
+    text_change: Option<kit.TextTransition> = .None
+    /// When it came to a section that was there already.
+    appeared_at: u64 = 0
+}
+/// How much of the line has come in, 0 to 1.
+fn Line.appear_progress<Msg>(l: Line, mut v: ui.View<Msg>) -> f32 {
+    if l.appeared_at == 0 || !(v.springs.pref is .Full) { return 1.0 }
+    let way = row_animation(l.appeared_at)
+    if !way.is_active(v.now_ns) { return 1.0 }
+    v.keep_moving()
+    ui.clamp01(way.sample(v.now_ns).x)
+}
+/// Tells the line from every other one, also from those of other rows. `row` and `index` are where it is.
+fn Line.key(l: Line, row: RowId, index: u64) -> u64 {
+    match l.id { .Some(id) => id.raw, .None => kit.markdown.mix(row.raw, index + 0x5749) }
+}
+fn Row.line_id(row: Row, index: u64) -> LineId { LineId { row: row.id, key: row.lines[index].key(row.id, index) } }
+fn Line.is_text(l: Line) -> bool { l.blocks_end > l.first_block }
+@budget(max_heap_allocs: 0)
+fn Line.is_strip(l: Line) -> bool { !l.images.is_empty() }
+fn Line.has_same_content(a: Line, b: Line) -> bool {
+    a.id == b.id && a.title == b.title && a.symbol == b.symbol && a.file == b.file
+        && a.subagent == b.subagent && a.children_end == b.children_end
+        && a.is_in_group == b.is_in_group && a.first_block == b.first_block && a.blocks_end == b.blocks_end
+        && a.has_leading_arrow == b.has_leading_arrow && a.images == b.images
+}
+
+/// What the agent did. If its notes link to files or images, use `work_with_assets`.
+pub fn Row.work(step: WorkStep) -> Row { Row.work_with_assets(step, kit.markdown.Assets {}) }
+/// The same, with the links in its notes that `assets` grants.
+pub fn Row.work_with_assets(step: WorkStep, assets: kit.markdown.Assets) -> Row {
+    let row = Row { shape: .Work, text: step.title.clone() }
+    let doc = kit.markdown.Doc {}
+    add_step(mut row.lines, mut doc, step, .None, assets)
+    row.doc = .Some(move doc)
+    move row
+}
+
+/// Adds the lines of `step`, and of everything in it. `parent` is the step it belongs to.
+priv fn add_step(
+    mut lines: Vec<Line>, mut doc: kit.markdown.Doc, step: WorkStep, parent: Option<view WorkStep>
+    assets: kit.markdown.Assets,
+) {
+    // A turn's own steps line up with it. Those of a group sit beside its rule.
+    let (child, led) = match parent { .Some(p) => (!p.symbol.is_none(), p.has_leading_arrow), .None => (false, false) }
+    let me = lines.len()
+    // A step without a title is only its text.
+    if !step.title.is_empty() {
+        lines.push(Line {
+            id: step.id, has_leading_arrow: step.has_leading_arrow, title: step.title.clone()
+            symbol: step.symbol.clone()
+            file: step.file.clone(), subagent: step.subagent.clone(), open: step.open, is_in_group: child
+        })
+    }
+    if !step.note.is_empty() {
+        let first = doc.blocks.len()
+        doc.add(kit.markdown.Doc.from_markdown_with_assets(step.note, assets))
+        lines.push(Line { title: "", children_end: lines.len() + 1, first_block: first, blocks_end: doc.blocks.len() })
+    }
+    if !step.detail.is_empty() {
+        let first = doc.blocks.len()
+        doc.add_tool_output(step.detail)
+        let leads = step.has_leading_arrow || led
+        lines.push(
+            Line {
+                title: "", children_end: lines.len() + 1, is_in_group: child, first_block: first, blocks_end: first + 1
+                has_leading_arrow: leads
+            }
+        )
+    }
+    if !step.images.is_empty() {
+        let id: Option<RowId> = match step.id { .Some(id) => .Some(id.image_strip_id()), .None => .None }
+        lines.push(Line { id, title: "", children_end: lines.len() + 1, images: step.images.clone() })
+    }
+    for next in step.children { add_step(mut lines, mut doc, next, .Some(step), assets) }
+    if !step.title.is_empty() { lines[me].children_end = lines.len() }
+}

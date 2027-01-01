@@ -1,0 +1,38 @@
+/// A file on its own, to read, select and copy. It is a transcript with one row.
+namespace transcript
+priv fn plain_color(line: str) -> kit.markdown.TextColor { .Label }
+
+/// A transcript that shows one file in the colors of its language.
+pub fn State.file_page(name: str, source: str, top: f32) -> State {
+    let language = kit.markdown.file_language(name)
+    single_row_page(kit.markdown.Doc.lines(source, .Some(language), kit.markdown.code_font(), plain_color), source, top)
+}
+/// Plain words in the small code font, as an alert shows them. The font is the Mac's, as in every document: the layout
+/// puts the theme's in its place.
+pub fn State.plain_text(value: str, top: f32, edge: f32) -> State {
+    let font = kit.TextStyle.Subheadline.font_with_face(ui.FACE_MONO)
+    let s = single_row_page(kit.markdown.Doc.lines(value, .None, font, plain_color), value, top)
+    s.page.side_margins = edge
+    s.page.small_code = true
+    move s
+}
+
+priv fn single_row_page(move doc: kit.markdown.Doc, value: str, top: f32) -> State {
+    let s = State { page: PageStyle {
+        column_width: 1.0e5, side_margins: 32.0, top
+    }, has_scroll_to_end_button: false, bottom_margin: kit.SPACE_L }
+    s.push(Row { shape: .Note, text: value.clone(), doc: .Some(move doc) })
+    s.anchor = .Row { row: 0, within: 0.0 }
+    move s
+}
+
+test "a file keeps the colors of its language on every line" {
+    let s = State.file_page("A.swift", "/* one\ntwo */\nlet a = \"b\"", 0.0)
+    let .Some(doc) = s.rows[0].doc else {
+        assert false
+        return
+    }
+    for p in doc.pieces { assert p.spans[p.spans.len() - 1].end == p.end - p.start }
+    assert kit.markdown.text_color_of(doc.pieces[1].spans[0].mark) == kit.markdown.TextColor.Secondary
+    assert kit.markdown.text_color_of(doc.pieces[2].spans[0].mark) == kit.markdown.TextColor.Keyword
+}

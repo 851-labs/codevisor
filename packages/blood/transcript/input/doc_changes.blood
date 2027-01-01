@@ -1,0 +1,30 @@
+/// What points into the text of a row, when the row gets another text.
+///
+/// An answer is read again from its Markdown with every lump, and what is above its end can change too: the
+/// marks around a word go away when they close. `State.replace_doc` is the only way to a new document. It takes
+/// everything along that has byte offsets in the old one: the selection, the word fades and the link under the pointer.
+namespace transcript
+
+/// Gives a row the document `next`. `index` is the row's number for the selection. With `fades`, words that
+/// were not there before appear one after another.
+fn State.replace_doc(mut s: State, index: u64, mut row: Row, move next: kit.markdown.Doc, fades: bool, now: u64) {
+    let was: view str = if row.doc is .Some(old) { old.text } else { "" }
+    let moves = kit.markdown.TextDiffMap.from_texts(was, next.text)
+    if s.selection is .Some(chosen) { s.selection = chosen.remapped(index, moves, was, next.text) }
+    if s.hover is .Link { row: over, link } && over == index {
+        let i = link.to_u64()
+        let stays = row.doc is .Some(old) && i < old.links.len() && i < next.links.len()
+            && old.links[i] == next.links[i]
+        if !stays { s.hover = .Nothing }
+    }
+    if fades {
+        let births = kit.markdown.remap_reveals(row.word_fades, moves)
+        kit.markdown.schedule_reveals(mut births, next.text, moves.kept_len, now)
+        row.word_fades = move births
+    }
+    row.doc = .Some(move next)
+}
+/// Lets go of a selection that starts or ends inside a row whose text is gone.
+fn State.clear_selection_in_row(mut s: State, index: u64) {
+    if s.selection is .Some(chosen) { s.selection = chosen.remapped(index, kit.markdown.TextDiffMap.empty(), "", "") }
+}

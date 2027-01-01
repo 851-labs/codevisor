@@ -1,0 +1,322 @@
+/// Scrolling, checked by driving a scene.
+namespace transcript
+
+test "the rubber band lets go" {
+    let d = desk_of(talk(200))
+    swipe(mut d, 0.0, .Began)
+    for _ in 0..8 { swipe(mut d, 50.0, .Changed) }
+    let held = d.page.view.overscroll
+    assert held > 0.0
+    // It stays under resting fingers and springs back when they lift.
+    d.draw_frames(30)
+    assert d.page.view.overscroll == held
+    swipe(mut d, 0.0, .Ended)
+    assert d.page.view.overscroll == 0.0 && d.page.view.is_moving(d.scene.now_ns)
+    // What is left of the momentum doesn't pull it out again.
+    coast(mut d, 80.0)
+    d.draw_frames(60)
+    assert !d.page.view.is_moving(d.scene.now_ns) && d.page.view.is_at_end()
+}
+
+priv fn gone(mut d: kit.testing.TestWindow<Talk, Msg>) -> f32 {
+    let plan = plan_of(mut d)
+    let gone = plan.hidden_above
+    plan.release(mut d.scene.slab.v)
+    gone
+}
+
+test "rows that the rubber band pulls under the bars count as gone, also where everything fits" {
+    let d = desk_of(talk(2))
+    assert gone(mut d) == 0.0
+    swipe(mut d, 0.0, .Began)
+    for _ in 0..8 { swipe(mut d, 50.0, .Changed) }
+    let out = ui.engine.band(d.page.view.overscroll, 0.0, H)
+    assert out > 16.0 && (gone(mut d) - out).abs() < 0.01
+    swipe(mut d, 0.0, .Ended)
+    d.draw_frames(3)
+    assert gone(mut d) > 0.0
+    d.draw_frames(120)
+    assert gone(mut d) == 0.0
+    // Pulled the other way, nothing is under them.
+    swipe(mut d, 0.0, .Began)
+    for _ in 0..8 { swipe(mut d, -50.0, .Changed) }
+    assert d.page.view.overscroll < 0.0 && gone(mut d) == 0.0
+}
+
+test "momentum that reaches the end bounces" {
+    let d = desk_of(talk(200))
+    wheel(mut d, -100.0)
+    d.draw_frames(1)
+    coast(mut d, 60.0)
+    d.draw_frames(1)
+    coast(mut d, 60.0)
+    d.draw_frames(1)
+    assert d.page.view.is_at_end() && d.page.view.trackpad_gesture.spent && d.page.view.overscroll == 0.0
+    let far: f32 = 0.0
+    for _ in 0..120 {
+        d.draw_frames(1)
+        far = std.num.min(far, d.page.view.current_offset(d.scene.now_ns).x)
+    }
+    assert far < -4.0 && far > -40.0
+    assert !d.page.view.is_moving(d.scene.now_ns)
+}
+
+test "both ends give as far as NSScrollView and come back" {
+    for up in [true, false] {
+        let d = desk_of(talk(200))
+        if up {
+            hold_focus(mut d)
+            press(mut d, .Home)
+            d.draw_frames(120)
+        }
+        let sign: f32 = if up { -1.0 } else { 1.0 }
+        wheel(mut d, 0.0 - sign * 100.0)
+        d.draw_frames(1)
+        // 960 points a second into the end.
+        for _ in 0..12 {
+            coast(mut d, sign * 15.36)
+            d.draw_frames(1)
+        }
+        assert d.page.view.trackpad_gesture.spent
+        let far: f32 = 0.0
+        for _ in 0..60 {
+            d.draw_frames(1)
+            far = std.num.max(far, 0.0 - sign * d.page.view.current_offset(d.scene.now_ns).x)
+        }
+        // The engine's scroll views peak at v * PUSH / (RATE * e), 8.8 points here. A frame can miss the peak.
+        assert far > 7.0 && far < 9.5
+        assert !d.page.view.is_moving(d.scene.now_ns)
+    }
+}
+
+test "fingers catch the page while it moves" {
+    let d = desk_of(talk(200))
+    wheel(mut d, -2000.0)
+    d.send_input(.Key { key: .End })
+    hold_focus(mut d)
+    press(mut d, .PageUp)
+    d.draw_frames(4)
+    let row = first_row(mut d)
+    let y = top_of(mut d, row) ?? 0.0
+    swipe(mut d, 0.0, .MayBegin)
+    d.draw_frames(20)
+    assert !d.page.view.is_moving(d.scene.now_ns) && ((top_of(mut d, row) ?? 999.0) - y).abs() < 1.0
+}
+
+test "the scroller goes by itself, and widens under the pointer" {
+    let d = desk_of(talk(400))
+    let before = knobs(d)
+    wheel(mut d, -300.0)
+    assert d.page.view.scrollbar is .Some(_) && before == 0 && knobs(d) == 1
+    d.draw_frames(60)
+    assert thumb_of(mut d) is .None && !d.scene.wants_frame_now()
+    wheel(mut d, -300.0)
+    let .Some(t) = thumb_of(mut d) else {
+        assert false
+        return
+    }
+    d.send_input(.Move { x: W - 6.0, y: t.thumb.thumb_y + 5.0 })
+    d.draw_frames(60)
+    let .Some(wide) = thumb_of(mut d) else {
+        assert false
+        return
+    }
+    assert wide.thumb.track.w == ui.engine.BAR_WIDE && t.thumb.track.w == ui.engine.BAR_THIN
+        && !d.scene.wants_frame_now()
+    let row = first_row(mut d)
+    d.send_input(.Down { x: W - 6.0, y: 20.0 })
+    d.send_input(.Up { x: W - 6.0, y: 20.0 })
+    d.draw_frames(40)
+    assert first_row(mut d) < row
+    d.send_input(.Move { x: 300.0, y: 300.0 })
+    d.draw_frames(60)
+    assert thumb_of(mut d) is .None
+}
+
+test "every press of a held key gives its whole step" {
+    let slow = desk_of(talk(400))
+    hold_focus(mut slow)
+    press(mut slow, .Home)
+    slow.draw_frames(120)
+    let fast = desk_of(talk(400))
+    hold_focus(mut fast)
+    press(mut fast, .Home)
+    fast.draw_frames(120)
+    for _ in 0..10 {
+        press(mut slow, .Down)
+        slow.draw_frames(60)
+    }
+    for _ in 0..10 {
+        press(mut fast, .Down)
+        fast.draw_frames(2)
+    }
+    fast.draw_frames(120)
+    assert top_of(mut slow, 6) is .Some(a) && top_of(mut fast, 6) is .Some(b) && (a - b).abs() < 0.5
+    for _ in 0..3 {
+        press(mut slow, .PageDown)
+        slow.draw_frames(60)
+    }
+    for _ in 0..3 {
+        press(mut fast, .PageDown)
+        fast.draw_frames(3)
+    }
+    fast.draw_frames(120)
+    let row = first_row(mut slow) + 2
+    assert row > 20
+    assert top_of(mut slow, row) is .Some(a) && top_of(mut fast, row) is .Some(b) && (a - b).abs() < 0.5
+}
+
+test "a page that turns keeps moving when a key is pressed again" {
+    let d = desk_of(talk(400))
+    hold_focus(mut d)
+    press(mut d, .Home)
+    d.draw_frames(120)
+    press(mut d, .PageDown)
+    d.draw_frames(5)
+    let before = d.page.view.current_offset(d.scene.now_ns)
+    press(mut d, .PageDown)
+    let after = d.page.view.current_offset(d.scene.now_ns)
+    assert (after.v - before.v).abs() < 1.0
+    assert after.x > before.x + 400.0
+}
+
+test "opening work in the middle of a jump keeps the page where it is" {
+    let s = State {}
+    s.push(work_row())
+    for i in 0..40 {
+        s.push(Row.prompt("Question $i"))
+        s.push(Row.reply("Answer $i has words."))
+    }
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    hold_focus(mut d)
+    press(mut d, .Home)
+    d.draw_frames(4)
+    assert d.page.view.current_offset(d.scene.now_ns).x.abs() > 300.0
+    let plan = plan_of(mut d)
+    let from = plan.anchor_by_id(d.page.view)
+    let (row, y) = (plan.rows[0].row, plan.rows[0].y)
+    plan.release(mut d.scene.slab.v)
+    let line = d.page.view.rows[0].line_id(0)
+    let sink = ui.Cmds.new<Msg>()
+    sink.now_ns = d.scene.now_ns
+    let _ = d.page.view.on(.ToggleStep { line, from }, mut sink)
+    assert top_of(mut d, row) is .Some(now) && (now - y).abs() < 0.5
+}
+
+test "folding work at the end follows the end again" {
+    let s = State {}
+    for i in 0..40 {
+        s.push(Row.prompt("Question $i"))
+        s.push(Row.reply("Answer $i has words."))
+    }
+    s.push(work_row())
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.click_at(SIDE_MARGINS + 70.0, H - BOTTOM_MARGIN - 10.0)
+    d.draw_frames(90)
+    assert d.page.view.rows[80].lines[0].open && !d.page.view.is_at_end()
+    let y = match top_of(mut d, 80) { .Some(y) => y + 25.0, .None => 0.0 }
+    d.click_at(SIDE_MARGINS + 70.0, y)
+    d.draw_frames(90)
+    assert !d.page.view.rows[80].lines[0].open && d.page.view.is_at_end()
+    let row = d.page.view.rows.len()
+    d.page.view.push_animated(Row.reply(""), d.scene.now_ns)
+    for i in 0..30 {
+        d.page.view.append_to_reply(row, "More words $i.\n\n", d.scene.now_ns)
+        d.scene.invalidate()
+        d.draw_frames(2)
+    }
+    d.draw_frames(60)
+    let plan = plan_of(mut d)
+    assert plan.room_below < 0.5
+    plan.release(mut d.scene.slab.v)
+}
+
+test "the scroll thumb can be pulled to both ends" {
+    let d = desk_of(talk(400))
+    wheel(mut d, -300.0)
+    let .Some(t) = thumb_of(mut d) else {
+        assert false
+        return
+    }
+    let x = W - 5.0
+    d.send_input(.Move { x, y: t.thumb.thumb_y + 5.0 })
+    d.send_input(.Down { x, y: t.thumb.thumb_y + 5.0 })
+    d.send_input(.Move { x, y: H / 2.0 })
+    let middle = row_at(d.page.view)
+    assert middle > 100 && middle < 300
+    d.send_input(.Move { x, y: -50.0 })
+    assert row_at(d.page.view) == 0
+    d.send_input(.Move { x, y: H + 50.0 })
+    assert d.page.view.is_at_end()
+    d.send_input(.Up { x, y: H + 50.0 })
+    assert d.page.view.thumb_drag is .None && d.page.view.selection is .None
+}
+test "a sideways wheel moves a strip of images, also by the text of another row" {
+    let shots = [kit.images.Image { source: "shot $i", name: "Shot $i", width: 200, height: 100 } for i in 0u64..20]
+    let s = State {}
+    s.push(Row.work(WorkStep { title: "Viewed 20 images", open: true, images: move shots }))
+    s.push(Row.reply("Done."))
+    let d = desk_of(move s)
+    d.draw_frames(60)
+    let plan = plan_of(mut d)
+    let y: f32 = -1.0
+    for row in plan.rows {
+        for spot in row.lines {
+            if spot.max_scroll > 0.0 { y = row.y + row.gap_above + spot.strip_y + kit.images.STRIP_HEIGHT - 6.0 }
+        }
+    }
+    plan.release(mut d.scene.slab.v)
+    assert y > 0.0
+    let first = d.scene.place_named("Shot 1, 2 of 20") ?? ui.Rect.zero()
+    d.send_input(.Wheel { x: 500.0, y, dx: 40.0, dy: 0.0, precise: true })
+    let moved = d.scene.place_named("Shot 1, 2 of 20") ?? ui.Rect.zero()
+    assert first.w > 0.0 && first.x - moved.x == 40.0
+}
+
+test "a press opens an image of a strip, and a pointer that moves drags it out" {
+    let shots = [kit.images.Image { source: "shot $i", name: "Shot $i", width: 200, height: 100 } for i in 0u64..3]
+    let s = State {}
+    s.push(Row.work(WorkStep { title: "Viewed 3 images", open: true, images: move shots }))
+    let d = desk_of(move s)
+    d.draw_frames(60)
+    let before = d.page.view.focus_on_return
+    let tile = d.scene.place_named("Shot 1, 2 of 3") ?? ui.Rect.zero()
+    assert tile.w > 0.0
+    let (x, y) = (tile.x + 20.0, tile.y + 20.0)
+    d.send_input(.Down { x, y })
+    d.send_input(.Up { x, y })
+    assert d.page.view.focus_on_return != before
+    assert d.scene.menus.errands.is_empty()
+    d.send_input(.Down { x, y })
+    d.send_input(.Move { x: x + 9.0, y })
+    d.send_input(.Up { x: x + 9.0, y })
+    assert d.scene.menus.errands.len() == 1 && d.scene.menus.errands[0] is .DragOut { .. }
+}
+
+test "the wheel moves the page from the name of a code block too" {
+    let s = State {}
+    for i in 0..60 {
+        s.push(Row.prompt("Question $i"))
+        s.push(Row.reply("```swift\nlet a = $i\n```"))
+    }
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    // Somewhere on the way the pointer is over every part of a block.
+    for i in 0..60 {
+        let row = first_row(mut d) + 1
+        let before = top_of(mut d, row) ?? 0.0
+        wheel(mut d, -10.0)
+        assert top_of(mut d, row) is .Some(y) && (y - before - 10.0).abs() < 0.5
+    }
+}
+
+test "a benchmark sees the rows on fast ways up and down" {
+    let d = desk_of(talk(400))
+    for i in 0..80 {
+        wheel(mut d, if i < 40 { -90.0 } else { 90.0 })
+        let sight = d.page.view.visible_rows_report(d.scene, ui.Id.root())
+        assert !sight.is_blank && !sight.is_top_missing && sight.first is .Some(_)
+    }
+}

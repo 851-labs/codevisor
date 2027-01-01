@@ -1,0 +1,330 @@
+/// Code, tables and strips of images that move sideways, checked by driving a scene.
+namespace transcript
+
+/// A conversation in a window that changes its width.
+priv struct ResizablePage { view: State, w: f32 }
+impl ui.App<Msg> for ResizablePage {
+    fn draw(a: ResizablePage, mut v: ui.View<Msg>) { a.view.draw(kit.standard_palette(true), mut v, a.w, H) }
+    fn on(mut a: ResizablePage, m: Msg, mut c: ui.Cmds<Msg>) { let _ = a.view.on(m.clone(), mut c) }
+}
+priv fn window_of(answer: str) -> kit.testing.TestWindow<ResizablePage, Msg> {
+    let s = State {}
+    for i in 0..20 { s.push(Row.prompt("Question $i")) }
+    s.push(Row.reply(answer))
+    s.prepare_at_end()
+    let d = kit.testing.TestWindow.open(1800.0, H, ResizablePage { view: move s, w: W })
+    d.draw_frames(60)
+    move d
+}
+priv fn long_code() -> str { "```\n${std.text.repeat("word ", 60)}\nshort\n```" }
+priv fn wide_table() -> str {
+    "| ${"Long name of a column | ".repeat(12)}\n|${"---|".repeat(12)}\n| ${"cell | ".repeat(12)}"
+}
+
+/// Code or a table as the last frame has it: its middle in the window, and how far along its text is drawn.
+@derive(Copy) priv struct DrawnArea { x: f32, y: f32, at: f32, most: f32, room: f32 }
+priv fn drawn_area(mut d: kit.testing.TestWindow<ResizablePage, Msg>) -> Option<DrawnArea> {
+    let plan = FrameLayout.new(mut d.scene.slab.v, d.page.view, d.page.w, H, d.page.view.bottom, kit.Metrics {})
+    let out: Option<DrawnArea> = .None
+    for row in plan.rows {
+        let (top, x) = (row.y + row.gap_above, plan.page_size.x + 60.0)
+        for p in row.text_layout.panels {
+            let text: view kit.markdown.LaidText = row.text_layout.texts[p.text]
+            let y = top + text.y + text.height() / 2.0
+            out = .Some(DrawnArea { x, y, at: text.scroll_x, most: p.max_scroll, room: text.w })
+        }
+        for t in row.text_layout.tables {
+            let first: view kit.markdown.LaidText = row.text_layout.texts[t.from]
+            out = .Some(DrawnArea { x, y: top + t.y + 10.0, at: 0.0 - first.x, most: t.max_scroll, room: t.w })
+        }
+    }
+    plan.release(mut d.scene.slab.v)
+    out
+}
+priv fn at_of(mut d: kit.testing.TestWindow<ResizablePage, Msg>) -> DrawnArea {
+    drawn_area(mut d) ?? DrawnArea { x: 0.0, y: 0.0, at: 1.0e9, most: 0.0, room: 0.0 }
+}
+/// Fingers or their momentum over `area`, and the frame after 8 ms.
+priv fn push(
+    mut d: kit.testing.TestWindow<ResizablePage, Msg>, area: DrawnArea, dx: f32, dy: f32, phase: ui.ScrollPhase
+    momentum: ui.ScrollPhase,
+) {
+    d.send_input(.Wheel { x: area.x, y: area.y, dx, dy, precise: true, phase, momentum_phase: momentum })
+    d.advance_ns(8_000_000)
+}
+
+test "code and tables stretch under the fingers at both ends, and spring back" {
+    for answer in [long_code(), wide_table()] {
+        for sign in [-1.0f32, 1.0] {
+            let d = window_of(answer)
+            let area = at_of(mut d)
+            assert area.most > 100.0 && area.at == 0.0
+            push(mut d, area, 0.0, 0.0, .Began, .None)
+            if sign > 0.0 { push(mut d, area, area.most, 0.0, .Changed, .None) }
+            let end = if sign > 0.0 { area.most } else { 0.0 }
+            for _ in 0..20 { push(mut d, area, sign * 20.0, 0.0, .Changed, .None) }
+            let held = (at_of(mut d).at - end) * sign
+            // 400 points of fingers give as much as in the engine's scroll views.
+            assert (held - ui.engine.rubber(400.0, area.room)).abs() < 0.6 && held > 20.0
+            d.draw_frames(60)
+            assert !d.scene.wants_frame() && ((at_of(mut d).at - end) * sign - held).abs() < 0.1
+            push(mut d, area, 0.0, 0.0, .Ended, .None)
+            assert d.scene.wants_frame()
+            // What is left of the momentum doesn't pull it out again.
+            for _ in 0..10 { push(mut d, area, sign * 20.0, 0.0, .None, .Changed) }
+            assert (at_of(mut d).at - end) * sign < held
+            push(mut d, area, 0.0, 0.0, .None, .Ended)
+            d.draw_frames(120)
+            assert (at_of(mut d).at - end).abs() < 0.3 && !d.scene.wants_frame()
+        }
+    }
+}
+
+test "momentum of code that reaches the end bounces" {
+    let d = window_of(long_code())
+    let area = at_of(mut d)
+    push(mut d, area, area.most - 60.0, 0.0, .Began, .None)
+    for _ in 0..3 { push(mut d, area, 10.0, 0.0, .Changed, .None) }
+    push(mut d, area, 0.0, 0.0, .Ended, .None)
+    let far: f32 = 0.0
+    for _ in 0..20 {
+        push(mut d, area, 10.0, 0.0, .None, .Changed)
+        far = std.num.max(far, at_of(mut d).at - area.most)
+    }
+    push(mut d, area, 0.0, 0.0, .None, .Ended)
+    assert far > 5.0 && far < 30.0
+    d.draw_frames(120)
+    assert (at_of(mut d).at - area.most).abs() < 0.3 && !d.scene.wants_frame()
+}
+
+test "a mouse wheel stops at the ends of code" {
+    let d = window_of(long_code())
+    let area = at_of(mut d)
+    for _ in 0..60 {
+        d.send_input(.Wheel { x: area.x, y: area.y, dx: 100.0, dy: 0.0 })
+        d.draw_frames(1)
+        assert at_of(mut d).at <= area.most + 0.3
+    }
+    d.draw_frames(60)
+    assert (at_of(mut d).at - area.most).abs() < 0.3
+}
+
+test "code whose lines all fit doesn't stretch" {
+    let d = window_of("```\nshort\n```")
+    let area = at_of(mut d)
+    assert area.most == 0.0
+    push(mut d, area, 0.0, 0.0, .Began, .None)
+    for _ in 0..10 { push(mut d, area, 20.0, 0.0, .Changed, .None) }
+    assert at_of(mut d).at == 0.0
+}
+
+test "a gesture over code goes one way until the fingers lift" {
+    let d = window_of(long_code())
+    let area = at_of(mut d)
+    // Up the page, with fingers that drift sideways.
+    push(mut d, area, 0.0, 0.0, .Began, .None)
+    push(mut d, area, 0.0, -5.0, .Changed, .None)
+    for _ in 0..5 { push(mut d, area, -1.0, -6.0, .Changed, .None) }
+    for _ in 0..5 { push(mut d, area, 6.0, -1.0, .Changed, .None) }
+    let now = at_of(mut d)
+    assert now.at == 0.0 && (now.y - area.y - 40.0).abs() < 1.0
+    push(mut d, area, 0.0, 0.0, .Ended, .None)
+    // Sideways, with fingers that drift down.
+    push(mut d, now, 0.0, 0.0, .Began, .None)
+    for _ in 0..5 { push(mut d, now, 6.0, 1.0, .Changed, .None) }
+    for _ in 0..5 { push(mut d, now, 1.0, -6.0, .Changed, .None) }
+    let then = at_of(mut d)
+    assert then.at == 35.0 && then.y == now.y
+    push(mut d, now, 0.0, 0.0, .Ended, .None)
+    d.draw_frames(120)
+    assert !d.page.view.trackpad_gesture.down && !d.scene.wants_frame()
+}
+
+test "code that the first points of a gesture stretched lets go when it turns down the page" {
+    let d = window_of(long_code())
+    let area = at_of(mut d)
+    push(mut d, area, -5.0, 0.0, .Began, .None)
+    push(mut d, area, -5.0, 0.0, .Changed, .None)
+    assert at_of(mut d).at < 0.0
+    for _ in 0..6 { push(mut d, area, 0.0, -8.0, .Changed, .None) }
+    // The fingers are still down.
+    d.draw_frames(60)
+    assert at_of(mut d).at == 0.0 && at_of(mut d).y > area.y + 30.0
+}
+
+test "a click on stretched code hits the letter that is drawn there" {
+    let d = window_of(long_code())
+    let area = at_of(mut d)
+    let byte = byte_under(mut d, area.x + 31.0, area.y - 10.0)
+    push(mut d, area, 0.0, 0.0, .Began, .None)
+    for _ in 0..30 { push(mut d, area, -20.0, 0.0, .Changed, .None) }
+    let stretched = at_of(mut d).at
+    assert stretched < -30.0 && byte > 0
+    assert byte_under(mut d, area.x + 31.0 - stretched, area.y - 10.0) == byte
+}
+/// Presses at a point, and says which byte of the row that hit.
+priv fn byte_under(mut d: kit.testing.TestWindow<ResizablePage, Msg>, x: f32, y: f32) -> u32 {
+    d.send_input(.Down { x, y })
+    d.send_input(.Up { x, y })
+    match d.page.view.selection { .Some(chosen) => chosen.head.byte, .None => 0 }
+}
+
+test "lines that wrap under the fingers stay in place, and the next gesture is a new one" {
+    let d = window_of(long_code())
+    let area = at_of(mut d)
+    push(mut d, area, 0.0, 0.0, .Began, .None)
+    for _ in 0..10 { push(mut d, area, -20.0, 0.0, .Changed, .None) }
+    assert at_of(mut d).at < -5.0
+    d.click("Wrap lines")
+    for _ in 0..10 { push(mut d, area, -20.0, 0.0, .Changed, .None) }
+    assert at_of(mut d).at == 0.0
+    push(mut d, area, 0.0, 0.0, .Ended, .None)
+    d.click("Scroll long lines")
+    d.draw_frames(60)
+    let again = at_of(mut d)
+    push(mut d, again, 0.0, 0.0, .Began, .None)
+    push(mut d, again, 30.0, 0.0, .Changed, .None)
+    assert at_of(mut d).at == 30.0
+}
+
+test "a conversation that comes back has its code where it rests, not stretched" {
+    let d = window_of(long_code())
+    let area = at_of(mut d)
+    push(mut d, area, area.most, 0.0, .Began, .None)
+    for _ in 0..10 { push(mut d, area, 20.0, 0.0, .Changed, .None) }
+    let saved = d.page.view.saved_view()
+    d.page.view.scroll_areas = saved.scroll_areas.clone()
+    assert (at_of(mut d).at - area.most).abs() < 0.3
+}
+
+test "a strip of images stretches too" {
+    let shots = [kit.images.Image { source: "shot $i", name: "Shot $i", width: 200, height: 100 } for i in 0u64..20]
+    let s = State {}
+    s.push(Row.work(WorkStep { title: "Viewed 20 images", open: true, images: move shots }))
+    s.push(Row.reply("Done."))
+    let d = desk_of(move s)
+    d.draw_frames(60)
+    let first = d.scene.place_named("Shot 0, 1 of 20") ?? ui.Rect.zero()
+    assert first.w > 0.0
+    let (x, y) = (first.x + 20.0, first.y + 20.0)
+    d.send_input(.Wheel { x, y, dx: 0.0, dy: 0.0, precise: true, phase: .Began })
+    for _ in 0..10 { d.send_input(.Wheel { x, y, dx: -20.0, dy: 0.0, precise: true, phase: .Changed }) }
+    let held = (d.scene.place_named("Shot 0, 1 of 20") ?? ui.Rect.zero()).x - first.x
+    assert held > 10.0 && held < 20.0
+    d.send_input(.Wheel { x, y, dx: 0.0, dy: 0.0, precise: true, phase: .Ended })
+    d.draw_frames(120)
+    assert (d.scene.place_named("Shot 0, 1 of 20") ?? ui.Rect.zero()).x == first.x && !d.scene.wants_frame()
+}
+
+/// How far the area may go in one frame: as fast as the fastest push, or back from `out` past an end.
+priv fn frame_limit(out: f32, speed: f32, seconds: f32) -> f32 {
+    1.1 + seconds * (ui.engine.BOUNCE_PUSH * speed + ui.engine.BOUNCE_RATE * (out.abs() + 20.0))
+}
+priv fn past_end(a: DrawnArea) -> f32 { a.at - std.num.clamp(a.at, 0.0, a.most) }
+
+test "whatever fingers, momentum, widths and new words do, code moves no further than they explain, and rests" {
+    random_tests.check_trials(name: "sideways", seed: 733, trials: 60) { mut t =>
+        let d = window_of("```\n${std.text.repeat("word ", 30 + t.pick(40))}")
+        let row = d.page.view.rows.len() - 1
+        let has_fingers = false
+        let coasts = false
+        // The fastest push so far, in points a second.
+        let speed: f32 = 0.0
+        let before = at_of(mut d)
+        // The pointer stays where it is while fingers scroll.
+        let (x, y) = (before.x, before.y)
+        let fault = random_tests.run_steps(mut t, 60) { mut t =>
+            let does = t.pick(12)
+            let dx = (t.pick(120).to_f32() - 60.0) * if t.pick(4) == 0 { 4.0 } else { 1.0 }
+            let dy = if t.pick(3) == 0 { t.pick(60).to_f32() - 30.0 } else { 0.0 }
+            t.show("did", "${["rest", "push", "push", "push", "push", "lift", "coast", "coast", "stop", "step", "resize", "write"][does]} $dx $dy")
+            let given: f32 = 0.0
+            let phase: ui.ScrollPhase = .None
+            let momentum: ui.ScrollPhase = .None
+            let is_wheel = true
+            let precise = true
+            if !has_fingers && !coasts {
+                x = before.x
+                y = std.num.clamp(before.y, 1.0, H - 1.0)
+            }
+            match does {
+                0 => if has_fingers { phase = .Stationary } else {
+                    phase = .MayBegin
+                    has_fingers = true
+                    coasts = false
+                }
+                1 | 2 | 3 | 4 => {
+                    phase = if has_fingers { .Changed } else { .Began }
+                    has_fingers = true
+                    coasts = false
+                    given = dx
+                }
+                5 => if has_fingers {
+                    phase = if t.pick(4) == 0 { .Cancelled } else { .Ended }
+                    has_fingers = false
+                    coasts = true
+                } else { is_wheel = false }
+                6 | 7 => if coasts {
+                    momentum = .Changed
+                    given = dx
+                } else { is_wheel = false }
+                8 => if coasts {
+                    momentum = .Ended
+                    coasts = false
+                } else { is_wheel = false }
+                9 => if !has_fingers {
+                    precise = false
+                    given = dx
+                } else { is_wheel = false }
+                10 => {
+                    is_wheel = false
+                    d.page.w = 500.0 + t.pick(1200).to_f32()
+                    d.redraw()
+                }
+                _ => {
+                    is_wheel = false
+                    let more = ["word word ", "\n", "x", "a longer piece of a line that goes on "][t.pick(4)]
+                    d.page.view.append_to_reply(row, more, d.scene.now_ns)
+                    d.redraw()
+                }
+            }
+            if is_wheel {
+                speed = std.num.max(speed, given.abs() / 0.008)
+                let dy = if given == 0.0 { 0.0 } else { dy }
+                d.send_input(.Wheel { x, y, dx: given, dy, precise, phase, momentum_phase: momentum })
+            }
+            let after = at_of(mut d)
+            // Shorter lines or more room pull the text back.
+            let shrunk = std.num.max(0.0, before.most - after.most)
+            if (after.at - before.at).abs() > given.abs() + shrunk + 1.1 {
+                return "jumps: from ${before.at} to ${after.at} for $given, with ${before.most} and then ${after.most}"
+            }
+            before = after
+            for _ in 0..1 + t.pick(8) {
+                d.advance_ns(8_000_000)
+                let after = at_of(mut d)
+                let step = (after.at - before.at).abs()
+                if step > frame_limit(past_end(before), speed, 0.008) { return "moves by itself: $step from ${before.at}" }
+                if past_end(after).abs() > after.room { return "too far: ${after.at}" }
+                before = after
+            }
+            ""
+        }
+        if !fault.is_empty() { return fault }
+        if has_fingers {
+            d.send_input(.Wheel { x, y, dx: 0.0, dy: 0.0, precise: true, phase: .Ended })
+        }
+        d.advance_ms(2000)
+        // Whatever happened, it still stretches under fingers.
+        let start = at_of(mut d)
+        push(mut d, start, 0.0, 0.0, .Began, .None)
+        for _ in 0..20 { push(mut d, start, 0.0 - start.at / 10.0 - 20.0, 0.0, .Changed, .None) }
+        let is_in_sight = start.y > 0.0 && start.y < H
+        if is_in_sight && start.most > 1.0 && at_of(mut d).at > -20.0 { return "it doesn't stretch: ${at_of(mut d).at}" }
+        push(mut d, start, 0.0, 0.0, .Ended, .None)
+        d.advance_ms(1000)
+        let rest = at_of(mut d)
+        if past_end(rest).abs() > 0.3 { return "it rests past an end: ${rest.at} of ${rest.most}" }
+        if d.scene.wants_frame() { "it doesn't come to rest" } else { "" }
+    }
+}

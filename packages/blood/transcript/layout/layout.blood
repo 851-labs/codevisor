@@ -1,0 +1,217 @@
+/// Works out where everything in the window goes. A plan lives for one draw: it borrows the laid out
+/// paragraphs from the view, answers where a click landed, and gives them back.
+namespace transcript
+/// A line of work, and how far its children have opened. `y` is from the section it is in.
+@derive(Copy) struct LineLayout {
+    line: u64
+    y: f32
+    h: f32
+    /// How far it has opened, how tall its children are, and how much of that shows.
+    open_progress: f32 = 0.0
+    /// How much of the line itself has come in.
+    appear_progress: f32 = 1.0
+    children_height: f32 = 0.0
+    visible_children_height: f32 = 0.0
+    /// Its text, as bodies of the row.
+    first_body: u64 = 0
+    bodies_end: u64 = 0
+    /// For a strip of images: its key, how far it can move, and its place in the row.
+    strip_key: u64 = 0
+    max_scroll: f32 = 0.0
+    strip_y: f32 = 0.0
+}
+
+struct RowLayout {
+    row: u64
+    /// Its top in the window, with the space above it.
+    y: f32 = 0.0
+    gap_above: f32
+    h: f32 = 0.0
+    opacity: f32 = 1.0
+    /// It is still opening: nothing below its height may show.
+    is_clipped: bool = false
+    text_layout: kit.markdown.DocLayout = kit.markdown.DocLayout {}
+    lines: Vec<LineLayout> = []
+    /// The files over the bubble, or over the words of a reply.
+    given: Vec<ui.Rect> = []
+    /// The films over the words of a reply.
+    films: Vec<ui.Rect> = []
+    /// What shows of the bubble, and all of it.
+    bubble: ui.Rect = ui.Rect.zero()
+    full_bubble: ui.Rect = ui.Rect.zero()
+    /// The document, when the row had none ready.
+    temporary_doc: Option<kit.markdown.Doc> = .None
+    /// Rows that went and still show in this one, and how much of its own shows meanwhile.
+    removed_rows: Vec<RemovedRowsLayout> = []
+    own_visible_height: Option<f32> = .None
+}
+
+/// The size the transcript is drawn at. `cover` is what lies over its lower end in this frame, `m` the theme's
+/// sizes for the controls in it.
+@derive(Copy) struct PageSize { w: f32, h: f32, x: f32, column: f32, m: kit.Metrics, cover: f32 = 0.0 }
+fn frame(w: f32, h: f32, cover: f32, page: PageStyle, m: kit.Metrics) -> PageSize {
+    let column = std.num.min(page.column_width, std.num.max(120.0, w - page.side_margins))
+    PageSize { w, h, cover, m, x: std.f32.floor((w - column) / 2.0), column }
+}
+
+fn RowLayout.doc(shown: RowLayout, s: State) -> view kit.markdown.Doc {
+    if shown.temporary_doc is .Some(d) { return d }
+    if s.rows[shown.row].doc is .Some(d) { return d }
+    s.empty_doc
+}
+
+/// The space between row `index` and the one above it.
+priv fn gap_above_row<Msg>(mut v: ui.View<Msg>, s: State, index: u64, m: kit.Metrics) -> f32 {
+    gap_below_row(mut v, s.rows[index - 1], s.rows[index].shape, m)
+}
+fn gap_below_row<Msg>(mut v: ui.View<Msg>, above: Row, shape: RowKind, m: kit.Metrics) -> f32 {
+    let gap = gap_between(above.shape, shape)
+    if !(above.shape is .Work) || shape is .Prompt { return gap }
+    gap + (10.0 - gap) * above.last_line_indent(mut v, m)
+}
+
+/// Lays out one row. Its place in the window comes later.
+fn layout_row<Msg>(mut v: ui.View<Msg>, s: State, f: PageSize, index: u64) -> RowLayout {
+    let row = s.rows[index]
+    let gap = if index == 0 { s.page.top + s.top } else { gap_above_row(mut v, s, index, f.m) }
+    let shown = RowLayout { row: index, gap_above: gap }
+    let w = f.column
+    let print = kit.markdown.TextTheme.from_metrics(f.m)
+    let made: kit.markdown.Doc = if row.doc is .None { row.parse_doc(s.assets) } else { kit.markdown.Doc {} }
+    let inside: f32 = {
+        // `??` would copy the whole text.
+        let doc: view kit.markdown.Doc = match row.doc { .Some(own) => own, .None => made }
+        match row.shape {
+            .Prompt => layout_prompt(mut v, s, mut shown, doc, w, print)
+            .Reply | .Note | .Code => {
+                let top = if row.shape is .Reply { layout_media(mut v, row, w, f.m, mut shown) } else { 0.0 }
+                // What was sent can go without a word.
+                if top > 0.0 && row.text.trim().is_empty() { top - ATTACHMENT_GAP } else {
+                    let c = kit.markdown.TextColumn {
+                        doc, w, visible_bytes: visible_text_end(row, v.now_ns, v.springs.pref), theme: print
+                    }
+                    let set = s.text_options(row, v.now_ns)
+                    let end = kit.markdown.layout_blocks(
+                        mut v, set, mut shown.text_layout, c, 0, doc.blocks.len(), top
+                    )
+                    std.num.max(std.f32.ceil(top + print.line(f.m.type.body)), std.f32.ceil(end))
+                }
+            }
+            .Work => layout_lines(
+                mut v, s, mut shown, kit.markdown.TextColumn { doc, w, theme: print }, 0, row.lines.len(), 0.0
+            )
+            .Actions => 26.0
+            .Status => 28.0 + print.size_offset()
+            .Card => if row.card is .Some(card) { card.height(mut v, w, f.m) } else { 0.0 }
+        }
+    }
+    if row.doc is .None { shown.temporary_doc = .Some(move made) }
+    if v.springs.pref is .Full && kit.markdown.is_revealing(row.word_fades, v.now_ns) { v.keep_moving() }
+    if row.is_streaming(v.now_ns) {
+        let room = v.spring("live${row.id.raw}", inside, f.m.scaled_motion(ROW_MOTION), w)
+        if (room - inside).abs() > 0.1 { shown.text_layout.is_animating = true }
+        if room < inside { shown.clip_at(room) }
+        inside = room
+    }
+    shown.h = gap + inside
+    if row.open_animation is .Some(track) && v.springs.pref is .Full {
+        let open = track.sample(v.now_ns).x
+        if track.is_active(v.now_ns) { v.keep_moving() }
+        if open < 0.999 { shown.text_layout.is_animating = true }
+        let natural = shown.h
+        shown.h = natural * open
+        if shown.h < natural - 0.1 { shown.clip_at(shown.h - gap) }
+        shown.opacity = std.num.clamp(open * 2.0 - 1.0, 0.0, 1.0)
+    } else if row.open_animation is .Some(track) && v.springs.pref is .Reduced && track.is_active(v.now_ns) {
+        // With less motion a new row is in its place at once and fades in there.
+        v.keep_moving()
+        shown.opacity = std.num.clamp(track.sample(v.now_ns).x, 0.0, 1.0)
+    }
+    if !row.removed_rows.is_empty() { layout_removed_rows(mut v, s, f, mut shown) }
+    move shown
+}
+
+/// Ends what is seen of the row at `room`. A panel or bubble there keeps its lower edge, so it opens
+/// like a drawer. Text is cut off.
+fn RowLayout.clip_at(mut shown: RowLayout, room: f32) {
+    shown.is_clipped = true
+    for p in 0..shown.text_layout.panels.len() {
+        let panel = shown.text_layout.panels[p]
+        if panel.y + panel.h > room { shown.text_layout.panels[p].h = std.num.max(0.0, room - panel.y) }
+    }
+    for b in 0..shown.text_layout.texts.len() {
+        if shown.text_layout.texts[b].clip_bottom > room { shown.text_layout.texts[b].clip_bottom = room }
+    }
+    let b = shown.bubble
+    if b.y + b.h > room { shown.bubble.h = std.num.max(0.0, room - b.y) }
+}
+
+/// Whether a reply is being written, or was until a moment ago and still settles.
+priv fn Row.is_streaming(row: Row, now: u64) -> bool {
+    let n = row.word_fades.len()
+    row.is_unfinished || n > 0 && now < row.word_fades[n - 1].time_ns + 1_000_000_000
+}
+
+/// How much of a reply has appeared by now. New words wait for their moment.
+fn visible_text_end(row: Row, now: u64, pref: ui.MotionPref) -> u32 {
+    let n = row.word_fades.len()
+    if n == 0 || !(pref is .Full) || row.word_fades[n - 1].time_ns <= now { return kit.markdown.TEXT_END }
+    let end: u32 = 0
+    for b in row.word_fades {
+        if b.time_ns > now { break }
+        end = b.end
+    }
+    std.num.max(end, 1)
+}
+
+priv fn layout_prompt<Msg>(
+    mut v: ui.View<Msg>, s: State, mut shown: RowLayout, doc: kit.markdown.Doc, w: f32, print: kit.markdown.TextTheme
+) -> f32 {
+    let top = layout_attachments(mut v, s.rows[shown.row].attachments, w, print.metrics, mut shown.given)
+    // Files can go without a word.
+    if top > 0.0 && s.rows[shown.row].text.trim().is_empty() { return top - ATTACHMENT_GAP }
+    let widest = std.num.min(0.9 * w, std.num.max(0.7 * w, std.num.min(w - 40.0, 412.0)))
+    let most = std.f32.floor(widest) - BUBBLE_SIDE_PADDING * 2.0
+    let (k, t) = kit.markdown.wrap_piece(mut v, doc, s.rows[shown.row].id.raw, 0, most, print)
+    let lines = t.lines.len()
+    // TextKit counts the space at which a line wraps, and the bubble has a point to spare.
+    let words: [u8] = doc.piece_text(doc.pieces[0])
+    let reach: f32 = 0.0
+    for line in t.lines {
+        let wraps = line.end.to_u64() < words.len() && words[line.end.to_u64()] == ' '
+        reach = std.num.max(reach, line.w + if wraps { v.measure_text(" ", print.metrics.font(.Body)) } else { 0.0 })
+    }
+    let wide = std.num.min(most, std.f32.ceil(reach) + 1.0)
+    let more = bubble_extra_padding(lines)
+    let body = kit.markdown.LaidText {
+        block: 0, piece: 0, key: k, x: w - wide - BUBBLE_SIDE_PADDING, y: top + BUBBLE_TOP_PADDING + more, w: wide + 1.0
+        line_height: print.line(
+            print.metrics.type.body
+        ), baseline: print.baseline(print.metrics.type.body), visible_lines: lines, text: move t
+        theme_spans: print.theme_spans(doc.pieces[0].spans)
+    }
+    // Its capitals are in the middle then.
+    let h = std.f32.ceil(body.height()) + BUBBLE_TOP_PADDING + BUBBLE_BOTTOM_PADDING + more * 2.0
+    shown.bubble = ui.Rect.new(w - wide - BUBBLE_SIDE_PADDING * 2.0, top, wide + BUBBLE_SIDE_PADDING * 2.0, h)
+    shown.full_bubble = shown.bubble
+    shown.text_layout.texts.push(move body)
+    top + h
+}
+
+fn RowLayout.release<Msg>(move shown: RowLayout, mut v: ui.View<Msg>) {
+    let RowLayout { text_layout: laid, removed_rows: past, .. } = move shown
+    laid.recycle(mut v)
+    for gone in move past {
+        let RemovedRowsLayout { plan, .. } = move gone
+        plan.release(mut v)
+    }
+}
+
+/// How the text of a row is laid out. While an answer is written, the whole row opens instead of its panels.
+fn State.text_options(s: State, row: Row, now: u64) -> kit.markdown.TextOptions {
+    kit.markdown.TextOptions {
+        id: row.id.raw, wrapped: s.toggled_wraps, wraps_code: s.wraps_code, scroll_areas: s.scroll_areas
+        is_compact: s.page.small_code
+        animates_height: !s.disables_motion && !row.is_streaming(now)
+    }
+}

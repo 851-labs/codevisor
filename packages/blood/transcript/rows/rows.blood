@@ -1,0 +1,123 @@
+/// The rows of a conversation, and what a person opened, wrapped or selected in them.
+namespace transcript
+
+@derive(Copy, Eq, Show) pub enum RowKind {
+    Prompt, Reply, Work, Actions
+    /// The line that says the agent is working.
+    Status
+    /// A quiet line, such as "Stopped".
+    Note
+    /// A file in a panel.
+    Code
+    /// Something to decide: an approval, a question or a failed turn.
+    Card
+}
+
+pub struct Row {
+    /// A transcript that isn't synced gives the row one when it comes in.
+    pub id: RowId = RowId {}
+    pub shape: RowKind
+    /// Markdown for a reply, plain text for a prompt, what the buttons under an answer copy.
+    pub text: str = ""
+    /// The name of a file.
+    priv title: str = ""
+    priv card: Option<Card> = .None
+    /// What goes with a prompt, or what an agent sent with a reply.
+    pub attachments: Vec<RowAttachment> = []
+    /// What an agent sent with a reply, over its words.
+    pub films: Vec<RowFilm> = []
+    /// Whether an answer offers to be read aloud, if the transcript does.
+    pub can_speak: bool = true
+    /// When the answer over these buttons was finished.
+    pub time: Option<TimeLabel> = .None
+    /// What else can be done with it.
+    pub extra_actions: Vec<RowAction> = []
+    /// Made when the row comes near the window. Only `State.replace_doc` puts another in its place.
+    priv doc: Option<kit.markdown.Doc> = .None
+    priv lines: Vec<Line> = []
+    /// Still being written.
+    priv is_unfinished: bool = false
+    priv word_fades: Vec<kit.markdown.TextReveal> = []
+    /// Set while a new row opens up.
+    priv open_animation: Option<ui.motion.Track> = .None
+    /// When a line or card under the turn came up. It fades in.
+    priv appeared_at: u64 = 0
+    /// The line under the turn keeps its room and shows nothing. It fades out from `hidden_at` on.
+    priv is_hidden: bool = false
+    priv hidden_at: u64 = 0
+    /// The rows it took the place of, and those under it that went, while they still show.
+    priv removed_rows: Vec<RemovedRows> = []
+    /// Its words on their way to others, for a line under the turn.
+    priv text_change: Option<kit.TextTransition> = .None
+}
+
+/// How long ago something was, and exactly when, for a tooltip.
+@derive(Eq) pub struct TimeLabel { pub text: str, pub tooltip: str }
+
+/// Something that the owner does with a row. It is in the menu of the row, and under an answer it is a button too. One
+/// that can't be done now is only in the menu.
+@derive(Eq) pub struct RowAction {
+    pub key: str, pub label: str, pub symbol: kit.Symbol, pub is_enabled: bool = true
+    /// Otherwise it is only in the menus.
+    pub has_button: bool = true
+}
+/// What the person wrote, as plain text in a bubble.
+pub fn Row.prompt(value: str) -> Row { Row { shape: .Prompt, text: value.clone() } }
+/// What the agent wrote, as Markdown. While it is still being written use `streaming`.
+pub fn Row.reply(markdown: str) -> Row { Row { shape: .Reply, text: markdown.clone() } }
+/// The buttons under a reply. `copies` is what they copy and read aloud.
+pub fn Row.actions(copies: str) -> Row { Row { shape: .Actions, text: copies.clone() } }
+/// What goes on now, such as "Thinking…". A spinner turns beside it, so take it away when that is over.
+pub fn Row.status(words: str) -> Row { Row { shape: .Status, text: words.clone() } }
+/// A line under the turn that has nothing to say for now. It keeps its room, so that nothing moves when it comes back.
+pub fn Row.hidden(move row: Row) -> Row {
+    row.is_hidden = true
+    move row
+}
+/// A quiet line about what happened, such as "Stopped". It stays.
+pub fn Row.note(words: str) -> Row { Row { shape: .Note, text: words.clone() } }
+/// A file or a part of one, in a panel with its name. Code in a reply is Markdown.
+pub fn Row.code(file: str, source: str) -> Row {
+    Row { shape: .Code, text: source.clone(), title: file.clone() }
+}
+/// For something that the person has to decide.
+pub fn Row.card(card: Card) -> Row {
+    Row { shape: .Card, text: card.title.clone(), card: .Some(card.clone()) }
+}
+/// The row's document. A row that was not prepared makes one on the spot.
+fn Row.parse_doc(row: Row, assets: kit.markdown.Assets) -> kit.markdown.Doc {
+    match row.shape {
+        .Prompt => kit.markdown.Doc.plain(row.text)
+        .Reply => {
+            let d = kit.markdown.Doc.from_markdown_with_assets(row.text, assets)
+            d.show_images(assets)
+            d
+        }
+        .Note => kit.markdown.Doc.status_note(row.text)
+        .Code => kit.markdown.Doc.code_file(row.title, row.text)
+        // Work brings the document it was made with.
+        .Work | .Actions | .Status | .Card => kit.markdown.Doc {}
+    }
+}
+/// Whether a selection takes the row's words, and Copy puts them on the clipboard.
+fn RowKind.is_text(s: RowKind) -> bool {
+    match s { .Prompt | .Reply | .Work | .Note | .Code => true, .Actions | .Status | .Card => false }
+}
+fn Row.prepare(mut row: Row, assets: kit.markdown.Assets) {
+    if row.doc is .None { row.doc = .Some(row.parse_doc(assets)) }
+}
+
+/// How tall the row probably is, for the scroll bar.
+fn Row.estimate_height(row: Row) -> f32 {
+    match row.shape {
+        .Prompt => (if row.text.is_empty() { 31.0 } else { 80.0 }) + estimate_attachments_height(row.attachments)
+        // With the space under the message above.
+        .Reply => PROMPT_GAP + estimate_reply_height(row.text) + estimate_media_height(row)
+        .Work => 38.0
+        .Actions => 33.0
+        .Status => 43.0
+        .Note => 38.0
+        .Code => 77.0 + std.text.count(row.text, "\n").to_f32() * kit.markdown.CODE_LINE_HEIGHT
+        .Card => 133.0
+    }
+}

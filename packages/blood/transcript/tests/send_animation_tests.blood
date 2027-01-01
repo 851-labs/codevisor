@@ -1,0 +1,119 @@
+/// The animation of a message between the composer and the conversation.
+namespace transcript
+
+const FROM: TypedPosition = TypedPosition {
+    x: 16.0, y: 600.0, width: 700.0, line_height: 16.0, scroll_offset: 0.0, visible_height: 100.0
+}
+
+/// A conversation whose last message has just left the composer.
+fn sent(text: str) -> kit.testing.TestWindow<Talk, Msg> {
+    let d = desk_of(talk(6))
+    let now = d.scene.now_ns
+    launch(mut d, text)
+    d.page.view.push_animated(Row.status("Working"), now)
+    d.redraw()
+    move d
+}
+/// Adds a message that was just typed.
+fn launch(mut d: kit.testing.TestWindow<Talk, Msg>, typed: str) {
+    let now = d.scene.now_ns
+    d.page.view.push_animated(Row.prompt(std.text.trim(typed)), now)
+    d.page.view.animate_send(typed, FROM, now)
+}
+fn pick(d: kit.testing.TestWindow<Talk, Msg>) -> u64 { d.page.view.rows.len() - 2 }
+
+test "the bubble starts around the text and ends as the row" {
+    let from = ui.Rect.new(0.0, 594.0, 200.0, 29.0)
+    let to = ui.Rect.new(500.0, 300.0, 230.0, 40.0)
+    assert bubble_rect(from, to, 0.0, 0.0) == from
+    assert bubble_rect(from, to, 1.0, 1.0) == to
+    // It passes its goal, but never grows past it.
+    let over = bubble_rect(from, to, 1.05, 1.05)
+    assert over.w == 230.0 && over.h == 40.0
+}
+
+test "words that change lines are never at both places" {
+    for i in 0..101 {
+        let (out, in) = line_change_opacity(i.to_f32() / 100.0)
+        assert out == 0.0 || in == 0.0
+    }
+    assert line_change_opacity(0.0).0 == 1.0
+    assert line_change_opacity(1.0).1 == 1.0
+}
+
+test "a message moves, then ends in its row" {
+    let d = sent(" Hello there ")
+    let at = pick(d)
+    assert d.page.view.rows[at].text == "Hello there"
+    assert d.page.view.send_animations.len() == 1
+    d.draw_frames(10)
+    assert d.page.view.send_animations.len() == 1
+    d.draw_frames(120)
+    assert d.page.view.send_animations.is_empty()
+    assert d.page.view.rows[at].text == "Hello there"
+}
+
+test "two messages can be in the air, and scrolling leaves them be" {
+    let d = sent("One")
+    d.draw_frames(4)
+    launch(mut d, "Two")
+    d.redraw()
+    wheel(mut d, -80.0)
+    d.draw_frames(3)
+    assert d.page.view.send_animations.len() == 2
+    d.draw_frames(160)
+    assert d.page.view.send_animations.is_empty()
+}
+
+test "with Reduce Motion no message moves" {
+    let d = desk_of(talk(6))
+    d.scene.prefer(.Reduced)
+    launch(mut d, "Hello")
+    d.redraw()
+    d.draw_frames(3)
+    assert d.page.view.send_animations.is_empty()
+}
+
+test "only the message that was typed moves" {
+    let d = desk_of(talk(6))
+    d.page.view.animate_send("Something else", FROM, d.scene.now_ns)
+    assert d.page.view.send_animations.is_empty()
+}
+
+/// How far in the lines of the message in the air start, at most, from where the bubble has its words.
+priv fn widest_gap(d: kit.testing.TestWindow<Talk, Msg>, message: str) -> f32 {
+    let row = d.page.view.rows[pick(d)].id
+    let air = ui.key("flights").child("clip").index(row.raw)
+    let bubble = d.scene.rect_of(air.child("bubble at").child("bubble")) ?? return 1.0e6
+    let decl: view ui.engine.Decl = d.scene.slab.v.decl
+    // The left edge of every line, by where it is.
+    let lines: Vec<(f32, f32)> = []
+    for t in decl.paint_texts {
+        let from = t.byte_off.to_u64()
+        let words = std.text.from_utf8_lossy(decl.bytes[from..from + t.byte_len.to_u64()])
+        if t.color_a < 0.2 || !message.contains(words) { continue }
+        let node = d.scene.rect_of(decl.id[t.node.to_u64()]) ?? ui.Rect.zero()
+        let (x, y) = (node.x + t.x, node.y + t.y)
+        match lines.find_index({ line => (line.0 - y).abs() < 6.0 }) {
+            .Some(i) => lines[i].1 = std.num.min(lines[i].1, x)
+            .None => lines.push((y, x))
+        }
+    }
+    assert lines.len() >= 2
+    let gap: f32 = 0.0
+    for line in lines { gap = std.num.max(gap, line.1 - bubble.x - BUBBLE_SIDE_PADDING) }
+    gap
+}
+
+test "a line that takes in words of the one above has no gap at its start" {
+    let message = "Please sort the threads inside each group by the name of the project first and then by the time of the last message, and keep the ones that wait for an answer at the top of the list."
+    let d = sent(message)
+    let most: f32 = 0.0
+    let frames: u64 = 0
+    while !d.page.view.send_animations.is_empty() && frames < 200 {
+        most = std.num.max(most, widest_gap(d, message))
+        frames += 1
+        d.draw_frames(1)
+    }
+    assert frames > 10 && most < 20.0
+}

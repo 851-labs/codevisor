@@ -1,0 +1,142 @@
+/// The parts of a row beside its text: the buttons under an answer, and the button that goes back to the end.
+namespace transcript
+
+priv const ACTION_BUTTON_SIZE: f32 = 26.0
+/// How tall a capital of the system's font is, for a size of 1.
+priv const CAPITAL_HEIGHT: f32 = 0.705
+
+/// The buttons under an answer. Their symbols line up with its text, so their boxes start further left.
+fn draw_actions(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
+    let row = r.row.id
+    let ink = kit.markdown.TextColor.Secondary.color(g.p)
+    let at = kit.open_place_at(mut v, "tools", r.x - kit.SPACE_XS, r.y)
+    let tools = v.open_row("row", ui.Box { w: .Hug, h: .Fixed(ACTION_BUTTON_SIZE), gap: kit.SPACE_XXS })
+    let has_words = !r.row.text.is_empty()
+    if has_words {
+        let copy = kit.markdown.copy_button_for(g.s.copied == .Some(.Answer(row)), "Copy answer", ACTION_BUTTON_SIZE, ink)
+        copy.draw(mut v, g.p, g.s.tips, .CopyAnswer(row)) { move m => .Tip(move m) }
+    }
+    if has_words && g.s.can_speak && r.row.can_speak {
+        let reading = g.s.speaking == .Row(row)
+        let speak = kit.markdown.ToolButton {
+            key: "speak", label: if reading { "Stop reading" } else { "Read aloud" }
+            symbol: if reading { .Stop } else { .SpeakerWave2 }, size: ACTION_BUTTON_SIZE, color: ink
+        }
+        speak.draw(mut v, g.p, g.s.tips, .Speak(row)) { move m => .Tip(move m) }
+    }
+    for one in r.row.extra_actions {
+        if !one.is_enabled || !one.has_button { continue }
+        let tool = kit.markdown.ToolButton {
+            key: one.key.clone(), label: one.label.clone(), symbol: one.symbol.clone()
+            size: ACTION_BUTTON_SIZE, color: ink
+        }
+        tool.draw(mut v, g.p, g.s.tips, .RunRowAction { row, key: one.key.clone() }) { move m => .Tip(move m) }
+    }
+    let more = kit.markdown.ToolButton {
+        key: "more", label: "More actions", symbol: .Ellipsis, size: ACTION_BUTTON_SIZE, color: ink, is_menu: true
+    }
+    more.draw(mut v, g.p, g.s.tips, .ShowMenu(row)) { move m => .Tip(move m) }
+    v.end(move tools)
+    v.end(move at)
+    let has_speech = has_words && g.s.can_speak && r.row.can_speak
+    let extra_count = r.row.extra_actions.count({ one => one.is_enabled && one.has_button })
+    let count = 1 + (if has_words { 1 } else { 0 }) + (if has_speech { 1 } else { 0 }) + extra_count
+    if r.row.time is .Some(time) {
+        let end = count.to_f32() * (ACTION_BUTTON_SIZE + kit.SPACE_XXS) - kit.SPACE_XXS - kit.SPACE_XS
+        draw_time_label(mut v, g, r, time, end + kit.SPACE_XS)
+    }
+}
+/// The time of an answer, `x` from the start of the column. It is left out where it doesn't fit.
+priv fn draw_time_label(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, time: TimeLabel, x: f32) {
+    let font = g.p.font(.Subheadline)
+    let w = v.measure_text(time.text, font).ceil()
+    if x + w > g.plan.page_size.column { return }
+    // Its capitals are in the middle, where the symbols are.
+    let baseline = ACTION_BUTTON_SIZE / 2.0 + CAPITAL_HEIGHT / 2.0 * font.size_pt
+    kit.place_at(mut v, "time", r.x + x, r.y) { mut v =>
+        v.stack("label", ui.Box { w: .Fixed(w), h: .Fixed(ACTION_BUTTON_SIZE) }) { mut v =>
+            kit.paint_text(mut v, time.text, 0.0, baseline, w, font, kit.markdown.TextColor.Secondary.color(g.p))
+            v.describe_role(.Label)
+            v.describe_name(time.text)
+        }
+        text_tooltip(mut v, g, "label", time.tooltip)
+    }
+}
+
+/// The line under an answer that is on its way.
+fn draw_status(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
+    let font = g.p.font(.Body)
+    let base = r.y + 19.0 + g.p.size(.Body) - kit.BODY_FONT_SIZE
+    let dim: f32 = if g.p.dark { 0.55 } else { 0.5 }
+    let ink = if g.p.reduce_motion { kit.markdown.TextColor.Secondary.color(g.p) } else { g.p.ink(1.0) }
+    let w = g.plan.page_size.column
+    let words = match r.row.text_change {
+        .Some(change) => change.layout(mut v, font, w)
+        .None => kit.TextTransition.of(r.row.text).layout(mut v, font, w)
+    }
+    words.paint(mut v, r.x, base, font, ink)
+    let size = ui.Size { w: words.w.ceil(), h: r.shown.h }
+    kit.place_at(mut v, "progress", r.x, r.y) { mut v =>
+        if g.p.reduce_motion { v.rect("sweep", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) } else {
+            draw_shimmer(mut v, size, g.p.content_background, 1.0 - dim)
+        }
+        v.describe_role(.Progress)
+        v.describe_name("Working")
+    }
+}
+
+/// How long the light takes from one end to the other. It begins again at once.
+priv const SHIMMER_NS: u64 = 2_000_000_000
+/// It gets brighter over this width, and dimmer over the same, without an edge that shows.
+priv const SHIMMER_EDGE_WIDTH: f32 = 40.0
+priv const SHIMMER_STEPS: u64 = 14
+
+/// A light that passes over a line of text. The text is bright, under veils of the page's color that let the light
+/// through between them. The renderer moves them on every frame, and `draw` doesn't run.
+priv fn draw_shimmer(mut v: ui.View<Msg>, size: ui.Size, page: ui.Color, strength: f32) {
+    // From just before the text to just after it.
+    let travel = size.w + SHIMMER_EDGE_WIDTH * 2.0
+    // All the veils on top of each other are as strong as one of `strength`.
+    let ink = page.scale_alpha(1.0 - std.f32.pow(1.0 - strength, 1.0 / SHIMMER_STEPS.to_f32()))
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("sweep", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: clip }) { mut v =>
+        v.canvas("veils", size) { mut c, _ =>
+            c.clip = ui.Rect.new(0.0, 0.0, size.w, size.h)
+            let y = size.h / 2.0
+            for i in 0..SHIMMER_STEPS {
+                let edge = SHIMMER_EDGE_WIDTH * shimmer_position((i.to_f32() + 0.5) / SHIMMER_STEPS.to_f32())
+                for (x, drift) in [
+                    (edge - SHIMMER_EDGE_WIDTH * 2.0, ui.canvas.Drift.Fill { period_ns: SHIMMER_NS })
+                    (edge - SHIMMER_EDGE_WIDTH, ui.canvas.Drift.Drain { period_ns: SHIMMER_NS })
+                ] {
+                    let st = ui.canvas.StrokeStyle { width: size.h, ink, drift }
+                    c.line(ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(x + travel, y), st)
+                }
+            }
+        }
+    }
+}
+/// Where a veil begins so that all of them make a smooth slope, which is steepest in the middle.
+@budget(max_heap_allocs: 0)
+priv fn shimmer_position(part: f32) -> f32 {
+    let x = 1.0 - part * 2.0
+    0.5 - std.f32.sin(std.f32.atan2(x, std.f32.sqrt(1.0 - x * x)) / 3.0)
+}
+
+priv const SCROLL_BUTTON_SIZE: f32 = 24.0
+
+/// The button that goes back to the end.
+fn draw_scroll_to_end(mut v: ui.View<Msg>, g: DrawContext) {
+    let f = g.plan.page_size
+    let away = g.s.has_scroll_to_end_button && !(g.s.anchor is .End) && g.plan.room_below > 1.0
+    let there = v.spring("jump", if away { 1.0 } else { 0.0 }, g.p.scaled_motion(motion.SETTLE))
+    if there < 0.004 { return }
+    let y = f.h - SCROLL_BUTTON_SIZE - kit.SPACE_S - f.cover + (1.0 - there) * 10.0
+    let at = ui.Rect.new(std.f32.round((f.w - SCROLL_BUTTON_SIZE) / 2.0), y, SCROLL_BUTTON_SIZE, SCROLL_BUTTON_SIZE)
+    kit.place_styled(mut v, "jump", at, ui.Style { opacity: there }) { mut v =>
+        let look = kit.GlassIconButton { side: SCROLL_BUTTON_SIZE, size: 11.0 }
+        let go: Msg = .ScrollTo(to_end(g.plan.room_below, f.h))
+        kit.glass_icon_button(mut v, "button", "Jump to latest", .ArrowDown, look, g.p, move go)
+        tooltip(mut v, g, "button", "Jump to latest")
+    }
+}

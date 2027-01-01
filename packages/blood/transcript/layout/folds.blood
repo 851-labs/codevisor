@@ -1,0 +1,137 @@
+/// Lays out lines of work, and the sections in them that open and fold.
+///
+/// Every line that has something in it keeps a clock: a spring of the view, from 0 while it is folded to 1
+/// while it is open. Nothing else stores the progress of a fold. A section is laid out in full whenever its
+/// clock is past 0, and shows only that share of its height. What is below, and the space between lines,
+/// follow from the same number, so all of them move together and a fold can turn around midway.
+namespace transcript
+
+/// How much of the row's last line sits under a group, beside its rule, while that folds.
+fn Row.last_line_indent<Msg>(row: Row, mut v: ui.View<Msg>, m: kit.Metrics) -> f32 {
+    let n = row.lines.len()
+    if !(row.shape is .Work) || n < 2 || !row.lines[n - 1].is_in_group { return 0.0 }
+    // The last line that shows. One that is closed hides the lines up to its end.
+    let last: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        last = i
+        i = if row.lines[i].open { i + 1 } else { std.num.max(row.lines[i].children_end, i + 1) }
+    }
+    let shut = !row.lines[last].is_in_group
+    std.num.clamp(v.spring("tail${row.id.raw}", if shut { 0.0 } else { 1.0 }, m.scaled_motion(kit.EXPAND)), 0.0, 1.0)
+}
+/// What is above a line of work: nothing, the title of its section, or a line that sits beside the rule of a
+/// group by this much, which is less than 1 while that group folds.
+@derive(Copy) priv enum LineAbove { Nothing, Title, Line(f32) }
+/// Above a line that is in no group.
+priv const LINE_GAP: f32 = 15.0
+@budget(max_heap_allocs: 0)
+priv fn Line.gap_above(line: Line, above: LineAbove) -> f32 {
+    match above {
+        .Nothing => 0.0
+        .Title => if line.is_strip() { 11.0 } else if line.is_in_group { 5.0 } else { LINE_GAP }
+        .Line(beside) => if line.is_in_group { LINE_GAP * (1.0 - beside) } else { LINE_GAP - 5.0 * beside }
+    }
+}
+
+/// Lays out lines `anchor..to` of a row of work below `top`, and answers how tall they are.
+fn layout_lines<Msg>(
+    mut v: ui.View<Msg>, s: State, mut shown: RowLayout, c: kit.markdown.TextColumn, from: u64, to: u64, top: f32,
+) -> f32 {
+    layout_section(mut v, s, mut shown, c, from..to, top, .Nothing)
+}
+priv fn layout_section<Msg>(
+    mut v: ui.View<Msg>, s: State, mut shown: RowLayout, c: kit.markdown.TextColumn, lines: std.Range, top: f32
+    start: LineAbove,
+) -> f32 {
+    let row = s.rows[shown.row]
+    let y: f32 = 0.0
+    let above = start
+    let i = lines.cur
+    while i < lines.end {
+        let line = row.lines[i]
+        if line.is_text() {
+            if !(c.doc.blocks[line.first_block].kind is .ToolOutput) { y += line.gap_above(above) }
+            y += layout_text(mut v, s, mut shown, c, i, y, top)
+            above = .Line(if line.is_in_group { 1.0 } else { 0.0 })
+        } else if line.is_strip() {
+            y += line.gap_above(above)
+            let here = shown.text_layout.texts.len()
+            shown.lines.push(LineLayout {
+                line: i, y, h: kit.images.STRIP_HEIGHT, strip_y: top + y, strip_key: line.key(row.id, i)
+                max_scroll: std.num.max(
+                    0.0, kit.images.strip_width(line.images) - c.w + STRIP_LEFT
+                ), first_body: here, bodies_end: here
+            })
+            y += kit.images.STRIP_HEIGHT
+            above = .Line(0.0)
+        } else {
+            let share = line.appear_progress(mut v)
+            y += line.gap_above(above) * share
+            let h = c.theme.size(if line.has_leading_arrow { 26.0 } else if line.is_in_group { 33.0 } else { 23.0 })
+            let open = expansion(mut v, s, mut shown, i, c.theme.metrics)
+            let at = shown.lines.len()
+            shown.lines.push(LineLayout { line: i, y, h, open_progress: open, appear_progress: share })
+            if share < 1.0 { shown.text_layout.is_animating = true }
+            y += h * share
+            let beside: f32 = 0.0
+            if open > 0.002 {
+                let first = shown.text_layout.texts.len()
+                let natural = layout_section(mut v, s, mut shown, c, i + 1..line.children_end, top + y, .Title)
+                let inside = natural * open
+                shown.lines[at].visible_children_height = inside
+                shown.lines[at].children_height = natural
+                shown.lines[at].first_body = first
+                shown.lines[at].bodies_end = shown.text_layout.texts.len()
+                let until = top + y + inside
+                for k in first..shown.text_layout.texts.len() {
+                    if shown.text_layout.texts[k].clip_bottom > until { shown.text_layout.texts[k].clip_bottom = until }
+                }
+                y += inside
+                if row.lines[line.children_end - 1].is_in_group { beside = open }
+            }
+            above = .Line(if line.is_in_group { 1.0 } else { beside })
+        }
+        i = line.children_end
+    }
+    y
+}
+
+/// How far line `i` has opened by its clock, 0 to 1.
+priv fn expansion<Msg>(mut v: ui.View<Msg>, s: State, mut shown: RowLayout, i: u64, m: kit.Metrics) -> f32 {
+    let row = s.rows[shown.row]
+    let line = row.lines[i]
+    if line.children_end <= i + 1 { return 0.0 }
+    let goal: f32 = if line.open { 1.0 } else { 0.0 }
+    if s.disables_motion { return goal }
+    // A step that lasts keeps its clock while the rows around it change.
+    let clock = match line.id { .Some(id) => "open${id.raw}", .None => "open${row.id.raw}-$i" }
+    let open = v.spring(clock, goal, m.scaled_motion(kit.EXPAND))
+    if (open - goal).abs() > 0.001 { shown.text_layout.is_animating = true }
+    open
+}
+
+/// Lays out line `i`, which is text, `y` below the `top` of its section, and answers how tall it is.
+priv fn layout_text<Msg>(
+    mut v: ui.View<Msg>, s: State, mut shown: RowLayout, c: kit.markdown.TextColumn, i: u64, y: f32, top: f32,
+) -> f32 {
+    let line = s.rows[shown.row].lines[i]
+    let x: f32 = if line.has_leading_arrow {
+        22.0
+    } else if c.doc.blocks[line.first_block].kind is .ToolOutput {
+        if line.is_in_group { 48.0 } else { 24.0 }
+    } else {
+        0.0
+    }
+    // What an activity printed sits closer to its title.
+    let (lead, trim): (f32, f32) = if line.has_leading_arrow { (1.0, 3.0) } else { (0.0, 0.0) }
+    let first = shown.text_layout.texts.len()
+    let place = kit.markdown.TextColumn { x, w: c.w - x, ..c }
+    let set = kit.markdown.TextOptions { tables: .Shrink, ..s.text_options(s.rows[shown.row], v.now_ns) }
+    let end = kit.markdown.layout_blocks(
+        mut v, set, mut shown.text_layout, place, line.first_block, line.blocks_end, top + y + lead
+    )
+    let h = std.f32.ceil(end - top - y - trim - 0.01)
+    shown.lines.push(LineLayout { line: i, y, h, first_body: first, bodies_end: shown.text_layout.texts.len() })
+    h
+}

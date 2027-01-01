@@ -1,0 +1,220 @@
+/// Draws the transcript and turns input into messages.
+namespace transcript
+
+/// How long another conversation takes to fade in.
+priv const FADE_IN_NS: u64 = 160_000_000
+
+/// Draws it in the open container, which has to be a stack `w` by `h`.
+pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let scroller = s.draw_under_bars(p, mut v, w, h, s.bottom)
+    s.draw_scroller(scroller, p, mut v)
+}
+
+/// The same under something that is `cover` tall in this frame, such as a composer that grows. The end of
+/// the conversation stays clear of it. `bottom` is what it covers at rest. `hover` is that of `kit.scroll.bar_hover`.
+/// Answers the scroller, for `draw_scroller` after what covers the conversation. `player` is the window's, which plays
+/// the films of the rows.
+pub fn State.draw_under_bars(
+    s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32, cover: f32, hover: f32 = 0.0
+    player: kit.video.Player = kit.video.Player.new()
+) -> Option<Thumb> {
+    let plan = FrameLayout.new(mut v, s, w, h, cover, p.metrics)
+    let selection = live_selection(plan, mut v, s, h)
+    let g = DrawContext {
+        s, plan, p, now: v.now_ns, animates: v.springs.pref is .Full, selection
+        selection_color: p.selected_text_background(
+            s.focused
+        )
+        player
+    }
+    draw_send_animations(mut v, g)
+    let style = v.style(ui.Style { clip_children: true, opacity: s.page_opacity(mut v) })
+    v.stack("transcript", ui.Box { w: .Fixed(w), h: .Fixed(h), style }) { mut v =>
+        if !plan.rows.is_empty() { draw_rows(mut v, g) }
+        if s.top > 0.0 { kit.scroll.top_edge_effect(mut v, "top edge", s.top, plan.hidden_above, p, hover) }
+        draw_scroll_to_end(mut v, g)
+    }
+    let thumb = plan.thumb(s, v.now_ns, v.scrollers_take_room)
+    let (hit, place, keys) = (
+        plan.hit_for_input(mut v, s), plan.scroll_position(), plan.selection_key_message(mut v, s)
+    )
+    let moving = plan.moving_area(s)
+    v.describe_name("Conversation")
+    v.on_input { move e => if keys is .Some(m) { .Send(m) } else { on_input(s, e, hit, moving, place, thumb) } }
+    v.always_tab()
+    if s.has_window_page_keys { page_keys(mut v, s, place) }
+    // Rows that fold or a long line that unwraps can bring the end back, and then the page follows it again.
+    let free = s.pressed_at is .None && s.thumb_drag is .None && !plan.is_busy()
+    if s.anchor is .Row { .. } && plan.final_room_below < 0.5 && free { v.tell(.ReachedEnd) }
+    // A selection can start beside the words.
+    if s.drag is .Some(_) { v.cursor(.Text) }
+    let heard = match s.speaking {
+        .Nothing => true
+        .Row(id) => plan.rows.any({ shown => s.rows[shown.row].id == id })
+        .PreviousConversation => false
+    }
+    if !heard { v.tell(.SpeechLeft) }
+    if plan.has_finished_removal(s, v.now_ns) { v.tell(.RemovalDone(plan.final_anchor(s))) }
+    if s.footnote_target is .Some(pos) {
+        v.tell(.FootnoteLocated(plan.scroll_to_show(mut v, s, kit.markdown.Caret { pos })))
+    }
+    plan.release(mut v)
+    thumb
+}
+
+/// The keys that turn pages work while a button beside the text has the keyboard.
+priv fn page_keys(mut v: ui.View<Msg>, s: State, at: ScrollPosition) {
+    let shift = ui.Mods { shift: true }
+    for (key, mods) in [
+        (ui.KeyIn.PageUp, ui.Mods {}), (.PageDown, ui.Mods {}), (.Home, ui.Mods {}), (.End, ui.Mods {})
+        (.Space, ui.Mods {}), (.Space, shift)
+    ] {
+        if on_key(s, key, mods, at) is .Send(m) { v.key(key, mods, m) }
+    }
+}
+
+/// What is under the pointer, when an input asks.
+fn FrameLayout.hit_for_input(plan: FrameLayout, mut v: ui.View<Msg>, s: State) -> Option<Hit> {
+    match v.input_request { .Some(r) => plan.hit(mut v, s, r.event.x, r.event.y), .None => .None }
+}
+
+/// How far a conversation that just came up has faded in.
+fn State.page_opacity(s: State, mut v: ui.View<Msg>) -> f32 { fade_in_opacity(mut v, s.appeared_at) }
+priv fn fade_in_opacity(mut v: ui.View<Msg>, came: u64) -> f32 {
+    if came == 0 || !(v.springs.pref is .Full) || v.now_ns >= came + FADE_IN_NS { return 1.0 }
+    v.keep_moving()
+    0.3 + 0.7 * (v.now_ns.saturating_sub(came)).to_f32() / FADE_IN_NS.to_f32()
+}
+
+/// The same for a line that hides. Nothing is left of it in the end.
+priv fn fade_out_opacity(mut v: ui.View<Msg>, went: u64) -> f32 {
+    if !(v.springs.pref is .Full) || v.now_ns >= went + FADE_IN_NS { return 0.0 }
+    v.keep_moving()
+    1.0 - (v.now_ns.saturating_sub(went)).to_f32() / FADE_IN_NS.to_f32()
+}
+
+/// Draws the tooltip that is due. Call it at the end of the window's root, where nothing cuts it off.
+pub fn State.draw_tooltips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    kit.tooltip_layer(mut v, s.tips, p) { move m => .Tip(move m) }
+}
+
+/// While a drag goes on, its end is wherever the pointer is now, also when the page moves under it.
+fn live_selection(plan: FrameLayout, mut v: ui.View<Msg>, s: State, h: f32) -> Option<kit.markdown.Selection> {
+    let .Some(chosen) = s.selection else { return .None }
+    let now = chosen
+    if s.drag is .Some((x, y)) && s.has_dragged {
+        if plan.hit(mut v, s, x, std.num.clamp(y, 0.0, h)) is .Some(hit) {
+            now = chosen.extended_to(s.row_text(hit.pos.text_index), hit.pos)
+        }
+    }
+    if now.is_empty() { .None } else { .Some(now) }
+}
+
+priv fn draw_rows(mut v: ui.View<Msg>, g: DrawContext) {
+    let rows = g.plan.rows.view_of()
+    let first = rows[0].row
+    let shown = ui.ListAt {
+        first, end: first + rows.len(), anchor: first, top: rows[0].y, sticky: .None, count: g.s.rows.len()
+    }
+    v.list("rows", ui.Box { w: .Fill, h: .Fill }, shown) { mut v => for shown in rows { draw_row(mut v, g, shown) } }
+    v.describe_name("Messages")
+}
+
+fn draw_row(mut v: ui.View<Msg>, g: DrawContext, shown: RowLayout) {
+    let row: view Row = g.s.rows[shown.row]
+    let alpha = shown.opacity * if row.is_hidden { fade_out_opacity(mut v, row.hidden_at) } else {
+        fade_in_opacity(mut v, row.appeared_at)
+    }
+    // While others go in its place, only its own part fades in.
+    let shares = shown.own_visible_height is .Some(_)
+    let style = if shares {
+        v.style(ui.Style { clip_children: true })
+    } else if shown.is_clipped || alpha < 1.0 {
+        v.style(ui.Style { opacity: alpha, clip_children: shown.is_clipped })
+    } else {
+        ui.StyleId.none()
+    }
+    // What of the row is in the window, from its own top.
+    let low = 0.0 - shown.y
+    let r = RowDrawing {
+        row, shown, doc: shown.doc(g.s), x: g.plan.page_size.x, y: shown.gap_above, visible_top: low
+        visible_bottom: low + g.plan.page_size.h
+    }
+    let group = v.open_stack(row.id.view_key(), ui.Box { w: .Fill, h: .Fixed(shown.h), style })
+    v.describe_name(row.shape.accessibility_name())
+    if row.shape is .Prompt | .Reply { v.describe_stop() }
+    v.describe(if row.shape is .Actions { 0 } else { ui.READ_ONLY }, accessibility_text(row, r.doc))
+    if row.is_hidden { v.decorative() }
+    let own: Option<ui.Group> = if shown.own_visible_height is .Some(h) {
+        let style = v.style(ui.Style { opacity: alpha, clip_children: true })
+        .Some(v.open_stack("own", ui.Box { w: .Fill, h: .Fixed(h), style }))
+    } else { .None }
+    // Its send animation draws it until it ends.
+    if !g.s.is_drawn_by_animation(row.id, g.animates) {
+        match row.shape {
+            .Prompt | .Reply | .Note | .Code => draw_text(mut v, g, r)
+            .Work => draw_lines(mut v, g, r, 0, shown.lines.len())
+            .Actions => draw_actions(mut v, g, r)
+            .Status => if alpha > 0.0 { draw_status(mut v, g, r) }
+            .Card => if row.card is .Some(card) { draw_card(mut v, g, r, card) }
+        }
+    }
+    // After the bubble, as the row can only be painted on before it has something in it.
+    if row.shape is .Prompt | .Reply {
+        draw_attachments(mut v, g, r)
+        draw_films(mut v, g, r)
+    }
+    if move own is .Some(own) { v.end(move own) }
+    if !shown.removed_rows.is_empty() { draw_removed_rows(mut v, g, row, shown) }
+    v.end(move group)
+}
+
+/// A message or a file: what lies under its words, the words, its panels, and its links.
+priv fn draw_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
+    let shown = r.shown
+    if r.row.shape is .Prompt && shown.bubble.h > 0.0 {
+        let b = shown.bubble
+        let round = g.p.clamped_radius(std.num.min(BUBBLE_RADIUS, b.h / 2.0))
+        kit.fill_rect(mut v, ui.Rect.new(r.x + b.x, r.y + b.y, b.w, b.h), g.p.ink(kit.markdown.FILL_ALPHA), round)
+    }
+    let a = g.text_drawing(r)
+    a.paint(mut v)
+    for panel in shown.text_layout.panels {
+        let .Code { title, .. } = r.doc.blocks[panel.block].kind else { continue }
+        let at = a.title_at(panel)
+        if title.is_empty() || !r.is_visible(at.y, at.h) { continue }
+        kit.place_at(mut v, "title${panel.block}", at.x, at.y) { mut v =>
+            v.stack("name", ui.Box { w: .Fixed(at.w), h: .Fixed(at.h) }) { mut _v => }
+            text_tooltip(mut v, g, "name", title)
+        }
+    }
+    if a.has_controls() { a.draw_controls(mut v) { move act => g.text_message(r.row.id, move act) } }
+}
+
+/// What a screen reader calls a row, before what it says.
+fn RowKind.accessibility_name(s: RowKind) -> str {
+    match s {
+        .Prompt => "You", .Reply => "Answer", .Work => "Work", .Actions => "Answer actions", .Status => "Status"
+        .Note => "Note", .Code => "File", .Card => "Needs an answer"
+    }
+}
+/// What a screen reader says for the row. The lines of work and their text have elements of their own.
+priv fn accessibility_text(row: Row, doc: kit.markdown.Doc) -> view str {
+    match row.shape {
+        .Prompt | .Reply | .Note | .Code => accessibility_excerpt(doc.text)
+        .Actions => "Answer actions"
+        .Work | .Status | .Card => row.text[0..]
+    }
+}
+/// What the last answer says, for a screen reader.
+pub fn State.last_answer(s: State) -> str {
+    for i in 0..s.rows.len() {
+        let row: view Row = s.rows[s.rows.len() - 1 - i]
+        if row.shape is .Reply && row.doc is .Some(doc) { return accessibility_excerpt(doc.text).to_owned() }
+    }
+    ""
+}
+/// A very long text is cut for the screen reader.
+priv fn accessibility_excerpt(value: str) -> view str {
+    value[0..value.floor_char_boundary(std.num.min(value.len(), 4000))]
+}

@@ -1,0 +1,147 @@
+/// Moves the page under a wheel, a trackpad and the scroller, as `NSScrollView` does.
+namespace transcript
+
+/// The place `share` of the way down, from the guessed heights the scroll thumb uses.
+fn State.anchor_at(s: State, share: f32) -> Anchor {
+    let n = s.rows.len()
+    if n == 0 || share >= 1.0 { return .End }
+    let y = std.num.max(0.0, share) * (s.estimated_height(s.window_height) - s.viewport_height(s.window_height))
+    let low: u64 = 0
+    let high = n - 1
+    while low < high {
+        let middle = (low + high + 1) / 2
+        if s.row_offsets[middle] <= y { low = middle } else { high = middle - 1 }
+    }
+    .Row { row: low, within: std.num.min(y - s.row_offsets[low], s.row_offsets[low + 1] - s.row_offsets[low]) }
+}
+/// The window without its bars, and everything in the conversation. Rows out of sight are guessed.
+@budget(max_heap_allocs: 0)
+fn State.viewport_height(s: State, h: f32) -> f32 { std.num.max(1.0, h - s.top - s.bottom) }
+@budget(max_heap_allocs: 0)
+fn State.estimated_height(s: State, h: f32) -> f32 {
+    std.num.max(s.viewport_height(h) + 1.0, s.row_offsets[s.rows.len()] + s.page.top + s.bottom_margin)
+}
+
+/// One event of a trackpad gesture or of the momentum after it, over a window `height` tall that is at `from`
+/// and can still go `up` and `down`. `at_ns` is when the fingers moved, not when the frame is shown.
+@derive(Copy) struct WheelInput {
+    from: Anchor
+    up: f32
+    down: f32
+    by: f32
+    height: f32
+    phase: ui.ScrollPhase
+    momentum: ui.ScrollPhase
+    at_ns: u64
+}
+/// Fingers on a trackpad, or the momentum after them, as `page` and as `wheel`. A gesture that goes sideways over code
+/// moves that and not the page, until the fingers lift.
+fn State.on_gesture(mut s: State, page: WheelInput, wheel: kit.scroll.AreaWheel, now: u64) {
+    let had_area = s.scroll_areas.gesture_area() is .Some(_)
+    let still = wheel.dx == 0.0 && wheel.dy == 0.0
+    match s.scroll_areas.on_wheel(wheel, now) {
+        .Area(_) => {
+            s.leave_strip()
+            // The fingers may have landed on the page before they went sideways.
+            if s.trackpad_gesture.down {
+                s.on_wheel(WheelInput { by: 0.0, phase: .Cancelled, momentum: .None, ..page }, now)
+            }
+        }
+        .Page => {
+            let joins = had_area && page.phase is .Changed
+            s.on_wheel(WheelInput { phase: if joins { .Began } else { page.phase }, ..page }, now)
+        }
+        // Sideways over words, only that the fingers came or went is for the page.
+        .Nothing => if still || page.phase is .Began { s.on_wheel(WheelInput { by: 0.0, ..page }, now) }
+    }
+}
+/// The wheel has a strip of images now, and no longer the arrow keys.
+fn State.leave_strip(mut s: State) {
+    s.focused_strip = .None
+    s.image_to_focus = .None
+}
+/// Follows it by the rules of the engine's own scroll views: fingers stretch the page past its ends, and it comes back
+/// when they lift. Momentum that reaches an end turns into a bounce.
+fn State.on_wheel(mut s: State, e: WheelInput, now: u64) {
+    let WheelInput { from, up, down, by, height, phase, momentum, at_ns } = e
+    s.window_height = height
+    if phase is .MayBegin | .Began { s.stop_with_fingers(from, up, down, at_ns, now) }
+    if phase is .Changed | .Stationary { s.trackpad_gesture.down = true }
+    let coasts = !(momentum is .None)
+    if coasts && s.trackpad_gesture.spent {
+        if momentum is .Ended | .Cancelled { s.trackpad_gesture = ui.engine.Swipe {} }
+        return
+    }
+    if by != 0.0 {
+        ui.engine.note_speed(mut s.trackpad_gesture, by, at_ns)
+        let left = s.scroll_by(from, up, down, by)
+        // Only fingers hold the page past its end.
+        if s.trackpad_gesture.down { s.overscroll += left } else if coasts && left != 0.0 {
+            s.trackpad_gesture.spent = true
+            s.start_bounce(0.0, if s.trackpad_gesture.v * by > 0.0 { s.trackpad_gesture.v } else { 0.0 }, now)
+        }
+    }
+    if phase is .Ended | .Cancelled {
+        s.trackpad_gesture.down = false
+        if s.overscroll != 0.0 {
+            s.trackpad_gesture.spent = true
+            let stretched = ui.engine.band(s.overscroll, 0.0, s.window_height)
+            s.overscroll = 0.0
+            // Only a push further out carries on.
+            let v = if at_ns > s.trackpad_gesture.at_ns + ui.engine.STALE_NS { 0.0 } else { s.trackpad_gesture.v }
+            s.start_bounce(stretched, if stretched * v > 0.0 { v } else { 0.0 }, now)
+        }
+    }
+    s.show_scrollbar(now)
+}
+/// Moves the page by `by` as far as there is room, and answers what is left of it.
+priv fn State.scroll_by(mut s: State, from: Anchor, up: f32, down: f32, by: f32) -> f32 {
+    let step = by
+    if s.overscroll != 0.0 {
+        // Come back from past the end first.
+        let next = s.overscroll + by
+        if next * s.overscroll > 0.0 {
+            step = 0.0
+            s.overscroll = next
+        } else {
+            step = next
+            s.overscroll = 0.0
+        }
+    }
+    let room = if step < 0.0 { 0.0 - up } else { down }
+    let left = if step.abs() > room.abs() { step - room } else { 0.0 }
+    step -= left
+    s.stop_motion()
+    s.anchor = match from { .End => .End, .Row { row, within } => .Row { row, within: within + step } }
+    if step >= 0.0 && down - step < 0.5 { s.anchor = .End }
+    s.prepare_nearby_rows()
+    left
+}
+/// Fingers landing on a page that is still moving stop it where it is. One that is stretched stays so.
+priv fn State.stop_with_fingers(mut s: State, from: Anchor, up: f32, down: f32, at_ns: u64, now: u64) {
+    let x = s.current_offset(now).x
+    s.trackpad_gesture = ui.engine.Swipe { down: true, at_ns }
+    if !s.is_moving(now) { return }
+    if x > 0.0 && up <= 0.0 || x < 0.0 && down <= 0.0 {
+        s.overscroll = ui.engine.unband(0.0 - x, 0.0, s.window_height)
+    } else {
+        s.anchor = from
+    }
+    s.stop_motion()
+}
+/// The page is `out` past an end, moving at `v` points a second, and comes back as `NSScrollView` does.
+priv fn State.start_bounce(mut s: State, out: f32, v: f32, now: u64) {
+    s.slide.snap(0.0)
+    s.bounce = .Bounce { end: 0.0, out, v, start_ns: now }
+}
+
+/// Shows the scroller. It fades a moment later, unless a finger or the pointer is on it.
+fn State.show_scrollbar(mut s: State, now: u64) {
+    s.scrollbar = kit.scroll.scroller_visible(s.scrollbar, s.trackpad_gesture.down || s.thumb_drag is .Some(_), now)
+}
+/// The pointer came to the scroller, or left it.
+fn State.on_scrollbar_hover(mut s: State, on: bool, now: u64) {
+    if !kit.scroll.hover_changes_scroller(s.scrollbar, on, now) { return }
+    s.scrollbar = kit.scroll.hover_scroller(s.scrollbar, on, now)
+    s.show_scrollbar(now)
+}

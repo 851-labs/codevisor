@@ -1,0 +1,60 @@
+/// The page's scroller, drawn over the rows. It looks and fades as that of `kit.scroll.ScrollState`, with the same
+/// code. Where the page is stays apart: a `ScrollState` is so many points into content whose height it knows. The rows
+/// above the window have only guessed heights until they are read, so an offset would throw the page about; an `Anchor`
+/// holds the row in view, and that is also why the thumb comes from estimated heights.
+namespace transcript
+
+/// The scrollbar's thumb, how far it can travel, and how much of that it has gone.
+@derive(Copy) pub struct Thumb { priv thumb: kit.scroll.ScrollerFrame, priv travel: f32, priv progress: f32 }
+
+fn Thumb.contains(t: Thumb, x: f32, y: f32) -> bool { t.thumb.hit_area.contains(x, y) }
+
+/// Where the window is, for the scroller. Rows out of sight are guessed.
+fn FrameLayout.thumb(plan: FrameLayout, s: State, now: u64, always: bool) -> Option<Thumb> {
+    if plan.rows.is_empty() || plan.room_above + plan.room_below < 1.0 || !always && s.scrollbar is .None {
+        return .None
+    }
+    let h = s.viewport_height(plan.page_size.h)
+    let all = std.num.max(h + 1.0, s.estimated_height(plan.page_size.h) + s.height_change.sample(now).x)
+    let first = plan.rows[0]
+    let guess = s.row_offsets[first.row + 1] - s.row_offsets[first.row]
+    let before = if plan.room_below < 0.5 {
+        all - h
+    } else {
+        s.row_offsets[first.row] + guess * std.num.clamp((0.0 - first.y) / std.num.max(1.0, first.h), 0.0, 1.0)
+    }
+    // The track goes on under what covers the end, such as a composer, down to the corner of the window. At the end
+    // of the conversation the thumb reaches the end of the track.
+    let zone = ui.Rect.new(
+        plan.page_size.w - ui.engine.BAR_ZONE, s.top, ui.engine.BAR_ZONE
+        std.num.max(0.0, plan.page_size.h - s.top - ui.engine.CORNER_CLEAR)
+    )
+    // While it is dragged it stays under the pointer. Pulled past an end it gets shorter.
+    let at = if s.thumb_drag is .Some((_, held)) { held * (all - h) } else { before - plan.overscroll }
+    let knob = kit.scroll.ScrollerFrame.of(
+        s.scrollbar, zone, kit.scroll.ScrollExtent { viewport_len: h, content_len: all, offset: at }, now, always
+    ) ?? return .None
+    .Some(Thumb {
+        thumb: knob, travel: std.num.max(
+            1.0, knob.track.h - knob.thumb_len), progress: std.num.clamp(at / (all - h), 0.0, 1.0)
+    })
+}
+/// Draws the scroller that `draw_under_bars` answered, in the same container and after what covers the end of the
+/// conversation, so that it stays over that.
+pub fn State.draw_scroller(s: State, thumb: Option<Thumb>, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Some(t) = thumb else { return }
+    let now = v.now_ns
+    // It waits, fades and widens by itself. Under the pointer it rests.
+    if !v.scrollers_take_room && s.scrollbar is .Some(b) && (
+        b.leave_ns != 0 || b.busy(now) || s.height_change.is_active(now)
+    ) {
+        v.keep_moving()
+    }
+    // It fades in with the rest of the conversation.
+    let style = v.style(ui.Style { opacity: s.page_opacity(mut v) })
+    let over = v.open_stack("scroller", ui.Box { w: .Fill, h: .Fill, style })
+    v.decorative()
+    t.thumb.paint(mut v, 0.0, 0.0, p)
+    v.cursor_in(t.thumb.hit_area, .Default)
+    v.end(move over)
+}

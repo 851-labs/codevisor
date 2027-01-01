@@ -4,7 +4,14 @@ namespace tools.upstream
 @derive(Eq, Show) struct UpstreamError { reason: str }
 
 /// packages/blood/upstream.json: the versions that our copies have all of.
-@derive(std.Json) struct Versions { repository: str, commit: str, blood: str, packages: Vec<str> }
+@derive(std.Json) struct Versions {
+    repository: str
+    commit: str
+    blood: str
+    packages: Vec<str>
+    /// Those of them that are a part of one of Miso's apps, with their folder there, such as `code/client/transcript`.
+    apps: Map<str, str> = Map.new()
+}
 priv const VERSIONS_FILE: str = "packages/blood/upstream.json"
 fn read_versions(root: str) -> Versions needs { std.sys.Fs } fails { UpstreamError } {
     let text = tools.common.read_text("$root/$VERSIONS_FILE") ?? fail UpstreamError { reason: "no $VERSIONS_FILE" }
@@ -16,18 +23,35 @@ fn write_versions(root: str, v: Versions) needs { std.sys.Fs } fails { UpstreamE
 }
 
 @derive(Copy, Eq) enum Origin { Miso, Blood }
-/// Where the packages are in their repository.
-fn Origin.folder(o: Origin) -> str { match o { .Miso => "blood/pkg", .Blood => "pkg" } }
+/// Where most packages are in their repository.
+priv fn Origin.folder(o: Origin) -> str { match o { .Miso => "blood/pkg", .Blood => "pkg" } }
+
+/// One that we follow: what it is called here, and its folder in their repository.
+struct Followed { name: str, folder: str }
+fn Followed.new(origin: Origin, name: str, apps: Map<str, str>) -> Followed {
+    let folder = match apps.lookup(name) {
+        .Some(place) => "blood/apps/$place", .None => "${origin.folder()}/$name"
+    }
+    Followed { name: name.clone(), folder: move folder }
+}
+/// The path here of a file there, if it is in this package.
+fn Followed.our_path(p: Followed, theirs: str) -> Option<str> {
+    if !theirs.starts_with("${p.folder}/") { return .None }
+    .Some("packages/blood/${p.name}${theirs[p.folder.len()..]}")
+}
 
 /// A clone in build/, which is only read. `current` is the version of it that we have.
-struct Source { origin: Origin, clone: str, packages: Vec<str>, current: str }
+struct Source { origin: Origin, clone: str, packages: Vec<Followed>, apps: Map<str, str>, current: str }
 fn Source.open(root: str, origin: Origin, known: Versions) -> Source
     needs { std.sys.Fs, std.sys.Process } fails { UpstreamError } {
     let (name, address, packages, current): (str, str, Vec<str>, str) = match origin {
         .Miso => ("miso", known.repository.clone(), known.packages.clone(), known.commit.clone())
         .Blood => ("blood", "https://github.com/anomalyco/blood", ["abi", "ui"], known.blood.clone())
     }
-    let s = Source { origin, clone: "$root/build/upstream/$name.git", packages, current }
+    let s = Source {
+        origin, clone: "$root/build/upstream/$name.git", apps: known.apps.clone(), current
+        packages: [Followed.new(origin, one, known.apps) for one in packages]
+    }
     // Where nobody can look, git clones again and says what is wrong.
     if std.sys.Fs.exists(s.clone) ?? false {
         s.git(["fetch", "--quiet", "--tags", "origin", "+refs/heads/*:refs/heads/*"])?
@@ -52,13 +76,15 @@ fn Source.commit_of(s: Source, version: str) -> str needs { std.sys.Process } fa
 /// Packages of one version, with our paths, in a folder of their own.
 struct Exported { folder: str, paths: Vec<str> }
 /// Writes these packages as they were at a version. A package that wasn't there then has no files.
-fn Source.export(s: Source, version: str, packages: Vec<str>, folder: str) -> Exported
+fn Source.export(s: Source, version: str, packages: Vec<Followed>, folder: str) -> Exported
     needs { std.sys.Fs, std.sys.Process } fails { UpstreamError } {
     let above = s.origin.folder()
     let there = s.git(["ls-tree", "--name-only", version.clone(), "$above/"])?.lines()
     let names = [path[above.len() + 1..].clone() for path in there]
     let args: Vec<str> = ["archive", "--format=tar", "-o", "$folder.tar", version.clone()]
-    for name in packages { if names.contains(name) { args.push("$above/$name") } }
+    for p in packages {
+        if !s.git(["ls-tree", "--name-only", version.clone(), p.folder.clone()])?.is_empty() { args.push(p.folder.clone()) }
+    }
     let out = Exported { folder: folder.clone(), paths: [] }
     if args.len() == 5 { return out }
     let _ = s.git(args)?
@@ -66,11 +92,13 @@ fn Source.export(s: Source, version: str, packages: Vec<str>, folder: str) -> Ex
     std.sys.Fs.make_dir_all(raw) catch { e => fail UpstreamError { reason: "$e" } }
     let _ = output_of(tools.common.run("tar", ["-xf", "$folder.tar", "-C", raw.clone()]))?
     let ours = path_pattern(names)
-    for file in tools.common.files("$raw/$above", "") {
-        let path = "packages/blood/${file[raw.len() + above.len() + 2..]}"
-        let bytes = std.sys.Fs.read(file) catch { e => fail UpstreamError { reason: "$e" } }
-        write("$folder/$path", with_our_paths(bytes, ours))?
-        out.paths.push(path)
+    for p in packages {
+        for file in tools.common.files("$raw/${p.folder}", "") {
+            let path = p.our_path(file[raw.len() + 1..]) ?? continue
+            let bytes = std.sys.Fs.read(file) catch { e => fail UpstreamError { reason: "$e" } }
+            write("$folder/$path", with_our_names(with_our_paths(bytes, ours), s.apps))?
+            out.paths.push(path)
+        }
     }
     out.paths.sort()
     out
@@ -86,6 +114,15 @@ priv fn with_our_paths(bytes: Vec<u8>, ours: tools.regex.Regex) -> Vec<u8> {
     if bytes.contains(0) { return bytes.clone() }
     let text = std.text.from_utf8(bytes) ?? return bytes.clone()
     std.bytes.of_str(ours.replace_with(text, { m => "${m.group(text, 1)}packages/blood/${m.group(text, 2)}" }))
+}
+/// A part of an app has the name of the app in front of its own, which it has no more here.
+priv fn with_our_names(bytes: Vec<u8>, apps: Map<str, str>) -> Vec<u8> {
+    if apps.is_empty() || bytes.contains(0) { return bytes.clone() }
+    let text = std.text.from_utf8(bytes) ?? return bytes.clone()
+    for name in apps.keys() {
+        text = text.replace("miso_${(apps.lookup(name) ?? "").replace("/", ".")}", name)
+    }
+    std.bytes.of_str(text)
 }
 fn write(path: str, bytes: [u8]) needs { std.sys.Fs } fails { UpstreamError } {
     try {
@@ -106,4 +143,15 @@ test "the paths of upstream's packages become ours, and nothing else does" {
         ("pkg/other, apkg/ui and pkg/uix", "pkg/other, apkg/ui and pkg/uix")
     ] { assert with_our_paths(std.bytes.of_str(text), ours) == std.bytes.of_str(said) }
     assert with_our_paths([0, 112, 107, 103, 47, 117, 105], ours) == [0, 112, 107, 103, 47, 117, 105]
+}
+test "a part of an app gets a name and a place of its own" {
+    let apps = Map.new<str, str>()
+    let _ = apps.insert("transcript", "code/client/transcript")
+    let p = Followed.new(.Miso, "transcript", apps)
+    assert p.our_path("blood/apps/code/client/transcript/rows/work.blood")
+        == .Some("packages/blood/transcript/rows/work.blood")
+    assert p.our_path("blood/apps/code/client/tabs/a.blood") is .None
+    assert Followed.new(.Blood, "ui", apps).our_path("pkg/ui/a") == .Some("packages/blood/ui/a")
+    let said = with_our_names(std.bytes.of_str("namespace miso_code.client.transcript.rows"), apps)
+    assert said == std.bytes.of_str("namespace transcript.rows")
 }
