@@ -12,7 +12,7 @@ priv const MAX_TEXT: f32 = 240.0 - INSET * 2.0
 priv const PROMPT: str = "Do something"
 
 pub struct Layout {
-    priv w: f32, priv extra: f32, priv notice: f32 = 0.0, priv look: ui.AreaLook, priv flow: ui.TextFlow
+    priv w: f32, priv controls: f32, priv extra: f32, priv notice: f32 = 0.0, priv look: ui.AreaLook, priv flow: ui.TextFlow
 }
 pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Layout {
     let look = ui.AreaLook {
@@ -26,11 +26,14 @@ pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Lay
     let extra = if s.files.is_empty() || s.editing_goal() { 0.0 } else { s.bar_height() }
     extra += s.menu_height() + s.goal_height()
     if !s.quotes.shown.is_empty() { extra += 30.0 }
-    Layout { w, extra, look: move look, flow: move flow }
+    // Reserve the busy row even before an answer starts. Typing the first letter
+    // must not move the editor when Send appears alongside Stop.
+    let controls = if w < 320.0 && !(s.picker is .Initial) { SIDE + 4.0 } else { 0.0 }
+    Layout { w, controls, extra, look: move look, flow: move flow }
 }
 pub fn Layout.reserve_notice(mut c: Layout) { c.notice = 34.0; c.extra += c.notice }
 pub fn Layout.height(c: Layout) -> f32 {
-    std.num.clamp(c.flow.height(), c.look.line_h, MAX_TEXT) + CHROME + c.extra
+    std.num.clamp(c.flow.height(), c.look.line_h, MAX_TEXT) + CHROME + c.extra + c.controls
 }
 /// As the last line scrolls into view, use the space above the text up to the rim.
 priv fn Layout.bleed(c: Layout) -> f32 {
@@ -39,7 +42,7 @@ priv fn Layout.bleed(c: Layout) -> f32 {
 }
 pub fn Layout.text_rect(c: Layout, h: f32) -> ui.Rect {
     let top = TOP + c.extra - c.bleed()
-    ui.Rect.new(PAD, top, c.w - PAD * 2.0, std.num.max(c.look.line_h, h - top - TOP - GAP - SIDE))
+    ui.Rect.new(PAD, top, c.w - PAD * 2.0, std.num.max(c.look.line_h, h - top - TOP - GAP - SIDE - c.controls))
 }
 pub fn Layout.line_height(c: Layout) -> f32 { c.look.line_h }
 pub fn Layout.offset(c: Layout, s: State) -> f32 { s.editor.offset(c.flow, c.text_rect(c.height()).h) }
@@ -92,10 +95,15 @@ pub fn State.draw(
             let words = (!s.editing_goal() && !s.files.is_empty()) || !std.text.trim(s.editor.text).is_empty()
             let send = availability != .Running || words
             let room = x - PAD - 4.0 - if availability == .Running && send { SIDE + 4.0 } else { 0.0 }
-            if s.usage is .Some(share) && room > 100.0 {
+            if s.usage.current() is .Some(context) && room >= SIDE + 28.0 {
                 room -= 24.0
                 kit.place(mut v, "context", ui.Rect.new(PAD + room, y + 5.0, 16.0, 16.0)) { mut v =>
-                    kit.progress_ring(mut v, "usage", "Context used", .Some(share), kit.ProgressRing { side: 16.0 }, p)
+                    let used = context.used
+                    let size = context.size
+                    let help = "Context used: $used of $size tokens"
+                    let share = ui.clamp01(used.to_f32() / size.to_f32())
+                    kit.progress_ring(mut v, "usage", help, .Some(share), kit.ProgressRing { side: 16.0 }, p)
+                    kit.tooltip(mut v, "tokens", s.tips, help) { move t => .Tip(move t) }
                 }
             }
             let left = PAD
@@ -109,7 +117,11 @@ pub fn State.draw(
                 room = std.num.max(0.0, room - SIDE - 4.0)
                 left += SIDE + 4.0
             }
-            let config = ui.Rect.new(left, y, room, SIDE)
+            if c.controls > 0.0 {
+                left = PAD
+                room = c.w - 2.0 * PAD
+            }
+            let config = ui.Rect.new(left, y - c.controls, room, SIDE)
             kit.place(mut v, "configuration", config) { mut v =>
                 s.draw_picker(room, p, mut v)
             }
