@@ -1,0 +1,28 @@
+namespace client.window
+
+test "the location menu opens this checkout and the project menu opens the whole list" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    provide { client.samples.Everything } {
+        for _ in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        d.type_text("Keep this draft")
+        d.key(.Char('2'), ui.Mods { opt: true })
+        rest(mut d)
+        d.type_text("ledger")
+        d.key(.Enter)
+        rest(mut d)
+        d.key(.Char('3'), ui.Mods { opt: true })
+        rest(mut d)
+        d.type_text("manage")
+        d.key(.Enter)
+        rest(mut d)
+        assert d.shows("Base branch") && d.shows("ledger")
+        d.key(.Escape)
+        rest(mut d)
+        d.key(.Char('2'), ui.Mods { opt: true })
+        rest(mut d)
+        d.type_text("manage")
+        d.key(.Enter)
+        rest(mut d)
+        assert d.shows("Storage") && !d.shows("Base branch")
+    }
+}
