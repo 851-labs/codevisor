@@ -30,7 +30,7 @@ test "only a new account finishes Add Account and the first timeout cannot end a
     p.learn(.Answer(client.workspaces.PluginEvent {
         id: check, answer: .Ok(.Accounts(api.PluginAccountsResponse { accounts: [account] }))
     }))
-    assert p.screen is .Accounts(_, items) && items.len() == 1
+    assert p.screen is .Accounts(_, items, _) && items.len() == 1
 }
 
 test "the machine switch rolls back when the server refuses a change" {
@@ -275,4 +275,42 @@ test "local variables respect case and never receive old HTTP credentials" {
     let .Add(d) = p.screen else { return assert false }
     assert missing(d, ["value-0", "value-1"]) is .None
     assert server_values(d, [("bearer", "old"), ("value-1", "test")]) == [("env-SAMPLE", "test")]
+}
+
+test "a webhook response follows the account request even when the answers arrive out of order" {
+    let p = Plugins.new()
+    let left = core.RequestId.new(4)
+    let right = core.RequestId.new(5)
+    let url = client.workspaces.Webhook { name: "published", url: "https://example.invalid/hooks/review" }
+    p.screen = .Accounts("library", [], .Accounts([("left", Hook.Needed), ("right", Hook.Needed)]))
+    p.learn(.Fetching(left, "left"))
+    p.learn(.Fetching(right, "right"))
+    p.learn(.Answer(client.workspaces.PluginEvent { id: right, answer: .Ok(.Ingress([url.clone()])) }))
+    assert p.screen is .Accounts(_, _, .Accounts(rows)) && rows[0].1 is .Waiting(_) &&
+        rows[1].1 is .Available(urls) && urls == [url.clone()]
+    p.learn(.Answer(client.workspaces.PluginEvent {
+        id: left, answer: .Err(.Unreachable { reason: "Offline" })
+    }))
+    assert p.screen is .Accounts(_, _, .Accounts(rows)) && rows[0].1 is .Failed && rows[1].1 is .Available(_)
+    p.on(.Home)
+    p.learn(.Answer(client.workspaces.PluginEvent { id: left, answer: .Ok(.Ingress([url])) }))
+    assert p.screen is .Installed
+}
+
+test "guided accounts do not provision webhook URLs a second time" {
+    let p = Plugins.new()
+    let id = core.RequestId.new(4)
+    let entry = api.PluginCatalogEntry {
+        id: "library", name: "Library", description: "", publisher: "", version: "1"
+        source: .Popular, transport: .Http, install: .Bundled(api.PluginInstallSpecBundled {})
+        capabilities: api.PluginCapabilities {
+            tools: [], events: [], skills: [], panes: [], ingress: [api.PluginIngress { name: "changed" }]
+        }
+        accounts: .Some(api.PluginAccountSpec { label: "Team", fields: [], guide: .Some(
+            api.PluginAccountGuide { title: "Guide", summary: "", steps: [] }
+        ) })
+    }
+    p.screen = .Accounts("library", [], .Checking(id))
+    p.learn(.Answer(client.workspaces.PluginEvent { id, answer: .Ok(.Details(entry)) }))
+    assert p.screen is .Accounts(_, _, .None)
 }

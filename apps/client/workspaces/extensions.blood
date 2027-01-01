@@ -21,7 +21,7 @@ pub service Skills {
     Install(str, Authentication), Remove(str), Enable(str, bool), Tools(str)
     Chrome(str), InstallChrome(str, ExtensionSource), Guide(str), Visit(str)
     Configure(str, str, AccountMode), SaveAccount(str, AccountMode, api.SavePluginAccountRequest)
-    Accounts(str), RemoveAccount(str, str), Disconnect(str), Subscriptions, Unsubscribe(str)
+    Ingress(str, str), Accounts(str), RemoveAccount(str, str), Disconnect(str), Subscriptions, Unsubscribe(str)
     SignIn(str, Login), Detect(str), Create(ServerDraft), Update(str, api.UpdateMcpServerRequest)
 }
 @derive(Eq) pub struct ServerDraft {
@@ -43,7 +43,13 @@ pub service Skills {
 }
 @derive(Copy, Eq) pub enum ExtensionSource { Store, Development }
 @derive(Copy, Eq) pub enum Chrome { Unavailable, Connected, Disconnected, Install(ExtensionSource) }
+@derive(Eq, std.Json) pub struct Webhook {
+    pub name: str
+    pub title: Option<str> = .None
+    pub url: str
+}
 pub enum PluginAnswer {
+    Ingress(Vec<Webhook>)
     Rejected(str), Chrome(Chrome)
     Guide(api.ResolvedPluginAccountGuide), Opened
     Saved, Browser, Details(api.PluginCatalogEntry), Options(api.PluginCatalogSignIn)
