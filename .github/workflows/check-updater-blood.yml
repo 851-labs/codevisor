@@ -2,18 +2,29 @@ name: Check Blood updater
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
+  push:
+    branches: [main]
+    paths: &paths
       - apps/updater-blood/**
       - scripts/release/blood-app/update-feed.mjs
       - scripts/blood.lock.json
       - .github/workflows/check-updater-blood.yml
+  pull_request:
+    paths: *paths
 
 permissions:
+  actions: read
   contents: read
 
+concurrency:
+  group: check-updater-blood-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  turn:
+    uses: ./.github/workflows/_wait-for-macs.yml
   unix:
+    needs: turn
     strategy:
       fail-fast: false
       matrix:
@@ -74,3 +85,16 @@ jobs:
           cd apps\updater-blood
           node ..\..\scripts\blood.mjs test . || exit /b 1
           node --test trial.test.mjs
+  merges-in-question:
+    if: failure() && github.ref == 'refs/heads/main'
+    needs: [turn, unix, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - uses: ./.github/actions/merges-since-pass
+        with:
+          workflow: check-updater-blood.yml

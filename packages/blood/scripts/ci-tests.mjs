@@ -11,9 +11,9 @@ const CHANGES_EVERYTHING = [
   /^the client's compiler$/,
   /^workspace\.blood$/,
   /^package\.lock$/,
-  /^packages\/blood\/scripts\/(ci-tests\.mjs|ci\.sh|compiler\.sh|own-tests\.sh|test\.sh)$/,
+  /^packages\/blood\/scripts\/(ci-tests\.mjs|ci\.sh|compiler\.sh|own-tests\.sh|test\.sh|test-groups\.mjs)$/,
   /^packages\/devtools\/src\/blood-(artifact|release)\.ts$/,
-  /^\.github\/(actions\/check-client-blood\/|workflows\/check-client-blood-mac)/
+  /^\.github\/(actions\/check-client-blood\/|workflows\/_?check-client-blood-mac)/
 ]
 const CHANGES_NO_TEST = [
   /\.md$/,

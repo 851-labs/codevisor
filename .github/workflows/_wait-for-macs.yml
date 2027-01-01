@@ -1,0 +1,20 @@
+name: Wait for GitHub's Macs
+
+on:
+  workflow_call:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  wait:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: scripts/blood-checks.sh wait-for-macs
+        env:
+          GH_TOKEN: ${{ github.token }}

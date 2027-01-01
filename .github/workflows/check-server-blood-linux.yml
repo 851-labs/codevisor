@@ -2,8 +2,9 @@ name: Check Blood server on Linux
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
+  push:
+    branches: [main]
+    paths: &paths
       - apps/server-blood/**
       - apps/server-conformance/runner/**
       - apps/server-conformance/sandbox/**
@@ -11,13 +12,16 @@ on:
       - packages/devtools/src/blood-*.ts
       - scripts/blood.lock.json
       - .github/workflows/check-server-blood-linux.yml
+  pull_request:
+    paths: *paths
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
   group: check-server-blood-linux-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -57,3 +61,16 @@ jobs:
         env:
           BLOOD_TEST_TIMEOUT: "30000"
         run: node apps/server-conformance/run.mjs app serve.test.ts
+  merges-in-question:
+    if: failure() && github.ref == 'refs/heads/main'
+    needs: [check]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - uses: ./.github/actions/merges-since-pass
+        with:
+          workflow: check-server-blood-linux.yml
