@@ -28,8 +28,11 @@ fn workspaces_of(r: api.NavigationSnapshot, machine: client.workspaces.MachineId
             let session = if chat is .Some(x) { r.sessions[x..x + 1] } else { r.sessions[..0] }
             if move tab_of(pane, session, w) is .Some(tab) { tabs.push(move tab) }
         }
+        let main_chat: Option<client.workspaces.ChatId> = if w.main_session_id is .Some(id) {
+            .Some(client.workspaces.ChatId { text: std.text.lower(id) })
+        } else { .None }
         let harness = ""
-        if w.main_session_id is .Some(main) && sessions.lookup(main) is .Some(at) {
+        if main_chat is .Some(main) && sessions.lookup(main.text) is .Some(at) {
             harness = r.sessions[at].harness_id.clone()
         } else {
             for tab in tabs {
@@ -53,7 +56,7 @@ fn workspaces_of(r: api.NavigationSnapshot, machine: client.workspaces.MachineId
             }
         }
         out.push(client.workspaces.Workspace {
-            root: move root, repository, harness
+            root: move root, repository, harness, main_chat
             id: client.workspaces.WorkspaceId { text: w.id.clone() }, title: w.name.clone(), machine: machine.clone()
             project: move project, tabs: move tabs
         })
@@ -79,7 +82,7 @@ priv fn tab_of(
         "chat" => {
             // The chat that the workspace was made for has its name.
             for x in session {
-                title = if (w.main_session_id ?? "") == x.id { w.name.clone() } else { x.title.clone() }
+                title = if std.text.lower(w.main_session_id ?? "") == x.id { w.name.clone() } else { x.title.clone() }
             }
             if session.is_empty() { .NewChat } else {
                 let id = client.workspaces.ChatId { text: session[0].id.clone() }

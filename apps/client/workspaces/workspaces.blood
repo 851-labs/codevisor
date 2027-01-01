@@ -54,6 +54,7 @@ namespace client.workspaces
     pub project: str = ""
     pub repository: Option<str> = .None
     pub harness: str = ""
+    pub main_chat: Option<ChatId> = .None
     pub tabs: Vec<Tab> = []
 }
 /// The most urgent of what its chats need. The order of urgency is that of `Attention.urgency`.

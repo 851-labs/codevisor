@@ -46,6 +46,7 @@ pub struct State {
     /// How many tabs were opened here, for their names.
     priv opened: u64 = 0
     priv stopping: Vec<client.workspaces.ChatId> = []
+    priv main_chat: Option<client.workspaces.ChatId>
     priv remote: Vec<client.workspaces.Tab>
     priv recent: Vec<Recent> = []
     /// Recently closed documents, including undo history and unsaved work.
@@ -62,6 +63,7 @@ fn Tab.new(id: client.workspaces.TabId, title: str, content: client.workspaces.T
 }
 pub fn State.new(w: client.workspaces.Workspace) -> State {
     let s = State {
+        main_chat: w.main_chat.clone()
         id: w.id.clone(), remote: w.tabs.clone(), tabs: [Tab.new(t.id, t.title, t.content) for t in w.tabs]
     }
     if s.tabs.is_empty() { s.placeholder() }
@@ -83,9 +85,9 @@ fn Tab.focused_leaf(t: Tab) -> u64 {
     t.leaves.find_index({ l => l.pane == own }) ?? 0
 }
 fn State.refresh_strip(mut s: State) {
-    let can_close = s.tabs.len() > 1
     s.strip = [{
         let leaf = t.leaves[t.focused_leaf()]
+        let can_close = s.tabs.len() > 1 && !t.leaves.any({ l => l.is_main(s.main_chat) })
         kit.tab_bar.Tab {
             id: t.id.text.clone(), title: leaf.tab_title(t.name), symbol: leaf.content.symbol(), can_close
         }
