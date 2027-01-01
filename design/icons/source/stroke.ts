@@ -1,8 +1,10 @@
 import { aside, at, cross, minus, plus, signedArea, times, unit } from "./polygon.ts"
 import type { Corner, Point } from "./polygon.ts"
+import { trimmed } from "./trim.ts"
+import type { Bend } from "./trim.ts"
 
-const END_ROUND = 0.62
-const JOIN_ROUND = 0.86
+export const END_ROUND = 0.46
+export const JOIN_ROUND = 0.64
 
 export interface StrokeEnds {
   readonly start?: number
@@ -18,25 +20,19 @@ export const strokeOpen = (
   const last = unit(minus(line.at(-1)!, line.at(-2)!))
   return [
     ...cap(line[0]!, times(first, -1), half, ends.start ?? END_ROUND),
-    ...sideOf(bends(line), half, "left"),
+    ...sideOf(bends(line), half, "left", false),
     ...cap(line.at(-1)!, last, half, ends.end ?? END_ROUND),
-    ...sideOf(bends(line), half, "right").toReversed()
+    ...sideOf(bends(line), half, "right", false).toReversed()
   ]
 }
 
 export const grow = (polygon: ReadonlyArray<Corner>, by: number): Corner[] =>
-  sideOf(turns(polygon), by, outside(polygon))
+  sideOf(turns(polygon), by, outside(polygon), true)
 
 export const shrink = (polygon: ReadonlyArray<Corner>, by: number): Corner[] =>
-  sideOf(turns(polygon), by, outside(polygon) === "left" ? "right" : "left")
+  sideOf(turns(polygon), by, outside(polygon) === "left" ? "right" : "left", true)
 
 type Side = "left" | "right"
-
-interface Bend {
-  readonly before: Point
-  readonly corner: Corner
-  readonly after: Point
-}
 
 const outside = (polygon: ReadonlyArray<Corner>): Side =>
   signedArea(polygon) > 0 ? "left" : "right"
@@ -56,8 +52,12 @@ const turns = (polygon: ReadonlyArray<Corner>): Bend[] =>
     after: polygon[(i + 1) % polygon.length]!
   }))
 
-const sideOf = (all: ReadonlyArray<Bend>, by: number, side: Side): Corner[] =>
-  all.map((bend) => movedCorner(bend, by, side))
+const sideOf = (all: ReadonlyArray<Bend>, by: number, side: Side, isClosed: boolean): Corner[] =>
+  trimmed(
+    all,
+    all.map((bend) => movedCorner(bend, by, side)),
+    isClosed
+  )
 
 const movedCorner = ({ before, corner, after }: Bend, by: number, side: Side): Corner => {
   const arriving = unit(minus(corner, before))

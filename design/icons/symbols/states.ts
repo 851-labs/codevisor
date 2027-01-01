@@ -1,4 +1,4 @@
-import { cutWith, notchAround, slashAcross } from "../source/cut.ts"
+import { cutWith, notchInCorner, slashAcross } from "../source/cut.ts"
 import type { Cutter, Stage } from "../source/cut.ts"
 import type { Draw, Drawings, Icon } from "../source/icon.ts"
 import { primary } from "../source/pen.ts"
@@ -14,6 +14,7 @@ interface Mark {
   readonly name: string
   readonly grownFrom: Point
   readonly draw: (pen: Pen) => Shape[]
+  readonly closes?: { readonly layer: string; readonly at: Point }
   readonly cutters?: ((pen: Pen) => ReadonlyArray<Cutter>) | undefined
 }
 
@@ -42,8 +43,16 @@ const inStage = (base: Drawings, mark: Mark, stage: Stage): Drawings => {
 
 const cutBy = (mark: Mark, pen: Pen, stage: Stage, layer: Layer): Layer => {
   if (!mark.cutters) return layer
+  const { closes } = mark
   const cut = cutWith(mark.cutters(pen), stage)
-  return { ...layer, finish: (commands) => cut(layer.finish?.(commands) ?? commands) }
+  const isClosed = closes?.layer === layer.name && stage === "after"
+  return {
+    ...layer,
+    finish: (commands) => {
+      const rest = cut(layer.finish?.(commands) ?? commands)
+      return isClosed ? rest.map((c) => gatheredAt(c, closes.at)) : rest
+    }
+  }
 }
 
 const markLayer = (pen: Pen, mark: Mark, stage: Stage): Layer => {
@@ -66,18 +75,34 @@ export const slash = (from: Point, to: Point): Mark => ({
 
 export const SLASH = slash(at(2.2, 2.2), at(13.8, 13.8))
 
-const badge = (middle: Point, reach: number, draw: Mark["draw"]): Mark => ({
+interface Corner {
+  readonly left: number
+  readonly top?: number
+  readonly bottom?: number
+}
+
+export const cornerFree =
+  ({ left, top, bottom }: Corner, r = 1.4): NonNullable<Mark["cutters"]> =>
+  (pen) =>
+    notchInCorner({
+      x: left - CHANNEL - pen.extra,
+      y: top === undefined ? bottom! + CHANNEL + pen.extra : top - CHANNEL - pen.extra,
+      toward: { x: 1, y: top === undefined ? -1 : 1 },
+      r
+    })
+
+const badge = (middle: Point, corner: Corner, draw: Mark["draw"], r?: number): Mark => ({
   name: "badge",
   grownFrom: middle,
   draw,
-  cutters: (pen) => notchAround(middle, reach + pen.stroke / 2 + CHANNEL)
+  cutters: cornerFree(corner, r)
 })
 
 const LOW = { x: 12.5, y: 12.3 }
 
-export const ADDED = badge(LOW, 2.2, (pen) => crossed(pen, LOW.x, LOW.y, 2.6))
+export const ADDED = badge(LOW, { left: 9.9, top: 9.7 }, (pen) => crossed(pen, LOW.x, LOW.y, 2.6))
 
-export const UNKNOWN = badge(LOW, 2.5, (pen) => [
+export const UNKNOWN = badge(LOW, { left: 10.2, top: 8.45 }, (pen) => [
   ...pen.line([
     at(LOW.x - 1.7, 10.6),
     at(LOW.x - 1.7, 9, 1.6),
@@ -89,27 +114,33 @@ export const UNKNOWN = badge(LOW, 2.5, (pen) => [
   ...pen.dot(LOW.x, 14.8, 0.75)
 ])
 
-export const WARNED = badge(LOW, 2.2, (pen) => [
+export const WARNED = badge(LOW, { left: 11.8, top: 9.2 }, (pen) => [
   ...pen.line([at(LOW.x, 9.2), at(LOW.x, 12.5)], { width: 1.15 }),
   ...pen.dot(LOW.x, 14.6, 0.8)
 ])
 
-export const CHECKED = badge(LOW, 2.4, (pen) =>
+export const CHECKED = badge(LOW, { left: 9.5, top: 9.9 }, (pen) =>
   pen.line([at(9.9, 12.6), at(11.8, 14.5), at(15.2, 10.3)])
 )
 
-export const LOCKED = badge({ x: 12.2, y: 11.8 }, 2.7, (pen) => [
-  ...pen.mass([at(9.6, 11.5, 0.7), at(14.8, 11.5, 0.7), at(14.8, 15.2, 0.9), at(9.6, 15.2, 0.9)]),
-  ...pen.line([at(10.8, 11.7), at(10.8, 9.2, 1.4), at(13.6, 9.2, 1.4), at(13.6, 11.7)])
+const FINE = { width: 0.88 }
+export const LOCKED = badge({ x: 12, y: 11.4 }, { left: 9.1, top: 7.4 }, (pen) => [
+  ...pen.ring([at(9.6, 11, 0.7), at(14.6, 11, 0.7), at(14.6, 14.7, 0.7), at(9.6, 14.7, 0.7)], FINE),
+  ...pen.line([at(10.7, 11), at(10.7, 8.5, 1.4), at(13.5, 8.5, 1.4), at(13.5, 11)], FINE)
 ])
 
 const LENS = { x: 11.4, y: 11.2 }
 
-export const SEARCHED = badge(LENS, 2.9, (pen) => [
+export const SEARCHED = badge(LENS, { left: 8.65, top: 8.45 }, (pen) => [
   ...pen.ring(circle(LENS.x, LENS.y, 2.2)),
   ...pen.line([at(13.1, 12.9), at(15, 14.8)], { width: 1.1 })
 ])
 
 const HIGH = { x: 12.7, y: 3.3 }
 
-export const UNREAD = badge(HIGH, 1.7, (pen) => pen.dot(HIGH.x, HIGH.y, 2.2))
+export const UNREAD = badge(
+  HIGH,
+  { left: 10.5, bottom: 5.5 },
+  (pen) => pen.dot(HIGH.x, HIGH.y, 2.2),
+  2.2
+)

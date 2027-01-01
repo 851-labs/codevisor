@@ -4,12 +4,13 @@ One source for the icons of every Codevisor client.
 
 ## Design rules
 
-- **Shoulders and feet.** Bodies are round at the top and firm at the bottom, as in the Codevisor mark and the mascot.
+- **Shoulders and feet.** Bodies are round at the top and firm at the bottom, as in the Codevisor mark and the mascot. Round means a radius of about 2.4 on a window, never a pillow. Small tiles in a group have four equal corners.
 - **One eye.** The part that is alive is a solid dot: the hub of the gear, the commit where you are, the light of a server, the eye of a bot.
 - **Channels.** When filled, a shape falls into tiles with one unit between them, as the mark does.
 - **Soft square ends.** Strokes are cut straight with a small radius, like the letters beside them.
 - **The weight of the text.** Strokes are as wide as the upright strokes of the letters: 1.1, 1.36 and 1.58 units for Regular, Medium and Semibold.
-- **Equal size.** On the grid of 16, a circle is 13.1 wide, a square 11.9, a wide shape 14.9 × 11.3 and a tall one 10.9 × 13.7. The grid is 16 points at 13 point text, and its middle lies at the middle of the capitals.
+- **Equal weight.** No icon in a column may look darker, bigger or emptier than its neighbors. Change the size and the detail inside first. Then `symbols/weights.ts` can make all strokes of an icon a little wider or finer, between 0.88 and 1.1. The grid of 16 is 16 points at 13 point text, and its middle lies at the middle of the capitals.
+- **Real curves for natural shapes.** A hand, a leaf or a flame is a line through a few points with a direction in each (`source/curve.ts`), not a polygon with round corners.
 - **No more detail than 11 points can show.** The room between two strokes is at least one unit where both run side by side.
 
 Every shape is drawn from its own geometry. Other sets are only for comparing quality.
@@ -26,19 +27,25 @@ The pen has five ways to draw:
 - `plain` fills a polygon that is the same at every weight.
 - `dot` is an eye.
 
+`curve` and `loop` in `source/curve.ts` give the pen a bent line through points: `via` passes smoothly, `tip` ends in a sharp point. Keep the points beside a tip at least one unit away from it.
+
 `cut` turns ink into holes. They must lie inside the ink of their layer and not over one another, because the direction of an outline decides what is a hole. For the same reason, shapes that are cut out are drawn as one outline, such as the arrow in the send button.
 
 ## States
 
 Icons that change into each other are drawn together, so that a client can turn one into the other by mixing their points. `turnsFrom` says what an icon turns from. Both drawings have the same layers and the same commands.
 
-Some pairs match as they are, such as `sidebar` and `sidebar-closed`, `add` and `close`, or `play` and `stop`. Others get something on top: a slash, or a badge in a corner. `symbols/states.ts` draws them. The slash and the badge cut a channel out of what lies below, and that needs more points than the icon alone. So such an icon has a second drawing that looks like the icon it turns from and has the points of the state. A client starts there: to turn the microphone off, it mixes `codevisor.microphone-off.from` with `codevisor.microphone-off`.
+Some pairs match as they are, such as `sidebar` and `sidebar-closed`, `add` and `close`, or `play` and `stop`. Others get something on top: a slash, or a badge in a corner. `symbols/states.ts` draws them. The slash cuts a channel out of what lies below, and the badge a corner, so that strokes end square beside it. Both need more points than the icon alone. So such an icon has a second drawing that looks like the icon it turns from and has the points of the state. A client starts there: to turn the microphone off, it mixes `codevisor.microphone-off.from` with `codevisor.microphone-off`.
 
 `source/cut.ts` cuts the finished outline. A cut can meet a corner at one weight and miss it at another. `source/align.ts` then adds points without length, so that all weights still have the same commands.
 
 ## Large drawings
 
-An icon that has to be calm at 11 points can be too simple when it is large. Then `large` holds a second drawing for 20 points and more. `subagents` has one: the small drawing leaves out the legs of the bot.
+An icon that has to be calm at 11 points can be too simple when it is large. Then `large` holds a second drawing for 20 points and more. `subagents` has one: the small drawing leaves out the legs of the bot. `reasoning` has one too: its lobes are deeper, and the small brain is closer to an oval.
+
+## Weigh them
+
+`node design/icons/tools/weigh.ts` measures how dark each icon looks from a distance and how much ink it has, and names those outside the band. The band is a hint and not a test: a dot, an ant or a dashed circle may lie outside it. So also look at rows of mixed icons, blurred.
 
 ## What it writes
 

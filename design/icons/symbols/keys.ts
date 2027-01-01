@@ -15,13 +15,13 @@ const loop = [at(5.7, 8.4), at(5.7, 2, 1.85), at(2, 2, 1.85), at(2, 5.7, 1.85), 
 const loops = [loop, mirrored(loop), flipped(loop), mirrored(flipped(loop))]
 
 const shiftArrow = [
-  at(8, 1.7, 0.9),
-  at(14.2, 8.2, 0.9),
+  at(8, 1.7, 0.55),
+  at(14.2, 8.2, 0.55),
   at(10.8, 8.2),
-  at(10.8, 13.8, 1),
-  at(5.2, 13.8, 1),
+  at(10.8, 13.8, 0.55),
+  at(5.2, 13.8, 0.55),
   at(5.2, 8.2),
-  at(1.8, 8.2, 0.9)
+  at(1.8, 8.2, 0.55)
 ]
 const shift: Icon = {
   name: "key-shift",

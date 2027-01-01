@@ -6,22 +6,22 @@ import { exclamation, holding, question, shape } from "./shared.ts"
 import { UNREAD, marked } from "./states.ts"
 
 const bubble = [
-  at(1.8, 2.3, 3.6, EASE),
-  at(14.2, 2.3, 3.6, EASE),
-  at(14.2, 12, 2.8, EASE),
-  at(5.2, 12, 1.2),
-  at(1.8, 14.7, 0.9)
+  at(1.7, 2.3, 2.75, EASE),
+  at(14.3, 2.3, 2.75, EASE),
+  at(14.3, 12.1, 2.15, EASE),
+  at(5.1, 12.1, 0.9),
+  at(1.7, 14.8, 0.55)
 ]
-const chat = shape("chat", "Chat", bubble)
+const chat = shape("chat", "Chat", bubble, { width: 1.03 })
 
 const front = [
-  at(1.3, 5.6, 2.9, EASE),
-  at(10.6, 5.6, 2.9, EASE),
-  at(10.6, 12.7, 2.2, EASE),
-  at(4.1, 12.7, 1),
-  at(1.3, 15, 0.8)
+  at(1.5, 5.5, 2.15, EASE),
+  at(10.8, 5.5, 2.15, EASE),
+  at(10.8, 12.5, 1.65, EASE),
+  at(4.3, 12.5, 0.75),
+  at(1.5, 14.8, 0.55)
 ]
-const behind = [at(5.4, 2), at(14.7, 2, 3, EASE), at(14.7, 11.4, 0.9), at(13, 10)]
+const behind = [at(5.6, 2.1), at(14.4, 2.1, 2.3, EASE), at(14.4, 10.6)]
 
 const chats: Icon = {
   name: "chats",

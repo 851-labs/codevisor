@@ -37,7 +37,7 @@ const pending: Icon = {
   outlined: (pen) => [
     primary(
       "dashes",
-      ...Array.from({ length: 8 }, (_, i) => pen.line(arc(8, 8, 6, i * 45 - 12, i * 45 + 12)))
+      ...Array.from({ length: 8 }, (_, i) => pen.line(arc(8, 8, 6, i * 45 - 13.5, i * 45 + 13.5)))
     )
   ]
 }
@@ -47,7 +47,7 @@ const inProgress: Icon = {
   title: "In progress",
   outlined: (pen) => [
     primary("frame", pen.ring(disc)),
-    secondary("half", pen.plain([...arc(8, 8, 3.9, 90, 270), at(8, 4.1)]))
+    secondary("half", pen.plain([...arc(8, 8, 3.4, 90, 270), at(8, 4.6)]))
   ]
 }
 
@@ -61,25 +61,25 @@ const bars = (pen: Pen): Shape[] => [
 ]
 
 const bolt = [
-  at(10.2, 0.2, 0.5),
-  at(2.3, 9.4, 0.8),
+  at(10.2, 0.2, 0.4),
+  at(2.3, 9.4, 0.5),
   at(7.6, 9.4, 0.2),
-  at(5.8, 15.8, 0.5),
-  at(13.7, 6.6, 0.8),
+  at(5.8, 15.8, 0.4),
+  at(13.7, 6.6, 0.5),
   at(8.4, 6.6, 0.2)
 ]
 const smallBolt = bolt.map((p) => at(8 + (p.x - 8) * 0.5, 8 + (p.y - 8) * 0.5, 0.35))
 
-const triangle = [at(8, 0.9, 2), at(15.4, 13.8, 2), at(0.6, 13.8, 2)]
+const triangle = [at(8, 0.9, 1.5), at(15.4, 13.8, 1.5), at(0.6, 13.8, 1.5)]
 
-const glassSide = [at(11.4, 2), at(11.4, 5, 1.8), at(8.4, 8, 0.4), at(11.4, 11, 1.8), at(11.4, 14)]
-const sand = [
-  at(6.3, 13.1, 0.4),
-  at(6.3, 12, 0.9),
-  at(8, 10.4, 0.5),
-  at(9.7, 12, 0.9),
-  at(9.7, 13.1, 0.4)
+const glassSide = [
+  at(11.4, 2),
+  at(11.4, 5.5, 1.4),
+  at(9.1, 8, 0.5),
+  at(11.4, 10.5, 1.4),
+  at(11.4, 14)
 ]
+const sand = [at(5.6, 14.1), at(8, 10.9, 0.7), at(10.4, 14.1)]
 
 const waiting: Icon = {
   name: "waiting",
@@ -98,17 +98,23 @@ const waiting: Icon = {
 
 const clockHands = (pen: Pen): Shape[] => pen.line([at(8, 4.4), at(8, 8.2), at(10.7, 9.8)])
 
+const face = circle(8, 9.2, 5.1)
+const hand = [at(8, 6.4), at(8, 9.5)]
+const crown = (pen: Pen): Shape[] => [
+  ...pen.line([at(6, 1.4), at(10, 1.4)]),
+  ...pen.line([at(8, 1.4), at(8, 4)])
+]
 const timer: Icon = {
   name: "timer",
   title: "Timer",
   outlined: (pen) => [
-    primary("face", pen.ring(circle(8, 9.1, 5.3))),
-    secondary("hand", pen.line([at(8, 6.1), at(8, 9.3)])),
-    primary("crown", pen.line([at(6.2, 1.5), at(9.8, 1.5)]))
+    primary("face", pen.ring(face)),
+    secondary("hand", pen.line(hand)),
+    primary("crown", crown(pen))
   ],
   filled: (pen) => [
-    primary("face", pen.solid(circle(8, 9.1, 5.3)), cut(pen.line([at(8, 6.1), at(8, 9.3)]))),
-    primary("crown", pen.line([at(6.2, 1.5), at(9.8, 1.5)]))
+    primary("face", pen.solid(face), cut(pen.line(hand))),
+    primary("crown", crown(pen))
   ]
 }
 

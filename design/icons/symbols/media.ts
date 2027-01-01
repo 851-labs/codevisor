@@ -1,3 +1,4 @@
+import { curve, via } from "../source/curve.ts"
 import type { Drawings, Icon } from "../source/icon.ts"
 import { primary, secondary } from "../source/pen.ts"
 import type { Layer, Pen, Shape } from "../source/pen.ts"
@@ -7,15 +8,15 @@ import { arc, body, mirrored, moved, rotated } from "../source/shapes.ts"
 import { shape } from "./shared.ts"
 import { off, slash } from "./states.ts"
 
-const triangle = [at(4.2, 1.8, 1.6), at(14, 8, 1.4), at(9.1, 11.1, 0), at(4.2, 14.2, 1.6)]
+const triangle = [at(4.2, 1.8, 1.2), at(14, 8, 1.05), at(9.1, 11.1, 0), at(4.2, 14.2, 1.2)]
 const play = shape("play", "Play", triangle)
 const stop: Icon = {
-  ...shape("stop", "Stop", body({ left: 3.4, top: 3.4, right: 12.6, bottom: 12.6 }, 2, 2)),
+  ...shape("stop", "Stop", body({ left: 3.4, top: 3.4, right: 12.6, bottom: 12.6 }, 1.5, 1.5)),
   turnsFrom: play
 }
 
 const bar = (left: number): Corner[] =>
-  body({ left, top: 2.7, right: left + 3, bottom: 13.3 }, 1.3, 1.3)
+  body({ left, top: 2.7, right: left + 3, bottom: 13.3 }, 1, 1)
 const second = (shapes: Shape[]): Layer => primary("second", shapes)
 const gathered = (layer: Layer): Layer => ({
   ...layer,
@@ -33,20 +34,20 @@ const pause: Icon = {
   turnsFrom: { name: "play", ...playInTwo }
 }
 
-const smallPlay = [at(1.2, 3.4, 1.2), at(8.4, 8, 1.1), at(1.2, 12.6, 1.2)]
-const thickLine = (pen: Pen, x: number, top = 3.6): Shape[] =>
-  pen.line([at(x, top), at(x, 16 - top)], { width: 1.7 })
+const smallPlay = [at(1.6, 3.3, 0.9), at(8.6, 8, 0.8), at(1.6, 12.7, 0.9)]
+const PAUSE = [11, 14.2]
 
 const playPause: Icon = {
   name: "play-pause",
   title: "Play or pause",
   outlined: (pen) => [
-    primary("play", pen.mass(smallPlay)),
-    secondary("pause", thickLine(pen, 10.8), thickLine(pen, 14))
+    primary("play", pen.ring(smallPlay)),
+    secondary("pause", ...PAUSE.map((x) => pen.line([at(x, 3.2), at(x, 12.8)], { width: 1.1 })))
   ]
 }
 
-const step = [at(4.4, 3.2, 1.2), at(12, 8, 1.1), at(4.4, 12.8, 1.2)]
+const step = [at(2.8, 2.6, 1), at(11.4, 8, 0.9), at(2.8, 13.4, 1)]
+const edge = [at(14.1, 2.6), at(14.1, 13.4)]
 const frame = (
   name: string,
   title: string,
@@ -55,23 +56,26 @@ const frame = (
   name,
   title,
   outlined: (pen) => [
-    primary("step", pen.mass(side(step))),
-    secondary("edge", pen.line(side([at(14, 3.2), at(14, 12.8)]), { width: 1.5 }))
+    primary("step", pen.ring(side(step))),
+    secondary("edge", pen.line(side(edge), { width: 1.1 }))
+  ],
+  filled: (pen) => [
+    primary("step", pen.solid(side(step))),
+    secondary("edge", pen.line(side(edge), { width: 1.1 }))
   ]
 })
 
 const handset = [
-  at(0.9, 4.4, 5, 0.1),
-  at(15.1, 4.4, 5, 0.1),
-  at(15.1, 11, 1.2),
-  at(10.8, 11, 1.2),
-  at(10.8, 8.4, 0.9),
-  at(5.2, 8.4, 0.9),
-  at(5.2, 11, 1.2),
-  at(0.9, 11, 1.2)
+  ...curve([via(1.2, 8.8, -88), via(8, 4.2, 0), via(14.8, 8.8, 88)]),
+  at(14.9, 11.5, 1.1),
+  at(10.8, 11.5, 1.1),
+  at(10.5, 8.3, 0.8),
+  at(5.5, 8.3, 0.8),
+  at(5.2, 11.5, 1.1),
+  at(1.1, 11.5, 1.1)
 ]
 const hangUp = shape("hang-up", "Hang up", handset)
-const call: Icon = shape("call", "Call", moved(rotated(handset, -135), -0.6, 0))
+const call: Icon = shape("call", "Call", moved(rotated(handset, -135), 0, 0))
 
 const HEIGHTS = [1.6, 4, 5.8, 3.2, 1.6]
 const voice: Icon = {
@@ -88,12 +92,12 @@ const voice: Icon = {
 }
 
 const speaker = [
-  at(1.2, 5.5, 1.2),
-  at(3.8, 5.5, 0.6),
-  at(7.6, 2.3, 1),
-  at(7.6, 13.7, 1),
-  at(3.8, 10.5, 0.6),
-  at(1.2, 10.5, 1.2)
+  at(1.2, 5.5, 0.9),
+  at(3.8, 5.5, 0.45),
+  at(7.6, 2.3, 0.55),
+  at(7.6, 13.7, 0.55),
+  at(3.8, 10.5, 0.45),
+  at(1.2, 10.5, 0.9)
 ]
 const waves = (pen: Pen): Shape[] => [
   ...pen.line(arc(5.6, 8, 5.2, -36, 36)),

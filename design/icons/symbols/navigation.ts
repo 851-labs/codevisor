@@ -20,12 +20,12 @@ import { DETAIL, crossed } from "./shared.ts"
 const pencil = moved(
   rotated(
     [
-      at(6.95, -0.6, 0.5),
-      at(9.05, -0.6, 0.5),
-      at(9.05, 7.6, 0.5),
-      at(8.35, 9.7, 0.3),
-      at(7.65, 9.7, 0.3),
-      at(6.95, 7.6, 0.5)
+      at(7.05, -0.6, 0.38),
+      at(8.95, -0.6, 0.38),
+      at(8.95, 7.6, 0.38),
+      at(8.3, 9.6, 0.25),
+      at(7.7, 9.6, 0.25),
+      at(7.05, 7.6, 0.38)
     ],
     45
   ),
@@ -34,11 +34,11 @@ const pencil = moved(
 )
 
 const bubble = [
-  at(2.2, 2.6, 3.4, EASE),
+  at(2.2, 2.6, 2.6, EASE),
   at(13.4, 2.6),
-  at(13.4, 12.8, 2.8, EASE),
-  at(5.2, 12.8, 1.2),
-  at(2.2, 15, 0.9)
+  at(13.4, 12.8, 2.15, EASE),
+  at(5.2, 12.8, 0.9),
+  at(2.2, 15, 0.55)
 ]
 
 const openBubble = (): Corner[] => {
@@ -46,12 +46,12 @@ const openBubble = (): Corner[] => {
   const [, , lowSide, lowTip, highTip, highSide] = grow(pencil, 1)
   return [
     topLeft!,
-    at(highSide!.x + highSide!.y - topLeft!.y, topLeft!.y, 0.9),
+    at(highSide!.x + highSide!.y - topLeft!.y, topLeft!.y, 0.7),
     highSide!,
     highTip!,
     lowTip!,
     lowSide!,
-    at(topRight!.x, lowSide!.x + lowSide!.y - topRight!.x, 0.9),
+    at(topRight!.x, lowSide!.x + lowSide!.y - topRight!.x, 0.7),
     ...rest
   ]
 }
@@ -72,18 +72,19 @@ export const newChat: Icon = {
   ]
 }
 
+const LENS = { width: 1.05 }
 export const search: Icon = {
   name: "search",
   title: "Search",
   outlined: (pen) => [
-    primary("lens", pen.ring(circle(7, 7, 4.9))),
-    secondary("handle", pen.line([at(10.6, 10.6), at(14.1, 14.1)], { width: 1.12 }))
+    primary("lens", pen.ring(circle(6.9, 6.9, 5.15), LENS)),
+    secondary("handle", pen.line([at(10.6, 10.6), at(14.25, 14.25)], { width: 1.25 }))
   ]
 }
 
 const TEETH = 8
-const TIP = { far: 6.35, half: 9.5 }
-const ROOT = { far: 4.75, half: 15.5 }
+const TIP = { far: 6.2, half: 9.5 }
+const ROOT = { far: 4.8, half: 15.5 }
 
 const gear: Corner[] = Array.from({ length: TEETH }, (_, i) => (i * 360) / TEETH - 90).flatMap(
   (middle) =>
@@ -96,7 +97,7 @@ const gear: Corner[] = Array.from({ length: TEETH }, (_, i) => (i * 360) / TEETH
       at(
         8 + far * Math.cos((angle * Math.PI) / 180),
         8 + far * Math.sin((angle * Math.PI) / 180),
-        0.8
+        0.6
       )
     )
 )
@@ -104,13 +105,17 @@ const gear: Corner[] = Array.from({ length: TEETH }, (_, i) => (i * 360) / TEETH
 export const settings: Icon = {
   name: "settings",
   title: "Settings",
-  outlined: (pen) => [primary("gear", pen.ring(gear)), secondary("eye", pen.dot(8, 8, 1.7))],
-  filled: (pen) => [primary("gear", pen.solid(gear), cut(pen.plain(circle(8, 8, 2))))]
+  outlined: (pen) => [
+    primary("gear", pen.ring(gear, { width: 0.94 })),
+    secondary("eye", pen.dot(8, 8, 1.4))
+  ],
+  filled: (pen) => [primary("gear", pen.solid(gear), cut(pen.plain(circle(8, 8, 1.8))))]
 }
 
-const BALL = 6
-const MERIDIAN = { x: 5.03, y: 0, r: 7.83 }
-const meridian = arc(8 - MERIDIAN.x, 8, MERIDIAN.r, -50, 50)
+const BALL = 5.9
+const MERIDIAN = { x: 4.7, y: 0, r: 7.45 }
+const meridian = arc(8 - MERIDIAN.x, 8, MERIDIAN.r, -51, 51)
+const FINE = { width: 0.71 }
 
 const CHANNEL = 0.5
 const EDGE = BALL + REGULAR_STROKE / 2
@@ -149,11 +154,11 @@ export const web: Icon = {
   outlined: (pen) => [
     secondary(
       "lines",
-      pen.line(meridian, { width: DETAIL }),
-      pen.line(mirrored(meridian), { width: DETAIL }),
-      pen.line([at(2, 8), at(14, 8)], { width: DETAIL })
+      pen.line(meridian, FINE),
+      pen.line(mirrored(meridian), FINE),
+      pen.line([at(2, 8), at(14, 8)], FINE)
     ),
-    primary("ball", pen.ring(circle(8, 8, BALL)))
+    primary("ball", pen.ring(circle(8, 8, BALL), { width: 0.94 }))
   ],
   filled: (pen) => {
     const upper = [middleTile(), sideTile(), mirrored(sideTile())]
@@ -166,14 +171,16 @@ const zoom = (name: string, title: string, sign: (pen: Pen) => Shape[]): Icon =>
   title,
   outlined: (pen) => [...search.outlined(pen), secondary("sign", sign(pen))]
 })
-const minus = (pen: Pen): Shape[] => pen.line([at(4.7, 7), at(9.3, 7)])
+const minus = (pen: Pen): Shape[] => pen.line([at(4.6, 6.9), at(9.2, 6.9)], { width: DETAIL })
 
 export const navigation: ReadonlyArray<Icon> = [
   newChat,
   search,
-  zoom("zoom-in", "Zoom in", (pen) => crossed(pen, 7, 7, 2.3)),
+  zoom("zoom-in", "Zoom in", (pen) => crossed(pen, 6.9, 6.9, 2.3, DETAIL)),
   zoom("zoom-out", "Zoom out", minus),
-  zoom("zoom-reset", "Actual size", (pen) => pen.line([at(5.7, 5.5), at(7.2, 4.6), at(7.2, 9.5)])),
+  zoom("zoom-reset", "Actual size", (pen) =>
+    pen.line([at(5.6, 5.4), at(7.1, 4.5), at(7.1, 9.4)], { width: DETAIL })
+  ),
   settings,
   web
 ]

@@ -52,7 +52,15 @@ export interface Pixels extends Place {
   readonly items: ReadonlyArray<Item>
 }
 
-export type Item = Box | Drawing | Words | AppleSymbol | Pixels
+export interface Blurred extends Place {
+  readonly kind: "blurred"
+  readonly w: number
+  readonly h: number
+  readonly by: number
+  readonly items: ReadonlyArray<Item>
+}
+
+export type Item = Box | Drawing | Words | AppleSymbol | Pixels | Blurred
 
 export interface Page {
   readonly width: number
@@ -82,6 +90,14 @@ const paintIn = async (folder: string, page: Page, out: string): Promise<void> =
       return { ...place, file }
     })
   )
+  const blurred = await Promise.all(
+    of(page, "blurred").map(async ({ items, ...place }, i) => {
+      const file = join(folder, `blurred-${i}.png`)
+      const inside = { width: place.w, height: place.h, scale: page.scale, items }
+      await paintIn(folder, inside, file)
+      return { ...place, by: place.by * page.scale, file }
+    })
+  )
   const description = join(folder, `${basename(out)}.json`)
   await writeFile(
     description,
@@ -91,6 +107,7 @@ const paintIn = async (folder: string, page: Page, out: string): Promise<void> =
       scale: page.scale,
       svg: svgOf(page),
       pixels,
+      blurred,
       symbols: of(page, "symbol"),
       texts: of(page, "words")
     })

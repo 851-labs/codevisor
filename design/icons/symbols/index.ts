@@ -1,4 +1,5 @@
-import type { Icon } from "../source/icon.ts"
+import type { Draw, Drawings, Icon } from "../source/icon.ts"
+import { penOf } from "../source/pen.ts"
 import { actions } from "./actions.ts"
 import { agents } from "./agents.ts"
 import { arrows } from "./arrows.ts"
@@ -17,9 +18,10 @@ import { people } from "./people.ts"
 import { pointers } from "./pointers.ts"
 import { status } from "./status.ts"
 import { things } from "./things.ts"
+import { WEIGHTS } from "./weights.ts"
 import { windows } from "./windows.ts"
 
-export const icons: ReadonlyArray<Icon> = [
+const drawings: ReadonlyArray<Icon> = [
   ...windows,
   ...navigation,
   ...arrows,
@@ -40,3 +42,26 @@ export const icons: ReadonlyArray<Icon> = [
   ...agents,
   ...things
 ]
+
+const withStroke =
+  (draw: Draw, share: number): Draw =>
+  (pen) =>
+    draw(penOf(pen.stroke * share))
+
+const inWeight = <T extends Drawings>(one: T, share: number): T => ({
+  ...one,
+  outlined: withStroke(one.outlined, share),
+  ...(one.filled && { filled: withStroke(one.filled, share) })
+})
+
+const balanced = (icon: Icon): Icon => {
+  const share = WEIGHTS[icon.name]
+  if (share === undefined) return icon
+  return {
+    ...inWeight(icon, share),
+    ...(icon.large && { large: inWeight(icon.large, share) }),
+    ...(icon.turnsFrom && { turnsFrom: inWeight(icon.turnsFrom, share) })
+  }
+}
+
+export const icons: ReadonlyArray<Icon> = drawings.map(balanced)
