@@ -4,17 +4,6 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "0 9 * * *"
-  pull_request:
-    paths:
-      - apps/client/**
-      - packages/blood/**
-      - packages/devtools/src/blood-*.ts
-      - scripts/blood.lock.json
-      - workspace.blood
-      - package.lock
-      - b
-      - .github/actions/check-client-blood/**
-      - .github/workflows/check-client-blood-mac.yml
 
 permissions:
   contents: read
