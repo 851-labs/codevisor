@@ -5,6 +5,9 @@ pub fn State.draw(
     s: State, title: str, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
 ) {
     match s {
+        .Desktop(part) => v.scope("desktop", { (move m: client.desktop.PaneMsg) -> Msg => .Desktop(move m) }) { mut v =>
+            part.draw(size, p, mut v)
+        }
         .Chat(part) => v.scope("chat", { (move m: client.conversation.Msg) -> Msg => .Chat(move m) }) { mut v =>
             part.draw(size, p, mut v)
         }
@@ -28,7 +31,7 @@ pub fn State.draw(
 }
 priv fn placeholder_text(content: client.workspaces.TabContent) -> str {
     match content {
-        .Empty | .NewChat | .Chat { .. } | .Terminal | .Changes => ""
+        .Empty | .NewChat | .Chat { .. } | .Terminal | .Changes | .Desktop { .. } => ""
         .Browser { address } => address.clone(), .File { path } => path.clone()
     }
 }

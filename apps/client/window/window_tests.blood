@@ -1029,3 +1029,30 @@ test "native menu commands cannot open settings behind startup" {
     d.send_msg(.Run("settings"))
     assert d.page.state.settings is .Some(_)
 }
+
+test "a desktop opens on its workspace machine in a tab or split, and closing the pane ends its route" {
+    for command in [Command.NewTab, .SplitRight] {
+        let d = open_window(1440.0, client.samples.snapshot())
+        open_workspace(mut d, "Chart token spend per model")
+        press(mut d, command)
+        rest(mut d)
+        d.type_text("screen sharing")
+        d.key(.Enter)
+        rest(mut d)
+        assert d.shows("Open Linux Desktop") && d.page.state.screen() is .None
+        d.click("Open Linux Desktop")
+        provide { client.samples.Everything } {
+            for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        }
+        let .Some(route) = d.page.state.screen() else { return assert false }
+        let batch = d.page.state.desktop_batch(route) ?? return assert false
+        assert batch.requests.len() == 1 && batch.requests[0] is .Open(machine) && machine.text == "laptop"
+        d.send_msg(route.message(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 })))
+        assert d.shows("Control") && d.shows("Disconnect")
+        press(mut d, .Close)
+        rest(mut d)
+        assert d.page.state.screen() is .None
+        d.send_msg(route.message(.Notice("Late frame")))
+        assert !d.shows("Late frame")
+    }
+}

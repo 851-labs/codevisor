@@ -3,6 +3,7 @@ Package {
     name: "client.contents"
     caps: []
     deps: [
+        Dep { name: "client.desktop", allow_ffi: true }
         Dep { name: "client.find", allow_ffi: true }
         Dep { name: "client.links" }
         Dep { name: "client.models" }

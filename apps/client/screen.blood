@@ -4,28 +4,63 @@ namespace client
 priv const SCREEN_SLOT: u32 = 41
 priv const CURSOR_SLOT: u32 = 42
 
+/// Both image slots belong to a single pane. Drain the previous worker through
+/// its terminal event before handing either texture or the control lease on.
+enum ScreenSession {
+    Idle
+    Attached(window.Screen, desktop.Transport)
+    Closing(desktop.Transport)
+    Ended(window.Screen)
+}
+
+priv fn finished(event: desktops.Event) -> bool {
+    event is .Connection(.Off) | .Connection(.Failed(_))
+}
+priv fn events_for(target: desktop.Transport) -> Vec<desktops.Event> needs {
+    desktops.Desktops, mac_viewer.MacViewer
+} {
+    if target is .Native(_) { mac_viewer.MacViewer.take_events() } else { desktops.Desktops.take_events() }
+}
+
 fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn) needs {
     desktops.Desktops, mac_viewer.MacViewer, ui.WindowHost
 } {
-    if !(a.window.desktop is .Some(.Viewing(_))) { return }
-    let .Some(.Viewing(s)) = move std.mem.take(mut a.window.desktop) else { return }
-    let submitted = s.needs_receipt() && t.rebuilt
-    let target = s.transport.clone()
+    let current = a.window.screen()
+    if a.screen is .Attached(old, target) && current != .Some(old.clone()) {
+        let detach = old.detach()
+        if target is .Native(_) { mac_viewer.MacViewer.send(.Close) } else { desktops.Desktops.send(.Close) }
+        a.screen = .Closing(target.clone())
+        if move detach is .Some(m) { a.send(mut w, move m) }
+    }
+    if a.screen is .Ended(old) && current != .Some(old.clone()) {
+        let detach = old.detach()
+        a.screen = .Idle
+        if move detach is .Some(m) { a.send(mut w, move m) }
+    }
+    if a.screen is .Closing(target) {
+        if target is .Native(_) { let _ = mac_viewer.MacViewer.take_updates() }
+        if !events_for(target).any({ e => finished(e) }) { return }
+        a.screen = .Idle
+    }
+    let .Some(route) = move current else { return }
+    let batch = a.window.desktop_batch(route) ?? return
+    let desktop.Batch { transport: target, receipt, requests, controls } = move batch
+    if route is .Pane(_, _, _) && requests.any({ r => r is .Open(_) }) {
+        a.screen = .Attached(route.clone(), target.clone())
+    }
     if target is .Native(_) {
-        for request in move s.controls.take_requests() {
+        for request in move controls {
             match move request {
                 .Choose(display) => mac_viewer.MacViewer.choose(display)
                 .Sound(volume) => mac_viewer.MacViewer.sound(volume)
             }
         }
     }
-    let requests = s.take_requests()
-    a.window.desktop = .Some(.Viewing(move s))
-    if submitted { a.send(mut w, .Desktop(.Submitted(ui.WindowHost.now_ns()))) }
+    if receipt && t.rebuilt { a.send(mut w, route.message(.Submitted(ui.WindowHost.now_ns()))) }
     for request in move requests {
         let job = if request is .SendClipboard {
             let .Some(text) = sh.clipboard_read() else {
-                a.send(mut w, .Desktop(.Notice("There’s no text to send.")))
+                a.send(mut w, route.message(.Notice("There’s no text to send.")))
                 continue
             }
             desktops.Request.Clipboard(move text)
@@ -37,11 +72,11 @@ fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>,
     }
     if target is .Native(_) {
         for update in move mac_viewer.MacViewer.take_updates() {
-            a.send(mut w, .Desktop(.Mac(.Update(move update))))
+            a.send(mut w, route.message(.Mac(.Update(move update))))
         }
     }
-    let events = if target is .Native(_) { mac_viewer.MacViewer.take_events() } else { desktops.Desktops.take_events() }
-    for event in move events {
+    for event in move events_for(target) {
+        if route is .Pane(_, _, _) && finished(event) { a.screen = .Ended(route.clone()) }
         let msg: desktop.Msg = match move event {
             .Connection(state) => .Connection(move state)
             .Picture { frame, number } => {
@@ -62,6 +97,6 @@ fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>,
             .Clipboard(text) => .Clipboard(move text)
             .Notice(text) => .Notice(move text)
         }
-        a.send(mut w, .Desktop(move msg))
+        a.send(mut w, route.message(move msg))
     }
 }

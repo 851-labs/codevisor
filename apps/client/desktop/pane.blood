@@ -1,0 +1,60 @@
+namespace client.desktop
+
+/// Restoring a workspace never starts screen capture or asks for control.
+pub enum Pane {
+    Choose(Option<str>)
+    Requested(Transport)
+    Viewing(State)
+}
+pub enum PaneMsg {
+    Linux, Mac, Start(client.workspaces.MachineId), Detach, Viewer(Msg)
+}
+
+pub fn Pane.on(mut s: Pane, move m: PaneMsg, mut c: ui.Cmds<PaneMsg>) {
+    match move m {
+        .Linux => if s is .Choose(_) { s = .Requested(.Vnc) }
+        .Mac => if s is .Choose(display) { s = .Requested(.Native(display.clone() ?? "")) }
+        .Start(machine) => if s is .Requested(target) { s = .Viewing(State.open(machine.clone(), target.clone())) }
+        .Detach | .Viewer(.Stop) => if s is .Viewing(part) {
+            let display: Option<str> = if part.transport is .Native(id) && !id.is_empty() { .Some(id.clone()) }
+                else { .None }
+            s = .Choose(move display)
+        }
+        .Viewer(msg) => if s is .Viewing(_) {
+            let .Viewing(part) = move std.mem.replace(mut s, .Choose(.None)) else { return }
+            c.scope({ (move msg: Msg) -> PaneMsg => .Viewer(move msg) }) { mut c => part.on(msg.clone(), mut c) }
+            s = .Viewing(move part)
+        }
+    }
+}
+
+pub fn Pane.draw(s: Pane, size: ui.Size, p: kit.Palette, mut v: ui.View<PaneMsg>) {
+    if s is .Viewing(part) {
+        v.scope("viewer", { (move m: Msg) -> PaneMsg => .Viewer(move m) }) { mut v =>
+            part.draw(size, p, mut v)
+        }
+        return
+    }
+    v.col("choice", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_M }) { mut v =>
+        v.describe_name("Desktop")
+        if s is .Requested(_) { kit.spinner(mut v, "opening", "Opening desktop", 16.0, p); return }
+        let label = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
+        v.text("title", "View the desktop on this machine.", label)
+        kit.button(mut v, "linux", "Open Linux Desktop", kit.Button {}, p, .Linux)
+        kit.button(mut v, "mac", "View Mac Display", kit.Button {}, p, .Mac)
+    }
+}
+
+/// Keep image uploads in the window, outside the pane's update and draw passes.
+pub struct Batch {
+    pub transport: Transport
+    pub receipt: bool
+    pub requests: Vec<client.desktops.Request>
+    pub controls: Vec<client.mac_viewer.controls.Request>
+}
+pub fn State.batch(mut s: State) -> Batch {
+    Batch {
+        transport: s.transport.clone(), receipt: s.needs_receipt()
+        requests: s.take_requests(), controls: s.controls.take_requests()
+    }
+}
