@@ -201,6 +201,7 @@ export const makeVercelProvider = (client: VercelClient): SandboxProvider => ({
 })
 
 const vercelPausing = (client: VercelClient): SandboxPausing => ({
+  processes: "stopped",
   pause: async (name) => {
     await client.stop(name)
     return { providerMachineId: name }

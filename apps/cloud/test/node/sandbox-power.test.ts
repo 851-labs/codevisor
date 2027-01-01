@@ -10,6 +10,9 @@ const stoppedUnlessRunning = (
   status: Awaited<ReturnType<FakeSandboxWorld["provider"]["status"]>>
 ) => (status.state === "running" ? status : { state: "stopped" })
 
+const drainCalls = (world: FakeSandboxWorld) => () =>
+  world.calls.filter(({ path }) => path === "/v1/restart/drain").map(({ method }) => method)
+
 describe("cloud sandbox power management", { timeout: 30_000 }, () => {
   it("destroys a sandbox whose profile was deleted", async () => {
     const world = await fakeSandboxWorld()
@@ -67,6 +70,61 @@ describe("cloud sandbox power management", { timeout: 30_000 }, () => {
     const paused = await world.deps.records.existing(sandbox.id)
     expect(paused.power).toBe("paused")
     expect([...world.provider.snapshots]).toEqual([paused.pausedSnapshot])
+  })
+
+  it("pauses the chats before a provider stops their processes, and not otherwise", async () => {
+    const stopping = await fakeSandboxWorld("snapshot")
+    const sandbox = await readySandbox(stopping)
+    const calls = drainCalls(stopping)
+    const { pause } = stopping.provider.pausing!
+    let callsAtPause: ReadonlyArray<string> = []
+    Object.assign(stopping.provider.pausing!, {
+      pause: (id: string) => {
+        callsAtPause = calls()
+        return pause(id)
+      }
+    })
+    await stopping.manager.stop(sandbox.id)
+    await stopping.settled()
+    expect(callsAtPause).toEqual(["POST", "GET"])
+    expect(calls()).toEqual(callsAtPause)
+
+    const freezing = await fakeSandboxWorld("in-place")
+    await freezing.manager.stop((await readySandbox(freezing)).id)
+    await freezing.settled()
+    expect(drainCalls(freezing)()).toEqual([])
+  })
+
+  it("deletes a stopped sandbox whose snapshot is missing", async () => {
+    const world = await fakeSandboxWorld("snapshot")
+    const sandbox = await readySandbox(world)
+    const status = world.provider.status
+    Object.assign(world.provider, {
+      status: async (id: string) => stoppedUnlessRunning(await status(id))
+    })
+    await world.manager.stop(sandbox.id)
+    await world.settled()
+    const { pausedSnapshot: _lost, ...broken } = await world.deps.records.existing(sandbox.id)
+    await world.deps.records.put(broken)
+
+    await world.manager.destroy(sandbox.id)
+    await world.settled()
+
+    expect(await world.deps.records.existing(sandbox.id)).toMatchObject({ state: "archived" })
+  })
+
+  it("lets the chats continue when the provider refuses to pause", async () => {
+    const world = await fakeSandboxWorld("snapshot")
+    const sandbox = await readySandbox(world)
+    Object.assign(world.provider.pausing!, {
+      pause: () => Promise.reject(new Error("no room for a snapshot"))
+    })
+
+    await world.manager.stop(sandbox.id)
+    await world.settled()
+
+    expect(drainCalls(world)()).toEqual(["POST", "GET", "DELETE"])
+    expect((await world.deps.records.existing(sandbox.id)).power).toBeUndefined()
   })
 
   it("retires a previous Runpod stop once and ignores a saved 30-minute timeout", async () => {

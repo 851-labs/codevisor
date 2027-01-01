@@ -175,6 +175,7 @@ const providerFor = (client: InstaboxClient): SandboxProvider => ({
       listedMachine(box.sandboxId, box.metadata)
     ),
   pausing: {
+    processes: "kept",
     pause: async (id) => {
       const box = await existing(client, id)
       if (stateFor(box) !== "stopped") await client.pause(id, box.template.id === "macos")

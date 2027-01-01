@@ -20,10 +20,13 @@ import {
 } from "./manager-deps.js"
 import { dropOriginal, settleMove } from "./move.js"
 import type { StoredSandbox } from "./records.js"
-import { sandboxReach } from "./sandbox-reach.js"
+import { field, sandboxReach, type SandboxReach } from "./sandbox-reach.js"
 
 const ONLINE_TIMEOUT_MS = 3 * 60 * 1000
 const ONLINE_POLL_MS = 2000
+const DRAIN_PATH = "/v1/restart/drain"
+const DRAIN_TIMEOUT_MS = 30 * 1000
+const DRAIN_POLL_MS = 250
 
 export const stopSandbox = async (
   deps: ManagerDeps,
@@ -32,7 +35,9 @@ export const stopSandbox = async (
 ): Promise<Sandbox> => {
   const providerMachineId = runningId(sandbox)
   const { provider } = await connectFor(deps, sandbox)
-  const stopped = await sandboxLifecycle(provider).stop(providerMachineId)
+  const stopped = await stopBetweenTurns(deps, provider, sandbox, () =>
+    sandboxLifecycle(provider).stop(providerMachineId)
+  )
   const { expiresAt: _expired, ...rest } = sandbox
   const paused: Sandbox = {
     ...rest,
@@ -43,6 +48,36 @@ export const stopSandbox = async (
   await deps.records.put(paused)
   await deps.log(sandbox.id, [`Paused ${sandbox.name}`])
   return paused
+}
+
+const stopBetweenTurns = async <Stopped>(
+  deps: ManagerDeps,
+  provider: SandboxProvider,
+  sandbox: StoredSandbox,
+  stop: () => Promise<Stopped>
+): Promise<Stopped> => {
+  if (sandbox.runner || provider.pausing?.processes !== "stopped") return stop()
+  const reach = sandboxReach(provider, sandbox)
+  await pauseChats(deps, reach).catch((cause: unknown) =>
+    deps.log(sandbox.id, [`Pausing the chats of ${sandbox.name} failed: ${messageOf(cause)}`])
+  )
+  try {
+    return await stop()
+  } catch (cause) {
+    await reach.request("DELETE", DRAIN_PATH).catch(() => undefined)
+    throw cause
+  }
+}
+
+const pauseChats = async (deps: ManagerDeps, reach: SandboxReach): Promise<void> => {
+  const { clock } = deps.services.runtime
+  const deadline = clock.now() + DRAIN_TIMEOUT_MS
+  let drain = await reach.request("POST", DRAIN_PATH)
+  while (field(drain, "state") === "draining") {
+    if (clock.now() >= deadline) throw new Error("its chats didn't pause in time")
+    await clock.sleep(DRAIN_POLL_MS)
+    drain = await reach.request("GET", DRAIN_PATH)
+  }
 }
 
 export const startSandbox = async (
@@ -134,7 +169,8 @@ export const startForCleanup = async (
   const { provider } = await connectFor(deps, sandbox)
   const { state } = await provider.status(id)
   const canComeBack = sandbox.pausedSnapshot !== undefined || sandbox.move !== undefined
-  if (state === "gone" && !canComeBack) return undefined
+  const needsSnapshot = provider.pausing?.discard !== undefined
+  if (!canComeBack && (state === "gone" || (state === "stopped" && needsSnapshot))) return undefined
   if (state === "starting") throw new Error(`${sandbox.name} is still starting`)
   if (state !== "running") return startSandbox(deps, { ...sandbox, power: "paused" }, "cleanup")
 

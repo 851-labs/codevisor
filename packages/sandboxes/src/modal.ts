@@ -138,6 +138,7 @@ export const makeModalProvider = (
 })
 
 const modalPausing = (client: ModalClient, now: () => number): SandboxPausing => ({
+  processes: "stopped",
   pause: async (sandboxId) => {
     const snapshot = await client.snapshot(sandboxId)
     await client.terminate(sandboxId)
