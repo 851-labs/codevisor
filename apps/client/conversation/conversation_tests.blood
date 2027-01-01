@@ -349,6 +349,9 @@ test "pasted files block Return until the current machine has them and can be se
     provide { client.samples.Chats, client.samples.Uploads } {
         let d = open_chat("chart-token-spend-per-model-chat")
         d.click("Message")
+        let origin = client.workspaces.MachineId { text: "first" }
+        let .Some(connect) = d.page.state.ask_upload(origin) else { assert false; return }
+        d.send_msg(connect)
         let item = ui.Parcel { source: "file:example.txt", name: "example.txt", kind: .Text }
         d.send_msg(.Composer(.Edit(ui.AreaMsg { act: .Items { items: [item] } })))
         d.key(.Enter)
@@ -360,6 +363,8 @@ test "pasted files block Return until the current machine has them and can be se
         assert d.page.state.ask_upload(first) is .None
         let .Some(second_msg) = d.page.state.ask_upload(second) else { assert false; return }
         d.send_msg(second_msg)
+        let .Some(send) = d.page.state.ask_upload(second) else { assert false; return }
+        d.send_msg(send)
         let events = client.uploads.Uploads.take_events()
         assert events.len() == 2 && !d.page.state.accepts_upload(events[0])
         d.send_msg(.Composer(.Uploaded(events[0].clone())))
@@ -400,9 +405,12 @@ test "upload failure blocks text submission, removal ignores the late retry and 
         let d = open_chat("chart-token-spend-per-model-chat")
         d.click("Message")
         d.type_text("words")
+        let origin = client.workspaces.MachineId { text: "first" }
+        let .Some(connect) = d.page.state.ask_upload(origin) else { assert false; return }
+        d.send_msg(connect)
         let item = ui.Parcel { source: "file:example.txt", name: "example.txt", kind: .Text }
         d.send_msg(.Composer(.File(.Dropped([item]))))
-        let machine = client.workspaces.MachineId { text: "test" }
+        let machine = origin.clone()
         let .Some(m) = d.page.state.ask_upload(machine) else { assert false; return }
         d.send_msg(m)
         let e = client.uploads.Uploads.take_events()[0].clone()
