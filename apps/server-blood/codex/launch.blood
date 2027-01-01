@@ -60,11 +60,13 @@ priv fn with_gateway_token(move env: server.environment.Environment, gateway: Op
 pub fn dialect() -> server.harness.Dialect {
     server.harness.Dialect {
         speech: .Codex,
-        exit_message: "codex app-server exited",
         closed_message: "codex client closed",
-        gone_message: .Some("codex app-server connection is closed"),
         error_label: "codex error",
-        harmless: [LOCAL_CONFIG_NOTICE, "^\\d+\\. .*[\\\\/]\\.codex$", "^To load project-local config"],
+        ending: .Filtered {
+            fallback: "codex app-server exited",
+            gone: "codex app-server connection is closed",
+            harmless: [LOCAL_CONFIG_NOTICE, "^\\d+\\. .*[\\\\/]\\.codex$", "^To load project-local config"],
+        },
     }
 }
 

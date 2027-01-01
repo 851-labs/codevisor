@@ -20,7 +20,6 @@ minus apps/server-blood/vnc/hands.blood FOREVER
 minus apps/server-blood/webp/prefix_codes.blood LEAF
 minus apps/server-blood/webpages/icon_choice.blood largest_side
 minus apps/server-blood/wire/poll.blood wait_for_sockets
-opposites apps/server-blood/harness/client.blood Dialect
 opposites apps/server-blood/oauth/web.blood Trouble
 opposites apps/server-blood/sessions/agents.blood Start
 opposites apps/server-blood/sqlite/sqlite.blood OpenOptions

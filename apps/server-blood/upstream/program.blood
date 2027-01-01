@@ -19,7 +19,7 @@ fn Program.release(move program: Program) {
 
 fn start_program(app: server.app.App, hub: Hub, command: Command, id: str, serial: u64) -> Program needs { server.app.AppHost } fails { Problem } {
     let launch = server.processes.Launch { program: command.program.clone(), args: command.args.clone(), folder: command.folder.clone(), env: .Some(command.env.clone()), input: .Pipe }
-    let dialect = server.harness.Dialect { speech: .TaggedRpc { first: FIRST_ID }, exit_message: "Connection closed", closed_message: "Connection closed" }
+    let dialect = server.harness.Dialect { speech: .TaggedRpc { first: FIRST_ID }, ending: .Plain { fallback: "Connection closed" }, closed_message: "Connection closed" }
     let (client, incoming) = server.harness.connect_with(app.trees, app.crew, launch, dialect) catch { failure => fail start_problem(failure.message) }
     let program = Program { client: move client }
     let drain = Drain { app: app.share(), program: program.share(), hub: hub.share(), incoming: move incoming, id: id.clone(), serial }

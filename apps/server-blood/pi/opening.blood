@@ -95,7 +95,7 @@ priv fn start(
 }
 
 priv fn dialect() -> server.harness.Dialect {
-    server.harness.Dialect { speech: .PiCommands, exit_message: "pi exited", closed_message: "Pi was closed." }
+    server.harness.Dialect { speech: .PiCommands, ending: .Plain { fallback: "pi exited" }, closed_message: "Pi was closed." }
 }
 
 priv fn Session.prepare(session: Session) fails { server.harness.Failure } {
