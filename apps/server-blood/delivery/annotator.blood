@@ -60,24 +60,28 @@ priv fn Chat.take_execution(mut chat: Chat, event: server.values.Value, payload:
 priv fn Chat.take_skill(mut chat: Chat, event: server.values.Value, payload: server.values.Value) -> Vec<server.values.Value> {
     let .Some(at) = chat.running_host() else { return [] }
     let .Some(skill) = payload.object_of("skill") else { return [] }
-    chat.calls[at].skill = .Some(skill.to_owned())
+    chat.calls[at].phase.note_skill(skill)
     [chat.calls[at].annotation(event)]
 }
 
 priv fn Chat.take_call(mut chat: Chat, event: server.values.Value, payload: server.values.Value, id: str, now: f64) -> Vec<server.values.Value> {
     let .Some(at) = chat.tracked(id, payload.owned("title")) else { return [event.clone()] }
-    if chat.calls[at].is_host { return chat.take_host_call(event, payload, at, now) }
     chat.calls[at].note_title(payload)
     let published = event.clone()
-    if payload.object_of("_meta") is .Some(_) && chat.calls[at].execution is .Some(_) { published.put("payload", payload.clone().with("_meta", chat.calls[at].annotated())) }
-
-    let .Some(digest) = arguments_digest(payload) else { return [published] }
-    if chat.calls[at].digest is .Some(known) {
-        if known == digest { return [published] }
-        chat.digests.retain({ entry => entry.digest != known })
+    if chat.calls[at].phase.publishes(payload) { published.put("payload", payload.clone().with("_meta", chat.calls[at].annotated())) }
+    let routing = chat.calls[at].phase.advance(payload)
+    match routing {
+        .Ignore => [published],
+        .Adopt => chat.adopt(at, event, move published, now),
+        .Index { digest, previous } => {
+            if previous is .Some(known) { chat.digests.retain({ entry => entry.call != id || entry.digest != known }) }
+            chat.remember(digest, id)
+            chat.claim(at, digest, event, move published, now)
+        },
     }
-    chat.calls[at].digest = .Some(digest.clone())
-    chat.remember(digest, id)
+}
+
+priv fn Chat.claim(mut chat: Chat, at: u64, digest: str, event: server.values.Value, move published: server.values.Value, now: f64) -> Vec<server.values.Value> {
     chat.drop_stale(now)
     let .Some(waiting) = chat.waiting.find_index({ known => known.digest == digest }) else { return [published] }
     let execution = chat.waiting[waiting].execution.clone()
@@ -85,17 +89,7 @@ priv fn Chat.take_call(mut chat: Chat, event: server.values.Value, payload: serv
     [published, chat.annotation(at, event, execution)]
 }
 
-priv fn Chat.take_host_call(mut chat: Chat, event: server.values.Value, payload: server.values.Value, at: u64, now: f64) -> Vec<server.values.Value> {
-    chat.calls[at].note_title(payload)
-    let published = event.clone()
-    if chat.calls[at].execution is .Some(_) || chat.calls[at].skill is .Some(_) { published.put("payload", payload.clone().with("_meta", chat.calls[at].annotated())) }
-    if payload.is_text("status", "completed") || payload.is_text("status", "failed") {
-        chat.calls[at].is_running = false
-        return [published]
-    }
-    if payload.record("rawInput").text_of("code") is .None || chat.calls[at].is_running { return [published] }
-
-    chat.calls[at].is_running = true
+priv fn Chat.adopt(mut chat: Chat, at: u64, event: server.values.Value, move published: server.values.Value, now: f64) -> Vec<server.values.Value> {
     chat.drop_stale(now)
     if chat.waiting.len() == 0 { return [published] }
     let latest = chat.waiting[chat.waiting.len() - 1].execution.clone()
@@ -107,8 +101,8 @@ priv fn Chat.take_host_call(mut chat: Chat, event: server.values.Value, payload:
 priv fn Chat.tracked(mut chat: Chat, id: str, title: Option<str>) -> Option<u64> {
     if chat.calls.find_index({ call => call.id == id }) is .Some(at) { return .Some(at) }
     let name = title?
-    if !is_host_title(name) && !is_execute_title(name) { return .None }
-    chat.calls.push(TrackedCall { id: id.clone(), is_host: is_host_title(name) })
+    let phase: CallPhase = if is_host_title(name) { .Waiting } else if is_execute_title(name) { .Arguments } else { return .None }
+    chat.calls.push(TrackedCall { id: id.clone(), phase })
     if chat.calls.len() > MOST_CALLS {
         let oldest = chat.calls[0].id.clone()
         let _ = try chat.calls.remove(0)
@@ -118,7 +112,7 @@ priv fn Chat.tracked(mut chat: Chat, id: str, title: Option<str>) -> Option<u64>
 }
 
 priv fn Chat.annotation(mut chat: Chat, at: u64, event: server.values.Value, execution: server.values.Value) -> server.values.Value {
-    chat.calls[at].execution = .Some(execution.clone())
+    chat.calls[at].phase.note_execution(execution)
     chat.calls[at].annotation(event)
 }
 
@@ -137,7 +131,7 @@ priv fn Chat.running_host(chat: Chat) -> Option<u64> {
     let at = chat.calls.len()
     while at > 0 {
         at -= 1
-        if chat.calls[at].is_running { return .Some(at) }
+        if chat.calls[at].phase is .Running { .. } { return .Some(at) }
     }
     .None
 }
