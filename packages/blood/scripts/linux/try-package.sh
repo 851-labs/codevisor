@@ -32,6 +32,13 @@ app=/usr/lib/codevisor/app/bin/codevisor-app
 for binary in codevisor-app libscreen_channel.so codevisor-server codevisor-terminal-proxy node ffmpeg; do
     test -s "/usr/lib/codevisor/app/bin/$binary"
 done
+# Without either of these the app never updates itself, and says nothing about it.
+test -x /usr/lib/codevisor/app/libexec/codevisor-update || { echo "try-package: the package has no updater" >&2; exit 1; }
+key=$(grep -A1 '<key>SUPublicEDKey</key>' "$repo/apps/macos/Info.plist" | sed -n 's|.*<string>\(.*\)</string>.*|\1|p')
+if [ -z "$key" ] || ! grep -qF "\"updateKey\":\"$key\"" /usr/lib/codevisor/app/BUILD.json; then
+    echo "try-package: BUILD.json doesn't have the key of the update feed" >&2
+    exit 1
+fi
 # Scripts and programs without libraries have none to miss.
 find /usr/lib/codevisor -type f \( -perm -100 -o -name '*.so' -o -name '*.node' \) | while read -r binary; do
     if ldd "$binary" 2>/dev/null | grep "not found"; then echo "try-package: $binary misses that" >&2; exit 1; fi
