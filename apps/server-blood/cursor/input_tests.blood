@@ -1,0 +1,25 @@
+namespace server.cursor
+
+test "a retry suppresses user echoes until the first response" {
+    let input: Input = .Open
+    input.on(.Prompt)
+    assert input is .Echo { .. }
+    input.on(.Receive)
+    assert input is .Open
+    input.on(.Hold { held: HeldText { update: server.values.object(), text: "Error: RetriableError: busy" } })
+    assert input is .Error { .. }
+    input.on(.Clear)
+    input.on(.Prompt)
+    assert input is .Echo { previous: .None }
+}
+
+test "text arriving between attempts survives echo suppression" {
+    let input: Input = .Open
+    input.on(.Hold { held: HeldText { update: server.values.object(), text: "Err" } })
+    assert input is .Prefix { .. }
+    input.on(.Prompt)
+    input.on(.Receive)
+    assert input is .Prefix { .. }
+    let .Some(held) = input.held() else { assert false; return }
+    assert held.text == "Err"
+}
