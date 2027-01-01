@@ -8,6 +8,14 @@ const toolingInputs = [
   "scripts/check-plan.mjs"
 ]
 const javascriptInputs = [".node-version", "tsconfig.base.json", "tsconfig.json", "turbo.json"]
+const lintInputs = [
+  ...["js", "mjs", "cjs", "jsx", "ts", "tsx"].map((extension) => `**/*.${extension}`),
+  ".oxlintrc.json",
+  "scripts/lint/**",
+  "**/tsconfig*.json",
+  "**/package.json",
+  "bun.lock"
+]
 const nativeInputs = [
   "packages/net/**",
   "scripts/net-build.lock.json",
@@ -159,7 +167,7 @@ const pathSteps = [
 
 const prePushSteps = [
   changedFilesStep("format:check"),
-  changedFilesStep("lint"),
+  pathStep("lint", "javascript", lintInputs),
   changedComments,
   alwaysStep("ratchet:check"),
   changedBoundaries,

@@ -66,7 +66,7 @@ test("pre-push targets the changed files and leaves unrelated Swift checks to th
   const paths = ["./scripts/check.mjs", "./apps/server/src/server.ts"]
   assert.deepEqual(planned(files, { prePush: true }), {
     "format:check": paths,
-    lint: paths,
+    lint: [],
     "comments:check": files,
     boundaries: ["--filter=@codevisor/server"]
   })
@@ -80,6 +80,17 @@ test("pre-push looks at everything when what decides the answer has changed", ()
   assert.equal(boundariesOf("docs/plans/example.md"), undefined)
   const checker = planned(["scripts/check-comments.mjs"], { prePush: true })
   assert.deepEqual(checker["comments:check"], [])
+})
+
+const prePushLint = (file) => planned([file], { prePush: true }).lint
+
+test("pre-push lints everything when JavaScript changed, because one file's types decide what is right in another", () => {
+  for (const file of ["packages/blood/scripts/ci.mjs", "packages/db/src/db.ts", "bun.lock"]) {
+    assert.deepEqual(prePushLint(file), [], file)
+  }
+  for (const file of ["apps/client/main.blood", "docs/plans/example.md"]) {
+    assert.equal(prePushLint(file), undefined, file)
+  }
 })
 
 test("JavaScript changes run turbo for the changed packages and their dependents", () => {
