@@ -49,7 +49,11 @@ pub enum ShortcutRow {
     Harness(client.harnesses.settings.Msg)
     Updates(UpdateAction)
 }
-@derive(Copy, Eq) pub enum Question { DeleteAppData, ResetAllKeys }
+@derive(Copy, Eq) pub enum Question {
+    DeleteAppData, ResetAllKeys
+    /// Whether it begins. Notifications stop with it, which nobody would expect.
+    MenuBarMode(bool)
+}
 /// For the window.
 @derive(Eq) pub enum Out {
     Account(client.account.Act), Machines(client.machines.Act)
@@ -286,15 +290,24 @@ priv fn chosen(setting: client.preferences.Setting, given: client.settings.rows.
 }
 
 priv fn Question.ask(q: Question, mut cmds: ui.Cmds<Msg>) {
-    let computer = client.settings.rows.this_computer()
-    let (title, text, button) = match q {
+    let system = client.device.this_system()
+    let (computer, place) = (system.computer(), system.icon_place() ?? "menu bar")
+    let (title, text, button): (str, str, str) = match q {
         .DeleteAppData => (
-            "Delete Codevisor’s data on $computer?",
-            "This can’t be undone. Codevisor starts again signed out, with the settings it had at first. Projects and chats stay, and so does everything on your other machines.",
+            "Delete Codevisor's app data on $computer?",
+            "This can't be undone. Codevisor will restart signed out, with default settings.",
             "Delete and Restart"
         )
         .ResetAllKeys => (
             "Give all commands their usual shortcuts?", "The shortcuts that you chose are forgotten.", "Reset All"
+        )
+        .MenuBarMode(true) => (
+            "Turn on $place mode?",
+            "Codevisor stays in the $place and stops sending notifications on $computer. Your chats keep running.",
+            "Turn On"
+        )
+        .MenuBarMode(false) => (
+            "Turn off $place mode?", "Codevisor becomes a regular app again. Your chats keep running.", "Turn Off"
         )
     }
     let alert = ui.Alert.new<Msg>(title, text)
@@ -305,6 +318,7 @@ priv fn Question.ask(q: Question, mut cmds: ui.Cmds<Msg>) {
 priv fn Question.confirmed(q: Question) -> Vec<Out> {
     match q {
         .DeleteAppData => [.Begin(.DeleteAppData)]
+        .MenuBarMode(on) => [.Choose(.MenuBarMode, .On(on))]
         .ResetAllKeys => [.ResetKeys(.None)]
     }
 }

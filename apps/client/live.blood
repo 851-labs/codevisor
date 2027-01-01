@@ -195,6 +195,7 @@ fn Workers.run_while(
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
 } {
     let servers = folders.servers()
+    let version = installed.version()
     let viewer_count = servers.len()
     scope {
         let hosting = std.os.target_os() == MAC_OS && mac_host.start(folders.server_data)
@@ -209,7 +210,7 @@ fn Workers.run_while(
         defer std.tasks.Task.cancel(move searching)
         let browsing = fork { links.live.run(k.browser_end) }
         defer std.tasks.Task.cancel(move browsing)
-        let listening = fork { sounds.run(k.audio_end, folders.profile) }
+        let listening = fork { sounds.run(k.audio_end, folders.profile, version) }
         let replay = fork {
             if testing is .Some(t) { send_pending(k.reports_end, folders.profile, t) }
         }

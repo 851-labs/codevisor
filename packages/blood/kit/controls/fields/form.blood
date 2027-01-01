@@ -102,6 +102,8 @@ pub struct FormRow {
     pub is_first: bool = false
     /// The title is level with the first of several controls at the end, which are under each other.
     pub is_top_aligned: bool = false
+    /// It has no words: what is otherwise at the end has the whole width.
+    pub is_led_by_control: bool = false
     /// The width of the group.
     pub w: f32
 }
@@ -151,6 +153,18 @@ pub fn form_row<Msg>(
     if !r.detail.is_empty() { beside = std.f32.floor(beside) }
     let align: ui.Align = if r.is_top_aligned { .Start } else { .Center }
     let line = v.open_row("line", ui.Box { h: .Hug, min_h: least, gap: SPACE_M, align, style: pad })
+    if !r.is_led_by_control { draw_row_words(r, above, below, p, mut v) }
+    let room = if r.is_led_by_control { ui.Box { w: .Fill } } else {
+        ui.Box { w: .Hug, max_w: max_form_control_width(r.w) }
+    }
+    let inset = v.style(ui.Style { pad: ui.Insets.xy(0.0, beside) })
+    let end = v.open_col("trailing", ui.Box { h: .Hug, style: inset, ..room })
+    trailing(mut v)
+    v.end(move end)
+    v.end(move line)
+    v.end(move g)
+}
+priv fn draw_row_words<Msg>(r: FormRow, above: f32, below: f32, p: Palette, mut v: ui.View<Msg>) {
     draw_lead(r.lead, p, mut v)
     let title_font = match r.lead {
         .None | .Symbol(_) => p.font(.Body), .Tile(_) => p.font_with_face(.Body, ui.FACE_MEDIUM)
@@ -173,16 +187,6 @@ pub fn form_row<Msg>(
         }
     }
     v.end(move words)
-    let end = v.open_col(
-        "trailing"
-        ui.Box { w: .Hug, h: .Hug, max_w: max_form_control_width(r.w), style: v.style(
-            ui.Style { pad: ui.Insets.xy(0.0, beside) }
-        ) }
-    )
-    trailing(mut v)
-    v.end(move end)
-    v.end(move line)
-    v.end(move g)
 }
 
 priv fn draw_lead<Msg>(lead: FormLead, p: Palette, mut v: ui.View<Msg>) {

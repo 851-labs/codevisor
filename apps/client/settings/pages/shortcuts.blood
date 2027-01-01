@@ -23,7 +23,6 @@ fn shortcuts(k: Known) -> client.settings.rows.Page<Msg> {
         sections.push(section(group.title, move rows))
     }
     if !sections.is_empty() {
-        sections[0].scope = .Some(.ThisComputer)
         // Else nobody would know why so many have two.
         if !(ui.key_style() is .Mac) {
             sections[0].note = "In a terminal the program gets Ctrl, so there commands have Shift as well."

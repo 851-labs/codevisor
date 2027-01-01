@@ -12,48 +12,44 @@ fn appearance(k: Known) -> client.settings.rows.Page<Msg> {
     }
     let look = row("look", "Look", move control)
         .about("Automatic follows your system.").found_by("theme dark light mode color night").in_state(k.save_state(.Appearance))
-    page_of([
-        section("", [move look]).counts_for(.ThisComputer)
-    ])
+    page_of([section("", [move look])])
 }
 
 fn developer(k: Known) -> client.settings.rows.Page<Msg> {
     let channels: Vec<client.settings.rows.Choice> = [
         client.settings.rows.Choice.new(client.preferences.STABLE, "Stable")
-            .about("Tested versions, each published when it is ready.")
+            .about("Tested releases, published when a version is ready.")
         client.settings.rows.Choice.new(client.preferences.ALPHA, "Alpha")
-            .about("The newest version, every 30 minutes. Some things may not work.")
+            .about("The newest build from main, every 30 minutes. Expect some instability.")
     ]
-    let channel = k.choice("update-channel", "Updates", move channels, .UpdateChannel)
-        .found_by("channel beta alpha stable release")
+    let channel = k.choice("update-channel", "Update channel", move channels, .UpdateChannel)
+        .found_by("updates beta alpha stable release")
     // A look that goes on is no reason, because it starts over for the new channel.
     if k.updates.overview.is_busy() { channel.state = .Off { reason: "Wait until the update is done." } }
-    let versions: Vec<client.settings.rows.Row<Msg>> = [
-        move channel,
-        .value("version", "Version", k.device.facts.version)
-    ]
+    let versions: Vec<client.settings.rows.Row<Msg>> = [move channel]
+    let version = k.device.facts.version
+    if !version.is_empty() { versions.push(.value("version", "Version", version)) }
+    // Only a Mac has Xcode.
+    let mac = if k.device.facts.system is .Mac { "this Mac" } else { "a Mac" }
     let experiments: Vec<client.settings.rows.Row<Msg>> = [
-        k.switch("connected-agents", "Connected agents", .ConnectedAgents).about(
-            "Adds a list to Account with the agents that you connected, and the MCP address for Claude, ChatGPT and other clients."
+        k.switch("connected-agents", "Connected Agents", .ConnectedAgents).about(
+            "Adds Connected Agents to Account settings, with the MCP URL to add Codevisor to Claude, ChatGPT or any MCP client and the agents you've connected."
         ),
-        k.switch("developer-mode", "Developer commands", .DeveloperMode).about(
-            "Adds tools such as the debug overlay to the command palette."
-        ).found_by("developer mode debug overlay fps"),
+        k.switch("developer-mode", "Developer Mode", .DeveloperMode).about(
+            "Adds a Developer section to the command palette with tools such as the debug overlay."
+        ).found_by("developer commands debug overlay fps"),
         k.switch("feed", "Feed", .Feed).about(
-            "Your agents and bots post short updates with pictures and films. You can answer, like and mention them."
+            "Adds a Feed where your agents and bots post short updates with screenshots and videos, and you can reply, like and @mention them."
         ),
-        k.switch("ios-distribution", "iOS distribution", .IosDistribution).about(
-            "Chats on a Mac can run the build scripts of their project and sign iPhone apps with Xcode. A download puts a private copy in Codevisor Cloud for 15 minutes. Needs a team of the Apple Developer Program."
+        k.switch("ios-distribution", "iOS Distribution", .IosDistribution).about(
+            "Let project chats run build scripts and sign iPhone apps using Xcode on $mac. Download uploads a private copy to Codevisor Cloud for 15 minutes. Requires an Apple Developer Program team."
         ).found_by("iphone xcode sign"),
-        k.switch("sentry-events", "Instant Sentry events", .SentryEvents).about(
-            "Another Sentry plugin, which hears of events at once where the Codevisor integration is installed. The usual one looks every 30 seconds."
-        ).found_by("sentry integration plugin"),
+        k.switch("sentry-events", "Sentry Integration Plugin", .SentryEvents).about(
+            "Shows the unreleased Sentry plugin that gets instant events from Sentry organizations that installed the Codevisor integration, in place of the Sentry plugin that checks Sentry every 30 seconds."
+        ).found_by("sentry instant events"),
         k.switch("voice", "Voice", .Voice).about(
-            "Talk with your bots. Adds a page to the settings and a button to their chats. Needs an OpenAI API key of your own."
+            "Adds a Voice section to Settings and a call button to bot chats, so you can talk to a bot out loud. Needs your own OpenAI API key."
         ).found_by("call speech microphone")
     ]
-    page_of([
-        section("Version", move versions).counts_for(.ThisComputer)
-        section("Experiments", move experiments).counts_for(.Account)
-    ])
+    page_of([section("App Version", move versions), section("Experimental Features", move experiments)])
 }

@@ -120,6 +120,12 @@ pub fn App.find() -> Option<App> needs { Computer, std.sys.Env } {
     .Some(App { build, places: Places.of(home), home: move home })
 }
 
+/// As people say it, such as “0.1.108”, or nothing for a program that a developer runs.
+pub fn version() -> str needs { Computer } {
+    if Computer.build() is .None { return "" }
+    Computer.info(if std.os.target_os() == MAC_OS { "CFBundleShortVersionString" } else { "version" })
+}
+
 /// Where its server keeps everything.
 pub fn App.data(a: App) -> str { a.places.data.clone() }
 pub fn App.cache(a: App) -> str { a.places.cache.clone() }

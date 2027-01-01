@@ -64,7 +64,6 @@ pub fn Section.new<M>(title: str, move rows: Vec<Row<M>>) -> Section<M> { Sectio
 /// Short lists use a native menu. Long lists can put a search field above the choices.
 @derive(Eq) pub enum Picker { PopUp, Segments, Search(str) }
 pub enum EditorLayout { Below, Document(f32), Inline(u64) }
-/// One setting, or one thing of a list.
 pub struct CatalogTile<M> {
     pub image: Option<str> = .None
     pub website: Option<M> = .None
@@ -72,6 +71,8 @@ pub struct CatalogTile<M> {
     pub light_theme: M
     pub dark_theme: M
 }
+/// One setting, or one thing of a list.
+// Independent: what its name does, where its buttons stand, and what else is at its end.
 pub struct Row<M> {
     pub tile: Option<CatalogTile<M>> = .None
     /// What a link names it by, and what stays when its title changes. No other row of the page has it.
@@ -90,6 +91,8 @@ pub struct Row<M> {
     /// The label may open details independently of controls on the right.
     pub title_action: Option<Button<M>> = .None
     pub indent: f32 = 0.0
+    /// Its buttons are at the front and say all, so its title is only for the search. What came of them is at the end.
+    pub is_led_by_control: bool = false
     pub accessory: Option<Button<M>> = .None
     pub submit: SubmitPlacement = .Beside
     pub state: RowState<M> = .Ready
