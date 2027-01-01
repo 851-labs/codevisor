@@ -1,0 +1,29 @@
+namespace server.managed
+
+fn windows_place(folder: str, target: str, data: str) -> Option<Place> needs { std.sys.Fs } {
+    let path = windows_target(target)?
+    let root = server.files.normalized(folder)
+    let name = if std.path.is_fully_qualified_win(path) { server.files.normalized(path) } else { server.files.join(root, path) }
+    if !visible_under(root, name) { return .None }
+    let canonical: Option<str> = try server.files.real_path(name)
+    let project: Option<str> = try server.files.real_path(root)
+    let private_folder: Option<str> = try server.files.real_path(data)
+    let file = canonical?
+    let hidden = std.text.lower(private_folder?)
+    if !visible_under(project?, file) || std.text.lower(file).starts_with("$hidden\\") { return .None }
+    .Some(Place { path: file, name })
+}
+
+priv fn visible_under(root: str, path: str) -> bool {
+    path.starts_with("$root\\") && !path[root.len()..].contains("\\.")
+}
+
+priv fn windows_target(target: str) -> Option<str> {
+    let encoded = target.strip_prefix("file:///") ?? target
+    let path = std.text.replace(server.text.decoded_component(encoded)?, "/", "\\")
+    if path == "" || path.starts_with("\\") || path.contains("\0") || path.starts_with("#") { return .None }
+    let tail = if std.path.is_fully_qualified_win(path) { path[2..].clone() } else { path.clone() }
+    if tail.contains(":") { return .None }
+    for part in path.split("\\") { if part == ".." { return .None } }
+    .Some(path)
+}

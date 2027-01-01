@@ -31,6 +31,9 @@ export const checkLongCommands = async (url: string, home: string) => {
 }
 
 export const powershellCommands = {
+  greeting: '[Console]::Write("hi`n" + $PWD.Path + "`n")',
+  waitFor: (path: string) =>
+    `while (!(Test-Path -LiteralPath '${path.replaceAll("'", "''")}')) { Start-Sleep -Milliseconds 100 }`,
   streams:
     '[Console]::Write("out`n"); [Console]::Error.Write("err`n"); [Console]::Write($PWD.Path + "`n"); exit 3',
   long: '[Console]::Write(([string][char]233) * 40000 + "`nlast line`n")',
