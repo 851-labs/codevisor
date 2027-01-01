@@ -37,6 +37,7 @@ priv fn clone_environment(config: str) -> server.environment.Environment needs {
     let own = server.environment.Environment.inherited()
     let env = server.environment.Environment.of([])
     for name in ["PATH", "HOME"] { if own.get(name) is .Some(value) { env.set(name, value) } }
+    if std.os.target() == .Windows { windows_clone_environment(mut env, own) }
     env.set("GIT_CONFIG_GLOBAL", config)
     env.set("GIT_CONFIG_NOSYSTEM", "1")
     env.set("GIT_ALLOW_PROTOCOL", "https")

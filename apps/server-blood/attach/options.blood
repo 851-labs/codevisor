@@ -1,6 +1,8 @@
 namespace server.attach
 
-struct Options { server: str, session: str, folder: str, shell: Option<str>, client: str, token: Option<str>, only_attaches: bool }
+enum StopOn { Signal, SignalOrEof }
+
+struct Options { server: str, session: str, folder: str, shell: Option<str>, client: str, token: Option<str>, only_attaches: bool, stop_on: StopOn }
 
 fn options_in(words: Vec<str>) -> Options needs { std.sys.Random } fails { server.thrown.Thrown } {
     let given = flags_in(words)
@@ -11,6 +13,7 @@ fn options_in(words: Vec<str>) -> Options needs { std.sys.Random } fails { serve
         shell: filled(given, "shell"),
         client: filled(given, "client-id") ?? server.db.new_id(),
         token: filled(given, "token"),
+        stop_on: if (filled(given, "close-on-eof") ?? "") == "true" { .SignalOrEof } else { .Signal },
         only_attaches: (filled(given, "attach-only") ?? "") == "true",
     }
 }

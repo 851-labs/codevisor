@@ -21,6 +21,8 @@ so do the plugins' own programs in `plugins`, which the server starts as separat
 - `serve`, or flags alone, starts the server. This is what the Mac app and `codevisor start` run.
 - `cli …` is the `codevisor` command.
 - `terminal-proxy …` attaches this terminal to one on a server. It is `codevisor-terminal-proxy`.
+  With `--close-on-eof true`, closing its input pipe stops the shell, or just disconnects
+  when using `--attach-only true`. Use this on Windows where terminating a process skips cleanup.
 - `sandbox …` serves one cloud sandbox. See [Sandboxes](#sandboxes).
 - `--config <file>` starts a server from one JSON file. Tests use it.
 - `fit-picture`, `fit-web-picture`, `read-paper`, `run-code`, `draw-mascot`, `native-host`,

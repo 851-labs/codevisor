@@ -32,7 +32,11 @@ const conformance = fileURLToPath(new URL(".", import.meta.url))
 const isTestCode = (importer) => /(?:\.test|test-support)\.ts$/.test(importer)
 
 const macOnly = ["computer-use", "ios-builds", "sandboxes", "screen-sharing", "simulators"]
-const unavailable = process.platform === "darwin" ? [] : macOnly
+const unixOnly = ["desktop-command", "desktop-setup", "linux-desktops", "managed-update"]
+const unavailable = [
+  ...(process.platform === "darwin" ? [] : macOnly),
+  ...(process.platform === "win32" ? unixOnly : [])
+]
 const reachesRealServices = ["plugins/accounts/plugin-account-routes", "routes/harness-updates"]
 const excluded = [
   ...unavailable.map((name) => `../server-conformance/app/${name}.test.ts`),

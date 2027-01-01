@@ -19,6 +19,7 @@ interface ProxyOptions {
   readonly clientId: string
   readonly token?: string
   readonly attachOnly: boolean
+  readonly stopOn: "signal" | "signal-or-eof"
 }
 
 type TerminalClientFramePayload =
@@ -55,6 +56,7 @@ const parseArgs = (args: ReadonlyArray<string>): ProxyOptions => {
     sessionId,
     cwd,
     clientId: optionalArg(parsed.get("client-id")) ?? randomUUID(),
+    stopOn: parsed.get("close-on-eof") === "true" ? "signal-or-eof" : "signal",
     attachOnly: parsed.get("attach-only") === "true"
   }
   if (shell !== undefined) {
@@ -143,13 +145,16 @@ const main = async (): Promise<void> => {
     enqueue({ type: "resize", cols: size.cols, rows: size.rows })
   })
 
-  process.on("SIGTERM", () => {
+  const stop = () => {
+    if (exited) return
     if (!options.attachOnly) {
       enqueue({ type: "close" })
     }
     exited = true
-    socket?.close()
-  })
+    if (socket?.readyState === WebSocket.OPEN) socket.close()
+  }
+  process.on("SIGTERM", stop)
+  if (options.stopOn === "signal-or-eof") process.stdin.once("end", stop)
 
   let terminalId: string | undefined
   let failures = 0
@@ -176,6 +181,10 @@ const main = async (): Promise<void> => {
             if (frame !== undefined) {
               nextSocket.send(JSON.stringify(frame))
             }
+          }
+          if (exited) {
+            nextSocket.close()
+            return
           }
           const size = terminalSize()
           enqueue({ type: "resize", cols: size.cols, rows: size.rows })

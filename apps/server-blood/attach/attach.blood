@@ -34,7 +34,7 @@ priv fn sit_down(options: Options) -> u8 needs { AttachHost } {
     let was = raw_keyboard()
     let seat = Seat { options: options.clone(), keyboard: Keyboard.new(options.client), signals: move signals }
     let crew = server.processes.Crew.new()
-    listen_to_keys(seat.keyboard, crew)
+    listen_to_keys(seat.keyboard, crew, options.stop_on, !options.only_attaches)
     let code = seat.stay()
     calm_keyboard(was)
     std.sys.Process.exit(code)

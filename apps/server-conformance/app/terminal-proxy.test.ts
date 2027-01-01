@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process"
 import { resolve } from "node:path"
+import { stripVTControlCharacters } from "node:util"
 
 import {
   jsonRequest,
@@ -15,6 +16,13 @@ import { temporaryHome } from "./stand-in-server.js"
 
 const SOON = { timeout: 7_000, interval: 25 }
 const pathOf = (path: string) => resolve(import.meta.dirname, path)
+
+const windows = process.platform === "win32"
+const stopFlags = windows ? ["--close-on-eof", "true"] : []
+const stop = (child: ChildProcess) => {
+  if (windows) child.stdin?.end()
+  else child.kill("SIGTERM")
+}
 
 const programs = {
   "Node's": [process.execPath, pathOf("../../server/dist/terminal-proxy.js")],
@@ -79,25 +87,34 @@ describe.each(Object.entries(programs))("%s terminal proxy", (_name, [program = 
 
   it("closes the shell when it is told to stop", async () => {
     const { attach, shell } = await open()
-    const attached = attach()
+    const attached = attach(...stopFlags)
     const { handler, started } = await shell()
     handler.onOutput("ready")
     await vi.waitFor(() => expect(attached.text()).toBe("ready"), SOON)
 
-    attached.child.kill("SIGTERM")
+    stop(attached.child)
     await vi.waitFor(() => expect(started.killCount).toBe(1), SOON)
+  })
+
+  it("can close the shell even if input ends while it connects", async () => {
+    const { attach, shell } = await open()
+    const attached = attach("--close-on-eof", "true")
+    attached.child.stdin?.end()
+    const { started } = await shell()
+    await vi.waitFor(() => expect(started.killCount).toBe(1), SOON)
+    expect(await attached.ended).toBe(0)
   })
 
   it("leaves the shell alone when it only attaches", async () => {
     const { attach, shell } = await open()
     const owner = attach()
     const { handler, started } = await shell()
-    const second = attach("--attach-only", "true")
+    const second = attach("--attach-only", "true", ...stopFlags)
     handler.onOutput("ready")
     await vi.waitFor(() => expect(second.text()).toBe("ready"), SOON)
 
-    second.child.kill("SIGTERM")
-    second.child.stdin?.end()
+    stop(second.child)
+    if (!windows) second.child.stdin?.end()
     await second.ended
     expect(started.killCount).toBe(0)
     expect(owner.child.exitCode).toBeNull()
@@ -106,13 +123,16 @@ describe.each(Object.entries(programs))("%s terminal proxy", (_name, [program = 
   it("follows the size of its window and passes every key on", async () => {
     const { words, shell, spawner } = await open()
     const window = pty.spawn(program, words, { cols: 100, rows: 30, cwd: "/" })
-    onTestFinished(() => window.kill("SIGKILL"))
+    onTestFinished(() => window.kill())
     let text = ""
     window.onData((data) => (text += data))
     const { handler, started } = await shell()
     expect(spawner.requests.at(-1)).toMatchObject({ cols: 100, rows: 30 })
     handler.onOutput("one\ntwo")
-    await vi.waitFor(() => expect(text).toBe("one\ntwo"), SOON)
+    await vi.waitFor(() => {
+      const output = windows ? stripVTControlCharacters(text).replaceAll("\r\n", "\n") : text
+      expect(output).toBe("one\ntwo")
+    }, SOON)
 
     window.write("\u0003")
     await vi.waitFor(() => expect(started.writes).toEqual(["\u0003"]), SOON)
