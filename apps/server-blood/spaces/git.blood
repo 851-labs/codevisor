@@ -37,7 +37,7 @@ pub fn pull_request(app: server.app.App, folder: str, env: server.values.Value, 
     let key = server.values.texts([folder.clone(), branch.clone(), if owned is .Some(known) { known.to_json() } else { "" }]).to_json()
     app.in_lane("pull-request:$key", { =>
         forget_old_pull_requests(app)
-        if app.pull_requests.get(key) is .Some(known) { return known.record("found") }
+        if app.pull_requests.get(key) is .Some(known) { return known.part("found") ?? server.values.null() }
         let asked_at = server.text.now_ms()
         let found = app.runner.checkouts("findPullRequest", [server.values.text(folder), env.clone(), server.values.text(branch), server.values.maybe(owned.clone())])?
         let shown = if found.names().len > 0 { found } else { server.values.null() }
