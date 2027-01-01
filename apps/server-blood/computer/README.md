@@ -11,3 +11,16 @@
 | Open                                     | End turn                                  | Keep the line, send finishTurn for a chat line                         |
 | Open                                     | Close chat                                | Send closeSession, keep Shared or remove and close Chat after cleanup  |
 | Open                                     | Explicit close or shutdown                | Remove and close the line                                              |
+
+## Waiting for a screen
+
+| Input                                                                                   | State and transition                                                                                 |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Omitted timeout                                                                         | Default, ten seconds                                                                                 |
+| Integer timeout in range                                                                | Requested(0–30000 ms). Invalid input fails before polling                                            |
+| Remaining budget after reply margin is at least one second and below the requested wait | Default or Requested becomes Clamped(remaining milliseconds)                                         |
+| Longer or very short remaining budget                                                   | Keep the original wait                                                                               |
+| Text, role or both                                                                      | Text anywhere, Role on a line or Both on the same line. Empty or missing conditions fail             |
+| Present or Absent                                                                       | Match the target or its absence. If requested, confirm the match with a screenshot                   |
+| Wake                                                                                    | macOS awaits changes until the first failed request, then polls. Other systems poll from the start   |
+| Match or deadline                                                                       | Return last screen. On timeout include the wait error and report a shortened budget only for Clamped |
