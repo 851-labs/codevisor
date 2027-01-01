@@ -25,7 +25,7 @@ fn shut_down_windows(raw: i32, direction: i32) needs { SocketControl } {
     let _ = std.os.into_raw(move socket)
 }
 
-fn wait_on_windows(mut watched: std.os.PollBatch, count: u64, patience_ms: i32) -> i32 needs { std.sys.Poll } fails { std.sys.IoError } {
+fn wait_on_windows(mut watched: std.os.PollBatch, count: u64, patience: Patience) -> i32 needs { std.sys.Poll } fails { std.sys.IoError } {
     let queue = std.sys.Poll.open()?
     defer { let _ = try std.sys.Poll.close(mut queue) }
     for at in 0..count {
@@ -37,7 +37,10 @@ fn wait_on_windows(mut watched: std.os.PollBatch, count: u64, patience_ms: i32) 
         if (item.events & std.os.POLLOUT) != 0 { interest = interest.with(.Writable) }
         std.sys.Poll.register(mut queue, item.fd, std.sys.Token { raw: at }, interest)?
     }
-    let timeout: Option<u64> = if patience_ms < 0 { .None } else { .Some(patience_ms.to_u64() * 1000000) }
+    let timeout: Option<u64> = match patience {
+        .Indefinite => .None,
+        .Timed { milliseconds } => .Some(milliseconds * 1000000),
+    }
     let events: Vec<std.sys.PollEvent> = []
     let ready = std.sys.Poll.wait(mut queue, mut events, timeout)?
     for event in events {

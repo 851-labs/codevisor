@@ -5,7 +5,6 @@ namespace server.http
 priv struct Way { waiting: std.bytes.Bytes, sent: u64 = 0, flow: Flow = .Open }
 
 priv const TUNNEL_BYTES: u64 = 65536
-priv const FOREVER: i32 = -1
 priv const LAST_WORDS_MS: i32 = 2000
 
 pub fn Connection.tunnel(mut connection: Connection, far: std.os.Fd) needs { Wire } {
@@ -16,13 +15,18 @@ pub fn Connection.tunnel(mut connection: Connection, far: std.os.Fd) needs { Wir
     while out.flow != .Shut || back.flow != .Shut {
         let near_wants = out.wants_to_read() | back.wants_to_write()
         let far_wants = back.wants_to_read() | out.wants_to_write()
-        let patience = if out.flow != .Open && back.flow != .Open { LAST_WORDS_MS } else { FOREVER }
+        let patience = tunnel_wait(out.flow, back.flow)
         let watched = pair_of(connection.fd, near_wants, far, far_wants)
-        if patience == FOREVER && connection.watching is .Some(lines) {
+        if patience is .Indefinite && connection.watching is .Some(lines) {
             if !windows_tunnel_ready(mut watched, lines) { return }
-        } else if !server.wire.wait_for_sockets(mut watched, 2, patience).is_ready() { return }
+        } else if !server.wire.poll_sockets(mut watched, 2, patience).is_ready() { return }
         if !out.move_on(connection.fd, far, watched.items[0].revents) || !back.move_on(far, connection.fd, watched.items[1].revents) { return }
     }
+}
+
+priv fn tunnel_wait(out: Flow, back: Flow) -> server.wire.Patience {
+    if out == .Open || back == .Open { return .Indefinite }
+    .Timed { milliseconds: LAST_WORDS_MS.to_u64() }
 }
 
 priv fn Way.wants_to_read(way: Way) -> i16 { if way.flow == .Open && way.waiting.is_empty() { std.os.POLLIN } else { 0 } }
@@ -64,4 +68,10 @@ priv fn pair_of(near: std.os.Fd, near_wants: i16, far: std.os.Fd, far_wants: i16
     let other = std.os.poll_batch(far.borrow().raw_fd(), far_wants)
     pair.items[1] = other.items[0]
     pair
+}
+
+test "the tunnel waits indefinitely while either direction can still read" {
+    assert tunnel_wait(.Open, .Shut) is .Indefinite
+    assert tunnel_wait(.Ended, .Open) is .Indefinite
+    assert tunnel_wait(.Ended, .Shut) is .Timed { milliseconds: 2000 }
 }

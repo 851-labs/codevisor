@@ -7,7 +7,6 @@ priv linear enum Destination { Socket { fd: std.os.Fd }, Program { child: server
 priv linear struct Grip { destination: Destination, filter: ClientFilter, is_open: bool }
 
 priv const PATIENCE_MS: i32 = 10000
-priv const FOREVER: i32 = -1
 priv const BOTH_WAYS: i32 = 2
 
 fn Hands.new(move fd: std.os.Fd) -> Hands needs { std.sys.Net } {
@@ -35,7 +34,7 @@ fn Hands.release(move hands: Hands) needs { std.os.Libc } {
 
 fn Hands.read(hands: Hands, mut chunk: Vec<u8>) -> Option<u64> needs { std.sys.Poll, std.os.Libc } {
     loop {
-        if !is_ready(hands.raw, std.os.POLLIN, FOREVER) { return .None }
+        if !is_ready(hands.raw, std.os.POLLIN, .Indefinite) { return .None }
         match hands.held.with_mutex({ mut grip => try grip.receive(mut chunk) }) {
             .Ok(count) => return .Some(count),
             .Err(errno) => if errno.code != std.os.EINTR && errno.code != std.os.EAGAIN { return .None },
@@ -84,7 +83,7 @@ priv fn Grip.write(mut grip: Grip, bytes: Vec<u8>) needs { std.sys.Poll, std.os.
     waiting.push_bytes(bytes)
     let sent: u64 = 0
     while grip.is_open && sent < waiting.len() {
-        if !is_ready(fd.borrow().raw_fd(), std.os.POLLOUT, PATIENCE_MS) {
+        if !is_ready(fd.borrow().raw_fd(), std.os.POLLOUT, .Timed { milliseconds: PATIENCE_MS.to_u64() }) {
             grip.is_open = false
             return
         }
@@ -95,6 +94,7 @@ priv fn Grip.write(mut grip: Grip, bytes: Vec<u8>) needs { std.sys.Poll, std.os.
     }
 }
 
-priv fn is_ready(raw: i32, events: i16, patience_ms: i32) -> bool needs { std.os.Libc, std.sys.Poll } {
-    server.wire.wait_for_socket(raw, events, patience_ms)
+priv fn is_ready(raw: i32, events: i16, patience: server.wire.Patience) -> bool needs { std.os.Libc, std.sys.Poll } {
+    let watched = std.os.poll_batch(raw, events)
+    server.wire.poll_sockets(mut watched, 1, patience).is_ready()
 }

@@ -18,8 +18,12 @@ fn next_caller(listener: std.os.Fd, patience_ms: i32) -> Option<std.os.Fd> needs
 }
 
 fn has_news(line: std.os.Fd, patience_ms: i32) -> bool needs { std.sys.Poll, std.os.Libc } {
+    await_news(line, .Timed { milliseconds: patience_ms.to_u64() })
+}
+
+fn await_news(line: std.os.Fd, patience: server.wire.Patience) -> bool needs { std.sys.Poll, std.os.Libc } {
     let watched = std.os.poll_batch(line.borrow().raw_fd(), std.os.POLLIN)
-    server.wire.wait_for_sockets(mut watched, 1, patience_ms).is_ready()
+    server.wire.poll_sockets(mut watched, 1, patience).is_ready()
 }
 
 fn say_to(line: std.os.Fd, text: str) -> bool needs { std.sys.Net } {

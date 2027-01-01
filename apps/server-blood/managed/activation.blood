@@ -4,7 +4,6 @@ pub struct Update { pub stage: str, pub device: str, pub allows_idle: bool, pub 
 
 struct Places { data: str, runner: str, pending: str, previous: str }
 
-priv const NO_LIMIT: i32 = -1
 priv const MARKER: str = "RUNNER_UPDATE"
 
 pub fn activate(data: str, update: Update) -> bool needs { server.app.AppHost } fails { Trouble } {
@@ -45,7 +44,7 @@ priv fn has_drained(data: str) -> bool needs { server.app.AppHost } fails { Trou
     if !say_to(line, PAUSE) { return false }
     let _ = try std.sys.Net.shutdown_write(line)
     let answer = ""
-    while has_news(line, NO_LIMIT) { answer.push(heard_from(line, PAUSED.len) ?? return answer == PAUSED) }
+    while await_news(line, .Indefinite) { answer.push(heard_from(line, PAUSED.len) ?? return answer == PAUSED) }
     false
 }
 
