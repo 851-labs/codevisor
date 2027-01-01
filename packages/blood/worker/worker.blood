@@ -8,4 +8,7 @@ pub shareable service Wake {
     fn before_lock() {}
 }
 
+/// Consumers that poll the queue themselves need no wake-up signal.
+pub layer Wake.Silent: Wake { fn notify() {} }
+
 pub fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
