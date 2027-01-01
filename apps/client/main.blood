@@ -117,6 +117,7 @@ pub fn main() -> u8 {
 enum Activation { Active, Away }
 struct App {
     activation: Activation = .Active
+    screen: ScreenSession = .Idle
     streams: simulators.Streams = simulators.Streams.new()
     output: playback.Output = playback.Output.new()
     transition: Transition = .Idle

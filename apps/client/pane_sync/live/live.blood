@@ -3,6 +3,9 @@ namespace client.pane_sync.live
 pub struct Question { priv change: client.pane_sync.Change }
 @derive(std.Json) struct Address { url: str }
 
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct DesktopPreferences { schema_version: u64, preferred_display_id: Option<str> }
+
 fn record(title: str, content: client.workspaces.TabContent, resource: str) -> api.UpsertWorkspacePaneRequest {
     let pane = api.UpsertWorkspacePaneRequest { provider_id: "codevisor", pane_type: "chat", title: title.clone() }
     match content {
@@ -13,6 +16,11 @@ fn record(title: str, content: client.workspaces.TabContent, resource: str) -> a
             pane.pane_type = "terminal"
             pane.resource_kind = .Some("terminal")
             pane.resource_id = .Some(resource.clone())
+        }
+        .Desktop { display } => {
+            pane.pane_type = "screen-sharing"
+            let prefs = DesktopPreferences { schema_version: 1, preferred_display_id: display.clone() }
+            pane.metadata = .Some(std.json.encode(prefs))
         }
         .Changes => pane.pane_type = "review"
         .File { path } => {

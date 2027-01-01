@@ -76,7 +76,8 @@ priv fn content(w: client.workspaces.Workspace, tab: u64) -> Content {
         .NewChat => .Empty("No Chat History")
         .Chat { id, .. } => .Chat(client.conversation.State.new(id))
         .Terminal => .Empty("Terminal Ended")
-        .Browser { .. } | .File { .. } | .Changes => .Empty("Restore this workspace to use this tab")
+        .Desktop { .. } | .Browser { .. } | .File { .. } | .Changes =>
+            .Empty("Restore this workspace to use this tab")
     }
 }
 

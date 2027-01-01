@@ -81,6 +81,9 @@ priv fn places_by_id<T>(all: Vec<T>, id: T -> view str) -> Map<str, u64> {
 priv fn pane_order(a: api.WorkspacePane, b: api.WorkspacePane) -> std.Ordering {
     (a.position ?? "").cmp(b.position ?? "").then(a.created_at.cmp(b.created_at)).then(a.id.cmp(b.id))
 }
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct DesktopPreferences { schema_version: u64, preferred_display_id: Option<str> }
+
 /// Nothing for a kind of tab that this client doesn't show yet. `session` is the chat in it, or empty.
 priv fn tab_of(
     p: api.WorkspacePane, session: [api.SessionSummary], w: api.Workspace
@@ -104,6 +107,12 @@ priv fn tab_of(
         }
         "browser" => .Browser { address: metadata_text(p, "url") }
         "file" => .File { path: (p.resource_id ?? "").clone() }
+        "screen-sharing" => {
+            let prefs = std.json.decode<DesktopPreferences>(p.metadata ?? "") ?? return .None
+            if prefs.schema_version != 1 { return .None }
+            if prefs.preferred_display_id is .Some(id) && id.contains(":") { return .None }
+            .Desktop { display: prefs.preferred_display_id.clone() }
+        }
         "review" => .Changes
         _ => return .None
     }

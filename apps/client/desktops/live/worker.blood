@@ -64,7 +64,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<client.desktops.Request, clien
                 if time >= retry_at_ms { break }
                 match move line.next_within(retry_at_ms - time) {
                     .Closed => return
-                    .Job(.Close) => { state = .Off; break }
+                    .Job(.Close) => { state = .Off; line.post(.Connection(.Off)); break }
                     .TimedOut | .Job(_) => {}
                 }
             }

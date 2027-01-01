@@ -26,6 +26,7 @@ priv fn line(w: client.workspaces.Workspace) -> str {
 priv fn kind_of(c: client.workspaces.TabContent) -> str {
     match c {
         .NewChat => "NewChat", .Chat { attention, .. } => "$attention".replace("Attention.", ""), .File { path } => path.clone()
+        .Desktop { .. } => "Desktop"
         .Browser { address } => address.clone(), .Terminal => "Terminal", .Changes => "Changes", .Empty => "Empty"
     }
 }
@@ -185,4 +186,13 @@ test "the sidebar keeps archived work separate and follows agent origins and ser
     assert active[0].position == "a" && active[0].revision == .Some(7)
     assert active[0].tabs[0].harness == "codex"
     assert active[0].tabs[0].parent is .Created { chat, machine } && chat.text == "owner" && machine.text == "remote"
+}
+
+test "only version one screen sharing panes with display preferences can be restored" {
+    let saved = pane("Screen", "screen-sharing", r#","metadata":"{\"schemaVersion\":1,\"preferredDisplayId\":\"wide\"}""#)
+    let other = pane("Other", "screen-sharing", r#","metadata":"{\"schemaVersion\":2}""#)
+    let r = read_all(records(1, [workspace("w", "Demo", "")], [], [saved, other], ""))?
+    let spaces = workspaces_of(r, client.workspaces.MachineId { text: "m" })
+    assert spaces.len() == 1 && spaces[0].tabs.len() == 1
+    assert spaces[0].tabs[0].content is .Desktop { display: .Some("wide") }
 }

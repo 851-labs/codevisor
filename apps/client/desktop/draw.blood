@@ -17,7 +17,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         let pad = ui.Insets { left: kit.SPACE_M, right: kit.SPACE_M }
         let gap = if s.transport is .Native(_) { kit.SPACE_S } else { kit.SPACE_M }
         v.row("controls", ui.Box { h: .Fixed(BAR), align: .Center, pad, gap }) { mut v =>
-            v.text("title", "Desktop", label)
+            if size.w >= 500.0 { v.text("title", "Desktop", label) }
             let button = kit.Button { size: .Small }
             match s.connection {
                 .Off => kit.button(mut v, "open", "Connect", button, p, .Connect)
