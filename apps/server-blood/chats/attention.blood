@@ -15,23 +15,6 @@ pub const SETTLE_GRACE_MS: f64 = 12000.0
     last_turn_failure: Option<str>,
 }
 
-pub struct Attention {
-    pub revision: i64 = 0,
-    pub is_turn_active: bool = false,
-    pub runtime: str = "idle",
-    pub has_runtime: bool = false,
-    pub mode: Option<str> = .None,
-    pub awaits_plan_approval: bool = false,
-    pub has_errored: bool = false,
-    pub awaits_finish: bool = false,
-    pub settle_due_at: Option<str> = .None,
-    pub last_failure: Option<str> = .None,
-}
-
-pub struct Settled { pub is_settled: bool, pub next_due_at: Option<str> = .None }
-
-struct AttentionStep { state: Attention, has_finished: bool, next_due_at: Option<str> = .None }
-
 priv const ENSURE_ATTENTION: str = "insert into session_attention (session_id) values (?) on conflict do nothing"
 priv const READ_ATTENTION: str = "select * from session_attention where session_id = ?"
 priv const WRITE_ATTENTION: str = """
@@ -52,40 +35,26 @@ priv const TURN_PLAN: str = """
 priv const SETTLE_DEADLINE: str = "select settle_due_at from session_attention where session_id = ? and pending_finish = 1 and turn_active = 0"
 priv const PENDING_SETTLES: str = "select session_id, settle_due_at from session_attention where pending_finish = 1"
 priv const IS_BOT_CHAT: str = "select 1 from bots where session_id = ? collate nocase"
-priv const END_BOT_TURN: str = "update session_attention set turn_active = 0, pending_finish = 0, settle_due_at = null where session_id = ?"
-priv const DELIVER_BOT_MESSAGE: str = "update session_attention set attention_revision = attention_revision + 1 where session_id = ?"
 
 pub fn ensure_attention(mut db: server.db.Database, session: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(ENSURE_ATTENTION, [sql.text(session)])? }
 
 pub fn read_attention(mut db: server.db.Database, session: str) -> Option<Attention> needs { server.db.Host } fails { server.db.Failure } {
     let .Some(row) = db.first<AttentionRow>(READ_ATTENTION, [sql.text(session)])? else { return .None }
-    let failure = row.last_turn_failure ?? ""
-    .Some(Attention {
-        revision: row.attention_revision,
-        is_turn_active: row.turn_active == 1,
-        runtime: known_runtime(row.runtime_state),
-        has_runtime: row.has_runtime_state == 1,
-        mode: row.current_mode_id.clone(),
-        awaits_plan_approval: row.pending_plan_approval == 1,
-        has_errored: row.errored == 1,
-        awaits_finish: row.pending_finish == 1,
-        settle_due_at: row.settle_due_at.clone(),
-        last_failure: if failure == "error" || failure == "usageLimit" { .Some(failure.clone()) } else { .None },
-    })
+    .Some(row.decoded())
 }
 
 pub fn write_attention(mut db: server.db.Database, session: str, state: Attention) needs { server.db.Host } fails { server.db.Failure } {
     let values: Vec<sql.Val> = [
         .Int(state.revision),
-        server.db.flag(state.is_turn_active),
-        sql.text(state.runtime),
-        server.db.flag(state.has_runtime),
-        server.db.maybe(state.mode),
-        server.db.flag(state.awaits_plan_approval),
-        server.db.flag(state.has_errored),
-        server.db.flag(state.awaits_finish),
-        server.db.maybe(state.settle_due_at),
-        server.db.maybe(state.last_failure),
+        server.db.flag(state.turn.active()),
+        sql.text(state.runtime.text()),
+        server.db.flag(state.runtime is .Reported { .. }),
+        server.db.maybe(state.plan.mode()),
+        server.db.flag(state.plan is .Pending { .. }),
+        server.db.flag(state.error is .Unread { .. }),
+        server.db.flag(state.turn.pending()),
+        server.db.maybe(state.turn.due()),
+        server.db.maybe(state.error.failure()),
         sql.text(session),
     ]
     let _ = db.run(WRITE_ATTENTION, values)?
@@ -97,11 +66,12 @@ pub fn project_attention(mut db: server.db.Database, event: Event, payload: serv
     let before = (read_attention(mut db, session)? ?? Attention {}).before_turn_end(event.kind, payload)
     write_attention(mut db, session, before)?
     project_agent_calls(mut db, event, payload)?
-    let announces = ends_announced_turn(event, payload) && turn_was_running(mut db, session)?
+    let announces = ends_announced_turn(event, payload) && !(before.turn is .Idle)
     if announces { record_turn_end(mut db, event, payload)? }
     if is_bot_chat(mut db, session)? {
-        if ends_turn(event.kind, payload) { let _ = db.run(END_BOT_TURN, [sql.text(session)])? }
-        if delivers_bot_message(event, payload) { let _ = db.run(DELIVER_BOT_MESSAGE, [sql.text(session)])? }
+        if ends_turn(event.kind, payload) { before.on(.BotEnd) }
+        if delivers_bot_message(event, payload) { before.on(.BotMessage) }
+        write_attention(mut db, session, before)?
         if announces { announce_finished_turn(mut db, session)? }
         return
     }
@@ -111,13 +81,12 @@ pub fn project_attention(mut db: server.db.Database, event: Event, payload: serv
     apply_step(mut db, session, settled)?
 }
 
-pub fn settle_attention(mut db: server.db.Database, session: str, now: str) -> Settled needs { server.db.Host } fails { server.db.Failure } {
-    let .Some(state) = read_attention(mut db, session)? else { return Settled { is_settled: false } }
+pub fn settle_attention(mut db: server.db.Database, session: str, now: str) -> Settlement needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(state) = read_attention(mut db, session)? else { return .Unchanged }
     let step = settle(mut db, session, state, now)?
     apply_step(mut db, session, step)?
-    if !step.has_finished { return Settled { is_settled: false, next_due_at: step.next_due_at.clone() } }
-    let _ = project_sidebar_state(mut db, session, now)?
-    Settled { is_settled: true }
+    if step.result is .Finished { let _ = project_sidebar_state(mut db, session, now)? }
+    step.result
 }
 
 pub fn pending_settles(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
@@ -139,32 +108,15 @@ pub fn is_update_pause(payload: server.values.Value) -> bool { payload.is_text("
 priv fn Attention.before_turn_end(state: Attention, kind: str, payload: server.values.Value) -> Attention {
     let next = state.clone()
     let is_updated = kind == "session.updated"
-    if is_updated && payload.owned("modeId") is .Some(mode) {
-        next.awaits_plan_approval = mode == "plan" && next.awaits_plan_approval
-        next.mode = .Some(mode)
-    }
-    if is_updated && payload.owned("runtimeState") is .Some(runtime) {
-        next.runtime = known_runtime(runtime)
-        next.has_runtime = true
-    }
+    if is_updated && payload.owned("modeId") is .Some(mode) { next.on(.Mode { mode }) }
+    if is_updated && payload.owned("runtimeState") is .Some(runtime) { next.on(.Report { runtime: runtime_of(runtime) }) }
     if starts_turn(kind, payload) {
-        next.is_turn_active = true
-        next.settle_due_at = .None
-        next.has_errored = payload.is_text("initiatedBy", "agent") && next.has_errored
-        next.last_failure = .None
+        next.on(.Start { by_agent: payload.is_text("initiatedBy", "agent") })
     } else if ends_turn(kind, payload) && !is_update_pause(payload) {
-        next.last_failure = failure_of(kind, payload)
+        next.on(.End { failure: failure_of(kind, payload) })
     }
-    if kind == "session.output" && says_user_message(payload) { next.note_user_message(payload.is_on("startsTurn")) }
+    if kind == "session.output" && says_user_message(payload) { next.on(.Message { starts: payload.is_on("startsTurn") }) }
     next
-}
-
-priv fn Attention.note_user_message(mut state: Attention, starts: bool) {
-    state.awaits_plan_approval = false
-    state.has_errored = false
-    if !starts { return }
-    state.is_turn_active = true
-    state.settle_due_at = .None
 }
 
 priv fn says_user_message(payload: server.values.Value) -> bool {
@@ -174,11 +126,9 @@ priv fn says_user_message(payload: server.values.Value) -> bool {
     }
 }
 
-priv fn known_runtime(name: str) -> str { if name == "running" || name == "requires_action" { name.clone() } else { "idle" } }
-
-priv fn failure_of(kind: str, payload: server.values.Value) -> Option<str> {
+priv fn failure_of(kind: str, payload: server.values.Value) -> Option<TurnFailure> {
     if !has_failed(kind, payload) { return .None }
-    .Some(if payload.is_text("stopKind", "usageLimit") { "usageLimit" } else { "error" })
+    .Some(if payload.is_text("stopKind", "usageLimit") { .UsageLimit } else { .Error })
 }
 
 priv fn has_failed(kind: str, payload: server.values.Value) -> bool {
@@ -188,55 +138,50 @@ priv fn has_failed(kind: str, payload: server.values.Value) -> bool {
 }
 
 priv fn at_turn_end(mut db: server.db.Database, state: Attention, event: Event, payload: server.values.Value) -> AttentionStep needs { server.db.Host } fails { server.db.Failure } {
-    if !ends_turn(event.kind, payload) { return AttentionStep { state: state.clone(), has_finished: false } }
     let ended = state.clone()
-    ended.is_turn_active = false
-    if is_update_pause(payload) { return AttentionStep { state: ended, has_finished: false } }
-    if has_failed(event.kind, payload) {
-        ended.has_errored = true
-        return AttentionStep { state: ended.finished(), has_finished: true }
+    if !ends_turn(event.kind, payload) { return AttentionStep { state: ended } }
+    if is_update_pause(payload) {
+        ended.on(.Pause)
+    } else if has_failed(event.kind, payload) {
+        ended.on(.Failed)
+        return AttentionStep { state: ended, result: .Finished }
+    } else if awaits_approval(mut db, ended, event, payload)? {
+        ended.on(.Review)
+    } else if is_held(mut db, event.session_id)? {
+        ended.on(.Hold)
+    } else if db.has(QUEUED_PROMPT, [sql.text(event.session_id)])? {
+        ended.on(.Schedule { due: event.created_at.clone() })
+    } else {
+        ended.on(.Finish)
+        return AttentionStep { state: ended, result: .Finished }
     }
-    if awaits_approval(mut db, ended, event, payload)? {
-        ended.awaits_plan_approval = true
-        ended.awaits_finish = false
-        ended.settle_due_at = .None
-        return AttentionStep { state: ended, has_finished: false }
-    }
-    let is_held = is_held(mut db, event.session_id)?
-    if is_held || db.has(QUEUED_PROMPT, [sql.text(event.session_id)])? {
-        ended.awaits_finish = true
-        ended.settle_due_at = if is_held { .None } else { .Some(event.created_at.clone()) }
-        return AttentionStep { state: ended, has_finished: false }
-    }
-    AttentionStep { state: ended.finished(), has_finished: true }
+    AttentionStep { state: ended }
 }
 
 priv fn awaits_approval(mut db: server.db.Database, state: Attention, event: Event, payload: server.values.Value) -> bool needs { server.db.Host } fails { server.db.Failure } {
-    if payload.is_text("initiatedBy", "agent") || (state.mode ?? "") != "plan" { return false }
+    if payload.is_text("initiatedBy", "agent") || (state.plan.mode() ?? "") != "plan" { return false }
     if (db.text(HARNESS_OF, [sql.text(event.session_id)])? ?? "") != "codex" { return false }
     db.has(TURN_PLAN, [sql.text(event.session_id), .Int(event.revision)])?
 }
 
 priv fn settle(mut db: server.db.Database, session: str, state: Attention, now: str) -> AttentionStep needs { server.db.Host } fails { server.db.Failure } {
     let next = state.clone()
-    if !state.awaits_finish || state.is_turn_active { return AttentionStep { state: next, has_finished: false } }
-    if is_held(mut db, session)? {
-        next.settle_due_at = .None
-        return AttentionStep { state: next, has_finished: false }
+    match state.turn {
+        .Active | .Continuing | .Idle => return AttentionStep { state: next },
+        .Scheduled { .. } | .Held => {},
     }
-    if db.has(QUEUED_PROMPT, [sql.text(session)])? { return AttentionStep { state: next, has_finished: false } }
-    let due = state.settle_due_at.clone() ?? server.text.moment_text((server.text.moment_of(now) ?? 0).to_f64() + SETTLE_GRACE_MS)
-    next.settle_due_at = .Some(due.clone())
-    if due > now { return AttentionStep { state: next, has_finished: false, next_due_at: .Some(due) } }
-    AttentionStep { state: next.finished(), has_finished: true }
-}
-
-priv fn Attention.finished(state: Attention) -> Attention {
-    let done = state.clone()
-    done.revision = state.revision + 1
-    done.awaits_finish = false
-    done.settle_due_at = .None
-    done
+    if is_held(mut db, session)? {
+        next.on(.Hold)
+        return AttentionStep { state: next }
+    }
+    if db.has(QUEUED_PROMPT, [sql.text(session)])? { return AttentionStep { state: next } }
+    let due = state.turn.due() ?? server.text.moment_text((server.text.moment_of(now) ?? 0).to_f64() + SETTLE_GRACE_MS)
+    if due > now {
+        next.on(.Schedule { due: due.clone() })
+        return AttentionStep { state: next, result: .Due { at: due } }
+    }
+    next.on(.Finish)
+    AttentionStep { state: next, result: .Finished }
 }
 
 priv fn is_held(mut db: server.db.Database, session: str) -> bool needs { server.db.Host } fails { server.db.Failure } {
@@ -248,7 +193,7 @@ priv fn is_held(mut db: server.db.Database, session: str) -> bool needs { server
 
 priv fn apply_step(mut db: server.db.Database, session: str, step: AttentionStep) needs { server.db.Host } fails { server.db.Failure } {
     write_attention(mut db, session, step.state)?
-    if step.has_finished { announce_finished_turn(mut db, session)? }
+    if step.result is .Finished { announce_finished_turn(mut db, session)? }
 }
 
 priv fn delivers_bot_message(event: Event, payload: server.values.Value) -> bool {

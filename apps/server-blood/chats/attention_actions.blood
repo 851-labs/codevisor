@@ -12,9 +12,7 @@ priv const ADVANCE_READ: str = """
       last_seen_sequence = max(last_seen_sequence, excluded.last_seen_sequence),
       manually_unread = 0, updated_at = excluded.updated_at
     """
-priv const CLEAR_PLAN_APPROVAL: str = "update session_attention set pending_plan_approval = 0 where session_id = ?"
 priv const LATEST_ATTENTION: str = "select attention_revision from session_attention where session_id = ?"
-priv const ACKNOWLEDGE_ERROR: str = "update session_attention set errored = 0 where session_id = ? and attention_revision <= ?"
 
 pub fn mark_read(mut db: server.db.Database, session: str, through: i64) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
     let _ = server.workspaces.session_summary(mut db, session)?
@@ -36,7 +34,11 @@ pub fn clear_plan_approval(mut db: server.db.Database, session: str) -> server.v
 
 pub fn settle_now(mut db: server.db.Database, session: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
     let settled = db.atomic({ mut db => try settle_attention(mut db, session, server.db.now()) })?
-    server.values.object().with_flag("settled", settled.is_settled).with_some_text("nextDueAt", settled.next_due_at)
+    match settled {
+        .Unchanged => server.values.object().with_flag("settled", false),
+        .Due { at } => server.values.object().with_flag("settled", false).with_text("nextDueAt", at),
+        .Finished => server.values.object().with_flag("settled", true),
+    }
 }
 
 priv fn advance_read(mut db: server.db.Database, session: str, through: i64) needs { server.db.Host } fails { server.db.Failure } {
@@ -44,7 +46,11 @@ priv fn advance_read(mut db: server.db.Database, session: str, through: i64) nee
     let latest = db.whole(LATEST_ATTENTION, [sql.text(session)])? ?? 0
     let seen = std.num.max(0, std.num.min(latest, through))
     let _ = db.run(ADVANCE_READ, [sql.text(session), .Int(seen), sql.text(at)])?
-    let _ = db.run(ACKNOWLEDGE_ERROR, [sql.text(session), .Int(seen)])?
+    if read_attention(mut db, session)? is .Some(state) && state.revision <= seen {
+        let next = state.clone()
+        next.on(.Acknowledge)
+        write_attention(mut db, session, next)?
+    }
     let _ = project_sidebar_state(mut db, session, at)?
 }
 
@@ -56,6 +62,8 @@ priv fn write_unread(mut db: server.db.Database, session: str) needs { server.db
 
 priv fn forget_plan_approval(mut db: server.db.Database, session: str) needs { server.db.Host } fails { server.db.Failure } {
     ensure_attention(mut db, session)?
-    let _ = db.run(CLEAR_PLAN_APPROVAL, [sql.text(session)])?
+    let state = read_attention(mut db, session)? ?? Attention {}
+    state.on(.Dismiss)
+    write_attention(mut db, session, state)?
     let _ = project_sidebar_state(mut db, session, server.db.now())?
 }
