@@ -3,7 +3,9 @@ namespace client.window
 
 @derive(Copy, Eq) pub enum WindowId { Main }
 
+@derive(Copy, Eq) enum Side { Code, Bots }
 pub enum Msg {
+    Bots(client.bots.Msg)
     /// The window is there.
     Start
     /// Something is different on the machines.
@@ -40,6 +42,8 @@ pub struct State {
     /// The pages of the workspaces that were open in this window. They keep their tabs and panes.
     priv pages: Vec<client.pages.State> = []
     priv panes: client.panes.State = client.panes.State.new(DEFAULT_WIDTH)
+    priv side: Side = .Code
+    priv bots: client.bots.State = client.bots.State.new()
     priv sidebar: client.sidebar.State = client.sidebar.State.new()
     priv inspector: client.inspector.State = client.inspector.State.new()
     priv commands: Commands = Commands.new()
@@ -58,6 +62,7 @@ pub fn State.new(move known: client.workspaces.Snapshot) -> State {
 
 /// The page that shows, when a workspace is open.
 fn State.page_index(s: State) -> Option<u64> {
+    if s.side is .Bots { return .None }
     let .Workspace(id) = s.shown else { return .None }
     s.pages.find_index({ page => page.id() == id })
 }

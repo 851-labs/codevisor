@@ -1,0 +1,10 @@
+/// Part: the bot list and the selected bot.
+Package {
+    name: "client.bots"
+    caps: []
+    deps: [
+        Dep { name: "api" }, Dep { name: "core" }
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+        Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.workspaces" }
+    ]
+}

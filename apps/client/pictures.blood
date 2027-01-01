@@ -3,11 +3,12 @@
 namespace client
 
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
-    NewChat, Tabs, Split, Drawer, Review, Files, Editor, Palette
+    Bots, NewChat, Tabs, Split, Drawer, Review, Files, Editor, Palette
     Settings, Appearance, Notifications, Shortcuts, Developer, SettingsSearch, NarrowSettings
 }
 priv fn Picture.name(p: Picture) -> str {
     match p {
+        .Bots => "bots"
         .Editor => "editor", .Files => "files", .Review => "review"
         .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
         .Shortcuts => "settings-shortcuts", .Developer => "settings-developer"
@@ -20,6 +21,7 @@ fn picture_names() -> Vec<str> { [p.name() for p in Picture.values()] }
 priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
     let open = window.Msg.open(workspaces.WorkspaceId { text: samples.WITH_TABS.clone() })
     match p {
+        .Bots => [.Run("bots")]
         .Editor => [
             window.Msg.open(workspaces.WorkspaceId { text: "redesign-the-pricing-page" }), .Run("tab.next")
         ]
@@ -42,7 +44,8 @@ priv fn settings_page(place: settings.places.Place) -> window.Msg {
 priv fn Picture.width(p: Picture) -> f32 {
     match p {
         .Drawer | .NarrowSettings => 600.0
-        .Editor | .Files | .Review | .NewChat | .Tabs | .Split | .Palette | .Settings | .Appearance | .Notifications
+        .Bots | .Editor | .Files | .Review | .NewChat | .Tabs | .Split | .Palette | .Settings | .Appearance
+        | .Notifications
         | .Shortcuts | .Developer | .SettingsSearch => window.DEFAULT_SIZE.w
     }
 }

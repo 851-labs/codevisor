@@ -76,6 +76,12 @@ priv fn State.draw_sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.V
     v.material("material", .Sidebar, ui.CornerRadii {})
     v.row("slide", ui.Box { h: .Fill, justify: .End }) { mut v =>
         v.stack("content", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+            if s.side is .Bots {
+                v.scope("bots", { (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut v =>
+                    s.bots.sidebar(w, h, p, mut v)
+                }
+                return
+            }
             v.scope("list", { (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut v =>
                 s.sidebar.draw(w, h, p, mut v)
             }
@@ -97,7 +103,9 @@ priv fn State.draw_inspector(s: State, w: f32, p: kit.Palette, mut v: ui.View<Ms
 priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let room = ui.Rect.new(0.0, kit.TOOLBAR_HEIGHT, size.w, std.num.max(size.h - kit.TOOLBAR_HEIGHT, 1.0))
     kit.place(mut v, "content", room) { mut v =>
-        if s.page_index() is .Some(i) {
+        if s.side is .Bots {
+            v.scope("bots", { (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut v => s.bots.page(p, mut v) }
+        } else if s.page_index() is .Some(i) {
             let id = s.pages[i].id().to_owned()
             v.scope("page", { (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut v =>
                 s.pages[i].draw(s.commands.keymap, ui.Size { w: room.w, h: room.h }, p, mut v)

@@ -4,7 +4,7 @@ namespace client.window
 /// The services that the window hears from.
 pub bundle News = {
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
-    client.workspaces.Terminals, client.preferences.Store, client.device.Host
+    client.workspaces.Bots, client.workspaces.Terminals, client.preferences.Store, client.device.Host
 }
 /// An immediate echo may be ready after its request ID reaches the pane. Take it before submitting the next frame.
 pub fn State.echo(s: State) -> Vec<Msg> needs { client.workspaces.Terminals } {
@@ -30,6 +30,8 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
     for e in move client.workspaces.Review.take_events() { events.push(.Review(move e)) }
     for e in move client.workspaces.Terminals.take_events() { events.push(.Terminal(move e)) }
     for e in move client.workspaces.Files.take_events() { out.push(.Inspector(client.inspector.Msg.event(move e))) }
+    for e in move client.workspaces.Bots.take_events() { out.push(.Bots(.Answer(move e))) }
+    for m in move s.bots.ask(s.known) { out.push(.Bots(move m)) }
     s.deliver(mut events, mut out)
     if s.page_index() is .Some(i) && s.known.workspace(s.pages[i].id()) is .Some(space) {
         if move s.inspector.ask(space) is .Some(m) { out.push(.Inspector(move m)) }
@@ -45,7 +47,9 @@ priv fn State.deliver(s: State, mut events: Vec<client.workspaces.PaneEvent>, mu
     }
 }
 fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.MachineUpdate>, now: u64) {
+    let changed = updates.any({ u => u is .Machines(_) | .BotSessions { .. } | .Missed { .. } })
     for update in move updates {
+        s.bots.hear(update, s.known)
         // Several questions between two turns are one notice, and registering comes before any.
         let asks = update is .Workspaces { machine, workspaces } && !s.known.is_connecting(machine)
             && s.known.has_new_question(workspaces) && s.chosen.preferences.is_on(.Notifications)
@@ -59,6 +63,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         }
         if s.known.apply(move update) is .Some(.Missed { machine }) { s.recover(machine, .Missed) }
     }
+    if changed && s.side is .Bots { s.bots.show(s.known, now) }
     s.pages.retain { page => s.known.workspace(page.id()) is .Some(_) }
     let is_gone = s.shown is .Workspace(id) && s.known.workspace(id) is .None
     if is_gone { s.show(.NewChat, now) } else { s.sidebar.show(s.known, s.shown, now) }

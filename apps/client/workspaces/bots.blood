@@ -1,0 +1,26 @@
+namespace client.workspaces
+
+@derive(Eq, Show) pub struct BotSession {
+    pub machine: MachineId, pub id: str, pub attention: Attention, pub preview: str
+}
+pub enum BotRequest {
+    List
+    Create(api.CreateBotRequest)
+    Update(str, api.UpdateBotRequest)
+    Fork(str, api.ForkBotRequest)
+    Delete(str)
+    Options
+    Attach(str, str)
+    Detach(str, str)
+}
+pub enum BotAnswer {
+    Listed(Result<Vec<api.Bot>, api.Failure>)
+    Saved(Result<api.Bot, api.Failure>)
+    Deleted(Result<(), api.Failure>)
+    Options(Result<api.BotMascotOptions, api.Failure>)
+}
+pub struct BotEvent { pub id: core.RequestId, pub answer: BotAnswer }
+pub service Bots {
+    fn ask(machine: MachineId, question: BotRequest) -> core.RequestId
+    fn take_events() -> Vec<BotEvent>
+}

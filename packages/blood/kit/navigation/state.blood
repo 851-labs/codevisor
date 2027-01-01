@@ -313,6 +313,13 @@ pub fn State.scroll_to_top(mut s: State) {
     s.finish()
     s.scroll.jump_to(0.0)
 }
+/// Selects an existing row without replacing the items.
+pub fn State.select(mut s: State, id: str, now: u64) {
+    if !s.layout.index.contains(id) { return }
+    s.focus_group = .None
+    s.selection = .Some(id.clone())
+    s.reveal(id, now)
+}
 /// Scrolls just far enough to show a row.
 pub fn State.reveal(mut s: State, id: str, now: u64) {
     let .Some(i) = s.layout.index.get_cloned(id) else { return }

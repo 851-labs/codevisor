@@ -290,3 +290,34 @@ test "only a gap on the displayed machine refreshes a current file listing" {
         assert d.page.state.take_news().any({ m => m is .Inspector(.Files(.Listing(_))) })
     }
 }
+
+test "bots keep their selection and leave Code's tabs in place" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    let before = tabs(d)
+    press(mut d, .Bots)
+    provide { client.samples.Everything } {
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    }
+    rest(mut d)
+    assert d.shows("Choose a bot")
+    assert d.shows("Pixel, Working…")
+    assert d.shows("Orbit, Needs your answer")
+    assert d.shows("Scout, Unread All checks passed.")
+    assert d.shows("Echo, Failed · Build stopped")
+    assert d.shows("Reed, No messages yet")
+    d.click("Orbit, Needs your answer")
+    assert d.shows("Orbit")
+    press(mut d, .NextTab)
+    assert d.shows("Scout")
+    press(mut d, .Code)
+    assert tabs(d) == before
+    rest(mut d)
+    assert !d.scene.wants_frame_now()
+    press(mut d, .Bots)
+    assert d.shows("Scout")
+    d.click("This Mac")
+    rest(mut d)
+    assert !d.shows("Pixel, Working…")
+    assert !d.scene.wants_frame_now()
+}

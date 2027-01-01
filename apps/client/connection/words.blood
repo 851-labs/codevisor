@@ -116,3 +116,23 @@ priv fn sidebar_position(w: api.Workspace) -> str {
     digits.push_hex(left, 12, .Lower)
     "${std.bytes.to_str(digits.view_of()) ?? ""}8 ${w.id}"
 }
+
+fn bot_sessions(
+    all: api.NavigationSnapshot, machine: client.workspaces.MachineId) -> Vec<client.workspaces.BotSession> {
+    let homes = places_by_id([p.clone() for p in all.projects if p.is_bot ?? false], { p => p.id })
+    let rows: Vec<client.workspaces.BotSession> = []
+    for x in all.sessions {
+        if homes.lookup(x.project_id) is .None { continue }
+        let preview = ""
+        if x.latest_bot_message is .Some(message) {
+            preview = message.text.clone()
+            if preview.is_empty() && !message.attachment_names.is_empty() {
+                preview = message.attachment_names[0].clone()
+            }
+        }
+        rows.push(client.workspaces.BotSession {
+            machine: machine.clone(), id: x.id.clone(), attention: attention_of(x), preview
+        })
+    }
+    rows
+}

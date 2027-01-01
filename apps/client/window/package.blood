@@ -3,6 +3,7 @@ Package {
     name: "client.window"
     caps: []
     deps: [
+        Dep { name: "client.bots", allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
         Dep { name: "dev_tools", allow_ffi: true }, Dep { name: "client.icons", allow_ffi: true }
         Dep { name: "client.inspector", allow_ffi: true }, Dep { name: "client.pages", allow_ffi: true }

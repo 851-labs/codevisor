@@ -10,6 +10,14 @@ priv const OVERSCAN: f32 = 60.0
 pub fn State.draw(
     s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32, turning: Option<fn(str, f32) -> kit.Symbol> = .None
 ) {
+    s.draw_with(p, mut v, w, h, turning) { mut _v, _, _, _ => }
+}
+/// Adds a decoration to each row, in its own coordinates. Only rows in the viewport can request motion.
+@inline
+pub fn State.draw_with(
+    s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32, turning: Option<fn(str, f32) -> kit.Symbol>,
+    decorate: (mut ui.View<Msg>, Item, f32, bool) -> ()
+) {
     let now = v.now_ns
     let calm = p.reduce_motion || !(v.springs.pref is .Full)
     let box = v.scope_id().child("list")
@@ -58,8 +66,11 @@ pub fn State.draw(
         first, end: first + rows.len(), anchor: first, top: y0 - at + s.top, sticky, count: s.layout.slots.len()
     }
     v.list("rows", ui.Box { w: .Fill, h: .Fill }, shown) { mut v =>
-        for row in rows { s.draw_row(mut v, p, row, f) }
-        if far is .Some(row) { s.draw_row(mut v, p, row, f) }
+        for row in rows {
+            let y = row.y - at + s.top
+            s.draw_row(mut v, p, row, f, !calm && y < h && y + row.metrics.height > s.top, decorate)
+        }
+        if far is .Some(row) { s.draw_row(mut v, p, row, f, false, decorate) }
     }
     v.describe_name(s.name)
     v.on_input { move e => s.reply(move e, now) }
