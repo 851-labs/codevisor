@@ -72,7 +72,7 @@ fn State.on_settings(mut s: State, move m: client.settings.Msg, mut cmds: ui.Cmd
                     s.settings = .Some(move open)
                 }
             }
-            .Page(.Project(.Add)) => s.adding.state.show()
+            .Page(.Project(.Add)) => s.adding.show(s.known)
             .Page(.Project(action)) => {
                 if action is .Run(_) | .Base(_) | .Picked(_) | .Retry(_) { s.chosen.project_disk.changed() }
                 let confirming = action is .Confirm

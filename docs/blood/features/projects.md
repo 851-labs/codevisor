@@ -51,7 +51,9 @@ When Send needs a checkout on another machine, the message stays in the chat whi
 
 In Add Project, Go to Folder and New Folder keep the exact input on error. Use Edit to correct it or Try Again to repeat the operation. Only the source host reads selected environment files. Setup shows structured progress instead of raw Git output, which can include credentials.
 
-Adding a project starts a background check for earlier chats from ready harnesses. The import offer stays above the editor so that discovery never interrupts typing. Only sessions in the selected folder qualify. The machine, harness and agent session ID identify an existing chat. Importing is optional, and retrying an interrupted write uses the same chat ID.
+Add Project remembers the last machine across launches and asks again if it is unavailable. While refreshing, it shows the last suggestions for that machine without restoring a selection. Already added folders disappear. Only the machine choice is saved to disk.
+
+Adding a project starts a background check for earlier chats from ready harnesses. The import offer stays above the editor so that discovery never interrupts typing. Only sessions in the selected folder qualify. The machine, harness and agent session ID identify an existing chat. Importing is optional. Retry first checks which chats arrived, skips them and reuses the pending chat ID for an unfinished write.
 
 ## Recovery in the Blood client
 
@@ -94,9 +96,7 @@ The recovery test also holds a real Git checkout open, kills the client without 
 - [ ] (L) Start a side chat in the selected pane and keep the draft there if sending fails. waits for client-layout
 - [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
 - [ ] (M) Add a folder on this Mac with the system folder chooser. waits for client-mac
-- [ ] (S) See the last recent folders while suggestions refresh, without mixing folders from two machines.
 - [ ] (S) Correct a path in the Go to Folder bar while keeping the columns visible.
-- [ ] (M) Offer to import earlier chats from the folder I added and check that retrying an import skips chats already there.
 - [ ] (M) Check a private clone through Git sign-in, copying the code, waiting, expiry and retry on the chosen machine.
 - [ ] (S) Check the correction and retry steps for an invalid repository link or denied access.
 - [ ] (S) Check that I can retry a clone after freeing disk space.
@@ -104,7 +104,6 @@ The recovery test also holds a real Git checkout open, kills the client without 
 - [ ] (L) Send to a project missing on the chosen machine and follow setup in the chat with my message already visible.
 - [ ] (M) Check setup from another machine with Git already signed in, with a sign-in retry and with an unsupported host.
 - [ ] (L) Check publishing a local project to an empty repository before cloning it, including a first commit, pasted link and separate sign-in on each machine.
-- [ ] (S) Remember which machine I was adding to when I open Add Project again. waits for client-desktops
 - [ ] (S) Compare the linked folder list and both deletion choices in light and dark. waits for Pictures of the Swift app to compare with
 - [ ] (M) Check moving storage between disks, cancelling during copy, disconnecting a disk and retrying a failed move. waits for a second scratch disk
 - [ ] (S) Match the remaining Projects sidebar, toolbar, symbols and disk labels to the Swift pictures. waits for client-settings

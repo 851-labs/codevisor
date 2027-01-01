@@ -208,3 +208,44 @@ test "the URL suggests a clone folder until the person edits it" {
     assert last.clone_request() is .Queued(_, .Clone(body)) && body.name == .Some("sketches")
     assert Repository { url: "https://user:pass@example.com/team/third" }.folder().is_empty()
 }
+
+test "reopening Add Project remembers only the machine and keeps its folders during refresh" {
+    let d = Dialog.new()
+    d.show(hosts())
+    let lab = client.workspaces.MachineId { text: "lab" }
+    step(mut d, .Host(lab.clone()))
+    step(mut d, .Asked(core.RequestId.new(1)))
+    step(mut d, recent_answer(1, "garden"))
+    step(mut d, .Tile("/garden"))
+    step(mut d, .Cancel)
+    d.show(hosts())
+    let .Open(machine, .Recent(menu, .Queued)) = d.state else { return assert false }
+    assert machine == lab && menu.selected.is_empty() && menu.options[0].id == "/garden"
+    let restored = Dialog { last_machine: d.last_machine.clone() }
+    restored.show(hosts())
+    assert restored.state is .Open(id, .Recent(items, .Queued)) && id == lab && items.options.is_empty()
+    step(mut restored, .Cancel)
+    restored.show(client.workspaces.Snapshot {})
+    assert restored.state is .Choosing
+}
+
+test "the same path on another computer remains a suggestion" {
+    let lab = client.workspaces.MachineId { text: "lab" }
+    let d = Dialog { state: .Choosing }
+    step(mut d, .Host(lab.clone()))
+    step(mut d, .Asked(core.RequestId.new(1)))
+    step(mut d, recent_answer(1, "garden"))
+    step(mut d, .Tile("/garden"))
+    let location = api.ProjectLocation {
+        id: "folder", project_id: "garden", server_id: "lab", folder_path: "/garden", created_at: ""
+    }
+    let p = api.Project { id: "garden", name: "garden", origin: .Codevisor, created_at: "", locations: [location] }
+    let copy = client.projects.Inventory { machine: "studio", name: "Studio", projects: [p], pending: [] }
+    d.exclude([copy.clone()])
+    assert d.state is .Open(_, .Recent(menu, _)) && menu.options.len() == 1
+    copy.machine = "lab"
+    d.exclude([copy])
+    assert d.state is .Open(_, .Recent(menu, _)) && menu.options.is_empty() && menu.selected.is_empty()
+    step(mut d, .Recent)
+    assert d.state is .Open(_, .Recent(menu, _)) && menu.options.is_empty()
+}

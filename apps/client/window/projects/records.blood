@@ -21,6 +21,7 @@ pub fn State.record_projects(mut s: State) needs { client.projects.ProjectStore 
         target: s.last_target(), recent: .Some(s.draft.history()), copies: s.project_copies()
         sending: .Some([d.message().to_owned() for d in s.chosen.sending])
         favorites: .Some(s.draft.favorites()), first: s.draft.first_message()
+        add_machine: s.adding.last_machine.clone()
     }
     client.projects.ProjectStore.put(serial, move record)
     s.chosen.project_disk = .Writing(serial)
@@ -110,11 +111,15 @@ fn State.manage_projects(mut s: State, move group: Option<str>, mut cmds: ui.Cmd
 
 fn State.on_add_project(mut s: State, move m: client.add_project.Msg, now: u64, mut cmds: ui.Cmds<Msg>) {
     let dismissed = m is .Cancel
+    let refresh = m is .Host(_) | .Recent || m is .Event(event) && event.answer is .Recent(_)
+    let previous = s.adding.last_machine.clone()
     // A manually selected folder has no link to the pending prompt.
     if m is .Browse | .Host(_) | .Open { s.draft.cancel_setup() }
     let added = cmds.scope({ (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut c =>
         s.adding.on(move m, s.known, mut c)
     }
+    if refresh { s.adding.exclude(s.chosen.projects.copies()) }
+    if previous != s.adding.last_machine { s.chosen.project_disk.changed() }
     if s.draft.installing() {
         if dismissed { s.draft.cancel_setup() }
         else if s.adding.state.automatic() is .Some(stage) { s.draft.stage(stage, now) }

@@ -29,6 +29,7 @@ pub struct DefaultChange {
     /// Absent in checkpoints written before per-machine choices.
     pub recent: Option<Vec<LastTarget>> = .None
     pub favorites: Option<Favorites> = .None
+    pub add_machine: Option<str> = .None
     pub copies: Vec<Inventory>
     pub first: Option<FirstMessage> = .None
     pub sending: Option<Vec<FirstMessage>> = .None
