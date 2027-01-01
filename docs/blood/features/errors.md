@@ -30,6 +30,10 @@ General uses Swift’s two switch titles and order. The sample starts with both 
 
 Swift’s `PrivacySettingsSync.swift` gives an inherited on choice the oldest timestamp so an existing opt-out wins. `ErrorReporter.swift` suppresses a repeated error, keeps at most three entries and dismisses errors after ten seconds. `ReportedError.swift` separates expected interruptions from failures. `Diagnostics.swift` names the storage, terminal and relaunch errors. The Swift SDK disables automatic hang tracking. Blood adds a five-second window check to diagnose stalls without collecting input.
 
+## Optional features
+
+Freeze the six Swift feature choices with the last actions. The pending file holds a number from 0 to 63. Bits from low to high stand for Connected Agents, Developer Mode, Feed, iOS Distribution, the Sentry plugin and Voice. Older records default to zero. A higher bit invalidates the report. Build the sorted `feature_flags` and individual `flag_` tags from this list alone, never from a saved or synced key. The recording uses this window’s choices. Account-wide updates still depend on settings sync.
+
 ## Failed writes
 
 A local write failure is different from a refusal. Only a supported local preference that fails to persist, or a failure to save onboarding, can trigger this report. Reject unsupported choices, system refusals and errors saving consent. Never forward the reason or the setting. If opening the profile fails, consent is unknown and reporting stays off.

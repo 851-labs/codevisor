@@ -9,7 +9,10 @@
 static int previous_stderr = -1;
 static pid_t observer;
 static int control = -1;
-static _Atomic uint64_t *shared_steps;
+static struct {
+    _Atomic uint64_t steps;
+    _Atomic uint8_t flags;
+} *shared_context;
 
 static void trap_line(const char *line, size_t n, int *state, uint32_t *frames, unsigned *count) {
     if (n >= 12 && !memcmp(line, "blood trap: ", 12)) {
@@ -64,7 +67,7 @@ static void observe(int input, int output, int stop) {
         (void)sent;
     }
     if (count && lseek(output, 0, SEEK_END) == 0) {
-        size_t length = encode(line, 3, build, atomic_load(shared_steps), frames, count);
+        size_t length = encode(line, 3, build, atomic_load(&shared_context->steps), atomic_load(&shared_context->flags), frames, count);
         ssize_t sent = write(output, line, length);
         (void)sent;
     }
@@ -76,8 +79,8 @@ static int start_observer(int fd) {
     if (pipe2(done, O_CLOEXEC)) { close(ends[0]); close(ends[1]); return 0; }
     previous_stderr = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3);
     if (previous_stderr < 0) goto failed;
-    shared_steps = mmap(NULL, sizeof *shared_steps, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_SHARED, -1, 0);
-    if (shared_steps == MAP_FAILED) goto failed;
+    shared_context = mmap(NULL, sizeof *shared_context, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_SHARED, -1, 0);
+    if (shared_context == MAP_FAILED) goto failed;
     observer = fork();
     if (observer == 0) {
         close(ends[1]);
@@ -99,8 +102,8 @@ failed:
     close(ends[1]);
     if (previous_stderr >= 0) close(previous_stderr);
     previous_stderr = -1;
-    if (shared_steps && shared_steps != MAP_FAILED) munmap(shared_steps, sizeof *shared_steps);
-    shared_steps = NULL;
+    if (shared_context && shared_context != MAP_FAILED) munmap(shared_context, sizeof *shared_context);
+    shared_context = NULL;
     return 0;
 }
 static void end_observer(void) {
@@ -110,7 +113,7 @@ static void end_observer(void) {
     previous_stderr = -1;
     close(control);
     control = -1;
-    munmap(shared_steps, sizeof *shared_steps);
-    shared_steps = NULL;
+    munmap(shared_context, sizeof *shared_context);
+    shared_context = NULL;
     while (waitpid(observer, NULL, 0) < 0 && errno == EINTR) {}
 }
