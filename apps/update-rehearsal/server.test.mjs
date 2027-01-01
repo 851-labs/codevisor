@@ -23,12 +23,14 @@ import { setTimeout as wait } from "node:timers/promises"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
-const { OLD_SERVER, NEW_SERVER, FEED_FOLDER, FEED_AUTHORITY } = process.env
+const { PUBLISHED_SERVER, LAST_SERVER, NEW_SERVER, FEED_FOLDER, FEED_AUTHORITY } = process.env
 const skip =
-  OLD_SERVER && NEW_SERVER && FEED_FOLDER && FEED_AUTHORITY
+  PUBLISHED_SERVER && LAST_SERVER && NEW_SERVER && FEED_FOLDER && FEED_AUTHORITY
     ? false
-    : "needs two built servers and the made-up feed, see README.md"
+    : "needs a published server, two built ones and the made-up feed, see README.md"
 const windows = process.platform === "win32"
+const last = skip ? 0 : buildIn(LAST_SERVER)
+const blood = skip ? 0 : buildIn(NEW_SERVER)
 const isService = process.platform === "linux"
 const unit = "codevisor-server.service"
 const unitFile = join(homedir(), ".config/systemd/user", unit)
@@ -39,27 +41,19 @@ const update = join(data, "update")
 const record = join(update, "update.json")
 const database = join(data, "codevisor-server.sqlite")
 const target = windows ? "windows-x64" : `${process.platform}-${process.arch}`
-const previous = windows ? join(data, "server-updates", "windows-7") : installed + ".previous"
+const previous = windows ? join(data, "server-updates", `windows-${last}`) : installed + ".previous"
 const guard = join(update, windows ? "codevisor-update.exe" : "codevisor-update")
 let port
+let lastRelease
 
 before(async () => {
   if (skip) return
   if (isService && existsSync(unitFile)) throw new Error("This machine has a Codevisor of its own")
   mkdirSync(data, { recursive: true })
-  cpSync(OLD_SERVER, installed, { recursive: true, verbatimSymlinks: true })
-  if (windows) {
-    cpSync(OLD_SERVER, previous, { recursive: true, verbatimSymlinks: true })
-    const original = join(installed, "apps/server/dist/BUILD.json")
-    writeFileSync(
-      original,
-      JSON.stringify({ ...JSON.parse(readFileSync(original, "utf8")), buildNumber: 6 })
-    )
-    writeFileSync(join(data, "windows-build"), "7")
-  }
+  cpSync(PUBLISHED_SERVER, installed, { recursive: true, verbatimSymlinks: true })
   port = await freePort()
-  startOld()
-  await answersAs(7)
+  startPublished()
+  await answersAs(buildIn(PUBLISHED_SERVER))
   await ask("/v1/projects", { name: "Garden", folderPath: root })
 })
 
@@ -73,19 +67,28 @@ after(async () => {
   rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
 })
 
+test("a published server takes the last TypeScript version first", { skip }, async () => {
+  await publish(NEW_SERVER)
+  const asked = Date.now()
+  await ask("/v1/update/apply?channel=stable", {})
+  await answersAs(last)
+  console.log(`Updated after ${Date.now() - asked} ms`)
+  assert.equal(await hasProject(), true)
+  assert.ok(!existsSync(record), "Only the change to Blood has a guard")
+})
+
 test(
   "the TypeScript server becomes the Blood server, with everything in it",
   { skip },
   async () => {
-    await publish(NEW_SERVER)
     const asked = Date.now()
     await ask("/v1/update/apply?channel=stable", {})
-    await answersAs(8)
-    await becomes(8, (state) => state === "healthy")
+    await answersAs(blood)
+    await becomes(blood, (state) => state === "healthy")
     console.log(`Healthy after ${Date.now() - asked} ms`)
     assert.equal(await hasProject(), true)
-    assert.equal(buildIn(current()), 8)
-    assert.equal(buildIn(previous), 7)
+    assert.equal(buildIn(current()), blood)
+    assert.equal(buildIn(previous), last)
   }
 )
 
@@ -94,19 +97,19 @@ test("somebody goes back, and keeps what the Blood server wrote", { skip }, asyn
   const asked = Date.now()
   const env = { ...process.env, ...serverEnvironment() }
   execFileSync(guard, ["restore", record], { env, stdio: "ignore" })
-  await answersAs(7)
+  await answersAs(last)
   console.log(`Back after ${Date.now() - asked} ms`)
   assert.equal(await hasProject("Orchard"), true)
-  assert.equal(buildIn(current()), 7)
+  assert.equal(buildIn(current()), last)
 })
 
 test("what the old server wrote at its end comes back with the data", { skip }, async () => {
-  await publish(damagingServer(9))
+  await publish(damagingServer(blood + 1))
   const asked = Date.now()
   await ask("/v1/update/apply?channel=stable", {})
-  if (!windows) await renameBeforeItEnds(9, "Garden", "Late harvest")
-  await becomes(9, (state) => state.restored?.why === "damaged_data")
-  await answersAs(7)
+  if (!windows) await renameBeforeItEnds(blood + 1, "Garden", "Late harvest")
+  await becomes(blood + 1, (state) => state.restored?.why === "damaged_data")
+  await answersAs(last)
   console.log(`Back after ${Date.now() - asked} ms`)
   assert.equal(JSON.parse(recordText()).copies, "complete")
   assert.equal(await hasProject(windows ? "Garden" : "Late harvest"), true)
@@ -114,11 +117,11 @@ test("what the old server wrote at its end comes back with the data", { skip }, 
 })
 
 test("a version that doesn't start gives its place back", { skip }, async () => {
-  await publish(brokenServer(10))
+  await publish(brokenServer(blood + 2))
   const asked = Date.now()
   await ask("/v1/update/apply?channel=stable", {})
-  await becomes(10, (state) => state.restored?.why === "crashed")
-  await answersAs(7)
+  await becomes(blood + 2, (state) => state.restored?.why === "crashed")
+  await answersAs(last)
   console.log(`Back after ${Date.now() - asked} ms`)
   assert.equal(await hasProject("Orchard"), true)
 
@@ -129,42 +132,40 @@ test("a version that doesn't start gives its place back", { skip }, async () => 
 })
 
 test("the next version still gets in, and the old one goes after a week", { skip }, async () => {
-  await publish(serverLike(11))
+  await publish(serverLike(blood + 3))
   await ask("/v1/update/apply?channel=stable", {})
-  await answersAs(11)
-  await becomes(11, (state) => state === "healthy")
+  await answersAs(blood + 3)
+  await becomes(blood + 3, (state) => state === "healthy")
   assert.equal(await hasProject("Orchard"), true)
-  assert.equal(buildIn(previous), 7)
+  assert.equal(buildIn(previous), last)
 
   const weekAgo = { ...JSON.parse(recordText()), since_ms: Date.now() - 7 * 86_400_000 }
   writeFileSync(record, JSON.stringify(weekAgo))
   for (let left = 900; left > 0 && existsSync(record); left--) await wait(100)
   assert.ok(!existsSync(record), "The record is still there")
   assert.ok(!existsSync(previous), "The old version is still there")
-  if (windows) assert.equal(buildIn(installed), 6)
+  if (windows) assert.equal(buildIn(installed), buildIn(PUBLISHED_SERVER))
   assert.deepEqual(copies(), [])
-  assert.equal((await health()).buildNumber, 11)
+  assert.equal((await health()).buildNumber, blood + 3)
 })
 
-async function publish(folder) {
-  const { version, buildNumber: build } = JSON.parse(
-    readFileSync(join(folder, "BUILD.json"), "utf8")
-  )
-  const name = windows
-    ? `${build}/codevisor-server-windows-x64.tar.gz`
-    : `codevisor-server-${build}.tar.gz`
-  if (windows) mkdirSync(join(FEED_FOLDER, String(build)), { recursive: true })
-  const archive = join(FEED_FOLDER, name)
-  await promisify(execFile)("tar", ["-C", folder, "-czf", archive, "."])
-  const archiveURL = `https://updates.codevisor.dev/rehearsal/${name}`
-  const asset = { archiveURL }
-  if (windows) {
-    const hash = createHash("sha256").update(readFileSync(archive)).digest("hex")
-    writeFileSync(archive + ".sha256", hash + "\n")
-    asset.checksumURL = archiveURL + ".sha256"
-  }
-  const manifest = { version, buildNumber: build, targets: { [target]: asset } }
+async function publish(next) {
+  lastRelease ??= await release(LAST_SERVER)
+  const manifest = { ...lastRelease, next: { crossesFrom: last, ...(await release(next)) } }
   writeFileSync(join(FEED_FOLDER, "server.json"), JSON.stringify(manifest))
+}
+
+async function release(folder) {
+  const { version, buildNumber } = infoIn(folder)
+  const name = `${buildNumber}/codevisor-server-${target}.tar.gz`
+  const archive = join(FEED_FOLDER, name)
+  mkdirSync(join(FEED_FOLDER, String(buildNumber)), { recursive: true })
+  await promisify(execFile)("tar", ["-C", folder, "-czf", archive, "."])
+  const sum = createHash("sha256").update(readFileSync(archive)).digest("hex")
+  writeFileSync(`${archive}.sha256`, `${sum}\n`)
+  const archiveURL = `https://updates.codevisor.dev/rehearsal/${name}`
+  const targets = { [target]: { archiveURL, checksumURL: `${archiveURL}.sha256` } }
+  return { version, buildNumber, targets }
 }
 
 function serverLike(buildNumber) {
@@ -272,7 +273,7 @@ function serverEnvironment() {
   }
 }
 
-function startOld() {
+function startPublished() {
   if (!isService) {
     const [program, ...words] = serverWords()
     const env = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", ...serverEnvironment() }
@@ -341,20 +342,23 @@ function current() {
   return join(data, "server-updates", "windows-" + build)
 }
 
+function infoIn(folder) {
+  const info = join(folder, windows ? "apps/server/dist/BUILD.json" : "BUILD.json")
+  return JSON.parse(readFileSync(info, "utf8"))
+}
+
 function buildIn(folder) {
-  return JSON.parse(
-    readFileSync(join(folder, windows ? "apps/server/dist/BUILD.json" : "BUILD.json"), "utf8")
-  ).buildNumber
+  return infoIn(folder).buildNumber
 }
 
 async function answersAs(build) {
-  let last = {}
+  let answer = {}
   for (let left = 900; left > 0; left--) {
-    last = await health()
-    if (last.buildNumber === build && last.database === "ready") return
+    answer = await health()
+    if (answer.buildNumber === build && answer.database === "ready") return
     await wait(100)
   }
-  assert.fail(`It answers ${JSON.stringify(last)}, not as build ${build}. ${recordText()}`)
+  assert.fail(`It answers ${JSON.stringify(answer)}, not as build ${build}. ${recordText()}`)
 }
 
 async function becomes(build, isIt, every = 100) {

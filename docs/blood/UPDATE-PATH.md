@@ -149,6 +149,8 @@ Machines cross at different times, so both clients must work with both servers.
 
 **Each system crosses once its Blood build exists.** The signed feed lists one package per system. A system without a package stays where it is. `publish-update-artifacts.sh` writes that feed only for the systems named in `BLOOD_SYSTEMS`, and nothing sets it yet.
 
+**Every server takes the last TypeScript version first.** The server feed of today has one version for everybody, so a server from before it would have jumped straight to Blood with its old updater: without a guard and without a way back. Now the last TypeScript version stays at the top of the feed for good, and the Blood version is beside it in `next`, with the build that it `crossesFrom`. Older servers don't know `next` and take the one at the top. The last TypeScript server and every Blood server look at `next` too. `publish-update-artifacts.sh` writes it when `BLOOD_CROSSES_FROM` names that build, and nothing sets it yet. What reads the top of the feed for a fresh install, such as `install.sh`, `install.ps1` and the cloud, gets the last TypeScript version and crosses from there.
+
 **The way back of a server.** The Blood archive has the guard in `libexec/codevisor-update`. The last TypeScript server looks for it there, and only then leaves the exchange to it, so the archive switches the step on. Record, copies and guard are in `update` in the server's data folder, and the old version is beside the new one as `.previous`. The Blood server reports its first start as the app does, and has the guard give up the old version in time. Back by hand: `codevisor-update restore update.json` in that folder. `apps/update-rehearsal/server.test.mjs` goes through all of it with both real servers.
 
 **Intel Macs** only matter for servers without the app. Blood lists `macos-x64` as cross-compile only, with macOS 15 as the minimum and without continuous tests of its own. It would take Intel builds of our native libraries (terminal, networking, SQLite, QuickJS) and of Node and ffmpeg, a cross-build job and tests of our own on an Intel Mac or under Rosetta.
@@ -222,7 +224,7 @@ Before and after are compared by database rows, stored values, preferences, file
 
 Used from the Blood side without a question: Accessibility, Screen Recording, Full Disk Access, the Desktop and Documents folders, microphone, notifications, the Keychain items of the browser, the sign-in and the device, login item, server agent.
 
-**Servers without the app** went the same way with both real servers: healthy 3 seconds after asking, back by hand after 2 seconds, and back by themselves after 45 seconds from a version that ends without a word. Each of its two starts gets 20 seconds to appear.
+**Servers without the app** went the same way from the real published server (0.1.120): the last TypeScript version after 9 seconds, Blood healthy 3 seconds after asking, and back by hand after 2. They came back by themselves after 4 seconds from damaged data, with what the old server had written at its very end, and after 45 seconds from a version that ends without a word. Each of its two starts gets 20 seconds to appear. On Linux with systemd it takes a few seconds more.
 
 **Not proven yet:** notarization, which needs approval. Every program in the bundle has our signature, the hardened runtime and a timestamp, and the only thing macOS misses is the notarization itself. Local network, because this virtual Mac never asks for it.
 

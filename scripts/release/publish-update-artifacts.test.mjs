@@ -51,9 +51,13 @@ cp "$3" "$dest"
 `,
     { mode: 0o755 }
   )
-  writeFileSync(path("curl"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+  writeFileSync(
+    path("curl"),
+    '#!/bin/sh\ncp "$FAKE_STORAGE/${4#https://updates.codevisor.dev/}" "$6" 2>/dev/null\n',
+    { mode: 0o755 }
+  )
   const { privateKey, publicKey } = generateKeyPairSync("ed25519")
-  const publish = (channel, version, runner, bloodSystems = "") =>
+  const publish = (channel, version, runner, blood = {}) =>
     execFileSync(
       "bash",
       [
@@ -61,7 +65,7 @@ cp "$3" "$dest"
         channel,
         version.split("-")[0],
         "v" + version,
-        "42",
+        blood.build ?? "42",
         root,
         path("notes.md")
       ],
@@ -76,7 +80,8 @@ cp "$3" "$dest"
           AWS_ACCESS_KEY_ID: "test",
           AWS_SECRET_ACCESS_KEY: "test",
           LINUX_RUNNER: String(runner),
-          BLOOD_SYSTEMS: bloodSystems,
+          BLOOD_SYSTEMS: blood.systems ?? "",
+          BLOOD_CROSSES_FROM: blood.crossesFrom ?? "",
           CODEVISOR_SPARKLE_PUBLIC_KEY: publicKey
             .export({ type: "spki", format: "der" })
             .subarray(-32)
@@ -119,7 +124,7 @@ test("a Blood feed is published only for the systems that the release names", (t
   publish("stable", "1.2.3", false)
   assert.equal(existsSync(uploaded("blood")), false)
 
-  publish("stable", "1.2.3", false, "macos-arm64-app linux-x64-server")
+  publish("stable", "1.2.3", false, { systems: "macos-arm64-app linux-x64-server" })
   const { payload } = JSON.parse(readFileSync(uploaded("blood", "stable.json"), "utf8"))
   const { build, packages } = JSON.parse(Buffer.from(payload, "base64").toString())
   assert.equal(build, 42)
@@ -130,6 +135,30 @@ test("a Blood feed is published only for the systems that the release names", (t
       ["linux-x64-server", "codevisor-server-linux-x64.tar.gz"]
     ]
   )
+})
+
+test("the last TypeScript server stays in the feed for the servers from before it", (t) => {
+  const { publish, feed, uploaded } = publishFixture(t)
+  publish("stable", "1.2.3", false)
+  const last = feed("stable")
+
+  for (const [version, build] of [
+    ["2.0.0", "43"],
+    ["2.0.1", "44"]
+  ]) {
+    publish("stable", version, false, { build, crossesFrom: "42" })
+    const { next, ...top } = feed("stable")
+    assert.deepEqual(top, last)
+    assert.deepEqual(
+      [next.crossesFrom, next.version, next.buildNumber],
+      [42, version, Number(build)]
+    )
+    assert.match(next.targets["linux-x64"].archiveURL, new RegExp(`/v${version}/`))
+    const appcast = readFileSync(uploaded("appcast-arm64.xml"), "utf8")
+    assert.match(appcast, /<sparkle:minimumUpdateVersion>42</)
+  }
+  assert.throws(() => publish("stable", "2.0.2", false, { build: "45", crossesFrom: "41" }))
+  assert.equal(feed("stable").next.buildNumber, 44)
 })
 
 test("promoting an older runner keeps clients on the server if either architecture lacks native startup", (t) => {

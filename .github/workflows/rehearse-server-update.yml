@@ -6,6 +6,7 @@ on:
     paths:
       - apps/server-blood/boot/**
       - apps/server-blood/release/**
+      - apps/server-blood/updates/**
       - apps/server/src/serve-self-updater.ts
       - apps/server/src/serve-update-guard.ts
       - apps/update-rehearsal/server.test.mjs
@@ -14,6 +15,7 @@ on:
       - packages/updater/**
       - scripts/release/blood-app/build-updater.mjs
       - scripts/release/build-server-runtime.sh
+      - scripts/release/cross-server-feed.mjs
       - .github/workflows/rehearse-server-update.yml
 
 permissions:
@@ -37,14 +39,24 @@ jobs:
       - run: bunx turbo run build --filter='./plugins/*'
       - name: Build the Blood server with the guard inside
         env:
-          CODEVISOR_BUILD_NUMBER: "8"
+          CODEVISOR_BUILD_NUMBER: "900008"
           CODEVISOR_SERVER_LANGUAGE: blood
           CODEVISOR_UPDATE_GUARD: "1"
         run: scripts/release/build-server-runtime.sh 2.0.0 "$RUNNER_TEMP/new"
-      - name: Build today's server
+      - name: Build the last TypeScript server
         env:
-          CODEVISOR_BUILD_NUMBER: "7"
-        run: scripts/release/build-server-runtime.sh 1.0.0 "$RUNNER_TEMP/old"
+          CODEVISOR_BUILD_NUMBER: "900007"
+        run: scripts/release/build-server-runtime.sh 1.0.0 "$RUNNER_TEMP/last"
+      - name: Get the published server
+        run: |
+          curl -fsSL --retry 3 https://updates.codevisor.dev/server/stable.json > "$RUNNER_TEMP/stable.json"
+          jq '{version, buildNumber}' "$RUNNER_TEMP/stable.json"
+          cd "$(mktemp -d)"
+          curl -fsSL --retry 3 -o server.tar.gz "$(jq -r '.targets["linux-x64"].archiveURL' "$RUNNER_TEMP/stable.json")"
+          sum="$(curl -fsSL --retry 3 "$(jq -r '.targets["linux-x64"].checksumURL' "$RUNNER_TEMP/stable.json")" | cut -c1-64)"
+          echo "$sum  server.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/published"
+          tar -xzf server.tar.gz -C "$RUNNER_TEMP/published"
       - name: Stand in for the update feed
         run: |
           mkdir -p "$RUNNER_TEMP/tls" "$RUNNER_TEMP/feed"
@@ -56,12 +68,13 @@ jobs:
             "$RUNNER_TEMP/tls/certificate.pem" "$RUNNER_TEMP/tls/key.pem" > "$RUNNER_TEMP/feed.log" 2>&1 &
           curl --cacert "$RUNNER_TEMP/tls/certificate.pem" --retry 20 --retry-connrefused --retry-delay 1 \
             -s -o /dev/null https://updates.codevisor.dev/server/stable.json
-      - name: Update the server, go back, and survive a version that doesn't start
+      - name: Update the published server, go back, and survive versions that don't work
         run: |
           sudo loginctl enable-linger "$USER"
           export XDG_RUNTIME_DIR="/run/user/$(id -u)"
           for _ in {1..50}; do [[ -S "$XDG_RUNTIME_DIR/bus" ]] && break; sleep 0.2; done
-          OLD_SERVER="$RUNNER_TEMP/old" NEW_SERVER="$RUNNER_TEMP/new" FEED_FOLDER="$RUNNER_TEMP/feed" \
+          PUBLISHED_SERVER="$RUNNER_TEMP/published" LAST_SERVER="$RUNNER_TEMP/last" \
+            NEW_SERVER="$RUNNER_TEMP/new" FEED_FOLDER="$RUNNER_TEMP/feed" \
             FEED_AUTHORITY="$RUNNER_TEMP/tls/certificate.pem" \
             node --test apps/update-rehearsal/server.test.mjs
       - name: Show what the service and the guard said

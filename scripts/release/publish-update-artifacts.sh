@@ -111,7 +111,8 @@ for arch in "${mac_arches[@]}"; do
     --length "$length" \
     --release-notes-url "$origin/$prefix/$notes_name" \
     --release-page-url "https://github.com/$repository/releases/tag/$tag" \
-    --full-release-notes-url "https://github.com/$repository/releases"
+    --full-release-notes-url "https://github.com/$repository/releases" \
+    ${BLOOD_CROSSES_FROM:+--crosses-from "$BLOOD_CROSSES_FROM"}
   aws s3 cp "$new_feed" "s3://$bucket/appcast-$arch.xml" \
     --endpoint-url "$R2_S3_API_ENDPOINT" \
     --content-type application/xml \
@@ -152,6 +153,12 @@ jq -n \
   } + (if $runner then {runnerArchiveBaseURL: $origin} else {} end)
     + (if $managedServer then {managedServer: true} else {} end)
     + (if $runnerProtocol then {runnerProtocol: $runnerProtocol} else {} end)' --args "${server_targets[@]}" > "$manifest"
+if [[ -n "${BLOOD_CROSSES_FROM:-}" ]]; then
+  curl --fail --silent --show-error "$origin/server/$channel.json" --output "$work_dir/$channel-old.json"
+  node scripts/release/cross-server-feed.mjs --current "$work_dir/$channel-old.json" --release "$manifest" \
+    --crosses-from "$BLOOD_CROSSES_FROM" --output "$work_dir/$channel-crossing.json"
+  manifest="$work_dir/$channel-crossing.json"
+fi
 aws s3 cp "$manifest" "s3://$bucket/server/$channel.json" \
   --endpoint-url "$R2_S3_API_ENDPOINT" \
   --content-type application/json \
