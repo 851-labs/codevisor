@@ -199,6 +199,7 @@ test(
         assert.deepEqual(readFileSync(join(root, dir, runtime)), readFileSync(join(bin, runtime)))
       }
       assert.equal(read(join(root, "bin/ffmpeg.exe")), "video stand-in")
+      assert.match(read(join(root, "bin/codevisor-server.exe.frames")), /^\d+ \d+ server\./)
       const pageTool = join(root, "runtime/draw-page")
       for (const file of [
         "draw-page.mjs",

@@ -62,6 +62,13 @@ folder on both Windows and Unix when the harness catalogue changes. Windows gene
 `windows_details.blood` with PowerShell installers and local application paths.
 Unix generates `details.blood` with the shared list of harness IDs.
 
+The Windows server build writes a `.frames` file beside the executable. It contains only Blood
+function names and address ranges from that build. Ship it with the executable and keep the
+PDB on the build machine. After a trap the server reports the precise source line and adds
+caller names when the stack matches the trap. Blood 0.0.28 has no caller line tables on Windows.
+Use `SENTRY_ENVIRONMENT=windows-trial` for trials. Versions containing `-trial` default to
+`blood-trial` even if the launcher sets the environment to production.
+
 On Windows the server asks ICU for the machine's time zone. The native build bundles the
 IANA time zone files from the [tzdata wheel](https://pypi.org/project/tzdata/2026.6/).
 The build checks the download against the digest in `native/windows/zones.mjs`. Bump the

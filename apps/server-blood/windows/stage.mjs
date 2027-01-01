@@ -35,6 +35,7 @@ export function stageWindowsBlood(root, bin, development = false) {
     ["vcruntime140.dll", "bin/vcruntime140.dll"],
     ["vcruntime140.dll", "libexec/vcruntime140.dll"],
     ["codevisor-server" + suffix, "bin/codevisor-server.exe"],
+    ["codevisor-server" + suffix + ".frames", "bin/codevisor-server.exe.frames"],
     ["codevisor-runner" + suffix, "libexec/codevisor-runner.exe"],
     ...[
       "codevisor-sandbox.exe",

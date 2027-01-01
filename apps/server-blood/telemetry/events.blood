@@ -23,7 +23,7 @@ fn event_for(app: server.app.App, about: server.values.Value) -> server.values.V
         .with_text("platform", "other")
         .with_text("level", "error")
         .with_text("release", "codevisor-server@${settings.version}")
-        .with_text("environment", settings.reporting.stage.name())
+        .with_text("environment", settings.reporting.environment_for(settings.version))
         .with("tags", tags_for(app, about))
         .with("fingerprint", server.values.texts(if group == "" { ["{{ default }}", component] } else { [component, group] }))
         .with("exception", server.values.object().with("values", server.values.list([exception_of(about)])))

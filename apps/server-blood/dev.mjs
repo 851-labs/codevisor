@@ -9,6 +9,7 @@ import { ghosttyLibrary } from "./native/ghostty.mjs"
 import { netLibrary } from "./native/net.mjs"
 import { quickjsSources } from "./native/quickjs.mjs"
 import { ARCH, IS_CROSS } from "./native/target.mjs"
+import { windowsFrames } from "./native/windows/frames.mjs"
 
 await queueThisScript({ pace: bloodPace(process.argv.slice(2)) })
 
@@ -79,7 +80,11 @@ function buildProgram(name, isRelease) {
   const program = isRelease ? name : `${name}-dev`
   const file = join(output, "bin", process.platform === "win32" ? `${program}.exe` : program)
   const target = IS_CROSS ? ["--target", `linux-${ARCH}`] : []
-  blood(["build", entry, ...(isRelease ? [] : ["--dev"]), ...target, "-o", file])
+  const symbols = process.platform === "win32" && name === "codevisor-server"
+  const flags = isRelease ? [] : ["--dev"]
+  if (symbols && isRelease) flags.push("--symbols")
+  blood(["build", entry, ...flags, ...target, "-o", file])
+  if (symbols) windowsFrames(file)
 }
 
 function blood(words) {

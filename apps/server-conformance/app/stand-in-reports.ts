@@ -49,3 +49,10 @@ export const enableCrashReports = async (url: string) => {
   })
   expect(saved.status).toBe(200)
 }
+
+export const trialEnvironment = (faults: string, logs: string) => ({
+  CODEVISOR_SENTRY_DSN: faults,
+  CODEVISOR_LOGS_DIR: logs,
+  CODEVISOR_VERSION: "1.2.3-blood-trial",
+  SENTRY_ENVIRONMENT: "windows-trial"
+})

@@ -10,11 +10,14 @@ priv const FRAME: str = r"^\s+#\d+ (\S+) \("
 
 pub fn server_log(logs: str) -> str { server.files.join(logs, LOG) }
 
-pub fn crash_in_log(logs: str) -> Option<Crash> needs { std.sys.Fs } {
+pub fn crash_in_log(logs: str, program: str) -> Option<Crash> needs { std.sys.Fs } {
     let path = server_log(logs)
     let .Ok(info) = try server.files.target_info(path) else { return .None }
     let .Ok(bytes) = try server.files.bytes_at(path, info.len.saturating_sub(LOOK_BYTES), LOOK_BYTES) else { return .None }
-    crash_in(std.text.from_utf8_lossy(bytes))
+    let log = std.text.from_utf8_lossy(bytes)
+    let crash = crash_in(log)?
+    if std.os.target() == .Windows { return .Some(windows_crash(log, program, crash)) }
+    .Some(crash)
 }
 
 pub fn report_crash(app: server.app.App, crash: Crash) needs { server.app.AppHost } {
@@ -24,7 +27,7 @@ pub fn report_crash(app: server.app.App, crash: Crash) needs { server.app.AppHos
 fn crash_in(log: str) -> Option<Crash> {
     let start: Option<u64> = try std.text.rfind(log, MARK)
     let lines = std.text.split("${log[start?..]}", "\n")
-    let trap = server.text.first_match(lines[0], TRAP)?
+    let trap = server.text.first_match(std.text.trim(lines[0]), TRAP)?
     let place = server.values.object().with_text("function", trap.said(2)).with_text("filename", trap.said(3)).with_number("lineno", (server.text.number_in(trap.said(4)) ?? 0.0).to_u64()).with_flag("in_app", true)
     let frames: Vec<server.values.Value> = [place]
     for line in lines[1..].to_vec() {

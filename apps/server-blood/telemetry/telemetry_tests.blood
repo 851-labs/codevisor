@@ -45,3 +45,11 @@ test "only a released build reports as production" {
         assert quiet.said("faults") == "" && quiet.said("counts") == ""
     }
 }
+
+test "a trial build cannot report as production" {
+    assert Destinations {}.environment_for("1.2.3") == "production"
+    assert Destinations { stage: .Trial }.environment_for("1.2.3") == "trial"
+    assert Destinations { environment: "production" }.environment_for("1.2.3-blood-trial") == "blood-trial"
+    assert Destinations { environment: "a/b" }.environment_for("1.2.3-trial") == "blood-trial"
+    assert Destinations { environment: "windows-trial" }.environment_for("1.2.3") == "windows-trial"
+}
