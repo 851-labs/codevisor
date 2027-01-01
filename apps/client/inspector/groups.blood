@@ -88,7 +88,16 @@ fn Readings.draw_stats(r: Readings, of: Subject, online: bool, w: f32, p: kit.Pa
             stat_rule(mut v, "disk-rule", p)
         }
     }
-    metrics(mut v, "Connection", r.machine(of, online), w, p)
+    let rows = r.machine(of, online)
+    v.col("Connection", ui.Box { w: .Fixed(w) }) { mut v =>
+        v.describe_role(.List)
+        v.describe_name("Connection")
+        for i in 0..rows.len() {
+            if i > 0 { kit.divider(mut v, "separator-$i", p) }
+            let one = rows[i]
+            metric_with_icon(mut v, "row-$i", row(one.title, one.value.clone()), one.icon, w, p)
+        }
+    }
 }
 
 priv fn Card.storage(c: Card) -> str {

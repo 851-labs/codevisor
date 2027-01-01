@@ -18,6 +18,7 @@ fn Section.title(s: Section) -> str {
 @derive(Copy, Eq, std.Variants) pub enum Card {
     Desktop, PullRequest, Details, Stats, Usage, Context, Tasks, Mirrors, Parent, Children, Subscriptions
 }
+pub enum Retry { Info, Stats, Usage, Context }
 pub enum Msg {
     History(history.Msg)
     Desktop(DesktopMsg)
@@ -26,7 +27,7 @@ pub enum Msg {
     Wall(client.local_time.WallClock), CheckClock(i64)
     Work(Intent)
     Tabs(kit.ScrollingTabsMsg), Fold(Card)
-    Started(Query, core.RequestId), Answer(client.inspections.Event), Retry, Resample(core.RequestId)
+    Started(Query, core.RequestId), Answer(client.inspections.Event), Retry(Retry), Resample(core.RequestId)
     CheckDetails(core.RequestId), CheckMirrors(core.RequestId)
     Show(Section), Files(client.files.Msg)
 }
@@ -86,7 +87,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             if s.folded.contains(card) { s.folded.retain { c => c != card } }
             else { s.folded.push(card) }
         }
-        .Retry => s.readings.refresh()
+        .Retry(part) => s.readings.retry(part)
         .CheckDetails(id) => s.readings.check_details(id)
         .CheckMirrors(id) => if s.readings.activity.mirrors.completed(id) { s.readings.activity.mirrors.refresh() }
         .SlowHarness(id) => s.focus.show_progress(id)
@@ -103,17 +104,13 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             .Context => s.readings.context.begin(id)
             .Git => s.readings.git.begin(id)
             .Size => s.readings.size.begin(id)
-            .Stats => {
-                s.readings.stats.begin(id)
-                s.readings.latency.start(id, cmds.now())
-            }
+            .Health => s.readings.latency.begin(id)
+            .Stats => s.readings.stats.begin(id)
             .Links => s.readings.gallery.links.start(id)
             .Media => s.readings.gallery.media.start(id)
         }
         .Answer(event) => {
             let id = event.id
-            let sample = event.answer is .Stats(.Ok(_))
-            if event.answer is .Stats(_) { s.readings.latency.finish(id, cmds.now(), sample) }
             let output = event.answer is .Output(.Ok(_))
             s.readings.receive(move event)
             s.publish_harness()

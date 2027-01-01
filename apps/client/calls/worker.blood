@@ -5,7 +5,23 @@ priv const BUSY_TEXT: str = "Too much is waiting already. Try again in a moment.
 /// Asks what comes from the line, until this task is cancelled.
 pub fn run_worker<Q: std.Storable + std.Portable + Question<Event>, Event: std.Storable>(
     worker_end: std.sync.Channel<worker.WorkerEnd<Job<Q>, Event>>
-) needs { api.Transport, Addresses, worker.Wake, std.tasks.Tasks } {
+) needs { api.Transport, Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock } {
+    run_reporting<Q, Event, Plain>(worker_end)
+}
+
+/// Only a worker whose client uses transport timing needs to read the clock.
+pub trait Timing<E> {
+    fn enabled() -> bool
+    fn finish(mut event: E, elapsed_ns: u64)
+}
+priv struct Plain {}
+impl<E: std.Storable> Timing<E> for Plain {
+    fn enabled() -> bool { false }
+    fn finish(mut _event: E, _elapsed_ns: u64) {}
+}
+pub fn run_reporting<Q: std.Storable + std.Portable + Question<Event>, Event: std.Storable, T: Timing<Event>>(
+    worker_end: std.sync.Channel<worker.WorkerEnd<Job<Q>, Event>>
+) needs { api.Transport, Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock } {
     let (jobs, state) = worker.WorkerEnd.split(worker_end.recv() ?? return, Schedule<Q> {})
     let own_jobs = jobs.job_sender()
     scope {
@@ -26,7 +42,7 @@ pub fn run_worker<Q: std.Storable + std.Portable + Question<Event>, Event: std.S
                 report_flush(mut l)
                 l.state.start()
             }
-            for _ in 0..count { calls.push(fork { send_started(state, own_jobs) }) }
+            for _ in 0..count { calls.push(fork { send_started<Q, Event, T>(state, own_jobs) }) }
         }
         for one in move calls { std.tasks.Task.cancel(move one) }
     }
@@ -42,11 +58,15 @@ priv fn without_finished(
     out
 }
 /// Sends one that was started, and says when it is done.
-priv fn send_started<Q: std.Storable + std.Portable + Question<Event>, Event: std.Storable>(
+priv fn send_started<Q: std.Storable + std.Portable + Question<Event>, Event: std.Storable, T: Timing<Event>>(
     state: std.sync.Mutex<worker.SharedState<Schedule<Q>, Event>>, own_jobs: std.sync.Sink<Job<Q>>
-) needs { api.Transport, Addresses, worker.Wake } {
+) needs { api.Transport, Addresses, worker.Wake, std.sys.Clock } {
     let .Some(one) = move worker.shared_lock(state).with({ mut l => l.state.take_started() }) else { return }
-    let event: Event = one.call.question.event(one.call.id, send(one))
+    let start = if Timing.enabled<T>() { std.sys.Clock.now() } else { 0u64 }
+    let reply = send(one)
+    let elapsed = if Timing.enabled<T>() { std.num.max(start, std.sys.Clock.now()) - start } else { 0u64 }
+    let event: Event = one.call.question.event(one.call.id, reply)
+    Timing.finish<T>(mut event, elapsed)
     worker.shared_lock(state).with { mut l =>
         l.push_event(move event)
         l.state.finish(one.topic())

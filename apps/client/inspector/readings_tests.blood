@@ -45,18 +45,22 @@ test "pace is unknown early and predicts exhaustion from elapsed usage" {
     assert pace(40.2, 18000.0, 10800.0) is .Deficit(0, _)
 }
 
-test "response timing only accepts the current sample and keeps the previous reading on failure" {
-    let l: Latency = .Unknown
+test "latency rounds the health request like Swift and ignores late or failed updates" {
+    let l: Reading<u64> = .Needed
     let a = core.RequestId.new(1)
     let b = core.RequestId.new(2)
-    l.start(a, 1000000)
-    l.finish(a, 4000000, true)
-    assert l.label() == "3 ms"
-    l.start(b, 6000000)
-    l.finish(a, 10000000, true)
-    assert l is .Updating(_, _, _) && l.label() == "3 ms"
-    l.finish(b, 11000000, false)
-    assert l is .LastKnown(3)
+    l.begin(a)
+    assert latency_label(l) == "Measuring…"
+    l.finish(a, .Ok(4_200_000))
+    assert latency_label(l) == "4.2 ms"
+    l.refresh()
+    l.begin(b)
+    l.finish(a, .Ok(11_750_000))
+    assert l is .Refreshing(_, _) && latency_label(l) == "4.2 ms"
+    l.finish(b, .Err(.Unreachable { reason: "Offline" }))
+    assert l is .Stale(_, _, _) && latency_label(l) == "4.2 ms"
+    l = .Ready(b, 11_750_000)
+    assert latency_label(l) == "12 ms"
 }
 
 test "usage fallback keeps zero counts, avoids double counting categories and bounds free space" {
@@ -240,4 +244,22 @@ test "a malformed pull request never exposes decoder diagnostics in the inspecto
     git.begin(id)
     git.finish(id, .Err(.Unreadable { reason: "field number expected i64, found Token.Missing" }))
     assert git.status(true) == "Couldn’t load this information. Try again."
+}
+
+test "retry touches only the failed part and preserves an in-flight reading and stale content" {
+    let id = core.RequestId.new(10)
+    let r = Readings {}
+    r.limits = .Failed(id, "Unavailable")
+    r.context = .Stale(id, .None, "Offline")
+    r.git = .Loading(id)
+    r.size = .Ready(id, api.WorkspaceSize { bytes: .Some(0) })
+    r.activity.children = .Failed(id, "Offline")
+    r.retry(.Usage)
+    assert r.limits is .Needed && r.context is .Stale(_, _, _)
+    assert r.activity.children is .Failed(_, _)
+    r.retry(.Context)
+    assert r.context is .Due(.None)
+    r.retry(.Info)
+    assert r.git is .Loading(current) && current == id
+    assert r.activity.children is .Needed && r.size is .Ready(_, _)
 }

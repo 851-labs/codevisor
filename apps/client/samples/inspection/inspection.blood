@@ -103,6 +103,7 @@ pub layer Inspections: client.inspections.Inspections {
                 .Links(_, _) => .Links(.Ok(inspector_links()))
                 .Media(_, _) => .Media(.Ok(inspector_media()))
                 .Photos(_, _) => .Photos(.Ok(api.WorkspacePhotoPage { photos: [] }))
+                .Health => .Health(.Ok(4_200_000))
                 .Stats => .Stats(.Ok(api.MachineStats {
                     sampled_at: "2026-01-01T12:00:00Z", uptime_seconds: 367200.0
                     cpu: api.MachineStatsCpu {

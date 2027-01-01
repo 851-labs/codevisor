@@ -6,7 +6,7 @@ pub service Inspections {
 }
 pub enum Request {
     Media(str, Option<str>), Photos(str, Option<str>), Links(str, Option<str>)
-    Git(str), Size(str), Stats, Limits(str), Context(str)
+    Git(str), Size(str), Health, Stats, Limits(str), Context(str)
     Local(str), Remote(str), Mirrors(str), Subscriptions(str), Children(str), Output(Task), Change(Action)
 }
 pub struct Event { pub id: core.RequestId, pub answer: Answer }
@@ -25,5 +25,6 @@ pub enum Answer {
     Context(Result<Option<api.SessionContext>, api.Failure>)
     Git(Result<api.WorkspaceGit, api.Failure>)
     Size(Result<api.WorkspaceSize, api.Failure>)
+    Health(Result<u64, api.Failure>)
     Stats(Result<api.MachineStats, api.Failure>)
 }
