@@ -371,10 +371,14 @@ test "a terminal attaches without flashing progress and find takes keyboard focu
             d.draw_frames(1)
             assert !d.shows("Connecting to terminal")
         }
-        assert d.page.state.title() == "picker"
+        // The shell reports its title locally without renaming the shared tab.
+        assert d.page.state.title() == "Terminal"
+        assert d.focused_name().starts_with("Terminal") && d.focused_name().contains("picker")
         press(mut d, .ShowFind)
         d.draw_frames(3)
-        assert d.shows("Find in terminal")
+        assert d.shows("Find in terminal") && d.focused_name().starts_with("Find in terminal")
+        d.type_text("match emoji variants")
+        assert d.shows("1 of 1")
     }
 }
 
