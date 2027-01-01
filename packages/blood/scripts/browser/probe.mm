@@ -100,7 +100,8 @@ int main(void) {
         if (![home containsString:@"/browser-fixture-"] || port <= 0 || port > 65535 ||
             ![NSProcessInfo.processInfo.arguments containsObject:@"--use-mock-keychain"]) return 8;
         CVChromiumView.profilesRoot = [home stringByAppendingPathComponent:@"Client/Chromium-v2"];
-        BOOL seed = [env[@"FIXTURE_ROUTE"] isEqual:@"seed"];
+        NSString *route = env[@"FIXTURE_ROUTE"];
+        BOOL seed = [route isEqual:@"seed"] || [route isEqual:@"rollback"];
         if (!seed) measure("cold");
         BOOL valid;
         @autoreleasepool { valid = checkPage(home, port, seed); }
