@@ -72,14 +72,13 @@ pub fn State.show(mut s: State, known: client.workspaces.Snapshot, selection: Se
 priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
     s.family = family(known, s.groups, selection)
     s.footer = footer(known)
-    let selected = selection.row_id()
+    let selected = s.selected_row(selection)
     if selection is .Archived(id) && archived(known, id) is .Some(w) { selected = s.archive_row(w) }
     if selection is .Workspace(key) && (try s.strips.get(key)) is .Ok(strip)
         && strip.items.len() > 1 {
         selected = strip.selected(key)
     }
     let rows = s.rows(known, selection)
-    if selection is .NewChat && rows.any({ row => row.id == SETUP_ROW }) { selected = SETUP_ROW.clone() }
     if selection is .Workspace(key) && !s.folded.is_empty() && !rows.any({ r => r.id == selected }) {
         s.keep_selected(mut rows, key, selected, known)
     }

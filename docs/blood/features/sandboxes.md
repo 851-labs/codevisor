@@ -78,6 +78,14 @@ removes the machine and keeps the backup in Settings → Sandboxes. A local work
 continues to use the ordinary archive. The extra confirmation explains which work is lost
 without asking someone to leave their chat or guess whether the provider will be removed.
 
+## Reviewing the vendor chooser and New Chat
+
+Run `./b pictures --headless --scale 2 settings-provider-new sandbox-clone sandbox-full`.
+The vendor chooser has a plain Cancel on the left. The New Chat pictures open ledger
+with the saved Orchard profile. Check the machine chip and the failure or capacity notice.
+An early Send can fall back to the local host before discovery finishes, so these scenes
+let the sample provider prepare the checkout while the draft stays editable.
+
 ## Trying setup in Blood
 
 In `./b client --samples`, open the machine menu in New Chat. Orchard is an in-memory provider.

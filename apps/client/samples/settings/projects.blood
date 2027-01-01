@@ -19,3 +19,10 @@ fn sample_storage(machine: str) -> api.MachineStorage {
         }]
     }
 }
+
+/// Open the same saved profile in the gallery and in the window tests.
+pub fn orchard_choice(profile: str) -> client.projects.LastTarget {
+    client.projects.LastTarget {
+        machine: "laptop", project: .Some("ledger"), sandbox: .Some(profile.clone())
+    }
+}

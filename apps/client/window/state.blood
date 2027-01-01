@@ -256,11 +256,12 @@ pub fn State.desktop_link(mut s: State) -> Option<Msg> needs { client.workspaces
 }
 
 pub fn State.last_target(s: State) -> Option<client.projects.LastTarget> { s.draft.remembered() }
+pub fn State.restore_target(mut s: State, move choice: client.projects.LastTarget) { s.draft.restore(move choice) }
 pub fn State.restore_projects(mut s: State, move record: client.projects.Checkpoint) {
     s.restore_copies(move record.copies)
     if move record.favorites is .Some(favorites) { s.draft.restore_favorites(move favorites) }
     if move record.recent is .Some(recent) { s.draft.restore_history(move recent) }
-    if move record.target is .Some(choice) { s.draft.restore(move choice) }
+    if move record.target is .Some(choice) { s.restore_target(move choice) }
     if move record.sending is .Some(all) {
         for saved in move all { s.chosen.sending.push(.Restoring(move saved)) }
     }
