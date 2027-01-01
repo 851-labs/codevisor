@@ -157,6 +157,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if picked && s.panes.placement(.Sidebar) is .Drawer { s.panes.close_drawer() }
         }
         .Inspector(m) => {
+            let choice = m is .Tabs(_) | .Fold(_)
+            let previous = s.inspector.tab()
+            let folded = if choice { s.inspector.collapsed() } else { "" }
             let out = cmds.scope({ (move m: client.inspector.Msg) -> Msg => .Inspector(move m) }) { mut c =>
                 s.inspector.on(move m, mut c)
             }
@@ -170,6 +173,10 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if out is .Some(.Desktop(target)) && s.page_index() is .Some(i) {
                 s.park_viewers()
                 s.pages[i].open_desktop(target.clone())
+            }
+            if choice && previous != s.inspector.tab() { s.choose(.InspectorTab, .Text(s.inspector.tab())) }
+            if choice && folded != s.inspector.collapsed() {
+                s.choose(.InspectorCollapsed, .Text(s.inspector.collapsed()))
             }
             if out is .Some(.Visit(machine, chat)) {
                 let target = client.notifications.Target { machine: machine.clone(), chat: chat.clone() }

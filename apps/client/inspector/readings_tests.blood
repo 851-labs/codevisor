@@ -76,3 +76,16 @@ test "the focused chat owns the session usage even when another session changed 
     s.follow(.None)
     assert s.usage().is_none()
 }
+
+test "the Swift photos key opens Media and sections from newer clients survive changes" {
+    let s = State.new()
+    s.restore_tab("photos")
+    assert s.section is .Media && s.tab() == "photos"
+    s.restore_collapsed(r#"["Debug","Tasks","Subscriptions"]"#)
+    assert s.folded.contains(.Subscriptions) && s.folded.contains(.Tasks)
+    s.folded.retain { c => c != .Tasks }
+    assert s.collapsed() == r#"["Debug","Subscriptions"]"#
+    s.restore_tab("future")
+    s.restore_collapsed("unreadable")
+    assert s.section is .Media && s.folded.contains(.Subscriptions)
+}

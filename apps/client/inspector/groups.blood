@@ -53,3 +53,26 @@ fn Readings.draw_stats(r: Readings, of: Subject, online: bool, w: f32, p: kit.Pa
     }
     facts(mut v, "Connection", r.machine(of, online), w, p)
 }
+
+priv fn Card.storage(c: Card) -> str {
+    if c is .Tasks { return "Tasks" }
+    if c is .Subscriptions { return "Subscriptions" }
+    c.title()
+}
+pub fn State.collapsed(s: State) -> str {
+    let saved = s.other_cards.clone()
+    for c in s.folded { saved.push(c.storage()) }
+    std.json.encode(saved)
+}
+pub fn State.restore_collapsed(mut s: State, text: str) {
+    // An unreadable preference leaves the current disclosure choices intact.
+    let names = std.json.decode<Vec<str>>(text) ?? return
+    s.folded = []
+    s.other_cards = []
+    for name in names {
+        let cards = Card.values()
+        if cards.find_index({ c => c.storage() == name }) is .Some(i) {
+            if !s.folded.contains(cards[i]) { s.folded.push(cards[i]) }
+        } else { s.other_cards.push(name.clone()) }
+    }
+}

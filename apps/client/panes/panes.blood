@@ -158,3 +158,10 @@ pub fn State.on(mut s: State, m: Msg, now: u64) {
         }
     }
 }
+
+pub fn State.prefers_inspector(s: State) -> bool { s.wants_inspector }
+pub fn State.restore_inspector(mut s: State, presented: bool) {
+    if s.wants_inspector == presented { return }
+    s.wants_inspector = presented
+    s.slide.jump_to(s.widths_beside())
+}

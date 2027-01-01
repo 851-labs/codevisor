@@ -7,7 +7,9 @@ fn Section.title(s: Section) -> str {
         .Info => "Info", .Harness => "Harness"
         .Machine => "Machine", .Media => "Media", .Links => "Links", .Files => "Files" }
 }
-@derive(Copy, Eq) pub enum Card { Desktop, Details, Stats, Usage, Context, Tasks, Mirrors, Children, Subscriptions }
+@derive(Copy, Eq, std.Variants) pub enum Card {
+    Desktop, Details, Stats, Usage, Context, Tasks, Mirrors, Children, Subscriptions
+}
 pub enum Msg {
     Desktop(DesktopMsg)
     Gallery(GalleryMsg)
@@ -29,6 +31,7 @@ pub struct State {
     priv readings: Readings = Readings {}
     priv section: Section = .Info
     priv tabs: kit.ScrollingTabs = kit.ScrollingTabs.new()
+    priv other_cards: Vec<str> = []
     priv folded: Vec<Card> = []
     priv files: client.files.State = client.files.State.new()
 }
@@ -165,3 +168,13 @@ pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
 
 pub fn State.preview(s: State, w: client.workspaces.Workspace, path: str)
     -> Option<(Vec<client.media.Source>, i64, ui.Id)> { s.files.preview(w, path) }
+
+pub fn State.tab(s: State) -> str {
+    if s.section is .Media { "photos" } else { std.text.lower(s.section.title()) }
+}
+pub fn State.restore_tab(mut s: State, key: str) {
+    for section in Section.values() {
+        let name = if section is .Media { "photos" } else { std.text.lower(section.title()) }
+        if name == key { s.select(section); return }
+    }
+}

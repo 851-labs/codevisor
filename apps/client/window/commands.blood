@@ -268,7 +268,13 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
             s.commands.palette.open("")
         }
         .ToggleSidebar => s.panes.toggle(.Sidebar, now)
-        .ToggleInspector => s.panes.toggle(.Inspector, now)
+        .ToggleInspector => {
+            let before = s.panes.prefers_inspector()
+            s.panes.toggle(.Inspector, now)
+            if before != s.panes.prefers_inspector() {
+                s.choose(.InspectorPresented, .On(s.panes.prefers_inspector()))
+            }
+        }
         .NextWorkspace => s.step_sidebar(false, true, mut cmds)
         .PreviousWorkspace => s.step_sidebar(true, true, mut cmds)
         // Without a page there is only the window to close, and the app ends with its last window.
