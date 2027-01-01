@@ -7,11 +7,14 @@ description: Use when the user asks to publish, release, promote, or cut a new C
 
 Stable is a promotion, never a rebuild. Three workflows produce every release:
 
-- `Build` (`build.yml`) runs on pushes to main that change more than Blood or
-  documents, and every three hours whatever changed. The paths are in
-  `scripts/release/release-paths.json`, and tests keep them true. It runs the
-  checks in `CI` (`ci.yml`) first, then builds and signs the app, server, and
-  iOS artifacts
+- `Build` (`build.yml`) is started by `Start Build and Blood checks` after a
+  merge: at once when the merge changes what people see in the Mac or iPhone app
+  or its title starts with `Repair main:`, otherwise at most once an hour. Blood
+  and documents alone start none, and after three hours one starts whatever
+  changed. The paths are in `scripts/release/release-paths.json`.
+  To get a Build now, run `gh workflow run build.yml --ref main`. It waits for
+  the one that runs. It runs the checks in `CI` (`ci.yml`) first, then builds and
+  signs the app, server, and iOS artifacts
   only if they pass. While one Build runs, later pushes wait and only the
   newest one runs next, covering every commit since the last Build that
   passed. It starts by tagging its commit `vVERSION-alpha.BUILD`: GitHub lets a

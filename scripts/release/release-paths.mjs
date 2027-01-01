@@ -10,10 +10,12 @@ const MOST_OUTPUT = 256 * 1024 * 1024
 const lists = JSON.parse(readFileSync(join(import.meta.dirname, "release-paths.json"), "utf8"))
 
 export const buildPaths = lists.build
+export const appPaths = lists.app
 export const alphaPaths = [...lists.build, ...lists.alpha]
 
 export const startsBuild = lastMatchOf(buildPaths)
 export const changesAlpha = lastMatchOf(alphaPaths)
+export const changesApp = lastMatchOf(lists.app)
 
 function lastMatchOf(patterns) {
   const rules = patterns.map((pattern) => ({
@@ -38,13 +40,16 @@ export function mergesOf(log) {
     })
 }
 
+export function mergesSince(range, ...words) {
+  return mergesOf(git("log", range, "--name-only", "--format=%x01%h%x02%cI%x02%s", ...words))
+}
+
 function git(...words) {
   return execFileSync("git", words, { cwd: root, encoding: "utf8", maxBuffer: MOST_OUTPUT })
 }
 
 function report(since) {
-  const format = "--format=%x01%h%x02%cI%x02%s"
-  const merges = mergesOf(git("log", "HEAD", `--since=${since}`, "--name-only", format))
+  const merges = mergesSince("HEAD", `--since=${since}`)
   const built = merges.filter(({ files }) => files.some(startsBuild))
   const released = built.filter(({ files }) => files.some(changesAlpha))
   console.log(`${merges.length} merges since ${since}`)

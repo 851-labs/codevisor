@@ -5,7 +5,14 @@ import { dirname, join } from "node:path"
 import { test } from "node:test"
 
 import { relativeImports } from "../check-plan.mjs"
-import { alphaPaths, buildPaths, changesAlpha, mergesOf, startsBuild } from "./release-paths.mjs"
+import {
+  alphaPaths,
+  buildPaths,
+  changesAlpha,
+  changesApp,
+  mergesOf,
+  startsBuild
+} from "./release-paths.mjs"
 
 const root = join(import.meta.dirname, "../..")
 const git = (...words) =>
@@ -56,15 +63,18 @@ test("Blood, documents and pictures start none", () => {
     assert.ok(!startsBuild(file) && !changesAlpha(file), file)
 })
 
-test("Build starts for exactly these paths", () => {
-  const workflow = read(".github/workflows/build.yml")
-  const paths = /\n {4}paths:\n((?: {6}- .*\n)+)/.exec(workflow)[1]
-  const listed = [...paths.matchAll(/- "(.*)"/g)].map((match) => match[1])
-  assert.deepEqual(listed, buildPaths)
-})
-
-test("Build runs every few hours whatever changed", () => {
-  assert.match(read(".github/workflows/build.yml"), /schedule:\n {4}- cron: "\d+ \*\/3 \* \* \*"/)
+test("the Xcode projects use nothing that isn't known to change the app", () => {
+  const projects = files.filter((file) =>
+    /^(?:apps\/(?:macos|ios)\/.*project\.pbxproj|packages\/swift\/Package\.swift)$/.test(file)
+  )
+  const used = projects.flatMap((file) =>
+    [...read(file).matchAll(/(?:\.\.\/)+((?:apps|packages)\/[\w-]+)/g)].map((match) => match[1])
+  )
+  assert.ok(used.length > 0)
+  const onlyPrepares = "packages/devtools"
+  const unknown = used.filter((folder) => folder !== onlyPrepares && !changesApp(`${folder}/file`))
+  assert.deepEqual(unknown, [])
+  for (const file of projects) assert.ok(!read(file).includes("CodevisorMacHost"), file)
 })
 
 for (const { name, counts, patterns } of kinds) {

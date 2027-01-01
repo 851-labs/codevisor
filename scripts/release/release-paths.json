@@ -37,5 +37,18 @@
     ".github/actions/setup-*/**",
     ".github/workflows/_build-*.yml",
     ".github/workflows/build.yml"
+  ],
+  "app": [
+    "apps/ios/**",
+    "apps/macos/**",
+    "apps/shared/**",
+    "packages/ghostty-terminal/**",
+    "packages/model-viewer/**",
+    "packages/net/**",
+    "packages/swift/**",
+    "!**/*.md",
+    "!**/PreviewContent/**",
+    "!packages/swift/**/Tests/**",
+    "!packages/swift/CodevisorMacHost/**"
   ]
 }

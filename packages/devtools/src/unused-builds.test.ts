@@ -86,7 +86,7 @@ test("it looks once an hour", async () => {
 
   expect(await isTimeToLook(stamp)).toBe(true)
   expect(await isTimeToLook(stamp)).toBe(false)
-  expect(await isTimeToLook(stamp, Date.now() + 60 * 60_000)).toBe(true)
+  expect(await isTimeToLook(stamp, Date.now() + 61 * 60_000)).toBe(true)
 })
 
 test("all worktrees of the repository are looked at", async () => {

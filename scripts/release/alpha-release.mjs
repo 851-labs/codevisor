@@ -124,6 +124,12 @@ export function newestAlphaTag(tags) {
   return builds[0]?.[0]
 }
 
+export function publicationOf(identity, { release, findSame }) {
+  const pending = pendingPublication(release, identity)
+  const same = pending.macos ? findSame() : undefined
+  return same ? { macos: false, ios: false, same } : pending
+}
+
 export function newestPublishedBefore(releases, build) {
   return releases
     .filter(({ tagName, isDraft }) => !isDraft && Number(ALPHA_TAG.exec(tagName)?.[2]) < build)
@@ -131,7 +137,7 @@ export function newestPublishedBefore(releases, build) {
     .toSorted((a, b) => Number(ALPHA_TAG.exec(b)[2]) - Number(ALPHA_TAG.exec(a)[2]))[0]
 }
 
-function unchangedSince(identity, tags) {
+export function unchangedSince(identity, tags) {
   const list = ["release", "list", "--limit", "50", "--json", "tagName,isDraft"]
   const published = newestPublishedBefore(JSON.parse(run("gh", list)), Number(identity.build))
   const commit = published && tags.get(published)
@@ -268,16 +274,18 @@ async function next(repository) {
       await summarize(`Build run ${runId} has no tag ${identity.tag}, so it is not published.`)
       return writeOutputs(nothing)
     }
-    const pending = pendingPublication(releaseView(identity.tag), identity)
-    if (!pending.macos && !pending.ios) {
-      await summarize(`Newest Alpha ${identity.tag} is already published.`)
+    const pending = publicationOf(identity, {
+      release: releaseView(identity.tag),
+      findSame: () => unchangedSince(identity, tags)
+    })
+    if (pending.same) {
+      await summarize(
+        `Nothing in the Alpha changed since ${pending.same}, so ${identity.tag} is not published.`
+      )
       return writeOutputs(nothing)
     }
-    const same = pending.macos ? unchangedSince(identity, tags) : undefined
-    if (same) {
-      await summarize(
-        `Nothing in the Alpha changed since ${same}, so ${identity.tag} is not published.`
-      )
+    if (!pending.macos && !pending.ios) {
+      await summarize(`Newest Alpha ${identity.tag} is already published.`)
       return writeOutputs(nothing)
     }
     const parts = [
