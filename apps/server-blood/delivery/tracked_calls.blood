@@ -2,13 +2,82 @@ namespace server.delivery
 
 struct TrackedCall {
     id: str,
-    is_host: bool = false,
-    is_running: bool = false,
+    phase: CallPhase,
     parent: Option<str> = .None,
     meta: Option<server.values.Value> = .None,
-    execution: Option<server.values.Value> = .None,
-    skill: Option<server.values.Value> = .None,
-    digest: Option<str> = .None,
+}
+
+enum CallPhase {
+    Arguments,
+    Indexed { digest: str, execution: Option<server.values.Value> },
+    Waiting,
+    Running { notes: HostNotes },
+    Finished { notes: HostNotes },
+}
+
+struct HostNotes { execution: Option<server.values.Value> = .None, skill: Option<server.values.Value> = .None }
+
+enum Routing { Ignore, Index { digest: str, previous: Option<str> }, Adopt }
+
+fn CallPhase.is_host(phase: CallPhase) -> bool {
+    match phase {
+        .Arguments | .Indexed { .. } => false,
+        .Waiting | .Running { .. } | .Finished { .. } => true,
+    }
+}
+
+fn CallPhase.advance(mut phase: CallPhase, payload: server.values.Value) -> Routing {
+    match phase {
+        .Arguments | .Indexed { .. } => {
+            let digest = arguments_digest(payload) ?? return .Ignore
+            let previous: Option<str> = .None
+            let execution: Option<server.values.Value> = .None
+            if phase is .Indexed { digest: known, execution: saved } {
+                if known == digest { return .Ignore }
+                previous = .Some(known.clone())
+                execution = saved.clone()
+            }
+            phase = .Indexed { digest: digest.clone(), execution }
+            return .Index { digest, previous }
+        },
+        .Waiting | .Running { .. } => {
+            if payload.is_text("status", "completed") || payload.is_text("status", "failed") {
+                let notes = HostNotes {}
+                if phase is .Running { notes: saved } { notes = saved.clone() }
+                phase = .Finished { notes }
+            } else if phase is .Waiting && payload.record("rawInput").text_of("code") is .Some(_) {
+                phase = .Running { notes: HostNotes {} }
+                return .Adopt
+            }
+        },
+        .Finished { .. } => {},
+    }
+    .Ignore
+}
+
+fn CallPhase.note_execution(mut phase: CallPhase, value: server.values.Value) {
+    let execution: Option<server.values.Value> = .Some(value.clone())
+    match phase {
+        .Arguments | .Waiting => {},
+        .Indexed { digest, .. } => phase = .Indexed { digest: digest.clone(), execution },
+        .Running { notes } => phase = .Running { notes: HostNotes { execution, skill: notes.skill.clone() } },
+        .Finished { notes } => phase = .Finished { notes: HostNotes { execution, skill: notes.skill.clone() } },
+    }
+}
+
+fn CallPhase.note_skill(mut phase: CallPhase, skill: server.values.Value) {
+    match phase {
+        .Running { notes } => phase = .Running { notes: HostNotes { execution: notes.execution.clone(), skill: .Some(skill.clone()) } },
+        .Arguments | .Indexed { .. } | .Waiting | .Finished { .. } => {},
+    }
+}
+
+fn CallPhase.publishes(phase: CallPhase, payload: server.values.Value) -> bool {
+    match phase {
+        .Arguments | .Waiting => false,
+        .Indexed { execution, .. } => execution is .Some(_) && payload.object_of("_meta") is .Some(_),
+        .Running { notes } | .Finished { notes } => notes.execution is .Some(_) || notes.skill is .Some(_),
+    }
 }
 
 priv const EXECUTE_TITLES: [str; 4] = ["mcp__codevisor__execute", "codevisor.execute", "codevisor_execute", "codevisor__execute"]
@@ -29,13 +98,17 @@ fn TrackedCall.note_title(mut call: TrackedCall, payload: server.values.Value) {
     let .Some(meta) = payload.object_of("_meta") else { return }
     let plain = meta.to_owned()
     plain.remove(EXECUTION)
-    if call.is_host { plain.remove(SKILL) }
+    if call.phase.is_host() { plain.remove(SKILL) }
     call.meta = .Some(plain)
 }
 
 fn TrackedCall.annotated(call: TrackedCall) -> server.values.Value {
     let meta = call.meta.clone() ?? server.values.object()
-    meta.with_some(EXECUTION, call.execution.clone()).with_some(SKILL, call.skill.clone())
+    match call.phase {
+        .Arguments | .Waiting => meta,
+        .Indexed { execution, .. } => meta.with_some(EXECUTION, execution.clone()),
+        .Running { notes } | .Finished { notes } => meta.with_some(EXECUTION, notes.execution.clone()).with_some(SKILL, notes.skill.clone()),
+    }
 }
 
 fn TrackedCall.annotation(call: TrackedCall, source: server.values.Value) -> server.values.Value {

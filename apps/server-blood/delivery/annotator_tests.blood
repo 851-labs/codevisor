@@ -1,0 +1,40 @@
+namespace server.delivery
+
+priv fn sample_call(id: str, title: str, code: str) -> server.values.Value {
+    let input = server.values.object().with_text("code", code)
+    let payload = server.values.object().with_text("sessionUpdate", "tool_call_update")
+        .with_text("toolCallId", id).with_text("title", title).with_text("status", "in_progress").with("rawInput", input)
+    server.values.object().with("payload", payload)
+}
+
+test "late input cannot reopen a finished host and take a skill" {
+    provide { std.sys.Clock.Live } {
+        let calls = Annotator.new()
+        let host = sample_call("one", "execute", "sample")
+        let ended = host.record("payload").clone().with_text("status", "completed")
+        let skill = server.values.object().with_text("kind", "codevisor_skill").with("skill", server.values.object())
+        let _ = calls.annotate("chat", host)
+        let _ = calls.annotate("chat", server.values.object().with("payload", ended))
+        let _ = calls.annotate("chat", host)
+        let updates = calls.annotate("chat", server.values.object().with("payload", skill))
+        calls.release()
+        assert updates.len() == 0
+    }
+}
+
+test "changing older arguments keeps the newer owner of a shared digest" {
+    provide { std.sys.Clock.Live } {
+        let calls = Annotator.new()
+        let first = sample_call("one", "codevisor.execute", "sample")
+        let digest = digest_of_arguments(first.record("payload").record("rawInput"))
+        let _ = calls.annotate("chat", first)
+        let _ = calls.annotate("chat", sample_call("two", "codevisor.execute", "sample"))
+        let _ = calls.annotate("chat", sample_call("one", "codevisor.execute", "changed"))
+        let execution = server.values.object().with_text("kind", "codevisor_execution")
+            .with_text("argsHash", digest).with("execution", server.values.object())
+        let updates = calls.annotate("chat", server.values.object().with("payload", execution))
+        calls.release()
+        assert updates.len() == 1
+        assert updates[0].record("payload").is_text("toolCallId", "two")
+    }
+}
