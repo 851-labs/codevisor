@@ -20,6 +20,12 @@ test "Find counts answer Markdown including code and tables, while quotes still 
         answers(mut d)
         assert d.page.state.search is .Open(r) && r.status() is .Matches { index: 1, count: 11 }
         assert d.page.state.source_row("ask") is .Some(_)
+        d.key(.Enter)
+        d.send_msg(.ShowFind)
+        d.draw_frames(2)
+        assert d.page.state.search is .Open(r) && r.status() is .Matches { index: 2, count: 11 }
+        d.type_text("picker")
+        assert d.page.state.find.to_query().text == "picker"
     }
 }
 

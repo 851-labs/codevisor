@@ -38,7 +38,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .DismissSource => s.original = .Idle
         .FindTimeout(at) => s.find_timeout(at)
-        .ShowFind => { s.original = .Idle; s.find.start("", false); s.start_find(); cmds.focus(s.field) }
+        .ShowFind => s.show_find(mut cmds)
         .RetryFiles(id) => if s.refused_files() is .Some(prompt) && prompt.id == id { s.asks.push(.Retry(id)) }
         .DiscardFiles(id) => if s.refused_files() is .Some(prompt) && prompt.id == id { s.asks.push(.Discard(id)) }
         .Field(id) => s.field = id
