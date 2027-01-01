@@ -7,8 +7,9 @@ fn Section.title(s: Section) -> str {
         .Info => "Info", .Harness => "Harness"
         .Machine => "Machine", .Media => "Media", .Links => "Links", .Files => "Files" }
 }
-@derive(Copy, Eq) pub enum Card { Details, Stats, Usage, Context, Tasks, Mirrors, Children, Subscriptions }
+@derive(Copy, Eq) pub enum Card { Desktop, Details, Stats, Usage, Context, Tasks, Mirrors, Children, Subscriptions }
 pub enum Msg {
+    Desktop(DesktopMsg)
     Gallery(GalleryMsg)
     UpdateUsage(core.RequestId)
     Work(Intent)
@@ -17,9 +18,11 @@ pub enum Msg {
     Show(Section), Files(client.files.Msg)
 }
 pub enum Out {
+    Desktop(client.desktop.Transport), Window(client.desktop.Transport)
     Preview(Vec<client.media.Source>, i64, ui.Id)
     Open(str, bool), Visit(client.workspaces.MachineId, client.workspaces.ChatId) }
 pub struct State {
+    priv desktop: DesktopCard = .Idle
     priv cancel: Vec<core.RequestId> = []
     priv totals: std.Map<str, Option<api.SessionUsage>> = std.Map.new()
     priv focus: Focus = .Other
@@ -47,6 +50,7 @@ fn State.select(mut s: State, section: Section) {
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
+        .Desktop(m) => return s.on_desktop(move m, mut cmds)
         .Work(intent) => return s.readings.activity.on(move intent, mut cmds)
         .Gallery(m) => return s.readings.gallery.on(move m, mut cmds)
         .Show(section) => s.select(section)
@@ -114,6 +118,7 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> ne
 }
 pub fn State.change_workspace(mut s: State) {
     s.stop_images()
+    s.desktop = .Idle
     s.focus = .Other
     s.files = client.files.State.new()
     s.readings = Readings {}
@@ -121,6 +126,8 @@ pub fn State.change_workspace(mut s: State) {
 
 /// The workspace in the window and the machine it is on, which can be gone from the list.
 @derive(Copy) pub struct Subject {
+    // Independent: preview depends on the viewer in another window or pane, even for a known machine.
+    pub can_preview: bool = true
     pub workspace: view client.workspaces.Workspace, pub machine: Option<view client.workspaces.Machine>
 }
 /// The pane, `w` wide.

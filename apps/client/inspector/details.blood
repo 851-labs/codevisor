@@ -83,6 +83,9 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
                 else { s.readings.draw_stats(of, online, inner, p, mut v) }
             }
         }
+        if s.section is .Machine && s.heading(.Desktop, w, p, mut v) {
+            s.draw_desktop(of, online, w, p, mut v)
+        }
         if s.section is .Info { s.draw_activity(of.workspace, online, w, p, mut v) }
     }
     let busy = if s.section is .Info { s.readings.git.busy() || s.readings.size.busy() }

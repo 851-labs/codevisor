@@ -1,17 +1,27 @@
 namespace client.window
 
 @derive(Eq) pub enum Screen {
+    Preview(client.workspaces.WorkspaceId)
+    Window(u64)
     Dedicated
     Pane(client.workspaces.WorkspaceId, str, kit.dock.PaneId)
 }
 pub fn State.screen(s: State) -> Option<Screen> {
+    if s.screen_window() is .Viewer(id) { return .Some(.Window(id)) }
     if s.desktop is .Some(.Viewing(_)) { return .Some(.Dedicated) }
     if s.desktop is .Some(_) || s.simulator is .Some(_) || s.settings is .Some(_) { return .None }
     let i = s.page_index() ?? return .None
-    let (tab, pane) = s.pages[i].desktop() ?? return .None
+    let .Some((tab, pane)) = s.pages[i].desktop() else {
+        if !(s.panes.placement(.Inspector) is .Hidden) && s.inspector.previewing_desktop() {
+            return .Some(.Preview(s.pages[i].id().to_owned()))
+        }
+        return .None
+    }
     .Some(.Pane(s.pages[i].id().to_owned(), move tab, pane))
 }
 pub fn State.desktop_batch(mut s: State, route: Screen) -> Option<client.desktop.Batch> {
+    if route is .Window(id) { return s.viewer_batch(id) }
+    if route is .Preview(_) { return s.inspector.desktop_batch() }
     if route is .Pane(_, _, pane) {
         let i = s.page_index() ?? return .None
         return s.pages[i].desktop_batch(pane)
@@ -23,11 +33,14 @@ pub fn State.desktop_batch(mut s: State, route: Screen) -> Option<client.desktop
 }
 pub fn Screen.message(r: Screen, move msg: client.desktop.Msg) -> Msg {
     match r {
+        .Preview(_) => .Inspector(.Desktop(.Viewer(move msg)))
+        .Window(id) => .Viewer(id, .Input(move msg))
         .Dedicated => .Desktop(move msg)
         .Pane(id, tab, pane) => .Page(id.clone(), .Content { tab: tab.clone(), pane, msg: .Desktop(.Viewer(move msg)) })
     }
 }
 pub fn Screen.detach(r: Screen) -> Option<Msg> {
+    if r is .Preview(_) { return .Some(.Inspector(.Desktop(.Stop))) }
     let .Pane(id, tab, pane) = r else { return .None }
     .Some(.Page(id.clone(), .Content { tab: tab.clone(), pane, msg: .Desktop(.Detach) }))
 }

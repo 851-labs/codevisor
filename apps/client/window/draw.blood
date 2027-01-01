@@ -11,9 +11,11 @@ pub fn windows(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
     spec.faces = kit.theme_fonts()
     sh.window(.Main, s.title(), move spec, .Run(Command.CloseWindow.id()))
     sh.on_open(.Start)
+    s.viewer_windows(mut sh)
     sh.on_quit(.Run(Command.Quit.id()), false)
 }
-pub fn draw_window(_id: WindowId, s: State, mut v: ui.View<Msg>) {
+pub fn draw_window(id: WindowId, s: State, mut v: ui.View<Msg>) {
+    if id is .Viewer(key) { s.draw_viewer(key, mut v); return }
     s.tools.frame(Msg.ToggleHud, mut v) { mut v => s.draw(s.tools.palette(v.look()), mut v) }
 }
 
@@ -163,7 +165,8 @@ priv fn State.draw_inspector(s: State, w: f32, p: kit.Palette, mut v: ui.View<Ms
     let .Some(workspace) = s.known.workspace(id) else { return }
     v.stack("content", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
         v.scope("sections", { (move m: client.inspector.Msg) -> Msg => .Inspector(m) }) { mut v =>
-            let of = client.inspector.Subject { workspace, machine: s.known.machine(workspace.machine) }
+            let can_preview = !(s.screen() is .Some(.Pane(_, _, _)) | .Some(.Window(_)))
+            let of = client.inspector.Subject { workspace, machine: s.known.machine(workspace.machine), can_preview }
             s.inspector.draw(of, w, p, mut v)
         }
     }

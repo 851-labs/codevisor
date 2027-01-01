@@ -1056,3 +1056,39 @@ test "a desktop opens on its workspace machine in a tab or split, and closing th
         assert !d.shows("Late frame")
     }
 }
+
+test "the Machine inspector checks the desktop, previews without control and opens the viewer in a tab" {
+    let d = open_window(1440.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    if d.page.state.panes.placement(.Inspector) is .Hidden { press(mut d, .ToggleInspector) }
+    d.send_msg(Msg.machine_stats())
+    rest(mut d)
+    provide { client.samples.Everything } {
+        for _ in 0..4 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Preview Desktop")
+        d.click("Preview Desktop")
+        let .Some(route) = d.page.state.screen() else { return assert false }
+        assert route is .Preview(_)
+        assert !d.shows("Control") && d.shows("Close Preview")
+        d.click("Open Desktop")
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.page.state.screen() is .Some(.Pane(_, _, _))
+    }
+}
+
+test "reopening the same machine raises its window and closing a parked window leaves the other viewer active" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    let a = client.workspaces.MachineId { text: "first" }
+    let b = client.workspaces.MachineId { text: "second" }
+    d.page.state.open_viewer(a, "First", .Vnc)
+    d.page.state.open_viewer(a, "First", .Vnc)
+    assert d.page.state.viewers.len() == 1 && d.page.state.viewers[0].raised == 2
+    d.page.state.open_viewer(b, "Second", .Native(""))
+    assert d.page.state.screen() is .Some(.Window(2))
+    d.send_msg(.Viewer(1, .Resume))
+    assert d.page.state.screen() is .Some(.Window(1))
+    d.send_msg(.Viewer(2, .Close))
+    assert d.page.state.screen_window() is .Viewer(1)
+    d.send_msg(.Viewer(1, .Close))
+    assert d.page.state.screen_window() is .Main
+}

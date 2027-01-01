@@ -38,7 +38,7 @@ pub fn main() -> u8 {
         match a.source.clone() {
             .Samples => provide { samples.Everything } {
                 while r.next(mut a, windows, draw_window, on, {
-                    (mut a, _id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(mut sh, mut w, t)
+                    (mut a, id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(id, mut sh, mut w, t)
                 }, { (mut a, app, mut w) -> u64 =>
                     a.output.close()
                     dev_tools.tools.run_without_window(mut a.window.tools, app, mut w)
@@ -87,13 +87,13 @@ pub fn main() -> u8 {
                     let controls_workspace = a.window.controls_workspace()
                     workers.run_while(folders, controls_workspace) {
                         while r.next(mut a, windows, draw_window, on, {
-                            (mut a, _id, mut sh, mut w, move t) -> (bool, u64) => {
+                            (mut a, id, mut sh, mut w, move t) -> (bool, u64) => {
                                 let key = sh.panel_has_key_focus()
                                 if key && a.activation is .Away && std.os.target_os() == MAC_OS {
                                     workers.audio.send_latest(.Refresh, { job => job is .Refresh })
                                 }
                                 a.activation = if key { .Active } else { .Away }
-                                a.run_turn(mut sh, mut w, t)
+                                a.run_turn(id, mut sh, mut w, t)
                             }
                         }, { (mut a, app, mut w) -> u64 =>
                             a.output.close()
@@ -135,7 +135,7 @@ fn on(mut a: App, move m: window.Msg, move cmds: ui.Cmds<window.Msg>) -> ui.Cmds
 }
 /// After each event and frame.
 priv fn App.run_turn(
-    mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
+    mut a: App, id: window.WindowId, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
 ) -> (bool, u64)
     needs {
         playback.Native, control.native.Native, ui.MacUnsafeHost
@@ -143,12 +143,16 @@ priv fn App.run_turn(
         window.News, notifications.Desktop, ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
         std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
+    if id is .Viewer(_) {
+        if a.window.screen_window() == id { a.update_screen(mut sh, mut w, t) }
+        return (true, 0)
+    }
     provide { LiveDesktop(sh.host_handle()) } { a.window.update_desktop() }
     let first = std.mem.take(mut a.first)
     for m in move first { a.send(mut w, move m) }
     a.window.remember_bots()
     a.update_simulator(mut sh, mut w)
-    a.update_screen(mut sh, mut w, t)
+    if a.window.screen_window() is .Main { a.update_screen(mut sh, mut w, t) }
     let news = a.window.take_news()
     if a.source is .Machines(_) {
         notifications.Desktop.attach(sh.host_handle())
