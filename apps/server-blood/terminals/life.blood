@@ -1,7 +1,7 @@
 namespace server.terminals
 
 enum Life {
-    Queued { local: Local, typed: str, resume: Option<SavedResume> },
+    Queued { local: Local, typed: str, resume: Option<ResumeProgram> },
     Shell { local: Local, key: u64 },
     Stopping { local: Local, key: u64 },
     External { owner: Owner, state: External },
@@ -85,7 +85,7 @@ fn Life.launch(life: Life) -> Option<Launch> {
     }
 }
 
-fn Life.resume(life: Life) -> Option<SavedResume> {
+fn Life.resume(life: Life) -> Option<ResumeProgram> {
     if life is .Queued { resume, .. } { resume.clone() } else { .None }
 }
 
