@@ -27,7 +27,7 @@ class BuiltinBrowserUnreachable extends Error {
   }
 }
 
-const nativeSetupTimeoutMs = 5000
+const nativeSetupTimeoutMs = 30_000
 
 const profileKey = (context: AutomationProviderContext): string =>
   createHash("sha256")
@@ -102,6 +102,9 @@ const discoverTargets = async (opened: OpenedBrowser): Promise<void> => {
     await opened.connection.close().catch(() => undefined)
     opened.processHandle?.kill("SIGTERM")
     if (opened.nativeHost === undefined) throw cause
+    if (cause instanceof Error && cause.message === "Browser access was declined for this chat") {
+      throw cause
+    }
     throw new BuiltinBrowserUnreachable(
       `The Codevisor app on ${opened.nativeHost.name} didn't start its built-in browser. Check that Mac for a blocking dialog or browser error.`
     )
