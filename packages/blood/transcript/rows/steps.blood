@@ -130,3 +130,10 @@ priv fn add_step(
     for next in step.children { add_step(mut lines, mut doc, next, .Some(step), assets) }
     if !step.title.is_empty() { lines[me].children_end = lines.len() }
 }
+
+/// Returns the stable identity after a disclosure opens, so its owner can fetch the contents.
+pub fn State.opened_step(s: State, line: LineId) -> Option<RowId> {
+    let (row, index) = s.line_index(line) ?? return .None
+    let step = s.rows[row].lines[index]
+    if step.open { step.id } else { .None }
+}

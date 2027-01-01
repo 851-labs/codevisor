@@ -10,6 +10,8 @@ namespace client.chats
 }
 /// Some text of the agent, as Markdown. It can say several things in a turn, with work between them.
 @derive(Eq, Show) pub struct Message {
+    pub revision: i64 = 0
+    pub position: i64 = 0
     pub id: str
     pub text: str
     pub attachments: Vec<Attachment> = []

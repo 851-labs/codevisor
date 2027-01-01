@@ -2,7 +2,7 @@
 namespace client.chats
 
 @derive(Eq, Show) pub enum Part { Said(Message), Did(Step) }
-@derive(Eq, Show) pub enum Details { OnServer, Loading, Here, Failed(str) }
+@derive(Eq, Show) pub enum Details { OnServer, Loading(u64), Here, Failed(str) }
 
 /// Keep the locator on the turn. Large inputs, output and patches are fetched only while open.
 @derive(Eq, Show) pub struct Body {
@@ -17,6 +17,9 @@ namespace client.chats
     pub title: str
     pub kind: StepKind
     pub stage: StepStage
+    pub revision: i64 = 0
+    pub position: i64 = 0
+    pub output: str = ""
     pub summary: str = ""
     pub bodies: Vec<Body> = []
     pub children: Vec<Step> = []

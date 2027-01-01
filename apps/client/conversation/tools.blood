@@ -1,0 +1,31 @@
+/// A tool has the same disclosure before and after the turn folds.
+namespace client.conversation
+
+fn tool_step(turn: str, step: client.chats.Step) -> transcript.WorkStep {
+    let icon: client.icons.Icon = match step.kind {
+        .Command => .Terminal, .Read => .File, .Write => .Changes, .Search => .Search
+        .Agent => .Chat, .Other(_) => .Working
+    }
+    let status = match step.stage {
+        .Waiting => "Waiting", .Running => "Running", .Cancelled => "Cancelled"
+        .Blocked(reason) => if reason.is_empty() { "Blocked" } else { "Blocked — $reason" }
+        .Done { exit } => if exit is .Some(code) { "Exit $code" } else { "Success" }
+        .Failed { reason, exit } => {
+            let text = if exit is .Some(code) { "Failed · Exit $code" } else { "Failed" }
+            if reason.is_empty() { text } else { "$text — $reason" }
+        }
+    }
+    let detail = ""
+    if !step.summary.is_empty() { detail.push("Input\n${step.summary}\n\n") }
+    if !step.output.is_empty() { detail.push("Output\n${step.output}\n\n") }
+    else if step.stage is .Done { .. } | .Failed { .. } { detail.push("No output\n\n") }
+    detail.push(status)
+    let title = match step.stage {
+        .Failed { .. } | .Blocked(_) | .Cancelled => "${step.title} · $status"
+        .Running | .Waiting | .Done { .. } => step.title.clone()
+    }
+    transcript.WorkStep {
+        id: .Some(row_id(turn, "tool ${step.id}")), symbol: icon.symbol(), title, detail
+        children: [tool_step(turn, child) for child in step.children]
+    }
+}

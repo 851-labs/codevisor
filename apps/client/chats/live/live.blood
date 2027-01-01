@@ -8,6 +8,7 @@ namespace client.chats.live
 pub enum Job {
     Open { machine: client.workspaces.MachineId, chat: client.workspaces.ChatId }
     LoadEarlier(client.workspaces.ChatId)
+    LoadDetails(client.workspaces.ChatId, str)
     Prompt { chat: client.workspaces.ChatId, change: PromptChange }
     Stop(client.workspaces.ChatId)
     Flush(u64)
@@ -27,6 +28,9 @@ pub layer LiveChats(
 ): client.chats.Chats needs { std.sys.Random } {
     fn open(machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) {
         pass_on(client_end, .Open { machine: machine.clone(), chat: chat.clone() })
+    }
+    fn load_details(chat: client.workspaces.ChatId, item: str) {
+        pass_on(client_end, .LoadDetails(chat.clone(), item.clone()))
     }
     fn load_earlier(chat: client.workspaces.ChatId) { pass_on(client_end, .LoadEarlier(chat.clone())) }
     fn send(chat: client.workspaces.ChatId, text: str, attachments: Vec<client.chats.Attachment>) -> str {

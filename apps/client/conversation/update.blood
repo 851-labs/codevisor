@@ -53,8 +53,17 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .LeftFirst => s.earlier = .Resting
         .TypedAt(at) => s.typed = .Some(at)
         .Transcript(m) => {
+            let toggle: Option<transcript.LineId> = if m is .ToggleStep { line, .. } { .Some(line) } else { .None }
             let out = cmds.scope({ (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut c =>
                 s.transcript.on(move m, mut c)
+            }
+            if toggle is .Some(line) && s.transcript.opened_step(line) is .Some(id) {
+                for item in s.known.items {
+                    if item is .Turn(t) && t.details is .OnServer | .Failed(_) && row_id(t.id, "work") == id {
+                        s.asks.push(.Details(t.id.clone()))
+                        break
+                    }
+                }
             }
             return s.on_transcript(move out)
         }
@@ -84,7 +93,15 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
     let ids: Set<str> = Set.new()
     for change in event.changes {
         match change {
-            .Whole(_) => { s.stage = .Open; s.earlier = .Resting }
+            .Whole(all) => {
+                s.stage = .Open
+                s.earlier = .Resting
+                for item in all.items {
+                    if item is .Turn(t) && t.progress is .Running(_) && t.details is .OnServer {
+                        s.asks.push(.Details(t.id.clone()))
+                    }
+                }
+            }
             .Earlier { items, .. } => {
                 if s.earlier is .Asked { height } { s.transcript.hold_after_header(earlier_row_id(), height) }
                 s.earlier = .Resting

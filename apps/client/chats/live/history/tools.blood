@@ -1,0 +1,105 @@
+/// Tool snapshots and incremental changes share one identity, even when they arrive after later messages.
+namespace client.chats.live
+
+fn Said.apply_tool(s: Said, mut turn: client.chats.Turn) -> bool {
+    let id = s.tool_call_id ?? return false
+    if s.parent_tool_call_id is .Some(parent) {
+        if id == parent { return false }
+        for i in 0..turn.parts.len() {
+            if turn.parts[i] is .Did(root) {
+                let step = root.clone()
+                if s.nest(mut step, parent, id) {
+                    if step == root { return false }
+                    turn.parts[i] = .Did(move step)
+                    return true
+                }
+            }
+        }
+        let root = client.chats.Step { id: parent.clone(), title: "Agent", kind: .Agent, stage: .Running }
+        let _ = s.nest(mut root, parent, id)
+        turn.parts.push(.Did(move root))
+        return true
+    }
+    let at = turn.parts.find_index({ p => p is .Did(call) && call.id == id })
+    let step = client.chats.Step {
+        id: id.clone(), kind: .Other(""), stage: .Running, title: "Working"
+    }
+    if at is .Some(i) && turn.parts[i] is .Did(old) { step = old.clone() }
+    if !s.update_step(mut step) { return false }
+    if at is .Some(i) {
+        if turn.parts[i] is .Did(old) && old == step { return false }
+        turn.parts[i] = .Did(move step)
+    } else { turn.parts.push(.Did(move step)) }
+    true
+}
+
+priv fn Said.nest(s: Said, mut root: client.chats.Step, parent: str, id: str) -> bool {
+    if root.id == parent {
+        let at = root.children.find_index({ c => c.id == id })
+        if at is .Some(i) { let _ = s.update_step(mut root.children[i]); return true }
+        let child = client.chats.Step { id: id.clone(), kind: .Other(""), stage: .Running, title: "Working" }
+        let _ = s.update_step(mut child)
+        root.children.push(move child)
+        return true
+    }
+    for child in mut root.children { if s.nest(mut child, parent, id) { return true } }
+    false
+}
+
+fn active_tool(t: client.chats.Turn) -> Option<str> {
+    let n = t.parts.len()
+    while n > 0 {
+        n -= 1
+        if t.parts[n] is .Did(step) && step.stage is .Waiting | .Running { return .Some(step.title.clone()) }
+    }
+    .None
+}
+
+priv fn Said.update_step(s: Said, mut step: client.chats.Step) -> bool {
+    if s.state_revision is .Some(revision) {
+        if revision < step.revision { return false }
+        step.revision = revision
+    }
+    if s.state_position is .Some(position) { step.position = position }
+    if s.title is .Some(title) && !title.is_empty() { step.title = brief(title) }
+    if s.kind is .Some(kind) {
+        step.kind = match kind {
+            "execute" => .Command, "read" => .Read, "edit" | "move" | "delete" => .Write
+            "search" | "web_search" => .Search, "agent" => .Agent, _ => .Other(kind.clone())
+        }
+    }
+    if s.status is .Some(status) {
+        step.stage = match status {
+            "pending" => .Waiting, "completed" => .Done { exit: s.exit_code }
+            "failed" => .Failed { reason: brief(s.message ?? ""), exit: s.exit_code }
+            "cancelled" => .Cancelled, "blocked" => .Blocked(brief(s.message ?? "")), _ => .Running
+        }
+    }
+    if s.raw_input is .Some(input) {
+        let command = std.json.Cursor.new(input.text).str_or("command", "") ?? ""
+        step.summary = if command.is_empty() { preview(input) } else { brief(command) }
+    }
+    if s.raw_output is .Some(output) { step.output = preview(output) }
+    if s.detail_resource is .Some(resource) {
+        step.bodies = [client.chats.Body {
+            item: resource.item_id.clone(), key: resource.entry_key.clone(), field: field.name.clone()
+            revision: field.revision, bytes: field.size_bytes
+        } for field in resource.fields]
+    }
+    true
+}
+
+priv fn preview(value: api.Json) -> str {
+    if value.text.starts_with("\"") && (try value.read<str>()) is .Ok(text) { return brief(text) }
+    let text = std.json.Cursor.new(value.text).str_or("text", "") ?? ""
+    brief(if text.is_empty() { value.text } else { text })
+}
+
+/// A short preview can travel with every change of the turn.
+priv const PREVIEW_BYTES: u64 = 512
+priv fn brief(text: str) -> str {
+    if text.len() <= PREVIEW_BYTES { return text.clone() }
+    let end = PREVIEW_BYTES
+    while end > 0 && text.byte(end) & 0xc0 == 0x80 { end -= 1 }
+    "${text[..end]}…"
+}
