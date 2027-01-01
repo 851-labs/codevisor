@@ -19,7 +19,7 @@ priv fn workspace(
 ) -> client.workspaces.Workspace {
     let id = std.text.lower(title).replace(" ", "-")
     client.workspaces.Workspace {
-        project_id: project.clone(), repository: .Some(project.clone())
+        repository: .Some(project.clone())
         harness: if machine == "studio" { "codex" } else if machine == "vps" { "opencode" } else { "claude-code" }
         root: .Some("/sample"), tabs: [chat("$id-chat", title, attention)]
         id: client.workspaces.WorkspaceId { text: id }, title: title.clone()

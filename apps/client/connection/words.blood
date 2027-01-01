@@ -53,7 +53,7 @@ fn workspaces_of(r: api.NavigationSnapshot, machine: client.workspaces.MachineId
             }
         }
         out.push(client.workspaces.Workspace {
-            root: move root, project_id: w.project_id.clone(), repository, harness
+            root: move root, repository, harness
             id: client.workspaces.WorkspaceId { text: w.id.clone() }, title: w.name.clone(), machine: machine.clone()
             project: move project, tabs: move tabs
         })

@@ -44,7 +44,6 @@ fn State.rows(s: State, known: client.workspaces.Snapshot) -> Vec<kit.navigation
             let key = group.id()
             if !children.contains(key) {
                 let row = kit.navigation.Item.new(key, w.project, client.icons.Icon.Project.symbol())
-                row.actions = [kit.navigation.Action { symbol: client.icons.Icon.NewChat.symbol(), label: "New Chat" }]
                 row.role = .Group
                 row.is_expanded = .Some(!s.folded.contains(group))
                 headings.push(move row)
@@ -81,7 +80,7 @@ fn State.rows(s: State, known: client.workspaces.Snapshot) -> Vec<kit.navigation
 }
 fn Group.project(w: client.workspaces.Workspace) -> Group {
     if w.repository is .Some(repo) && !repo.is_empty() { return .Repository(repo.clone()) }
-    .Project(w.machine.clone(), w.project_id.clone())
+    .Project(w.machine.clone(), w.project.clone())
 }
 fn Group.id(g: Group) -> str {
     match g {
@@ -204,7 +203,7 @@ test "project groups use repository identity, leave loose work outside and revea
         known.workspaces.push(client.workspaces.Workspace {
             id: client.workspaces.WorkspaceId { text: id.clone() }, title: id.clone()
             machine: client.workspaces.MachineId { text: id.clone() }
-            project: if id == "loose" { "" } else { "Notes" }, project_id: id.clone()
+            project: if id == "loose" { "" } else { "Notes" }
             repository: if id == "different" { .None } else { .Some("notes") }
         })
     }
