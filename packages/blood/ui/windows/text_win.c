@@ -1271,13 +1271,14 @@ static const GlyphEntry *raster_glyph(
         *e = (GlyphEntry){ .key = key, .used = true };
         return e;
     }
-    if (!is_icon && bw <= GLYPH_MAX_PX - 2 && bh <= GLYPH_MAX_PX - 2) {
-        --bounds.left;
-        --bounds.top;
-        ++bounds.right;
-        ++bounds.bottom;
-        bw += 2;
-        bh += 2;
+    // One pixel for the ink expansion and one transparent texel beyond it.
+    if (!is_icon && bw <= GLYPH_MAX_PX - 4 && bh <= GLYPH_MAX_PX - 4) {
+        bounds.left -= 2;
+        bounds.top -= 2;
+        bounds.right += 2;
+        bounds.bottom += 2;
+        bw += 4;
+        bh += 4;
     }
     uint32_t gw = (uint32_t)bw;
     uint32_t gh = (uint32_t)bh;
@@ -2257,6 +2258,17 @@ static uint32_t text_shape_impl(
         if (!ui_vclip_finish(&vp, em.n != g_start, drawn, &want_clip)) {
             em.n = g_start;
             continue;
+        }
+        // emit_glyph snaps the baseline by up to half a device pixel. Allow
+        // that motion after wrapping, without widening a parent's clip.
+        if (!vp.has_fade_y) {
+            const float half = 0.5f / vp.sc;
+            float top = vp.cy - half, bottom = vp.cy + vp.ch + half;
+            if (vp.has_clip) {
+                top = fmaxf(top, vp.parent_y);
+                bottom = fminf(bottom, vp.parent_y + vp.parent_h);
+            }
+            want_clip = ui_make_run_clip(vp.has_ref, vp.ref_clip, vp.cx, top, vp.cw, bottom - top);
         }
         clips[slot] = want_clip;
         (*clip_count)++;
