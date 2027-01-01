@@ -1,0 +1,35 @@
+namespace client.settings.pages
+
+test "the same server on two machines can have different IDs and independent switches" {
+    let p = Plugins.new()
+    let peer = client.workspaces.MachineId { text: "other" }
+    let s = custom_server()
+    p.servers = [s.clone()]
+    p.screen = .Server(s.id.clone())
+    p.task = .Ready
+    let request = core.RequestId.new(4)
+    p.learn(.Peer(Peer { machine: peer.clone(), name: s.name.clone(), state: .Listing(request) }))
+    s.id = "another-id"
+    p.learn(.Answer(client.workspaces.PluginEvent { id: request, answer: .Ok(.Servers([s.clone()])) }))
+    assert p.peers[0].state is .Found(id) && id == s.id
+    let read = core.RequestId.new(5)
+    p.learn(.Peer(Peer { machine: peer.clone(), name: s.name.clone(), state: .Reading(read, s.id.clone()) }))
+    let old = api.MachineMcpState { machine_id: "other", server: s.clone(), enabled: true, disabled_here: false }
+    p.learn(.Answer(client.workspaces.PluginEvent { id: read, answer: .Ok(.Enabled(old.clone())) }))
+    p.on(.Peer(peer.clone(), false))
+    assert p.peers[0].state is .Change(_, on) && !on
+    let save = core.RequestId.new(6)
+    p.learn(.Peer(Peer { machine: peer.clone(), name: s.name.clone(), state: .Saving(save, old.clone(), false) }))
+    p.learn(.Answer(client.workspaces.PluginEvent { id: read, answer: .Ok(.Enabled(old.clone())) }))
+    assert p.peers[0].state is .Saving(_, _, _)
+    p.learn(.Answer(client.workspaces.PluginEvent { id: save, answer: .Err(.Interrupted { reason: "Offline" }) }))
+    assert p.peers[0].state is .Refused(previous, _) && previous.enabled && p.servers[0].enabled
+    p.on(.RepeatPeer(peer.clone(), false))
+    assert p.peers[0].state is .Change(_, on) && !on
+    let retry = core.RequestId.new(7)
+    p.learn(.Peer(Peer { machine: peer, name: s.name.clone(), state: .Saving(retry, old.clone(), false) }))
+    old.enabled = false
+    old.disabled_here = true
+    p.learn(.Answer(client.workspaces.PluginEvent { id: retry, answer: .Ok(.Enabled(old)) }))
+    assert p.peers[0].state is .Known(value) && !value.enabled && p.servers[0].enabled
+}

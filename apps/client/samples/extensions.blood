@@ -92,6 +92,7 @@ priv fn catalog_item(id: str, title: str, detail: str) -> api.PluginCatalogEntry
     entry
 }
 priv struct PluginQueue {
+    disabled: Vec<(str, str)> = []
     chrome: client.workspaces.Chrome = .Install(.Store)
     serial: u64 = 0
     pending: Vec<client.workspaces.PluginEvent> = []
@@ -109,7 +110,13 @@ priv fn PluginQueue.answer(
     mut p: PluginQueue, machine: str, q: client.workspaces.PluginRequest
 ) -> Result<client.workspaces.PluginAnswer, api.Failure> {
     match q {
-        .Servers => return .Ok(.Servers(p.items.clone()))
+        .Servers => {
+            let items = p.items.clone()
+            for s in mut items {
+                if p.disabled.contains((machine.clone(), s.id.clone())) { s.enabled = false }
+            }
+            return .Ok(.Servers(items))
+        }
         .Catalog => return .Ok(.Catalog(api.PluginCatalogResponse { entries: p.entries.clone() }))
         .Configure(_, id, _) | .Details(id) => if p.entries.find({ e => e.id == id }) is .Some(entry) {
             return .Ok(.Details(entry.clone()))
@@ -127,12 +134,15 @@ priv fn PluginQueue.answer(
         .Status(id) => for item in p.items {
             if item.id != id { continue }
             return .Ok(.Enabled(api.MachineMcpState {
-                machine_id: machine.clone(), server: item.clone(), disabled_here: !item.enabled, enabled: item.enabled
+                machine_id: machine.clone(), server: item.clone()
+                disabled_here: p.disabled.contains((machine.clone(), id.clone()))
+                enabled: item.enabled && !p.disabled.contains((machine.clone(), id.clone()))
             }))
         }
         .Enable(id, enabled) => for item in mut p.items {
             if item.id != id { continue }
-            item.enabled = enabled
+            p.disabled.retain { other => other.0 != machine || other.1 != id }
+            if !enabled { p.disabled.push((machine.clone(), id.clone())) }
             return .Ok(.Enabled(api.MachineMcpState {
                 machine_id: machine.clone(), server: item.clone(), disabled_here: !enabled, enabled
             }))
