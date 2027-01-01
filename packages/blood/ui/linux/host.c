@@ -127,7 +127,8 @@ static uint64_t take_events(Window *w, HostEvent *out, uint64_t cap) {
 uint64_t blood_ui_poll_live(uint64_t host, uint64_t wait_ms, HostEvent *out, uint64_t cap, UiLiveEventFn on_live, uint64_t context) {
     if ((!out && cap) || lives) return 0;
     BORROW(w, host);
-    if (!w || !cap) return 0;
+    if (!w) return 0;
+    // With room for none it is only the time for the system that the app gives.
     sleep_until_news(w, wait_ms);
     if (!on_live) return take_events(w, out, cap);
     uint64_t n = 0;
