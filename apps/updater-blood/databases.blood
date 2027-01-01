@@ -3,6 +3,8 @@ namespace updater
 priv const JOURNAL: str = "-wal"
 /// SQLite's own notes about the journal. It makes them anew, and old ones would mislead it.
 priv const NOTES: str = "-shm"
+/// At the end of the other name that a copy can have.
+priv const AGAIN: str = ".again"
 priv const TRIES: u64 = 20
 
 fn Attempt.has_all_copies(attempt: Attempt) -> bool needs { std.sys.Fs } {
@@ -26,6 +28,16 @@ fn KeptDatabase.keep(mut database: KeptDatabase) needs { Machine, std.sys.Fs } f
         if before is .Some(_) && last_change(database.path) == before { return }
     }
     fail Refusal { what: "${database.path} changes all the time" }
+}
+
+/// The same database with the other name for its copy. So one copy stays until the next one is complete, and the record
+/// says which of the two counts.
+fn KeptDatabase.other(database: KeptDatabase) -> KeptDatabase {
+    let copy = match try database.copy.strip_suffix(AGAIN) {
+        .Ok(first) => first
+        .Err(_) => "${database.copy}$AGAIN"
+    }
+    KeptDatabase { path: database.path.clone(), copy, existed: false }
 }
 
 priv fn last_change(path: str) -> Option<i64> needs { std.sys.Fs } { .Some((try std.sys.Fs.stat(path)).ok()?.modified.ns) }

@@ -82,7 +82,8 @@ test("a version that crashes gives its place back", async () => {
   await prepare(3, makeVersion(join(root, "staged again"), 3, "crashes"), undefined)
   await becomes((now) => now.restored?.why === "crashed")
   assert.equal(currentBuild(), 1)
-  await disappears(join(root, "update/data.sqlite"))
+  await disappears(join(root, "update/data.sqlite.again"))
+  assert.ok(!existsSync(join(root, "update/data.sqlite")))
 })
 
 test("it isn't fetched again", { skip: cannotFetch }, async () => {
@@ -97,6 +98,18 @@ test("a feed that somebody changed is refused", { skip: cannotFetch }, async () 
   feed.payload = Buffer.from(JSON.stringify(changed)).toString("base64")
   writeFileSync(path, JSON.stringify(feed))
   assert.deepEqual((await fetchNewest()).state, { failed: { why: "not_signed" } })
+})
+
+test("what the old version wrote while it ended comes back with the data", async () => {
+  const old = startOld()
+  await prepare(4, makeVersion(join(root, "staged to damage"), 4, "damages"), old)
+  writeFileSync(data, "written at the end")
+  await end(old)
+  await becomes((now) => now.restored?.why === "damaged_data")
+  assert.equal(currentBuild(), 1)
+  assert.equal(readFileSync(data, "utf8"), "written at the end")
+  assert.equal(JSON.parse(readFileSync(record, "utf8")).copies, "complete")
+  writeFileSync(data, "precious")
 })
 
 test("a change that was cut off goes on when the next version starts", async () => {
@@ -174,10 +187,11 @@ function makeVersion(folder, build, behavior) {
     const say = (...what) =>
       `fs.writeFileSync(${JSON.stringify(reportPath())}, ${JSON.stringify(report(...what))}.replace('"PID"', process.pid))`
     const stay = `setInterval(() => { if (!fs.existsSync(${JSON.stringify(lifetime)})) process.exit(0) }, 100)`
-    const last = behavior === "works" ? [say("healthy", 1), stay] : []
+    const damage = `fs.writeFileSync(${JSON.stringify(data)}, "broken")`
+    const last = { works: [say("healthy", 1), stay], damages: [damage, say("damaged_data", 1)] }
     writeFileSync(
       join(folder, "script"),
-      ["const fs = require('fs')", say("starting", 0), ...last].join("\n")
+      ["const fs = require('fs')", say("starting", 0), ...(last[behavior] ?? [])].join("\n")
     )
     return folder
   }
@@ -187,8 +201,11 @@ function makeVersion(folder, build, behavior) {
     execFileSync("codesign", ["-f", "-s", "-", join(folder, programName)], { stdio: "ignore" })
   const say = (...what) =>
     `echo '${report(...what).replace('"PID"', () => "'$$'")}' > "$1.new"; mv "$1.new" "$1"`
-  const last = behavior === "works" ? [say("healthy", 1), "while :; do sleep 0.2; done"] : []
-  writeFileSync(join(folder, "script"), [say("starting", 0), ...last, ""].join("\n"))
+  const stay = "while :; do sleep 0.2; done"
+  const damage = `echo broken > ${JSON.stringify(data)}`
+  const last = { works: [say("healthy", 1), stay], damages: [damage, say("damaged_data", 1)] }
+  const lines = [say("starting", 0), ...(last[behavior] ?? []), ""]
+  writeFileSync(join(folder, "script"), lines.join("\n"))
   return folder
 }
 

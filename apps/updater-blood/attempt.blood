@@ -30,6 +30,17 @@ pub struct KeptDatabase {
     pub existed: bool
 }
 
+/// What the copies of the databases hold.
+@derive(std.Json, std.Eq, std.Show)
+pub enum Copies {
+    /// They were made while the old version still ran. What it wrote after that is missing.
+    @std.Json(rename_all: "snake_case") Early
+    /// They were made after it ended, so nothing is missing.
+    Complete
+    /// Only the early ones are there, because they couldn't be made again.
+    OnlyEarly { why: str }
+}
+
 /// `update.json`: one change from an old version to a new one. Only the guard writes it.
 @derive(std.Json, std.Eq, std.Show)
 pub struct Attempt {
@@ -41,6 +52,8 @@ pub struct Attempt {
     /// Where the old version is kept. With a pointer it just stays in its folder.
     pub kept: str
     pub databases: Vec<KeptDatabase>
+    /// A plan leaves it out.
+    pub copies: Copies = .Early
     /// Where the new version writes its report.
     pub report: str
     pub runs: Runs

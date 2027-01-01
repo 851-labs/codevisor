@@ -99,7 +99,8 @@ priv fn serve_with(given: Given, claim: Claim, signals: std.sys.SignalWatcher, m
     match move try open_data(given, startup, status) {
         .Ok(opened) => serve_data(given, address, move opened, move doorkeeper, overseer, signals, mut startup)?,
         .Err(thrown) => {
-            if upgrade_failed(status, given.boot_id) { let _ = try std.sys.Signals.wait(signals, .Some(FAILED_UPGRADE_GRACE_NS)) }
+            // An app needs a moment to show this. A guard only needs the report, and then brings the old version back.
+            if !startup.is_guarded() && upgrade_failed(status, given.boot_id) { let _ = try std.sys.Signals.wait(signals, .Some(FAILED_UPGRADE_GRACE_NS)) }
             server.http.Listener.close(Doorkeeper.step_aside(move doorkeeper))
             fail thrown
         },

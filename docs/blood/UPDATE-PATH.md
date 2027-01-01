@@ -47,17 +47,24 @@ If a step before 4 fails, the old app was never touched. It starts its server ag
 The guard is one Blood program, `codevisor-update` (`apps/updater-blood`), signed by the same team. It keeps one record with one state:
 
 ```
-prepared ─────────▶ installed ─▶ starting ─▶ healthy
-waiting_for_exit ─▶ swapping ─▶     │  ▲        │ the person goes back
-        │               │           ▼  │        ▼
-        └──▶ not_installed ◀┘   (second start) restoring ─▶ reopening ─▶ restored | restore_failed
+prepared ─────────▶ keeping_data ──────────────▶ starting ─▶ healthy
+waiting_for_exit ─▶ keeping_data ─▶ swapping ─▶ installed ─▶ starting
+        │                │             │            ▲           │
+        └──▶ not_installed ◀───────────┘            └───────────┤ second start
+                                                                ▼
+     healthy ─ the person goes back ─▶ restoring ─▶ reopening ─▶ restored | restore_failed
 ```
 
 - `prepared` is for Sparkle, which swaps the app itself. `waiting_for_exit` and `swapping` are for our own updater.
+- `keeping_data` copies the databases once more, after the old version has ended and before the new one opens them. See below.
 - `not_installed`: the old app is still there. The guard opens it.
 - `starting` turns into `restoring` when the app ends twice, reports `failed` or `damaged_data`, or shows no progress for 60 seconds. The guard counts its own waiting, so sleep doesn't count.
 - Quitting by hand isn't a failure. The app reports `closed`, and the next launch continues in `starting`.
 - **The version changes last.** Databases go back first, then the app, in one step. If the power goes in between, the new version still starts and brings the guard back. The old one couldn't.
+
+**The last copy of the data.** The first copy is made while the old version still runs, and it can write for minutes after that. So `keeping_data` makes a second one under another name. The record then names it in the same step that ends the state, and only after that the first one goes. If the second one fails, for example because the disk is full, the first one counts and `copies` in the record says why. Once the new version can have opened the data, it is never copied again, also after a power cut.
+
+**On the Mac the new version waits for it.** Sparkle opens the new app itself, so the guard has no moment of its own. The first start therefore says `waiting`, and opens no database until the record has left `prepared` and `keeping_data`. It could have made the copy itself instead. We chose waiting because two programs open databases there, the app and its server, and macOS can start the server first. One program that copies and two that only look at the record can't get in each other's way, and the rules for a full disk and a power cut stay in one place. Without a guard the start goes on after 30 seconds, and the guard sees in the report that it is too late for a copy.
 
 Only the guard writes this record. The app writes its own report, `first-launch.json`. No file has two writers.
 
@@ -93,7 +100,7 @@ Values in `client.sqlite` are Swift `JSONEncoder` output. Dates are seconds sinc
 For everyone building the client. In this order:
 
 1. **Take the lock** `Runtime/app-instance-<hash>.lock` as `AppInstanceLease.swift` does. The hand-over releases it when the installed build number is the new one. If another copy runs, show it and quit.
-2. **Report `starting`** in `~/.codevisor/update/first-launch.json` with the build number and the process, before anything else. Report again at each step below, with a higher `step`. Then, if `update.json` isn't in a final state, start `~/.codevisor/update/codevisor-update watch <record>`. The server does the same at its start. After a power cut nobody else brings the guard back.
+2. **Report `waiting`** in `~/.codevisor/update/first-launch.json` with the build number and the process, before anything else. Then, if `update.json` isn't in a final state, start `~/.codevisor/update/codevisor-update resume <record>`. After a power cut nobody else brings the guard back. **Open no database** while the state is `prepared` or `keeping_data`, for at most 30 seconds. Then report `starting`, and again at each step below with a higher `step`. The server starts the guard and waits in the same way.
 3. **Check the data's age.** The last Swift version leaves a mark in `client.sqlite`. If the file exists without the mark, the person skipped that version (Homebrew, disk image). Install the last Swift version, which upgrades the data and crosses over by itself. Never guess at older formats.
 4. **Open `client.sqlite`.** Don't change its tables. If it can't be read, report `failed` and touch nothing.
 5. **Read preferences and the Keychain** in the main program, without showing a prompt. A refused item means "sign in again" for that item only. Never delete it.
@@ -112,7 +119,7 @@ While the way back is open: no server migrations, no new formats, no removed fil
 **What is kept**, in `~/.codevisor/update`:
 
 - the old app as an APFS clone, in a folder without `.app` so macOS doesn't see a second Codevisor
-- copies of both databases with their journals, taken while the server is stopped
+- copies of both databases with their journals, taken after the old version has ended
 
 A clone takes no space at first. After the swap the old app takes about 1 GB, and the databases as much as has changed since.
 

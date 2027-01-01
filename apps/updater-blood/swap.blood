@@ -91,8 +91,28 @@ pub fn Attempt.keep(mut attempt: Attempt) needs { Machine, std.sys.Fs } fails { 
         Machine.remove(attempt.kept)
         Machine.copy(attempt.place.current(), attempt.kept)?
     }
-    for database in mut attempt.databases { database.keep()? }
+    for database in mut attempt.databases {
+        database.other().forget()
+        database.keep()?
+    }
     Machine.settle()
+}
+
+/// Copies the databases once more. Until the record names these copies, the first ones count.
+fn Attempt.copy_data_again(attempt: Attempt) -> Vec<KeptDatabase> needs { Machine, std.sys.Fs } fails { Refusal } {
+    let copied: Vec<KeptDatabase> = []
+    for database in attempt.databases {
+        let again = database.other()
+        again.keep()?
+        copied.push(move again)
+    }
+    Machine.settle()
+    copied
+}
+
+/// Removes the copies that don't count.
+fn Attempt.forget_other_copies(attempt: Attempt) needs { Machine } {
+    for database in attempt.databases { database.other().forget() }
 }
 
 /// Gives up the way back.
@@ -103,6 +123,7 @@ pub fn Attempt.forget_kept(attempt: Attempt) needs { Machine } {
     }
     if discard { Machine.remove(attempt.kept) }
     for database in attempt.databases { database.forget() }
+    attempt.forget_other_copies()
 }
 
 /// From here on `build` starts.

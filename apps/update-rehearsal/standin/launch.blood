@@ -45,3 +45,18 @@ pub fn watch_again(places: Places) needs { std.sys.Fs, std.sys.Process } {
         std.sys.IoChild.abort(move child)
     }
 }
+
+priv const LOOKS: u64 = 600
+
+/// Nobody may open the data while the guard copies it for the last time. Without a guard that would never end.
+pub fn await_last_copy(places: Places) needs { std.sys.Clock, std.sys.Fs } {
+    for _ in 0..LOOKS {
+        let record = (try std.sys.Fs.read_text(places.update("update.json"))).ok() ?? ""
+        if !is_being_copied(record) { return }
+        std.time.sleep(std.time.millis(50))
+    }
+}
+
+fn is_being_copied(record: str) -> bool {
+    record.contains("\"state\":\"prepared\"") || record.contains("\"state\":{\"keeping_data\"")
+}

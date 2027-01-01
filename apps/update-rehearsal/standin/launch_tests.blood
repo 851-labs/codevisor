@@ -1,0 +1,8 @@
+namespace standin
+
+test "the stand-in waits until the last copy is done" {
+    assert is_being_copied("{\"new_build\":2,\"state\":\"prepared\",\"since_ms\":1}")
+    assert is_being_copied("{\"new_build\":2,\"state\":{\"keeping_data\":{\"placed_by\":\"sparkle\"}},\"since_ms\":1}")
+    assert !is_being_copied("{\"new_build\":2,\"state\":{\"starting\":{\"starts\":1}},\"since_ms\":1}")
+    assert !is_being_copied("")
+}
