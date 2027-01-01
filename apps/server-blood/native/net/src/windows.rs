@@ -2,10 +2,7 @@ use socket2::SockRef;
 use std::io;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::windows::io::BorrowedSocket;
-pub use tokio::net::{
-    TcpStream as Stream,
-    tcp::{OwnedReadHalf, OwnedWriteHalf},
-};
+pub use tokio::net::TcpStream as Stream;
 
 pub fn pair(raw: u64) -> io::Result<(TcpStream, TcpStream)> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;

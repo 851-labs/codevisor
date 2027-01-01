@@ -282,6 +282,8 @@ mod tests {
 }
 
 mod audio;
+#[cfg(unix)]
+mod direct;
 mod bridge;
 mod cursor;
 mod voice;

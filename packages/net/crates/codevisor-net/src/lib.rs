@@ -1,5 +1,6 @@
 pub mod config;
 pub mod endpoint;
+pub mod local_channel;
 pub mod message_stream;
 mod pinned_path;
 pub mod screen_transport;
