@@ -56,7 +56,7 @@ priv fn Entry.is_better_answer_than(entry: Entry, other: Entry) -> bool {
 
 priv fn is_streaming(mut db: server.db.Database, chat: str, item: str) -> bool needs { server.db.Host } fails { server.db.Failure } {
     match read_item(mut db, chat, item)? {
-        .Some(found) => found.status == "streaming",
+        .Some(found) => found.phase.streaming(),
         .None => false,
     }
 }

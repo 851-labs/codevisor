@@ -1,0 +1,91 @@
+namespace server.chats
+
+pub enum ItemPhase {
+    Streaming { started: Option<str> },
+    Resumed { started: Option<str>, previous: ItemEnd },
+    Complete { started: Option<str>, end: ItemEnd },
+    Failed { started: Option<str>, end: ItemEnd },
+}
+
+pub struct ItemEnd {
+    pub at: Option<str> = .None,
+    pub reason: Option<str> = .None,
+    pub detail: Option<str> = .None,
+    pub kind: Option<str> = .None,
+    pub retry: Retry = .No,
+}
+
+@derive(Copy, Eq) pub enum Retry { No, Yes }
+pub enum Stop { Complete { details: ItemEnd }, Failed { details: ItemEnd } }
+enum ItemEvent { Start { at: str }, Finish { at: str, stop: Stop } }
+
+pub fn ItemPhase.from_message(generating: bool) -> ItemPhase {
+    if generating { .Streaming { started: .None } } else { .Complete { started: .None, end: ItemEnd {} } }
+}
+
+pub fn ItemPhase.from_history(generating: bool, started: Option<str>, end: ItemEnd) -> ItemPhase {
+    if !generating { return .Complete { started: started.clone(), end: end.clone() } }
+    if end.at is .Some(_) || end.reason is .Some(_) || end.detail is .Some(_) || end.kind is .Some(_) || end.retry == .Yes {
+        return .Resumed { started: started.clone(), previous: end.clone() }
+    }
+    .Streaming { started: started.clone() }
+}
+
+fn ItemPhase.status(phase: ItemPhase) -> str {
+    match phase {
+        .Streaming { .. } | .Resumed { .. } => "streaming",
+        .Complete { .. } => "complete",
+        .Failed { .. } => "failed",
+    }
+}
+
+fn ItemPhase.streaming(phase: ItemPhase) -> bool {
+    match phase {
+        .Streaming { .. } | .Resumed { .. } => true,
+        .Complete { .. } | .Failed { .. } => false,
+    }
+}
+
+fn ItemPhase.start_time(phase: ItemPhase) -> Option<str> {
+    match phase {
+        .Streaming { started } | .Resumed { started, .. } | .Complete { started, .. } | .Failed { started, .. } => started.clone(),
+    }
+}
+
+fn ItemPhase.stop_info(phase: ItemPhase) -> ItemEnd {
+    match phase {
+        .Streaming { .. } => ItemEnd {},
+        .Resumed { previous, .. } => previous.clone(),
+        .Complete { end, .. } | .Failed { end, .. } => end.clone(),
+    }
+}
+
+fn ItemPhase.on(mut phase: ItemPhase, event: ItemEvent) {
+    match event {
+        .Start { at } => {
+            if phase.start_time() is .Some(_) { return }
+            let started: Option<str> = .Some(at.clone())
+            phase = match phase {
+                .Streaming { .. } => .Streaming { started },
+                .Resumed { previous, .. } => .Resumed { started, previous: previous.clone() },
+                .Complete { end, .. } => .Complete { started, end: end.clone() },
+                .Failed { end, .. } => .Failed { started, end: end.clone() },
+            }
+        },
+        .Finish { at, stop } => {
+            let previous = phase.stop_info()
+            let started = phase.start_time()
+            let end = match stop {
+                .Complete { details } | .Failed { details } => details.clone(),
+            }
+            end.at = if phase is .Complete { .. } && previous.at is .Some(_) { previous.at.clone() } else { .Some(at.clone()) }
+            end.reason = server.text.either(end.reason, previous.reason)
+            end.detail = server.text.either(end.detail, previous.detail)
+            end.kind = server.text.either(end.kind, previous.kind)
+            phase = match stop {
+                .Complete { .. } => .Complete { started, end },
+                .Failed { .. } => .Failed { started, end },
+            }
+        },
+    }
+}

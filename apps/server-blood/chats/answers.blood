@@ -205,7 +205,7 @@ priv fn new_message(session: str, call: server.db.Call) -> NewMessage {
         role: call.text(1),
         message: call.maybe_text(2),
         text: call.text(3),
-        is_generating: call.flag(4),
+        phase: ItemPhase.from_message(call.flag(4)),
         attachments: call.maybe_value(5),
     }
 }

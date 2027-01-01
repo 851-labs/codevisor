@@ -1,0 +1,26 @@
+namespace server.chats
+
+test "replayed completions keep the first end time and merge stop details" {
+    let phase = ItemPhase.from_message(true)
+    phase.on(.Start { at: "first" })
+    phase.on(.Start { at: "later" })
+    phase.on(.Finish { at: "end", stop: .Complete { details: ItemEnd { reason: .Some("end_turn") } } })
+    phase.on(.Finish { at: "replay", stop: .Complete { details: ItemEnd { detail: .Some("detail") } } })
+    assert phase.start_time() == .Some("first")
+    assert phase.stop_info().at == .Some("end")
+    assert phase.stop_info().reason == .Some("end_turn")
+    assert phase.stop_info().detail == .Some("detail")
+}
+
+test "importing a generating item retains earlier stop data through the next failure" {
+    let previous = ItemEnd { at: .Some("before"), reason: .Some("cancelled"), retry: .Yes }
+    let phase = ItemPhase.from_history(true, .Some("start"), previous)
+    assert phase.streaming()
+    assert phase.stop_info().at == .Some("before")
+    assert phase.stop_info().retry == .Yes
+    phase.on(.Finish { at: "new", stop: .Failed { details: ItemEnd {} } })
+    assert phase is .Failed { .. }
+    assert phase.stop_info().at == .Some("new")
+    assert phase.stop_info().reason == .Some("cancelled")
+    assert phase.stop_info().retry == .No
+}

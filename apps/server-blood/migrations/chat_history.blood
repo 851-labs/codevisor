@@ -141,22 +141,19 @@ priv fn copy_item_batch(mut db: server.db.Database, batch: Vec<i64>) needs { Hos
 
 priv fn OldItem.as_new(item: OldItem) -> server.chats.NewItem fails { server.db.Failure } {
     server.chats.NewItem {
-        id: .Some(item.id.clone()),
+        placement: .Import {
+            id: item.id.clone(), position: item.sequence, plan: item.plan_document.clone(),
+            has_details: item.has_details == 1, revision: item.revision,
+        },
         role: item.role.clone(),
         created_at: item.created_at.clone(),
-        status: status_of(item.is_generating),
-        position: .Some(item.sequence),
+        phase: server.chats.ItemPhase.from_history(item.is_generating == 1, item.started_at, server.chats.ItemEnd {
+            at: item.ended_at.clone(), reason: item.stop_reason.clone(), detail: item.stop_detail.clone(),
+            retry: if item.retryable == 1 { .Yes } else { .No },
+        }),
         text: .Some(item.text.clone()),
-        plan: item.plan_document.clone(),
         turn: item.turn_id.clone(),
-        started_at: item.started_at.clone(),
-        completed_at: item.ended_at.clone(),
-        stop_reason: item.stop_reason.clone(),
-        stop_detail: item.stop_detail.clone(),
-        retryable: item.retryable == 1,
         attachments: server.chats.item_attachments(item.attachments),
-        has_details: item.has_details == 1,
-        revision: item.revision,
     }
 }
 
@@ -205,7 +202,7 @@ priv fn copy_old_messages(mut db: server.db.Database, session: str) needs { Host
         let _ = server.chats.create_item(mut db, session, server.chats.NewItem {
             role: message.role.clone(),
             created_at: message.created_at.clone(),
-            status: status_of(message.is_generating),
+            phase: server.chats.ItemPhase.from_message(message.is_generating == 1),
             text: .Some(message.text.clone()),
             attachments: server.chats.item_attachments(message.attachments),
         })?
@@ -219,5 +216,3 @@ priv fn verify_history(mut db: server.db.Database) needs { Host } fails { server
     if items == 0 && events == 0 && changed == 0 { return }
     fail server.db.failed_with("Canonical chat verification failed: $items transcript items missing, $changed differ, and $events session events are missing")
 }
-
-priv fn status_of(is_generating: i64) -> str { if is_generating == 1 { "streaming" } else { "complete" } }

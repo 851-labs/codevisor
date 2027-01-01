@@ -56,7 +56,7 @@ priv fn start_turn(mut db: server.db.Database, event: Event, payload: server.val
     let id = ensure_assistant(mut db, event.session_id, event.created_at, payload.owned("turnId"))?
     if read_item(mut db, event.session_id, id)? is .Some(found) {
         let item = found.clone()
-        if item.started_at is .None { item.started_at = .Some(event.created_at.clone()) }
+        item.phase.on(.Start { at: event.created_at.clone() })
         item.updated_at = event.created_at.clone()
         put_item(mut db, event.session_id, item)?
     }
@@ -66,13 +66,14 @@ priv fn start_turn(mut db: server.db.Database, event: Event, payload: server.val
 
 priv fn end_turn(mut db: server.db.Database, event: Event, payload: server.values.Value) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
     let .Some(id) = ending_item(mut db, event.session_id, payload)? else { return .None }
-    finish_assistant(mut db, event.session_id, id, event.created_at, Stop {
+    let details = ItemEnd {
         reason: payload.owned("stopReason"),
         detail: stop_detail(event, payload),
         kind: payload.owned("stopKind"),
-        is_retryable: payload.is_on("retryable"),
-        has_failed: event.kind == "session.error",
-    })?
+        retry: if payload.is_on("retryable") { .Yes } else { .No },
+    }
+    let stop: Stop = if event.kind == "session.error" { .Failed { details } } else { .Complete { details } }
+    finish_assistant(mut db, event.session_id, id, event.created_at, stop)?
     let state = chat_state(mut db, event.session_id)?
     state.current_item_id = .None
     set_chat_state(mut db, event.session_id, state)?

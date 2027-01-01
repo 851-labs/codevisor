@@ -59,7 +59,7 @@ priv fn play_turn(app: server.app.App, chat: str, turn: u64, text: str) needs { 
 }
 
 priv fn ask_in(app: server.app.App, chat: str, message: str, text: str) needs { server.app.AppHost } fails { server.db.Failure } {
-    let asked = server.chats.NewMessage { session: chat.clone(), role: "user", message: .Some(message.clone()), text: text.clone(), is_generating: false, attachments: .None }
+    let asked = server.chats.NewMessage { session: chat.clone(), role: "user", message: .Some(message.clone()), text: text.clone(), phase: server.chats.ItemPhase.from_message(false), attachments: .None }
     app.with_store({ mut store => server.chats.append_message(mut store.db, asked)? })?
 }
 
