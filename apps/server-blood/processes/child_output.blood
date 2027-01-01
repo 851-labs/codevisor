@@ -1,45 +1,71 @@
 namespace server.processes
 
 priv const CHUNK_BYTES: u64 = 65536
-priv const FOREVER: i32 = -1
-priv const FINISHING: i32 = 0
 priv const OUT: u64 = 0
 priv const ERR: u64 = 1
 priv const WAKE: u64 = 2
 const LONGEST_COMPLAINT: u64 = 8192
 
-linear enum Source { Pipes { wakes: std.os.Fd }, Windows { messages: std.sync.Channel<ChildMessage> } }
+linear enum Source { Pipes { pipes: Pipes }, Windows { messages: std.sync.Channel<ChildMessage> }, Following }
 
-pub linear struct ChildOutput {
-    priv stdout: Option<std.os.Fd>,
-    priv stderr: Option<std.os.Fd>,
-    priv source: Source,
-    priv complaint: Vec<u8>,
+pub linear struct ChildOutput { priv source: Source }
+
+linear struct Pipes {
+    stdout: Option<std.os.Fd>,
+    stderr: Option<std.os.Fd>,
+    wakes: std.os.Fd,
+    complaint: Vec<u8>,
 }
 
+@derive(Copy) priv enum Drain { Watching { wake: i32 }, Draining }
+
 pub fn ChildOutput.new(move stdout: std.os.Fd, move stderr: std.os.Fd, move wakes: std.os.Fd) -> ChildOutput {
-    ChildOutput { stdout: .Some(move stdout), stderr: .Some(move stderr), source: .Pipes { wakes: move wakes }, complaint: [] }
+    let pipes = Pipes { stdout: .Some(move stdout), stderr: .Some(move stderr), wakes: move wakes, complaint: [] }
+    ChildOutput { source: .Pipes { pipes: move pipes } }
 }
 
 pub fn ChildOutput.release(move output: ChildOutput) needs { std.os.Libc } {
-    let ChildOutput { stdout, stderr, source, complaint } = move output
-    if move stdout is .Some(open) { std.os.close_quiet(move open) }
-    if move stderr is .Some(open) { std.os.close_quiet(move open) }
+    let ChildOutput { source } = move output
+    Source.release(move source)
+}
+
+fn Source.release(move source: Source) needs { std.os.Libc } {
     match move source {
-        .Pipes { wakes } => std.os.close_quiet(move wakes),
+        .Pipes { pipes } => {
+            let Pipes { stdout, stderr, wakes, complaint } = move pipes
+            if move stdout is .Some(open) { std.os.close_quiet(move open) }
+            if move stderr is .Some(open) { std.os.close_quiet(move open) }
+            std.os.close_quiet(move wakes)
+        },
         .Windows { messages } => std.sync.Channel.release(move messages),
+        .Following => {},
     }
 }
 
 pub fn ChildOutput.follow(mut output: ChildOutput, on_stdout: ([u8]) -> ()) -> str needs { std.os.Libc } {
-    if std.os.target() == .Windows { return output.follow_windows(on_stdout) }
+    match std.mem.replace(mut output.source, .Following) {
+        .Pipes { pipes } => {
+            let complaint = pipes.follow(on_stdout)
+            Source.release(std.mem.replace(mut output.source, .Pipes { pipes: move pipes }))
+            complaint
+        },
+        .Windows { messages } => {
+            let complaint = follow_windows(messages, on_stdout)
+            Source.release(std.mem.replace(mut output.source, .Windows { messages: move messages }))
+            complaint
+        },
+        .Following => "",
+    }
+}
+
+priv fn Pipes.follow(mut output: Pipes, on_stdout: ([u8]) -> ()) -> str needs { std.os.Libc } {
     let chunk: Vec<u8> = Vec.filled(CHUNK_BYTES, 0)
-    let has_exited = false
+    let phase = Drain.Watching { wake: output.wakes.borrow().raw_fd() }
     loop {
-        let ready = output.wait(has_exited)
+        let ready = output.wait(phase)
         let is_quiet = ready.items[OUT].revents == 0 && ready.items[ERR].revents == 0
-        if has_exited && is_quiet { break }
-        if ready.items[WAKE].revents != 0 { has_exited = true }
+        if phase is .Draining && is_quiet { break }
+        if ready.items[WAKE].revents != 0 { phase = .Draining }
         if ready.items[ERR].revents != 0 { output.read_complaint(mut chunk) }
         if ready.items[OUT].revents == 0 { continue }
         let count = read_piece(output.stdout, mut chunk)
@@ -48,17 +74,22 @@ pub fn ChildOutput.follow(mut output: ChildOutput, on_stdout: ([u8]) -> ()) -> s
     std.text.from_utf8_lossy(output.complaint)
 }
 
-priv fn ChildOutput.wait(output: ChildOutput, has_exited: bool) -> std.os.PollBatch needs { std.os.Libc } {
+priv fn Pipes.wait(output: Pipes, phase: Drain) -> std.os.PollBatch needs { std.os.Libc } {
     let watched = std.os.poll_batch(raw(output.stdout), std.os.POLLIN)
     watched.items[ERR] = std.os.PollFd { fd: raw(output.stderr), events: std.os.POLLIN, revents: 0 }
-    let wakes = if has_exited { -1 } else { match output.source { .Pipes { wakes } => wakes.borrow().raw_fd(), .Windows { .. } => -1 } }
-    watched.items[WAKE] = std.os.PollFd { fd: wakes, events: std.os.POLLIN, revents: 0 }
-    let patience = if has_exited { FINISHING } else { FOREVER }
-    let _ = try std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(3), patience)
+    match phase {
+        .Watching { wake } => {
+            watched.items[WAKE] = std.os.PollFd { fd: wake, events: std.os.POLLIN, revents: 0 }
+            let _ = try std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(3), -1)
+        },
+        .Draining => {
+            let _ = try std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(2), 0)
+        },
+    }
     watched
 }
 
-priv fn ChildOutput.read_complaint(mut output: ChildOutput, mut chunk: Vec<u8>) needs { std.os.Libc } {
+priv fn Pipes.read_complaint(mut output: Pipes, mut chunk: Vec<u8>) needs { std.os.Libc } {
     let count = read_piece(output.stderr, mut chunk)
     if count == 0 { return close_stream(mut output.stderr) }
     output.complaint.append_copy(chunk[..count].to_vec())

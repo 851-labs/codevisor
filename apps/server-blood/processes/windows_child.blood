@@ -48,7 +48,7 @@ fn start_windows_child(launch: Launch, trees: Trees, crew: Crew) -> (Child, Chil
             fail server.thrown.Thrown.spawn(.Other { code: std.os.EAGAIN }, launch.program)
         },
     }
-    let output = ChildOutput { stdout: .None, stderr: .None, source: .Windows { messages: move messages }, complaint: [] }
+    let output = ChildOutput { source: .Windows { messages: move messages } }
     (move child, move output)
 }
 
@@ -97,8 +97,7 @@ priv fn WindowsChild.take_input(mut worker: WindowsChild) needs { std.sys.Proces
     worker.phase = .InputClosed
 }
 
-fn ChildOutput.follow_windows(output: ChildOutput, on_stdout: ([u8]) -> ()) -> str {
-    let .Windows { messages } = output.source else { return "" }
+fn follow_windows(messages: std.sync.Channel<ChildMessage>, on_stdout: ([u8]) -> ()) -> str {
     let complaint: Vec<u8> = []
     while (try messages.recv()) is .Ok(message) {
         match message {
