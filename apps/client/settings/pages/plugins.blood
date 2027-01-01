@@ -17,7 +17,7 @@ enum PluginScreen {
     Tools(str, Vec<api.McpTool>), Accounts(str, Vec<api.PluginAccount>, Hooks)
     Events(Vec<api.PluginEventSubscription>), Add(client.workspaces.ServerDraft)
 }
-enum InstallChoice { Inspect, Choose(api.PluginCatalogSignInOauth) }
+enum InstallChoice { Inspect, Choose(api.PluginCatalogSignInOauth), StartingAccount(str) }
 enum Resume { Browser, Form(AccountDraft) }
 enum Progress { Waiting(core.RequestId), Pending(core.RequestId), Expired, Mismatch(str, str) }
 enum PluginTask {
@@ -184,8 +184,7 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
         .Ok(.Catalog(list)) => p.screen = .Catalog("", list.entries)
         .Ok(.Details(entry)) => if q is .Configure(server, _, mode) {
             if entry.accounts is .Some(spec) {
-                p.screen = .Account(account_draft(server, mode, spec))
-                if mode is .New(_) && spec.guide is .Some(_) { p.task = .Queued(.Guide(server.clone())) }
+                p.begin_account(server, mode, spec)
             }
             else { p.task = .Invalid("This plugin doesn’t use separate accounts.") }
         } else { p.screen = .Entry(entry, .Inspect) }
@@ -197,7 +196,12 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
                 server.auth_type is .Oauth && server.connection_state is .NeedsAuthorization) {
                 p.task = .Queued(.SignIn(server.id.clone(), .Server))
             }
-            p.screen = .Server(server.id.clone())
+            if q is .Install(catalog, .Automatic) && p.screen is .Entry(entry, _) &&
+                entry.id == catalog && entry.accounts is .Some(_) {
+                // Reinstalling can restore accounts. Snapshot their IDs before starting the browser.
+                p.screen = .Entry(entry.clone(), .StartingAccount(server.id.clone()))
+                p.task = .Queued(.Accounts(server.id.clone()))
+            } else { p.screen = .Server(server.id.clone()) }
             p.servers.retain { s => s.id != server.id }
             p.servers.push(move server)
         }
@@ -211,6 +215,13 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
         }
         .Ok(.Tools(items)) => if q is .Tools(server) { p.screen = .Tools(server.clone(), items) }
         .Ok(.Accounts(list)) => if q is .Accounts(server) {
+            if p.screen is .Entry(entry, .StartingAccount(expected)) && server == expected &&
+                entry.accounts is .Some(spec) {
+                let before = [a.id.clone() for a in list.accounts]
+                let setup = spec.clone()
+                p.begin_account(server, .New(before), setup)
+                return
+            }
             if p.screen is .SignIn(_, login, progress, resume) {
                 if login is .Again(expected, wanted, _) {
                     for a in list.accounts {

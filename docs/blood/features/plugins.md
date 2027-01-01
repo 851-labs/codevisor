@@ -46,3 +46,21 @@ Account guides keep typed credentials in masked controls across steps. The form 
 Custom MCP servers use the same masked controls for bearer tokens, OAuth client secrets, HTTP headers and environment variables. Automatic detection runs before submission and never receives those values. HTTP header names are compared without regard to case, while local environment variables preserve case. Removing an entry or switching transports discards the corresponding unsent values.
 
 After sign-in starts from a form, Review and Try Again returns to the public answers with the credentials cleared. An unchanged account that was already signed in cannot confirm a new attempt. The current account list cannot distinguish a credential-only refresh from an unfinished sign-in when all public fields stay the same. A future server response could acknowledge completion by attempt ID.
+
+## Left
+
+- [ ] (M) See built-in tools and installed plugins in their own groups, with connection and availability across machines at a glance.
+- [ ] (M) Browse and search the catalog in cards, open installed plugins and recover from an empty search, a missing plugin or a failed load.
+- [ ] (M) Review the publisher, website, permissions, configuration and expandable tool, skill, event and pane counts before installing.
+- [ ] (S) Add and edit several accounts in sheets with the same field layout, saved credential hints and actions as on Mac.
+- [ ] (M) Complete a guided connection with required, optional and generated fields, revisit earlier steps and retry a rejected credential.
+- [ ] (L) Sign in from the catalog or an account in the local browser, return to the app and recover after closing it, waiting too long or choosing the wrong identity.
+- [ ] (M) Switch a server on or off for each machine and inspect its tools, including when another machine is offline or refuses the change.
+- [ ] (M) Add an HTTP or command-line MCP server in a sheet with arguments, auth detection, optional sign-in and a connected or unavailable tool list.
+- [ ] (M) Change OAuth scopes and client details, bearer tokens, headers or environment variables and keep, replace or remove saved values.
+- [ ] (M) See what blocks Computer Use and finish the Browser Use extension setup on a supported machine.
+- [ ] (M) Start setup from a chat card, sign in on this computer and recover when it cannot complete a request from another computer. waits for client-composer
+- [ ] (M) Inspect automations and webhook addresses, see when there are none and confirm removal of a subscription.
+- [ ] (M) Sign out, reconnect or remove an account with active subscriptions and see what to do if removal is refused.
+- [ ] (S) Confirm global removal and see the plugin disappear on every machine.
+- [ ] (M) Retry recording outstanding consent after an interruption without repeating setup.

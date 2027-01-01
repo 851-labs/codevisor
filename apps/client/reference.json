@@ -275,5 +275,26 @@
     "press Media",
     "press Northern.mp4 · Tool · Video 0:16",
     "move 620 110"
+  ],
+  "settings-plugin-account": [
+    "key cmd+,",
+    "press Plugins",
+    "press Browse Plugins",
+    "press Library",
+    "press Add Account",
+    "move 600 22"
+  ],
+  "settings-plugin-account-edit": [
+    "key cmd+,",
+    "press Plugins",
+    "press Browse Plugins",
+    "press Library",
+    "press Add Account",
+    "type Design",
+    "key tab",
+    "type Design",
+    "press Add",
+    "press Edit…",
+    "move 600 22"
   ]
 }

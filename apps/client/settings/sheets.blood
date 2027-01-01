@@ -184,3 +184,86 @@ fn State.add_orchard(mut s: State) -> Vec<Out> {
     s.form.forget("orchard-token")
     [.Page(.Sandbox(.Save))]
 }
+
+enum AccountLayer {
+    Closed
+    Sheet(pages.AccountDialog, kit.DialogState, rows.Page<pages.Msg>, form.State)
+}
+
+fn State.update_account(mut s: State, known: pages.Known) {
+    if !(s.place is .Plugins) || known.machines.is_empty() { s.account = .Closed; return }
+    let pending: Option<(str, str)> = if s.form.unsaved(s.page) is .Some(.Sent(.Plugin(.Answer(key)), .Text(text))) {
+        .Some((key.clone(), text.clone()))
+    } else { .None }
+    let .Some(kind) = known.plugins.account_dialog(pending, s.form.entered()) else { s.account = .Closed; return }
+    if move s.account is .Sheet(_, dialog, background, form) {
+        s.account = .Sheet(move kind, dialog, move background, move form)
+    } else {
+        let dialog = kit.DialogState.new()
+        dialog.open()
+        s.account = .Sheet(move kind, dialog, pages.plugin_background(known), form.State.new())
+    }
+}
+
+fn State.on_account_sheet(mut s: State, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
+    let .Sheet(kind, dialog, _, _) = s.account else { return [] }
+    if m is .Shown { .. } {
+        let next = dialog
+        let _ = next.on(m, mut cmds)
+        if move s.account is .Sheet(active, _, background, form) {
+            s.account = .Sheet(move active, next, move background, move form)
+        } else { s.account = .Closed }
+        return []
+    }
+    if kind is .Install { id, .. } {
+        if m is .Close(.Confirm) { return [.Page(.Plugin(.Ask(.Install(id.clone(), .Automatic))))] }
+        let next = dialog
+        next.close(mut cmds)
+        return [.Page(.Plugin(.Ask(.Catalog)))]
+    }
+    let .Editing { server, complete, .. } = kind else { return [] }
+    if m is .Close(.Confirm) {
+        if !complete { return [] }
+        let out = s.leave_page(mut cmds)
+        out.push(.Page(.Plugin(.Submit)))
+        return out
+    }
+    let next = dialog
+    next.close(mut cmds)
+    s.form.clear_group()
+    [.Page(.Plugin(.Ask(.Accounts(server.clone()))))]
+}
+
+fn AccountLayer.draw_sheet(
+    layer: AccountLayer, form: form.State, page: rows.Page<pages.Msg>, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let .Sheet(kind, dialog, _, _) = layer else { return }
+    let opts = kit.Dialog { title: "Connecting…", w: 460.0, confirm_title: "", cancel_title: "", can_confirm: false }
+    opts.header = .Setup
+    if kind is .Install { title, detail, action, .. } {
+        opts.title = title.clone()
+        opts.header = .SetupTile
+        opts.symbol = client.icons.Icon.Plugins.symbol()
+        opts.subtitle = detail.clone()
+        opts.confirm_title = action.clone()
+        opts.cancel_title = "Cancel"
+        opts.can_confirm = true
+    }
+    if kind is .Editing { title, action, complete, .. } {
+        opts.title = title.clone()
+        opts.confirm_title = action.clone()
+        opts.cancel_title = "Cancel"
+        opts.can_confirm = complete
+        opts.focus = [
+            "fields", "page", "sections", "section 0", "group", "rows", "label", "all", "row", "line"
+            "trailing", "end", "control", "field"
+        ]
+    }
+    kit.dialog(mut v, "account", dialog, opts, p, { m => .AccountSheet(m) }) { mut v, w =>
+        v.scope("fields", { (move m: form.Msg<pages.Msg>) -> Msg => .Form(move m) }) { mut v =>
+            let look = p
+            look.metrics.form_row_height = 37.0
+            form.draw(page, ui.Size { w, h: 0.0 }, look, mut v)
+        }
+    }
+}

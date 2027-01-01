@@ -27,3 +27,14 @@ Related Swift tests include [PluginAppDisplayMode](../../../packages/swift/Codev
 - `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Plugins.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Plugins.swift), [CodevisorServerClient+PluginApps.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+PluginApps.swift)
 
 [All areas](README.md)
+
+## Left
+
+- [ ] (L) Choose a plugin in New Tab and open its page on the right machine, including after restarting the app. waits for client-files
+- [ ] (L) Use an app returned by a tool inside chat and see it update while the agent works. waits for client-files and client-transcript
+- [ ] (M) Move the same app beside chat, into a tab or picture in picture and bring it back with Show Here without losing its state. waits for client-files
+- [ ] (M) Follow links inside the page and open outside web or mail links in the right app, with unsupported destinations blocked. waits for client-files
+- [ ] (L) Watch live computer or browser activity, refresh it and keep a still picture when the machine goes offline.
+- [ ] (M) Drag, resize, pin or reset a preview, move it between chat, a tab and full screen, and close it without losing typing focus.
+- [ ] (M) See whether an app moved, was hidden or closed, expired or was uninstalled and reopen it only when available.
+- [ ] (M) Retry failed loads and recover from missing plugin details or invalid addresses without old updates replacing the current view.

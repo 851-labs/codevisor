@@ -147,7 +147,7 @@ priv fn plugin_body(
         }
     }
 }
-priv fn installed(
+fn installed(
     p: Plugins, machine: client.workspaces.Machine, machines: Vec<client.workspaces.Machine>
 ) -> client.settings.rows.Page<Msg> {
     let options = [client.settings.rows.Choice.new(m.id.text, m.name) for m in machines]
@@ -251,10 +251,14 @@ priv fn catalog(p: Plugins, query: str, items: Vec<api.PluginCatalogEntry>) -> c
     }
     page_of([group])
 }
+fn Plugins.has_entry(p: Plugins, id: str) -> bool { p.servers.any({ s => s.catalog_id == .Some(id.clone()) }) }
+
 priv fn entry_page(p: Plugins, item: api.PluginCatalogEntry, choice: InstallChoice) -> client.settings.rows.Page<Msg> {
-    let group = section(item.name, [
-        client.settings.rows.Row.value<Msg>("publisher", "Publisher", item.publisher).about(item.description)
-    ])
+    let setup = item.accounts is .Some(_) && choice is .Inspect && !p.has_entry(item.id)
+    let title = if setup { "About" } else { item.name.clone() }
+    let publisher = client.settings.rows.Row.value<Msg>("publisher", "Publisher", item.publisher)
+    if !setup { publisher.detail = item.description.clone() }
+    let group = section(title, [move publisher])
     if item.docs_url is .Some(site) {
         if site.starts_with("https://") {
             group.rows.push(client.settings.rows.Row.button(
@@ -265,6 +269,10 @@ priv fn entry_page(p: Plugins, item: api.PluginCatalogEntry, choice: InstallChoi
     group.buttons = [plug_button("Back to Catalog", .Ask(.Catalog))]
     if p.servers.find({ s => s.catalog_id == .Some(item.id.clone()) }) is .Some(server) {
         group.buttons.push(plug_button("Open Plugin", .Open(server.id.clone())))
+    } else if setup {
+        group.buttons = []
+        group.rows.push(client.settings.rows.Row.button("terms", "By installing, you agree to the plugin terms.",
+            plug_button("Plugin terms", .Ask(.Visit("https://codevisor.dev/terms#plugins")))))
     } else if choice is .Inspect && item.install is .Remote(_) {
         group.buttons.push(plug_button("Set Up…", .Ask(.SignInOptions(item.id.clone()))))
     } else if choice is .Choose(.Optional) | .Choose(.Required) {
@@ -348,3 +356,14 @@ fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: u
         | .Retry | .Earlier(_) | .Write(_, _) | .Configure(_, _) | .Edit(_) | .Submit => [.Plugin(a.clone())]
     }
 }
+
+fn add_title(spec: api.PluginAccountSpec) -> str {
+    if spec.oauth is .Some(oauth) && oauth.provider == "github-plugin" { return "Add Account…" }
+    if spec.guide is .Some(guide) { return "${guide.title}…" }
+    if spec.oauth is .Some(oauth) && !oauth.provider.is_empty() {
+        return "Sign in with ${initial_upper(oauth.provider)}"
+    }
+    if spec.noun is .Some(noun) && !noun.is_empty() { return "Add ${initial_upper(noun)}" }
+    "Add Account"
+}
+priv fn initial_upper(name: str) -> str { "${std.text.upper(name[..1])}${name[1..]}" }

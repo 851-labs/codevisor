@@ -23,6 +23,7 @@ pub fn State.on(
                 if s.form.hold(id, move input, s.page) {
                     return [Out.Page(.Plugin(.Submit))]
                 }
+                s.update_account(known)
             } else {
                 let done = cmds.scope(
                     { (move m: form.Msg<pages.Msg>) -> Msg => .Form(move m) }
@@ -30,6 +31,7 @@ pub fn State.on(
                 if move done is .Some(.Sent(msg, given)) { return s.run(move msg, given, mut cmds) }
             }
         }
+        .AccountSheet(m) => return s.on_account_sheet(m, mut cmds)
         .SkillSheet(m) => return s.on_skill_sheet(m, mut cmds)
         .SandboxSheet(m) => return s.on_sheet(m, mut cmds)
         .Form(m) => {
@@ -46,7 +48,7 @@ pub fn State.on(
                     return out
                 }
                 .Some(.Left) => cmds.focus(s.list.focus_id())
-                .None => {}
+                .None => if s.account is .Sheet(_, _, _, _) { s.update_account(known) }
             }
         }
         .Go(link) => out = s.go(link, known, mut cmds)

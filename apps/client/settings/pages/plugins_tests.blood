@@ -357,3 +357,46 @@ test "checking an existing account requires a change and a browser retry returns
     }))
     assert p.screen is .Accounts(_, _, _)
 }
+
+test "account setup after install snapshots restored accounts before direct OAuth" {
+    let p = Plugins.new()
+    let spec = api.PluginAccountSpec {
+        label: "Notes", fields: [], oauth: .Some(api.PluginOAuthSpec {
+            provider: "notes", authorize_url: "", token_url: "", scopes: [], client: .Byo
+        })
+    }
+    assert add_title(spec) == "Sign in with Notes"
+    let entry = api.PluginCatalogEntry {
+        id: "notes", name: "Notes", description: "", publisher: "", version: "1"
+        source: .Popular, transport: .Http, install: .Bundled(api.PluginInstallSpecBundled {})
+        capabilities: api.PluginCapabilities { tools: [], events: [], skills: [], panes: [], ingress: [] }
+        accounts: .Some(spec)
+    }
+    p.screen = .Entry(entry, .Inspect)
+    let id = core.RequestId.new(2)
+    p.learn(.Started(id, .Install("notes", .Automatic)))
+    p.learn(.Answer(client.workspaces.PluginEvent { id, answer: .Ok(.Changed(custom_server())) }))
+    assert p.task is .Queued(.Accounts("scratch"))
+    let next = core.RequestId.new(3)
+    p.learn(.Started(next, .Accounts("scratch")))
+    let a = api.PluginAccount {
+        id: "restored", plugin: "notes", method: .Oauth2, status: .Ok, created_at: ""
+        values: std.Map.new(), secrets_set: []
+    }
+    let list = api.PluginAccountsResponse { accounts: [a] }
+    p.learn(.Answer(client.workspaces.PluginEvent { id: next, answer: .Ok(.Accounts(list)) }))
+    assert p.task is .Queued(.SignIn("scratch", .Add(before, _))) && before == ["restored"]
+}
+
+test "the account sheet checks pending public edits and only the names of entered credentials" {
+    let p = Plugins.new()
+    let spec = api.PluginAccountSpec { label: "Notes", fields: [
+        api.ConfigField { key: "team", type_: .String, label: "Team", required: true }
+        api.ConfigField { key: "key", type_: .Secret, label: "Key", required: true }
+    ] }
+    p.task = .Ready
+    p.begin_account("notes", .New([]), spec)
+    assert p.account_dialog(.None, []) is .Some(.Editing { complete: false, .. })
+    assert p.account_dialog(.Some(("team", "Design")), ["credential-key"]) is .Some(.Editing { complete: true, .. })
+    assert p.account_dialog(.None, ["credential-key"]) is .Some(.Editing { complete: false, .. })
+}
