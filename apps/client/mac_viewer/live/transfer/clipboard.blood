@@ -26,19 +26,14 @@ fn Clipboard.begin(
     purpose: client.desktops.Purpose = .Asked
 ) -> ClipAction {
     if !(c is .Idle) { return .Notice("The clipboard is busy. Try again.") }
-    let bytes: Result<Vec<u8>, str> = match format {
-        .Archive => if !copy.archive.is_empty() { .Ok(copy.archive.clone()) }
-            else if move archive(copy.text) is .Some(data) { .Ok(move data) }
-            else { .Err("The clipboard must be 32 MB or smaller.") }
-        .Plain => match plain(copy) {
-            .None => .Err("The clipboard does not contain plain text.")
-            .Some(text) if text.len() > 65536 => .Err("Clipboard text must be 64 KiB or smaller.")
-            .Some(text) => .Ok(std.bytes.of_str(text).to_vec())
+    let data = match format {
+        .Archive if !copy.archive.is_empty() => copy.archive.clone()
+        .Archive => move archive(copy.text) ?? return purpose.refused("The clipboard must be 32 MB or smaller.")
+        .Plain => {
+            let text = plain(copy) ?? return purpose.refused("The clipboard does not contain plain text.")
+            if text.len() > 65536 { return purpose.refused("Clipboard text must be 64 KiB or smaller.") }
+            std.bytes.of_str(text).to_vec()
         }
-    }
-    let data = match move bytes {
-        .Ok(data) => move data
-        .Err(why) => return if purpose is .Asked { .Notice(move why) } else { .Ignore }
     }
     let count = data.len()
     let extra = if format is .Archive { ",\"richContent\":true" } else { "" }
@@ -46,6 +41,10 @@ fn Clipboard.begin(
     .Send("\"begin\":{\"id\":\"$id\",\"bytes\":${count}$extra}")
 }
 
+/// Nobody waits for a copy that goes over by itself.
+priv fn client.desktops.Purpose.refused(p: client.desktops.Purpose, why: str) -> ClipAction {
+    if p is .Asked { .Notice(why.clone()) } else { .Ignore }
+}
 /// For a host that only takes text.
 priv fn plain(copy: client.desktops.Copy) -> Option<str> {
     if copy.archive.is_empty() { return .Some(copy.text.clone()) }

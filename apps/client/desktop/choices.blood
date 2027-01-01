@@ -17,13 +17,12 @@ fn PictureSize.aspect(size: PictureSize) -> f32 {
     @std.Json(omit_empty: true) pub picture: Option<PictureSize> = .None
     @std.Json(omit_empty: true) pub connected_ms: Option<i64> = .None
     @std.Json(omit_empty: true) pub view_only: Option<bool> = .None
-    @std.Json(omit_empty: true) pub share_text: Option<bool> = .None
-    @std.Json(omit_empty: true) pub receive_copies: Option<bool> = .None
+    pub share_clipboard: bool = true
     pub dynamic: bool = false
 }
 pub enum Edit {
     LocalScreenshots(bool), Dynamic(bool), Sound(u8), Display(str)
-    Connected, Picture(PictureSize), ViewOnly(bool), ReceiveCopies(bool), ShareText(bool)
+    Connected, Picture(PictureSize), ViewOnly(bool), ShareClipboard(bool)
 }
 
 pub fn choices(raw: str, machine: str) -> Choices {
@@ -48,8 +47,7 @@ pub fn remember(raw: str, machine: str, changes: Vec<Edit>, now_ms: i64 = 0) -> 
             .Picture(size) => item.picture = .Some(size)
             .Connected => if now_ms > 0 { item.connected_ms = .Some(now_ms) }
             .ViewOnly(view) => item.view_only = .Some(view)
-            .ShareText(value) => item.share_text = .Some(value)
-            .ReceiveCopies(receive) => item.receive_copies = .Some(receive)
+            .ShareClipboard(shared) => item.share_clipboard = shared
             .Sound(level) => item.volume = std.num.min(100u8, level)
             .Display(display) => item.display = display.clone()
             .LocalScreenshots(local) => item.local_screenshots = local
@@ -75,10 +73,10 @@ test "the previous preference row survives the new choices" {
     let saved = choices(v1, "a")
     assert saved.volume == 20 && saved.display == "left" && !saved.local_screenshots && saved.dynamic
     let size = PictureSize { width: 1024, height: 768 }
-    let raw = remember(v1, "a", [.Picture(size), .Connected, .ViewOnly(false), .ReceiveCopies(true)], 1234567)
+    let raw = remember(v1, "a", [.Picture(size), .Connected, .ViewOnly(false), .ShareClipboard(false)], 1234567)
     let item = choices(raw, "a")
     assert item.picture == .Some(size) && item.connected_ms == .Some(1234567)
-    assert item.view_only == .Some(false) && item.receive_copies == .Some(true)
+    assert item.view_only == .Some(false) && saved.share_clipboard && !item.share_clipboard
     assert choices(raw, "b") == Choices { machine: "b" }
 }
 

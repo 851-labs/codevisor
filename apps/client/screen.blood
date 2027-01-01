@@ -13,6 +13,20 @@ enum ScreenSession {
     Ended(window.Screen)
 }
 
+/// What is on the clipboard here, in every form where the system allows it.
+priv fn copied(sh: ui.Window, purpose: desktops.Purpose, revision: u64) -> Option<desktops.Copy> needs {
+    ui.WindowHost, mac_host.Native
+} {
+    let archive = mac_host.clipboard(purpose is .Shared)
+    if !archive.is_empty() { return .Some(desktops.Copy { archive: move archive }) }
+    let text = if purpose is .Shared { sh.shared_text(revision) } else { sh.clipboard_read() }
+    .Some(desktops.Copy { text: move text? })
+}
+priv fn paste(mut sh: ui.Window, copy: desktops.Copy) -> bool needs { ui.WindowHost, mac_host.Native } {
+    if !copy.archive.is_empty() && mac_host.write_clipboard(copy.archive) { return true }
+    !copy.text.is_empty() && sh.clipboard_write(copy.text)
+}
+
 priv fn finished(event: desktops.Event) -> bool {
     event is .Connection(.Off) | .Connection(.Failed(_))
 }
@@ -23,7 +37,8 @@ priv fn events_for(target: desktop.Transport) -> Vec<desktops.Event> needs {
 }
 
 fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn) needs {
-    desktops.Desktops, mac_viewer.MacViewer, ui.WindowHost, ui.MacUnsafeHost, screen_media.decode.Native, std.sys.Clock
+    desktops.Desktops, mac_viewer.MacViewer, mac_host.Native
+    ui.WindowHost, ui.MacUnsafeHost, screen_media.decode.Native, std.sys.Clock
 } {
     let current = a.window.screen()
     // A hidden tab still owns its stream. Reopening VNC here could displace a different viewer.
@@ -53,11 +68,17 @@ fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>,
 fn App.transfer_screen(
     mut a: App, move route: window.Screen, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
 ) needs {
-    desktops.Desktops, mac_viewer.MacViewer, ui.WindowHost, ui.MacUnsafeHost, screen_media.decode.Native, std.sys.Clock
+    desktops.Desktops, mac_viewer.MacViewer, mac_host.Native
+    ui.WindowHost, ui.MacUnsafeHost, screen_media.decode.Native, std.sys.Clock
 } {
     let batch = a.window.desktop_batch(route) ?? return
-    let desktop.Batch { transport: target, receipt, requests, controls, machine, edits, subscription } = move batch
-    if !edits.is_empty() { a.window.remember_desktop(machine, edits, std.time.wall_ns() / 1_000_000) }
+    let desktop.Batch {
+        transport: target, receipt, requests, controls, machine, name, edits, subscription
+    } = move batch
+    if move a.window.machine_name(machine) is .Some(now) && now != name {
+        a.send_screen(mut w, route.message(.Named(move now)))
+    }
+    if !edits.is_empty() { a.window.remember_desktop(machine.text, edits, std.time.wall_ns() / 1_000_000) }
     let separate = target is .Vnc && route is .Window(_)
     if !separate && !(route is .Dedicated) && requests.any({ r => r is .Open(_) }) {
         a.screen = .Attached(route.clone(), target.clone())
@@ -78,20 +99,21 @@ fn App.transfer_screen(
             if subscription is .Baseline {
                 a.send_screen(mut w, route.message(.Board(.Seen(version))))
             } else if subscription is .Watching(previous) && previous != version {
-                if move sh.shared_text(version) is .Some(text) && std.bytes.of_str(text).len() <= 65536 {
-                    a.send_screen(mut w, route.message(.Board(.Sending(version, text.clone()))))
-                    requests.push(.Clipboard(move text))
-                } else { a.send_screen(mut w, route.message(.Board(.Seen(version)))) }
+                let copy = copied(sh, .Shared, version)
+                let sent = desktop.BoardChange.Seen(version)
+                if target is .Vnc && copy is .Some(c) { sent = .Sending(version, c.text.clone()) }
+                a.send_screen(mut w, route.message(.Board(move sent)))
+                if move copy is .Some(c) { requests.push(.Share(move c, .Shared)) }
             }
         } else if subscription is .Watching(_) { a.send_screen(mut w, route.message(.Board(.Blur))) }
     }
     for request in move requests {
         let job = if request is .SendClipboard {
-            let .Some(text) = sh.clipboard_read() else {
-                a.send_screen(mut w, route.message(.Notice("There’s no text to send.")))
+            let .Some(copy) = copied(sh, .Asked, 0) else {
+                a.send_screen(mut w, route.message(.Notice("The clipboard is empty.")))
                 continue
             }
-            desktops.Request.Clipboard(move text)
+            desktops.Request.Share(move copy, .Asked)
         } else { move request }
         if job is .Open(key) {
             let saved = a.window.desktop_choices(key.text)
@@ -103,10 +125,8 @@ fn App.transfer_screen(
             else { desktops.Desktops.send(.Open(key.clone())) }
             if route is .Preview(_) {
                 saved.view_only = .Some(true)
-                saved.receive_copies = .Some(false)
-                saved.share_text = .Some(false)
+                saved.share_clipboard = false
             }
-            if a.window.machine_name(key) is .Some(name) { a.send_screen(mut w, route.message(.Named(name.clone()))) }
             a.send_screen(mut w, route.message(.Restore(move saved)))
         } else if target is .Native(_) { mac_viewer.MacViewer.send(move job) }
         else if route is .Window(id) { desktops.Desktops.send_window(id, move job) }
@@ -134,12 +154,18 @@ fn App.transfer_screen(
                 if !sh.upload_external(slot, shape.rgba, width, height, .Rgba8) { continue }
                 .Shape(kit.video.Surface { image: ui.ImageId.external(slot), width, height }, x, y)
             }
-            .SharedCopy(text) => .SharedCopy(move text)
             .CopiesUnavailable => .CopiesUnavailable
-            .Clipboard(text) => if target is .Native(_) {
-                if sh.clipboard_write(text) { desktop.Msg.Notice("Copied from the host.") }
-                else { desktop.Msg.Notice("Couldn’t write the local clipboard.") }
-            } else if subscription is .Watching(_) && sh.panel_has_key_focus() {
+            .Copied(copy, purpose) => {
+                // It may have been on its way when sharing ended.
+                if purpose is .Shared && subscription is .Off { continue }
+                let has_written = paste(mut sh, copy)
+                if purpose is .Shared {
+                    // This one came from there, so it doesn't go back.
+                    desktop.Msg.Board(.Seen(sh.clipboard_revision() ?? continue))
+                } else if has_written { .Notice("Copied from the host.") }
+                else { .Notice("Couldn’t write the local clipboard.") }
+            }
+            .Clipboard(text) => if subscription is .Watching(_) && sh.panel_has_key_focus() {
                 desktop.Msg.RemoteCopy(move text)
             } else { desktop.Msg.Clipboard(move text) }
             .Notice(text) => .Notice(move text)

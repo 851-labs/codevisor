@@ -118,7 +118,7 @@ Use a private VNC socket and two viewers with separate profiles. Break the socke
 
 The status pane follows Swift’s 24-point inset, 12-point spacing and 380-point text width. It keeps Cancel while waiting and Desktop Setup on Linux errors so a user can back out or repair the host without closing the window.
 
-On Linux, choose Control and turn on Shared Clipboard to exchange new plain text copies up to 64 KiB with the focused desktop. Sharing starts with the next copy so opening a machine never sends what was already on the clipboard. The choice is saved separately from Receive Copies on a Mac. Returning to the window takes a new baseline. Hiding the tab, losing control or reconnecting cancels the subscription. Explicit Send and Get still work separately.
+On Linux, choose Control to exchange new plain text copies up to 64 KiB with the focused desktop. Use Shared Clipboard is on, as in the Swift app, until you turn it off for the machine. Sharing starts with the next copy, so taking control never sends what was already on the clipboard. Returning to the window takes a new baseline. Hiding the tab, losing control or reconnecting cancels the subscription. Explicit Send and Get still work separately.
 
 On two isolated X11 displays with TigerVNC we checked both directions, release, loss and return of focus, and reopening the client. A concealed selection exposed only its list of formats to the viewer. Neither the text nor a request for it crossed to the remote machine. The Linux native tests also reject transient, automatically generated, password manager and file markers. Automatic sharing stays off without a reliable clipboard change signal.
 
@@ -154,7 +154,7 @@ Check these actions on separate disposable sessions. Run a terminal that updates
 
 ## Desktop toolbar
 
-The native display picker and volume controls move to their own row in a narrow window. At the smallest widths a separate row keeps Fit Display and clipboard actions reachable. The pointer conversion uses the remaining picture area. A refused switch leaves the last confirmed display selected. Control–Option–Escape releases the keyboard and any drag without leaving Control mode. Switching to View Only also returns the control lease.
+The controls are in one line, arranged as in the Swift app: View and Control, the keys of the other Mac, then its display, the clipboard, the details and the settings. They are in the toolbar of the window when the desktop is alone in its tab, and in a bar over the picture otherwise. In a narrow window the keys go first, as their shortcuts work too, and then the display. The sound, the size and the screenshots are in the settings. A refused switch leaves the last confirmed display selected. Control–Option–Escape releases the keyboard and any drag without leaving Control mode. Switching to View Only also returns the control lease.
 
 ### Native video compatibility
 
@@ -172,8 +172,8 @@ The panel uses an opaque background so bright video cannot wash out the figures.
 
 Key to picture starts with the first outstanding key press and ends when the window submits the next changed picture. This includes client work before sending input and after decoding. It cannot measure physical display scanout or prove that the key caused the change. The latest 120 completed samples give the median and p95. Capture, encode and decode report separate tile percentiles, each measured on its own machine.
 
-### Receiving copies from a Mac
+### Sharing the clipboard with a Mac
 
-While in Control, select Receive Copies to replace local clipboard text when someone copies new text on the remote Mac. The host starts watching at its current pasteboard change count. Get Clipboard still requests the current contents. The viewer remembers this opt-in for the next explicit open, where it waits for a new grant before subscribing. The viewer drops the subscription on release, revocation, reconnect or stop. A delayed copy cannot update the clipboard after the viewer has turned the option off.
+While you control a Mac, its clipboard and yours are the same, unless you turn off Use Shared Clipboard for that machine. What is on your clipboard when you take control goes over, also when you copied it in another app. Every copy goes over in all its forms, such as formatted text and pictures, up to 32 MB. References to files stay behind, and so does everything that a password manager or a macro marks as private. Nothing is sent while the window doesn't have the keyboard, and nobody is told about each copy. With sharing off, Send Clipboard and Get Clipboard move one copy and say how it went.
 
-This is the receiving direction only. Send Clipboard stays explicit so the viewer never polls or uploads potentially private local items. Only UTF-8 text is supported so far, including text from a negotiated archive up to 32 MiB. File references and images are not transferred. Live verification with a Mac belongs to client-mac.
+The window reads and writes the pasteboard through the Swift library of the host, in the same archive that the two Swift apps exchange. Where the library is missing, as on Linux and Windows, only text goes over. An older host takes text up to 64 KiB. A copy that is made while another one is under way waits, and only the newest one follows. The viewer drops the subscription on release, revocation, reconnect or stop, and a copy that arrives after that is thrown away.
