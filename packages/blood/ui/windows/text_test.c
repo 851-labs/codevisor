@@ -73,26 +73,42 @@ static const UiOutline symbols[] = {{
     .name = "test.frame", .view_box = { 0, 0, 100, 100 }, .even_odd = true,
     .commands = "MLLLZMLLLZ",
     .at = (const float[]){ 0,0, 100,0, 100,100, 0,100, 25,25, 75,25, 75,75, 25,75 }
+}, {
+    .name = "codevisor.go-to", .view_box = { 0, 0, 100, 100 },
+    .commands = "MLLLZ", .at = (const float[]){ 0,0, 50,0, 50,100, 0,100 }
 }};
 UI_OUTLINES(symbols);
 
-static void outline(UiText *text, float scale) {
-    const uint8_t name[] = "\0test.frame";
-    assert(ui_text_has_outline(name + 1, sizeof(name) - 2));
+static const uint8_t *outline_row(UiText *text, float scale, const char *symbol) {
+    const uint8_t *name = (const uint8_t *)symbol;
+    size_t len = strlen(symbol + 1) + 1;
+    assert(ui_text_has_outline(name + 1, len - 1));
     TextRun run = {
         .rect = { 0, 0, 20, 20 }, .rgba = { 255, 255, 255, 255 }, .face = UI_FACE_OUTLINE,
-        .size_milli = 12 * 64, .byte_len = sizeof(name) - 1
+        .size_milli = 12 * 64, .byte_len = (uint32_t)len
     };
-    GlyphInst g;
+    GlyphInst g = {0};
     ClipRect clip;
     uint32_t count = 0;
     ui_text_begin_frame(text);
-    assert(ui_text_shape(text, &run, 1, name, sizeof(name)-1, false, &g, 0, 1, &clip, &count, 1, 0) == 1);
+    assert(ui_text_shape(text, &run, 1, name, len, false, &g, 0, 1, &clip, &count, 1, 0) == 1);
+    uint16_t color[4];
+    memcpy(color, &g.color, sizeof(color));
+    assert(color[3] != 0);
     uint16_t pos[2];
     memcpy(pos, &g.uv_pos, sizeof(pos));
     int x = ui_f16_bits_to_f32(pos[0]) * UI_ATLAS_DIM;
     int y = ui_f16_bits_to_f32(pos[1]) * UI_ATLAS_DIM;
-    const uint8_t *row = ui_text_atlas(text) + (y + (int)(10 * scale)) * UI_ATLAS_DIM + x;
+    return ui_text_atlas(text) + (y + (int)(10 * scale)) * UI_ATLAS_DIM + x;
+}
+
+static void outline(UiText *text, float scale) {
+    const uint8_t *right = outline_row(text, scale, "\0codevisor.go-to");
+    const uint8_t *left = outline_row(text, scale, "\0arrow.turn.down.left");
+    int w = (int)(20 * scale);
+    assert(right[w/4] && !left[w/4]);
+    for (int x = 0; x < w; ++x) assert(right[x] == left[w-1-x]);
+    const uint8_t *row = outline_row(text, scale, "\0test.frame");
     assert(row[0] == 0 && row[(int)(5 * scale)] == 255 && row[(int)(10 * scale)] == 0);
 }
 
