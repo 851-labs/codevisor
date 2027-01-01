@@ -151,5 +151,19 @@ pub fn State.draw(s: State, move keys: Vec<kit.Chord>, size: ui.Size, p: kit.Pal
         prompt: "Search commands and workspaces…", label: "Command palette", shape: .Window, shortcuts: move keys
         empty_text: move nothing
     }
-    kit.command_palette(mut v, "palette", s.list, s.found, look, size, p) { move m => .List(move m) }
+    kit.command_palette_with(
+        mut v, "palette", s.list, s.found, look, size, p, { move m => .List(move m) }
+    ) { mut v, i, move at =>
+        let .Some(face) = s.face(s.found[i].id) else { return false }
+        kit.decoration(mut v, "face", at, client.mascot.portrait_style(at.w)) { mut v =>
+            client.mascot.draw(mut v, face, at.w, .Idle, .Portrait)
+        }
+        true
+    }
+}
+priv fn State.face(s: State, id: str) -> Option<api.BotMascot> {
+    // Only bots have one, and a long list has few.
+    if !id.starts_with("bot ") { return .None }
+    for e in s.entries { if e.row.id == id { return e.face.clone() } }
+    .None
 }

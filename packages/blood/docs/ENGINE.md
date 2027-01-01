@@ -86,6 +86,7 @@ Blood, in `packages/blood/ui`:
 | `field/line_press.blood` | the mouse in fields of one line |
 | `field/press.blood` | what a held press selects, for both kinds of editor |
 | `field/text_input.blood` | tells input methods and the clipboard about an editor that the app draws itself |
+| `field/typing.blood` | takes letters that are typed on a button to an editor with `AreaLook.takes_typing`, and the keyboard with them |
 | `field/selected.blood` | what was selected last, and the middle button that pastes it on Linux |
 | `host/app.blood` | the app beside its windows: the Dock, its item in the menu bar, and one copy at a time (`AppHost`) |
 | `inspect/access_lint.blood` | finds controls that a screen reader can't name |
@@ -213,6 +214,7 @@ What macOS does decides. We keep our side of a conflict in these places.
 - While a pane has the keyboard, the menu bar is Miso Blocks’ menu, one with the name of its app, the app's other menus and the rest of Miso Blocks’ (`mac/pane_menus_mac.inc`). Menus with the same title become one. Of two items with the same shortcut Miso Blocks’ keeps it, and Close Window of the app closes its pane.
 - Files and pictures come from the clipboard and from drags (`drop.blood`, `mac/drag_mac.inc`). Every text field takes dropped text and links, and selected text can be dragged to move or copy it. Over a pane its app takes the drag, and one that begins there is the window's, which macOS asks for (`mac/pane_drops_mac.inc`).
 - A field with a selection shows no caret, as on a Mac. A right click in a field of one line opens its menu, and selects the word under it first (`menu_in_field`).
+- An editor with `AreaLook.takes_typing` gets what is typed or pasted while a button has the keyboard (`field/typing.blood`): the nearest by the regions around both, and then the one used last. Keys of the window come first. The Mac's input method hears of the editor already on the button (`IME_ELSEWHERE`) and gets only letters there, so a composition goes on when the keyboard moves. Upstream loses these letters.
 - A window can have regions (`regions.blood`). `Cmds.focus_in` gives one the keyboard, and it passes it on to what had it there last, or to its main control. When what has the keyboard goes away, the region keeps it. Upstream loses it then. A window without regions is as upstream's.
 - Of two containers that bind the same key, the one closest around the keyboard hears it (`nearness`). Upstream takes the first that is declared.
 - `Cmds.focus` waits up to half a second for a control that can't be seen yet (`FocusWait`), and selects the text of a field of one line. The last fields keep their selection for `Cmds.focus_back`.

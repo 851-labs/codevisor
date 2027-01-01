@@ -76,8 +76,7 @@ priv fn State.palette_entries(s: State) -> Vec<client.palette.Entry> {
     }
     for b in s.bots.found() {
         let where = if s.known.machine(b.machine) is .Some(m) { m.name.clone() } else { "" }
-        let bot = client.icons.Icon.Bot.symbol()
-        out.push(client.palette.Entry.new(.Bot(b.key.clone()), .Bots, b.name, bot, "", where))
+        out.push(client.palette.Entry.of_bot(b.key, b.name, b.face, where))
     }
     out.append_move(client.palette.entries_of(s.known, s.sidebar.in_order(s.known)))
     for row in client.settings.all_rows(s.known_to_settings()) {

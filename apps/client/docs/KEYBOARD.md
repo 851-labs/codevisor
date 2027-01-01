@@ -67,6 +67,8 @@ In the page there is no further out. There Escape belongs to the pane, for insta
 
 A command that shows something also moves there: a new tab, a split, a file from the palette, Find. One that starts something goes to the main control, whatever had the keyboard there before: New Chat goes to the message, also from its own page, and a new bot to the message for it. Toggle Sidebar and Toggle Inspector only show and hide, except that a drawer is a layer and takes the keyboard.
 
+Letters that are typed while a button has the keyboard go to the message, and the keyboard goes along: to the message of the same split, or else of the one that was used last. So somebody can choose a model and write on. Space and Return still press the button. Files and terminals don't take letters this way, as a stray one does harm there.
+
 A click works as the keyboard does. On a workspace, a tab or a file it goes in, so that a person can type at once.
 
 ## What is remembered

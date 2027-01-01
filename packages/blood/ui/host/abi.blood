@@ -241,6 +241,9 @@ pub const IME_READ_ONLY: u32 = 8u32
 pub const IME_HOLDS_KEYS: u32 = 16u32
 /// Keys are commands in it now. They come past the input method, each as the letter that the layout has for it.
 pub const IME_COMMANDS: u32 = 32u32
+/// A button has the keyboard, and letters go to this editor. Only they are for the input method, so that Space and Return
+/// still press the button.
+pub const IME_ELSEWHERE: u32 = 64u32
 
 /// `ImeCursor.active` for an editor with these steps to take back and to repeat.
 @budget(max_heap_allocs: 0)

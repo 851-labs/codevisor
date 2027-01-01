@@ -279,10 +279,19 @@ priv fn palette_frame(
 }
 
 /// Draws the palette over an area of `room`, from the top left of where it is declared.
-pub fn command_palette<Msg: std.Clone>(
+pub fn command_palette<Msg: std.Clone + std.Storable>(
     mut v: ui.View<Msg>, key: str, s: CommandPalette, actions: Vec<CommandPaletteItem>, o: CommandPaletteStyle
     room: ui.Size,
     p: Palette, send: (move CommandPaletteMsg) -> Msg
+) {
+    command_palette_with(mut v, key, s, actions, o, room, p, send) { _v, _i, move _at => false }
+}
+/// The same, with pictures of the app in place of some symbols of the `.Window` shape. `picture` draws the one for the
+/// item at this index of `actions` in that place, and says whether it has one.
+pub fn command_palette_with<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>, key: str, s: CommandPalette, actions: Vec<CommandPaletteItem>, o: CommandPaletteStyle
+    room: ui.Size,
+    p: Palette, send: (move CommandPaletteMsg) -> Msg, picture: (mut ui.View<Msg>, u64, move ui.Rect) -> bool
 ) {
     if !s.is_open() { return }
     let found = s.matching(actions)
@@ -340,6 +349,7 @@ pub fn command_palette<Msg: std.Clone>(
     if !found.is_empty() && o.shape is .Window {
         window_palette_list(
             mut v, o.label, actions, found, s.highlighted_index(actions, found), ui.Size { w: r.w, h: list_h }, p, send
+            picture
         )
     } else if !found.is_empty() {
         // In a page, Return does nothing before the keyboard is there, so only the row under the pointer lights up.
