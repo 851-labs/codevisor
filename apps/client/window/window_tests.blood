@@ -254,6 +254,12 @@ test "what the machines say shows at once, and a workspace that is gone closes" 
         for i in 0..4 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         open_workspace(mut d, "Chart token spend per model")
         rest(mut d)
+        // Opening the page lays out the visible rows. Resolve their Git lookups before removing it.
+        for i in 0..6 {
+            let news = d.page.state.take_news()
+            if news.is_empty() { break }
+            for m in move news { d.send_msg(m) }
+        }
         let laptop = client.workspaces.MachineId { text: "laptop" }
         let left = [w.clone() for w in d.page.state.known.workspaces if w.machine == laptop]
         left.retain { w => w.title != "Chart token spend per model" }

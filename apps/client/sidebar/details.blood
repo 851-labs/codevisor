@@ -101,16 +101,18 @@ fn Git.view(mut g: Git, offset: f32, height: f32) {
     }
 }
 
-fn State.ask_git(s: State, known: client.workspaces.Snapshot) -> Option<Msg> needs { client.workspaces.Filing } {
-    if !s.details.contains(.Branch) && !s.details.contains(.PullRequest) { return .None }
+pub fn State.ask_git(s: State, known: client.workspaces.Snapshot) -> Vec<Msg> needs { client.workspaces.Filing } {
+    let out: Vec<Msg> = []
+    if !s.details.contains(.Branch) && !s.details.contains(.PullRequest) { return out }
     for key in s.git.visible {
         if s.git.requests.contains(key) { continue }
         let w = known.workspace(key) ?? continue
         if w.repository.is_none() || !(known.machine(w.machine) is .Some(m) && m.reach is .Online) { continue }
         let id = client.workspaces.Filing.ask(w.machine, .Git(key.clone()))
-        return .Some(.Looking(key.clone(), id))
+        out.push(.Looking(key.clone(), id))
+        if out.len() == 4 { break }
     }
-    .None
+    out
 }
 
 test "properties omit headings, repeated text and the title, keeping the mark when status is hidden" {
