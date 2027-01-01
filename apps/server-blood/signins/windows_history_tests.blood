@@ -1,0 +1,20 @@
+namespace server.signins
+
+@tag("live")
+test "Windows Claude profiles merge and reuse history without linking twice" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, server.files.Access, server.processes.ProcessTable } {
+        let root = server.files.make_temporary_folder("claude history-")?
+        defer server.files.remove_tree_quietly(root)
+        let profile = "$root/managed"
+        let shared = "$root/shared"
+        server.files.create_folders("$profile/projects")?
+        server.files.write_text("$profile/projects/old.txt", "before")?
+        for _ in 0..2 {
+            share_claude_history("node", shared, [profile.clone()], "$shared/skills")?
+        }
+        assert server.files.text_of("$shared/projects/old.txt")? == "before"
+        server.files.write_text("$shared/skills/new.txt", "after")?
+        assert server.files.text_of("$profile/skills/new.txt")? == "after"
+    }
+}
