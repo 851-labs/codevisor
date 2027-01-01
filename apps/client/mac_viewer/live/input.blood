@@ -1,0 +1,66 @@
+namespace client.mac_viewer.live
+
+/// The shared pane uses X keysyms. Printable text crosses as Unicode unless a
+/// shortcut needs the physical Mac key. Modifier bits follow ScreenSharingInputSurface.
+fn Input.encode(mut input: Input, request: client.desktops.Request, layout: screen_media.Layout) -> Vec<str> {
+    let events: Vec<str> = []
+    if request is .Key(symbol, down) {
+        let mask: u8 = match symbol {
+            0xffe1 | 0xffe2 => 1, 0xffe3 | 0xffe4 => 2, 0xffe9 | 0xffea => 4, 0xffeb | 0xffec => 8, _ => 0
+        }
+        if down { input.modifiers |= mask } else { input.modifiers &= 255u8 ^ mask }
+        let mods = input.modifiers
+        if mods & 14 == 0 && ((symbol >= 32 && symbol <= 255) || symbol >= 0x01000000) {
+            let code = symbol & 0x00ffffff
+            if !down || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) { return [] }
+            let text = ""
+            text.push_char(std.text.Char(code))
+            let value = std.json.encode(text)
+            return ["\"text\":{\"_0\":$value}"]
+        }
+        let key = mac_key(symbol) ?? return []
+        return ["\"key\":{\"code\":$key,\"down\":$down,\"repeatKey\":false,\"modifiers\":$mods}"]
+    }
+    if request is .Pointer(buttons, x, y) {
+        if layout.width == 0 || layout.height == 0 { return [] }
+        let px = std.num.min(1.0, x.to_f64() / layout.width.to_f64())
+        let py = std.num.min(1.0, y.to_f64() / layout.height.to_f64())
+        let at = "\"_0\":{\"x\":$px,\"y\":$py},\"modifiers\":${input.modifiers}"
+        let changed = (input.buttons ^ buttons) & 7
+        for bit in 0..3 {
+            let mask = 1u8 << bit.to_u8()
+            if changed & mask == 0 { continue }
+            let button: u8 = if bit == 0 { 0 } else if bit == 1 { 2 } else { 1 }
+            let down = buttons & mask != 0
+            events.push("\"button\":{$at,\"button\":$button,\"down\":$down,\"clicks\":1}")
+        }
+        input.buttons = buttons & 7
+        if buttons & 24 != 0 {
+            let dy: i32 = if buttons & 8 != 0 { 40 } else { -40 }
+            events.push("\"scroll\":{$at,\"x\":0,\"y\":$dy}")
+        } else if changed == 0 { events.push("\"move\":{$at}") }
+    }
+    move events
+}
+
+priv fn mac_key(symbol: u32) -> Option<u16> {
+    let letters: [u16; 26] = [
+        0,11,8,2,14,3,5,4,34,38,40,37,46,45,31,35,12,15,1,17,32,9,13,7,16,6
+    ]
+    let lower = symbol | 32
+    if lower >= 97 && lower <= 122 { return .Some(letters[(lower - 97).to_u64()]) }
+    let digits: [u16; 10] = [29,18,19,20,21,23,22,26,28,25]
+    if symbol >= 48 && symbol <= 57 { return .Some(digits[(symbol - 48).to_u64()]) }
+    let function: [u16; 12] = [122,120,99,118,96,97,98,100,101,109,103,111]
+    if symbol >= 0xffbe && symbol <= 0xffc9 { return .Some(function[(symbol - 0xffbe).to_u64()]) }
+    .Some(match symbol {
+        32 => 49, 39 => 39, 44 => 43, 45 => 27, 46 => 47, 47 => 44, 59 => 41, 61 => 24
+        91 => 33, 92 => 42, 93 => 30, 96 => 50
+        0xff08 => 51, 0xff09 => 48, 0xff0d => 36, 0xff1b => 53, 0xffff => 117
+        0xff50 => 115, 0xff51 => 123, 0xff52 => 126, 0xff53 => 124, 0xff54 => 125
+        0xff55 => 116, 0xff56 => 121, 0xff57 => 119, 0xff63 => 114
+        0xffe1 => 56, 0xffe2 => 60, 0xffe3 => 59, 0xffe4 => 62
+        0xffe9 => 58, 0xffea => 61, 0xffeb => 55, 0xffec => 54
+        _ => return .None
+    })
+}

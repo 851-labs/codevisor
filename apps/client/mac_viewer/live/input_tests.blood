@@ -1,0 +1,43 @@
+namespace client.mac_viewer.live
+
+test "Only the matching grant enables input and a stale revocation cannot end it" {
+    let m = Media {
+        handle: 0, heartbeat: 8000, first_frame: 0
+        connection: .Live { since_ms: 0, control: .ViewOnly, tries: 0 }
+    }
+    m.control(.Requesting { id: "ab", until: 3000 }, 0)
+    m.verdict(r#"{"version":1,"message":{"grant":{"request":"old","lease":"one"}}}"#, 5)
+    assert !m.connection.accepts_input()
+    m.verdict(r#"{"version":1,"message":{"grant":{"request":"AB","lease":"two"}}}"#, 6)
+    assert m.connection.accepts_input()
+    m.verdict(r#"{"version":1,"message":{"revoked":{"lease":"one","reason":"old"}}}"#, 7)
+    assert m.connection.accepts_input()
+    m.verdict(r#"{"version":1,"message":{"revoked":{"lease":"two","reason":"expired"}}}"#, 8)
+    assert !m.connection.accepts_input()
+}
+
+test "The shared pane's button bits, shortcuts and Unicode map to Swift input events" {
+    let layout = screen_media.Layout { width: 100, height: 50, stripe: 50, count: 1, encoder: .None }
+    let input = Input { lease: "scratch", heartbeat: 0 }
+    let held = input.encode(.Pointer(4, 50, 25), layout)
+    assert held[0].contains(r#""button":1"#) && held[0].contains("0.5")
+    assert input.encode(.Pointer(0, 50, 25), layout)[0].contains("false")
+    assert input.encode(.Key(0xffeb, true), layout)[0].contains(r#""modifiers":8"#)
+    assert input.encode(.Key(99, true), layout)[0].contains(r#""code":8"#)
+    let _ = input.encode(.Key(0xffeb, false), layout)
+    assert input.encode(.Key(0x010003bb, true), layout)[0].contains("λ")
+    assert input.encode(.Key(0x010003bb, false), layout).is_empty()
+}
+
+test "A grant at the deadline cannot revive an expired request" {
+    let m = Media {
+        handle: 0, heartbeat: 8000, first_frame: 0
+        connection: .Live { since_ms: 0, control: .ViewOnly, tries: 0 }
+    }
+    m.control(.Requesting { id: "ab", until: 3000 }, 0)
+    m.verdict(r#"{"version":1,"message":{"grant":{"request":"ab","lease":"late"}}}"#, 3000)
+    assert m.lease is .ViewOnly && !m.connection.accepts_input()
+    m.control(.Requesting { id: "cd", until: 6001 }, 3001)
+    m.verdict(r#"{"version":1,"message":{"denied":{"request":"cd","reason":"busy"}}}"#, 3002)
+    assert m.lease is .ViewOnly && !m.connection.accepts_input()
+}

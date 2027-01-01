@@ -1,0 +1,116 @@
+namespace client.mac_viewer.live
+
+enum Lease {
+    ViewOnly
+    Requesting { id: str, until: u64 }
+    Granted(Input)
+}
+struct Input {
+    lease: str, sequence: u64 = 0, buttons: u8 = 0, modifiers: u8 = 0, heartbeat: u64
+}
+@derive(std.Json) struct GrantMessage { request: str, lease: str }
+@derive(std.Json) struct Denied { request: str, reason: str }
+@derive(std.Json) struct Revoked { lease: str, reason: str }
+@derive(std.Json) struct ControlMessage {
+    grant: Option<GrantMessage>, denied: Option<Denied>, revoked: Option<Revoked>
+}
+@derive(std.Json) struct Envelope { version: u64, message: ControlMessage }
+
+fn Media.control(mut m: Media, move next: Lease, now: u64) {
+    let control: client.desktops.Control = match next {
+        .ViewOnly => client.desktops.Control.ViewOnly
+        .Requesting { .. } => .Requesting
+        .Granted(_) => .Granted
+    }
+    m.lease = move next
+    let _ = m.connection.on(.ControlChanged(control), now)
+    m.events.push(.Desktop(.Connection(m.connection.clone())))
+}
+
+fn Media.verdict(mut m: Media, payload: str, now: u64) {
+    if payload.len() > 4096 { return }
+    // Ignore malformed remote messages without changing control ownership.
+    let reply = std.json.decode<Envelope>(payload) ?? return
+    if reply.version != 1 { return }
+    m.expire_request(now)
+    let message = reply.message
+    if m.lease is .Requesting { id, until } && now < until {
+        if message.grant is .Some(g) && std.text.lower(g.request) == id {
+            m.control(.Granted(Input { lease: g.lease.clone(), heartbeat: now + 1000 }), now)
+        } else if message.denied is .Some(d) && std.text.lower(d.request) == id {
+            m.events.push(.Desktop(.Notice(d.reason.clone())))
+            m.control(.ViewOnly, now)
+        }
+    } else if m.lease is .Granted(input) && message.revoked is .Some(r) && r.lease == input.lease {
+        m.events.push(.Desktop(.Notice(r.reason.clone())))
+        m.control(.ViewOnly, now)
+    }
+}
+
+priv fn send_control(handle: u64, text: str) -> bool needs { screen_media.channel.Native } {
+    let body = "{\"version\":1,\"message\":{$text}}"
+    screen_media.channel.call(handle, 11, std.bytes.of_str(body)) is .Some(_)
+}
+
+fn Media.release(mut m: Media, now: u64) needs { screen_media.channel.Native } {
+    if m.lease is .Granted(input) {
+        let id = std.json.encode(input.lease)
+        let _ = send_control(m.handle, "\"release\":{\"lease\":$id}")
+    }
+    if !(m.lease is .ViewOnly) { m.control(.ViewOnly, now) }
+}
+
+priv fn Media.expire_request(mut m: Media, now: u64) {
+    if m.lease is .Requesting { until, .. } && now >= until {
+        m.control(.ViewOnly, now)
+        m.events.push(.Desktop(.Notice("The Mac didn’t answer the control request.")))
+    }
+}
+
+fn Media.tick(mut m: Media, now: u64) needs { screen_media.channel.Native } {
+    m.expire_request(now)
+    if m.lease is .Granted(state) && now >= state.heartbeat {
+        let id = std.json.encode(state.lease)
+        if !send_control(m.handle, "\"heartbeat\":{\"lease\":$id}") {
+            m.control(.ViewOnly, now)
+        } else {
+            let input = state.clone()
+            input.heartbeat = now + 1000
+            m.lease = .Granted(move input)
+        }
+    }
+}
+
+fn Media.input(mut m: Media, request: client.desktops.Request, now: u64)
+    needs { screen_media.channel.Native, std.sys.Random } {
+    if request is .Release { m.release(now); return }
+    if !(m.connection is .Live { .. }) || !(m.displays.change is .Idle) { return }
+    if request is .Control && m.lease is .ViewOnly {
+        let id = std.text.lower(std.Uuid.text(std.Uuid.v4() ?? return))
+        if send_control(m.handle, "\"request\":{\"id\":\"$id\"}") {
+            m.control(.Requesting { id, until: now + 3000 }, now)
+        } else { m.events.push(.Desktop(.Notice("Couldn’t request control."))) }
+        return
+    }
+    if request is .Resize(w, h) {
+        let text = "{\"version\":1,\"message\":{\"resize\":{\"width\":$w,\"height\":$h}}}"
+        let _ = screen_media.channel.call(m.handle, 14, std.bytes.of_str(text))
+        return
+    }
+    if !m.connection.accepts_input() { return }
+    let .Some(video) = m.video else { return }
+    let .Granted(state) = m.lease else { return }
+    let input = state.clone()
+    let events = input.encode(request, video.layout)
+    for event in events {
+        input.sequence += 1
+        let lease = std.json.encode(input.lease)
+        let text = "\"input\":{\"lease\":$lease,\"sequence\":${input.sequence},\"event\":{$event}}"
+        if !send_control(m.handle, text) {
+            m.release(now)
+            m.events.push(.Desktop(.Notice("Control was interrupted.")))
+            return
+        }
+    }
+    m.lease = .Granted(move input)
+}

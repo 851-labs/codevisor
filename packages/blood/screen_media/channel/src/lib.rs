@@ -130,6 +130,14 @@ async fn connect(endpoint: &NetEndpoint, host: &str, grant: &Value) -> Result<Se
         let sound = audio.clone();
         readers.spawn(async move {
             while let Ok(Some(message)) = stream.recv().await {
+                if index == 5 {
+                    if let Ok(shape) = cursor::shape(&message.payload) {
+                        if tx.send(shape).await.is_err() {
+                            return;
+                        }
+                    }
+                    continue;
+                }
                 if index == 6 {
                     sound.receive(&message.payload);
                     continue;
@@ -175,14 +183,12 @@ async fn connect(endpoint: &NetEndpoint, host: &str, grant: &Value) -> Result<Se
                     sound.receive(&payload);
                     continue;
                 }
-                Event::Datagram { kind, payload } => {
-                    let mut data = vec![match kind {
-                        DatagramKind::Audio => 7,
-                        DatagramKind::Cursor => 6,
-                    }];
-                    data.extend_from_slice(&payload);
-                    data
-                }
+                // Pointer position comes from the local hand. The ordered
+                // cursor stream supplies shape changes independently.
+                Event::Datagram {
+                    kind: DatagramKind::Cursor,
+                    ..
+                } => continue,
                 _ => continue,
             };
             if tx.send(packet).await.is_err() {
@@ -267,3 +273,4 @@ mod tests {
 
 mod audio;
 mod bridge;
+mod cursor;

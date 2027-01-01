@@ -9,6 +9,7 @@ struct Media {
     connection: client.desktops.Connection, events: Vec<StreamEvent> = []
     number: u64 = 0
     displays: Displays = Displays {}
+    lease: Lease = .ViewOnly
 }
 
 fn Stream.open(machine: client.workspaces.MachineId, display: str) -> Stream needs {
@@ -33,6 +34,7 @@ fn Stream.open(machine: client.workspaces.MachineId, display: str) -> Stream nee
 
 fn Stream.close(move stream: Stream) needs { screen_media.channel.Native, screen_media.decode.Native, api.Transport } {
     if move stream is .Connected { owner, media } {
+        media.release(0)
         if move media.video is .Some(video) { Video.close(move video) }
         screen_media.channel.close(media.handle)
         owner.stop()
@@ -51,10 +53,16 @@ fn Stream.sound(s: Stream, volume: u8) needs { screen_media.channel.Native } {
         let _ = screen_media.channel.call(media.handle, 17, [1, if volume == 0 { 1 } else { 0 }])
     }
 }
-fn Stream.send(mut s: Stream, input: client.desktops.Request) needs { screen_media.channel.Native } {
-    if s is .Connected { media, .. } && input is .Resize(w, h) {
-        let text = "{\"version\":1,\"message\":{\"resize\":{\"width\":$w,\"height\":$h}}}"
-        let _ = screen_media.channel.call(media.handle, 14, std.bytes.of_str(text))
+fn Stream.send(mut s: Stream, request: client.desktops.Request) needs {
+    screen_media.channel.Native, std.sys.Random, std.sys.Clock
+} {
+    let old = std.mem.replace(mut s, Stream.Failed(.NetworkBlocked))
+    match move old {
+        .Failed(reason) => s = .Failed(move reason)
+        .Connected { owner, media } => {
+            media.input(request, worker.now_ms())
+            s = .Connected { owner: move owner, media: move media }
+        }
     }
 }
 fn Stream.next(mut s: Stream) -> Option<StreamEvent> needs {
@@ -72,6 +80,7 @@ fn Media.next(mut m: Media, owner: Owner) -> Option<StreamEvent> needs {
 } {
     if !m.events.is_empty() { return .Some(m.events.remove(0) ?? return .None) }
     let now = worker.now_ms()
+    m.tick(now)
     if now >= m.heartbeat {
         let wanted = m.displays.next(now)
         let host = owner.beat(wanted) ?? return .Some(.Desktop(.Connection(.Failed(.CantReach))))
@@ -88,6 +97,17 @@ fn Media.next(mut m: Media, owner: Owner) -> Option<StreamEvent> needs {
     if packet.is_empty() { return .None }
     match packet[0] {
         0 => return .Some(.Desktop(.Connection(.Failed(.NetworkBlocked))))
+        1 => if packet.len() <= 4097 { m.verdict(std.text.from_utf8_lossy(packet[1..]), now) }
+        6 => if packet.len() >= 9 {
+            let r = std.bytes.Reader.new(packet[1..])
+            let width = r.u16_be() ?? return .None
+            let height = r.u16_be() ?? return .None
+            let x = r.u16_be() ?? return .None
+            let y = r.u16_be() ?? return .None
+            if x >= width || y >= height || packet.len() != 9 + width.to_u64() * height.to_u64() * 4 { return .None }
+            let shape = rfb.Bitmap { width, height, rgba: packet[9..].to_vec() }
+            return .Some(.Desktop(.Cursor { shape: move shape, x, y }))
+        }
         8 => if packet.len() > 1 && packet.len() <= 4097 { return .Some(.Simulator(packet[1..].to_vec())) }
         9 | 10 => m.frame(packet)
         11 => {

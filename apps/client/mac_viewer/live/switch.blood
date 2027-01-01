@@ -56,11 +56,12 @@ fn Displays.next(mut d: Displays, now: u64) -> Option<str> {
     .None
 }
 
-fn Stream.choose(mut s: Stream, id: str) needs { std.sys.Clock } {
+fn Stream.choose(mut s: Stream, id: str) needs { std.sys.Clock, screen_media.channel.Native } {
     let old = std.mem.replace(mut s, Stream.Failed(.NetworkBlocked))
     match move old {
         .Failed(reason) => s = .Failed(move reason)
         .Connected { owner, media } => {
+            media.release(worker.now_ms())
             media.displays.choose(id, worker.now_ms())
             media.heartbeat = 0
             s = .Connected { owner: move owner, media: move media }
