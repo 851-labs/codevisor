@@ -74,7 +74,7 @@ test "Control Option Escape releases a held key and drag without typing Escape o
     let room = ui.Size { w: 600.0, h: 300.0 }
     let e = ui.InputEvent {
         kind: .Key { key: .Up, repeat: false }, x: 0.0, y: 0.0
-        mods: ui.Mods { ctrl: true, opt: true }, rect: ui.Rect.zero(), time_ns: 0
+        mods: physical(ui.Mods { ctrl: true, opt: true }, ui.key_style()), rect: ui.Rect.zero(), time_ns: 0
     }
     send(mut s, .Input(e.clone(), room))
     let _ = s.take_requests()

@@ -101,8 +101,11 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                 v.describe_name("Remote desktop")
                 v.describe_role(.Group)
                 if s.connection.accepts_input() {
+                    let local = s.local_screenshots
                     v.on_input { move e =>
                         if e.kind is .Key { key: .F { n: 6 }, .. } { return .Pass }
+                        if local && e.kind is .Key { key, .. } | .KeyUp { key }
+                            && local_screenshot(key, e.mods, ui.key_style()) { return .Pass }
                         .Send(.Input(move e, room))
                     }
                 }
@@ -128,6 +131,10 @@ priv fn State.actions(s: State, room: ui.Size, p: kit.Palette, mut v: ui.View<Ms
         kit.icon_button(mut v, "desktop", "Show Desktop", .Desktopcomputer, b, p, .System(.Desktop))
     }
     if s.connection.accepts_input() {
+        if !(ui.key_style() is .Linux) {
+            let b = kit.IconButton { side: 26.0, symbol_size: 15.0 }
+            kit.icon_button(mut v, "keyboard", "Keyboard Settings", .Keyboard, b, p, .Keyboard)
+        }
         let fit = Msg.Fit(room.w.to_u16(), room.h.to_u16())
         if room.w < 520.0 {
             let b = kit.IconButton { side: 26.0, symbol_size: 15.0 }

@@ -1,0 +1,40 @@
+namespace client.desktop
+
+/// UI commands use the platform's shortcut key. Remote input needs the actual key.
+fn physical(mods: ui.Mods, style: ui.KeyStyle) -> ui.Mods {
+    if style is .Mac { return mods }
+    ui.Mods { ctrl: mods.cmd, cmd: mods.ctrl, shift: mods.shift, opt: mods.opt }
+}
+
+fn local_screenshot(key: ui.KeyIn, mods: ui.Mods, style: ui.KeyStyle) -> bool {
+    if !mods.shift || mods.opt { return false }
+    let .Char { ch } = key else { return false }
+    let held = physical(mods, style)
+    if !held.cmd { return false }
+    match style {
+        .Mac => ch >= 51 && ch <= 54 && (ch != 53 || !held.ctrl)
+        .Windows => !held.ctrl && (ch == 115 || ch == 83)
+        .Linux => false
+    }
+}
+
+test "Physical Control, Command and Super are independent of the platform command binding" {
+    let primary = ui.Mods { cmd: true }
+    let secondary = ui.Mods { ctrl: true }
+    for style in [ui.KeyStyle.Linux, .Windows] {
+        assert physical(primary, style) == secondary
+        assert physical(secondary, style) == primary
+    }
+    assert physical(primary, .Mac) == primary
+    assert physical(secondary, .Mac) == secondary
+}
+
+test "Local screenshot handling leaves Control Shift S available to Linux and Windows apps" {
+    let shifted = ui.Mods { cmd: true, shift: true }
+    assert local_screenshot(.Char('3'), shifted, .Mac)
+    assert local_screenshot(.Char('6'), ui.Mods { cmd: true, ctrl: true, shift: true }, .Mac)
+    assert !local_screenshot(.Char('7'), shifted, .Mac)
+    assert !local_screenshot(.Char('s'), shifted, .Windows)
+    assert !local_screenshot(.Char('s'), shifted, .Linux)
+    assert local_screenshot(.Char('s'), ui.Mods { ctrl: true, shift: true }, .Windows)
+}
