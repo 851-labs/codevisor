@@ -194,14 +194,6 @@ priv fn State.draw_inspector(s: State, w: f32, p: kit.Palette, mut v: ui.View<Ms
 }
 /// The page under the toolbar.
 priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    if s.side is .Code && s.shown is .NewChat && s.panes.placement(.Sidebar) is .Beside {
-        let font = p.font_with_face(.Large, ui.FACE_SEMIBOLD)
-        let h = p.line_height(.Large)
-        let at = ui.Rect.new(kit.SPACE_M, ((kit.TOOLBAR_HEIGHT - h) / 2.0 - 1.5).round(), size.w - 24.0, h)
-        kit.place(mut v, "draft title", at) { mut v =>
-            v.text("title", "New chat", v.style(ui.Style { font, color: .Some(p.label) }))
-        }
-    }
     let room = ui.Rect.new(0.0, kit.TOOLBAR_HEIGHT, size.w, std.num.max(size.h - kit.TOOLBAR_HEIGHT, 1.0))
     kit.place(mut v, "content", room) { mut v =>
         if s.side is .Bots {

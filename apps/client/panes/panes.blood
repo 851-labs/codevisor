@@ -18,7 +18,7 @@ priv const USUAL_SIDEBAR_WIDTH: f32 = 270.0
 priv const USUAL_INSPECTOR_WIDTH: f32 = 260.0
 @derive(Copy) struct Widths { min: f32, max: f32 }
 const SIDEBAR_WIDTHS: Widths = Widths { min: 220.0, max: 360.0 }
-const INSPECTOR_WIDTHS: Widths = Widths { min: 260.0, max: 480.0 }
+const INSPECTOR_WIDTHS: Widths = Widths { min: 220.0, max: 400.0 }
 /// The page keeps this much whatever is dragged.
 priv const MIN_PAGE_WIDTH: f32 = 380.0
 
