@@ -11,6 +11,7 @@ pub struct LaidText {
     pub x: f32
     pub y: f32
     pub w: f32
+    marker_x: f32 = 0.0, margin_x: f32 = 0.0
     pub scroll_x: f32 = 0.0
     pub is_clipped: bool = false
     /// Below this nothing of it shows, while its section folds.

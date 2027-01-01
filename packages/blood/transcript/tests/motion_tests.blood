@@ -217,3 +217,27 @@ test "the image panel paints its caption with the wheel and both stationary mark
     assert paints(d, "Image generation failed")
     assert paints(d, "Image generation cancelled")
 }
+
+test "a portrait arriving above the viewport keeps the same answer line throughout layout" {
+    let s = State.new()
+    let prompt = Row.prompt("Describe this view.").with_id(.from_key(1))
+    prompt.attachments.push(RowAttachment { name: "Hill", face: .Loading })
+    let reply = Row.reply(std.text.repeat("A line in the guide.\n\n", 64)).with_id(.from_key(2))
+    s.sync([.Changed(prompt.clone()), .Changed(reply)], 0)
+    s.scroll_to_row(.from_key(2), -11.0)
+    let d = desk_of(move s)
+    d.advance_ms(500)
+    let plan = plan_of(mut d)
+    let from = plan.anchor_by_id(d.page.view)
+    plan.release(mut d.scene.slab.v)
+    assert from is .Some(at) && at.row == .from_key(2)
+    let image = kit.images.Image { name: "Hill", source: "hill", width: 1600, height: 2200 }
+    prompt.attachments[0].face = .Picture(image)
+    d.page.view.sync([.Changed(prompt), .Unchanged(.from_key(2))], d.scene.now_ns)
+    for _ in 0..50 {
+        d.draw_frames(1)
+        let plan = plan_of(mut d)
+        assert plan.anchor_by_id(d.page.view) == from
+        plan.release(mut d.scene.slab.v)
+    }
+}
