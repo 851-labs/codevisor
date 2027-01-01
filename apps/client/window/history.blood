@@ -3,6 +3,7 @@ namespace client.window
 @derive(Eq, Show) enum Destination { Code(client.sidebar.Selection), Bots(Option<str>) }
 
 struct History {
+    restore: Restore = .Idle
     back: Vec<Destination> = []
     forward: Vec<Destination> = []
 }

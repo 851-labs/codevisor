@@ -1,0 +1,85 @@
+namespace client.window
+
+/// A destination is provisional until the owning machine supplies its list.
+enum Restore { Idle, Waiting(client.workspaces.MachineId, client.sidebar.Selection) }
+
+/// Swift's SidebarModeSelections. Keep the Bots entry opaque when changing Code.
+@derive(std.Json) priv struct Destinations { chat: Option<api.Json> = .None, code: Option<api.Json> = .None }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Link { server_id: str, id: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Remembered {
+    selection: api.Json
+    workspace_id: Option<str> = .None
+}
+
+fn State.saved_sidebar(s: State) -> str {
+    let old = s.chosen.preferences.text(.SidebarSelections)
+    // Never overwrite an unreadable entry belonging to another mode.
+    let entries = std.json.decode<Destinations>(old) ?? return old
+    let (machine, id, key) = match s.shown {
+        .Workspace(id) => {
+            let w = s.known.workspace(id) ?? return old
+            (w.machine.text.clone(), id.text.clone(), "workspace")
+        }
+        .Archived(id) => {
+            let w = client.sidebar.archived(s.known, id) ?? return old
+            (w.machine.text.clone(), id.text.clone(), "archivedWorkspace")
+        }
+        .NewChat => {
+            if s.history.restore is .Waiting(_, _) { return old }
+            entries.code = .None
+            return std.json.encode(entries)
+        }
+    }
+    let link = std.json.encode(Link { server_id: machine, id: id.clone() })
+    let selection = api.Json { text: "{${std.json.encode(key)}:$link}" }
+    entries.code = .Some(api.Json.of(Remembered { selection, workspace_id: .Some(id) }))
+    std.json.encode(entries)
+}
+
+fn State.restore_sidebar(mut s: State, text: str) {
+    // A missing or unreadable preference leaves New Chat in place.
+    let saved = std.json.decode<Destinations>(text) ?? return
+    let entry = saved.code ?? return
+    // Older versions can remember a page this app cannot open.
+    let page = entry.read<Remembered>() ?? return
+    let (machine, choice) = if move (try page.selection.read<Active>()) is .Ok(a) {
+        let id = client.workspaces.WorkspaceId { text: a.workspace.id }
+        (a.workspace.server_id, client.sidebar.Selection.Workspace(id))
+    } else if move (try page.selection.read<Archived>()) is .Ok(a) {
+        let id = client.workspaces.WorkspaceId { text: a.archived_workspace.id }
+        (a.archived_workspace.server_id, client.sidebar.Selection.Archived(id))
+    } else if move (try page.selection.read<Session>()) is .Ok(a) {
+        let id = client.workspaces.WorkspaceId { text: page.workspace_id ?? return }
+        (a.session.server_id, client.sidebar.Selection.Workspace(id))
+    } else { return }
+    if machine.is_empty() { return }
+    s.history.restore = .Waiting(client.workspaces.MachineId { text: machine }, move choice)
+    s.resume_sidebar(false, 0)
+}
+@derive(std.Json) priv struct Active { workspace: Link }
+@derive(std.Json) priv struct Session { session: Link }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Archived { archived_workspace: Link }
+
+fn State.remember_groups(mut s: State) {
+    s.chosen.preferences.choose(.SidebarGroups, .Text(std.json.encode(s.sidebar.closed_groups())))
+    s.chosen.preferences.choose(.SidebarList, .On(s.sidebar.list_open()))
+    s.chosen.preferences.choose(.SidebarPinned, .On(s.sidebar.pins_open()))
+    s.chosen.preferences.choose(.SidebarArchive, .On(s.sidebar.archive_open()))
+}
+
+fn State.resume_sidebar(mut s: State, answered: bool, now: u64) {
+    let .Waiting(machine, choice) = s.history.restore else { return }
+    let available = match choice {
+        .Workspace(id) => s.known.workspace(id) is .Some(w) && w.machine == machine
+        .Archived(id) => client.sidebar.archived(s.known, id) is .Some(w) && w.machine == machine
+        .NewChat => false
+    }
+    if !available {
+        if answered && s.known.machine(machine) is .Some(host) && host.reach is .Online { s.history.restore = .Idle }
+        return
+    }
+    let side = s.side
+    let selected = choice.clone()
+    if selected is .Workspace(id) { s.open(id, now) } else { s.show(move selected, now) }
+    if side is .Bots { s.side = .Bots; s.panes.show_page(false) }
+}

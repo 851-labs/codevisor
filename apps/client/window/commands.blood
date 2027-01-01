@@ -267,7 +267,13 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
             s.commands.items = kit.commands.palette_items(all, s.commands.keymap, s.places())
             s.commands.palette.open("")
         }
-        .ToggleSidebar => s.panes.toggle(.Sidebar, now)
+        .ToggleSidebar => {
+            let before = s.panes.prefers_sidebar()
+            s.panes.toggle(.Sidebar, now)
+            if before != s.panes.prefers_sidebar() {
+                s.choose(.SidebarCollapsed, .On(!s.panes.prefers_sidebar()))
+            }
+        }
         .ToggleInspector => {
             let before = s.panes.prefers_inspector()
             s.panes.toggle(.Inspector, now)

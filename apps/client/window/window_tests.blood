@@ -265,6 +265,10 @@ test "what the machines say shows at once, and a workspace that is gone closes" 
         left.retain { w => w.title != "Chart token spend per model" }
         client.samples.SampleWorld.say(.Workspaces { machine: laptop, workspaces: move left, archived: [] })
         for m in move d.page.state.take_news() { d.send_msg(m) }
+        // Removing the selected workspace clears its saved destination once.
+        let saved = d.page.state.take_news()
+        assert saved.len() == 1 && saved[0] is .Learned(.Preference(.Saved(_)))
+        for m in move saved { d.send_msg(m) }
         assert d.page.state.take_news().is_empty()
     }
     rest(mut d)

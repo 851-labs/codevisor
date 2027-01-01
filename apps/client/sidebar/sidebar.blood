@@ -1,6 +1,4 @@
-/// The list beside the page: a row for a new chat, then each machine with its workspaces.
 namespace client.sidebar
-
 pub enum Msg {
     ToggleProperty(Property), Viewed(f32, f32), Looking(client.workspaces.WorkspaceId, core.RequestId)
     Animate, Pause, Frame, Clock(i64), Tick, RefreshGit, RepaintGit, Syncing(core.RequestId)
@@ -22,7 +20,7 @@ pub enum Out {
     Archived(client.workspaces.WorkspaceId), ArchivedTab(Tab)
     Saved(client.workspaces.WorkspaceChange)
     NewChatIn { machine: client.workspaces.MachineId, project: Option<str> }
-    Updates, NewChat, Open(client.workspaces.WorkspaceId)
+    Disclosures, Updates, NewChat, Open(client.workspaces.WorkspaceId)
     SplitTab(Tab, kit.dock.Side)
     Tab(Tab, TabAction), NewTab(client.workspaces.WorkspaceId)
 }
@@ -294,6 +292,7 @@ pub fn State.on(
         .Some(.Toggled("archive")) => {
             s.archive = if s.archive is .Closed { .Open(10) } else { .Closed }
             s.show(known, selection, cmds.now())
+            return .Some(.Disclosures)
         }
         .Some(.Selected { id: "retry-preferences", .. }) => {
             s.preferences.transfer = .Needed
@@ -345,6 +344,7 @@ pub fn State.on(
             let group = group_for(id, known, s.groups) ?? return .None
             if s.folded.contains(group) { s.folded.retain { one => one != group } } else { s.folded.push(group) }
             s.show(known, selection, cmds.now())
+            return .Some(.Disclosures)
         }
         .Some(.Menu(key)) => {
             let menu = ui.Menu.new<Msg>()

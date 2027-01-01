@@ -87,6 +87,24 @@ fn State.choose(mut s: State, setting: client.preferences.Setting, move value: c
 /// What follows from a setting in this window.
 priv fn State.apply_preference(mut s: State, setting: client.preferences.Setting) {
     match setting {
+        .SidebarMode => {
+            s.side = if s.chosen.preferences.text(setting) == "chat" { .Bots } else { .Code }
+            s.panes.show_page(s.side is .Code && s.shown is .Workspace(_))
+            if s.side is .Bots { s.bots.show(s.known, 0) }
+        }
+        .SidebarCollapsed => s.panes.restore_sidebar(!s.chosen.preferences.is_on(setting))
+        .SidebarSelections => if s.shown is .NewChat { s.restore_sidebar(s.chosen.preferences.text(setting)) }
+        .SidebarArchive => {
+            s.sidebar.restore_archive(s.chosen.preferences.is_on(setting))
+            s.sidebar.show(s.known, s.shown, 0)
+        }
+        .SidebarGroups | .SidebarList | .SidebarPinned => {
+            // A malformed list leaves the current headings alone.
+            let ids = std.json.decode<Vec<str>>(s.chosen.preferences.text(.SidebarGroups)) ?? return
+            s.sidebar.restore_groups(ids, s.chosen.preferences.is_on(.SidebarList),
+                s.chosen.preferences.is_on(.SidebarPinned))
+            s.sidebar.show(s.known, s.shown, 0)
+        }
         .InspectorPresented => s.panes.restore_inspector(s.chosen.preferences.is_on(setting))
         .InspectorTab => s.inspector.restore_tab(s.chosen.preferences.text(setting))
         .InspectorCollapsed => s.inspector.restore_collapsed(s.chosen.preferences.text(setting))
@@ -101,8 +119,10 @@ priv fn State.apply_preference(mut s: State, setting: client.preferences.Setting
         | .DeveloperMode | .Feed | .IosDistribution | .SentryEvents | .Voice => {}
     }
 }
-priv const APPLIED_HERE: [client.preferences.Setting; 5] = [
-    .Appearance, .Shortcuts, .InspectorPresented, .InspectorTab, .InspectorCollapsed
+priv const APPLIED_HERE: [client.preferences.Setting; 12] = [
+    .Appearance, .Shortcuts, .InspectorPresented, .InspectorTab, .InspectorCollapsed,
+    .SidebarMode, .SidebarCollapsed, .SidebarSelections, .SidebarGroups,
+    .SidebarArchive, .SidebarList, .SidebarPinned
 ]
 fn State.refresh_settings(mut s: State, now: u64) {
     let .Some(settings) = std.mem.take(mut s.settings) else { return }
