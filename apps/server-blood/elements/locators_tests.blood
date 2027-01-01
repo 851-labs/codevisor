@@ -1,0 +1,29 @@
+namespace server.elements
+
+test "omitted, zero and last indices select distinct matches" {
+    let nodes: Vec<u64> = [4, 9]
+    let .Ok(all) = try selection(.None) else {
+        assert false
+        return
+    }
+    let .Ok(first) = try selection(.Some(server.values.number(0))) else {
+        assert false
+        return
+    }
+    let .Ok(last) = try selection(.Some(server.values.text("last"))) else {
+        assert false
+        return
+    }
+    assert all.pick(nodes).len() == 2
+    assert first.pick(nodes)[0] == 4
+    assert last.pick(nodes)[0] == 9
+    assert last.pick([]).is_empty()
+}
+
+test "frame and locator indices reject negative, fractional and nonnumeric input" {
+    for invalid in [server.values.text("0"), server.values.real(-2.0), server.values.real(0.5)] {
+        let step = server.values.object().with_text("css", "iframe").with("index", invalid.clone())
+        assert (try check_frame(.Some(server.values.list([step.clone()])))) is .Err(_)
+        assert (try check_locator(step, 0)) is .Err(_)
+    }
+}

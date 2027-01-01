@@ -45,7 +45,7 @@ priv fn locate_within(browser: server.tabs.Browser, page: server.tabs.Page, loca
         nodes.append_cloned(locate_within(browser, page, other, .None)?)
         nodes = unique_nodes(nodes)
     }
-    picked(nodes, locator.part("index"))
+    selection(locator.part("index"))?.pick(nodes)
 }
 
 priv fn candidates(browser: server.tabs.Browser, page: server.tabs.Page, locator: server.values.Value, roots: Vec<u64>, is_scoped: bool) -> Vec<u64> needs { std.sys.Clock } fails { server.thrown.Thrown } {
