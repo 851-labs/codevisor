@@ -1,11 +1,11 @@
 namespace client.add_project
 
 test "Go to Folder accepts home and absolute paths on the host" {
-    for path in ["~", "~/code", "/tmp", "C:\\work", "D:/work", "/"] { assert valid(.Path(path)) }
-    for path in ["", "relative/path", "../sibling", "~other", "🪴"] { assert !valid(.Path(path)) }
+    for path in ["~", "~/code", "/tmp", "C:\\work", "D:/work", "/"] { assert valid(.Path(path.clone())) }
+    for path in ["", "relative/path", "../sibling", "~other", "🪴"] { assert !valid(.Path(path.clone())) }
 }
 test "New Folder creates a single child on the selected host" {
-    for name in [".", "..", "  ", "one/two", "one\\two"] { assert !valid(.Name(name)) }
+    for name in [".", "..", "  ", "one/two", "one\\two"] { assert !valid(.Name(name.clone())) }
     assert valid(.Name("A new folder"))
     assert child("/", "site") == "/site"
     assert child("C:\\work", "site") == "C:\\work\\site"
