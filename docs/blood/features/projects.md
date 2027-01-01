@@ -39,7 +39,7 @@ Related Swift tests include [RemoteDirectoryBrowserModel](../../../packages/swif
 
 The editor takes focus as soon as New Chat opens. Typing can begin while the machine is listing projects. If Return arrives first, the prompt waits for that lookup. A removed project leaves the words in the editor and asks for a new selection. Automatically picking the first project in this case could send the prompt to an unrelated checkout.
 
-Option 1, 2 and 3 open the machine, project and run-location searches where those choices are available. Choose with Return or close with Escape. No project means a scratch folder and hides the checkout choice. A machine switch matches a project by ID or by an unambiguous repository key. A similar name alone is insufficient.
+Option 1, 2 and 3 open the machine, project and run-location searches where those choices are available. Each menu centers on its control and marks the current value on the left. Search for “folder” to find Project directory. The project menu keeps Add Project and shows the host for remote copies so someone can distinguish setup from starting work in a local folder. The machine menu keeps offline and capacity details visible so the reason for a blocked start is available before typing. Choose with Return or close with Escape. No project means a scratch folder and hides the checkout choice. A machine switch matches a project by ID or by an unambiguous repository key. A similar name alone is insufficient.
 
 Each machine remembers its most recent project or No project. When the selected project has a linked Git checkout, the run location follows the draft to that checkout. Switching machines alone does not write a new default there. For a missing checkout, choose the run location before cloning. The choice applies when the matching copy arrives. A machine heading always starts with No project. A project heading passes its server ID, even when the editor already contains text.
 
@@ -72,7 +72,7 @@ With a disposable Git remote and the fake agent, choosing a base branch, advanci
 ## Left
 
 - [ ] (S) Match the Delete button and picker corners in project details in both appearances. waits for client-look
-- [ ] (S) Match the size, placement, separators and actions in the machine, project and run location menus in both appearances.
+- [ ] (S) Match the pointer above each menu, the search field insets, icons and shadow to Swift in both appearances.
 - [ ] (S) Compare the disconnected and removed states in both appearances. waits for Pictures of the Swift app to compare with
 - [ ] (M) Pin favourite machines, sandbox profiles, projects and No project in the pickers.
 - [ ] (S) Open Manage Machines from the machine picker. waits for client-settings
