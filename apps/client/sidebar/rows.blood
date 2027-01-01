@@ -332,7 +332,7 @@ test "project groups use repository identity, leave loose work outside and revea
 }
 
 priv fn add_chat(mut row: kit.navigation.Item) {
-    row.actions.push(kit.navigation.Action { symbol: client.icons.Icon.Add.symbol(), label: "New Chat in ${row.title}" })
+    row.actions.push(kit.navigation.Action { symbol: client.icons.Icon.NewChat.symbol(), label: "New Chat in ${row.title}" })
 }
 
 /// Resolve at activation, so a disconnected machine cannot take a draft away from a reachable copy.

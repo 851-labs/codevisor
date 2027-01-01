@@ -12,64 +12,61 @@ import {
   flipped,
   meeting,
   mirrored,
-  moved,
   rotated
 } from "../source/shapes.ts"
-import { grow } from "../source/stroke.ts"
 import { DETAIL, crossed } from "./shared.ts"
 
-const pencil = moved(
-  rotated(
-    [
-      at(7.15, -0.6, 0.36),
-      at(8.85, -0.6, 0.36),
-      at(8.85, 7.6, 0.36),
-      at(8.3, 9.6, 0.25),
-      at(7.7, 9.6, 0.25),
-      at(7.15, 7.6, 0.36)
-    ],
-    45
-  ),
-  0.3,
-  -0.6
-)
-
-const bubble = [
-  at(2.2, 2.6, 2.6, EASE),
-  at(13.4, 2.6),
-  at(13.4, 12.8, 2.15, EASE),
-  at(5.2, 12.8, 0.9),
-  at(2.2, 15, 0.55)
-]
-
-const openBubble = (): Corner[] => {
-  const [topLeft, topRight, ...rest] = grow(bubble, REGULAR_STROKE / 2)
-  const [, , lowSide, lowTip, highTip, highSide] = grow(pencil, 1)
-  return [
-    topLeft!,
-    at(highSide!.x + highSide!.y - topLeft!.y, topLeft!.y, 0.7),
-    highSide!,
-    highTip!,
-    lowTip!,
-    lowSide!,
-    at(topRight!.x, lowSide!.x + lowSide!.y - topRight!.x, 0.7),
-    ...rest
-  ]
+interface Writing {
+  readonly stroke: number
+  readonly corner: number
+  readonly ends: number
+  readonly slim: number
+  readonly gap: number
 }
+
+const THIN: Writing = { stroke: 1.05, corner: 2.4, ends: 7.25, slim: 0.92, gap: 0.9 }
+
+const sheet = { left: 1.7, top: 2.9, right: 13.1, bottom: 14.3 }
+const openSheet = ({ corner, ends }: Writing): Corner[] => [
+  at(ends, sheet.top),
+  at(sheet.left, sheet.top, corner),
+  at(sheet.left, sheet.bottom, corner * 0.8),
+  at(sheet.right, sheet.bottom, corner * 0.8),
+  at(sheet.right, 16 - ends)
+]
+const writingPencil = (pen: Pen, { slim, gap }: Writing): Shape[] => {
+  const [end, lead, tip] = [-0.9, 7.4, 10.1]
+  const shaft = [
+    at(8 - slim, end, 0.45),
+    at(8 + slim, end, 0.45),
+    ...(gap > 0
+      ? [at(8 + slim, lead - gap, 0.15), at(8 - slim, lead - gap, 0.15)]
+      : [at(8 + slim, lead), at(8, tip, 0.25), at(8 - slim, lead)])
+  ]
+  const point = [at(8 - slim, lead, 0.15), at(8 + slim, lead, 0.15), at(8, tip, 0.25)]
+  return [shaft, ...(gap > 0 ? [point] : [])].flatMap((part) => pen.mass(rotated(part, 45)))
+}
+const notched = [
+  at(1.15, 2.35, 2.4, EASE),
+  at(11.1, 2.35, 0.5),
+  at(5.9, 7.55, 0.5),
+  at(5.2, 10.8, 0.5),
+  at(8.45, 10.1, 0.5),
+  at(13.65, 4.9, 0.5),
+  at(13.65, 14.85, 2, EASE),
+  at(1.15, 14.85, 2, EASE)
+]
 
 export const newChat = centered({
   name: "new-chat",
   title: "New chat",
   outlined: (pen) => [
-    primary(
-      "bubble",
-      pen.line([at(8.6, 2.6), bubble[0]!, bubble[4]!, bubble[3]!, bubble[2]!, at(13.4, 7)])
-    ),
-    secondary("pencil", pen.plain(pencil))
+    primary("sheet", pen.line(openSheet(THIN), { width: THIN.stroke })),
+    secondary("pencil", writingPencil(pen, THIN))
   ],
   filled: (pen) => [
-    primary("bubble", pen.mass(openBubble())),
-    secondary("pencil", pen.plain(pencil))
+    primary("sheet", pen.mass(notched)),
+    secondary("pencil", writingPencil(pen, THIN))
   ]
 })
 

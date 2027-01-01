@@ -26,6 +26,11 @@ fn Choice.content(c: Choice, path: str) -> client.workspaces.TabContent {
     }
 }
 
+/// A side chat starts as a new one, so it has the same sign as New chat everywhere else.
+priv fn Choice.symbol(c: Choice) -> kit.Symbol {
+    if c is .Chat { client.icons.Icon.NewChat.symbol() } else { client.icons.for_tab(c.content("")) }
+}
+
 pub enum Msg {
     Mounted(ui.Id), Search(str), Step(bool, ui.Id, ui.Id), Choose(Choice)
     Options(client.workspaces.TabOptions)
@@ -153,7 +158,7 @@ priv fn Choice.row(c: Choice, selected: bool, w: f32, p: kit.Palette, mut v: ui.
     let title = c.title()
     kit.ghost_button(mut v, title, w, h, colors) { mut v, style =>
         let content = kit.GhostLabel { icon_width: 20.5, leading: 11.0, trailing: 11.0, metrics: p.metrics }
-        content.draw(mut v, client.icons.for_tab(c.content("")), title, w, h, style)
+        content.draw(mut v, c.symbol(), title, w, h, style)
     }
     kit.ghost_button_action(mut v, title, true, .Choose(c))
 }
