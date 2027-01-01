@@ -214,7 +214,7 @@ pub fn combo_panel_size<Msg>(
         let x: view ComboOption = options[i]
         lines += room_over(options, i, if i > 0 { .Some(i - 1) } else { .None }, o.has_headings)
         if w >= o.max_w { continue }
-        let detail = if x.detail.is_empty() { 0.0 } else { std.f32.ceil(v.measure_text(x.detail, font)) + DETAIL_GAP }
+        let detail = if x.detail.is_empty() { 0.0 } else { std.f32.ceil(v.measure_text(x.detail, font)) + CHOICE_DETAIL_GAP }
         let title = std.f32.ceil(v.measure_text(x.title, font))
         w = std.num.max(w, COMBO_CHECK_SPACE + icon + title + detail + MENU_ROW_INSET + 8.0)
     }
@@ -238,7 +238,7 @@ priv fn room_over(options: Vec<ComboOption>, i: u64, before: Option<u64>, has_he
     h
 }
 /// What the rows take, with the lines and the headings between them.
-priv fn rows_height(options: Vec<ComboOption>, found: [u64], has_headings: bool) -> f32 {
+priv fn choices_height(options: Vec<ComboOption>, found: [u64], has_headings: bool) -> f32 {
     let h = found.len().to_f32() * COMBO_ROW_HEIGHT
     for k in 0..found.len() {
         h += room_over(options, found[k], if k > 0 { .Some(found[k - 1]) } else { .None }, has_headings)
@@ -331,7 +331,7 @@ priv fn combo_rows<Msg: std.Clone>(
 ) {
     let options = menu.options_on(page)
     // A search can leave room under the last row. Then it doesn't touch the glass.
-    let full = rows_height(options, found, has_headings) >= room.h
+    let full = choices_height(options, found, has_headings) >= room.h
     let has_icons = has_icons(options)
     for i in 0..found.len() {
         let x = options[found[i]]
