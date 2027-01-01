@@ -1,0 +1,29 @@
+namespace client.chats.live
+
+/// The managed agent tools return the created chat in the result and take it as input on follow-ups.
+fn child_target(step: client.chats.Step, input: Option<api.Json>, output: Option<api.Json>) -> Option<str> {
+    if !(step.kind is .Agent) && !step.title.contains("agents_") && !step.title.contains("agents.") {
+        return .None
+    }
+    if output is .Some(result) {
+        let value = field_text(result)
+        let id = std.json.Cursor.new(value).str_or("agentId", "") ?? ""
+        if !id.is_empty() { return .Some(id.clone()) }
+    }
+    if input is .Some(args) {
+        let id = std.json.Cursor.new(args.text).str_or("agentId", "") ?? ""
+        if !id.is_empty() { return .Some(id.clone()) }
+    }
+    .None
+}
+
+test "only a separate child chat opens from an agent call" {
+    let step = client.chats.Step { id: "run", title: "Check", kind: .Agent, stage: .Running }
+    let result = api.Json { text: r#"{"agentId":"separate"}"# }
+    assert child_target(step, .None, .Some(result.clone())) == .Some("separate")
+    assert child_target(step, .None, .None) is .None
+    step.kind = .Other("other")
+    assert child_target(step, .None, .Some(result.clone())) is .None
+    step.title = "codevisor.agents_message"
+    assert child_target(step, .Some(result.clone()), .None) == .Some("separate")
+}

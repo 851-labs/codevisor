@@ -109,3 +109,14 @@ fn Children.draw_panel(c: Children, p: kit.Palette, mut v: ui.View<Msg>) {
         }
     }
 }
+
+/// Resolve a link against the parent's current children. Never guess a machine from a tool id.
+fn Children.destination(c: Children, chat: str) -> Option<Msg> {
+    let target: Option<Msg> = .None
+    for child in c.items {
+        if child.chat.text != chat { continue }
+        if target is .Some(_) { return .None }
+        target = .Some(.VisitChild(child.machine.clone(), child.chat.clone()))
+    }
+    move target
+}

@@ -43,8 +43,11 @@ fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transc
     for child in step.children { children.push(tool_step(turn, child, bodies)) }
     let output_style: transcript.OutputStyle = if step.kind is .Command { .Terminal(summary.len().to_u32()) }
         else if !file.is_empty() { .Source } else { .Plain }
+    let subagent: Option<transcript.SubagentLink> = if step.child_chat is .Some(chat) {
+        .Some(transcript.SubagentLink { id: chat.clone(), title: title.clone() })
+    } else { .None }
     transcript.WorkStep {
-        id: .Some(row_id(turn, "tool ${step.id}")), symbol: icon.symbol(), title, detail, file
+        subagent, id: .Some(row_id(turn, "tool ${step.id}")), symbol: icon.symbol(), title, detail, file
         output_style
         patch: step.patch.clone(), children: move children
     }

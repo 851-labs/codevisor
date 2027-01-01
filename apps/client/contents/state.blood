@@ -329,3 +329,12 @@ pub fn Msg.changes_review(m: Msg) -> bool {
     m is .Review(.Compare(_) | .Viewed | .Mark(_) | .BranchRow(_))
         || m is .Review(.Event(.Loaded(_, .Ok(.Compared(_, _, _, _) | .Files(_)))))
 }
+
+/// Follow a transcript reference in the selected tab, including one already open for editing.
+pub fn State.show_lines(mut s: State, lines: kit.markdown.SourceLines) {
+    if s is .Editor(_) {
+        let .Editor(e) = std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
+        e.show_lines(lines)
+        s = .Editor(move e)
+    }
+}

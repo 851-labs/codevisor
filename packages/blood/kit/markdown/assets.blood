@@ -54,8 +54,10 @@ priv fn workspace_path(link: str) -> Option<str> {
     if path.starts_with("#") || path.starts_with("?") || path.contains("\\") { return .None }
     for c in path.chars() { if std.text.is_term_hazard(c) { return .None } }
     let file = path.strip_prefix("./") ?? path.clone()
-    if file.starts_with("//") || file.contains(":") { return .None }
-    let rest = file.strip_prefix("/") ?? file.clone()
+    let stop = if source_lines(file) is .Some(lines) { lines.path_end } else { file.len() }
+    let name = file[..stop]
+    if name.starts_with("//") || name.contains(":") || name.ends_with("/") { return .None }
+    let rest = name.strip_prefix("/") ?? name.clone()
     if rest.is_empty() { return .None }
     for part in rest.split("/") { if part.is_empty() || part == ".." || part == "." { return .None } }
     .Some(move file)

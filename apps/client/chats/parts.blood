@@ -39,6 +39,8 @@ namespace client.chats
     pub patch: Option<str> = .None
     pub summary: str = ""
     pub bodies: Vec<Body> = []
+    /// Only a separate chat has this identity. A nested tool call keeps its own step id.
+    pub child_chat: Option<str> = .None
     pub children: Vec<Step> = []
 }
 @derive(Eq, Show) pub enum StepKind {

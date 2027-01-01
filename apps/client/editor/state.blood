@@ -1,6 +1,6 @@
 namespace client.editor
 
-enum Panel { Closed, Find(Vec<text.Match>), Line(str) }
+enum Panel { Closed, Find(Vec<text.Match>), Line(str), Reference(kit.markdown.SourceLines) }
 @derive(Copy) enum Check { StaleSave, Missed }
 enum Sync {
     Opening, Reading(client.workspaces.Wait), Unavailable(str), OpenOffline(str)
@@ -67,9 +67,10 @@ priv fn State.adopt(mut s: State, doc: client.workspaces.Document) {
     s.carets = [text.Caret.at(0)]
     s.history = text.History.new()
     s.sync = if doc.writable { .Current } else { .ReadOnly }
-    s.panel = .Closed
+    let panel = std.mem.replace(mut s.panel, .Closed)
     s.epoch += 1
     s.scroll.jump_to(0.0)
+    if panel is .Reference(lines) { s.show_lines(lines) }
 }
 priv fn State.save(mut s: State) {
     if s.sync is .Draft | .Failed(_) | .Offline { s.sync = .Saving(s.history.version()) }

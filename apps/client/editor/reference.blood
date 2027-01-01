@@ -1,0 +1,34 @@
+namespace client.editor
+
+/// Remember the destination through the read. A second link to the same file supersedes the first.
+pub fn State.show_lines(mut s: State, lines: kit.markdown.SourceLines) {
+    if s.sync is .Opening | .Reading(_) | .OpenOffline(_) | .Unavailable(_) {
+        s.panel = .Reference(lines)
+        return
+    }
+    let count = s.buffer.line_count()
+    let first = std.num.min(lines.first.saturating_sub(1), count - 1)
+    let last = std.num.min(lines.last.saturating_sub(1), count - 1)
+    let at = s.buffer.line_start(first)
+    let end = if lines.first == lines.last { at } else { s.buffer.line_end(last) }
+    s.carets = [text.Caret { anchor: end, head: at }]
+    s.panel = .Closed
+    s.left = 0.0
+    let h = kit.cells.CODE_LINE_HEIGHT
+    s.scroll.content_len = count.to_f32() * h
+    s.scroll.jump_to(first.saturating_sub(3).to_f32() * h)
+}
+
+test "a link survives loading and another in the same file keeps local edits" {
+    let s = State.new("sample.ts")
+    let cmds = ui.Cmds.new<Msg>()
+    s.on(.Started(core.RequestId.new(1)), mut cmds)
+    s.show_lines(kit.markdown.SourceLines { path_end: 9, first: 2, last: 3 })
+    let file = client.workspaces.Document { content: "one\ntwo\nthree", version: "base", language: "typescript" }
+    s.on(.Event(.Read(core.RequestId.new(1), .Ok(.Open(move file)))), mut cmds)
+    assert s.selected_text() == "two\nthree"
+    s.on(.Insert("draft"), mut cmds)
+    s.show_lines(kit.markdown.SourceLines { path_end: 9, first: 99, last: 99 })
+    assert s.carets[0].head == 4 && s.has_edits()
+    assert s.buffer.file_text() == "one\ndraft"
+}

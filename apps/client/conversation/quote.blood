@@ -36,7 +36,7 @@ priv fn State.origin(s: State, source: transcript.RowId) -> Option<(str, client.
 
 struct Source { item_id: str, text: str }
 enum Original {
-    Tool(str), EarlierTool(str), ToolMissing
+    Tool(str), EarlierTool(str), ToolMissing, ChildMissing
     Idle, Requested(Source, u64), Looking(core.RequestId, Source)
     Earlier(Source), Loading(Source, u64), Failed(Source), Missing
 }
@@ -92,7 +92,7 @@ fn State.recheck_original(mut s: State, paging: bool) {
         .Failed(q) => if paging { s.reveal(q.clone()) }
         .Tool(id) => s.show_tool(id.clone())
         .EarlierTool(id) => if paging { s.show_tool(id.clone()) }
-        .ToolMissing | .Missing | .Idle => {}
+        .ChildMissing | .ToolMissing | .Missing | .Idle => {}
     }
 }
 fn State.located(mut s: State, move answer: client.find.Answer, mut cmds: ui.Cmds<Msg>) {
@@ -127,6 +127,9 @@ fn State.draw_original(s: State, x: f32, bottom: f32, w: f32, p: kit.Palette, mu
                 }
                 .Failed(_) => kit.button(mut v, "retry", "Retry Finding Original", small, p, .LoadSource)
                 .Tool(_) => kit.spinner(mut v, "finding-tool", "Finding the tool call", 16.0, p)
+                .ChildMissing => v.text("missing-child", "Agent unavailable", v.style(ui.Style {
+                    font: p.font(.Callout), color: .Some(p.secondary)
+                }))
                 .ToolMissing => v.text("missing-tool", "Tool call not found", v.style(ui.Style {
                     font: p.font(.Callout), color: .Some(p.secondary)
                 }))

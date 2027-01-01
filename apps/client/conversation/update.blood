@@ -162,6 +162,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             }
             if toggle is .Some(_) { s.drop_hidden(now) }
             if out is .Some(.AddToChat) { s.add_quote(mut cmds); return .None }
+            if out is .Some(.OpenSubagent(link)) {
+                if s.children.destination(link.id) is .Some(target) { cmds.send(move target) }
+                else { s.original = .ChildMissing }
+                return .None
+            }
             return s.on_transcript(move out, now)
         }
     }
@@ -175,7 +180,7 @@ priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>, now:
         .Some(.OpenLink(to)) => if kit.is_web_url(to) { s.browser = .Requested(to) }
         .Some(.RetryAnswer(row)) => s.retry_answer(row)
         .Some(.RunRowAction { row, key }) => s.act_on_waiting(row, key)
-        // What the rows of this part don't have: subagents and speech.
+        // Navigation that needs commands was handled above.
         .Some(_) | .None => {}
     }
     .None

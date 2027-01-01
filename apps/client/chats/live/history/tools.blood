@@ -102,6 +102,7 @@ priv fn Said.update_step(s: Said, mut step: client.chats.Step, item: str) -> boo
         }
     }
     if result is .Some(output) { step.output = preview(output) }
+    if child_target(step, s.raw_input, result) is .Some(id) { step.child_chat = .Some(move id) }
     if s.detail_resource is .Some(resource) {
         step.bodies = [client.chats.Body {
             item: resource.item_id.clone(), key: resource.entry_key.clone(), field: field.name.clone()
