@@ -52,13 +52,29 @@ priv fn checked_answer(answer: server.values.Value) -> server.values.Value fails
     answer.clone()
 }
 
+priv enum FillLimit { Unbounded, Limited { units: u64 } }
+
+priv fn limit_of(filled: server.values.Value) -> FillLimit {
+    if filled.number_of("maxLength") is .Some(limit) && limit >= 0.0 { return .Limited { units: limit.to_u64() } }
+    .Unbounded
+}
+
 priv fn holds_text(filled: server.values.Value, text: str) -> bool {
     let value = filled.owned("value") ?? return false
     if value == text { return true }
-    let most = filled.number_of("maxLength") ?? -1.0
-    most >= 0.0 && value == "${server.text.first_units(text, most.to_u64())}"
+    match limit_of(filled) {
+        .Unbounded => false,
+        .Limited { units } => value == "${server.text.first_units(text, units)}",
+    }
 }
 
 priv fn quoted(text: str) -> str { server.values.text(text).to_json() }
 
 priv fn quoted_or_nothing(text: Option<str>) -> str { if text is .Some(known) { quoted(known) } else { "undefined" } }
+
+test "fill verification honors zero and counts UTF-16 units" {
+    let empty = server.values.object().with_text("value", "")
+    assert !holds_text(empty, "hello")
+    assert holds_text(empty.clone().with_number("maxLength", 0), "hello")
+    assert holds_text(server.values.object().with_text("value", "😀").with_number("maxLength", 2), "😀!")
+}

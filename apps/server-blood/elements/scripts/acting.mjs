@@ -75,10 +75,14 @@ export function startFilling(value, replace) {
 
 export function filledValue() {
   const tag = this.tagName?.toLowerCase()
-  const maxLength = typeof this.maxLength === "number" ? this.maxLength : -1
-  if (tag === "input" || tag === "textarea") return { value: String(this.value), maxLength }
-  if (this.isContentEditable) return { value: String(this.textContent || ""), maxLength: -1 }
-  return { maxLength: -1 }
+  if (tag === "input" || tag === "textarea") {
+    const value = String(this.value)
+    const maxLength = this.maxLength
+    if (typeof maxLength === "number" && maxLength >= 0) return { value, maxLength }
+    return { value }
+  }
+  if (this.isContentEditable) return { value: String(this.textContent || "") }
+  return {}
 }
 
 export function checkedState() {
