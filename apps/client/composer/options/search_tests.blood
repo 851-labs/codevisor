@@ -38,3 +38,24 @@ test "parameter search uses its own option even if a model has the same value" {
     assert pick.option == .Config("effort") && pick.value == "b"
     assert changed.options[0].current == "a" && changed.options[1].current == "b"
 }
+
+test "the same model value on two harnesses selects the matching account without changing the message" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State.new()
+    let target = Target { machine: client.workspaces.MachineId { text: "laptop" } }
+    let id = core.RequestId.new(1)
+    s.start_draft(target, id)
+    s.hear(client.models.Event { id, answer: .Catalog(.Ok([example("first"), example("second")])) })
+    s.editor.reset("Keep this")
+    s.editor.head = 2
+    s.editor.anchor = 6
+    s.pick_draft(.Account("first", "second"))
+    s.search_options(.Open(.Config("model")), mut c)
+    assert s.search is .Open { menu, .. } && menu.options.len() == 4 && menu.options[0].id != menu.options[2].id
+    s.search_options(.Panel(.Query { text: "second", list: ui.Id.none() }), mut c)
+    s.search_options(.Panel(.Choose), mut c)
+    assert s.selection() is .Some(pick) && pick.harness_id == "second" && pick.harness_account_id == .Some("first")
+    s.pick_draft(.Harness("first"))
+    assert s.selection() is .Some(previous) && previous.harness_account_id == .Some("second")
+    assert s.editor.text == "Keep this" && s.editor.head == 2 && s.editor.anchor == 6
+}

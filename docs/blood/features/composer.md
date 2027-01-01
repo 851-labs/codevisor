@@ -44,6 +44,8 @@ Related Swift tests include [ComposerAttachmentRetarget](../../../packages/swift
 
 In cards under 320 points wide, the three pickers share a separate row. This keeps them reachable with the mouse or Tab while Send and Stop are both present. The row stays put when typing begins so the caret stays in place. On Linux, a 294-point Side Chat restored both draft lines, model, effort and Plan mode after restart. A scratch turn reporting 600 of 1,000 tokens updated the ring without disturbing the next draft.
 
+New Chat searches models across all available harnesses. The panel counts group headings and keeps its height when filtering so a search never shifts the draft. With the scratch server, Refresh Harnesses retained the chosen model, effort and mode. Escape from No results returned typing to the same draft. Switching harnesses and retrying an unavailable catalog have only been exercised in samples and tests.
+
 ## Left
 
 - [ ] (M) Keep my caret, selection, undo and marked text when an answer streams, a picker refreshes or a question arrives. Check dead keys and input methods on Mac and Windows, including Return to confirm text.
@@ -53,9 +55,9 @@ In cards under 320 points wide, the three pickers share a separate row. This kee
 - [ ] (S) Check Send with a missing model, while connecting and while a sandbox is being checked, full or unavailable. The empty and ready messages work in a live chat.
 - [ ] (S) Show when the agent or Codevisor is updating or installing. Keep waiting messages visible, offer Install or Retry when appropriate and show a provider’s refusal without suggesting a retry. Check with an actual installer and provider.
 - [ ] (M) Check the narrow controls with a busy agent and match the Swift card rim, shadow and spacing in both appearances. This waits for client-look.
-- [ ] (M) Switch harnesses and accounts without losing my selections. Keep effort per model and mode where supported, undo a rejected pick and carry the confirmed choices into the first chat.
+- [ ] (M) Switch harnesses and accounts with a live server. Check effort per model, mode, a rejected pick and retry after an account goes away. Keep the confirmed choices in the first chat.
 - [ ] (M) Remember my New Chat defaults on each machine, including Swift’s saved choices. Opening a draft must leave my defaults and any newer settings intact. This waits for client-settings.
-- [ ] (S) Search grouped models and parameters by keyboard, pick Default and get back to my text. Distinguish loading, unavailable, no models, no matches and a required choice.
+- [ ] (S) Search across several installed harnesses and parameters by keyboard, pick Default and get back to my text. Check loading, unavailable, no models and a required choice.
 - [ ] (M) Pin favorite models, keep my existing favorites and find them after relaunch. This waits for client-settings.
 - [ ] (M) Tell me when my model disappears and let me dismiss the notice. Refresh after an account, installation or session change without replacing a choice I just made.
 - [ ] (S) Open Manage Harnesses or the right Sign In page and see newly available models when I return. This waits for client-settings.

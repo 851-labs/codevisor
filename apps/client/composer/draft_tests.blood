@@ -85,11 +85,40 @@ test "an install replaces the empty catalog for this machine and keeps the draft
     s.harnesses_changed(client.workspaces.MachineId { text: "other" })
     assert s.picker is .Draft(d) && d.catalog is .Empty
     s.harnesses_changed(machine)
-    assert s.picker is .Initial
+    assert s.picker is .Draft(waiting) && waiting.catalog is .Recheck(_)
     let next = core.RequestId.new(2)
     s.start_draft(target, next)
     s.hear(client.models.Event { id: first, answer: .Catalog(.Ok([])) })
     s.hear(client.models.Event { id: next, answer: .Catalog(.Ok([example("ready")])) })
     assert s.selection() is .Some(choice) && choice.harness_id == "ready"
     assert s.text() == "Read the heading"
+}
+
+test "retrying a catalog restores each harness and ignores an account that has gone away" {
+    let s = State.new()
+    let target = Target { machine: client.workspaces.MachineId { text: "laptop" } }
+    let first = core.RequestId.new(1)
+    s.start_draft(target.clone(), first)
+    s.hear(client.models.Event { id: first, answer: .Catalog(.Ok([example("left"), example("right")])) })
+    s.pick_draft(.Account("left", "second"))
+    s.choose(.Config("model"), "b")
+    s.pick_draft(.Harness("right"))
+    s.pick_draft(.Account("right", "second"))
+    s.refresh_draft()
+    let retry = core.RequestId.new(2)
+    s.start_draft(target.clone(), retry)
+    s.hear(client.models.Event {
+        id: retry, answer: .Catalog(.Err(.Refused { status: 503, message: "Unavailable" }))
+    })
+    assert s.remembered_selection() is .Some(saved) && saved.choice.harness_id == "right"
+    s.refresh_draft()
+    let next = core.RequestId.new(3)
+    let left = example("left")
+    left.accounts[1].available = false
+    s.start_draft(target, next)
+    s.hear(client.models.Event { id: next, answer: .Catalog(.Ok([example("right"), move left])) })
+    assert s.selection() is .Some(r) && r.harness_id == "right" && r.harness_account_id == .Some("second")
+    s.pick_draft(.Harness("left"))
+    let .Some(l) = s.selection() else { assert false; return }
+    assert l.harness_account_id == .Some("first") && l.config_selections.get("model")? == "b"
 }

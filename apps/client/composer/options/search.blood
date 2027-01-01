@@ -28,7 +28,8 @@ fn State.search_options(mut s: State, move m: SearchMsg, mut c: ui.Cmds<Msg>) {
         let list = match s.picker {
             .Draft(d) => {
                 let .Ready { all, selected } = d.catalog else { return }
-                choice_list(all[selected], key)
+                if key is .Config("model") { draft_models(all, selected) }
+                else { choice_list(all[selected], key) }
             }
             .Ready(h) | .Refused(h, _) => choice_list(h, key)
             .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_)
@@ -55,16 +56,17 @@ fn State.search_options(mut s: State, move m: SearchMsg, mut c: ui.Cmds<Msg>) {
                 s.search = .Open { option, prompt, menu, panel, field }
                 return
             }
-            s.choose(option, pick.id)
+            if option is .Config("model") && s.picker is .Draft(_) { s.pick_model_row(pick.id) }
+            else { s.choose(option, pick.id) }
             s.picker_title = s.picker.title()
         }
     }
     if !s.field.is_none() { c.focus(s.field) }
 }
 
-fn State.draw_search(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+fn State.draw_search(s: State, width: f32, height: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let .Open { prompt, menu, panel, field, .. } = s.search else { return }
-    let size = ui.Size { w: width, h: s.menu_height() - 30.0 }
+    let size = ui.Size { w: width, h: height - 30.0 }
     let look = kit.ComboPanel { prompt: prompt.clone(), max_w: width }
     v.col("model search", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
         kit.combo_panel(mut v, "choose", panel, menu, look, size, p) { move m => .Search(.Panel(move m)) }

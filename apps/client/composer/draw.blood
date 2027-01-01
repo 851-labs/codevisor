@@ -12,7 +12,7 @@ priv const MAX_TEXT: f32 = 240.0 - INSET * 2.0
 priv const PROMPT: str = "Do something"
 
 pub struct Layout {
-    priv w: f32, priv controls: f32, priv extra: f32, priv notice: f32 = 0.0, priv look: ui.AreaLook, priv flow: ui.TextFlow
+    priv w: f32, priv menu: f32, priv controls: f32, priv extra: f32, priv notice: f32 = 0.0, priv look: ui.AreaLook, priv flow: ui.TextFlow
 }
 pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Layout {
     let look = ui.AreaLook {
@@ -24,12 +24,13 @@ pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Lay
     }
     let flow = s.editor.flow(look, w - PAD * 2.0, mut v)
     let extra = if s.files.is_empty() || s.editing_goal() { 0.0 } else { s.bar_height() }
-    extra += s.menu_height() + s.goal_height()
+    let menu = s.menu_height(p, mut v)
+    extra += menu + s.goal_height()
     if !s.quotes.shown.is_empty() { extra += 30.0 }
     // Reserve the busy row even before an answer starts. Typing the first letter
     // must not move the editor when Send appears alongside Stop.
     let controls = if w < 320.0 && !(s.picker is .Initial) { SIDE + 4.0 } else { 0.0 }
-    Layout { w, controls, extra, look: move look, flow: move flow }
+    Layout { w, menu, controls, extra, look: move look, flow: move flow }
 }
 pub fn Layout.reserve_notice(mut c: Layout) { c.notice = 34.0; c.extra += c.notice }
 pub fn Layout.height(c: Layout) -> f32 {
@@ -69,11 +70,11 @@ pub fn State.draw(
                     s.goal_bar(w, availability, p, mut v)
                 }
             }
-            let menu = s.menu_height()
+            let menu = c.menu
             if menu > 0.0 {
                 let w = c.w - PAD * 2.0
                 kit.place(mut v, "hints", ui.Rect.new(PAD, PAD + c.notice + goal, w, menu)) { mut v =>
-                    s.menu_rows(w, p, mut v)
+                    s.menu_rows(w, menu, p, mut v)
                 }
             }
             if !s.quotes.shown.is_empty() {
