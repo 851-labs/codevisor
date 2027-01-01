@@ -15,7 +15,7 @@ A check stays open until it works on a real Mac and the matching view has been c
 - [ ] (M) See the same live device in two panes. Hiding or closing one should release held keys and touches without stopping the other. Switching to a stopped device should clear the old picture. waits for client-mac-2
 - [ ] (M) Recover when the Mac goes offline or a running device cannot be shown. Release held input, keep unavailable actions disabled and let me try again. waits for client-mac-2
 - [ ] (L) See the actual device bezel, screen cutouts and corners at any pane size. Press and hold the side buttons in their correct positions.
-- [ ] (M) Open Manage Simulators from the picker and add, rename or delete another device without leaving the one I am using.
+- [ ] (M) Open Manage Simulators from the picker and add, rename or delete another device without leaving the one I am using. waits for client-mac-2
 - [ ] (M) On a Mac with no devices, add the first simulator with a name, model and compatible OS. See progress and a useful error if creation or renaming fails. waits for client-mac-2
 - [ ] (S) Switch between Light and Dark, adjust Liquid Glass and see the saved values when I reopen Device Settings. waits for client-mac-2
 - [ ] (S) Choose a fixed location, simulate a run, bike ride or freeway drive, then stop simulated travel. waits for client-mac-2

@@ -68,6 +68,7 @@ pub fn State.release_on_close(s: State) -> Vec<Delivery> {
 enum Refresh { Paused, Due(u64), Asking(core.RequestId) }
 
 priv fn State.check_list(mut s: State, visible: bool, now: u64) needs { client.simulators.Simulators } {
+    if !(s.management is .Closed) { s.refresh = .Paused; return }
     if !visible || !s.pending.is_empty() || !(s.page is .Devices) || !(s.manager.operation is .Idle)
         || !(s.manager.catalog is .Ready(_)) {
         s.refresh = .Paused
@@ -96,6 +97,7 @@ fn State.refreshed(mut s: State, event: client.simulators.Event) -> bool {
 pub fn next_check(mut mounts: Vec<Mount>, now: u64) -> u64 {
     let wait = 0u64
     for m in mut mounts {
+        if !(m.state.management is .Closed) { continue }
         if !m.visible || !(m.state.manager.catalog is .Ready(_)) || !(m.state.manager.operation is .Idle)
             || !(m.state.page is .Devices) { continue }
         if m.state.refresh is .Paused {

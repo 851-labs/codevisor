@@ -63,6 +63,11 @@ test "Search and Return choose a stopped simulator, Escape cancels removal" {
             let _ = sh.present_offscreen(mut scene, settings, true)
             let path = if dark { "build/device-settings-dark.png" } else { "build/device-settings-light.png" }
             assert sh.screenshot(path)
+            ui.dispatch(mut scene, mut page, .Done)
+            ui.dispatch(mut scene, mut page, .Admin(.Open))
+            let list = scene.show(mut page, mut sh, ui.OutlineText {})
+            let _ = sh.present_offscreen(mut scene, list, true)
+            assert sh.screenshot(if dark { "build/manager-dark.png" } else { "build/manager-light.png" })
             ui.dispatch(mut scene, mut page, .Device(.Block(.Offline)))
             let offline = scene.show(mut page, mut sh, ui.OutlineText {})
             let _ = sh.present_offscreen(mut scene, offline, true)
@@ -207,4 +212,53 @@ test "the selected audio route stays visible when it disconnects and returns by 
     settings.audio_outputs = .Some([api.SimulatorAudioDevice { uid: "desk", name: "Speakers" }])
     let restored = Picker.Output.items(settings)
     assert restored.len() == 2 && restored[1] == ("desk", "Speakers")
+}
+
+test "the picker manages another simulator without switching the running device" {
+    let pane = State.workspace(client.workspaces.MachineId { text: "studio" }, .Some("one"))
+    let d = kit.testing.TestWindow.open(600.0, 660.0, PageUnderTest { pane })
+    d.send_msg(.Device(.Show))
+    d.advance_ms(100)
+    d.click("Choose Simulator")
+    d.advance_ms(200)
+    d.click("Manage Simulators…")
+    d.advance_ms(200)
+    assert d.shows("Actions for iPad Air")
+    d.send_msg(.Admin(.Rename("two")))
+    d.send_msg(.Edit("Test Tablet"))
+    d.send_msg(.Save)
+    d.advance_ms(100)
+    assert d.shows("Actions for Test Tablet")
+    assert d.page.pane.manager.preferences.udid == .Some("one")
+    d.send_msg(.Admin(.Delete("two")))
+    d.advance_ms(100)
+    assert d.shows("Delete Test Tablet?")
+    d.key(.Escape)
+    assert d.page.pane.management is .List
+    d.send_msg(.Admin(.Delete("two")))
+    d.send_msg(.Admin(.Confirm))
+    d.advance_ms(100)
+    assert d.page.pane.menu.options.len() == 1
+    assert d.page.pane.visible_target() is .Some(target) && target.udid == "one"
+    d.click("Done")
+    assert d.page.pane.management is .Closed
+}
+
+test "adding a device from Manage Simulators returns to the list and keeps the current phone" {
+    let pane = State.workspace(client.workspaces.MachineId { text: "studio" }, .Some("one"))
+    let d = kit.testing.TestWindow.open(600.0, 660.0, PageUnderTest { pane })
+    d.send_msg(.Device(.Show))
+    d.send_msg(.Admin(.Open))
+    d.advance_ms(100)
+    d.click("New Simulator…")
+    d.advance_ms(100)
+    d.key(.Enter)
+    d.advance_ms(100)
+    d.key(.Enter)
+    d.advance_ms(100)
+    d.type_text("Spare Phone")
+    d.key(.Enter)
+    d.advance_ms(100)
+    assert d.page.pane.manager.preferences.udid == .Some("one")
+    assert d.shows("Actions for Spare Phone")
 }
