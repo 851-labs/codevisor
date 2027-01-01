@@ -130,7 +130,7 @@ jobs:
         run: |
           node scripts/release/generate-release-notes.mjs \
             --channel stable --version "$VERSION" --commit "$SOURCE_SHA" \
-            --output dist/release/RELEASE_NOTES.md
+            --output dist/release/RELEASE_NOTES.md --github-output dist/GITHUB_NOTES.md
       - name: Publish exact Alpha bytes as Stable
         run: |
           shopt -s nullglob
@@ -138,10 +138,10 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${artifacts[@]}" --clobber
             gh release edit "$TAG" --title "$TAG" \
-              --notes-file dist/release/RELEASE_NOTES.md
+              --notes-file dist/GITHUB_NOTES.md
           else
             gh release create "$TAG" "${artifacts[@]}" --target "$SOURCE_SHA" \
-              --title "$TAG" --notes-file dist/release/RELEASE_NOTES.md --latest=false
+              --title "$TAG" --notes-file dist/GITHUB_NOTES.md --latest=false
           fi
           tagged="$(git ls-remote origin "refs/tags/$TAG" | cut -f1)"
           [[ "$tagged" == "$SOURCE_SHA" ]] || { echo "$TAG points at ${tagged:-nothing}, not $SOURCE_SHA" >&2; exit 1; }

@@ -2,6 +2,8 @@
 import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
 
+import { completeNotesUrl, githubNotes } from "./github-notes.mjs"
+
 const option = (name) => {
   const index = process.argv.indexOf(`--${name}`)
   return index < 0 ? undefined : process.argv[index + 1]
@@ -11,22 +13,23 @@ const channel = option("channel")
 const version = option("version")
 const commit = option("commit") ?? "HEAD"
 const output = option("output")
+const githubOutput = option("github-output")
+const updateOrigin = process.env.CODEVISOR_UPDATE_ORIGIN ?? "https://updates.codevisor.dev"
 const repository = process.env.GITHUB_REPOSITORY ?? "851-labs/codevisor"
 
 if (!["alpha", "stable"].includes(channel) || !version || !output) {
   throw new Error(
-    "usage: generate-release-notes.mjs --channel <alpha|stable> --version <version> --commit <sha> --output <path>"
+    "usage: generate-release-notes.mjs --channel <alpha|stable> --version <version> --commit <sha> --output <path> [--github-output <path>]"
   )
 }
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim()
 const commitSHA = git("rev-parse", commit)
-const tags = git("tag", "--merged", commit, "--sort=-version:refname")
-  .split("\n")
-  .filter(Boolean)
-  .filter((tag) => git("rev-list", "-n", "1", tag) !== commitSHA)
+const tags = git("tag", "--merged", commit, "--sort=-version:refname").split("\n").filter(Boolean)
 const stablePattern = /^v\d+\.\d+\.\d+$/
-const baseTag = tags.find(stablePattern.test.bind(stablePattern))
+const baseTag = tags.find(
+  (tag) => stablePattern.test(tag) && git("rev-list", "-n", "1", tag) !== commitSHA
+)
 const range = baseTag ? `${baseTag}..${commit}` : commit
 const records = git("log", "--no-merges", "--format=%H%x09%s", range)
   .split("\n")
@@ -63,4 +66,6 @@ const sections = Object.entries(groups)
   .map(([name, entries]) => `## ${name}\n\n${entries.join("\n")}`)
 const notes = `# ${heading}\n\n${sections.join("\n\n")}\n`
 writeFileSync(output, notes)
+if (githubOutput)
+  writeFileSync(githubOutput, githubNotes(notes, completeNotesUrl(updateOrigin, version)))
 console.log(`Wrote ${records.length} commits from ${baseTag ?? "repository start"} to ${output}`)

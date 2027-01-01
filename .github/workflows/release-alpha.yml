@@ -121,7 +121,7 @@ jobs:
         run: |
           node scripts/release/generate-release-notes.mjs \
             --channel alpha --version "$VERSION-alpha.$BUILD" --commit "$SOURCE_SHA" \
-            --output dist/RELEASE_NOTES.md
+            --output dist/RELEASE_NOTES.md --github-output dist/GITHUB_NOTES.md
       - name: Publish the Sparkle and server feeds
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
@@ -137,7 +137,7 @@ jobs:
             gh release delete "$TAG" --yes
           fi
           gh release create "$TAG" dist/release/* --draft --verify-tag --prerelease \
-            --latest=false --title "$TAG" --notes-file dist/RELEASE_NOTES.md
+            --latest=false --title "$TAG" --notes-file dist/GITHUB_NOTES.md
           gh release edit "$TAG" --draft=false
           tagged="$(git ls-remote origin "refs/tags/$TAG" | cut -f1)"
           [[ "$tagged" == "$SOURCE_SHA" ]] || { echo "$TAG points at ${tagged:-nothing}, not $SOURCE_SHA" >&2; exit 1; }
