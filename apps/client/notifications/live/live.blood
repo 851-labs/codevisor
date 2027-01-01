@@ -14,6 +14,7 @@ priv const SENT: u64 = 15
 struct Ticket { id: u64, host: u64, purpose: Purpose }
 pub struct Desk {
     priv host: u64 = 0
+    priv test_sound: Option<str> = .None
     priv trial: Option<(u64, client.notifications.Trial)> = .None
     priv last: u64 = 0
     priv tickets: Vec<Ticket> = []
@@ -33,9 +34,7 @@ pub layer Live: client.notifications.Desktop needs { ui.WindowHost } {
             }
             let host = d.host
             d.trial = .Some((id, .Pending))
-            d.send(host, .Test(client.notifications.Content {
-                title: "Codevisor", body: "This is a test notification."
-            }))
+            d.send(host, .Test(client.notifications.Kind.Finished.content("Notification Test", .None)))
             if !d.tickets.any({ t => t.purpose == .Test }) {
                 d.trial = .Some((id, .Failed("Notifications aren’t available.")))
             }
@@ -43,7 +42,12 @@ pub layer Live: client.notifications.Desktop needs { ui.WindowHost } {
             .Pending
         }
     }
-    fn attach(host: u64) { desk.with { mut d => d.host = host } }
+    fn attach(host: u64, test_sound: Option<str>) {
+        desk.with { mut d =>
+            d.host = host
+            if d.test_sound != test_sound { d.test_sound = test_sound.clone() }
+        }
+    }
     fn send(request: client.notifications.Request) {
         desk.with { mut d => let host = d.host; d.send(host, request) }
     }
@@ -90,7 +94,8 @@ priv fn Desk.send(mut d: Desk, host: u64, request: client.notifications.Request)
         .Preview(path) => d.play(host, path)
         .Test(content) => {
             d.clear(.Test)
-            d.banner(host, .Test, content, .None)
+            let sound = d.test_sound.clone()
+            d.banner(host, .Test, content, sound)
         }
         .Replace { target, content, delivery } => {
             d.clear(.Chat(target.clone()))

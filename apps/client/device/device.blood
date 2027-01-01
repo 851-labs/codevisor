@@ -151,3 +151,25 @@ test "only success on the current removal retires a sound" {
     assert d.removed_sound(.Answer(first, .Done)) is .None
     assert d.removed_sound(.Answer(core.RequestId.new(2), .Done)) == .Some("Bell.caf")
 }
+
+@derive(Copy, Eq) pub struct TestReceipt { priv id: core.RequestId }
+pub fn Device.completed_test(d: Device, u: Update) -> Option<TestReceipt> {
+    let .Answer(id, .Done | .Failed(_)) = u else { return .None }
+    if d.runs.any({ r => r.id == id && r.task is .SendTestNotification }) { .Some(TestReceipt { id }) } else { .None }
+}
+pub fn Device.clear_test(mut d: Device, receipt: TestReceipt) {
+    d.runs.retain { r => r.id != receipt.id || !(r.task is .SendTestNotification) || r.answer is .Pending }
+}
+test "a test notification timeout cannot clear the next result" {
+    let d = Device.new()
+    d.begin(.SendTestNotification)
+    let first = Update.Answer(core.RequestId.new(1), .Done)
+    assert d.completed_test(first) == .Some(TestReceipt { id: core.RequestId.new(1) })
+    d.on(move first)
+    d.begin(.SendTestNotification)
+    d.on(.Answer(core.RequestId.new(2), .Failed("Denied")))
+    d.clear_test(TestReceipt { id: core.RequestId.new(1) })
+    assert d.progress(.SendTestNotification) == .Some(.Failed("Denied"))
+    d.clear_test(TestReceipt { id: core.RequestId.new(2) })
+    assert d.progress(.SendTestNotification) is .None
+}

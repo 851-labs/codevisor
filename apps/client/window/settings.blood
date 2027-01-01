@@ -93,6 +93,10 @@ fn State.on_settings(mut s: State, move m: client.settings.Msg, mut cmds: ui.Cmd
 }
 fn State.choose(mut s: State, setting: client.preferences.Setting, move value: client.preferences.Value) {
     s.chosen.preferences.choose(setting, move value)
+    if (setting is .Notifications | .Banners) && s.chosen.preferences.is_on(.Notifications) &&
+        s.chosen.preferences.is_on(.Banners) && s.chosen.device.access(.Notifications) is .NotAsked {
+        s.chosen.device.begin(.Ask(.Notifications))
+    }
     s.apply_preference(setting)
 }
 /// What follows from a setting in this window.
@@ -147,6 +151,7 @@ fn State.refresh_settings(mut s: State, now: u64) {
 
 /// Something about the settings came from outside: the store, this computer, or a machine.
 pub enum Learned {
+    ClearTest(client.device.TestReceipt)
     Project(client.settings.pages.ProjectUpdate)
     Sandbox(client.settings.pages.SandboxUpdate)
     Plugin(client.settings.pages.PluginUpdate), Skill(client.settings.pages.SkillUpdate)
@@ -170,7 +175,11 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
             s.chosen.sandboxes.learn(move update)
         }
         .Skill(update) => s.chosen.skills.learn(move update)
+        .ClearTest(id) => s.chosen.device.clear_test(id)
         .Device(u) => {
+            if s.chosen.device.completed_test(u) is .Some(id) {
+                cmds.after(std.time.millis(3000), .Learned(.ClearTest(id)))
+            }
             if s.chosen.device.removed_sound(u) is .Some(path) {
                 for setting in [client.preferences.Setting.FinishedSound, client.preferences.Setting.QuestionSound] {
                     if s.chosen.preferences.text(setting) == path { s.choose(setting, setting.default_value()) }

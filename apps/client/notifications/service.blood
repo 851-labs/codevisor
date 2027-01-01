@@ -12,7 +12,7 @@ pub enum Trial { Pending, Sent, Failed(str) }
 pub service Desktop {
     fn preview(path: str) -> bool
     fn test_banner(id: u64) -> Trial
-    fn attach(host: u64)
+    fn attach(host: u64, test_sound: Option<str>)
     fn send(request: Request)
     fn take_events() -> Vec<Event>
 }

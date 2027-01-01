@@ -22,9 +22,10 @@ pub layer Computer: client.device.Host, SampleDevice {
         facts.with { mut f => if number == 0 || f.number > number { .Some(f.clone()) } else { .None } }
     }
     fn run(id: core.RequestId, task: client.device.Task) -> client.device.Answer {
-        if task is .Ask(.Accessibility) | .Ask(.ScreenRecording) | .Restart {
+        if task is .Ask(.Accessibility) | .Ask(.ScreenRecording) | .Ask(.Notifications) | .Restart {
             facts.with { mut f =>
                 for entry in mut f.access {
+                    if task is .Ask(.Notifications) && entry.0 is .Notifications { entry.1 = .Granted }
                     if task is .Ask(.Accessibility) && entry.0 is .Accessibility { entry.1 = .Granted }
                     if task is .Ask(.ScreenRecording) && entry.0 is .ScreenRecording { entry.1 = .AfterRestart }
                     if task is .Restart && entry.1 is .AfterRestart { entry.1 = .Granted }
@@ -51,7 +52,6 @@ pub fn computer(system: client.device.System) -> client.device.Facts {
     for name in ["Basso", "Blow", "Bottle", "Frog", "Funk", "Glass", "Hero", "Morse", "Ping", "Pop", "Purr", "Sosumi"] {
         sounds.push(client.device.Sound { path: "/System/Library/Sounds/$name.aiff", name: name.clone() })
     }
-    sounds.push(client.device.Sound { path: "/samples/Doorbell.caf", name: "Doorbell", is_own: true })
     client.device.Facts {
         number: 1, system, access, opens_at_login: .Some(true), sounds, version: "1.0 (sample)"
     }

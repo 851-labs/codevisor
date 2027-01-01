@@ -36,7 +36,8 @@ uint64_t cv_sound_permission(uint64_t action) {
         if (!NSBundle.mainBundle.bundleIdentifier.length) return 4;
         if (action == 2) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.notifications"];
+                NSString *panel = @"x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=";
+                NSURL *url = [NSURL URLWithString:[panel stringByAppendingString:NSBundle.mainBundle.bundleIdentifier]];
                 [NSWorkspace.sharedWorkspace openURL:url];
             });
             return 2;
@@ -47,7 +48,7 @@ uint64_t cv_sound_permission(uint64_t action) {
         if (action == 1) {
             [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound
                                   completionHandler:^(BOOL granted, NSError *error) {
-                value = granted ? 2 : 3;
+                value = error ? 0 : (granted ? 2 : 3);
                 dispatch_semaphore_signal(done);
             }];
         } else {
@@ -55,7 +56,9 @@ uint64_t cv_sound_permission(uint64_t action) {
                 switch (settings.authorizationStatus) {
                     case UNAuthorizationStatusNotDetermined: value = 1; break;
                     case UNAuthorizationStatusDenied: value = 3; break;
-                    default: value = 2; break;
+                    case UNAuthorizationStatusAuthorized:
+                    case UNAuthorizationStatusProvisional: value = 2; break;
+                    default: value = 0; break;
                 }
                 dispatch_semaphore_signal(done);
             }];
