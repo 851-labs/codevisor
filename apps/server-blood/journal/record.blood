@@ -1,6 +1,13 @@
 namespace server.journal
 
-pub const NO_LIMIT: u64 = 18446744073709551615
+pub enum SegmentEnd { Last, Before { seq: u64 } }
+
+pub fn SegmentEnd.allows(end: SegmentEnd, candidate: u64) -> bool {
+    match end {
+        .Last => (try std.u64.checked_add(candidate, 1)) is .Ok(_),
+        .Before { seq } => candidate < seq,
+    }
+}
 
 priv const HEAD_BYTES: u64 = 8
 priv const LENGTH_BYTES: u64 = 4
@@ -50,12 +57,12 @@ pub fn Record.message(record: Record, journal: str) -> server.wire.Frame {
     }
 }
 
-pub fn parse_records(bytes: [u8], before: u64) -> Parsed {
+pub fn parse_records(bytes: [u8], end: SegmentEnd) -> Parsed {
     let records: Vec<Record> = []
     let at: u64 = 0
     let previous: u64 = 0
     while next_record(bytes, at) is .Some(record) {
-        if record.seq <= previous || record.seq >= before { break }
+        if record.seq <= previous || !end.allows(record.seq) { break }
         previous = record.seq
         at += record.len()
         records.push(record.clone())
