@@ -5,34 +5,42 @@ priv const REVIVAL_PAUSE_MS: u64 = 1000
 priv const UNEXPECTED_END: str = "The Claude connection ended unexpectedly."
 
 pub fn State.lose_process(mut state: State, message: str) -> Option<u64> needs { Hearing } {
-    state.has_ended = true
     state.drop_steers()
-    if !state.is_retired { state.log_end(message) }
-    if state.runtime != "idle" { state.announce_runtime("idle") }
-    if !state.turn.is_active {
+    if !state.phase.is_retired() { state.log_end(message) }
+    if state.runtime is .Busy { state.announce_runtime("idle") }
+    let lost = End.Lost { failure: state.startup_error(.None) }
+    let .Active { turn } = state.phase else {
         state.refuse_later_prompts(state.startup_error(state.stream_failure(message)))
+        state.finish_lost_turn(message, lost)
         return .None
     }
-    if state.is_interrupted {
-        state.finish_turn("cancelled", server.values.object())
+    if turn.stop is .Waiting { .. } {
+        state.finish_turn("cancelled", server.values.object(), lost)
         return .None
     }
-    if state.is_retired || state.turn.revivals >= MOST_REVIVALS {
-        state.finish_lost_turn(message)
+    let attempts = match turn.process {
+        .Live { revivals } => revivals,
+        .Reviving { attempt } => attempt,
+    }
+    if attempts >= MOST_REVIVALS {
+        state.finish_lost_turn(message, lost)
         return .None
     }
-    let pause = REVIVAL_PAUSE_MS << state.turn.revivals
-    state.turn.revivals += 1
-    .Some(pause)
+    state.phase.change(.Revive { attempt: attempts + 1 })
+    .Some(REVIVAL_PAUSE_MS << attempts)
 }
 
-pub fn State.finish_lost_turn(mut state: State, message: str) needs { server.harness.EmitHost } {
+fn State.finish_lost_turn(mut state: State, message: str, end: End) needs { server.harness.EmitHost } {
     let detail = state.stream_failure(message) ?? UNEXPECTED_END.clone()
-    state.finish_turn("end_turn", server.values.object().with_flag("retryable", true).with_text("stopDetail", detail))
+    state.finish_turn("end_turn", server.values.object().with_flag("retryable", true).with_text("stopDetail", detail), end)
 }
 
-pub fn State.retire(mut state: State) needs { server.harness.EmitHost } {
-    state.is_retired = true
+fn State.retire(mut state: State) needs { server.harness.EmitHost } {
+    state.reject_pending()
+    state.finish_lost_turn("", .Retire)
+}
+
+fn State.reject_pending(mut state: State) needs { server.harness.EmitHost } {
     state.refuse_later_prompts(retired_failure())
     state.drop_steers()
 }
@@ -42,7 +50,7 @@ priv fn State.log_end(state: State, message: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln(server.values.object()
         .with_text("event", "claude_process_ended")
         .with_text("sessionId", state.key)
-        .with_flag("turnActive", state.turn.is_active)
+        .with_flag("turnActive", state.phase.is_active())
         .with("failure", if failure is .Some(text) { server.values.text(server.harness.without_secrets(text)) } else { server.values.null() })
         .to_json())
 }

@@ -82,7 +82,7 @@ priv fn Session.settle_in(
     }
     session.follow(move incoming)
     listed.wait_within((opening.options.models_within_ms ?? USUAL_MODELS_MS).to_u64() * NS_IN_MS)
-    session.change { mut state => state.is_opening = false }
+    session.change { mut state => state.phase.opened() }
 }
 
 priv fn Session.hear_failed_start(session: Session, incoming: std.sync.Channel<server.harness.Incoming>) needs { server.harness.HarnessHost } {

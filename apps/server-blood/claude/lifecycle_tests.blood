@@ -1,0 +1,51 @@
+namespace server.claude
+
+test "idle waits for the full reply before accepting a background success" {
+    let progress = Progress {}
+    let result = server.values.object().with_text("subtype", "success")
+    progress.on(.Hold { result })
+    assert progress.reply.on_idle() is .None
+    progress.on(.ReplyChanged { completion: .Complete })
+    assert progress.reply.on_idle() is .Some(held) && held.is_text("subtype", "success")
+    progress.on(.MessageStarted)
+    assert progress.reply.on_idle() is .None
+}
+
+test "background errors settle on idle except during recovery" {
+    let progress = Progress {}
+    let result = server.values.object().with_flag("is_error", true)
+    progress.on(.Hold { result: result.clone() })
+    assert progress.reply.on_idle() is .Some(held) && held.is_on("is_error")
+    progress.on(.Retry)
+    progress.on(.MessageStarted)
+    progress.on(.ReplyChanged { completion: .Complete })
+    progress.on(.Hold { result })
+    assert progress.reply.on_idle() is .None
+}
+
+test "a late steer withdrawal cannot interrupt the next turn" {
+    let phase: Phase = .Ready
+    assert phase.start("first", .Command)
+    let finished = phase.finish(.Finished)
+    if move finished is .Some(turn) { Turn.release(move turn) }
+    assert phase.start("second", .Command)
+    assert !phase.interrupt_step("first")
+    assert !phase.interrupting_step()
+    assert phase.interrupt_step("second")
+    assert phase.interrupting_step()
+    Phase.release(move phase)
+}
+
+test "a replacement process arriving after retirement cannot resume the turn" {
+    let phase: Phase = .Ready
+    assert phase.start("one", .Agent)
+    phase.change(.Revive { attempt: 1 })
+    assert phase.reconnect()
+    assert phase.can_steer()
+    phase.change(.Revive { attempt: 2 })
+    let finished = phase.finish(.Retire)
+    if move finished is .Some(turn) { Turn.release(move turn) }
+    assert !phase.reconnect()
+    assert phase.has_exited()
+    Phase.release(move phase)
+}

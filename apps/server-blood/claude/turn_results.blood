@@ -9,28 +9,29 @@ pub fn State.hear_result(mut state: State, result: server.values.Value) needs { 
     let is_notification = result.record("origin").is_text("kind", "task-notification")
     if state.is_startup_failure(result) { return state.note_startup_failure(result) }
     if usage_update(result, state.context, state.choices.model) is .Some(usage) { state.emitter.update(usage.clone()) }
-    if is_notification && (!state.turn.is_active || state.turn.initiated_by == "user") {
-        if state.turn.is_active { state.turn.held_result = .Some(result.clone()) }
+    if is_notification {
+        let .Active { turn } = state.phase else { return }
+        if !(turn.origin is .Agent) {
+            state.phase.update(.Hold { result: result.clone() })
+            return
+        }
+    }
+    if state.phase.interrupting_step() {
+        state.phase.update(.StepStopped)
         return
     }
-    if state.is_step_interrupted {
-        state.is_step_interrupted = false
-        return
-    }
-    state.turn.awaits_recovery = false
     state.resolve(result, is_notification)
 }
 
 pub fn State.resolve_held_result(mut state: State) needs { Hearing } {
-    let .Some(result) = state.turn.held_result.clone() else { return }
-    if !state.turn.is_active || state.turn.awaits_recovery { return }
-    let has_succeeded = result.is_text("subtype", "success") && !result.is_on("is_error")
-    if has_succeeded && !state.turn.has_full_reply { return }
+    let .Active { turn } = state.phase else { return }
+    let .Some(result) = turn.progress.reply.on_idle() else { return }
     state.resolve(result, false)
 }
 
 pub fn State.continue_turn(mut state: State, turn: str) {
-    if state.is_retired || state.has_ended || !state.turn.is_active || state.turn.id != turn { return }
+    let .Active { turn: active } = state.phase else { return }
+    if active.process is .Reviving { .. } || active.id != turn { return }
     state.tell_quietly(CONTINUE)
 }
 
@@ -38,28 +39,31 @@ pub fn State.explain_restart(state: State) { state.tell_quietly(AFTER_RESTART) }
 
 priv fn State.note_startup_failure(mut state: State, result: server.values.Value) {
     let said = std.text.trim(std.text.join(result.texts_of("errors"), "\n")).clone()
-    state.startup_failure = .Some(if said == "" { NO_ERROR_TEXT.clone() } else { said })
+    let reason = if said == "" { NO_ERROR_TEXT.clone() } else { said }
+    state.phase.failed_start(reason)
 }
 
 priv fn State.is_startup_failure(state: State, result: server.values.Value) -> bool {
-    result.is_on("is_error") && result.number_of("num_turns") == .Some(0.0) && !state.turn.is_active && state.prompt is .None && state.user_commands == 0
+    result.is_on("is_error") && result.number_of("num_turns") == .Some(0.0) && !state.phase.is_active() && state.user_commands == 0
 }
 
 priv fn State.resolve(mut state: State, result: server.values.Value, is_notification: bool) needs { Hearing } {
-    state.turn.held_result = .None
     state.notice_turn()
-    let code = state.trouble.code.clone()
-    let resolution = state.resolution(result)
-    state.trouble = Trouble { text: state.trouble.text.clone() }
+    let .Active { turn } = state.phase else { return }
+    let id = turn.id.clone()
+    let fault = turn.progress.fault.clone()
+    let resolution = state.resolution(turn.progress, result)
+    state.phase.update(.Resolved)
+    state.rate = .None
     match resolution {
         .Continue => {
-            state.turn.continuations += 1
+            state.phase.update(.Continue)
             state.recover_after(0)
         },
         .Retry { after_ms, attempt } => {
-            state.turn.retries += 1
-            let retrying = server.values.object().with_number("attempt", attempt).with_text("message", retry_text(code)).with_number("of", MOST_RETRIES)
-            state.emitter.update(server.values.object().with("retrying", retrying).with_text("turnId", state.turn.id))
+            state.phase.update(.Retry)
+            let retrying = server.values.object().with_number("attempt", attempt).with_text("message", retry_text(fault)).with_number("of", MOST_RETRIES)
+            state.emitter.update(server.values.object().with("retrying", retrying).with_text("turnId", id))
             state.recover_after(after_ms)
         },
         .End { reason, more } => if !state.asks_for_skill_answer(reason, more) { state.end_turn(result, reason, more, is_notification) },
@@ -67,9 +71,8 @@ priv fn State.resolve(mut state: State, result: server.values.Value, is_notifica
 }
 
 priv fn State.recover_after(mut state: State, after_ms: u64) {
-    state.turn.awaits_recovery = true
-    state.turn.has_full_reply = false
-    if after_ms == 0 { state.tell_quietly(CONTINUE) } else { state.errands.push(.ContinueLater { turn: state.turn.id.clone(), after_ms }) }
+    let .Some(id) = state.phase.turn_id() else { return }
+    if after_ms == 0 { state.tell_quietly(CONTINUE) } else { state.errands.push(.ContinueLater { turn: id.clone(), after_ms }) }
 }
 
 priv fn State.asks_for_skill_answer(mut state: State, reason: str, more: server.values.Value) -> bool {
@@ -81,12 +84,11 @@ priv fn State.asks_for_skill_answer(mut state: State, reason: str, more: server.
 }
 
 priv fn State.end_turn(mut state: State, result: server.values.Value, reason: str, more: server.values.Value, is_notification: bool) needs { Hearing } {
-    state.trouble.text = .None
     state.cancel_questions()
     let _ = state.settle_forks(.None)
     if !is_notification { state.settle_goal(result) }
     state.errands.push(.RefreshTitle)
-    state.finish_turn(reason, more)
+    state.finish_turn(reason, more, .Finished)
 }
 
 priv fn State.tell_quietly(state: State, text: str) { state.tell_user_message(server.values.text(text), server.values.object()) }
