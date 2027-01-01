@@ -56,7 +56,9 @@ priv fn draw_options(h: client.models.Harness, room: f32, p: kit.Palette, mut v:
     let level = ""
     let mode = ""
     for opt in h.options {
-        if opt.id is .Config("model") { model = choice_name(opt) }
+        if opt.id is .Config("model") {
+            model = if missing_model(h) is .Some(_) { "" } else { choice_name(opt) }
+        }
         if matches(opt, .Mode) && !opt.choices.is_empty() { mode = choice_name(opt) }
         if matches(opt, .Effort) && !opt.choices.is_empty() { level = choice_name(opt) }
     }

@@ -56,6 +56,8 @@ Return sent the four files to a scratch chat. During a streaming reply I replace
 
 The ring starts with the transcript’s context measurement. During a turn it follows the main agent’s usage updates, keeping the previous window size when only the count arrives. A context-only event skips transcript layout and leaves text selection and undo alone. The read at the end of a turn also covers agents that send no live measurements.
 
+If a saved model is missing from a populated catalog, New Chat shows its name and asks for a replacement. Dismiss returns focus to the message without allowing a silent switch to the default. Keep the missing ID with the draft so a later catalog can restore it.
+
 ## Left
 
 - [ ] (M) Confirm marked text without sending, and keep selection and undo with dead keys and input methods on Mac and Windows.
@@ -66,7 +68,7 @@ The ring starts with the transcript’s context measurement. During a turn it fo
 - [ ] (M) Check the narrow controls with a busy agent and match the Swift card rim, shadow and spacing in both appearances. This waits for client-look.
 - [ ] (M) Switch harnesses and accounts with a live server. Check effort per model, mode, a rejected pick and retry after an account goes away. Keep the confirmed choices in the first chat.
 - [ ] (S) Search across several installed harnesses and parameters by keyboard, pick Default and get back to my text. Check loading, unavailable, no models and a required choice.
-- [ ] (M) Tell me when my model disappears and let me dismiss the notice. Refresh after an account, installation or session change without replacing a choice I just made.
+- [ ] (M) Refresh after an account, installation or session change without replacing a choice I just made. Check a running chat after the server retires its model.
 - [ ] (S) Open Manage Harnesses or the right Sign In page and see newly available models when I return. This waits for client-settings.
 - [ ] (M) See account limits without reopening the chat.
 - [ ] (M) See upload progress and retry a failed file. Send a file without text in a bot pane.

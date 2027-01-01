@@ -28,6 +28,7 @@ pub struct State {
     priv usage: Usage = .Idle(.None)
     priv handoff: Handoff = .Awaiting
     priv picker: Picker = .Initial
+    priv dismissed_model: Option<ModelKey> = .None
     priv recheck: Recheck = .Resting
     priv draft_check: client.models.Check = .Known
     priv models_cwd: Option<str> = .None
@@ -46,6 +47,7 @@ fn Availability.can_change_goal(a: Availability) -> bool { a is .Ready | .Runnin
 fn Availability.is_working(a: Availability) -> bool { a is .Running | .Stopping }
 pub enum Msg {
     Tip(kit.TooltipMsg)
+    DismissModel
     CancelQueueEdit
     Search(SearchMsg)
     Streaming, ReadUsage(core.RequestId)
@@ -82,6 +84,10 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         .Tip(m) => s.tips.on(move m, mut cmds) { move t => .Tip(move t) }
         .Streaming => s.usage = .Streaming(s.usage.current())
         .ReadUsage(id) => s.usage = .Reading(id, s.usage.current())
+        .DismissModel => {
+            s.dismissed_model = s.unavailable()
+            if !s.field.is_none() { cmds.focus(s.field) }
+        }
         .CancelQueueEdit => { s.leave_queue(); cmds.focus(s.field) }
         .CheckSession(id) => s.session = .Checking(id)
         .Located(place) => {

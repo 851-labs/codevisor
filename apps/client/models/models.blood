@@ -32,6 +32,7 @@ pub enum Confirmation { Accepted, Mode(str), Options(Vec<Parameter>) }
     pub harness_id: str
     pub usage: Option<api.SessionUsage> = .None
     pub cwd: Option<str> = .None
+    pub unavailable_config_selections: Option<std.Map<str, str>> = .None
     pub config_selections: Option<std.Map<str, str>> = .None
 }
 @derive(Copy, Eq) pub enum GoalSupport { Unavailable, Supported }

@@ -36,6 +36,7 @@ fn State.submission(s: State, a: Availability) -> Submission {
         if s.files.any({ f => f.stage is .Unreadable(_) | .Failed(_, _) }) { return .FailedFile }
         if !s.files_ready() { return .Uploading }
     }
+    if s.unavailable() is .Some(_) { return .SelectModel }
     if s.picker is .Draft(d) {
         match d.catalog {
             .Failed(_, _) => return .NoHarness
