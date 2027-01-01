@@ -98,7 +98,7 @@ priv fn Draft.fill_defaults(mut d: Draft, root: std.json.Value, switch_machine: 
                 let key = ModelKey { harness: name.clone(), model: model.clone() }
                 if d.efforts.selected.contains(key) { continue }
                 for field in ["effort", "reasoning_effort", "reasoningEffort"] {
-                    if options.get(field) is .Some(.Str { value }) {
+                    if (try options.get(field)) is .Ok(.Str { value }) {
                         let _ = d.efforts.selected.insert(key.clone(), value.clone())
                         break
                     }
