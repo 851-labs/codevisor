@@ -1,5 +1,7 @@
 namespace client.settings.pages
 
+enum TargetMachine { First, Chosen(client.workspaces.MachineId) }
+
 /// The shared definition doesn't include this machine's override. Read each switch once per list revision.
 struct PluginInventory { machine: client.workspaces.MachineId, state: InventoryState }
 enum Effective { Reading(core.RequestId, str), Known(api.MachineMcpState), Unavailable }

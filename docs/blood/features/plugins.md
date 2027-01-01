@@ -53,6 +53,8 @@ While Plugins is open, the client checks for completion every two seconds for th
 
 After sign-in starts from a form, Review and Try Again returns to the public answers with the credentials cleared. An unchanged account that was already signed in cannot confirm a new attempt. The current account list cannot distinguish a credential-only refresh from an unfinished sign-in when all public fields stay the same. A future server response could acknowledge completion by attempt ID.
 
+Before install, Capabilities lists nonempty Tools, Skills, Events and Panes in that order. Each count opens a read-only list from the same catalog entry. Back or Escape returns to the review without installing. Tool effects stay visible where the server supplies them, so you can see what a tool can change.
+
 ## In an answer
 
 A plugin request stays on the turn that asked for it. Connect opens the existing plugin review or account page for that workspace. Swift presents its sheets over the answer. Reusing Settings gives the connection one place to return to after switching chats or leaving the browser. The server reports Connected and notifies the agent. A setup request does not require a question response and survives the end of the turn.
@@ -62,7 +64,7 @@ Reinstalling a plugin can restore a local off switch. Read it before offering ac
 ## Left
 
 - [ ] (M) See catalog icons, open a website from a card and recover from a missing plugin or failed load.
-- [ ] (M) Review the publisher, website, permissions, configuration and expandable tool, skill, event and pane counts before installing.
+- [ ] (M) Review the two icons, publisher, website, permissions and configuration in the Swift install sheet, and inspect skills, events and panes from a live plugin.
 - [ ] (M) Complete a guided connection with required, optional and generated fields, revisit earlier steps and retry a rejected credential.
 - [ ] (M) Recognize a successful renewal of the same account and recover from an expired browser attempt or a different identity.
 - [ ] (S) See saved credential hints and the same compact account fields as on Mac.

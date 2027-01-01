@@ -215,7 +215,8 @@ fn State.update_account(mut s: State, known: pages.Known) {
     let sheet = known.plugins.server_dialog(field, s.form.entered())
     if sheet is .None { sheet = known.plugins.account_dialog(pending, s.form.entered()) }
     let .Some(kind) = sheet else { s.account = .Closed; return }
-    if move s.account is .Sheet(_, dialog, background, form) {
+    if move s.account is .Sheet(old, dialog, background, form) {
+        if (old is .Reading(_)) != (kind is .Reading(_)) { dialog.refocus() }
         s.account = .Sheet(move kind, dialog, move background, move form)
     } else {
         let dialog = kit.DialogState.new()
@@ -234,6 +235,7 @@ fn State.on_account_sheet(mut s: State, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>
         } else { s.account = .Closed }
         return []
     }
+    if kind is .Reading(_) { return [.Page(.Plugin(.Preview(.Summary)))] }
     if kind is .Install { id, .. } {
         if m is .Close(.Confirm) { return [.Page(.Plugin(.Ask(.Install(id.clone(), .Automatic))))] }
         let next = dialog
@@ -242,7 +244,7 @@ fn State.on_account_sheet(mut s: State, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>
     }
     let complete = match kind {
         .Editing { complete, .. } | .Server { complete, .. } => complete
-        .Waiting | .Install { .. } => return []
+        .Waiting | .Reading(_) | .Install { .. } => return []
     }
     if m is .Close(.Confirm) {
         if !complete { return [] }
@@ -263,6 +265,10 @@ fn AccountLayer.draw_sheet(
     let .Sheet(kind, dialog, _, _) = layer else { return }
     let opts = kit.Dialog { title: "Connecting…", w: 460.0, confirm_title: "", cancel_title: "", can_confirm: false }
     opts.header = .Setup
+    if kind is .Reading(name) {
+        opts.title = name.clone()
+        opts.cancel_title = "Back"
+    }
     if kind is .Install { title, detail, action, .. } {
         opts.title = title.clone()
         opts.header = .SetupTile

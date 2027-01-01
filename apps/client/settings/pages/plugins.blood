@@ -10,7 +10,6 @@ pub struct Plugins {
     priv task: PluginTask = .Needed
 }
 pub fn Plugins.new() -> Plugins { Plugins {} }
-enum TargetMachine { First, Chosen(client.workspaces.MachineId) }
 enum PluginScreen {
     Chrome(str, client.workspaces.Chrome)
     Account(AccountDraft)
@@ -19,7 +18,7 @@ enum PluginScreen {
     Tools(str, Vec<api.McpTool>), Accounts(str, Vec<api.PluginAccount>, Hooks)
     Events(Vec<api.PluginEventSubscription>), Add(client.workspaces.ServerDraft)
 }
-enum InstallChoice { Inspect, Choose(api.PluginCatalogSignInOauth), StartingAccount(str) }
+enum InstallChoice { Inspect(Preview), Choose(api.PluginCatalogSignInOauth), StartingAccount(str) }
 enum Resume { Browser, Form(AccountDraft) }
 enum Progress { Waiting(core.RequestId), Pending(core.RequestId), Expired, Mismatch(str, str) }
 enum PluginTask {
@@ -34,7 +33,7 @@ pub enum PluginUpdate {
     Answer(client.workspaces.PluginEvent)
 }
 @derive(Eq) pub enum PluginAction {
-    Menu(str, Vec<(str, str)>)
+    Menu(str, Vec<(str, str)>), Preview(Preview)
     Peer(client.workspaces.MachineId, bool), RepeatPeer(client.workspaces.MachineId, bool)
     ReloadPeer(client.workspaces.MachineId), CopyUrl(str), ReloadHooks, AddName, DropName(u64), Earlier(u64)
     Configure(str, client.workspaces.AccountMode), Answer(str), Write(str, str)
@@ -198,7 +197,7 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
                 p.begin_account(server, mode, spec)
             }
             else { p.task = .Invalid("This plugin doesn’t use separate accounts.") }
-        } else { p.screen = .Entry(entry, .Inspect) }
+        } else { p.screen = .Entry(entry, .Inspect(.Summary)) }
         .Ok(.Options(info)) => if p.screen is .Entry(entry, _) {
             p.screen = .Entry(entry.clone(), .Choose(info.oauth))
         }
@@ -359,6 +358,7 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
             p.screen = .Add(draft)
         }
         .Add => { p.folds = ServerFolds {}; p.screen = .Add(client.workspaces.ServerDraft {}) }
+        .Preview(page) => p.preview(page)
         .Fold(group) => p.folds.toggle(group)
         .Earlier(index) => if p.screen is .Account(d) && d.setup is .Guide(guide, current) && index < current {
             let draft = d.clone()

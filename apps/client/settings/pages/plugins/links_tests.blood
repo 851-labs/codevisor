@@ -28,7 +28,7 @@ test "account setup after install snapshots restored accounts before direct OAut
         capabilities: api.PluginCapabilities { tools: [], events: [], skills: [], panes: [], ingress: [] }
         accounts: .Some(spec)
     }
-    p.screen = .Entry(entry, .Inspect)
+    p.screen = .Entry(entry, .Inspect(.Summary))
     let id = core.RequestId.new(2)
     p.learn(.Started(id, .Install("notes", .Automatic)))
     p.learn(.Answer(client.workspaces.PluginEvent { id, answer: .Ok(.Changed(custom_server())) }))
