@@ -28,7 +28,8 @@ priv fn catalog(folder: str, own: bool) -> Vec<client.device.Sound> needs { std.
     out.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)).then(a.path.cmp(b.path)) }
     out
 }
-priv fn facts(folder: str, number: u64) -> client.device.Facts needs { Audio, std.sys.Fs } {
+priv fn facts(folder: str, number: u64) -> client.device.Facts
+    needs { client.computer.permissions.Privacy, Audio, std.sys.Fs } {
     let sounds = catalog("/System/Library/Sounds", false)
     if sounds.is_empty() {
         sounds.push(client.device.Sound { path: "/System/Library/Sounds/Glass.aiff", name: "Glass" })
@@ -37,9 +38,12 @@ priv fn facts(folder: str, number: u64) -> client.device.Facts needs { Audio, st
     let access: client.device.Access = match Audio.permission(0) {
         1 => .NotAsked, 2 => .Granted, 3 => .Denied, 4 => .NotNeeded, _ => .Unknown
     }
-    client.device.Facts { number, sounds, access: [(.Notifications, access)] }
+    let readings = client.computer.permissions.readings()
+    readings.push((.Notifications, access))
+    client.device.Facts { number, sounds, access: readings }
 }
-priv fn add(folder: str, path: str) -> client.device.Answer needs { Audio, std.sys.Fs } {
+priv fn add(folder: str, path: str) -> client.device.Answer
+    needs { Audio, std.sys.Fs } {
     std.sys.Fs.make_dir_all(folder) catch { _ => return .Failed("Couldn’t open the sounds folder.") }
     let base = stem(path)
     for i in 1..1001 {
@@ -56,7 +60,10 @@ priv fn add(folder: str, path: str) -> client.device.Answer needs { Audio, std.s
     }
     .Failed("Choose a different file name.")
 }
-priv fn perform(folder: str, task: client.device.Task) -> client.device.Answer needs { Audio, std.sys.Fs } {
+priv fn perform(folder: str, task: client.device.Task) -> client.device.Answer
+    needs { client.computer.permissions.Privacy, Audio, std.sys.Fs } {
+    let result = client.computer.permissions.perform(task)
+    if result is .Some(answer) { return answer.clone() }
     match task {
         .AddSound(path) => add(folder, path)
         .RemoveSound(path) => {
@@ -76,7 +83,7 @@ priv fn perform(folder: str, task: client.device.Task) -> client.device.Answer n
     }
 }
 pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.device.Update>>, profile: str)
-    needs { Audio, worker.Wake, std.sys.Fs } {
+    needs { client.computer.permissions.Privacy, Audio, worker.Wake, std.sys.Fs } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
     let folder = "$profile/sounds"

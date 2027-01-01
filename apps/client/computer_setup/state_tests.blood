@@ -1,0 +1,49 @@
+namespace client.computer_setup
+
+fn question(id: str) -> Option<client.chats.Request> {
+    .Some(.Question(client.chats.Questionnaire {
+        id: id.clone(), questions: [client.chats.Question {
+            id: "computer_use_permissions", title: "Allow Computer Use", kind: .Setup(.ComputerUsePermissions)
+            options: [client.chats.AnswerOption { label: "Continue" }]
+        }]
+    }))
+}
+test "only the active request takes the sheet and a stale reply cannot settle its replacement" {
+    let chat = client.workspaces.ChatId { text: "test" }
+    let here = client.computer.Target { machine: client.workspaces.MachineId { text: "local" }, chat: chat.clone() }
+    let s = State.new()
+    let event = client.chats.ChatEvent { chat: chat.clone(), changes: [.Request(question("first"))] }
+    s.receive(mut event)
+    assert event.changes[0] is .Request(.None)
+    assert !s.showing(.Some(here.clone()))
+    s.follow(.Some(here.clone()))
+    assert s.showing(.Some(here.clone()))
+    assert !s.showing(.None)
+    s.prompts[0].stage = .Waiting(core.RequestId.new(5))
+    event.changes = [.Request(question("first"))]
+    s.receive(mut event)
+    assert s.prompts[0].stage is .Waiting(_)
+    event.changes = [.Request(question("second"))]
+    s.receive(mut event)
+    assert !s.answered(client.answers.Event { id: core.RequestId.new(5), result: .Ok(()) })
+    s.follow(.Some(here.clone()))
+    assert s.showing(.Some(here.clone()))
+    event.changes = [.Closed]
+    s.receive(mut event)
+    assert !s.showing(.Some(here.clone()))
+}
+
+test "screen recording alone cannot enable Continue" {
+    let t = client.computer.Target {
+        machine: client.workspaces.MachineId { text: "local" }, chat: client.workspaces.ChatId { text: "one" }
+    }
+    let d = client.device.Device.new()
+    assert !can_continue(t, d)
+    d.on(.Facts(client.device.Facts { access: [(.ScreenRecording, .Granted), (.Accessibility, .Denied)] }))
+    assert !can_continue(t, d)
+    d.on(.Facts(client.device.Facts { access: [(.ScreenRecording, .AfterRestart), (.Accessibility, .Granted)] }))
+    assert can_continue(t, d)
+    assert reply("ticket", .Cancel) is .Dismiss(id) && id == "ticket"
+    assert reply("ticket", .Confirm) is .Answer { entries, .. }
+        && entries.lookup("computer_use_permissions") is .Some(entry) && entry.answers == ["Continue"]
+}

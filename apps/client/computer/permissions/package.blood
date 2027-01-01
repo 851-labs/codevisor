@@ -1,0 +1,15 @@
+/// Adapter: read the local Mac's permission decisions and ask only on an explicit action.
+Package {
+    name: "client.computer.permissions"
+    caps: []
+    deps: [Dep { name: "client.device" }]
+    ffi: Ffi {
+        symbols: ["cv_computer_permission"]
+        linux: Link { c_sources: ["linux/access.c"], c_flags: ["-std=c23"] }
+        macos: Link {
+            c_sources: ["mac/access.m"], c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit", "ApplicationServices", "CoreGraphics"]
+        }
+        windows: Link { c_sources: ["windows/access.c"], c_flags: ["-std=c23"] }
+    }
+}

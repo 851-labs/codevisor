@@ -1,0 +1,39 @@
+namespace client.computer.permissions
+
+pub shareable extern service Privacy {
+    fn access(permission: u64, action: u64) -> u64 = "cv_computer_permission"
+}
+
+fn decode(code: u64) -> client.device.Access {
+    match code {
+        0 => .NotNeeded, 1 => .NotAsked, 2 => .Denied, 3 => .Granted, 4 => .AfterRestart
+        _ => .Unknown
+    }
+}
+pub fn readings() -> Vec<(client.device.Permission, client.device.Access)> needs { Privacy } {
+    [(.Accessibility, decode(Privacy.access(1, 0))), (.ScreenRecording, decode(Privacy.access(2, 0)))]
+}
+pub fn perform(task: client.device.Task) -> Option<client.device.Answer> needs { Privacy } {
+    let code = match task {
+        .Ask(.Accessibility) => Privacy.access(1, 1)
+        .Ask(.ScreenRecording) => Privacy.access(2, 1)
+        .OpenSystemSettings(.Accessibility) => Privacy.access(1, 2)
+        .OpenSystemSettings(.ScreenRecording) => Privacy.access(2, 2)
+        .Restart => Privacy.access(0, 3)
+        .Ask(_) | .OpenSystemSettings(_) | .OpenAtLogin(_) | .RestartInMenuBar(_) | .DeleteAppData
+        | .PlaySound(_) | .AddSound(_) | .RemoveSound(_) | .SendTestNotification => return .None
+    }
+    if task is .Restart && code != 6 { return .Some(.Failed("Quit and reopen Codevisor to finish setup.")) }
+    if code == 0 { return .Some(.Failed("Computer Use permissions require macOS.")) }
+    if code != 6 { return .Some(.Failed("Couldn’t open System Settings.")) }
+    .Some(.Done)
+}
+
+test "the OS decision is distinct from successfully opening a prompt" {
+    assert decode(0) is .NotNeeded
+    assert decode(1) is .NotAsked
+    assert decode(2) is .Denied
+    assert decode(3) is .Granted
+    assert decode(4) is .AfterRestart
+    assert decode(6) is .Unknown
+}

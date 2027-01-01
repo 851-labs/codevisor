@@ -5,7 +5,7 @@ namespace client
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
     Welcome, WelcomeReady, StartupFailure
     Bots, BotEditor, BotMascot, BotProjects, SandboxBot
-    ComputerUse, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
+    ComputerUse, ComputerSetup, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered
     Photos, URLs, Activity, Harness, Machine, Files, Editor, Review
@@ -16,6 +16,7 @@ priv fn Picture.name(p: Picture) -> str {
     match p {
         .Welcome => "welcome", .WelcomeReady => "welcome-ready", .StartupFailure => "startup-failure"
         .ComputerUse => "computer-use"
+        .ComputerSetup => "computer-setup"
         .BotMascot => "bot-mascot"
         .SandboxBot => "sandbox-bot"
         .BotProjects => "bot-projects", .BotEditor => "bot-editor", .Bots => "bots"
@@ -109,6 +110,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" }), .Run("pane.close")
         ]
         .ComputerUse => [window.Msg.open(workspaces.WorkspaceId { text: "check-the-palette" })]
+        .ComputerSetup => [window.Msg.open(workspaces.WorkspaceId { text: "review-the-palette" })]
         .Tools => [window.Msg.open(workspaces.WorkspaceId { text: "cache-prompt-prefixes-between-runs" })]
         .Quote | .Links => [window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" })]
         .Agents | .Chat => [window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" })]
@@ -190,6 +192,7 @@ fn App.next_picture(
         samples.long_snapshot(1)
     } else { samples.snapshot() }
     if picture is .ComputerUse { snapshot.workspaces.push(samples.preview_workspace()) }
+    if picture is .ComputerSetup { samples.add_computer_setup(mut snapshot) }
     if picture is .Archived {
         if snapshot.workspaces.find_index({ w => w.id.text == samples.WITH_TABS }) is .Some(i) {
             snapshot.archived.push(snapshot.workspaces[i].clone())
