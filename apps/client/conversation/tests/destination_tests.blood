@@ -18,3 +18,21 @@ test "a delegated step opens only the child that belongs to this parent" {
     children.items.push(move child)
     assert children.destination("child") is .None
 }
+
+test "the count names one or many agents and shows only a shared harness" {
+    let children = Children {}
+    assert children.harness() is .None
+    let child = Child {
+        machine: client.workspaces.MachineId { text: "local" }, chat: client.workspaces.ChatId { text: "check" }
+        title: "Check colors", attention: .None, harness: "codex"
+    }
+    children.items.push(child.clone())
+    assert children.title() == "1 Agent" && children.harness() == .Some("codex")
+    child.chat.text = "review"
+    children.items.push(move child)
+    assert children.title() == "2 Agents" && children.harness() == .Some("codex")
+    children.items[1].harness = "claude-code"
+    assert children.harness() is .None
+    children.items[1].harness = ""
+    assert children.harness() is .None
+}

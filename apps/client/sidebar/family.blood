@@ -20,18 +20,32 @@ priv fn pinned(groups: client.filing.Groups, w: client.workspaces.Workspace) -> 
     groups.parent(w.id.text) == .Some("section:${client.filing.PINNED}")
 }
 
+@derive(Eq, Hash) priv struct Creator { machine: client.workspaces.MachineId, chat: client.workspaces.ChatId }
+
 fn family(known: client.workspaces.Snapshot, groups: client.filing.Groups, shown: Selection) -> Family {
     let f = Family {}
-    let chats = Map.new<client.workspaces.ChatId, u64>()
-    let archived = Map.new<client.workspaces.ChatId, client.workspaces.MachineId>()
+    let chats = Map.new<Creator, u64>()
+    let hidden = Set.new<Creator>()
+    for bot in known.sessions {
+        let root = client.workspaces.ChatId { text: bot.id.clone() }
+        let _ = hidden.insert(Creator { machine: bot.machine.clone(), chat: root })
+        for agent in bot.agents {
+            let chat = client.workspaces.ChatId { text: agent.session.clone() }
+            let _ = hidden.insert(Creator { machine: bot.machine.clone(), chat })
+        }
+    }
     for w in known.archived {
         for t in w.tabs {
-            if t.content is .Chat { id, .. } { let _ = archived.insert(id.clone(), w.machine.clone()) }
+            if t.content is .Chat { id, .. } {
+                let _ = hidden.insert(Creator { machine: w.machine.clone(), chat: id.clone() })
+            }
         }
     }
     for i in 0..known.workspaces.len() {
         for t in known.workspaces[i].tabs {
-            if t.content is .Chat { id, .. } { let _ = chats.insert(id.clone(), i) }
+            if t.content is .Chat { id, .. } {
+                let _ = chats.insert(Creator { machine: known.workspaces[i].machine.clone(), chat: id.clone() }, i)
+            }
         }
     }
     for i in 0..known.workspaces.len() {
@@ -46,14 +60,17 @@ fn family(known: client.workspaces.Snapshot, groups: client.filing.Groups, shown
         let date = ""
         for t in w.tabs {
             let .Fork { chat, machine } | .Created { chat, machine } = t.parent else { continue }
+            // A child sharing the checkout must not turn its parent's workspace into a quiet child.
+            if w.main_chat is .Some(main) && !(t.content is .Chat { id, .. } && id == main) { continue }
             let quiet = t.parent is .Created { .. }
             if quiet { let _ = f.quiet.insert(w.id.clone()) }
             if link != .Root && t.created >= date { continue }
-            let .Some(parent) = chats.lookup(chat) else {
-                if quiet && archived.lookup(chat) == .Some(machine.clone()) { link = .Hidden; date = t.created.clone() }
+            let key = Creator { machine: machine.clone(), chat: chat.clone() }
+            let .Some(parent) = chats.lookup(key) else {
+                if quiet && hidden.contains(key) { link = .Hidden; date = t.created.clone() }
                 continue
             }
-            if parent == i || known.workspaces[parent].machine != machine { continue }
+            if parent == i { continue }
             if quiet && t.content is .Chat { attention: .Working, .. } { let _ = f.waiting.insert(parent) }
             if !quiet && pinned(groups, w) && !pinned(groups, known.workspaces[parent]) { continue }
             link = if quiet { .Created(parent) } else { .Fork(parent) }
@@ -154,11 +171,33 @@ test "quiet work stays visible without an owner and waits on a known owner only 
     assert family(known, groups, .NewChat).links == [.Hidden]
     assert family(known, groups, .Workspace(child.id.clone())).links == [.Root]
     known.archived.clear()
+    known.sessions = [client.workspaces.BotSession {
+        machine: owner.machine.clone(), id: "owner", attention: .None, preview: ""
+    }]
+    assert family(known, groups, .NewChat).links == [.Hidden]
+    known.sessions.clear()
+    let remote = owner.clone()
+    remote.machine.text = "other"
+    remote.id.text = "remote"
     known.workspaces.push(owner)
+    known.workspaces.push(remote)
+    assert family(known, groups, .NewChat).links == [.Created(1), .Root, .Root]
+    assert (try known.workspaces.pop()) is .Ok(_)
     let f = family(known, groups, .NewChat)
     assert f.waiting.contains(1) && !f.children.contains(1)
     known.workspaces[0].tabs[0].content = .Chat { id: client.workspaces.ChatId { text: "child" }, attention: .Question }
     assert !family(known, groups, .NewChat).waiting.contains(1)
+    let grandchild = child.clone()
+    grandchild.id.text = "c"
+    grandchild.tabs[0].parent = .Created {
+        chat: client.workspaces.ChatId { text: "child" }, machine: child.machine.clone()
+    }
+    grandchild.tabs[0].content = .Chat { id: client.workspaces.ChatId { text: "grandchild" }, attention: .None }
+    let selected = Selection.Workspace(grandchild.id.clone())
+    known.workspaces.push(move grandchild)
+    let shown = family(known, groups, selected)
+    assert shown.children.lookup(1) == .Some([2u64]) && !shown.children.contains(0)
+    assert !family(known, groups, .NewChat).children.contains(1)
 }
 
 
