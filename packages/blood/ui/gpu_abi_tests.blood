@@ -129,7 +129,7 @@ test "a quad and a glyph land as one typed instance each, premultiplied in f16, 
 }
 
 @tag("live") test "C23 embeds the shader sources byte-for-byte with one trailing NUL" {
-    let cc: str = if std.os.target_os() == 0u8 { "clang-23" } else { "clang" }
+    let cc: str = if std.os.target_os() == 0u8 { "clang" } else { "clang" }
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
         let dir = std.sys.Fs.read_text("packages/blood/ui/mac/ui_types.metal.inc")?
         let metal = std.sys.Fs.read_text("packages/blood/ui/mac/shaders.metal.inc")?
@@ -1027,7 +1027,7 @@ test "Color.with_alpha and Color.scale_alpha preserve RGB and clamp factor with 
         std.sys.write_text(path, source)?
         // Matches ui.window_host_tests.host_cc_run / assert_c_syntax_ok (priv to that namespace).
         let os = std.os.target_os()
-        let cmd = std.sys.command(if os == 0 { "clang-23" } else if os == 1 { "xcrun" } else { "clang" })
+        let cmd = std.sys.command(if os == 0 { "clang" } else if os == 1 { "xcrun" } else { "clang" })
         if os == 1 { std.sys.arg(mut cmd, "clang") }
         for a in ["-std=c23", "-Wall", "-Wextra", "-Wshadow", "-Werror", "-Wstrict-prototypes", "-fsyntax-only", "-I.", path] {
             std.sys.arg(mut cmd, a)
@@ -1171,7 +1171,7 @@ int main(void) {
         let path: str = td.join("ui_clips_vclip.c")?
         let bin: str = td.join(if os == 2 { "ui_clips_vclip.exe" } else { "ui_clips_vclip" })?
         std.sys.write_text(path, source)?
-        let cc = if os == 0 { "clang-23" } else if os == 1 { "xcrun" } else { "clang" }
+        let cc = if os == 0 { "clang" } else if os == 1 { "xcrun" } else { "clang" }
         let cmd = std.sys.command(cc)
         if os == 1 { std.sys.arg(mut cmd, "clang") }
         let flags = [

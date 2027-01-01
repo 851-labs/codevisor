@@ -15,8 +15,8 @@ pub fn caret_move_of(key: ui.KeyIn, mods: ui.Mods) -> Option<(CaretMove, bool)> 
     // Command and Option together belong to the app, as in the editor.
     if !mods.shift || mods.cmd && mods.opt { return .None }
     match key {
-        .Home => .Some((.All, true))
-        .End => .Some((.All, false))
+        // On the Mac these two go to the ends of the text, and elsewhere to those of the line without Control.
+        .Home | .End => .Some((if std.os.macos() || mods.cmd { .All } else { .Step(.Line) }, key is .Home))
         .Up | .Down => {
             if mods.ctrl { return .None }
             .Some((if mods.cmd { .All } else if mods.opt { .Paragraph } else { .Line }, key is .Up))

@@ -41,11 +41,11 @@ fn Chord.equivalent_presses(c: Chord) -> [(ui.KeyIn, ui.Mods); 3] {
     [same, (capital, c.mods), (capital, ui.Mods {})]
 }
 
-/// The host maps Ctrl to the primary modifier and Win to the secondary one.
+/// The host maps Ctrl to the primary modifier, and Win, which is Super on Linux, to the secondary one.
 fn mods_label(m: ui.Mods) -> str {
     let out = ""
-    if std.os.target() == .Windows {
-        if m.ctrl { out.push("Win+") }
+    if !std.os.macos() {
+        if m.ctrl { out.push(if std.os.target() == .Windows { "Win+" } else { "Super+" }) }
         if m.cmd { out.push("Ctrl+") }
         if m.opt { out.push("Alt+") }
         if m.shift { out.push("Shift+") }
@@ -58,7 +58,7 @@ fn mods_label(m: ui.Mods) -> str {
     out
 }
 priv fn key_label(key: ui.KeyIn) -> str {
-    if std.os.target() == .Windows {
+    if !std.os.macos() {
         match key {
             .Enter => return "Enter", .Backspace => return "Backspace", .Delete => return "Del"
             .Home => return "Home", .End => return "End", .PageUp => return "PgUp", .PageDown => return "PgDn"

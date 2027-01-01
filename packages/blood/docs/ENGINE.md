@@ -23,6 +23,7 @@ Miso merges each release of Blood, so this usually brings both.
 Besides the paths, which `./b upstream` takes care of. Say here what and why.
 
 - `ui/windows/shell_win.c`, `ui_win.h` and `uia_win.c` are adapted from Blood v0.0.28 for this checkout's host ABI. The renderer contract lives in [RENDERER.md](RENDERER.md). The temporary D3D11 clear exercises the host until the shared implementation is linked.
+- `ui/linux` is ours. Miso's branch `linux-port` showed the way, but its host was one for Wayland and X11 each. Here `host.c` has what all windows share, `text.c` and `icons.c` make the glyphs, and `ui/renderer` draws. Inter and JetBrains Mono stand in for the fonts of the Mac, with its line heights, letter spacing and weight of ink, and `symbols.py` makes the symbols from Lucide.
 - `ui/windows/text_win.c`, `text_win.h` and `dwrite_c.h` come directly from Blood v0.0.28, `pkg/ui/win`. Keep the DirectWrite color layers, the text-only header and `text_test.c` when taking a newer version.
 - `ui/mac/glass_mac.inc` puts `packages/blood/THIRD_PARTY_NOTICES.md` into the program. Miso has that file one folder higher.
 - `dev_tools/film.*` is ours, and `drive.blood` and `tools.blood` know its two requests: `./b drive film`.

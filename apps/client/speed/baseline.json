@@ -1,5 +1,67 @@
 [
   {
+    "date": "2027-01-01",
+    "commit": "4cb4eab26",
+    "chip": "AMD EPYC 7702 64-Core Processor, 128 cores, Linux",
+    "macos": "",
+    "blood": "0.0.28",
+    "load": 0.22,
+    "values": [
+      {
+        "name": "first_frame_ms",
+        "value": 452.609
+      },
+      {
+        "name": "scroll_p50_ms",
+        "value": 0.569
+      },
+      {
+        "name": "scroll_p95_ms",
+        "value": 1.017
+      },
+      {
+        "name": "switch_p50_ms",
+        "value": 1.203
+      },
+      {
+        "name": "switch_p95_ms",
+        "value": 1.961
+      },
+      {
+        "name": "drag_p50_ms",
+        "value": 0.805
+      },
+      {
+        "name": "drag_p95_ms",
+        "value": 1.421
+      },
+      {
+        "name": "type_p50_ms",
+        "value": 1.632
+      },
+      {
+        "name": "type_p95_ms",
+        "value": 1.876
+      },
+      {
+        "name": "idle_frames",
+        "value": 0.0
+      },
+      {
+        "name": "memory_mb",
+        "value": 141.134
+      },
+      {
+        "name": "memory_many_mb",
+        "value": 191.818
+      },
+      {
+        "name": "size_mb",
+        "value": 13.662
+      }
+    ]
+  },
+  {
     "date": "2026-12-31",
     "commit": "aaf8a0c65+",
     "chip": "Apple M4 Max, 14 cores",

@@ -37,10 +37,13 @@ test "a plain text keeps its marks" {
 test "code by itself extends too, and the end of a line that wraps is not the start of the next" {
     let d = desk_of(State.code(std.text.repeat("x", 300), ""))
     d.click_at(1.0, 8.0)
-    d.send_input(.Key { key: .Right, mods: ui.Mods { shift: true, cmd: true } })
+    let to_line_end = if std.os.macos() {
+        ui.Input.Key { key: .Right, mods: ui.Mods { shift: true, cmd: true } }
+    } else { ui.Input.Key { key: .End, mods: ui.Mods { shift: true } } }
+    d.send_input(to_line_end)
     let line = d.page.view.selected_text().len()
     assert line > 20 && line < 300
-    d.send_input(.Key { key: .Right, mods: ui.Mods { shift: true, cmd: true } })
+    d.send_input(to_line_end)
     assert d.page.view.selected_text().len() == line
     d.send_input(.Key { key: .Down, mods: ui.Mods { shift: true } })
     assert d.page.view.selected_text().len() == line * 2

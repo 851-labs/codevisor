@@ -65,6 +65,7 @@ speed)
 pictures)
     shift
     build_app
+    if [ "$(uname -s)" = Linux ]; then export UI_GPU="${UI_GPU:-software}"; fi
     MISO_BACKGROUND=1 exec build/client --pictures "$@"
     ;;
 headers) exec sh "$scripts/headers.sh" ;;

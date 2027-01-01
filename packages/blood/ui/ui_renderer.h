@@ -33,6 +33,8 @@ typedef struct {
     uint32_t quad_count, tri_count, image_count, stroke_count, clip_count, run_count;
     uint64_t text_len, flags;
     uint32_t clear_rgba; // 0xRRGGBBAA, sRGB. Below full alpha the window is see-through where the system can.
+    const IconRun *icons; // For `shape`, which draws them as glyphs. The renderer only looks where they are.
+    uint32_t icon_count;
     float corner_radius; // In points: the corners of a window that draws its own frame. 0 where the system cuts them.
 } UiFrame;
 
@@ -73,6 +75,8 @@ void ui_renderer_destroy(UiRenderer *renderer);
 bool ui_renderer_resize(UiRenderer *renderer, UiExtent extent);
 uint64_t ui_renderer_draw(UiRenderer *renderer, const UiFrame *frame, const UiGlyphSource *glyphs);
 uint64_t ui_renderer_pending(UiRenderer *renderer, uint64_t token);
+// Until the GPU has drawn all it got. For pictures and films, where each step has to be done before the next.
+void ui_renderer_wait(UiRenderer *renderer);
 bool ui_renderer_read(UiRenderer *renderer, uint8_t *bgra, uint64_t capacity);
 bool ui_renderer_upload(UiRenderer *renderer, UiTextureKey key, const uint8_t *pixels,
                         uint32_t width, uint32_t height, uint32_t stride, uint32_t order);

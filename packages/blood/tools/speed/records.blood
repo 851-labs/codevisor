@@ -29,6 +29,10 @@ fn busy_share() -> f64 needs { std.sys.Process } fails { Problem } {
         let load = windows("Start-Sleep 2; ($query).PercentProcessorTime")?
         return (std.num.parse_u64(load) ?? fail Problem { reason: "can't read CPU use" }).to_f64() / 100.0
     }
+    if std.os.target() == .Linux {
+        let two = said("sh", ["-c", "head -n 1 /proc/stat; sleep 2; head -n 1 /proc/stat"])?
+        return busy_between(two) ?? fail Problem { reason: "/proc/stat doesn't say how busy this computer is" }
+    }
     // The first of the two samples is about the time since the Mac started.
     idle_share(said("top", ["-l", "2", "-s", "2", "-n", "0"])?).map({ move idle => 1.0 - idle })
         ?? fail Problem { reason: "top doesn't say how busy this Mac is" }
@@ -47,11 +51,25 @@ priv fn idle_share(top: str) -> Option<f64> {
     }
     found
 }
+/// From two lines like `cpu  9 0 3 80 5 0 0 0 0 0`, which count the time since the start. The fourth and the fifth
+/// number are when a core had nothing to do.
+priv fn busy_between(stat: str) -> Option<f64> {
+    let all: Vec<(f64, f64)> = []
+    for line in stat.lines() {
+        let counts = [std.num.parse_f64(w) ?? 0.0 for w in line.split(" ") if !w.is_empty() && w != "cpu"]
+        if counts.len() < 5 { return .None }
+        let sum = 0.0
+        for c in counts { sum += c }
+        all.push((sum, counts[3] + counts[4]))
+    }
+    if all.len() != 2 || all[1].0 <= all[0].0 { return .None }
+    .Some(1.0 - (all[1].1 - all[0].1) / (all[1].0 - all[0].0))
+}
 /// Where and with what it is measured. Never add a name of the Mac or of a person.
 fn machine(root: str, load: f64) -> Record needs { std.sys.Process, std.sys.Fs } fails { Problem } {
     let workspace = tools.common.read_text("$root/workspace.blood") ?? fail Problem { reason: "no workspace.blood" }
     let changed = said("git", ["-C", root.clone(), "status", "--porcelain", "--untracked-files=no", "--", ".", ":!apps/client/speed"])?
-    let win = std.os.target() == .Windows
+    let (win, linux) = (std.os.target() == .Windows, std.os.target() == .Linux)
     let day = if win { windows("[DateTime]::UtcNow.ToString('yyyy-MM-dd')")? } else {
         said("date", ["-u", "+%Y-%m-%d"])?
     }
@@ -60,6 +78,9 @@ fn machine(root: str, load: f64) -> Record needs { std.sys.Process, std.sys.Fs }
         let cores = windows("[Environment]::ProcessorCount")?
         let version = windows("[Environment]::OSVersion.Version.ToString()")?
         "$cpu, $cores cores, Windows $version"
+    } else if linux {
+        let cpu = said("sh", ["-c", "grep -m 1 'model name' /proc/cpuinfo | cut -d : -f 2"])?
+        "$cpu, ${said("getconf", ["_NPROCESSORS_ONLN"])?} cores, Linux"
     } else {
         "${said("sysctl", ["-n", "machdep.cpu.brand_string"])?}, ${said("sysctl", ["-n", "hw.ncpu"])?} cores"
     }
@@ -67,7 +88,7 @@ fn machine(root: str, load: f64) -> Record needs { std.sys.Process, std.sys.Fs }
         date: day
         commit: "${said("git", ["-C", root.clone(), "rev-parse", "--short=9", "HEAD"])?}${if changed.is_empty() { "" } else { "+" }}"
         chip: processor
-        macos: if win { "" } else { said("sw_vers", ["-productVersion"])? }
+        macos: if win || linux { "" } else { said("sw_vers", ["-productVersion"])? }
         blood: (workspace.split("toolchain: \"").get_cloned(1) ?? "").split("\"")[0].clone()
         load: (load * 100.0).round() / 100.0
     }
@@ -109,6 +130,10 @@ test "the last sample of top counts" {
     let first = "CPU usage: 50.0% user, 25.0% sys, 25.0% idle"
     assert idle_share("Processes: 9\n$first\nCPU usage: 6.0% user, 19.0% sys, 75.0% idle\n") == .Some(0.75)
     assert idle_share("nothing") is .None
+}
+test "how busy the cores were is what changed between two readings" {
+    assert busy_between("cpu  10 0 10 80 0 0\ncpu  25 0 20 150 5 0") == .Some(0.25)
+    assert busy_between("cpu  10 0 10 80 0 0") is .None
 }
 test "a baseline has one record for each kind of computer" {
     let all: Vec<Record> = []

@@ -4,6 +4,7 @@ Package {
     caps: []
     ffi: Ffi {
         symbols: ["appkit_colors", "appkit_fonts"]
+        linux: Link { c_sources: ["absent.c"], c_flags: ["-std=c23"] }
         macos: Link {
             c_sources: ["appkit.m"]
             c_flags: ["-std=c23", "-fobjc-arc"]

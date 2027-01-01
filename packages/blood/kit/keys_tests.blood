@@ -16,7 +16,7 @@ test "keys are saved as text and read back" {
         let keys = kit.Shortcut.parse(text)
         assert keys is .Some(_)
         if keys is .Some(k) {
-            assert k.to_config() == text && k.label() == if std.os.target() == .Windows { win } else { mac }
+            assert k.to_config() == text && k.label() == match std.os.target() { .Windows => win, .Linux => win.replace("Win", "Super"), _ => mac }
         }
     }
     assert kit.Shortcut.parse("cmd+shift+d") == kit.Shortcut.parse("shift+cmd+d")

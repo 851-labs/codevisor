@@ -123,7 +123,7 @@ pub fn shortcut_recorder<Msg: std.Clone>(
                 ("Record Shortcut", empty_color(o.state.is_enabled, p))
             }
         } else if s.was_rejected {
-            (if std.os.target() == .Windows { "Add Ctrl or Win" } else { "Add ⌘ or ⌃" }, p.secondary)
+            (match std.os.target() { .Windows => "Add Ctrl or Win", .Linux => "Add Ctrl or Super", _ => "Add ⌘ or ⌃" }, p.secondary)
         } else if held.is_empty() {
             ("Type Shortcut", p.secondary)
         } else { (held, p.label) }
