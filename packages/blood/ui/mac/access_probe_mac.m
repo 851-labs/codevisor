@@ -63,6 +63,11 @@ static UiA11yNode pressed(UiA11yNode n) {
     return n;
 }
 
+static UiA11yNode at(float y, UiA11yNode n) {
+    n.y = y;
+    return n;
+}
+
 static UiA11yNode tall(UiA11yNode n) {
     n.h = 100.0f;
     return n;
@@ -153,9 +158,15 @@ int main(void) {
             node(24, 22, UI_A11Y_ROLE_LABEL, "3 drafts", "", 0),
             pressed(node(26, 2, UI_A11Y_ROLE_BUTTON, "Pin Fix the map", "", 0)),
             node(30, 0, UI_A11Y_ROLE_LIST, "Messages", "", 0),
-            placed(node(31, 30, UI_A11Y_ROLE_LIST_ITEM, "You", "Why?", UI_A11Y_FLAG_READ_ONLY), 1, 2),
-            placed(node(32, 30, UI_A11Y_ROLE_LIST_ITEM, "Work", "Worked for 9s", UI_A11Y_FLAG_READ_ONLY), 2, 2),
+            placed(node(31, 30, UI_A11Y_ROLE_LIST_ITEM, "You", "Why?", UI_A11Y_FLAG_READ_ONLY), 1, 4),
+            placed(node(32, 30, UI_A11Y_ROLE_LIST_ITEM, "Work", "Worked for 9s", UI_A11Y_FLAG_READ_ONLY), 2, 4),
             pressed(node(33, 32, UI_A11Y_ROLE_BUTTON, "Worked for 9s", "", 0)),
+            placed(node(34, 30, UI_A11Y_ROLE_LIST_ITEM, "Answer", "One. Two.", UI_A11Y_FLAG_READ_ONLY), 3, 4),
+            pressed(at(30.0f, node(35, 34, UI_A11Y_ROLE_BUTTON, "Copy code", "", 0))),
+            at(50.0f, node(36, 34, UI_A11Y_ROLE_LABEL, "Two.", "", 0)),
+            at(10.0f, node(37, 34, UI_A11Y_ROLE_LABEL, "One.", "", 0)),
+            placed(node(38, 30, UI_A11Y_ROLE_LIST_ITEM, "Answer actions", "Answer actions", 0), 4, 4),
+            pressed(node(39, 38, UI_A11Y_ROLE_BUTTON, "Copy answer", "", 0)),
             node(18, 0, UI_A11Y_ROLE_DIALOG, "Preview", "", 0),
             pressed(node(27, 18, UI_A11Y_ROLE_BUTTON, "Open", "", 0)),
             pressed(node(19, 0, UI_A11Y_ROLE_LINK, "Notes", "", 0)),

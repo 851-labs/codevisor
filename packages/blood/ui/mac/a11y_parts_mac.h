@@ -18,6 +18,9 @@ static NSAccessibilityActionName const SCROLL_TO_VISIBLE = @"AXScrollToVisible";
 - (BOOL)isRow;
 - (BOOL)isItemRow;
 - (BOOL)isTextRow;
+- (NSArray<UiA11yElement *> *)readChildren;
+- (UiA11yElement *)textRow;
+- (BOOL)isFirstText;
 - (NSString *)rowWords;
 - (NSString *)placedWords;  // For a row that is chosen while the keyboard is elsewhere.
 - (id)rowElement;

@@ -271,6 +271,7 @@ priv fn paint_message(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, matche
     let a = g.text_drawing(r, matches)
     if r.row.outgoing() { a.p.foreground = g.p.on_accent }
     a.paint(mut v)
+    if r.row.shape is .Reply { a.describe_texts(mut v) }
     if r.row.reply_style is .Proposal { proposal_icon(mut v, g, r) }
     draw_quotes(mut v, g, r)
     if r.row.delivery is .Sending(since) {

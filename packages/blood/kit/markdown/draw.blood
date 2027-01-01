@@ -75,6 +75,39 @@ priv fn draw_scrolling_table<M: std.Clone>(
     v.end(move at)
 }
 
+/// Makes each paragraph, list item, piece of code and row of a table an element, for a screen reader to go through an
+/// answer one by one and to its end, however long it is. Headings come with `draw_controls`.
+pub fn DocPainter.describe_texts<Msg>(a: DocPainter, mut v: ui.View<Msg>) {
+    for i in 0..a.layout.texts.len() {
+        let b: view LaidText = a.layout.texts[i]
+        let block: view Block = a.doc.blocks[b.block]
+        let (top, tall) = (a.y + b.y, b.height())
+        if block.heading > 0 || !a.is_visible(top, tall) { continue }
+        let words = a.doc.piece_text(a.doc.pieces[b.piece])
+        let said = match block.kind {
+            .Table { columns } => {
+                if (b.piece - block.first) % columns.len() > 0 { continue }
+                let cells = [a.doc.piece_text(a.doc.pieces[k]).to_owned() for k in b.piece..b.piece + columns.len()]
+                cells.join(", ")
+            }
+            .Code { .. } => "Code: $words"
+            .Prose { .. } | .ToolOutput | .CodeLine => {
+                // A bullet only marks an item, and a number is a part of it.
+                let numbered = b.piece == block.first && std.text.is_digit(block.marker.chars().next() ?? ' ')
+                if numbered { "${block.marker} $words" } else { words.to_owned() }
+            }
+            .Rule | .Image(_) => continue
+        }
+        if said.is_empty() { continue }
+        let at = kit.open_place_at(mut v, "said$i", a.x + std.num.max(b.x, 0.0), top)
+        let text = v.open_stack("words", ui.Box { w: .Fixed(std.num.min(b.w, a.w)), h: .Fixed(tall) })
+        v.describe_role(.Label)
+        v.describe_name(said)
+        v.end(move text)
+        v.end(move at)
+    }
+}
+
 /// Makes a heading an element of its own, so that VoiceOver can go from one to the next.
 priv fn describe_heading<M>(mut v: ui.View<M>, a: DocPainter, index: u64) {
     let b: view LaidText = a.layout.texts[index]

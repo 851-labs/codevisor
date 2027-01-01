@@ -196,7 +196,11 @@ static NSString *utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
 
 - (void)addExposedTo:(NSMutableArray *)out {
     if (!self.isLeftOut) { [out addObject:self]; return; }
-    if (self.isTextRow && self.rowWords.length > 0) [out addObject:[self part:UI_A11Y_PART_WORDS]];
+    if (self.isTextRow) {
+        if (self.rowWords.length > 0) [out addObject:[self part:UI_A11Y_PART_WORDS]];
+        [out addObjectsFromArray:self.readChildren];
+        return;
+    }
     for (UiA11yElement *child in self.childList) [child addExposedTo:out];
 }
 
@@ -308,7 +312,10 @@ static NSString *utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
     return self.helpText.length > 0 ? [NSString stringWithFormat:@"%@, %@", self.helpText, place] : place;
 }
 
-- (id)accessibilityValue { return self.isItemRow ? nil : self.spokenValue; }
+- (id)accessibilityValue {
+    if (self.isItemRow) return nil;
+    return self.isFirstText ? [NSString stringWithFormat:@"%@: %@", self.textRow.labelText, self.spokenValue] : self.spokenValue;
+}
 - (id)spokenValue {
     return self.ownValue ?: self.placeText;
 }

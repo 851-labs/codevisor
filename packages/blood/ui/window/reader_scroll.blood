@@ -1,0 +1,47 @@
+/// The cursor of a screen reader moves through what is drawn. A list draws the rows in its view, so the next ones have to
+/// come into view before the cursor is at the edge.
+namespace ui.engine
+
+/// How much of a list stays between the cursor and its edge, where the list goes on.
+priv const READER_ROOM: f32 = 0.25
+
+/// The wheel that brings `id` far enough into a list that keeps its own place. A scroll view answers `Input.Voice`.
+fn reader_wheel<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> Option<ui.Input> {
+    let at = w.rect_of(id)?
+    let node = w.slab.v.decl.find(id)?
+    loop (p: u32 = w.slab.v.decl.parent[node.to_u64()]) {
+        if p == ui.NO_NODE { break .None }
+        let i = p.to_u64()
+        match w.slab.v.decl.kind[i] {
+            .Scroll => break .None
+            .List { .. } => {
+                let list = w.slab.shown.presented[i]
+                let dy = reader_step(at.y - list.y, at.h, list.h)
+                if dy == 0.0 { break .None }
+                break .Some(.Wheel { x: list.x + list.w / 2.0, y: list.y + list.h / 2.0, dy, precise: true })
+            }
+            _ => {}
+        }
+        continue(w.slab.v.decl.parent[i])
+    }
+}
+
+/// How far a list has to move for what is `len` high and starts `top` below its edge. Of something that is higher than
+/// the room, the start shows.
+@budget(max_heap_allocs: 0)
+priv fn reader_step(top: f32, len: f32, view: f32) -> f32 {
+    let room = view * READER_ROOM
+    let above = top - room
+    let below = top + len - (view - room)
+    if above < 0.0 { above } else if below > 0.0 { std.f32.min(below, above) } else { 0.0 }
+}
+
+test "a list goes on before the cursor of a screen reader is at its edge" {
+    // In the middle nothing moves.
+    assert reader_step(300.0, 20.0, 800.0) == 0.0
+    // Near the top and above it, and near the bottom and below it.
+    assert reader_step(150.0, 20.0, 800.0) == -50.0 && reader_step(-20.0, 20.0, 800.0) == -220.0
+    assert reader_step(590.0, 20.0, 800.0) == 10.0 && reader_step(900.0, 20.0, 800.0) == 320.0
+    // The start of a long text, and not its end.
+    assert reader_step(300.0, 2000.0, 800.0) == 100.0
+}

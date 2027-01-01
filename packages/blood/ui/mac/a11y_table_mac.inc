@@ -132,14 +132,48 @@
 - (BOOL)isTextRow {
     return self.roleRaw == UI_A11Y_ROLE_LIST_ITEM && self.store.byId[@(self.parentId)].isTextList;
 }
-// Whether the row has something that says the same, such as the button that opens it.
-- (BOOL)isSaidByChild {
-    for (id child in self.exposedChildren) {
-        if (![child isKindOfClass:UiA11yElement.class]) continue;
-        NSString *said = [(UiA11yElement *)child labelText];
-        if ([said isEqualToString:self.valueText] || [said isEqualToString:self.labelText]) return YES;
+// What is in a row to read, from the top down: its texts, and the links and buttons between them. The name of any other
+// row already has its texts.
+- (NSArray<UiA11yElement *> *)readChildren {
+    NSMutableArray<UiA11yElement *> *out = [NSMutableArray array];
+    for (UiA11yElement *child in self.childList) [child addExposedTo:out];
+    NSString *name = self.words;
+    if (!self.hasOwnTexts) [out filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(UiA11yElement *child, NSDictionary *bindings) {
+        (void)bindings;
+        return child.roleRaw != UI_A11Y_ROLE_LABEL || ![name containsString:child.labelText];
+    }]];
+    [out sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(UiA11yElement *a, UiA11yElement *b) {
+        return [@(NSMinY([self.store viewFrameForElement:a])) compare:@(NSMinY([self.store viewFrameForElement:b]))];
+    }];
+    return out;
+}
+- (BOOL)hasOwnTexts { return (self.flagsRaw & UI_A11Y_FLAG_READ_ONLY) != 0u; }
+- (BOOL)isFirstText {
+    UiA11yElement *row = self.roleRaw == UI_A11Y_ROLE_LABEL ? self.textRow : nil;
+    return row.hasOwnTexts && row.readChildren.firstObject == self;
+}
+// The row to read that this is in.
+- (UiA11yElement *)textRow {
+    UiA11yElement *el = self;
+    for (uint32_t depth = 0u; el && depth < A11Y_MAX_PARENT_DEPTH; depth++) {
+        if (el.isTextRow) return el;
+        el = el.parentId != 0uLL ? self.store.byId[@(el.parentId)] : nil;
     }
-    return NO;
+    return nil;
+}
+// The words of a row to read, before what is in it. Its texts say the rest, and the first of them also its name. A button
+// may say all of it, such as the one that opens the row, and a row may only be the name of its buttons.
+- (NSString *)readWords {
+    NSArray<UiA11yElement *> *inside = self.readChildren;
+    if (self.hasOwnTexts && inside.firstObject.roleRaw == UI_A11Y_ROLE_LABEL) return nil;
+    if (inside.count > 0 && [self.labelText isEqualToString:self.valueText]) return nil;
+    for (UiA11yElement *child in inside) {
+        bool text = child.roleRaw == UI_A11Y_ROLE_LABEL || child.roleRaw == UI_A11Y_ROLE_HEADING;
+        if (self.hasOwnTexts && text) return self.labelText;
+        if ([child.labelText isEqualToString:self.valueText] || [child.labelText isEqualToString:self.labelText]) return nil;
+    }
+    bool both = self.hasOwnTexts && self.labelText.length > 0 && self.valueText.length > 0;
+    return both ? [NSString stringWithFormat:@"%@: %@", self.labelText, self.valueText] : self.words;
 }
 - (BOOL)isRow {
     if (!self.hasPlace || (self.roleRaw != UI_A11Y_ROLE_LIST_ITEM && self.roleRaw != UI_A11Y_ROLE_HEADING)) return NO;
@@ -159,7 +193,7 @@
 }
 // VoiceOver counts the rows that it gets. A list with more rows than are drawn says the place by itself.
 - (NSString *)rowWords {
-    if (self.isTextRow) return self.isSaidByChild ? nil : self.words;
+    if (self.isTextRow) return self.readWords;
     bool whole = self.store.byId[@(self.parentId)].rowElements.count == self.setSize;
     return self.words.length == 0 || whole ? self.words : self.placedWords;
 }

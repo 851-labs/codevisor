@@ -68,9 +68,12 @@ priv fn heard(bin: str, define: str) -> str needs { std.sys.Process } fails { st
         let td = std.r#test.TempDir.with_prefix("ui_mac_access_chat")?
         defer std.r#test.TempDir.close_quiet(move td)
         let out = heard(td.join("probe")?, "-DUI_A11Y_TEST")?
-        assert out.contains("30: AXGroup kind=group label=Messages rows=2 holds=31.words,33\n")
-        assert out.contains("31.words: AXStaticText kind=text value=You, Why?\n")
+        assert out.contains("30: AXGroup kind=group label=Messages rows=4 holds=31.words,33,37,35,36,39\n")
+        assert out.contains("31.words: AXStaticText kind=text value=You: Why?\n")
         assert out.contains("33: AXButton kind=button title=Worked for 9s press\n")
+        // The parts of an answer come from the top down, and the first says whose they are.
+        assert out.contains("37: AXStaticText kind=text value=Answer: One.\n")
+        assert out.contains("36: AXStaticText kind=text value=Two.\n")
         // "Pin" is an action of the row, so it isn't said with every row.
         assert out.contains("2.cell: AXCell kind=cell press at={1, 1} holds=2.words\n")
         assert !out.contains("has another parent")
