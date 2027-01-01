@@ -1,0 +1,8 @@
+namespace server.previews
+
+fn windows_page_launch(script: str, path: str, output: str) -> server.processes.Launch {
+    let runtime = server.files.folder_of(server.files.folder_of(script))
+    let node = server.files.join(runtime, "node/node.exe")
+    let args: Vec<str> = ["--max-old-space-size=192", script.clone(), path.clone(), output.clone(), "$EDGE"]
+    server.processes.Launch { program: node, args, timeout_ns: DRAWING_PATIENCE_NS }
+}

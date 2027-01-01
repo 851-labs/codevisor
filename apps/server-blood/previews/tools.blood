@@ -1,7 +1,7 @@
 namespace server.previews
 
 const PAPER: str = "application/pdf"
-priv const DRAWING_PATIENCE_NS: u64 = 30000000000
+const DRAWING_PATIENCE_NS: u64 = 30000000000
 
 pub fn Tools.draw(tools: Tools, subject: Subject, output: str) needs { std.sys.Process, server.files.Access } fails { server.thrown.Thrown } {
     if subject.mime.starts_with("video/") { return tools.draw_with_video_tool(subject.path, output)? }
@@ -28,6 +28,7 @@ priv fn Tools.draw_with_video_tool(tools: Tools, path: str, output: str) needs {
 }
 
 priv fn Tools.draw_with_page_tool(tools: Tools, path: str, output: str) needs { std.sys.Process } fails { server.thrown.Thrown } {
+    if std.os.target() == .Windows && tools.pages.ends_with(".mjs") { return tools.run(windows_page_launch(tools.pages, path, output))? }
     tools.run(server.processes.Launch { program: tools.pages.clone(), args: [path.clone(), output.clone(), "$EDGE"], timeout_ns: DRAWING_PATIENCE_NS })?
 }
 

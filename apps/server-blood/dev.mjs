@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process"
+import { copyFileSync, mkdirSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -36,6 +37,13 @@ async function buildPrograms(options) {
   if (process.platform === "win32") {
     const { copyWindowsRuntime } = await import("./native/windows/library.mjs")
     copyWindowsRuntime(join(output, "bin"))
+    if (programs.includes("codevisor-runner")) {
+      const { stagePageTool } = await import("./release/pages.mjs")
+      const node = join(output, "runtime/node")
+      mkdirSync(node, { recursive: true })
+      copyFileSync(process.execPath, join(node, "node.exe"))
+      stagePageTool(repo, cwd, output)
+    }
   }
   if (process.platform === "win32" && programs.includes("codevisor-server")) {
     const { buildBrowserHost, buildDesktop, compile } =

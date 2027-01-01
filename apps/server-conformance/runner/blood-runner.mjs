@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process"
+import { dirname, join } from "node:path"
 import { Duplex } from "node:stream"
 import { fileURLToPath } from "node:url"
 
@@ -11,18 +12,27 @@ const { framedTransport } = await runnerPart("wire-frames")
 const pathOf = (relative) => fileURLToPath(new URL(relative, import.meta.url))
 const nodeRunner = pathOf("../../../packages/runner/dist/main.js")
 const terminalResources = pathOf("../../../packages/terminal/resources")
-const videoTool = pathOf("../../../packages/files/node_modules/ffmpeg-static/ffmpeg")
+const videoTool =
+  process.env.FFMPEG_BIN ??
+  pathOf(
+    "../../../packages/files/node_modules/ffmpeg-static/ffmpeg" +
+      (process.platform === "win32" ? ".exe" : "")
+  )
 
 const bloodCommand = (dataDir) => {
   const program = process.env.CODEVISOR_BLOOD_RUNNER
   if (program === undefined) throw new Error("Set CODEVISOR_BLOOD_RUNNER to the Blood runner")
 
   const folders = ["--data-dir", dataDir, "--terminal-resources", terminalResources]
-  return [program, ...folders, "--video-tool", videoTool, ...pageToolWords()]
+  return [program, ...folders, "--video-tool", videoTool, ...pageToolWords(program)]
 }
 
-const pageToolWords = () => {
-  const pageTool = process.env.CODEVISOR_PAGE_TOOL
+const pageToolWords = (program) => {
+  const pageTool =
+    process.env.CODEVISOR_PAGE_TOOL ??
+    (process.platform === "win32"
+      ? join(dirname(program), "../runtime/draw-page/draw-page.mjs")
+      : undefined)
   return pageTool === undefined ? [] : ["--page-tool", pageTool]
 }
 
