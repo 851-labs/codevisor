@@ -1,0 +1,14 @@
+namespace client.inspections
+
+@derive(Eq) pub enum Task { Local(str, str), Remote(str, str) }
+@derive(Eq) pub enum Action {
+    Stop(Task)
+    RemoveSubscription(str)
+    RemoveFiles(str, str)
+    Archive(str)
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") pub struct SessionTasks {
+    pub background_tasks: Vec<api.BackgroundTask> = []
+}
+@derive(std.Json) pub struct RemoteTasks { pub items: Vec<api.RemoteExecTask> }
+@derive(std.Json) pub struct Mirrors { pub items: Vec<api.WorkspaceMirrorStatus> }

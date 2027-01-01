@@ -1,0 +1,10 @@
+namespace client.inspections.live
+
+test "remote and main task ids are encoded as opaque path segments" {
+    let local = change(.Stop(.Local("first", "a/b")))
+    let remote = change(.Stop(.Remote("second", "c/d")))
+    assert local.method is .Post && local.path == "/v1/sessions/first/tasks/a%2Fb/stop"
+    assert remote.method is .Post && remote.path == "/v1/workspaces/second/exec-tasks/c%2Fd/stop"
+    let files = change(.RemoveFiles("space", "a/b"))
+    assert files.method is .Delete && files.path == "/v1/workspaces/space/mirrors/a%2Fb"
+}

@@ -69,13 +69,15 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
     if s.section is .Harness { s.draw_harness(online, w, p, mut v) }
     else {
         let card: Card = if s.section is .Info { .Details } else { .Stats }
-        if !s.heading(card, w, p, mut v) { return }
-        let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(kit.SPACE_M, kit.SPACE_XS) }
-        let inner = w - kit.SPACE_M * 2.0
-        kit.group(mut v, "data", "", "", b, p) { mut v =>
-            if s.section is .Info { facts(mut v, "Details", s.readings.info(of, online), inner, p) }
-            else { s.readings.draw_stats(of, online, inner, p, mut v) }
+        if s.heading(card, w, p, mut v) {
+            let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(kit.SPACE_M, kit.SPACE_XS) }
+            let inner = w - kit.SPACE_M * 2.0
+            kit.group(mut v, "data", "", "", b, p) { mut v =>
+                if s.section is .Info { facts(mut v, "Details", s.readings.info(of, online), inner, p) }
+                else { s.readings.draw_stats(of, online, inner, p, mut v) }
+            }
         }
+        if s.section is .Info { s.draw_activity(of.workspace, online, w, p, mut v) }
     }
     let busy = if s.section is .Info { s.readings.git.busy() || s.readings.size.busy() }
         else if s.section is .Harness { s.readings.limits.busy() || s.readings.context.busy() }

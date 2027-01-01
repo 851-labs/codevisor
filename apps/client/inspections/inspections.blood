@@ -4,9 +4,18 @@ pub service Inspections {
     fn ask(machine: client.workspaces.MachineId, request: Request) -> core.RequestId
     fn take_events() -> Vec<Event>
 }
-pub enum Request { Git(str), Size(str), Stats, Limits(str), Context(str) }
+pub enum Request { Git(str), Size(str), Stats, Limits(str), Context(str)
+    Local(str), Remote(str), Mirrors(str), Subscriptions(str), Children(str), Output(Task), Change(Action)
+}
 pub struct Event { pub id: core.RequestId, pub answer: Answer }
 pub enum Answer {
+    Local(Result<SessionTasks, api.Failure>)
+    Remote(Result<RemoteTasks, api.Failure>)
+    Mirrors(Result<Mirrors, api.Failure>)
+    Subscriptions(Result<api.PluginEventSubscriptionsResponse, api.Failure>)
+    Children(Result<api.AgentList, api.Failure>)
+    Output(Result<api.BackgroundTaskOutput, api.Failure>)
+    Changed(Result<(), api.Failure>)
     Limits(Result<api.HarnessUsageLimits, api.Failure>)
     Context(Result<Option<api.SessionContext>, api.Failure>)
     Git(Result<api.WorkspaceGit, api.Failure>)

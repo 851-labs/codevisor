@@ -41,6 +41,7 @@ fn Reading.finish<T: std.Storable>(mut r: Reading<T>, id: core.RequestId, move r
     }
 }
 struct Readings {
+    activity: Activity = Activity {}
     limits: Reading<api.HarnessUsageLimits> = .Needed
     context: Reading<Option<api.SessionContext>> = .Needed
     git: Reading<api.WorkspaceGit> = .Needed
@@ -48,6 +49,7 @@ struct Readings {
     stats: Reading<api.MachineStats> = .Needed
 }
 fn Readings.refresh(mut r: Readings) {
+    r.activity.refresh()
     r.limits.refresh()
     r.context.refresh()
     r.git.refresh()
@@ -56,6 +58,13 @@ fn Readings.refresh(mut r: Readings) {
 }
 fn Readings.receive(mut r: Readings, move event: client.inspections.Event) {
     match move event.answer {
+        .Local(result) => r.activity.local.finish(event.id, move result)
+        .Remote(result) => r.activity.remote.finish(event.id, move result)
+        .Children(result) => r.activity.children.finish(event.id, move result)
+        .Subscriptions(result) => r.activity.subscriptions.finish(event.id, move result)
+        .Mirrors(result) => r.activity.mirrors.finish(event.id, move result)
+        .Changed(result) => r.activity.changed(event.id, move result)
+        .Output(result) => r.activity.detail.finish(event.id, move result)
         .Limits(result) => r.limits.finish(event.id, move result)
         .Context(result) => r.context.finish(event.id, move result)
         .Git(result) => r.git.finish(event.id, move result)
@@ -83,6 +92,7 @@ pub fn State.measure(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
         }
     }
     if s.section is .Info {
+        r.activity.ask(space, mut out)
         if r.git is .Needed | .Due(_) {
             let id = client.inspections.Inspections.ask(space.machine, .Git(space.id.text.clone()))
             out.push(.Started(.Git, id))

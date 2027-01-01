@@ -1,0 +1,144 @@
+namespace client.inspector
+
+enum Operation {
+    Idle
+    Confirm(client.inspections.Action)
+    Requested(client.inspections.Action)
+    Sending(core.RequestId, client.inspections.Action)
+    Rejected(client.inspections.Action, str)
+}
+enum Detail { Closed, Output(client.inspections.Task, Reading<api.BackgroundTaskOutput>) }
+struct Activity {
+    local: Reading<client.inspections.SessionTasks> = .Needed
+    remote: Reading<client.inspections.RemoteTasks> = .Needed
+    subscriptions: Reading<api.PluginEventSubscriptionsResponse> = .Needed
+    mirrors: Reading<client.inspections.Mirrors> = .Needed
+    children: Reading<api.AgentList> = .Needed
+    operation: Operation = .Idle
+    detail: Detail = .Closed
+}
+@derive(Copy) pub enum Work { Local, Remote, Subscriptions, Mirrors, Children, Output, Change }
+pub enum Intent {
+    Started(Work, core.RequestId)
+    Inspect(client.inspections.Task)
+    Close
+    Propose(client.inspections.Action)
+    Accept
+    Cancel
+    Copy(str)
+    Visit(client.workspaces.MachineId, client.workspaces.ChatId)
+    Follow(core.RequestId)
+}
+fn Activity.refresh(mut a: Activity) {
+    a.local.refresh()
+    a.remote.refresh()
+    a.subscriptions.refresh()
+    a.mirrors.refresh()
+    a.children.refresh()
+    a.detail.refresh()
+}
+fn Activity.start(mut a: Activity, work: Work, id: core.RequestId) {
+    match work {
+        .Local => a.local.begin(id)
+        .Remote => a.remote.begin(id)
+        .Subscriptions => a.subscriptions.begin(id)
+        .Mirrors => a.mirrors.begin(id)
+        .Children => a.children.begin(id)
+        .Output => a.detail.start(id)
+        .Change => if a.operation is .Requested(op) { a.operation = .Sending(id, op.clone()) }
+    }
+}
+fn Activity.changed(mut a: Activity, id: core.RequestId, move result: Result<(), api.Failure>) {
+    if a.operation is .Sending(current, op) && id == current {
+        match move result {
+            .Ok(_) => {
+                if op is .Stop(_) { a.detail = .Closed }
+                a.operation = .Idle
+                a.refresh()
+            }
+            .Err(why) => a.operation = .Rejected(op.clone(), why.message())
+        }
+    }
+}
+fn Activity.on(mut a: Activity, move m: Intent, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    match move m {
+        .Visit(host, chat) => return .Some(.Visit(move host, move chat))
+        .Copy(text) => cmds.copy_text(move text)
+        .Started(work, id) => a.start(work, id)
+        .Inspect(task) => a.detail = .Output(move task, .Needed)
+        .Close => a.detail = .Closed
+        .Follow(id) => if a.detail is .Output(_, data) && data is .Ready(old, _) && old == id {
+            a.detail.refresh()
+        }
+        .Propose(action) => if a.operation is .Idle {
+            a.operation = if action is .Stop(_) { .Requested(move action) } else { .Confirm(move action) }
+        }
+        .Accept => if a.operation is .Confirm(action) | .Rejected(action, _) {
+            a.operation = .Requested(action.clone())
+        }
+        .Cancel => if a.operation is .Confirm(_) | .Rejected(_, _) { a.operation = .Idle }
+    }
+    .None
+}
+priv fn Reading.needs_read<T>(r: Reading<T>) -> bool { r is .Needed | .Due(_) }
+priv fn request(
+    mut out: Vec<Msg>, machine: client.workspaces.MachineId, kind: Work, move what: client.inspections.Request
+) needs { client.inspections.Inspections } {
+    let id = client.inspections.Inspections.ask(machine, what)
+    out.push(.Work(.Started(kind, id)))
+}
+fn Activity.ask(a: Activity, space: client.workspaces.Workspace, mut out: Vec<Msg>)
+    needs { client.inspections.Inspections } {
+    if a.operation is .Requested(action) { request(mut out, space.machine, .Change, .Change(action.clone())) }
+    if a.detail is .Output(task, data) && data.needs_read() {
+        request(mut out, space.machine, .Output, .Output(task.clone()))
+    }
+    if space.main_chat is .Some(chat) {
+        if a.local.needs_read() { request(mut out, space.machine, .Local, .Local(chat.text.clone())) }
+        if a.subscriptions.needs_read() {
+            request(mut out, space.machine, .Subscriptions, .Subscriptions(chat.text.clone()))
+        }
+        if a.children.needs_read() { request(mut out, space.machine, .Children, .Children(chat.text.clone())) }
+    }
+    if a.remote.needs_read() { request(mut out, space.machine, .Remote, .Remote(space.id.text.clone())) }
+    if a.mirrors.needs_read() { request(mut out, space.machine, .Mirrors, .Mirrors(space.id.text.clone())) }
+}
+pub fn State.observe(mut s: State, space: client.workspaces.Workspace, u: client.workspaces.MachineUpdate) {
+    if u is .Workspaces { machine, .. } && machine == space.machine {
+        s.readings.git.refresh()
+        s.readings.size.refresh()
+        s.readings.activity.children.refresh()
+    }
+    if u is .Event { machine, event } && machine == space.machine {
+        if event.kind is .PluginSubscriptionsUpdated { s.readings.activity.subscriptions.refresh() }
+        if event.kind is .SessionUpdated {
+            if s.focus is .Chat(chat) && chat.text == event.subject_id {
+                s.readings.limits.refresh()
+                s.readings.context.refresh()
+            }
+            if space.main_chat is .Some(chat) && chat.text == event.subject_id {
+                s.readings.activity.local.refresh()
+                s.readings.activity.remote.refresh()
+            }
+        }
+    }
+}
+fn Operation.pending(op: Operation, action: client.inspections.Action) -> bool {
+    if op is .Requested(target) | .Sending(_, target) { return target == action }
+    false
+}
+fn Detail.refresh(mut d: Detail) {
+    let .Output(task, data) = std.mem.replace(mut d, .Closed) else { return }
+    data.refresh()
+    d = .Output(move task, move data)
+}
+fn Detail.start(mut d: Detail, id: core.RequestId) {
+    let .Output(task, data) = std.mem.replace(mut d, .Closed) else { return }
+    data.begin(id)
+    d = .Output(move task, move data)
+}
+fn Detail.finish(mut d: Detail, id: core.RequestId, move result: Result<api.BackgroundTaskOutput, api.Failure>) {
+    let .Output(task, data) = std.mem.replace(mut d, .Closed) else { return }
+    data.finish(id, move result)
+    d = .Output(move task, move data)
+}
