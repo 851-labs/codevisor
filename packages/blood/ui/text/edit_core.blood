@@ -49,11 +49,18 @@ pub fn edit_key_on(key: ui.KeyIn, mods: ui.Mods, mac: bool) -> ui.EditKey {
         if ch == 'z' { return if mods.shift { .Redo } else { .Undo } }
         if ch == 'y' && !mac { return .Redo }
     }
+    // Without looks, as people know it from other apps. Here text never has any.
+    if !mac && mods.cmd && mods.shift && !mods.opt && !mods.ctrl && ch == 'v' { return .Paste }
     if mac && mods.ctrl && !mods.cmd && !mods.opt {
         if ch == 'a' || ch == 'e' { return .Move { unit: .Line, right: ch == 'e', extend: mods.shift } }
         if ch == 'b' || ch == 'f' { return .Move { unit: .Grapheme, right: ch == 'f', extend: mods.shift } }
         if ch == 'd' || ch == 'h' { return .Delete { unit: .Grapheme, right: ch == 'd' } }
         if ch == 'k' || ch == 'u' { return .Delete { unit: .Line, right: ch == 'k' } }
+    }
+    if !mac && !mods.ctrl && !mods.opt {
+        // The clipboard keys of the first PCs, which its desktops still know.
+        if key is .Insert && mods.cmd != mods.shift { return if mods.shift { .Paste } else { .Copy } }
+        if key is .Delete && mods.shift && !mods.cmd { return .Cut }
     }
     // Control on macOS (outside the Emacs chords above) and Super/Win elsewhere never edit text.
     if mods.ctrl { return .Pass }

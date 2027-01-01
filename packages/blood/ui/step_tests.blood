@@ -357,10 +357,14 @@ test "disabled, ancestor-disabled, alpha == 0, and clipped buttons are unclickab
     w.input_with(mut app, ui.Input.Key { key: ui.KeyIn.Tab, mods: ui.Mods { shift: true } }, focus_app_draw, focus_app_on)
     assert w.eph.focus == id_c
 
-    // Unbound Cmd+Enter and Cmd+Tab do not trigger plain Enter/Tab defaults.
+    // Unbound Cmd+Enter and Option-Tab do not trigger plain Enter/Tab defaults. Control-Tab does, also out of an editor.
     w.input_with(mut app, ui.Input.Key { key: ui.KeyIn.Enter, mods: ui.Mods { cmd: true } }, focus_app_draw, focus_app_on)
-    w.input_with(mut app, ui.Input.Key { key: ui.KeyIn.Tab, mods: ui.Mods { cmd: true } }, focus_app_draw, focus_app_on)
+    w.input_with(mut app, ui.Input.Key { key: ui.KeyIn.Tab, mods: ui.Mods { opt: true } }, focus_app_draw, focus_app_on)
     assert app.fired == 0u64 && w.eph.focus == id_c
+    w.input_with(mut app, ui.Input.Key { key: ui.KeyIn.Tab, mods: ui.control_key() }, focus_app_draw, focus_app_on)
+    assert w.eph.focus == id_a
+    w.input_with(mut app, ui.Input.Key { key: ui.KeyIn.Tab, mods: ui.Mods { shift: true, ..ui.control_key() } }, focus_app_draw, focus_app_on)
+    assert w.eph.focus == id_c
 
     // Plain Enter activates focused visible enabled button "c".
     w.input_with(mut app, ui.Input.Key { key: ui.KeyIn.Enter }, focus_app_draw, focus_app_on)

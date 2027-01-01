@@ -247,10 +247,10 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
                 .Press(b) => .Some(b), .Release(_) => .None, .Move(_) | .WheelUp | .WheelDown => s.reported_button
             }
             s.reported_cell = .Some((col, row))
-            return sent(s.screen.mouse(kind, col, row, mods_of(mods)))
+            return sent(s.screen.mouse(kind, col, row, program_mods(mods)))
         }
         .Wheel { by, col, row, mods } => return s.on_wheel(by, col, row, mods)
-        .Key(key, mods) => if key_of(key) is .Some(k) { return s.send_input(s.screen.key(k, mods_of(mods))) }
+        .Key(key, mods) => if key_of(key) is .Some(k) { return s.send_input(s.screen.key(k, program_mods(mods))) }
         .Text(text) => {
             s.composing_text = ""
             return s.send_input(text)
@@ -323,36 +323,11 @@ priv fn State.on_wheel(mut s: State, by: f32, col: u64, row: u64, mods: ui.Mods)
     let down = s.wheel_remainder > 0.0
     s.wheel_remainder -= n.to_f32() * TEXT_STYLE.line_height() * if down { 1.0 } else { -1.0 }
     let one = if s.screen.modes().mouse != .None {
-        s.screen.mouse(if down { .WheelDown } else { .WheelUp }, col, row, mods_of(mods))
+        s.screen.mouse(if down { .WheelDown } else { .WheelUp }, col, row, program_mods(mods))
     } else {
         s.screen.key(if down { .Down } else { .Up }, terminal.KeyMods {})
     }
     sent(one.repeat(n))
-}
-
-priv fn mods_of(m: ui.Mods) -> terminal.KeyMods { terminal.KeyMods { shift: m.shift, alt: m.opt, ctrl: m.ctrl } }
-fn key_of(key: ui.KeyIn) -> Option<terminal.Key> {
-    let k: terminal.Key = match key {
-        .Up => .Up
-        .Down => .Down
-        .Left => .Left
-        .Right => .Right
-        .Home => .Home
-        .End => .End
-        .PageUp => .PageUp
-        .PageDown => .PageDown
-        .Insert => .Insert
-        .Delete => .Delete
-        .Backspace => .Backspace
-        .Tab => .Tab
-        .Enter => .Enter
-        .Escape => .Escape
-        .Space => .Space
-        .F { n } => .F(n)
-        .Char { ch } => .Letter(ch)
-        .Hotkey { .. } | .Command { .. } => return .None
-    }
-    .Some(k)
 }
 
 priv fn State.menu(s: State, spot: PointerCell) -> ui.Menu<Msg> {

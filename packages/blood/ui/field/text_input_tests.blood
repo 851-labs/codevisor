@@ -26,3 +26,34 @@ test "letters that are commands are said beside what else holds" {
     assert told(Page { locked: false, commands: true }) == ui.IME_ON | ui.IME_CAN_UNDO | ui.IME_COMMANDS
     assert told(Page { locked: true, commands: true }) == ui.IME_ON | ui.IME_READ_ONLY | ui.IME_COMMANDS
 }
+
+@derive(Eq, Show) priv enum Heard { Nothing, Key, Pasted(str) }
+priv struct Terminal { heard: Heard = .Nothing }
+priv fn draw_terminal(_s: Terminal, mut v: ui.View<Heard>) {
+    v.col("root", ui.Box { w: .Fixed(300.0), h: .Fixed(200.0) }) { mut v => () }
+    v.on_input { move e => match move e.kind {
+        .Key { .. } => .Send(.Key), .Paste { text } => .Send(.Pasted(text.clone())), _ => .Pass
+    } }
+    v.text_input(ui.Rect.zero(), 0u32, 0u32, std.bytes.of_str("").view_of(), 0u32)
+    v.text_terminal()
+}
+priv fn heard(mods: ui.Mods) -> Heard {
+    let scene = ui.Scene.open<Heard>(64u64, 300.0, 200.0)
+    let shell = ui.FakeShell {}
+    let s = Terminal {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw_terminal)
+    for event in [ui.Input.Focus { id: ui.key("root") }, .Key { key: .Char { ch: 'v' }, mods }] {
+        scene.clipboard = "ls"
+        scene.input_with(mut s, event, draw_terminal) { mut s, move m, move cmds => s.heard = move m; cmds }
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw_terminal)
+    }
+    s.heard
+}
+test "a terminal gets each key that is not for its clipboard" {
+    let (plain, shifted) = (ui.Mods { cmd: true }, ui.Mods { cmd: true, shift: true })
+    match ui.key_style() {
+        .Mac => assert heard(plain) == .Pasted("ls") && heard(shifted) == .Key
+        .Linux => assert heard(plain) == .Key && heard(shifted) == .Pasted("ls")
+        .Windows => assert heard(plain) == .Pasted("ls") && heard(shifted) == .Pasted("ls")
+    }
+}

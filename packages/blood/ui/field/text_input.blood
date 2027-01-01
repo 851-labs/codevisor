@@ -2,6 +2,9 @@
 /// input method can put its candidates there, and what is selected, so Copy and Cut can take it.
 namespace ui.engine
 
+/// Whether the clipboard has the usual keys in an editor, or those of `ui.terminal_clipboard_key`.
+@derive(Copy, Eq) enum TextInputKind { Editor, Terminal }
+
 @derive(Copy) pub struct TextInputAt {
     node: u32
     at: ui.Rect
@@ -15,6 +18,7 @@ namespace ui.engine
     active: u32 = ui.IME_ON
     /// `View.text_copies` was called.
     copies: bool = false
+    kind: TextInputKind = .Editor
 }
 
 /// A letter on screen: its place in the text in UTF-16 units, and where its left edge and its line
@@ -83,29 +87,28 @@ fn place_text_input(decl: Decl, mut shown: Shown, eph: Ephemera) {
     }
 }
 
-/// The plain Command chord of a clipboard action: `c`, `x` or `v`, or zero.
+/// What a key does with the clipboard for what has the keyboard: copies, cuts or pastes, or `.Pass`.
 @budget(max_heap_allocs: 0)
-fn clip_chord(key: ui.KeyIn, mods: ui.Mods) -> u32 {
-    if !mods.cmd || mods.opt || mods.ctrl || mods.shift { return 0 }
-    let ui.KeyIn.Char { ch } = key else { return 0 }
-    let low = if ch >= 'A' && ch <= 'Z' { ch - 'A' + 'a' } else { ch }
-    if low == 'c' || low == 'x' || low == 'v' { low } else { 0 }
+fn clipboard_key<Msg>(w: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mods) -> ui.EditKey {
+    let in_terminal = focused_text_input(w) is .Some(t) && t.kind is .Terminal
+    let edit = if in_terminal { ui.terminal_clipboard_key(key, mods, ui.key_style()) } else { ui.edit_key(key, mods) }
+    if edit is .Copy | .Cut | .Paste { edit } else { .Pass }
 }
 
 /// Runs the clipboard half of a chord for an editor that declared `View.text_input`. Paste
 /// arrives as its text. A Copy or Cut the system refused never reaches the editor, so Cut cannot
 /// lose text.
 fn text_input_key<Msg>(mut w: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mods, repeat: bool) -> Option<ui.InputKind> {
-    let chord = clip_chord(key, mods)
-    if chord == 0 || focused_text_input(w) is .None { return .Some(.Key { key, repeat }) }
+    let edit = clipboard_key(w, key, mods)
+    if edit is .Pass || focused_text_input(w) is .None { return .Some(.Key { key, repeat }) }
     let gate = w.host_clip
     w.host_clip = .Local
-    if chord == 'v' {
+    if edit is .Paste {
         if w.clipboard.len > 0 { return .Some(.Paste { text: w.clipboard.clone() }) }
         let items = std.mem.replace(mut w.drops.pasted, [])
         return if gate is .Local { .None } else { .Some(.PasteItems { items: move items }) }
     }
-    if gate is .Rejected || chord == 'x' && text_input_locked(w) { return .None }
+    if gate is .Rejected || edit is .Cut && text_input_locked(w) { return .None }
     if text_input_copies(w) { return .Some(.Key { key, repeat }) }
     if gate is .Wrote { return .Some(.Key { key, repeat }) }
     let .Some(text) = text_input_selection(w) else { return .None }
@@ -164,6 +167,14 @@ pub fn View.text_copies<Msg>(mut v: ui.View<Msg>) {
     let n = v.decl.inputs.len()
     if n == 0 || v.decl.inputs[n - 1].node != v.last_closed { return }
     v.decl.inputs[n - 1].copies = true
+}
+
+/// The editor just given to `View.text_input` is a terminal. On a PC the program in it gets Control with a letter, so the
+/// clipboard has the keys of `ui.terminal_clipboard_key`.
+pub fn View.text_terminal<Msg>(mut v: ui.View<Msg>) {
+    let n = v.decl.inputs.len()
+    if n == 0 || v.decl.inputs[n - 1].node != v.last_closed { return }
+    v.decl.inputs[n - 1].kind = .Terminal
 }
 
 /// Adds a letter that is in sight to the editor just given to `View.text_input`, in the order of

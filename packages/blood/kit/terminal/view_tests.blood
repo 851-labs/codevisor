@@ -65,6 +65,9 @@ test "one that others show too has the size that its owner says, and shows the e
     assert !d.page.term.is_size_mismatched() && d.page.size == (0, 0)
 }
 
+/// A PC has Shift there too, since the program gets Control.
+priv fn clipboard_mods() -> ui.Mods { ui.Mods { cmd: true, shift: !(ui.key_style() is .Mac) } }
+
 test "typing goes to the program" {
     let d = room_with(b"$ ")
     d.click_at(50.0, 50.0)
@@ -73,7 +76,7 @@ test "typing goes to the program" {
     d.key(.Enter)
     d.key(.Tab)
     d.key(.Up)
-    d.key(.Char { ch: 'c' }, ui.Mods { ctrl: true })
+    d.key(.Char { ch: 'c' }, ui.control_key())
     d.key(.Left, ui.Mods { opt: true })
     assert heard(mut d) == "ls \r\t\u{1b}[A\u{3}\u{1b}[1;3D"
     write(mut d, b"\x1b[?1h")
@@ -85,7 +88,7 @@ test "a paste arrives as one" {
     let d = room_with(b"\x1b[?2004h")
     d.click_at(50.0, 50.0)
     d.scene.clipboard = "a\nb"
-    d.key(.Char { ch: 'v' }, ui.Mods { cmd: true })
+    d.key(.Char { ch: 'v' }, clipboard_mods())
     assert heard(mut d) == "\u{1b}[200~a\rb\u{1b}[201~"
 }
 
@@ -102,7 +105,7 @@ test "a drag selects and copies, and typing lets go of it" {
     d.send_input(.Move { x: x1, y: y1 })
     d.send_input(.Up { x: x1, y: y1 })
     assert d.page.term.selected_text() == "two\nthr"
-    d.key(.Char { ch: 'c' }, ui.Mods { cmd: true })
+    d.key(.Char { ch: 'c' }, clipboard_mods())
     assert d.scene.clipboard == "two\nthr" && heard(mut d).is_empty()
     d.type_text("x")
     assert d.page.term.selected_text().is_empty()

@@ -75,6 +75,7 @@ pub struct AreaLook {
     pub read_only: bool = false
     /// Command-Return submits, and Return alone breaks the line.
     pub sends_with_command: bool = false
+    pub keys: ui.KeyStyle = ui.key_style()
 }
 
 pub enum AreaAct {
@@ -622,7 +623,7 @@ priv fn area_key(key: ui.KeyIn, m: ui.Mods) -> AreaKey {
     }
 }
 
-/// Extending to an edge keeps everything already selected, whichever end the caret was on.
+/// Extending to an edge keeps everything already selected on a Mac, whichever end the caret was on.
 priv fn to_edge(go: AreaGo) -> bool {
     go is .LineStart || go is .LineEnd || go is .ParaStart || go is .ParaEnd || go is .Top || go is .Bottom
 }
@@ -676,24 +677,27 @@ priv fn area_command(b: [u8], sel: AreaSel, flow: TextFlow, does: ui.TextCommand
     .Caret { anchor: start, head: end, up: false }
 }
 
-priv fn area_answer_key(a: TextArea, sel: AreaSel, flow: TextFlow, view_h: f32, scroll: f32, most: f32, key: ui.KeyIn, m: ui.Mods, with_command: bool) -> ui.Reply<AreaMsg> {
+priv fn area_answer_key(a: TextArea, sel: AreaSel, flow: TextFlow, view_h: f32, scroll: f32, most: f32, key: ui.KeyIn, m: ui.Mods, look: AreaLook) -> ui.Reply<AreaMsg> {
     let b: [u8] = a.text
+    let with_command = look.sends_with_command
     let lo = std.num.min<u64>(sel.anchor, sel.head)
     let hi = std.num.max<u64>(sel.anchor, sel.head)
     // The input method owns the keyboard until its text is finished.
     if a.composing() { return .Take }
     if key is .Command { does } { return say(scroll, area_command(b, sel, flow, does)) }
+    let (key, m) = if look.keys is .Mac { (key, m) } else { ui.keys_of_mac(key, m) ?? return .Pass }
     match area_key(key, m) {
         .Go { go } => {
-            // Without Shift a selection first collapses to the side being moved to.
+            // Without Shift a selection first collapses to the side being moved to. On a PC only the arrows do that, and
+            // other keys go on from the caret.
             let back = go is .Left || go is .WordLeft || go is .LineStart || go is .ParaStart || go is .ParaBack || go is .Up || go is .PageUp
             if !m.shift && lo != hi && (go is .Left || go is .Right) {
                 let at = if back != runs_left(flow, FlowSpot { at: sel.head, up: sel.up }) { lo } else { hi }
                 return say(scroll, .Caret { anchor: at, head: at, up: false })
             }
-            let from = if m.shift || lo == hi { FlowSpot { at: sel.head, up: sel.up } }
+            let from = if m.shift || lo == hi || !(look.keys is .Mac) { FlowSpot { at: sel.head, up: sel.up } }
                 else { FlowSpot { at: if back { lo } else { hi } } }
-            if m.shift && to_edge(go) {
+            if m.shift && to_edge(go) && look.keys is .Mac {
                 let left = go is .LineStart || go is .ParaStart || go is .Top
                 let (spot, _) = area_go(flow, b, if lo == hi { from } else { FlowSpot { at: if left { lo } else { hi } } }, .None, view_h, go)
                 return say(scroll, .Caret { anchor: if left { hi } else { lo }, head: spot.at, up: spot.up })
@@ -947,7 +951,7 @@ pub fn TextArea.draw(a: TextArea, key: str, flow: TextFlow, look: AreaLook, box_
                 let to = std.num.min<f32>(std.num.max<f32>(scroll + dy, 0.0), most)
                 if to == scroll { .Take } else { .Send(AreaMsg { scroll: .Some(to), act: .Scroll }) }
             }
-            .Key { key: k, .. } => typed(a, sel, look.read_only, area_answer_key(a, sel, flow, view_h, scroll, most, k, ev.mods, look.sends_with_command))
+            .Key { key: k, .. } => typed(a, sel, look.read_only, area_answer_key(a, sel, flow, view_h, scroll, most, k, ev.mods, look))
             .Text { text } => typed(a, sel, look.read_only, say(scroll, .Insert { text: move text }))
             .PasteItems { items } => {
                 if a.composing() { .Take } else { typed(a, sel, look.read_only, say(scroll, .Items { items: move items })) }

@@ -1,0 +1,33 @@
+namespace ui.key_style_tests
+
+const NO: ui.Mods = ui.Mods {}
+const SHIFT: ui.Mods = ui.Mods { shift: true }
+const CMD: ui.Mods = ui.Mods { cmd: true }
+const CMD_SHIFT: ui.Mods = ui.Mods { cmd: true, shift: true }
+
+test "a PC also has the clipboard keys without letters" {
+    assert ui.edit_key_on(.Insert, SHIFT, false) == ui.EditKey.Paste
+    assert ui.edit_key_on(.Insert, CMD, false) == ui.EditKey.Copy
+    assert ui.edit_key_on(.Delete, SHIFT, false) == ui.EditKey.Cut
+    for (key, mods) in [(ui.KeyIn.Insert, NO), (ui.KeyIn.Insert, CMD_SHIFT), (ui.KeyIn.Insert, ui.Mods { shift: true, opt: true })] {
+        assert ui.edit_key_on(key, mods, false) == ui.EditKey.Pass
+    }
+    assert ui.edit_key_on(.Insert, SHIFT, true) == ui.EditKey.Pass
+    assert ui.edit_key_on(.Delete, SHIFT, true) == ui.EditKey.Delete { unit: .Grapheme, right: true }
+}
+
+test "in a terminal on a PC the clipboard has Shift beside Control" {
+    let (c, v) = (ui.KeyIn.Char { ch: 'c' }, ui.KeyIn.Char { ch: 'v' })
+    for style in ui.KeyStyle.values() {
+        let is_mac = style is .Mac
+        assert ui.terminal_clipboard_key(c, CMD, style) == if is_mac { ui.EditKey.Copy } else { ui.EditKey.Pass }
+        assert ui.terminal_clipboard_key(c, CMD_SHIFT, style) == if is_mac { ui.EditKey.Pass } else { ui.EditKey.Copy }
+        assert ui.terminal_clipboard_key(v, CMD_SHIFT, style) == if is_mac { ui.EditKey.Pass } else { ui.EditKey.Paste }
+        assert ui.terminal_clipboard_key(.Insert, SHIFT, style) == if is_mac { ui.EditKey.Pass } else { ui.EditKey.Paste }
+        // The program gets them.
+        assert ui.terminal_clipboard_key(.Char { ch: 'x' }, CMD, style) == ui.EditKey.Pass
+        assert ui.terminal_clipboard_key(.Delete, SHIFT, style) == ui.EditKey.Pass
+    }
+    assert ui.terminal_clipboard_key(v, CMD, .Linux) == ui.EditKey.Pass
+    assert ui.terminal_clipboard_key(v, CMD, .Windows) == ui.EditKey.Paste
+}

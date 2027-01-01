@@ -898,7 +898,7 @@ priv fn route_start_dispatch<Msg: std.Clone>(move d: RouteDriver, sh: ui.Window,
     }
     if sh.core.host_handle() != 0u64 {
         if decoded is .Some(.Key { key, mods })
-            && ui.edit_key(key, mods) is .Copy | .Cut | .Paste {
+            && !(clipboard_key(w, key, mods) is .Pass) {
             if focused_text_input(w) is .Some {
                 // An editor gets the text with the key itself (`text_input_key`), so it has to be here first.
                 sync_field_clipboard_in(mut w, sh.core.host_handle(), d.ev)

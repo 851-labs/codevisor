@@ -351,7 +351,7 @@ test "a tip stays in the window" {
     assert kit.tooltip_frame(590.0, 490.0, size, window) == ui.Rect.new(496.0, 468.0, 100.0, 18.0)
 }
 
-const CTRL: ui.Mods = ui.Mods { ctrl: true }
+priv fn control() -> ui.Mods { ui.control_key() }
 
 test "Control with N, P, J and K moves the highlight, and the clear button empties the search" {
     let d = desk()
@@ -359,7 +359,7 @@ test "Control with N, P, J and K moves the highlight, and the clear button empti
     for (key, id) in [
         (ui.KeyIn.Char { ch: 'n' }, "b"), (.Char { ch: 'p' }, "a"), (.Char { ch: 'j' }, "b"), (.Char { ch: 'k' }, "a")
     ] {
-        d.key(key, CTRL)
+        d.key(key, control())
         assert (d.page.box.list.highlighted ?? "") == id && d.page.box.list.query.is_empty()
     }
     let clear = pop().child("menu").child("head").child("clear").child("button")
@@ -389,7 +389,7 @@ test "Control with J and K moves the highlight of the palette, and keeps what wa
     let d = desk()
     d.send_msg(.Palette(.Open { query: "item 1" }))
     d.draw_frames(3)
-    for key in [ui.KeyIn.Char { ch: 'j' }, .Char { ch: 'j' }, .Char { ch: 'k' }] { d.key(key, CTRL) }
+    for key in [ui.KeyIn.Char { ch: 'j' }, .Char { ch: 'j' }, .Char { ch: 'k' }] { d.key(key, control()) }
     assert d.page.palette.query == "item 1"
     d.key(.Enter)
     assert d.page.log == ["ran 10"]

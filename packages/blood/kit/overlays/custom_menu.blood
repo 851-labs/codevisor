@@ -644,8 +644,10 @@ priv fn menu_input<Msg: std.Clone>(
             .Key { key, .. } => match key {
                 .Down => .Send(send(.Move(1)))
                 .Up => .Send(send(.Move(-1)))
-                .Char { ch: 'n' | 'j' } if e.mods.ctrl => .Send(send(.Move(1)))
-                .Char { ch: 'p' | 'k' } if e.mods.ctrl => .Send(send(.Move(-1)))
+                .Char { .. } => match menu_letter(key, e.mods) {
+                    .Some(step) => .Send(send(.Move(if step is .Up { -1 } else { 1 })))
+                    .None => .Take
+                }
                 .Home | .PageUp => .Send(send(.First))
                 .End | .PageDown => .Send(send(.Last))
                 .Right => .Send(send(.OpenSubmenu))

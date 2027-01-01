@@ -865,8 +865,8 @@ pub fn sync_field_clipboard_in<Msg>(mut w: ui.Scene<Msg>, host: u64, ev: ui.engi
     if raw <= 0 { return }
     let key = mac_key(raw)
     let mods = mac_mods(ev.mods)
-    let edit = ui.edit_key(key, mods)
-    if !(edit is .Copy | .Cut | .Paste) { return }
+    let edit = clipboard_key(w, key, mods)
+    if edit is .Pass { return }
     if ui.bound_key_slot(w, key, mods) is .Some { return }
     let single = focused_single_field(w)
     if single is .None && focused_text_input(w) is .None { return }

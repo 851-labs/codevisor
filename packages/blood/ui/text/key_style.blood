@@ -1,0 +1,61 @@
+/// Whose habits the keys of an editor or a terminal follow. A PC's keyboard has Control where a Mac has Command: there
+/// `ui.Mods.cmd` is Control, and `ui.Mods.ctrl` is the key with the logo, which the desktop keeps for itself.
+namespace ui
+
+@derive(Copy, Eq, Show, std.Variants) pub enum KeyStyle { Mac, Linux, Windows }
+
+/// The one of this computer.
+@budget(max_heap_allocs: 0)
+pub fn key_style() -> KeyStyle {
+    if std.os.macos() { return .Mac }
+    if std.os.target() == .Windows { .Windows } else { .Linux }
+}
+
+/// What is held down while only the key that says Control is.
+@budget(max_heap_allocs: 0)
+pub fn control_key() -> ui.Mods { if std.os.macos() { ui.Mods { ctrl: true } } else { ui.Mods { cmd: true } } }
+
+/// What a key does with the clipboard while a terminal has the keyboard, or `.Pass`. On a PC the program in it gets
+/// Control with a letter, so copying and pasting have Shift beside it. Windows pastes without Shift too.
+@budget(max_heap_allocs: 0)
+pub fn terminal_clipboard_key(key: ui.KeyIn, mods: ui.Mods, style: KeyStyle) -> ui.EditKey {
+    if style is .Mac || key is .Insert {
+        let edit = ui.edit_key_on(key, mods, style is .Mac)
+        return if edit is .Copy | .Paste { edit } else { .Pass }
+    }
+    if !mods.cmd || mods.opt || mods.ctrl { return .Pass }
+    let ui.KeyIn.Char { ch } = key else { return .Pass }
+    if (ch == 'v' || ch == 'V') && (mods.shift || style is .Windows) { return .Paste }
+    if (ch == 'c' || ch == 'C') && mods.shift { return .Copy }
+    .Pass
+}
+
+/// The keys of a Mac that do to a long text what these do on a PC, or nothing when they are for the app or the desktop.
+@budget(max_heap_allocs: 0)
+fn keys_of_mac(key: ui.KeyIn, m: ui.Mods) -> Option<(ui.KeyIn, ui.Mods)> {
+    if m.ctrl || m.cmd && m.opt { return .None }
+    let (plain, word) = (ui.Mods { shift: m.shift }, ui.Mods { shift: m.shift, opt: m.cmd })
+    let edge = ui.Mods { shift: m.shift, cmd: true }
+    match key {
+        .Home => .Some((if m.cmd { .Up } else { .Left }, edge))
+        .End => .Some((if m.cmd { .Down } else { .Right }, edge))
+        .Left | .Right | .Up | .Down => if m.opt { .None } else { .Some((key, word)) }
+        // Plain ones only scroll on a Mac. With Control they go to another tab.
+        .PageUp | .PageDown => if m.cmd || m.opt { .None } else { .Some((key, ui.Mods { opt: true, ..plain })) }
+        .Insert => if m.cmd == m.shift || m.opt { .None } else {
+            .Some((.Char { ch: if m.shift { 'v' } else { 'c' } }, ui.Mods { cmd: true }))
+        }
+        .Backspace | .Delete => {
+            if m.opt { return .None }
+            if key is .Delete && m.shift && !m.cmd { return .Some((.Char { ch: 'x' }, ui.Mods { cmd: true })) }
+            .Some((key, if !m.cmd { ui.Mods {} } else if m.shift { ui.Mods { cmd: true } } else { ui.Mods { opt: true } }))
+        }
+        .Char { ch } => {
+            if m.opt { return .None }
+            let is_redo = m.cmd && !m.shift && (ch == 'y' || ch == 'Y')
+            .Some(if is_redo { (.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }) } else { (key, m) })
+        }
+        .Space => if m.opt { .None } else { .Some((key, m)) }
+        _ => .Some((key, m))
+    }
+}

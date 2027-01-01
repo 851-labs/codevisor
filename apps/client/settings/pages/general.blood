@@ -19,7 +19,7 @@ fn general(k: Known) -> client.settings.rows.Page<Msg> {
     )
     let closing: Vec<client.settings.rows.Row<Msg>> = [
         k.switch("ask-before-quitting", "Ask before quitting", .AskBeforeQuitting)
-            .about("So that a stray ⌘Q closes nothing that you rely on.").found_by("confirm exit close"),
+            .about("So that ${quit_keys(k)} closes nothing that you rely on.").found_by("confirm exit close"),
         k.switch("ask-before-closing", "Ask before closing a working chat", .AskBeforeClosing)
             .about("Only while its agent is at work.").found_by("confirm tab window")
     ]
@@ -29,6 +29,11 @@ fn general(k: Known) -> client.settings.rows.Page<Msg> {
         archive(k), permissions(k), privacy(k), app_data(computer)
     ]
     page_of(move sections)
+}
+/// The keys that quit, as a person may press them by accident.
+priv fn quit_keys(k: Known) -> str {
+    let keys = k.keymap.label("quit")
+    if keys.is_empty() { "a stray click" } else { "a stray $keys" }
 }
 priv fn archive(k: Known) -> client.settings.rows.Section<Msg> {
     let times: Vec<client.settings.rows.Choice> = [

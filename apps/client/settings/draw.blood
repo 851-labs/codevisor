@@ -94,7 +94,9 @@ priv fn State.draw_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
                 can_go_back: !s.history.back.is_empty(), can_go_forward: !s.history.forward.is_empty()
             }
             kit.toolbar_history(mut v, "buttons", "History", can, p) { step => .GoInHistory(step) }
-            let tips = [kit.tooltip_text("Back", "⌘["), kit.tooltip_text("Forward", "⌘]")]
+            let tips = [
+                kit.tooltip_text("Back", kit.key_symbols("cmd+[")), kit.tooltip_text("Forward", kit.key_symbols("cmd+]"))
+            ]
             kit.group_tooltips(mut v, "buttons", s.tooltips, tips) { move m => .Tooltip(move m) }
         }
         let ink = ui.Style { font: p.font_with_face(.Title3, ui.FACE_SEMIBOLD), color: .Some(p.label) }
