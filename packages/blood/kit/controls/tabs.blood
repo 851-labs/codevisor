@@ -118,13 +118,19 @@ pub fn tabs<Msg>(
         let clear = drag is .Some(_) && !v.look().reduce_transparency
         let lit = ui.clamp01(v.spring("lens", bool_to_f32(clear), swell))
         let tall = h - s.track_padding() * 2.0
-        let stretch = lens_stretch(mut v, slide, p) * if slide < 0.0 { -1.0 } else { 1.0 }
+        let compact = s.is_borderless && s.size is .Small
+        let calm = compact && (p.reduce_motion || !(v.springs.pref is .Full))
+        if calm && drag is .None { middle = to.x + to.w / 2.0; wide = to.w; lit = 0.0 }
+        let give = lens_stretch(mut v, if compact { middle } else { slide }, p)
+        let stretch = if calm { 0.0 } else if compact { give.abs() }
+            else if drag is .Some(_) { give * if slide < 0.0 { -1.0 } else { 1.0 } } else { 0.0 }
         let thumb = lens_rect(
             middle, h / 2.0, wide + (tall / 2.0 + LENS_GROWTH_X) * lit
-            tall + (tall / 2.0 + LENS_GROWTH_Y) * lit, if drag is .Some(_) { stretch } else { 0.0 }
+            tall + (tall / 2.0 + LENS_GROWTH_Y) * lit, stretch
         )
+        let mask = compact && ((thumb.x - to.x).abs() > 0.01 || (thumb.w - to.w).abs() > 0.01 || lit > 0.0)
         let look = TabTitles {
-            selected: under, symbol_width: lead, is_borderless: s.is_borderless, is_enabled: u.is_enabled
+            emphasis: .Selected(under), symbol_width: lead, is_borderless: s.is_borderless, is_enabled: u.is_enabled
             padding: p.metrics.paddings.of(s.size)
         }
         let ends = if inner >= tall / 2.0 { p.capsule_radius(thumb.h) } else { inner }
@@ -143,35 +149,32 @@ pub fn tabs<Msg>(
             decoration(mut v, "titles", ui.Rect.new(0.0, 0.0, w, h), ui.Style {}) { mut v =>
                 // On a pane at night it has more light in it than glass on a page.
                 if p.dark && s.is_borderless { fill_rounded(mut v, thumb, inner, white(0.14 * (1.0 - lit))) }
-                if lit <= 0.0 { paint_tab_titles(mut v, items, rects, look, 0.0, 1.0, p) }
+                if lit <= 0.0 && !mask { paint_tab_titles(mut v, items, rects, look, 0.0, 1.0, p) }
             }
         }
-        if lit > 0.0 {
+        if lit > 0.0 || mask {
             // The words are larger under the glass, up to its edge. So each side of it has its own.
             let (a, b) = (ui.clamp01(thumb.x / w) * w, ui.clamp01(thumb.right() / w) * w)
-            let parts: [(str, f32, f32, f32); 3] = [
-                ("before", 0.0, a, 1.0), ("after", b, w, 1.0), ("under", a, b, 1.0 + LENS_TEXT_GROWTH * lit)
+            let parts: [(str, f32, f32, f32, TabEmphasis); 3] = [
+                ("before", 0.0, a, 1.0, .Outside), ("after", b, w, 1.0, .Outside)
+                ("under", a, b, 1.0 + LENS_TEXT_GROWTH * lit, .Under)
             ]
-            for (key, x, to, by) in parts {
+            for (key, x, to, by, emphasis) in parts {
                 if to <= x { continue }
                 decoration(mut v, key, ui.Rect.new(x, 0.0, to - x, h), ui.Style { clip_children: true }) { mut v =>
-                    paint_tab_titles(mut v, items, rects, look, x, by, p)
+                    let section = look
+                    if mask { section.emphasis = emphasis }
+                    paint_tab_titles(mut v, items, rects, section, x, by, p)
+                    if mask && lead > 0.0 {
+                        decoration(mut v, "icons", ui.Rect.new(-x, 0.0, w, h), ui.Style {}) { mut v =>
+                            paint_tab_symbols(mut v, items, rects, s, section, lit, p)
+                        }
+                    }
                 }
             }
         }
-        if lead > 0.0 {
-            for i in 0..n {
-                let r = rects[i]
-                let (x, pt): (f32, f32) = if s.is_borderless {
-                    // It grows under the lens with the words, around the same middle.
-                    let by = if i == under { 1.0 + LENS_TEXT_GROWTH * lit } else { 1.0 }
-                    let mid = r.x + r.w / 2.0
-                    (mid + (
-                        look.symbol_x(mut v, items[i], r, i, p) + s.icon_slot() / 2.0 - mid
-                    ) * by, (if s.size is .Small { 10.0 } else { TAB_ICON_SIZE }) * by)
-                } else { (r.x + look.padding + 9.0, p.size(.Body)) }
-                draw_symbol(mut v, "symbol-${i}", items[i].symbol, x, pt, look.symbol_weight(i), look.color(i, p))
-            }
+        if lead > 0.0 && !mask {
+            paint_tab_symbols(mut v, items, rects, s, look, lit, p)
         }
         if lit > 0.0 {
             lens_over(mut v, ui.Size { w, h }, thumb, Lens { radius: ends, shown: lit, part: .Rim }, p)
@@ -229,18 +232,40 @@ priv fn TabDrag.clamp_center(g: TabDrag, x: f32, w: f32) -> f32 {
     std.num.min(std.num.max(x, g.left + w / 2.0), g.right - w / 2.0)
 }
 
+/// During a slide the same type and symbol weights are clipped on each side of the glass.
+@derive(Copy) enum TabEmphasis { Selected(u64), Under, Outside }
+priv fn TabEmphasis.lit(e: TabEmphasis, i: u64) -> bool {
+    match e { .Selected(index) => i == index, .Under => true, .Outside => false }
+}
+priv fn paint_tab_symbols<Msg>(
+    mut v: ui.View<Msg>, items: [Segment], rects: [ui.Rect], s: Tabs, look: TabTitles, lit: f32, p: Palette
+) {
+    for i in 0..items.len() {
+        let r = rects[i]
+        let (x, pt): (f32, f32) = if s.is_borderless {
+            // It grows under the lens with the words, around the same middle.
+            let by = if look.emphasis.lit(i) { 1.0 + LENS_TEXT_GROWTH * lit } else { 1.0 }
+            let mid = r.x + r.w / 2.0
+            (mid + (
+                look.symbol_x(mut v, items[i], r, i, p) + s.icon_slot() / 2.0 - mid
+            ) * by, (if s.size is .Small { 10.0 } else { TAB_ICON_SIZE }) * by)
+        } else { (r.x + look.padding + 9.0, p.size(.Body)) }
+        draw_symbol(mut v, "symbol-${i}", items[i].symbol, x, pt, look.symbol_weight(i), look.color(i, p))
+    }
+}
+
 /// What all the titles of a control share.
-@derive(Copy) struct TabTitles { selected: u64, symbol_width: f32, is_borderless: bool, is_enabled: bool, padding: f32 }
+@derive(Copy) struct TabTitles { emphasis: TabEmphasis, symbol_width: f32, is_borderless: bool, is_enabled: bool, padding: f32 }
 priv fn TabTitles.face(t: TabTitles, i: u64) -> u8 {
-    if !t.is_borderless { ui.FACE_REGULAR } else if i == t.selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
+    if !t.is_borderless { ui.FACE_REGULAR } else if t.emphasis.lit(i) { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
 }
 /// The symbol is as bold as its title.
 priv fn TabTitles.symbol_weight(t: TabTitles, i: u64) -> u8 {
-    if !t.is_borderless { ui.SYMBOL_REGULAR } else if i == t.selected { ui.SYMBOL_SEMIBOLD } else { ui.SYMBOL_MEDIUM }
+    if !t.is_borderless { ui.SYMBOL_REGULAR } else if t.emphasis.lit(i) { ui.SYMBOL_SEMIBOLD } else { ui.SYMBOL_MEDIUM }
 }
 @budget(max_heap_allocs: 0)
 priv fn TabTitles.color(t: TabTitles, i: u64, p: Palette) -> ui.Color {
-    if t.is_borderless && i != t.selected && t.is_enabled { p.secondary } else { p.control_label(t.is_enabled) }
+    if t.is_borderless && !t.emphasis.lit(i) && t.is_enabled { p.secondary } else { p.control_label(t.is_enabled) }
 }
 /// Where the symbol of title `i` begins without a track. Both together are in the middle of `r`.
 priv fn TabTitles.symbol_x<Msg>(t: TabTitles, mut v: ui.View<Msg>, g: Segment, r: ui.Rect, i: u64, p: Palette) -> f32 {
