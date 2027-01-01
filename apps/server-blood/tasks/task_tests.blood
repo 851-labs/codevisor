@@ -1,0 +1,30 @@
+namespace server.tasks
+
+priv fn example_task() -> Task {
+    Task { id: "one", command: Command { text: "echo", description: "test", folder: "." }, output_path: "output", started_at: "start" }
+}
+
+test "a stop request stays running on the wire until the task actually exits" {
+    let task = example_task()
+    task.stop()
+    assert task.stop_requested() && task.is_running()
+    assert task.shown().is_text("state", "running")
+    assert !task.shown().has("finishedAt") && !task.shown().has("exitCode")
+    task.finish(.Some(7), "end")
+    assert task.state() == "stopped"
+    assert task.shown().number_of("exitCode") == .Some(7.0)
+}
+
+test "a launch failure without an exit code settles the board exactly once" {
+    let board = Board.new()
+    defer Board.release(move board)
+    board.begin(example_task())
+    assert board.activity().running == 1
+    let .Some(done) = board.finish("one", .None, "end") else { assert false; return }
+    assert done.shown().is_text("state", "exited")
+    assert done.shown().get("exitCode") is .Some(code) && code.is_null()
+    board.stop("one")
+    let _ = board.finish("one", .Some(1), "late")
+    assert board.activity().running == 0
+    assert board.activity().last_active_at == .Some("end")
+}

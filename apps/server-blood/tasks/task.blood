@@ -12,20 +12,50 @@ pub struct Task {
     pub command: Command,
     pub output_path: str,
     pub started_at: str,
-    pub finished_at: Option<str> = .None,
-    pub exit_code: Option<u8> = .None,
-    pub is_stopped: bool = false,
+    phase: Phase = .Running,
+}
+
+enum Phase {
+    Running,
+    Stopping,
+    Stopped { at: str, code: Option<u8> },
+    Exited { at: str, code: Option<u8> },
 }
 
 pub const RUNNING: str = "running"
 priv const STOPPED: str = "stopped"
 priv const EXITED: str = "exited"
 
-pub fn Task.is_running(task: Task) -> bool { task.finished_at is .None }
+pub fn Task.is_running(task: Task) -> bool {
+    match task.phase {
+        .Running | .Stopping => true,
+        .Stopped { .. } | .Exited { .. } => false,
+    }
+}
+
+fn Task.stop(mut task: Task) { if task.phase is .Running { task.phase = .Stopping } }
+
+fn Task.stop_requested(task: Task) -> bool {
+    match task.phase {
+        .Running | .Exited { .. } => false,
+        .Stopping | .Stopped { .. } => true,
+    }
+}
+
+fn Task.finish(mut task: Task, code: Option<u8>, at: str) {
+    task.phase = match task.phase {
+        .Running => .Exited { at: at.clone(), code: code.clone() },
+        .Stopping => .Stopped { at: at.clone(), code: code.clone() },
+        .Stopped { .. } | .Exited { .. } => return,
+    }
+}
 
 pub fn Task.state(task: Task) -> str {
-    if task.is_running() { return RUNNING.clone() }
-    if task.is_stopped { STOPPED.clone() } else { EXITED.clone() }
+    match task.phase {
+        .Running | .Stopping => RUNNING.clone(),
+        .Stopped { .. } => STOPPED.clone(),
+        .Exited { .. } => EXITED.clone(),
+    }
 }
 
 pub fn Task.shown(task: Task) -> server.values.Value {
@@ -36,11 +66,15 @@ pub fn Task.shown(task: Task) -> server.values.Value {
         .with_text("cwd", task.command.folder)
         .with_text("state", task.state())
         .with_text("startedAt", task.started_at)
-        .with_some_text("finishedAt", task.finished_at)
-        .with_text("outputPath", task.output_path)
-    if task.is_running() { shown } else { shown.with("exitCode", task.shown_exit_code()) }
+    match task.phase {
+        .Running | .Stopping => shown.with_text("outputPath", task.output_path),
+        .Stopped { at, .. } | .Exited { at, .. } => shown.with_text("finishedAt", at).with_text("outputPath", task.output_path).with("exitCode", task.shown_exit_code()),
+    }
 }
 
 fn Task.shown_exit_code(task: Task) -> server.values.Value {
-    if task.exit_code is .Some(code) { server.values.number(code.to_u64()) } else { server.values.null() }
+    match task.phase {
+        .Running | .Stopping => server.values.null(),
+        .Stopped { code, .. } | .Exited { code, .. } => if code is .Some(value) { server.values.number(value.to_u64()) } else { server.values.null() },
+    }
 }
