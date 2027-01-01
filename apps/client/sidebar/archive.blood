@@ -150,19 +150,19 @@ pub fn State.draw_archive(
 ) {
     let .Some(r) = s.reader else { return }
     let w = archived(known, r.id) ?? return
-    let height = 44.0f32
+    let height = if w.tabs.len() > 1 { 44.0f32 } else { 0.0f32 }
     let body = ui.Size { w: size.w, h: std.num.max(1.0, size.h - height) }
     v.col("archive", ui.Box { h: .Fill }) { mut v =>
-        v.row("actions", ui.Box { h: .Fixed(height), align: .Center, gap: kit.SPACE_M }) { mut v =>
-            v.spacer("leading", .Fixed(kit.SPACE_S), .Fixed(1.0))
-            let state = kit.ControlState { is_enabled: !s.busy(w.id) }
-            kit.button(mut v, "restore", "Restore", kit.Button { state }, p, .Edit(edit(w, .Restore)))
-            if w.tabs.len() > 1 {
+        if w.tabs.len() > 1 {
+            v.row("actions", ui.Box { h: .Fixed(height), align: .Center, gap: kit.SPACE_M }) { mut v =>
+                v.spacer("leading", .Fixed(kit.SPACE_S), .Fixed(1.0))
+                let state = kit.ControlState { is_enabled: !s.busy(w.id) }
+                kit.button(mut v, "restore", "Restore", kit.Button { state }, p, .Edit(edit(w, .Restore)))
                 kit.button(mut v, "previous", "Previous Tab", kit.Button {}, p, .Cycle(true))
                 kit.button(mut v, "next", "Next Tab", kit.Button {}, p, .Cycle(false))
+                let title = if r.tab < w.tabs.len() { w.tabs[r.tab].title.clone() } else { w.title.clone() }
+                v.text("title", title, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
             }
-            let title = if r.tab < w.tabs.len() { w.tabs[r.tab].title.clone() } else { w.title.clone() }
-            v.text("title", title, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
         }
         match r.content {
             .Chat(chat) => {
