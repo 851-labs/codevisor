@@ -72,6 +72,7 @@ cpSync(join(dirname(process.env.BLOOD_CC), "fonts"), join(output, "fonts"), { re
 function stage() {
   const own = join(root, "apps/client/linux")
   put(join(root, "build/client"), "usr/lib/codevisor/codevisor-app", 0o755)
+  execFileSync("strip", ["--strip-debug", join(staged, "usr/lib/codevisor/codevisor-app")])
   put(join(root, "build/libscreen_channel.so"), "usr/lib/codevisor/libscreen_channel.so", 0o755)
   writeFileSync(join(staged, "usr/lib/codevisor/build"), `${values.build}\n`)
   put(join(own, `${APP_ID}.desktop`), `usr/share/applications/${APP_ID}.desktop`)
