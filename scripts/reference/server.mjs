@@ -54,8 +54,8 @@ const workspaceRoutes = {
   size: () => ({ bytes: 48_200_000 }),
   media: workspaceMedia,
   links: workspaceLinks,
-  mirrors: () => ({ mirrors: [] }),
-  "exec-tasks": () => ({ tasks: [] })
+  mirrors: () => ({ items: [] }),
+  "exec-tasks": () => ({ items: [] })
 }
 
 const plainRoutes = {
@@ -137,6 +137,7 @@ const fileAnswer = (url) => {
 
 const answer = async (machine, url, request) => {
   const path = url.pathname
+  if (path === "/v1/agents" && request.method === "GET") return { items: [] }
   if (path === "/v1/fs/entries") return fileEntries(url.searchParams.get("path"))
   const guide = path.match(/^\/v1\/plugins\/notes\/accounts\/([^/]+)\/guide$/)
   if (guide)
