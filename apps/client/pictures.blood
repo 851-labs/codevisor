@@ -67,7 +67,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             .Sidebar(.Move("workspace:${samples.WITH_TABS}", .Some("workspace:cache-prompt-prefixes-between-runs")))
         ]
         .Archived => [.Sidebar(.List(.Toggle("archive"))), .Sidebar(.List(.Press("archived:${samples.WITH_TABS}")))]
-        .Nested => [open, .Sidebar(.List(.Toggle("workspace:${samples.WITH_TABS}")))]
+        .Nested => [.Sidebar(.Group(.None)), open]
         .Floating => [
             open, .Run("pane.split-right"), .Page(workspaces.WorkspaceId { text: samples.WITH_TABS.clone() }, .FloatFocused)
         ]

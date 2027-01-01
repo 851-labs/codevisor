@@ -38,7 +38,7 @@ pub struct State {
     priv archive: Archive = .Closed
     priv saving: Vec<Saving> = []
     priv family: Family = Family {}
-    priv expanded: Vec<client.workspaces.WorkspaceId> = []
+    priv folded_tabs: Vec<client.workspaces.WorkspaceId> = []
     priv strips: Map<client.workspaces.WorkspaceId, Strip> = Map.new<client.workspaces.WorkspaceId, Strip>()
     priv list: kit.navigation.State
     priv groups: client.filing.Groups = client.filing.Groups.new()
@@ -66,9 +66,9 @@ priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection:
     s.family = family(known, s.groups, selection)
     s.footer = footer(known)
     let selected = selection.row_id()
-    if selection is .Workspace(key) && s.expanded.contains(key) && (try s.strips.get(key)) is .Ok(strip)
+    if selection is .Workspace(key) && !s.folded_tabs.contains(key) && (try s.strips.get(key)) is .Ok(strip)
         && strip.items.len() > 1 {
-        selected = Tab { workspace: key.clone(), id: strip.active.clone() }.key()
+        selected = strip.selected(key)
     }
     let rows = s.rows(known)
     s.git.index(rows)
@@ -271,7 +271,7 @@ pub fn State.on(
         .Some(.Dropped { id, group, before }) => {
             if s.tab(id) is .Some(tab) {
                 if group != .Some(Selection.Workspace(tab.workspace.clone()).row_id()) { return .None }
-                let index = s.tab_position(tab, before) ?? return .None
+                let index = s.tab_position(tab, before, known) ?? return .None
                 return .Some(.Tab(tab.clone(), .Move(index)))
             }
             s.drop(id, group, before, known)
@@ -279,8 +279,8 @@ pub fn State.on(
         }
         .Some(.Toggled(id)) => {
             if Selection.of_row(id) is .Some(.Workspace(key)) {
-                if s.expanded.contains(key) { s.expanded.retain { one => one != key } }
-                else { s.expanded.push(key.clone()) }
+                if s.folded_tabs.contains(key) { s.folded_tabs.retain { one => one != key } }
+                else { s.folded_tabs.push(key.clone()) }
                 s.show(known, selection, cmds.now())
                 return .None
             }
