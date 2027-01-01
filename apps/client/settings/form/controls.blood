@@ -13,9 +13,11 @@ fn State.draw_control<M: std.Clone + std.Storable>(
     let state = kit.ControlState { is_enabled: place.is_enabled }
     let widest = kit.max_form_control_width(place.w)
     let key = "control"
+    let help = kit.spoken_shortcuts(r.shown_detail())
+    let says = kit.explained(r.title, help)
     match r.control {
         .Switch { is_on, size, msg } => {
-            kit.switch(mut v, key, r.title, is_on, kit.Switch { size, state }, p) { on =>
+            kit.switch(mut v, key, says, is_on, kit.Switch { size, state }, p) { on =>
                 .Send(msg.clone(), .Switch(on))
             }
         }
@@ -26,14 +28,14 @@ fn State.draw_control<M: std.Clone + std.Storable>(
                 let items = [kit.Segment { title: o.title.clone() } for o in options]
                 let index = options.find_index({ o => o.id == selected }) ?? 0
                 let look = kit.Segmented { has_equal_widths: true, state }
-                kit.segmented_control(mut v, key, r.title, items, [index], look, p) { i =>
+                kit.segmented_control(mut v, key, says, items, [index], look, p) { i =>
                     .Send(msg.clone(), .Choice(options[i].id.clone()))
                 }
                 return
             }
             if picker is .Search(_) {
                 let w = std.num.min(widest, std.f32.ceil(v.measure_text(value, p.font(.Body))) + 38.0)
-                let look = kit.ComboButton { label: r.title.clone(), w, state }
+                let look = kit.ComboButton { label: r.title.clone(), help, w, state }
                 let closed = kit.ComboBox.new()
                 let box = if s.picker is .Open(id, active) && id == r.id { active } else { closed }
                 kit.combo_button(mut v, key, box, search_menu(r), look, p) { move m => .Picker(r.id.clone(), move m) }
@@ -41,7 +43,7 @@ fn State.draw_control<M: std.Clone + std.Storable>(
             }
             let look = kit.PopUpButton { is_borderless: true, state }
             look.w = std.num.min(kit.pop_up_button_width(mut v, value, look, p.metrics), widest)
-            kit.pop_up_button(mut v, key, r.title, value, look, p, .OpenMenu(r.id.clone()))
+            kit.pop_up_button(mut v, key, says, value, look, p, .OpenMenu(r.id.clone()))
         }
         .Copyable { display, value, label } => {
             let id = kit.hit_id(v.scope_id().child(key))
@@ -93,14 +95,16 @@ fn State.draw_control<M: std.Clone + std.Storable>(
             }
         }
         .Field { value, prompt, .. } => {
-            let look = kit.TextField { w: widest, prompt: prompt.clone(), error: problem_of(r), is_plain: true, state }
+            let look = kit.TextField {
+                w: widest, prompt: prompt.clone(), error: problem_of(r), help, is_plain: true, state
+            }
             let shown = s.draft_of(r.id) ?? value.clone()
             kit.text_field(mut v, key, r.title, shown, look, p) { move text => .Type(r.id.clone(), move text) }
         }
         .Secret { status, prompt, done, .. } => {
             draw_status(status, widest - SECRET_WIDTH - kit.SPACE_S, p, mut v)
             let look = kit.TextField {
-                w: SECRET_WIDTH, prompt: prompt.clone(), error: problem_of(r), is_plain: true, state
+                w: SECRET_WIDTH, prompt: prompt.clone(), error: problem_of(r), help, is_plain: true, state
             }
             s.secret_input(key, r, look, p, mut v)
             if r.submit is .Beside && s.has_secret(r.id) {

@@ -87,6 +87,21 @@ test "no two buttons of a group have the same name, as a listener can't tell the
     assert faults == ""
 }
 
+test "the words beside a control aren't said once more by the control" {
+    let faults = ""
+    for one in Scenery.values() {
+        let all = open_scenery(one).scene.outline()
+        for i in 1..all.len() {
+            if !is_control(all[i]) { continue }
+            // Its words and their detail come before it.
+            for k in i.saturating_sub(2)..i {
+                if all[k].role is .Label && all[k].name == all[i].name { faults.push("$one: \"${all[i].name}\"\n") }
+            }
+        }
+    }
+    assert faults == ""
+}
+
 /// Goes around the window with Tab and then back with ⇧Tab, and returns what had the keyboard on the way. What is far
 /// up in a long chat is only there on the way back.
 priv fn walk(one: Scenery, mut d: kit.testing.TestWindow<Page, Msg>, mut faults: str) -> Set<u64> {

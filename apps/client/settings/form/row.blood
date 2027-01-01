@@ -31,7 +31,8 @@ fn State.draw_row<M: std.Clone + std.Storable>(
                 return
             }
             let line = kit.FormRow {
-                title: r.title.clone(), detail: r.shown_detail(), is_first: place.is_first, w: place.w
+                title: r.title.clone(), detail: r.shown_detail(), is_read_by_control: is_read_by_control(r)
+                is_first: place.is_first, w: place.w
                 tone: r.tone
                 lead: r.lead.clone()
                 is_top_aligned: is_level_with_title(r), min_h: least_height(r)
@@ -86,6 +87,15 @@ priv fn least_height<M>(r: client.settings.rows.Row<M>) -> f32 {
         .Choice { .. } => if r.accessory is .Some(_) { 41.0 } else { 38.0 }
         .Copyable { .. } | .Field { .. } | .Secret { .. } | .Keys { .. } | .Open { .. } | .Pictures { .. }
             | .LongField { .. } => 0.0
+    }
+}
+/// Whether the control says the words of its row, so that a screen reader needs them only once.
+priv fn is_read_by_control<M>(r: client.settings.rows.Row<M>) -> bool {
+    match r.control {
+        .Switch { .. } | .Choice { .. } | .Field { .. } | .Secret { .. } => true
+        // These say the title and have no place for more.
+        .LongField { .. } | .Pictures { .. } => r.shown_detail().is_empty()
+        .Copyable { .. } | .Buttons { .. } | .Open { .. } | .Keys { .. } => false
     }
 }
 /// What is chosen stands beside the title, also over a detail of many lines. Buttons and a status are in the middle.

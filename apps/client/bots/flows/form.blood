@@ -133,12 +133,12 @@ priv fn State.identity(
         else if known.machine(f.machine) is .Some(m) { m.name.clone() } else { "Machine unavailable" }
     v.col("setup", ui.Box { h: .Hug, align: .Center, gap: kit.FORM_GAP }) { mut v =>
         kit.form_group(mut v, "identity", "", "", w, p) { mut v =>
-            let first = kit.FormRow { title: "Name", is_first: true, w }
+            let first = kit.FormRow { title: "Name", is_read_by_control: true, is_first: true, w }
             kit.form_row(mut v, "name", first, p) { mut v =>
                 let field = kit.TextField { w: kit.max_form_control_width(w), prompt: "Bot name", is_plain: true }
                 kit.text_field(mut v, "value", "Bot name", f.name, field, p) { move t => .Editor(.Name(move t)) }
             }
-            let row = kit.FormRow { title: "Machine", w }
+            let row = kit.FormRow { title: "Machine", is_read_by_control: f.action is .New, w }
             let icon = if f.host is .Sandbox(_) { client.icons.Icon.Sandbox }
                 else if known.machine(f.machine) is .Some(host) { client.icons.for_machine(host.kind) }
                 else { client.icons.Icon.Machines }
@@ -172,7 +172,8 @@ priv fn State.identity(
                 else { "All agents will stay with $source." }
             kit.form_group(mut v, "agents", "Agents", detail, w, p) { mut v =>
                 let label = "Transfer All Agents"
-                kit.form_row(mut v, "line", kit.FormRow { title: label.clone(), w, is_first: true }, p) { mut v =>
+                let line = kit.FormRow { title: label.clone(), is_read_by_control: true, w, is_first: true }
+                kit.form_row(mut v, "line", line, p) { mut v =>
                     kit.switch(mut v, "transfer", label, f.transfer, kit.Switch {}, p) { on => .Editor(.Transfer(on)) }
                 }
             }
@@ -181,7 +182,7 @@ priv fn State.identity(
 }
 priv fn Form.model_picker(f: Form, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let .Ready(models) = f.models else { return }
-    let row = kit.FormRow { title: "Model", w, is_first: true }
+    let row = kit.FormRow { title: "Model", is_read_by_control: true, w, is_first: true }
     kit.form_row(mut v, "model", row, p) { mut v =>
         let look = picker(mut v, models[f.model].title, w, p)
         kit.pop_up_button(mut v, "pick", "Model", models[f.model].title, look, p, .Editor(.PickModel))
@@ -191,7 +192,7 @@ priv fn Form.model_picker(f: Form, w: f32, p: kit.Palette, mut v: ui.View<Msg>) 
         let param = params[i]
         let value = f.value(param)
         let choice = param.choices.find({ c => c.value == value }) ?? continue
-        let row = kit.FormRow { title: param.title.clone(), w }
+        let row = kit.FormRow { title: param.title.clone(), is_read_by_control: true, w }
         kit.form_row(mut v, "param-$i", row, p) { mut v =>
             let look = picker(mut v, choice.name, w, p)
             kit.pop_up_button(mut v, "pick", param.title, choice.name, look, p, .Editor(.PickParameter(i)))

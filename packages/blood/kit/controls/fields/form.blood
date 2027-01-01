@@ -105,6 +105,9 @@ pub struct FormRow {
     pub title: str
     /// Smaller, under the title.
     pub detail: str = ""
+    /// The control at the end has the title for its name, and the detail for its help (`explained`, `TextField.help`).
+    /// A screen reader would say them twice.
+    pub is_read_by_control: bool = false
     pub tone: FormRowTone = .Usual
     pub lead: FormLead = .None
     /// All but the first draw a line above.
@@ -215,6 +218,7 @@ priv fn draw_row_words<Msg>(r: FormRow, above: f32, below: f32, p: Palette, mut 
         }
     }
     v.end(move words)
+    if r.is_read_by_control { v.decorative() }
 }
 
 priv fn draw_lead_symbol<Msg>(symbol: Symbol, size: f32, color: ui.Color, p: Palette, mut v: ui.View<Msg>) {

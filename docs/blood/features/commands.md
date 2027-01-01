@@ -51,4 +51,3 @@ Related Swift tests include [Catalog](../../../packages/swift/Autocomplete/Tests
 What the Mac app does here and the new client doesn't yet, or what was only tried with made-up data. The first lines matter most.
 
 - [ ] (S) Listen to the window with VoiceOver, Narrator and Orca. What they get was read through for New Chat, a chat, a terminal, Bots, ⌘K and the settings, and tests check that everything has a name of its own and can be reached. Nobody has heard it yet.
-- [ ] (S) In the settings, say the title of a row once. A screen reader has it as text and then again with its switch.

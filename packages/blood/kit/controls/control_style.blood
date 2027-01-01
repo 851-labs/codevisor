@@ -209,9 +209,9 @@ pub fn hit_area<Msg>(mut v: ui.View<Msg>, label: str, u: ControlState, move msg:
     let hears = u.is_enabled && !u.is_leaving
     // It comes first, so that what the control says next goes to the button.
     if !hears { disabled_area(mut v) }
-    let (name, keys) = split_tooltip(label)
+    let (name, help) = split_label(label)
     v.button_box("touch", name, .Fill, .Fill, st, move msg)
-    if !keys.is_empty() { v.describe_help(name, keys) }
+    if !help.is_empty() { v.describe_help(name, help) }
     // As on the Mac, a click on a control leaves the caret in the text field it was in.
     if !u.takes_focus { v.keep_focus() }
     if !u.is_tab_stop { v.skip_tab() }

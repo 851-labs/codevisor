@@ -157,7 +157,7 @@ priv fn model_rows(h: client.models.Harness, enabled: bool, w: f32, p: kit.Palet
             if (id == "model") != model { continue }
             let name = opt.current.clone()
             for choice in opt.choices { if choice.value == opt.current { name = choice.title.clone() } }
-            let row = kit.FormRow { title: opt.title.clone(), w, is_first: first }
+            let row = kit.FormRow { title: opt.title.clone(), is_read_by_control: true, w, is_first: first }
             kit.form_row(mut v, id, row, p) { mut v =>
                 let look = kit.PopUpButton {
                     is_borderless: true
