@@ -1,0 +1,88 @@
+/// What somebody hears who listens to the window. Each of these once said nothing, or only its buttons, while the tree
+/// looked right: docs/VOICEOVER.md has the path to listen to before a release.
+namespace client.window
+
+priv fn listen_to_chat(id: str) -> kit.testing.TestWindow<Page, Msg> {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: id.clone() }))
+    hear_answers(mut d)
+    rest(mut d)
+    d
+}
+priv fn find_in_palette(mut d: kit.testing.TestWindow<Page, Msg>, words: str) {
+    press(mut d, .ShowCommands)
+    d.type_text(words)
+    rest(mut d)
+}
+
+test "a question says itself, and each choice that the arrows get to" {
+    let d = listen_to_chat("fix-search-for-flag-emoji")
+    let first = d.scene.take_announced()
+    assert first.any({ t => t == "Question with 4 choices: How should search find a flag?" })
+    d.key(.Down)
+    assert d.scene.take_announced() == ["By country code, 2 of 4"]
+}
+
+test "a chat, an answer, a line of a file, a result and a sheet have words on every system" {
+    let d = listen_to_chat("add-skin-tones-to-the-picker")
+    let heard = d.scene.outline()
+    assert heard.any({ f => f.role is .ListItem && f.name == "Add skin tones to the picker, unread" })
+    assert heard.any({ f => f.role is .Label && f.name.starts_with("Couples with two tones") })
+    find_in_palette(mut d, "skin")
+    d.key(.Down)
+    assert d.scene.outline().any({ f => f.has(ui.SELECTED) && f.name.starts_with("Terminal") })
+    let file = open_scenery(.Editor)
+    assert file.scene.outline().any({ f => f.role is .TextArea && f.value.starts_with("export function tones") })
+    let sheet = open_scenery(.AddProject)
+    assert sheet.scene.outline().any({ f => f.role is .Dialog && f.name == "Add Project" })
+}
+
+@tag("live") test "VoiceOver reads a chat, its answers, a file, the palette and a sheet" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.Host } {
+        let folder = std.test.TempDir.with_prefix("voiceover")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let mac = kit.testing.VoiceOver.build(folder.path())?
+        let d = listen_to_chat("add-skin-tones-to-the-picker")
+        let script = "${d.scene.access_script()}listen\n"
+        find_in_palette(mut d, "skin")
+        script.push(d.scene.access_script())
+        d.key(.Down)
+        rest(mut d)
+        script.push(d.scene.access_script())
+        let heard = mac.hear(script)?
+        let wanted: Vec<str> = [
+            "row: Add skin tones to the picker, unread, selected", "button: Copy code"
+            "text: Code: export function withTone(emoji: string, tone: Tone): string {", "text: Search, Finds"
+            "text: Couples with two tones aren’t in yet, because they need a second choice."
+            "text: Answer: Yes. Search looks at the emoji without its tone, so wave finds 👋 and all of its variants as one result."
+            "said: Terminal, Add skin tones to the picker, 2 of 3"
+        ]
+        for w in wanted {
+            if heard.any({ t => t.starts_with(w) }) { continue }
+            std.test.fail_msg("Nobody hears \"$w\" in:\n${std.text.join(heard, "\n")}")
+        }
+        let file = open_scenery(.Editor)
+        let lines = mac.hear("${file.scene.access_script()}listen\n")?
+        assert lines.any({ t => t == "text area: src/picker.ts" }) && lines.any({ t => t.starts_with("line: export function tones") })
+        let before = open_scenery(.NewChat)
+        let sheet = open_scenery(.AddProject)
+        let opened = mac.hear("${before.scene.access_script()}${sheet.scene.access_script()}")?
+        assert opened.any({ t => t == "said: Add Project, dialog" })
+    }
+}
+
+@tag("live") test "nothing in the window is silent for VoiceOver" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.Host } {
+        let folder = std.test.TempDir.with_prefix("voiceover_all")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let mac = kit.testing.VoiceOver.build(folder.path())?
+        let silent = ""
+        for one in Scenery.values() {
+            let d = open_scenery(one)
+            for t in mac.hear("${d.scene.access_script()}listen\n")? { if t.starts_with("SILENT") { silent.push("$one: $t\n") } }
+        }
+        if silent != "" { std.test.fail_msg(silent) }
+    }
+}

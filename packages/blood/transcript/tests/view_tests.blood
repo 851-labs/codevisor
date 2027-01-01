@@ -372,7 +372,7 @@ test "a screen reader goes through an answer part by part" {
 }
 test "a long answer reaches a screen reader to its end, as the chat scrolls with the cursor" {
     let s = State {}
-    let parts = [("Part $i. " + "word ".repeat(60)) for i in 0..80]
+    let parts = ["Part $i. ${std.text.repeat("word ", 60)}" for i in 0..80]
     s.push(Row.reply(std.text.join(parts, "\n\n")))
     s.prepare_at_end()
     let d = desk_of(move s)
@@ -381,7 +381,7 @@ test "a long answer reaches a screen reader to its end, as the chat scrolls with
     for _ in 0..200 {
         let first: Option<u64> = .None
         for f in d.scene.outline() { if f.role is .Label && first is .None { first = .Some(f.id) } }
-        let id = first ?? return
+        let .Some(id) = first else { assert false; return }
         d.send_host_event(ui.engine.HostEvent {
             kind: ui.engine.EV_A11Y_ACTION, mods: ui.engine.A11Y_ACT_VOICE, a: id.to_u32().to_i32(), b: (id >> 32).to_u32().to_i32(), t_ns: 0
         })

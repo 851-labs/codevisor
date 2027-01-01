@@ -139,7 +139,7 @@ priv fn heard(bin: str, define: str) -> str needs { std.sys.Process } fails { st
         assert out.contains("15: AXStaticText kind=text value=Plain words\n")
         assert out.contains("16: AXSlider kind=slider label=Volume value=60 step\n")
         assert out.contains("17: AXSplitter kind=splitter label=Resize sidebar value=254 step upright\n")
-        assert out.contains("18: AXGroup sub=AXDialog kind=dialog label=Preview modal=1\n")
+        assert out.contains("18: AXGroup sub=AXDialog kind=dialog label=Preview modal=1 holds=27\n")
         assert out.contains("19: AXLink kind=link label=Notes press\n")
         // It has its own words once, and the others.
         assert out.contains("21: AXButton kind=button title=New Thread press holds=24\n")

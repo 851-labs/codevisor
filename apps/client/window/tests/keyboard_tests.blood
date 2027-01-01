@@ -4,11 +4,11 @@ namespace client.window
 priv const SHIFT: ui.Mods = ui.Mods { shift: true }
 
 /// What the window shows, and how somebody got there with keys alone.
-@derive(Copy, Eq, Show, std.Variants) priv enum Scenery {
+@derive(Copy, Eq, Show, std.Variants) enum Scenery {
     NewChat, Tabs, Split, Files, Editor, Find, Review, Drawer, Palette, Settings, Bots, BotForm
     AddProject, Feed
 }
-priv fn open_scenery(one: Scenery) -> kit.testing.TestWindow<Page, Msg> {
+fn open_scenery(one: Scenery) -> kit.testing.TestWindow<Page, Msg> {
     let w = if one is .Drawer { 600.0 } else { 1280.0 }
     let d = open_window(w, client.samples.snapshot())
     let workspace = match one {
