@@ -3,7 +3,6 @@ namespace client.questions
 
 pub struct State {
     priv state: Stage = .Idle
-    priv rows: ui.Id = ui.Id.none()
     /// Invalidates queued input when the visible form, page or submission changes.
     priv revision: u64 = 0
 }
@@ -22,7 +21,7 @@ enum Stage {
 
 pub enum Msg {
     Advance(str, u64, u64), Choose(u64), Previous, Next, Up, Down, Enter, Submit, Dismiss
-    Type(str), Secure(kit.SecretMsg), Field(ui.Id), Rows(ui.Id)
+    Move(ui.Id, u64), Type(str), Secure(kit.SecretMsg), Field(ui.Id)
     Sent(core.RequestId), Finished(client.answers.Event)
 }
 pub fn State.observe(mut s: State, request: Option<client.chats.Request>, plan: Placement = .Above) {
@@ -91,8 +90,16 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         return
     }
     if !s.showing() { return }
-    if m is .Rows(id) { s.rows = id; return }
-    if m is .Field(id) { c.focus(id); return }
+    if m is .Field(id) {
+        if s.state is .Editing(form) {
+            let next = form.clone()
+            next.pages[next.page].focus = .Settled
+            s.state = .Editing(move next)
+        }
+        c.focus(id)
+        return
+    }
+    if m is .Secure(.Submit) { m = .Submit }
     if m is .Advance(id, page, row) {
         if s.state is .Editing(form) && form.request.id == id && form.page == page
             && form.pages[page].highlight == row && form.pages[page].picked.contains(row) { m = .Next }
@@ -106,7 +113,6 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     let count = f.pages[i].count()
     let last = i + 1 == f.pages.len()
     let use_highlight = m is .Enter
-    let reveal = m is .Up | .Down | .Choose(_)
     match move m {
         .Dismiss => {
             let id = f.request.id.clone()
@@ -118,6 +124,11 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Previous => f.page = i.saturating_sub(1)
         .Next => if !last { f.page += 1 }
+        .Move(list, row) => if row < count {
+            f.pages[i].highlight = row
+            if row == 0 { c.scroll(list.child("view"), .Start, false) }
+            else { c.scroll(kit.scroll.content_id(list).child("choice $row"), .Reveal, false) }
+        }
         .Up => f.pages[i].highlight = f.pages[i].highlight.saturating_sub(1)
         .Down => if f.pages[i].highlight + 1 < count { f.pages[i].highlight += 1 }
         .Type(text) => if !f.pages[i].spec.secret { f.pages[i].input = .Plain(move text) }
@@ -129,12 +140,15 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Advance(_, _, _) => {}
         .Choose(row) => {
             f.pages[i].choose(row)
+            if f.pages[i].other() || (f.purpose is .Plan(_) && f.pages[i].picked.contains(1)) {
+                f.pages[i].focus = .Requested
+            }
             let page = f.pages[i]
             if !last && !page.spec.multiple && !page.other() && page.picked.contains(row) {
                 c.after(std.time.millis(250), .Advance(f.request.id.clone(), i, row))
             }
         }
-        .Field(_) | .Rows(_) => return
+        .Field(_) => return
         .Enter | .Submit => {
             let row = f.pages[i].highlight
             // The button and text field confirm the checked answer. Only list navigation accepts the highlight.
@@ -153,9 +167,9 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Sent(_) | .Finished(_) => {}
     }
-    if f.page != i { s.revision += 1 }
-    else if reveal && !s.rows.is_none() && f.pages[i].spec.kind is .Choose && count > 0 {
-        c.scroll(s.rows.child("choice ${f.pages[i].highlight}"), .Reveal, false)
+    if f.page != i {
+        s.revision += 1
+        if f.pages[f.page].other() { f.pages[f.page].focus = .Requested }
     }
     s.state = .Editing(move f)
 }

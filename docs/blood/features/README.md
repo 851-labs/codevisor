@@ -20,7 +20,7 @@ The last column names the agent that builds an area in the new client. Ask the l
 | [Child agents and subagent viewers](agents.md)                    | M    | Sessions, sidebar, layout, inspector, bots            | client-transcript                                    |
 | [Session delivery, steering and queue](sessions.md)               | XL   | Machines, sync, composer, transcript                  | client-foundation                                    |
 | [Composer, attachments and pickers](composer.md)                  | L    | Projects, sessions, harnesses, files, skills          | client-composer                                      |
-| [Questions, approvals, setup cards and goals](questions.md)       | M    | Sessions, composer, transcript, plugin accounts       | client-composer                                      |
+| [Questions, approvals, setup cards and goals](questions.md)       | M    | Sessions, composer, transcript, plugin accounts       | client-welcome                                       |
 | [Transcript, find, selection and rich output](transcript.md)      | XL   | Sessions, files, plugin panes, questions              | client-transcript                                    |
 | [Bots, mascots and threads](bots.md)                              | L    | Projects, sessions, sandboxes, layout, voice          | client-bots                                          |
 | [Feed, posts and replies](feed.md)                                | M    | Machines, file transfers, agents, preferences         | client-feed                                          |

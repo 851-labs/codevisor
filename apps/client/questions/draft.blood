@@ -2,7 +2,9 @@ namespace client.questions
 
 /// The row after the last choice is Other. A question with no choices starts in the editor.
 enum Input { Plain(str), Secret(kit.SecretState) }
+enum EntryFocus { Automatic, Requested, Settled }
 struct Page {
+    focus: EntryFocus = .Automatic
     spec: client.chats.Question
     picked: Set<u64> = Set.new()
     highlight: u64 = 0
