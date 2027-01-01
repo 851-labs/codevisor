@@ -28,7 +28,10 @@ impl client.calls.Question<client.projects.Event> for Question {
             }
             .Add(path) => api.post_projects(api.CreateProjectRequest { folder_path: path.clone() })
             .Scratch => api.post_projects_scratch()
-            .Worktree(project) => api.post_project_worktrees(project, api.CreateWorktreeRequest {})
+            .Worktree(project, id) => api.post_project_worktree_setups(project, api.StartWorktreeSetupRequest {
+                id: id.clone()
+            })
+            .CheckTree(project, id) => api.get_project_worktree_setup(project, id)
             .Start(s) => api.post_sessions(s.body.clone())
             .Mode(chat, mode) => api.post_session_mode(chat, api.SetModeRequest { mode_id: mode.clone() })
         }
@@ -46,7 +49,7 @@ impl client.calls.Question<client.projects.Event> for Question {
             .NewFolder(_) => .Created(reply.read())
             .Add(_) => .Added(reply.read())
             .Scratch => .Scratch(reply.read())
-            .Worktree(_) => .Worktree(reply.read())
+            .Worktree(_, _) | .CheckTree(_, _) => .Worktree(reply.read())
             .Mode(_, mode) => .Started(match move reply.read<api.PostSessionModeAnswer>() {
                 .Ok(answer) => if answer.mode_id == mode { .Ok(()) }
                     else { .Err(.Unreadable { reason: "The machine selected a different mode." }) }

@@ -19,12 +19,12 @@ test "failed setup keeps the prompt and the exact operation that needs a retry" 
         file_id: "one", name: "test.txt", mime_type: "text/plain", size_bytes: 8, kind: .File
     }
     let prompt = Prompt { text: "Find the bug", attachments: [file.clone()] }
-    s.progress = .Waiting(move prompt, .Worktree("ledger"), id)
+    s.progress = .Waiting(move prompt, .Worktree("ledger", "tree"), id)
     s.hear(client.projects.Event { id, answer: .Worktree(.Err(.Unreachable { reason: "Disconnected" })) })
-    assert s.progress is .Failed(t, .Worktree(project), _) && t.text == "Find the bug" && project == "ledger"
+    assert s.progress is .Failed(t, .Worktree(project, _), _) && t.text == "Find the bug" && project == "ledger"
     assert s.progress is .Failed(p, _, _) && p.attachments.len() == 1 && p.attachments[0] == file
 }
-test "session creation waits for its own pane even if a different chat arrived first" {
+test "after session confirmation send once while waiting for the matching pane" {
     let known = client.samples.snapshot()
     let s = State.new()
     provide { client.samples.Everything } {
@@ -44,6 +44,9 @@ test "session creation waits for its own pane even if a different chat arrived f
         s.progress = .Waiting(Prompt { text: "Look here" }, .Mode(session.clone(), mode.clone()), id)
         s.hear(client.projects.Event { id, answer: .Started(.Ok(())) })
         assert s.progress is .Joining(_, _)
+        assert s.ask(known, false) is .Some(.SentToMachine)
+        s.sent_to_machine()
+        assert s.progress is .SentToMachine(t, _) && t.text == "Look here"
         assert s.ask(known, false) is .None
     }
 }
@@ -181,4 +184,31 @@ test "Target with a project uses the server ID and no project clears the checkou
     s.target_host(client.workspaces.MachineId { text: "studio" }, .None)
     assert s.machine is .Some(m) && m.text == "laptop" && s.target is .Scratch
     assert s.progress is .Preparing(prompt) && prompt.text == "Keep typing"
+}
+
+test "checkout completion must name this worktree and this project" {
+    let step = Step.CheckTree("orchard", "first")
+    let text = Prompt { text: "Read the notes" }
+    let status = api.WorktreeSetupStatus { worktree_id: "first", state: .Running }
+    assert checkout(text, step, status) is .Building(_, _, _)
+    status.state = .Completed
+    let tree = api.Worktree {
+        id: "first", project_id: "other", name: "notes", branch: "notes", path: "/sample/tree"
+        server_id: "local", created_at: ""
+    }
+    status.worktree = .Some(tree.clone())
+    assert checkout(text, step, status) is .Failed(_, .Worktree(_, id), _) && id == "first"
+    tree.project_id = "orchard"
+    status.worktree = .Some(tree)
+    assert checkout(text, step, status) is .Checkout(t, p, .Some(name))
+        && t.text == "Read the notes" && p == "orchard" && name == "notes"
+    status.worktree_id = "second"
+    assert checkout(text, step, status) is .Failed(_, _, _)
+}
+
+test "checkout failure suggests a remedy without repeating remote output" {
+    let why = checkout_error("failed to fetch branch https://sample:secret@example.test/orchard")
+    assert why.contains("base branch") && !why.contains("secret")
+    assert checkout_error("No space left on device").contains("disk space")
+    assert checkout_error("Permission denied").contains("access")
 }

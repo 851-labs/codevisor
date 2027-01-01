@@ -189,6 +189,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
             }
         }
         s.adding.observe(update)
+        s.draft.observe(update)
         s.sidebar.hear(update)
         s.chosen.skills.observe(update)
         s.chosen.plugins.observe(update)

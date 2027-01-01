@@ -11,7 +11,7 @@ enum Catalog {
 enum Target { Default, Remembered(str), Scratch, Project { id: str, location: Location }, Missing(Source) }
 pub struct Source { pub machine: client.workspaces.MachineId, pub project: api.Project }
 pub enum Step {
-    Scratch, Worktree(str), Start(client.projects.Start), Mode(client.projects.Start, str)
+    Scratch, Worktree(str, str), CheckTree(str, str), Start(client.projects.Start), Mode(client.projects.Start, str)
     Sandbox(api.CreateSandboxRequest), Wait(str), Retry(str)
 }
 struct Prompt {
@@ -23,9 +23,11 @@ enum Progress {
     NeedsHost(Prompt)
     Sandbox(Prompt, Action)
     Preparing(Prompt)
+    Building(Prompt, str, str)
     Checkout(Prompt, str, Option<str>), Next(Prompt, Step)
     Waiting(Prompt, Step, core.RequestId)
     Joining(Prompt, client.projects.Start)
+    SentToMachine(Prompt, client.projects.Start)
     Remote(Prompt, client.workspaces.WorkspaceId, client.workspaces.ChatId)
     Failed(Prompt, Step, str)
 }
@@ -63,7 +65,7 @@ pub enum Msg {
     Machine(kit.ComboMsg), Project(kit.ComboMsg), Location(kit.ComboMsg)
     Loading(client.workspaces.MachineId, core.RequestId), Event(client.projects.Event)
     Asked(Step, core.RequestId), Sent(client.workspaces.WorkspaceId, client.workspaces.ChatId)
-    Retry, Edit, Reload, Failed(str)
+    SentToMachine, CheckTree(str), Folder, Retry, Edit, Reload, Failed(str)
 }
 pub fn State.focus<M>(s: State, mut c: ui.Cmds<M>) {
     let id = s.composer.surface_id()
@@ -138,7 +140,10 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
                 .Project { id, .. } => {
                     if s.place is .Sandbox(profile) {
                         s.sandbox(profile, text.text, id) ?? return .Some(.Failed("Couldn’t create a sandbox ID."))
-                    } else if s.target is .Project { location: .Worktree, .. } { .Worktree(id.clone()) }
+                    } else if s.target is .Project { location: .Worktree, .. } {
+                        let tree = client.projects.Projects.identity() ?? return .Some(.Failed("Couldn’t create a worktree ID."))
+                        .Worktree(id.clone(), tree)
+                    }
                     else {
                         start(text.text, id, .None, s.composer.selection()?)
                             ?? return .Some(.Failed("Couldn’t create a chat ID."))
@@ -160,20 +165,27 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
             return .Some(.Sent(space.clone(), chat.clone()))
         }
         .Joining(text, session) => {
-            let w = known.workspace(session.workspace)?
-            if w.machine != host.id || !w.tabs.any({ t => t.content is .Chat { id, .. } && id == session.chat }) {
-                return .None
-            }
+            // The session has been confirmed. Workspace navigation can arrive later.
             client.chats.Chats.open(host.id, session.chat)
             let _ = client.chats.Chats.send(session.chat, text.text, text.attachments)
+            if !ready(known, host.id, session) { return .Some(.SentToMachine) }
             return .Some(.Sent(session.workspace.clone(), session.chat.clone()))
         }
-        .Editing | .Sandbox(_, _) | .NeedsHost(_) | .Waiting(_, _, _) | .Failed(_, _, _) => return .None
+        .SentToMachine(_, session) => {
+            if !ready(known, host.id, session) { return .None }
+            // Reopening replays the record and any waiting prompt to the newly mounted pane.
+            client.chats.Chats.open(host.id, session.chat)
+            return .Some(.Sent(session.workspace.clone(), session.chat.clone()))
+        }
+        .Editing | .Building(_, _, _) | .Sandbox(_, _) | .NeedsHost(_)
+        | .Waiting(_, _, _) | .Failed(_, _, _) => return .None
     }
     let request: client.projects.Request = match step {
         .Mode(session, mode) => .Mode(session.chat.text.clone(), mode.clone())
         .Sandbox(body) => .Sandbox(body.clone()), .Wait(id) => .Wait(id.clone()), .Retry(id) => .Retry(id.clone())
-        .Scratch => .Scratch, .Worktree(id) => .Worktree(id.clone()), .Start(session) => .Start(session.clone())
+        .Scratch => .Scratch, .Worktree(p, id) => .Worktree(p.clone(), id.clone())
+        .CheckTree(p, id) => .CheckTree(p.clone(), id.clone())
+        .Start(session) => .Start(session.clone())
     }
     .Some(.Asked(step, client.projects.Projects.ask(host.id, request)))
 }
@@ -182,4 +194,10 @@ fn State.availability(s: State, known: client.workspaces.Snapshot) -> client.com
     if s.target is .Missing(_) { return .Unavailable }
     if s.target is .Remembered(_) && s.catalog is .Ready(_) { return .Unavailable }
     if s.host(known) is .Some(m) && m.reach is .Online { .Ready } else { .Unavailable }
+}
+
+priv fn ready(known: client.workspaces.Snapshot, machine: client.workspaces.MachineId, session: client.projects.Start)
+    -> bool {
+    let .Some(w) = known.workspace(session.workspace) else { return false }
+    w.machine == machine && w.tabs.any({ t => t.content is .Chat { id, .. } && id == session.chat })
 }

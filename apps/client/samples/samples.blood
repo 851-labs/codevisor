@@ -175,9 +175,15 @@ pub layer Projects: client.projects.Projects needs { SampleWorld, Catalog } {
                     .Listed(.Ok([project(n, machine.text) for n in names]))
                 }
                 .Scratch => .Scratch(.Ok(project("scratch", machine.text)))
-                .Worktree(p) => .Worktree(.Ok(api.Worktree {
-                    id: "tree-${q.serial}", project_id: p.clone(), server_id: machine.text.clone(), created_at: ""
-                    name: "branch-${q.serial}", branch: "branch-${q.serial}", path: "/sample/worktree"
+                .Worktree(_, id) => .Worktree(.Ok(api.WorktreeSetupStatus {
+                    worktree_id: id.clone(), state: .Running
+                }))
+                .CheckTree(p, id) => .Worktree(.Ok(api.WorktreeSetupStatus {
+                    worktree_id: id.clone(), state: .Completed
+                    worktree: .Some(api.Worktree {
+                        id: id.clone(), project_id: p.clone(), server_id: machine.text.clone(), created_at: ""
+                        name: "branch-${q.serial}", branch: "branch-${q.serial}", path: "/sample/worktree"
+                    })
                 }))
                 .Mode(_, _) => .Started(.Ok(()))
                 .Start(s) => {
