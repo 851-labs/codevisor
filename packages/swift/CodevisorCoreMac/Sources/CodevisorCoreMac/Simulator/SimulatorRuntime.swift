@@ -254,6 +254,16 @@ enum SimulatorRuntime {
   }
 
   final class LegacyHID: @unchecked Sendable {
+    enum Target: UInt32 {
+      case tvRemote = 11
+      case touchscreen = 50
+
+      init(family: String) {
+        self = family == "Apple TV" ? .tvRemote : .touchscreen
+      }
+    }
+
+    private let target: Target
     typealias Mouse =
       @convention(c) (
         UnsafePointer<CGPoint>, UnsafePointer<CGPoint>?, UInt32, Int32, CGFloat, CGFloat, UInt32
@@ -267,6 +277,7 @@ enum SimulatorRuntime {
     private let queue = DispatchQueue(label: "codevisor.simulator.legacy-hid")
 
     init(device: NSObject) throws {
+      target = Target(family: SimulatorRuntime.productFamily(device))
       let handle = UnsafeMutableRawPointer(bitPattern: -2)
       guard let mouse = dlsym(handle, "IndigoHIDMessageForMouseNSEvent"),
         let arbitrary = dlsym(handle, "IndigoHIDMessageForHIDArbitrary"),
@@ -301,16 +312,23 @@ enum SimulatorRuntime {
         client, SimulatorRuntime.selector(name), message, true, queue, { _ in })
     }
 
-    func touch(_ first: CGPoint, _ second: CGPoint?, down: Bool, edge: UInt32) {
+    func touch(_ first: CGPoint, _ second: CGPoint?, phase: UInt64, edge: UInt32) {
+      if target == .tvRemote {
+        if phase != 1 { key(0x28, down: phase == 0) }
+        return
+      }
+      let down = phase != 2
       var one = first
       if var two = second {
-        send(mouse(&one, &two, 0x32, down ? 1 : 2, 1, 1, 0))
+        send(mouse(&one, &two, target.rawValue, down ? 1 : 2, 1, 1, 0))
       } else {
-        send(mouse(&one, nil, 0x32, down ? 1 : 2, 1, 1, edge))
+        send(mouse(&one, nil, target.rawValue, down ? 1 : 2, 1, 1, edge))
       }
     }
 
-    func button(page: UInt32, usage: UInt32, down: Bool) { send(arbitrary(0x32, page, usage, down ? 1 : 2)) }
+    func button(page: UInt32, usage: UInt32, down: Bool) {
+      send(arbitrary(target.rawValue, page, usage, down ? 1 : 2))
+    }
     func key(_ usage: UInt32, down: Bool) { send(keyboard(usage, down ? 1 : 2)) }
   }
 
