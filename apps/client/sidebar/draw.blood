@@ -59,3 +59,34 @@ priv fn working_dots(mut v: ui.View<kit.navigation.Msg>, x: f32, height: f32, fr
         }
     }
 }
+
+enum Footer { Hidden, Syncing, Offline, Available(u64) }
+
+fn footer(known: client.workspaces.Snapshot) -> Footer {
+    if known.updates > 0 { return .Available(known.updates) }
+    if known.machines.any({ m => m.reach is .Connecting | .CatchingUp }) { return .Syncing }
+    if !known.machines.is_empty() && !known.machines.any({ m => m.reach is .Online }) { return .Offline }
+    .Hidden
+}
+fn Footer.draw(f: Footer, w: f32, y: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let (icon, label) = match f {
+        .Hidden => return
+        .Syncing => (client.icons.Icon.Running, "Syncing…")
+        .Offline => (client.icons.Icon.Disconnected, "Offline")
+        .Available(n) => (client.icons.Icon.Updates, if n == 1 { "1 update available" } else { "$n updates available" })
+    }
+    kit.place(mut v, "bottom", ui.Rect.new(0.0, y, w, 32.0)) { mut v =>
+        v.col("footer", ui.Box { h: .Fill }) { mut v =>
+            kit.divider(mut v, "line", p)
+            let active = f is .Available(_)
+            let colors = p.ghost_colors(active)
+            colors.disabled_label = p.secondary
+            kit.ghost_button(mut v, "notice", w, 31.0, colors) { mut v, style =>
+                let content = kit.GhostLabel { icon_width: 16.0, metrics: p.metrics }
+                content.draw(mut v, icon.symbol(), label, w, 31.0, style)
+            }
+            if active { kit.ghost_button_action(mut v, label, true, .Updates) }
+            else { v.describe_name(label) }
+        }
+    }
+}

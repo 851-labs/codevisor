@@ -31,13 +31,17 @@ fn State.place(
 
 fn State.move_menu(s: State, key: str, mut menu: ui.Menu<Msg>) {
     let row = s.list.item(key) ?? return
+    let tabs = s.tab(key).is_some()
     let siblings: Vec<str> = []
     for item in s.list.items() {
         if row.role is .Group {
             if item.role is .Group && item.can_move { siblings.push(item.id.clone()) }
             continue
         }
-        if item.parent != row.parent || !(Selection.of_row(item.id) is .Some(.Workspace(_))) { continue }
+        if item.parent != row.parent { continue }
+        if tabs {
+            if !item.id.starts_with("tab:") { continue }
+        } else if !(Selection.of_row(item.id) is .Some(.Workspace(_))) { continue }
         siblings.push(item.id.clone())
     }
     let i = siblings.find_index({ id => id == key }) ?? return

@@ -9,6 +9,7 @@ pub enum Msg {
     History(client.workspaces.WorkspaceId, client.conversation.Msg), Cycle(bool)
     Edit(client.workspaces.WorkspaceChange), Sent(client.workspaces.WorkspaceChange, core.RequestId)
     Reveal(client.workspaces.WorkspaceId)
+    SplitTab(Tab, kit.dock.Side)
     SelectTab(Tab), CloseTab(Tab), RenameRow(str), NewTab(client.workspaces.WorkspaceId)
     List(kit.navigation.Msg), Group(Grouping), Updates
     Arrange(client.filing.Arrange), Answer(client.workspaces.FilingEvent)
@@ -22,6 +23,7 @@ pub enum Out {
     Saved(client.workspaces.WorkspaceChange)
     NewChatIn { machine: client.workspaces.MachineId, project: Option<str> }
     Updates, NewChat, Open(client.workspaces.WorkspaceId)
+    SplitTab(Tab, kit.dock.Side)
     Tab(Tab, TabAction), NewTab(client.workspaces.WorkspaceId)
 }
 
@@ -186,6 +188,10 @@ pub fn State.on(
             return .Some(.NewChatIn { machine, project })
         }
         .Move(key, before) => {
+            if s.tab(key) is .Some(tab) {
+                let index = s.tab_position(tab, before, known) ?? return .None
+                return .Some(.Tab(tab.clone(), .Move(index)))
+            }
             if s.list.item(key) is .Some(h) && h.role is .Group && h.can_move {
                 s.move_heading(key, before)
                 s.show(known, selection, cmds.now())
@@ -202,6 +208,7 @@ pub fn State.on(
         }
         .Reveal(id) => return .Some(.Open(move id))
         .SelectTab(tab) => return .Some(.Tab(move tab, .Open))
+        .SplitTab(tab, side) => return .Some(.SplitTab(move tab, side))
         .CloseTab(tab) => return .Some(.Tab(move tab, .Close))
         .NewTab(id) => return .Some(.NewTab(move id))
         .RenameRow(id) => {
@@ -319,8 +326,7 @@ pub fn State.on(
         .Some(.Dropped { id, group, before }) => {
             if s.tab(id) is .Some(tab) {
                 if group != .Some(Selection.Workspace(tab.workspace.clone()).row_id()) { return .None }
-                let index = s.tab_position(tab, before, known) ?? return .None
-                return .Some(.Tab(tab.clone(), .Move(index)))
+                return s.on(.Move(move id, move before), known, selection, mut cmds)
             }
             s.drop(id, group, before, known)
             s.show(known, selection, cmds.now())
@@ -340,11 +346,7 @@ pub fn State.on(
                 return .None
             }
             if key is .Some(row) && s.tab(row) is .Some(tab) {
-                menu.item("Open Tab", .SelectTab(tab.clone()))
-                menu.item("Rename Tab…", .RenameRow(row.clone()))
-                if s.list.item(row) is .Some(item) && !item.actions.is_empty() {
-                    menu.item("Close Tab", .CloseTab(tab.clone()))
-                }
+                s.tab_menu(row, tab, mut menu)
                 cmds.context_menu_at(s.list.menu_id(key), move menu)
                 return .None
             }

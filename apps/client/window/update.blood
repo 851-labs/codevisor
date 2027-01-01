@@ -246,6 +246,12 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
             s.open(id, now)
             if s.shown == .Workspace(id.clone()) && s.page_index() is .Some(i) { s.run_in_page(i, .NewTab, mut cmds) }
         }
+        .SplitTab(tab, side) => {
+            s.open(tab.workspace, now)
+            if s.shown == .Workspace(tab.workspace.clone()) {
+                s.handle(.Page(tab.workspace.clone(), .MoveTabIntoSplit(tab.id.clone(), side)), mut cmds)
+            }
+        }
         .Tab(tab, action) => {
             s.open(tab.workspace, now)
             if s.shown != .Workspace(tab.workspace.clone()) { return }

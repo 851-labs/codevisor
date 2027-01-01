@@ -125,6 +125,7 @@ fn State.tab_position(s: State, tab: Tab, before: Option<str>, known: client.wor
     }
     if before is .Some(row) {
         let other = s.tab(row) ?? return .None
+        if other.workspace != tab.workspace { return .None }
         return ids.find_index({ key => key == other.id })
     }
     .Some(ids.len())
@@ -150,4 +151,20 @@ pub fn State.step(s: State, shown: Selection, back: bool, workspaces: bool) -> O
         if move s.target(rows[at].id, shown) is .Some(next) { return .Some(move next) }
     }
     .None
+}
+
+fn State.tab_menu(s: State, row: str, tab: Tab, mut menu: ui.Menu<Msg>) {
+    menu.item("Open Tab", .SelectTab(tab.clone()))
+    menu.item("Rename Tab…", .RenameRow(row.clone()))
+    s.move_menu(row, mut menu)
+    if s.list.item(row) is .Some(item) && !item.actions.is_empty() {
+        menu.menu("Move Tab into Split") { mut choices =>
+            for (name, side) in [
+                ("Right", kit.dock.Side.Right), ("Down", .Bottom), ("Left", .Left), ("Up", .Top)
+            ] {
+                choices.item(name, .SplitTab(tab.clone(), side))
+            }
+        }
+        menu.item("Close Tab", .CloseTab(tab.clone()))
+    }
 }

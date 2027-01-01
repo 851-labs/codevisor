@@ -975,3 +975,37 @@ test "the New Chat action on a project heading targets its machine and server pr
     assert d.page.state.last_target() is .Some(target)
         && target.machine == "laptop" && target.project == .Some("emojis")
 }
+
+test "moving a nested tab into a split preserves the destination and removes the separate row" {
+    for active in [true, false] {
+        let d = open_window(1280.0, client.samples.snapshot())
+        d.click("Add skin tones to the picker, unread")
+        rest(mut d)
+        if active { d.click("Terminal, nested tab"); rest(mut d) }
+        let tab = client.sidebar.Tab {
+            workspace: client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }, id: "shell"
+        }
+        d.send_msg(.Sidebar(.SplitTab(move tab, .Right)))
+        rest(mut d)
+        assert !d.shows("Terminal, nested tab") && d.shows("localhost:3000, nested tab")
+        let .Some(i) = d.page.state.page_index() else { assert false; return }
+        assert d.page.state.pages[i].strip().len() == 2
+    }
+}
+
+test "the keyboard tab move keeps the active page and leaves the main chat at the top" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.click("Terminal, nested tab")
+    rest(mut d)
+    let id = client.samples.WITH_TABS
+    let row = "tab:${id.len()}:$id:shell"
+    d.send_msg(.Sidebar(.Move(row, .None)))
+    rest(mut d)
+    assert d.page.state.title() == "Terminal"
+    press(mut d, .PreviousRow)
+    rest(mut d)
+    assert d.page.state.title() == "localhost:3000"
+    press(mut d, .PreviousRow)
+    rest(mut d)
+    assert d.page.state.title() == "Add skin tones to the picker"
+}
