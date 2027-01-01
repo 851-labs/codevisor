@@ -343,7 +343,16 @@ pub layer Inspections: client.inspections.Inspections {
                 })))
                 .Stats => .Stats(.Ok(api.MachineStats {
                     sampled_at: "2026-01-01T12:00:00Z", uptime_seconds: 89460.0
-                    cpu: api.MachineStatsCpu { cores: 12, used_percent: .Some(23.0), history: [] }
+                    cpu: api.MachineStatsCpu {
+                        cores: 12, used_percent: .Some(23.0)
+                        history: [
+                            api.MachineLoadSample { at: "2026-01-01T11:59:48Z", used_percent: 8.0 }
+                            api.MachineLoadSample { at: "2026-01-01T11:59:51Z", used_percent: 16.0 }
+                            api.MachineLoadSample { at: "2026-01-01T11:59:54Z", used_percent: 13.0 }
+                            api.MachineLoadSample { at: "2026-01-01T11:59:57Z", used_percent: 36.0 }
+                            api.MachineLoadSample { at: "2026-01-01T12:00:00Z", used_percent: 23.0 }
+                        ]
+                    }
                     memory: api.MachineStatsUsage { used_bytes: 11800000000, total_bytes: 24000000000 }
                     disk: .Some(api.MachineStatsUsage { used_bytes: 192000000000, total_bytes: 512000000000 })
                 }))
