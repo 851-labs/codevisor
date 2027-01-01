@@ -4,15 +4,23 @@ pub struct Launch { pub folder: str, pub shell: Option<str>, pub args: Option<Ve
 
 pub struct ShellRequest { pub launch: Launch, pub size: Size, pub overrides: Option<server.environment.Environment>, pub resume_file: Option<str> }
 
+pub enum Integration { Plain, Reporting { token: str }, Resuming { token: str } }
+
+fn Integration.token(mode: Integration) -> Option<str> {
+    match mode {
+        .Plain => .None,
+        .Reporting { token } | .Resuming { token } => .Some(token.clone()),
+    }
+}
+
 pub struct ShellLaunch {
     pub shell: str,
     pub args: Vec<str>,
     pub env: server.environment.Environment,
     pub folder: str,
     pub size: Size,
-    pub token: Option<str>,
+    pub integration: Integration,
     pub cursor: Option<str>,
-    pub resumes_program: bool,
 }
 
 pub struct Launcher { priv inherited: server.environment.Environment, priv shell: str, priv resources: str, pub user: u32 }
@@ -36,9 +44,8 @@ pub fn Launcher.prepare(launcher: Launcher, request: ShellRequest) -> ShellLaunc
         env,
         folder: request.launch.folder.clone(),
         size: request.size,
-        token: .None,
+        integration: .Plain,
         cursor: .None,
-        resumes_program: false,
     }
     launch.offer_resuming(launcher, request.resume_file)
     launch
@@ -69,4 +76,10 @@ priv fn default_shell(env: server.environment.Environment) -> str needs { server
     if env.filled("SHELL") is .Some(shell) { if server.files.can_run(shell) { return shell } }
     if server.environment.account_shell() is .Some(shell) { if server.files.can_run(shell) { return shell } }
     "/bin/sh"
+}
+
+test "only integrated shells report resumes and resuming keeps the same token" {
+    assert Integration.Plain.token() is .None
+    assert Integration.Reporting { token: "sample" }.token() == .Some("sample")
+    assert Integration.Resuming { token: "sample" }.token() == .Some("sample")
 }

@@ -13,11 +13,11 @@ pub fn ShellLaunch.offer_resuming(mut launch: ShellLaunch, launcher: Launcher, r
 
     let .Some(token) = new_token() else { return }
     launch.env.set(TOKEN_VARIABLE, token)
-    launch.token = .Some(token)
+    launch.integration = .Reporting { token: token.clone() }
     let .Some(file) = resume_file else { return }
     launch.env.set(hook.name, hook.value)
     launch.env.set(FILE_VARIABLE, file)
-    launch.resumes_program = true
+    launch.integration = .Resuming { token }
 }
 
 priv fn ShellLaunch.resume_hook(launch: ShellLaunch, resources: str) -> Option<ResumeHook> {

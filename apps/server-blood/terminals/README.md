@@ -53,3 +53,15 @@ An early save runs first if both deadlines coincide. The terminal service keeps 
 | Exited                   | Tree shutdown finished    | Retire the shell, release resources and report the code       |
 
 Tree shutdown can finish before either child exit or end of output. Repeated exit and reader notifications preserve the first result.
+
+## Shell integration
+
+| State              | Input                                            | Next state and effect                                            |
+| ------------------ | ------------------------------------------------ | ---------------------------------------------------------------- |
+| Plain              | No hook, administrator or token generation fails | Remain Plain                                                     |
+| Plain              | Eligible shell with a fresh token                | Reporting. Supply the token to the shell and report reader       |
+| Reporting          | Resume file supplied                             | Resuming. Install the hook and file location and keep the token  |
+| Plain or Reporting | Program restoration requested but unavailable    | Discard the temporary resume file and prepare the fallback shell |
+| Resuming           | Program restoration requested                    | Launch the integrated shell                                      |
+
+A Windows cursor position controls the terminal display independently. The stored resume format stays unchanged.

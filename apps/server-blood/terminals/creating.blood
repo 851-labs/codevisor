@@ -70,7 +70,7 @@ priv fn Terminals.start_shell(mut terminals: Terminals, start: Start) needs { Te
 priv fn Terminals.open(mut terminals: Terminals, session: str, launch: Launch, started: ShellLaunch, key: u64) -> str needs { TerminalHost } {
     let id = server.files.unique_name()
     let terminal = Terminal.new(id, session, started.size, .Shell { key, local: Local { launch: launch.clone() } })
-    terminal.resumes = Resumes.new(started.token.clone())
+    terminal.resumes = Resumes.new(started.integration.token())
     terminals.list.push_linear(move terminal)
     terminals.sessions.insert(session.clone(), id.clone())
     id
@@ -80,7 +80,7 @@ priv fn Terminals.adopt(mut terminals: Terminals, id: str, started: ShellLaunch,
     let .Some(at) = terminals.position(id) else { return }
     let queued = terminals.list[at].life.clone()
     terminals.list[at].life.on(.Adopt { key })
-    terminals.list[at].resumes = Resumes.new(started.token.clone())
+    terminals.list[at].resumes = Resumes.new(started.integration.token())
     terminals.resize_host(at, terminals.list[at].sizes.current)
     if queued is .Queued { typed, .. } { if typed != "" { terminals.type_into(at, typed) } }
 }
