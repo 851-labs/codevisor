@@ -19,10 +19,10 @@ namespace client.settings.asked
     /// A whole number from `least` to `most`.
     Number { least: u64, most: u64, unit: str }
     Switch
-    Choice(Vec<Option>)
+    Choice(Vec<Pick>)
 }
 /// `about` is such as its price.
-@derive(Eq) pub struct Option { pub id: str, pub title: str, pub about: str = "" }
+@derive(Eq) pub struct Pick { pub id: str, pub title: str, pub about: str = "" }
 @derive(Copy, Eq) pub enum Need {
     Required, Optional
     /// Most people never change it, so it stands apart.

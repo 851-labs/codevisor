@@ -1,0 +1,184 @@
+/// The page of one plugin.
+namespace client.plugins.settings
+
+pub fn one(id: str, k: Known) -> client.settings.rows.Page<Msg> {
+    if k.waiting() is .Some(page) { return page }
+    let .Some(p) = k.plugins.of(id) else {
+        return client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
+            icon: .Plugin, title: "This plugin isn’t there any more", button: .Some(.new("All Plugins", Msg.Show(.List)))
+        }) }
+    }
+    let sections: Vec<client.settings.rows.Section<Msg>> = []
+    let setup = k.plugins.setup
+    let is_connecting = setup is .Some(s) && (s.what is .Plugin(of) | .Account { plugin: of, .. }) && of == id
+    if setup is .Some(s) && is_connecting { sections.push(k.steps(p, s)) }
+    else if !p.is_there() { sections.push(offer(p)) }
+    if p.is_there() {
+        if p.accounts is .Some(a) && !is_connecting { sections.push(k.accounts(p, a)) }
+        sections.push(k.on_machines(p))
+        if p.origin is .Own(server) { sections.push(k.server(p, server)) }
+    }
+    if k.plugins.inside_of(id) is .Some(load) { k.inside(p, load, mut sections) }
+    if !p.website.is_empty() || !p.publisher.is_empty() { sections.push(about(p)) }
+    if p.is_there() && !(p.origin is .BuiltIn) {
+        let ask = k.plugins.progress({ d => d is .Remove(of) && of == id })
+        sections.push(client.settings.rows.Section.new("", [
+            client.settings.rows.Row.button(
+                "remove", "Remove ${p.name}", .destructive("Remove…", Msg.AskRemove { plugin: id.clone(), name: p.name.clone() })
+            ).about("From all your machines.").found_by("delete uninstall disconnect").in_state(
+                client.settings.waiting.row_state(ask, "It is still there.", Msg.Act(.Begin(.Remove(id.clone()))))
+            )
+        ]))
+    }
+    client.settings.rows.Page.new(move sections)
+}
+priv fn offer(p: client.plugins.Plugin) -> client.settings.rows.Section<Msg> {
+    let needs = if p.accounts is .Some(_) { "You sign in once, for all your machines." } else { "It needs no account." }
+    let connect = client.settings.rows.Button {
+        kind: .Primary, ..client.settings.rows.Button.new("Connect", Msg.Act(.Connect(.Plugin(p.id.clone()))))
+    }
+    client.settings.rows.Section.new("", [
+        client.settings.rows.Row.button("connect", p.about, move connect).about(needs).found_by("add install ${p.name}")
+    ])
+}
+priv fn about(p: client.plugins.Plugin) -> client.settings.rows.Section<Msg> {
+    let rows: Vec<client.settings.rows.Row<Msg>> = []
+    if p.is_there() && !p.about.is_empty() { rows.push(.value("about", p.about, "")) }
+    if !p.publisher.is_empty() { rows.push(.value("publisher", "Made by", p.publisher)) }
+    if !p.website.is_empty() { rows.push(.button("website", "Website", .new("Open", Msg.OpenPage(p.website.clone())))) }
+    client.settings.rows.Section.new("About", move rows)
+}
+
+/// The step that is next, with its fields. Those before it can be gone back to.
+priv fn Known.steps(
+    k: Known, p: client.plugins.Plugin, s: client.plugins.Setup
+) -> client.settings.rows.Section<Msg> {
+    let steps = k.plugins.steps(s)
+    let step = steps[s.step]
+    let title = if steps.len() > 1 { "Connect ${p.name}, Step ${s.step + 1} of ${steps.len()}" } else { "Connect ${p.name}" }
+    let cancel = client.settings.rows.Button.new("Cancel", Msg.Act(.CancelSetup))
+    let waiting: Option<client.settings.rows.Row<Msg>> = match s.stage {
+        .InBrowser(url) => .Some(client.settings.rows.Row.new("browser", "Go on in your browser", .Buttons {
+            status: .Busy("Waiting…"), buttons: [.new("Open Again", Msg.OpenPage(url.clone()))]
+        }).about("This page goes on by itself once you agreed there."))
+        .Sending(.Failed(why)) => .Some(
+            client.settings.rows.Row.value<Msg>("sending", "It isn’t connected", "")
+                .in_state(.Failed { reason: why.message(), again: .Some(Msg.Act(.Next)) })
+        )
+        .Sending(_) => .Some(.new("sending", "Connecting", .Buttons { status: .Busy("One moment…"), buttons: [] }))
+        .Asking => .None
+    }
+    let rows: Vec<client.settings.rows.Row<Msg>> = []
+    let is_asking = s.stage is .Asking | .Sending(.Failed(_))
+    if is_asking {
+        if !step.title.is_empty() {
+            let buttons: Vec<client.settings.rows.Button<Msg>> = []
+            if step.page is .Some((words, url)) { buttons.push(.new(words, Msg.OpenPage(url.clone()))) }
+            let row = client.settings.rows.Row.new<Msg>("step", step.title, .Buttons { status: .Quiet, buttons })
+            rows.push(row.about(step.about))
+        }
+        rows.append_move(s.answers.rows(step.fields, { key => Msg.Answer(key.clone()) }))
+    }
+    if move waiting is .Some(row) { rows.push(move row) }
+    let buttons: Vec<client.settings.rows.Button<Msg>> = []
+    if s.step > 0 && is_asking { buttons.push(.new("Back", Msg.Act(.Back))) }
+    buttons.push(move cancel)
+    if s.stage is .Asking {
+        buttons.push(client.settings.rows.Button {
+            kind: .Primary
+            ..client.settings.rows.Button.new(if s.step + 1 < steps.len() { "Continue" } else { "Connect" }, Msg.Act(.Next))
+        })
+    }
+    client.settings.rows.Section.new(title, move rows).with_buttons(move buttons)
+}
+
+priv fn Known.accounts(
+    k: Known, p: client.plugins.Plugin, a: client.plugins.Accounts
+) -> client.settings.rows.Section<Msg> {
+    let rows: Vec<client.settings.rows.Row<Msg>> = []
+    for one in a.all {
+        let buttons: Vec<client.settings.rows.Button<Msg>> = []
+        if !one.works {
+            buttons.push(.new("Sign In…", Msg.Act(.Connect(.Account {
+                plugin: p.id.clone(), account: .Some(one.id.clone())
+            }))))
+        }
+        buttons.push(.new("Remove…", Msg.AskRemoveAccount {
+            plugin: p.id.clone(), account: one.id.clone(), name: one.name.clone()
+        }))
+        let ask = k.plugins.progress({ d => d is .RemoveAccount { plugin, account } && plugin == p.id && account == one.id })
+        let row = client.settings.rows.Row.new("account ${one.id}", one.name, .Buttons {
+            status: if one.works { .Quiet } else { .Warning("Signed out") }, buttons
+        })
+        rows.push(row.about(one.detail).in_state(client.settings.waiting.row_state(
+            ask, "It wasn’t removed.", Msg.Act(.Begin(.RemoveAccount { plugin: p.id.clone(), account: one.id.clone() }))
+        )))
+    }
+    let add = Msg.Act(.Connect(.Account { plugin: p.id.clone(), account: .None }))
+    if rows.is_empty() {
+        rows.push(
+            client.settings.rows.Row.button("sign-in", "Nobody is signed in", .new("Sign In…", move add))
+                .about("Agents can’t use ${p.name} until then.")
+        )
+        return client.settings.rows.Section.new("${a.noun}s", move rows).counts_for(.Account)
+    }
+    client.settings.rows.Section.new("${a.noun}s", move rows).counts_for(.Account).with_buttons([.new("Add ${a.noun}…", move add)])
+}
+priv fn switch_to(is_on: bool, p: client.plugins.Plugin, m: client.plugins.OnMachine) -> Msg {
+    .Act(.Begin(.Switch { plugin: p.id.clone(), machine: m.id.clone(), is_on }))
+}
+/// Whether agents have it, on each machine.
+priv fn Known.on_machines(k: Known, p: client.plugins.Plugin) -> client.settings.rows.Section<Msg> {
+    let rows: Vec<client.settings.rows.Row<Msg>> = []
+    for m in p.machines {
+        let ask = k.plugins.progress({ d =>
+            d is .Switch { plugin, machine, .. } && plugin == p.id && machine == m.id
+        })
+        let is_on = !(m.standing is .Off)
+        let row = client.settings.rows.Row.switch(
+            "on ${m.id.text}", k.name_of(m.id), is_on, Msg.Switch { plugin: p.id.clone(), machine: m.id.clone() }
+        ).found_by("enable machine")
+        let state: client.settings.rows.RowState<Msg> = match m.standing {
+            .Off | .Works | .NeedsSignIn | .Connecting => .Ready
+            .Needs(what) => .Failed { reason: what.clone(), again: .None }
+            .Failed(why) => .Failed { reason: why.clone(), again: .Some(switch_to(true, p, m)) }
+        }
+        if !(ask is .Rest) { state = client.settings.waiting.row_state(ask, "This wasn’t changed.", switch_to(!is_on, p, m)) }
+        rows.push(row.about(match m.standing {
+            .Connecting => "Connecting…", .NeedsSignIn => "Waits for an account.", .Off | .Works | .Needs(_) | .Failed(_) => ""
+        }).in_state(move state))
+    }
+    client.settings.rows.Section.new("Agents Have It On", move rows)
+}
+
+/// What it brings, and what agents do by themselves with it.
+priv fn Known.inside(
+    k: Known, p: client.plugins.Plugin, load: client.remote.Load<client.plugins.Inside>
+    mut sections: Vec<client.settings.rows.Section<Msg>>
+) {
+    let .Some(inside) = load.value() else { return }
+    let rows: Vec<client.settings.rows.Row<Msg>> = []
+    for kind in client.plugins.PartKind.values() {
+        let count = [one.name.clone() for one in inside.parts if one.kind == kind].len()
+        if count == 0 { continue }
+        rows.push(.open("parts ${kind_words(kind)}", kind_title(kind), .Words("$count"), Msg.Show(.Parts(p.id.clone(), kind))))
+    }
+    if !rows.is_empty() { sections.push(client.settings.rows.Section.new("What It Brings", move rows)) }
+    if inside.automations.is_empty() { return }
+    let automations: Vec<client.settings.rows.Row<Msg>> = []
+    for one in inside.automations {
+        let stop = client.plugins.Deed.StopAutomation { plugin: p.id.clone(), id: one.id.clone() }
+        let ask = k.plugins.progress({ d => d is .StopAutomation { id, .. } && id == one.id })
+        let row = client.settings.rows.Row.new("automation ${one.id}", one.title, .Buttons {
+            status: if one.paused.is_empty() { .Quiet } else { .Warning("Paused") }
+            buttons: [.new("Stop", Msg.Act(.Begin(stop.clone())))]
+        })
+        automations.push(row.about(if one.paused.is_empty() { one.about.clone() } else { one.paused.clone() }).in_state(
+            client.settings.waiting.row_state(ask, "It still goes on.", Msg.Act(.Begin(stop)))
+        ))
+    }
+    sections.push(
+        client.settings.rows.Section.new("Automations", move automations)
+            .noted("An agent set these up, to go on by itself when something happens there.")
+    )
+}

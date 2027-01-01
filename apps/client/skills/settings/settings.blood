@@ -149,11 +149,15 @@ priv fn write_one(s: client.skills.Skills) -> client.settings.rows.Section<Msg> 
         client.settings.rows.Row.new(
             "about", "When to use it", .Field { value: s.draft.about.clone(), prompt: "Before a release", msg: Msg.WriteAbout }
         ).about("Agents read this to decide whether it helps them.")
-        .new("instructions", "What to do", .LongField { value: s.draft.text.clone(), prompt: "", msg: Msg.WriteText })
+        client.settings.rows.Row.new("instructions", "What to do", .LongField {
+            value: s.draft.text.clone(), prompt: "", msg: Msg.WriteText
+        })
     ]
     if s.draft.is_checked {
-        for (i, text) in [s.draft.name.clone(), s.draft.about.clone(), s.draft.text.clone()].enumerate() {
-            if std.text.trim(text).is_empty() { rows[i].state = .Failed { reason: "This is still missing.", again: .None } }
+        let written = [s.draft.name.clone(), s.draft.about.clone(), s.draft.text.clone()]
+        for i in 0..written.len() {
+            if !std.text.trim(written[i]).is_empty() { continue }
+            rows[i].state = .Failed { reason: "This is still missing.", again: .None }
         }
     }
     if s.creating() is .Failed(why) {

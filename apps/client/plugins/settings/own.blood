@@ -1,0 +1,84 @@
+/// Servers of your own, which speak MCP.
+namespace client.plugins.settings
+
+fn sign_in_id(s: client.plugins.SignIn) -> str {
+    match s { .Automatic => "automatic", .Browser => "browser", .Token => "token", .None => "none" }
+}
+priv fn sign_in_choice(s: client.plugins.SignIn) -> client.settings.rows.Choice {
+    let (title, about) = match s {
+        .Automatic => ("Automatic", "Codevisor asks the server how to sign in."), .Browser => ("In the Browser", "")
+        .Token => ("With a Token", "You put it in on the next page."), .None => ("Not Needed", "")
+    }
+    client.settings.rows.Choice.new(sign_in_id(s), title).about(about)
+}
+
+pub fn add_server(k: Known) -> client.settings.rows.Page<Msg> {
+    let d = k.plugins.draft
+    let is_web = d.server.place is .Web(_)
+    let (.Web(place) | .Command(place)) = d.server.place
+    let rows: Vec<client.settings.rows.Row<Msg>> = [
+        client.settings.rows.Row.field("name", "Name", d.name, Msg.Draft(.Name)).in_state(d.missing(d.name))
+        client.settings.rows.Row.choice("kind", "Where it is", [
+            client.settings.rows.Choice.new("web", "On the Web").about("Your machines reach it at an address.")
+            client.settings.rows.Choice.new("command", "On Each Machine").about("Codevisor starts it there with a command.")
+        ], if is_web { "web" } else { "command" }, Msg.Draft(.Kind))
+        client.settings.rows.Row.new("place", if is_web { "Address" } else { "Command" }, .Field {
+            value: place.clone(), prompt: if is_web { "https://example.com/mcp" } else { "npx -y some-server" }
+            msg: Msg.Draft(.Place)
+        }).in_state(d.missing(place))
+    ]
+    if is_web {
+        rows.push(.choice(
+            "sign-in", "Sign-in", [sign_in_choice(one) for one in client.plugins.SignIn.values()]
+            sign_in_id(d.server.sign_in), Msg.Draft(.SignIn)
+        ))
+    }
+    let ask = k.plugins.progress({ one => one is .SaveServer { plugin: .None, .. } })
+    if ask is .Failed(why) {
+        let row = client.settings.rows.Row.value<Msg>("adding", "It wasn’t added", "")
+        rows.push(row.in_state(.Failed { reason: why.message(), again: .Some(Msg.Act(.AddDraft)) }))
+    }
+    client.settings.rows.Page.new([
+        client.settings.rows.Section.new("Your Own Server", move rows).counts_for(.Account).with_buttons([
+            client.settings.rows.Button {
+                kind: .Primary, is_enabled: !(ask is .Wanted | .Sent(_)), ..client.settings.rows.Button.new("Add", Msg.Act(.AddDraft))
+            }
+        ]).noted("It speaks MCP. Headers and variables can be added once it is there.")
+    ])
+}
+
+priv fn client.plugins.Draft.missing(d: client.plugins.Draft, text: str) -> client.settings.rows.RowState<Msg> {
+    if !d.is_checked || !std.text.trim(text).is_empty() { return .Ready }
+    .Failed { reason: "This is still missing.", again: .None }
+}
+
+/// What can be changed about one that is there.
+fn Known.server(k: Known, p: client.plugins.Plugin, server: client.plugins.Server) -> client.settings.rows.Section<Msg> {
+    let is_web = server.place is .Web(_)
+    let (.Web(place) | .Command(place)) = server.place
+    let row = client.settings.rows.Row.field(
+        "place", if is_web { "Address" } else { "Command" }, place
+        Msg.Save { plugin: p.id.clone(), name: p.name.clone(), server: server.clone() }
+    ).in_state(client.settings.waiting.row_state(
+        k.plugins.progress({ d => d is .SaveServer { plugin: .Some(id), .. } && id == p.id }), "This wasn’t saved.", Msg.Act(.Look)
+    ))
+    let rows: Vec<client.settings.rows.Row<Msg>> = [row]
+    if server.sign_in is .Token {
+        rows.push(.new("token", "Token", .Secret {
+            status: .Done("Saved"), prompt: "Type to replace it", done: "Save", msg: Msg.SetToken(p.id.clone())
+        }))
+    }
+    for name in server.extras {
+        let forget = Msg.Act(.Begin(.SetExtra { plugin: p.id.clone(), name: name.clone(), value: .None }))
+        rows.push(.new("extra $name", name, .Buttons { status: .Done("Saved"), buttons: [.new("Remove", move forget)] }))
+    }
+    rows.push(
+        client.settings.rows.Row.new("add-extra", if is_web { "Add a header" } else { "Add a variable" }, .Field {
+            value: "", prompt: if is_web { "Name: value" } else { "NAME=value" }, msg: Msg.AddExtra(p.id.clone())
+        }).about("Its value is never shown again. To change one, add it once more.").found_by("environment http")
+            .in_state(client.settings.waiting.row_state(
+                k.plugins.progress({ d => d is .SetExtra { plugin: id, .. } && id == p.id }), "This wasn’t saved.", Msg.Act(.Look)
+            ))
+    )
+    client.settings.rows.Section.new("Server", move rows)
+}

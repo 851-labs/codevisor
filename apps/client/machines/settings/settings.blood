@@ -73,7 +73,7 @@ priv fn add() -> client.settings.rows.Section<Msg> {
     client.settings.rows.Section.new("Add a Machine", [
         .value("add-computer", "On a computer", "Install Codevisor and sign in")
         client.settings.rows.Row.new("add-server", "On a server", .Buttons {
-            status: .Words(command), buttons: [.new("Copy", Msg.Copy(command))]
+            status: .Words(command.clone()), buttons: [.new("Copy", Msg.Copy(command.clone()))]
         }).about("Install Codevisor there, and then run this.").found_by("ssh linux connect new")
     ]).noted("Use the same account there. The machine then shows up here by itself.")
 }

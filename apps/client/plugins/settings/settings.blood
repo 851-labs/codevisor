@@ -1,0 +1,164 @@
+/// A plugin has one page, whether or not it is there yet. So looking at it, connecting it and changing it later are in
+/// the same place.
+namespace client.plugins.settings
+
+@derive(Eq) pub enum Msg {
+    Act(client.plugins.Act)
+    /// What the person typed or chose comes with these.
+    Switch { plugin: str, machine: client.workspaces.MachineId }, Answer(str), Draft(DraftPart)
+    AddExtra(str), SetToken(str), Save { plugin: str, name: str, server: client.plugins.Server }
+    AskRemove { plugin: str, name: str }, AskRemoveAccount { plugin: str, account: str, name: str }
+    OpenPage(str), Show(Page)
+}
+@derive(Copy, Eq) pub enum DraftPart { Name, Kind, Place, SignIn }
+@derive(Eq) pub enum Page { List, Catalog, AddServer, One(str), Parts(str, client.plugins.PartKind) }
+@derive(Eq) pub enum Out { Act(client.plugins.Act), Show(Page), OpenPage(str) }
+pub struct Known { pub plugins: view client.plugins.Plugins, pub machines: view Vec<client.workspaces.Machine> }
+
+pub fn on(
+    move m: Msg, given: client.settings.rows.Given, p: client.plugins.Plugins, mut cmds: ui.Cmds<Msg>
+) -> Option<Out> {
+    let act: client.plugins.Act = match move m {
+        .Act(act) => move act, .OpenPage(url) => return .Some(.OpenPage(url)), .Show(page) => return .Some(.Show(page))
+        .Switch { plugin, machine } => .Begin(.Switch { plugin, machine, is_on: given.is_on() })
+        .Answer(key) => .Answer { key, text: client.settings.asked.answer(given) }
+        .Draft(part) => .SetDraft(changed(p.draft, part, given.text()))
+        .AddExtra(plugin) => {
+            let (name, value) = name_and_value(given.text())?
+            .Begin(.SetExtra { plugin, name, value: .Some(value) })
+        }
+        .SetToken(plugin) => .Begin(.SetToken { plugin, token: given.text() })
+        .Save { plugin, name, server } => .Begin(.SaveServer {
+            plugin: .Some(plugin), name, server: client.plugins.Server {
+                place: match server.place { .Web(_) => .Web(given.text()), .Command(_) => .Command(given.text()) }, ..server
+            }
+        })
+        .AskRemove { plugin, name } => {
+            let alert = ui.Alert.new<Msg>(
+                "Remove $name?", "It goes away on all your machines, with its accounts. What agents do by themselves with it stops."
+            )
+            alert.button("Remove", .Destructive, .Act(.Begin(.Remove(plugin))))
+            alert.cancel("Cancel")
+            cmds.alert(move alert)
+            return .None
+        }
+        .AskRemoveAccount { plugin, account, name } => {
+            let alert = ui.Alert.new<Msg>("Remove $name?", "Agents can’t use this account any more, on any machine.")
+            alert.button("Remove", .Destructive, .Act(.Begin(.RemoveAccount { plugin, account })))
+            alert.cancel("Cancel")
+            cmds.alert(move alert)
+            return .None
+        }
+    }
+    .Some(.Act(act))
+}
+priv fn changed(d: client.plugins.Draft, part: DraftPart, text: str) -> client.plugins.Draft {
+    let next = d.clone()
+    match part {
+        .Name => next.name = text.clone()
+        .Kind => next.server.place = if text == "web" { .Web("") } else { .Command("") }
+        .Place => next.server.place = match d.server.place {
+            .Web(_) => .Web(text.clone()), .Command(_) => .Command(text.clone())
+        }
+        .SignIn => for one in client.plugins.SignIn.values() { if sign_in_id(one) == text { next.server.sign_in = one } }
+    }
+    next
+}
+/// "Name: value" as a header is written, or "NAME=value" as a variable is.
+priv fn name_and_value(line: str) -> Option<(str, str)> {
+    let colon = std.text.find(line, ":") catch { _ => line.len }
+    let equals = std.text.find(line, "=") catch { _ => line.len }
+    let at = std.num.min(colon, equals)
+    if at == 0 || at >= line.len { return .None }
+    let (name, value) = (std.text.trim(line[..at].to_owned()).clone(), std.text.trim(line[at + 1..].to_owned()).clone())
+    if name.is_empty() || value.is_empty() { .None } else { .Some((name, value)) }
+}
+
+/// What a page shows instead of itself while the plugins aren't known.
+fn Known.waiting(k: Known) -> Option<client.settings.rows.Page<Msg>> {
+    let about = client.settings.waiting.About { icon: .Plugin, things: "plugins", without_machines: "" }
+    let body = client.settings.waiting.for_one(about, k.plugins.list, Msg.Act(.Look))?
+    .Some(client.settings.rows.Page { body })
+}
+pub fn list(k: Known) -> client.settings.rows.Page<Msg> {
+    if k.waiting() is .Some(page) { return page }
+    let all = k.plugins.list.value() ?? return client.settings.rows.Page { body: .Loading("") }
+    let added = k.rows(all, false)
+    let is_empty = added.is_empty()
+    if is_empty { added.push(.value("none", "None yet", "")) }
+    client.settings.rows.Page.new([
+        client.settings.rows.Section.new("Your Plugins", move added).counts_for(.Account).with_buttons([
+            .new("Add Your Own Server…", Msg.Show(.AddServer)), .new("Browse Plugins", Msg.Show(.Catalog))
+        ]).noted(if is_empty { "A plugin lets your agents work with a service, such as your issue tracker." } else { "" })
+        client.settings.rows.Section.new("Built In", k.rows(all, true))
+    ])
+}
+priv fn Known.rows(
+    k: Known, all: Vec<client.plugins.Plugin>, is_built_in: bool
+) -> Vec<client.settings.rows.Row<Msg>> {
+    [
+        client.settings.rows.Row.open(p.id, p.name, k.status(p), Msg.Show(.One(p.id.clone()))).about(p.about)
+        for p in all if p.is_there() && (p.origin is .BuiltIn) == is_built_in
+    ]
+}
+pub fn catalog(k: Known) -> client.settings.rows.Page<Msg> {
+    if k.waiting() is .Some(page) { return page }
+    let all = k.plugins.list.value() ?? return client.settings.rows.Page { body: .Loading("") }
+    let rows = [
+        client.settings.rows.Row.open(
+            p.id, p.name, if p.is_there() { .Done("Added") } else { .Quiet }, Msg.Show(.One(p.id.clone()))
+        ).about(p.about).found_by(p.publisher)
+        for p in all if p.origin is .Catalog
+    ]
+    if rows.is_empty() {
+        return client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
+            icon: .Plugin, title: "There are no plugins to add", button: .Some(.new("Look Again", Msg.Act(.Look)))
+        }) }
+    }
+    client.settings.rows.Page.new([client.settings.rows.Section.new("All Plugins", move rows)])
+}
+/// The one thing to know about it: the first machine where something is missing, or nothing.
+fn Known.status(k: Known, p: client.plugins.Plugin) -> client.settings.rows.Status {
+    if p.accounts is .Some(a) {
+        for one in a.all { if !one.works { return .Warning("Sign in again") } }
+        if a.all.is_empty() { return .Warning("Sign in") }
+    }
+    let is_on = false
+    for m in p.machines {
+        let name = k.name_of(m.id)
+        match m.standing {
+            .NeedsSignIn => return .Warning("Sign in"), .Needs(_) => return .Warning("Needs you on $name")
+            .Failed(_) => return .Warning("Doesn’t work on $name"), .Connecting => return .Busy("Connecting…")
+            .Works => is_on = true, .Off => {}
+        }
+    }
+    if is_on { .Quiet } else { .Words("Off") }
+}
+fn Known.name_of(k: Known, id: client.workspaces.MachineId) -> str {
+    for m in k.machines { if m.id == id { return m.name.clone() } }
+    "another machine"
+}
+
+pub fn parts(id: str, kind: client.plugins.PartKind, k: Known) -> client.settings.rows.Page<Msg> {
+    let about = client.settings.waiting.About { icon: .Plugin, things: kind_words(kind), without_machines: "" }
+    let load = k.plugins.inside_of(id) ?? return client.settings.rows.Page { body: .Loading("") }
+    if client.settings.waiting.for_one(about, load, Msg.Act(.Look)) is .Some(body) { return client.settings.rows.Page { body } }
+    let inside = load.value() ?? return client.settings.rows.Page { body: .Loading("") }
+    let rows = [
+        client.settings.rows.Row.value<Msg>("part ${one.name}", one.name, "").about(one.about)
+        for one in inside.parts if one.kind == kind
+    ]
+    client.settings.rows.Page.new([client.settings.rows.Section.new("", move rows)])
+}
+fn kind_words(kind: client.plugins.PartKind) -> str {
+    match kind { .Tool => "tools", .Skill => "skills", .Event => "events", .Pane => "panes" }
+}
+pub fn kind_title(kind: client.plugins.PartKind) -> str {
+    match kind { .Tool => "Tools", .Skill => "Skills", .Event => "Events", .Pane => "Panes" }
+}
+
+test "a header and a variable are read as people write them" {
+    assert name_and_value("Authorization: Bearer a=b") == .Some(("Authorization", "Bearer a=b"))
+    assert name_and_value("DEBUG=pw:mcp") == .Some(("DEBUG", "pw:mcp"))
+    assert name_and_value("nothing") is .None && name_and_value("Empty:") is .None
+}

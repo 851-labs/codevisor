@@ -140,7 +140,7 @@ priv fn agents(a: client.account.Account) -> client.settings.rows.Section<Msg> {
             if now.all.is_empty() { rows.push(.value("no-agents", "No agent is connected", "")) }
         }
         .None => rows.push(
-            client.settings.rows.Row.new("agents", "Connected agents", .Buttons {
+            client.settings.rows.Row.new<Msg>("agents", "Connected agents", .Buttons {
                 status: if a.agents.problem() is .None { .Busy("Loading…") } else { .Quiet }, buttons: []
             }).in_state(if a.agents.ask() is .Failed(why) {
                 .Failed { reason: why.message(), again: .Some(Msg.Act(.LookForAgents)) }

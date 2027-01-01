@@ -100,8 +100,7 @@ pub fn one(id: str, k: Known) -> client.settings.rows.Page<Msg> {
     let ask = k.projects.progress(id, { d => d is .Delete { .. } })
     sections.push(client.settings.rows.Section.new("", [
         client.settings.rows.Row.button(
-            "delete", "Delete this project"
-            .destructive("Delete…", Msg.AskDelete { group: id.clone(), name: g.name.clone(), places })
+            "delete", "Delete this project", .destructive("Delete…", Msg.AskDelete { group: id.clone(), name: g.name.clone(), places })
         ).about("You can keep its files.").found_by("remove forget").in_state(
             client.settings.waiting.row_state(
                 ask, "It is still there on at least one machine.", Msg.Act(.Begin { group: id.clone(), deed: .Delete { files: false } })

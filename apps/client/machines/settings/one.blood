@@ -22,8 +22,9 @@ pub fn one(id: client.workspaces.MachineId, k: Known) -> client.settings.rows.Pa
     let sections: Vec<client.settings.rows.Section<Msg>> = [k.identity(m), k.storage_section(m)]
     if k.has_account && !is_this {
         let leave = client.settings.rows.Row.button(
-            "disconnect", "Disconnect ${m.name}"
-            .destructive("Disconnect…", Msg.AskDisconnect { id: id.clone(), name: m.name.clone() })
+            "disconnect", "Disconnect ${m.name}", .destructive("Disconnect…", Msg.AskDisconnect {
+                id: id.clone(), name: m.name.clone()
+            })
         ).about("It leaves your account. Nothing on it changes.").found_by("remove delete sign out")
             .in_state(k.deed_state(id, { d => d is .Disconnect }))
         sections.push(client.settings.rows.Section.new("", [move leave]))
@@ -81,19 +82,16 @@ priv fn Known.storage_section(k: Known, m: client.workspaces.Machine) -> client.
         }
         return client.settings.rows.Section.new("Projects", [move row])
     }
-    let name_of = { (id: str) -> str =>
-        if now.disks.find({ d => d.id == id }) is .Some(d) { d.name.clone() } else { "another disk" }
-    }
     let about = "Where ${m.name} keeps projects and worktrees."
     let row: client.settings.rows.Row<Msg> = match now.moving {
         .Copying { to, done_bytes, all_bytes } => {
             let percent = if all_bytes == 0 { 0 } else { done_bytes * 100 / all_bytes }
             client.settings.rows.Row.new("disk", "Disk", .Buttons {
-                status: .Busy("Copying to ${name_of(to)}, $percent %"), buttons: []
+                status: .Busy("Copying to ${now.name_of(to)}, $percent %"), buttons: []
             }).about("Chats go on meanwhile.")
         }
         .Switching { to } => client.settings.rows.Row.new("disk", "Disk", .Buttons {
-            status: .Busy("Switching to ${name_of(to)}…"), buttons: []
+            status: .Busy("Switching to ${now.name_of(to)}…"), buttons: []
         }).about("Chats pause for a moment.")
         .Cleaning { .. } => client.settings.rows.Row.new("disk", "Disk", .Buttons {
             status: .Busy("Removing the old copy…"), buttons: []
@@ -109,9 +107,13 @@ priv fn Known.storage_section(k: Known, m: client.workspaces.Machine) -> client.
     let state: client.settings.rows.RowState<Msg> = if now.moving is .Failed(why) {
         .Failed { reason: "The projects are still where they were. $why", again: .None }
     } else if !now.is_connected {
-        .Failed { reason: "${name_of(now.disk)} isn’t connected, so these projects can’t be used.", again: .Some(move look) }
+        .Failed { reason: "${now.name_of(now.disk)} isn’t connected, so these projects can’t be used.", again: .Some(move look) }
     } else { k.deed_state(m.id, { d => d is .MoveTo(_) }) }
     client.settings.rows.Section.new("Projects", [row.found_by("storage external drive move worktrees").in_state(move state)])
+}
+priv fn client.machines.Storage.name_of(s: client.machines.Storage, id: str) -> str {
+    for d in s.disks { if d.id == id { return d.name.clone() } }
+    "another disk"
 }
 /// "412 GB", as the Finder counts.
 priv fn size_words(bytes: u64) -> str {

@@ -41,7 +41,7 @@ pub enum Question { Load, Deed(Deed), Play }
 pub fn VoiceState.new() -> VoiceState { VoiceState {} }
 /// The voice that the person chose last, also while that is on its way.
 pub fn VoiceState.chosen(s: VoiceState) -> str {
-    for d in s.deeds.all() { if d is .Choose(id) { return id } }
+    for d in s.deeds.all() { if d is .Choose(id) { return id.clone() } }
     if s.settings.value() is .Some(now) { now.voice.clone() } else { "" }
 }
 pub fn VoiceState.choosing(s: VoiceState) -> client.remote.Ask { s.deeds.progress({ d => d is .Choose(_) }) }
