@@ -5,6 +5,7 @@ import SwiftUI
 
 struct ChatInspectorMachine: View {
   let subject: ChatInspectorSubject
+  let isActive: Bool
   let openDesktop: (ScreenSharingPaneModel) -> Void
   @State private var model = WorkspaceInspectorMachineModel()
 
@@ -23,7 +24,7 @@ struct ChatInspectorMachine: View {
           if let desktop = ScreenSharingDesktops.shared.model(
             for: serverId, seedDisplayId: nil, environment: subject.environment)
           {
-            ScreenSharingDesktopPreview(model: desktop) { openDesktop(desktop) }
+            ScreenSharingDesktopPreview(model: desktop, isActive: isActive) { openDesktop(desktop) }
               .id(ObjectIdentifier(desktop))
               .listRowInsets(EdgeInsets())
           } else {
@@ -40,6 +41,6 @@ struct ChatInspectorMachine: View {
         }
       }
     }
-    .task { await model.poll(serverId: serverId, client: subject.client) }
+    .task(whileActive: isActive) { await model.poll(serverId: serverId, client: subject.client) }
   }
 }

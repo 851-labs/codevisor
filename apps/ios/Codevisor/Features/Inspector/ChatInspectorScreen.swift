@@ -9,13 +9,14 @@ struct ChatInspectorScreen: View {
 
   @Environment(AppEnvironment.self) private var environment
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var editing: BotEditorTarget?
   @State private var desktop: ChatInspectorDesktop.Session?
-  @State private var tab = WorkspaceInspectorTab.info
+  @State private var pager = TabPager(tabs: WorkspaceInspectorTab.allCases, selection: .info)
+  @State private var scrolled: Set<WorkspaceInspectorTab> = []
   @State private var media = WorkspaceInspectorMediaModel()
   @State private var menu = FileMenuPrompt()
   @State private var lightbox = FileLightbox()
-  @State private var compact = false
 
   var body: some View {
     let subject = ChatInspectorSubject(target: target, environment: environment)
@@ -36,7 +37,9 @@ struct ChatInspectorScreen: View {
         }
         if let subject {
           ToolbarItem(placement: .principal) {
-            avatar(for: subject).accessibilityHidden(true)
+            avatar(for: subject)
+              .animation(Motion.page(reduceMotion: reduceMotion), value: compact)
+              .accessibilityHidden(true)
           }
           if let bot = subject.bot, !bot.isArchived {
             ToolbarItem(placement: .topBarTrailing) {
@@ -54,6 +57,8 @@ struct ChatInspectorScreen: View {
     .fileMenuPrompt(menu, share: IOSFileTransfers.transfers.share)
   }
 
+  private var compact: Bool { scrolled.contains(pager.selection) }
+
   @ViewBuilder
   private func avatar(for subject: ChatInspectorSubject) -> some View {
     let size: CGFloat = compact ? 36 : 60
@@ -70,42 +75,45 @@ struct ChatInspectorScreen: View {
 
   private func inspector(_ subject: ChatInspectorSubject) -> some View {
     VStack(spacing: 0) {
-      ChatInspectorHeader(name: subject.name, selection: $tab, compact: compact)
-      page(subject)
-        .listStyle(.insetGrouped)
-        .contentMargins(.top, 8, for: .scrollContent)
-        .onScrollGeometryChange(for: Bool?.self) { geometry in
-          let offset = geometry.contentOffset.y + geometry.contentInsets.top
-          if offset > 100 { return true }
-          if offset <= 0 { return false }
-          return nil
-        } action: { _, collapsed in
-          if let collapsed { compact = collapsed }
-        }
-        .id(tab)
+      ChatInspectorHeader(name: subject.name, pager: pager, compact: compact)
+      TabPagerView(pager) { tab, isActive in
+        page(tab, of: subject, isActive: isActive)
+          .listStyle(.insetGrouped)
+          .contentMargins(.top, 8, for: .scrollContent)
+          .onScrollGeometryChange(for: Bool?.self) { geometry in
+            let offset = geometry.contentOffset.y + geometry.contentInsets.top
+            if offset > 100 { return true }
+            if offset <= 0 { return false }
+            return nil
+          } action: { _, isScrolled in
+            switch isScrolled {
+            case true?: scrolled.insert(tab)
+            case false?: scrolled.remove(tab)
+            case nil: break
+            }
+          }
+      }
     }
+    .animation(Motion.page(reduceMotion: reduceMotion), value: compact)
     .background(Color(uiColor: .systemGroupedBackground))
-    .onChange(of: tab) { compact = false }
     .environment(\.fileOpener, subject.fileOpener(lightbox: lightbox, media: media, menu: menu))
-    .task(id: tab) {
-      guard tab == .media || tab == .links else { return }
-      await media.reload(tab, workspaceId: subject.workspaceId, client: subject.client)
-    }
   }
 
   @ViewBuilder
-  private func page(_ subject: ChatInspectorSubject) -> some View {
+  private func page(
+    _ tab: WorkspaceInspectorTab, of subject: ChatInspectorSubject, isActive: Bool
+  ) -> some View {
     switch tab {
     case .info:
-      ChatInspectorInfo(subject: subject, select: { tab = $0 })
+      ChatInspectorInfo(subject: subject, isActive: isActive, select: pager.select)
     case .harness:
-      ChatInspectorHarness(subject: subject)
+      ChatInspectorHarness(subject: subject, isActive: isActive)
     case .machine:
-      ChatInspectorMachine(subject: subject, openDesktop: openDesktop)
+      ChatInspectorMachine(subject: subject, isActive: isActive, openDesktop: openDesktop)
     case .media, .links:
-      List { ChatInspectorAttachments(subject: subject, tab: tab, model: media) }
+      ChatInspectorAttachments(subject: subject, tab: tab, isActive: isActive, model: media)
     case .files:
-      ChatInspectorFiles(directory: subject.rootPath, client: subject.client)
+      ChatInspectorFiles(directory: subject.rootPath, client: subject.client, isActive: isActive)
     }
   }
 

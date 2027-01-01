@@ -7,6 +7,10 @@ public enum Motion {
 
   private static let meterDuration = 0.4
 
+  public static func page(reduceMotion: Bool = false) -> Animation? {
+    reduceMotion ? nil : .smooth(duration: 0.3)
+  }
+
   public static func entrance(reduceMotion: Bool = false) -> Animation? {
     reduceMotion ? nil : .smooth(duration: 0.2)
   }

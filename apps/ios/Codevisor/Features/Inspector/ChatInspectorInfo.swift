@@ -4,6 +4,7 @@ import SwiftUI
 
 struct ChatInspectorInfo: View {
   let subject: ChatInspectorSubject
+  let isActive: Bool
   let select: (WorkspaceInspectorTab) -> Void
   @State private var size = WorkspaceInspectorCheckoutSize()
   @State private var mirrors = WorkspaceInspectorMirrors()
@@ -53,9 +54,9 @@ struct ChatInspectorInfo: View {
     .alert("Couldn’t Remove Subscription", isPresented: $subscriptionRemovalFailed) {
       Button("OK", role: .cancel) {}
     }
-    .task { await size.keepLoading(workspaceId: subject.workspaceId, client: subject.client) }
-    .task { await mirrors.keepLoading(workspaceId: subject.workspaceId, client: subject.client) }
-    .task { await loadTasks() }
+    .task(whileActive: isActive) { await size.keepLoading(workspaceId: subject.workspaceId, client: subject.client) }
+    .task(whileActive: isActive) { await mirrors.keepLoading(workspaceId: subject.workspaceId, client: subject.client) }
+    .task(whileActive: isActive) { await loadTasks() }
     .task(id: subject.environment.machines.pluginSubscriptionsRevision) {
       await subscriptions.load(sessionId: subject.sessionId, client: subject.client)
     }

@@ -3,8 +3,14 @@ import CodevisorUI
 import SwiftUI
 
 struct ChatInspectorFiles: View {
+  private struct Load: Equatable {
+    let directory: String
+    let isActive: Bool
+  }
+
   let directory: String
   let client: any CodevisorServerClienting
+  var isActive = true
   @Environment(\.fileOpener) private var opener
   @State private var listing: Result<ServerFileListing, Error>?
 
@@ -30,7 +36,9 @@ struct ChatInspectorFiles: View {
         }
       }
     }
-    .task(id: directory) { await load() }
+    .task(id: Load(directory: directory, isActive: isActive)) {
+      if isActive || listing == nil { await load() }
+    }
   }
 
   @ViewBuilder private func row(_ entry: ServerFileEntry) -> some View {
