@@ -12,6 +12,8 @@
 - [x] Take over between two viewers on the same Mac. The old picture rejected input, View Here restored viewing, and the new controller typed lowercase after the previous viewer held Shift.
 - [x] Read the route, engine, round trip, recovery, connection time, stream count, resolution, frame counts and timings in Connection Details. Key to picture showed a dash before input and a median and p95 after typing.
 - [x] Show the missing Screen Recording message and the unavailable sound state on a Mac without audio devices.
+- [x] View a Mac from a second Mac over a link of 20 ms, with hardware HEVC in full color. The first picture came after 342 ms. Small colored text differs from the pixels on the shared screen by 0.6 of 255 on average.
+- [x] Click, double-click, right-click, drag and scroll there, and type with Shift and Command held. Each arrives at the point it was aimed at, in order. Keys that were still down when the viewer quit came up at once.
 
 ## Left
 
@@ -126,6 +128,10 @@ For manual clipboard checks, run the viewer and the remote X11 desktop on separa
 
 New Tab and splits were checked against a running scratch Linux desktop. Switch to a new tab while controlling the desktop, then come back. The same VNC connection stays open and the desktop returns in View Only. Keeping the connection avoids taking over another viewer on return. Releasing control keeps a hidden tab from holding keys or a mouse button while I type elsewhere. A hidden picture does not count as presented. Closing the pane, leaving the workspace or starting a different viewer still releases the stream.
 
+## Trying it with two Macs
+
+Two Macs that can't reach each other directly still work for a trial if something carries the server's port and the video's UDP port between them. Open a window on the shared Mac that writes down each event with its key code, click count, modifiers and place, and compare that with what was done on the other one. A `--script` without a window clicks, drags, scrolls and types, but it has no key codes: only a real keyboard in a real window proves `View.raw_keys`. For sharpness, compare a picture of the viewer at the size of the shared screen with a screenshot taken there.
+
 ## Selecting a viewer
 
 Use `./b client --desktop` for the server’s VNC desktop. For a Mac server, use `./b client --desktop --native`. Add `--display ID` to request a particular display. The client keeps the machine and display on Retry. It never falls back to another display or transport. Simulator and Computer Use targets have their own entry points.
@@ -152,7 +158,7 @@ The native display picker and volume controls move to their own row in a narrow 
 
 ### Native video compatibility
 
-A desktop host advertising `video-codecs` receives separate hardware and software decoder lists in the start request. The viewer tests a small refresh through the same parser, system decoder and RGBA conversion it will use for viewing. Only usable paths are listed. The host checks its low-delay VideoToolbox encoder before replacing the current viewer, tries HEVC first, and returns the selected codec in the grant. An older viewer sends no lists and keeps HEVC. An older host receives the original request only if the viewer can decode HEVC. Otherwise the viewer explains how to update the host or enable HEVC locally.
+A desktop host advertising `video-codecs` receives separate hardware and software decoder lists in the start request. The viewer tests a small refresh through the same parser and system decoder it will use for viewing, once while it runs. Only usable paths are listed. It also says whether it decodes HEVC 4:4:4. The host then sends the full color of each pixel while the link is fast enough, as the Swift app does, and 4:2:0 on a slow one. The host checks its low-delay VideoToolbox encoder before replacing the current viewer, tries HEVC first, and returns the selected codec in the grant. An older viewer sends no lists and keeps HEVC. An older host receives the original request only if the viewer can decode HEVC. Otherwise the viewer explains how to update the host or enable HEVC locally.
 
 H.264 uses High Profile 4:2:0 for compatibility with the [Microsoft decoder](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-decoder). On repeated captures the encoder asks for twice the moving-picture rate up to the profile ceiling. This reduces ringing around small text. Fine colored edges still lose chroma detail compared with 4:4:4. A Linux software comparison is a proxy for this tradeoff. Check the actual Mac encoder with the Swift text fidelity benchmark.
 
