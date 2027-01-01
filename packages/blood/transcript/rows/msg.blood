@@ -28,6 +28,7 @@ namespace transcript
 
 /// A message that a button or a menu keeps names a row by its id. One whose row is gone does nothing.
 pub enum Msg {
+    Quote { row: RowId, index: u64 }
     /// The message of the row with this id has arrived.
     SendAnimationDone(RowId)
     /// Rows that went are out of sight now. The window rests here.

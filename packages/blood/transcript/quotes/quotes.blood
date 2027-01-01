@@ -1,0 +1,132 @@
+/// Sent prompts can contain inline quotations and, in older chats, quotations on lines of their own.
+namespace transcript
+
+priv const OPEN: str = "<codevisor-quote"
+priv const CLOSE: str = "</codevisor-quote>"
+@derive(Eq) struct Quote {
+    item: str
+    text: str
+    start: u32
+    end: u32
+}
+priv struct Quoted { words: str = "", quotes: Vec<Quote> = [] }
+
+priv fn tag(source: str) -> Option<(str, str, u64, bool)> {
+    let at = OPEN.len()
+    let role: Option<str> = .None
+    let message: Option<str> = .None
+    while at < source.len() && source.byte(at) == ' ' {
+        at += 1
+        let first = at
+        while at < source.len() && source.byte(at) >= 'a' && source.byte(at) <= 'z' { at += 1 }
+        if first == at || !source[at..].starts_with("=\"") { return .None }
+        let name = source[first..at]
+        at += 2
+        let end = at + (source[at..].find("\"") ?? return .None)
+        if name == "role" && role is .None { role = .Some(source[at..end].clone()) }
+        if name == "message" && message is .None {
+            let attribute = source[at..end].clone()
+            message = .Some(attribute.replace("&quot;", "\"").replace("&amp;", "&"))
+        }
+        at = end + 1
+    }
+    if at >= source.len() || source.byte(at) != '>' || !(role is .Some("user" | "assistant")) { return .None }
+    let id = message ?? return .None
+    at += 1
+    let legacy = source[at..].starts_with("\n")
+    if legacy { at += 1 }
+    let closing = if legacy { "\n$CLOSE" } else { CLOSE.clone() }
+    let end = at + (source[at..].find(closing) ?? return .None)
+    .Some((id.clone(), source[at..end].clone(), end + closing.len(), legacy))
+}
+priv fn quoted_prompt(source: str) -> Quoted {
+    let result = Quoted {}
+    let at: u64 = 0
+    while at < source.len() {
+        let offset = source[at..].find(OPEN) ?? break
+        result.words.push(source[at..at + offset])
+        at += offset
+        let .Some((item, text, count, legacy)) = tag(source[at..]) else {
+            result.words.push(OPEN)
+            at += OPEN.len()
+            continue
+        }
+        let start = result.words.len().to_u32()
+        let snippet = quote_snippet(text)
+        result.words.push("“$snippet”")
+        result.quotes.push(Quote { item: item.clone(), text: text.clone(), start, end: result.words.len().to_u32() })
+        at += count
+        if legacy {
+            while at < source.len() && source.byte(at) == 10 { at += 1 }
+            if at < source.len() { result.words.push(if source[at..].starts_with(OPEN) { " " } else { "\n" }) }
+        }
+    }
+    result.words.push(source[at..])
+    move result
+}
+
+test "quoted prompts keep source text and escaped ids and reject incomplete tags" {
+    let q = quoted_prompt("Why <codevisor-quote role=\"assistant\" message=\"a&amp;&quot;b\">two\nlines</codevisor-quote>?")
+    assert q.words == "Why “two lines”?"
+    assert q.quotes[0].item == "a&\"b" && q.quotes[0].text == "two\nlines"
+    let raw = "<codevisor-quote role=\"user\" message=\"a\">never closed"
+    assert quoted_prompt(raw).words == raw
+    let legacy = "<codevisor-quote role=\"user\" message=\"a\">\nlegacy\n</codevisor-quote>\n\nWhy?"
+    assert quoted_prompt(legacy).words == "“legacy”\nWhy?"
+}
+
+fn prompt_with_quotes(value: str) -> Row {
+    if !std.text.contains(value, OPEN) { return Row { shape: .Prompt, text: value.clone() } }
+    let parsed = quoted_prompt(value)
+    if parsed.quotes.is_empty() { return Row { shape: .Prompt, text: value.clone() } }
+    let doc = kit.markdown.Doc.plain(parsed.words)
+    let regular = ui.Font.sized(kit.BODY_FONT_SIZE, ui.FACE_REGULAR)
+    let small = ui.Font.sized(kit.BODY_FONT_SIZE - 1.0, ui.FACE_MEDIUM)
+    let spans: Vec<ui.RichSpan> = []
+    let end: u32 = 0
+    for quote in parsed.quotes {
+        if quote.start > end { spans.push(ui.RichSpan { end: quote.start, font: regular }) }
+        spans.push(ui.RichSpan { end: quote.end, font: small, pad: 6.0 })
+        end = quote.end
+    }
+    if end.to_u64() < parsed.words.len() { spans.push(ui.RichSpan { end: parsed.words.len().to_u32(), font: regular }) }
+    doc.pieces[0].spans = move spans
+    doc.pieces[0].hash = std.hash.fnv1a_from(std.hash.FNV_BASIS, value)
+    Row { shape: .Prompt, text: move parsed.words, doc: .Some(move doc), quotes: move parsed.quotes }
+}
+
+fn draw_quotes(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
+    if r.row.quotes.is_empty() || r.shown.text_layout.texts.is_empty() { return }
+    let b = r.shown.text_layout.texts[0]
+    let i: u64 = 0
+    for run in b.text.runs {
+        while i < r.row.quotes.len() && r.row.quotes[i].end <= run.start { i += 1 }
+        if i >= r.row.quotes.len() { break }
+        let q = r.row.quotes[i]
+        if run.start < q.start || run.w <= 0.0 { continue }
+        let line = run.line.to_u64()
+        let y = r.y + b.y + b.line_top(line)
+        let h = b.line_height_at(line)
+        if !r.is_visible(y, h) { continue }
+        let at = kit.open_place_at(mut v, "quote$i-${run.start}", r.x + b.x + run.x, y)
+        let me = v.scope_id().child("button")
+        let alpha: f32 = if v.is_pressed(me) { 0.24 } else if v.is_hovered(me) { 0.18 } else { 0.12 }
+        kit.fill_rect(mut v, ui.Rect.new(0.0, 2.0, run.w, h - 4.0), g.p.ink(alpha), (h - 4.0) * 0.3)
+        let label = "Show original message for ${r.doc.text[q.start.to_u64()..q.end.to_u64()]}"
+        kit.invisible_button(mut v, label, run.w, h, g.p, .Quote { row: r.row.id, index: i })
+        v.describe_role(.Link)
+        v.describe_name(label)
+        tooltip(mut v, g, "button", q.text)
+        v.end(move at)
+    }
+}
+
+priv fn quote_snippet(text: str) -> str {
+    let words = std.text.join(std.text.split_whitespace(text), " ")
+    let end: u64 = 0
+    for _ in 0..80 {
+        if end == words.len() { return words }
+        end = std.text.next_grapheme(words, end)
+    }
+    if end == words.len() { words } else { "${words[..end].trim()}…" }
+}
