@@ -20,6 +20,10 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             }
             .Ready(_) => {}
         }
+        if !(s.settings is .Closed) {
+            s.form(size, p, mut v)
+            return
+        }
         match s.manager.operation {
             .ConfirmDelete(_) => {
                 v.text("title", "Delete Simulator?", title)

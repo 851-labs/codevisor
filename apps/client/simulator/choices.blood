@@ -1,0 +1,59 @@
+namespace client.simulator
+
+@derive(Copy) pub enum Picker { Location, Filter, Input, Output }
+priv fn Picker.items(p: Picker, value: api.SimulatorSettings) -> Vec<(str, str)> {
+    match p {
+        .Location => [
+            ("none", "None"), ("apple", "Apple Park"), ("city-run", "City Run"),
+            ("city-bicycle-ride", "City Bicycle Ride"), ("freeway-drive", "Freeway Drive")
+        ]
+        .Filter => [
+            ("none", "None"), ("protanopia", "Red/Green (Protanopia)"), ("deuteranopia", "Green/Red (Deuteranopia)"),
+            ("tritanopia", "Blue/Yellow (Tritanopia)"), ("grayscale", "Grayscale")
+        ]
+        .Input | .Output => {
+            let options: Vec<(str, str)> = [("system", "System")]
+            let devices = if p is .Input { value.audio_inputs.clone() } else { value.audio_outputs.clone() }
+            if devices is .Some(all) {
+                for device in all { options.push((device.uid.clone(), device.name.clone())) }
+            }
+            options
+        }
+    }
+}
+
+priv fn Picker.selected(p: Picker, value: api.SimulatorSettings) -> Option<str> {
+    match p {
+        .Location => .Some(value.location.text())
+        .Filter => .Some((value.color_filter ?? return .None).text())
+        .Input => value.audio_input.clone()
+        .Output => value.audio_output.clone()
+    }
+}
+fn Picker.open(p: Picker, value: api.SimulatorSettings, id: str, mut c: ui.Cmds<Msg>) {
+    let selected = p.selected(value) ?? return
+    let menu = ui.Menu.new<Msg>()
+    for (key, title) in p.items(value) {
+        let edit = api.SimulatorSettingsChange { udid: id.clone() }
+        match p {
+            .Location => edit.location = .Some(api.SimulatorLocation.from_text(key))
+            .Filter => edit.color_filter = .Some(api.SimulatorColorFilter.from_text(key))
+            .Input => edit.audio_input = .Some(key.clone())
+            .Output => edit.audio_output = .Some(key.clone())
+        }
+        menu.item(title, .Change(move edit))
+        menu.checked(key == selected)
+    }
+    c.pop_up(move menu)
+}
+fn Picker.draw(which: Picker, value: api.SimulatorSettings, p: kit.Palette, mut v: ui.View<Msg>) {
+    let key = which.selected(value) ?? return
+    let name = match which { .Location => "Location", .Filter => "Color Filter", .Input => "Input", .Output => "Output" }
+    let text = "Unavailable Device"
+    for (id, title) in which.items(value) { if key == id { text = title.clone(); break } }
+    v.row(name, setting_row()) { mut v =>
+        v.text_box("label", name, .Fill, .Hug, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
+        let look = kit.PopUpButton { w: 200.0, size: .Small, is_borderless: true }
+        kit.pop_up_button(mut v, "choice", name, text, look, p, .Options(which))
+    }
+}

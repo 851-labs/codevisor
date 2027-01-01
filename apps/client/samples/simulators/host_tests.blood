@@ -72,3 +72,31 @@ test "A rotation replaces the sample frame, and closing drops any pending pictur
         assert client.simulators.Video.updates().is_empty()
     }
 }
+
+test "Settings coalesce rapid edits, adopt host values and roll back a refusal" {
+    let target = client.simulators.Target { machine: client.workspaces.MachineId { text: "studio" }, udid: "one" }
+    provide { Host } {
+        let s = client.simulators.Settings.Opening
+        s.submit(target)
+        for e in client.simulators.Simulators.take_events() { assert s.receive(e) }
+        assert s is .Ready(_)
+        for level in [20.0f64, 30.0, 40.0] {
+            s.edit(api.SimulatorSettingsChange { udid: "one", volume: .Some(level) })
+            s.submit(target)
+        }
+        assert s.shown() is .Some(value) && value.volume == .Some(40.0)
+        let events = client.simulators.Simulators.take_events()
+        assert events.len() == 1 && s.receive(events[0])
+        s.submit(target)
+        let next = client.simulators.Simulators.take_events()
+        assert next.len() == 1 && s.receive(next[0])
+        assert s is .Ready(updated) && updated.volume == .Some(40.0)
+        s.edit(api.SimulatorSettingsChange { udid: "one", reduce_motion: .Some(true) })
+        s.submit(target)
+        let .Saving(id, _, _, _) = s else { return assert false }
+        let failure = api.Failure.Refused { status: 400, message: "Unsupported" }
+        assert s.receive(client.simulators.Event { id, result: .Err(move failure) })
+        assert s is .Refused(old, _) && old.reduce_motion == .Some(false)
+        for e in client.simulators.Simulators.take_events() { assert !s.receive(e) }
+    }
+}

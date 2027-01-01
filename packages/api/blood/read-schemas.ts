@@ -17,7 +17,7 @@ export interface SchemaReader {
 }
 
 const fractions =
-  /^(fractions|percent|usedPercent|progress|value|min|max|fallbackMax|scale|volume|x|y|t|srtt|costAmount|hourlyRateUSD|uptimeSeconds|cpu|load|fps)$/
+  /^(fractions|percent|usedPercent|progress|value|min|max|fallbackMax|scale|volume|liquidGlass|x|y|t|srtt|costAmount|hourlyRateUSD|uptimeSeconds|cpu|load|fps)$/
 
 const plainShapes: Readonly<Partial<Record<AST["_tag"], Shape>>> = {
   String: { is: "text" },

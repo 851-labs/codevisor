@@ -52,6 +52,12 @@ test "Search and Return choose a stopped simulator, Escape cancels removal" {
             let frame = scene.show(mut page, mut sh, ui.OutlineText {})
             let _ = sh.present_offscreen(mut scene, frame, true)
             assert sh.screenshot(if dark { "build/simulator-dark.png" } else { "build/simulator-light.png" })
+            ui.dispatch(mut scene, mut page, .Device(.Choose(.Some("one"))))
+            ui.dispatch(mut scene, mut page, .Settings)
+            let settings = scene.show(mut page, mut sh, ui.OutlineText {})
+            let _ = sh.present_offscreen(mut scene, settings, true)
+            let path = if dark { "build/device-settings-dark.png" } else { "build/device-settings-light.png" }
+            assert sh.screenshot(path)
         }
     }
 }
@@ -85,4 +91,19 @@ test "Input requires a current frame and hiding a simulator releases its keys" {
     d.send_msg(.Screen(.Press(id, .Home)))
     assert d.page.delivered.len() == 4 && d.page.delivered[3].input == .Key(82, false)
     assert !d.shows("Home")
+}
+
+test "Device Settings edits fractional glass and closes on Escape" {
+    let pane = State.new(client.workspaces.MachineId { text: "studio" }, client.simulators.Preferences {})
+    let d = kit.testing.TestWindow.open(600.0, 500.0, PageUnderTest { pane })
+    d.send_msg(.Device(.Show))
+    d.send_msg(.Device(.Choose(.Some("one"))))
+    d.send_msg(.Settings)
+    d.advance_ms(100)
+    assert d.shows("Device Settings") && d.shows("Liquid Glass 35%")
+    d.send_msg(.Change(api.SimulatorSettingsChange { udid: "one", liquid_glass: .Some(0.73) }))
+    d.advance_ms(100)
+    assert d.shows("Liquid Glass 73%")
+    d.key(.Escape)
+    assert d.page.pane.settings is .Closed
 }
