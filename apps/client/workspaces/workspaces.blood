@@ -113,8 +113,18 @@ test "a workspace shows the most urgent of its chats" {
     assert w.attention() == Attention.None
 }
 
-pub enum FilingRequest { Sections, Put(Vec<api.SyncEntry>) }
-pub struct FilingEvent { pub id: core.RequestId, pub result: Result<api.SyncDocument, api.Failure> }
+@derive(Eq, Show) pub enum Edit {
+    Rename(str), Unread(ChatId), Archive, Restore
+    Order { position: str, revision: Option<i64> }
+}
+@derive(Eq, Show) pub struct WorkspaceChange {
+    pub workspace: WorkspaceId, pub machine: MachineId, pub edit: Edit
+}
+pub enum FilingRequest { Sections, Put(Vec<api.SyncEntry>), Change(WorkspaceChange) }
+pub enum FilingEvent {
+    Sections(core.RequestId, Result<api.SyncDocument, api.Failure>)
+    Changed(core.RequestId, Result<(), api.Failure>)
+}
 pub service Filing {
     fn stamp() -> (str, i64)
     fn ask(machine: MachineId, request: FilingRequest) -> core.RequestId

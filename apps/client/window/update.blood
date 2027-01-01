@@ -145,6 +145,14 @@ priv fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Ou
 fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<Msg>) {
     let now = cmds.now()
     match move target {
+        .Saved(change) => {
+            client.sidebar.apply_change(mut s.known, change)
+            s.sidebar.show(s.known, s.shown, now)
+            if change.edit is .Archive {
+                s.pages.retain { page => page.id() != change.workspace }
+                if s.shown == .Workspace(change.workspace.clone()) { s.show(.NewChat, now) }
+            }
+        }
         .Updates => s.open_settings(.Some(client.settings.places.Link.to(.Developer, "update-channel")), mut cmds)
         .NewChat => s.show(.NewChat, now)
         .Open(id) => s.open(id, now)

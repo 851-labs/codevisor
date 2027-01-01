@@ -2,6 +2,7 @@ namespace client.sidebar
 
 pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg>
     needs { client.workspaces.Filing } {
+    if move s.next_change() is .Some(m) { return .Some(move m) }
     let .Some(i) = known.machines.find_index({ m => m.reach is .Online }) else { return .None }
     let machine = known.machines[i].id
     match s.groups.sync {
@@ -16,6 +17,13 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg>
 }
 
 pub fn State.hear(mut s: State, update: client.workspaces.MachineUpdate) {
+    if update is .Workspaces { machine, workspaces, archived } {
+        s.saving.retain { one =>
+            let c = one.change()
+            c.machine != machine || (!confirmed(c, workspaces) && (workspaces.any({ w => w.id == c.workspace })
+                || archived.any({ w => w.id == c.workspace })))
+        }
+    }
     if update is .Missed { .. } || update is .Event { event, .. } && event.kind is .SyncChanged {
         s.groups.refresh()
     }

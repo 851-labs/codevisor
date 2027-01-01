@@ -238,9 +238,13 @@ pub layer Filing: client.workspaces.Filing {
                     q.entries.push(e.clone())
                 }
             }
-            q.events.push(client.workspaces.FilingEvent { id, result: .Ok(api.SyncDocument {
+            if request is .Change(_) {
+                q.events.push(.Changed(id, .Ok(())))
+                return id
+            }
+            q.events.push(.Sections(id, .Ok(api.SyncDocument {
                 namespace_: "workspace-sections", entries: q.entries.clone()
-            }) })
+            })))
             id
         }
     }

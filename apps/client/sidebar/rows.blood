@@ -27,6 +27,7 @@ fn State.grouping(s: State, known: client.workspaces.Snapshot) -> Grouping {
 fn State.rows(s: State, known: client.workspaces.Snapshot) -> Vec<kit.navigation.Item> {
     let out: Vec<kit.navigation.Item> = [kit.navigation.Item.new(NEW_CHAT_ROW, "New Chat", client.icons.Icon.NewChat.symbol())]
     out[0].is_fixed = true
+    s.notices(mut out)
     let mode = s.grouping(known)
     let headings: Vec<kit.navigation.Item> = []
     let children = Map.new<str, Vec<u64>>()
