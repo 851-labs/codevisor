@@ -75,3 +75,10 @@ more messages join the same queue.
 
 Remove Sandbox is under Details. Keeping permanent removal away from Pause and
 Archive avoids a row of five controls and makes room to explain the missing backup.
+
+## Bots
+
+In New Bot, open Machine and choose a Sandbox entry. The list comes from the same
+sample account as New Chat. A bot gets its own host and bot directory. The regular
+bot save runs only after a host has been reserved. A refusal leaves the name and
+mascot available to edit. Connected clients never offer these sample hosts.

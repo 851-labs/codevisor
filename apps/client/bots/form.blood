@@ -56,7 +56,7 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
         }
         .Queued(f) | .Saving(_, f) => {
             o.title = f.action.title()
-            o.confirm_title = "Saving…"
+            o.confirm_title = if f.host is .Sandbox(_) { "Starting sandbox…" } else { "Saving…" }
             o.can_confirm = false
             o.cancel_title = ""
         }
@@ -85,7 +85,8 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
     }
 }
 priv fn Form.identity(f: Form, known: client.workspaces.Snapshot, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let machine = if known.machine(f.machine) is .Some(m) { m.name.clone() } else { "Machine unavailable" }
+    let machine = if f.host is .Sandbox(profile) { "Sandbox · ${profile.name}" }
+        else if known.machine(f.machine) is .Some(m) { m.name.clone() } else { "Machine unavailable" }
     v.col("setup", ui.Box { h: .Hug, align: .Center, gap: 20.0 }) { mut v =>
         let ready = !(f.action is .New) || f.models is .Ready(_) && f.options is .Ready(_)
         let state = kit.ControlState { is_enabled: ready }

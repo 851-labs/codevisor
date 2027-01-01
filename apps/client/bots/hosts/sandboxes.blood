@@ -1,0 +1,49 @@
+namespace client.bots
+
+enum BotHost { Machine, Sandbox(api.SandboxProfile) }
+enum ProfileList { Needed, Ready(Vec<api.SandboxProfile>) }
+pub enum HostChange {
+    Profiles(Vec<api.SandboxProfile>), Pick(api.SandboxProfile), Reserved(client.sandboxes.Reservation)
+}
+
+pub fn State.sandbox_news(s: State) -> Option<Msg> needs { client.sandboxes.BotHosts } {
+    if s.editor is .Loading(f) | .Editing(f) && f.action is .New && s.profiles is .Needed {
+        return .Some(.Host(.Profiles(client.sandboxes.BotHosts.choices())))
+    }
+    if s.editor is .Queued(f) && f.host is .Sandbox(p) {
+        return .Some(.Host(.Reserved(client.sandboxes.BotHosts.reserve(p.id, f.name))))
+    }
+    .None
+}
+fn State.add_profiles(s: State, mut menu: ui.Menu<Msg>) {
+    if s.profiles is .Ready(all) {
+        for p in all { menu.item("Sandbox · ${p.name}", .Host(.Pick(p.clone()))) }
+    }
+}
+fn State.host_changed(mut s: State, move change: HostChange) {
+    match move change {
+        .Profiles(all) => s.profiles = .Ready(move all)
+        .Pick(p) => {
+            if s.editor is .Editing(f) && f.action is .New {
+                let form = f.clone()
+                form.host = .Sandbox(move p)
+                s.editor = .Editing(move form)
+            } else if s.editor is .Loading(f) && f.action is .New {
+                let form = f.clone()
+                form.host = .Sandbox(move p)
+                s.editor = .Loading(move form)
+            }
+        }
+        .Reserved(result) => if s.editor is .Queued(f) && f.host is .Sandbox(_) {
+            let form = f.clone()
+            match move result {
+                .Ready(machine) => {
+                    form.host = .Machine
+                    form.machine = client.workspaces.MachineId { text: move machine }
+                    s.editor = .Queued(move form)
+                }
+                .Refused(problem) => s.editor = .Failed(move form, problem.message())
+            }
+        }
+    }
+}

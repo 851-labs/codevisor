@@ -14,6 +14,7 @@ enum Catalog<T> { Needed, Waiting(core.RequestId), Ready(T), Failed(str) }
 @derive(Copy, Eq, std.Variants) pub enum Category { Color, Headwear, Eyewear }
 enum Appearance { Opening, Identity, Customizing(api.BotMascot, Category) }
 struct Form {
+    host: BotHost = .Machine
     appearance: Appearance = .Identity
     action: Action
     machine: client.workspaces.MachineId
@@ -40,7 +41,7 @@ pub fn State.begin(mut s: State, action: Action) {
     s.sheet.open()
     s.projects = .Closed
     s.groups.prompt = .Closed
-    if action is .New { s.editor = .Target; return }
+    if action is .New { s.profiles = .Needed; s.editor = .Target; return }
     let key = s.selected.clone() ?? return
     let (i, j) = s.index.lookup(key) ?? return
     let b = s.directories[i].records[j]
@@ -100,9 +101,10 @@ fn State.edit(mut s: State, move e: Edit, mut cmds: ui.Cmds<Msg>) {
         return
     }
     if s.editor is .Editing(f) | .Loading(f) && f.action is .New && e is .Target(id) {
-        if f.machine == id { return }
+        if f.machine == id && f.host is .Machine { return }
         let form = f.clone()
         form.machine = id.clone()
+        form.host = .Machine
         form.options = .Needed
         form.models = .Needed
         form.model = 0

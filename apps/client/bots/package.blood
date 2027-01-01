@@ -3,6 +3,7 @@ Package {
     name: "client.bots"
     caps: []
     deps: [
+        Dep { name: "client.sandboxes" }
         Dep { name: "client.filing" }
         Dep { name: "client.chats" }
         Dep { name: "client.uploads" }

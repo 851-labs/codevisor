@@ -11,7 +11,7 @@ fn State.ask_editor(s: State, mut out: Vec<Msg>) needs { client.workspaces.Bots 
             out.push(.Sent(.Models, client.workspaces.Bots.ask(f.machine, .Models)))
         }
     }
-    if s.editor is .Queued(f) {
+    if s.editor is .Queued(f) && f.host is .Machine {
         out.push(.Sent(.Save, client.workspaces.Bots.ask(f.machine, f.request())))
     }
 }

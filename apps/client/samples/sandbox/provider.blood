@@ -3,6 +3,7 @@ namespace client.samples
 
 pub service Catalog {
     fn profiles() -> Vec<api.SandboxProfile>
+    fn bot(profile: str, title: str) -> client.sandboxes.Reservation
 }
 pub layer Sandboxes: client.sandboxes.Sandboxes, client.sandboxes.SandboxSettings, Catalog
     needs { SampleWorld, SandboxPrompts } {
@@ -20,6 +21,12 @@ pub layer Sandboxes: client.sandboxes.Sandboxes, client.sandboxes.SandboxSetting
             }
             out
         }
+    }
+    fn bot(profile: str, title: str) -> client.sandboxes.Reservation {
+        let updates: Vec<client.workspaces.MachineUpdate> = []
+        let result = store.with { mut s => s.reserve(profile, title, mut updates) }
+        for u in updates { SampleWorld.say(u) }
+        result
     }
     fn request(operation: client.sandboxes.Operation) -> core.RequestId {
         let updates: Vec<client.workspaces.MachineUpdate> = []
@@ -102,7 +109,7 @@ struct Orchard {
     events: Vec<client.sandboxes.Event> = []
     machines: Vec<Instance> = []
 }
-priv struct Instance {
+struct Instance {
     id: str
     request: core.RequestId
     target: client.sandboxes.Target
@@ -110,7 +117,7 @@ priv struct Instance {
     visibility: Visibility = .Private
 }
 priv enum Visibility { Private, Published }
-enum Purpose { Prepare, Chat(str), Restore(str, str) }
+enum Purpose { Prepare, Chat(str), Bot(str), Restore(str, str) }
 
 priv fn Orchard.emit(mut s: Orchard, id: core.RequestId, move change: client.sandboxes.Change) {
     s.events.push(client.sandboxes.Event { id, change: move change })
@@ -186,14 +193,14 @@ pub fn orchard_profiles() -> Vec<api.SandboxProfile> {
         id: id.clone(), name: name.clone(), provider: .Unrecognized("Orchard"), values: Map.new(), created_at: ""
     } for (id, name) in names]
 }
-priv fn Orchard.publish(
+fn Orchard.publish(
     mut s: Orchard, box: str, space: client.sandboxes.Workspace, mut out: Vec<client.workspaces.MachineUpdate>
 ) {
     let i = s.machines.find_index({ m => m.id == box }) ?? return
     if s.machines[i].visibility is .Private {
         let target = s.machines[i].target
         let title = match s.machines[i].use {
-            .Chat(text) | .Restore(_, text) => text.clone(), .Prepare => return
+            .Chat(text) | .Bot(text) | .Restore(_, text) => text.clone(), .Prepare => return
         }
         let owner = s.account.providers.find({ p => p.profiles.any({ f => f.id == target.profile }) }) ?? return
         s.account.instances.push(client.sandboxes.Instance {
@@ -203,8 +210,9 @@ priv fn Orchard.publish(
     }
     s.machines[i].visibility = .Published
     out.push(s.roster())
+    if s.machines[i].use is .Bot(_) { return }
     let title = match s.machines[i].use {
-        .Chat(text) | .Restore(_, text) => text.clone(), .Prepare => return
+        .Chat(text) | .Bot(text) | .Restore(_, text) => text.clone(), .Prepare => return
     }
     let w = workspace(box, s.machines[i].target.project, title, .None)
     w.id.text = space.workspace.clone()
