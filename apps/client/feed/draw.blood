@@ -39,6 +39,8 @@ pub fn State.draw(s: State, size: ui.Size, bar: f32, p: kit.Palette, mut v: ui.V
 }
 /// Draws what somebody writes over everything else. For the root of the window, in every frame.
 pub fn State.draw_sheet(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    // What goes around is copied for it, and most frames have no sheet.
+    if !s.is_writing() { return }
     v.scope("writing", { (move m: compose.Msg) -> Msg => .Compose(move m) }) { mut v =>
         let around = compose.Around { clock: s.clock.clone(), people: s.people.clone(), images: s.images.clone() }
         s.compose.draw(around, p, mut v)
