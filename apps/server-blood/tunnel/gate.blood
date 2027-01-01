@@ -3,17 +3,16 @@ namespace server.tunnel
 pub linear struct Gate { priv state: std.sync.Shared<std.sync.Mutex<GateState>> }
 
 priv linear struct GateState {
-    secret: Vec<u8>,
+    intent: Intent,
     trusted: Vec<str>,
     addresses: Vec<str>,
     pins: Option<server.relay.Pins>,
     policy: PathPolicy,
-    relays: Option<Vec<server.values.Value>>,
     vouched: Vec<server.values.Value>,
     listener: Listener,
 }
 
-struct Wanted { plan: Plan, binding: str }
+struct Wanted { plan: Plan, binding: str, generation: u64 }
 
 @derive(Copy, Eq) pub enum PathPolicy { Automatic, RelayOnly, FixedAutomatic, FixedRelayOnly, FixedDirectOnly }
 
@@ -54,7 +53,7 @@ test "only unforced tunnel policies follow changes in direct connectivity" {
 priv const SECRET_BYTES: u64 = 32
 
 pub fn Gate.new() -> Gate {
-    Gate { state: std.sync.Shared.new_mutex(GateState { secret: [], trusted: [], addresses: [], pins: .None, policy: .Automatic, relays: .None, vouched: [], listener: .Closed }) }
+    Gate { state: std.sync.Shared.new_mutex(GateState { intent: Intent {}, trusted: [], addresses: [], pins: .None, policy: .Automatic, vouched: [], listener: .Closed }) }
 }
 
 pub fn Gate.share(gate: Gate) -> Gate { Gate { state: gate.state.share() } }
@@ -62,7 +61,7 @@ pub fn Gate.share(gate: Gate) -> Gate { Gate { state: gate.state.share() } }
 pub fn Gate.release(move gate: Gate) needs { Tunnels } {
     let Gate { state } = move gate
     std.sync.Shared.release_mutex_with(move state, { move last =>
-        let GateState { secret, trusted, addresses, pins, policy, relays, vouched, listener } = move last
+        let GateState { intent, trusted, addresses, pins, policy, vouched, listener } = move last
         if move pins is .Some(known) { server.relay.Pins.release(move known) }
         match move listener { .Closed => {}, .Open { endpoint, .. } => Endpoint.release(move endpoint) }
     })
@@ -77,11 +76,10 @@ pub fn Gate.prepare(gate: Gate, key_path: str, pins_path: str, is_managed_by_app
     let policy = path_policy(forced, is_managed_by_app)
     let pins = std.sync.Shared.new_mutex(Option<server.relay.Pins>.Some(server.relay.open_pins(pins_path)))
     gate.state.with_mutex({ mut state =>
-        state.secret = secret.clone()
+        state.intent.change(.Prepare { secret: secret.clone() })
         state.trusted = trusted.clone()
         state.addresses = addresses.clone()
         state.policy = policy.clone()
-        state.relays = .None
         state.vouched = []
         state.listener.reset_address()
         pins.with_mutex({ mut fresh => std.mem.swap(mut state.pins, mut fresh) })
@@ -90,24 +88,36 @@ pub fn Gate.prepare(gate: Gate, key_path: str, pins_path: str, is_managed_by_app
 }
 
 pub fn Gate.endpoint_id(gate: Gate) -> Option<str> needs { Tunnels } {
-    let secret = gate.state.with_mutex({ mut state => state.secret.clone() })
-    if secret.len() == 0 { .None } else { .Some(endpoint_id_of(secret)) }
+    let secret = gate.state.with_mutex({ mut state => state.intent.secret() })?
+    .Some(endpoint_id_of(secret))
 }
 
-pub fn Gate.want(gate: Gate, relays: Option<Vec<server.values.Value>>) { gate.state.with_mutex({ mut state => state.relays = relays.clone() }) }
+pub fn Gate.want(gate: Gate, relays: Option<Vec<server.values.Value>>) {
+    gate.state.with_mutex({ mut state =>
+        match relays {
+            .Some(known) => state.intent.change(.Request { relays: known.clone() }),
+            .None => state.intent.change(.Withdraw),
+        }
+    })
+}
 
 pub fn Gate.vouch(gate: Gate, devices: Vec<server.values.Value>) { gate.state.with_mutex({ mut state => state.vouched = devices.clone() }) }
 
 pub fn Gate.allow_direct(gate: Gate, is_allowed: bool) -> str {
     gate.state.with_mutex({ mut state =>
-        state.policy = state.policy.allow_direct(is_allowed)
+        let next = state.policy.allow_direct(is_allowed)
+        if state.policy != next { state.intent.change(.PolicyChanged) }
+        state.policy = next
         state.policy.name()
     })
 }
 
-pub fn Gate.shut(gate: Gate) needs { Tunnels } {
+pub fn Gate.shut(gate: Gate) needs { Tunnels } { gate.shut_if_current(.None) }
+
+fn Gate.shut_if_current(gate: Gate, generation: Option<u64>) needs { Tunnels } {
     let open = gate.state.with_mutex({ mut state =>
-        state.relays = .None
+        if generation is .Some(expected) && !state.intent.current(expected) { return Listener.Closed }
+        state.intent.change(.Withdraw)
         std.mem.replace(mut state.listener, .Closed)
     })
     Listener.close(move open)
@@ -128,13 +138,17 @@ pub fn Gate.admits(gate: Gate, keys: server.relay.Pins, greeting: server.relay.G
     true
 }
 
-fn Gate.wanted(gate: Gate) -> Option<Wanted> {
+fn Gate.plan_or_close(gate: Gate) -> Option<Wanted> needs { Tunnels } {
     gate.state.with_mutex({ mut state =>
-        let .Some(relays) = state.relays.clone() else { return Option<Wanted>.None }
-        if state.secret.len() == 0 { return .None }
+        let .Requested { secret, relays } = state.intent.demand.clone() else {
+            let previous = std.mem.replace(mut state.listener, .Closed)
+            Listener.close(move previous)
+            return Option<Wanted>.None
+        }
         let named = server.values.list([server.values.object().with_copy("url", relay).with_copy("quicPort", relay) for relay in relays])
         .Some(Wanted {
-            plan: Plan { secret: state.secret.clone(), policy: state.policy.clone(), relays, trusted: state.trusted.clone(), addresses: state.addresses.clone() },
+            generation: state.intent.generation,
+            plan: Plan { secret: secret.clone(), policy: state.policy.clone(), relays: relays.clone(), trusted: state.trusted.clone(), addresses: state.addresses.clone() },
             binding: "${state.policy.name()} ${named.to_json()}",
         })
     })
@@ -146,10 +160,12 @@ fn Gate.is_open_at(gate: Gate, endpoint: Endpoint) -> bool {
     gate.state.with_mutex({ mut state => state.listener.owns(endpoint) })
 }
 
-fn Gate.adopt(gate: Gate, endpoint: Endpoint, binding: str) needs { Tunnels } {
+fn Gate.adopt(gate: Gate, endpoint: Endpoint, wanted: Wanted) -> bool needs { Tunnels } {
     gate.state.with_mutex({ mut state =>
-        let previous = std.mem.replace(mut state.listener, .Open { endpoint: endpoint.share(), binding: binding.clone(), announcement: .Pending })
+        if !state.intent.current(wanted.generation) { return false }
+        let previous = std.mem.replace(mut state.listener, .Open { endpoint: endpoint.share(), binding: wanted.binding.clone(), announcement: .Pending })
         Listener.close(move previous)
+        true
     })
 }
 

@@ -15,11 +15,15 @@ pub fn open_when_wanted(app: server.app.App) needs { server.app.AppHost } { app.
 priv fn settle(app: server.app.App) needs { server.app.AppHost } {
     let gate = app.cloud.gate.share()
     defer Gate.release(move gate)
-    let .Some(wanted) = gate.wanted() else { return gate.shut() }
+    let .Some(wanted) = gate.plan_or_close() else { return }
     if gate.is_bound_as(wanted.binding) { return publish(app, gate) }
     let endpoint = wanted.plan.bind() catch { unbound => return report("Tunnel: failed to start: ${unbound.message}") }
-    gate.adopt(endpoint, wanted.binding)
-    if app.is_closing() || app.cloud.member() is .None { gate.shut() }
+    if !gate.adopt(endpoint, wanted) {
+        endpoint.close()
+        Endpoint.release(move endpoint)
+        return
+    }
+    if app.is_closing() || app.cloud.member() is .None { gate.shut_if_current(.Some(wanted.generation)) }
     report("Tunnel: listening as ${gate.endpoint_id() ?? ""} (${wanted.plan.policy.name()})")
     welcome_callers(Post.about(app, endpoint))
     follow_addresses(Post.about(app, endpoint))

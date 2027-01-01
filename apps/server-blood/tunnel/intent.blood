@@ -1,0 +1,64 @@
+namespace server.tunnel
+
+struct Intent { generation: u64 = 0, demand: Demand = .Disabled }
+
+enum Demand {
+    Disabled,
+    Idle { secret: Vec<u8> },
+    Requested { secret: Vec<u8>, relays: Vec<server.values.Value> },
+}
+
+enum Change {
+    Prepare { secret: Vec<u8> },
+    Request { relays: Vec<server.values.Value> },
+    Withdraw,
+    PolicyChanged,
+}
+
+fn Intent.change(mut intent: Intent, change: Change) {
+    intent.generation += 1
+    match change {
+        .Prepare { secret } => {
+            intent.demand = if secret.is_empty() { .Disabled } else { .Idle { secret: secret.clone() } }
+        },
+        .PolicyChanged => {},
+        .Request { relays } => {
+            let secret = intent.secret() ?? return
+            intent.demand = .Requested { secret, relays: relays.clone() }
+        },
+        .Withdraw => {
+            let secret = intent.secret() ?? return
+            intent.demand = .Idle { secret }
+        },
+    }
+}
+
+fn Intent.secret(intent: Intent) -> Option<Vec<u8>> {
+    match intent.demand {
+        .Disabled => .None,
+        .Idle { secret } | .Requested { secret, .. } => .Some(secret.clone()),
+    }
+}
+
+fn Intent.current(intent: Intent, generation: u64) -> bool {
+    intent.generation == generation && intent.demand is .Requested { .. }
+}
+
+test "a pending bind cannot cross a withdrawal or a policy change" {
+    let intent = Intent {}
+    intent.change(.Request { relays: [] })
+    assert intent.demand is .Disabled
+    intent.change(.Prepare { secret: [1] })
+    assert intent.demand is .Idle { .. }
+    intent.change(.Request { relays: [] })
+    let original = intent.generation
+    assert intent.current(original)
+    intent.change(.Withdraw)
+    intent.change(.Prepare { secret: [2] })
+    intent.change(.Request { relays: [] })
+    assert !intent.current(original)
+    let next = intent.generation
+    intent.change(.PolicyChanged)
+    assert !intent.current(next)
+    assert intent.current(intent.generation)
+}
