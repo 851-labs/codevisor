@@ -43,3 +43,6 @@
 15.2 key l
 15.5 key l
 16 settle
+# Without the working dots of the sidebar, nothing moves any more.
+16 key cmd+b
+17 settle

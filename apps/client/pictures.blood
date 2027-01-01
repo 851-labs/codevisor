@@ -196,8 +196,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             all.push(.Feed(.Write))
             all.push(.Feed(.typed("Tones and the film are done.")))
             all.push(.Feed(.attached([
-                art("Northern.mp4", 0, 0), art("${samples.UNANSWERED}.png", 720, 450)
-                art("${samples.REFUSED}.png", 256, 256)
+                art("${samples.UNANSWERED}.mp4", 0, 0), art("${samples.REFUSED}.png", 256, 256)
             ])))
             all
         }

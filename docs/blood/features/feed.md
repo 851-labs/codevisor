@@ -4,7 +4,7 @@
 
 Reading, posting, replying and mentioning work with real servers. A line goes when it does too, and matches its picture of the Swift app.
 
-- [ ] (S) The feed stays as fast with thousands of posts as with ten. Measure it.
+- [ ] (S) Take a large video out again while it goes up, and the next one starts at once.
 
 ## Read and respond
 
@@ -26,6 +26,10 @@ Reading, posting, replying and mentioning work with real servers. A line goes wh
 Server machines own posts, likes, deletion and files. Client syncs `feed.lastSeen`. The new client also syncs `feed.seenThreads`, the threads that were opened by themselves, which the Swift app forgets when it quits. Both are in the `client-preferences` list and only grow: a device that was away and read less takes nothing back. Until the account or this computer says what was read, nothing is called new and nothing is asked. Posts count as read only while the person is at the window, so a feed that is open behind another app reads nothing. Composer and media staging are temporary. GET `/v1/feed`, `/v1/feed/people`, `/v1/feed/posts/{id}`, POST `/v1/feed/posts`, DELETE `/v1/feed/posts/{id}`, PUT `/like` on a post with the desired liked state, upload/read `/v1/files`. Refresh on `feed.changed` and machine reconnect. Resolve media against available copies.
 
 A reply notifies the author of the post it answers, everyone it mentions, and every agent mentioned earlier in the thread. An agent that only posted there hears direct replies.
+
+## Speed
+
+`./b client --samples --light --headless --bench --open feed --script apps/client/speed/feed.txt` scrolls, writes and likes with the first page, goes down through 3,300 posts, and does the same again. On a rented Apple silicon Mac the work of a frame took, at the 95th percentile, 0.9 ms with one page and 1.2 ms with 3,300 posts while scrolling, and 0.7 and 1.2 ms while typing. The longest was 4.6 ms, of the 8.3 that a frame has at 120 Hz. At rest it draws nothing.
 
 ## Parity check
 
