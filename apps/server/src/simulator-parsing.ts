@@ -180,6 +180,12 @@ export const parseDisplays = (
 
 export const numberField = (entry: Record<string, unknown>, key: string): number | undefined =>
   typeof entry[key] === "number" && Number.isFinite(entry[key]) ? entry[key] : undefined
+export const writtenNumber = (entry: Record<string, unknown>, key: string): number | undefined => {
+  const number = numberField(entry, key)
+  if (number !== undefined) return number
+  const written = Number.parseFloat(stringField(entry, key) ?? "")
+  return Number.isFinite(written) ? written : undefined
+}
 export const stringField = (entry: Record<string, unknown>, key: string): string | undefined =>
   typeof entry[key] === "string" && entry[key].length > 0 ? entry[key] : undefined
 

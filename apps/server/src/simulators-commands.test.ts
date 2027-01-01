@@ -184,6 +184,29 @@ describe("simulator device types", () => {
     ])
   })
 
+  it("reads the size of a television's screen from its profile, also where it is written as text", async () => {
+    const mac = fakeMac({
+      plists: {
+        [`${tv}/profile.plist`]: {
+          mainScreenWidth: "3840",
+          mainScreenHeight: "2160",
+          mainScreenScale: 2
+        },
+        [`${tv}/capabilities.plist`]: { capabilities: { DeviceCornerRadius: 0 } }
+      }
+    })
+    expect((await makeSimulators(mac.environment).deviceType("tv")).displays).toEqual([
+      {
+        name: "primary",
+        width: 3840,
+        height: 2160,
+        scale: 2,
+        cornerRadii: [0, 0, 0, 0],
+        hasDigitizer: false
+      }
+    ])
+  })
+
   it("does without a capabilities plist or its screens", async () => {
     const mac = fakeMac({
       plists: {

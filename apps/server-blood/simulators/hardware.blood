@@ -62,17 +62,23 @@ priv fn declared_type(raw: server.values.Value, id: str) -> Option<server.values
 priv fn screens_of(profile: server.values.Value, capabilities: server.values.Value, family: str) -> Vec<server.values.Value> {
     let listed = capabilities.items_of("displays")
     if listed.len > 0 { return listed.to_vec() }
-    if family != PHONE && family != PAD { return [] }
-    if profile.number_of("mainScreenWidth") is .None || profile.number_of("mainScreenHeight") is .None { return [] }
+    let width = written_number(profile, "mainScreenWidth") ?? return []
+    let height = written_number(profile, "mainScreenHeight") ?? return []
     let screen = server.values.object()
         .with_text("displayType", "integrated")
-        .with_flag("hasDigitizer", true)
-        .with_copy_as("width", profile, "mainScreenWidth")
-        .with_copy_as("height", profile, "mainScreenHeight")
-        .with_copy_as("scale", profile, "mainScreenScale")
+        .with_flag("hasDigitizer", family != TELEVISION)
+        .with_real("width", width)
+        .with_real("height", height)
+        .with_some_real("scale", written_number(profile, "mainScreenScale"))
         .with_copy_as("framebufferMaskIdentifier", profile, "framebufferMask")
     for corner in CORNERS { screen = (move screen).with_copy_as(corner, capabilities, "DeviceCornerRadius") }
     [move screen]
+}
+
+/// The profiles of some televisions have their numbers as text.
+priv fn written_number(from: server.values.Value, name: str) -> Option<f64> {
+    if from.number_of(name) is .Some(number) { return .Some(number) }
+    (try std.num.parse_f64(from.said(name))).ok()
 }
 
 fn is_shown(screen: server.values.Value) -> bool {
