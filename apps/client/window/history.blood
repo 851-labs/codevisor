@@ -131,6 +131,10 @@ pub fn State.tell_what_is_read(s: State, has_keyboard: bool) needs { client.work
 /// None while something is over the chats.
 fn State.chats_in_front(s: State) -> Vec<client.workspaces.ChatPlace> {
     if s.launch.covered() || s.settings is .Some(_) || !s.controls_workspace() { return [] }
+    if s.inspector.reading() {
+        let child = s.inspector.readable_transcript() ?? return []
+        return [move child]
+    }
     if s.side is .Bots { return match move s.bots.readable_chat() { .Some(one) => [move one], .None => [] } }
     let i = s.page_index() ?? return []
     let space = s.known.workspace(s.pages[i].id()) ?? return []

@@ -23,6 +23,12 @@ GET `/v1/first-run`, POST `/v1/first-run/folders/{folder}` and `/v1/first-run/cl
 
 ## Verified on Linux
 
+Two scratch profiles made with the Swift migration SQL and its checksum opened straight into the workspace twice in each appearance, even though the server offered fresh setup. The completion flag, an unknown settings field, sound list, draft, preference, schema checksum and completed migration record survived. Packaged Mac permission grants still need a separate check.
+
+A real local server found three project directories from synthetic harness histories. Both themes showed their names, the detected harness and the completed model lookup. A second scratch server used a private Git search directory for its installation probe. It reported Git missing, then ready after Git became available. The client resumed without a restart, showed the eight imported projects as names and a remaining count, and kept keystrokes out of the covered workspace.
+
+The account and folder sheets keep the pending choice through repeated status events. A rejected transfer leaves Sign In and Not Now available. Sign In passes the Claude Code link to Settings only after the server accepts the answer. The sample service never changes an account or a folder.
+
 Three fresh profiles on a new scratch server reached New Chat with Get Started, Return and keypad Enter. Each wrote the Swift completion field in client.sqlite. The two keyboard profiles opened directly in the workspace on relaunch. The server discovered a simulated harness and no recent projects. A server that had finished discovery on an earlier run returned only its completion marker and skipped the landing.
 
 The four samples pause on the same names and stages as Swift. Run the client with `--samples --open launch-harnesses`, `launch-projects`, `launch-models` or `launch-ready`. The glass card uses the shared theme. Each row exposes its progress to screen readers, including the distinction between waiting and skipped.
@@ -42,12 +48,12 @@ Use `./b drive start --samples --open check-the-picker-in-chrome` to exercise th
 - [ ] (M) Keep settled permissions when upgrading from the packaged Swift app. (waits for client-mac-2)
 - [ ] (M) Open the app with a fast or delayed server and see one startup screen until my workspace is ready. Keep typing and shortcuts out of covered windows and keep focus when setup closes. (waits for app-life)
 - [ ] (S) See the same app icon finish and card shadows as Swift in both themes.
-- [ ] (M) See real harnesses, recent projects and models appear in order, including empty, skipped, failed or delayed steps. Scroll long lists and enter my workspace only once.
+- [ ] (M) See setup finish once when an installed harness takes a long time to return models or fails.
 - [ ] (M) See which projects need the same folder, allow access or choose Not Now, wait for the Mac prompt and keep the answer after restart, including denial. (waits for client-mac)
 - [ ] (M) Distinguish opening local data, starting the server and upgrading data. See real upgrade progress and keep the migration record and logs available for an issue report. (waits for app-life)
 - [ ] (M) Recover from local data, update and server errors with the right retry, data folder, report or continue action. Scroll the full error and retry a failed handoff.
-- [ ] (M) See what signing out of Claude Code would mean, transfer the login or choose Sign In or Not Now, and see progress without being asked twice.
-- [ ] (M) Start without Git, install Apple developer tools on Mac, see installer failure or waiting and continue when Git becomes available. (waits for client-mac)
+- [ ] (M) Complete a real Claude Code transfer or sign in from the harness page without being asked twice. (waits for client-settings)
+- [ ] (M) Install Apple developer tools on Mac, see installer failure or waiting and continue when Git becomes available. (waits for client-mac)
 - [ ] (M) Grant Accessibility and Screen Recording when Computer Use asks, see changes on returning from Settings and restart when required. (waits for client-mac)
 - [ ] (M) Drag Codevisor into Full Disk Access or add it by keyboard, confirm the grant and restart or defer without repeated prompts. (waits for client-mac)
 - [ ] (M) Connect Chrome from the requesting chat, open Extensions, drag or load the extension, replace an old copy or use the store and see connection confirmed on the right machine. (waits for client-mac)

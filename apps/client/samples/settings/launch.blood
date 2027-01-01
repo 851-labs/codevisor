@@ -1,0 +1,34 @@
+/// First-launch replies never read a folder or change a login.
+namespace client.samples
+
+pub layer Startup: client.launch.Setup {
+    let replies: std.sync.Mutex<Vec<client.launch.Reply>> = std.sync.Mutex.new([])
+    fn ask(question: client.launch.Question) -> core.RequestId {
+        let id = core.RequestId.new(1)
+        if question is .Folder(_, _) | .Login(_) {
+            let status = api.FirstRunStatus {
+                state: .Done, harnesses: .Some([api.FirstRunHarness { id: "codex", name: "Codex" }])
+            }
+            if question is .Folder(_, .Allow) {
+                status.projects = .Some([
+                    api.FirstRunProject { id: "ledger", name: "ledger" }
+                    api.FirstRunProject { id: "emojis", name: "emojis" }
+                ])
+            }
+            replies.with { mut queue => queue.push(.Status(client.launch.Answer { id, result: .Ok(status.clone()) })) }
+        }
+        id
+    }
+    fn take_events() -> Vec<client.launch.Reply> {
+        replies.with { mut queue => std.mem.take(mut queue) }
+    }
+}
+pub layer Local: client.launch.Local {
+    let events: std.sync.Mutex<Vec<client.launch.Change>> = std.sync.Mutex.new([])
+    fn send(action: client.launch.Action) {
+        if action is .Finish { events.with { mut queue => queue.push(.Launch(.Saved)) } }
+    }
+    fn take_events() -> Vec<client.launch.Change> {
+        events.with { mut queue => std.mem.take(mut queue) }
+    }
+}

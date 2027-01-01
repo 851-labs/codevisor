@@ -228,6 +228,9 @@ pub fn State.restore_tab(mut s: State, key: str) {
     }
 }
 
+pub fn State.readable_transcript(s: State) -> Option<client.workspaces.ChatPlace> {
+    s.reader.readable_chat()
+}
 pub fn State.transcript(s: State) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId)> {
     s.reader.target()
 }

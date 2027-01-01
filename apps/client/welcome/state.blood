@@ -1,12 +1,13 @@
 namespace client.welcome
 
-pub enum Out { None, Open, Check, Save, Reveal }
+pub enum Out { None, Open, Check, Save, Reveal, SignIn }
 priv enum Catalog { Idle, Waiting(core.RequestId), Loaded(client.launch.Step) }
 pub struct State {
     pub gate: client.launch.Gate = .Ready
     pub chrome: client.chrome_setup.State = client.chrome_setup.State.new()
     pub disk: Disk = Disk.new()
     pub help: client.launch.Help = .Idle
+    priv sheet: kit.DialogState = kit.DialogState.new()
     priv catalog: Catalog = .Idle
 }
 pub fn State.new() -> State { State {} }
@@ -14,7 +15,7 @@ pub fn State.covered(s: State) -> bool { !(s.gate is .Ready) }
 pub fn State.question(s: State) -> Option<client.launch.Question> {
     if s.gate is .Health(_, _, .Due) { return .Some(.Health) }
     if s.gate is .Checking { return .Some(.Status) }
-    if s.gate is .Setup(_, .Sending(q)) { return .Some(q.clone()) }
+    if s.gate is .Setup(_, .Sending(q)) { return .Some(q.request()) }
     .None
 }
 priv fn complete(names: Vec<str>) -> client.launch.Step {
@@ -39,7 +40,7 @@ priv fn progress(status: api.FirstRunStatus, catalog: client.launch.Step) -> cli
 }
 priv fn prompt(status: api.FirstRunStatus) -> client.launch.Prompt {
     if status.folders is .Some(folders) && !folders.is_empty() { return .Folders(folders[0].clone()) }
-    if status.claude_code_login is .Some(_) { return .Login }
+    if status.claude_code_login is .Some(login) { return .Login(login.clone()) }
     .None
 }
 priv fn State.status(mut s: State, status: api.FirstRunStatus) -> Out {
@@ -56,8 +57,8 @@ priv fn State.status(mut s: State, status: api.FirstRunStatus) -> Out {
     let next = prompt(status)
     if s.gate is .Setup(_, current) {
         if current is .Waiting(_, q) | .Sending(q) | .Refused(q, _) {
-            if (next is .Folders(folder) && q is .Folder(id, _) && folder.id == id)
-                || (next is .Login && q is .Login(_)) {
+            if (next is .Folders(folder) && q is .Folder(old, _) && folder.id == old.id)
+                || (next is .Login(login) && q is .Login(old, _) && login == old) {
                 s.gate = .Setup(progress(status, step), current.clone())
                 return .None
             }
@@ -67,6 +68,11 @@ priv fn State.status(mut s: State, status: api.FirstRunStatus) -> Out {
     .None
 }
 pub fn State.on(mut s: State, move m: client.launch.Msg) -> Out {
+    let result = s.advance(move m)
+    if s.prompting() { s.sheet.open() } else { s.sheet = kit.DialogState.new() }
+    result
+}
+priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
     match move m {
         .Begin => {
             if !(s.gate is .Ready) { return .None }
@@ -117,7 +123,12 @@ pub fn State.on(mut s: State, move m: client.launch.Msg) -> Out {
             let .Asking(id) | .Setup(_, .Waiting(id, _)) = s.gate else { return .None }
             if id != answer.id { return .None }
             match answer.result {
-                .Ok(value) => return s.status(value)
+                .Ok(value) => {
+                    let sign_in = s.gate is .Setup(_, .Waiting(_, .Login(_, .SignIn)))
+                    let result = s.status(value)
+                    if sign_in && value.claude_code_login is .None { return .SignIn }
+                    return result
+                }
                 .Err(why) => {
                     if s.gate is .Setup(p, .Waiting(_, q)) {
                         s.gate = .Setup(p.clone(), .Refused(q.clone(), why.message()))
@@ -125,7 +136,11 @@ pub fn State.on(mut s: State, move m: client.launch.Msg) -> Out {
                 }
             }
         }
-        .Updated(status) => if s.gate is .Checking | .Asking(_) | .Setup(_, _) { return s.status(status) }
+        .Updated(status) => if s.gate is .Checking | .Asking(_) | .Setup(_, _) {
+            // The socket may clear the question before the request confirms the sign-in handoff.
+            if s.gate is .Setup(_, .Waiting(_, .Login(_, .SignIn))) { return .None }
+            return s.status(status)
+        }
         .Catalog(step) => {
             s.catalog = .Loaded(step.clone())
             if s.gate is .Setup(p, ask) && p.projects.settled() {
@@ -134,11 +149,11 @@ pub fn State.on(mut s: State, move m: client.launch.Msg) -> Out {
                 s.gate = .Setup(move update, ask.clone())
             }
         }
-        .Allow(access) => if s.gate is .Setup(p, .Folders(folder)) {
-            s.gate = .Setup(p.clone(), .Sending(.Folder(folder.id.clone(), move access)))
+        .Allow(access) => if s.gate is .Setup(p, .Folders(folder) | .Refused(.Folder(folder, _), _)) {
+            s.gate = .Setup(p.clone(), .Sending(.Folder(folder.clone(), move access)))
         }
-        .Login(choice) => if s.gate is .Setup(p, .Login) {
-            s.gate = .Setup(p.clone(), .Sending(.Login(move choice)))
+        .Login(choice) => if s.gate is .Setup(p, .Login(login) | .Refused(.Login(login, _), _)) {
+            s.gate = .Setup(p.clone(), .Sending(.Login(login.clone(), move choice)))
         }
         .Help(target) => {
             if s.help is .Queued(_) | .Opening(_) { return .None }

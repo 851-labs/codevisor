@@ -341,7 +341,9 @@ pub fn State.notifications(
     let open = s.attention_chat()
     s.alerts.follow(host, open)
     if active && open is .Some(target) {
-        if !s.alerts.watching(target) {
+        if s.inspector.reading() && s.inspector.readable_transcript() is .None {
+            s.alerts.opening(host, target)
+        } else if !s.alerts.watching(target) {
             let effect = s.alerts.focus(host, target)
             if effect is .ReadThrough(sequence) {
                 client.notifications.Desktop.send(.Clear(target.clone()))

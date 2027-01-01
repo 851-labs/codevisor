@@ -134,3 +134,72 @@ test "long lists in first launch keep the names that fit and count the rest" {
     assert Stage.Models.summary(["A", "B"], { _ => true }) == ""
     assert projects.summary([], { _ => true }) == ""
 }
+
+test "the folder question uses the folder path and counts projects after the first two" {
+    let folder = api.FirstRunFolder { id: "documents", name: "Documents", path: "Documents", projects: ["A"] }
+    assert folder_question(folder).starts_with("“A” is located in Documents.")
+    folder.projects.push("B")
+    assert folder_question(folder).starts_with("“A” and “B” are located in Documents.")
+    folder.projects.push("C")
+    assert folder_question(folder).starts_with("“A”, “B”, and 1 more project are")
+    folder.projects.push("D")
+    assert folder_question(folder).starts_with("“A”, “B”, and 2 more projects are")
+}
+
+test "three login choices send one distinct request each and keep the prompt through retries" {
+    for button in [kit.DialogResult.Confirm, .Alternate, .Cancel] {
+        let s = started(.Fresh)
+        let status = complete_setup()
+        status.claude_code_login = .Some(api.FirstRunClaudeCodeLogin {})
+        let _ = s.on(.Updated(status.clone()))
+        assert s.prompting()
+        let choice = s.selection(button) ?? return assert false
+        let _ = s.on(move choice)
+        assert s.selection(button) is .None
+        let .Some(.Login(sent)) = s.question() else { return assert false }
+        if button == .Confirm { assert sent == .Transfer }
+        if button == .Alternate { assert sent == .SignIn }
+        if button == .Cancel { assert sent == .NotNow }
+        let id = core.RequestId.new(6)
+        let _ = s.on(.Sent(id))
+        let _ = s.on(.Updated(move status))
+        assert s.prompting() && s.question() is .None && s.selection(.Confirm) is .None
+        let _ = s.on(.Answer(client.launch.Answer { id, result: .Err(.Unreachable { reason: "Away" }) }))
+        let retry = s.selection(.Confirm) ?? return assert false
+        let _ = s.on(move retry)
+        assert s.question() is .Some(.Login(again)) && again == sent
+        let _ = s.on(.Updated(complete_setup()))
+        assert !s.prompting()
+    }
+}
+
+test "the accepted sign-in reply hands off once even if the socket cleared the question first" {
+    let s = started(.Fresh)
+    let status = complete_setup()
+    status.claude_code_login = .Some(api.FirstRunClaudeCodeLogin {})
+    let _ = s.on(.Updated(move status))
+    let _ = s.on(.Login(.SignIn))
+    let id = core.RequestId.new(10)
+    let _ = s.on(.Sent(id))
+    assert s.on(.Updated(complete_setup())) is .None
+    assert s.prompting()
+    let reply = client.launch.Answer { id, result: .Ok(complete_setup()) }
+    assert s.on(.Answer(reply.clone())) is .SignIn
+    assert !s.prompting()
+    assert s.on(.Answer(move reply)) is .None
+}
+
+test "a rejected transfer still lets the user choose sign-in or defer" {
+    let s = started(.Fresh)
+    let status = complete_setup()
+    status.claude_code_login = .Some(api.FirstRunClaudeCodeLogin {})
+    let _ = s.on(.Updated(move status))
+    let _ = s.on(.Login(.Transfer))
+    let id = core.RequestId.new(8)
+    let _ = s.on(.Sent(id))
+    let _ = s.on(.Answer(client.launch.Answer { id, result: .Err(.Unreachable { reason: "Away" }) }))
+    assert s.selection(.Cancel) is .Some(.Login(.NotNow))
+    let other = s.selection(.Alternate) ?? return assert false
+    let _ = s.on(move other)
+    assert s.question() is .Some(.Login(.SignIn))
+}

@@ -31,6 +31,15 @@ pub fn draw_window(id: WindowId, s: State, mut v: ui.View<Msg>) {
 }
 
 priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.launch.prompting() {
+        v.stack("setup", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            s.draw_content(p, mut v)
+            v.scope("question", { (move m: kit.DialogMsg) -> Msg => .LaunchSheet(move m) }) { mut v =>
+                s.launch.draw_prompt(p, mut v)
+            }
+        }
+        return
+    }
     if s.launch.covered() {
         let bg = v.style(ui.Style { bg: .Some(p.window_background) })
         let size = ui.Box { w: .Fixed(v.width()), h: .Fixed(v.height()), style: bg }
@@ -41,6 +50,9 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         }
         return
     }
+    s.draw_content(p, mut v)
+}
+priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let (w, h) = (v.width(), v.height())
     if s.simulator is .Some(part) {
         v.scope("simulator", { (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut v =>
@@ -78,7 +90,7 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let f = s.panes.frame(w, p, mut v)
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("window", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
-        if !s.preview.is_open() {
+        if !s.launch.covered() && !s.preview.is_open() {
             s.commands.strokes.bind(mut v, s.commands.keymap, s.places()) { m => .Keys(m) }
         }
         if s.settings is .Some(settings) {
