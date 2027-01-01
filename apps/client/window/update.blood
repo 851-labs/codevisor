@@ -25,6 +25,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     }
     s.follow_computer()
     s.settle_feed(cmds.now())
+    s.draft.workspace_draft(s.known, mut s.history.unsent)
     if s.page_index() is .Some(i) {
         s.pages[i].chat_drafts(mut s.history.unsent)
         let page = s.pages[i]

@@ -3,7 +3,7 @@ namespace client.composer
 
 priv const PAD: f32 = 12.0
 priv const INSET: f32 = 6.0
-priv const GAP: f32 = 12.0
+priv const GAP: f32 = 10.0
 const SIDE: f32 = 26.0
 priv const RADIUS: f32 = PAD + SIDE / 2.0
 priv const TOP: f32 = PAD + INSET
@@ -32,11 +32,17 @@ pub fn Layout.reserve_notice(mut c: Layout) { c.notice = 34.0; c.extra += c.noti
 pub fn Layout.height(c: Layout) -> f32 {
     std.num.clamp(c.flow.height(), c.look.line_h, MAX_TEXT) + CHROME + c.extra
 }
+/// As the last line scrolls into view, use the space above the text up to the rim.
+priv fn Layout.bleed(c: Layout) -> f32 {
+    let room = if c.extra > 0.0 { INSET } else { TOP }
+    std.num.clamp(c.flow.height() - MAX_TEXT, 0.0, room)
+}
 pub fn Layout.text_rect(c: Layout, h: f32) -> ui.Rect {
-    ui.Rect.new(PAD, TOP + c.extra, c.w - PAD * 2.0, std.num.max(c.look.line_h, h - CHROME - c.extra))
+    let top = TOP + c.extra - c.bleed()
+    ui.Rect.new(PAD, top, c.w - PAD * 2.0, std.num.max(c.look.line_h, h - top - TOP - GAP - SIDE))
 }
 pub fn Layout.line_height(c: Layout) -> f32 { c.look.line_h }
-pub fn Layout.offset(c: Layout, s: State) -> f32 { s.editor.offset(c.flow, c.height() - CHROME - c.extra) }
+pub fn Layout.offset(c: Layout, s: State) -> f32 { s.editor.offset(c.flow, c.text_rect(c.height()).h) }
 
 pub fn State.draw(
     s: State, c: Layout, h: f32, availability: Availability, p: kit.Palette, mut v: ui.View<Msg>
@@ -110,14 +116,14 @@ pub fn State.draw(
             if availability == .Running {
                 let left = if send { x - SIDE - 4.0 } else { x }
                 kit.place(mut v, "stop", ui.Rect.new(left, y, SIDE, SIDE)) { mut v =>
-                    draw_main_button(.Stop, p, mut v)
+                    draw_stop(p, mut v)
                 }
             }
             if send {
                 kit.place(mut v, "send", ui.Rect.new(x, y, SIDE, SIDE)) { mut v =>
                     let ready = if s.editing_goal() { availability.can_change_goal() } else { s.files_ready() }
                     let enabled = words && ready && availability != .Unavailable && !s.composing()
-                    draw_main_button(if enabled { .Send } else { .None }, p, mut v)
+                    draw_send(enabled, p, mut v)
                 }
             }
         }
@@ -133,13 +139,30 @@ priv fn State.draw_editor(s: State, c: Layout, h: f32, p: kit.Palette, mut v: ui
         let field = v.scope_id().child("editor").child("text")
         if field != s.field { v.tell_first(.Mounted { field }) }
         v.scope("editor", { (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut v =>
-            s.editor.draw("text", c.flow, c.look, text.h, c.height() - CHROME - c.extra, mut v)
+            s.editor.draw("text", c.flow, c.look, text.h, c.text_rect(c.height()).h, mut v)
         }
     }
 }
-@derive(Copy, Eq) priv enum MainAction { Send, Stop, None }
-priv fn draw_main_button(action: MainAction, p: kit.Palette, mut v: ui.View<Msg>) {
-    let is_enabled = action != .None
+priv fn draw_stop(p: kit.Palette, mut v: ui.View<Msg>) {
+    let id = v.scope_id().child("main")
+    let over = v.is_hovered(id)
+    let style = v.style(ui.Style {
+        corners: .Circle, border_w: 1.0, focus_for: id
+        border: .Some(p.secondary.scale_alpha(if over { 0.55 } else { 0.35 }))
+        hover_bg: .Some(p.ink(0.06)), pressed_bg: .Some(p.ink(0.12))
+    })
+    v.stack("main", ui.Box { w: .Fixed(SIDE), h: .Fixed(SIDE), style }) { mut v =>
+        v.on_click(.StopPressed)
+        v.describe_role(.Button)
+        v.describe_name("Stop")
+        v.col("icon", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let color = if over { p.label } else { p.secondary }
+            v.system_symbol("symbol", client.icons.Icon.Stop.symbol().name(), 20.0, 10.0, ui.SYMBOL_BOLD, .Color { color })
+        }
+    }
+}
+
+priv fn draw_send(is_enabled: bool, p: kit.Palette, mut v: ui.View<Msg>) {
     let on = ui.clamp01(v.spring("on", if is_enabled { 1.0 } else { 0.0 }, p.scaled_motion(motion.SNAP)))
     let fill = ui.Color.mix_srgb(p.secondary.scale_alpha(0.08), p.accent.scale_alpha(0.9), on)
     let style = v.style(ui.Style {
@@ -148,11 +171,11 @@ priv fn draw_main_button(action: MainAction, p: kit.Palette, mut v: ui.View<Msg>
         pressed_bg: .Some(ui.Color.mix_srgb(fill, p.ink(1.0), if is_enabled { 0.15 } else { 0.0 }))
     })
     v.stack("main", ui.Box { w: .Fixed(SIDE), h: .Fixed(SIDE), style }) { mut v =>
-        match action { .Send => v.on_click(.SendPressed), .Stop => v.on_click(.StopPressed), .None => {} }
+        if is_enabled { v.on_click(.SendPressed) }
         v.describe_role(.Button)
-        v.describe_name(if action is .Stop { "Stop" } else { "Send" })
+        v.describe_name("Send")
         v.describe(if is_enabled { 0 } else { ui.DISABLED }, "")
-        let icon = if action is .Stop { client.icons.Icon.Stop } else { client.icons.Icon.Send }
+        let icon = client.icons.Icon.Send
         let disabled = p.disabled_label(p.secondary, fill, 0.375)
         let ink = ui.Color.mix_srgb(disabled, ui.Color.srgb(255, 255, 255, 1.0), on)
         v.col("icon", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>

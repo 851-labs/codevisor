@@ -20,7 +20,9 @@ While an input method is converting a selection, the draft keeps the original te
 
 A chat draft belongs to its machine and chat ID. The editor reads it once before mounting. Closing and reopening a tab in the same window uses the latest edit, even before the profile worker writes it. The window sends changes to `client.drafts` after 200 ms without another edit, on a tab close, on a workspace switch or at quit. Accepting a message clears that draft immediately. The delivery service owns the accepted message and any retry.
 
-Client SQLite `composer-drafts` and `composer-pane-drafts` retain text, project/server, staged attachment references, harness configuration, mode, goal edit and previous text. `composer-defaults` v7 stores new-workspace choices by machine. Preserve newer payloads. `composer.favoriteModels` stores favorites. Popup highlight and upload progress are ephemeral.
+New Chat restores the project and chosen model options before requesting the machine’s catalog. Side Chat uses the same adapter with its persistent pane ID. Only a confirmed handoff clears a workspace draft. In a long draft, the text scrolls up to the rim, leaving the last line and its caret visible above the controls.
+
+Swift’s client SQLite `composer-drafts` and `composer-pane-drafts` retain text, project/server, staged attachment references, harness configuration, mode, goal edit and previous text. `composer-defaults` v7 stores new-workspace choices by machine. Preserve newer payloads. `composer.favoriteModels` stores favorites. Popup highlight and upload progress are ephemeral.
 
 GET `/v1/composer-skills`, file upload `/v1/files?name=…`, GET `/v1/files/{id}` including preview. Session `/v1/sessions/{id}/config`, `/mode`, `/goal`, `/fork`, `/context` and `/usage-limits`. Refresh on `session.updated`, `harness.lifecycle.updated`, `harness.auth.updated` and `session.updateGate.updated`. Delivery belongs to sessions.
 
@@ -37,8 +39,7 @@ Related Swift tests include [ComposerAttachmentRetarget](../../../packages/swift
 ## Left
 
 - [ ] (M) Keep my caret, selection, undo and marked text when an answer streams, a picker refreshes or a question arrives. Check dead keys and input methods on Mac and Windows, including Return to confirm text.
-- [ ] (S) Let a long message grow and scroll as I type. Keep focus when I paste, undo, redo or insert a line with Shift or Option and Return.
-- [ ] (L) Reopen each chat, side chat and New Chat with its own unsent text, files, project, machine, model, mode and goal edit. Keep a refused draft and clear only the one I sent.
+- [ ] (L) Reopen a side chat with its own unsent message, project and choices. Check files, goal edits and refused sends across restarts in all three editors. Side Chat waits for client-layout.
 - [ ] (M) Bring my Swift drafts across once, including older attachments stored in the database. Leave newer drafts alone and never bring back one I cleared.
 - [ ] (M) Send with Return, queue with the primary modifier and Return, or stop the running answer without losing the next message. Check all three with a busy agent.
 - [ ] (S) Distinguish an empty message from a send in progress, a missing model, a connection in progress and a sandbox that is being checked, full or unavailable.

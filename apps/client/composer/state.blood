@@ -58,7 +58,8 @@ pub fn State.text(s: State) -> str { s.quotes.wire(s.editor.text) }
 pub fn State.composing(s: State) -> bool { s.editor.composing() }
 
 pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
-    if m is .Edit(_) | .AddQuote(_) | .Goal(_) | .Suggest(_) | .File(_) | .Uploaded(_) | .Model(_) {
+    if m is .Edit(_) | .AddQuote(_) | .Goal(_) | .Suggest(_) | .File(_) | .Uploaded(_) | .Model(_)
+        | .DraftPick(_) | .Pick(_, _) | .Search(_) {
         s.sync = .Changed
     }
     match move m {

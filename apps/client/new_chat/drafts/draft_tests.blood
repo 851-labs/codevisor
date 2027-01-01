@@ -1,0 +1,53 @@
+namespace client.new_chat
+
+priv fn write_words(mut s: State, words: str) {
+    let c = ui.Cmds.new<client.composer.Msg>()
+    let _ = s.composer.on(.Edit(ui.AreaMsg { act: .Insert { text: words.clone() } }), .Ready, mut c)
+}
+
+test "a pane restores once by stable identity and only its confirmed send removes the words" {
+    let book = client.composer.DraftBook.new([])
+    let s = State.new()
+    s.restore_pane("ABC", book)
+    s.seed(client.workspaces.MachineId { text: "desk" }, "one")
+    write_words(mut s, "before")
+    s.save_pane("ABC", mut book)
+    let other = State.new()
+    other.restore_pane("def", book)
+    assert other.composer.text().is_empty()
+    write_words(mut other, "second")
+    other.save_pane("def", mut book)
+    let again = State.new()
+    again.restore_pane("abc", book)
+    assert again.composer.text() == "before" && again.target is .Remembered(id) && id == "one"
+    write_words(mut again, " and after")
+    again.restore_pane("abc", book)
+    assert again.composer.text() == "before and after"
+    let c = ui.Cmds.new<Msg>()
+    let _ = again.on(.Sent(client.workspaces.WorkspaceId { text: "w" }, client.workspaces.ChatId { text: "c" }),
+        client.samples.snapshot(), [], mut c)
+    again.save_pane("abc", mut book)
+    let sent = State.new()
+    sent.restore_pane("abc", book)
+    assert sent.composer.text().is_empty()
+    let kept = State.new()
+    kept.restore_pane("def", book)
+    assert kept.composer.text() == "second"
+}
+
+test "a New Chat draft follows a changed project on another machine after restart" {
+    let known = client.samples.snapshot()
+    let book = client.composer.DraftBook.new([])
+    let s = State.new()
+    s.seed(client.workspaces.MachineId { text: "desk" }, "one")
+    s.workspace_draft(known, mut book)
+    write_words(mut s, "continue here")
+    s.workspace_draft(known, mut book)
+    s.seed(client.workspaces.MachineId { text: "studio" }, "two")
+    s.workspace_draft(known, mut book)
+    let again = State.new()
+    again.restore(client.projects.LastTarget { machine: "studio", project: .Some("different") })
+    again.workspace_draft(known, mut book)
+    assert again.composer.text() == "continue here"
+    assert again.target is .Remembered(id) && id == "two"
+}
