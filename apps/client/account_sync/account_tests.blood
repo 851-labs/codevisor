@@ -39,3 +39,18 @@ test "equal times use a counter then the device, and a deletion resets the setti
     row.value = api.Json.of("invalid")
     assert value(.KeepArchived, row).is_none() && value(.ShareCrashReports, row).is_none()
 }
+
+test "the first settings record can gain sections and keep the latest order and removals" {
+    let b = Book { record: std.json.decode<Record>(r#"{"settings":[],"flags":[]}"#)? }
+    let item = api.SyncEntry {
+        key: "section:list", value: api.Json.of("first")
+        timestamp: api.SyncTimestamp { wall_ms: 10, device_id: "one", counter: 0 }
+    }
+    let old = item.clone()
+    assert b.adopt("workspace-sections", item)
+    item.timestamp.wall_ms = 25
+    item.deleted = .Some(true)
+    assert b.adopt("workspace-sections", item) && !b.adopt("workspace-sections", old)
+    assert b.entries("workspace-sections").len() == 1
+    assert b.entries("workspace-sections")[0].deleted == .Some(true)
+}

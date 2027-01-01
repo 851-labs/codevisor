@@ -1,0 +1,13 @@
+namespace client.connection
+
+layer SteadyPath: Path { fn generation() -> u64 { 2 } }
+
+test "a wake or network change interrupts backoff without consuming a manual retry" {
+    provide { std.tasks.PoolTasks, SteadyPath } {
+        let signal = std.sync.Channel.new<()>(1)
+        defer std.sync.Channel.release(move signal)
+        assert signal.try_send(()) is .Ok(_)
+        assert wait_for_path(signal, 1, 5000)
+        assert signal.try_recv() is .Ok(_)
+    }
+}

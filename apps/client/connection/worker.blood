@@ -37,7 +37,7 @@ pub fn run_worker(
     worker_end: std.sync.Channel<worker.WorkerEnd<Job, client.workspaces.MachineUpdate>>
     servers: Vec<Server>, folder: str
 ) needs {
-    api.Transport, AddressBook, worker.Wake, std.tasks.Tasks
+    api.Transport, AddressBook, Path, worker.Wake, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
     let machines = [Known { machine: s.machine(), route: s.route() } for s in servers]
@@ -127,13 +127,14 @@ fn stay_connected(
     state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
     changed: std.sync.Channel<()>, read: std.sync.Channel<()>, again: std.sync.Channel<()>
 ) needs {
-    api.Transport, AddressBook, worker.Wake, std.tasks.Tasks
+    api.Transport, AddressBook, Path, worker.Wake, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
     let retry = api.live.Retry.new()
     loop {
         if (try std.tasks.sleep(std.time.millis(0))) is .Err(_) { return }
         retry.begin()
+        let start = Path.generation()
         match move follow(i, server, home, state, changed, read) {
             .Missed => worker.shared_lock(state).with { mut l =>
                 l.state.machines[i].records = .None
@@ -146,8 +147,7 @@ fn stay_connected(
                 }
             }
         }
-        let delay = retry.next_delay_ms()
-        if again.recv_timeout(delay * 1_000_000) is .Err(.Closed) { return }
+        if !wait_for_path(again, start, retry.next_delay_ms()) { return }
     }
 }
 /// Asks for what isn't known, and then takes in each event, until the connection ends. Gives why it did.
