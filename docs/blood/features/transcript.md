@@ -26,7 +26,7 @@ Server history plus local client transcript and attachment caches survive restar
 
 **Find in Chat.** Count matches in every page. The window sends the worker its local rows and the stored item ID at the history boundary. GET `/v1/sessions/{id}/transcript/search?q=…` counts non-overlapping occurrences in message source. With `window=1` the server returns at most 128 messages per batch, newest first, with a count and the next exclusive `before` cursor. The worker checks formatted candidates against the same visible text as selection, so link destinations stay hidden. On machines without search, the worker scans regular pages. Selecting a result loads through its message and opens the full body when necessary. Keep the ordinal within the message so a repeated word still lands on the right occurrence after a prepend.
 
-Swift searches Markdown answers. Here Find also includes prompts, because remembering a question should be enough to find its answer. The first prompt in chat-find contains “tone”, so the first assistant match is 2 of 12 here and 1 of 11 in Swift. The current result stays orange while the others are yellow, even across a selection. While the answer grows the result stays where the reader left it until they scroll.
+Find counts Markdown in answers, including code and table cells. The count excludes questions, quoted prompts and folded work, just as in Swift. Quote lookup can still start on either side of the conversation. The current result stays orange while the others are yellow, even across a selection. The glass covers only the 340 by 36 point capsule. Results stay clear of it without extending the header blur over the text.
 
 **Copying bubbles.** The menu on a prompt copies the complete text with the full words of any quotation. This keeps the source tags out of the clipboard. Within selected text the menu keeps the selection instead, so a right click does not discard a range spanning several messages.
 
@@ -56,9 +56,7 @@ Failure notices wrap the explanation in place so the cause stays readable withou
 - [ ] (S) Keep very wide numbering and deeply nested checklists aligned as each line streams in.
 - [ ] (M) Recognize mentions in sent and older messages and open the person or resource I mentioned.
 - [ ] (S) Copy a pending or bot message from its menu with the same text as a sent prompt.
-- [ ] (M) Add my selection to chat with the keyboard, then follow the quote back through older pages and see the original words highlighted.
 - [ ] (S) Tell a missing original from a connection failure and retry finding it when the machine returns.
-- [ ] (M) Find text in unloaded and shortened answers on the Blood server, with the same count and highlight as the words I can see.
 - [ ] (M) See cached messages and attachments after restarting, even before my machine reconnects. This waits for client-foundation.
 - [ ] (S) Tell an empty chat from one still loading, and see when the machine goes offline while reading cached messages.
 - [ ] (S) Check the same failed-answer detail in an archived chat as in a live chat, with no Retry button.

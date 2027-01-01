@@ -50,7 +50,10 @@ priv fn State.entries(s: State, from: u64, goal: client.find.Goal) -> Vec<client
         if goal is .Original && row.shape is .Note {
             entries.push(client.find.Entry { row: i, source: .Prompt(row.text.clone()) })
         }
-        if row.shape is .Prompt { entries.push(client.find.Entry { row: i, source: .Prompt(row.text.clone()) }) }
+        // Find counts answer Markdown. Quote lookup can also start in the question.
+        if goal is .Original && row.shape is .Prompt {
+            entries.push(client.find.Entry { row: i, source: .Prompt(row.text.clone()) })
+        }
         if row.shape is .Reply { entries.push(client.find.Entry { row: i, source: .Reply(row.text.clone()) }) }
     }
     move entries
@@ -71,8 +74,8 @@ priv fn Phase.restart(p: Phase) -> Phase {
     }
 }
 fn State.start_find(mut s: State) {
-    let height = kit.find_bar_height(s.find, kit.FindBar { can_replace: false })
-    s.transcript.top = s.pane_header + height + 2.0 * kit.SPACE_S
+    let height = kit.FIND_CAPSULE_HEIGHT
+    s.transcript.top = s.pane_header + height + 24.0
     s.transcript.highlight = .None
     let phase: Phase = if s.find.to_query().text.is_empty() { .Ready }
     else if s.search is .Open(r) { r.phase.restart() } else { .Queued(0) }
@@ -218,17 +221,17 @@ fn State.draw_find(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let field = kit.find_field_id(v.scope_id().child("find").child("at").child("search").child("bar"))
     if field != s.field { v.tell_first(.Field(field)) }
     let .Open(r) = s.search else { return }
-    let width = std.num.min(420.0, std.num.max(1.0, w - kit.SPACE_M * 2.0))
+    let width = std.num.min(340.0, std.num.max(1.0, w - 32.0))
     let options = kit.FindBar { w: width, can_replace: false, has_options: false, result: r.status() }
-    let h = kit.find_bar_height(s.find, options)
-    let x = w - width - kit.SPACE_M
-    kit.place(mut v, "find", ui.Rect.new(x, s.pane_header + kit.SPACE_S, width, h)) { mut v =>
+    let h = kit.FIND_CAPSULE_HEIGHT
+    let x = w - width - 16.0
+    kit.place(mut v, "find", ui.Rect.new(x, s.pane_header + 12.0, width, h)) { mut v =>
         v.scope("search", { (move m: kit.FindMsg) -> Msg => .Find(move m) }) { mut v =>
-            kit.find_bar(mut v, "bar", s.find, options, p)
+            kit.find_capsule(mut v, "bar", s.find, options, p)
         }
     }
     if r.phase is .Paging(_, _, _) | .Waiting(_, 0) | .Again(_, 0, _) | .Superseded(_) && x > 30.0 {
-        let y = s.pane_header + kit.SPACE_S + (h - 16.0) / 2.0
+        let y = s.pane_header + 12.0 + (h - 16.0) / 2.0
         kit.place(mut v, "busy", ui.Rect.new(x - 24.0, y, 16.0, 16.0)) { mut v =>
             kit.spinner(mut v, "activity", "Searching the chat", 16.0, p)
         }

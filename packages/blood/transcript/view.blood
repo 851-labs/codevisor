@@ -16,7 +16,7 @@ pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32)
 /// the films of the rows.
 pub fn State.draw_under_bars(
     s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32, cover: f32, hover: f32 = 0.0
-    player: kit.video.Player = kit.video.Player.new(), tools: SelectionTools = .Copy
+    player: kit.video.Player = kit.video.Player.new(), tools: SelectionTools = .Copy, header: f32 = 0.0
 ) -> Option<Thumb> {
     let plan = FrameLayout.new(mut v, s, w, h, cover, p.metrics)
     let selection = live_selection(plan, mut v, s, h)
@@ -32,7 +32,7 @@ pub fn State.draw_under_bars(
     let style = v.style(ui.Style { clip_children: true, opacity: s.page_opacity(mut v) })
     v.stack("transcript", ui.Box { w: .Fixed(w), h: .Fixed(h), style }) { mut v =>
         if !plan.rows.is_empty() { draw_rows(mut v, g) }
-        if s.top > 0.0 { kit.scroll.top_edge_effect(mut v, "top edge", s.top, plan.hidden_above, p, hover) }
+        if header > 0.0 { kit.scroll.top_edge_effect(mut v, "top edge", header, plan.hidden_above, p, hover) }
         draw_scroll_to_end(mut v, g)
         if tools is .Quote { draw_quote(mut v, g) }
     }

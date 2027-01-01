@@ -58,7 +58,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
         v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
             scroller = s.transcript.draw_under_bars(
                 p, mut v, size.w, size.h, h + above + extra + COMPOSER_BOTTOM + GAP, 0.0
-                kit.video.Player.new(), .Quote
+                kit.video.Player.new(), .Quote, header
             )
         }
         draw_fade(y - above - extra, size, p, mut v)
