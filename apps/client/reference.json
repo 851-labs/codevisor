@@ -10,6 +10,39 @@
   "feed-empty": ["move 620 700"],
   "feed-compose": ["press New Post", "move 620 700"],
   "feed-mentions": ["press New Post", "type @", "move 620 700"],
+  "sidebar-collapsed": [
+    "rightclick 90 104",
+    { "menu": "Group by Project", "index": 11 },
+    "press emojis",
+    "press website",
+    "move 620 110"
+  ],
+  "sidebar-hover": [
+    "rightclick 90 104",
+    { "menu": "Group by Project", "index": 11 },
+    "move 110 280"
+  ],
+  "sidebar-sections": [
+    "press Pin Add skin tones to the picker",
+    "rightclick 100 615",
+    { "menu": "New Section…", "index": 7 },
+    "press Section name",
+    "type Later",
+    "press Create Section",
+    "rightclick 90 732",
+    { "menu": "New Section…", "index": 1 },
+    "press Section name",
+    "type Ideas",
+    "press Create Section",
+    "move 620 110"
+  ],
+  "sidebar-archived": [
+    "press Archive Add an RSS feed to the blog",
+    "press Archive Rotate the TLS certificates",
+    "press Archived",
+    "press Add an RSS feed to the blog, archived",
+    "move 620 110"
+  ],
   "command-palette": ["key cmd+k"],
   "open-file": [
     "press Add skin tones to the picker, unread",

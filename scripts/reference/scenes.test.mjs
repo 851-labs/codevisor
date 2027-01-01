@@ -15,7 +15,8 @@ const sample = (name) =>
 
 test("the finished chat draft ends immediately after line 20", async () => {
   const steps = tours["chat-draft"].shots["chat-draft"]
-  assert.deepEqual(steps[1], tours.chats.shots["chat-done"][0])
+  const loaded = tours.chats.shots["chat-done"]
+  assert.deepEqual(steps.slice(0, loaded.length), loaded)
   const value = steps.find(([, command]) => command.startsWith("draft "))[1].slice(6)
   const client = JSON.parse(
     await readFile(new URL("../../apps/client/reference.json", import.meta.url), "utf8")

@@ -1,10 +1,14 @@
 #if DEBUG
   import CodevisorCore
+  import CodevisorUI
   import Foundation
 
   @MainActor
   enum ReferenceEnvironment {
     static func make(_ run: ReferenceRun) -> AppEnvironment {
+      if let time = run.referenceTime {
+        WorkingElapsedClock.shared.freezeForReference(at: Date(timeIntervalSince1970: time))
+      }
       let settings = AppSettingsModel(store: InMemoryStore())
       if run.completedOnboarding { settings.completeOnboarding(importExternalSessions: false) }
       settings.setShareAnalytics(false)
@@ -37,7 +41,17 @@
 
     static func connect(_ environment: AppEnvironment) async {
       await environment.prepareAllMachines()
-      await environment.updateCenter.refresh()
+      let center = environment.updateCenter
+      await center.refresh()
+      guard let run = ReferenceRun.current, let expected = run.expectedUpdates else { return }
+      for _ in 0..<20 {
+        if center.availableCount == expected { break }
+        try? await Task.sleep(for: .milliseconds(500))
+        await center.refresh()
+      }
+      let updates = center.components.filter(\.updateAvailable).map(\.id)
+      let report = "\(center.availableCount) updates available\n" + updates.joined(separator: "\n")
+      try? report.write(toFile: run.readyFile + ".updates", atomically: true, encoding: .utf8)
     }
   }
 

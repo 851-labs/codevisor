@@ -6,7 +6,8 @@ const loadSampleSeconds = 3
 const loadSampleCount = 100
 const loadWobble = 0.18
 
-const started = Math.floor(Date.now() / 1000)
+export const workingSeconds = 108
+export const started = Math.floor(Date.now() / 1000)
 
 export const ago = (seconds) => new Date((started - seconds) * 1000).toISOString()
 export const ahead = (seconds) => ago(-seconds)

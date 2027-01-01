@@ -11,7 +11,7 @@ import { developmentLayout } from "../../packages/devtools/src/dev-layout.ts"
 import { tours } from "./scenes.mjs"
 import { interruptSessions, serveMachine } from "./server.mjs"
 import { openStage } from "./stage.mjs"
-import { appVersion, latestAppVersion, machines } from "./world.mjs"
+import { appVersion, latestAppVersion, machines, started } from "./world.mjs"
 
 const bundleId = "com.851labs.Codevisor.Reference"
 const run = promisify(execFile)
@@ -87,9 +87,21 @@ async function takeTour(name, appearance) {
     if (machine.panes)
       machine.previewURL = "http://127.0.0.1:" + servers[index].port + "/reference/browser"
   }
-  const app = await launch(bundle, tour, appearance, world, servers, scratch)
+  const expectedUpdates =
+    !tour.device && tour.window !== "second" && world.every((machine) => machine.online)
+      ? 7
+      : undefined
+  const app = await launch(bundle, tour, appearance, world, servers, scratch, expectedUpdates)
   try {
     await waitUntilReady(join(scratch, "ready"), app)
+    if (expectedUpdates) {
+      const report = await readFile(join(scratch, "ready.updates"), "utf8").catch((error) => {
+        if (error.code !== "ENOENT") throw error
+        throw new Error("Rebuild the Swift app to check reference updates", { cause: error })
+      })
+      if (!report.startsWith(expectedUpdates + " updates available\n"))
+        throw new Error("Reference update check failed: " + report)
+    }
     await delay(settleMilliseconds)
     for (const [shot, steps] of shots.slice(0, last + 1)) {
       if (tour.independent && !isWanted(name, shot)) continue
@@ -146,7 +158,7 @@ async function picture(app, tour, name) {
   if (options.tree) await writeFile(join(output, `${name}.txt`), await stage.tree(app.pid))
 }
 
-async function launch(bundle, tour, appearance, world, servers, scratch) {
+async function launch(bundle, tour, appearance, world, servers, scratch, expectedUpdates) {
   const configuration = join(scratch, "run.json")
   const home = join(scratch, "home")
   await mkdir(home)
@@ -169,6 +181,9 @@ async function launch(bundle, tour, appearance, world, servers, scratch) {
       width,
       height,
       readyFile: join(scratch, "ready"),
+      referenceTime: started,
+      hoverTitles: tour.hoverTitles,
+      expectedUpdates,
       appVersion,
       latestAppVersion,
       completedOnboarding: tour.completedOnboarding ?? true

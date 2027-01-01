@@ -18,7 +18,8 @@ import {
   model,
   outdatedHarnesses,
   projects,
-  usageWindows
+  usageWindows,
+  workingSeconds
 } from "./world.mjs"
 
 const chatAge = 20 * 60
@@ -103,7 +104,7 @@ export const sessionRecord = (chat, machine) => ({
   isArchived: chat.archived ?? false,
   sidebarState: chat.state,
   sidebarStateChangedAt: ago(chatAge),
-  ...(chat.state === "inProgress" && { workingStartedAt: ago(95) }),
+  ...(chat.state === "inProgress" && { workingStartedAt: ago(workingSeconds) }),
   unreadCount: chat.state === "unread" ? 1 : 0,
   hasUnreadError: chat.state === "errored",
   actionRequired: chat.state === "waitingForUser",
@@ -174,6 +175,7 @@ export const chatsOn = (machine) =>
     : [...chats, ...botChats(machine), ...(machine.family ? family : [])]
         .filter((chat) => chat.project.machine === machine.deviceId)
         .map((chat) => {
+          if (machine.archivedTitles?.includes(chat.title)) return { ...chat, archived: true }
           if (machine.botSplit && chat.title === "Pixel")
             return { ...chat, tabs: [{ kind: "file", path: "README.md" }] }
           if (machine.inspection && chat.title === "Cache prompt prefixes between runs")

@@ -48,6 +48,9 @@ struct SidebarGroupRow: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .foregroundStyle(.primary)
     }
+    #if DEBUG
+      .referenceHover(title)
+    #endif
     .contextMenu {
       Button(action: onToggle) {
         Label(

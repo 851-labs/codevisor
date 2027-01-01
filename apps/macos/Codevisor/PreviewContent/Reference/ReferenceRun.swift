@@ -20,6 +20,9 @@
     let width: Double
     let height: Double
     let readyFile: String
+    let referenceTime: TimeInterval?
+    let expectedUpdates: Int?
+    let hoverTitles: [String]?
     let appVersion: String
     let latestAppVersion: String?
     let localMachine: Bool?

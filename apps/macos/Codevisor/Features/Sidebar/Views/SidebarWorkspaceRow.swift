@@ -17,6 +17,9 @@ struct SidebarWorkspaceRow: View {
         details: details, store: store, lifecycle: lifecycle,
         style: .sidebar(isSelected: isSelected, isHovered: isHovered, onActivate: onActivate))
     }
+    #if DEBUG
+      .referenceHover(details.name)
+    #endif
   }
 }
 

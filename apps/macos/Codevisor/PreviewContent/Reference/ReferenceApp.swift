@@ -4,6 +4,16 @@
   import CodevisorUI
   import SwiftUI
 
+  extension HoverableRow {
+    func referenceHover(_ title: String) -> Self {
+      guard ReferenceRun.current?.hoverTitles?.contains(title) == true else { return self }
+      var row = self
+      row.isHoverForced = true
+      row.content = { _ in content(true) }
+      return row
+    }
+  }
+
   struct ReferenceApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var environment = ReferenceEnvironment.make(ReferenceRun.current!)
