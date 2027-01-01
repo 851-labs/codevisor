@@ -63,9 +63,9 @@ Failure notices wrap the explanation in place so the cause stays readable withou
 - [ ] (S) Expand work in one view without changing another and reopen the tab without the old selection. The two-view check waits for a Swift reference.
 - [ ] (M) See who sent a message and its quoted text, and whether a queued message is waiting on a tool. Queue actions wait for client-foundation.
 - [ ] (M) Open file references and tell an offline preview from a missing file.
-- [ ] (M) Open earlier steps and implementation independently of the turn, and see the group arrow and elapsed time where I expect them.
+- [ ] (M) Open earlier steps and implementation independently of the turn, and see the elapsed time where I expect it.
 - [ ] (L) Inspect nested calls, full input and output, pending edits and blocked or cancelled steps without losing my place.
-- [ ] (S) Read a file edit with syntax highlighting and the per-file totals in its header.
+- [ ] (S) Read a file edit with a compact filename header and aligned changes, even for long paths.
 - [ ] (M) See image generation progress in the right place above the composer, cancel the request, understand failures and open the resulting image.
 - [ ] (M) Open a child agent from its parent step and return to the same place in the parent chat.
 - [ ] (M) Recognize the app, skill or site behind a step by its name and icon and follow a workflow through a failed step.
