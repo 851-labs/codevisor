@@ -1,0 +1,8 @@
+namespace server.terminals
+
+fn windows_drive_url(encoded: str) -> bool {
+    let bytes = std.bytes.of_str(encoded)
+    if bytes.len() < 4 || bytes[2] != 58 || bytes[3] != 47 { return false }
+    let drive = bytes[1]
+    (drive >= 65 && drive <= 90) || (drive >= 97 && drive <= 122)
+}

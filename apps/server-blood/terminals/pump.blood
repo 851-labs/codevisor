@@ -14,6 +14,7 @@ pub linear struct Pump {
     orders: std.sync.Receiver<Order>,
     events: std.sync.Sink<TerminalEvent>,
     unwritten: std.bytes.Bytes,
+    cursor: Option<str>,
     unfinished: Vec<u8>,
     credits: u64,
 }
@@ -24,7 +25,7 @@ pub fn Pump.run(mut pump: Pump) needs { std.os.Libc, server.conpty.Host } {
 }
 
 pub fn Pump.release(move pump: Pump) needs { std.os.Libc } {
-    let Pump { key, line, orders, events, unwritten, unfinished, credits } = move pump
+    let Pump { key, line, orders, events, unwritten, cursor, unfinished, credits } = move pump
     Line.release(move line)
     std.sync.Receiver.release(move orders)
     std.sync.Sink.release(move events)

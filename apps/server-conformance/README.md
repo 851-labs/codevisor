@@ -28,6 +28,8 @@ the whole kit. It uses the `-dev` programs in `tmp/blood-server/bin`. Set `CODEV
 | `browser`  | `browser` | Runs the Chrome tests of `packages/automation` through `codevisor-tooldesk`         |
 | `sandbox`  | `sandbox` | Runs the agent-code tests of `packages/automation` against Blood's sandbox          |
 
+The Windows `runner` terminal tests use Git for Windows for `sh` and Node for raw input and size changes. ConPTY can repaint a line or move its title sequence between writes. The paste and typing tests compare the program text and exit status. The redraw test compares the terminal controls too. Windows tests the program status reply through an external terminal because neither runner delivered the full escape sequence to a program reading from ConPTY here.
+
 Before running the full `sandbox` kit on Windows, run `node scripts/build-windows-helpers.mjs` from
 the repository root and put Python 3 on PATH as `python3`. The browser host test launches the
 Windows executable with a temporary manifest. The Linux helper test uses a simulated desktop.

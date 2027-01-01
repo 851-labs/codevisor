@@ -11,6 +11,7 @@ pub struct ShellLaunch {
     pub folder: str,
     pub size: Size,
     pub token: Option<str>,
+    pub cursor: Option<str>,
     pub resumes_program: bool,
 }
 
@@ -36,6 +37,7 @@ pub fn Launcher.prepare(launcher: Launcher, request: ShellRequest) -> ShellLaunc
         folder: request.launch.folder.clone(),
         size: request.size,
         token: .None,
+        cursor: .None,
         resumes_program: false,
     }
     launch.offer_resuming(launcher, request.resume_file)

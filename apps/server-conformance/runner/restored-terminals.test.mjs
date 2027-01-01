@@ -3,6 +3,7 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import { describe, it } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
+import { pathToFileURL } from "node:url"
 
 import { outcome, startComparingTerminals, until } from "./terminals.mjs"
 
@@ -39,8 +40,10 @@ describe("terminals across restarts", together, () => {
     const result = await same(async (setting) => {
       const { script, runner, root, start } = setting
       fs.mkdirSync(join(root, "inside"))
+      const location =
+        process.platform === "win32" ? pathToFileURL(root).href : "file://host" + root
       const pane = await script(
-        `printf '\\033]7;file://host${root}/inside\\007'; echo shown; basename "$PWD"; cat`,
+        `printf '\\033]7;${location}/inside\\007'; echo shown; basename "$PWD"; cat`,
         { sessionId: "chat:kept", cols: 70, rows: 20 }
       )
       await until(async () => (await pane.screen()).value.includes("case"), "output")

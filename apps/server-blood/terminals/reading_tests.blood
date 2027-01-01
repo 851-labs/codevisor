@@ -68,6 +68,8 @@ test "the folder a shell reports is read from any of its spellings" {
     assert shell_directory("kitty-shell-cwd://host/tmp/a%20b") == .Some("/tmp/a%20b")
     assert shell_directory("file://host") == .None
     assert shell_directory("file://host/%zz") == .None
+    assert shell_directory("file:///C:/work/a%20b") == .Some("C:\\work\\a b")
+    assert shell_directory("file:///d:/a%2Fb") == .None
     assert shell_directory("") == .None
 }
 

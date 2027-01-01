@@ -10,7 +10,16 @@ pub fn shell_directory(reported: str) -> Option<str> {
 
     let encoded = path_after_host(reported, FILE_SCHEME)?
     let path = ""
-    match try std.enc.push_percent_decode(mut path, encoded) { .Ok(_) => .Some(path), .Err(_) => .None }
+    let decoded = try std.enc.push_percent_decode(mut path, encoded)
+    if decoded is .Err(_) { return .None }
+    if reported.starts_with("file:///") && windows_drive_url(encoded) {
+        let lower = std.text.lower(encoded)
+        if lower.contains("%2f") || lower.contains("%5c") || path.contains("\u{0}") { return .None }
+        let drive_path = path[1..].clone()
+        let folder = std.path.normalize_in(.Windows, drive_path)
+        return .Some(folder)
+    }
+    .Some(path)
 }
 
 priv fn path_after_host(url: str, scheme: str) -> Option<str> {

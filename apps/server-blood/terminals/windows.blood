@@ -3,13 +3,14 @@ namespace server.terminals
 fn windows_lines(launch: ShellLaunch, mut pid: i32) -> (Line, Line) needs { server.conpty.Host } fails { std.os.Errno } {
     let env = launch.env.clone()
     env.set("PWD", launch.folder)
-    let console = server.conpty.open(launch.folder, launch.shell, launch.args, env.entries(), launch.size.cols.to_u32(), launch.size.rows.to_u32(), mut pid)?
+    let console = server.conpty.open(launch.folder, launch.shell, launch.args, env.entries(), launch.size.cols.to_u32(), launch.size.rows.to_u32(), launch.cursor is .Some(_), mut pid)?
     (.Windows { console }, .Windows { console })
 }
 
 fn Pump.move_windows_bytes(mut pump: Pump) -> bool needs { server.conpty.Host } {
     let console = pump.line.console()
-    let ready = server.conpty.Host.poll(console, pump.interest().to_i32(), -1)
+    let interest = if pump.cursor is .Some(_) { std.os.POLLIN } else { pump.interest() }
+    let ready = server.conpty.Host.poll(console, interest.to_i32(), -1)
     if ready < 0 { return false }
     if ready == std.os.POLLOUT.to_i32() {
         let sent = server.conpty.Host.write(console, pump.unwritten.view_of())
@@ -20,7 +21,7 @@ fn Pump.move_windows_bytes(mut pump: Pump) -> bool needs { server.conpty.Host } 
         let chunk: Vec<u8> = Vec.filled(CHUNK_BYTES, 0)
         let read = server.conpty.Host.read(console, mut chunk)
         if read <= 0 { return false }
-        pump.publish(chunk[..read.to_u64()])
+        pump.windows_output(chunk[..read.to_u64()])
     }
     true
 }
@@ -28,4 +29,28 @@ fn Pump.move_windows_bytes(mut pump: Pump) -> bool needs { server.conpty.Host } 
 fn windows_shell(env: server.environment.Environment) -> str {
     let root = env.filled("SystemRoot") ?? env.filled("SYSTEMROOT") ?? "C:\\Windows"
     server.files.join(root, "System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+}
+
+fn windows_cursor(screen: Screen) -> str needs { ScreenEngine } {
+    let row = screen.number(.CursorY) + 1
+    let column = screen.number(.CursorX) + 1
+    "\u{1b}[${row};${column}R"
+}
+
+priv fn Pump.windows_output(mut pump: Pump, bytes: [u8]) {
+    let .Some(reply) = pump.cursor.clone() else { return pump.publish(bytes) }
+    pump.unfinished.append_copy(bytes.to_vec())
+    let query = "\u{1b}[6n"
+    let length = std.num.min(pump.unfinished.len(), query.len())
+    let prefix = std.text.from_utf8_lossy(pump.unfinished[..length])
+    if query.starts_with(prefix) && length < query.len() { return }
+    pump.cursor = .None
+    if prefix == query {
+        let input = std.bytes.Bytes.new()
+        input.push_str(reply)
+        input.push_bytes(pump.unwritten.view_of())
+        pump.unwritten = input
+        pump.unfinished = pump.unfinished[length..].to_vec()
+    }
+    pump.publish([])
 }

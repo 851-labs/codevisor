@@ -119,7 +119,7 @@ static BOOL launch(Terminal *terminal, const WCHAR *folder, WCHAR *command, cons
 }
 
 uintptr_t codevisor_pty_open(const WCHAR *folder, size_t folder_len, WCHAR *command, size_t command_len,
-                            const WCHAR *env, size_t env_len, uint32_t cols, uint32_t rows, DWORD *pid) {
+                            const WCHAR *env, size_t env_len, uint32_t cols, uint32_t rows, uint32_t inherit, DWORD *pid) {
   if (!folder_len || folder[folder_len - 1] || !command_len || command[command_len - 1] ||
       env_len < 2 || env[env_len - 2] || env[env_len - 1] || !cols || !rows || cols > SHRT_MAX || rows > SHRT_MAX) return 0;
   Terminal *terminal = calloc(1, sizeof(Terminal));
@@ -131,7 +131,7 @@ uintptr_t codevisor_pty_open(const WCHAR *folder, size_t folder_len, WCHAR *comm
   BOOL started = terminal->stop && terminal->wake &&
     CreatePipe(&input, &terminal->input.pipe, NULL, 0) &&
     CreatePipe(&terminal->output.pipe, &output, NULL, 0) &&
-    SUCCEEDED(CreatePseudoConsole(size, input, output, 0, &terminal->console)) &&
+    SUCCEEDED(CreatePseudoConsole(size, input, output, inherit ? PSEUDOCONSOLE_INHERIT_CURSOR : 0, &terminal->console)) &&
     start_channel(terminal, &terminal->output, read_output) &&
     start_channel(terminal, &terminal->input, write_input) &&
     launch(terminal, folder, command, env, pid);
@@ -192,10 +192,4 @@ int64_t codevisor_pty_wait(Terminal *terminal, int32_t timeout) {
   DWORD code = 0;
   if (WaitForSingleObject(terminal->process, (DWORD)timeout) != WAIT_OBJECT_0 || !GetExitCodeProcess(terminal->process, &code)) return -1;
   return code;
-}
-
-int32_t codevisor_pty_at_prompt(Terminal *terminal) {
-  JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info;
-  return QueryInformationJobObject(terminal->job, JobObjectBasicAccountingInformation, &info, sizeof(info), NULL)
-    && info.ActiveProcesses == 1;
 }
