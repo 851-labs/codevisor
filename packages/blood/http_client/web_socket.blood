@@ -19,7 +19,18 @@ priv const KEY_BYTES: u64 = 16
 pub fn WebSocket.open(
     url: str, path: str, headers: Vec<(str, str)>, timeout_ms: u64
 ) -> WebSocket needs { std.sys.Net, std.sys.Poll, std.sys.Random } fails { HttpFailure } {
-    let c = Connection.open(url, timeout_ms)?
+    WebSocket.start(Connection.open(url, timeout_ms)?, path, headers, timeout_ms)?
+}
+
+/// Upgrade an authenticated transport, including a socket connected through a TLS worker.
+pub fn WebSocket.over(
+    move socket: std.os.Fd, host: str, path: str, headers: Vec<(str, str)>, timeout_ms: u64
+) -> WebSocket needs { std.sys.Net, std.sys.Poll, std.sys.Random } fails { HttpFailure } {
+    WebSocket.start(Connection.new(move socket, host)?, path, headers, timeout_ms)?
+}
+priv fn WebSocket.start(
+    move c: Connection, path: str, headers: Vec<(str, str)>, timeout_ms: u64
+) -> WebSocket needs { std.sys.Net, std.sys.Poll, std.sys.Random } fails { HttpFailure } {
     c.limit(timeout_ms)
     match try c.upgrade(path, headers) {
         .Ok(_) => WebSocket { connection: move c, parts: .Empty }

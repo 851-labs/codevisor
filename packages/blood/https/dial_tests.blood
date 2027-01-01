@@ -1,0 +1,26 @@
+namespace https
+
+@tag("live") test "the shared dialler carries a WebSocket upgrade and messages over a loopback connection" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.tasks.PoolTasks, Native } {
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let origin = http_client.testing.url(listener)
+        let host = origin.strip_prefix("http://") ?? return assert false
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/relay", .LastMessages(["welcome", "presence"]))
+        ]))
+        defer { let _ = std.sync.Mutex.into_inner(move script) }
+        scope {
+            let server = fork { http_client.testing.serve(listener, script) }
+            defer std.tasks.Task.cancel(move server)
+            let fd = dial(origin, 5000)?
+            let socket = http_client.WebSocket.over(move fd, host, "/relay", [], 5000)?
+            defer http_client.WebSocket.close(move socket)
+            assert socket.next(5000)? == .Text("welcome")
+            assert socket.next(5000)? == .Text("presence")
+            assert (try socket.next(5000)) is .Err(.Ended)
+        }
+        assert script.with { s => s.asked == ["/relay"] }
+    }
+}

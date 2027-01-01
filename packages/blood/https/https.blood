@@ -2,6 +2,7 @@
 namespace https
 
 pub shareable extern service Native {
+    fn dial(origin: [u8], local: i32, timeout_ms: u64) -> i32 = "codevisor_dial_open"
     fn open(limit: u64) -> u64 = "codevisor_https_open"
     fn header(handle: u64, line: [u8]) -> i32 = "codevisor_https_header"
     fn send(handle: u64, url: [u8], method: [u8], body: [u8], timeout_ms: u64) -> i32 = "codevisor_https_send"

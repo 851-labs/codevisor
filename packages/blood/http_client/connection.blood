@@ -1,5 +1,5 @@
 /// HTTP to a server on this machine, or to one that a bridge on this machine leads to. There is no TLS here, because
-/// what leaves the machine goes through `packages/net`, which encrypts it.
+/// the bridge or the TLS worker handles encryption before sending anything off this machine.
 ///
 /// Everything waits, so only a worker calls it. A wait ends after the time that is given with it, and when its task is
 /// cancelled. The connection has to be closed then, as half of an answer may be in it.
@@ -47,6 +47,7 @@ priv const MAX_BODY_BYTES: u64 = 256 * 1024 * 1024
 pub fn Connection.open(url: str, timeout_ms: u64) -> Connection needs {
     std.sys.Net, std.sys.Poll
 } fails { HttpFailure } {
+    if (try url.strip_prefix("bridge://")) is .Ok(path) { return bridge(path, timeout_ms)? }
     let host = url.strip_prefix("http://") ?? fail HttpFailure.Unreachable
     let numbers = if host.starts_with("localhost:") { "127.0.0.1${host["localhost".len()..]}" } else { host.clone() }
     let to = std.sys.SocketAddr.parse(numbers) ?? fail HttpFailure.Unreachable
@@ -159,7 +160,7 @@ fn Connection.read_head(mut c: Connection) -> Head needs { std.sys.Net, std.sys.
         else { c.receive()? }
     }
 }
-priv fn Connection.read_count(mut c: Connection, count: u64) -> std.bytes.Bytes needs {
+fn Connection.read_count(mut c: Connection, count: u64) -> std.bytes.Bytes needs {
     std.sys.Net, std.sys.Poll
 } fails { HttpFailure } {
     if count > MAX_BODY_BYTES { fail HttpFailure.Malformed }

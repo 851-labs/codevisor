@@ -1,0 +1,66 @@
+namespace relay_stream
+
+@derive(std.Json) priv struct Opening { frame: Ephemeral }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Ephemeral { ephemeral_key: str }
+
+priv fn pair() -> Option<(Stream, relay_channel.Cipher)> needs { relay_channel.Crypto } {
+    let app = (try relay_channel.new_key_pair()).ok()?
+    let machine = (try relay_channel.new_key_pair()).ok()?
+    let batch = std.bytes.Bytes.new()
+    let stream = (try open("peer", "stream", app.secret_key, machine.public_key, mut batch)).ok()?
+    let first = relay_wire.envelope(batch.view_of(), 0)?
+    let json = (try std.bytes.to_str(batch.view_range(first.header, first.header_end))).ok()?
+    let header = (try std.json.decode<Opening>(json)).ok()?
+    let key = header.frame.ephemeral_key
+    let cipher = (try relay_channel.accept_channel(machine.secret_key, app.public_key, key)).ok()?
+    let data = batch.view_range(first.payload, first.end)
+    let body = (try cipher.open("stream", .FromOpener, 0, data)).ok()?
+    if std.text.from_utf8_lossy(body) != OPEN { return .None }
+    let grant = relay_wire.envelope(batch.view_of(), first.end)?
+    if grant.end != batch.len() || grant.end != grant.payload { return .None }
+    .Some((move stream, move cipher))
+}
+
+priv fn frame(seq: u64, kind: str, bytes: Option<u64>) -> Header {
+    Header { machine_id: "peer", frame: Frame { channel_id: "stream", t: kind.clone(), seq, bytes } }
+}
+
+@tag("live") test "a slow reader stops at the credit limit and resumes in order" {
+    provide { std.sys.Host, relay_channel.Standard } {
+        let (s, cipher) = pair() ?? return assert false
+        let batch = std.bytes.Bytes.new()
+        assert !s.can_read()
+        let data = Vec.filled(CHUNK, 7u8)
+        let cost = CHUNK + relay_channel.SEAL_BYTES
+        for i in 0..32 {
+            assert s.receive(frame(i, "credit", .Some(cost)), [])? is .Ready
+            assert s.can_read()
+            s.send(mut batch, data)?
+            assert !s.can_read()
+            let part = relay_wire.envelope(batch.view_of(), 0) ?? return assert false
+            let bytes = batch.view_range(part.payload, part.end)
+            assert cipher.open("stream", .FromOpener, i + 2, bytes)? == data
+            batch.clear()
+        }
+        assert (try s.send(mut batch, [1])) is .Err(.Credit)
+        assert batch.len() == 0
+    }
+}
+
+@tag("live") test "half close still lets the server send the reply and credit tracks the sealed length" {
+    provide { std.sys.Host, relay_channel.Standard } {
+        let (s, cipher) = pair() ?? return assert false
+        let batch = std.bytes.Bytes.new()
+        assert s.receive(frame(0, "credit", .Some(WINDOW)), [])? is .Ready
+        s.send(mut batch, [])?
+        assert (try s.send(mut batch, [1])) is .Err(.Closed)
+        let body = cipher.seal("stream", .FromResponder, 1, [3, 4])?
+        assert s.receive(frame(1, "data", .None), body)? is .Data(d) && d == [3u8, 4].to_vec()
+        assert s.outstanding == WINDOW - 2 - relay_channel.SEAL_BYTES
+        assert (try s.receive(frame(1, "data", .None), body)) is .Err(.Sequence)
+        s.consumed(mut batch, 2)?
+        assert s.outstanding == WINDOW
+        let end = cipher.seal("stream", .FromResponder, 2, [])?
+        assert s.receive(frame(2, "data", .None), end)? is .End
+    }
+}

@@ -1,0 +1,109 @@
+namespace relay_stream
+
+pub const WINDOW: u64 = 1048576
+pub const CHUNK: u64 = 65536
+priv const LAST_SEQUENCE: u64 = 9007199254740991
+priv const OPEN: str = r#"{"channelType":"byte-stream","flowControl":true,"params":{"service":"codevisor-loopback","version":1}}"#
+
+pub enum Problem { Malformed, Sequence, Credit, Closed, Authentication }
+pub enum Arrival { Data(Vec<u8>), End, Ready, Closed(str) }
+@derive(Copy, Eq) priv enum Half { Open, Finished }
+pub struct Stream {
+    priv target: str
+    priv channel: str
+    priv cipher: relay_channel.Cipher
+    priv sending: u64 = 0
+    priv receiving: u64 = 0
+    priv available: u64 = 0
+    priv outstanding: u64 = 0
+    priv write_half: Half = .Open
+    priv read_half: Half = .Open
+}
+
+pub fn open(
+    machine: str, channel: str, secret: str, pinned: str, mut batch: std.bytes.Bytes
+) -> Stream needs { relay_channel.Crypto } fails { Problem } {
+    let pair = relay_channel.open_channel(secret, pinned) ?? fail Problem.Authentication
+    let s = Stream { target: machine.clone(), channel: channel.clone(), cipher: pair.cipher }
+    let body = s.cipher.seal(channel, .FromOpener, 0, std.bytes.of_str(OPEN)) ?? fail Problem.Authentication
+    s.write(mut batch, "open", ",\"ephemeralKey\":${std.json.encode(pair.ephemeral_key)}", body)?
+    s.grant(mut batch, WINDOW)?
+    s
+}
+
+priv fn Stream.write(
+    mut s: Stream, mut batch: std.bytes.Bytes, kind: str, fields: str, payload: [u8]
+) fails { Problem } {
+    if s.sending > LAST_SEQUENCE { fail Problem.Sequence }
+    let id = std.json.encode(s.channel)
+    let machine = std.json.encode(s.target)
+    let frame = "{\"t\":\"$kind\",\"channelId\":$id,\"seq\":${s.sending}$fields}"
+    relay_wire.append(mut batch, "{\"machineId\":$machine,\"frame\":$frame}", payload)
+    s.sending += 1
+}
+
+pub fn Stream.can_read(s: Stream) -> bool {
+    s.write_half == .Open && s.available >= CHUNK + relay_channel.SEAL_BYTES
+}
+
+/// Call only after reading the local socket. An empty read ends just this direction.
+pub fn Stream.send(mut s: Stream, mut batch: std.bytes.Bytes, bytes: [u8]) needs {
+    relay_channel.Locks
+} fails { Problem } {
+    if s.write_half == .Finished { fail Problem.Closed }
+    if bytes.len > CHUNK || bytes.len + relay_channel.SEAL_BYTES > s.available { fail Problem.Credit }
+    let data = s.cipher.seal(s.channel, .FromOpener, s.sending, bytes) ?? fail Problem.Authentication
+    s.write(mut batch, "data", "", data)?
+    s.available -= data.len()
+    if bytes.len == 0 { s.write_half = .Finished }
+}
+
+/// A slow reader returns credit only once its local socket has consumed the bytes.
+pub fn Stream.consumed(mut s: Stream, mut batch: std.bytes.Bytes, count: u64) fails { Problem } {
+    if count > CHUNK { fail Problem.Credit }
+    s.grant(mut batch, count + relay_channel.SEAL_BYTES)?
+}
+priv fn Stream.grant(mut s: Stream, mut batch: std.bytes.Bytes, cost: u64) fails { Problem } {
+    if cost > WINDOW - s.outstanding { fail Problem.Credit }
+    s.write(mut batch, "credit", ",\"bytes\":$cost", [])?
+    s.outstanding += cost
+}
+
+pub fn Stream.close(mut s: Stream, mut batch: std.bytes.Bytes) fails { Problem } {
+    s.write(mut batch, "close", ",\"reason\":\"done\"", [])?
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") pub struct Header { pub machine_id: str, pub frame: Frame }
+@derive(std.Json) @std.Json(rename_all: "camelCase") pub struct Frame {
+    pub channel_id: str
+    pub t: str
+    pub seq: u64
+    pub bytes: Option<u64> = .None
+    pub reason: Option<str> = .None
+}
+
+pub fn Stream.receive(mut s: Stream, header: Header, payload: [u8]) -> Arrival needs {
+    relay_channel.Locks
+} fails { Problem } {
+    let frame = header.frame
+    if header.machine_id != s.target || frame.channel_id != s.channel { fail Problem.Malformed }
+    if frame.t == "close" { return .Closed(frame.reason.clone() ?? "peer-disconnected") }
+    if frame.seq != s.receiving || frame.seq > LAST_SEQUENCE { fail Problem.Sequence }
+    if frame.t == "credit" {
+        let amount = frame.bytes ?? fail Problem.Credit
+        if amount == 0 || amount > LAST_SEQUENCE - s.available || payload.len != 0 { fail Problem.Credit }
+        s.available += amount
+        s.receiving += 1
+        return .Ready
+    }
+    if frame.t != "data" || s.read_half == .Finished { fail Problem.Malformed }
+    if payload.len > s.outstanding || payload.len > CHUNK + relay_channel.SEAL_BYTES { fail Problem.Credit }
+    let body = s.cipher.open(s.channel, .FromResponder, s.receiving, payload) ?? fail Problem.Authentication
+    s.outstanding -= payload.len
+    s.receiving += 1
+    if body.is_empty() {
+        s.read_half = .Finished
+        return .End
+    }
+    .Data(move body)
+}

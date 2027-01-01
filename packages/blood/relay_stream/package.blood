@@ -1,0 +1,5 @@
+/// Tool: a duplex byte stream over an authenticated relay channel.
+Package {
+    name: "relay_stream", caps: [.Random]
+    deps: [Dep { name: "relay_channel", caps: [.Random] }, Dep { name: "relay_wire" }]
+}
