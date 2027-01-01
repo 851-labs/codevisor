@@ -2,6 +2,7 @@
 namespace client.harnesses
 
 pub service HarnessService {
+    fn provider(site: Site, request: ProviderRequest) -> core.RequestId
     fn rescan(machine: client.workspaces.MachineId) -> core.RequestId
     fn list(machine: client.workspaces.MachineId) -> core.RequestId
     /// On all machines. Those that are offline follow once they are back.
@@ -18,6 +19,7 @@ pub service HarnessService {
     fn take_events() -> Vec<Event>
 }
 pub enum Event {
+    Provider(core.RequestId, Result<ProviderReply, api.Failure>)
     Listed(core.RequestId, Result<Vec<Harness>, api.Failure>)
     Created(core.RequestId, str)
     Done(core.RequestId, Result<(), api.Failure>)

@@ -7,6 +7,9 @@ layer MachineHarnesses(
     fn list(machine: workspaces.MachineId) -> core.RequestId {
         line.with { mut l => l.ask(machine, .List) }
     }
+    fn provider(site: harnesses.Site, request: harnesses.ProviderRequest) -> core.RequestId {
+        line.with { mut l => l.ask(site.machine, .Provider(site.catalog.clone(), request.clone())) }
+    }
     fn rescan(machine: workspaces.MachineId) -> core.RequestId {
         line.with { mut l => l.ask(machine, .Rescan) }
     }
@@ -16,6 +19,7 @@ layer MachineHarnesses(
     }
     fn act(machine: workspaces.MachineId, harness: str, deed: harnesses.Deed) -> core.RequestId {
         let op: harnesses.live.Operation = match deed {
+            .AddProfile(name) => .Profile(name.clone())
             .Install(method) => .Install(harness.clone(), method.clone())
             .Check => .Rescan
             .CheckUpdates => .CheckUpdates(harness.clone())

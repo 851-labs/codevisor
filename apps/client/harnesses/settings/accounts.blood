@@ -74,7 +74,7 @@ priv fn Known.account_row(
         .about(detail).with_icon(.Person).found_by("account sign in login").in_state(k.account_state(a, one, m))
 }
 priv fn sign_in_button(move msg: Msg) -> Vec<client.settings.rows.Button<Msg>> { [.new("Sign In…", move msg)] }
-priv fn Known.account_state(
+fn Known.account_state(
     k: Known, a: client.harnesses.Account, one: client.harnesses.Harness, m: client.workspaces.Machine
 ) -> client.settings.rows.RowState<Msg> {
     let .Some((deed, ask)) = k.harnesses.deed_on(m.id, one.id) else { return .Ready }

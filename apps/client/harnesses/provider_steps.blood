@@ -1,0 +1,64 @@
+namespace client.harnesses
+
+fn Harnesses.provider_tick(mut h: Harnesses) {
+    let .At(site, .Waiting(id, prompt, left)) = h.providers else { return }
+    if prompt is .Code(_, _) | .Pi(_) { return }
+    let next: ProviderPage = if left == 0 { .Stalled(id.clone()) }
+        else { .Asking(.Check(id.clone(), left - 1), .Wanted) }
+    h.providers = .At(site.clone(), move next)
+}
+
+fn Harnesses.provider_reply(mut h: Harnesses, id: core.RequestId, answer: Result<ProviderReply, api.Failure>) {
+    let .At(site, .Asking(req, ask)) = h.providers else { return }
+    if !ask.awaits(id) { return }
+    let left = if req is .Check(_, n) { n } else { 60u64 }
+    let page: ProviderPage = match answer {
+        .Err(reason) => .Failed(reason.message())
+        .Ok(.Providers(items)) => .List(items.clone(), "")
+        .Ok(.Changed) => .Asking(.List, .Wanted)
+        .Ok(.Stopped) => return
+        // OpenCode can repeat the original prompt after accepting the code.
+        // Ask for the result of that attempt instead of submitting another code.
+        .Ok(.OpenCode(flow)) if req is .Answer(_, _) | .Check(_, _)
+            && flow.state is .Running | .Waiting
+            && flow.authorization is .Some(a) && a.method is .Code =>
+                .Waiting(flow.id.clone(), .Progress("Checking the code…"), left)
+        .Ok(.OpenCode(flow)) => open_step(flow, left)
+        .Ok(.Pi(flow)) => pi_step(flow, left)
+    }
+    if page is .Asking(.List, _) { h.machines.want(.Some(site.machine.clone())) }
+    h.providers = .At(site.clone(), move page)
+}
+
+priv fn open_step(f: api.OpenCodeAuthFlow, left: u64) -> ProviderPage {
+    match f.state {
+        .Complete => .Asking(.List, .Wanted)
+        .Error | .Unrecognized(_) => .Failed((f.error ?? "OpenCode couldn’t finish signing in.").clone())
+        .Running | .Waiting => {
+            let .Some(a) = f.authorization else { return .Waiting(f.id.clone(), .Progress("Signing in…"), left) }
+            if !web(a.url) { return .Failed("OpenCode didn’t return a usable sign-in page.") }
+            let prompt: ProviderPrompt = if a.method is .Code { .Code(a.url.clone(), a.instructions.clone()) }
+                else { .Browser(a.url.clone(), a.instructions.clone()) }
+            .Waiting(f.id.clone(), move prompt, left)
+        }
+    }
+}
+
+priv fn pi_step(f: api.PiAuthProviderFlow, left: u64) -> ProviderPage {
+    match f.state {
+        .Complete => return .Asking(.List, .Wanted)
+        .Error | .Unrecognized(_) => return .Failed((f.error ?? "Pi couldn’t finish signing in.").clone())
+        .Running | .Waiting => {}
+    }
+    if f.prompt is .Some(prompt) { return .Waiting(f.id.clone(), .Pi(prompt.clone()), left) }
+    if f.event is .Some(e) {
+        let detail = (e.message ?? "Finish signing in in your browser.").clone()
+        if e.user_code is .Some(code) && e.verification_url is .Some(url) && web(url) {
+            return .Waiting(f.id.clone(), .Device(url.clone(), code.clone()), left)
+        }
+        if e.url is .Some(url) && web(url) { return .Waiting(f.id.clone(), .Browser(url.clone(), detail), left) }
+        return .Waiting(f.id.clone(), .Progress(detail), left)
+    }
+    .Waiting(f.id.clone(), .Progress("Signing in…"), left)
+}
+priv fn web(url: str) -> bool { url.starts_with("https://") || url.starts_with("http://127.0.0.1:") }

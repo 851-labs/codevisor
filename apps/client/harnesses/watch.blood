@@ -5,6 +5,10 @@ enum Watch { Idle, Scheduled }
 /// One timer per window. Poll only machines in a transition. A delayed tick cannot repeat a command.
 pub fn Harnesses.schedule(mut h: Harnesses) -> bool {
     if h.watch is .Scheduled { return false }
+    if h.providers is .At(_, .Waiting(_, prompt, _)) && prompt is .Browser(_, _) | .Progress(_) | .Device(_, _) {
+        h.watch = .Scheduled
+        return true
+    }
     if !h.machines.each().any({ m => h.waiting_on(m.id) }) { return false }
     h.watch = .Scheduled
     true
@@ -16,6 +20,7 @@ priv fn Harnesses.waiting_on(h: Harnesses, machine: client.workspaces.MachineId)
 }
 fn Harnesses.poll(mut h: Harnesses) {
     h.watch = .Idle
+    h.provider_tick()
     for run in mut h.sign_ins {
         if run.stage is .Open(flow, before, left) {
             if left <= 1 { run.stage = .Unconfirmed(flow.clone(), before.clone()) }

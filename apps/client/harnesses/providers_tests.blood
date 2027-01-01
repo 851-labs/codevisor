@@ -1,0 +1,59 @@
+namespace client.harnesses
+
+test "a provider follows only the matching profile questions before requesting the key" {
+    let pick = api.OpenCodeAuthPrompt {
+        type_: .Select, key: "place", message: "Choose a place", options: [
+            api.OpenCodeAuthPromptOption { value: "local", label: "Local" }
+        ]
+    }
+    let url = api.OpenCodeAuthPrompt {
+        type_: .Text, key: "url", message: "Server URL", options: []
+        when: .Some(api.OpenCodeAuthPromptCondition { key: "place", op: .Eq, value: "remote" })
+    }
+    let method = api.OpenCodeAuthMethod { id: "token", label: "Key", type_: .Api, prompts: [pick, url] }
+    let provider = Provider { id: "demo", name: "Demo", methods: [.OpenCode(method)], credential: .Missing }
+    let h = Harnesses.new()
+    let site = Site { machine: client.workspaces.MachineId { text: "demo" }, catalog: .OpenCode("one") }
+    h.providers = .At(site.clone(), .Choose(provider))
+    h.run(.Provider(.Method(0)))
+    assert h.providers is .At(_, .Inputs(_, _, _, 0))
+    h.run(.Provider(.Answer("local")))
+    assert h.providers is .At(_, .Key(_, req)) && req.inputs is .Some(values) && values.get("place")? == "local"
+    h.run(.Provider(.Answer("sample")))
+    assert h.providers is .At(_, .Asking(.BeginOpenCode("demo", _), .Wanted))
+    h.run(.Provider(.Close))
+    assert h.providers is .Closed
+}
+
+test "a late provider response cannot replace a different profile's list" {
+    let h = Harnesses.new()
+    let site = Site { machine: client.workspaces.MachineId { text: "demo" }, catalog: .Pi }
+    h.run(.Provider(.Open(site.clone())))
+    let request = core.RequestId.new(1)
+    let _ = h.on(.Sent(.Provider, request))
+    h.run(.Provider(.Close))
+    h.run(.Provider(.Open(Site { catalog: .OpenCode("another"), ..site })))
+    let _ = h.on(.Event(.Provider(request, .Ok(.Providers([])))))
+    assert h.providers is .At(current, .Asking(.List, .Wanted)) && current.catalog == .OpenCode("another")
+}
+
+test "a repeated code prompt after a submission polls the same attempt without another answer" {
+    let h = Harnesses.new()
+    let site = Site { machine: client.workspaces.MachineId { text: "demo" }, catalog: .OpenCode("one") }
+    let id = core.RequestId.new(1)
+    h.providers = .At(site.clone(), .Asking(.Answer("flow", "demo"), .Sent(id)))
+    let f = api.OpenCodeAuthFlow {
+        id: "flow", account_id: "one", provider_id: "demo", state: .Running
+        authorization: .Some(api.OpenCodeAuthAuthorization {
+            method: .Code, url: "https://example.test", instructions: "Paste the code"
+        })
+    }
+    let _ = h.on(.Event(.Provider(id, .Ok(.OpenCode(f.clone())))))
+    assert h.schedule()
+    let _ = h.on(.Poll)
+    assert h.providers is .At(_, .Asking(.Check("flow", 59), .Wanted))
+    let _ = h.on(.Sent(.Provider, id))
+    f.state = .Complete
+    let _ = h.on(.Event(.Provider(id, .Ok(.OpenCode(f)))))
+    assert h.providers is .At(_, .Asking(.List, .Wanted))
+}
