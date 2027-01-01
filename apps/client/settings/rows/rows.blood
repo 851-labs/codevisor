@@ -65,7 +65,15 @@ pub fn Section.new<M>(title: str, move rows: Vec<Row<M>>) -> Section<M> { Sectio
 @derive(Eq) pub enum Picker { PopUp, Segments, Search(str) }
 pub enum EditorLayout { Below, Document(f32), Inline(u64) }
 /// One setting, or one thing of a list.
+pub struct CatalogTile<M> {
+    pub image: Option<str> = .None
+    pub website: Option<M> = .None
+    pub dark: Option<bool>
+    pub light_theme: M
+    pub dark_theme: M
+}
 pub struct Row<M> {
+    pub tile: Option<CatalogTile<M>> = .None
     /// What a link names it by, and what stays when its title changes. No other row of the page has it.
     pub id: str
     pub title: str

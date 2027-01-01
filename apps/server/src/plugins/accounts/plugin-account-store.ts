@@ -84,6 +84,7 @@ const RecordSchema = Schema.Struct({
   secretsSet: Schema.Array(Schema.String),
   scopes: Schema.optional(Schema.Array(Schema.String)),
   status: PluginAccountStatus,
+  signInRevision: Schema.optional(Schema.String),
   createdAt: Schema.String,
   credential: Schema.optional(CredentialSchema)
 })

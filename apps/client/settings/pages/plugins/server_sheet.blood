@@ -2,9 +2,12 @@ namespace client.settings.pages
 
 @derive(Copy, Eq) pub enum ServerGroup { OAuth, Values }
 @derive(Copy, Eq) enum FoldState { Collapsed, Expanded }
-struct ServerFolds { oauth: FoldState = .Collapsed, values: FoldState = .Collapsed }
+struct ServerOptions {
+    oauth: FoldState = .Collapsed, values: FoldState = .Collapsed
+    detection: Detection = .Idle, naming: Naming = .Suggested
+}
 
-fn ServerFolds.toggle(mut f: ServerFolds, group: ServerGroup) {
+fn ServerOptions.toggle(mut f: ServerOptions, group: ServerGroup) {
     match group {
         .OAuth => f.oauth = if f.oauth is .Collapsed { .Expanded } else { .Collapsed }
         .Values => f.values = if f.values is .Collapsed { .Expanded } else { .Collapsed }
@@ -46,10 +49,11 @@ pub fn Plugins.server_dialog(
     if p.task is .Queued(_) | .Waiting(_, _) { return .Some(.Waiting) }
     let copy = Plugins.new()
     copy.screen = .Add(d.clone())
+    copy.folds = p.folds.clone()
     if edit is .Some((field, text)) { copy.change(field, text) }
     let .Add(body) = copy.screen else { return .None }
     let field = if body.target is .Http(_, _) { "url" } else { "command" }
-    let complete = submit(body, entered) is .Queued(_)
+    let complete = submit(copy.folds.effective(body), entered) is .Queued(_)
     .Some(.Server { field: field.clone(), complete })
 }
 

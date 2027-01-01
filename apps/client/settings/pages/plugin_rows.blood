@@ -21,6 +21,10 @@ fn plugins(k: Known) -> client.settings.rows.Page<Msg> {
         })
     }
     match p.task {
+        .Failed(.Catalog, reason) => page.notices.push(client.settings.rows.Notice {
+            id: "catalog-error", kind: .Error, title: "Couldn’t load plugins", text: reason.clone()
+            button: .Some(plug_button("Try Again", .Retry))
+        })
         .Failed(_, reason) => page.notices.push(client.settings.rows.Notice {
             id: "plugin-error", kind: .Error, title: "Couldn’t finish", text: reason.clone()
             button: .Some(plug_button("Try Again", .Retry))
@@ -65,7 +69,7 @@ priv fn plugin_body(
             let help = if progress is .Mismatch(wanted, actual) {
                 "You asked for $wanted. The server connected $actual. Try again as $wanted or review the accounts?"
             } else if login is .Again(_, name, _) {
-                "Sign in as $name in your browser. If you closed the page, try again."
+                "Sign in as $name. If the browser closed or showed another account, try again."
             } else { "Finish in your browser and check the account here. If you closed the page, try again." }
             let retry = if resume is .Form(_) { "Review and Try Again" } else { "Try Again" }
             let group = section("Sign In", [
@@ -190,19 +194,30 @@ priv fn server_page(
 }
 
 fn catalog(p: Plugins, query: str, items: Vec<api.PluginCatalogEntry>) -> client.settings.rows.Page<Msg> {
+    if p.task is .Failed(.Catalog, _) | .Waiting(_, .Catalog) | .Queued(.Catalog) { return page_of([]) }
     let group = client.settings.rows.Section.new<Msg>("", [])
     group.layout = .Catalog(query.clone())
     let needle = std.text.lower(std.text.trim(query))
     for item in items {
-        let words = std.text.lower("${item.name} ${item.publisher} ${item.description}")
-        if !std.text.contains(words, needle) { continue }
+        if !matches_catalog(item, needle) { continue }
         let action: PluginAction = if p.servers.find({ s => s.catalog_id == .Some(item.id.clone()) }) is .Some(server) {
             .Open(server.id.clone())
         } else { .Inspect(item.id.clone()) }
         let label = if action is .Open(_) { "Open" } else { "Add" }
-        group.rows.push(client.settings.rows.Row.open(
+        let row = client.settings.rows.Row.open(
             "entry-${item.id}", item.name, .Words(label), Msg.Plugin(move action)
-        ))
+        )
+        let tile = client.settings.rows.CatalogTile<Msg> {
+            dark: p.theme, light_theme: .Plugin(.Theme(false)), dark_theme: .Plugin(.Theme(true))
+        }
+        if item.docs_url is .Some(site) && site.starts_with("https://") && !icon_host(site).is_empty() {
+            tile.website = .Some(.Plugin(.Website(site.clone())))
+        }
+        for (id, logo) in p.images.entries {
+            if id == item.id && logo is .Ready(path) { tile.image = .Some(path.clone()) }
+        }
+        row.tile = .Some(move tile)
+        group.rows.push(move row)
     }
     if group.rows.is_empty() {
         if items.is_empty() {
@@ -269,6 +284,12 @@ priv fn chrome_row(chrome: client.workspaces.Chrome, id: str) -> client.settings
 
 fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
     match a {
+        .Website(site) => {
+            let menu = ui.Menu.new<Msg>()
+            menu.item("Website", .Plugin(.Ask(.Visit(site.clone()))))
+            cmds.context_menu(move menu)
+            []
+        }
         .Menu(selected, machines) => {
             let menu = ui.Menu.new<Msg>()
             menu.item("Browse Plugins…", .Plugin(.Ask(.Catalog)))
@@ -310,7 +331,8 @@ fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: u
             cmds.alert(move alert)
             []
         }
-        .Preview(_) | .Fold(_) | .AddName | .DropName(_) | .Check | .CancelLogin | .Ask(_) | .Home | .Inspect(_)
+        .Theme(_) | .Probe(_) | .Preview(_) | .Fold(_) | .AddName | .DropName(_) | .Check | .CancelLogin
+        | .Ask(_) | .Home | .Inspect(_)
         | .Open(_) | .Add | .Set(_, _)
         | .Retry | .Earlier(_) | .Write(_, _) | .Configure(_, _) | .Edit(_) | .Submit => [.Plugin(a.clone())]
     }

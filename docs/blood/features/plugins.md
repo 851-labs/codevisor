@@ -35,7 +35,7 @@ Related Swift tests include [PluginSetupModel](../../../packages/swift/Codevisor
 
 ## Blood settings
 
-Browse Plugins filters cards as you type in the toolbar, including publisher and description. Clear Search restores the full catalog without another request. Escape clears the field first and Back returns to Plugins. The name and the Add or Open button both take you to the same place. Each button includes the plugin name for screen readers.
+Browse Plugins filters cards as you type in the toolbar, including publisher and description. Clear Search restores the full catalog without another request. Escape clears the field first and Back returns to Plugins. The name and the Add or Open button both take you to the same place. Each button includes the plugin name for screen readers. Right-click a card for Website when the publisher supplies a public HTTPS link. Icons come from the machine, with the first letter as a fallback. If loading fails, Try Again stays in the catalog.
 
 The machine picker scopes the list and tool inspection. Opening a server shows all machines together. As in Swift, the list matches servers by name. Each machine supplies its own server ID and effective state, including the local override. A refused switch restores the previous value. Tools are read-only, as in Swift. The local OAuth handoff uses the server’s browser ticket. The settings page stays available for checking, cancelling or retrying when a browser window goes away without a callback.
 
@@ -47,11 +47,11 @@ The custom server editor applies connection changes together on Save. Swift comm
 
 Account guides keep typed credentials in masked controls across steps. The form validates by field name alone. A single submission empties the controls and combines their values with the public answers in the service. A refusal returns to the field the server identified. Only a known field label can appear in the error because a provider message could repeat the input. Retrying requires fresh credentials. Leaving the page discards unsent credentials.
 
-Custom MCP servers use the same masked controls for bearer tokens, OAuth client secrets, HTTP headers and environment variables. Automatic detection runs before submission and never receives those values. HTTP header names are compared without regard to case, while local environment variables preserve case. Removing an entry or switching transports discards the corresponding unsent values.
+Custom MCP servers use the same masked controls for bearer tokens, OAuth client secrets, HTTP headers and environment variables. After a pause in typing, Automatic checks the current address without sending those values. It suggests a name and shows the detected authorization. Editing either choice takes precedence over the suggestion. A reply for a previous address is ignored. HTTP header names are compared without regard to case, while local environment variables preserve case. Removing an entry or switching transports discards the corresponding unsent values.
 
 While Plugins is open, the client checks for completion every two seconds for the current browser attempt. Cancel and retry interrupt a pending check. Late replies cannot complete a different attempt.
 
-After sign-in starts from a form, Review and Try Again returns to the public answers with the credentials cleared. An unchanged account that was already signed in cannot confirm a new attempt. The current account list cannot distinguish a credential-only refresh from an unfinished sign-in when all public fields stay the same. A future server response could acknowledge completion by attempt ID.
+After sign-in starts from a form, Review and Try Again returns to the public answers with the credentials cleared. Both servers change a public revision on successful OAuth sign-in, even when the account name, identity and creation date stay the same. A different identity is refused in the browser. The client keeps the previous account and offers retry, including after the 15-minute timeout.
 
 Before install, Capabilities lists nonempty Tools, Skills, Events and Panes in that order. Each count opens a read-only list from the same catalog entry. Back or Escape returns to the review without installing. Tool effects stay visible where the server supplies them, so you can see what a tool can change.
 
@@ -69,13 +69,9 @@ Reinstalling a plugin can restore a local off switch. Read it before offering ac
 
 ## Left
 
-- [ ] (M) See catalog icons, open a website from a card and recover from a missing plugin or failed load.
 - [ ] (M) Review the two icons, publisher, website, permissions and configuration in the Swift install sheet, and inspect skills, events and panes from a live plugin.
-- [ ] (M) Recognize a successful renewal of the same account and recover from an expired browser attempt or a different identity.
 - [ ] (S) See saved credential hints and the same compact account fields as on Mac.
 - [ ] (S) See the other machines’ switches catch up after a disconnect or a refused change.
-- [ ] (M) See the suggested name and detected authorization while entering an MCP address and sign in if needed.
-- [ ] (M) Change OAuth scopes and client details, bearer tokens, headers or environment variables and keep, replace or remove saved values.
 - [ ] (M) See what blocks Computer Use and finish the Browser Use extension setup on a supported machine.
 - [ ] (M) Sign in on this computer when a plugin card was sent from another machine and see how to recover if that machine disconnects.
 - [ ] (M) Inspect automations and webhook addresses, see when there are none and confirm removal of a subscription.

@@ -4,6 +4,7 @@ namespace client.media
 @derive(Eq, Show) pub enum Origin {
     Local(str)
     LinkPreview { machine: str, url: str }
+    PluginIcon { machine: str, plugin: str, host: str, dark: bool }
     SiteIcon { machine: str, origin: str, dark: bool }
     Attachment { machines: Vec<str>, file: str }
     /// A file of a post in the feed. The post can be there before its files are on all of these machines.

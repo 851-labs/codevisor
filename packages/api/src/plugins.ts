@@ -201,6 +201,7 @@ export const PluginAccount = Schema.Struct({
   scopes: Schema.optional(Schema.Array(Schema.String)),
   githubInstallations: Schema.optional(Schema.Array(GitHubInstallation)),
   status: PluginAccountStatus,
+  signInRevision: Schema.optional(Schema.String),
   createdAt: Schema.String
 })
 export type PluginAccount = typeof PluginAccount.Type

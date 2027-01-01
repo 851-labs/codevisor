@@ -181,6 +181,7 @@ impl std.Json for PluginAccountStatus {
     @std.Json(omit_empty: true) pub scopes: Option<Vec<str>> = .None
     @std.Json(omit_empty: true) pub github_installations: Option<Vec<GitHubInstallation>> = .None
     pub status: PluginAccountStatus
+    @std.Json(omit_empty: true) pub sign_in_revision: Option<str> = .None
     pub created_at: str
 }
 
