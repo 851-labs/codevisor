@@ -2,17 +2,23 @@
 
 ## Left
 
-The window opens with the workspaces that were seen last, and follows the server of this computer through lost connections. Tabs and splits are in [layout](layout.md), the switch from the Swift app is in [launch](launch.md).
+## Following edits while disconnected
 
-- [ ] (M) See an offline edit at once in the sidebar, the page, the search and the inspector, also when older news from the machine arrives after it.
-- [ ] (M) Use the same pins, groups and order on my other computers, and keep the newer choice when both changed it. Tried with one computer so far.
-- [ ] (S) Connect at once after this computer wakes up or changes its network.
+The window opens with the last workspaces it saw on each machine. Tabs and splits are in [layout](layout.md), the switch from the Swift app is in [launch](launch.md).
+
+The sidebar, current page, search by typing and the Parent card all use the same local workspace name. On Linux an offline rename showed in a child’s inspector before the machine got it. Typing the new name selected the parent, including through a restart with an older listing.
+
+The client carries sidebar preferences, section positions and membership to the other servers. In a two-server trial, a change on the second machine reordered two sections in the open window. While disconnected, the two clients pinned different workspaces. Reconnecting kept the later choice and both servers reported identical keys, values and dates.
+
+Machines check for a change of network or time asleep at most 200 ms apart while waiting to reconnect. The button can interrupt that wait directly. On Linux the network monitor subscribes to address, interface and route changes. Windows watches interfaces, and macOS watches network paths and wake notifications.
+
+In an isolated Linux guest the full client retried 20 ms after resuming from suspend and 40 ms after an interface gained an address. The scratch server supplied navigation and the client opened the event stream. These are individual guest measurements with a 10 ms clock resolution. The macOS and Windows adapters still need their own live platform checks.
 
 ## Settings on all machines
 
 Each machine merges the settings and feature-flags lists separately. Local changes go through the profile store before they leave the computer. The client keeps their timestamps through a restart and compares the time, counter and device ID in Swift order. Reading a newer choice does not give it a fresh timestamp. Only known settings of the right type travel. Deleting a reporting choice leaves reporting off.
 
-In a Linux trial with two scratch servers, both received the same analytics and crash reporting opt-outs, Developer commands switch and archive retention time. The open settings window followed changes on the other server. When one machine chose Never and the disconnected one then chose After 30 days, the latter won after reconnect, including in the local database.
+In a Linux trial with two scratch servers, both received the same analytics and crash reporting opt-outs, Developer commands switch and archive retention time. The open settings window followed changes on the other server. When one machine chose Never and the disconnected one then chose “After 30 days”, the latter won after reconnect, including in the local database.
 
 ## Checking two machines
 
