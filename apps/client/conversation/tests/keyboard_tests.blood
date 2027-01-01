@@ -72,3 +72,27 @@ test "a long paste grows the field to its limit and both line breaks keep focus 
         assert d.page.state.asks.is_empty()
     }
 }
+
+test "Tab preserves a backward selection and activating Send returns typing to the same field" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.click("Message")
+        d.type_text("Replace this")
+        for _ in 0..4 { d.key(.Left, ui.Mods { shift: true }) }
+        d.key(.Tab)
+        assert !d.focused_name().starts_with("Message")
+        d.key(.Tab, ui.Mods { shift: true })
+        d.type_text("flags")
+        assert d.page.state.composer.text() == "Replace flags"
+        for _ in 0..12 {
+            d.key(.Tab)
+            if d.focused_name().starts_with("Send") { break }
+        }
+        assert d.focused_name().starts_with("Send")
+        d.key(.Enter)
+        d.draw_frames(2)
+        assert d.focused_name().starts_with("Message")
+        d.type_text("Next")
+        assert d.page.state.composer.text() == "Next" && d.page.state.asks.len() == 1
+    }
+}
