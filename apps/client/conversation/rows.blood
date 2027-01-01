@@ -54,6 +54,9 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
     let .Turn(t) = item else { return }
     if t.progress is .Ended { seconds } {
         if shows_work(t, seconds) { out.push(.Unchanged(row_id(t.id, "work"))) }
+        for part in t.parts {
+            if part is .Asked(a) { out.push(.Unchanged(row_id(t.id, "question ${a.request.id}"))) }
+        }
         let n = t.parts.len()
         if n > 0 && t.parts[n - 1] is .Said(last) {
             if last.more is .Some(source) { out.push(.Unchanged(body_id(source))) }
@@ -92,6 +95,7 @@ priv fn turn_rows(t: client.chats.Turn, bodies: Vec<Reading>) -> Vec<transcript.
     let n = t.parts.len()
     if t.progress is .Ended { seconds } {
         if work_row(t, seconds, bodies) is .Some(row) { out.push(move row) }
+        for part in t.parts { if part is .Asked(a) { out.push(question_row(t.id, a)) } }
         if n > 0 && t.parts[n - 1] is .Said(last) {
             if last.more is .Some(source) { out.push(message_control(source, bodies)) }
             let text = message_text(last.text, last.more, bodies).to_owned()
