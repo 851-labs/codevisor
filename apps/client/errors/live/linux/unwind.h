@@ -1,39 +1,41 @@
 #pragma once
 #include <dlfcn.h>
+#include <unwind.h>
 
-#if defined(__x86_64__)
-#define LOCAL_UNWIND "_ULx86_64_"
-enum { CURSOR_WORDS = 127, IP_REGISTER = 16 };
-#elif defined(__aarch64__)
-#define LOCAL_UNWIND "_ULaarch64_"
-enum { CURSOR_WORDS = 250, AARCH64_X30 = 30, IP_REGISTER = AARCH64_X30 };
-#endif
-typedef struct { uintptr_t opaque[CURSOR_WORDS]; } linux_cursor;
-enum { UNW_INIT_SIGNAL_FRAME = 1 };
-static int (*begin_trace)(linux_cursor *, ucontext_t *, int);
-static int (*read_register)(linux_cursor *, int, uintptr_t *);
-static int (*next_frame)(linux_cursor *);
+static _Unwind_Reason_Code (*walk)(_Unwind_Trace_Fn, void *);
+static _Unwind_Ptr (*address_of)(struct _Unwind_Context *, int *);
+static _Unwind_Word (*stack_of)(struct _Unwind_Context *);
 
 static void prepare_unwind(void) {
     static void *library;
     if (library) return;
-    library = dlopen("libunwind.so.8", RTLD_LOCAL | RTLD_NOW);
+    library = dlopen("libgcc_s.so.1", RTLD_LOCAL | RTLD_NOW);
     if (!library) return;
-    begin_trace = dlsym(library, LOCAL_UNWIND "init_local2");
-    read_register = dlsym(library, LOCAL_UNWIND "get_reg");
-    next_frame = dlsym(library, LOCAL_UNWIND "step");
+    walk = dlsym(library, "_Unwind_Backtrace");
+    address_of = dlsym(library, "_Unwind_GetIPInfo");
+    stack_of = dlsym(library, "_Unwind_GetCFA");
 }
+
+struct linux_walk { uintptr_t stack; uint32_t *frames; unsigned count, steps; bool is_outside; };
+
+static _Unwind_Reason_Code note_frame(struct _Unwind_Context *context, void *opaque) {
+    struct linux_walk *at = opaque;
+    int is_interrupted = 0;
+    uintptr_t pc = address_of(context, &is_interrupted);
+    at->is_outside |= is_interrupted || stack_of(context) >= at->stack;
+    if (!at->is_outside) return _URC_NO_REASON;
+    if (!is_interrupted) pc--;
+    if (pc >= first && pc < last && pc - base <= UINT32_MAX) at->frames[at->count++] = pc - base;
+    return ++at->steps < 64 ? _URC_NO_REASON : _URC_END_OF_STACK;
+}
+
 static unsigned unwind_local(ucontext_t *context, uint32_t *frames) {
-    linux_cursor cursor;
-    if (!begin_trace || !read_register || !next_frame ||
-        begin_trace(&cursor, context, UNW_INIT_SIGNAL_FRAME) < 0) return 0;
-    unsigned count = 0;
-    for (int i = 0; i < 64; i++) {
-        uintptr_t pc;
-        if (read_register(&cursor, IP_REGISTER, &pc) < 0 || !pc) break;
-        if (i) pc--;
-        if (pc >= first && pc < last && pc - base <= UINT32_MAX) frames[count++] = pc - base;
-        if (next_frame(&cursor) <= 0) break;
-    }
-    return count;
+    if (!walk || !address_of || !stack_of) return 0;
+#if defined(__x86_64__)
+    struct linux_walk at = { .stack = context->uc_mcontext.gregs[REG_RSP], .frames = frames };
+#elif defined(__aarch64__)
+    struct linux_walk at = { .stack = context->uc_mcontext.sp, .frames = frames };
+#endif
+    walk(note_frame, &at);
+    return at.count;
 }

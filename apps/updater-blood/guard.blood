@@ -252,7 +252,8 @@ priv const MORE_STARTS: u64 = 4
 pub fn Attempt.look_after_old(
     attempt: Attempt, record: str, patience: Patience = Patience {}
 ) needs { Machine, std.sys.Clock, std.sys.Fs } {
-    if !attempt.has_started_old() || !(attempt.runs is .Program { .. }) { return }
+    let has_keeper = attempt.runs is .App { .. } || attempt.runs is .Unit { .. }
+    if has_keeper || !attempt.has_started_old() { return }
     for _ in 0..MORE_STARTS {
         if attempt.old_stays(record, patience) { return }
         attempt.start_current()

@@ -30,7 +30,15 @@ The first `./b client` build uses Cargo and CMake to build the native screen cha
 
 `./b package` puts a release client and its matching channel library under `build/packages`. On Windows it produces a portable folder and ZIP. On macOS it produces an ad hoc signed app bundle and ZIP.
 
-On Linux `./b package` makes three packages: a `.deb`, an `.rpm` and a package for Arch. Each asks its distribution for the libraries, so nobody installs one by hand. `apps/client/linux` has the entry for the desktop's menu. The command `codevisor-app` starts the client with the server of this computer. The file `build` beside the program, with the number of `--build`, makes it the installed app, and only one copy of that runs: a second start brings the first to the front. `scripts/linux/try-package.sh` installs a package on a fresh system, opens the window and compares the pictures there. CI does that on eleven distributions.
+On Linux `./b package` makes three packages: a `.deb`, an `.rpm` and a package for Arch. Each asks its distribution for the libraries, so nobody installs one by hand. `apps/client/linux` has the entry for the desktop's menu. The command `codevisor-app` starts the client with the server of this computer. Only one copy of the installed app runs: a second start brings the first to the front. The libraries it may ask for are in `scripts/linux/libraries.mjs`: only those that a plain Debian, Fedora and Rocky Linux have. The command stops when a program needs any other.
+
+The package brings the server too. `--server FOLDER` takes one that `scripts/release/build-server-runtime.sh` made, which saves minutes, and its version and build are then those of the package. Without it the server is built as well, which needs `bun install` and the built plugins. In `/usr/lib/codevisor`, `app` is the version of the package, laid out like a server's archive with the client in `bin`, and `codevisor-app` is a small starter (`apps/client/installed/linux/starter.c`).
+
+The first start of the app switches the server on for this person: as `codevisor-server.service` of their own systemd, which starts it at every login, or as a process where there is no systemd. It goes on when the window closes. A server that the person installed or started themselves is used instead, and the package never touches it. `systemctl --user mask codevisor-server` keeps ours off. Removing the package ends the servers of everybody who used it (`scripts/linux/removed.sh`) and leaves their data.
+
+A newer package from apt or dnf replaces the program without the guard of our own updates, so there is no way back and no copy of the databases.
+
+`scripts/linux/try-package.sh` installs a package on a fresh system, opens the window, compares the pictures and goes through the life of the server (`try-servers.sh`). CI does that on ten systems in containers, and once more on one with systemd.
 
 `./b speed` counts memory as the share that `smaps_rollup` names. Many a container forbids to count instructions, and then it leaves them out.
 

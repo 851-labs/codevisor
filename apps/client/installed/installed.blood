@@ -21,8 +21,10 @@ pub shareable service Computer {
     /// is one, it comes to the front and this is false. After an update, the program that swapped the app can hold the
     /// lock a moment longer, so then this waits for it.
     fn claim(lock: str) -> bool
-    fn is_on(preference: str) -> bool
-    /// Whether this process is a program inside this app.
+    /// Whether the person runs a server of their own on this computer. Then the app starts none. On a Mac a setting
+    /// says so. On Linux it is the server that uses this data and that they installed or started themselves.
+    fn has_own_server(data: str) -> bool
+    /// Whether this process is a program inside this version of the app.
     fn is_own(process: i64) -> bool
     /// Has the system start the server, in place of one that it runs already. That one has to end first, which can take
     /// long or never happen. So nobody waits: `agent_answer` says how it went.
@@ -43,7 +45,7 @@ pub shareable service Computer {
 pub shareable extern service Native {
     fn build() -> i64 = "installed_build"
     fn claim(lock: [u8]) -> i64 = "installed_claim"
-    fn is_on(preference: [u8]) -> i64 = "installed_is_on"
+    fn has_own_server(data: [u8]) -> i64 = "installed_has_own_server"
     fn is_own(process: i64) -> i64 = "installed_is_own"
     fn start_agent(name: [u8]) = "installed_start_agent"
     fn agent_answer() -> i64 = "installed_agent_answer"
@@ -60,7 +62,7 @@ pub layer ThisComputer: Computer needs { Native } {
         if build > 0 { .Some(build.to_u64()) } else { .None }
     }
     fn claim(lock: str) -> bool { Native.claim(lock) == 1 }
-    fn is_on(preference: str) -> bool { Native.is_on(preference) == 1 }
+    fn has_own_server(data: str) -> bool { Native.has_own_server(data) == 1 }
     fn is_own(process: i64) -> bool { Native.is_own(process) == 1 }
     fn start_agent(name: str) { Native.start_agent(name) }
     fn agent_answer() -> AgentAnswer {
@@ -75,7 +77,7 @@ pub layer ThisComputer: Computer needs { Native } {
     fn quit_without_asking() { Native.quit_without_asking() }
 }
 
-priv const MAC_OS: u8 = 1
+const MAC_OS: u8 = 1
 
 /// The folders of an installed app: its server's data, its own, what can be made again, and what belongs to one run.
 struct Places { data: str = "", own: str = "", cache: str = "", runtime: str = "" }

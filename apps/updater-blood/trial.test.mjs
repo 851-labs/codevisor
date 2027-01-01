@@ -21,6 +21,7 @@ import { setTimeout as wait } from "node:timers/promises"
 import { describePackage, signedFeed } from "../../scripts/release/blood-app/update-feed.mjs"
 
 const isWindows = process.platform === "win32"
+const hasPointer = process.platform !== "darwin"
 const programName = isWindows ? "program.exe" : "program"
 const root = realpathSync(mkdtempSync(join(tmpdir(), "codevisor update trial ")))
 const updater = join(root, isWindows ? "updater.exe" : "updater")
@@ -240,9 +241,9 @@ function planFor(build, staged, old) {
   return {
     old_build: 1,
     new_build: build,
-    place: isWindows ? { pointer } : { folder: { path: join(root, "installed") } },
+    place: hasPointer ? { pointer } : { folder: { path: join(root, "installed") } },
     staged,
-    kept: join(root, isWindows ? "installed" : "update/old-version"),
+    kept: join(root, hasPointer ? "installed" : "update/old-version"),
     databases: [{ path: data, copy: join(root, "update/data.sqlite"), existed: false }],
     report: reportPath(),
     runs: { program: { path: programName, args: startWords() } },
@@ -291,8 +292,12 @@ async function run(...words) {
 
 function currentFolder() {
   const pointer = join(root, "pointer")
-  if (!isWindows || !existsSync(pointer)) return join(root, "installed")
-  return join(root, "versions", `windows-${readFileSync(pointer, "utf8")}`)
+  if (!hasPointer || !existsSync(pointer)) return join(root, "installed")
+  return join(
+    root,
+    "versions",
+    `${isWindows ? "windows" : "linux"}-${readFileSync(pointer, "utf8")}`
+  )
 }
 
 function currentBuild() {

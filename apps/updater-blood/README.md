@@ -52,6 +52,13 @@ When systemd stops a service, it ends everything that was ever started from it. 
 of its own through `systemd-run`. `service.test.mjs` updates a made-up server from inside its own service. It runs where
 systemd answers for this account.
 
+The app on a desktop (`desktop` in the plan) starts its server itself, and that one can be a service of the person. Then
+the guard stops the service first, and gets a service of its own too, with the runtime folder and the names of the screen from the app. The app
+that it starts gets a scope, so that it doesn't end with the guard. `packages/blood/scripts/linux/try-update.mjs` goes
+through it with the real package.
+
+An update of the package through apt, dnf or pacman has no guard, so there is no way back and no copy of the databases.
+
 ## Windows
 
 Windows can't replace a program that runs, and can't exchange two folders in one step. There each version has its own

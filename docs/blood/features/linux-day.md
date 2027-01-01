@@ -1,0 +1,39 @@
+# A working day on Linux
+
+Everything about the system is in `packages/blood/ui/linux`, and the renderer that isn't Metal in `packages/blood/ui/renderer`. Windows uses that one too. `packages/blood/docs/TOOLS.md` says how to run, test and package it. Try a change of the window on GNOME, on a small Wayland desktop such as sway, and on X11, because each tells a window other things.
+
+The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a screen: the real GNOME Shell 46 without a monitor, sway, and Xvfb with Openbox. CI opens the package on Debian 12 and 13, Ubuntu 22.04 and 24.04, Fedora, Rocky Linux 9, openSUSE Tumbleweed and Arch, and on ARM on Debian 12 and Fedora.
+
+## Checked
+
+- [x] The window opens on Wayland and X11 with the same glass, materials and letters as on a Mac. `apps/client/docs/REFERENCE.md` lists what is different on purpose.
+- [x] GNOME: start from the app menu, a second start that brings the window forward, dark mode, tiling, full screen, 150 % scaling and the file dialog.
+- [x] Typing with dead keys, and Korean and Chinese with ibus and Fcitx5. Return confirms marked text and doesn't send the message.
+- [x] Window buttons on the left or the right, as GNOME's setting says.
+- [x] One install brings app and server. The first window connects to its server, and the server goes on when the window closes. A server that the person had before is used instead. Removing the package ends ours and leaves the data.
+- [x] The guard and the starter take the installed app to a newer version from a made-up feed, signed with a made-up key, and back when the newer one crashes. App and server change together.
+
+## Left
+
+What people see every day comes first.
+
+- [ ] (M) Let the app fetch and install its own updates. Layout, starter and guard are ready and tried, and `docs/blood/UPDATE-PATH.md` has the values of the plan. waits for the app's own update in [updates.md](updates.md#left)
+- [ ] (M) KDE: a whole session. Window frame, shadow, blur behind the window, file dialog, input methods and notifications. Only GNOME, sway and Openbox were tried.
+- [ ] (M) A real screen with 120 Hz, and one with 240. A frame takes about 2 ms with an NVIDIA card and 20 to 35 without one, but nobody has seen it on such a screen.
+- [ ] (S) Words for a PC in Settings and elsewhere. It still says "Menu bar mode", "Open System Settings" and "Full Disk Access".
+- [ ] (M) An icon in the tray (StatusNotifierItem) for menu bar mode. GNOME needs an extension for any tray.
+- [ ] (S) Keys that PC users expect: F10 for the app's menu, and the menu key.
+- [ ] (M) Hebrew and Arabic, and both directions in one line. HarfBuzz shapes each run, but runs aren't ordered by direction.
+- [ ] (M) Smooth scrolling with a touchpad on X11. There it goes by the steps of a wheel. Wayland has it.
+- [ ] (M) Present on Wayland with NVIDIA's driver. The trial machine's driver couldn't, so there the client used software. X11 works with it.
+- [ ] (S) Compare text and glass with the Mac at 200 %. So far that was done at 100 % only. The size of emoji above 13 pt is an assumption.
+- [ ] (S) Color fonts in the COLR format. Noto Color Emoji has pictures, which work.
+- [ ] (S) Measure the start and the memory again once glass is compiled ahead. Before: 315 ms to the window and 392 to the first picture with a GPU, 359 and 385 without, and 74 and 131 MB of its own.
+- [ ] (S) A window without any keyboard attached looks inactive, because only the keyboard's focus tells the client that it is active.
+- [ ] (S) Drag files to and from a browser. Dragging was tried with file managers.
+- [ ] (S) Save a speed baseline for a Linux machine, so that `./b speed` can tell when something gets slower.
+- [ ] (M) Packages from our own feed for apt and dnf, or from the distributions. Until then a person downloads the first one.
+- [ ] (S) Remove the newer versions in `~/.codevisor/versions` when the package goes. A package can't touch home folders, so they stay and take about 400 MB each.
+- [ ] (S) Build the packages and the archive of the feed in the release job. So far `./b package` makes the packages by hand, and nothing is published.
+- [ ] (S) The command `codevisor` in the package, for people who use it in a terminal. `install.sh` gives it to servers.
+- [ ] (S) Share the small wgpu as a finished library, so that a checkout without Rust gets it too.

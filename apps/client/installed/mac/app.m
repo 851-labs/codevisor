@@ -46,8 +46,10 @@ int64_t installed_claim(const uint8_t *path, size_t length) {
     return 0;
 }
 
-int64_t installed_is_on(const uint8_t *name, size_t length) {
-    return [NSUserDefaults.standardUserDefaults boolForKey:textOf(name, length)];
+int64_t installed_has_own_server(const uint8_t *data, size_t length) {
+    (void)data;
+    (void)length;
+    return [NSUserDefaults.standardUserDefaults boolForKey:@"CodevisorUsesStandaloneServer"];
 }
 
 int64_t installed_is_own(int64_t process) {

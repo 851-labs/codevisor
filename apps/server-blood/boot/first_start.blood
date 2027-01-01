@@ -19,7 +19,8 @@ pub fn first_start(places: Places, build: server.values.Value, is_app_owned: boo
     let change = read_state(record)?
     let own = build.number_of("buildNumber")?
     if change.number_of("new_build") != .Some(own) || is_over(change) { return .None }
-    ask_guard(folder, "resume", record)
+    // A guard that came from the server of a Linux desktop wouldn't find the screen for the app. There the app asks.
+    if !(is_app_owned && std.os.target() == .Linux) { ask_guard(folder, "resume", record) }
     await_last_copy(record)
     // The last copies have other names than the first ones.
     let now = read_state(record) ?? change

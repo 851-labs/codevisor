@@ -1,9 +1,10 @@
-/// The server in this app. macOS runs it, also when the app is closed, and starts it again when it ends.
+/// The server in this app. macOS runs it, also when the app is closed, and starts it again when it ends. On Linux
+/// systemd does that for the person, and without it the app starts the server itself.
 namespace client.installed
 
 priv const AGENT: str = "com.851labs.Codevisor.ServerAgent.plist"
-/// Set by a person who runs a server of their own on this computer. Then the app starts none.
-priv const STANDALONE: str = "CodevisorUsesStandaloneServer"
+/// `install.sh` gives a server the same name. A person who used it has that one, and it stands before ours.
+priv const UNIT: str = "codevisor-server.service"
 
 /// `server-startup.json`: what the server that started last says about itself.
 @derive(Eq, std.Json) struct ServerStart {
@@ -33,10 +34,10 @@ fn ServerStart.progress(s: ServerStart) -> Progress {
 /// is cancelled.
 pub fn Launch.run(l: Launch) needs { Computer, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } {
     if l.start == .Uninstalled { return }
-    let has_own_server = Computer.is_on(STANDALONE)
+    let has_own_server = Computer.has_own_server(l.app.data())
     let before = ServerStart.read(l.app)
     let is_running = before.build == l.app.build && Computer.is_own(before.pid)
-    if !has_own_server && !is_running { Computer.start_agent(AGENT) }
+    if !has_own_server && !is_running { Computer.start_agent(if std.os.target_os() == MAC_OS { AGENT } else { UNIT }) }
     if l.start == .Ordinary { return }
     let end = if has_own_server { Progress.Healthy } else { l.await_server(before, is_running) ?? return }
     if end == .Healthy { await_window() ?? return }
@@ -57,7 +58,9 @@ priv fn Launch.await_server(
                 // The person did that in the system's settings. The old version would have no server either.
                 .TurnedOff => return .Some(.Healthy)
                 .Refused => return .Some(.Failed)
-                .Pending | .Started => {}
+                // It can be the person's own one, which didn't run until now.
+                .Started => { if Computer.has_own_server(l.app.data()) { return .Some(.Healthy) } }
+                .Pending => {}
             }
         }
         let start = ServerStart.read(l.app)

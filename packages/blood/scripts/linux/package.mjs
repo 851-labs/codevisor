@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process"
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
 import { bloodArtifactsRoot } from "../../../devtools/src/blood-artifact.ts"
 import { findClang, pinnedBytes } from "../../../devtools/src/blood-linux.ts"
+import { archPackages, checkLibraries, debianPackages, rpmCapabilities } from "./libraries.mjs"
 import { OLDEST_CLANG, smallWgpu } from "./wgpu.mjs"
 
 const NFPM = {
@@ -13,53 +14,32 @@ const NFPM = {
   arm64: { name: "arm64", sha256: "c8fbda66464c76d0dff238ac6edbca5d818c14b333a10611f7dd9a492b7cefde" }
 }
 const APP_ID = "dev.codevisor.Codevisor"
+const HOME = "usr/lib/codevisor"
+const SERVICE = "usr/lib/systemd/user/codevisor-server.service"
 const ICON_SIZES = [32, 64, 128, 256]
-const DEBIAN_PACKAGES = [
-  "libc6 (>= 2.30)",
-  "libasound2t64 | libasound2",
-  "gstreamer1.0-plugins-base",
-  "gstreamer1.0-libav",
-  "libdbus-1-3",
-  "libfontconfig1",
-  "libwayland-client0 (>= 1.20)",
-  "libwayland-cursor0",
-  "libx11-6",
-  "libxcb1",
-  "libxkbcommon0 (>= 1.0)",
-  "libxkbcommon-x11-0 (>= 1.0)",
-  "libgdk-pixbuf-2.0-0",
-  "libunwind8",
-  "libvulkan1"
-]
-const LIBRARIES_FOR_RPM = [
-  "libc.so.6(GLIBC_2.30)",
-  "libasound.so.2()",
-  "libgstapp-1.0.so.0()",
-  "libgstvideo-1.0.so.0()",
-  "libdbus-1.so.3()",
-  "libfontconfig.so.1()",
-  "libwayland-client.so.0()",
-  "libwayland-cursor.so.0()",
-  "libX11.so.6()",
-  "libxcb.so.1()",
-  "libxkbcommon.so.0()",
-  "libxkbcommon-x11.so.0()",
-  "libgdk_pixbuf-2.0.so.0()",
-  "libunwind.so.8()",
-  "libvulkan.so.1()"
-].map((name) => `${name}(64bit)`)
+const TOOLS_FOR_RPM = ["/usr/bin/curl", "/usr/bin/tar", "/usr/bin/gzip"]
 const EMOJI_FOR_RPM = ["google-noto-color-emoji-fonts", "google-noto-emoji-color-fonts", "google-noto-coloremoji-fonts"]
-const ARCH_PACKAGES = ["glibc", "alsa-lib", "gst-plugins-base", "gst-libav", "dbus", "fontconfig", "wayland", "libx11", "libxcb", "libxkbcommon", "libxkbcommon-x11", "gdk-pixbuf2", "noto-fonts-emoji", "libunwind", "vulkan-icd-loader"]
 
 const root = join(import.meta.dirname, "../../../..")
-const { values } = parseArgs({ options: { version: { type: "string", default: "0.0.1-dev" }, build: { type: "string", default: "1" } } })
-if (!/^[1-9]\d{0,17}$/.test(values.build)) throw new Error("Expected a whole number for --build")
+const { values } = parseArgs({
+  options: {
+    version: { type: "string", default: "0.0.1-dev" },
+    build: { type: "string", default: "1" },
+    server: { type: "string" }
+  }
+})
+if (!/^[1-9]\d{0,8}$/.test(values.build)) throw new Error("Expected a whole number for --build")
 const output = join(root, "build/packages")
 const staged = join(output, "root")
+const app = join(staged, HOME, "app")
 
 if ((await smallWgpu(await findClang(OLDEST_CLANG))) === undefined) throw new Error("A package needs Rust and libclang, for a wgpu that takes little memory")
 rmSync(output, { recursive: true, force: true })
+mkdirSync(join(staged, HOME), { recursive: true })
+const { version, buildNumber } = stageServer()
 stage()
+checkLibraries(join(staged, HOME))
+const scripts = writeScripts()
 const config = join(output, "nfpm.json")
 writeFileSync(config, JSON.stringify(configuration(), undefined, 2))
 const nfpm = await packager()
@@ -67,15 +47,19 @@ for (const kind of ["deb", "rpm", "archlinux"]) {
   execFileSync(nfpm, ["package", "--config", config, "--packager", kind, "--target", output], { cwd: root, stdio: "inherit" })
 }
 rmSync(staged, { recursive: true })
+for (const script of Object.values(scripts)) rmSync(script)
 cpSync(join(dirname(process.env.BLOOD_CC), "fonts"), join(output, "fonts"), { recursive: true })
 
 function stage() {
   const own = join(root, "apps/client/linux")
-  put(join(root, "build/client"), "usr/lib/codevisor/codevisor-app", 0o755)
-  execFileSync("strip", ["--strip-debug", join(staged, "usr/lib/codevisor/codevisor-app")])
-  put(join(root, "build/libscreen_channel.so"), "usr/lib/codevisor/libscreen_channel.so", 0o755)
-  writeFileSync(join(staged, "usr/lib/codevisor/build"), `${values.build}\n`)
-  writeFileSync(join(staged, "usr/lib/codevisor/report-build.json"), JSON.stringify({ version: values.version.split(/[+-]/)[0], number: values.build, system: "Linux" }))
+  for (const [name, program] of Object.entries({ client: "codevisor-app", "libscreen_channel.so": "libscreen_channel.so" })) {
+    put(join(root, "build", name), `${HOME}/app/bin/${program}`, 0o755)
+    execFileSync("strip", ["--strip-debug", join(app, "bin", program)])
+  }
+  const starter = join(root, "apps/client/installed/linux/starter.c")
+  execFileSync(process.env.BLOOD_CC, ["-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", starter, "-s", "-o", join(staged, HOME, "codevisor-app")], { stdio: "inherit" })
+  put(join(own, "codevisor-server.service"), SERVICE)
+  writeFileSync(join(app, "bin/report-build.json"), JSON.stringify({ version: version.split(/[+-]/)[0], number: String(buildNumber), system: "Linux" }))
   put(join(own, `${APP_ID}.desktop`), `usr/share/applications/${APP_ID}.desktop`)
   put(join(own, `${APP_ID}.metainfo.xml`), `usr/share/metainfo/${APP_ID}.metainfo.xml`)
   for (const size of ICON_SIZES) {
@@ -84,6 +68,35 @@ function stage() {
   }
   put(join(root, "LICENSE"), "usr/share/licenses/codevisor/LICENSE")
   put(join(root, "packages/blood/THIRD_PARTY_NOTICES.md"), "usr/share/licenses/codevisor/THIRD_PARTY_NOTICES.md")
+}
+
+function stageServer() {
+  const runtime = values.server === undefined ? join(output, "server") : resolve(values.server)
+  if (values.server === undefined) {
+    execFileSync("bash", [join(root, "scripts/release/build-server-runtime.sh"), values.version, runtime], {
+      cwd: root,
+      stdio: "inherit",
+      env: { ...process.env, CODEVISOR_BUILD_NUMBER: values.build, CODEVISOR_SERVER_LANGUAGE: "blood", CODEVISOR_UPDATE_GUARD: "1" }
+    })
+  }
+  const built = JSON.parse(readFileSync(join(runtime, "BUILD.json"), "utf8"))
+  if (!Number.isSafeInteger(built.buildNumber)) throw new Error(`${runtime} doesn't say which build it is`)
+  execFileSync("cp", ["-a", runtime, app])
+  if (values.server === undefined) rmSync(runtime, { recursive: true })
+  return built
+}
+
+function writeScripts() {
+  const files = { postinstall: "installed.sh", preremove: "removed.sh" }
+  for (const [moment, name] of Object.entries(files)) {
+    files[moment] = join(output, name)
+    writeFileSync(files[moment], `#!/bin/sh\n${beside("people.sh")}${beside(name)}`, { mode: 0o755 })
+  }
+  return files
+}
+
+function beside(name) {
+  return readFileSync(join(import.meta.dirname, name), "utf8")
 }
 
 function put(from, to, mode = 0o644) {
@@ -98,7 +111,7 @@ function configuration() {
     name: "codevisor",
     arch: { x64: "amd64", arm64: "arm64" }[process.arch],
     platform: "linux",
-    version: values.version,
+    version,
     maintainer: "851 Labs <hello@codevisor.dev>",
     vendor: "851 Labs",
     homepage: "https://www.codevisor.dev",
@@ -107,14 +120,16 @@ function configuration() {
     description: "Work with coding agents on all your machines\nChats, terminals, files and changes of every machine are in one window.",
     contents: [
       { src: staged, dst: "/", type: "tree" },
-      { src: "/usr/lib/codevisor/codevisor-app", dst: "/usr/bin/codevisor-app", type: "symlink" }
+      { src: `/${HOME}/codevisor-app`, dst: "/usr/bin/codevisor-app", type: "symlink" }
     ],
     overrides: {
-      deb: { depends: DEBIAN_PACKAGES, recommends: ["mesa-vulkan-drivers", "xdg-desktop-portal", "fonts-noto-color-emoji"] },
-      rpm: { depends: LIBRARIES_FOR_RPM, recommends: ["mesa-vulkan-drivers", "xdg-desktop-portal", ...EMOJI_FOR_RPM, "gstreamer1-plugin-libav", "gstreamer-plugins-libav"] },
-      archlinux: { depends: ARCH_PACKAGES }
+      deb: { scripts, depends: [...debianPackages, "gstreamer1.0-libav", "curl"], recommends: ["mesa-vulkan-drivers", "xdg-desktop-portal", "fonts-noto-color-emoji"] },
+      rpm: { scripts, depends: [...rpmCapabilities, ...TOOLS_FOR_RPM], recommends: ["mesa-vulkan-drivers", "xdg-desktop-portal", ...EMOJI_FOR_RPM, "gstreamer1-plugin-libav", "gstreamer-plugins-libav"] },
+      archlinux: { scripts: { preremove: scripts.preremove }, depends: [...archPackages, "gst-libav", "noto-fonts-emoji", "curl"] }
     },
-    rpm: { summary: "Work with coding agents on all your machines", group: "Development/Tools" }
+    deb: { compression: "zstd" },
+    rpm: { summary: "Work with coding agents on all your machines", group: "Development/Tools", compression: "zstd" },
+    archlinux: { scripts: { postupgrade: scripts.postinstall } }
   }
 }
 

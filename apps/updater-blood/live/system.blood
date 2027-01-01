@@ -76,7 +76,8 @@ pub fn start_version(folder: str, runs: updater.Runs) -> bool needs { std.sys.Pr
             let _ = systemctl("reset-failed", name, is_system)
             systemctl("restart", name, is_system)
         }
-        .Program { path, args } => start_program("$folder/$path", args)
+        .Program { path, args } | .Desktop { path, args, server_unit: .None } => start_program("$folder/$path", args)
+        .Desktop { path, args, server_unit: .Some(_) } => start_in_scope("$folder/$path", args)
     }
 }
 
@@ -84,7 +85,8 @@ pub fn stop_service(runs: updater.Runs) needs { std.sys.Process } {
     match runs {
         .App { agent } => stop_agent(agent)
         .Unit { name, is_system } => { let _ = systemctl("stop", name, is_system) }
-        .Program { .. } => {}
+        .Desktop { server_unit: .Some(name), .. } => { let _ = systemctl("stop", name, false) }
+        .Program { .. } | .Desktop { server_unit: .None, .. } => {}
     }
 }
 
@@ -97,6 +99,14 @@ priv fn stop_agent(agent: str) needs { std.sys.Process } {
 priv fn systemctl(verb: str, name: str, is_system: bool) -> bool needs { std.sys.Process } {
     let args: Vec<str> = if is_system { [verb.clone(), name.clone()] } else { ["--user", verb.clone(), name.clone()] }
     tool("systemctl", args, SHORT_MS) is .Some(_)
+}
+
+/// The service of the guard ends with the guard, and would take the app along. A scope has the guard's environment, so the
+/// app finds the screen.
+priv fn start_in_scope(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let words: Vec<str> = ["--user", "--scope", "--quiet", "--collect", "--description=Codevisor", "--", program.clone()]
+    words.append_cloned(args)
+    start_program("systemd-run", words)
 }
 
 /// Not as a child of the guard: it would stay in the list of processes after it ended, and look as if it still ran.

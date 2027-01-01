@@ -6,6 +6,8 @@ on:
     branches: [main]
     paths:
       - apps/client/**
+      - apps/server-blood/**
+      - apps/updater-blood/**
       - packages/blood/**
       - packages/devtools/src/blood-*.ts
       - scripts/blood.lock.json
@@ -34,12 +36,15 @@ jobs:
             part: linux-package
     name: ${{ matrix.part }} on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-node
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
       - uses: ./.github/actions/setup-rust
       - name: Install the compiler and what every desktop has
         run: |
@@ -58,6 +63,10 @@ jobs:
             ~/.codevisor-development/artifacts/blood/linux-system
           key: blood-client-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/blood.lock.json') }}-${{ steps.day.outputs.today }}
           restore-keys: blood-client-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/blood.lock.json') }}-
+      - name: Get what the server in the package is made of
+        run: |
+          bun install --frozen-lockfile
+          bunx turbo run build --filter='./plugins/*'
       - run: sh packages/blood/scripts/ci.sh run "$PART"
         env:
           PART: ${{ matrix.part }}
@@ -145,9 +154,31 @@ jobs:
           path: build/seen
           if-no-files-found: ignore
           retention-days: 7
+  service:
+    needs: check
+    if: success() || failure()
+    name: The server as a service of systemd
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: client-packages-ubuntu-24.04
+          path: build/packages
+      - name: Install the package, open the app as different people and remove it
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ./build/packages/*.deb mesa-vulkan-drivers xvfb
+          Xvfb :57 -ac -screen 0 1400x900x24 &
+          sudo DISPLAY=:57 sh packages/blood/scripts/linux/try-servers.sh
+      - if: failure()
+        run: sudo journalctl --no-pager -n 300
   merges-in-question:
     if: failure() && github.ref == 'refs/heads/main'
-    needs: [check, install]
+    needs: [check, install, service]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

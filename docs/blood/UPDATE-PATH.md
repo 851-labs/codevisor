@@ -178,6 +178,20 @@ Machines cross at different times, so both clients must work with both servers.
 - `windows-build` beside `versions`, with the number of the version that starts.
 - A small `Codevisor.exe` at the top that only starts that version. Shortcuts, `codevisor://` links and start at login point to it, never to the folder of a version.
 
+**The app on Linux** is new too, and it goes the same way as on Windows. What a package installed belongs to the system, so an update never touches it:
+
+- `/usr/lib/codevisor/app`: the version of the package, with `BUILD.json` at its top and the layout of a server's archive. `bin` has the app, its server, Node and ffmpeg, and `libexec` the runner and the guard. This is the `installed` of `Place.Pointer`.
+- `~/.codevisor/versions/linux-<build>`: a newer version, in the same layout. `linux-build` beside `versions` has the number of the one that starts. Not in `XDG_DATA_HOME`: a terminal can have that variable while systemd doesn't, and then app and server would take different versions.
+- `/usr/lib/codevisor/codevisor-app`: the starter. Like the one on Windows it takes the version of `linux-build` only if the number is higher than that of the package and `BUILD.json` in the folder agrees. A newer package wins over an older update that way. `codevisor-app --server` starts the server of the same version, and that is what systemd runs for the person. So app and server always change together.
+- `~/.codevisor/fetch`: where a download waits. It has to be on the disk of `versions`, because the guard moves the new version with a rename.
+- Record, report, copies and guard are in `~/.codevisor/update`, as on the Mac. Both programs are found and ended by their folder. `runs` is a `desktop`: it starts `bin/codevisor-app`, and the new app starts its server. `server_unit` is `codevisor-server.service` where systemd runs our server, and nothing where it doesn't or where the person has a server of their own. The guard stops that unit first. Otherwise systemd would start the server again in the middle of the change.
+- With a unit the guard runs in a service of its own, and it takes the names of the screen along, because systemd often doesn't know them. So only the app brings the guard back after a power cut, never the server.
+- In the feed: `linux-x64-app` and `linux-arm64-app`, as `Codevisor-Linux-x64.tar.gz` and `Codevisor-Linux-arm64.tar.gz`, each with one folder.
+
+An update through apt, dnf or pacman has no guard: no way back and no copy of the databases.
+
+`packages/blood/scripts/linux/try-update.mjs` goes through it with the installed package, a signed feed that is made up, a version that works and one that crashes. It also shows how the plan looks. Nothing in the app does this yet, see [updates.md](features/updates.md#left).
+
 **Every server takes the last TypeScript version first.** The server feed of today has one version for everybody, so a server from before it would have jumped straight to Blood with its old updater: without a guard and without a way back. Now the last TypeScript version stays at the top of the feed for good, and the Blood version is beside it in `next`, with the build that it `crossesFrom`. Older servers don't know `next` and take the one at the top. The last TypeScript server and every Blood server look at `next` too. `publish-update-artifacts.sh` writes it when `BLOOD_CROSSES_FROM` names that build, and nothing sets it yet. What reads the top of the feed for a fresh install, such as `install.sh`, `install.ps1` and the cloud, gets the last TypeScript version and crosses from there.
 
 **The way back of a server.** The Blood archive has the guard in `libexec/codevisor-update`. The last TypeScript server looks for it there, and only then leaves the exchange to it, so the archive switches the step on. Record, copies and guard are in `update` in the server's data folder, and the old version is beside the new one as `.previous`. The Blood server reports its first start as the app does, and has the guard give up the old version in time. Back by hand: `codevisor-update restore update.json` in that folder. `apps/update-rehearsal/server.test.mjs` goes through all of it with both real servers.
@@ -191,7 +205,7 @@ One package, used by the app and the server, for all versions after the crossing
 - **Check** one feed file for all programs and systems. The file itself is signed with today's Ed25519 key and names version, build, channel, system, size and SHA-256. Today's server feed only has a checksum from the same address, so whoever controls that address controls the servers.
 - **Download** with resume, to the same disk as the install.
 - **Verify** size, SHA-256, the feed's signature, a higher build number, the exact file list. On the Mac also `codesign` against our requirement and Gatekeeper.
-- **Swap** in one step. Mac: exchange the two app folders. Linux: rename folders. Windows can't replace a running program, so each version gets its own folder and a pointer moves.
+- **Swap** in one step. Mac: exchange the two app folders. Linux servers: rename folders. Windows can't replace a running program, and the app on Linux belongs to the system, so there each version gets its own folder and a pointer moves.
 - **Restart** and watch with the guard. Go back if it doesn't become healthy.
 
 Fetching and installing are two state machines, because fetching may fail and start over without anybody noticing: `checking`, `downloading`, `verifying`, then `ready`, `up_to_date` or `failed` with a reason. Installing uses the guard's states above.

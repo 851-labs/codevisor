@@ -55,6 +55,7 @@ case "${1:-} ${2:-}" in
     pictures || failed="$failed pictures"
     timed sh packages/blood/ui/renderer/test.sh || failed="$failed renderer"
     timed sh packages/blood/ui/linux/test.sh || failed="$failed desktop"
+    timed sh packages/blood/scripts/linux/starter-test.sh || failed="$failed starter"
     timed ./b test apps/client packages/blood/dev_tools packages/blood/terminal --all --skip-tag screen || failed="$failed test"
     timed ./b package || failed="$failed package"
     if [ -n "$failed" ]; then echo "Failed:$failed" >&2; exit 1; fi

@@ -1,32 +1,32 @@
 #define _GNU_SOURCE
-#include <limits.h>
+#include "server.h"
+
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <string.h>
-#include <unistd.h>
+
+static bool own_version(char folder[static PATH_MAX]) {
+    if (!program_of(getpid(), folder)) return false;
+    for (int level = 0; level < 2; level++) {
+        char *end = strrchr(folder, '/');
+        if (!end || end == folder) return false;
+        *end = 0;
+    }
+    return true;
+}
 
 int64_t installed_build(void) {
-    char path[PATH_MAX];
-    const ssize_t length = readlink("/proc/self/exe", path, sizeof path);
-    if (length <= 0 || (size_t)length == sizeof path) return 0;
-    path[length] = 0;
-    char *name = strrchr(path, '/') + 1;
-    if ((size_t)(path + sizeof path - name) < sizeof "build") return 0;
-    memcpy(name, "build", sizeof "build");
-    FILE *file = fopen(path, "re");
-    if (!file) return 0;
-    long long build = 0;
-    if (fscanf(file, "%18lld", &build) != 1) build = 0;
-    fclose(file);
-    return build;
+    char folder[PATH_MAX];
+    return own_version(folder) ? build_in(folder) : 0;
 }
+
+int64_t installed_is_own(int64_t process) {
+    char folder[PATH_MAX], program[PATH_MAX];
+    if (process <= 1 || process > INT_MAX || !own_version(folder) || !program_of((pid_t)process, program)) return 0;
+    const size_t length = strlen(folder);
+    return strncmp(program, folder, length) == 0 && program[length] == '/';
+}
+
 int64_t installed_claim(const uint8_t *path, size_t length) { (void)path; (void)length; return 1; }
-int64_t installed_is_on(const uint8_t *name, size_t length) { (void)name; (void)length; return 0; }
-int64_t installed_is_own(int64_t process) { (void)process; return 0; }
-void installed_start_agent(const uint8_t *name, size_t length) { (void)name; (void)length; }
-int64_t installed_agent_answer(void) { return 0; }
-int64_t installed_look_at_data(const uint8_t *path, size_t length) { (void)path; (void)length; return 1; }
 int64_t installed_has_window(void) { return 1; }
 void installed_crash_quietly(const uint8_t *path, size_t length) { (void)path; (void)length; }
 void installed_crash_as_usual(void) {}

@@ -1,0 +1,15 @@
+[Unit]
+Description=Codevisor server
+Documentation=https://www.codevisor.dev
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/codevisor/codevisor-app --server
+Restart=on-failure
+RestartSec=2
+SuccessExitStatus=143
+SendSIGHUP=yes
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

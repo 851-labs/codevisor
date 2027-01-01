@@ -46,7 +46,7 @@ priv fn give_up(attempt: updater.Attempt, why: str) -> u8 needs { updater.Machin
 }
 
 /// The guard runs from a copy beside the record, because the folder this program is in gets replaced.
-priv fn leave_guard(record: str, runs: updater.Runs) -> bool needs { updater.Machine, std.sys.Fs, std.sys.Process } {
+priv fn leave_guard(record: str, runs: updater.Runs) -> bool needs { updater.Machine, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let .Some(this) = (try std.sys.Process.self_path()).ok() else { return false }
     let .Some(home) = updater.live.folder_of(record) else { return false }
     let name = if std.os.target_os() == 2 { "codevisor-update.exe" } else { "codevisor-update" }
@@ -57,12 +57,30 @@ priv fn leave_guard(record: str, runs: updater.Runs) -> bool needs { updater.Mac
         if std.os.target_os() == 2 { take_runtime(this, home) }
     }
     let words: Vec<str> = ["watch", record.clone()]
-    if runs is .Unit { is_system, .. } { return updater.live.launch_outside(copy, words, is_system) }
-    updater.live.launch(copy, words)
+    match runs {
+        .Unit { is_system, .. } => updater.live.launch_outside(copy, words, is_system, [])
+        .Desktop { server_unit: .Some(_), .. } => updater.live.launch_outside(copy, words, false, desktop_settings())
+        _ => updater.live.launch(copy, words)
+    }
+}
+
+/// What an app needs to find the screen, the keyboard and the language. systemd itself often doesn't know them. The name
+/// of a Wayland screen is one in the runtime folder, and systemd is found there too.
+priv const DESKTOP_SETTINGS: [str; 14] = [
+    "XDG_RUNTIME_DIR", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP",
+    "XDG_SESSION_TYPE", "DESKTOP_SESSION", "LANG", "LANGUAGE", "XMODIFIERS", "XCURSOR_THEME", "XCURSOR_SIZE", "GTK_IM_MODULE"
+]
+
+priv fn desktop_settings() -> Vec<str> needs { std.sys.Env } {
+    let settings: Vec<str> = []
+    for name in DESKTOP_SETTINGS {
+        if std.sys.Env.var(name) is .Some(value) { settings.push("$name=$value") }
+    }
+    settings
 }
 
 /// For a version that finds an open change when it starts. After a power cut nobody else brings the guard back.
-priv fn resume(record: str) -> u8 needs { updater.Machine, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn resume(record: str) -> u8 needs { updater.Machine, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let .Some(attempt) = updater.Attempt.read(record) else { return 0 }
     if attempt.state.is_final() || is_guarded(record) || leave_guard(record, attempt.runs) { return 0 }
     refuse("The guard could not be started", 1)
