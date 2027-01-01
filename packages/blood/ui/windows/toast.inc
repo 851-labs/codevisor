@@ -142,8 +142,15 @@ static void toast_dispose(ToastItem *item) {
     }
     if (item->notifier) item->notifier->lpVtbl->Release(item->notifier);
 }
+// Windows delivers a click to the multithreaded apartment, which would end with the worker that showed the toast.
+static void toast_keep_apartment(void) {
+    static volatile LONG kept;
+    CO_MTA_USAGE_COOKIE for_good;
+    if (!InterlockedExchange(&kept, 1) && FAILED(CoIncrementMTAUsage(&for_good))) InterlockedExchange(&kept, 0);
+}
 static DWORD WINAPI toast_worker(void *arg) {
     ToastItem *item = arg;
+    if (item->title) toast_keep_apartment();
     HRESULT init = RoInitialize(RO_INIT_MULTITHREADED);
     if (!item->title) toast_sound(item->sound);
     else if (InterlockedCompareExchange(&item->state, 0, 0) == TOAST_REMOVED) toast_dispose(item);

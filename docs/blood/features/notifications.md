@@ -35,7 +35,6 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 
 ## Left
 
-- [ ] (M) Click a Windows toast to open the exact chat and check replacement. One background completion appeared in Windows history and opening the chat cleared just that entry. (waits for client-windows)
 - [ ] (S) Send a test alert on Windows, see success or permission trouble and stay in the same view when clicking the test. (waits for client-windows)
 - [ ] (M) Listen to both Mac alerts after relaunch. The Mac used for the file checks had no audio output device. (waits for client-mac-2)
 - [ ] (S) Listen to each imported sound on Windows with an audio output. (waits for client-windows)
@@ -44,6 +43,8 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 ## Verified on Windows
 
 Settings imported WAV, MP3, M4A, AIFF and CAF and invoked each preview. All five non-silent files survived relaunch. Settings rejected a six-second WAV.
+
+With the window minimized on New Chat, a finish gave one banner with the name of the chat. Clicking it restored the window on that chat. Reading the chat on another client took the entry out of the notification center.
 
 ## Linux verification
 

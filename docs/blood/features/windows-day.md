@@ -23,11 +23,15 @@ The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Disp
 - [x] The tab of a terminal says PowerShell or Command Prompt instead of the path of the program, also for a terminal that another computer opened.
 - [x] In New Chat, Alt+1 to Alt+3 open the machine, the project and the location. Bots and Code moved to Alt+Shift+1 and Alt+Shift+2. Ctrl+Tab leaves an editor instead of typing a tab.
 - [x] The taskbar, the notifications, the launcher and setup show the Codevisor icon, and Windows calls the program Codevisor.
+- [x] Clicking the banner of a finished chat restored the minimized window and opened that chat. Windows delivers the click to the multithreaded apartment, which used to end before.
+- [x] Notification area mode: the icon stays when the window closes, a click opens the window again, and its menu has Open, Settings and Quit. Quit asks first, also without a window. The menu key opens the menu of a row.
+- [x] Asked to end as at a sign-out, with a message half written, the app ended by itself after about 0.1 s and had the message after the next start.
 
 ## Left
 
 - [ ] Compare Notifications again after the settings changes. In both themes the Windows sample shows an extra permission warning, different section names and a different sidebar order. The custom list starts below the fold.
-- [ ] Click a completion banner and check its destination. The VM exposes notification history but its notification center was inaccessible to the desktop driver. Listen to the previews and test alert on hardware with an audio device.
+- [ ] Listen to the previews and the test alert on hardware with an audio device.
+- [ ] Really sign out with the app open. The trial used the Restart Manager, which sends the same messages.
 - [ ] Work in several windows and check focus, close and reopen.
 - [ ] Check 150% on a larger display and move the window between screens of different scales. The single 1280 × 800 display offered only 100% and 125% in Windows Settings.
 - [ ] On hardware, resume from sleep and continue the chat. On the VM, `powercfg /a` reports no standby state and no hibernation.
