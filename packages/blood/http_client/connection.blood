@@ -126,7 +126,7 @@ priv fn Connection.send_payload(mut c: Connection, q: Question, payload: Payload
     let text = "${q.method} ${q.path} HTTP/1.1\r\nHost: ${c.host}\r\n"
     for (name, value) in q.headers { text.push("$name: $value\r\n") }
     if payload is .File(bytes) {
-        if q.method == "PUT" {
+        if q.method == "PUT" || q.method == "POST" {
             text.push("Content-Type: application/octet-stream\r\nContent-Length: ${bytes.len()}\r\n")
         }
         text.push("\r\n")

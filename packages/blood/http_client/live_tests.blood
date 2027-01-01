@@ -126,3 +126,16 @@ priv fn ask_silent(listener: std.os.Fd) -> str needs { std.sys.Net, std.sys.Poll
         assert said == "HttpFailure.TimedOut"
     }
 }
+
+@tag("live") test "a file POST declares its byte length even when empty" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (said, asked) = with_server(["HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n"]) { url =>
+            let c = Connection.open(url, 5000) ?? return "no connection"
+            defer c.close()
+            let (status, _) = c.file(Question { method: "POST", path: "/files" }, [], 5000) ?? return "failed"
+            "$status"
+        }?
+        assert said == "201"
+        assert asked[0].ends_with("Content-Type: application/octet-stream\r\nContent-Length: 0\r\n\r\n")
+    }
+}
