@@ -273,7 +273,8 @@ priv fn App.run_turn(
     // A regular Mac window always passes the panel focus check, even behind another app. The app is as active with its
     // settings in front.
     let active = if std.os.target_os() == MAC_OS { a.activation is .Active(_) } else { sh.panel_has_key_focus() }
-    let news = a.take_news(sh.host_handle(), active)
+    let now_ms = worker.now_ms()
+    let news = a.take_news(sh.host_handle(), active, now_ms)
     let sent = news.any({ m => m.starts_terminal_request() })
     for m in move news {
         if m is .Launch(.Health(_, .Ok(health))) {
@@ -305,6 +306,8 @@ priv fn App.run_turn(
     if a.window.tools.pictures.is_on && !a.next_picture(sh, mut w) { a.window.tools.end_run(sh.host_handle()) }
     let busy = a.window.advance_movie(mut a.output, mut sh, mut w)
     let (keep, wait) = a.run_tools(id, sh, mut w, t)
+    let poll = a.window.inspector_wait(now_ms)
+    if poll > 0 && (wait == 0 || poll < wait) { wait = poll }
     if devices > 0 && (wait == 0 || devices < wait) { wait = devices }
     (keep, if (busy || !(a.transition is .Idle)) && (wait == 0 || wait > 8) { 8 } else { wait })
 }

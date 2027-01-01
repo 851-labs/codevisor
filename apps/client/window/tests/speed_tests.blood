@@ -20,3 +20,22 @@ test "a frame costs the same with ten times as many workspaces" {
     // What isn't on screen isn't declared.
     assert many.scene.node_count() <= few.scene.node_count() + 8
 }
+
+test "the five second inspector refresh leaves an idle chat alone" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        open_workspace(mut d, "Add skin tones to the picker")
+        for _ in 0..10 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.page.state.inspector.tab() == "info" && !(d.page.state.panes.placement(.Inspector) is .Hidden)
+        rest(mut d)
+        assert !d.scene.wants_frame_now()
+        assert d.page.state.inspector_wait(1500) == 3500
+        d.advance_ms(3700)
+        for _ in 0..3 {
+            let news = d.page.state.take_news(5200)
+            assert !news.any({ m => m is .Inspector(_) })
+            for m in move news { d.send_msg(m) }
+        }
+        assert !d.scene.wants_frame_now()
+    }
+}

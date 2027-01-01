@@ -29,7 +29,7 @@ pub enum Msg {
     Work(Intent)
     Tabs(kit.ScrollingTabsMsg), Fold(Card)
     Started(Query, core.RequestId), Answer(client.inspections.Event), Retry(Retry), Resample(core.RequestId)
-    CheckDetails(core.RequestId), CheckMirrors(core.RequestId)
+    CheckDetails(core.RequestId)
     Show(Section), Files(client.files.Msg)
 }
 pub enum Out {
@@ -96,7 +96,6 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .Retry(part) => s.readings.retry(part)
         .CheckDetails(id) => s.readings.check_details(id)
-        .CheckMirrors(id) => if s.readings.activity.mirrors.completed(id) { s.readings.activity.mirrors.refresh() }
         .SlowHarness(id) => s.focus.show_progress(id)
         .Wall(clock) => s.readings.clock.start(move clock, mut cmds)
         .CheckClock(at) => if s.readings.clock is .Waiting(_, _, due) && due == at {
@@ -123,12 +122,6 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.publish_harness()
             if s.readings.size.completed(id) {
                 cmds.after(std.time.millis(60000), .CheckDetails(id))
-            }
-            if s.readings.activity.mirrors.completed(id) {
-                cmds.after(std.time.millis(5000), .CheckMirrors(id))
-            }
-            if s.readings.activity.remote.completed(id) {
-                cmds.after(std.time.millis(5000), .Work(.PollRemote(id)))
             }
             if s.readings.limits.completed(id) {
                 s.readings.schedule_clock(mut cmds)

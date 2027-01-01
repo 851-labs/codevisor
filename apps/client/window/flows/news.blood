@@ -35,7 +35,7 @@ pub fn Msg.has_echo(m: Msg) -> bool {
     m is .Page(_, .Content { msg: .Shell(.Event(.Answer(_, .Ok(.Output { .. })))), .. })
 }
 /// All that is new since the last turn. Each service has a line here, and none of them waits.
-pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
+pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News } {
     let out: Vec<Msg> = []
     s.launch.poll()
     s.phone_news(mut out)
@@ -162,7 +162,9 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     for e in move client.workspaces.Documents.take_events() { events.push(.Document(move e)) }
     for e in move client.workspaces.Review.take_events() { events.push(.Review(move e)) }
     for e in move client.workspaces.Terminals.take_events() { events.push(.Terminal(move e)) }
-    for e in move client.inspections.Inspections.take_events() { out.push(.Inspector(.Answer(move e))) }
+    for e in move client.inspections.Inspections.take_events() {
+        if !s.inspector.unchanged_activity(e) { out.push(.Inspector(.Answer(move e))) }
+    }
     for e in move client.workspaces.Files.take_events() {
         if s.commands.palette.accepts(e.id()) { out.push(.Palette(.Files(move e))) }
         else if s.inspector.awaits_files(e) { out.push(.Inspector(client.inspector.Msg.event(move e))) }
@@ -217,6 +219,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
                 out.push(.Inspector(.Desktop(.Changed)))
             }
             for m in move s.inspector.thumbnails(space) { out.push(.Inspector(move m)) }
+            s.inspector.poll_activity(space, now_ms)
             for m in move s.inspector.measure(space) { out.push(.Inspector(move m)) }
         }
         if shows {
@@ -393,3 +396,5 @@ fn State.ready_fork(mut s: State) -> Option<Msg> {
     }
     .None
 }
+
+pub fn State.inspector_wait(s: State, now_ms: u64) -> u64 { s.inspector.activity_wait(now_ms) }
