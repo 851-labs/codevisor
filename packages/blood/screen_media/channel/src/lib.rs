@@ -79,6 +79,7 @@ struct Session {
     media: Arc<MediaSession>,
     inbox: mpsc::Receiver<Vec<u8>>,
     readers: tokio::task::JoinSet<()>,
+    audio: audio::Player,
 }
 
 impl Drop for Session {
@@ -118,11 +119,17 @@ async fn connect(endpoint: &NetEndpoint, host: &str, grant: &Value) -> Result<Se
         MediaConfig::default(),
     ));
     let (tx, inbox) = mpsc::channel(16);
+    let audio = audio::Player::new(tx.clone())?;
     let mut readers = tokio::task::JoinSet::new();
     for (index, stream) in streams.iter().cloned().enumerate() {
         let tx = tx.clone();
+        let sound = audio.clone();
         readers.spawn(async move {
             while let Ok(Some(message)) = stream.recv().await {
+                if index == 6 {
+                    sound.receive(&message.payload);
+                    continue;
+                }
                 if index == 7 && message.payload.len() > 4096 {
                     continue;
                 }
@@ -138,6 +145,7 @@ async fn connect(endpoint: &NetEndpoint, host: &str, grant: &Value) -> Result<Se
         });
     }
     let receiver = media.clone();
+    let sound = audio.clone();
     readers.spawn(async move {
         while let Some(event) = receiver.next_event().await {
             let packet = match event {
@@ -156,6 +164,13 @@ async fn connect(endpoint: &NetEndpoint, host: &str, grant: &Value) -> Result<Se
                     data
                 }
                 Event::FrameSkipped { stream, .. } => vec![10, stream],
+                Event::Datagram {
+                    kind: DatagramKind::Audio,
+                    payload,
+                } => {
+                    sound.receive(&payload);
+                    continue;
+                }
                 Event::Datagram { kind, payload } => {
                     let mut data = vec![match kind {
                         DatagramKind::Audio => 7,
@@ -178,6 +193,7 @@ async fn connect(endpoint: &NetEndpoint, host: &str, grant: &Value) -> Result<Se
         media,
         inbox,
         readers,
+        audio,
     };
     session
         .send(6, br#"{"version":1,"message":{"subscribe":{}}}"#)
@@ -241,4 +257,5 @@ mod tests {
     }
 }
 
+mod audio;
 mod bridge;

@@ -45,6 +45,7 @@ fn Stream.simulator(s: Stream, data: Vec<u8>) -> bool needs { screen_media.chann
 }
 fn Stream.sound(s: Stream, volume: u8) needs { screen_media.channel.Native } {
     if s is .Connected { media, .. } {
+        let _ = screen_media.channel.call(media.handle, 7, [std.num.min(volume, 100u8)])
         let _ = screen_media.channel.call(media.handle, 17, [1, if volume == 0 { 1 } else { 0 }])
     }
 }
@@ -85,6 +86,7 @@ fn Media.next(mut m: Media, owner: Owner) -> Option<StreamEvent> needs {
         0 => return .Some(.Desktop(.Connection(.Failed(.NetworkBlocked))))
         8 => if packet.len() > 1 && packet.len() <= 4097 { return .Some(.Simulator(packet[1..].to_vec())) }
         9 | 10 => m.frame(packet)
+        11 => return .Some(.Desktop(.Notice("Sound is unavailable on this device.")))
         _ => {}
     }
     if m.events.is_empty() { return .None }

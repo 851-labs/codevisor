@@ -72,6 +72,10 @@ impl Bridge {
                         session.media.request_refresh(bytes[0], true);
                         Ok(vec![])
                     }
+                    7 if bytes.len() == 1 => {
+                        session.audio.volume(bytes[0]);
+                        Ok(vec![])
+                    }
                     11..=18 => {
                         self.rt.block_on(async {
                             timeout(
