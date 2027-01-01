@@ -38,8 +38,15 @@ async function buildPrograms(options) {
     copyWindowsRuntime(join(output, "bin"))
   }
   if (process.platform === "win32" && programs.includes("codevisor-server")) {
-    const { buildBrowserHost, buildDesktop } =
+    const { buildBrowserHost, buildDesktop, compile } =
       await import("../../scripts/windows-helper-compiler.mjs")
+    compile(
+      "processes",
+      "",
+      "codevisor-processes.exe",
+      ["System.Management", "System.Web.Extensions"],
+      join(output, "bin")
+    )
     buildDesktop(join(output, "bin"))
     buildBrowserHost(join(output, "bin"))
   }

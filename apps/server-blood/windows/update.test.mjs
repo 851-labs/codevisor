@@ -160,6 +160,23 @@ test(
       const health = await ownedServer()
       assert.equal(health.bootId, "handoff")
       assert.equal(health.version, "0.2.0")
+      const task = await fetch(url + "/v1/exec", {
+        method: "POST",
+        headers: { connection: "close", "content-type": "application/json" },
+        body: JSON.stringify({
+          command:
+            "Write-Output 'Windows ✓'; Write-Output (Get-Location).Path; [Console]::Error.WriteLine('diagnostic'); exit 3",
+          cwd: home
+        }),
+        signal: AbortSignal.timeout(10000)
+      })
+      assert.equal(task.status, 200)
+      const result = await task.json()
+      assert.equal(result.exitCode, 3)
+      assert.equal(result.timedOut, false)
+      assert.ok(result.output.includes(home))
+      assert.ok(result.output.includes("Windows ✓"))
+      assert.ok(result.output.includes("diagnostic"))
       for (const dir of ["bin", "libexec"]) {
         const runtime = "vcruntime140.dll"
         assert.deepEqual(readFileSync(join(root, dir, runtime)), readFileSync(join(bin, runtime)))

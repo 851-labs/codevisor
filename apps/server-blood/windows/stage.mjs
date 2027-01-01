@@ -34,9 +34,12 @@ export function stageWindowsBlood(root, bin, development = false) {
     ["vcruntime140.dll", "libexec/vcruntime140.dll"],
     ["codevisor-server" + suffix, "bin/codevisor-server.exe"],
     ["codevisor-runner" + suffix, "libexec/codevisor-runner.exe"],
-    ...["codevisor-sandbox.exe", "codevisor-desktop.exe", "codevisor-browser-host.exe"].map(
-      (name) => [name, join("bin", name)]
-    )
+    ...[
+      "codevisor-sandbox.exe",
+      "codevisor-processes.exe",
+      "codevisor-desktop.exe",
+      "codevisor-browser-host.exe"
+    ].map((name) => [name, join("bin", name)])
   ]
   for (const [source] of programs) {
     if (!existsSync(join(bin, source))) throw new Error("Missing " + source)

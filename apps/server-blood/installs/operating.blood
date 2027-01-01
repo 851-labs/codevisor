@@ -115,8 +115,7 @@ priv fn seen_version(app: server.app.App, harness: str) -> Option<str> needs { s
 priv fn run_command(app: server.app.App, operation: Operation, terminal: str, mut tail: str) -> Option<std.sys.Exit> needs { server.app.AppHost } {
     let env = app.environments.of_shell()
     env.set_all(server.environment.Environment.of(operation.env.clone()))
-    let command = std.sys.command(env.filled("SHELL") ?? "/bin/sh")
-    command.args = ["-lc", operation.command.clone()]
+    let command = server.environment.shell_command(env, operation.command)
     command.env = .Some(env.entries())
     let streams = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true }
     let child = match try std.sys.spawn_io(command, streams) {

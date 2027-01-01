@@ -77,3 +77,10 @@ priv fn add_new(mut folders: Vec<str>, more: Vec<str>) {
         if !folders.contains(folder) { folders.push(folder.clone()) }
     }
 }
+
+pub fn shell_command(env: Environment, source: str) -> std.sys.Command needs { std.sys.Process } {
+    if std.os.target() == .Windows { return windows_command(env, source) }
+    let command = std.sys.command(env.filled("SHELL") ?? "/bin/sh")
+    command.args = ["-lc", source.clone()]
+    command
+}
