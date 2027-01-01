@@ -2,7 +2,7 @@ namespace client.samples
 
 priv enum DocumentsQuestion {
     Read(core.RequestId, str), Same(core.RequestId)
-    Written(core.RequestId, str, str)
+    Written(core.RequestId, str, client.workspaces.Destination)
 }
 priv struct DocumentsQueue { serial: u64 = 0, pending: Vec<DocumentsQuestion> = [] }
 pub layer Documents: client.workspaces.Documents {
@@ -18,11 +18,11 @@ pub layer Documents: client.workspaces.Documents {
         }
     }
     fn write(machine: client.workspaces.MachineId, root: Option<str>,
-        path: str, version: str, content: str) -> core.RequestId {
+        path: str, destination: client.workspaces.Destination, content: str) -> core.RequestId {
         queue.with { mut q =>
             q.serial += 1
             let request = core.RequestId.new(q.serial)
-            q.pending.push(.Written(request, path.clone(), version.clone()))
+            q.pending.push(.Written(request, path.clone(), destination.clone()))
             request
         }
     }
@@ -56,8 +56,8 @@ priv fn sample_read(path: str) -> client.workspaces.Read {
     let language = if path == "README.md" { "markdown" } else if path == "package.json" { "json" } else { "typescript" }
     .Open(client.workspaces.Document { content, version: "original", language })
 }
-priv fn sample_write(path: str, version: str) -> client.workspaces.Write {
-    if path == "src/search.ts" && version == "original" {
+priv fn sample_write(path: str, destination: client.workspaces.Destination) -> client.workspaces.Write {
+    if path == "src/search.ts" && destination is .Existing(v) && v == "original" {
         return .Conflict(client.workspaces.Document {
             content: "export const limit = 50\n", version: "changed", language: "typescript"
         })

@@ -91,7 +91,7 @@ test "go to line replaces find and returns to the editor at the requested line" 
     assert s.colors.nearby_symbol(s.buffer, 1) == .Some("tones")
 }
 
-test "fast reads stay quiet and an interrupted save keeps the draft until explicit retry" {
+test "fast reads stay quiet and an interrupted save checks disk before retrying" {
     let s = State.new("draft")
     let c = ui.Cmds.new<Msg>()
     let read = core.RequestId.new(3)
@@ -107,7 +107,11 @@ test "fast reads stay quiet and an interrupted save keeps the draft until explic
     s.on(.Event(.Written(write, .Err(.Interrupted { reason: "Disconnected" }))), mut c)
     s.on(.Insert(" me"), mut c)
     s.on(.AutoSave(s.epoch), mut c)
-    assert s.sync is .Failed(_) && s.buffer.to_str() == "keep me"
+    assert s.sync is .Offline && s.buffer.to_str() == "keep me"
+    s.recover(.Reconnected)
+    assert s.sync is .CheckDisk(.Resume)
+    s.on(.Started(read), mut c)
+    s.on(.Event(.Read(read, .Ok(.Open(document(""))))), mut c)
     s.on(.Save, mut c)
     assert s.sync is .Saving(_)
 }
@@ -245,4 +249,54 @@ test "a queued save captures typing before dispatch and reload offers a choice o
     assert s.sync is .Conflict(_) && s.buffer.to_str() == "ABCbase"
     s.on(.Adopt, mut c)
     assert !s.has_edits() && s.buffer.to_str() == "different"
+}
+
+test "a missing path waits through replacement and a restore loses no text to a competing create" {
+    let s = State.new("file")
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(1)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Read(id, .Ok(.Open(document("old"))))), mut c)
+    s.on(.Poll(s.epoch), mut c)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Read(id, .Ok(.Missing))), mut c)
+    assert s.sync is .Vanished && s.buffer.to_str() == "old"
+    s.on(.Restore, mut c)
+    assert s.sync is .Vanished
+    s.on(.ConfirmRemoval, mut c)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Read(id, .Ok(.Open(document("old"))))), mut c)
+    assert s.sync is .Current
+    s.on(.Poll(s.epoch), mut c)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Read(id, .Ok(.Missing))), mut c)
+    s.on(.Insert("my "), mut c)
+    s.on(.ConfirmRemoval, mut c)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Read(id, .Ok(.Missing))), mut c)
+    assert s.sync is .Removed
+    s.on(.Restore, mut c)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Written(id, .Ok(.Changed))), mut c)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Read(id, .Ok(.Open(document("another"))))), mut c)
+    assert s.sync is .Conflict(_) && s.buffer.to_str() == "my old"
+}
+
+test "a lost save acknowledgement leaves a matching disk version clean without a second write" {
+    let s = State.new("file")
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(1)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Read(id, .Ok(.Open(document(""))))), mut c)
+    s.on(.Insert("sent"), mut c)
+    s.on(.Save, mut c)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Written(id, .Err(.Interrupted { reason: "Disconnected" }))), mut c)
+    s.on(.Poll(s.epoch), mut c)
+    s.on(.Started(id), mut c)
+    let disk = document("sent")
+    disk.version = "next"
+    s.on(.Event(.Read(id, .Ok(.Open(move disk)))), mut c)
+    assert s.sync is .Current && s.version == "next" && !s.has_edits()
 }

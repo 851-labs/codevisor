@@ -36,6 +36,7 @@ fn State.menu(s: State, mut cmds: ui.Cmds<Msg>) {
         if !(s.sync is .ReadOnly) { menu.item("Show Replace", .ShowReplace) }
         menu.item("Go to Line…", .Jump)
         menu.line()
+        if s.sync is .Removed { menu.item("Restore File", .Restore) }
         if s.sync is .Current | .Draft | .Failed(_) | .Offline | .ReadOnly
             | .CheckDisk(.Follow) | .Checking(.Follow, _) {
             menu.item("Reload from Machine", .Reload)

@@ -12,6 +12,7 @@ priv fn State.status(s: State) -> str {
         .CheckDisk(_) | .Checking(_, .Quiet(_)) => ""
         .Checking(_, .Visible(_)) => "Comparing with disk…"
         .Writing(_, .Visible(_)) => "Saving…"
+        .Removed => "File removed", .Vanished | .Restoring => ""
         .Current | .Draft | .Saving(_) => "", .Offline => "Offline · local draft"
         .Failed(reason) => reason.clone(), .Conflict(_) => "Changed on disk", .Inspecting(_, _) => "On the machine"
     }
@@ -31,7 +32,8 @@ pub fn State.draw(
                 kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry)
                 kit.empty_state(mut v, "error", kit.EmptyState { title: reason.clone() }, p, .None, .None)
             }
-            .Current | .Draft | .Saving(_) | .Writing(_, _) | .Failed(_) | .Offline | .Conflict(_)
+            .Removed | .Vanished | .Restoring | .Current | .Draft | .Saving(_) | .Writing(_, _) | .Failed(_)
+            | .Offline | .Conflict(_)
             | .ReadOnly | .Inspecting(_, _) | .CheckDisk(_) | .Checking(_, _) => {
                 s.draw_document(size, placement, p, mut v)
             }
@@ -61,6 +63,9 @@ priv fn State.draw_document(
                 let field = kit.TextField { w: 90.0 }
                 kit.text_field(mut v, "line", "Line number", n, field, p, { move t => .Number(move t) })
                 kit.button(mut v, "go", "Go", button, p, .Go)
+            } else if s.sync is .Removed {
+                v.text("state", s.status(), v.style(look))
+                kit.button(mut v, "restore", "Restore File", button, p, .Restore)
             } else if s.sync is .Conflict(doc) | .Inspecting(doc, _) {
                 if size.w > 520.0 || size.w < 450.0 { v.text("state", s.status(), v.style(look)) }
                 if size.w < 450.0 {
