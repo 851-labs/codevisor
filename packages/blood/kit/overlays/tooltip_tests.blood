@@ -20,8 +20,11 @@ impl ui.App<Msg> for Page {
 test "a tip is under the pointer wherever its page begins" {
     let d = kit.testing.TestWindow.open(600.0, 400.0, Page {})
     d.send_input(.Move { x: 210.0, y: 40.0 })
-    d.advance_ms(2000)
+    d.draw_frames(1)
+    assert d.page.tips.pending_text() == "New"
+    d.advance_ms(1500)
     let tip = ui.key("page").child("at").child("tips").child("place").child("tip")
     let .Some(at) = d.scene.rect_of(tip) else { assert d.page.tips.visible_text() == "New" && false; return }
     assert (at.x, at.y) == (210.0, 58.0)
+    assert !d.scene.wants_frame_now()
 }

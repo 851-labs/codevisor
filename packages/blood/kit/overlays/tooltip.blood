@@ -138,7 +138,8 @@ fn tooltip_frame(x: f32, y: f32, size: ui.Size, window: ui.Size) -> ui.Rect {
 /// Draws the tooltip that is due. Where the pointer is counts from the window, and the layer can begin elsewhere.
 pub fn tooltip_layer<Msg>(mut v: ui.View<Msg>, s: TooltipState, p: Palette, send: (move TooltipMsg) -> Msg) {
     let layer = v.scope_id().child("tips")
-    let place: Option<ui.Place> = if s.is_due && !s.is_hidden { v.place_of(layer) } else { .None }
+    // Measure during the hover delay so the first visible frame already has its origin.
+    let place: Option<ui.Place> = if !s.hovered_id.is_none() && !s.is_hidden { v.place_of(layer) } else { .None }
     let holder = v.open_stack(
         "tips", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }
     )
@@ -150,7 +151,7 @@ pub fn tooltip_layer<Msg>(mut v: ui.View<Msg>, s: TooltipState, p: Palette, send
     v.end(move holder)
     if s.is_due && s.pointer is .None {
         let (x, y) = v.pointer_now()
-        v.tell(send(.Place { x, y }))
+        v.tell_first(send(.Place { x, y }))
     }
     let id = s.hovered_id
     if id.is_none() { return }
