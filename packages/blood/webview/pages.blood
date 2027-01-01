@@ -1,0 +1,89 @@
+namespace webview
+
+/// A surface slot stays with the page, even when its pane moves. Never reuse a closed page's id.
+@derive(Copy, Eq, Show) pub struct Page { pub slot: u32 }
+@derive(Eq, Show) pub enum Navigation { Visit(str), Back, Forward, Reload, IgnoreCache, Stop }
+@derive(Copy, Eq, Show) pub enum History { Neither, Back, Forward, Both }
+
+@derive(std.Json) pub struct Icon { pub w: u64, pub h: u64, pub rgba: str }
+
+pub struct Event { pub page: Page, pub generation: u64, pub change: Change }
+pub enum Change {
+    Started(str), Address(str), Title(str), Icon(Icon), History(History)
+    Changed, Painted, CaptureFailed, Finished, Failed(i32), Closed
+}
+
+@derive(Copy) pub struct Picture { pub image: ui.ImageId, pub size: ui.Size, pub background: ui.Color }
+pub service Pages {
+    fn start() -> bool
+    fn stop()
+    fn open(host: u64, page: Page, address: str, proxy: str) -> bool
+    fn navigate(page: Page, action: Navigation)
+    fn capture(page: Page)
+    fn picture(host: u64, page: Page, old: ui.ImageId) -> Option<Picture>
+    fn icon(host: u64, icon: Icon, old: ui.ImageId) -> ui.ImageId
+    fn release(host: u64, image: ui.ImageId)
+    fn focus(page: Page)
+    fn close(host: u64, page: Page)
+    fn take(page: Page, generation: u64, address: str) -> Vec<Event>
+}
+
+enum Runtime { Cold, Running, Unavailable, Stopped }
+pub struct Window {
+    priv runtime: Runtime = .Cold
+    priv serial: u32 = 1024
+    priv current: Vec<Page> = []
+    priv icons: Vec<(Page, ui.ImageId)> = []
+    priv pictures: Vec<(Page, ui.ImageId)> = []
+    priv previous: Vec<Page> = []
+    priv host: u64 = 0
+}
+pub fn Window.new() -> Window { Window {} }
+pub fn Window.begin(mut w: Window, host: u64) {
+    w.host = host
+    w.previous = std.mem.take(mut w.current)
+}
+pub fn Window.open(mut w: Window, address: str, proxy: str = "") -> Option<Page> needs { Pages } {
+    if w.runtime is .Cold { w.runtime = if Pages.start() { .Running } else { .Unavailable } }
+    if !(w.runtime is .Running) { return .None }
+    w.serial += 1
+    let page = Page { slot: w.serial }
+    if !Pages.open(w.host, page, address, proxy) { return .None }
+    .Some(page)
+}
+pub fn Window.keep(mut w: Window, page: Page) { w.current.push(page) }
+pub fn Window.picture(mut w: Window, page: Page) -> Option<Picture> needs { Pages } {
+    let index = w.pictures.find_index({ p => p.0 == page })
+    let old = if index is .Some(i) { w.pictures[i].1 } else { ui.ImageId.none() }
+    let picture = Pages.picture(w.host, page, old) ?? return .None
+    if index is .Some(i) { w.pictures[i].1 = picture.image }
+    else { w.pictures.push((page, picture.image)) }
+    .Some(picture)
+}
+
+pub fn Window.icon(mut w: Window, page: Page, icon: Icon) -> ui.ImageId needs { Pages } {
+    let index = w.icons.find_index({ p => p.0 == page })
+    let old = if index is .Some(i) { w.icons[i].1 } else { ui.ImageId.none() }
+    let image = Pages.icon(w.host, icon, old)
+    if image.is_none() { return image }
+    if index is .Some(i) { w.icons[i].1 = image }
+    else { w.icons.push((page, image)) }
+    image
+}
+
+pub fn Window.finish(mut w: Window) needs { Pages } {
+    for pair in w.icons { if !w.current.contains(pair.0) { Pages.release(w.host, pair.1) } }
+    w.icons.retain { pair => w.current.contains(pair.0) }
+    for pair in w.pictures { if !w.current.contains(pair.0) { Pages.release(w.host, pair.1) } }
+    w.pictures.retain { pair => w.current.contains(pair.0) }
+    for page in w.previous { if !w.current.contains(page) { Pages.close(w.host, page) } }
+}
+pub fn Window.stop(mut w: Window) needs { Pages } {
+    if w.runtime is .Running {
+        for pair in w.icons { Pages.release(w.host, pair.1) }
+        for pair in w.pictures { Pages.release(w.host, pair.1) }
+        for page in w.current { Pages.close(w.host, page) }
+        Pages.stop()
+    }
+    w.runtime = .Stopped
+}

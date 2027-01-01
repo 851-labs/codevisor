@@ -16,12 +16,6 @@ for helper in "$app/Contents/Frameworks/"*.app; do
         --entitlements apps/macos/ChromiumHelper/entitlements.plist "$helper"
 done
 sdk="apps/macos/Frameworks/Chromium/$arch"
-source=apps/macos/Codevisor/Chromium
-host=apps/client/web_host/mac
-mkdir -p "$app/Contents/MacOS"
-xcrun clang++ -dynamiclib -std=c++20 -mmacosx-version-min=14 -Os -fobjc-arc -isystem "$sdk/sdk" -I "$source" \
- "$host/runtime.mm" "$host/page.mm" "$source/ChromiumBridge.mm" "$source/ChromiumRuntime.mm" \
- "$source/ChromiumMallocZone.mm" "$source/ChromiumFavicon.mm" \
- -Wl,-needed_library,"$sdk/CodevisorBrowserStorage.dylib" -Wl,-rpath,@executable_path/../Frameworks \
- "$sdk/libcef_dll_wrapper.a" -framework AppKit -framework Security -framework ImageIO -framework QuartzCore \
- -framework CoreVideo -framework CoreGraphics -o "$app/Contents/MacOS/libCodevisorPages.dylib"
+xcrun clang -std=c23 -fobjc-arc -Os -DWEB_ENGINE -dynamiclib -mmacosx-version-min=14 \
+    -isystem "$sdk/sdk" packages/blood/webview/mac/page.m -framework ImageIO -framework CoreGraphics \
+    -framework AppKit -o "$app/Contents/Frameworks/WebPage.dylib"

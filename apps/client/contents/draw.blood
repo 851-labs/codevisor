@@ -10,8 +10,8 @@ pub fn State.draw(
     layout: PaneLayout = PaneLayout {}
 ) {
     match s {
-        .Web(part) => v.scope("web", { (move m: client.browser.Msg) -> Msg => .Web(move m) }) { mut v =>
-            part.draw(size, p, mut v, layout.placement, layout.selected)
+        .Browser(part) => v.scope("browser", { (move m: client.browser.Msg) -> Msg => .Browser(move m) }) { mut v =>
+            part.draw(size, p, mut v, layout.placement is .Pane, layout.selected || layout.header == 0.0)
         }
         .Simulator(part) => v.scope("simulator", { (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut v =>
             part.draw_pane(size, p, mut v)
@@ -76,9 +76,9 @@ pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
 }
 
 pub fn State.pane_controls(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    if s is .Web(part) {
-        v.scope("web", { (move m: client.browser.Msg) -> Msg => .Web(move m) }) { mut v =>
-            part.controls(size, p, mut v)
+    if s is .Browser(part) {
+        v.scope("browser", { (move m: client.browser.Msg) -> Msg => .Browser(move m) }) { mut v =>
+            part.toolbar(size.w, p, mut v)
         }
     }
     if s is .Editor(editor) {

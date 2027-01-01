@@ -46,7 +46,7 @@ if (mac) {
     stdio: "inherit",
     env: { ...process.env, EXPANDED_CODE_SIGN_IDENTITY: values.sign ? process.env.APPLE_CODESIGN_IDENTITY.trim() : "-" }
   })
-  signMacBundle(execFileSync, signing, app, [library, host, join(bin, "libCodevisorPages.dylib")])
+  signMacBundle(execFileSync, signing, app, [library, host, join(app, "Contents/Frameworks/WebPage.dylib")])
   execFileSync("ditto", ["-c", "-k", "--keepParent", app, join(output, `Codevisor-${version}-mac.zip`)])
 } else {
   copyFileSync("build/client.exe", join(bin, "Codevisor.exe"))

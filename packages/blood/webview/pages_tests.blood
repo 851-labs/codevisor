@@ -1,0 +1,56 @@
+namespace webview
+
+priv struct Calls { starts: u64 = 0, stops: u64 = 0, opened: Vec<Page> = [], closed: Vec<Page> = [] }
+priv service Recorder { fn read() -> Calls }
+priv layer Mock: Pages, Recorder {
+    let calls: std.sync.Mutex<Calls> = std.sync.Mutex.new(Calls {})
+    fn read() -> Calls { calls.with { mut s => s.clone() } }
+    fn start() -> bool { calls.with { mut s => s.starts += 1 }; true }
+    fn stop() { calls.with { mut s => s.stops += 1 } }
+    fn open(host: u64, page: Page, address: str, proxy: str) -> bool {
+        calls.with { mut s => s.opened.push(page) }
+        true
+    }
+    fn close(host: u64, page: Page) { calls.with { mut s => s.closed.push(page) } }
+    fn focus(page: Page) {}
+    fn navigate(page: Page, action: Navigation) {}
+    fn capture(page: Page) {}
+    fn icon(host: u64, icon: Icon, old: ui.ImageId) -> ui.ImageId { old }
+    fn release(host: u64, image: ui.ImageId) {}
+    fn picture(host: u64, page: Page, old: ui.ImageId) -> Option<Picture> { .None }
+    fn take(page: Page, generation: u64, address: str) -> Vec<Event> { [] }
+}
+
+test "a window starts once, keeps moved pages and closes only removed pages" {
+    provide { Mock } {
+        let w = Window.new()
+        w.begin(1)
+        w.finish()
+        assert Recorder.read().starts == 0
+        w.begin(1)
+        let first = w.open("https://example.org/") ?? return assert false
+        let second = w.open("https://example.org/") ?? return assert false
+        w.keep(first)
+        w.keep(second)
+        w.finish()
+        w.begin(1)
+        w.keep(second)
+        w.keep(first)
+        w.finish()
+        assert Recorder.read().closed.is_empty()
+        w.begin(1)
+        w.keep(first)
+        w.finish()
+        assert Recorder.read().closed == [second]
+        w.begin(1)
+        let third = w.open("https://example.org/") ?? return assert false
+        w.keep(third)
+        w.finish()
+        assert third != second && Recorder.read().opened == [first, second, third]
+        assert Recorder.read().closed == [second, first]
+        w.stop()
+        w.stop()
+        assert Recorder.read().starts == 1 && Recorder.read().stops == 1
+        assert w.open("https://example.org/").is_none()
+    }
+}

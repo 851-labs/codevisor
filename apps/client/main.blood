@@ -22,10 +22,11 @@ pub fn main() -> u8 {
     // The layers of the platform are chosen here and nowhere else.
     provide {
         errors.live.Symbols, errors.live.Native, errors.live.Live
+        webview.Platform
         installed.Native, installed.ThisComputer
         sqlite.Native, profile.Defaults, cloud.vault.Native, https.Native, https.Live
-        playback.Native, control.native.Native, ui.MacUnsafeHost, ui.MacPanelHost, ui.MacViewHost
-        web_host.Native, mac_host.Native, voice.device.Native, screen_media.channel.Native, screen_media.decode.Native
+        playback.Native, control.native.Native, ui.MacUnsafeHost, ui.MacPanelHost
+        mac_host.Native, voice.device.Native, screen_media.channel.Native, screen_media.decode.Native
         std.sys.Host, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket
         dev_tools.film.Encoder, std.os.Libc
     } {
@@ -37,19 +38,14 @@ pub fn main() -> u8 {
             if !one.claim() { return 0 }
             args = ["--server-data", one.data(), "--cache", one.cache()]
         }
+        webview.Native.prepare()
         let mode = cloud_mode(args, app is .Some(_))
-        let installed_app = app.is_some()
         let own = installed.Launch.begin(move app) ?? return 1
         defer installed.Launch.close(move own)
         let this_app = own.app()
         let a = App.from_args(args) catch { ArgumentError { reason } =>
             return dev_tools.start.print_start_error("client", reason)
         }
-        if a.source is .Machines(folders) {
-            let profile = if installed_app { "" } else { folders.profile.clone() }
-            let _ = web_host.call(0, 0, profile)
-        }
-        defer { let _ = web_host.call(12, 0, "") }
         // The viewers of desktops and simulators have a process of their own beside the app.
         if a.source is .Machines(folders) && a.window.controls_workspace()
             && profile.starts_in_menu_bar(folders.profile) { a.window.start_in_menu_bar() }
@@ -94,12 +90,12 @@ pub fn main() -> u8 {
                     std.tasks.PoolTasks, window_wake.Native, window_wake.WindowWake, api.live.HttpTransport
                     cloud.live.Account(account_line), cloud.live.Machines(account_line)
                     network.Native, SystemPath
+                    web_host.Live(workers.web)
                     connection.KnownAddresses, connection.LiveMachines(workers.machines)
                     sidebar_server.Live(workers.filing)
                     launch.live.Live(workers.startup)
                     pane_sync.live.Live(workers.layouts)
                     bot_server.Live(workers.bots)
-                    web_host.Live(workers.web)
                     checkout.LiveReview(workers.review)
                     checkout.LiveDocuments(workers.documents)
                     checkout.LiveFiles(workers.files, workers.transfers)
@@ -212,6 +208,7 @@ pub fn main() -> u8 {
             }
         }
         a.output.close()
+        a.browser.stop()
         r.close()
         if a.window.tools.pictures.is_on { a.window.tools.pictures.finish(picture_names()) } else { 0 }
     }
@@ -225,7 +222,7 @@ struct App {
     report_server: u64 = 0
     activation: Activation = .Active(.Main)
     screen: ScreenSession = .Idle
-    browsers: Vec<WebView> = []
+    browser: webview.Window = webview.Window.new()
     devices: Devices = Devices {}
     output: playback.Output = playback.Output.new()
     transition: Transition = .Idle
@@ -246,10 +243,10 @@ priv fn App.run_turn(
     mut a: App, id: window.WindowId, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
 ) -> (bool, u64)
     needs {
-        playback.Native, control.native.Native, ui.MacUnsafeHost, ui.MacPanelHost, ui.MacViewHost
-        web_host.Native, mac_viewer.MacViewer
+        playback.Native, control.native.Native, ui.MacUnsafeHost, ui.MacPanelHost
+        mac_viewer.MacViewer
         errors.Reports, errors.live.Native, window.News, notifications.Desktop
-        ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
+        webview.Pages, web.Routes, ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
         std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
     if a.window.listens(id) { let _ = a.hear_without_main(sh.host_handle(), mut w) }
@@ -269,7 +266,7 @@ priv fn App.run_turn(
     for m in move first { a.send(id, mut w, move m) }
     for m in move a.window.take_later(id) { a.send(id, mut w, move m) }
     a.window.remember_bots()
-    a.place_pages(mut sh, mut w)
+    if a.window.browser_turn(mut a.browser, sh.host_handle()) { w.invalidate(); a.send(id, mut w, .Start) }
     let devices = a.update_simulator(mut sh, mut w)
     if a.window.screen_window() is .Main { a.update_screen(mut sh, mut w, t) }
     // A regular Mac window always passes the panel focus check, even behind another app. The app is as active with its

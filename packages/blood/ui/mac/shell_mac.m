@@ -3362,6 +3362,8 @@ static NSView *shell_hit_view(const MacShell *s, NSPoint win_pt) {
     return [root hitTest:local_pt];
 }
 
+uint64_t blood_mac_surface_keyboard(uint64_t host);
+
 static bool owns_key(const MacShell *s, NSEvent *e, uint32_t mods) {
     if (s->own_key_n == 0u && !s->panes) return false;
     int32_t named = named_key_code(e.keyCode);
@@ -3598,7 +3600,9 @@ static uint64_t blood_ui_poll_impl(
                         tl_live_poll.in_appkit_send = true;
                         [NSApp sendEvent:e];
                         tl_live_poll.in_appkit_send = false;
-                    } else if (t == NSEventTypeKeyDown && shell_key_goes_to_sibling(dst, has_sibling)) {
+                    } else if (t == NSEventTypeKeyDown && shell_key_goes_to_sibling(dst, has_sibling)
+                               && !(owns_key(dst, e, translate_mods(e.modifierFlags))
+                                    && blood_mac_surface_keyboard(dst_handle))) {
                         bool pass_close = dst->tabbed;
                         bool is_key = (e.window == [NSApp keyWindow]);
                         bool suppress_nonkey_close = !is_key && pass_close
@@ -3612,6 +3616,9 @@ static uint64_t blood_ui_poll_impl(
                             tl_live_poll.in_appkit_send = false;
                         }
                     } else if (t == NSEventTypeKeyDown) {
+                        // A window-owned shortcut from a surface returns typing to the window.
+                        if (has_sibling && blood_mac_surface_keyboard(dst_handle))
+                            [dst->window makeFirstResponder:dst->metal_view];
                         NSEventModifierFlags flags = e.modifierFlags;
                         uint32_t mods = translate_mods(flags);
                         uint32_t key_mods = mods | (e.isARepeat ? UI_MOD_REPEAT : 0u);

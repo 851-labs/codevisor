@@ -1,0 +1,21 @@
+namespace client.browser
+
+fn failure(code: i32) -> str {
+    if code >= -299 && code <= -200 { return "Connection Not Private" }
+    match code {
+        -105 | -137 => "Can’t Find Server"
+        -102 => "Server Refused the Connection"
+        -7 | -118 => "Server Not Responding"
+        -109 => "Can’t Connect to Server"
+        -130 => "Can’t Reach the Workspace Machine"
+        -106 => "You’re Offline"
+        -107 | -113 => "Can’t Connect Securely"
+        -21 | -100 | -101 => "Connection Interrupted"
+        -310 => "Too Many Redirects"
+        -312 => "This Port Is Blocked"
+        -111 | -338 | -127 => "Proxy Connection Failed"
+        -379 | -324 => "Page Isn’t Working"
+        -300 => "Invalid Web Address"
+        _ => "Can’t Open Page"
+    }
+}

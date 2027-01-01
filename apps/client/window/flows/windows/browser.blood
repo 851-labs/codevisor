@@ -1,0 +1,14 @@
+namespace client.window
+
+pub fn State.browser_turn(mut s: State, mut window: webview.Window, host: u64)
+    -> bool needs { webview.Pages, client.web.Routes } {
+    let selected: Option<u64> = if s.controls_workspace() && !s.launch.covered() { s.page_index() } else { .None }
+    let replies = client.web.Routes.take()
+    window.begin(host)
+    let changed = false
+    for i in 0..s.pages.len() {
+        if s.pages[i].browser_turn(mut window, selected == .Some(i), replies) { changed = true }
+    }
+    window.finish()
+    changed
+}

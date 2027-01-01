@@ -1,0 +1,128 @@
+namespace webview
+
+pub extern service Native {
+    fn offscreen(slot: u32, view: u64) -> i32 = "web_offscreen"
+    fn prepare() = "web_prepare"
+    fn start() -> i32 = "web_start"
+    fn open(slot: u32, address: [u8], proxy: [u8]) -> u64 = "web_open"
+    fn release(handle: u64) = "web_release"
+    fn action(slot: u32, action: i32, url: [u8]) = "web_action"
+    fn take(slot: u32, mut out: [u8]) -> u64 = "web_take"
+    fn pixels(slot: u32, mut out: [u8], mut width: u32, mut height: u32, mut scale: f64) -> u64 = "web_pixels"
+    fn stop() = "web_stop"
+}
+
+@derive(std.Json) struct Update {
+    icon: Option<Icon> = .None
+    changed: Option<bool> = .None
+    picture: Option<bool> = .None
+    started: Option<bool> = .None
+    finished: Option<bool> = .None
+    closed: Option<bool> = .None
+    back: Option<i32> = .None
+    forward: Option<i32> = .None
+    address: Option<str> = .None
+    title: Option<str> = .None
+    error: Option<i32> = .None
+}
+
+priv fn history(back: i32, forward: i32) -> History {
+    if back != 0 { return if forward != 0 { .Both } else { .Back } }
+    if forward != 0 { .Forward } else { .Neither }
+}
+
+pub bundle Platform = { Native, ui.MacViewHost, Live }
+
+pub layer Live: Pages needs { Native, ui.MacViewHost, ui.WindowHost } {
+    fn start() -> bool { Native.start() == 1 }
+    fn stop() { Native.stop() }
+    fn open(host: u64, page: Page, address: str, proxy: str) -> bool {
+        let view = Native.open(page.slot, address, proxy)
+        if view == 0 { return false }
+        let attached = ui.MacViewHost.attach(host, page.slot.to_u64(), view) == 1
+            || Native.offscreen(page.slot, view) == 1
+        Native.release(view)
+        if !attached { Native.action(page.slot, 7, "") }
+        attached
+    }
+    fn close(host: u64, page: Page) {
+        Native.action(page.slot, 7, "")
+        let _ = ui.MacViewHost.attach(host, page.slot.to_u64(), 0)
+        let _ = Native.offscreen(page.slot, 0)
+    }
+    fn capture(page: Page) { Native.action(page.slot, 8, "") }
+    fn icon(host: u64, icon: Icon, old: ui.ImageId) -> ui.ImageId {
+        if icon.w == 0 || icon.h == 0 || icon.w > 32 || icon.h > 32 { return ui.ImageId.none() }
+        // Keep the browser symbol if a site supplies an unusable icon.
+        let rgba = std.enc.base64_decode_vec(std.bytes.of_str(icon.rgba), .Standard) ?? return ui.ImageId.none()
+        if rgba.len() != icon.w * icon.h * 4 { return ui.ImageId.none() }
+        ui.ImageId { raw: ui.WindowHost.image(host, old.raw.to_u64(), rgba, icon.w, icon.h).to_u32() }
+    }
+    fn release(host: u64, image: ui.ImageId) { let _ = ui.WindowHost.release_image(host, image.raw.to_u64()) }
+    fn picture(host: u64, page: Page, old: ui.ImageId) -> Option<Picture> {
+        let bytes: Vec<u8> = []
+        let w = 0u32
+        let h = 0u32
+        let scale = 1.0f64
+        let n = Native.pixels(page.slot, mut bytes, mut w, mut h, mut scale)
+        if n < 4 || n > 67108864 { return .None }
+        bytes = Vec.filled(n, 0u8)
+        if Native.pixels(page.slot, mut bytes, mut w, mut h, mut scale) != n || scale <= 0.0 { return .None }
+        if w.to_u64() * h.to_u64() * 4 != n { return .None }
+        let background = ui.Color.srgb(bytes[0], bytes[1], bytes[2], 1.0)
+        let raw = ui.WindowHost.image(host, old.raw.to_u64(), bytes, w.to_u64(), h.to_u64())
+        if raw == 0 { return .None }
+        let size = ui.Size { w: w.to_f32() / scale.to_f32(), h: h.to_f32() / scale.to_f32() }
+        if old.is_none() { Native.action(page.slot, 9, "") }
+        .Some(Picture { image: ui.ImageId { raw: raw.to_u32() }, size, background })
+    }
+    fn focus(page: Page) { Native.action(page.slot, 6, "") }
+    fn navigate(page: Page, action: Navigation) {
+        match action {
+            .Visit(url) => Native.action(page.slot, 0, url)
+            .Back => Native.action(page.slot, 1, "")
+            .Forward => Native.action(page.slot, 2, "")
+            .Reload => Native.action(page.slot, 3, "")
+            .IgnoreCache => Native.action(page.slot, 4, "")
+            .Stop => Native.action(page.slot, 5, "")
+        }
+    }
+    fn take(page: Page, generation: u64, address: str) -> Vec<Event> {
+        let bytes: [u8; 16384] = [0; 16384]
+        let n = Native.take(page.slot, mut bytes)
+        if n == 0 { return [] }
+        let failed = Event { page, generation, change: .Failed(-2) }
+        if n > bytes.len() { return [failed] }
+        // A malformed callback fails the page so the user can retry.
+        let update = std.json.decode<Update>(std.text.from_utf8_lossy(bytes[..n])) ?? return [failed]
+        let events: Vec<Event> = []
+        let current = generation
+        if update.started == .Some(true) {
+            current += 1
+            events.push(Event { page, generation: current, change: .Started(address.clone()) })
+        }
+        if update.address is .Some(url) {
+            events.push(Event { page, generation: current, change: .Address(url.clone()) })
+        }
+        if update.icon is .Some(icon) {
+            events.push(Event { page, generation: current, change: .Icon(icon.clone()) })
+        }
+        if update.title is .Some(title) {
+            events.push(Event { page, generation: current, change: .Title(title.clone()) })
+        }
+        if update.back is .Some(back) {
+            events.push(Event { page, generation: current, change: .History(history(back, update.forward ?? 0)) })
+        }
+        if update.error is .Some(code) { events.push(Event { page, generation: current, change: .Failed(code) }) }
+        if update.finished == .Some(true) {
+            events.push(Event { page, generation: current, change: .Finished })
+        }
+        if update.picture is .Some(ok) {
+            let change = if ok { Change.Painted } else { Change.CaptureFailed }
+            events.push(Event { page, generation: current, change })
+        }
+        if update.changed == .Some(true) { events.push(Event { page, generation: current, change: .Changed }) }
+        if update.closed == .Some(true) { events.push(Event { page, generation: current, change: .Closed }) }
+        events
+    }
+}
