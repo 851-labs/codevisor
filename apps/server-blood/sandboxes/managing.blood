@@ -112,7 +112,7 @@ priv fn claim_here(app: server.app.App, record: server.values.Value, workspace: 
     claimed
 }
 
-fn manager_refusal(trouble: server.fleet.CallTrouble) -> server.http.Refused { if trouble.status is .None { server.http.refused(503, trouble.message) } else { server.fleet.refusal_of(trouble) } }
+fn manager_refusal(trouble: server.fleet.CallTrouble) -> server.http.Refused { if trouble is .Answered { refusal } { refusal.clone() } else { server.http.refused(503, server.fleet.refusal_of(trouble).message) } }
 
 priv fn forward(app: server.app.App, machine: str, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
     let order = server.values.object().with("request", request.clone()).with("record", record_entry(app, request.said("id"))?)

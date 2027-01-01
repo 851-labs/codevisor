@@ -15,7 +15,7 @@ fn ask_sandbox(app: server.app.App, machine: str, tool: str, args: server.values
             .Ok(value) => return value.clone(),
             .Err(trouble) => {
                 if attempt == ATTEMPTS || app.is_closing() || !can_ask_again(trouble, is_repeatable) { fail server.fleet.refusal_of(trouble) }
-                server.cloud.log("Asking the sandbox for $tool again: ${trouble.message}")
+                server.cloud.log("Asking the sandbox for $tool again: ${server.fleet.refusal_of(trouble).message}")
                 pause(app, PAUSE_MS)
             },
         }
@@ -36,7 +36,9 @@ fn tool_value(result: server.values.Value) -> server.values.Value {
 }
 
 priv fn can_ask_again(trouble: server.fleet.CallTrouble, is_repeatable: bool) -> bool {
-    if trouble.code != .Some("machine_unavailable") { return false }
-    let phase = (trouble.details ?? server.values.missing()).said("phase")
-    phase == "before-send" || phase == "in-flight" && is_repeatable
+    match trouble.retry_phase() {
+        .None => false,
+        .Some(.BeforeSend) => true,
+        .Some(.InFlight) => is_repeatable,
+    }
 }
