@@ -86,3 +86,30 @@ it("shows a branch only the pull requests opened since its worktree was made", a
     }
   })
 })
+
+it("keeps a missing pull request null on repeated reads of an empty repository", async () => {
+  const home = homeWithStandIns([])
+  const folder = join(home, "empty")
+  execFileSync("git", ["init", "--quiet", "--initial-branch=main", folder])
+  const { server } = await start()
+  await jsonRequest(server, "/v1/projects", {
+    method: "POST",
+    body: JSON.stringify({ id: "scratch", folderPath: folder })
+  })
+  await jsonRequest(server, "/v1/workspaces/empty", {
+    method: "PUT",
+    body: JSON.stringify({
+      projectId: "scratch",
+      name: "Empty",
+      hasCustomName: false,
+      rootDirectory: folder
+    })
+  })
+
+  const path = "/v1/workspaces/empty/git"
+  const read = () => jsonRequest(server, path + "?pullRequest=true")
+  const expected = { status: 200, body: { branch: "main", pullRequest: null } }
+  expect(await read()).toEqual(expected)
+  expect(await read()).toEqual(expected)
+  expect(await jsonRequest(server, path)).toEqual({ status: 200, body: { branch: "main" } })
+})
