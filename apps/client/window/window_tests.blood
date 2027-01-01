@@ -415,3 +415,15 @@ test "attach a repository to a bot and remove its last checkout" {
         assert d.shows("Pixel")
     }
 }
+
+test "a keyboard move changes which bot comes next" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        press(mut d, .Bots)
+        deliver_bots(mut d)
+        d.send_msg(.Bots(.Shift("bot:laptop:Scout", true)))
+        deliver_bots(mut d)
+        press(mut d, .NextTab)
+        assert d.shows("Scout")
+    }
+}

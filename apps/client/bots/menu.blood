@@ -9,6 +9,11 @@ fn State.menu(s: State, key: Option<str>, mut cmds: ui.Cmds<Msg>) {
         }
         if enabled && !b.is_archived {
             menu.line()
+            if s.homes.contains(row) && s.list.item(row) is .Some(item) {
+                let siblings = s.siblings(item.parent)
+                if siblings[0] != row { menu.item("Move Up", .Shift(row.clone(), true)) }
+                if siblings[siblings.len() - 1] != row { menu.item("Move Down", .Shift(row.clone(), false)) }
+            }
             let current = s.groups.parent(b.id)
             if current == .Some("section:$PINNED") {
                 menu.item("Unpin", .Arrange(.Move(b.id.clone(), "")))
@@ -40,7 +45,8 @@ fn Groups.draw(g: Groups, p: kit.Palette, mut v: ui.View<Msg>) -> bool {
         v.key(.Escape, ui.Mods {}, .Arrange(.Cancel))
         let look = ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_M }
         v.col("group", look) { mut v =>
-            kit.text_field(mut v, "name", "Group name", draft, kit.TextField { w: 284.0, prompt: "Group name" }, p) { move t =>
+            let field = kit.TextField { w: 284.0, prompt: "Group name" }
+            kit.text_field(mut v, "name", "Group name", draft, field, p) { move t =>
                 .Arrange(.Name(move t))
             }
             let state = kit.ControlState { is_enabled: !std.text.trim(draft).is_empty() && g.sync is .Ready }
@@ -50,4 +56,51 @@ fn Groups.draw(g: Groups, p: kit.Palette, mut v: ui.View<Msg>) -> bool {
         return true
     }
     false
+}
+
+fn State.position(s: State, key: str) -> str {
+    let x = s.homes.lookup(key) ?? return "z"
+    s.placement.position(x)
+}
+priv fn State.siblings(s: State, group: Option<str>) -> Vec<str> {
+    [x.id.clone() for x in s.list.items() if x.parent == group && s.homes.contains(x.id)]
+}
+fn State.shift(mut s: State, key: str, up: bool) {
+    let item = s.list.item(key) ?? return
+    let parent = item.parent.clone()
+    let rows = s.siblings(parent)
+    let i = rows.find_index({ x => x == key }) ?? return
+    if up && i == 0 || !up && i + 1 == rows.len() { return }
+    let before: Option<str> = if up { .Some(rows[i - 1].clone()) }
+        else if i + 2 < rows.len() { .Some(rows[i + 2].clone()) } else { .None }
+    s.drop(key, parent, before)
+}
+fn State.drop(mut s: State, key: str, parent: Option<str>, before: Option<str>) {
+    if s.placement is .Pending(_) | .Writing(_, _) { return }
+    let home = s.homes.lookup(key) ?? return
+    let group = parent.clone() ?? return
+    if group == "archive" || before == .Some(key.clone()) { return }
+    let old = s.list.item(key) ?? return
+    if old.parent != parent {
+        let b = s.find(key) ?? return
+        let id = b.id.clone()
+        if !(s.groups.sync is .Ready) { return }
+        if group.starts_with("section:") {
+            s.groups.on(.Move(id, group[8..].clone()))
+        } else if group == "machine:${home.machine.text}" {
+            s.groups.on(.Move(id, ""))
+        } else { return }
+    }
+    let siblings = s.siblings(parent)
+    let left = ""
+    let right = ""
+    for row in siblings {
+        if row == key { continue }
+        if before is .Some(target) && row == target { right = s.position(row); break }
+        left = s.position(row)
+    }
+    let position = client.bot_order.between(left, right, home.workspace) ?? return
+    s.placement = .Pending(client.bot_order.Place {
+        machine: home.machine.clone(), workspace: home.workspace.clone(), position, revision: home.revision
+    })
 }

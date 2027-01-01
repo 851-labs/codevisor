@@ -1,10 +1,12 @@
 namespace client.workspaces
 
 @derive(Eq, Show) pub struct BotSession {
+    pub workspace: str = "", pub position: str = "", pub revision: Option<i64> = .None
     pub machine: MachineId, pub id: str, pub attention: Attention, pub preview: str
 }
 pub struct BotModel { pub harness: str, pub option: str, pub value: str, pub title: str }
 pub enum BotRequest {
+    Order(str, api.UpdateWorkspaceRequestSidebarOrder)
     Projects, Folder(str), Clone(str)
     Sections, Put(Vec<api.SyncEntry>)
     Models
@@ -18,6 +20,7 @@ pub enum BotRequest {
     Detach(str, str)
 }
 pub enum BotAnswer {
+    Ordered(Result<api.Workspace, api.Failure>)
     Projects(Result<Vec<api.Project>, api.Failure>), Created(Result<api.Project, api.Failure>)
     Sections(Result<api.SyncDocument, api.Failure>)
     Models(Result<Vec<BotModel>, api.Failure>)

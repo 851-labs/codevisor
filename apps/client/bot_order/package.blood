@@ -1,0 +1,6 @@
+/// Part: sidebar positions for bot workspaces.
+Package {
+    name: "client.bot_order"
+    caps: []
+    deps: [Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.workspaces" }]
+}

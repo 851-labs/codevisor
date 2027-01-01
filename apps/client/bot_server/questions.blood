@@ -4,6 +4,11 @@ pub struct Question { priv ask: client.workspaces.BotRequest }
 impl client.calls.Question<client.workspaces.BotEvent> for Question {
     fn request(q: Self) -> api.Request {
         match q.ask {
+            .Order(id, patch) => {
+                let r = api.Request.new(.Patch, "/v1/workspaces/${api.segment(id)}")
+                r.body = std.json.encode(api.UpdateWorkspaceRequest { sidebar_order: .Some(patch.clone()) })
+                r
+            }
             .Sections => api.get_sync("bot-sections")
             .Put(entries) => api.put_sync("bot-sections", api.PutSyncRequest { entries: entries.clone() })
             .Models => api.get_capabilities(api.GetCapabilitiesQuery {})
@@ -23,6 +28,7 @@ impl client.calls.Question<client.workspaces.BotEvent> for Question {
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.BotEvent {
         let answer: client.workspaces.BotAnswer = match q.ask {
+            .Order(_, _) => .Ordered(reply.read())
             .Sections | .Put(_) => .Sections(reply.read())
             .Models => .Models(models(reply))
             .Projects => .Projects(reply.read())
