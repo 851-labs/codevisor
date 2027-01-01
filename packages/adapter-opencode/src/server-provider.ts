@@ -27,6 +27,7 @@ export interface OpenCodeServerLaunch {
   readonly emit: RuntimeEmit
   readonly account?: HarnessAccountContext
   readonly toolGateway?: ToolGatewayConfig
+  readonly idleMs?: number
 }
 
 export interface OpenCodeServerSessionsDeps {
@@ -74,13 +75,18 @@ export const makeOpenCodeServerSessions = (deps: OpenCodeServerSessionsDeps = {}
   const newMessageID = deps.newMessageID ?? makeMessageIds()
   const readable = deps.readable ?? isReadable
 
-  const lease = (launch: Pick<OpenCodeServerLaunch, "command" | "env" | "toolGateway" | "cwd">) =>
-    pool.acquire(serverKey(launch), () =>
-      start({
-        command: launch.command,
-        env: launch.env,
-        cwd: process.platform === "win32" ? homedir() : launch.cwd
-      })
+  const lease = (
+    launch: Pick<OpenCodeServerLaunch, "command" | "env" | "toolGateway" | "cwd" | "idleMs">
+  ) =>
+    pool.acquire(
+      serverKey(launch),
+      () =>
+        start({
+          command: launch.command,
+          env: launch.env,
+          cwd: process.platform === "win32" ? homedir() : launch.cwd
+        }),
+      launch.idleMs
     )
 
   const open = async (

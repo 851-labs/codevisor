@@ -64,6 +64,12 @@ export const runnerSessionMethods = (call: RunnerCall): SessionMethods => ({
       ...accountField(hold.account(account)),
       ...(configSelections === undefined ? {} : { configSelections })
     })),
+  readHarnessFingerprint: (harnessId, cwd, account) =>
+    call("readHarnessFingerprint", (hold) => ({
+      harnessId,
+      cwd,
+      ...accountField(hold.account(account))
+    })),
   prompt: (sessionId, input) =>
     call("prompt", (hold) => ({
       sessionId,

@@ -8,9 +8,10 @@ import { newestAgentSessions } from "./agent-sessions.js"
 import { sessionGuardFor } from "./bot-session-guard.js"
 import { harnessCatalog } from "./harness-catalog.js"
 import type { HarnessDefinition } from "./harness-definition-types.js"
+import { readHarnessFingerprint } from "./harness-fingerprint.js"
 import { inspectHarnessSession } from "./inspect-harness.js"
 import { placeConfigValue } from "./model-selection.js"
-import { adapterPromise, runtimeEffect } from "./types.js"
+import { adapterPromise, runtimeEffect, withoutEnv } from "./types.js"
 import { unavailableUsageLimits } from "./usage-limits.js"
 
 export * from "./types.js"
@@ -36,6 +37,7 @@ export { makeFlagSupport, TRUSTED_LAUNCH, trustArgs } from "./trusted-launch.js"
 export { BOT_GOAL_REFUSAL, BOT_PLAN_MODE_REFUSAL, isPlanModeId } from "./bot-session-guard.js"
 export * from "./agent-runtime-types.js"
 export { harnessCatalog, OPENCODE_INSTALL_PATH } from "./harness-catalog.js"
+export type { HarnessFingerprint } from "./harness-fingerprint.js"
 export { linkProfileResource } from "./profile-resource.js"
 export { installCommand, upgradeCommand } from "./harness-install.js"
 export {
@@ -190,6 +192,15 @@ export const makeAgentRuntime = (config: AgentRuntimeConfig = {}): AgentRuntimeS
       definitionFor(harnessId).pipe(
         Effect.flatMap(({ definition, provider }) =>
           inspectHarnessSession({ harnessId, definition, provider, cwd, account, configSelections })
+        )
+      ),
+    readHarnessFingerprint: (harnessId, cwd, account) =>
+      Effect.flatMap(definitionFor(harnessId), ({ definition }) =>
+        adapterPromise("readHarnessFingerprint", () =>
+          readHarnessFingerprint(harnessId, locateHarnessBinary(definition), cwd, {
+            ...withoutEnv(state.currentEnv, account?.unsetEnv),
+            ...account?.env
+          })
         )
       ),
     loadedAgentMetadata: (id) => sessions.get(id)?.metadata,

@@ -329,12 +329,13 @@ pub fn post_sync_accounts_publish() -> Request { Request.new(.Post, "/v1/sync/ac
 /// POST /v1/shutdown. Answers Json.
 pub fn post_shutdown() -> Request { Request.new(.Post, "/v1/shutdown") }
 
-pub struct GetCapabilitiesQuery { pub cwd: Option<str> = .None, pub harness_id: Option<str> = .None }
+pub struct GetCapabilitiesQuery { pub cwd: Option<str> = .None, pub harness_id: Option<str> = .None, pub check: Option<str> = .None }
 /// GET /v1/capabilities. Answers ServerCapabilities.
 pub fn get_capabilities(query: GetCapabilitiesQuery) -> Request {
     let r = Request.new(.Get, "/v1/capabilities")
     if query.cwd is .Some(it) { r.add_query("cwd", "$it") }
     if query.harness_id is .Some(it) { r.add_query("harnessId", "$it") }
+    if query.check is .Some(it) { r.add_query("check", "$it") }
     r
 }
 

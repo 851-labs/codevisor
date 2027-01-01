@@ -325,7 +325,7 @@ final public class SessionController {
       over: destinationValues
     )
     guard
-      let response = try? await client.capabilities(
+      let response = try? await client.lastKnownCapabilities(
         cwd: capabilityCwd,
         harnessId: intent.harnessId,
         configSelections: requested

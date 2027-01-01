@@ -77,6 +77,7 @@ export const fakeAgentRuntime = (
   readHarnessUsageLimits: unstubbedEffect("readHarnessUsageLimits"),
   createAgentSession: unstubbedEffect("createAgentSession"),
   inspectHarness: unstubbedEffect("inspectHarness"),
+  readHarnessFingerprint: unstubbedEffect("readHarnessFingerprint"),
   loadAgentSession: unstubbedEffect("loadAgentSession"),
   prompt: unstubbedEffect("prompt"),
   cancel: unstubbedEffect("cancel"),

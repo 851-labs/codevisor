@@ -27,10 +27,10 @@ export const makeOpenCodeServerPool = (options: OpenCodeServerPoolOptions = {}) 
   const schedule = options.schedule ?? scheduleTimeout
   const entries = new Map<string, Entry>()
 
-  const release = (key: string, entry: Entry) => {
+  const release = (key: string, entry: Entry, idle: number) => {
     entry.refs -= 1
     if (entry.refs > 0) return
-    entry.cancelIdle = schedule(idleMs, async () => {
+    entry.cancelIdle = schedule(idle, async () => {
       if (entries.get(key) !== entry || entry.refs > 0) return
       entries.delete(key)
       await (await entry.server).stop()
@@ -40,7 +40,8 @@ export const makeOpenCodeServerPool = (options: OpenCodeServerPoolOptions = {}) 
   return {
     acquire: async (
       key: string,
-      start: () => Promise<OpenCodeServer>
+      start: () => Promise<OpenCodeServer>,
+      idle = idleMs
     ): Promise<OpenCodeServerLease> => {
       let entry = entries.get(key)
       if (entry === undefined) {
@@ -59,7 +60,7 @@ export const makeOpenCodeServerPool = (options: OpenCodeServerPoolOptions = {}) 
           release: () => {
             if (released) return
             released = true
-            release(key, held)
+            release(key, held, idle)
           }
         }
       } catch (cause) {

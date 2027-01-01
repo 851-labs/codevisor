@@ -1,0 +1,102 @@
+namespace server.agents
+
+priv struct SettingsPlaces { home: str, files: Vec<str>, project: Vec<str> }
+
+priv const PROJECT_ENVIRONMENT: [str; 3] = [".envrc", "mise.toml", ".mise.toml"]
+priv const SKILL_FOLDERS: [str; 2] = ["skills", "commands"]
+priv const SKILL_OWNERS: [str; 6] = [".agents", ".claude", ".codex", ".cursor", ".grok", ".opencode"]
+priv const FARTHEST_PARENT: u64 = 12
+
+pub fn Agents.read_fingerprint(agents: Agents, params: server.values.Value) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let opening = agents.opening_in(params)?
+    let shell = agents.host.shell_env()
+    let program = opening.definition.located(shell)
+    let env = opening.launch_env(shell)
+    let home = env.filled("HOME") ?? agents.host.home.clone()
+    server.values.object()
+        .with_text("program", program_mark(opening.definition.id, program, env, home))
+        .with_text("project", project_mark(opening.definition.id, opening.folder, home))
+}
+
+fn program_mark(harness: str, program: Option<str>, env: server.environment.Environment, home: str) -> str needs { server.harness.Locating } {
+    let hash = std.crypto.Sha256.new()
+    if program is .Some(path) { hash.update(std.bytes.of_str("$path\0${version_of(path)}")) }
+    if places_of(harness, env, home) is .Some(places) {
+        add_files(mut hash, places.home, places.files)
+        add_skills(mut hash, places.home)
+    }
+    add_skills(mut hash, server.files.join(home, ".agents"))
+    std.enc.hex_str(hash.finish())
+}
+
+fn project_mark(harness: str, folder: str, home: str) -> str needs { std.sys.Fs } {
+    let names = PROJECT_ENVIRONMENT.to_vec()
+    if places_of(harness, server.environment.Environment.of([]), home) is .Some(places) { names.append_cloned(places.project) }
+    let hash = std.crypto.Sha256.new()
+    for parent in project_folders(folder, home) {
+        add_files(mut hash, parent, names)
+        for owner in SKILL_OWNERS { add_skills(mut hash, server.files.join(parent, owner)) }
+    }
+    std.enc.hex_str(hash.finish())
+}
+
+priv fn version_of(path: str) -> str needs { server.harness.Locating } {
+    let .Ok(info) = try server.files.target_info(path) else { return "" }
+    "${server.files.inode_of(path)}:${info.len}:${info.modified.ns}"
+}
+
+priv fn places_of(harness: str, env: server.environment.Environment, home: str) -> Option<SettingsPlaces> {
+    match harness {
+        "claude-code" => .Some(SettingsPlaces {
+            home: env.filled("CLAUDE_CONFIG_DIR") ?? "$home/.claude",
+            files: ["settings.json"],
+            project: [".claude/settings.json", ".claude/settings.local.json"],
+        }),
+        "codex" => .Some(SettingsPlaces { home: env.filled("CODEX_HOME") ?? "$home/.codex", files: ["config.toml"], project: [".codex/config.toml"] }),
+        "grok-build" => .Some(SettingsPlaces {
+            home: env.filled("GROK_HOME") ?? "$home/.grok",
+            files: ["config.toml", "managed_config.toml"],
+            project: [".grok/config.toml"],
+        }),
+        "opencode" => .Some(SettingsPlaces {
+            home: "${env.filled("XDG_CONFIG_HOME") ?? "$home/.config"}/opencode",
+            files: ["opencode.json", "opencode.jsonc", "config.json"],
+            project: ["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"],
+        }),
+        "cursor" => .Some(SettingsPlaces { home: env.filled("CURSOR_CONFIG_DIR") ?? "$home/.cursor", files: [], project: [".cursor/cli.json"] }),
+        "gemini" => .Some(SettingsPlaces { home: "$home/.gemini", files: ["settings.json"], project: [".gemini/settings.json"] }),
+        "pi" => .Some(SettingsPlaces { home: env.filled("PI_CODING_AGENT_DIR") ?? "$home/.pi/agent", files: ["settings.json", "models.json"], project: [".pi/settings.json"] }),
+        "amp" => .Some(SettingsPlaces { home: "$home/.config/amp", files: ["settings.json"], project: [".amp/settings.json"] }),
+        "factory-droid" => .Some(SettingsPlaces { home: "$home/.factory", files: ["settings.json"], project: [".factory/settings.json"] }),
+        _ => .None,
+    }
+}
+
+priv fn project_folders(folder: str, home: str) -> Vec<str> needs { std.sys.Fs } {
+    let folders: Vec<str> = []
+    let current = folder.clone()
+    while folders.len() < FARTHEST_PARENT && current != home {
+        folders.push(current.clone())
+        let parent = server.files.folder_of(current)
+        if parent == current || server.files.exists(server.files.join(current, ".git")) { return folders }
+        current = parent
+    }
+    if current == home && folders.len() > 0 { [folder.clone()] } else { folders }
+}
+
+priv fn add_files(mut hash: std.crypto.Sha256, folder: str, names: Vec<str>) needs { std.sys.Fs } {
+    for name in names {
+        let .Ok(content) = try server.files.bytes_of(server.files.join(folder, name)) else { continue }
+        hash.update(std.bytes.of_str("$name\0${content.len()}\0"))
+        hash.update(content.view_of())
+    }
+}
+
+priv fn add_skills(mut hash: std.crypto.Sha256, owner: str) needs { std.sys.Fs } {
+    for kind in SKILL_FOLDERS {
+        let .Ok(entries) = try server.files.entries_of(server.files.join(owner, kind)) else { continue }
+        let names = [if entry.name.ends_with(".md") { "$kind/${entry.name}" } else { "$kind/${entry.name}/SKILL.md" } for entry in entries]
+        names.sort()
+        add_files(mut hash, owner, names)
+    }
+}

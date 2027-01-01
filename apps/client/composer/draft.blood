@@ -42,9 +42,9 @@ pub fn State.ask_draft(
         if s.skills is .Unknown && s.suggestions is .Open(_, _, _) {
             return .Some(.AskedSkills(client.models.Models.ask(machine, .Skills(.None))))
         }
-        return .None
+        return s.ask_again(machine, .None, cwd)
     }
-    let id = client.models.Models.ask(machine, .Catalog { harness: .None, cwd: cwd.clone() })
+    let id = client.models.Models.ask(machine, .Catalog { harness: .None, cwd: cwd.clone(), check: s.draft_check })
     .Some(.DraftStarted(move target, id))
 }
 
@@ -148,6 +148,8 @@ fn State.start_draft(mut s: State, move target: Target, id: core.RequestId) {
         previous = .Some(move saved.choice)
     }
     s.restored = .None
+    s.draft_check = .Known
+    s.recheck = .Resting
     let catalog: DraftCatalog = .Loading(id, move previous)
     if move std.mem.replace(mut s.picker, .Initial) is .Draft(d) && d.target.machine == target.machine {
         d.target = move target

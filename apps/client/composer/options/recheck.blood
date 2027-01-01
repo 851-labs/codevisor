@@ -1,0 +1,63 @@
+/// A switch shows the models the server already knows. Opening the menu also asks for newer ones, which
+/// arrive behind it and keep what is chosen.
+namespace client.composer
+
+enum Recheck { Resting, Due, Asking(core.RequestId) }
+
+fn State.recheck_models(mut s: State) {
+    if s.recheck is .Asking(_) { return }
+    if s.picker is .Ready(_) || s.picker is .Draft(d) && d.catalog is .Ready { .. } { s.recheck = .Due }
+}
+
+fn State.ask_again(
+    s: State, machine: client.workspaces.MachineId, harness: Option<str>, cwd: Option<str>
+) -> Option<Msg> needs { client.models.Models } {
+    if !(s.recheck is .Due) { return .None }
+    let request = client.models.Request.Catalog { harness: harness.clone(), cwd: cwd.clone(), check: .Recent }
+    .Some(.Rechecking(client.models.Models.ask(machine, request)))
+}
+
+fn State.rechecked(mut s: State, id: core.RequestId, move answer: client.models.Answer) {
+    s.recheck = .Resting
+    let .Catalog(.Ok(all)) = move answer else { return }
+    if s.picker is .Draft(_) {
+        let chosen = s.selection()
+        let .Draft(d) = std.mem.replace(mut s.picker, .Initial) else { return }
+        d.update(id, move all, move chosen)
+        s.picker = .Draft(move d)
+    } else if s.picker is .Ready(_) {
+        let .Ready(h) = std.mem.replace(mut s.picker, .Initial) else { return }
+        h.update_models(all)
+        s.picker = .Ready(move h)
+    }
+}
+
+priv fn Draft.update(mut d: Draft, id: core.RequestId, move all: Vec<client.models.Harness>,
+    move chosen: Option<client.models.Selection>
+) {
+    let .Ready { all: earlier, .. } = d.catalog else { return }
+    for newer in mut all {
+        if earlier.find_index({ h => h.id == newer.id }) is .Some(at) { newer.keep_choices(earlier[at]) }
+    }
+    d.catalog = .Loading(id, move chosen)
+    d.receive(move all)
+}
+
+priv fn client.models.Harness.update_models(mut h: client.models.Harness, all: Vec<client.models.Harness>) {
+    let .Some(at) = all.find_index({ newer => newer.id == h.id }) else { return }
+    for newer in all[at].options {
+        if !(newer.id is .Config("model")) || newer.choices.is_empty() { continue }
+        for opt in mut h.options { if opt.id == newer.id { opt.choices = newer.choices.clone() } }
+    }
+}
+
+priv fn client.models.Harness.keep_choices(mut newer: client.models.Harness, earlier: client.models.Harness) {
+    if earlier.account is .Some(id) && newer.accounts.any({ a => a.available && a.id == id }) {
+        newer.account = .Some(id.clone())
+    }
+    for old in earlier.options {
+        for opt in mut newer.options {
+            if opt.id == old.id && offers(opt, old.current) { opt.current = old.current.clone() }
+        }
+    }
+}

@@ -64,6 +64,8 @@ const agentMethods: { readonly [M in AgentMethod]: Method<M> } = {
     ),
   inspectHarness: (context, { harnessId, cwd, account, configSelections }) =>
     context.runtime.inspectHarness(harnessId, cwd, context.account(account), configSelections),
+  readHarnessFingerprint: (context, { harnessId, cwd, account }) =>
+    context.runtime.readHarnessFingerprint(harnessId, cwd, context.account(account)),
   prompt: ({ runtime, answering }, { sessionId, input, answerKey }) => {
     if (answerKey === undefined) return runtime.prompt(sessionId, input)
     const stop = answering(sessionId, answerKey)

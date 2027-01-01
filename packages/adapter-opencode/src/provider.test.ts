@@ -116,6 +116,7 @@ describe("OpenCode provider", () => {
     })
     fake.queue.push(event("server.connected", {}))
     const starts: Array<OpenCodeServerOptions> = []
+    const idleTimes: Array<number> = []
     const connect = vi.fn(() =>
       Effect.fail(new AgentRuntimeError({ message: "acp", operation: "connect" }))
     )
@@ -124,7 +125,12 @@ describe("OpenCode provider", () => {
       locateOpenCode: () => "/home/me/.opencode/bin/opencode",
       majorVersion: async (command) => (command === "/home/me/.opencode/bin/opencode" ? 2 : 1),
       server: {
-        pool: makeOpenCodeServerPool({ schedule: () => () => undefined }),
+        pool: makeOpenCodeServerPool({
+          schedule: (ms) => {
+            idleTimes.push(ms)
+            return () => undefined
+          }
+        }),
         start: async (options) => {
           starts.push(options)
           return fake.server
@@ -163,6 +169,23 @@ describe("OpenCode provider", () => {
       { sessionId: "ses_old", cwd: "/project" }
     ])
     expect(starts).toHaveLength(1)
+    expect(starts[0]?.env.OPENCODE_DISABLE_FILEWATCHER).toBeUndefined()
+
+    fake.queue.push(event("server.connected", {}))
+    const checked = await Effect.runPromise(
+      provider.createSession(definition, "/project", sink.emit, account, undefined, {
+        inspectionSteps: { enter: () => undefined }
+      })
+    )
+    expect(checked.metadata.configOptions).toEqual(created.metadata.configOptions)
+    await Effect.runPromise(checked.handle.close)
+    expect(starts).toHaveLength(2)
+    expect(starts[1]?.env).toMatchObject({
+      OPENCODE_DISABLE_FILEWATCHER: "1",
+      XDG_DATA_HOME: "/profiles/work"
+    })
+    expect(idleTimes.at(-1)).toBe(0)
+    expect(idleTimes.slice(0, -1)).not.toContain(0)
 
     const offline = makeOpenCodeProvider(environment, {
       connector: { connect },

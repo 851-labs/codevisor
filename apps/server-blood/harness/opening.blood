@@ -11,6 +11,7 @@ pub struct Opening {
 
 pub struct OpeningOptions {
     pub is_bot: bool = false,
+    pub is_check: bool = false,
     pub fork_from: Option<str> = .None,
     pub models_within_ms: Option<f64> = .None,
     pub skills_within_ms: Option<f64> = .None,

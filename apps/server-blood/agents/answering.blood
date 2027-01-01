@@ -10,6 +10,7 @@ pub fn Agents.answer(
     if method == "createAgentSession" { return .Some(server.values.text(agents.create(call.params, is_cancelled)?)) }
     if method == "loadAgentSession" { return .Some(server.harness.passed_during(try agents.load(call.params, is_cancelled), method)?) }
     if method == "inspectHarness" { return .Some(agents.inspect(call.params)?) }
+    if method == "readHarnessFingerprint" { return .Some(agents.read_fingerprint(call.params)?) }
     if method == "listAgentSessions" { return .Some(agents.list(call.params)?) }
     if method == "readHarnessUsageLimits" { return .Some(agents.read_usage_limits(call.params)?) }
     if method == "placeConfigValue" { return place_value(call.params) }

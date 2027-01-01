@@ -23,6 +23,7 @@ import { withOpenCodePermissions } from "./permissions.js"
 import { makeOpenCodeServerSessions, type OpenCodeServerSessionsDeps } from "./server-provider.js"
 import { makeOpenCodeVersionProbe } from "./version.js"
 
+const WITHOUT_FILE_WATCHER = { OPENCODE_DISABLE_FILEWATCHER: "1" }
 const OPENCODE_NAMES = new Set(["opencode", OPENCODE_INSTALL_PATH])
 
 export interface OpenCodeProviderConfig {
@@ -112,9 +113,15 @@ export const makeOpenCodeProvider = (
         (command) =>
           command === undefined
             ? fallback.createSession(definition, cwd, emit, account, toolGateway, sessionOptions)
-            : adapterSession("createSession", async () =>
-                sessions.create(await launch(command, definition, cwd, emit, account, toolGateway))
-              )
+            : adapterSession("createSession", async () => {
+                const chat = await launch(command, definition, cwd, emit, account, toolGateway)
+                const isCheck = sessionOptions?.inspectionSteps !== undefined
+                return sessions.create(
+                  isCheck
+                    ? { ...chat, env: { ...chat.env, ...WITHOUT_FILE_WATCHER }, idleMs: 0 }
+                    : chat
+                )
+              })
       ),
     loadSession: (definition, agentSessionId, cwd, emit, account, toolGateway, sessionOptions) =>
       Effect.flatMap(

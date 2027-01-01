@@ -9,7 +9,7 @@ import type {
   RuntimeEventSink,
   SetGoalUpdate
 } from "@codevisor/agent-runtime"
-import type { SessionConfigOption } from "@codevisor/api"
+import type { Harness, SessionConfigOption } from "@codevisor/api"
 import { Effect } from "effect"
 
 import { observableFixture } from "./changes-test-support.js"
@@ -40,6 +40,9 @@ export const makeAgents = (): AgentRuntimeService & {
   readonly inspections: Array<readonly [string, string]>
   readonly inspectionConfigs: Array<Readonly<Record<string, string>> | undefined>
   readonly timingOutInspections: Set<string>
+  readonly installed: Array<Harness>
+  readonly programs: Map<string, string>
+  readonly projectSettings: Map<string, string>
   readonly startSelections: Array<Readonly<Record<string, string>> | undefined>
   readonly creations: Array<readonly [string, string]>
   readonly environmentRefreshes: Array<number>
@@ -63,6 +66,9 @@ export const makeAgents = (): AgentRuntimeService & {
     []
   )
   const timingOutInspections = new Set<string>()
+  const installed = [...harnesses]
+  const programs = new Map<string, string>()
+  const projectSettings = new Map<string, string>()
   const creations: Array<readonly [string, string]> = observableFixture([])
   const startSelections: Array<Readonly<Record<string, string>> | undefined> = observableFixture([])
   const environmentRefreshes: Array<number> = observableFixture([])
@@ -107,7 +113,8 @@ export const makeAgents = (): AgentRuntimeService & {
     sinks,
     emit,
     catalog: harnessCatalog,
-    discoverHarnesses: Effect.succeed(harnesses),
+    discoverHarnesses: Effect.sync(() => installed),
+    installed,
     refreshEnvironment: Effect.sync(() => {
       environmentRefreshes.push(environmentRefreshes.length + 1)
     }),
@@ -141,6 +148,13 @@ export const makeAgents = (): AgentRuntimeService & {
           candidate.id === "model" && saved.endsWith("-legacy") ? saved.slice(0, -7) : undefined
         )
       ),
+    readHarnessFingerprint: (harnessId, cwd) =>
+      Effect.sync(() => ({
+        program: programs.get(harnessId) ?? "first",
+        project: projectSettings.get(cwd) ?? cwd
+      })),
+    programs,
+    projectSettings,
     inspectHarness: stubInspectHarness({ inspections, inspectionConfigs, timingOutInspections }),
     loadAgentSession: (
       harnessId,

@@ -338,11 +338,12 @@ extension CodevisorServerClient {
   }
 
   public func capabilities(cwd: String) async throws -> ServerCapabilities {
-    try await capabilities(cwd: cwd, harnessId: nil, configSelections: [:])
+    try await capabilities(cwd: cwd, harnessId: nil, configSelections: [:], sessionId: nil, check: .recent)
   }
 
   public func capabilities(cwd: String, harnessId: String) async throws -> ServerCapabilities {
-    try await capabilities(cwd: cwd, harnessId: Optional(harnessId), configSelections: [:])
+    try await capabilities(
+      cwd: cwd, harnessId: harnessId, configSelections: [:], sessionId: nil, check: .recent)
   }
 
   public func capabilities(
@@ -361,17 +362,19 @@ extension CodevisorServerClient {
   ) async throws -> ServerCapabilities {
     try await capabilities(
       cwd: cwd,
-      harnessId: Optional(harnessId),
+      harnessId: harnessId,
       configSelections: configSelections,
-      sessionId: sessionId
+      sessionId: sessionId,
+      check: .recent
     )
   }
 
-  private func capabilities(
+  public func capabilities(
     cwd: String,
     harnessId: String?,
     configSelections: [String: String],
-    sessionId: UUID? = nil
+    sessionId: UUID?,
+    check: CapabilityCheck
   ) async throws -> ServerCapabilities {
     var components = URLComponents()
     components.path = "/v1/capabilities"
@@ -381,6 +384,9 @@ extension CodevisorServerClient {
     }
     if let sessionId {
       components.queryItems?.append(URLQueryItem(name: "sessionId", value: sessionId.uuidString))
+    }
+    if check != .recent {
+      components.queryItems?.append(URLQueryItem(name: "check", value: check.rawValue))
     }
     components.queryItems?.append(
       contentsOf: configSelections.sorted { $0.key < $1.key }.map { configId, value in

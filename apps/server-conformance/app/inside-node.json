@@ -226,6 +226,9 @@
           "harness account routes > capabilities lists sign-in-pending harnesses without inspecting them",
           "harness account routes > rebinds a session pinned to a dead account when a working account is active"
         ],
+        "routes/harness-capability-switches": [
+          "switching between chats > checks a program again once after its account changed"
+        ],
         "routes/harnesses": [
           "harness routes > binds sessions to harness accounts and reports expired sign-ins",
           "harness routes > drives Pi, OpenCode, and account routes through the auth service",

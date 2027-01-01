@@ -1,6 +1,6 @@
 namespace server.opencode
 
-priv const IDLE_NS: u64 = 60000000000
+pub const IDLE_NS: u64 = 60000000000
 priv const VOLATILE: [str; 4] = ["PWD", "OLDPWD", "SHLVL", "_"]
 priv const ID_LETTERS: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 priv const RANDOM_LETTERS: u64 = 14
@@ -9,9 +9,9 @@ priv const IDS_IN_A_MS: u64 = 4096
 
 pub linear struct Pool { priv table: std.sync.Shared<std.sync.Mutex<Table>>, priv order: server.harness.Turnstile }
 
-pub struct Lease { key: str, serial: u64 }
+pub struct Lease { key: str, serial: u64, idle_ns: u64 }
 
-pub struct Launch { pub program: str, pub folder: str, pub env: server.environment.Environment, pub gateway: Option<str> }
+pub struct Launch { pub program: str, pub folder: str, pub env: server.environment.Environment, pub gateway: Option<str>, pub idle_ns: u64 = IDLE_NS }
 
 priv linear struct Table { entries: Vec<Entry>, next_serial: u64, is_shut: bool, last_id: u64 }
 
@@ -47,7 +47,7 @@ pub fn Pool.lease(pool: Pool, trees: server.processes.Trees, crew: server.proces
 
     let started = start_server(trees, crew, launch.program, launch.folder, launch.env)?
     let shared = started.share()
-    let lease: Option<Lease> = std.sync.Shared.with_mutex(pool.table, { mut table => table.admit(key, move started) })
+    let lease: Option<Lease> = std.sync.Shared.with_mutex(pool.table, { mut table => table.admit(key, launch.idle_ns, move started) })
     if lease is .Some(held) { return (held.clone(), move shared) }
     shared.stop()
     Server.release(move shared)
@@ -59,7 +59,7 @@ pub fn Pool.give_back(pool: Pool, crew: server.processes.Crew, lease: Lease) nee
     let .Some(gate) = move idle else { return }
     let watch = IdleWatch { pool: pool.share(), lease: lease.clone(), gate: move gate }
     crew.keep(std.sys.Thread.spawn<IdleWatch, ()>(move watch, std.sys.Thread.Options {}, |move watch| {
-        watch.gate.wait_within(IDLE_NS)
+        watch.gate.wait_within(watch.lease.idle_ns)
         if !watch.gate.is_open() { watch.pool.retire(watch.lease) }
         IdleWatch.release(move watch)
     }), { move refused => IdleWatch.release(move refused) })
@@ -98,12 +98,12 @@ priv fn Table.hold(mut table: Table, key: str) -> Option<(Lease, Server)> {
     .Some((table.entries[at].lease.clone(), table.entries[at].engine.share()))
 }
 
-priv fn Table.admit(mut table: Table, key: str, move engine: Server) -> Option<Lease> {
+priv fn Table.admit(mut table: Table, key: str, idle_ns: u64, move engine: Server) -> Option<Lease> {
     if table.is_shut {
         Server.release(move engine)
         return .None
     }
-    let lease = Lease { key: key.clone(), serial: table.next_serial }
+    let lease = Lease { key: key.clone(), serial: table.next_serial, idle_ns }
     table.next_serial += 1
     table.entries.push_linear(Entry { lease: lease.clone(), engine: move engine, holders: 1, idle: .None })
     .Some(lease)

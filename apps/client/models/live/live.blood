@@ -23,8 +23,8 @@ impl client.calls.Question<client.models.Event> for Question {
                 move request
             }
             .Session(chat) => api.get_session(chat)
-            .Catalog { harness, cwd } => api.get_capabilities(api.GetCapabilitiesQuery {
-                harness_id: harness.clone(), cwd: cwd.clone()
+            .Catalog { harness, cwd, check } => api.get_capabilities(api.GetCapabilitiesQuery {
+                harness_id: harness.clone(), cwd: cwd.clone(), check: .Some(check.word())
             })
             .Choose { chat, option: .Mode, value } => api.post_session_mode(chat, api.SetModeRequest {
                 mode_id: value.clone()

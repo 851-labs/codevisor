@@ -33,6 +33,7 @@ import { updateAllBotInstructions } from "./routes/bot-instructions-updates.js"
 import { broadcastBotRoster } from "./routes/bot-roster.js"
 import { makeUsageHoldReleaseListener } from "./routes/bot-usage-release.js"
 import { handleUpgrade } from "./routes/events.js"
+import { forgetCapabilitiesAfterSignIn } from "./routes/harness-discovery.js"
 import { makeOAuthReturns } from "./routes/oauth-returns.js"
 import { makeRemoteCreatorEvents } from "./routes/remote-creator-events.js"
 import { followRuntimeAccounts } from "./routes/runtime-account-follow-dispatch.js"
@@ -167,6 +168,7 @@ export const makeCodevisorServerApp = (
   const unsubscribeUsageHoldRelease = fanout.subscribe(
     makeUsageHoldReleaseListener(services, fanout, routeState, config.id)
   )
+  const unsubscribeCapabilities = forgetCapabilitiesAfterSignIn(services, fanout)
   const unsubscribeEnvironmentUploads = subscribeEnvironmentUploads(services, fanout)
   const remoteCreators = makeRemoteCreatorEvents(services, config.id, fleetLinkFor(services))
   const outbox = makeSessionEventOutbox(services, fanout, routeState, config.id)
@@ -309,6 +311,7 @@ export const makeCodevisorServerApp = (
       unsubscribeTurns()
       unsubscribeBotConversations()
       unsubscribeUsageHoldRelease()
+      unsubscribeCapabilities()
       unsubscribeEnvironmentUploads()
       unsubscribeSessionEvents()
       stopPlugins()

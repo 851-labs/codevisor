@@ -159,10 +159,9 @@ public final class ConfigOptionCache {
     force: Bool = false
   ) async throws -> [ServerHarnessCapability]? {
     try await revalidateCapabilities(forServer: serverId, cwd: cwd, force: force) { harnessId in
-      if let harnessId {
-        return try await client.capabilities(cwd: cwd, harnessId: harnessId).harnesses
-      }
-      return try await client.capabilities(cwd: cwd).harnesses
+      let response = try await client.capabilities(
+        cwd: cwd, harnessId: harnessId, configSelections: [:], sessionId: nil, check: force ? .now : .recent)
+      return response.harnesses
     }
   }
 

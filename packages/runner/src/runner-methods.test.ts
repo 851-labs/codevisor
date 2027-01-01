@@ -85,6 +85,12 @@ const cases: ReadonlyArray<
     metadata
   ],
   [
+    "readHarnessFingerprint",
+    (r) => r.readHarnessFingerprint("codex", "/w", account),
+    ["codex", "/w", sentAccount],
+    { program: "a", project: "b" }
+  ],
+  [
     "prompt",
     (r) => r.prompt("agent-1", "hi"),
     ["agent-1", { text: "hi" }],
@@ -194,6 +200,7 @@ const recordingRuntime = (calls: Call[]): AgentRuntimeService => {
     readHarnessUsageLimits: answer("readHarnessUsageLimits", usage),
     createAgentSession: answer("createAgentSession", "agent-1"),
     inspectHarness: answer("inspectHarness", metadata),
+    readHarnessFingerprint: answer("readHarnessFingerprint", { program: "a", project: "b" }),
     loadAgentSession: answer("loadAgentSession", metadata),
     prompt: answer("prompt", { stopReason: "end_turn" }),
     steer: answer("steer", true),

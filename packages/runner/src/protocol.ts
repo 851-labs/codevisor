@@ -5,6 +5,7 @@ import type {
   CancelResult,
   CreateSessionOptions,
   HarnessAuthInspection,
+  HarnessFingerprint,
   PromptInput,
   PromptResult,
   QuestionAnswer,
@@ -48,6 +49,7 @@ export const AGENT_METHODS = [
   "createAgentSession",
   "loadAgentSession",
   "inspectHarness",
+  "readHarnessFingerprint",
   "prompt",
   "steer",
   "cancel",
@@ -145,6 +147,10 @@ export interface AgentRequests extends Record<AgentMethod, Request<unknown, unkn
       readonly configSelections?: Readonly<Record<string, string>>
     },
     AgentSessionMetadata
+  >
+  readonly readHarnessFingerprint: Request<
+    AccountRequest & { readonly cwd: string },
+    HarnessFingerprint
   >
   readonly prompt: Request<
     SessionRequest & { readonly input: PromptInput; readonly answerKey?: string },

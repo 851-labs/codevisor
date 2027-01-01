@@ -1,0 +1,53 @@
+namespace server.agents
+
+test "a project's mark is the same in every worktree until its own settings differ" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, server.files.Access } {
+        let home = server.files.make_temporary_folder("codevisor-marks-")?
+        defer server.files.remove_tree_quietly(home)
+        let one = server.files.join(home, "one")
+        let two = server.files.join(home, "two")
+        for tree in [one.clone(), two.clone()] {
+            write_in(tree, ".git", "gitdir: elsewhere")
+            write_in(tree, ".codex/config.toml", "model = 1")
+            write_in(tree, ".agents/skills/ship/SKILL.md", "Ship it")
+        }
+        write_in(two, "src/main.ts", "code")
+        let usual = project_mark("codex", one, home)
+        assert project_mark("codex", two, home) == usual
+        assert project_mark("codex", server.files.join(two, "src"), home) == usual
+
+        for (name, text) in [(".codex/config.toml", "model = 2"), (".agents/skills/ship/SKILL.md", "Wait"), (".claude/commands/go.md", "Go"), (".envrc", "export A=1")] {
+            let before = project_mark("codex", two, home)
+            write_in(two, name, text)
+            assert project_mark("codex", two, home) != before
+        }
+        assert project_mark("codex", one, home) == usual
+    }
+}
+
+test "a program's mark changes with its version, the user's settings and the account's folder" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, server.files.Access } {
+        let home = server.files.make_temporary_folder("codevisor-marks-")?
+        defer server.files.remove_tree_quietly(home)
+        let program = Option.Some(server.files.join(home, "bin/codex"))
+        let env = server.environment.Environment.of([])
+        let marks: Vec<str> = []
+        write_in(home, "bin/codex", "1.0")
+        marks.push(program_mark("codex", program, env, home))
+        assert program_mark("codex", program, env, home) == marks[0]
+        write_in(home, "bin/codex", "version 2.0")
+        marks.push(program_mark("codex", program, env, home))
+        write_in(home, ".codex/config.toml", "model = 1")
+        marks.push(program_mark("codex", program, env, home))
+        write_in(home, "profile/config.toml", "model = 2")
+        env.set("CODEX_HOME", server.files.join(home, "profile"))
+        marks.push(program_mark("codex", program, env, home))
+        for at in 1..marks.len() { assert !marks[..at].to_vec().contains(marks[at]) }
+    }
+}
+
+priv fn write_in(folder: str, name: str, text: str) needs { std.sys.Fs } {
+    let path = server.files.join(folder, name)
+    let _: Option<()> = try server.files.create_folders(server.files.folder_of(path))
+    let _: Option<()> = try server.files.write_text(path, text)
+}

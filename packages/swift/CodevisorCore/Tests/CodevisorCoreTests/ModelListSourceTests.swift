@@ -120,6 +120,38 @@ struct ModelListSourceTests {
     #expect(fetches.values.count == 1)
   }
 
+  @Test("Ten switches between folders never ask about every harness, only about the draft's own")
+  func switchesAskAboutOwnHarness() async {
+    let client = SyncFakeServerClient(projects: [], sessions: [])
+    let reported = Self.reported
+    let catalogFetches = OfferedModels([])
+    let ownFetches = OfferedModels([])
+    let asked = TestSignal()
+    client.capabilitiesHandler = { cwd in
+      catalogFetches.values.append(cwd)
+      return ServerCapabilities(harnesses: [reported.catalog(currentModel: "")])
+    }
+    client.resolvedCapabilitiesHandler = { cwd, harnessId, _ in
+      ownFetches.values.append("\(harnessId) \(cwd)")
+      asked.signal()
+      return ServerCapabilities(harnesses: [reported.catalog(currentModel: "")])
+    }
+    let cache = ConfigOptionCache(store: InMemoryStore())
+    cache.store([reported.catalog(currentModel: "")], forServer: "machine-a")
+
+    for index in 1...10 {
+      let controller = SessionController(
+        project: Project.fromFolder(URL(fileURLWithPath: "/tmp/tree-\(index)"), serverId: "machine-a"),
+        configCache: cache, serverClient: client)
+      await controller.prepare()
+      #expect(controller.isPrepared)
+      await asked.wait(for: index)
+    }
+
+    #expect(catalogFetches.values.isEmpty)
+    #expect(ownFetches.values == (1...10).map { "codex /tmp/tree-\($0)" })
+  }
+
   private func draft(
     defaults: ComposerDefaultsStore,
     client: SyncFakeServerClient,

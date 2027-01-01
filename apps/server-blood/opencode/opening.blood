@@ -45,11 +45,13 @@ priv fn launch_for(host: server.harness.Host, opening: server.harness.Opening, p
     let env = host.env_for(opening.folder)?
     if opening.account is .Some(account) { for name in account.unset_env { env.remove(name) } }
     if opening.account is .Some(account) { env.set_all(account.env) }
+    if opening.options.is_check { env.set("OPENCODE_DISABLE_FILEWATCHER", "1") }
     Launch {
         program: program.clone(),
         folder: if std.os.target() == .Windows { host.home.clone() } else { opening.folder.clone() },
         env: launch_env(env, opening.gateway is .Some(_)),
         gateway: if opening.gateway is .Some(gateway) { .Some(gateway.url.clone()) } else { .None },
+        idle_ns: if opening.options.is_check { 0 } else { IDLE_NS },
     }
 }
 

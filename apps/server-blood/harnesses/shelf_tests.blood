@@ -1,0 +1,92 @@
+namespace server.harnesses
+
+test "ten switches between folders of a project start a program once" {
+    let shelf = Shelf.new()
+    let starts: u64 = 0
+    for _ in 0..10 {
+        if shelf.known(check("repo", .Known), 0.0) is .Some(_) { continue }
+        starts += 1
+        shelf.keep(check("repo", .Known), "1.0", models("a"), 0.0, 0)
+    }
+    assert starts == 1
+    Shelf.release(move shelf)
+}
+
+test "a check is due after five minutes, on a refresh and for another program, project or account" {
+    let shelf = Shelf.new()
+    shelf.keep(check("repo", .Recent), "1.0", models("a"), 0.0, 0)
+    assert shelf.known(check("repo", .Recent), REST_MS - 1.0) is .Some(.Seen { value: _ })
+    assert shelf.known(check("repo", .Recent), REST_MS) is .None
+    assert shelf.known(check("repo", .Known), REST_MS * 9.0) is .Some(.Seen { value: _ })
+    assert shelf.known(check("repo", .Now), 1.0) is .None
+    let other = check("repo", .Known)
+    other.program = "2.0"
+    assert shelf.known(other, 1.0) is .None
+    other = check("repo", .Recent)
+    other.account = "other"
+    assert shelf.known(other, 1.0) is .None
+    assert shelf.known(check("elsewhere", .Recent), 1.0) is .None
+    Shelf.release(move shelf)
+}
+
+test "a new chat elsewhere shows the last known models without that project's skills" {
+    let shelf = Shelf.new()
+    shelf.keep(check("repo", .Recent), "1.0", models("a"), 0.0, 0)
+    assert shelf.known(check("elsewhere", .Known), 1.0) is .Some(.Seen { value }) && value.said("name") == "a" && !value.has("skills")
+    let chosen = check("elsewhere", .Known)
+    chosen.selections = .Some(server.values.object())
+    assert shelf.known(chosen, 1.0) is .None
+    Shelf.release(move shelf)
+}
+
+test "a program that timed out rests for five minutes and shows its last known models" {
+    let shelf = Shelf.new()
+    let asked = check("repo", .Recent)
+    shelf.keep(asked, "1.0", models("a"), 0.0, 0)
+    shelf.keep(asked, "1.0", .Failed { failure: server.link.failed("inspectHarness", "slow"), last: shelf.last_seen(asked) }, 10.0, 0)
+    assert shelf.known(asked, 11.0) is .Some(.Failed { failure: _, last: .Some(value) }) && value.said("name") == "a"
+    assert shelf.known(check("repo", .Known), 11.0) is .Some(.Seen { value: _ })
+    assert shelf.known(check("repo", .Now), 11.0) is .None
+    assert shelf.known(asked, 10.0 + REST_MS) is .None
+    Shelf.release(move shelf)
+}
+
+test "a program that failed without known models is checked again, but not on a switch" {
+    let shelf = Shelf.new()
+    shelf.keep(check("repo", .Recent), "1.0", .Failed { failure: server.link.failed("inspectHarness", "broken"), last: .None }, 0.0, 0)
+    assert shelf.known(check("repo", .Recent), 1.0) is .None
+    assert shelf.known(check("repo", .Known), 1.0) is .Some(.Failed { failure: _, last: .None })
+    assert shelf.known(check("repo", .Known), REST_MS) is .None
+    Shelf.release(move shelf)
+}
+
+test "those who waited for a check share its answer" {
+    let shelf = Shelf.new()
+    let asked = check("repo", .Now)
+    assert shelf.found_since(asked, 5.0) is .None
+    shelf.keep(asked, "1.0 with new settings", models("a"), 7.0, 0)
+    assert shelf.found_since(asked, 5.0) is .Some(.Seen { value: _ })
+    assert shelf.found_since(asked, 8.0) is .None
+    Shelf.release(move shelf)
+}
+
+test "an account change forgets a program's models, also those of a check under way" {
+    let shelf = Shelf.new()
+    shelf.keep(check("repo", .Recent), "1.0", models("a"), 0.0, 0)
+    let before = shelf.times_forgotten()
+    shelf.forget("claude-code")
+    assert shelf.known(check("repo", .Recent), 1.0) is .Some(_)
+    shelf.forget("codex")
+    assert shelf.known(check("repo", .Known), 1.0) is .None
+    shelf.keep(check("repo", .Recent), "1.0", models("old"), 2.0, before)
+    assert shelf.known(check("repo", .Known), 3.0) is .None
+    Shelf.release(move shelf)
+}
+
+priv fn check(project: str, freshness: Freshness) -> Check {
+    Check { harness: "codex", account: "work", project: project.clone(), program: "1.0", freshness }
+}
+
+priv fn models(name: str) -> Answer {
+    Answer.Seen { value: server.values.object().with_text("name", name).with("skills", server.values.list([])) }
+}

@@ -315,7 +315,9 @@ pub fn App.with_store<R: ?Discard>(app: App, work: (mut Store) -> R fails E) -> 
 }
 
 pub fn App.say(app: App, kind: str, subject: str, payload: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
-    app.with_store({ mut store => store.say(kind, subject, payload)? })?
+    let said = app.with_store({ mut store => store.say(kind, subject, payload)? })?
+    if kind == "harness.auth.updated" { app.abilities.forget(subject) }
+    said
 }
 
 pub fn App.is_open(app: App) -> bool { app.stage.with { stage => stage.load(.Acquire) } == OPEN }
