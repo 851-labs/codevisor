@@ -47,8 +47,15 @@ fn State.pick_host(mut s: State, id: str, known: client.workspaces.Snapshot) {
     if known.machine(machine) is .None { return }
     s.place = .Host
     if s.machine == .Some(machine.clone()) { return }
+    s.leaving()
     if s.machine is .Some(current) && s.project() is .Some(project) {
-        s.target = .Missing(Source { machine: current.clone(), project: project.to_owned() })
+        let location: Location = if s.using_worktree() { .Worktree } else { .Directory }
+        s.target = .Missing(Source {
+            machine: current.clone(), project: project.to_owned()
+            location: .Inherited(location)
+        })
+    } else if !(s.target is .Missing(_)) {
+        s.target = s.last_on(id)
     }
     s.machine = .Some(move machine)
     s.catalog = .Initial

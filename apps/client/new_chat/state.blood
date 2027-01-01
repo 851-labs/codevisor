@@ -17,7 +17,15 @@ fn Catalog.items(c: Catalog) -> Option<view Vec<api.Project>> {
 }
 @derive(Copy, Eq) enum Location { Directory, Worktree }
 enum Target { Default, Remembered(str), Scratch, Project { id: str, location: Location }, Missing(Source) }
-pub struct Source { pub machine: client.workspaces.MachineId, pub project: api.Project }
+@derive(Copy) enum SetupLocation { Inherited(Location), Picked(Location) }
+fn SetupLocation.value(l: SetupLocation) -> Location {
+    match l { .Inherited(value) | .Picked(value) => value }
+}
+pub struct Source {
+    pub machine: client.workspaces.MachineId
+    pub project: api.Project
+    priv location: SetupLocation = .Inherited(.Directory)
+}
 pub enum Step {
     Scratch, Worktree(str, str), CheckTree(str, str), Start(client.projects.Start), Mode(client.projects.Start, str)
     Sandbox(api.CreateSandboxRequest), Wait(str), Retry(str)
@@ -49,6 +57,7 @@ pub struct State {
     priv catalog: Catalog = .Initial
     priv target: Target = .Default
     priv choices: Vec<Choice> = []
+    priv recent: Vec<client.projects.LastTarget> = []
     priv setup: client.sandbox_setup.State = client.sandbox_setup.State.new()
     priv lines: kit.list.State
     priv disclosure: Disclosure = .Closed
@@ -98,11 +107,22 @@ fn State.choose(mut s: State, id: str) {
     if s.catalog.items() is .Some(all) {
         for one in all {
             if one.id != id { continue }
-            let tree = one.default_run_location is .Some(.NewWorktree)
-                && one.locations.any({ l => l.is_git_repository ?? false })
-            let location: Location = if s.choice(id) is .Some(i) { s.choices[i].save.location() }
-                else if tree { .Worktree } else { .Directory }
-            s.target = .Project { id: id.clone(), location }
+            let git = one.locations.any({ l => l.is_git_repository ?? false })
+            let location: Location = if !git { .Directory }
+                else if s.choice(id) is .Some(i) { s.choices[i].save.location() }
+                else if one.default_run_location is .Some(.NewWorktree) { .Worktree } else { .Directory }
+            let carry = if git && s.target is .Missing(source)
+                && (source.project.id == id || client.projects.group(source.project) == client.projects.group(one)) {
+                source.location
+            } else { SetupLocation.Inherited(location) }
+            match carry {
+                .Inherited(value) => s.target = .Project { id: id.clone(), location: value }
+                .Picked(value) => {
+                    s.target = .Project { id: id.clone(), location }
+                    s.pick(value)
+                }
+            }
+            return
         }
     }
 }

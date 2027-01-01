@@ -24,6 +24,11 @@ fn State.choice(s: State, project: str) -> Option<u64> {
 }
 fn State.pick(mut s: State, to: Location) {
     let .Some(machine) = s.machine else { return }
+    if s.target is .Missing(source) {
+        // There is no checkout to update yet. Keep this choice with the setup request.
+        s.target = .Missing(Source { location: .Picked(to), ..source.clone() })
+        return
+    }
     let .Project { id, location } = s.target else { return }
     if location == to { return }
     if s.choice(id) is .Some(i) {
@@ -75,6 +80,26 @@ pub fn State.remembered(s: State) -> Option<client.projects.LastTarget> {
     }
     .Some(client.projects.LastTarget { machine: machine.text.clone(), project })
 }
+/// Save only explicit destinations. A pending clone has no local project ID.
+fn State.leaving(mut s: State) {
+    let choice = s.remembered() ?? return
+    s.recent.retain { one => one.machine != choice.machine }
+    s.recent.push(move choice)
+}
+pub fn State.history(s: State) -> Vec<client.projects.LastTarget> { s.recent.clone() }
+pub fn State.restore_history(mut s: State, move recent: Vec<client.projects.LastTarget>) {
+    s.recent = move recent
+}
+fn State.last_on(s: State, machine: str) -> Target {
+    for one in s.recent {
+        if one.machine == machine {
+            if one.project is .Some(id) { return .Remembered(id.clone()) }
+            return .Scratch
+        }
+    }
+    .Default
+}
+
 pub fn State.restore(mut s: State, move choice: client.projects.LastTarget) {
     s.machine = .Some(client.workspaces.MachineId { text: move choice.machine })
     s.target = if move choice.project is .Some(id) { .Remembered(move id) } else { .Scratch }
@@ -89,7 +114,7 @@ pub fn State.seed(mut s: State, move machine: client.workspaces.MachineId, move 
             s.choose(project)
             return
         }
-    } else { s.profiles = .Initial }
+    } else { s.leaving(); s.profiles = .Initial }
     s.machine = .Some(move machine)
     s.target = .Remembered(move project)
     s.catalog = .Initial
@@ -119,6 +144,7 @@ pub fn State.target_host(mut s: State, move machine: client.workspaces.MachineId
     if !(s.progress is .Editing) { return }
     if move project is .Some(id) { return s.seed(move machine, move id) }
     if s.machine != .Some(machine.clone()) {
+        s.leaving()
         s.profiles = .Initial
         s.catalog = .Initial
         s.lookup = .Pending
@@ -167,4 +193,7 @@ pub fn State.keep_defaults(s: State, mut copies: Vec<client.projects.Inventory>)
     }
 }
 
-pub fn State.using_worktree(s: State) -> bool { s.target is .Project { location: .Worktree, .. } }
+pub fn State.using_worktree(s: State) -> bool {
+    s.target is .Project { location: .Worktree, .. }
+        || s.target is .Missing(source) && source.location.value() is .Worktree
+}

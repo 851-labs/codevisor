@@ -299,3 +299,60 @@ test "reconnecting shows cached rows but cannot send to another checkout with th
     s.choose("replacement")
     assert s.availability(client.samples.snapshot()) == .Ready
 }
+
+test "a pending worktree belongs to the matching Git copy, never the source or a same-named folder" {
+    let source = api.Project {
+        id: "local", name: "ledger", repo_key: .Some("example.com/project"), origin: .Codevisor
+        locations: [], created_at: ""
+    }
+    let folder = api.ProjectLocation {
+        id: "folder", project_id: "copy", server_id: "second", folder_path: "ledger", created_at: ""
+        is_git_repository: .Some(true)
+    }
+    let copy = api.Project { id: "copy", locations: [move folder], ..source.clone() }
+    let host = client.workspaces.MachineId { text: "second" }
+    for p in [copy.clone(), api.Project { repo_key: .None, ..copy.clone() }, api.Project { locations: [], ..copy }] {
+        let s = State.new()
+        s.machine = .Some(host.clone())
+        s.target = .Missing(Source {
+            machine: client.workspaces.MachineId { text: "first" }, project: source.clone()
+        })
+        s.pick(.Worktree)
+        assert s.using_worktree() && s.choices.is_empty() && s.location_menu().selected == "tree"
+        let linked = p.repo_key is .Some(_) && !p.locations.is_empty()
+        s.added(host.clone(), p.clone())
+        assert s.using_worktree() == linked
+        if linked {
+            assert s.choices.len() == 1 && s.choices[0].machine == host && s.choices[0].project == "copy"
+            s.choose("copy")
+            assert s.using_worktree()
+        } else { assert s.choices.is_empty() }
+    }
+}
+
+test "the previous project and an explicit No project survive switching machines and restarting" {
+    let known = client.samples.snapshot()
+    let a = known.machines[0].id.clone()
+    let b = known.machines[1].id.clone()
+    let s = State.new()
+    s.target_host(a.clone(), .Some("fruit"))
+    s.target_host(b.clone(), .None)
+    let checkpoint = client.projects.Checkpoint { target: s.remembered(), recent: .Some(s.history()), copies: [] }
+    let restored = State.new()
+    restored.restore_history(move checkpoint.recent ?? [])
+    restored.restore(move checkpoint.target ?? return assert false)
+    restored.pick_host(a.text, known)
+    assert restored.target is .Remembered(id) && id == "fruit"
+    restored.pick_host(b.text, known)
+    assert restored.target is .Scratch
+    restored.pick_host(a.text, known)
+    restored.choose("")
+    restored.pick_host(b.text, known)
+    restored.pick_host(a.text, known)
+    assert restored.target is .Scratch
+}
+test "old project files still restore without per-machine choices" {
+    let json = "{\"target\":{\"machine\":\"first\",\"project\":\"fruit\"},\"copies\":[]}"
+    let record = std.json.decode<client.projects.Checkpoint>(json) ?? return assert false
+    assert record.recent is .None && record.target is .Some(t) && t.project == .Some("fruit")
+}
