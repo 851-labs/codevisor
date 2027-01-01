@@ -1309,11 +1309,27 @@ fn glass_pulled(p: vec2f, half_size: vec2f, pull: vec2f) -> GlassEdge {
     return QuadFOut(mix(day.color, night.color, a.night), mix(day.mask, night.mask, a.night));
 }
 
-// The finished frame, onto the window. `d.look.x` is the radius of the window's corners in points, 0 for none.
+// The finished frame, onto the window. `d.look` has the radius of the window's corners in points, the pixels around the
+// window, how strong its shadow is, and whether it is dark.
 @fragment fn fs_show(in: FullscreenVOut) -> @location(0) vec4f {
-    let c = textureLoad(tex, vec2i(in.pos.xy), 0);
-    if (d.look.x <= 0.0) { return c; }
+    let margin = d.look.y;
+    if (d.look.x <= 0.0 && margin <= 0.0) { return textureLoad(tex, vec2i(in.pos.xy), 0); }
     let half_sz = u.viewport_pt * 0.5;
-    let e = sdf_rrect(in.pos.xy / u.scale - half_sz, half_sz, d.look.x, true);
-    return c * clamp(0.5 - e * u.scale, 0.0, 1.0);
+    let p = (in.pos.xy - margin) / u.scale - half_sz;
+    let e = sdf_rrect(p, half_sz, d.look.x, true) * u.scale;
+    let inside = clamp(0.5 - e, 0.0, 1.0);
+    var c = vec4f(0.0);
+    if (inside > 0.0) { c = textureLoad(tex, clamp(vec2i(in.pos.xy - margin), vec2i(0), vec2i(u.target_px) - 1), 0); }
+    if (e < -1.5) { return c; }
+    // A line of light at the edge of a dark window, and one of shade around each.
+    let line = clamp(1.0 - abs(e + 0.5), 0.0, 1.0) * 0.14 * d.look.w;
+    c = (c * (1.0 - line) + vec4f(line)) * inside;
+    if (margin <= 0.0) { return c; }
+    let near = max(e / u.scale, 0.0);
+    let far = max(sdf_rrect(p - vec2f(0.0, 7.0), half_sz, d.look.x, true), 0.0);
+    let to_edge = min(min(in.pos.x, in.pos.y), min(u.target_px.x + 2.0 * margin - in.pos.x, u.target_px.y + 2.0 * margin - in.pos.y));
+    let shade = 0.30 * exp(-far * far / 150.0) + 0.12 * exp(-near * near / 10.0);
+    let rim = clamp(1.5 - e, 0.0, 1.0) * mix(0.16, 0.5, d.look.w);
+    let dim = max(shade * d.look.z * smoothstep(0.0, 6.0 * u.scale, to_edge), rim);
+    return c + vec4f(0.0, 0.0, 0.0, dim * (1.0 - inside));
 }

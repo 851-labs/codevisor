@@ -23,12 +23,13 @@ Package {
         common: Link { include_dirs: ["."] }
         linux: Link {
             c_sources: [
-                "linux/host.c", "linux/probe.c", "linux/watch.c", "linux/board.c", "linux/absent.c", "linux/wayland_stubs.c", "linux/canvas.c", "linux/pictures.c"
+                "linux/host.c", "linux/desktop.c", "linux/wayland.c", "linux/protocols.c", "linux/x11.c", "linux/frame.c", "linux/input.c", "linux/keys.c"
+                "linux/probe.c", "linux/watch.c", "linux/board.c", "linux/absent.c", "linux/wayland_stubs.c", "linux/canvas.c", "linux/pictures.c"
                 "linux/text.c", "linux/faces.c", "linux/icons.c", "linux/symbols.c", "linux/offers.c", "renderer/renderer.c"
             ]
             c_flags: ["-std=c23", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz"]
             lib_dirs: ["renderer/lib"]
-            libs: ["wgpu_static", "freetype", "harfbuzz", "fontconfig", "m", "dl", "pthread", "gcc_eh"]
+            libs: ["wgpu_static", "freetype", "harfbuzz", "fontconfig", "wayland-client", "wayland-cursor", "xkbcommon", "m", "dl", "pthread", "gcc_eh"]
         }
         windows: Link {
             c_sources: ["linux/wayland_stubs.c", "windows/shell_win.c", "windows/uia_win.c", "windows/text_win.c", "windows/surface.c", "renderer/renderer.c"]

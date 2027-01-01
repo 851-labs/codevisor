@@ -20,6 +20,7 @@ typedef struct {
 typedef struct {
     uint32_t width_px, height_px;
     float scale;
+    uint32_t margin_px; // Around the window on each side, where its shadow goes. The surface is so much larger.
 } UiExtent;
 
 typedef struct {
@@ -35,7 +36,10 @@ typedef struct {
     uint32_t clear_rgba; // 0xRRGGBBAA, sRGB. Below full alpha the window is see-through where the system can.
     const IconRun *icons; // For `shape`, which draws them as glyphs. The renderer only looks where they are.
     uint32_t icon_count;
-    float corner_radius; // In points: the corners of a window that draws its own frame. 0 where the system cuts them.
+    // For a window that draws its own frame, and 0 where the system does: its corners in points, and how strong its
+    // shadow is.
+    float corner_radius, shadow;
+    bool dark_frame;
 } UiFrame;
 
 // Called synchronously during draw. The host owns the text engine and its atlas.

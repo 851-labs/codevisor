@@ -1,0 +1,119 @@
+// What a window needs from the system it is shown on. wayland.c and x11.c each fill in one Desktop, and host.c, frame.c
+// and input.c don't know which of them it is. Everything here runs on the thread that polls.
+#pragma once
+#include "host.h"
+#include <poll.h>
+
+// A side of a window, or two of them for a corner.
+typedef enum { EDGE_NONE = 0, EDGE_TOP = 1, EDGE_BOTTOM = 2, EDGE_LEFT = 4, EDGE_RIGHT = 8 } WindowEdge;
+// The cursors of an app, and after them those of the corners.
+enum { CURSOR_NWSE = UI_CURSOR_LAST + 1u, CURSOR_NESW, CURSOR_COUNT };
+
+// The name of the app for the system: that of its desktop file.
+#define APP_ID "dev.codevisor.Codevisor"
+
+struct Desktop {
+    // Makes the window, not yet shown, and says what the renderer draws on. `native` is then set.
+    bool (*open)(Window *w, UiSurface *surface);
+    void (*close)(Window *w);
+    void (*show)(Window *w); // As `w->shown` says.
+    void (*rename)(Window *w); // To `w->title`.
+    void (*limit)(Window *w); // To `w->min_w` and `min_h`.
+    void (*point)(Window *w, uint32_t cursor);
+    void (*move)(Window *w); // The system moves it with the pointer, until the button is up.
+    void (*pull)(Window *w, WindowEdge edge);
+    void (*menu)(Window *w, float x, float y); // What the system offers for a window.
+    void (*fill)(Window *w, WindowFill fill); // From the whole screen it goes back to what it was before.
+    void (*minimize)(Window *w);
+    // Before a frame is drawn, and when there was none after all. The answer to the first is window_seen().
+    void (*frame)(Window *w);
+    void (*no_frame)(Window *w);
+    void (*caret)(Window *w); // `w->caret` changed: where an input method shows what it offers.
+    bool (*display)(Window *w, bool at_pointer, DisplayMetrics *out);
+    // The clipboard. What `read` gives is the caller's to free.
+    uint8_t *(*read)(const char *type, size_t *len);
+    bool (*write)(const uint8_t *text, size_t len);
+    // What to poll, after everything that is here already was handled. Each goes with one `slept`.
+    struct pollfd (*sleeps)(void);
+    void (*slept)(short happened);
+};
+extern const Desktop wayland_desktop, x11_desktop;
+// NULL when the session isn't of this kind, or can't be reached.
+const Desktop *wayland_connect(void);
+const Desktop *x11_connect(void);
+// The system is gone, and every window with it.
+void desktop_lost(const Desktop *desktop);
+
+// ---- desktop.c: what host.c asks
+
+bool desktop_open(Window *w, UiSurface *surface);
+void desktop_close(Window *w);
+// Where the next frame of a window goes, before it is drawn and after.
+typedef enum { TURN_SHOWN, TURN_OFFSCREEN, TURN_NONE } WindowTurn;
+WindowTurn desktop_frame(Window *w, uint64_t flags);
+void desktop_framed(Window *w, bool drawn);
+// Until a window has news for the app, or for `ms`.
+void desktop_sleep(uint64_t ms);
+bool desktop_withholds(const Window *w); // It waits for its frame, so nothing could be shown.
+void desktop_nudge(void); // Any thread: ends the sleep.
+void desktop_keep_place(const Window *w);
+
+// ---- What the system tells a window
+
+// The size of the window in points of the desktop, and how it lies there.
+void window_lies(Window *w, float width, float height, WindowFill fill);
+void window_scales(Window *w, float scale);
+void window_focus(Window *w, WindowFocus focus);
+// An input method typed this, or shows this while it isn't sure yet, with a selection in bytes.
+void window_types(Window *w, const uint8_t *text, size_t len);
+void window_marks(Window *w, const uint8_t *text, size_t len, int32_t begin, int32_t end);
+void window_seen(Window *w); // The last frame is on the screen, and there is time for the next.
+
+// ---- frame.c: the edge, the buttons and the shadow of a window
+
+#define FRAME_MARGIN 32.0f // For the shadow, in points of the desktop.
+#define FRAME_RADIUS 26.0f // Around the round buttons of the toolbar, which lie 7 points from the edge.
+#define FRAME_REACH 8.0f // How far outside the window its edge still takes the pointer.
+
+typedef enum { PART_APP, PART_EDGE, PART_CLOSE, PART_MINIMIZE, PART_MAXIMIZE } FramePart;
+typedef struct { FramePart part; WindowEdge edge; } FrameSpot;
+
+bool frame_floats(const Window *w); // It has a shadow and round corners.
+float frame_margin(const Window *w); // In points of the desktop.
+bool frame_set_buttons(const char *layout);
+FrameSpot frame_at(const Window *w, float x, float y);
+uint64_t frame_look(const Window *w); // How many buttons lie left and right, for ui.Look.
+void frame_draw(Window *w, UiScene *scene);
+void frame_press(Window *w, FramePart button);
+uint32_t frame_cursor(WindowEdge edge);
+
+// ---- input.c: the pointer, and how scrolling goes on
+
+typedef enum { SCROLL_WHEEL, SCROLL_FINGERS } ScrollSource;
+// In points of the app. `mods` are those of keys_mods().
+void input_move(Window *w, float x, float y);
+void input_leave(Window *w);
+void input_cursor(Window *w); // `w->cursor` changed.
+void input_button(Window *w, uint32_t button, bool down);
+// How far the content moves, and that the fingers left.
+void input_scroll(Window *w, ScrollSource source, float dx, float dy);
+void input_lift(Window *w);
+// What time alone brings. The first is when it is due next, or UINT64_MAX.
+uint64_t input_due(void);
+void input_run(uint64_t now);
+void input_forget(Window *w);
+float window_zoom(const Window *w); // Points of the desktop for one of the app.
+
+// ---- keys.c: the keyboard
+
+struct xkb_keymap;
+struct xkb_context *keys_context(void);
+void keys_take_map(struct xkb_keymap *map);
+void keys_set_mods(Window *w, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
+void keys_set_repeat(int32_t each_second, int32_t delay_ms);
+uint32_t keys_mods(void);
+void keys_press(Window *w, uint32_t code); // An xkb code. It repeats until the key is up.
+void keys_release(Window *w, uint32_t code);
+void keys_drop(void); // The window lost the keyboard.
+uint64_t keys_due(void);
+void keys_run(uint64_t now);

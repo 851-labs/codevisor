@@ -104,6 +104,9 @@ pub struct Look {
     /// The close, minimize and zoom buttons lie in the corner of the content. A window that fills its screen has none,
     /// and neither has an app in a pane of another's window.
     window_buttons: bool = true
+    /// How many of them lie at each end of the toolbar, where the person decides that, as on Linux.
+    buttons_left: u32 = 0
+    buttons_right: u32 = 0
     /// How soon a second press has to come to make a double click.
     double_click_ns: u64 = ui.DOUBLE_CLICK_NS
     colors: ui.SystemColors
@@ -162,7 +165,7 @@ priv const LOOK_NO_BUTTONS: u64 = 1024
 priv const LOOK_STANDARD_COLORS: u64 = 2048
 
 /// The look a host reported: `flags` as `blood_ui_look` returned them, with the double-click time in
-/// milliseconds above them, and its colors in order.
+/// milliseconds and the window's buttons above them, and its colors in order.
 fn Look.from_host(flags: u64, c: [f32]) -> ui.Look {
     let look = ui.Look {
         dark: (flags & LOOK_DARK) != 0, contrast: (flags & LOOK_CONTRAST) != 0
@@ -170,7 +173,8 @@ fn Look.from_host(flags: u64, c: [f32]) -> ui.Look {
         overlay_scrollers: (flags & LOOK_OVERLAY_SCROLLERS) != 0, scroller_jumps: (flags & LOOK_SCROLLER_JUMPS) != 0
         key: (flags & LOOK_KEY) != 0, active: (flags & LOOK_ACTIVE) != 0
         differentiate: (flags & LOOK_DIFFERENTIATE) != 0, keyboard_navigation: (flags & LOOK_KEYBOARD_NAVIGATION) != 0
-        window_buttons: (flags & LOOK_NO_BUTTONS) == 0, double_click_ns: (flags >> 32) * 1_000_000
+        window_buttons: (flags & LOOK_NO_BUTTONS) == 0, double_click_ns: (flags >> 32 & 0xFFFF) * 1_000_000
+        buttons_left: (flags >> 48 & 0xF).to_u32(), buttons_right: (flags >> 52 & 0xF).to_u32()
         colors: ui.SystemColors {
             label: nth(c, 0), secondary_label: nth(c, 1), tertiary_label: nth(c, 2), quaternary_label: nth(c, 3), text: nth(c, 4), placeholder_text: nth(c, 5)
             disabled_control_text: nth(c, 6), link: nth(c, 7), separator: nth(c, 8), window_background: nth(c, 9), text_background: nth(c, 10)
@@ -263,9 +267,12 @@ fn sync_look<Msg>(mut sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost
     w.prefer_scrollers(!look.overlay_scrollers, look.scroller_jumps)
 }
 
+priv fn button_room(n: u32) -> f32 { if n == 0 { 0.0 } else { 12.0 + 32.0 * n.to_f32() } }
+
 /// Space that native caption controls occupy inside the toolbar, in logical points.
 pub fn ui.Look.caption_insets(look: ui.Look) -> (f32, f32) {
     if !look.window_buttons { return (0.0, 0.0) }
     if std.os.target() == .Windows { return (0.0, 138.0) }
+    if look.buttons_left + look.buttons_right > 0 { return (button_room(look.buttons_left), button_room(look.buttons_right)) }
     (90.0, 0.0)
 }

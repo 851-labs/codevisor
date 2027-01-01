@@ -12,7 +12,7 @@ The headless client uses a named pipe for drive. In scripts, `cmd+b` means the p
 
 ## Linux
 
-`./b` needs clang 19 or newer, Node, and the headers of FreeType, HarfBuzz and Fontconfig: on Debian and Ubuntu `clang-19 libfreetype-dev libharfbuzz-dev libfontconfig-dev`. `film` also needs `ffmpeg`. So far the client only runs without a screen there: `drive`, `film`, `pictures`, `speed` and `--headless`.
+`./b` needs clang 19 or newer, Node, and the headers of FreeType, HarfBuzz, Fontconfig, Wayland and xkbcommon: on Debian and Ubuntu `clang-19 libfreetype-dev libharfbuzz-dev libfontconfig-dev libwayland-dev libxkbcommon-dev`. `film` also needs `ffmpeg`. `./b client` opens its window on Wayland. X11 isn't there yet. Without a screen there are `drive`, `film`, `pictures`, `speed` and `--headless`, and a compositor without one shows the window as it really is: `WLR_BACKENDS=headless sway`, or `mutter --headless --virtual-monitor 1920x1200` for GNOME's. Try a change of the host on both, because each tells a window other things.
 
 The renderer takes any GPU with Vulkan or OpenGL, and Mesa's software driver without one. `UI_GPU=software` asks for that one. `./b pictures` always does, for the same pixels on every machine, and compares them with `apps/client/pictures/linux`. The pictures of the Mac, one folder higher, show how it is meant to look.
 
