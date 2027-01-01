@@ -54,6 +54,24 @@ At 1440 by 900 points at 2×, BGRA costs 19.8 MiB per surface. Two owned off-scr
 
 System WKWebView, WebView2 and WebKitGTK reduce bundled engine bytes where already installed. They introduce three sets of profile, proxy, automation, emulation and popup behavior. This app already depends on Chromium targets and per-machine proxying. Keep one engine. Reconsider off-screen everywhere only after a side-by-side trial at 1× and 2× with a scrolling text page and video. Record presented frame intervals, missed refreshes and input to first changed pixel. Require working composition and VoiceOver, Narrator and Orca before adopting that route.
 
+### Mac profile and page probe
+
+On an Apple silicon Mac run `node scripts/heavy.mjs --short sh packages/blood/scripts/browser/run.sh`. The probe embeds the Swift app's pinned framework, helpers and storage library, with a disposable bundle identifier. Its AppKit container never goes on screen. Creating the application installs the event adapter. Attaching the first native child starts Chromium.
+
+The seed process calls the Swift app's `ChromiumBrowserConnection.makeView`. A loopback proxy serves one made-up site and sets two HttpOnly markers, one with an expiry and one for the session. After Chromium shuts down, the runner copies only that temporary client's data into a fresh home. A new process opens the same machine through `BloodBrowserPage`. Only a request carrying both markers gets the expected page title. The runner checks the two PNGs for exact equality and removes both homes. The images are in `build/cef/swift.png` and `build/cef/page.png`.
+
+Keep the Swift bundle identity and signing identity on upgrade. The production root is Application Support under the bundle identifier, then `Chromium-v2`. Each machine uses the lowercase SHA-256 of its UTF-8 ID under that root. The storage library scopes Keychain queries by bundle identifier. The test overrides the root in both processes, uses a mock Keychain and runs ad hoc signed. It tests the directory mapping, session persistence and page rendering. A signed update over a disposable installation still has to verify Keychain access.
+
+One arm64 run with Chromium 152.0.7977.54 on a static 960 × 600 local page gave the following sums of `ri_phys_footprint` for the probe and its descendants after two seconds at each step.
+
+| State                          | Processes |     Host |      Tree |  Increase |
+| ------------------------------ | --------: | -------: | --------: | --------: |
+| Cold                           |         1 |  6.7 MiB |   6.7 MiB |           |
+| One page                       |         6 | 49.2 MiB | 196.8 MiB | 190.1 MiB |
+| Second page open, first hidden |         7 | 50.7 MiB | 228.9 MiB |  32.0 MiB |
+
+The embedded Frameworks directory added 320.2 MiB and Resources added 18.9 MiB by apparent size. The probe executable including the test harness measured 1.1 MiB. The whole probe zipped to 138.2 MiB. Measure the signed release delta again when packaging the client. These readings exclude the Blood window, separate GPU accounting and real site workloads. A hidden tab retains its renderer. Avoid preloading tabs.
+
 ### Shared page contract
 
 The window owns `client.web.Pages`. Open a browser profile or a plugin instance with a server-issued grant. Return a stable page ID immediately. Place that ID as hidden or visible with window, rectangle and scale. Focus, navigate and close by ID. Route events once per window turn by ID and navigation generation. Closing is terminal. A late callback cannot target another pane. Keep proxy sessions, downloads and profile grants in services. A plugin cannot choose the browser profile.
