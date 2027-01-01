@@ -1,6 +1,9 @@
 /// A chat in each made-up workspace. What is sent gets an answer, which comes a few words at a time.
 namespace client.samples
 
+/// One older page shared by the chat and Find mocks.
+const EARLIER_ITEMS: u64 = 16
+
 pub layer Chats: client.chats.Chats, SandboxPrompts {
     let desk: std.sync.Mutex<ChatDesk> = std.sync.Mutex.new(ChatDesk {})
     fn seed(chat: str, text: str) {
@@ -43,7 +46,7 @@ pub layer Chats: client.chats.Chats, SandboxPrompts {
         }
     }
     fn load_earlier(chat: client.workspaces.ChatId) {
-        let older = [turn("older $i", [SEARCH.clone()], .Ended { seconds: 30 }) for i in 0..20]
+        let older = [turn("older $i", [SEARCH.clone()], .Ended { seconds: 30 }) for i in 0..EARLIER_ITEMS]
         desk.with { mut d => d.tell(chat, .Earlier { items: move older, has_earlier: false }) }
     }
     fn send(chat: client.workspaces.ChatId, text: str, attachments: Vec<client.chats.Attachment>) -> str {
