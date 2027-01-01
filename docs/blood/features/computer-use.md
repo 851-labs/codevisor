@@ -40,13 +40,13 @@ Swift uses hover and resize handles. The Blood card also exposes placement, sizi
 
 ### Permission requests
 
-The typed Computer Use question opens a sheet only for the selected interactive chat. The request keeps its chat and question IDs across updates. Cancel and Continue dismiss immediately. A refused answer reopens the same question with the error unless the server has already replaced or cleared it. Closing a chat also closes its request.
+The typed Computer Use question opens a sheet only for the selected interactive chat. The request keeps its chat and question IDs across updates. Not Now and Continue dismiss immediately. A refused answer reopens the same question with the error unless the server has already replaced or cleared it. Closing a chat also closes its request.
 
 The native permission worker reads the operating system again after each action and when the window becomes active. While the sheet is open it also refreshes once a second. Only Accessibility gates Continue. A Screen Recording grant that first appeared during this run shows a restart action.
 
-A request from another machine tells the person where to enable access. Opening local System Settings there would grant access on the wrong computer. On an unsupported local system the sheet explains why Continue is unavailable and leaves Cancel available.
+A request from another machine tells the person where to enable access. Opening local System Settings there would grant access on the wrong computer. On an unsupported local system the sheet explains why Continue is unavailable and leaves Not Now available.
 
-Use `./b client --samples --open review-the-palette` to try the sheet without requesting any system access. Tab from Cancel to Allow Accessibility and press Space. The sample updates the badge and enables Continue.
+Use `./b client --samples --open review-the-palette` to try the sheet without requesting any system access. Tab from Not Now to Allow Accessibility and press Space. The sample updates the badge and enables Continue.
 
 ### Recording lifetime
 
@@ -75,7 +75,7 @@ Show up to four app icons and keep one menu action per activity. The menu uses t
 
 On macOS, `./b client` and `./b package` stage the same in-process CodevisorMacHost library that screen sharing uses. The store keys on the Swift sources, package manifest, builder, architecture, build profile, compiler and SDK. Samples, pictures and headless runs skip the Swift build.
 
-The local package uses an ad hoc signature and a development bundle identifier. On a release Mac with `APPLE_CODESIGN_IDENTITY` set to the authorized Developer ID certificate, `./b package --sign` signs both native libraries and the app. It verifies the package against the Swift app's designated requirement before archiving. Test permission continuity with this signed bundle.
+The local package uses an ad hoc signature and a development bundle identifier. On a release Mac with `APPLE_CODESIGN_IDENTITY` set to the authorized Developer ID certificate, `./b package --sign` signs both native libraries and the app. It verifies the package against the Swift app's designated requirement before archiving. A signed update from the last Swift version preserved both Accessibility and Screen Recording access without another prompt.
 
 ### App inspection
 
@@ -101,7 +101,6 @@ The local preview samples a 64-pixel crop of that same pointer with its tip at t
 
 ## Left
 
-- [ ] (M) Keep my existing Accessibility and Screen Recording access when I switch apps. This waits for olive to check the signed Mac build.
 - [ ] (M) Grant or decline access on the Mac being controlled, see when a restart is needed and continue after restarting. Check that I can still work manually when no agent is connected.
 - [ ] (L) Ask an agent to open an app, choose the right window and read its controls and screenshot, including long windows and dialogs. Today the app must already be running.
 - [ ] (L) Find controls by name or role, press them or change their values. Refuse an old selection if the control moved, disappeared or became unavailable.

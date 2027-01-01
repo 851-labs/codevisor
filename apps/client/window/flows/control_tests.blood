@@ -164,7 +164,7 @@ test "the Computer Use request blocks window edits until cancelled from the keyb
     assert d.shows("Allow Computer Use")
     let request = asked("laptop", .Window(.Sidebar(false)))
     assert (try d.page.state.direct(request)) is .Err(why) && why.message == "Dismiss the Computer Use sheet first"
-    assert d.focused_name().starts_with("Cancel")
+    assert d.focused_name().starts_with("Not Now")
     d.send_msg(.ComputerSetup(.Act("setup", .Sheet(.Close(.Confirm)))))
     rest(mut d)
     assert d.shows("Allow Computer Use")
