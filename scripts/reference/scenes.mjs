@@ -1,4 +1,5 @@
 import { readUntil } from "./feed.mjs"
+import { simulatorTours } from "./panes.mjs"
 import { chatNamed, machines } from "./world.mjs"
 
 const machineOf = (chat) => `cloud:${chat.project.machine}`
@@ -290,16 +291,7 @@ export const tours = {
     device: "viewer-details",
     shots: { "sharing-details": [["await", "Route"]] }
   },
-  simulator: {
-    device: "simulator",
-    shots: {
-      "simulator-device": [["await", "Simulator, iPhone 17"]],
-      "simulator-picker": [
-        ["press", "Simulator, iPhone 17"],
-        ["await", "iPad Air"]
-      ]
-    }
-  },
+  ...simulatorTours,
   "computer-use": {
     previewPermissions: true,
     shots: {

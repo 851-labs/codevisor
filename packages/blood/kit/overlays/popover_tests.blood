@@ -9,6 +9,7 @@ priv struct State {
     palette: kit.CommandPalette = kit.CommandPalette.new()
     tips: kit.TooltipState = kit.TooltipState.new()
     note: kit.PopoverState = .Closed
+    minimum: f32 = 0.0
     selected: str = "a"
     find: str = ""
     log: Vec<str> = []
@@ -73,7 +74,8 @@ impl ui.App<Msg> for State {
             }
             v.spacer("below", .Fill, .Fixed(900.0))
             v.end(move page)
-            kit.combo_menu(mut v, "menu", s.box, menu(s), kit.ComboMenuStyle { prompt: "Search…" }, p) { move m =>
+            let look = kit.ComboMenuStyle { prompt: "Search…", min_w: s.minimum }
+            kit.combo_menu(mut v, "menu", s.box, menu(s), look, p) { move m =>
                 .Box(move m)
             }
             let (look, room) = (kit.CommandPaletteStyle {}, ui.Size { w: 600.0, h: 500.0 })
@@ -535,4 +537,13 @@ test "A panel without a height is as tall as what is in it, and scrolls when tha
     d.advance_ms(300)
     panel = d.scene.rect_of(id) ?? ui.Rect.zero()
     assert panel.h > 100.0 && panel.bottom() <= 300.0
+}
+
+test "a picker can reserve space for checked details within its maximum width" {
+    let d = desk()
+    d.page.minimum = 400.0
+    open(mut d)
+    d.advance_ms(200)
+    let r = d.scene.rect_of(pop()) ?? ui.Rect.zero()
+    assert r.w == 300.0
 }

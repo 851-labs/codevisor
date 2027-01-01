@@ -88,3 +88,12 @@ test("pane fixtures use client text, diffs, terminal and simulator names", async
     assert.ok(terminalReplay.data.includes(line))
   }
 })
+
+test("Device Settings matches the sample phone and requires a known device", () => {
+  const base = "http://localhost/v1/simulators/settings?udid="
+  const settings = (id) => paneAnswer(new URL(base + id))
+  assert.equal(settings("missing"), undefined)
+  assert.equal(settings("one").liquidGlass, 0.35)
+  assert.equal(settings("one").reduceMotion, false)
+  assert.equal(settings("one").audioOutputs[0].name, "Speakers")
+})

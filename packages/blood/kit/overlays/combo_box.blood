@@ -20,6 +20,8 @@ pub fn ComboBox.new() -> ComboBox { ComboBox {} }
 pub struct ComboMenuStyle {
     pub prompt: str
     pub placement: Placement = Placement {}
+    /// Reserve room for secondary text beside a checked option, within the available space.
+    pub min_w: f32 = 0.0
     /// The widest the menu gets.
     pub max_w: f32 = 300.0
     /// The most rows without scrolling.
@@ -225,7 +227,9 @@ pub fn combo_menu<Msg: std.Clone>(
 ) {
     let look = ComboPanel { prompt: o.prompt.clone(), max_w: o.max_w, max_rows: o.max_rows }
     let size = if s.popover.is_open() {
-        combo_panel_size(mut v, menu.options_on(s.list.page), look, p.metrics)
+        let wanted = combo_panel_size(mut v, menu.options_on(s.list.page), look, p.metrics)
+        wanted.w = std.num.min(o.max_w, std.num.max(o.min_w, wanted.w))
+        wanted
     } else {
         ui.Size { w: 0.0, h: 0.0 }
     }
