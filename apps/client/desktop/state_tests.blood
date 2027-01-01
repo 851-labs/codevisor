@@ -1,0 +1,35 @@
+namespace client.desktop
+
+priv fn send(mut s: State, move msg: Msg) {
+    let c = ui.Cmds.new<Msg>()
+    s.on(move msg, mut c)
+}
+
+priv fn click(mut s: State, x: f32, y: f32) {
+    let e = ui.InputEvent {
+        kind: .Down { button: .Left, clicks: 1 }, x, y, mods: ui.Mods {}, rect: ui.Rect.zero(), time_ns: 0
+    }
+    send(mut s, .Input(move e, ui.Size { w: 600.0, h: 300.0 }))
+}
+
+test "View only, letterboxes and stale pixels never pass a click to the host" {
+    let s = State.new()
+    let _ = s.take_requests()
+    let image = ui.ImageId.external(ui.ExternalSlot { raw: 1 })
+    send(mut s, .Picture(kit.video.Surface { image, width: 800, height: 600 }, 1))
+    send(mut s, .Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }))
+    click(mut s, 300.0, 150.0)
+    assert s.take_requests().is_empty()
+    send(mut s, .Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }))
+    click(mut s, 15.0, 150.0)
+    assert s.take_requests().is_empty()
+    click(mut s, 300.0, 150.0)
+    let requests = s.take_requests()
+    assert requests.len() == 1 && requests[0] is .Pointer(1, 400, 300)
+    send(mut s, .Connection(.Reconnecting { tries: 1, retry_at_ms: 0 }))
+    click(mut s, 300.0, 150.0)
+    assert s.take_requests().is_empty()
+    send(mut s, .Connection(.Failed(.TakenOver(.None))))
+    click(mut s, 300.0, 150.0)
+    assert s.picture is .Some(_) && s.take_requests().is_empty()
+}
