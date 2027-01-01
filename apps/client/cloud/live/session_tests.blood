@@ -76,3 +76,28 @@ test "a local account row enriches the local machine and never creates a second 
         assert saved.session is .Offline(.Some(user)) && user.id == "sample"
     }
 }
+
+@tag("live") test "the account worker reads a loopback session and roster with fake credentials" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.tasks.PoolTasks, Memory, https.Native, https.Live } {
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let origin = http_client.testing.url(listener)
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/api/auth/get-session", .Json(r#"{"user":{"id":"sample"}}"#))
+            ("/api/machines", .Json("{\"machines\":[$ROW]}"))
+            ("/api/auth/get-session", .Refusal(401, "{}"))
+        ]))
+        let s = client.cloud.vault.Scope.Development("trial")
+        assert (try s.write(.Session, .Some("sample"))) is .Ok(_)
+        provide { Remote(origin.clone()) } {
+            scope {
+                let server = fork { http_client.testing.serve(listener, script) }
+                defer std.tasks.Task.cancel(move server)
+                assert (try refresh(s, origin)) is .Ok(a) && a.session is .SignedIn(_) && a.machines.len() == 1
+                assert (try refresh(s, origin)) is .Ok(b) && b.session is .Expired(.Some(_)) && b.machines.is_empty()
+            }
+        }
+        assert std.sync.Mutex.into_inner(move script).asked.len() == 3
+    }
+}

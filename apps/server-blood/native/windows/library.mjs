@@ -51,6 +51,7 @@ async function windowsLibrary(repo, output, ghostty, net) {
   const quickjs = await quickjsSources(output)
   const sqlite = sqliteSources(repo)
   const native = join(repo, "apps/server-blood/native")
+  const https = join(repo, "packages/blood/https/native")
   const sources = [
     join(quickjs, "quickjs-amalgam.c"),
     join(native, "sandbox_engine.c"),
@@ -61,7 +62,7 @@ async function windowsLibrary(repo, output, ghostty, net) {
     join(native, "sqlite_host.c"),
     join(native, "screen_host.c"),
     join(native, "preview_host.c"),
-    join(native, "https_client.c"),
+    join(https, "https_client.c"),
     join(native, "windows/account.c"),
     join(native, "windows/certificate.c"),
     join(native, "windows/dialer.c"),
@@ -78,6 +79,7 @@ async function windowsLibrary(repo, output, ghostty, net) {
   const flags = [
     "-O2",
     "-I.",
+    "-I" + https,
     "-w",
     "-fms-runtime-lib=dll",
     "-DCURL_STATICLIB",
@@ -90,8 +92,8 @@ async function windowsLibrary(repo, output, ghostty, net) {
   const headers = [
     join(native, "confinement.h"),
     join(native, "engine_host.h"),
-    join(native, "authorities.h"),
-    join(native, "windows/curl_once.h")
+    join(https, "authorities.h"),
+    join(https, "windows/curl_once.h")
   ]
   const inputs = [...sources, ...headers].map((file) => readFileSync(file))
   const art = mascotArt(repo) + sandboxPrograms(join(repo, "apps/server-blood"), repo)

@@ -27,8 +27,6 @@ const OWN_SOURCES = [
   "child_host.c",
   "process_table.c",
   "screen_host.c",
-  "authorities.c",
-  "https_client.c",
   "preview_host.c",
   "disk.c",
   "machine_load.c",
@@ -39,14 +37,17 @@ const OWN_SOURCES = [
   "dialer.c",
   "lan.c"
 ]
-const OWN_HEADERS = ["authorities.h", "confinement.h", "engine_host.h", "launching.h"]
+const OWN_HEADERS = ["confinement.h", "engine_host.h", "launching.h"]
 
 const run = promisify(execFile)
 
 export async function nativeLibrary({ cwd, repo, output, compiler, ghostty, net, quickjs }) {
   const sqlite = sqliteSources(repo)
   const native = (name) => join(cwd, "native", name)
+  const https = join(repo, "packages/blood/https/native")
   const texts = [
+    readFileSync(join(https, "authorities.c")),
+    readFileSync(join(https, "https_client.c")),
     readFileSync(join(sqlite.folder, "sqlite3.c")),
     readFileSync(join(quickjs, "quickjs-amalgam.c")),
     ...OWN_SOURCES.map((name) => readFileSync(native(name))),
@@ -54,11 +55,12 @@ export async function nativeLibrary({ cwd, repo, output, compiler, ghostty, net,
     mascotArt(repo)
   ]
   const libraries = [ghostty, net].map((folder) => join(folder, "include"))
-  const includes = [join(cwd, "native"), sqlite.folder, ...libraries, quickjs]
+  const includes = [join(cwd, "native"), https, sqlite.folder, ...libraries, quickjs]
   const args = ["-O2", "-fPIC", "-w", ...includes.map((path) => `-I${path}`), ...sqlite.flags]
   if (process.platform === "darwin") args.push(`-mmacosx-version-min=${OLDEST_MACOS}`)
 
   const headers = OWN_HEADERS.map((name) => readFileSync(native(name), "utf8"))
+  headers.push(readFileSync(join(https, "authorities.h"), "utf8"))
   const settings = JSON.stringify([ARCH, compiler, args, headers])
   const objects = await Promise.all(
     texts.map((text) => compiled(output, compiler, args, settings, text))

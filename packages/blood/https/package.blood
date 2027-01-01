@@ -1,0 +1,13 @@
+/// Adapter: bounded HTTPS requests using the native transport shared with the server.
+Package {
+    name: "https"
+    caps: []
+    test_caps: [.Net, .Scheduler]
+    test_deps: [Dep { name: "http_client.testing", caps: [.Net, .Scheduler] }]
+    ffi: Ffi {
+        symbols: ["codevisor_https_*"]
+        macos: Link { c_sources: ["native/https_client.c", "native/authorities.c"], libs: ["curl"] }
+        linux: Link { c_sources: ["native/https_client.c", "native/authorities.c"], libs: ["curl", "pthread"] }
+        windows: Link { c_sources: ["windows/absent.c"] }
+    }
+}

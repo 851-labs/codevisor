@@ -2,7 +2,10 @@
 Package {
     name: "client.cloud.live"
     caps: [.Random]
+    test_caps: [.Net, .Scheduler]
+    test_deps: [Dep { name: "http_client.testing", caps: [.Net, .Scheduler] }]
     deps: [
+        Dep { name: "https", allow_ffi: true }
         Dep { name: "client.cloud" }
         Dep { name: "client.machines" }
         Dep { name: "client.cloud.vault", caps: [.Random], allow_ffi: true }
