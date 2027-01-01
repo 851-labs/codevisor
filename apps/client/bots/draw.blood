@@ -33,7 +33,10 @@ pub fn State.page(
         }
         return
     }
-    let empty = kit.EmptyState { title: "Choose a bot", action: "New Bot" }
+    let empty = kit.EmptyState {
+        symbol: client.icons.Icon.BotThreads.symbol(), title: "No Bot Selected"
+        text: "Choose a bot from the sidebar to continue the conversation.", action: "New Bot"
+    }
     kit.empty_state(mut v, "bot", empty, p, .Some(.Editor(.Begin(.New))), .None)
 }
 

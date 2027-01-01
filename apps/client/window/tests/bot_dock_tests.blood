@@ -63,6 +63,7 @@ test "a bot thread and a hosted agent both cover and uncover the existing split"
         let d = open_window(1540.0, client.samples.snapshot())
         press(mut d, .Bots)
         settle_bot_dock(mut d)
+        d.click("Pixel, Working…")
         let m = client.workspaces.MachineId { text: "laptop" }
         for (number, title) in [("1", "Thread with Orbit"), ("2", "Inspect Check keyboard navigation")] {
             if number == "2" { d.click("Orbit, Needs your input") }
@@ -91,6 +92,7 @@ test "the window sends split and close to the bot conversation without closing t
         let d = open_window(1540.0, client.samples.snapshot())
         press(mut d, .Bots)
         settle_bot_dock(mut d)
+        d.click("Pixel, Working…")
         d.click("Message")
         press(mut d, .SplitRight)
         settle_bot_dock(mut d)
@@ -108,6 +110,8 @@ test "stepping through bots wraps past Feed and the closed archive" {
         press(mut d, .Bots)
         settle_bot_dock(mut d)
         assert d.shows("Feed, 2 new posts")
+        assert d.page.state.bots.destination() is .None
+        press(mut d, .NextTab)
         assert d.page.state.bots.destination() == .Some("bot:laptop:Pixel")
         press(mut d, .PreviousTab)
         assert d.page.state.bots.destination() == .Some("bot:studio:Reed")

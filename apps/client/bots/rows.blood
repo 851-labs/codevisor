@@ -6,6 +6,7 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
     let rows: Vec<kit.navigation.Item> = []
     if s.new_posts is .Some(n) { rows.push(client.filing.feed_row(n)) }
     let archived: Vec<kit.navigation.Item> = []
+    let previews = s.pages.previews()
     let grouped = Map.new<str, Vec<kit.navigation.Item>>()
     let online: Vec<kit.navigation.Item> = []
     let offline: Vec<kit.navigation.Item> = []
@@ -27,6 +28,7 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
             let _ = s.index.insert(bot_key(d.machine, b), (i, j))
             let item = bot_row(d.machine, b)
             item.is_fixed = true
+            if previews.lookup(item.id) is .Some(text) { item.subtitle = text.clone() }
             if sessions.lookup("${d.machine.text}:${b.session_id}") is .Some(at) {
                 let x = known.sessions[at]
                 describe(mut item, x)
@@ -94,11 +96,6 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
     s.section(mut rows, "archive", "Archived", move archived)
     s.order = [r.id.clone() for r in rows if r.id.starts_with("bot:")]
     if s.selected is .Some(key) && s.find(key) is .None && !s.is_feed(key) { s.selected = .None }
-    if s.selected is .None {
-        for key in s.order {
-            if s.find(key) is .Some(b) && !b.is_archived { s.selected = .Some(key.clone()); break }
-        }
-    }
     s.pages.retain(s.index)
     s.open_page(now)
     s.list.apply(move rows, s.selected.clone(), .None, now)

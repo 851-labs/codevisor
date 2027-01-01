@@ -83,7 +83,10 @@ pub fn State.hear(mut s: State,
     update: client.workspaces.MachineUpdate, known: client.workspaces.Snapshot, now: u64
 ) {
     s.pages.hear(update, now)
-    if update is .Event { event, .. } && event.kind is .BotMessage { s.cache = .Records }
+    if update is .Event { event, .. } && event.kind is .BotMessage {
+        s.cache = .Records
+        s.rebuild(known, now)
+    }
     if update is .Machines(all) {
         for m in all {
             if m.reach is .Online(_) && !(known.machine(m.id) is .Some(old) && old.reach is .Online(_)) {
@@ -132,10 +135,11 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
         .Shift(key, up) => s.shift(key, up)
         .Talk(key, m) => {
             if m is .Full && s.selected != .Some(key.clone()) { s.reopen(key, known, cmds.now()) }
-            if m is .Published(_) { s.cache = .Records }
+            let published = m is .Published(_)
             cmds.scope({ (move sub: client.bot_pages.Msg) -> Msg => .Talk(key.clone(), move sub) }) { mut c =>
                 s.pages.on(key, move m, mut c)
             }
+            if published { s.cache = .Records; s.rebuild(known, cmds.now()) }
             return false
         }
         .Project(m) => {

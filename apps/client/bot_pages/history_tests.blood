@@ -104,3 +104,24 @@ test "refresh bridges a gap between the cache and the latest page while another 
     assert h.messages == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     assert h.read is .Ready && h.cursor is .End
 }
+
+test "a saved question is a sidebar preview before the first reply and after restart" {
+    let pages = Pages {}
+    let machine = client.workspaces.MachineId { text: "home" }
+    let message = api.BotMessage {
+        id: "m", session_id: "one", sequence: 1, sender: .User, text: "What changed?", created_at: ""
+    }
+    pages.restore([client.workspaces.BotHistory {
+        key: "row", machine: "home", session: "one", bot: "a", messages: []
+    }])
+    assert pages.previews().lookup("row") is .None
+    let event = api.EventEnvelope {
+        kind: .BotMessage, id: 1, server_id: "", subject_id: "one", created_at: ""
+        payload: api.Json.of(api.BotMessageEventPayload { message })
+    }
+    pages.hear(.Event { machine: machine.clone(), event }, 0)
+    assert pages.previews().lookup("row") == .Some("What changed?")
+    let restored = Pages {}
+    restored.restore(pages.cache(machine))
+    assert restored.previews().lookup("row") == .Some("What changed?")
+}
