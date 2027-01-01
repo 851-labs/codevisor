@@ -27,4 +27,36 @@ Run `sh packages/blood/scripts/tool.sh terminal_speed` through the build queue. 
 | Key echo, median / p95 | 0.8 / 1.3 μs | 2.2 / 15.3 μs |
 | Peak resident process size | 30 MB | 93 MB including Bun |
 
-Blood retained 10,036 rows after each flood. Process sizes include different runtimes. These probes measure engine work only. Native GhosttyKit, frame presentation, input methods and remote echo latency still need separate comparisons.
+Blood retained 10,036 rows after each flood. Process sizes include different runtimes. These probes measure engine work only.
+
+## Pane measurements
+
+Build the client with `node scripts/heavy.mjs ./b build client.main -o build/client`. Run this from the repository root through the build queue.
+
+```sh
+node scripts/heavy.mjs build/client --samples --open add-skin-tones-to-the-picker --dark --headless --bench --script apps/client/speed/terminal.txt
+```
+
+The script opens Terminal, types 40 characters, sends a 10,000-line colored build log in one write and scrolls back through it in two seconds. Shift+Home covers the last few rows after rounding. For each mark, `response_ms` measures through the first frame submitted after the sample echo. It includes dispatch and building the log. A missing sample means no such frame arrived before the next mark. The ordinary `ms` field includes later animation and settling.
+
+For the Swift comparison, attach the app's pinned GhosttyKit to a detached 100 × 49 cell AppKit surface at 2×. Loop host-managed input back into the surface. Time text input through the next changed IOSurface, feed the same prebuilt log and advance 150 rows per wheel event until the scrollbar reaches zero. Neither run uses a visible window or includes server latency. The Mac was busy with other builds.
+
+| Back-to-back run | Blood client | Swift GhosttyKit surface |
+| --- | --- | --- |
+| 40 key echoes, median / p95 | 15.9 / 66.0 ms | 6.0 / 89.6 ms |
+| 10,000 lines through first frame | 21.1 ms | 95.3 ms |
+| Scroll frames | 134 in 2.03 s | 67 of 67 steps |
+| Scroll, median / p95 | 0.51 / 2.84 ms CPU per frame | 6.03 / 15.81 ms through surface change |
+| Peak resident process size | 74.0 MB | 58.2 MB |
+
+Blood was slower on median echo and used more memory. The memory comparison includes the full Blood client and only the Swift pane. Blood reported 41 missed refreshes across the whole script at 120 Hz. The scroll gestures and timing boundaries differ, so the scroll times cannot establish which pane is faster. Neither measurement reaches physical display scanout.
+
+The client now drains ready terminal events as soon as the pane registers the request. Large local wheel deltas no longer lose distance to the 100-event cap for applications. Under different load another Blood run took 30.5 ms per median echo (39 of 40 measured) and 45.0 ms for the flood. A separate GhosttyKit run took 2.0 ms and 14.7 ms. The flood ranking reversed between runs. Repeat on an idle machine before drawing conclusions.
+
+## Protocol checks
+
+Pass local PTY capture paths after `terminal_speed` to compare the serialized screen after a single write and after one byte per write. The tool prints counts and discards terminal replies. Keep the captures private and outside the source tree.
+
+Vim, htop, tmux and lazygit entered and left the alternate screen. tmux, lazygit and Codex used synchronized output. The pane holds the previous picture through mode 2026 and releases it on reset or timeout. lazygit, Claude Code and Codex negotiated Kitty input. The two coding tools ran only through startup while signed out in an isolated home with network access denied. A zsh fixture emitted OSC 133 prompt, input, command and exit markers.
+
+Chunk-independent replay checks the final grid. Separate tests check the intermediate synchronized picture, prompt events, exit status and Kitty bytes. Shifted ASCII letters support alternate codes. Physical layout keys and modifier changes during IME composition still need platform tests.
