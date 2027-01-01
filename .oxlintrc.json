@@ -83,7 +83,7 @@
       }
     },
     {
-      "files": ["apps/server-conformance/**"],
+      "files": ["apps/server-conformance/**", "packages/blood/scripts/ci-tests.mjs"],
       "rules": {
         "codevisor/located-git": "off"
       }

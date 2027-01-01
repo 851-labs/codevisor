@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import { readdirSync, readFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { crc32 } from "node:zlib"
@@ -8,13 +9,14 @@ const FEW_TESTS = 350
 const TEST = /^ *(?:@.*\) *)?test "/gm
 const CHANGES_EVERYTHING = [
   /^b$/,
-  /^the client's compiler$/,
   /^workspace\.blood$/,
   /^package\.lock$/,
   /^packages\/blood\/scripts\/(ci-tests\.mjs|ci\.sh|compiler\.sh|own-tests\.sh|test\.sh|test-groups\.mjs)$/,
   /^packages\/devtools\/src\/blood-(artifact|release)\.ts$/,
   /^\.github\/(actions\/check-client-blood\/|workflows\/_?check-client-blood-mac)/
 ]
+const COMPILER = "scripts/blood.lock.json"
+const MOST_GIT_OUTPUT = 64 * 1024 * 1024
 const CHANGES_NO_TEST = [
   /\.md$/,
   /^apps\/client\/(pictures|speed)\//,
@@ -50,8 +52,10 @@ function chosenTests() {
 }
 
 function affectedPackages() {
-  const changed = process.env.CHANGED_FILES?.split("\n").filter(Boolean)
-  if (changed === undefined || changed.some((file) => CHANGES_EVERYTHING.some((rule) => rule.test(file)))) return undefined
+  const base = process.env.BASE_COMMIT
+  if (!base || compilerAt(base) !== compilerAt("HEAD")) return undefined
+  const changed = git("diff", "--name-only", "--no-renames", base, "HEAD").split("\n").filter(Boolean)
+  if (changed.some((file) => CHANGES_EVERYTHING.some((rule) => rule.test(file)))) return undefined
   const affected = new Set()
   const ahead = []
   for (const file of changed.filter((path) => isIn(path) && !CHANGES_NO_TEST.some((rule) => rule.test(path)))) {
@@ -70,6 +74,14 @@ function affectedPackages() {
     }
   }
   return affected
+}
+
+function compilerAt(commit) {
+  return JSON.parse(git("show", `${commit}:${COMPILER}`)).client
+}
+
+function git(...args) {
+  return execFileSync("git", args, { encoding: "utf8", maxBuffer: MOST_GIT_OUTPUT })
 }
 
 function isIn(file) {
