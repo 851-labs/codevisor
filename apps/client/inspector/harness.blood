@@ -78,7 +78,7 @@ fn State.draw_harness(s: State, online: bool, w: f32, p: kit.Palette, mut v: ui.
             let detailed = r.context.data() is .Some(.Some(_))
             if r.context.data() is .Some(.Some(context)) {
                 draw_context(mut v, context, inner, p)
-                for tool in context.mcp_tools { rows.push(row(tool.name, "${tool.tokens}", true)) }
+                for tool in context.mcp_tools { rows.push(row(tool.name, token_count(tool.tokens))) }
             }
             if s.usage() is .Some(usage) { add_totals(usage, detailed, mut rows) }
             if !detailed && rows.is_empty() && r.context is .Ready(_, _) { rows.push(row("Context", "Unavailable")) }

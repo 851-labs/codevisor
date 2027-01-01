@@ -15,7 +15,7 @@ fn draw_limit(
         hint.push(if t > 0.0 { "Resets in ${moment(t)}" } else { "Reset due now" })
     }
     v.col("window-$i", ui.Box { w: .Fixed(w) }) { mut v =>
-        metric(mut v, "limit", row(window.label, load_text(.Some(used)), true), w, p)
+        metric(mut v, "limit", row(window.label, load_text(.Some(used))), w, p)
         v.stack("pace", ui.Box { w: .Fixed(w), h: .Fixed(10.0) }) { mut v =>
             let palette = p
             if over { palette.accent = p.red }
@@ -45,3 +45,7 @@ fn tokens(n: i64) -> str {
     if tenths % 10 == 0 { return "${tenths / 10}k" }
     "${tenths / 10}.${tenths % 10}k"
 }
+
+/// Spell out units in the session fallback. Keep the compact legend consistent with Swift’s meter.
+fn token_count(n: i64) -> str { tokens(n).replace("k", "K") }
+fn token_label(n: i64) -> str { "${token_count(n)} tokens" }

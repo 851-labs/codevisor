@@ -25,7 +25,8 @@ pub enum Msg {
     SlowHarness(core.RequestId), UpdateUsage(core.RequestId)
     Work(Intent)
     Tabs(kit.ScrollingTabsMsg), Fold(Card)
-    Started(Query, core.RequestId), Answer(client.inspections.Event), Refresh, Resample(core.RequestId)
+    Started(Query, core.RequestId), Answer(client.inspections.Event), Retry, Resample(core.RequestId)
+    CheckDetails(core.RequestId), CheckMirrors(core.RequestId)
     Show(Section), Files(client.files.Msg)
 }
 pub enum Out {
@@ -81,7 +82,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             if s.folded.contains(card) { s.folded.retain { c => c != card } }
             else { s.folded.push(card) }
         }
-        .Refresh => s.readings.refresh()
+        .Retry => s.readings.refresh()
+        .CheckDetails(id) => s.readings.check_details(id)
+        .CheckMirrors(id) => if s.readings.activity.mirrors.completed(id) { s.readings.activity.mirrors.refresh() }
         .SlowHarness(id) => s.focus.show_progress(id)
         .Started(query, id) => match query {
             .Limits => {
@@ -100,17 +103,21 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .Answer(event) => {
             let id = event.id
-            let usage = event.answer is .Limits(.Ok(_))
             let sample = event.answer is .Stats(.Ok(_))
             if event.answer is .Stats(_) { s.readings.latency.finish(id, cmds.now(), sample) }
-            let remote = event.answer is .Remote(.Ok(_))
             let output = event.answer is .Output(.Ok(_))
             s.readings.receive(move event)
             s.publish_harness()
-            if remote && s.readings.activity.remote is .Ready(active, _) && active == id {
+            if s.readings.size.completed(id) {
+                cmds.after(std.time.millis(60000), .CheckDetails(id))
+            }
+            if s.readings.activity.mirrors.completed(id) {
+                cmds.after(std.time.millis(5000), .CheckMirrors(id))
+            }
+            if s.readings.activity.remote.completed(id) {
                 cmds.after(std.time.millis(5000), .Work(.PollRemote(id)))
             }
-            if usage && s.readings.limits is .Ready(active, _) && active == id {
+            if s.readings.limits.completed(id) {
                 cmds.after(std.time.millis(120000), .UpdateUsage(id))
             }
             if output && s.readings.activity.detail is .Output(_, view_id, .Ready(current, _)) && current == id {
@@ -118,11 +125,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 cmds.after(std.time.millis(1000), .Work(.Follow(id)))
             }
             // Measurements have a three-second cadence. Only the visible Machine page starts a new read.
-            if sample && s.readings.stats is .Ready(current, _) && current == id {
+            if s.readings.stats.completed(id) {
                 cmds.after(std.time.millis(3000), .Resample(id))
             }
         }
-        .UpdateUsage(id) => if s.readings.limits is .Ready(active, _) && active == id {
+        .UpdateUsage(id) => if s.readings.limits.completed(id) {
             s.readings.limits.refresh()
             s.readings.context.refresh()
         }

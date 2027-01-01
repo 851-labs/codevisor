@@ -11,7 +11,7 @@ fn State.heading(s: State, c: Card, w: f32, p: kit.Palette, mut v: ui.View<Msg>)
     let open = !s.folded.contains(c)
     let key = "heading-$title"
     let id = kit.hit_id(v.scope_id().child(key))
-    let visible = v.is_hovered(id) || v.is_focused(id) || v.is_pressed(id)
+    let visible = !(c is .Details) && (v.is_hovered(id) || v.is_focused(id) || v.is_pressed(id))
     let style = v.style(ui.Style { focus_for: id, radius: p.metrics.radii.small })
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(14.0), style }) { mut v =>
         kit.hit_area(mut v, title, kit.ControlState {}, .Fold(c))
@@ -20,7 +20,7 @@ fn State.heading(s: State, c: Card, w: f32, p: kit.Palette, mut v: ui.View<Msg>)
         let pad = ui.Insets { left: 10.0, right: 7.5 }
         v.row("label", ui.Box { w: .Fill, h: .Fill, pad, align: .Center }) { mut v =>
             let font = p.font_with_face(.Subheadline, ui.FACE_SEMIBOLD)
-            let color = if v.is_pressed(id) { p.label } else { p.secondary }
+            let color = if v.is_pressed(id) || v.is_hovered(id) { p.label } else { p.secondary }
             v.text_box("name", title, .Fill, .Hug, v.style(ui.Style { font, color: .Some(color) }))
             if visible {
                 v.stack("arrow", ui.Box { w: .Fixed(16.0), h: .Fixed(14.0) }) { mut v =>
@@ -56,7 +56,7 @@ priv fn meter(mut v: ui.View<Msg>, name: str, u: api.MachineStatsUsage, w: f32, 
 }
 fn Readings.draw_stats(r: Readings, of: Subject, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     if r.stats.data() is .Some(stats) {
-        let cpu = row("CPU", load_text(stats.cpu.used_percent), true)
+        let cpu = row("CPU", load_text(stats.cpu.used_percent))
         metrics(mut v, "Processor", [cpu], w, p)
         load_chart(mut v, "CPU history", stats.cpu.history, w, p)
         let model = stats.cpu.model ?? "Processor"
@@ -66,7 +66,7 @@ fn Readings.draw_stats(r: Readings, of: Subject, online: bool, w: f32, p: kit.Pa
         v.text_box("model", detail, .Fill, .Hug, v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) }))
         stat_rule(mut v, "cpu-rule", p)
         if stats.gpu is .Some(gpu) {
-            metrics(mut v, "Graphics", [row("GPU", load_text(gpu.used_percent), true)], w, p)
+            metrics(mut v, "Graphics", [row("GPU", load_text(gpu.used_percent))], w, p)
             load_chart(mut v, "GPU history", gpu.history, w, p)
             if gpu.model is .Some(name) {
                 let detail = if gpu.cores is .Some(n) { "$name · $n cores" } else { name.clone() }
@@ -77,11 +77,11 @@ fn Readings.draw_stats(r: Readings, of: Subject, online: bool, w: f32, p: kit.Pa
             }
             stat_rule(mut v, "gpu-rule", p)
         }
-        metrics(mut v, "Memory", [row("Memory", capacity(stats.memory, 1073741824), true)], w, p)
+        metrics(mut v, "Memory", [row("Memory", capacity(stats.memory, 1073741824))], w, p)
         meter(mut v, "Memory used", stats.memory, w, p)
         stat_rule(mut v, "memory-rule", p)
         if stats.disk is .Some(disk) {
-            metrics(mut v, "Disk", [row("Disk", capacity(disk, 1000000000), true)], w, p)
+            metrics(mut v, "Disk", [row("Disk", capacity(disk, 1000000000))], w, p)
             meter(mut v, "Disk used", disk, w, p)
             stat_rule(mut v, "disk-rule", p)
         }

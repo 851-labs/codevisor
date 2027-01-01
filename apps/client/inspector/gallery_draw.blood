@@ -135,7 +135,7 @@ priv fn Gallery.tile(
             kit.draw_symbol(mut v, "symbol", client.icons.Icon.Play.symbol(), 12.0, 11.0, ui.SYMBOL_SEMIBOLD, kit.white(1.0))
         }
         if !duration.is_empty() {
-            let font = p.font_with_face(.Caption, ui.FACE_TABULAR_MONO)
+            let font = p.font_with_face(.Caption, ui.FACE_REGULAR)
             let width = v.measure_text(duration, font) + kit.SPACE_S
             let rect = ui.Rect.new(side - width - 4.0, side - 20.0, width, 16.0)
             kit.place(mut v, "time", rect) { mut v =>
