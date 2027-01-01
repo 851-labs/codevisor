@@ -87,7 +87,9 @@ fn Media.frame(mut m: Media, packet: Vec<u8>) needs {
     }
     if result is .Picture && m.video is .Some(video) {
         let rgba = video.canvas.picture() ?? return
-        let frame = rfb.Bitmap { width: video.layout.width.to_u16(), height: video.layout.height.to_u16(), rgba: move rgba }
+        let frame = rfb.Bitmap {
+            width: video.layout.width.to_u16(), height: video.layout.height.to_u16(), rgba: move rgba
+        }
         if m.number == 0 {
             let _ = m.connection.on(.FirstFrame(.ViewOnly), worker.now_ms())
             m.events.push(.Desktop(.Connection(m.connection.clone())))
