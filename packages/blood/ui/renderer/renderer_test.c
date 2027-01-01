@@ -193,6 +193,18 @@ static uint32_t shape_letters(void *context, const UiFrame *frame, uint32_t over
     return start;
 }
 
+// Draws nothing, and counts the runs and icons that find no clip left.
+static uint32_t shape_clips(void *context, const UiFrame *frame, uint32_t overlay, uint32_t band, GlyphInst *out, uint32_t start,
+    uint32_t capacity, ClipRect *clips, uint32_t *clip_count, uint32_t clip_capacity) {
+    (void)band; (void)out; (void)capacity;
+    uint32_t *missed = context;
+    for (uint32_t i = 0; !overlay && i < frame->run_count + frame->icon_count; i++) {
+        if (*clip_count < clip_capacity) clips[(*clip_count)++] = (ClipRect){ .rect = { 0, 0, 1, 1 } };
+        else ++*missed;
+    }
+    return start;
+}
+
 static const uint8_t *letter_atlas(void *context, uint32_t *w, uint32_t *h, uint32_t *from, uint32_t *to) {
     static uint8_t mask[16 * 16];
     Letters *l = context;
@@ -234,6 +246,13 @@ static void test_glyphs(UiRenderer *r) {
     EXPECT(21, 21, 0, 0, 0, 0);
     EXPECT(211, 111, 0, 0, 0, 0);
     EXPECT(22, 142, 250, 180, 20, 1);
+    // Each run and each icon can have a clip of its own.
+    static IconRun icons[3000];
+    uint32_t missed = 0;
+    frame.icons = icons;
+    frame.icon_count = 3000;
+    draw(r, &frame, &(UiGlyphSource){ .context = &missed, .shape = shape_clips });
+    CHECK(!missed, "%u clips", missed);
 }
 
 static uint32_t stripes(QuadInst *quads, float bright) {

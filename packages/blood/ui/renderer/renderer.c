@@ -939,10 +939,11 @@ uint64_t ui_renderer_draw(UiRenderer *r, const UiFrame *frame, const UiGlyphSour
     const uint32_t quads_n = frame->quads ? frame->quad_count : 0u, tris_n = frame->tris ? frame->tri_count : 0u;
     const uint32_t images_n = frame->images ? frame->image_count : 0u, strokes_n = frame->strokes ? frame->stroke_count : 0u;
     const uint32_t runs_n = source && source->shape && frame->runs && frame->text ? frame->run_count : 0u;
-    const bool has_glyphs = runs_n || (source && source->shape && frame->icons && frame->icon_count);
+    const uint32_t icons_n = source && source->shape && frame->icons ? frame->icon_count : 0u;
+    const bool has_glyphs = runs_n || icons_n;
     uint32_t clip_n = frame->clips ? min_u32(frame->clip_count, UI_CLIP_CAP) : 0u;
-    // Each run adds one clip at most.
-    uint64_t clip_room = (uint64_t)clip_n + runs_n + 1u;
+    // Each run and each icon adds one clip at most, and isn't drawn without room for it.
+    uint64_t clip_room = (uint64_t)clip_n + runs_n + icons_n + 1u;
     if (!make_target(r) || !reserve(r, &r->quads, max_u32(quads_n, 1u)) || !reserve(r, &r->tris, tris_n) || !reserve(r, &r->images, images_n)
         || !reserve(r, &r->strokes, strokes_n) || !reserve(r, &r->clips, clip_room < UI_CLIP_CAP ? (uint32_t)clip_room : UI_CLIP_CAP)
         || !reserve(r, &r->glyphs, has_glyphs ? 1024u : 0u)) return 0;
