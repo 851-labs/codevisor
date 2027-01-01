@@ -234,3 +234,19 @@ test "the reporter hides its own calls and compiler hashes" {
         assert envelope(r, example(), lookup) is .None
     }
 }
+
+@tag("live") test "the recorded Linux adapter and kernel survive a change before restart" {
+    provide { std.sys.Host } {
+        let r = sample()
+        r.kernel = server_release("6.12.3")
+        r.adapter = 4
+        let sent = envelope(r, example(), lookup) ?? ""
+        assert sent.contains("\"version\":\"6.12.3\"")
+        assert sent.contains("\"gpu\":{\"name\":\"Software\"}")
+        r.adapter = 5
+        assert envelope(r, example(), lookup) is .None
+        r.adapter = 0
+        r.kernel = 1000000000000000001
+        assert envelope(r, example(), lookup) is .None
+    }
+}

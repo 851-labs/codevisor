@@ -7,14 +7,14 @@ Owned by client-errors. The switch is **Settings → General → Send crash and 
 - [ ] (S) Explain in General that the two privacy choices apply to every computer on my account. (waits for client-settings and client-foundation)
 - [ ] (L) Keep my choice on all my machines. An older copy of my settings must never switch reporting back on. (waits for client-settings and client-foundation)
 - [ ] (L) When I allow reports, tell Codevisor about unexpected errors while I work, without sending my chats, names, paths, addresses or credentials. (waits for the release owner for production delivery)
-- [ ] (M) Include the update channel, system version and graphics hardware I was using. Keep test builds out of customer reports. (waits for the release owner and client-look)
+- [ ] (M) On Mac and Windows, include my update channel, system version and graphics hardware. (waits for client-mac and Windows testing)
 - [ ] (M) Tell support whether my saved data was damaged or its folder was unavailable. (waits for client-settings to verify consent when the store cannot open)
 - [ ] (L) If the app crashes on my Mac, send a readable trace the next time I start it, including crashes in native code. (waits for client-mac)
 - [ ] (M) On Linux ARM64, show where the installed app crashed or stopped responding. (waits for Linux ARM64 testing)
 - [ ] (L) On Windows, show where the app crashed without needing a copy of my computer’s memory. (waits for Windows testing)
 - [ ] (M) On Mac and Windows, show support where a window stopped responding for five seconds. Leave an idle window alone. (waits for client-mac and Windows testing)
 - [ ] (M) Keep the trace readable if I install an update before reopening the app. (waits for updater and release symbols)
-- [ ] (S) Report a failure to relaunch after an update. (waits for updater)
+- [ ] (S) Report a failure to relaunch after an update. (waits for client-mac and the Linux and Windows updaters)
 - [ ] (S) After a crash, hang or failed start in the installed app, let support see readable functions and both versions in Sentry. (waits for the release owner)
 
 ## Consent
@@ -112,7 +112,7 @@ Use an isolated test profile and a scratch server. Build with `./b package --ver
 }
 ```
 
-The package supplies the version, build number and system. The example supplies the remaining fields and fallback values for an unpackaged test program. Trial events use the development environment and never contact a production project. It posts an envelope to the local listener at `/api/1/envelope/`. Start with a saved true switch in the scratch profile. After a fault check that `trial-report` contains only numbers under the expected keys. Restart the same binary and verify that the listener sees readable functions. Repeat with the switch saved false and verify that the record disappears without a request.
+The package supplies the version, build number and system. Linux packages carry the bundled server’s release channel when stamped. A trial supplies the channel for an unstamped build. At capture the Linux recorder keeps the first three numeric kernel components and a code for the active renderer (AMD, Intel, NVIDIA, software or unknown). The adapter name and kernel suffix never enter the record. The example supplies fallback values for older records and unpackaged trials. Trial events use the development environment and never contact a production project. It posts an envelope to the local listener at `/api/1/envelope/`. Start with a saved true switch in the scratch profile. After a fault check that `trial-report` contains only numbers under the expected keys. Restart the same binary and verify that the listener sees readable functions. Repeat with the switch saved false and verify that the record disappears without a request.
 
 The profile update opens the gate. Before opening a connection, the worker moves the previous crash to a retry file and tells the window it can arm capture again. It keeps the two newest completed records in `trial-report.retry` and `trial-report.older`. A third completed record replaces the oldest on restart. The current launch has its own reservation. Failed sends retry after five seconds, doubling the delay up to 160 seconds. The window times drawing, input and turns separately so its ordinary idle wait does not count as a hang. Turning the switch off cancels the retry wait and purges the current file and both queued files. Replay checks that the same record is still present before posting. A request that already left the process cannot be recalled.
 
