@@ -52,10 +52,13 @@ import SwiftUI
           .padding(.horizontal, Self.padding)
         tools
       }
-      .themedSurface(.popover, in: shape)
+      .background {
+        Color.clear
+          .themedSurface(.popover, in: shape)
+          .shadow(color: .black.opacity(0.3), radius: 30, y: 12)
+      }
       .overlay { shape.strokeBorder(.separator) }
       .contentShape(shape)
-      .shadow(color: .black.opacity(0.3), radius: 30, y: 12)
       .accessibilityElement(children: .contain)
       .accessibilityLabel(title)
       .accessibilityAddTraits(.isModal)
