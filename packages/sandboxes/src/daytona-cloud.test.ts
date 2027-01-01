@@ -168,6 +168,7 @@ const fakeV0 = (
     },
     start: noted("start"),
     stop: noted("stop"),
+    archive: () => Promise.resolve(),
     remove: noted("remove"),
     list,
     snapshotSize: async (name) => {

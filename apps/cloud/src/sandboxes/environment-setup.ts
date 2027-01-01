@@ -21,7 +21,7 @@ import { z } from "zod"
 import catalog from "../generated/plugin-catalog.json"
 import type { MachineEnvironment } from "./environment.js"
 import { SandboxFailure } from "./errors.js"
-import { CLOUD_CREATOR } from "./manager.js"
+import { CLOUD_CREATOR } from "./manager-deps.js"
 import {
   cloudHarnessDefault,
   runnerHarness,

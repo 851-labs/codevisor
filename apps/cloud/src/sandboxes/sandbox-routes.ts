@@ -21,7 +21,7 @@ import { SandboxFailure } from "./errors.js"
 import { retainInlineChats, restoreInlineBody } from "./inline-archive.js"
 import { withJoinedDevices, withKeptPackages } from "./joined-devices.js"
 import { managerContext } from "./manager-context.js"
-import { CLOUD_CREATOR } from "./manager.js"
+import { CLOUD_CREATOR } from "./manager-deps.js"
 import { runnerUpdateInfo } from "./runner-update.js"
 import { sandboxServices } from "./services.js"
 import {

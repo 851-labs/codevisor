@@ -18,13 +18,18 @@ import {
   SANDBOX_OWNER_TAG,
   type ManagerDeps
 } from "./manager-deps.js"
+import { dropOriginal, settleMove } from "./move.js"
 import type { StoredSandbox } from "./records.js"
 import { sandboxReach } from "./sandbox-reach.js"
 
 const ONLINE_TIMEOUT_MS = 3 * 60 * 1000
 const ONLINE_POLL_MS = 2000
 
-export const stopSandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise<Sandbox> => {
+export const stopSandbox = async (
+  deps: ManagerDeps,
+  sandbox: StoredSandbox,
+  power: "paused" | "waking" = "paused"
+): Promise<Sandbox> => {
   const providerMachineId = runningId(sandbox)
   const { provider } = await connectFor(deps, sandbox)
   const stopped = await sandboxLifecycle(provider).stop(providerMachineId)
@@ -32,7 +37,7 @@ export const stopSandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise<
   const paused: Sandbox = {
     ...rest,
     providerMachineId: stopped.providerMachineId,
-    power: "paused",
+    power,
     ...(stopped.snapshot === undefined ? {} : { pausedSnapshot: stopped.snapshot })
   }
   await deps.records.put(paused)
@@ -42,19 +47,21 @@ export const stopSandbox = async (deps: ManagerDeps, sandbox: Sandbox): Promise<
 
 export const startSandbox = async (
   deps: ManagerDeps,
-  sandbox: Sandbox,
+  sandbox: StoredSandbox,
   reason: "user" | "cleanup" = "user"
 ): Promise<Sandbox> => {
   if (sandbox.power === undefined) return sandbox
-  const providerMachineId = runningId(sandbox, reason)
+  runningId(sandbox, reason)
   const { error: _previousError, ...clean } = sandbox
   const record = recordWriter(deps, clean)
   await record.update({ power: "waking" })
   try {
     const { provider, options } = await connectWithOptions(deps, sandbox)
+    if (provider.moving !== undefined)
+      await record.update(await settleMove(deps, provider, sandbox.id))
     const awake = await sandboxLifecycle(provider).start(
       {
-        providerMachineId,
+        providerMachineId: runningId(record.current(), reason),
         ...(sandbox.pausedSnapshot === undefined ? {} : { snapshot: sandbox.pausedSnapshot })
       },
       { name: sandbox.name, tags: { owner: SANDBOX_OWNER_TAG, machine: sandbox.id } },
@@ -68,7 +75,7 @@ export const startSandbox = async (
       leftoverSnapshots: _leftover,
       expiresAt: _expired,
       ...rest
-    } = clean
+    } = record.current()
     await deps.log(sandbox.id, [`Woke ${sandbox.name}`])
     const kept = await discardSnapshots(deps, sandbox, snapshotsOf(sandbox))
     const running: StoredSandbox = {
@@ -79,12 +86,13 @@ export const startSandbox = async (
       ...(awake.expiresAt === undefined ? {} : { expiresAt: awake.expiresAt }),
       ...(kept.length === 0 ? {} : { leftoverSnapshots: kept })
     }
-    const reach = sandboxReach(provider, running)
-    return await record.replace(await refreshSharedAccounts(deps, running, reach))
+    const settled = await dropOriginal(deps, provider, running)
+    const reach = sandboxReach(provider, settled)
+    return await record.replace(await refreshSharedAccounts(deps, settled, reach))
   } catch (cause) {
     await deps.log(sandbox.id, [`Waking ${sandbox.name} failed: ${messageOf(cause)}`])
     await record.replace({
-      ...clean,
+      ...record.current(),
       power: "paused",
       ...(cause instanceof SandboxProviderError && cause.provider === "runpod"
         ? { error: cause.message }
@@ -119,13 +127,14 @@ const restoreServer = async (
 
 export const startForCleanup = async (
   deps: ManagerDeps,
-  sandbox: Sandbox
+  sandbox: StoredSandbox
 ): Promise<Sandbox | undefined> => {
   const id = sandbox.providerMachineId
   if (id === undefined) return undefined
   const { provider } = await connectFor(deps, sandbox)
   const { state } = await provider.status(id)
-  if (state === "gone" && sandbox.pausedSnapshot === undefined) return undefined
+  const canComeBack = sandbox.pausedSnapshot !== undefined || sandbox.move !== undefined
+  if (state === "gone" && !canComeBack) return undefined
   if (state === "starting") throw new Error(`${sandbox.name} is still starting`)
   if (state !== "running") return startSandbox(deps, { ...sandbox, power: "paused" }, "cleanup")
 

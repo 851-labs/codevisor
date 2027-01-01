@@ -14,6 +14,7 @@ import {
 import { and, asc, desc, eq, isNull, lt, or, sql } from "drizzle-orm"
 
 import { archiveParts, publishArchive } from "./archive-parts.js"
+import { moveLeases } from "./move-lease.js"
 import { runnerWorkspaces } from "./runner-workspaces.js"
 import type { SecretBox } from "./secret-box.js"
 import { setupLeases } from "./setup-lease.js"
@@ -44,6 +45,7 @@ export interface SandboxStore {
   ) => Promise<{ lastActive: number; lastChat: number; live: boolean }>
   readonly workspaces: ReturnType<typeof runnerWorkspaces>
   readonly setups: ReturnType<typeof setupLeases>
+  readonly moves: ReturnType<typeof moveLeases>
   readonly consent: (userId: string) => Promise<StoredConsent | undefined>
   readonly agree: (userId: string, statementVersion: number) => Promise<void>
   readonly forgetEverything: (userId: string) => Promise<void>
@@ -130,6 +132,7 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
   return {
     workspaces: runnerWorkspaces(db, box),
     setups: setupLeases(db, now),
+    moves: moveLeases(db, now),
     runnerActivity: async (userId, deviceId) => {
       const [row] = await db
         .select({

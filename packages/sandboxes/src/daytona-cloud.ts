@@ -7,6 +7,7 @@ import { noV2Access } from "./daytona-access.js"
 import { v0Limits, v2Limits } from "./daytona-limits.js"
 import { daytonaLinux, isMissingImage, type DaytonaLinux, type Sleep } from "./daytona-linux.js"
 import { daytonaMac } from "./daytona-mac.js"
+import { daytonaMoving } from "./daytona-moving.js"
 import type { DaytonaV0 } from "./daytona-v0.js"
 import { connectV2, type DaytonaV2 } from "./daytona-v2.js"
 import type {
@@ -30,6 +31,7 @@ export const daytonaCloudClient = (
 
   return {
     mac: daytonaMac(v2, credentials.target),
+    moving: daytonaMoving(credentials.apiKey, v0),
     create: (request, onLog) => {
       const { source } = request
       if (source.kind === "windows" || source.kind === "v0-snapshot")

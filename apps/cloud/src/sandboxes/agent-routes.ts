@@ -14,7 +14,7 @@ import type { CloudEnv } from "../env.js"
 import type { Caller } from "./caller.js"
 import { SandboxFailure } from "./errors.js"
 import type { ManagerContext } from "./manager-context.js"
-import { CLOUD_CREATOR } from "./manager.js"
+import { CLOUD_CREATOR } from "./manager-deps.js"
 import {
   openSandboxRequest,
   requireConsent,

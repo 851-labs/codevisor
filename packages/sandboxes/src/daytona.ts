@@ -21,6 +21,7 @@ import {
   type SandboxFieldMaximums,
   type SandboxFieldValues
 } from "./fields.js"
+import type { SandboxMoving } from "./moving.js"
 import type { SandboxPausing } from "./pausing.js"
 import {
   SandboxProviderError,
@@ -112,6 +113,7 @@ export interface DaytonaMacClient extends DaytonaMachines {
 
 export interface DaytonaClient extends DaytonaMachines {
   readonly mac?: DaytonaMacClient
+  readonly moving?: SandboxMoving
   readonly create: (
     request: DaytonaCreateRequest,
     onLog: (line: string) => void
@@ -213,7 +215,8 @@ export const makeDaytonaProvider = (client: DaytonaClient, target?: string): San
     (await client.list(ownerFilter(owner))).flatMap((sandbox) =>
       listedMachine(sandbox.id, sandbox.labels)
     ),
-  pausing: daytonaPausing(client)
+  pausing: daytonaPausing(client),
+  ...(client.moving === undefined ? {} : { moving: client.moving })
 })
 
 const createWindows = async (

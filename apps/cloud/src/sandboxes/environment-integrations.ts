@@ -5,7 +5,7 @@ import { z } from "zod"
 import { bundledPlugin, https } from "./environment-setup.js"
 import type { MachineEnvironment } from "./environment.js"
 import { SandboxFailure } from "./errors.js"
-import { CLOUD_CREATOR } from "./manager.js"
+import { CLOUD_CREATOR } from "./manager-deps.js"
 import type { StoredSandbox } from "./records.js"
 import { accountFields, requireAccountGrant, requireMcpGrant } from "./runner-plugins-auth.js"
 import {

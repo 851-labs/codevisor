@@ -2,7 +2,6 @@ import type {
   CreateSandboxRequest,
   RecordSandboxAgentRequest,
   Sandbox,
-  SandboxSetupStage,
   WaitForSandboxResponse
 } from "@codevisor/api"
 import { planProvision } from "@codevisor/sandboxes/core"
@@ -15,12 +14,15 @@ import {
 } from "./archive-migration.js"
 import { messageOf, SandboxFailure } from "./errors.js"
 import {
+  CLOUD_CREATOR,
   connectFor,
   connectProfile,
   isoNow,
   recordWriter,
   type ManagerDeps
 } from "./manager-deps.js"
+import { isMoveDue, moveSandbox } from "./move.js"
+import { newSandbox } from "./new-sandbox.js"
 import { provision } from "./pipeline.js"
 import { discardLeftoverSnapshots, startSandbox, stopSandbox } from "./power.js"
 import { isStanding, type StoredSandbox } from "./records.js"
@@ -38,8 +40,6 @@ import {
 } from "./teardown.js"
 import { lostSandbox, tendSandbox } from "./tend.js"
 import { archivedOrigin, workspaceFor } from "./workspace-recovery.js"
-
-export const CLOUD_CREATOR = "codevisor-cloud"
 
 export interface SandboxManager {
   readonly updateRunner: (
@@ -77,19 +77,24 @@ export const MAX_CLOUD_WAIT_MS = 50_000
 const WAIT_POLL_MS = 1000
 const SETTLED: ReadonlySet<Sandbox["state"]> = new Set(["ready", "failed", "archived"])
 
-const busy = new Map<string, "exclusive" | "setup" | "checking" | "destroyAfter">()
+type Work = "exclusive" | "setup" | "checking" | "moving" | "wakeAfter" | "destroyAfter"
+const busy = new Map<string, Work>()
+const followUps: ReadonlySet<Work | undefined> = new Set(["moving", "wakeAfter", "destroyAfter"])
+const interruptible: ReadonlySet<Work | undefined> = new Set(["setup", "checking", ...followUps])
+const usersMoving = new Set<string>()
 
 export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
   const { runtime } = deps.services
   const key = (id: string) => `${deps.userId}\n${id}`
   const finish = async (id: string): Promise<void> => {
     try {
-      if (busy.get(key(id)) !== "destroyAfter") return
+      const previous = busy.get(key(id))
+      if (!followUps.has(previous)) return
       busy.set(key(id), "exclusive")
       const current = await deps.records.get(id)
-      if (current?.state === "ready" || current?.state === "failed") {
-        await destroySandbox(deps, current)
-      }
+      if (current?.state !== "ready" && current?.state !== "failed") return
+      if (previous === "destroyAfter") await destroySandbox(deps, current)
+      else if (current.power === "waking") await startSandbox(deps, current)
     } catch (cause) {
       await deps.log(id, [messageOf(cause)])
     } finally {
@@ -125,6 +130,18 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
         .finally(() => finish(id))
     )
   }
+  const moveInBackground = (id: string): void => {
+    busy.set(key(id), "moving")
+    usersMoving.add(deps.userId)
+    runtime.detach(
+      moveSandbox(deps, id)
+        .catch((cause: unknown) => deps.log(id, [messageOf(cause)]))
+        .finally(() => {
+          usersMoving.delete(deps.userId)
+          return finish(id)
+        })
+    )
+  }
   const standing = async (id: string): Promise<StoredSandbox> => {
     const sandbox = await deps.records.existing(id)
     if (sandbox.createdOn !== CLOUD_CREATOR) {
@@ -156,49 +173,18 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     if (failed === undefined && (await deps.records.get(id)) !== undefined) {
       throw new SandboxFailure(409, `A sandbox ${id} already exists`)
     }
-    const stages: ReadonlyArray<SandboxSetupStage> = [
-      ...plan.stages,
-      ...(plan.preinstalled ? [] : ["install" as const]),
-      "signIn",
-      "sync",
-      "clone"
-    ]
-    const sandbox = {
-      provisionId: runtime.newId(),
-      setupOwner: runtime.newId(),
+    const sandbox = newSandbox(deps, {
       id,
-      provider: profile.provider,
-      name: request.name?.trim() || `${profile.name} ${id.slice(0, 8)}`,
+      profile,
+      plan,
       releaseChannel,
-      projectId: request.projectId,
-      ...(request.projectName === undefined ? {} : { projectName: request.projectName }),
-      ...(request.repoUrl === undefined ? {} : { repoUrl: request.repoUrl }),
-      profileId: profile.id,
-      profileName: profile.name,
-      ...(profile.accountId === undefined ? {} : { accountId: profile.accountId }),
-      state: "creating",
-      createdAt: isoNow(deps),
-      createdOn: CLOUD_CREATOR,
-      archiveMigration: { state: "complete" },
-      plan: stages,
-      ...(request.workspaceId === undefined
-        ? {}
-        : { workspaceId: request.workspaceId.toLowerCase() }),
-      ...(request.defersWorkspace || request.agent ? { defersWorkspace: true } : {}),
-      ...(request.harnessId === undefined ? {} : { harnessId: request.harnessId }),
-      ...(request.agent === undefined || replacing ? {} : { agent: request.agent }),
-      ...(replacing ? { replacingDevice: replacing } : {}),
-      ...(runner ? { runner } : {}),
-      ...(cloudRecovery ? { cloudRecovery: true } : {}),
-      ...(previousDeviceIds ? { previousDeviceIds } : {}),
-      ...(replacing && failed?.agentId ? { agentId: failed.agentId } : {}),
-      ...((replacing && request.restoreFrom === id) || request.restoresWorkspace === true
-        ? { restoresWorkspace: true }
-        : {}),
-      ...(request.hasSavedWork === true ? { hasSavedWork: true } : {}),
-      ...(request.hasSavedChats === true ? { hasSavedChats: true } : {}),
-      ...(request.restoreFrom === undefined ? {} : { restoreFrom: request.restoreFrom })
-    } satisfies StoredSandbox
+      request,
+      replacing,
+      runner,
+      cloudRecovery,
+      previousDeviceIds,
+      agentId: failed?.agentId
+    })
     const queued = {
       ...sandbox,
       ...(failed?.providerMachineId === undefined
@@ -279,6 +265,12 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       let sandbox = await standing(id)
       if (sandbox.power === undefined && (!sandbox.runner || sandbox.state !== "ready"))
         return sandbox
+      const active = busy.get(key(id))
+      if (active === "moving" || active === "wakeAfter") {
+        busy.set(key(id), "wakeAfter")
+        await deps.services.store.moves.askToWake(deps.userId, id)
+        return { ...sandbox, power: "waking" }
+      }
       if (
         (sandbox.runner || sandbox.checkpointAt !== undefined) &&
         !sandbox.pausedSnapshot &&
@@ -340,7 +332,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
         return sandbox
       }
       const active = busy.get(key(id))
-      if (active === "setup" || active === "checking" || active === "destroyAfter") {
+      if (interruptible.has(active)) {
         busy.set(key(id), "destroyAfter")
         return { ...sandbox, state: "destroying" }
       }
@@ -462,6 +454,11 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
           sandbox.createdOn !== CLOUD_CREATOR ||
           busy.has(key(sandbox.id))
         ) {
+          continue
+        }
+        const canMove = !usersMoving.has(deps.userId)
+        if (canMove && (await isMoveDue(deps, sandbox).catch(() => false))) {
+          moveInBackground(sandbox.id)
           continue
         }
         if (sandbox.archiveMigration?.state === "pending" && !sandbox.destroyWaitsForDevice) {

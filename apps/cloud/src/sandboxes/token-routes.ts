@@ -14,8 +14,7 @@ import {
 } from "./environment-integrations.js"
 import { SandboxFailure } from "./errors.js"
 import { managerContext } from "./manager-context.js"
-import type { ManagerDeps } from "./manager-deps.js"
-import { CLOUD_CREATOR } from "./manager.js"
+import { CLOUD_CREATOR, type ManagerDeps } from "./manager-deps.js"
 import {
   pinnedRunnerHarness,
   runnerCredential,

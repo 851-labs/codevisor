@@ -5,6 +5,7 @@ import { refreshSharedAccounts } from "./account-sync.js"
 import { followAgent } from "./agent-workspace.js"
 import { messageOf } from "./errors.js"
 import { connectWithOptions, type ManagerDeps } from "./manager-deps.js"
+import { waitsToMove } from "./move.js"
 import { startSandbox, stopSandbox } from "./power.js"
 import type { StoredSandbox } from "./records.js"
 import { ensureRunner } from "./runner-recovery.js"
@@ -17,13 +18,14 @@ const CYCLE_MARGIN_MS = 30 * MINUTE
 const KEEP_ALIVE_HORIZON_MS = 60 * MINUTE
 const REFRESH_BELOW_MS = 20 * MINUTE
 const BACKSTOP_SLACK_MS = 5 * MINUTE
+const MOVE_WHEN_IDLE_MS = 30 * MINUTE
 const RUNNING_TURN_STATES: ReadonlySet<unknown> = new Set(["working", "waitingForUser"])
 
 export const lostSandbox = async (
   deps: ManagerDeps,
   sandbox: StoredSandbox
 ): Promise<StoredSandbox | undefined> => {
-  if (sandbox.pausedSnapshot) return { ...sandbox, power: "paused" }
+  if (sandbox.pausedSnapshot || sandbox.move) return { ...sandbox, power: "paused" }
   const { deviceId } = sandbox
   if (
     deviceId &&
@@ -123,6 +125,11 @@ export const tendSandbox = async (
     await stopSandbox(deps, noted)
     return undefined
   }
+  const isUnattended = limit === undefined && now - lastActive >= MOVE_WHEN_IDLE_MS
+  if (isUnattended && (await canMove(deps, provider, noted))) {
+    await stopSandbox(deps, { ...noted, move: { state: "listing" } }, "waking")
+    return undefined
+  }
   if (status.state === "running") {
     await ensureRunner(deps, noted, provider).catch((cause: unknown) =>
       deps.log(noted.id, [`Checking the runner failed: ${messageOf(cause)}`])
@@ -139,6 +146,19 @@ export const tendSandbox = async (
   const extended = await extendActiveLease(provider, noted, now, idleDeadline)
   if (extended !== undefined) await deps.records.put({ ...noted, expiresAt: extended })
   return undefined
+}
+
+const canMove = async (
+  deps: ManagerDeps,
+  { moving }: SandboxProvider,
+  sandbox: StoredSandbox
+): Promise<boolean> => {
+  const id = sandbox.providerMachineId
+  if (id === undefined || !moving?.isNeeded(sandbox) || waitsToMove(deps, sandbox)) return false
+  return moving.check(id).then(
+    () => true,
+    () => false
+  )
 }
 
 const followWork = async (deps: ManagerDeps, reach: SandboxReach, sandbox: StoredSandbox) => {
