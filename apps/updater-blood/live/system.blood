@@ -76,7 +76,8 @@ pub fn start_version(folder: str, runs: updater.Runs) -> bool needs { std.sys.Pr
             let _ = systemctl("reset-failed", name, is_system)
             systemctl("restart", name, is_system)
         }
-        .Program { path, args } | .Desktop { path, args, server_unit: .None } => start_program("$folder/$path", args)
+        .Program { path, args, log } => start_program("$folder/$path", args, log ?? NOWHERE)
+        .Desktop { path, args, server_unit: .None } => start_program("$folder/$path", args)
         .Desktop { path, args, server_unit: .Some(_) } => start_in_scope("$folder/$path", args)
     }
 }
@@ -109,10 +110,14 @@ priv fn start_in_scope(program: str, args: Vec<str>) -> bool needs { std.sys.Pro
     start_program("systemd-run", words)
 }
 
+priv const NOWHERE: str = "/dev/null"
+priv const START_WITH_LOG: str = "log=$$1; shift; \"$$0\" \"$$@\" </dev/null >>\"$$log\" 2>&1 &"
+
 /// Not as a child of the guard: it would stay in the list of processes after it ended, and look as if it still ran.
-priv fn start_program(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+/// On Windows the launcher of the server writes the log.
+priv fn start_program(program: str, args: Vec<str>, log: str = NOWHERE) -> bool needs { std.sys.Process } {
     if std.os.target_os() == 2 { return launch(program, args) }
-    let words: Vec<str> = ["-c", "\"$0\" \"$@\" </dev/null >/dev/null 2>&1 &", program.clone()]
+    let words: Vec<str> = ["-c", START_WITH_LOG, program.clone(), log.clone()]
     words.append_cloned(args)
     tool("/bin/sh", words, SHORT_MS) is .Some(_)
 }

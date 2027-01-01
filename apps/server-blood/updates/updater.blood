@@ -1,0 +1,109 @@
+/// Newer versions come from our signed feed. `codevisor-update`, a program that comes with the server, looks for them,
+/// fetches them and puts them in place. It lives on while the server is replaced, and brings the old version back when the
+/// new one doesn't work. apps/updater-blood has it.
+namespace server.updates
+
+priv const FEEDS: str = "https://updates.codevisor.dev/blood"
+priv const SECOND_NS: u64 = 1_000_000_000
+/// It asks each feed for at most a minute.
+priv const LONGEST_LOOK_NS: u64 = 130 * SECOND_NS
+priv const LONGEST_FETCH_NS: u64 = 2 * 60 * 60 * SECOND_NS
+/// A copy of the database, on a disk that can't clone.
+priv const LONGEST_KEEPING_NS: u64 = 15 * 60 * SECOND_NS
+priv const SOURCE: str = "server-source.json"
+priv const PLAN: str = "server-plan.json"
+const RECORD: str = "update.json"
+
+/// A newer version. Once it was fetched, it waits in `folder`.
+struct Release { version: str, build: u64, folder: str = "" }
+
+/// The updater, and what it has to know about this installation.
+struct Updater {
+    program: str,
+    /// The key that our feeds are signed for, in Base64.
+    key: str,
+    /// What the feed calls the packages for this installation.
+    system: str,
+    build: u64,
+    /// Newer versions are fetched to here. It is on the disk of the server, because there they only have to be renamed.
+    fetched: str,
+    /// Where the record of a change is, and everything else that the guard needs.
+    folder: str,
+}
+
+/// `source.json`, as `updater.Source` reads it.
+fn Updater.source(updater: Updater, channel: str) -> server.values.Value {
+    // A Stable version that is newer than the last Alpha is for those who get Alphas, too.
+    let feeds: Vec<str> = ["$FEEDS/stable.json"]
+    if channel == "alpha" { feeds.push("$FEEDS/alpha.json") }
+    server.values.object()
+        .with("feeds", server.values.texts(feeds))
+        .with_text("key", updater.key)
+        .with_text("system", updater.system)
+        .with_number("build", updater.build)
+        .with_text("folder", updater.fetched)
+        .with_text("record", updater.record())
+}
+
+fn Updater.record(updater: Updater) -> str { server.files.join(updater.folder, RECORD) }
+
+/// Nothing when there is no newer version, and when nobody can say, for example without a connection.
+fn Updater.look(updater: Updater, channel: str) -> Option<Release> needs { server.app.AppHost } {
+    let output: Option<std.sys.Output> = try updater.ask("check", channel, LONGEST_LOOK_NS)
+    offered(server.values.parse_json_text(output?.stdout)?)
+}
+
+fn Updater.fetch(updater: Updater, channel: str) -> Release needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let output = updater.ask("fetch", channel, LONGEST_FETCH_NS)?
+    let fetching = server.values.parse_json_text(output.stderr) ?? server.values.object()
+    if fetching.is_text("state", "ready") && offered(fetching) is .Some(release) { return release.clone() }
+    fail server.thrown.Thrown.plain(reason_of(fetching, updater.fetched) ?? server.processes.Launch { program: updater.program, args: ["fetch"] }.complaint(output))
+}
+
+/// Keeps what is needed to go back and leaves a guard behind, which waits for this server to end. When it fails, nothing
+/// has changed.
+fn Updater.prepare(updater: Updater, plan: server.values.Value) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let path = server.files.join(updater.folder, PLAN)
+    server.boot.write_state(path, plan)?
+    let launch = server.processes.Launch { program: updater.program, args: ["prepare", path, updater.record()], timeout_ns: LONGEST_KEEPING_NS }
+    let output = launch.asked()?
+    if output.status == .Code(0) { return }
+    fail server.thrown.Thrown.plain("Codevisor could not keep a copy of this version, so it did not update. ${launch.complaint(output)}")
+}
+
+priv fn Updater.ask(updater: Updater, what: str, channel: str, limit_ns: u64) -> std.sys.Output needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let path = server.files.join(updater.folder, SOURCE)
+    server.boot.write_state(path, updater.source(channel))?
+    (server.processes.Launch { program: updater.program, args: [what.clone(), path], timeout_ns: limit_ns }).asked()?
+}
+
+/// What the updater says it found: `updater.Fetching`.
+fn offered(fetching: server.values.Value) -> Option<Release> {
+    if !fetching.is_text("state", "offered") && !fetching.is_text("state", "ready") { return .None }
+    let offer = fetching.record("offer")
+    .Some(Release { version: offer.owned("version")?, build: offer.number_of("build")?.to_u64(), folder: fetching.said("staged") })
+}
+
+fn reason_of(fetching: server.values.Value, folder: str) -> Option<str> {
+    if fetching.is_text("state", "up_to_date") { return .Some("This Codevisor server update isn't available any more.") }
+    match fetching.record("state").record("failed").said("why") {
+        "unreachable" => .Some("The Codevisor server update couldn't be reached. Check the connection of this machine, then try again."),
+        "no_room" => .Some("There isn't enough free disk space for the Codevisor server update in $folder. Free up space, then try the update again."),
+        "download_failed" => .Some("The download of the Codevisor server update was interrupted. Try the update again."),
+        "not_signed" | "wrong_content" | "not_genuine" => .Some("The Codevisor server update didn't arrive as Codevisor published it, so it wasn't installed. Try the update again."),
+        _ => .None,
+    }
+}
+
+/// How the last change ended, when this is the version from before it. Nothing when the person wanted it back.
+fn Updater.failure(updater: Updater) -> Option<server.values.Value> needs { std.sys.Fs } {
+    let change = server.boot.read_state(updater.record())?
+    if change.number_of("new_build")? <= updater.build.to_f64() { return .None }
+    let state = change.record("state")
+    let message = if state.has("not_installed") {
+        "The last update could not be installed. Nothing has changed."
+    } else if state.has("restore_failed") || state.has("restored") && !state.record("restored").is_text("why", "asked") {
+        "The last update did not work on this machine, so the version before it is back. It updates again when a newer version is out."
+    } else { return .None }
+    .Some(server.values.object().with_text("state", "failed").with_text("message", message).with_text("at", server.text.moment_text(change.number_of("since_ms") ?? 0.0)))
+}

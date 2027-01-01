@@ -41,13 +41,14 @@ priv fn net(root: str) -> Net needs { std.sys.Fs } fails { std.sys.IoError } {
     Net { root: root.clone(), network, seed, source }
 }
 
-/// An archive with this build in it, and what a feed says about it.
-priv fn Net.pack(net: Net, build: u64) -> Package needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+/// An archive with this build in it, and what a feed says about it. Without `has_folder` its files are at the top.
+priv fn Net.pack(net: Net, build: u64, has_folder: bool = true) -> Package needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let inside = "${net.root}/codevisor-$build"
     std.sys.Fs.make_dir_all(inside)?
     std.sys.write_text("$inside/BUILD.json", "{\"version\":\"2.0.0\",\"buildNumber\":$build}")?
     let archive = answer_of(net.network, ARCHIVE)
-    let _ = updater.live.tool("tar", ["-czf", archive.clone(), "-C", net.root.clone(), "codevisor-$build"], 5_000)
+    let (from, what) = if has_folder { (net.root.clone(), "codevisor-$build") } else { (inside.clone(), ".") }
+    let _ = updater.live.tool("tar", ["-czf", archive.clone(), "-C", from, what], 5_000)
     let bytes = std.sys.Fs.read(archive)?
     Package { system: SYSTEM.clone(), url: ARCHIVE.clone(), bytes: bytes.len(), sha256: std.enc.hex_32(std.crypto.sha256(bytes)) }
 }
@@ -68,6 +69,20 @@ priv fn Net.fetch(net: Net) -> Fetching needs { Machine, std.sys.Fs, std.sys.Pro
 
 priv fn Net.look(net: Net) -> Fetching needs { Machine, std.sys.Fs, std.sys.Process } {
     provide { FromFolder(net.network) } { net.source.look() }
+}
+
+test "the archive of a server has its files at the top" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-server")?
+        defer dir.close_quiet()
+        let net = net(dir.path())?
+        net.publish(FEED, 6, net.pack(6, false)?)?
+        let fetching = net.fetch()
+        assert fetching.state == .Ready
+        assert updater.live.build_of(fetching.staged) == .Some(6)
+        // Nothing of the way there stays.
+        assert !std.sys.Fs.exists("${net.source.folder}/unpacking")?
+    }
 }
 
 test "a newer version is fetched, checked and unpacked" {

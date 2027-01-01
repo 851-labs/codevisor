@@ -178,15 +178,16 @@ priv fn Source.verify(source: Source, offer: Offer) -> FetchEvent needs { Downlo
     if !Downloads.unpack(archive, unpacked) { return FetchEvent.WentWrong { why: .WrongContent } }
     let folder = source.staged(offer)
     Machine.remove(folder)
-    let .Some(root) = only_folder_in(unpacked) else { return FetchEvent.WentWrong { why: .WrongContent } }
+    let .Some(root) = version_in(unpacked) else { return FetchEvent.WentWrong { why: .WrongContent } }
     if (try Machine.move_folder(root, folder)) is .Err(_) { return FetchEvent.WentWrong { why: .NoRoom } }
     if source.is_whole(offer) { return .Verified }
     Machine.remove(folder)
     FetchEvent.WentWrong { why: .NotGenuine }
 }
 
-/// Mac archives hold the app, and server archives one folder with the version in its name.
-priv fn only_folder_in(folder: str) -> Option<str> needs { std.sys.Fs } {
+/// The archive of an app holds the app as its only folder. That of a server holds the files themselves.
+priv fn version_in(folder: str) -> Option<str> needs { Machine, std.sys.Fs } {
+    if Machine.build_in(folder) is .Some(_) { return .Some(folder.clone()) }
     let entries = (try std.sys.Fs.list(folder)).ok()?
     let folders = entries.filter { entry => entry.kind == .Dir && !entry.name.starts_with("__MACOSX") }
     if folders.len() != 1 { return .None }

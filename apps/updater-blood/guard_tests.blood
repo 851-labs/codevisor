@@ -129,10 +129,10 @@ fn share_program(from: str, to: str) needs { std.sys.Fs, std.sys.Process } {
 priv fn runs(root: str) -> Runs {
     if is_windows() {
         let start = "require(require('path').dirname(process.execPath) + '/script')"
-        return Runs.Program { path: "program.exe", args: ["-e", start.clone(), root.clone()] }
+        return Runs.Program { path: "program.exe", args: ["-e", start.clone(), root.clone()], log: .None }
     }
     let start = "root=\"$$1\"; me=$$(readlink /proc/$$$$/exe || ps -o comm= -p $$$$); . \"$${me%/program}/script\""
-    Runs.Program { path: "program", args: ["-c", start.clone(), "start", root.clone()] }
+    Runs.Program { path: "program", args: ["-c", start.clone(), "start", root.clone()], log: .None }
 }
 
 /// Build 1 is in place and has data. It writes once more after the first copy. Build 2 waits and does `does`.

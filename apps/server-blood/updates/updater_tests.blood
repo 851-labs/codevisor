@@ -1,0 +1,52 @@
+namespace server.updates
+
+priv fn said(json: str) -> server.values.Value { server.values.parse_json_text(json) ?? server.values.object() }
+
+test "an offer counts when it is seen and when it waits" {
+    let offer = r#""offer":{"version":"2.0.0","build":6,"package":{}}"#
+    assert offered(said("{\"state\":\"offered\",$offer,\"staged\":\"\"}")) is .Some(Release { version: "2.0.0", build: 6, folder: "" })
+    assert offered(said("{\"state\":\"ready\",$offer,\"staged\":\"/there\"}")) is .Some(Release { folder: "/there", .. })
+    assert offered(said("{\"state\":\"downloading\",$offer}")) is .None
+    assert offered(said(r#"{"state":"up_to_date"}"#)) is .None
+    assert offered(said(r#"{"state":{"failed":{"why":"not_signed"}}}"#)) is .None
+}
+
+test "every problem of the updater has words of its own" {
+    let words: Vec<str> = []
+    for why in ["unreachable", "no_room", "download_failed", "not_signed"] {
+        let reason = reason_of(said("{\"state\":{\"failed\":{\"why\":\"$why\"}}}"), "/there") ?? ""
+        assert reason != "" && !words.contains(reason)
+        words.push(reason)
+    }
+    assert reason_of(server.values.object(), "/there") is .None
+}
+
+test "people who get Alphas get a newer Stable version too" {
+    let updater = Updater { program: "", key: "k", system: "s", build: 5, fetched: "/f", folder: "/u" }
+    assert updater.source("alpha").texts_of("feeds") == ["https://updates.codevisor.dev/blood/stable.json", "https://updates.codevisor.dev/blood/alpha.json"]
+    assert updater.source("stable").texts_of("feeds").len() == 1
+    assert updater.source("stable").said("record") == "/u/update.json"
+}
+
+@tag("live")
+test "a version that came back is a failure, unless the person wanted it" {
+    provide { std.sys.Host, std.os.Libc } {
+        let folder = server.files.make_temporary_folder("updater-")?
+        defer server.files.remove_tree_quietly(folder)
+        let updater = Updater { program: "", key: "", system: "", build: 5, fetched: "", folder }
+        assert updater.failure() is .None
+        for (state, build, words) in [
+            (r#"{"restored":{"why":"crashed"}}"#, 6, "did not work on this machine"),
+            (r#"{"restore_failed":{"why":"silent"}}"#, 6, "did not work on this machine"),
+            (r#"{"not_installed":{"why":"still_running"}}"#, 6, "Nothing has changed"),
+            (r#"{"restored":{"why":"asked"}}"#, 6, ""),
+            (r#"{"restored":{"why":"crashed"}}"#, 5, ""),
+            (r#""healthy""#, 6, ""),
+        ] {
+            server.files.write_text(updater.record(), "{\"new_build\":$build,\"since_ms\":1798761600000,\"state\":$state}")?
+            let failure = updater.failure() ?? server.values.object()
+            assert failure.said("message").contains(words) && (words == "") == (failure.said("message") == "")
+            if words != "" { assert failure.said("at") == "2027-01-01T00:00:00.000Z" }
+        }
+    }
+}

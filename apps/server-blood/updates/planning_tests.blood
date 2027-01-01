@@ -1,0 +1,52 @@
+namespace server.updates
+
+priv fn updater_in(folder: str) -> Updater {
+    Updater { program: "$folder/updater", key: "the key", system: "linux-x64-server", build: 5, fetched: "/opt/codevisor.fetched", folder: folder.clone() }
+}
+
+priv fn server_with(starter: Starter, root: str) -> Installation {
+    Installation { root: root.clone(), data: "/me/data", database: "/me/data/codevisor-server.sqlite", serve_args: ["--port", "4567"], starter: starter.clone(), process: 7 }
+}
+
+priv fn newer(folder: str) -> Release { Release { version: "2.0.0", build: 6, folder: folder.clone() } }
+
+/// The same text is in apps/updater-blood/state_tests.blood, which has to read it.
+test "the guard gets a plan that it can read" {
+    let here = server_with(Starter.Guard { log: "/me/server.log" }, "/opt/codevisor")
+    assert updater_in("/me/data/update").plan(here, newer("/opt/codevisor.fetched/build-6")).to_json() == PLAN_OF_THE_SERVER
+}
+priv const PLAN_OF_THE_SERVER: str = r#"{"old_build":5,"new_build":6,"place":{"folder":{"path":"/opt/codevisor"}},"staged":"/opt/codevisor.fetched/build-6","kept":"/opt/codevisor.previous","databases":[{"path":"/me/data/codevisor-server.sqlite","copy":"/me/data/update/codevisor-server.sqlite","existed":false}],"report":"/me/data/update/first-launch.json","runs":{"program":{"path":"bin/codevisor-server","args":["serve","--port","4567"],"log":"/me/server.log"}},"old_process":7,"state":"waiting_for_exit","begun_ms":0,"since_ms":0}"#
+
+test "systemd starts the new version of its service, and not the guard" {
+    let plan = updater_in("/me/data/update").plan(server_with(Starter.Service { is_system: true }, "/opt/codevisor"), newer(""))
+    assert plan.record("runs").to_json() == "{\"unit\":{\"name\":\"codevisor-server.service\",\"is_system\":true}}"
+}
+
+test "on Windows a file says which version starts, and the first one stays" {
+    let updater = updater_in("/me/data/update")
+    let first = updater.plan(server_with(.Launcher, "/programs/codevisor"), newer("/me/data/server-updates/windows-6"))
+    let pointer = first.record("place").record("pointer")
+    assert pointer.said("path") == "/me/data/windows-build" && pointer.said("installed") == "/programs/codevisor"
+    assert first.said("kept") == "/programs/codevisor"
+    let start = first.record("runs").record("program")
+    assert start.said("path") == "runtime/node/node.exe"
+    assert start.texts_of("args") == ["/programs/codevisor/apps/server/dist/windows-launcher.js", "main", "serve", "--port", "4567"]
+
+    let later = updater.plan(server_with(.Launcher, "/me/data/server-updates/windows-5"), newer(""))
+    assert later.record("place").record("pointer").said("installed") == "/me/data/server-updates"
+}
+
+test "only the server's own unit is restarted by systemd" {
+    let own = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/codevisor-server.service"
+    assert is_in_unit(own)
+    assert is_in_unit("12:pids:/system.slice/codevisor-server.service\n1:name=systemd:/system.slice/codevisor-server.service\n")
+    assert !is_in_unit("0::/system.slice/cron.service")
+    assert !is_in_unit("0::/")
+    assert !is_in_unit("")
+}
+
+test "a server and an app have packages of their own" {
+    assert system_name(.MacOs, true) is .Some(app) && app.starts_with("macos-") && app.ends_with("-app")
+    assert system_name(.MacOs, false) is .Some(own) && own.starts_with("darwin-") && own.ends_with("-server")
+    assert system_name(.Windows, false) is .Some(own) && own.starts_with("windows-")
+}
