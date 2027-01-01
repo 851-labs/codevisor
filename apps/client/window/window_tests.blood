@@ -901,3 +901,26 @@ test "a covered file and review make no requests until their tab is selected" {
         assert changes.len() == 1 && changes[0] is .Content { tab, .. } && tab == "diff"
     }
 }
+
+test "the first prompt carries the complete uploaded reference to its chat" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    provide { client.samples.Everything } {
+        d.type_text("Check this file")
+        let file = ui.Parcel { kind: .Image, source: "file:/sample/diagram.png", name: "diagram.png" }
+        d.send_msg(.Draft(.Compose(.File(.Dropped([file])))))
+        for _ in 0..6 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        d.key(.Enter)
+        for _ in 0..12 {
+            for m in move d.page.state.take_news() { d.send_msg(m) }
+            if d.page.state.shown is .Workspace(_) { break }
+        }
+        let expected = client.chats.Attachment {
+            file_id: "file-1", name: "diagram.png", mime_type: "application/octet-stream", size_bytes: 12, kind: .File
+        }
+        let events = client.chats.Chats.take_events()
+        assert events.any({ e => e.changes.any({ change =>
+            change is .Item(.Prompt(p)) && p.text == "Check this file"
+                && p.attachments.len() == 1 && p.attachments[0] == expected
+        }) })
+    }
+}

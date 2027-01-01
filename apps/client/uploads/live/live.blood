@@ -1,0 +1,51 @@
+namespace client.uploads.live
+
+pub struct Job { priv id: core.RequestId, priv machine: client.workspaces.MachineId, priv path: str, priv name: str }
+
+pub layer Live(line: view worker.ClientEnd<Job, client.uploads.Event>, cache: str): client.uploads.Uploads needs {
+    std.sys.Random
+} {
+    let serial: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    fn paste_path() -> Option<str> {
+        if cache.is_empty() { return .None }
+        let id = std.Uuid.v4() ?? return .None
+        .Some("$cache/composer/${std.Uuid.text(id)}.png")
+    }
+    fn start(machine: client.workspaces.MachineId, path: str, name: str) -> core.RequestId {
+        let id = serial.with { mut n => n += 1; core.RequestId.new(n) }
+        line.send(Job { id, machine: machine.clone(), path: path.clone(), name: name.clone() }, { j =>
+            client.uploads.Event { id: j.id, result: .Err(.Unreadable { reason: "Too many uploads. Try again." }) }
+        })
+        id
+    }
+    fn take_events() -> Vec<client.uploads.Event> { line.take_events() }
+}
+
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.uploads.Event>>) needs {
+    client.calls.Addresses, worker.Wake, std.sys.Fs, std.sys.Net, std.sys.Poll
+} {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    while line.next() is .Some(job) {
+        line.post(client.uploads.Event { id: job.id, result: upload(job) })
+    }
+}
+
+priv fn upload(job: Job) -> Result<client.chats.Attachment, api.Failure> needs {
+    client.calls.Addresses, std.sys.Fs, std.sys.Net, std.sys.Poll
+} {
+    let at = match move client.calls.Addresses.address(job.machine) {
+        .Ok(at) => move at, .Err(why) => return .Err(move why)
+    }
+    let bytes = std.sys.Fs.read(job.path) ?? return .Err(.Unreadable { reason: "Can’t read this file" })
+    let request = api.post_files(api.PostFilesQuery { name: .Some(job.name.clone()) })
+    let reply = match move api.live.transfer(at, request, move bytes) {
+        .Ok(data) => move data, .Err(why) => return .Err(move why)
+    }
+    let text = std.bytes.to_str(reply.view_of()) ?? return .Err(.Unreadable { reason: "Invalid upload response" })
+    let f = std.json.decode<api.FileMetadata>(text) ?? return .Err(.Unreadable { reason: "Missing file data" })
+    .Ok(client.chats.Attachment {
+        file_id: f.id.clone(), name: f.name.clone(), mime_type: f.mime_type.clone()
+        size_bytes: f.size_bytes, kind: f.kind.clone()
+    })
+}

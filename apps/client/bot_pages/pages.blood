@@ -99,3 +99,25 @@ pub fn Pages.chat_events(p: Pages, event: client.chats.ChatEvent) -> Vec<(str, M
     }
     out
 }
+
+pub fn Pages.ask_upload(p: Pages) -> Option<(str, Msg)> needs { client.uploads.Uploads } {
+    for item in p.pages {
+        for pane in item.state.panes {
+            if move pane.chat.ask_upload(item.state.machine) is .Some(m) {
+                return .Some((item.key.clone(), .Chat(pane.page.clone(), move m)))
+            }
+        }
+    }
+    .None
+}
+
+pub fn Pages.uploaded(p: Pages, e: client.uploads.Event) -> Option<(str, Msg)> {
+    for item in p.pages {
+        for pane in item.state.panes {
+            if !pane.chat.accepts_upload(e) { continue }
+            let m = client.conversation.Msg.Composer(.Uploaded(e.clone()))
+            return .Some((item.key.clone(), .Chat(pane.page.clone(), move m)))
+        }
+    }
+    .None
+}

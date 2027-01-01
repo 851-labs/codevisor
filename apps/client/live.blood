@@ -46,6 +46,8 @@ struct Workers {
     priv layouts_end: std.sync.Channel<worker.WorkerEnd<calls.Job<pane_sync.live.Question>, pane_sync.Answer>>
     priv bots_end: std.sync.Channel<worker.WorkerEnd<calls.Job<bot_server.Question>, workspaces.BotEvent>>
     priv review_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.ReviewQuestion>, workspaces.ReviewEvent>>
+    uploads: worker.ClientEnd<uploads.live.Job, uploads.Event>
+    priv uploads_end: std.sync.Channel<worker.WorkerEnd<uploads.live.Job, uploads.Event>>
     transfers: worker.ClientEnd<checkout.Transfer, workspaces.FileEvent>
     priv transfers_end: std.sync.Channel<worker.WorkerEnd<checkout.Transfer, workspaces.FileEvent>>
     files: std.sync.Mutex<calls.Line<checkout.FileQuestion, workspaces.FileEvent>>
@@ -63,6 +65,7 @@ fn Workers.open() -> Workers {
     let (saves, saves_end) = worker.open<saving.Job, media.Saved>()
     let (machines, machines_end) = connection.open()
     let (files, files_end) = calls.Line.open<checkout.FileQuestion, workspaces.FileEvent>()
+    let (uploads, uploads_end) = worker.open<uploads.live.Job, uploads.Event>()
     let (transfers, transfers_end) = worker.open<checkout.Transfer, workspaces.FileEvent>()
     let (filing, filing_end) = calls.Line.open<sidebar_server.Question, workspaces.FilingEvent>()
     let (layouts, layouts_end) = calls.Line.open<pane_sync.live.Question, pane_sync.Answer>()
@@ -93,6 +96,7 @@ fn Workers.open() -> Workers {
         skills: std.sync.Mutex.new(move skills), skills_end: move skills_end
         starts: std.sync.Mutex.new(move starts), starts_end: move starts_end
         review: std.sync.Mutex.new(move review), review_end: move review_end
+        uploads: move uploads, uploads_end: move uploads_end
         transfers: move transfers, transfers_end: move transfers_end
         machines: move machines, machines_end: move machines_end
         files: std.sync.Mutex.new(move files), files_end: move files_end
@@ -117,6 +121,8 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
         defer std.tasks.Task.cancel(move connecting)
         let listing = fork { calls.run_worker<checkout.FileQuestion, workspaces.FileEvent>(k.files_end) }
         defer std.tasks.Task.cancel(move listing)
+        let uploading = fork { uploads.live.run(k.uploads_end) }
+        defer std.tasks.Task.cancel(move uploading)
         let copying = fork { checkout.transfers(k.transfers_end) }
         defer std.tasks.Task.cancel(move copying)
         let filing = fork { calls.run_worker<sidebar_server.Question, workspaces.FilingEvent>(k.filing_end) }
@@ -180,7 +186,7 @@ fn Workers.close(move k: Workers) {
         bodies, bodies_end,
         plugins, plugins_end, skills, skills_end, models, models_end,
         starts, starts_end,
-        review, review_end, machines_end, files, files_end, transfers, transfers_end } = move k
+        review, review_end, machines_end, files, files_end, uploads, uploads_end, transfers, transfers_end } = move k
     calls.Line.close(std.sync.Mutex.into_inner(move filing), move filing_end)
     calls.Line.close(std.sync.Mutex.into_inner(move layouts), move layouts_end)
     calls.Line.close(std.sync.Mutex.into_inner(move bots), move bots_end)
@@ -196,6 +202,7 @@ fn Workers.close(move k: Workers) {
     saves.close(move saves_end)
     control_line.close(move control_end)
     terminals.close(move terminal_end)
+    uploads.close(move uploads_end)
     transfers.close(move transfers_end)
     calls.Line.close(std.sync.Mutex.into_inner(move files), move files_end)
     machines.close(move machines_end)

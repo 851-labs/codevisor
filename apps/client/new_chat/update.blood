@@ -2,6 +2,8 @@ namespace client.new_chat
 
 pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mut c: ui.Cmds<Msg>)
     -> Option<Out> {
+    // A machine switch can require another upload in the same turn as Return.
+    if m is .Compose(.File(_)) && s.progress is .Preparing(_) { s.progress = .Editing }
     let refresh = m is .Asked(_, _) | .Event(_) | .Retry
     match move m {
         .Typed(at) => s.typed = .Some(at)
