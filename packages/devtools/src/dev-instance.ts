@@ -42,6 +42,7 @@ const wwwPorts = { base: 61_000, range: 4_000 }
 
 const ambientAllowlist = new Set([
   "CODEVISOR_DEV_PORT",
+  "CODEVISOR_DEV_INSTANCE_ID",
   "HERDMAN_DEV_PORT",
   "CODEVISOR_DEV_WWW_PORT",
   "CODEVISOR_DEV_CLOUD_PORT",
