@@ -1,0 +1,29 @@
+namespace client.connection
+
+/// The configured name and icon are editable. A server identifies its own row,
+/// and the primary server can also report the origin of a peer it knows through Cloud.
+fn sandbox(at: api.Address, home: Place) -> Option<client.workspaces.SandboxOrigin> needs {
+    api.Transport, std.sys.Fs
+} {
+    let .Ok(list) = move api.Transport.send(at, api.get_machines()).read<api.MachinesResponse>() else { return .None }
+    for machine in list.machines {
+        if !machine.is_current { continue }
+        if machine.ephemeral is .Some(origin) { return .Some(sandbox_origin(origin)) }
+        let .Ok(primary) = home.address() else { return .None }
+        if primary == at { return .None }
+        let .Ok(peers) = move api.Transport.send(primary, api.get_machines()).read<api.MachinesResponse>() else {
+            return .None
+        }
+        for peer in peers.machines {
+            if !peer.is_current && peer.id == machine.id && peer.ephemeral is .Some(origin) {
+                return .Some(sandbox_origin(origin))
+            }
+        }
+        return .None
+    }
+    .None
+}
+
+priv fn sandbox_origin(origin: api.SandboxOrigin) -> client.workspaces.SandboxOrigin {
+    client.workspaces.SandboxOrigin { provider: origin.provider.clone(), owner: origin.owner_device_id.clone() }
+}
