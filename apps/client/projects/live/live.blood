@@ -4,6 +4,9 @@ pub struct Question { priv request: client.projects.Request }
 impl client.calls.Question<client.projects.Event> for Question {
     fn request(q: Self) -> api.Request {
         match q.request {
+            .Default(id, location) => api.patch_project(id, api.UpdateProjectRequest {
+                default_run_location: .Some(.Some(location.clone()))
+            })
             .Git(g) => git_request(g)
             .List => api.get_projects()
             .Recent => api.get_projects_recommendations()
@@ -30,6 +33,7 @@ impl client.calls.Question<client.projects.Event> for Question {
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.projects.Event {
         let answer: client.projects.Answer = match q.request {
+            .Default(_, _) => .Saved(reply.done())
             .Git(g) => .Git(git_answer(g, reply))
             .List => .Listed(reply.read())
             .Recent => .Recent(reply.read())

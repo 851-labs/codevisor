@@ -46,6 +46,8 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
                 s.composer.draw(layout, layout.height(), s.availability(known), p, mut v)
             }
             s.pickers(known, w, p, mut v)
+            if s.target is .Project { id, .. } && s.choice(id) is .Some(i)
+                && s.choices[i].save is .Refused(_, reason) { note(mut v, reason, p) }
         }
     }
 }

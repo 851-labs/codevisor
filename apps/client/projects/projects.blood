@@ -8,11 +8,13 @@ pub struct Start {
     pub worktree: Option<str> = .None
 }
 pub enum Request {
+    Default(str, api.ProjectRunLocation)
     Git(Git)
     List, Scratch, Worktree(str), Start(Start)
     Recent, ListFolder(str, bool), NewFolder(str), Add(str)
 }
 pub enum Answer {
+    Saved(Result<(), api.Failure>)
     Git(GitAnswer)
     Recent(Result<Vec<api.ProjectRecommendation>, api.Failure>)
     Folder(Result<api.FsListResponse, api.Failure>)

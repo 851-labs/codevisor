@@ -120,6 +120,7 @@ pub layer Projects: client.projects.Projects needs { SampleWorld } {
             q.serial += 1
             let id = core.RequestId.new(q.serial)
             let answer: client.projects.Answer = match request {
+                .Default(_, _) => .Saved(.Ok(()))
                 .Git(g) => .Git(sample_git(g, machine.text))
                 .Recent => .Recent(.Ok([api.ProjectRecommendation {
                     name: "orchard", path: "/sample/orchard", session_count: 2

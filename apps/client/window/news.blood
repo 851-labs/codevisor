@@ -35,6 +35,7 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
         else { out.push(.Draft(.Event(move e))) }
     }
     if move s.adding.ask() is .Some(m) { out.push(.AddProject(move m)) }
+    if move s.draft.save() is .Some(m) { out.push(.Draft(move m)) }
     let visible = s.side is .Code && s.shown is .NewChat
     if move s.draft.ask(s.known, visible) is .Some(m) { out.push(.Draft(move m)) }
     let events: Vec<client.contents.PaneEvent> = []

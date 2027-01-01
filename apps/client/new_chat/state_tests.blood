@@ -30,3 +30,18 @@ test "session creation waits for its own pane even if a different chat arrived f
         assert s.ask(known, false) is .None
     }
 }
+
+test "the chosen checkout changes immediately and a refusal restores the old choice" {
+    let s = State.new()
+    s.machine = .Some(client.workspaces.MachineId { text: "laptop" })
+    s.target = .Project { id: "ledger", location: .Directory }
+    s.pick(.Worktree)
+    assert s.target is .Project { location: .Worktree, .. }
+    let id = core.RequestId.new(5)
+    s.choices[0].save = .Saving(id, .Directory, .Worktree)
+    s.saved(core.RequestId.new(4), .Ok(()))
+    assert s.choices[0].save is .Saving(_, _, _)
+    s.saved(id, .Err(.Unreachable { reason: "Offline" }))
+    assert s.target is .Project { location: .Directory, .. }
+    assert s.choices[0].save is .Refused(_, _)
+}

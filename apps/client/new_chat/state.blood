@@ -22,6 +22,7 @@ pub struct State {
     priv machine: Option<client.workspaces.MachineId> = .None
     priv catalog: Catalog = .Initial
     priv target: Target = .Scratch
+    priv choices: Vec<Choice> = []
     priv progress: Progress = .Editing
     priv machines: kit.ComboBox = kit.ComboBox.new()
     priv projects: kit.ComboBox = kit.ComboBox.new()
@@ -29,6 +30,7 @@ pub struct State {
 }
 pub fn State.new() -> State { State {} }
 pub enum Msg {
+    Saving(u64, core.RequestId)
     Compose(client.composer.Msg)
     Machine(kit.ComboMsg), Project(kit.ComboMsg), Location(kit.ComboMsg)
     Loading(client.workspaces.MachineId, core.RequestId), Event(client.projects.Event)
@@ -56,7 +58,9 @@ fn State.choose(mut s: State, id: str) {
             if one.id != id { continue }
             let tree = one.default_run_location is .Some(.NewWorktree)
                 && one.locations.any({ l => l.is_git_repository ?? false })
-            s.target = .Project { id: id.clone(), location: if tree { .Worktree } else { .Directory } }
+            let location: Location = if s.choice(id) is .Some(i) { s.choices[i].save.location() }
+                else if tree { .Worktree } else { .Directory }
+            s.target = .Project { id: id.clone(), location }
         }
     }
 }
