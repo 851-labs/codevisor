@@ -1,0 +1,62 @@
+namespace client.conversation
+
+fn setup_row(id: transcript.RowId, request: client.chats.SetupRequest) -> transcript.Row {
+    let (state, icon, name, accepted, declined, detail) = match request {
+        .ComputerUse(s) => (
+            s, client.icons.Icon.ComputerUse, "Allow Computer Use", "Computer Use allowed", "Computer Use not allowed"
+            "Codevisor needs Accessibility and Screen Recording to use your Mac."
+        )
+        .Chrome(s) => (
+            s, client.icons.Icon.Plugins, "Connect Chrome", "Chrome connected", "Chrome not connected"
+            "Add the Codevisor extension to Chrome so Codevisor can use your browser."
+        )
+    }
+    let card = match state {
+        .Pending => transcript.Card {
+            style: .Inline(.Connect), symbol: icon.symbol(), title: name, detail
+            accept_title: "Set Up", decline_title: "Not Now"
+        }
+        .SetUp | .Declined => transcript.Card {
+            style: .Inline(if state is .SetUp { .SetUp } else { .Declined })
+            symbol: icon.symbol(), title: if state is .SetUp { accepted } else { declined }
+            detail: "", accept_title: "", can_accept: false
+        }
+    }
+    transcript.Row.card(card).with_id(id)
+}
+
+fn State.setup_at(s: State, row: transcript.RowId, action: client.chats.SetupAction) -> Option<Out> {
+    if !(s.access is .Interactive && s.stage is .Open) { return .None }
+    for item in s.known.items {
+        let .Turn(t) = item else { continue }
+        for part in t.parts {
+            let .Asked(a) = part else { continue }
+            if !(a.outcome is .Waiting) || row != row_id(t.id, "question ${a.request.id}") { continue }
+            let kind = a.setup_request() ?? continue
+            return .Some(.TurnSetup(client.chats.SetupChoice {
+                chat: s.chat.clone(), request: a.request.id.clone(), kind, action
+            }))
+        }
+    }
+    .None
+}
+
+test "setup actions follow the original chat and turn and cannot replay a declined request" {
+    let chat = client.workspaces.ChatId { text: "sample" }
+    let s = State.new(chat)
+    s.stage = .Open
+    let question = client.chats.Question {
+        id: "browser_preference", title: "Connect Chrome", kind: .Setup(.BrowserExtensionSetup), options: []
+    }
+    let request = client.chats.Questionnaire { id: "install", questions: [question] }
+    let a = client.chats.Interaction { request, outcome: .Waiting }
+    let t = client.chats.Turn { id: "ask", parts: [.Asked(a.clone())], progress: .Running(.WaitingForAnswer) }
+    s.known.items = [.Turn(t.clone())]
+    let row = row_id("ask", "question install")
+    assert s.setup_at(row, .Open) is .Some(.TurnSetup(c)) && c.chat == chat && c.request == "install"
+    assert s.setup_at(row_id("next", "question install"), .Decline).is_none()
+    a.outcome = .Dismissed
+    t.parts = [.Asked(a)]
+    s.known.items = [.Turn(t)]
+    assert s.setup_at(row, .Open).is_none()
+}

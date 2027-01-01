@@ -9,6 +9,7 @@ enum Work {
     Failed(client.answers.BrowserAction, str)
 }
 enum Stage {
+    Offered
     Ready
     Open(client.computer.Target, kit.DialogState, Work)
     Declining(client.computer.Target)
@@ -55,6 +56,20 @@ pub fn State.receive(mut s: State, mut e: client.chats.ChatEvent) {
             .Gate(gate) => .Gate(move gate)
             .Stop(stop) => .Stop(stop)
             .Problem(why) => .Problem(move why), .Resume(resume) => .Resume(resume)
+        }
+    }
+    for x in mut s.prompts {
+        if x.chat == e.chat && x.stage is .Ready && e.offers_setup(x.id) { x.stage = .Offered }
+    }
+}
+
+pub fn State.choose(mut s: State, t: client.computer.Target, choice: client.chats.SetupChoice) {
+    if choice.chat != t.chat { return }
+    for x in mut s.prompts {
+        if x.chat != t.chat || x.id != choice.request || !(x.stage is .Offered) { continue }
+        x.stage = match choice.action {
+            .Open => .Open(t.clone(), sheet(), .Queued(.Check))
+            .Decline => .Declining(t.clone())
         }
     }
 }

@@ -39,7 +39,7 @@ priv fn progress(status: api.FirstRunStatus, catalog: client.launch.Step) -> cli
         p.projects = .Running(move names)
         return p
     }
-    p.projects = if status.state is .Failed { .Failed("Couldn’t add recent projects.") } else { complete(names) }
+    p.projects = if status.state is .Failed { .Failed("Couldn’t add recent projects.") } else { .Done(move names) }
     p.models = if catalog is .Pending { .Running([]) } else { catalog.clone() }
     p
 }

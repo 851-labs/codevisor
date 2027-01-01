@@ -204,6 +204,10 @@ priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>, now:
         .Some(.RetryAnswer(row)) => s.retry_answer(row)
         .Some(.CancelResume(row)) => s.cancel_resume(row)
         .Some(.RunRowAction { row, key }) => {
+            if key == "accept" || key == "decline" {
+                let action: client.chats.SetupAction = if key == "accept" { .Open } else { .Decline }
+                if s.setup_at(row, action) is .Some(out) { return .Some(out.clone()) }
+            }
             if key == "accept" { return s.plugin_at(row) }
             s.act_on_waiting(row, key)
         }
