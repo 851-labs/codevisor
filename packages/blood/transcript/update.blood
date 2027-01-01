@@ -8,6 +8,10 @@ priv const DRAG_SCROLL_INTERVAL: std.time.Duration = std.time.millis(16)
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let now = cmds.now()
     match move msg {
+        .Reading { from, line } => if s.anchor == from && line.row < s.rows.len() && s.rows[line.row].id == line.id {
+            s.anchor = .Row { row: line.row, within: line.within }
+            s.reading = .Some(line)
+        }
         .Wheel { page, wheel } => s.on_gesture(page, wheel, now)
         .SendAnimationDone(id) => s.finish_send_animation(id)
         .RemovalDone(rest) => s.drop_finished_removals(rest, now)
