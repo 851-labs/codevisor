@@ -1,11 +1,41 @@
 namespace server.tabs
 
-pub struct StateWait { pub state: Option<str> = .None, pub address: Address = .Any, pub timeout_ms: u64 = 30000, pub after: Option<u64> = .None, pub frame: str = "" }
+pub struct StateWait { pub state: Milestone, pub address: Address = .Any, pub timeout_ms: u64 = 30000, pub target: WaitTarget = .Page }
+
+pub enum WaitTarget { Page, Navigation { after: u64, frame: str } }
+
+@derive(Copy, Eq) pub enum Milestone { Commit, DomReady, Load, NetworkIdle }
+
+pub fn milestone(name: str) -> Milestone fails { server.thrown.Thrown } {
+    match name {
+        "commit" => .Commit,
+        "domcontentloaded" => .DomReady,
+        "load" => .Load,
+        "networkidle" => .NetworkIdle,
+        _ => fail server.thrown.Thrown.plain("Unsupported browser load state"),
+    }
+}
+
+priv fn Milestone.name(state: Milestone) -> str {
+    match state {
+        .Commit => "commit",
+        .DomReady => "domcontentloaded",
+        .Load => "load",
+        .NetworkIdle => "networkidle",
+    }
+}
+
+test "browser milestones round trip and unknown names are rejected" {
+    for name in ["commit", "domcontentloaded", "load", "networkidle"] {
+        let .Ok(state) = try milestone(name) else { assert false; return }
+        assert state.name() == name
+    }
+    assert (try milestone("unknown")) is .Err(_)
+}
 
 pub const USUAL_WAIT_MS: u64 = 30000
 pub const LONGEST_WAIT_MS: u64 = 120000
 
-priv const LOAD_STATES: [str; 4] = ["commit", "domcontentloaded", "load", "networkidle"]
 priv const READY_LOOK_MS: u64 = 100
 priv const READY_PATIENCE_NS: u64 = 15000000000
 priv const LEAVE_PATIENCE_NS: u64 = 15000000000
@@ -44,13 +74,11 @@ pub fn Browser.main_frame(browser: Browser, page: Page) -> str needs { std.sys.C
 }
 
 pub fn Browser.wait_for_state(browser: Browser, page: Page, wait: StateWait) needs { std.sys.Clock } fails { server.thrown.Thrown } {
-    let state = wait.state ?? "load"
-    if !LOAD_STATES.to_vec().contains(state) { fail server.thrown.Thrown.plain("Unsupported browser load state") }
     let deadline = std.sys.Clock.now() + wait.timeout_ms * NS_PER_MS
     loop {
-        if browser.is_in_state(page, state, wait)? { return }
+        if browser.is_in_state(page, wait)? { return }
         let now = std.sys.Clock.now()
-        if now >= deadline { fail server.thrown.Thrown.plain(browser.late_message(page, state, wait)) }
+        if now >= deadline { fail server.thrown.Thrown.plain(browser.late_message(page, wait)) }
         std.sys.Clock.sleep(std.time.nanos(std.num.min(LOOK_NS, deadline - now)))
     }
 }
@@ -97,12 +125,18 @@ priv fn Browser.is_ready(browser: Browser, page: Page) -> bool needs { std.sys.C
     }
 }
 
-priv fn Browser.is_in_state(browser: Browser, page: Page, state: str, wait: StateWait) -> bool needs { std.sys.Clock } fails { server.thrown.Thrown } {
-    if wait.after is .Some(after) { if !browser.has_navigated(page, after, wait.frame) { return false } }
+priv fn Browser.is_in_state(browser: Browser, page: Page, wait: StateWait) -> bool needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    if wait.target is .Navigation { after, frame } { if !browser.has_navigated(page, after, frame) { return false } }
     if !(wait.address is .Any) { if !wait.address.matches(browser.information(page)?.address) { return false } }
-    let ready = if state == "commit" { "complete" } else { browser.evaluate(page, "document.readyState")?.words() }
-    let is_ready = ready == "complete" || (state == "domcontentloaded" && ready == "interactive")
-    is_ready && (state != "networkidle" || browser.is_quiet(page))
+    match wait.state {
+        .Commit => true,
+        .DomReady => {
+            let ready = browser.evaluate(page, "document.readyState")?.words()
+            ready == "complete" || ready == "interactive"
+        },
+        .Load => browser.evaluate(page, "document.readyState")?.words() == "complete",
+        .NetworkIdle => browser.evaluate(page, "document.readyState")?.words() == "complete" && browser.is_quiet(page),
+    }
 }
 
 priv fn Browser.is_quiet(browser: Browser, page: Page) -> bool needs { std.sys.Clock } {
@@ -129,11 +163,11 @@ priv fn Browser.has_left_page(browser: Browser, page: Page, after: u64) -> bool 
     browser.seen_after(after, { seen => seen.method == "Page.frameNavigated" && seen.session == .Some(page.session.clone()) && !seen.params.record("frame").has("parentId") }) is .Some(_)
 }
 
-priv fn Browser.late_message(browser: Browser, page: Page, state: str, wait: StateWait) -> str {
-    let awaited = if wait.after is .None { "page" } else { "navigation" }
+priv fn Browser.late_message(browser: Browser, page: Page, wait: StateWait) -> str {
+    let awaited = match wait.target { .Page => "page", .Navigation { .. } => "navigation" }
     let place = if wait.address is .Any { "" } else { " at the requested URL" }
-    let hint = if state == "networkidle" { browser.network_hint(page) } else { "" }
-    "Timed out waiting for $awaited $state$place$hint"
+    let hint = if wait.state == .NetworkIdle { browser.network_hint(page) } else { "" }
+    "Timed out waiting for $awaited ${wait.state.name()}$place$hint"
 }
 
 priv fn Browser.network_hint(browser: Browser, page: Page) -> str {

@@ -53,19 +53,19 @@ priv fn wait_a_while(act: Act) -> server.values.Value needs { server.app.AppHost
 }
 
 priv fn wait_for_navigation(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
-    let wait = server.tabs.StateWait { state: .Some(act.args.owned("waitUntil") ?? "load"), address: wanted_address(act)?, timeout_ms: act.budget()?, after: .Some((act.args.number_of("afterSequence") ?? 0.0).to_u64()), frame: act.args.said("frameId") }
+    let wait = server.tabs.StateWait { address: wanted_address(act)?, timeout_ms: act.budget()?, target: .Navigation { after: (act.args.number_of("afterSequence") ?? 0.0).to_u64(), frame: act.args.said("frameId") }, state: server.tabs.milestone(act.args.owned("waitUntil") ?? "load")? }
     act.browser.wait_for_state(page, wait)?
     server.tabs.json_result(server.values.object().with_flag("navigated", true))
 }
 
 priv fn wait_for_address(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
-    let wait = server.tabs.StateWait { state: .Some(act.args.owned("waitUntil") ?? "commit"), address: server.tabs.address_wanted(act.args.part("url"), "url")?, timeout_ms: act.budget()? }
+    let wait = server.tabs.StateWait { address: server.tabs.address_wanted(act.args.part("url"), "url")?, timeout_ms: act.budget()?, state: server.tabs.milestone(act.args.owned("waitUntil") ?? "commit")? }
     act.browser.wait_for_state(page, wait)?
     server.tabs.json_result(server.values.object().with_flag("matched", true))
 }
 
 priv fn wait_for_load(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
-    act.browser.wait_for_state(page, server.tabs.StateWait { state: .Some(act.args.owned("state") ?? "load"), timeout_ms: act.budget()? })?
+    act.browser.wait_for_state(page, server.tabs.StateWait { timeout_ms: act.budget()?, state: server.tabs.milestone(act.args.owned("state") ?? "load")? })?
     server.tabs.json_result(server.values.object().with_flag("matched", true))
 }
 
