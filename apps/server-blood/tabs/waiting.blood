@@ -10,15 +10,33 @@ priv const READY_LOOK_MS: u64 = 100
 priv const READY_PATIENCE_NS: u64 = 15000000000
 priv const LEAVE_PATIENCE_NS: u64 = 15000000000
 
+priv enum WaitBudget { Default, Specified { ms: u64 } }
+
 pub fn wait_budget(args: server.values.Value, name: str, usual_ms: u64) -> u64 fails { server.thrown.Thrown } {
-    let given = args.part(name) ?? return usual_ms
-    if given.is_null() { return usual_ms }
-    let ms = given.as_number() ?? std.num.parse_f64(given.words()) ?? -1.0
+    match budget_in(args.part(name))? {
+        .Default => usual_ms,
+        .Specified { ms } => ms,
+    }
+}
+
+priv fn budget_in(value: Option<server.values.Value>) -> WaitBudget fails { server.thrown.Thrown } {
+    let .Some(given) = value else { return .Default }
+    if given.is_null() { return .Default }
+    let ms = given.as_number() ?? std.num.parse_f64(given.words()) ?? fail server.thrown.Thrown.plain("timeoutMs must be 0 or more milliseconds")
     if !std.f64.is_finite(ms) || ms < 0.0 { fail server.thrown.Thrown.plain("timeoutMs must be 0 or more milliseconds") }
     if ms > LONGEST_WAIT_MS.to_f64() {
         fail server.thrown.Thrown.plain("timeoutMs can be at most $LONGEST_WAIT_MS (2 minutes), and ${server.text.number_text(ms)} was asked for. Wait on a condition, or wait again.")
     }
-    ms.trunc().to_u64()
+    .Specified { ms: ms.trunc().to_u64() }
+}
+
+test "browser wait defaults differ from an explicit zero and invalid input" {
+    let args = server.values.object()
+    assert (try wait_budget(args, "timeoutMs", 10)) is .Ok(10)
+    assert (try budget_in(.Some(server.values.null()))) is .Ok(.Default)
+    assert (try budget_in(.Some(server.values.text("0")))) is .Ok(.Specified { ms: 0 })
+    assert (try budget_in(.Some(server.values.real(12.6)))) is .Ok(.Specified { ms: 12 })
+    for bad in ["bad", "-1", "120001"] { assert (try budget_in(.Some(server.values.text(bad)))) is .Err(_) }
 }
 
 pub fn Browser.main_frame(browser: Browser, page: Page) -> str needs { std.sys.Clock } fails { server.thrown.Thrown } {
