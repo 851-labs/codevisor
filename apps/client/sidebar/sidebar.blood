@@ -33,14 +33,13 @@ pub enum TabAction { Open, Close, Rename(str), Move(u64) }
 
 pub struct State {
     priv preferences: client.filing.Preferences = client.filing.Preferences.new()
-    priv details: Vec<Property> = [.PullRequest, .Machine, .Status, .Project, .Handle]
+    priv details: Vec<Property>
     priv git: Git = Git {}
     priv reader: Option<Reader> = .None
     priv archive: Archive = .Closed
     priv filed_archives: Vec<client.workspaces.WorkspaceId> = []
     priv saving: Vec<Saving> = []
     priv family: Family = Family {}
-    priv folded_tabs: Vec<client.workspaces.WorkspaceId> = []
     priv strips: Map<client.workspaces.WorkspaceId, Strip> = Map.new<client.workspaces.WorkspaceId, Strip>()
     priv list: kit.navigation.State
     priv groups: client.filing.Groups = client.filing.Groups.new()
@@ -50,9 +49,9 @@ pub struct State {
 }
 pub fn State.new() -> State {
     let options = kit.navigation.Options {
-        top: kit.TOOLBAR_HEIGHT, focuses_headings: true, can_drag_rows: true
+        top: LIST_TOP, focuses_headings: true, can_drag_rows: true
     }
-    State { list: kit.navigation.State.new("Workspaces", options) }
+    State { list: kit.navigation.State.new("Workspaces", options), details: Property.values() }
 }
 /// Shows what is known now. `now` is the time of the frame, for the rows that move.
 pub fn State.show(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
@@ -68,7 +67,7 @@ priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection:
     s.family = family(known, s.groups, selection)
     s.footer = footer(known)
     let selected = selection.row_id()
-    if selection is .Workspace(key) && !s.folded_tabs.contains(key) && (try s.strips.get(key)) is .Ok(strip)
+    if selection is .Workspace(key) && (try s.strips.get(key)) is .Ok(strip)
         && strip.items.len() > 1 {
         selected = strip.selected(key)
     }
@@ -90,7 +89,7 @@ pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: 
         s.show(known, selection, now)
     }
     if s.list.item(id).is_some() {
-        if selection is .Workspace(key) && !s.folded_tabs.contains(key) && (try s.strips.get(key)) is .Ok(strip) {
+        if selection is .Workspace(key) && (try s.strips.get(key)) is .Ok(strip) {
             s.list.select(strip.selected(key), now)
         } else { s.list.select(id, now) }
         return
@@ -99,10 +98,10 @@ pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: 
         let root = index
         while root < s.family.links.len() && s.family.links[root].owner() is .Some(parent) { root = parent }
         let w = known.workspaces[root]
-        let group = if s.grouping(known) == .Machine { Group.Machine(w.machine.clone()) } else {
+        let group = if s.grouping() == .Machine { Group.Machine(w.machine.clone()) } else {
             Group.project(w)
         }
-        let heading = s.grouping(known).heading()
+        let heading = s.grouping().heading()
         let section = s.groups.parent(w.id.text)
         s.folded.retain { one => one != group && one != heading && section != .Some(one.id()) }
     }
@@ -165,7 +164,7 @@ pub fn State.on(
         }
         .Move(key, before) => {
             if s.list.item(key) is .Some(h) && h.role is .Group && h.can_move {
-                s.move_heading(key, before, known)
+                s.move_heading(key, before)
                 s.show(known, selection, cmds.now())
             } else if Selection.of_row(key) is .Some(.Workspace(id)) && s.list.item(key) is .Some(row) {
                 let parent = row.parent.clone()
@@ -301,12 +300,6 @@ pub fn State.on(
             s.show(known, selection, cmds.now())
         }
         .Some(.Toggled(id)) => {
-            if Selection.of_row(id) is .Some(.Workspace(key)) {
-                if s.folded_tabs.contains(key) { s.folded_tabs.retain { one => one != key } }
-                else { s.folded_tabs.push(key.clone()) }
-                s.show(known, selection, cmds.now())
-                return .None
-            }
             let group = group_for(id, known, s.groups) ?? return .None
             if s.folded.contains(group) { s.folded.retain { one => one != group } } else { s.folded.push(group) }
             s.show(known, selection, cmds.now())

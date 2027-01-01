@@ -140,7 +140,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             }))
             .AddProject(.Pick(.Pick("/sample/orchard"))), .AddProject(.Submit)
         ]
-        .NewChat => [], .Tabs => [open], .Split => [open, .Run("pane.split-right"), .Run("pane.split-down")]
+        .NewChat => [], .Tabs => [.Sidebar(.Group(.Machine)), open], .Split => [open, .Run("pane.split-right"), .Run("pane.split-down")]
         .Drawer => [open, .Run("sidebar")], .Palette => [open, .Run("commands")]
     }
 }

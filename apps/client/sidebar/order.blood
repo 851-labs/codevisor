@@ -121,8 +121,8 @@ priv fn arranged(saved: Vec<str>, shown: Vec<str>) -> Vec<str> {
     result
 }
 
-fn State.move_heading(mut s: State, id: str, before: Option<str>, known: client.workspaces.Snapshot) {
-    let mode = s.grouping(known)
+fn State.move_heading(mut s: State, id: str, before: Option<str>) {
+    let mode = s.grouping()
     let shown: Vec<str> = []
     let moving = order_id(id)
     if before == .Some(id.clone()) { return }
@@ -155,6 +155,8 @@ test "machine headings move with their children and project order stays independ
         })
     }
     let s = State.new()
+    assert s.grouping() == .None
+    s.set_grouping(.Machine)
     s.show(known, .NewChat, 0)
     s.drop("machine:b", .None, .Some("machine:a"), known)
     s.show(known, .NewChat, 0)

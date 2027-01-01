@@ -752,6 +752,8 @@ test "back and forward cross modes and a fresh selection discards forward histor
 
 test "sidebar shortcuts skip folded groups and switch tabs when hidden" {
     let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Sidebar(.Group(.Machine)))
+    rest(mut d)
     d.click("This Mac")
     rest(mut d)
     press(mut d, .NextRow)
@@ -775,7 +777,6 @@ test "sidebar shortcuts skip folded groups and switch tabs when hidden" {
 
 test "the sidebar opens and closes one nested tab on its own page" {
     let d = open_window(1280.0, client.samples.snapshot())
-    let key = "workspace:${client.samples.WITH_TABS}"
     assert !d.shows("Add skin tones to the picker, nested tab")
     d.click("Terminal, nested tab")
     rest(mut d)
@@ -791,9 +792,7 @@ test "the sidebar opens and closes one nested tab on its own page" {
     press(mut d, .Close)
     rest(mut d)
     assert !d.shows("localhost:3000, nested tab")
-    d.send_msg(.Sidebar(.List(.Toggle(key.clone()))))
-    rest(mut d)
-    assert !d.shows("Terminal, nested tab")
+    assert d.shows("Terminal, nested tab")
 }
 
 test "a link reveals a quiet agent and Back hides it again without hiding forks" {
