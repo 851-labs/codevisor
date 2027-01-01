@@ -155,6 +155,7 @@ priv fn State.on_content(
         if s.window_of(tab, pane).is_some() { cmds.focus(id) }
         else if s.selected != i || s.tabs[i].panes.focused() != pane { m = .NewTab(.MountedQuietly(id)) }
     }
+    let mounted = m is .Side(.Compose(.Mounted { .. }))
     let before = s.tabs[i].leaves[j].content.has_edits()
     let out = cmds.scope({ (move msg: client.contents.Msg) -> Msg => .Content {
         tab: tab.clone(), pane, msg
@@ -162,7 +163,8 @@ priv fn State.on_content(
         s.tabs[i].leaves[j].content.on(move m, mut c)
     }
     let part = s.tabs[i].leaves[j].content
-    if s.entry is .AwaitingSurface(key, target) && key == tab && target == pane && part.surface() is .Some(id) {
+    if s.entry is .AwaitingSurface(key, target) && key == tab && target == pane
+        && (mounted || !(part is .Side(_))) && part.surface() is .Some(id) {
         s.entry = .Idle
         if s.selected == i && s.tabs[i].panes.focused() == pane { cmds.focus(id) }
     }

@@ -4,6 +4,18 @@ namespace client.pages
 pub fn State.chat_drafts(mut s: State, mut book: client.composer.DraftBook) {
     for tab in mut s.tabs {
         for leaf in mut tab.leaves {
+            if leaf.content is .Side(side) && side.needs_draft() {
+                // Swift supplied global IDs. Locally generated leaf addresses repeat between workspaces.
+                let key = if leaf.wire_id.starts_with("leaf:") {
+                    "${s.machine.text}:${s.id.text}:${leaf.wire_id}"
+                } else { leaf.wire_id.clone() }
+                let old = std.mem.replace(mut leaf.content, .Placeholder(.Empty))
+                let .Side(part) = move old else { continue }
+                part.draft.restore_pane(key, book)
+                part.draft.save_pane(key, mut book)
+                leaf.content = .Side(move part)
+                continue
+            }
             if !(leaf.content is .Chat(chat) && chat.needs_draft()) { continue }
             let old = std.mem.replace(mut leaf.content, .Placeholder(.Empty))
             let .Chat(part) = move old else { continue }

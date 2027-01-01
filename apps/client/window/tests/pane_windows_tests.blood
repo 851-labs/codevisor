@@ -99,3 +99,22 @@ test "workspace shortcuts and history return typing to the selected split" {
     rest(mut d)
     assert d.focused_name().starts_with("Search new tab options") && !d.shows("Side Chat")
 }
+
+test "reopening a side chat keeps the unsent draft and takes the next keystroke" {
+    let d = kit.testing.TestWindow.open(1400.0, 840.0, Page { state: State.new(client.samples.snapshot()) })
+    d.send_msg(.Start)
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .NewTab)
+    rest(mut d)
+    d.click("Side Chat")
+    rest(mut d)
+    d.type_text("Keep this idea")
+    press(mut d, .Close)
+    rest(mut d)
+    let id = d.page.state.pages[d.page.state.page_index() ?? return assert false].id().to_owned()
+    d.send_msg(.Page(id, .Reopen))
+    rest(mut d)
+    assert d.focused_name().starts_with("Message")
+    d.type_text(" for later")
+    assert d.says("Keep this idea for later")
+}

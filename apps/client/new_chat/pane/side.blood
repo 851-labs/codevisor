@@ -32,6 +32,7 @@ pub enum SideOut {
 }
 
 pub fn Side.new() -> Side { Side {} }
+pub fn Side.needs_draft(s: Side) -> bool { s.draft.writing is .First || s.draft.composer.needs_draft() }
 pub fn Side.surface(s: Side) -> ui.Id { s.draft.composer.surface_id() }
 pub fn Side.awaits(s: Side, id: core.RequestId) -> bool {
     s.phase is .Reserving(_, request) | .Promoting(_, request) && request == id

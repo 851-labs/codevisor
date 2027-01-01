@@ -47,6 +47,7 @@ struct Leaf {
 }
 enum Kept { Descriptor, Controller(client.contents.State, Option<str>) }
 struct Recent {
+    wire_id: str
     source: Origin, index: u64, title: str, descriptor: client.workspaces.TabContent
     parent: client.workspaces.Parent, kept: Kept, from: str, address: (str, kit.dock.PaneId)
 }
