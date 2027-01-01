@@ -36,6 +36,10 @@ pub fn Projects.restore(mut s: Projects, move copies: Vec<client.projects.Invent
 /// A fresh listing must still identify the same checkout. A new copy with the same name is not a match.
 fn ProjectHost.resume(mut h: ProjectHost) {
     if !(h.catalog is .Ready(_)) { return }
+    // A server can remove its record and lose the reply. Never offer to delete a disappeared ID again.
+    if h.change is .Failed(.Remove(id, _), _) && !h.items().any({ p => p.id == id }) {
+        h.change = .Idle
+    }
     while !h.pending.is_empty() && h.change is .Idle {
         let edit = h.pending.remove(0) ?? return
         let p = h.items().find({ p => p.id == edit.project && p.repo_key == edit.repository }) ?? continue
