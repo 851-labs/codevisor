@@ -1,0 +1,72 @@
+namespace client.control
+
+pub struct Refusal { pub message: str }
+pub enum Command {
+    Context
+    Navigate(api.ClientNavigationRequest)
+    Page(api.ClientPageRequest)
+    Layout(api.ClientLayoutRequest)
+    Window(Window)
+    Refuse(str)
+}
+@derive(Eq, std.Json) pub struct Frame { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
+@derive(Eq) pub enum Window { Focus, Minimize, Restore, Fullscreen(bool), Sidebar(bool), Frame(Frame) }
+
+pub struct Ticket {
+    pub machine: client.workspaces.MachineId
+    pub connection: u64
+    pub id: str
+}
+pub struct Request { pub ticket: Ticket, pub command: Command }
+pub service Control {
+    fn take_requests() -> Vec<Request>
+    fn answer(ticket: Ticket, result: Result<api.ClientContext, Refusal>)
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Header { request_id: str, method: str }
+@derive(std.Json) priv struct Navigate { navigation: api.ClientNavigationRequest }
+@derive(std.Json) priv struct Page { page: api.ClientPageRequest }
+@derive(std.Json) priv struct Layout { layout: api.ClientLayoutRequest }
+@derive(std.Json) priv struct Change { window: api.Json }
+@derive(std.Json) priv struct Sidebar { visible: bool }
+@derive(std.Json) priv struct Fullscreen { enabled: bool }
+
+pub fn read(machine: client.workspaces.MachineId, connection: u64, text: str) -> Option<Request> {
+    let h = std.json.decode<Header>(text) ?? return .None
+    let ticket = Ticket { machine: machine.clone(), connection, id: h.request_id.clone() }
+    let command = decode(h.method, text) ?? Command.Refuse("Invalid or missing request")
+    .Some(Request { ticket, command })
+}
+
+priv fn decode(method: str, text: str) -> Command fails { std.json.Bad } {
+    match method {
+        "context" => .Context
+        "navigate" => .Navigate(std.json.decode<Navigate>(text)?.navigation)
+        "page" => .Page(std.json.decode<Page>(text)?.page)
+        "layout" => .Layout(std.json.decode<Layout>(text)?.layout)
+        "window" => window(std.json.decode<Change>(text)?.window)?
+        _ => .Refuse("Unknown client command")
+    }
+}
+
+priv fn window(body: api.Json) -> Command fails { std.json.Bad } {
+    let action = std.json.Cursor.new(body.text).str_or("action", "") ?? ""
+    match action {
+        "focus" => .Window(.Focus)
+        "minimize" => .Window(.Minimize)
+        "restore" => .Window(.Restore)
+        "sidebar" => .Window(.Sidebar(body.read<Sidebar>()?.visible))
+        "fullscreen" => .Window(.Fullscreen(body.read<Fullscreen>()?.enabled))
+        "frame" => .Window(.Frame(body.read<Frame>()?))
+        _ => .Refuse("Unknown window action")
+    }
+}
+
+pub fn response(id: str, result: Result<api.ClientContext, Refusal>) -> str {
+    let reply = api.ClientControlFrameResponse { request_id: id.clone() }
+    match result {
+        .Ok(context) => reply.context = .Some(context.clone())
+        .Err(reason) => reply.error = .Some(reason.message.clone())
+    }
+    std.json.encode(reply)
+}

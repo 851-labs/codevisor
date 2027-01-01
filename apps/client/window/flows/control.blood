@@ -1,0 +1,91 @@
+namespace client.window
+
+/// Called after this turn's machine updates. Only the ordinary window messages change what is shown.
+pub fn State.direct(s: State, request: client.control.Request) -> Vec<Msg> fails { client.control.Refusal } {
+    let machine = request.ticket.machine
+    if request.command is .Context { return [] }
+    if !(s.adding is .Closed) || s.preview.is_open() || s.commands.palette.is_open() || s.natives.is_open() {
+        fail refused("Dismiss the window's sheet first")
+    }
+    let .Some(host) = s.known.machine(machine) else { fail refused("Window is still loading") }
+    if !(host.reach is .Online) { fail refused("Machine is not connected") }
+    match request.command {
+        .Context => []
+        .Refuse(reason) => fail refused(reason)
+        .Page(page) => s.direct_page(host, page)?
+        .Navigate(n) => s.navigate(machine, n)?
+        .Layout(layout) => [s.arrangement(request.ticket, layout)?]
+        .Window(.Sidebar(visible)) => {
+            if visible == s.sidebar_visible() { return [] }
+            [Msg.Run("sidebar")]
+        }
+        .Window(_) => fail refused("Window control is unavailable")
+    }
+}
+
+fn refused(message: str) -> client.control.Refusal { client.control.Refusal { message: message.clone() } }
+fn State.sidebar_visible(s: State) -> bool { !(s.panes.placement(.Sidebar) is .Hidden) }
+
+priv fn State.direct_page(s: State, host: client.workspaces.Machine, page: api.ClientPageRequest) -> Vec<Msg>
+    fails { client.control.Refusal } {
+    match page {
+        .Settings(target) => {
+            let id = target.section.clone() ?? "general"
+            let .Some(place) = client.settings.places.Place.from_id(id) else {
+                fail refused("Settings section is unsupported on this client")
+            }
+            [.OpenSettings(client.settings.places.Link { place })]
+        }
+        .Dismiss => if s.settings is .Some(_) { [Msg.Settings(.Close)] } else { [] }
+        .Home(_) | .NewChat(_) => {
+            if host.kind is .Sandbox { fail refused("New Chat can't target a sandbox machine") }
+            let project: Option<str> = if page is .NewChat(p) { p.project_id.clone() } else { .None }
+            if s.draft.target_problem(host.id, project) is .Some(why) { fail refused(why) }
+            [.Target(host.id.clone(), project)]
+        }
+        .Unrecognized(_) => fail refused("Unknown page")
+    }
+}
+
+priv fn State.navigate(s: State, machine: client.workspaces.MachineId, n: api.ClientNavigationRequest) -> Vec<Msg>
+    fails { client.control.Refusal } {
+    let id = client.workspaces.WorkspaceId { text: std.text.lower(n.workspace_id) }
+    let .Some(w) = s.known.workspace(id) else { fail refused("Workspace is not available on this machine") }
+    if w.machine != machine { fail refused("Workspace is not available on this machine") }
+    let selecting: Vec<Msg> = []
+    if s.settings is .Some(_) { selecting.push(.Settings(.Close)) }
+    selecting.push(Msg.open(id))
+    if n.destination is .Some(target) {
+        let snapshot = s.snapshot(w)
+        let .Some(local) = resolve(w.id.text, snapshot, target) else {
+            fail refused("Destination is no longer available")
+        }
+        selecting.push(.Destination(id.clone(), local))
+    }
+    selecting
+}
+
+pub fn State.context(s: State, machine: client.workspaces.MachineId, active: bool) -> api.ClientContext {
+    let page = if s.side is .Bots { "bot" } else {
+        match s.shown { .Workspace(_) => "workspace", .Archived(_) => "archived_workspace", .NewChat => "new_chat" }
+    }
+    let surface = api.ClientPageContext { page }
+    if s.settings is .Some(settings) {
+        surface.presentation = .Some("settings")
+        surface.settings_section = .Some(settings.place().id())
+    }
+    let context = api.ClientContext {
+        is_active: active, page: .Some(surface), workspaces: []
+        capabilities: .Some(api.ClientCapabilities {
+            pages: ["home", "new_chat", "settings", "dismiss"]
+            settings_sections: [p.id() for p in client.settings.places.Place.values()]
+            layout_actions: client.control.Mode.Tabs.actions(), window_actions: ["sidebar"]
+        })
+    }
+    for w in s.known.workspaces {
+        if w.machine != machine { continue }
+        if s.side is .Code && s.shown == .Workspace(w.id.clone()) { context.workspace_id = .Some(w.id.text.clone()) }
+        context.workspaces.push(s.surface(w))
+    }
+    context
+}

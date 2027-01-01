@@ -82,6 +82,7 @@ pub fn Decoration.of(git: api.WorkspaceGit) -> Decoration {
     pub machine: MachineId
     pub root: Option<str> = .None
     pub project: str = ""
+    pub project_id: str = ""
     pub repository: Option<str> = .None
     pub harness: str = ""
     pub main_chat: Option<ChatId> = .None

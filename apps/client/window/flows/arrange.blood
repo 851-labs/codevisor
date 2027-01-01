@@ -1,0 +1,90 @@
+namespace client.window
+
+/// The page can refuse a valid command when its contents do not fit. Only acknowledge the request it applied.
+enum Receipt { None, Answer(str, Result<(), client.control.Refusal>) }
+
+fn State.arrangement(s: State, ticket: client.control.Ticket, layout: api.ClientLayoutRequest) -> Msg
+    fails { client.control.Refusal } {
+    let id = client.workspaces.WorkspaceId { text: std.text.lower(layout.workspace_id) }
+    if s.known.archived.any({ w => w.id == id && w.machine == ticket.machine }) {
+        fail refused("Archived workspaces are read-only")
+    }
+    let .Some(w) = s.known.workspace(id) else { fail refused("Workspace is unavailable on this machine") }
+    if w.machine != ticket.machine { fail refused("Workspace is unavailable on this machine") }
+    if client.control.refusal(.Tabs, s.surface(w).tabs, layout.action) is .Some(reason) { fail refused(reason) }
+    let snapshot = s.snapshot(w)
+    let action = local_action(snapshot, id.text, layout.action)?
+    .Arrange(ticket.id.clone(), id, action, layout.focus ?? false)
+}
+
+priv fn side(edge: api.ClientLayoutActionSplitEdge) -> kit.dock.Side fails { client.control.Refusal } {
+    match edge {
+        .Leading => .Left, .Trailing => .Right, .Top => .Top, .Bottom => .Bottom
+        .Unrecognized(_) => fail refused("Unknown split edge")
+    }
+}
+
+priv fn local_action(s: client.pages.LayoutSnapshot, workspace: str, a: api.ClientLayoutAction)
+    -> client.pages.LayoutAction fails { client.control.Refusal } {
+    let tabs = Map.new<str, str>()
+    let leaves = Map.new<str, str>()
+    for t in s.tabs {
+        tabs.insert(client.control.wire_id(workspace, t.id), t.id.clone())
+        for pane in t.panes {
+            if pane.leaf_id is .Some(id) { leaves.insert(client.control.wire_id(workspace, id), id.clone()) }
+        }
+    }
+    match a {
+        .NewTab(_) => .NewTab
+        .Split(x) => .Split(lookup(leaves, x.leaf_id)?, side(x.edge)?)
+        .Move(x) => .Move(lookup(leaves, x.leaf_id)?, lookup(leaves, x.target_leaf_id)?, side(x.edge)?)
+        .Detach(x) => .Detach(lookup(leaves, x.leaf_id)?)
+        .Resize(x) => {
+            let groups: Vec<Vec<str>> = []
+            for group in x.expected_children {
+                let keys: Vec<str> = []
+                for key in group { keys.push(lookup(leaves, key)?) }
+                groups.push(move keys)
+            }
+            .Resize(lookup(tabs, x.tab_id)?, x.branch_path.clone(), x.fractions.clone(), groups)
+        }
+        .ReorderTabs(x) => {
+            let order: Vec<str> = []
+            for key in x.tab_ids { order.push(lookup(tabs, key)?) }
+            .ReorderTabs(order)
+        }
+        .Unrecognized(_) => fail refused("Unknown layout action")
+    }
+}
+
+priv fn lookup(ids: Map<str, str>, key: str) -> str fails { client.control.Refusal } {
+    ids.lookup(key) ?? fail refused("Layout changed. Read client context again.")
+}
+
+fn State.arrange(
+    mut s: State, id: client.workspaces.WorkspaceId, move action: client.pages.LayoutAction, focus: bool,
+    mut cmds: ui.Cmds<Msg>
+) -> Result<(), client.control.Refusal> {
+    let .Some(w) = s.known.workspace(id) else { return .Err(refused("Workspace is unavailable")) }
+    let old = s.pages.find_index({ p => p.id() == id })
+    if old is .None { s.pages.push(client.pages.State.new(w)) }
+    let i = old ?? (s.pages.len() - 1)
+    let result = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
+        s.pages[i].apply_layout(move action, focus, mut c)
+    }
+    if result is .Err(reason) {
+        if old is .None { s.pages.retain { p => p.id() != id } }
+        return .Err(refused(reason.message()))
+    }
+    .Ok(())
+}
+
+pub fn State.reached(s: State, request: client.control.Request, active: bool)
+    -> Result<api.ClientContext, client.control.Refusal> {
+    if request.command is .Layout(_) {
+        let .Answer(key, result) = s.receipt else { return .Err(refused("Layout did not answer")) }
+        if key != request.ticket.id { return .Err(refused("Read client context again")) }
+        if result is .Err(reason) { return .Err(reason.clone()) }
+    }
+    .Ok(s.context(request.ticket.machine, active))
+}

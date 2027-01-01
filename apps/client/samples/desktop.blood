@@ -33,3 +33,22 @@ pub layer Search: client.find.Search {
     }
     fn take_events() -> Vec<client.find.Answer> { searches.with { mut d => std.mem.take(mut d.events) } }
 }
+
+pub service Agents {
+    fn ask(request: client.control.Request)
+    fn replies() -> Vec<api.ClientControlFrameResponse>
+}
+
+pub layer Control: client.control.Control, Agents {
+    let incoming: std.sync.Mutex<Vec<client.control.Request>> = std.sync.Mutex.new([])
+    let outgoing: std.sync.Mutex<Vec<api.ClientControlFrameResponse>> = std.sync.Mutex.new([])
+    fn ask(request: client.control.Request) { incoming.with { mut all => all.push(request.clone()) } }
+    fn take_requests() -> Vec<client.control.Request> { incoming.with { mut all => std.mem.take(mut all) } }
+    fn answer(ticket: client.control.Ticket, result: Result<api.ClientContext, client.control.Refusal>) {
+        let text = client.control.response(ticket.id, result)
+        if (try std.json.decode<api.ClientControlFrameResponse>(text)) is .Ok(reply) {
+            outgoing.with { mut all => all.push(reply.clone()) }
+        }
+    }
+    fn replies() -> Vec<api.ClientControlFrameResponse> { outgoing.with { mut all => std.mem.take(mut all) } }
+}

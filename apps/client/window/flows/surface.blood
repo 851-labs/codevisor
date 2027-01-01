@@ -1,0 +1,65 @@
+namespace client.window
+
+fn State.snapshot(s: State, w: client.workspaces.Workspace) -> client.pages.LayoutSnapshot {
+    for p in s.pages { if p.id() == w.id { return p.layout_snapshot() } }
+    client.pages.State.new(w).layout_snapshot()
+}
+
+fn State.surface(s: State, w: client.workspaces.Workspace) -> api.ClientWorkspaceContext {
+    let layout = s.snapshot(w)
+    let id = w.id.text
+    let tabs: Vec<api.ClientTabContext> = []
+    for tab in move layout.tabs {
+        let splits: Vec<api.ClientSplitContext> = []
+        for b in move tab.splits {
+            let children: Vec<Vec<str>> = []
+            for group in b.children { children.push([client.control.wire_id(id, leaf) for leaf in group]) }
+            splits.push(api.ClientSplitContext {
+                branch_path: move b.branch_path, orientation: move b.orientation, fractions: move b.fractions, children
+            })
+        }
+        for pane in mut tab.panes {
+            pane.id = client.control.wire_id(id, pane.id)
+            if pane.leaf_id is .Some(leaf) { pane.leaf_id = .Some(client.control.wire_id(id, leaf)) }
+        }
+        tabs.push(api.ClientTabContext {
+            id: client.control.wire_id(id, tab.id)
+            active_leaf_id: .Some(client.control.wire_id(id, tab.active_leaf_id))
+            panes: move tab.panes, splits: .Some(move splits)
+        })
+    }
+    api.ClientWorkspaceContext {
+        id: id.clone(), project_id: w.project_id.clone(), name: w.title.clone()
+        tab_id: client.control.wire_id(id, layout.tab_id), pane_id: .Some(client.control.wire_id(id, layout.pane_id))
+        session_id: move layout.session_id, tabs, layout_actions: .Some(client.control.Mode.Tabs.actions())
+    }
+}
+
+fn resolve(
+    workspace: str, snapshot: client.pages.LayoutSnapshot, target: api.ClientNavigationRequestDestination
+) -> Option<api.ClientNavigationRequestDestination> {
+    let wanted = std.text.lower(target.id)
+    for t in snapshot.tabs {
+        for p in t.panes {
+            let key = match target.kind {
+                .Tab => t.id.clone(), .Leaf => p.leaf_id.clone() ?? continue, .Pane => p.id.clone()
+                .Chat => p.session_id.clone() ?? continue, .Unrecognized(_) => return .None
+            }
+            if client.control.wire_id(workspace, key) == wanted {
+                return .Some(api.ClientNavigationRequestDestination { kind: target.kind.clone(), id: key })
+            }
+        }
+    }
+    .None
+}
+
+fn State.select_destination(
+    mut s: State, id: client.workspaces.WorkspaceId, target: api.ClientNavigationRequestDestination,
+    mut cmds: ui.Cmds<Msg>
+) {
+    let i = s.page_index() ?? return
+    if s.pages[i].id() != id { return }
+    cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
+        let _ = s.pages[i].navigate(target, mut c)
+    }
+}

@@ -4,7 +4,7 @@ namespace api
 @derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientSplitContext {
     pub branch_path: Vec<i64>
     pub orientation: str
-    pub fractions: Vec<i64>
+    pub fractions: Vec<f64>
     pub children: Vec<Vec<str>>
 }
 
@@ -71,7 +71,7 @@ impl std.Json for ClientLayoutActionSplitEdge {
     pub kind: str = "resize"
     pub tab_id: str
     pub branch_path: Vec<i64>
-    pub fractions: Vec<i64>
+    pub fractions: Vec<f64>
     pub expected_children: Vec<Vec<str>>
 }
 

@@ -1,0 +1,66 @@
+namespace client.control.live
+
+pub struct Answer { pub ticket: client.control.Ticket, pub result: Result<api.ClientContext, client.control.Refusal> }
+pub struct Pending { pub request: client.control.Request, pub until: u64 }
+
+pub layer Live(line: view worker.ClientEnd<Answer, Pending>): client.control.Control needs { std.sys.Clock } {
+    fn take_requests() -> Vec<client.control.Request> {
+        let out: Vec<client.control.Request> = []
+        for p in move line.take_events() {
+            if worker.now_ms() < p.until { out.push(move p.request) }
+        }
+        out
+    }
+    fn answer(ticket: client.control.Ticket, result: Result<api.ClientContext, client.control.Refusal>) {
+        // The socket allows only one outstanding request. Older connections never need their answer again.
+        line.send_latest(Answer { ticket: ticket.clone(), result: result.clone() }, { _ => true })
+    }
+}
+
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Answer, Pending>>, machine: client.workspaces.MachineId) needs {
+    api.Transport, client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
+} {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    // Without a unique client id this window cannot register safely. Keep the rest of the app available.
+    let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return)
+    let generation: u64 = 0
+    let delay: u64 = 250
+    loop {
+        generation += 1
+        // The machine worker reports disconnection. Wait here until it supplies the new address.
+        if client.calls.Addresses.address(machine) is .Ok(to) {
+            if connect(line, machine, to, id, generation) { delay = 250 }
+        }
+        if line.next_within(delay) is .Closed { return }
+        delay = std.num.min(delay * 2, 5000)
+    }
+}
+
+priv fn connect(
+    line: worker.WorkerEnd<Answer, Pending>, machine: client.workspaces.MachineId,
+    to: api.Address, id: str, generation: u64
+) -> bool needs { api.Transport, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
+    let .Ok(info) = move api.Transport.send(to, api.get_info()).read<api.ServerInfo>() else { return false }
+    let host = api.ClientHostMachine { machine_id: info.machine_id.clone() ?? info.id.clone(), name: info.name.clone() }
+    // The existing protocol calls its desktop client macos and its mobile client ios.
+    let hello = api.ClientControlFrameHello { name: info.name.clone(), platform: .Macos, runs_on: .Some(host) }
+    let path = "/v1/clients/$id/socket"
+    let socket = http_client.WebSocket.open(to.url, path, api.live.headers(to), 5000) ?? return false
+    defer socket.close()
+    if (try socket.send_text(std.json.encode(hello))) is .Err(_) { return false }
+    loop {
+        let .Ok(.Text(text)) = move (try socket.next(90000)) else { return true }
+        let request = client.control.read(machine, generation, text) ?? return true
+        let key = request.ticket.id.clone()
+        let until = worker.now_ms() + 4000
+        line.post(Pending { request: move request, until })
+        loop {
+            let .Job(answer) = move line.next_within(until.saturating_sub(worker.now_ms())) else { return true }
+            if answer.ticket.connection != generation || answer.ticket.id != key { continue }
+            let reply = client.control.response(key, answer.result)
+            if (try socket.send_text(reply)) is .Err(_) { return true }
+            break
+        }
+    }
+}

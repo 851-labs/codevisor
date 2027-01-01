@@ -4,6 +4,7 @@ Package {
     entry: "client.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
+        Dep { name: "client.control" }
         Dep { name: "client.find", allow_ffi: true }, Dep { name: "client.find.live", caps: [.Clock], allow_ffi: true }
         Dep { name: "client.projects" }, Dep { name: "client.projects.live", caps: [.Clock, .Fs, .Random, .Scheduler] }
         Dep { name: "client.pane_sync" }
@@ -20,6 +21,7 @@ Package {
         Dep { name: "client.chats.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.checkout", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
         Dep { name: "client.console", caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "client.control.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.library", caps: [.Clock, .Scheduler, .Process, .Net, .Random] }
         Dep { name: "client.connection", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
         Dep { name: "worker", caps: [.Clock] }, Dep { name: "window_wake", caps: [.Clock], allow_ffi: true }

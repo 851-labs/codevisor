@@ -1,0 +1,6 @@
+/// Words: transient requests from agents and observations of the window.
+Package {
+    name: "client.control"
+    caps: []
+    deps: [Dep { name: "api" }, Dep { name: "client.workspaces" }]
+}
