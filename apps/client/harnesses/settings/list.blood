@@ -24,7 +24,8 @@ pub fn list(k: Known) -> client.settings.rows.Page<Msg> {
                 .noted("Codevisor installs what you add on all your machines.")
         )
     }
-    let silent = client.settings.waiting.silent(k.harnesses.machines, k.machines, Msg.Act(.Look(.None)))
+    let until_then = "What you change here happens there once it is back."
+    let silent = client.settings.waiting.silent(k.harnesses.machines, k.machines, until_then, Msg.Act(.Look(.None)))
     client.settings.rows.Page { notices: move silent, ..client.settings.rows.Page.new(move sections) }
 }
 /// One that can be added.

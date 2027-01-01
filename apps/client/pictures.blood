@@ -86,7 +86,7 @@ enum NextPicture {
 }
 /// Made-up answers to a step are there before the next one.
 priv const TURNS_A_STEP: u64 = 4
-fn App.next_step(mut a: App, mut w: ui.Scene<window.Msg>) {
+fn App.next_step(mut a: App, mut w: ui.Scene<window.Msg>) needs { ui.ProbeHost } {
     let .Stepping { name, turns } = a.next else { return }
     if turns > 0 {
         a.next = .Stepping { name: name.clone(), turns: turns - 1 }

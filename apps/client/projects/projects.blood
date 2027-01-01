@@ -20,7 +20,7 @@ pub fn Branch.title(b: Branch) -> str { "${b.remote}/${b.name}" }
 /// The one with this title. A remote has no slash in its name, and a branch may have one.
 pub fn Branch.from_title(title: str) -> Option<Branch> {
     let at = std.text.find(title, "/") catch { _ => return .None }
-    .Some(Branch { remote: title[..at], name: title[at + 1..] })
+    .Some(Branch { remote: title[..at].clone(), name: title[at + 1..].clone() })
 }
 /// One that new worktrees can start from.
 @derive(Eq) pub struct RemoteBranch { pub branch: Branch, pub is_default: bool = false }

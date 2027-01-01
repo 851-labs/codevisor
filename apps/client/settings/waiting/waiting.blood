@@ -45,9 +45,10 @@ priv fn stopped<M: std.Clone + std.Storable>(title: str, text: str, again: M) ->
     })
 }
 
-/// Machines that say nothing while others do. It is one notice, because it is about every row.
+/// Machines that say nothing while others do. It is one notice, because it is about every row. `until_then` says what
+/// that means for the page.
 pub fn silent<T: std.Storable, M: std.Clone + std.Storable>(
-    on: client.remote.OnMachines<T>, machines: Vec<client.workspaces.Machine>, again: M
+    on: client.remote.OnMachines<T>, machines: Vec<client.workspaces.Machine>, until_then: str, again: M
 ) -> Vec<client.settings.rows.Notice<M>> {
     let (names, words): (Vec<str>, str) = ([], "")
     for one in on.each() {
@@ -59,7 +60,7 @@ pub fn silent<T: std.Storable, M: std.Clone + std.Storable>(
     if names.is_empty() { return [] }
     if names.len() > 1 { words = "${std.text.join(names, ", ")} don’t answer." }
     [client.settings.rows.Notice {
-        id: "silent", text: "$words What you change here happens there once it is back."
+        id: "silent", text: "$words $until_then"
         button: .Some(.new("Try Again", again.clone()))
     }]
 }
