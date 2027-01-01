@@ -35,7 +35,7 @@ pub fn turn_input(prompt: server.harness.Prompt, skills: Option<server.values.Va
     let images: Vec<server.values.Value> = []
     let noted: Vec<server.harness.Attachment> = []
     for attachment in prompt.attachments {
-        if attachment.is_image && attachment.inline is .Some(inline) {
+        if attachment.is_image && attachment.inclusion is .Embedded { inline } {
             images.push(server.values.object().with_text("base64Data", inline.base64).with_text("mediaType", inline.mime_type).with_text("type", "image"))
         } else {
             noted.push(attachment.clone())

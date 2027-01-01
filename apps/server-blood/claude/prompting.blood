@@ -63,7 +63,7 @@ priv fn State.message_of(state: State, id: str) -> Option<str> {
 
 pub fn content_of(prompt: server.harness.Prompt) -> Vec<server.values.Value> {
     let media: Vec<server.values.Value> = []
-    for attachment in prompt.attachments { if attachment.inline is .Some(inline) && media_block(inline) is .Some(block) { media.push(block) } }
+    for attachment in prompt.attachments { if attachment.inclusion is .Embedded { inline } && media_block(inline) is .Some(block) { media.push(block) } }
     let text = server.harness.with_attachment_notes(prompt.text, prompt.attachments)
     if text == "" && media.len() > 0 { return media }
     let blocks: Vec<server.values.Value> = [server.harness.text_content(text)]

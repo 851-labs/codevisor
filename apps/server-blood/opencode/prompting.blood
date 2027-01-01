@@ -23,7 +23,7 @@ pub fn prompt_body(prompt: server.harness.Prompt) -> server.values.Value needs {
         let place = server.acp.file_url(attachment.path, prompt.base)
         if server.files.can_read(attachment.path) {
             files.push(named_file(attachment.name, place))
-        } else if attachment.inline is .Some(inline) {
+        } else if attachment.inclusion is .Embedded { inline } {
             files.push(named_file(attachment.name, "data:${inline.mime_type};base64,${inline.base64}"))
         } else {
             said.push("[${attachment.name}]($place)")
