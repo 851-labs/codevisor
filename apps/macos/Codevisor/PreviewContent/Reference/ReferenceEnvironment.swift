@@ -17,7 +17,13 @@
         configCache: ConfigOptionCache(store: InMemoryStore()), settings: settings, appUpdate: update)
       let roster = ReferenceRoster(run.machines)
       environment.machines.cloudProvider = roster
+      environment.machines.cloudConnectionChanged(isConnected: true)
       return environment
+    }
+
+    static func disconnect(_ deviceId: String, in environment: AppEnvironment) {
+      (environment.machines.cloudProvider as? ReferenceRoster)?.disconnect(deviceId)
+      environment.machines.connectionLost(machineId: "cloud:\(deviceId)")
     }
 
     static func connect(_ environment: AppEnvironment) async {
@@ -27,10 +33,11 @@
   }
 
   @MainActor
+  @Observable
   private final class ReferenceRoster: CloudMachineProviding {
     let isCloudSignedIn = true
     let isCloudRosterVerified = true
-    let cloudMachines: [CloudMachine]
+    private(set) var cloudMachines: [CloudMachine]
     private let addresses: [String: URL]
 
     init(_ machines: [ReferenceRun.Machine]) {
@@ -41,6 +48,11 @@
           lastSeenAt: now)
       }
       addresses = Dictionary(uniqueKeysWithValues: machines.map { ($0.deviceId, $0.url) })
+    }
+
+    func disconnect(_ deviceId: String) {
+      guard let index = cloudMachines.firstIndex(where: { $0.deviceId == deviceId }) else { return }
+      cloudMachines[index].online = false
     }
 
     func relayServerConfig(for machine: CloudMachine) -> CodevisorServerConfig? {

@@ -9,7 +9,7 @@
       let name: String
       let icon: String
       let os: String
-      let online: Bool
+      var online: Bool
       let url: URL
     }
 

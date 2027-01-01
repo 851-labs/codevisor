@@ -19,6 +19,7 @@
       replace("activateIgnoringOtherApps:", in: NSApplication.self, with: ignoresActivation)
       let ignores: @convention(block) (AnyObject) -> Void = { _ in }
       replace("activate", in: NSApplication.self, with: ignores)
+      hideDesktopTint()
       keepLevel()
       for name in ["orderFront:", "orderFrontRegardless", "makeKeyAndOrderFront:"] { lowerBefore(name) }
       lowerBeforeOrdering()
@@ -55,6 +56,23 @@
     private static func replace(_ name: String, in type: AnyClass, with block: Any) {
       guard let method = class_getInstanceMethod(type, NSSelectorFromString(name)) else { return }
       method_setImplementation(method, imp_implementationWithBlock(block))
+    }
+
+    private static func hideDesktopTint() {
+      guard let tint = NSClassFromString("CAChameleonLayer") else { return }
+      let hides = #selector(setter: CALayer.isHidden)
+      let names = #selector(setter: CALayer.name)
+      typealias Hide = @convention(c) (AnyObject, Selector, Bool) -> Void
+      typealias Name = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
+      let hide = unsafeBitCast(class_getMethodImplementation(CALayer.self, hides), to: Hide.self)
+      let name = unsafeBitCast(class_getMethodImplementation(CALayer.self, names), to: Name.self)
+      let staysHidden: @convention(block) (AnyObject, Bool) -> Void = { layer, _ in hide(layer, hides, true) }
+      let startsHidden: @convention(block) (AnyObject, AnyObject?) -> Void = { layer, text in
+        name(layer, names, text)
+        hide(layer, hides, true)
+      }
+      class_replaceMethod(tint, hides, imp_implementationWithBlock(staysHidden), "v@:B")
+      class_replaceMethod(tint, names, imp_implementationWithBlock(startsHidden), "v@:@")
     }
 
     private static func keepLevel() {

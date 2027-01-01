@@ -185,12 +185,18 @@ const ending = (turn) => {
 
 const isText = (part) => part.text !== undefined
 
+const shownText = (turn) => {
+  const comesWithDetails = turn.isGenerating && turn.parts.length > 1
+  if (comesWithDetails) return ""
+  return turn.parts.findLast(isText)?.text ?? ""
+}
+
 const replyItem = (chat, turn, index) => ({
   id: itemId(chat, index * 2 + 2),
   sessionId: chat.id,
   sequence: index * 2 + 2,
   role: "assistant",
-  text: turn.parts.findLast(isText)?.text ?? "",
+  text: shownText(turn),
   createdAt: ago(startedAgo),
   updatedAt: ago(startedAgo - (turn.seconds ?? 0)),
   isGenerating: turn.isGenerating ?? false,

@@ -6,10 +6,12 @@
 
   @MainActor
   final class ReferenceCommands {
+    private let environment: AppEnvironment
     private let openSettings: () -> Void
     private var observer: (any NSObjectProtocol)?
 
-    init(openSettings: @escaping () -> Void) {
+    init(environment: AppEnvironment, openSettings: @escaping () -> Void) {
+      self.environment = environment
       self.openSettings = openSettings
       let name = Notification.Name("codevisor.reference.\(ProcessInfo.processInfo.processIdentifier)")
       observer = DistributedNotificationCenter.default().addObserver(forName: name, object: nil, queue: .main) {
@@ -36,6 +38,7 @@
         let parts = value.split(separator: " ", maxSplits: 1).map(String.init)
         guard let wanted = try? JSONDecoder().decode(JSONValue.self, from: Data(parts[1].utf8)) else { return }
         ClientPreferences.shared.set(wanted, forKey: parts[0])
+      case "disconnect": ReferenceEnvironment.disconnect(value, in: environment)
       case "size":
         let size = value.split(separator: "x").compactMap { Double($0) }
         ReferenceWindows.resize(to: NSSize(width: size[0], height: size[1]))

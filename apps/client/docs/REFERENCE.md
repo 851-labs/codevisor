@@ -25,7 +25,7 @@ The pictures have one pixel for each point, so measure places, heights and color
 
 - `apps/client/reference.json` says what to do in this client to get to each picture, in the words of `./b drive do`. Add the steps of yours there.
 - The made-up data is the same on both sides: `apps/client/samples` here, and `scripts/reference/world.mjs` for the Swift app. Change both, so that each pair shows the same chat.
-- If the Swift app has no picture of your screen or state, ask the agent that owns the reference. `scripts/reference/README.md` says how they are made.
+- If the Swift app has no picture of your screen or state, ask the agent "Pictures of the Swift app to compare with", which owns them. Those that several areas wait for come first. The shared look, such as the frame, the tabs and the cards, is with client-look. `scripts/reference/README.md` says how they are made.
 
 ## A real window on the Mac
 
@@ -39,7 +39,7 @@ Without a window there are no traffic lights, and nothing of the desktop comes t
 
 Only what is listed here may look different. Add a line with the reason when you decide on one.
 
-On Windows, use the same Swift pictures to check layout, sizes and order in both themes. Until the dark pictures are replaced, read dark colors from the Swift view. If a picture is missing, read sizes and colors from the view too.
+On Windows, use the same Swift pictures to check layout, sizes and order in both themes. If a picture is missing, read sizes and colors from the view too.
 
 | Where             | Difference                                                       | Reason                                                             |
 | ----------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------ |

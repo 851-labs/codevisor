@@ -1,5 +1,6 @@
 import { appendFile } from "node:fs/promises"
 
+import { fileEntries, uploadedFile, workspaceLinks, workspaceMedia } from "./files.mjs"
 import {
   capabilities,
   chatsOn,
@@ -49,9 +50,9 @@ const chatRoutes = {
 
 const workspaceRoutes = {
   git: workspaceGit,
-  size: () => ({ sizeBytes: 48_200_000 }),
-  media: () => ({ items: [], hasMore: false }),
-  links: () => ({ items: [], hasMore: false }),
+  size: () => ({ bytes: 48_200_000 }),
+  media: workspaceMedia,
+  links: workspaceLinks,
   mirrors: () => ({ mirrors: [] }),
   "exec-tasks": () => ({ tasks: [] })
 }
@@ -117,7 +118,14 @@ const syncAnswer = async (path, request) => {
   return { namespace: match[1], entries: body.entries ?? [] }
 }
 
-const answer = async (machine, path, request) => {
+const fileAnswer = (url) => {
+  const match = url.pathname.match(/^\/v1\/files\/([^/]+)$/)
+  return uploadedFile(match?.[1]) ?? notFound
+}
+
+const answer = async (machine, url, request) => {
+  const path = url.pathname
+  if (path === "/v1/fs/entries") return fileEntries(url.searchParams.get("path"))
   const plain = plainRoutes[path]
   if (plain) return plain(machine)
   const answers = [
@@ -172,17 +180,10 @@ export const serveMachine = (machine, missingLog) =>
         if (server.upgrade(request, { data: socketData(machine, url) })) return undefined
       }
 
-      if (url.pathname === "/v1/files/icon") {
-        return new Response(
-          Bun.file(new URL("../../apps/www/public/codevisor-icon.png", import.meta.url))
-        )
-      }
-      if (url.pathname === "/v1/files/film") {
-        return new Response(
-          Bun.file(new URL("../../apps/client/samples/art/Northern.mp4", import.meta.url))
-        )
-      }
-      const found = await answer(machine, url.pathname, request)
+      const file = fileAnswer(url)
+      if (file !== notFound) return new Response(file)
+
+      const found = await answer(machine, url, request)
       if (found !== notFound) return Response.json(found)
 
       await appendFile(
