@@ -1,16 +1,30 @@
 namespace server.wire
 
-pub fn wait_for_socket(raw: i32, events: i16, patience_ms: i32) -> bool needs { std.os.Libc, std.sys.Poll } {
-    let watched = std.os.poll_batch(raw, events)
-    return wait_for_sockets(mut watched, 1, patience_ms) > 0
+pub enum PollResult { TimedOut, Ready { count: u64 }, Failed }
+
+pub fn PollResult.is_ready(result: PollResult) -> bool {
+    match result {
+        .Ready { .. } => true,
+        .TimedOut | .Failed => false,
+    }
 }
 
-pub fn wait_for_sockets(mut watched: std.os.PollBatch, count: u64, patience_ms: i32) -> i32 needs { std.os.Libc, std.sys.Poll } {
-    if std.os.target() == .Windows { return wait_on_windows(mut watched, count, patience_ms) ?? -1 }
+priv fn readiness(count: i32) -> PollResult {
+    if count > 0 { return .Ready { count: count.to_u64() } }
+    .TimedOut
+}
+
+pub fn wait_for_socket(raw: i32, events: i16, patience_ms: i32) -> bool needs { std.os.Libc, std.sys.Poll } {
+    let watched = std.os.poll_batch(raw, events)
+    return wait_for_sockets(mut watched, 1, patience_ms).is_ready()
+}
+
+pub fn wait_for_sockets(mut watched: std.os.PollBatch, count: u64, patience_ms: i32) -> PollResult needs { std.os.Libc, std.sys.Poll } {
+    if std.os.target() == .Windows { return readiness(wait_on_windows(mut watched, count, patience_ms) ?? return .Failed) }
     loop {
         match try std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(count), patience_ms) {
-            .Ok(ready) => return ready,
-            .Err(errno) => if errno.code != std.os.EINTR { return -1 },
+            .Ok(ready) => return readiness(ready),
+            .Err(errno) => if errno.code != std.os.EINTR { return .Failed },
         }
     }
 }

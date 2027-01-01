@@ -144,7 +144,7 @@ priv fn Connection.write_in_turns(mut connection: Connection, framed: Vec<u8>) -
 priv fn Connection.await_turn(mut connection: Connection) -> bool needs { Wire } {
     let wants_more = connection.rx.len() < MOST_HELD_BYTES
     let watched = std.os.poll_batch(connection.fd.borrow().raw_fd(), if wants_more { std.os.POLLOUT | std.os.POLLIN } else { std.os.POLLOUT })
-    if server.wire.wait_for_sockets(mut watched, 1, TURN_MS) <= 0 { return false }
+    if !server.wire.wait_for_sockets(mut watched, 1, TURN_MS).is_ready() { return false }
     let seen = watched.items[0].revents
     if seen & std.os.POLLOUT != 0 || !wants_more { return true }
     connection.receive()

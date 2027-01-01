@@ -61,7 +61,7 @@ pub fn GitHelper.serve(helper: GitHelper, keeps_on: () -> bool, token: () -> Opt
 priv fn serve_git_socket(listener: std.os.Fd, repository: str, keeps_on: () -> bool, token: () -> Option<str>) needs { server.http.Wire } {
     while keeps_on() {
         let watched = std.os.poll_batch(listener.borrow().raw_fd(), std.os.POLLIN)
-        if server.wire.wait_for_sockets(mut watched, 1, HELPER_LOOK_MS) <= 0 { continue }
+        if !server.wire.wait_for_sockets(mut watched, 1, HELPER_LOOK_MS).is_ready() { continue }
         let .Ok(caller) = move try std.os.unix_accept(listener) else { continue }
         let connection = server.http.Connection.new(move caller)
         connection.serve_once(PATIENCE_MS, { request, mut connection => server.http.bytes_reply(200, "text/plain", std.bytes.of_str(answer_to(repository, request, mut connection, token))).with_header("Cache-Control", "no-store") })

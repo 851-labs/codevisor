@@ -8,10 +8,10 @@ test "waiting on sockets tells the reader which peer has data" {
         defer std.os.close_quiet(move right)
         let watched = std.os.poll_batch(left.borrow().raw_fd(), std.os.POLLIN)
         watched.items[1] = std.os.poll_batch(right.borrow().raw_fd(), std.os.POLLIN).items[0]
-        assert wait_for_sockets(mut watched, 2, 0) == 0
+        assert wait_for_sockets(mut watched, 2, 0) is .TimedOut
         assert wait_for_socket(left.borrow().raw_fd(), std.os.POLLOUT, 1000)
         std.sys.Net.send(left, b"x")?
-        assert wait_for_sockets(mut watched, 2, 1000) == 1
+        assert wait_for_sockets(mut watched, 2, 1000) is .Ready { count: 1 }
         assert watched.items[0].revents == 0
         assert (watched.items[1].revents & std.os.POLLIN) != 0
     }
