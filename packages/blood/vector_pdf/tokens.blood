@@ -1,0 +1,73 @@
+/// Cuts the content of a page into numbers, names and operators.
+namespace vector_pdf
+
+enum Token { Number(f64), Name(str), List(Vec<f64>), Skipped, Operator(str) }
+struct Tokens { at: u64 = 0 }
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == 0 || c == 12 }
+priv fn is_mark(c: u8) -> bool {
+    c == '(' || c == ')' || c == '<' || c == '>' || c == '[' || c == ']' || c == '{' || c == '}' || c == '/' || c == '%'
+}
+
+fn Tokens.next(mut t: Tokens, data: [u8]) -> Option<Token> fails { Unreadable } {
+    t.skip_space(data)
+    if t.at >= data.len { return .None }
+    let c = data[t.at]
+    match c {
+        '/' => { t.at += 1; .Some(.Name(t.word(data))) }
+        '(' => { t.skip_text(data); .Some(.Skipped) }
+        '<' => { t.skip_angles(data); .Some(.Skipped) }
+        '[' => { t.at += 1; .Some(.List(t.list(data)?)) }
+        ')' | '>' | ']' | '{' | '}' => fail Unreadable { reason: "the drawing is malformed" }
+        _ => {
+            let word = t.word(data)
+            if (c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' {
+                let n = std.num.parse_f64(word) catch { _ => fail Unreadable { reason: "“$word” is no number" } }
+                return .Some(.Number(n))
+            }
+            .Some(.Operator(move word))
+        }
+    }
+}
+
+priv fn Tokens.skip_space(mut t: Tokens, data: [u8]) {
+    while t.at < data.len {
+        if data[t.at] == '%' { while t.at < data.len && data[t.at] != '\n' && data[t.at] != '\r' { t.at += 1 } }
+        else if is_space(data[t.at]) { t.at += 1 }
+        else { return }
+    }
+}
+priv fn Tokens.word(mut t: Tokens, data: [u8]) -> str {
+    let start = t.at
+    while t.at < data.len && !is_space(data[t.at]) && !is_mark(data[t.at]) { t.at += 1 }
+    std.text.from_utf8_lossy(data[start..t.at])
+}
+priv fn Tokens.skip_text(mut t: Tokens, data: [u8]) {
+    let depth = 0u64
+    while t.at < data.len {
+        let c = data[t.at]
+        t.at += if c == '\\' { 2 } else { 1 }
+        if c == '(' { depth += 1 }
+        if c == ')' { depth -= 1; if depth == 0 { return } }
+    }
+}
+/// Hex text or a dictionary. Marked content has both, and neither draws anything.
+priv fn Tokens.skip_angles(mut t: Tokens, data: [u8]) {
+    let depth = 0u64
+    while t.at < data.len {
+        let c = data[t.at]
+        if c == '(' { t.skip_text(data); continue }
+        t.at += 1
+        if c == '<' { depth += 1 }
+        if c == '>' { depth -= 1; if depth == 0 { return } }
+    }
+}
+priv fn Tokens.list(mut t: Tokens, data: [u8]) -> Vec<f64> fails { Unreadable } {
+    let out: Vec<f64> = []
+    loop {
+        t.skip_space(data)
+        if t.at >= data.len { fail Unreadable { reason: "a list has no end" } }
+        if data[t.at] == ']' { t.at += 1; return out }
+        if t.next(data)? is .Some(.Number(n)) { out.push(n) }
+    }
+}

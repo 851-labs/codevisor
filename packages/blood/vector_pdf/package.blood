@@ -1,0 +1,6 @@
+/// Tool: draws the first page of a small vector PDF, with the same pixels on every system.
+Package {
+    name: "vector_pdf"
+    caps: []
+    deps: [Dep { name: "pdf", source: .Blood }, Dep { name: "svg", source: .Blood }]
+}

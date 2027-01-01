@@ -1,0 +1,51 @@
+/// Opens a page and draws it at the size that is asked for.
+namespace vector_pdf
+
+/// Why something can't be drawn.
+@derive(Eq, Show) pub struct Unreadable { pub reason: str }
+
+/// One page. Its size is in points, and it can be drawn at any other.
+pub struct Page {
+    priv file: Document
+    priv content: Vec<u8>
+    priv resources: Option<pdf.ObjId>
+    priv x: f64
+    priv y: f64
+    pub width: f64
+    pub height: f64
+}
+/// Premultiplied RGBA, the top row first.
+pub struct Picture { pub width: u64, pub height: u64, pub pixels: Vec<u8> }
+
+priv const MAX_PIXELS: u64 = 48000000
+
+pub fn Page.read(move bytes: Vec<u8>) -> Page fails { Unreadable } {
+    let file = Document.open(move bytes)?
+    let first = file.first_page()?
+    let page = file.numbered(first.obj_num)?
+    let frame = file.entry(page, "MediaBox")? ?? first.inh_mediabox ?? fail Unreadable { reason: "the page has no size" }
+    let sides = file.numbers(frame)?
+    if sides.len() != 4 { fail Unreadable { reason: "the page has no size" } }
+    let width = std.f64.abs(sides[2] - sides[0])
+    let height = std.f64.abs(sides[3] - sides[1])
+    if !(width > 0.0 && height > 0.0 && width < 16384.0 && height < 16384.0) {
+        fail Unreadable { reason: "the page has no size" }
+    }
+    let resources = file.entry(page, "Resources")?
+    if resources is .None { resources = first.inh_resources }
+    let content = if file.entry(page, "Contents")? is .Some(id) { file.content(id)? } else { [] }
+    Page {
+        file: move file, content: move content, resources, width, height
+        x: std.num.min(sides[0], sides[2]), y: std.num.min(sides[1], sides[3])
+    }
+}
+
+/// The whole page, stretched to this many pixels.
+pub fn Page.draw(mut p: Page, width: u64, height: u64) -> Picture fails { Unreadable } {
+    if width == 0 || height == 0 || width * height > MAX_PIXELS { fail Unreadable { reason: "the picture has no size" } }
+    let (sx, sy) = (width.to_f64() / p.width, height.to_f64() / p.height)
+    let upright = svg.Transform { a: sx, b: 0.0, c: 0.0, d: -sy, e: -p.x * sx, f: height.to_f64() + p.y * sy }
+    let artist = Artist.new(width, height, upright)?
+    artist.follow(mut p.file, p.content, p.resources, 0)?
+    Picture { width, height, pixels: std.mem.take(mut artist.canvas.pixels) }
+}

@@ -1,0 +1,84 @@
+/// Small pictures inside a drawing, such as the shine on a button.
+namespace vector_pdf
+
+priv const MAX_SIDE: u64 = 4096
+
+struct Photo { width: u64, height: u64, rgb: Vec<u8>, shares: Option<Shares> }
+/// How much of each place shows. It can have a size of its own.
+struct Shares { width: u64, height: u64, values: Vec<u8> }
+
+fn Document.photo(mut d: Document, id: pdf.ObjId, resources: Option<pdf.ObjId>) -> Photo fails { Unreadable } {
+    let (width, height) = d.photo_size(id)?
+    let space = if d.entry(id, "ColorSpace")? is .Some(at) { d.space(at, resources)? } else { Space.Gray }
+    let n = space.channels()
+    let raw = d.stream(id)?
+    if raw.len() < width * height * n { fail Unreadable { reason: "a picture is cut off" } }
+    let rgb: Vec<u8> = Vec.with_capacity(width * height * 3)
+    for i in 0..width * height {
+        let v: [f64; 4] = [0.0; 4]
+        for c in 0..n { v[c] = raw[i * n + c].to_f64() / 255.0 }
+        let color = space.color(v)?
+        rgb.push(color.r)
+        rgb.push(color.g)
+        rgb.push(color.b)
+    }
+    let shares = if d.entry(id, "SMask")? is .Some(mask) {
+        let (w, h) = d.photo_size(mask)?
+        let values = d.stream(mask)?
+        if values.len() < w * h { fail Unreadable { reason: "a picture is cut off" } }
+        Option<Shares>.Some(Shares { width: w, height: h, values: move values })
+    } else { Option<Shares>.None }
+    Photo { width, height, rgb: move rgb, shares: move shares }
+}
+priv fn Document.photo_size(mut d: Document, id: pdf.ObjId) -> (u64, u64) fails { Unreadable } {
+    let width = std.num.clamp(d.number_at(id, "Width")? ?? 0.0, 0.0, 65536.0).to_u64()
+    let height = std.num.clamp(d.number_at(id, "Height")? ?? 0.0, 0.0, 65536.0).to_u64()
+    if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE { fail Unreadable { reason: "a picture has no size" } }
+    if d.number_at(id, "BitsPerComponent")? != .Some(8.0) { fail Unreadable { reason: "a picture has unusual colors" } }
+    (width, height)
+}
+
+/// A picture with `step` bytes for each place, of which one is the channel to read.
+@derive(Copy) struct Grid { width: u64, height: u64, step: u64 }
+priv fn Grid.value(g: Grid, values: [u8], channel: u64, x: u64, y: u64) -> f64 {
+    values[(y * g.width + x) * g.step + channel].to_f64()
+}
+/// One channel at a place from 0 to 1, between its four neighbors.
+priv fn Grid.between(g: Grid, values: [u8], channel: u64, u: f64, v: f64) -> f64 {
+    let Grid { width, height, .. } = g
+    let x = std.num.clamp(u * width.to_f64() - 0.5, 0.0, (width - 1).to_f64())
+    let y = std.num.clamp(v * height.to_f64() - 0.5, 0.0, (height - 1).to_f64())
+    let (x0, y0) = (x.to_u64(), y.to_u64())
+    let (x1, y1) = (std.num.min(x0 + 1, width - 1), std.num.min(y0 + 1, height - 1))
+    let (fx, fy) = (x - x0.to_f64(), y - y0.to_f64())
+    let top = g.value(values, channel, x0, y0) * (1.0 - fx) + g.value(values, channel, x1, y0) * fx
+    let bottom = g.value(values, channel, x0, y1) * (1.0 - fx) + g.value(values, channel, x1, y1) * fx
+    top * (1.0 - fy) + bottom * fy
+}
+
+/// A picture fills the square from 0 to 1, with its top row at 1.
+fn Artist.place(mut a: Artist, p: Photo) {
+    let back = a.look.matrix.invert() ?? return
+    a.path.clear()
+    svg.build_rect_path(mut a.path, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0)
+    let area = a.trace(.Path, a.look.matrix, .NonZero, 0xFFFFFFFF)
+    a.path.clear()
+    let width = a.canvas.width
+    let grid = Grid { width: p.width, height: p.height, step: 3 }
+    for y in area.top..area.bottom {
+        for x in area.left..area.right {
+            let i = (y * width + x) * 4
+            let inside = a.spare.pixels[i + 3].to_f64() / 255.0
+            if inside == 0.0 { continue }
+            let at = back.apply(x.to_f64() + 0.5, y.to_f64() + 0.5)
+            let (u, v) = (at.x, 1.0 - at.y)
+            let share = inside * a.look.fill.alpha
+            if p.shares is .Some(s) {
+                share *= Grid { width: s.width, height: s.height, step: 1 }.between(s.values, 0, u, v) / 255.0
+            }
+            for c in 0..3 { a.spare.pixels[i + c] = (grid.between(p.rgb, c, u, v) * share + 0.5).to_u8() }
+            a.spare.pixels[i + 3] = byte_of(share)
+        }
+    }
+    a.put_spare(area)
+}

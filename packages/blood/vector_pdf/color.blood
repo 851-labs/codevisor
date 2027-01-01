@@ -1,0 +1,147 @@
+/// Colors of the file, as sRGB. Apple's artwork has profiles with three primaries or with gray only.
+namespace vector_pdf
+
+enum Curve { Straight, Gamma(f64), Table(Vec<f64>), Formula { g: f64, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64 } }
+enum Space {
+    Gray
+    Rgb
+    Cmyk
+    /// From each channel to light, and from there to the light of sRGB.
+    Profile { curves: Vec<Curve>, matrix: [f64; 9] }
+}
+fn Space.channels(s: Space) -> u64 {
+    match s { .Gray => 1, .Rgb => 3, .Cmyk => 4, .Profile { curves, .. } => curves.len() }
+}
+
+/// From the D50 that profiles speak to the primaries of sRGB.
+priv const TO_SRGB: [f64; 9] = [
+    3.1341359, -1.6172864, -0.4906621, -0.9787955, 1.9162544, 0.0334427, 0.0719554, -0.2289769, 1.4053860
+]
+
+fn Document.space(mut d: Document, id: pdf.ObjId, resources: Option<pdf.ObjId>) -> Space fails { Unreadable } {
+    if d.name(id)? is .Some(name) {
+        return match name {
+            "DeviceGray" | "CalGray" | "G" => Space.Gray
+            "DeviceRGB" | "CalRGB" | "RGB" => .Rgb
+            "DeviceCMYK" | "CMYK" => .Cmyk
+            _ => {
+                let own = d.resource(resources, "ColorSpace", name)? ?? fail unknown(name)
+                if d.name(own)? is .Some(_) { d.space(own, .None)? } else { d.space(own, resources)? }
+            }
+        }
+    }
+    let parts = d.items(id)?
+    if parts.is_empty() { fail unknown("none") }
+    let kind = d.name(parts[0])? ?? ""
+    match kind {
+        "ICCBased" if parts.len() > 1 => {
+            let profile = d.stream(parts[1])?
+            if move read_profile(profile) is .Some(space) { return move space }
+            let n = d.number_at(parts[1], "N")? ?? 3.0
+            if n == 1.0 { .Gray } else if n == 4.0 { .Cmyk } else { .Rgb }
+        }
+        "CalGray" => .Gray
+        "CalRGB" => .Rgb
+        _ => fail unknown(kind)
+    }
+}
+priv fn unknown(name: str) -> Unreadable { Unreadable { reason: "the color space $name isn't supported" } }
+
+priv fn u32_at(b: [u8], at: u64) -> u64 {
+    if at + 4 > b.len { return 0 }
+    b[at].to_u64() << 24 | b[at + 1].to_u64() << 16 | b[at + 2].to_u64() << 8 | b[at + 3].to_u64()
+}
+/// A number with 16 bits after the point, which can be negative.
+priv fn fixed_at(b: [u8], at: u64) -> f64 {
+    let n = u32_at(b, at).to_f64()
+    (if n >= 2147483648.0 { n - 4294967296.0 } else { n }) / 65536.0
+}
+priv fn tag(b: [u8], name: str) -> Option<u64> {
+    for i in 0..std.num.min(u32_at(b, 128), 64u64) {
+        let at = 132 + i * 12
+        if at + 12 > b.len { return .None }
+        if std.bytes.eq(b[at..at + 4], std.bytes.of_str(name)) { return .Some(u32_at(b, at + 4)) }
+    }
+    .None
+}
+
+priv fn read_profile(b: [u8]) -> Option<Space> {
+    if tag(b, "kTRC") is .Some(at) { return .Some(.Profile { curves: [read_curve(b, at)?], matrix: [0.0; 9] }) }
+    let curves: Vec<Curve> = []
+    let light: [f64; 9] = [0.0; 9]
+    let column = 0u64
+    for name in ["r", "g", "b"] {
+        curves.push(read_curve(b, tag(b, "${name}TRC")?)?)
+        let at = tag(b, "${name}XYZ")?
+        for row in 0..3 { light[row * 3 + column] = fixed_at(b, at + 8 + row * 4) }
+        column += 1
+    }
+    let matrix: [f64; 9] = [0.0; 9]
+    for row in 0..3 {
+        for col in 0..3 {
+            for k in 0..3 { matrix[row * 3 + col] += TO_SRGB[row * 3 + k] * light[k * 3 + col] }
+        }
+    }
+    .Some(.Profile { curves: move curves, matrix })
+}
+priv fn read_curve(b: [u8], at: u64) -> Option<Curve> {
+    if at + 12 > b.len { return .None }
+    if std.bytes.eq(b[at..at + 4], b"para") {
+        let kind = b[at + 8].to_u64() << 8 | b[at + 9].to_u64()
+        let p: Vec<f64> = [fixed_at(b, at + 12 + i * 4) for i in 0..7]
+        return match kind {
+            0 => .Some(.Gamma(p[0]))
+            3 => .Some(.Formula { g: p[0], a: p[1], b: p[2], c: p[3], d: p[4], e: 0.0, f: 0.0 })
+            4 => .Some(.Formula { g: p[0], a: p[1], b: p[2], c: p[3], d: p[4], e: p[5], f: p[6] })
+            _ => .None
+        }
+    }
+    if !std.bytes.eq(b[at..at + 4], b"curv") { return .None }
+    let count = u32_at(b, at + 8)
+    if count == 0 { return .Some(.Straight) }
+    if at + 12 + count * 2 > b.len { return .None }
+    if count == 1 { return .Some(.Gamma(short_at(b, at + 12) / 256.0)) }
+    .Some(.Table([short_at(b, at + 12 + i * 2) / 65535.0 for i in 0..count]))
+}
+priv fn short_at(b: [u8], at: u64) -> f64 { (b[at].to_u64() << 8 | b[at + 1].to_u64()).to_f64() }
+
+priv fn Curve.light(c: Curve, x: f64) -> f64 {
+    match c {
+        .Straight => x
+        .Gamma(g) => std.f64.pow(x, g)
+        .Table(t) => {
+            let at = x * (t.len() - 1).to_f64()
+            let i = std.num.min(at.to_u64(), t.len() - 2)
+            t[i] + (t[i + 1] - t[i]) * (at - i.to_f64())
+        }
+        .Formula { g, a, b, c: slope, d, e, f } =>
+            if x >= d { std.f64.pow(std.num.max(0.0, a * x + b), g) + e } else { slope * x + f }
+    }
+}
+priv fn srgb(light: f64) -> f64 {
+    let x = std.num.clamp(light, 0.0, 1.0)
+    if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f64.pow(x, 1.0 / 2.4) - 0.055 }
+}
+fn byte_of(x: f64) -> u8 { (std.num.clamp(x, 0.0, 1.0) * 255.0 + 0.5).to_u8() }
+
+fn Space.color(s: Space, v: [f64]) -> svg.Rgba8 fails { Unreadable } {
+    if v.len < s.channels() { fail Unreadable { reason: "a color has too few numbers" } }
+    let (r, g, b) = match s {
+        .Gray => (v[0], v[0], v[0])
+        .Rgb => (v[0], v[1], v[2])
+        .Cmyk => ((1.0 - v[0]) * (1.0 - v[3]), (1.0 - v[1]) * (1.0 - v[3]), (1.0 - v[2]) * (1.0 - v[3]))
+        .Profile { curves, matrix: m } => {
+            let first = curves[0].light(std.num.clamp(v[0], 0.0, 1.0))
+            if curves.len() == 1 { let y = srgb(first); (y, y, y) }
+            else {
+                let second = curves[1].light(std.num.clamp(v[1], 0.0, 1.0))
+                let third = curves[2].light(std.num.clamp(v[2], 0.0, 1.0))
+                let red = srgb(m[0] * first + m[1] * second + m[2] * third)
+                let green = srgb(m[3] * first + m[4] * second + m[5] * third)
+                let blue = srgb(m[6] * first + m[7] * second + m[8] * third)
+                (red, green, blue)
+            }
+        }
+    }
+    svg.rgba(byte_of(r), byte_of(g), byte_of(b), 255)
+}

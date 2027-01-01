@@ -1,0 +1,67 @@
+/// Whole pixels at a time: premultiplied RGBA as one number.
+namespace vector_pdf
+
+/// A part of the picture, with its end outside.
+@derive(Copy, Eq) struct Area { left: u64, top: u64, right: u64, bottom: u64 }
+fn Area.is_empty(a: Area) -> bool { a.left >= a.right || a.top >= a.bottom }
+fn Area.within(a: Area, b: Area) -> Area {
+    Area {
+        left: std.num.max(a.left, b.left), top: std.num.max(a.top, b.top)
+        right: std.num.min(a.right, b.right), bottom: std.num.min(a.bottom, b.bottom)
+    }
+}
+/// The pixels that a box of points can touch, with one to spare on each side for its soft edge.
+fn Area.around(b: svg.BBox, m: svg.Transform, width: u64, height: u64) -> Area {
+    if !b.valid { return Area { left: 0, top: 0, right: 0, bottom: 0 } }
+    let all = svg.bbox_empty()
+    for (x, y) in [(b.min_x, b.min_y), (b.max_x, b.min_y), (b.min_x, b.max_y), (b.max_x, b.max_y)] {
+        let p = m.apply(x, y)
+        svg.bbox_include(mut all, p.x, p.y)
+    }
+    let (w, h) = (width.to_f64(), height.to_f64())
+    Area {
+        left: std.num.clamp(all.min_x - 1.0, 0.0, w).to_u64(), top: std.num.clamp(all.min_y - 1.0, 0.0, h).to_u64()
+        right: std.num.clamp(std.f64.ceil(all.max_x) + 1.0, 0.0, w).to_u64()
+        bottom: std.num.clamp(std.f64.ceil(all.max_y) + 1.0, 0.0, h).to_u64()
+    }
+}
+
+/// `x` times `of`, both from 0 to 255, rounded.
+@inline fn part(x: u32, of: u32) -> u32 { (x * of + 127) / 255 }
+
+/// All four channels times `of`.
+@inline @overflow(wrap) priv fn scaled(pixel: u32, of: u32) -> u32 {
+    let even = (pixel & 0x00FF00FF) * of + 0x00800080
+    let odd = ((pixel >> 8) & 0x00FF00FF) * of + 0x00800080
+    let low = ((even + ((even >> 8) & 0x00FF00FF)) >> 8) & 0x00FF00FF
+    let high = (odd + ((odd >> 8) & 0x00FF00FF)) & 0xFF00FF00
+    low | high
+}
+
+@overflow(wrap) fn clear_row(mut row: [u8]) {
+    let i = 0u64
+    while i + 4 <= row.len { std.bytes.store_u32_le_slice(mut row, i, 0); i += 4 }
+}
+/// Lays one row over another. `shares` says how much of each pixel the clip lets through.
+@overflow(wrap) fn cover_row(mut under: [u8], over: [u8], shares: Option<view [u8]>) {
+    let n = std.num.min(under.len, over.len) / 4
+    for i in 0..n {
+        let ink = std.bytes.load_u32_le(over, i * 4)
+        if ink == 0 { continue }
+        if shares is .Some(mask) {
+            let share = mask[i].to_u32()
+            if share == 0 { continue }
+            if share != 255 { ink = scaled(ink, share) }
+        }
+        let alpha = ink >> 24
+        if alpha != 255 { ink += scaled(std.bytes.load_u32_le(under, i * 4), 255 - alpha) }
+        std.bytes.store_u32_le_slice(mut under, i * 4, ink)
+    }
+}
+fn scale_all(mut pixels: [u8], of: u32) {
+    let i = 0u64
+    while i + 4 <= pixels.len {
+        std.bytes.store_u32_le_slice(mut pixels, i, scaled(std.bytes.load_u32_le(pixels, i), of))
+        i += 4
+    }
+}

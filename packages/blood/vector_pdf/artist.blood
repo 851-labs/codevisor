@@ -1,0 +1,132 @@
+/// Puts shapes on the picture: with their color, how much shines through, and inside of what clips them.
+namespace vector_pdf
+
+struct Ink { space: Space = .Gray, color: svg.Rgba8 = svg.rgba_black(), alpha: f64 = 1.0 }
+struct Look {
+    matrix: svg.Transform
+    fill: Ink = Ink {}
+    stroke: Ink = Ink {}
+    line: svg.StrokeStyle = svg.StrokeStyle { width: 1.0, cap: .Butt, join: .Miter, miter_limit: 10.0 }
+    clip: Clip
+}
+/// Where drawing shows: in a box, and inside of it as much as a mask lets through.
+@derive(Copy) struct Clip { area: Area, mask: Option<u64> = .None }
+struct Artist {
+    canvas: svg.Canvas
+    /// One shape at a time, before its clip is known.
+    spare: svg.Canvas
+    look: Look
+    kept: Vec<Look> = []
+    masks: Vec<Vec<u8>> = []
+    path: svg.PathBuf = svg.path_buf_new(64)
+    outline: svg.PathBuf = svg.path_buf_new(64)
+    scratch: svg.RasterScratch
+    strokes: svg.StrokeScratch = svg.stroke_scratch_new()
+}
+enum Shape { Path, Outline }
+
+fn Artist.new(width: u64, height: u64, matrix: svg.Transform) -> Artist fails { Unreadable } {
+    Artist {
+        canvas: blank(width, height)?, spare: blank(width, height)?
+        look: Look { matrix, clip: Clip { area: Area { left: 0, top: 0, right: width, bottom: height } } }
+        scratch: svg.raster_scratch_new(width, height)
+    }
+}
+priv fn blank(width: u64, height: u64) -> svg.Canvas fails { Unreadable } {
+    svg.canvas_try_new(width, height) catch { _ => fail Unreadable { reason: "the picture is too large" } }
+}
+
+/// The shape alone in the spare picture, which keeps nothing else there.
+fn Artist.trace(mut a: Artist, shape: Shape, matrix: svg.Transform, rule: svg.FillRule, color: u32) -> Area {
+    let (width, height) = (a.canvas.width, a.canvas.height)
+    let bounds = svg.path_bbox(if shape is .Path { a.path } else { a.outline })
+    let area = Area.around(bounds, matrix, width, height)
+    for y in area.top..area.bottom {
+        clear_row(mut a.spare.pixels.slice_mut((y * width + area.left) * 4, (y * width + area.right) * 4))
+    }
+    let path = if shape is .Path { a.path } else { a.outline }
+    svg.raster_fill_solid(mut a.spare, path, matrix, rule, color, mut a.scratch)
+    area.within(a.look.clip.area)
+}
+
+fn Artist.paint(mut a: Artist, shape: Shape, matrix: svg.Transform, rule: svg.FillRule, color: svg.Rgba8, alpha: f64) {
+    let ink = svg.pack_premul(color, alpha)
+    let whole = Area { left: 0, top: 0, right: a.canvas.width, bottom: a.canvas.height }
+    if a.look.clip.mask is .None && a.look.clip.area == whole {
+        let path = if shape is .Path { a.path } else { a.outline }
+        svg.raster_fill_solid(mut a.canvas, path, matrix, rule, ink, mut a.scratch)
+        return
+    }
+    let area = a.trace(shape, matrix, rule, ink)
+    a.put_spare(area)
+}
+
+/// Lays the spare picture over the real one, where the clip lets it.
+fn Artist.put_spare(mut a: Artist, area: Area) {
+    if area.is_empty() { return }
+    let width = a.canvas.width
+    for y in area.top..area.bottom {
+        let (from, to) = (y * width + area.left, y * width + area.right)
+        let over = a.spare.pixels.view_of()[from * 4..to * 4]
+        if a.look.clip.mask is .Some(at) {
+            cover_row(mut a.canvas.pixels.slice_mut(from * 4, to * 4), over, .Some(a.masks[at].view_of()[from..to]))
+        } else { cover_row(mut a.canvas.pixels.slice_mut(from * 4, to * 4), over, .None) }
+    }
+}
+
+/// What is drawn from here on shows only inside the path too. One that hides nothing needs no mask.
+fn Artist.cut(mut a: Artist, rule: svg.FillRule) {
+    let area = a.trace(.Path, a.look.matrix, rule, 0xFFFFFFFF)
+    a.look.clip.area = area
+    if area.is_empty() { return }
+    let width = a.canvas.width
+    let hides = false
+    for y in area.top..area.bottom {
+        for x in area.left..area.right {
+            if a.spare.pixels[(y * width + x) * 4 + 3] != 255 { hides = true; break }
+        }
+        if hides { break }
+    }
+    if !hides { return }
+    let mask: Vec<u8> = Vec.filled(width * a.canvas.height, 0u8)
+    for y in area.top..area.bottom {
+        for i in y * width + area.left..y * width + area.right {
+            let inside = a.spare.pixels[i * 4 + 3]
+            if inside == 0 { continue }
+            mask[i] = if a.look.clip.mask is .Some(at) { part(inside.to_u32(), a.masks[at][i].to_u32()).to_u8() }
+                else { inside }
+        }
+    }
+    a.look.clip.mask = .Some(a.masks.len())
+    a.masks.push(move mask)
+}
+
+fn Artist.fill(mut a: Artist, rule: svg.FillRule) {
+    a.paint(.Path, a.look.matrix, rule, a.look.fill.color, a.look.fill.alpha)
+}
+fn Artist.stroke(mut a: Artist) {
+    let scale = std.num.max(a.look.matrix.max_scale(), 0.000001)
+    let line = a.look.line
+    // A line without a width is as thin as the screen can show.
+    line.width = std.num.max(line.width, 1.0 / scale)
+    svg.expand_stroke(a.path, line, 0.05 / scale, mut a.strokes, mut a.outline)
+    a.paint(.Outline, a.look.matrix, .NonZero, a.look.stroke.color, a.look.stroke.alpha)
+}
+
+fn Artist.keep(mut a: Artist) { a.kept.push(a.look.clone()) }
+fn Artist.restore(mut a: Artist) fails { Unreadable } {
+    a.look = a.kept.pop() catch { _ => fail Unreadable { reason: "the drawing is malformed" } }
+}
+
+/// A group is drawn by itself first, and then shines through as a whole.
+fn Artist.begin_group(mut a: Artist) -> svg.Canvas fails { Unreadable } {
+    let own = blank(a.canvas.width, a.canvas.height)?
+    std.mem.replace(mut a.canvas, move own)
+}
+fn Artist.end_group(mut a: Artist, move under: svg.Canvas, alpha: f64) {
+    let group = std.mem.replace(mut a.canvas, move under)
+    let n = group.pixels.len()
+    scale_all(mut group.pixels.slice_mut(0, n), byte_of(alpha).to_u32())
+    a.spare = move group
+    a.put_spare(a.look.clip.area)
+}
