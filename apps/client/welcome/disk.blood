@@ -1,0 +1,91 @@
+namespace client.welcome
+
+pub enum DiskMsg { Show, Open, Check(u64), Sheet(kit.DialogMsg) }
+pub struct Disk {
+    priv sheet: kit.DialogState = kit.DialogState.new()
+    priv generation: u64 = 0
+}
+pub fn Disk.new() -> Disk { Disk {} }
+pub fn Disk.is_open(d: Disk) -> bool { d.sheet.is_open() }
+priv fn allowed(device: client.device.Device) -> bool {
+    device.access(.FullDiskAccess) is .Granted | .AfterRestart
+}
+pub fn Disk.on(mut d: Disk, m: DiskMsg, mut device: client.device.Device, mut c: ui.Cmds<DiskMsg>) {
+    if m is .Show {
+        if d.is_open() { return }
+        d.sheet.open()
+        d.generation += 1
+        c.after(std.time.millis(1000), .Check(d.generation))
+        return
+    }
+    if !d.is_open() { return }
+    match m {
+        .Show => {}
+        .Check(generation) => {
+            if generation != d.generation || allowed(device) { return }
+            if !(device.progress(.CheckDisk) is .Some(.Pending)) { device.begin(.CheckDisk) }
+            c.after(std.time.millis(1000), .Check(generation))
+        }
+        .Open => if !allowed(device) && !(device.progress(.Ask(.FullDiskAccess)) is .Some(.Pending)) {
+            device.begin(.Ask(.FullDiskAccess))
+        }
+        .Sheet(event) => {
+            if event is .Close(.Confirm) && !allowed(device) { return }
+            if d.sheet.on(event, mut c) is .Some(result) {
+                device.begin(.CloseDiskGuide)
+                if result is .Confirm && device.access(.FullDiskAccess) is .AfterRestart { device.begin(.Restart) }
+            }
+        }
+    }
+}
+
+pub fn Disk.draw(d: Disk, device: client.device.Device, p: kit.Palette, mut v: ui.View<DiskMsg>) {
+    if !d.is_open() { return }
+    let restart = device.access(.FullDiskAccess) is .AfterRestart
+    let opts = kit.Dialog {
+        title: "Allow Full Disk Access", confirm_title: if restart { "Restart" } else { "Done" }
+        cancel_title: "Not Now", can_confirm: allowed(device), position: .Top, w: 460.0
+    }
+    let ink = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
+    let muted = v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) })
+    kit.dialog(mut v, "disk", d.sheet, opts, p, { m => .Sheet(m) }) { mut v, w =>
+        let card = v.style(ui.Style { bg: .Some(p.content_background), radius: p.clamped_radius(12.0) })
+        v.col("steps", ui.Box { h: .Hug, pad: ui.Insets.xy(14.0, 4.0), style: card }) { mut v =>
+            let task = device.progress(.Ask(.FullDiskAccess))
+            v.row("settings", ui.Box { h: .Fixed(54.0), align: .Center, gap: 12.0 }) { mut v =>
+                badge(.General, p, mut v)
+                v.text_box("title", "Open Full Disk Access", .Fill, .Hug, ink)
+                if task is .Some(.Pending) { kit.spinner(mut v, "wait", "Opening Settings", 16.0, p) }
+                else if allowed(device) { v.text("granted", "Granted", muted) }
+                else {
+                    let b = kit.Button { accessibility_label: "Open Full Disk Access in System Settings" }
+                    kit.button(mut v, "open", "Open…", b, p, .Open)
+                }
+            }
+            kit.divider(mut v, "line", p)
+            v.row("application", ui.Box { h: .Hug, align: .Center, gap: 12.0, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
+                badge(if allowed(device) { .Done } else { .Upload }, p, mut v)
+                v.col("instruction", ui.Box { h: .Hug, gap: 2.0 }) { mut v =>
+                    if restart { v.text_box("restart", "Restart Codevisor to use Full Disk Access.", .Fill, .Hug, ink) }
+                    else if allowed(device) { v.text("ready", "Codevisor has Full Disk Access.", ink) }
+                    else {
+                        v.text("drag", "Drag Codevisor into the list", ink)
+                        let hint = "Or choose + in System Settings, select Codevisor and confirm the change."
+                        v.text_box("help", hint, .Fill, .Hug, muted)
+                    }
+                }
+            }
+        }
+        if !allowed(device) && device.progress(.Ask(.FullDiskAccess)) is .Some(.Failed(reason)) {
+            v.text_box("error", reason, .Fixed(w), .Hug, ink)
+        }
+    }
+}
+
+priv fn badge(icon: client.icons.Icon, p: kit.Palette, mut v: ui.View<DiskMsg>) {
+    let style = v.style(ui.Style { bg: .Some(p.window_background), radius: p.clamped_radius(8.0) })
+    v.stack("badge", ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), style }) { mut v =>
+        let color = if icon is .Done { p.green } else { p.secondary }
+        kit.draw_icon(mut v, "icon", icon.symbol(), kit.IconStyle { x: 17.0, pt: 18.0, color }, p)
+    }
+}

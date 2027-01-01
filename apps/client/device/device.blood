@@ -27,6 +27,7 @@ pub struct Facts {
 /// What the settings ask for.
 @derive(Eq, Show) pub enum Task {
     Ask(Permission), OpenSystemSettings(Permission)
+    CheckDisk, CloseDiskGuide
     OpenAtLogin(bool)
     PlaySound(str), AddSound(str), RemoveSound(str), SendTestNotification
     Restart, RestartInMenuBar(bool), DeleteAppData

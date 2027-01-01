@@ -1115,3 +1115,22 @@ test "Desktop Setup reveals the Machine card and cancel leaves the desktop runni
         assert d.shows("Open Desktop")
     }
 }
+
+test "full disk access cannot be confirmed until the system reports a grant" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Run("settings"))
+    let facts = client.device.Facts { number: 2, access: [(.FullDiskAccess, .NotAsked)] }
+    d.send_msg(.Learned(.Device(.Facts(facts.clone()))))
+    d.send_msg(.Disk(.Show))
+    d.advance_ms(100)
+    assert d.shows("Allow Full Disk Access")
+    d.send_msg(.Disk(.Sheet(.Close(.Confirm))))
+    assert d.page.state.launch.disk.is_open()
+    facts.number = 3
+    facts.access[0] = (.FullDiskAccess, .AfterRestart)
+    d.send_msg(.Learned(.Device(.Facts(move facts))))
+    d.advance_ms(100)
+    assert d.shows("Restart Codevisor to use Full Disk Access.")
+    d.key(.Escape, ui.Mods {})
+    assert !d.page.state.launch.disk.is_open()
+}

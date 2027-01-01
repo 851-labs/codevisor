@@ -21,6 +21,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Computer(m) => s.computer.on(move m)
         .ComputerSetup(m) => s.setup_computer(move m, mut cmds)
         .Start => {}
+        .Disk(m) => cmds.scope({ (move action: client.welcome.DiskMsg) -> Msg => .Disk(move action) }) { mut c =>
+            s.launch.disk.on(m, mut s.chosen.device, mut c)
+        }
         .Launch(m) => {
             if m is .Opened(_) { cmds.after(std.time.millis(6000), .Launch(.Slow)) }
             if m is .Health(_, _) { cmds.after(std.time.millis(2000), .Launch(.Probe)) }
@@ -121,9 +124,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Preview(m) => s.on_preview(move m, mut cmds)
         .Machines(updates) => s.hear_machines(move updates, now)
         .Run(id) => if command_named(id) is .Some(c) {
-            if !s.launch.covered() || c is .Quit | .CloseWindow { s.run(c, mut cmds) }
+            if (!s.launch.covered() && !s.launch.disk.is_open()) || c is .Quit | .CloseWindow { s.run(c, mut cmds) }
         }
-        .Keys(m) => if !s.launch.covered() {
+        .Keys(m) => if !s.launch.covered() && !s.launch.disk.is_open() {
             let places = s.places()
             let ran = s.commands.strokes.on(m, s.commands.keymap, places, mut cmds) { move m => .Keys(m) }
             if ran is .Some(r) && command_named(r.command) is .Some(c) { s.run(c, mut cmds) }

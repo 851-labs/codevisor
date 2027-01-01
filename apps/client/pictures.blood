@@ -3,7 +3,7 @@
 namespace client
 
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
-    Welcome, WelcomeReady, StartupFailure
+    Welcome, WelcomeReady, StartupFailure, DiskAccess
     Bots, BotEditor, BotMascot, BotProjects, SandboxBot
     ComputerUse, ComputerSetup, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
@@ -15,6 +15,7 @@ namespace client
 }
 priv fn Picture.name(p: Picture) -> str {
     match p {
+        .DiskAccess => "disk-access"
         .Welcome => "welcome", .WelcomeReady => "welcome-ready", .StartupFailure => "startup-failure"
         .ComputerUse => "computer-use"
         .ComputerSetup => "computer-setup"
@@ -50,6 +51,12 @@ fn picture_names() -> Vec<str> { [p.name() for p in Picture.values()] }
 priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
     let open = window.Msg.open(workspaces.WorkspaceId { text: samples.WITH_TABS.clone() })
     match p {
+        .DiskAccess => {
+            let facts = samples.computer()
+            facts.number = 2
+            facts.access[0] = (device.Permission.FullDiskAccess, device.Access.NotAsked)
+            [.Run("settings"), .Learned(.Device(.Facts(move facts))), .Disk(.Show)]
+        }
         .StartupFailure => [.Launch(.Begin), .Launch(.Problem(.Server("The local server stopped responding.")))]
         .Welcome | .WelcomeReady => {
             let status = api.FirstRunStatus {
