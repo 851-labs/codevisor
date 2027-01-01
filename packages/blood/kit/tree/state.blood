@@ -35,6 +35,8 @@ pub struct Options {
     pub has_sticky_folders: bool = true
     /// What it says when there is nothing in it.
     pub empty_text: str = "No Files"
+    pub empty_folder_detail: str = ""
+    pub selects_disclosure: bool = false
 }
 
 pub struct State {
@@ -445,6 +447,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             return s.on_rows(move what, mut cmds)
         }
         .Toggle(r) => if s.nodes.at(r) is .Some(node) {
+            if s.options.selects_disclosure && s.nodes.row_of(node) is .Some(row) {
+                cmds.focus(s.rows.focus_id())
+                s.select_row(row, cmds.now())
+            }
             let out = s.toggle(node, false, mut cmds)
             // One that is open may stay at the top without its row.
             let now = cmds.now()
@@ -621,3 +627,31 @@ priv fn State.go_up(mut s: State, row: u64, now: u64) -> KeyResult {
 
 /// Whether to show selection actions without copying all selected paths.
 pub fn State.has_selection(s: State) -> bool { s.rows.selection.count() > 0 }
+
+/// Keep a failed or cancelled folder eligible for another request. Cached children stay in place.
+pub fn State.cancel_load(mut s: State, id: str) {
+    let i = s.nodes.find(id) ?? return
+    if s.nodes.entries[i].load_state is .Loading { .. } { s.nodes.entries[i].load_state = .NotLoaded }
+}
+pub fn State.needs_children(s: State, id: str) -> bool {
+    let i = s.nodes.find(id) ?? return false
+    s.nodes.entries[i].node.is_folder && s.nodes.entries[i].load_state is .NotLoaded
+}
+pub fn State.has_rows(s: State) -> bool { !s.nodes.rows.is_empty() }
+
+/// Only copy folder names when refreshing the expanded part of a large tree.
+pub fn State.open_folders(s: State) -> Vec<str> {
+    [e.node.id.clone() for e in s.nodes.entries if e.is_live && e.is_open && e.node.is_folder && !e.node.id.is_empty()]
+}
+/// A repeated listing in server order need not rebuild rows or disturb a gesture.
+pub fn State.same_listing(s: State, parent: Option<str>, nodes: [Node]) -> bool {
+    let i = s.node_for(parent) ?? return false
+    let folder = s.nodes.entries[i]
+    if !(folder.load_state is .Loaded) || folder.children.len() != nodes.len() { return false }
+    for j in 0..nodes.len() {
+        let current = s.nodes.entries[folder.children[j]].node
+        let next = nodes[j]
+        if current.id != next.id || current.name != next.name || current.is_folder != next.is_folder { return false }
+    }
+    true
+}

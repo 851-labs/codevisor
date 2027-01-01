@@ -1,11 +1,20 @@
 namespace client.files
 
 /// Paths are relative to the checkout. A directory listing and Git can finish in either order.
-enum Marks { Needed, Checking(core.RequestId), Known(api.WorkspaceFileChanges), Unavailable }
+enum Marks {
+    Needed, Checking(core.RequestId), Known(api.WorkspaceFileChanges), Unavailable
+    Refresh(api.WorkspaceFileChanges), Updating(core.RequestId, api.WorkspaceFileChanges)
+}
+fn State.poll_marks(mut s: State) {
+    if s.marks is .Known(_) {
+        let .Known(old) = std.mem.replace(mut s.marks, .Needed) else { return }
+        s.marks = .Refresh(move old)
+    } else if s.marks is .Unavailable { s.marks = .Needed }
+}
 enum Ink { Apply, Clear }
 
 pub fn State.refresh_marks(mut s: State) {
-    if s.marks is .Known(changes) {
+    if s.marks is .Known(changes) | .Refresh(changes) | .Updating(_, changes) {
         paint(mut s.tree, changes, .Clear)
         paint(mut s.matches, changes, .Clear)
     }

@@ -12,6 +12,8 @@ enum Transfer {
 }
 pub struct State {
     priv marks: Marks = .Needed
+    priv generation: u64 = 0
+    priv active: Active = .None
     priv tree: kit.tree.State
     priv matches: kit.tree.State
     priv drag: kit.reorder.DragSession = kit.reorder.DragSession.new()
@@ -22,14 +24,15 @@ pub struct State {
 }
 pub enum Msg {
     Tree(kit.tree.Msg), Search(str), Refresh, Menu, Drop(ui.DropPhase, Vec<ui.Parcel>)
-    Upload, Chosen, Download, CopyPath, Dismiss
-    Checking(core.RequestId)
+    Open(kit.tree.Opening), Upload, Chosen, Download, CopyPath, Dismiss
+    Poll(u64), Checking(core.RequestId)
     Listing(core.RequestId), Sending(core.RequestId), Slow(core.RequestId), Event(client.workspaces.FileEvent)
 }
 pub enum Out { Open(str, kit.tree.Opening) }
 pub fn State.new() -> State {
     State {
         tree: kit.tree.State.new("Files", kit.tree.Options {
+            empty_text: "Empty Folder", empty_folder_detail: "Empty", selects_disclosure: true
             can_drag: false, can_rename: false, compacts_folders: true, keeps_order: true, row_height: 23.0
         })
         matches: kit.tree.State.new("Matches", kit.tree.Options {
@@ -47,7 +50,7 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> ne
     if s.load is .Waiting(what) {
         return .Some(.Listing(client.workspaces.Files.list(space.machine, space.root, what)))
     }
-    if s.marks is .Needed && space.root is .Some(_) && s.load is .Ready(_) {
+    if s.marks is .Needed | .Refresh(_) && space.root is .Some(_) && s.load is .Ready(_) {
         return .Some(.Checking(client.workspaces.Files.changes(space.machine, space.id)))
     }
     .None
@@ -61,8 +64,11 @@ fn State.listed(
     let .Loading(what, wait) = s.load else { return }
     if wait.id() != id { return }
     match move answer {
-        .Err(e) => s.load = if e is .Unreachable { .. } | .Interrupted { .. } { .Offline(what.clone(), e.message()) }
-            else { .Failed(what.clone(), e.message()) }
+        .Err(e) => {
+            if what is .Directory(.Some(id)) { s.tree.cancel_load(id) }
+            s.load = if e is .Unreachable { .. } | .Interrupted { .. } { .Offline(what.clone(), e.message()) }
+                else { .Failed(what.clone(), e.message()) }
+        }
         .Ok(.NoFolder) => s.load = .NoFolder
         .Ok(.Found(entries, coverage)) => {
             let nodes: Vec<kit.tree.Node> = []
@@ -72,11 +78,11 @@ fn State.listed(
             }
             match what {
                 .Directory(parent) | .IncludingHidden(parent) => {
-                    s.tree.set_children(parent.clone(), move nodes, now)
+                    if !s.tree.same_listing(parent, nodes) { s.tree.set_children(parent.clone(), move nodes, now) }
                 }
                 .Search(_) => s.matches.set_children(.None, move nodes, now)
             }
-            if s.marks is .Known(changes) {
+            if s.marks is .Known(changes) | .Refresh(changes) | .Updating(_, changes) {
                 if !(what is .Search(_)) { paint(mut s.tree, changes, .Apply) }
                 else { paint(mut s.matches, changes, .Apply) }
             }
@@ -86,10 +92,11 @@ fn State.listed(
                 while !s.reopen.is_empty() {
                     let folder = s.reopen.pop() catch { std.NotFound => break }
                     if !s.tree.is_folder(folder) { continue }
-                    s.tree.set_open(folder, true)
+                    if !s.tree.is_open(folder) { s.tree.cancel_load(folder); continue }
                     s.load = .Waiting(.Directory(.Some(move folder)))
                     break
                 }
+                s.reveal(now)
             }
         }
     }
@@ -99,6 +106,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         if s.transfer is .Choosing(_) | .Saving(_) | .Sending(_) | .Active(_, _) { return .None }
     }
     match move m {
+        .Open(how) => {
+            let paths = s.visible().selected_ids()
+            if paths.len() == 1 && !s.visible().is_folder(paths[0]) { return .Some(.Open(paths[0].clone(), how)) }
+        }
         .Tree(msg) => {
             let out = cmds.scope({ (move m: kit.tree.Msg) -> Msg => .Tree(move m) }) { mut c =>
                 if s.query.is_empty() { s.tree.on(move msg, mut c) } else { s.matches.on(move msg, mut c) }
@@ -106,7 +117,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             match move out {
                 .Some(.Load(path)) => {
                     if !s.query.is_empty() { s.query = ""; s.tree.set_open(path, true, cmds.now()) }
-                    s.load = .Waiting(.Directory(.Some(path)))
+                    if s.load is .Loading(.Directory(_), _) | .Waiting(.Directory(_)) {
+                        s.reopen.push(move path)
+                    } else { s.load = .Waiting(.Directory(.Some(path))) }
                 }
                 .Some(.Menu(_)) => s.menu(mut cmds)
                 .Some(.Opened { id, how }) => {
@@ -116,8 +129,12 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 _ => {}
             }
         }
-        .Checking(id) => s.marks = .Checking(id)
-        .Event(.Changes(id, answer)) => if s.marks is .Checking(expected) && id == expected {
+        .Checking(id) => {
+            let prior = std.mem.replace(mut s.marks, .Checking(id))
+            if move prior is .Refresh(old) { s.marks = .Updating(id, move old) }
+        }
+        .Event(.Changes(id, answer)) => if s.marks is .Checking(expected) | .Updating(expected, _) && id == expected {
+            s.refresh_marks()
             s.marks = match move answer {
                 .Ok(changes) => {
                     paint(mut s.tree, changes, .Apply)
@@ -139,15 +156,26 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             if s.load is .Loading(q, w) && w.id() == id { s.load = .Loading(q.clone(), w.reveal(id)) }
             if s.transfer is .Active(op, w) && w.id() == id { s.transfer = .Active(op.clone(), w.reveal(id)) }
         }
-        .Event(.Listed(id, answer)) => s.listed(id, move answer, cmds.now())
+        .Event(.Listed(id, answer)) => if s.awaits_listing(id) {
+            s.listed(id, move answer, cmds.now())
+            if s.load is .Ready(_) && s.query.is_empty() {
+                s.generation += 1
+                cmds.after(std.time.millis(5000), .Poll(s.generation))
+            }
+        }
+        .Poll(generation) => if generation == s.generation && s.load is .Ready(_) && s.query.is_empty() {
+            s.poll_marks()
+            s.refresh_tree()
+        }
         .Search(q) => {
+            s.cancel_listing()
             s.load = if q.is_empty() { .Waiting(.Directory(.None)) } else { .Waiting(.Search(q.clone())) }
             s.query = move q
         }
         .Refresh => {
             s.refresh_marks()
             if s.load is .Failed(what, _) | .Offline(what, _) { s.load = .Waiting(what.clone()) }
-            else if s.query.is_empty() { s.load = .Waiting(.Directory(.None)) }
+            else if s.query.is_empty() { s.refresh_tree() }
             else { s.load = .Waiting(.Search(s.query.clone())) }
         }
         .Menu => s.menu(mut cmds)
@@ -242,7 +270,8 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
             .Idle | .Choosing(_) | .Saving(_) | .Sending(_) | .Active(_, .Quiet(_)) => 0.0
         }
         let room = std.num.max(1.0, h - extra - progress - p.height(.Large) - kit.SPACE_S)
-        if s.load is .Ready(_) | .Failed(.Directory(.Some(_)), _) | .Offline(.Directory(.Some(_)), _)
+        if s.query.is_empty() && s.tree.has_rows() || s.load is .Ready(_)
+            | .Failed(.Directory(.Some(_)), _) | .Offline(.Directory(.Some(_)), _)
             | .Waiting(.Directory(.Some(_))) | .Loading(.Directory(.Some(_)), _) {
             v.scope("tree", { (move m: kit.tree.Msg) -> Msg => .Tree(move m) }) { mut v =>
                 s.visible().draw_with(icons(), s.drag, p, mut v, w, room)
@@ -274,6 +303,12 @@ priv fn State.destination(s: State) -> str {
 }
 priv fn State.menu(s: State, mut cmds: ui.Cmds<Msg>) {
     let menu = ui.Menu.new<Msg>()
+    let selected = s.visible().selected_ids()
+    if selected.len() == 1 && !s.visible().is_folder(selected[0]) {
+        menu.item("Preview", .Open(.Peek))
+        menu.item("Open in New Tab", .Open(.Keep))
+        menu.line()
+    }
     menu.item("Upload…", .Upload)
     if s.visible().has_selection() {
         menu.item("Download", .Download)
@@ -305,10 +340,6 @@ priv fn State.drop(mut s: State, phase: ui.DropPhase, items: Vec<ui.Parcel>, mut
 pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
     s.refresh_marks()
     if why is .Missed {
-        // A cached subtree can have changed even if the parent listing is identical.
-        for id in move s.tree.ids() { if s.tree.is_open(id) { s.reopen.push(move id) } }
-        s.reopen.sort_by({ a, b => b.len().cmp(a.len()) })
-        s.tree.set_children(.None, [])
-        s.load = if s.query.is_empty() { .Waiting(.Directory(.None)) } else { .Waiting(.Search(s.query.clone())) }
+        if s.query.is_empty() { s.refresh_tree() } else { s.load = .Waiting(.Search(s.query.clone())) }
     } else if s.load is .Offline(what, _) { s.load = .Waiting(what.clone()) }
 }

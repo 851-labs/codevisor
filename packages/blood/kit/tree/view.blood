@@ -188,7 +188,9 @@ fn State.draw_node(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.R
     let current = !r.is_selected && !s.current.is_empty() && n.id == s.current
     let said = if words.is_empty() { level } else { "$words, $level" }
     if n.count > 0 { said = "${n.count}, $said" }
-    if !n.detail.is_empty() { said = "${n.detail}, $said" }
+    let detail: view str = if n.is_folder && e.is_open && e.load_state is .Loaded && e.children.is_empty()
+        && n.detail.is_empty() { s.options.empty_folder_detail } else { n.detail }
+    if !detail.is_empty() { said = "$detail, $said" }
     // Its menu has everything that can be done to a node, also for VoiceOver.
     r.describe(
         mut v, name, if current { "shown, $said" } else { said }
@@ -259,7 +261,9 @@ fn State.draw_node(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.R
     )
     let at = ui.Rect.new(from, (r.h - line) / 2.0, room, line)
     kit.place_decorative_text(mut v, "name", short, at, font, ink.scale_alpha(faint))
-    if !n.detail.is_empty() { draw_detail(mut v, r, n.detail, from + v.measure_text(short, font), end, p) }
+    if !detail.is_empty() {
+        draw_detail(mut v, r, detail.to_owned(), from + v.measure_text(short, font), end, p)
+    }
 }
 
 /// The symbol goes in the middle of the whole row, like the words, also while only a part of the row shows.
