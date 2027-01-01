@@ -13,8 +13,10 @@ import {
   newestAlphaTag,
   parseRemoteTags,
   pendingPublication,
+  publicationOf,
   releaseAssetNames,
-  verifyAlphaProvenance
+  verifyAlphaProvenance,
+  newestPublishedBefore
 } from "./alpha-release.mjs"
 
 const repository = "example/codevisor"
@@ -211,4 +213,34 @@ test("the newest build wins when a commit carries several Alpha tags", () => {
     "v1.2.3-alpha.1001"
   )
   assert.equal(newestAlphaTag(["v1.2.3"]), undefined)
+})
+
+const release = (build, isDraft = false) => ({ tagName: `v1.0.0-alpha.${build}`, isDraft })
+
+test("an Alpha is compared with the newest one that people really have", () => {
+  const releases = [release(9), release(12), release(11, true), release(10), { tagName: "v1.0.0" }]
+  assert.equal(newestPublishedBefore(releases, 12), "v1.0.0-alpha.10")
+  assert.equal(newestPublishedBefore(releases, 9), undefined)
+})
+
+const stamped = { ghostty_stamp: "stamp" }
+const sameAsLast = () => "v1.0.0-alpha.9"
+const notTheSame = () => undefined
+
+test("an unchanged Alpha isn't published, and a missing TestFlight build always is", () => {
+  const assets = releaseAssetNames(stamped).map((name) => ({ name }))
+  const published = { isDraft: false, isPrerelease: true, assets }
+  assert.deepEqual(publicationOf(stamped, { release: undefined, findSame: notTheSame }), {
+    macos: true,
+    ios: true
+  })
+  assert.deepEqual(publicationOf(stamped, { release: undefined, findSame: sameAsLast }), {
+    macos: false,
+    ios: false,
+    same: "v1.0.0-alpha.9"
+  })
+  assert.deepEqual(publicationOf(stamped, { release: published, findSame: sameAsLast }), {
+    macos: false,
+    ios: true
+  })
 })

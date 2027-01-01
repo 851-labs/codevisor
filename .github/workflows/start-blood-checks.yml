@@ -1,4 +1,4 @@
-name: Start Blood checks
+name: Start Build and Blood checks
 
 on:
   workflow_dispatch:
@@ -42,6 +42,10 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
-      - run: node scripts/blood-queue.mjs
+      - run: node scripts/release/start-build.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: success() || failure()
+        run: node scripts/blood-queue.mjs
         env:
           GH_TOKEN: ${{ github.token }}

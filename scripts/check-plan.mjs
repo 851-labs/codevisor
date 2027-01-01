@@ -62,10 +62,10 @@ const changedFilesStep = (name) => ({
   }
 })
 
-const turboStep = (name) => ({
+const turboStep = (name, program = ["bun", "run", name]) => ({
   name,
   lane: "javascript",
-  command: (filters) => ["bun", "run", name, ...filters],
+  command: (filters) => [...program, ...filters],
   select: ({ files, context }) => {
     const shared = files.filter((file) => matchesAny(file, javascriptInputs))
     if (shared.length > 0) return { inputs: files, args: [], reason: shared[0] }
@@ -195,7 +195,7 @@ const checkSteps = [
   ...pathSteps,
   alwaysStep("dev:scripts:test"),
   turboStep("typecheck"),
-  turboStep("test:coverage"),
+  turboStep("test:coverage", ["node", "scripts/test-part.mjs"]),
   pathStep("typecheck:configs", "javascript", [
     "**/vitest*.config.ts",
     "packages/vitest-config/**",
@@ -274,7 +274,7 @@ const globParts = new Map([
 ])
 
 const expressions = new Map()
-function globExpression(pattern) {
+export function globExpression(pattern) {
   let expression = expressions.get(pattern)
   if (expression === undefined) {
     const source = pattern
