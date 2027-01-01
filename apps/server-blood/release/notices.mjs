@@ -4,6 +4,8 @@ import { dirname, join, relative } from "node:path"
 
 import { build } from "esbuild"
 
+import { ghosttyLibrary } from "../native/ghostty.mjs"
+
 const NODE_PACKAGE = /^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//
 const CRATE = "codevisor-net-c"
 const LICENSE = /(^|\/)(license|copying|notice|copyright)([-._][^/]*)?$/i
@@ -15,7 +17,7 @@ export async function writeNotices({ repo, server, root, inputs, toolchain }) {
   const sources = [
     ...nodePackages(repo, [...inputs, ...sandbox]),
     ...crates(repo),
-    ...engines(repo, toolchain)
+    ...(await engines(repo, toolchain))
   ]
   const notices = sources.toSorted(byName).flatMap(({ name, folder }) => noticesIn(name, folder))
   writeFileSync(join(root, "THIRD-PARTY-NOTICES.txt"), `${notices.join("\n\n")}\n`)
@@ -70,11 +72,12 @@ function reachable(nodes, start) {
   return found
 }
 
-function engines(repo, toolchain) {
+async function engines(repo, toolchain) {
   const built = join(repo, "tmp/blood-server")
   return [
     { name: "blood", folder: toolchain },
-    ...["ghostty-vt", "quickjs"].map((name) => ({ name, folder: join(built, name) }))
+    { name: "ghostty-vt", folder: await ghosttyLibrary(repo, built) },
+    { name: "quickjs", folder: join(built, "quickjs") }
   ].filter(({ folder }) => existsSync(folder))
 }
 

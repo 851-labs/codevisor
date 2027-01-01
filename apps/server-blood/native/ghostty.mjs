@@ -1,18 +1,9 @@
 import { execFileSync } from "node:child_process"
-import {
-  copyFileSync,
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync
-} from "node:fs"
-import { dirname, join } from "node:path"
-import { setTimeout as delay } from "node:timers/promises"
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { join } from "node:path"
 
 import { unpackZig, zigRelease } from "../../../packages/devtools/src/blood-release.ts"
+import { sharedNativeLibrary } from "../../../packages/devtools/src/native-library-store.ts"
 import { MACHINE } from "./target.mjs"
 
 const REPOSITORY = process.env.GHOSTTY_REPOSITORY ?? "https://github.com/ghostty-org/ghostty.git"
@@ -22,14 +13,17 @@ const LIBRARY = process.platform === "win32" ? "ghostty-vt-static.lib" : "libgho
 export async function ghosttyLibrary(repo, output) {
   const ref = readFileSync(join(repo, "packages/terminal/resources/GHOSTTY-VT-REF"), "utf8").trim()
   const target = `${MACHINE}-${SYSTEMS[process.platform]}`
-  const built = join(output, "ghostty-vt", `${ref}-${target}`)
-  if (!existsSync(built)) await buildInto(built, ref, target)
-  return built
+  return sharedNativeLibrary({
+    name: "ghostty-vt",
+    key: `${ref}-${target}`,
+    build: (folder) => buildInto(folder, output, ref, target)
+  })
 }
 
-async function buildInto(built, ref, target) {
-  mkdirSync(dirname(built), { recursive: true })
-  const work = mkdtempSync(join(dirname(built), "build-"))
+async function buildInto(folder, output, ref, target) {
+  console.error("Building the terminal library once for every checkout on this computer")
+  mkdirSync(output, { recursive: true })
+  const work = mkdtempSync(join(output, "ghostty-vt-"))
   try {
     const zig = await pinnedZig(work)
     const source = join(work, "source")
@@ -42,23 +36,9 @@ async function buildInto(built, ref, target) {
       ...process.env,
       ZIG_GLOBAL_CACHE_DIR: join(work, "zig-cache")
     })
-    await publish(staged(work, prefix), built)
+    copyLibrary(folder, source, prefix)
   } finally {
     rmSync(work, { recursive: true, force: true, maxRetries: 5 })
-  }
-}
-
-async function publish(ready, built) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      renameSync(ready, built)
-      return
-    } catch (error) {
-      if (existsSync(built)) return
-      if (process.platform !== "win32" || attempt >= 10 || !["EPERM", "EBUSY"].includes(error.code))
-        throw error
-      await delay(100 * (attempt + 1))
-    }
   }
 }
 
@@ -91,14 +71,11 @@ function fetchSource(source, ref) {
   run("git", ["checkout", "-q", "FETCH_HEAD"], source)
 }
 
-function staged(work, prefix) {
-  const ready = join(work, "ready")
-  mkdirSync(ready)
+function copyLibrary(folder, source, prefix) {
   const name = process.platform === "win32" ? "ghostty-vt.lib" : LIBRARY
-  copyFileSync(join(prefix, "lib", LIBRARY), join(ready, name))
-  copyFileSync(join(work, "source/LICENSE"), join(ready, "LICENSE"))
-  cpSync(join(prefix, "include"), join(ready, "include"), { recursive: true })
-  return ready
+  copyFileSync(join(prefix, "lib", LIBRARY), join(folder, name))
+  copyFileSync(join(source, "LICENSE"), join(folder, "LICENSE"))
+  cpSync(join(prefix, "include"), join(folder, "include"), { recursive: true })
 }
 
 function run(program, args, cwd, env = process.env) {

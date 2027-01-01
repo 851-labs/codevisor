@@ -2,6 +2,7 @@ import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdir, readdir, rename, rm, stat, utimes } from "node:fs/promises"
 import { join } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 import { promisify } from "node:util"
 
 import { pathExists } from "./files.ts"
@@ -11,6 +12,8 @@ const exec = promisify(execFile)
 export const STORE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 const incomingPrefix = ".incoming-"
 const incomingRetentionMs = 24 * 60 * 60 * 1000
+const publishAttempts = 10
+const publishRetryMs = 100
 
 export async function cloneTree(source: string, destination: string): Promise<void> {
   await exec("/bin/cp", ["-c", "-R", "-p", source, destination])
@@ -71,19 +74,22 @@ export async function pruneStore(
 }
 
 async function publish(staging: string, destination: string): Promise<void> {
-  try {
-    await rename(staging, destination)
-  } catch (error) {
-    if (
-      !(
-        error instanceof Error &&
-        "code" in error &&
-        (error.code === "ENOTEMPTY" || error.code === "EEXIST")
-      )
-    )
-      throw error
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await rename(staging, destination)
+    } catch (error) {
+      if (await pathExists(destination)) return
+      if (attempt === publishAttempts || !isHeldByScanner(error)) throw error
+      await sleep(publishRetryMs * attempt)
+    }
   }
 }
+
+const isHeldByScanner = (error: unknown): boolean =>
+  process.platform === "win32" &&
+  error instanceof Error &&
+  "code" in error &&
+  (error.code === "EPERM" || error.code === "EBUSY")
 
 async function isExpired(
   store: string,

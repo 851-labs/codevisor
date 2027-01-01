@@ -35,6 +35,10 @@ Blood client, both in `~/.codevisor-development/artifacts/blood`. Don't download
 cache of your own: nothing cleans those up. The client's README describes
 [what is kept and for how long](../blood/README.md#compiler-and-cache).
 
+The terminal and networking libraries are built once for the whole computer too, in `libraries` next
+to the compiler. Each is named for what it was built from, so a checkout that changes the sources
+builds its own. A library nobody used for 30 days is removed.
+
 ```sh
 node dev.mjs programs                     # all four, for development, in tmp/blood-server/bin/<name>-dev
 node dev.mjs programs codevisor-server    # one of them

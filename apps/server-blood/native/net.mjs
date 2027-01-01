@@ -1,19 +1,9 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import {
-  copyFileSync,
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync
-} from "node:fs"
-import { dirname, join, relative } from "node:path"
+import { copyFileSync, cpSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { join, relative } from "node:path"
 
-import { dropOthers } from "./keeping.mjs"
+import { sharedNativeLibrary } from "../../../packages/devtools/src/native-library-store.ts"
 import { OLDEST_MACOS } from "./macos.mjs"
 import { ARCH, MACHINE } from "./target.mjs"
 
@@ -21,26 +11,21 @@ const LIBRARY = process.platform === "win32" ? "codevisor_net_c.lib" : "libcodev
 const CRATE = "codevisor-net-c"
 const MESSAGE_BYTES = 256 * 1024 * 1024
 
-export function netLibrary(repo, output, compiler) {
+export async function netLibrary(repo, output, compiler) {
   const root = join(repo, "apps/server-blood/native/net")
-  const built = join(output, "net", keyOf(repo, root, compiler))
-  if (!existsSync(built)) buildInto(built, root, join(output, "net-target"), compiler)
-  dropOthers(built)
-  return built
+  return sharedNativeLibrary({
+    name: "net",
+    key: keyOf(repo, root, compiler),
+    build: (folder) => buildInto(folder, root, join(output, "net-target"), compiler)
+  })
 }
 
-function buildInto(built, root, target, compiler) {
+async function buildInto(folder, root, target, compiler) {
+  console.error("Building the networking library once for every checkout on this computer")
   const headers = compiled(root, target, compiler)
-  mkdirSync(dirname(built), { recursive: true })
-  const staging = mkdtempSync(`${built}-`)
-  try {
-    copyFileSync(join(target, triple(), "release", LIBRARY), join(staging, LIBRARY))
-    cpSync(headers, join(staging, "include"), { recursive: true })
-    renameSync(staging, built)
-    rmSync(target, { recursive: true })
-  } finally {
-    rmSync(staging, { recursive: true, force: true })
-  }
+  copyFileSync(join(target, triple(), "release", LIBRARY), join(folder, LIBRARY))
+  cpSync(headers, join(folder, "include"), { recursive: true })
+  rmSync(target, { recursive: true })
 }
 
 function compiled(root, target, compiler) {
@@ -86,8 +71,9 @@ function isOwnBuild({ reason, package_id: id }) {
 }
 
 function keyOf(repo, root, compiler) {
+  const compilerInCheckout = compiler?.replace(repo, "")
   const hash = createHash("sha256").update(
-    `${process.platform}-${ARCH}-${OLDEST_MACOS}-${compiler}`
+    `${process.platform}-${ARCH}-${OLDEST_MACOS}-${compilerInCheckout}`
   )
   const shared = join(repo, "packages/net")
   const files = [
