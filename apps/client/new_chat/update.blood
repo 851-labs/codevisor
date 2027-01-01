@@ -17,7 +17,10 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
         .Saving(i, id) => if s.choices[i].save is .Changed(before, to) {
             s.choices[i].save = .Saving(id, before, to)
         }
-        .Compose(m) => if s.progress is .Editing {
+        .Compose(m) => if s.progress is .Editing
+            || s.progress is .Preparing(_) && m is .Model(_) | .DraftStarted(_, _) {
+            if m is .DraftStarted(_, _) { s.lookup = .Pending }
+            if m is .Model(e) && s.accepts(e) { s.lookup = .Answered }
             if m is .Mounted { field } { c.focus(field) }
             let available = s.availability(known)
             let text = c.scope({ (move m: client.composer.Msg) -> Msg => .Compose(move m) }) { mut cmds =>
@@ -63,6 +66,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
         .Sent(id) => {
             s.progress = .Editing
             s.landing = transcript.State.new()
+            s.lookup = .Pending
             s.composer = client.composer.State.new()
             return .Some(.Open(move id))
         }
@@ -103,8 +107,11 @@ fn State.hear(mut s: State, move e: client.projects.Event) {
         .Scratch(.Ok(p)) => .Checkout(text.clone(), move p.id, .None)
         .Worktree(.Ok(w)) => .Checkout(text.clone(), move w.project_id, .Some(move w.name))
         .Started(.Ok(_)) => {
-            let .Start(session) = step else { return }
-            .Joining(text.clone(), session.clone())
+            if step is .Start(session) && session.mode is .Some(mode) {
+                .Next(text.clone(), .Mode(session.clone(), mode.clone()))
+            } else if step is .Start(session) | .Mode(session, _) {
+                .Joining(text.clone(), session.clone())
+            } else { return }
         }
         .Scratch(.Err(why)) | .Worktree(.Err(why)) | .Started(.Err(why)) => {
             .Failed(text.clone(), step.clone(), why.message())

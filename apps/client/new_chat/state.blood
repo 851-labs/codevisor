@@ -1,5 +1,6 @@
 namespace client.new_chat
 
+enum ModelLookup { Pending, Answered }
 enum Catalog {
     Initial
     Loading(core.RequestId)
@@ -10,7 +11,7 @@ enum Catalog {
 enum Target { Default, Remembered(str), Scratch, Project { id: str, location: Location }, Missing(Source) }
 pub struct Source { pub machine: client.workspaces.MachineId, pub project: api.Project }
 pub enum Step {
-    Scratch, Worktree(str), Start(client.projects.Start)
+    Scratch, Worktree(str), Start(client.projects.Start), Mode(client.projects.Start, str)
     Sandbox(api.CreateSandboxRequest), Wait(str), Retry(str)
 }
 enum Progress {
@@ -25,6 +26,7 @@ enum Progress {
 pub struct State {
     priv landing: transcript.State = transcript.State.new()
     priv typed: Option<transcript.TypedPosition> = .None
+    priv lookup: ModelLookup = .Pending
     priv composer: client.composer.State = client.composer.State.new()
     priv machine: Option<client.workspaces.MachineId> = .None
     priv catalog: Catalog = .Initial
@@ -90,38 +92,50 @@ fn title(text: str) -> str {
     }
     line.clone()
 }
-priv fn start(text: str, project: str, tree: Option<str>) -> Option<Step> needs { client.projects.Projects } {
+fn start(text: str, project: str, tree: Option<str>, move choice: client.models.Selection) -> Option<Step>
+    needs { client.projects.Projects } {
     let space = client.projects.Projects.identity()?
     let chat = client.projects.Projects.identity()?
+    let body = api.CreateSessionRequest {
+        id: .Some(chat.clone()), workspace_id: .Some(space.clone())
+        title: .Some(title(text)), project_id: project.clone(), worktree_name: tree.clone()
+        harness_id: move choice.harness_id, defer_agent_session: .Some(true)
+        harness_account_id: move choice.harness_account_id, config_selections: .Some(move choice.config_selections)
+    }
     .Some(.Start(client.projects.Start {
         workspace: client.workspaces.WorkspaceId { text: space }, chat: client.workspaces.ChatId { text: chat }
-        title: title(text), project: project.clone(), worktree: tree.clone()
+        body: move body, mode: move choice.mode_id
     }))
 }
 pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> Option<Msg>
     needs { client.projects.Projects, client.chats.Chats } {
     let host = s.host(known)?
-    if s.catalog is .Initial && visible && host.reach is .Online {
+    if s.catalog is .Initial && (visible || s.progress is .Preparing(_)) && host.reach is .Online {
         return .Some(.Loading(host.id.clone(), client.projects.Projects.ask(host.id, .List)))
     }
     let step: Step = match s.progress {
         .Preparing(text) => {
-            if !(s.catalog is .Ready(_)) { return .None }
+            if !(s.catalog is .Ready(_)) || s.lookup is .Pending { return .None }
+            if s.composer.selection() is .None { return .Some(.Edit) }
             match s.target {
                 .Default | .Remembered(_) | .Missing(_) => return .None
                 .Scratch => .Scratch
                 .Project { id, .. } => {
                     if s.place is .Sandbox(profile) {
-                        sandbox(profile, text, id) ?? return .Some(.Failed("Couldn’t create a sandbox ID."))
+                        s.sandbox(profile, text, id) ?? return .Some(.Failed("Couldn’t create a sandbox ID."))
                     } else if s.target is .Project { location: .Worktree, .. } { .Worktree(id.clone()) }
-                    else { start(text, id, .None) ?? return .Some(.Failed("Couldn’t create a chat ID.")) }
+                    else {
+                        start(text, id, .None, s.composer.selection()?) ?? return .Some(.Failed("Couldn’t create a chat ID."))
+                    }
                 }
             }
         }
         .Checkout(text, project, tree) => {
             if s.place is .Sandbox(profile) {
-                sandbox(profile, text, project) ?? return .Some(.Failed("Couldn’t create a sandbox ID."))
-            } else { start(text, project, tree) ?? return .Some(.Failed("Couldn’t create a chat ID.")) }
+                s.sandbox(profile, text, project) ?? return .Some(.Failed("Couldn’t create a sandbox ID."))
+            } else {
+                start(text, project, tree, s.composer.selection()?) ?? return .Some(.Failed("Couldn’t create a chat ID."))
+            }
         }
         .Next(_, step) => step.clone()
         .Remote(_, space, chat) => {
@@ -141,6 +155,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
         .Editing | .Waiting(_, _, _) | .Failed(_, _, _) => return .None
     }
     let request: client.projects.Request = match step {
+        .Mode(session, mode) => .Mode(session.chat.text.clone(), mode.clone())
         .Sandbox(body) => .Sandbox(body.clone()), .Wait(id) => .Wait(id.clone()), .Retry(id) => .Retry(id.clone())
         .Scratch => .Scratch, .Worktree(id) => .Worktree(id.clone()), .Start(session) => .Start(session.clone())
     }

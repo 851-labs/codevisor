@@ -25,11 +25,16 @@ fn State.pick_host(mut s: State, id: str, known: client.workspaces.Snapshot) {
     s.catalog = .Initial
     s.profiles = .Initial
 }
-fn sandbox(profile: str, text: str, project: str) -> Option<Step> needs { client.projects.Projects } {
+fn State.sandbox(s: State, profile: str, text: str, project: str) -> Option<Step>
+    needs { client.projects.Projects } {
     let id = client.projects.Projects.identity()?
+    let choice = s.composer.selection()?
+    let agent = api.SandboxAgentStart { title: title(text), prompt: text.clone(), harness: move choice.harness_id }
+    let model = choice.config_selections.get("model") ?? ""
+    if !model.is_empty() { agent.model = .Some(model.clone()) }
     .Some(.Sandbox(api.CreateSandboxRequest {
         id: .Some(id), profile_id: profile.clone(), project_id: project.clone()
-        agent: .Some(api.SandboxAgentStart { title: title(text), prompt: text.clone(), harness: "codex" })
+        agent: .Some(move agent)
     }))
 }
 fn received(text: str, box: api.Sandbox) -> Progress {

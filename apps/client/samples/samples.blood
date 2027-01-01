@@ -163,10 +163,12 @@ pub layer Projects: client.projects.Projects needs { SampleWorld } {
                     id: "tree-${q.serial}", project_id: p.clone(), server_id: machine.text.clone(), created_at: ""
                     name: "branch-${q.serial}", branch: "branch-${q.serial}", path: "/sample/worktree"
                 }))
+                .Mode(_, _) => .Started(.Ok(()))
                 .Start(s) => {
-                    let w = workspace(machine.text, s.project, s.title, .None)
+                    let title = s.body.title.clone() ?? "New Chat"
+                    let w = workspace(machine.text, s.body.project_id, title, .None)
                     w.id = s.workspace.clone()
-                    w.tabs = [chat(s.chat.text, s.title, .None)]
+                    w.tabs = [chat(s.chat.text, title, .None)]
                     q.spaces.push(move w)
                     let spaces = [one.clone() for one in q.spaces if one.machine == machine]
                     for one in snapshot().workspaces { if one.machine == machine { spaces.push(one.clone()) } }

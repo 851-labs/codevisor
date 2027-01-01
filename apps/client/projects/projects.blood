@@ -3,15 +3,14 @@ namespace client.projects
 pub struct Start {
     pub workspace: client.workspaces.WorkspaceId
     pub chat: client.workspaces.ChatId
-    pub project: str
-    pub title: str
-    pub worktree: Option<str> = .None
+    pub body: api.CreateSessionRequest
+    pub mode: Option<str>
 }
 pub enum Request {
     Profiles, Sandbox(api.CreateSandboxRequest), Wait(str), Retry(str)
     Default(str, api.ProjectRunLocation)
     Git(Git)
-    List, Scratch, Worktree(str), Start(Start)
+    List, Scratch, Worktree(str), Start(Start), Mode(str, str)
     Recent, ListFolder(str, bool), NewFolder(str), Add(str)
 }
 pub enum Answer {

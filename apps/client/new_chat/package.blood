@@ -5,7 +5,7 @@ Package {
     deps: [
         Dep { name: "transcript", allow_ffi: true }
         Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.projects" }
-        Dep { name: "client.workspaces" }, Dep { name: "client.chats" }
+        Dep { name: "client.workspaces" }, Dep { name: "client.chats" }, Dep { name: "client.models" }
         Dep { name: "client.composer", allow_ffi: true }, Dep { name: "client.icons", allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
     ]

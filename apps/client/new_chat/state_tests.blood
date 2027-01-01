@@ -22,9 +22,20 @@ test "session creation waits for its own pane even if a different chat arrived f
     let known = client.samples.snapshot()
     let s = State.new()
     provide { client.samples.Everything } {
-        let step = start("Look here", "ledger", .None) ?? return assert false
+        let choice = client.models.Selection {
+            harness_id: "sample", harness_account_id: .Some("second"), mode_id: .Some("plan")
+            config_selections: Map.new<str, str>()
+        }
+        let _ = choice.config_selections.insert("model", "mini")
+        let step = start("Look here", "ledger", .None, move choice) ?? return assert false
         let id = core.RequestId.new(4)
         s.progress = .Waiting("Look here", step, id)
+        s.hear(client.projects.Event { id, answer: .Started(.Ok(())) })
+        let .Next(_, .Mode(session, mode)) = s.progress else { assert false; return }
+        assert mode == "plan" && session.body.harness_id == "sample"
+        assert session.body.harness_account_id == .Some("second")
+        assert session.body.config_selections is .Some(config) && config.get("model")? == "mini"
+        s.progress = .Waiting("Look here", .Mode(session.clone(), mode.clone()), id)
         s.hear(client.projects.Event { id, answer: .Started(.Ok(())) })
         assert s.progress is .Joining(_, _)
         assert s.ask(known, false) is .None

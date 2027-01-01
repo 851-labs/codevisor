@@ -28,11 +28,8 @@ impl client.calls.Question<client.projects.Event> for Question {
             .Add(path) => api.post_projects(api.CreateProjectRequest { folder_path: path.clone() })
             .Scratch => api.post_projects_scratch()
             .Worktree(project) => api.post_project_worktrees(project, api.CreateWorktreeRequest {})
-            .Start(s) => api.post_sessions(api.CreateSessionRequest {
-                id: .Some(s.chat.text.clone()), workspace_id: .Some(s.workspace.text.clone())
-                project_id: s.project.clone(), harness_id: "codex", title: .Some(s.title.clone())
-                worktree_name: s.worktree.clone(), defer_agent_session: .Some(true)
-            })
+            .Start(s) => api.post_sessions(s.body.clone())
+            .Mode(chat, mode) => api.post_session_mode(chat, api.SetModeRequest { mode_id: mode.clone() })
         }
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.projects.Event {
@@ -48,6 +45,7 @@ impl client.calls.Question<client.projects.Event> for Question {
             .Add(_) => .Added(reply.read())
             .Scratch => .Scratch(reply.read())
             .Worktree(_) => .Worktree(reply.read())
+            .Mode(_, _) => .Started(reply.done())
             .Start(s) => .Started(started(s, reply))
         }
         client.projects.Event { id, answer }
@@ -59,7 +57,7 @@ priv fn started(s: client.projects.Start, reply: api.Reply) -> Result<(), api.Fa
         .Err(reason) => .Err(move reason)
         .Ok(session) => {
             if session.id != s.chat.text || session.workspace_id != .Some(s.workspace.text.clone())
-                || session.project_id != s.project || session.worktree_name != s.worktree {
+                || session.project_id != s.body.project_id || session.worktree_name != s.body.worktree_name {
                 return .Err(.Unreadable { reason: "The machine opened a different checkout." })
             }
             .Ok(())
