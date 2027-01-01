@@ -135,7 +135,7 @@ static void top_bounds(void *window, struct xdg_toplevel *top, int32_t width, in
 static void top_capabilities(void *window, struct xdg_toplevel *top, struct wl_array *all) {
     (void)top;
     Window *w = window;
-    w->lacks = LACKS_MINIMIZE | LACKS_MAXIMIZE;
+    w->lacks |= LACKS_MINIMIZE | LACKS_MAXIMIZE;
     const uint32_t *can;
     wl_array_for_each(can, all) {
         if (*can == XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE) w->lacks &= ~LACKS_MINIMIZE;

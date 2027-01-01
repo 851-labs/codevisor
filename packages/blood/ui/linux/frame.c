@@ -5,8 +5,7 @@
 #include <math.h>
 #include <string.h>
 
-// The toolbar is as high as on the Mac, and its round buttons 38 points wide. These are quieter.
-#define TOOLBAR 52.0f
+// The round buttons of the toolbar are 38 points wide. These are quieter.
 #define BUTTON 28.0f
 #define BUTTON_STEP 32.0f
 #define BUTTON_INSET 12.0f
@@ -42,7 +41,7 @@ bool frame_set_buttons(const char *layout) {
     return memcmp(&before, &sides, sizeof sides) != 0;
 }
 
-bool frame_floats(const Window *w) { return w->desktop && w->fill == FILLS_NOTHING; }
+bool frame_floats(const Window *w) { return w->desktop && w->fill == FILLS_NOTHING && !(w->lacks & LACKS_SHADOW); }
 float frame_margin(const Window *w) {
     if (!frame_floats(w)) return 0.0f;
     // A whole number of pixels, or the window lies between them and gets blurred.
@@ -80,7 +79,7 @@ static bool next_button(const Window *w, uint32_t *at, FramePart *part, Box *box
         uint32_t before = 0u;
         for (uint32_t k = 0; k < i % 3u; k++) before += offers(w, side[k]);
         const float from = BUTTON_INSET + (float)before * BUTTON_STEP;
-        *box = (Box){ i < 3u ? from : width_of(w) - from - BUTTON, (TOOLBAR - BUTTON) / 2.0f, BUTTON, BUTTON };
+        *box = (Box){ i < 3u ? from : width_of(w) - from - BUTTON, (FRAME_TOOLBAR - BUTTON) / 2.0f, BUTTON, BUTTON };
         return true;
     }
     return false;
@@ -88,7 +87,7 @@ static bool next_button(const Window *w, uint32_t *at, FramePart *part, Box *box
 
 static WindowEdge edge_at(const Window *w, float x, float y) {
     const float width = width_of(w), height = height_of(w);
-    if (!frame_floats(w)) return EDGE_NONE;
+    if (!w->desktop || w->fill != FILLS_NOTHING) return EDGE_NONE;
     if (x >= EDGE_INSIDE && y >= EDGE_INSIDE && x < width - EDGE_INSIDE && y < height - EDGE_INSIDE) return EDGE_NONE;
     WindowEdge edge = EDGE_NONE;
     if (y < EDGE_CORNER) edge |= EDGE_TOP; else if (y >= height - EDGE_CORNER) edge |= EDGE_BOTTOM;

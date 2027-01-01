@@ -37,8 +37,8 @@ typedef struct {
     } state;
     uint64_t since; // PACE_WAITS
 } WindowPace;
-// What the system can't do with a window, so there is no button for it.
-enum { LACKS_MINIMIZE = 1, LACKS_MAXIMIZE = 2 };
+// What the system can't do with a window. What it can't do has no button.
+enum { LACKS_MINIMIZE = 1, LACKS_MAXIMIZE = 2, LACKS_SHADOW = 4 };
 // Whether the app wants to draw each time the screen can show something new.
 typedef enum { TICKS_REST, TICKS_RUN } WindowTicks;
 typedef struct {

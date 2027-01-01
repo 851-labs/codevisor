@@ -73,6 +73,7 @@ void window_seen(Window *w); // The last frame is on the screen, and there is ti
 
 #define FRAME_MARGIN 32.0f // For the shadow, in points of the desktop.
 #define FRAME_RADIUS 26.0f // Around the round buttons of the toolbar, which lie 7 points from the edge.
+#define FRAME_TOOLBAR 52.0f // The part of the window by which it moves, as high as on the Mac.
 #define FRAME_REACH 8.0f // How far outside the window its edge still takes the pointer.
 
 typedef enum { PART_APP, PART_EDGE, PART_CLOSE, PART_MINIMIZE, PART_MAXIMIZE } FramePart;
