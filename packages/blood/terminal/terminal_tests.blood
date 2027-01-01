@@ -177,7 +177,7 @@ test "programs get answers to what they ask" {
     for (asked, told) in [
         ("\u{1b}[c", "\u{1b}[?62;22c"), ("\u{1b}[5n", "\u{1b}[0n"), ("\u{1b}[2;3H\u{1b}[6n", "\u{1b}[2;3R"),
         ("\u{1b}[18t", "\u{1b}[8;4;20t"), ("\u{1b}[?2004h\u{1b}[?2004$$p", "\u{1b}[?2004;1$$y"),
-        ("\u{1b}[?2026$$p", "\u{1b}[?2026;0$$y"), ("\u{1b}]11;?\u{7}", "\u{1b}]11;rgb:1e1e/2020/ffff\u{7}"),
+        ("\u{1b}[?2026$$p", "\u{1b}[?2026;2$$y"), ("\u{1b}]11;?\u{7}", "\u{1b}]11;rgb:1e1e/2020/ffff\u{7}"),
         ("\u{1b}[1;38;2;1;2;3m\u{1b}P$$qm\u{1b}\\", "\u{1b}P1$$r0;1;38:2::1:2:3m\u{1b}\\"),
         ("\u{1b}[4 q\u{1b}P$$q q\u{1b}\\", "\u{1b}P1$$r4 q\u{1b}\\"),
         // The clipboard and the title stay where they are.

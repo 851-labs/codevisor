@@ -1,0 +1,120 @@
+namespace client.samples
+
+/// One instance per sample machine, independent of how many views come and go.
+pub layer Terminals: client.workspaces.Terminals {
+    let bank: std.sync.Mutex<Bank> = std.sync.Mutex.new(Bank {})
+    fn ask(target: client.workspaces.Target, request: client.workspaces.TerminalRequest) -> core.RequestId {
+        bank.with { mut b =>
+            b.serial += 1
+            let id = core.RequestId.new(b.serial)
+            b.pending.push(Question { id, target: target.clone(), request: request.clone() })
+            id
+        }
+    }
+    fn take_events() -> Vec<client.workspaces.TerminalEvent> {
+        bank.with { mut b =>
+            let events: Vec<client.workspaces.TerminalEvent> = []
+            let questions = std.mem.take(mut b.pending)
+            for q in move questions { events.push(.Answer(q.id, b.answer(q.target, q.request))) }
+            events
+        }
+    }
+}
+priv struct Question {
+    id: core.RequestId, target: client.workspaces.Target, request: client.workspaces.TerminalRequest
+}
+priv struct Bank { serial: u64 = 0, pending: Vec<Question> = [], shells: Vec<Shell> = [], next: u64 = 0 }
+priv struct Shell {
+    target: client.workspaces.Target, session: str, grid: client.workspaces.Grid
+    output: str, sequence: u64 = 1, acknowledged: u64 = 0, command: str = ""
+}
+priv const PROMPT: str = "\u{1b}]133;A\u{7}\u{1b}[36mpicker\u{1b}[0m  \u{1b}[35mmain\u{1b}[0m  › \u{1b}]133;B\u{7}"
+priv fn welcome() -> str {
+    let text = "\u{1b}]2;picker\u{7}\u{1b}[?2004h$PROMPT"
+    text.push("bun test\r\n\u{1b}[32m✓\u{1b}[0m  search by name\r\n\u{1b}[32m✓\u{1b}[0m  match emoji variants\r\n")
+    text.push("\r\n\u{1b}[32m2 passed\u{1b}[0m  \u{1b}[90m12 ms\u{1b}[0m\r\n\r\n$PROMPT")
+    text
+}
+priv fn Bank.answer(mut b: Bank, target: client.workspaces.Target, request: client.workspaces.TerminalRequest)
+    -> Result<client.workspaces.TerminalUpdate, api.Failure> {
+    let found = b.shells.find_index({ s => s.target == target })
+    if request is .Attach(intent, grid) {
+        if intent is .Replace(id) && found is .Some(i) {
+            if b.shells[i].session != id { return refused("The session changed") }
+            let _ = b.shells.remove(i) catch { std.NotFound => return refused("Session closed") }
+        }
+        if found is .None && intent is .Resume { .. } | .Replace(_) { return refused("Session ended") }
+        if found is .None || intent is .Replace(_) {
+            b.next += 1
+            b.shells.push(Shell { target: target.clone(), session: "sample-${b.next}", grid, output: welcome() })
+        }
+        let i = b.shells.find_index({ s => s.target == target }) ?? return refused("Session missing")
+        b.shells[i].grid = grid
+        let s = b.shells[i]
+        if intent is .Resume { session, .. } && session != s.session { return refused("Session was replaced") }
+        return .Ok(.Attached {
+            session: s.session.clone(), acknowledged: s.acknowledged, sequence: s.sequence, replay: s.output.clone()
+        })
+    }
+    let i = found ?? return refused("Session ended")
+    let session = match request {
+        .Attach(_, _) => return refused("Missing intent")
+        .Write(id, _, _) | .Resize(id, _) | .Reply(id, _) | .Presence(id, _)
+        | .Ping(id) | .Clear(id) | .Detach(id) | .Close(id) => id.clone()
+    }
+    if session != b.shells[i].session { return refused("Session changed") }
+    if request is .Close(_) {
+        let _ = b.shells.remove(i) catch { std.NotFound => return refused("Session closed") }
+        return .Ok(.Exit(0))
+    }
+    let result = b.shells[i].answer(request)
+    if result is .Ok(.Exit(_)) { let _ = b.shells.remove(i) catch { std.NotFound => return refused("Session closed") } }
+    result
+}
+priv fn Shell.answer(mut s: Shell, request: client.workspaces.TerminalRequest)
+    -> Result<client.workspaces.TerminalUpdate, api.Failure> {
+    match request {
+        .Attach(_, _) | .Close(_) => refused("Session changed")
+        .Ping(_) => .Ok(.Pong)
+        .Detach(_) | .Presence(_, _) | .Reply(_, _) => .Ok(.Ready)
+        .Resize(_, grid) => { s.grid = grid; .Ok(.Ready) }
+        .Clear(_) => { s.output = ""; .Ok(.Ready) }
+        .Write(id, number, data) => {
+            if id != s.session { return refused("Session changed") }
+            if number <= s.acknowledged { return .Ok(.Ack(s.acknowledged)) }
+            if number != s.acknowledged + 1 { return refused("Input gap") }
+            s.acknowledged = number
+            let echo = ""
+            if data == "\r" {
+                let command = std.mem.replace(mut s.command, "")
+                if command == "exit" { return .Ok(.Exit(0)) }
+                echo.push("\r\n")
+                if command == "pwd" { echo.push("picker\r\n") }
+                if command == "ls" { echo.push("README.md   package.json   src\r\n") }
+                if command == "help" { echo.push("Sample terminal · ls, pwd, log, exit\r\n") }
+                if command == "log" { for n in 0..500 { echo.push("Building module $n\r\n") } }
+                echo.push(PROMPT)
+            } else if data == "\u{7f}" {
+                if !s.command.is_empty() {
+                    s.command = s.command[..s.command.floor_char_boundary(s.command.len() - 1)].clone()
+                    echo.push("\u{8} \u{8}")
+                }
+            } else if data == "\u{3}" { s.command = ""; echo.push("^C\r\n$PROMPT") }
+            else if !data.starts_with("\u{1b}") {
+                echo.push(data)
+                if s.command.len() + data.len() < 65536 { s.command.push(data) }
+            }
+            if echo.is_empty() { return .Ok(.Ack(number)) }
+            s.output.push(echo)
+            if s.output.len() > 4194304 {
+                let from = s.output.floor_char_boundary(s.output.len() - 2097152)
+                s.output = s.output[from..].clone()
+            }
+            s.sequence += 1
+            .Ok(.Output { sequence: s.sequence, data: echo, acknowledged: number })
+        }
+    }
+}
+priv fn refused(reason: str) -> Result<client.workspaces.TerminalUpdate, api.Failure> {
+    .Err(.Refused { status: 409, message: reason.clone() })
+}

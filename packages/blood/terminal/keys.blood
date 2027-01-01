@@ -17,12 +17,16 @@ pub struct KeyMods {
 }
 priv fn KeyMods.is_none(m: KeyMods) -> bool { !m.shift && !m.alt && !m.ctrl }
 /// As xterm counts them.
-priv fn KeyMods.number(m: KeyMods) -> u64 {
+fn KeyMods.number(m: KeyMods) -> u64 {
     1 + if m.shift { 1 } else { 0 } + if m.alt { 2 } else { 0 } + if m.ctrl { 4 } else { 0 }
 }
 
 /// The bytes for a key. None for a key that no program knows.
 pub fn Terminal.key(t: Terminal, key: Key, mods: KeyMods) -> str {
+    if t.screen.keyboard.encode(key, mods, .Press, "") is .Some(code) { return code }
+    t.legacy(key, mods)
+}
+fn Terminal.legacy(t: Terminal, key: Key, mods: KeyMods) -> str {
     let modes = t.screen.modes
     let esc = if mods.alt { "\u{1b}" } else { "" }
     match key {
@@ -54,7 +58,7 @@ priv fn numbered(n: u64, mods: KeyMods) -> str {
     if mods.is_none() { "\u{1b}[$n~" } else { "\u{1b}[$n;${mods.number()}~" }
 }
 /// F5 to F20. The gaps are the DEC keyboard's.
-priv const FUNCTION_KEY_CODES: [u64; 16] = [15, 17, 18, 19, 20, 21, 23, 24, 25, 26, 28, 29, 31, 32, 33, 34]
+const FUNCTION_KEY_CODES: [u64; 16] = [15, 17, 18, 19, 20, 21, 23, 24, 25, 26, 28, 29, 31, 32, 33, 34]
 priv fn function_key(n: u8, mods: KeyMods) -> str {
     if n == 0 || n > 20 { return "" }
     if n > 4 { return numbered(FUNCTION_KEY_CODES[n.to_u64() - 5], mods) }

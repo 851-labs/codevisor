@@ -4,6 +4,7 @@ namespace terminal
 /// What the program asked for. The numbers are those of `ESC [ ? … h`.
 @derive(Copy, Eq)
 pub struct Modes {
+    pub synchronized: bool = false
     /// 1: arrow keys send `ESC O`.
     pub app_cursor: bool = false
     /// 2004: a paste is marked as one.
@@ -50,6 +51,7 @@ pub enum CursorShape { Block, Underline, Bar }
 @derive(Eq, Show)
 pub enum Event {
     Bell
+    Shell(ShellMark)
     Title(str)
     /// The folder a shell is in, as it said it: usually `file://host/path`.
     Folder(str)
@@ -71,9 +73,10 @@ struct SavedCursor {
 }
 
 /// The main screen while a program has the alternate one.
-struct HiddenMainScreen { grid: Grid, cursor: Point, saved: SavedCursor }
+struct HiddenMainScreen { keyboard: Keyboard, grid: Grid, cursor: Point, saved: SavedCursor }
 
 struct Screen {
+    keyboard: Keyboard = Keyboard {}
     grid: Grid
     main_screen: Option<HiddenMainScreen> = .None
     /// How often it went to the alternate screen or back.
@@ -402,6 +405,7 @@ fn Screen.shift_rows(mut s: Screen, n: u64, insert: bool) {
 
 fn Screen.reset(mut s: Screen) {
     s.leave_alternate()
+    s.keyboard = Keyboard {}
     s.modes = Modes {}
     s.style = Style {}
     s.link = ""
@@ -421,6 +425,7 @@ fn Screen.reset(mut s: Screen) {
 
 fn Screen.enter_alternate(mut s: Screen) {
     if s.main_screen is .Some(_) { return }
+    let keyboard = std.mem.replace(mut s.keyboard, Keyboard {})
     let blank = Grid.new(s.height(), 0)
     s.screen_switches += 1
     // Rows of the two can share a number, but never with the same revision.
@@ -428,7 +433,9 @@ fn Screen.enter_alternate(mut s: Screen) {
     blank.dropped = s.grid.dropped + s.grid.len()
     for y in 0..blank.height { blank.clear(y, Cell {}, s.cols) }
     let main = std.mem.replace(mut s.grid, move blank)
-    s.main_screen = .Some(HiddenMainScreen { grid: move main, cursor: Point { x: s.x, y: s.y }, saved: s.saved })
+    s.main_screen = .Some(HiddenMainScreen {
+        keyboard, grid: move main, cursor: Point { x: s.x, y: s.y }, saved: s.saved
+    })
     s.is_wrap_pending = false
 }
 
@@ -437,7 +444,8 @@ fn Screen.leave_alternate(mut s: Screen) {
     let .Some(main) = was else { return }
     s.screen_switches += 1
     let clock = s.grid.clock + 1
-    let HiddenMainScreen { grid, cursor, saved } = move main
+    let HiddenMainScreen { keyboard, grid, cursor, saved } = move main
+    s.keyboard = move keyboard
     s.grid = move grid
     s.grid.clock = clock
     s.saved = saved
@@ -450,10 +458,10 @@ fn Screen.resize(mut s: Screen, cols: u64, height: u64) {
     let at = Point { x: s.x + if s.is_wrap_pending { 1 } else { 0 }, y: s.y }
     let was: Option<HiddenMainScreen> = std.mem.replace(mut s.main_screen, .None)
     if was is .Some(main) {
-        let HiddenMainScreen { grid, cursor, saved } = move main
+        let HiddenMainScreen { keyboard, grid, cursor, saved } = move main
         grid.clock = s.grid.clock
         let back = grid.reflow(cols, height, cursor).at
-        s.main_screen = .Some(HiddenMainScreen { grid: move grid, cursor: back, saved })
+        s.main_screen = .Some(HiddenMainScreen { keyboard, grid: move grid, cursor: back, saved })
         s.y = s.grid.resize_without_reflow(cols, height, s.y)
         s.x = std.num.min(s.x, cols - 1)
         s.is_wrap_pending = s.is_wrap_pending && cols == s.cols
