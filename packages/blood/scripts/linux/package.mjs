@@ -76,7 +76,7 @@ function stageServer() {
     execFileSync("bash", [join(root, "scripts/release/build-server-runtime.sh"), values.version, runtime], {
       cwd: root,
       stdio: "inherit",
-      env: { ...process.env, CODEVISOR_BUILD_NUMBER: values.build, CODEVISOR_SERVER_LANGUAGE: "blood", CODEVISOR_UPDATE_GUARD: "1" }
+      env: { ...process.env, BLOOD_CC: undefined, CODEVISOR_BUILD_NUMBER: values.build, CODEVISOR_SERVER_LANGUAGE: "blood", CODEVISOR_UPDATE_GUARD: "1" }
     })
   }
   const built = JSON.parse(readFileSync(join(runtime, "BUILD.json"), "utf8"))
