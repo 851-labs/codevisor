@@ -254,7 +254,7 @@ pub fn State.ask(
     }
     if s is .Editor(e) {
         if e.link_request() is .Some(url) { return .Some(.Editor(.Opening(client.links.Browser.open(url)))) }
-        let m = e.ask(space) ?? return .None
+        let m = e.ask(space, shows) ?? return .None
         return .Some(.Editor(move m))
     }
     if s is .Review(part) && part.wants_branches() {

@@ -1,0 +1,87 @@
+namespace client.editor
+
+enum Selection { Idle, Drag(ui.CaretUnit, u64, u64) }
+
+/// Use the engine's field boundaries within the current line, crossing a newline in one step.
+fn step(buffer: text.Buffer, at: u64, unit: ui.CaretUnit, right: bool) -> u64 {
+    let row = buffer.line_of(at)
+    let start = buffer.line_start(row)
+    let end = buffer.line_end(row)
+    if unit is .Line { return if right { end } else { start } }
+    if !right && at == start { return start.saturating_sub(1) }
+    if right && at == end { return std.num.min(buffer.len(), end + 1) }
+    let line = buffer.line(row)
+    start + ui.edit_step(line, 0, line.len(), at - start, right, unit)
+}
+
+priv fn unit_range(buffer: text.Buffer, at: u64, unit: ui.CaretUnit) -> (u64, u64) {
+    if unit is .Grapheme { return (at, at) }
+    let row = buffer.line_of(at)
+    let start = buffer.line_start(row)
+    if unit is .Line { return (start, std.num.min(buffer.len(), buffer.line_end(row) + 1)) }
+    let line = buffer.line(row)
+    let (lo, hi) = ui.edit_run(line, 0, line.len(), at - start)
+    (start + lo, start + hi)
+}
+
+fn State.begin_selection(mut s: State, at: u64, clicks: u32, mods: ui.Mods) {
+    let unit: ui.CaretUnit = if clicks >= 3 { .Line } else if clicks == 2 { .Word } else { .Grapheme }
+    if unit is .Grapheme {
+        s.place(at, mods)
+        if mods.opt { s.selection = .Idle; return }
+        let anchor = s.carets[0].anchor
+        s.selection = .Drag(unit, anchor, anchor)
+    } else {
+        s.history.end_step()
+        let (lo, hi) = unit_range(s.buffer, at, unit)
+        s.selection = .Drag(unit, lo, hi)
+        s.carets = [text.Caret { anchor: lo, head: hi }]
+    }
+}
+
+fn State.drag_selection(mut s: State, at: u64) {
+    let .Drag(unit, from, to) = s.selection else { return }
+    let (lo, hi) = unit_range(s.buffer, at, unit)
+    let caret = if lo < from { text.Caret { anchor: to, head: lo } } else {
+        text.Caret { anchor: from, head: std.num.max(to, hi) }
+    }
+    s.carets = [caret]
+}
+
+fn State.step_carets(mut s: State, unit: ui.CaretUnit, right: bool, extend: bool) {
+    s.history.end_step()
+    for c in mut s.carets {
+        if !extend && !c.is_empty() && unit is .Grapheme {
+            c.head = if right { c.hi() } else { c.lo() }
+        } else { c.head = step(s.buffer, c.head, unit, right) }
+        if !extend { c.anchor = c.head }
+    }
+    s.normalize()
+}
+
+/// Merge overlapping word deletions, retaining the original carets for Undo.
+fn State.erase(mut s: State, unit: ui.CaretUnit, right: bool) {
+    let edits: Vec<text.Edit> = []
+    for c in s.carets {
+        let end = if c.is_empty() { step(s.buffer, c.head, unit, right) } else { c.anchor }
+        let lo = std.num.min(c.head, end)
+        let hi = std.num.max(c.head, end)
+        if lo == hi { continue }
+        if !edits.is_empty() && edits[edits.len() - 1].hi >= lo {
+            let i = edits.len() - 1
+            edits[i].lo = std.num.min(lo, edits[i].lo)
+            edits[i].hi = std.num.max(hi, edits[i].hi)
+        } else { edits.push(text.Edit { lo, hi, with: "" }) }
+    }
+    if edits.is_empty() { return }
+    let after: Vec<text.Caret> = []
+    let removed: u64 = 0
+    for e in edits {
+        after.push(text.Caret.at(e.lo - removed))
+        removed += e.hi - e.lo
+    }
+    let tx = text.Transaction { edits, before: std.mem.take(mut s.carets), after: after.clone(), kind: .Deleting }
+    let changes = s.history.apply(mut s.buffer, move tx)
+    for line in changes { s.colors.edited(line) }
+    s.carets = move after
+}

@@ -33,9 +33,11 @@ fn State.menu(s: State, mut cmds: ui.Cmds<Msg>) {
         menu.item("Use Machine Version", .Adopt)
     } else {
         menu.item("Find…", .ShowFind)
+        if !(s.sync is .ReadOnly) { menu.item("Show Replace", .ShowReplace) }
         menu.item("Go to Line…", .Jump)
         menu.line()
-        if s.sync is .Current | .Draft | .Failed(_) | .Offline | .ReadOnly {
+        if s.sync is .Current | .Draft | .Failed(_) | .Offline | .ReadOnly
+            | .CheckDisk(.Follow) | .Checking(.Follow, _) {
             menu.item("Reload from Machine", .Reload)
         }
     }

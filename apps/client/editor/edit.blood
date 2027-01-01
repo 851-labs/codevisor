@@ -1,7 +1,7 @@
 namespace client.editor
 
 /// Keep edits ordered and disjoint, even when cursors meet after a deletion.
-priv fn State.normalize(mut s: State) {
+fn State.normalize(mut s: State) {
     s.carets.sort_by { a, b => std.Ord.cmp(a.lo(), b.lo()) }
     let result: Vec<text.Caret> = []
     for c in s.carets {
@@ -20,14 +20,6 @@ fn State.place(mut s: State, offset: u64, mods: ui.Mods) {
     else if mods.shift { s.carets = [text.Caret { anchor: s.carets[0].anchor, head: at }] }
     else { s.carets = [text.Caret.at(at)] }
 }
-priv fn next(b: text.Buffer, at: u64) -> u64 {
-    let i = at
-    while i < b.len() {
-        i += 1
-        if b.floor(i) == i { break }
-    }
-    i
-}
 fn State.move_carets(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
     s.history.end_step()
     for c in mut s.carets {
@@ -37,8 +29,6 @@ fn State.move_carets(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
         c.head = match key {
             .Home => if mods.cmd { 0 } else { start }
             .End => if mods.cmd { s.buffer.len() } else { s.buffer.line_end(line) }
-            .Left => if mods.cmd { start } else { s.buffer.floor(c.head.saturating_sub(1)) }
-            .Right => if mods.cmd { s.buffer.line_end(line) } else { next(s.buffer, c.head) }
             .Up | .Down => {
                 let to = if key is .Up { line.saturating_sub(1) } else {
                     std.num.min(line + 1, s.buffer.line_count() - 1)
@@ -57,7 +47,7 @@ fn State.replace(mut s: State, with: str, kind: text.EditKind) {
     let after: Vec<text.Caret> = []
     let removed: u64 = 0
     for c in s.carets {
-        let lo = if c.is_empty() && kind is .Deleting { s.buffer.floor(c.head.saturating_sub(1)) } else { c.lo() }
+        let lo = c.lo()
         let hi = c.hi()
         if lo == hi && value.is_empty() { continue }
         edits.push(text.Edit { lo, hi, with: value.clone() })
