@@ -6,6 +6,8 @@ impl client.calls.Question<client.voice.Event> for Question {
         match q.request.question {
             .Dial(body) => api.Request { method: .Post, path: "/v1/voice/calls", body: std.json.encode(body) }
             .HangUp(id) => api.Request.new(.Delete, "/v1/voice/calls/${api.segment(id)}")
+            .Flags => api.get_feature_flags()
+            .Enable(value) => api.put_feature_flag("voice", api.SetFeatureFlagRequest { enabled: value })
             .Settings => api.Request.new(.Get, "/v1/voice/settings")
             .Change(body) => api.Request { method: .Put, path: "/v1/voice/settings", body: std.json.encode(body) }
             .Preview(voice) => api.Request {
@@ -17,6 +19,8 @@ impl client.calls.Question<client.voice.Event> for Question {
     fn event(q: Self, _id: core.RequestId, reply: api.Reply) -> client.voice.Event {
         let answer: client.voice.Reply = match q.request.question {
             .Dial(_) => .Dialed(q.request.machine.clone(), reply.read())
+            .Flags => .Flags(reply.read())
+            .Enable(_) => .Enabled(reply.read())
             .HangUp(_) => .Ended
             .Settings | .Change(_) => .Settings(reply.read())
             .Preview(_) => .Preview(reply.read())

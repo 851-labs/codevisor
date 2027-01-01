@@ -16,6 +16,7 @@ pub bundle News = {
     client.workspaces.Bots, client.workspaces.Terminals, client.workspaces.Skills, client.workspaces.Plugins
     client.find.Search, client.links.Browser, client.chats.Chats
     client.media.Library, client.media.Exports, client.preferences.Store, client.device.Host
+    client.voice.Voice
     client.models.Models, client.chats.Bodies, client.inspections.Inspections, client.uploads.Uploads
     client.answers.Answers, client.answers.Archives
     client.harnesses.HarnessService, client.feed.posts.FeedService, client.local_time.LocalTime
@@ -36,6 +37,7 @@ pub fn Msg.has_echo(m: Msg) -> bool {
 pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     let out: Vec<Msg> = []
     s.launch.poll()
+    s.phone_news(mut out)
     if s.history.alert_link is .Directory(target, from) {
         if s.destination() != from || s.settings is .Some(_) || !s.controls_workspace()
             || !(s.known.machine(target.machine) is .Some(m) && m.reach is .Online) {
@@ -249,6 +251,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         s.draft.observe(update)
         s.sidebar.hear(update)
         s.chosen.skills.observe(update)
+        s.voice_changed(update)
         s.chosen.plugins.observe(update)
         s.bots.hear(update, s.known, now)
         if update is .Machines(machines) {

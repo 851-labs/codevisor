@@ -1,0 +1,79 @@
+namespace client.window
+
+fn State.voice_choice(mut s: State, move choice: client.voice.line.Choice) {
+    if choice is .Hear && s.chosen.voice.call.attempt() is .Some(_) { return }
+    if s.known.machines.is_empty() {
+        s.chosen.voice.options.settings = .Unavailable("This computer is offline.")
+        return
+    }
+    s.chosen.voice.options.choose(s.known.machines[0].id, move choice)
+}
+
+fn State.voice_changed(mut s: State, update: client.workspaces.MachineUpdate) {
+    let refresh = update is .Missed { .. } || update is .Event { event, .. } && event.kind is .SyncChanged
+    if refresh && s.chosen.voice.flag is .Current { s.chosen.voice.flag = .Unknown }
+    if !refresh || s.chosen.voice.options.settings is .Writing(_, _, _) | .Reading(_) { return }
+    if s.settings is .Some(page) && page.is_at(.Voice) { s.voice_choice(.Reload) }
+    else { s.chosen.voice.options.settings = .Unknown }
+}
+
+fn State.dial(mut s: State, now: u64) {
+    let bot = s.callable() ?? return
+    let online = s.known.machine(bot.machine) is .Some(m) && m.reach is .Online
+    s.chosen.voice.options.stop()
+    if !online {
+        s.chosen.voice.on(.Stop, now)
+        s.chosen.voice.call = .Failed(move bot, .Offline)
+        return
+    }
+    s.chosen.voice.on(.Start(move bot), now)
+}
+fn State.voice_update(mut s: State, move m: client.voice.line.Msg, now: u64) {
+    if m is .Event(event) {
+        if event is .Server(id, reply) { s.flag_reply(id, reply, now) }
+        if event is .Server(_, .Settings(_) | .Preview(_)) || event is .Audio(_, .Finished | .Failed(_)) {
+            s.chosen.voice.options.receive(event)
+            s.refresh_settings(now)
+        }
+    }
+    let before = s.chosen.voice.call.attempt() is .Some(_)
+    s.chosen.voice.on(move m, now)
+    if before != (s.chosen.voice.call.attempt() is .Some(_)) { s.refresh_settings(now) }
+}
+
+fn State.sync_voice_flag(mut s: State) needs { client.voice.Voice } {
+    if s.known.machines.is_empty() || !(s.known.machines[0].reach is .Online) { return }
+    let machine = s.known.machines[0].id.clone()
+    if s.chosen.preferences.save_of(.Voice) is .Saving { id, .. } {
+        if s.chosen.voice.flag is .Writing(previous) && previous == id { return }
+        s.chosen.voice.flag = .Writing(id)
+        client.voice.Voice.ask(client.voice.Request {
+            machine, id: id.number, question: .Enable(s.chosen.preferences.is_on(.Voice))
+        })
+    } else if s.chosen.voice.flag is .Unknown {
+        s.chosen.voice.flag = .Reading
+        client.voice.Voice.ask(client.voice.Request { machine, id: 0, question: .Flags })
+    }
+}
+priv fn State.flag_reply(mut s: State, id: u64, reply: client.voice.Reply, now: u64) {
+    if reply is .Flags(result) && s.chosen.voice.flag is .Reading {
+        s.chosen.voice.flag = .Current
+        if result is .Ok(response) {
+            for flag in response.flags {
+                if flag.id == "voice" { s.chosen.preferences.on(.Changed(.Voice, .On(flag.enabled))) }
+            }
+        }
+        s.refresh_settings(now)
+    }
+    if reply is .Enabled(result) && s.chosen.voice.flag is .Writing(request) && request.number == id {
+        s.chosen.voice.flag = .Current
+        match result {
+            .Ok(flag) => {
+                s.chosen.preferences.on(.Saved(request))
+                s.chosen.preferences.on(.Changed(.Voice, .On(flag.enabled)))
+            }
+            .Err(error) => s.chosen.preferences.on(.Failed(request, error.message()))
+        }
+        s.refresh_settings(now)
+    }
+}

@@ -64,7 +64,7 @@ pub fn State.on(
         // One step at a time: out of the search, up to the page that this one lies below, and then away.
         .Escape => if s.search is .Found { .. } {
             s.search = .Idle
-            s.apply_list(now)
+            s.apply_list(known, now)
         } else if s.place.parent() is .Some(parent) {
             out = s.show_link(places.Link { place: parent }, false, false, known, mut cmds)
         } else { return s.close(mut cmds) }
@@ -132,7 +132,7 @@ priv fn State.show_link(
         s.show(Visit { place: link.place.clone() }, known, mut cmds)
     }
     if !link.row.is_empty() { s.form.lead_to(link.row, takes_keys) }
-    s.apply_list(cmds.now())
+    s.apply_list(known, cmds.now())
     out
 }
 priv fn State.show(mut s: State, to: Visit, known: pages.Known, mut cmds: ui.Cmds<Msg>) {
@@ -152,7 +152,7 @@ priv fn State.find(
 ) -> Vec<Out> {
     if std.text.trim(query).is_empty() {
         s.search = .Idle
-        s.apply_list(cmds.now())
+        s.apply_list(known, cmds.now())
         return []
     }
     let matches = find(query, known)
@@ -161,7 +161,7 @@ priv fn State.find(
     }
     s.search = .Found { query: query.clone(), matches, at: 0 }
     let .Some(link) = best else {
-        s.apply_list(cmds.now())
+        s.apply_list(known, cmds.now())
         return []
     }
     s.show_link(link, false, true, known, mut cmds)

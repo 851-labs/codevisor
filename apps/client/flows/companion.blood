@@ -1,0 +1,27 @@
+namespace client
+
+fn run_companion(folder: str) needs { mac_host.Native, std.tasks.Tasks, std.sys.Clock } {
+    if std.os.target_os() != MAC_OS || !mac_host.start(folder) { return }
+    defer mac_host.stop()
+    provide { mac_host.ActiveWindows } {
+        scope {
+            let screens = fork { answer_while_stopped() }
+            defer std.tasks.Task.cancel(move screens)
+            computer.host.run(folder)
+        }
+    }
+}
+
+/// A running Computer Use bridge is reachable even when screen sharing is off.
+priv fn answer_while_stopped() needs { mac_host.Native, std.tasks.Tasks } {
+    loop {
+        match move mac_host.take(.ScreenSharing) {
+            .Some(.Request { ticket, .. }) => {
+                let why = mac_host.Reply.Failure { message: "Screen Sharing host is stopped.", code: "" }
+                let _ = mac_host.respond(ticket, move why)
+            }
+            .Some(.Disconnected(_)) => {}
+            .None => { std.tasks.sleep(std.time.millis(20)) ?? return }
+        }
+    }
+}

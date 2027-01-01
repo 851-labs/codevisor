@@ -69,6 +69,7 @@ pub fn State.open(
 }
 /// Call it after everything that changes what is known.
 pub fn State.refresh(mut s: State, known: pages.Known, now: u64) {
+    if s.place is .Voice && !known.preferences.is_on(.Voice) { s.place = .General }
     s.page = pages.page(s.place, known)
     s.update_sandbox(known.sandboxes)
     s.update_skill(known.skills)
@@ -80,7 +81,7 @@ pub fn State.refresh(mut s: State, known: pages.Known, now: u64) {
     s.title = pages.title(s.place, known)
     s.form.follow(s.page)
     s.find_again(known)
-    s.apply_list(now)
+    s.apply_list(known, now)
 }
 /// What was found can have another name now, or be gone. The one that shows stays, if it is still there.
 priv fn State.find_again(mut s: State, known: pages.Known) {
@@ -94,7 +95,7 @@ pub fn State.is_at(s: State, place: places.Place) -> bool { s.search is .Idle &&
 pub fn State.title(s: State) -> str { s.title.clone() }
 
 /// The rows of the list, and which of them shows.
-fn State.apply_list(mut s: State, now: u64) {
+fn State.apply_list(mut s: State, known: pages.Known, now: u64) {
     match s.search {
         .Idle => {
             let rows: Vec<kit.navigation.Item> = []
@@ -102,6 +103,7 @@ fn State.apply_list(mut s: State, now: u64) {
                 let heading: Option<str> = if title.is_empty() { .None } else { .Some("group $title") }
                 if heading is .Some(id) { rows.push(.heading(id, title)) }
                 for place in group {
+                    if place is .Voice && !known.preferences.is_on(.Voice) { continue }
                     let icon = client.icons.for_place(place).symbol()
                     rows.push(kit.navigation.Item {
                         parent: heading.clone(), ..kit.navigation.Item.new(place.id(), place.title(), icon)

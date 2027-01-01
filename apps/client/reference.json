@@ -57,6 +57,7 @@
   "settings-notifications": ["key cmd+,", "press Notifications", "move 600 22"],
   "settings-shortcuts": ["key cmd+,", "press Shortcuts", "move 600 22"],
   "settings-developer": ["key cmd+,", "press Developer", "move 600 22"],
+  "settings-voice": ["key cmd+,", "press Developer", "click 850 576", "press Voice", "move 600 22"],
   "settings-projects": ["key cmd+,", "press Projects", "move 600 22"],
   "settings-sandboxes": ["key cmd+,", "press Sandboxes", "move 600 22"],
   "settings-skills": ["key cmd+,", "press Skills", "move 600 22"],

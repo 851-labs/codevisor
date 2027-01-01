@@ -34,7 +34,7 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
         let x = std.num.max(lead + side + kit.SPACE_S, f.left)
         let room = std.num.max(0.0, at.x - x - kit.SPACE_S)
         v.scope("bot tools", { (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut v =>
-            s.bots.toolbar(ui.Rect.new(x, y, room, side), f.left, w - f.left, p, mut v)
+            s.bots.toolbar(ui.Rect.new(x, y, room, side), f.left, w - f.left, s.callable() is .Some(_), p, mut v)
         }
         s.draw_pane_button("new bot", .NewBot, .Add, at, p, mut v)
         return

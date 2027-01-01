@@ -1,0 +1,53 @@
+namespace client.samples
+
+struct Phone {
+    flag: api.FeatureFlagState = api.FeatureFlagState { id: "voice", title: "Voice", description: "", enabled: false }
+    events: Vec<client.voice.Event> = []
+    settings: api.VoiceSettings = api.VoiceSettings {
+        voice: "nova", has_api_key: false, voices: [
+            api.VoiceOption { id: "nova", title: "Nova", detail: "Bright" }
+            api.VoiceOption { id: "ash", title: "Ash", detail: "Clear" }
+        ]
+    }
+}
+
+pub layer Voice: client.voice.Voice {
+    let phone: std.sync.Mutex<Phone> = std.sync.Mutex.new(Phone {})
+    fn ask(request: client.voice.Request) {
+        phone.with { mut d =>
+            let reply: client.voice.Reply = match request.question {
+                .Dial(body) => .Dialed(request.machine.clone(), .Ok(api.VoiceCall {
+                    id: "demo", session_id: body.session_id.clone(), sdp: "answer"
+                }))
+                .Flags => .Flags(.Ok(api.FeatureFlagsResponse { flags: [d.flag.clone()] }))
+                .Enable(value) => { d.flag.enabled = value; .Enabled(.Ok(d.flag.clone())) }
+                .Settings => .Settings(.Ok(d.settings.clone()))
+                .Change(change) => {
+                    if change.voice is .Some(voice) { d.settings.voice = voice.clone() }
+                    if change.api_key is .Some(key) { d.settings.has_api_key = !key.is_empty() }
+                    .Settings(.Ok(d.settings.clone()))
+                }
+                .Preview(voice) => .Preview(.Ok(api.VoicePreview { voice: voice.clone(), audio: "sample" }))
+                .HangUp(_) => .Ended
+            }
+            d.events.push(.Server(request.id, move reply))
+        }
+    }
+    fn send(job: client.voice.Job) {
+        phone.with { mut d =>
+            match job.action {
+                .Start => d.events.push(.Audio(job.id, .Offer("offer")))
+                .Accept(_) => {
+                    d.events.push(.Audio(job.id, .Connected))
+                    d.events.push(.Audio(job.id, .Levels { local: 0.2, remote: 0.65 }))
+                    d.events.push(.Audio(job.id, .Caption("I’ll check the latest build.")))
+                }
+                .Play(_) => d.events.push(.Audio(job.id, .Finished))
+                .Mute(_) | .Stop => {}
+            }
+        }
+    }
+    fn take_events() -> Vec<client.voice.Event> {
+        phone.with { mut d => std.mem.replace(mut d.events, []) }
+    }
+}

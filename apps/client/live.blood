@@ -48,6 +48,10 @@ struct Workers {
     priv answers_end: std.sync.Channel<worker.WorkerEnd<calls.Job<answers.live.Question>, answers.Event>>
     agents: std.sync.Mutex<calls.Line<harnesses.live.Operation, harnesses.Event>>
     models: std.sync.Mutex<calls.Line<models.live.Question, models.Event>>
+    phone: std.sync.Mutex<calls.Line<voice.live.Question, voice.Event>>
+    priv phone_end: std.sync.Channel<worker.WorkerEnd<calls.Job<voice.live.Question>, voice.Event>>
+    sound: worker.ClientEnd<voice.Job, voice.Event>
+    priv sound_end: std.sync.Channel<worker.WorkerEnd<voice.Job, voice.Event>>
     inspections: std.sync.Mutex<calls.Line<inspections.live.Question, inspections.Event>>
     skills: std.sync.Mutex<calls.Line<library.Question, workspaces.SkillEvent>>
     video_starts: std.sync.Channel<simulators.media.Start>
@@ -110,6 +114,8 @@ fn Workers.open() -> Workers {
     let (answers, answers_end) = calls.Line.open<answers.live.Question, answers.Event>()
     let (agents, agents_end) = calls.Line.open<harnesses.live.Operation, harnesses.Event>()
     let (models, models_end) = calls.Line.open<models.live.Question, models.Event>()
+    let (phone, phone_end) = calls.Line.open<voice.live.Question, voice.Event>()
+    let (sound, sound_end) = worker.open<voice.Job, voice.Event>()
     let (inspections, inspections_end) = calls.Line.open<inspections.live.Question, inspections.Event>()
     let (skills, skills_end) = calls.Line.open<library.Question, workspaces.SkillEvent>()
     let (devices, devices_end) = calls.Line.open<simulators.live.Question, simulators.Event>()
@@ -149,6 +155,8 @@ fn Workers.open() -> Workers {
         answers: std.sync.Mutex.new(move answers), answers_end: move answers_end
         agents: std.sync.Mutex.new(move agents), agents_end: move agents_end
         models: std.sync.Mutex.new(move models), models_end: move models_end
+        phone: std.sync.Mutex.new(move phone), phone_end: move phone_end
+        sound: move sound, sound_end: move sound_end
         inspections: std.sync.Mutex.new(move inspections), inspections_end: move inspections_end
         skills: std.sync.Mutex.new(move skills), skills_end: move skills_end
         video_starts: std.sync.Channel.new<simulators.media.Start>(simulators.VIEWERS)
@@ -172,7 +180,7 @@ fn Workers.run_while(
     testing: Option<Trial>, body: () -> ()
 ) needs {
     installed.Computer, std.sys.Stdio, errors.live.Symbols
-    mac_host.Native, screen_media.channel.Native, screen_media.decode.Native
+    mac_host.Native, voice.device.Native, screen_media.channel.Native, screen_media.decode.Native
     computer.permissions.Privacy, sounds.Audio
     projects.storage.Disk, profile.Database, saving.Image, api.Transport, calls.Addresses, connection.AddressBook
     worker.Wake, std.tasks.Tasks
@@ -246,6 +254,10 @@ fn Workers.run_while(
         defer std.tasks.Task.cancel(move bodies)
         defer std.tasks.Task.cancel(move agents)
         defer std.tasks.Task.cancel(move models)
+        let phone = fork { calls.run_worker<voice.live.Question, voice.Event>(k.phone_end) }
+        defer std.tasks.Task.cancel(move phone)
+        let sound = fork { voice.live.run(k.sound_end) }
+        defer std.tasks.Task.cancel(move sound)
         defer std.tasks.Task.cancel(move inspections)
         defer std.tasks.Task.cancel(move skills)
         defer std.tasks.Task.cancel(move devices)
@@ -293,6 +305,7 @@ fn Workers.run_while(
         let _ = k.setup.with { mut l => l.flush(deadline) }
         let _ = k.agents.with { mut l => l.flush(deadline) }
         let _ = k.models.with { mut l => l.flush(deadline) }
+        let _ = k.phone.with { mut l => l.flush(deadline) }
         let _ = k.inspections.with { mut l => l.flush(deadline) }
         let _ = k.skills.with { mut l => l.flush(deadline) }
         let _ = k.devices.with { mut l => l.flush(deadline) }
@@ -311,6 +324,7 @@ fn Workers.close(move k: Workers) {
         previews, preview_end, control_line, control_end,
         audio, audio_end,
         mac, mac_end,
+        sound, sound_end, phone, phone_end,
         desktops, desktop_end,
         machines, chats, chats_end
         documents, docs_end,
@@ -351,6 +365,8 @@ fn Workers.close(move k: Workers) {
     previews.close(move preview_end)
     control_line.close(move control_end)
     mac.close(move mac_end)
+    sound.close(move sound_end)
+    calls.Line.close(std.sync.Mutex.into_inner(move phone), move phone_end)
     desktops.close(move desktop_end)
     terminals.close(move terminal_end)
     archives.close(move archives_end)
@@ -359,30 +375,4 @@ fn Workers.close(move k: Workers) {
     calls.Line.close(std.sync.Mutex.into_inner(move files), move files_end)
     machines.close(move machines_end)
     chats.close(move chats_end)
-}
-
-priv fn run_companion(folder: str) needs { mac_host.Native, std.tasks.Tasks, std.sys.Clock } {
-    if std.os.target_os() != MAC_OS || !mac_host.start(folder) { return }
-    defer mac_host.stop()
-    provide { mac_host.ActiveWindows } {
-        scope {
-            let screens = fork { answer_while_stopped() }
-            defer std.tasks.Task.cancel(move screens)
-            computer.host.run(folder)
-        }
-    }
-}
-
-/// A running Computer Use bridge is reachable even when screen sharing is off.
-priv fn answer_while_stopped() needs { mac_host.Native, std.tasks.Tasks } {
-    loop {
-        match move mac_host.take(.ScreenSharing) {
-            .Some(.Request { ticket, .. }) => {
-                let why = mac_host.Reply.Failure { message: "Screen Sharing host is stopped.", code: "" }
-                let _ = mac_host.respond(ticket, move why)
-            }
-            .Some(.Disconnected(_)) => {}
-            .None => { std.tasks.sleep(std.time.millis(20)) ?? return }
-        }
-    }
 }

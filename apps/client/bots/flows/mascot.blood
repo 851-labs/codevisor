@@ -8,7 +8,7 @@ priv fn Pose.at(a: Pose, x: f32, y: f32) -> ui.canvas.Pt {
 priv fn Pose.line(a: Pose, mut c: ui.canvas.Ctx, x: f32, y: f32, ex: f32, ey: f32, width: f32, ink: ui.Color) {
     c.line(a.at(x, y), a.at(ex, ey), ui.canvas.StrokeStyle { width: width * a.scale, ink, caps: ui.CAP_ROUND })
 }
-fn mascot<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, moving: bool) {
+pub fn mascot<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, moving: bool) {
     if moving { v.keep_moving() }
     v.canvas("mascot", ui.Size { w: side, h: side }) { mut c, t =>
         let wave = if moving { std.f32.sin(t.cycle_ms(1600) * 6.283185) } else { 0.0 }

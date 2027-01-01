@@ -2,5 +2,7 @@
 Package {
     name: "client.voice.line"
     caps: []
-    deps: [Dep { name: "api" }, Dep { name: "client.voice" }, Dep { name: "client.workspaces" }]
+    deps: [
+        Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.voice" }, Dep { name: "client.workspaces" }
+    ]
 }

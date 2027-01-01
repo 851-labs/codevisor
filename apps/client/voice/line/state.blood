@@ -15,7 +15,16 @@ pub enum Call {
 }
 pub enum Msg { Start(client.voice.Bot), Retry, ToggleMute, Stop, Event(client.voice.Event) }
 pub enum Effect { Ask(client.voice.Request), Send(client.voice.Job) }
-pub struct State { pub call: Call = .Idle, priv serial: u64 = 0, priv pending: Vec<Effect> = [] }
+pub enum VoiceFlag { Unknown, Reading, Current, Writing(core.RequestId) }
+@derive(Copy) pub enum Anchor { Resting, Moving(f32, f32, f32, f32) }
+pub struct State {
+    pub call: Call = .Idle
+    pub options: Options = Options.new()
+    pub flag: VoiceFlag = .Unknown
+    pub anchor: Anchor = .Resting
+    priv serial: u64 = 0, priv pending: Vec<Effect> = []
+}
+pub fn State.new() -> State { State {} }
 
 pub fn Call.attempt(c: Call) -> Option<view Attempt> {
     match c {

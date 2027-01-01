@@ -7,7 +7,7 @@ namespace client.icons
 pub const MARK: str = codevisor_mark.SYMBOL
 
 @derive(Copy, Eq, Show, std.Variants) pub enum Icon {
-    BotCall, BotThreads, BotActions, ConversationBack
+    BotCall, Mute, Unmute, HangUp, BotThreads, BotActions, ConversationBack
     NewChat, Search, ShowSidebar, ShowInspector, NewTab
     Laptop, IMac, MacMini, MacStudio, MacPro, Pc, Server, Sandbox
     NetworkStorage, Chip, Cloud, Globe, Home, Office, Lab, CheckoutSize
@@ -40,6 +40,7 @@ pub fn Icon.symbol(i: Icon) -> kit.Symbol {
 priv fn Icon.is_solid(i: Icon) -> bool { i is .Done | .Warning | .Stop | .Liked | .Person | .Play }
 priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
     match i {
+        .Mute => .Microphone, .Unmute => .MicrophoneOff, .HangUp => .HangUp
         .BotCall => .Call, .BotThreads => .Chats, .BotActions => .More, .ConversationBack => .Back
         .NewChat => .NewChat, .Search => .Search, .ShowSidebar => .Sidebar, .ShowInspector => .Inspector
         .NewTab => .Add
@@ -91,6 +92,7 @@ pub fn for_place(place: client.settings.places.Place) -> Icon {
         .General => .General, .Appearance => .Appearance, .Notifications => .Notifications
         .Shortcuts => .Shortcuts, .Projects | .Project(_) => .Project, .Sandboxes | .SandboxProfile(_) => .Sandbox
         .Harnesses | .Harness(_) => .Harness
+        .Voice => .Mute
         .Plugins => .Plugins, .Skills => .Skills, .Developer => .Developer
     }
 }

@@ -25,7 +25,7 @@ pub fn main() -> u8 {
         installed.Native, installed.ThisComputer
         profile.Database
         playback.Native, control.native.Native, ui.MacUnsafeHost
-        mac_host.Native, screen_media.channel.Native, screen_media.decode.Native
+        mac_host.Native, voice.device.Native, screen_media.channel.Native, screen_media.decode.Native
         std.sys.Host, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket
         dev_tools.film.Encoder, std.os.Libc
     } {
@@ -93,6 +93,7 @@ pub fn main() -> u8 {
                     computer.live.Live(workers.previews)
                     control.live.Live(workers.control_line)
                     models.live.Live(workers.models)
+                    voice.live.Live(workers.phone, workers.sound)
                     answers.live.Live(workers.answers)
                     answers.live.Archives(workers.archives)
                     uploads.live.Live(workers.uploads, folders.cache.clone())

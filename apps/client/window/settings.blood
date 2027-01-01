@@ -3,6 +3,7 @@ namespace client.window
 
 /// Everything the settings are about. The window owns it, because other parts of it read it too.
 struct Chosen {
+    voice: client.voice.line.State = client.voice.line.State.new()
     project_disk: ProjectDisk = .Saved(0)
     projects: client.settings.pages.Projects = client.settings.pages.Projects.new()
     sandboxes: client.settings.pages.Sandboxes = client.settings.pages.Sandboxes.new()
@@ -22,6 +23,7 @@ fn Chosen.new() -> Chosen {
 }
 priv fn State.known_to_settings(s: State) -> client.settings.pages.Known from { s } {
     client.settings.pages.Known {
+        voice: s.chosen.voice.options, calling: s.chosen.voice.call.attempt() is .Some(_)
         projects: s.chosen.projects, sandboxes: s.chosen.sandboxes, plugins: s.chosen.plugins
         preferences: s.chosen.preferences, device: s.chosen.device, keymap: s.commands.keymap, commands: s.chosen.groups
         machines: s.known.machines, harnesses: s.chosen.harnesses, skills: s.chosen.skills
@@ -50,6 +52,7 @@ fn State.on_settings(mut s: State, move m: client.settings.Msg, mut cmds: ui.Cmd
     for one in move out {
         match move one {
             .Close => s.settings = .None
+            .Page(.Voice(action)) => s.voice_choice(move action)
             .Page(.Choose(setting, value)) => s.choose(setting, move value)
             .Page(.Retry(setting)) => {
                 s.chosen.preferences.retry(setting)
@@ -128,7 +131,7 @@ priv fn State.apply_preference(mut s: State, setting: client.preferences.Setting
         // Asked for when it matters, or by a part that isn't here yet.
         .AskBeforeQuitting | .AskBeforeClosing | .MenuBarMode | .KeepArchived | .ShareAnalytics | .ShareCrashReports
         | .Notifications | .Banners | .Sounds | .FinishedSound | .QuestionSound | .UpdateChannel | .ConnectedAgents
-        | .DeveloperMode | .IosDistribution | .SentryEvents | .Voice => {}
+        | .DeveloperMode | .IosDistribution | .SentryEvents | .Voice | .CallAnchor => {}
     }
 }
 priv const APPLIED_HERE: [client.preferences.Setting; 13] = [
@@ -208,7 +211,7 @@ fn State.learned(mut s: State) -> Vec<Msg> needs {
     client.preferences.Store, client.device.Host, client.workspaces.Skills, client.workspaces.Plugins
     client.harnesses.HarnessService
 } {
-    let out = [Msg.Learned(.Preference(move u)) for u in move s.chosen.preferences.take_updates()]
+    let out = [Msg.Learned(.Preference(move u)) for u in move s.chosen.preferences.local_updates(.Some(.Voice))]
     for u in move s.chosen.device.take_updates() { out.push(.Learned(.Device(move u))) }
     for u in move s.chosen.harnesses.take_updates() { out.push(.Learned(.Harness(move u))) }
     let show = s.settings is .Some(page) && page.place() is .Plugins

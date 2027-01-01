@@ -1,0 +1,53 @@
+namespace client.settings.pages
+
+fn voice(k: Known) -> client.settings.rows.Page<Msg> {
+    let options = k.voice
+    let settings = options.settings.value()
+    if settings is .None {
+        if options.settings is .Unavailable(why) {
+            return page_of([section("OpenAI", [row("load", "Voice", .Buttons {
+                status: .Warning(why.clone()), buttons: [.new("Retry", .Voice(.Reload))]
+            })])])
+        }
+        return page_of([section("OpenAI", [row("load", "Voice", .Buttons {
+            status: .Busy("Loading…"), buttons: []
+        })])])
+    }
+    let value = settings ?? return page_of([])
+    let controls: Vec<client.settings.rows.Row<Msg>> = []
+    if value.has_api_key {
+        controls.push(row("saved", "API key", .Buttons {
+            status: .Done("Saved"), buttons: [.new("Remove", .Voice(.Remove))]
+        }))
+    }
+    let title = if value.has_api_key { "Replace key" } else { "API key" }
+    let key = row("voice-key", title, .Secret {
+        status: .Quiet, prompt: "Paste key", done: "Save", msg: .Voice(.Key("")) })
+    key.submit = .Below
+    controls.push(move key)
+    let group = section("OpenAI", move controls)
+    let billing = "Calls use OpenAI's voice model and are billed to this key by the minute. "
+    group.note = "${billing}The key is shared with your other machines."
+    let choices = [client.settings.rows.Choice.new(v.id, "${v.title} (${v.detail})") for v in value.voices]
+    let picker = row("voice-choice", "Voice", .Choice {
+        options: move choices, selected: value.voice.clone(), msg: .Voice(.Select("")), more: []
+    })
+    picker.detail = "How a bot sounds on a call. Press play to hear it. A change applies from the next call."
+    let button: client.settings.rows.Button<Msg> = if options.preview is .Loading(_) | .Playing(_) {
+        .with_icon("Stop", .Stop, .Voice(.Stop))
+    } else { .with_icon("Hear this voice", .Play, .Voice(.Hear)) }
+    button.is_enabled = value.has_api_key && !k.calling
+    picker.accessory = .Some(move button)
+    let calls = section("Calls", [move picker])
+    if options.preview is .Failed(why) { calls.note = why.clone() }
+    if options.preview is .Loading(_) { calls.note = "Loading preview…" }
+    if k.calling { calls.note = "End the call to hear a preview." }
+    if options.settings is .Writing(_, _, _) {
+        for r in mut group.rows { r.state = .Saving }
+        calls.rows[0].state = .Saving
+    }
+    if options.settings is .Refused(_, why) {
+        group.rows.push(row("problem", "Couldn’t save", .Buttons { status: .Warning(why.clone()), buttons: [] }))
+    }
+    page_of([move group, move calls])
+}

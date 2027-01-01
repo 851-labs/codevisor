@@ -97,6 +97,10 @@ priv fn State.add_row_stops<M>(
             .Secret { .. } => {
                 out.push(Stop { id: kit.field_id(end.child("field")), line, takes: .Line(r.id.clone()) })
                 let beside = at.child("all").child("row").child("line").child("trailing").child("end").child("done")
+                if r.submit is .Below {
+                    line += 1
+                    beside = at.child("all").child("submit").child("line").child("trailing").child("done")
+                }
                 if s.has_secret(r.id) { out.push(Stop { id: kit.hit_id(beside), line }) }
             }
             .LongField { .. } => out.push(Stop {
@@ -107,6 +111,10 @@ priv fn State.add_row_stops<M>(
                 out.push(Stop { id, line, takes: if s.shortcuts.is_recording() { .AllKeys("") } else { .Press } })
             }
         }
+    }
+    if !r.is_off() && r.accessory is .Some(b) && b.is_enabled {
+        let extra = at.child("all").child("row").child("line").child("trailing").child("end").child("accessory")
+        out.push(Stop { id: kit.hit_id(extra), line })
     }
     if r.state is .Failed { again: .Some(_), .. } {
         line += 1

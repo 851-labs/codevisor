@@ -59,3 +59,7 @@ An explicit confirmation per workspace gives people a chance to push changes bef
 The inspector keeps task output inline so the chat stays visible. Copy Link has its own tab stop so keyboard users can copy a destination without opening a context menu. Machine calls the elapsed wait **Response** because it includes scheduling and server work. Harness keeps a successful card visible alongside a failed one so people can read the available measurements while retrying.
 
 Files uses the same first row and 23-point spacing as Swift. Search and upload stay at the bottom so they don’t push files down. The colored icons use the app’s own drawings across platforms. Git colors and letters identify changes even when a folder is closed or someone can’t distinguish the colors.
+
+The voice pill starts above the composer so it leaves the input free. Its saved position is relative to the window so resizing keeps the controls in reach. Captions sit beside the call, above the pill when there is room.
+
+Voice settings keeps a secure replacement field available with a saved key. People can replace a key in one save without first removing the working one.

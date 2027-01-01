@@ -27,3 +27,11 @@ Related Swift tests include [VoiceCallCenter](../../../packages/swift/CodevisorC
 - `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Voice.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Voice.swift)
 
 [All areas](README.md)
+
+## Blood implementation and differences from Swift
+
+The call stays with its bot session and host when the window changes pages. Opening Voice settings or playing a preview never starts capture. The audio worker sleeps until a job arrives. A call uses the same native channel and Opus build as screen sharing. The voice worker opens VoiceProcessingIO on macOS, a communications stream on Windows, or PipeWire’s echo canceller through the Pulse protocol on Linux. A missing echo filter fails the call before it sends microphone audio.
+
+The pill stays in the client window. It starts above the composer so it leaves the message field free. Dragging stores its relative center and bottom in the local preference row `voice.callPill.anchor`. The position is clamped on resize. Swift uses an independent panel with an absolute screen position in user defaults, so the two positions are independent. A caption appears above the pill when space permits. The peer’s close reason decides whether to show a failure. A normal close can also mean another device took over. The existing API does not identify that device.
+
+Run `./b test apps/client/voice apps/client/window/tests/voice_tests.blood` for the state changes and the sample window. On Linux, `dbus-run-session -- bash apps/client/voice/device/linux/test.sh` creates a private PipeWire server with a null sink, checks preview output, duplex input and output, and cancels setup at eight points. It refuses to run if other audio outputs appear. This check cannot establish echo quality on physical speakers.

@@ -8,11 +8,13 @@ namespace client.voice
 pub enum Question {
     Dial(api.StartVoiceCallRequest), HangUp(str)
     Settings, Change(api.UpdateVoiceSettingsRequest), Preview(str)
+    Flags, Enable(bool)
 }
 pub struct Request { pub machine: client.workspaces.MachineId, pub id: u64, pub question: Question }
 pub enum Reply {
     Dialed(client.workspaces.MachineId, Result<api.VoiceCall, api.Failure>)
     Ended
+    Flags(Result<api.FeatureFlagsResponse, api.Failure>), Enabled(Result<api.FeatureFlagState, api.Failure>)
     Settings(Result<api.VoiceSettings, api.Failure>)
     Preview(Result<api.VoicePreview, api.Failure>)
 }

@@ -211,6 +211,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             // What was chosen in a drawer shows under it.
             if s.panes.placement(.Sidebar) is .Drawer { s.panes.close_drawer() }
         }
+        .MoveCall(e, rect, size) => s.move_call(e, rect, size)
+        .Voice(m) => s.voice_update(move m, cmds.now())
+        .Bots(.Call) => s.dial(cmds.now())
         .Bots(m) => {
             let old = s.destination()
             let enter = m is .List(.Press(_)) | .List(.Key(.Enter)) | .List(.Key(.Space))
