@@ -1,0 +1,9 @@
+namespace client.window
+
+pub fn State.restore_drafts(mut s: State, move all: Vec<client.drafts.Draft>) {
+    s.history.unsent = client.composer.DraftBook.new(move all)
+}
+pub fn State.record_drafts(mut s: State, closing: bool = false) needs { client.drafts.Drafts } {
+    if closing { s.history.unsent.finish() }
+    s.history.unsent.flush()
+}

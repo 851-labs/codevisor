@@ -19,6 +19,7 @@ struct Windows {
     next_viewer: u64 = 0
 }
 pub enum Msg {
+    SaveDrafts(u64)
     Recorded(client.projects.Receipt), RetryProjectSave
     Launch(client.launch.Msg)
     Disk(client.welcome.DiskMsg)

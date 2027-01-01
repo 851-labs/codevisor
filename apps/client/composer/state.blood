@@ -4,6 +4,7 @@ namespace client.composer
 enum Preview { Small, Large }
 
 pub struct State {
+    priv sync: DraftSync = .First
     priv search: Search = .Closed
     priv restored: Option<SavedSelection> = .None
     priv purpose: Purpose = .Message
@@ -57,6 +58,9 @@ pub fn State.text(s: State) -> str { s.quotes.wire(s.editor.text) }
 pub fn State.composing(s: State) -> bool { s.editor.composing() }
 
 pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    if m is .Edit(_) | .AddQuote(_) | .Goal(_) | .Suggest(_) | .File(_) | .Uploaded(_) | .Model(_) {
+        s.sync = .Changed
+    }
     match move m {
         .CheckSession(id) => s.session = .Checking(id)
         .Located(place) => {
@@ -140,6 +144,7 @@ priv fn State.submit(mut s: State, availability: Availability) -> Option<Out> {
 }
 /// The host has taken ownership of the prompt. Never clear on a later network acknowledgement.
 pub fn State.accepted(mut s: State) {
+    s.sync = .Changed
     s.search = .Closed
     s.suggestions = .Closed
     s.recall = .Writing; s.editor.reset(""); s.files.clear(); s.quotes = Quotes {}

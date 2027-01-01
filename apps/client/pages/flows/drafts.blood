@@ -1,0 +1,14 @@
+namespace client.pages
+
+/// Mounted editors keep their selection and undo stack when the workspace changes.
+pub fn State.chat_drafts(mut s: State, mut book: client.composer.DraftBook) {
+    for tab in mut s.tabs {
+        for leaf in mut tab.leaves {
+            if !(leaf.content is .Chat(chat) && chat.needs_draft()) { continue }
+            let old = std.mem.replace(mut leaf.content, .Placeholder(.Empty))
+            let .Chat(part) = move old else { continue }
+            part.chat_draft(s.machine.text, mut book)
+            leaf.content = .Chat(move part)
+        }
+    }
+}

@@ -3,6 +3,7 @@ Package {
     name: "client.pages"
     caps: []
     deps: [
+        Dep { name: "client.composer", allow_ffi: true }
         Dep { name: "client.media" }
         Dep { name: "client.conversation", allow_ffi: true }
         Dep { name: "client.simulator", allow_ffi: true }, Dep { name: "client.simulators" }

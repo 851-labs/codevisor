@@ -17,6 +17,7 @@ pub fn State.needs_history(s: State) -> bool {
     !s.editing_goal() && s.files.is_empty() && s.recall is .Writing && s.editor.text.is_empty() && !s.composing()
 }
 pub fn State.recall(mut s: State, older: bool, move fresh: Vec<str>) {
+    s.sync = .Changed
     if s.editing_goal() || !s.files.is_empty() || s.composing() || s.editor.anchor != s.editor.head { return }
     if s.needs_history() && older && !fresh.is_empty() {
         let index = fresh.len()
