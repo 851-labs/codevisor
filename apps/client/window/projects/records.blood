@@ -19,6 +19,7 @@ pub fn State.record_projects(mut s: State) needs { client.projects.ProjectStore 
     let .Changed(serial) = s.chosen.project_disk else { return }
     let record = client.projects.Checkpoint {
         target: s.last_target(), recent: .Some(s.draft.history()), copies: s.project_copies()
+        favorites: .Some(s.draft.favorites())
     }
     client.projects.ProjectStore.put(serial, move record)
     s.chosen.project_disk = .Writing(serial)
@@ -53,6 +54,7 @@ fn State.project_sources(s: State) -> Vec<client.projects.Candidate> {
 }
 
 fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<Msg>) -> Option<client.new_chat.Out> {
+    if m is .Machine(.List(.Favorite(_))) | .Project(.List(.Favorite(_))) { s.chosen.project_disk.changed() }
     let picker = m is .Machine(_) | .Project(_) | .Location(_) | .Folder
     let previous: Option<client.projects.LastTarget> = if picker { s.last_target() } else { .None }
     let worktree = s.draft.using_worktree()

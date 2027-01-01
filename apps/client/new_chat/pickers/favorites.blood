@@ -1,0 +1,109 @@
+namespace client.new_chat
+
+pub fn State.favorites(s: State) -> client.projects.Favorites { s.stars.clone() }
+pub fn State.restore_favorites(mut s: State, move stars: client.projects.Favorites) { s.stars = move stars }
+
+enum Picker { Machine(u64), Project }
+
+/// Host and server IDs are stable even when two rows have the same title.
+priv fn State.favorite_id(s: State, picker: Picker, id: str, profile: bool) -> str {
+    let host = if s.machine is .Some(m) { m.text.clone() } else { "" }
+    match picker {
+        .Machine(_) => if profile { "profile-${host.len()}-$host$id" } else { "machine-$id" }
+        .Project => if id == ":scratch" || id.starts_with(":copy-") { id.clone() }
+            else { ":copy-${host.len()}-$host$id" }
+    }
+}
+
+fn State.order_favorites(s: State, picker: Picker, mut menu: kit.ComboMenu) {
+    let favorites = if picker is .Project { s.stars.projects } else { s.stars.machines }
+    let ordered: Vec<kit.ComboOption> = []
+    let all = std.mem.replace(mut menu.options, [])
+    for i in 0..all.len() {
+        let profile = picker is .Machine(count) && i >= count
+        let key = s.favorite_id(picker, all[i].id, profile)
+        all[i].favorite = if favorites.contains(key) { .Pinned(key) } else { .Available(key) }
+    }
+    for key in favorites {
+        for option in all {
+            if option.favorite is .Pinned(id) && id == key {
+                ordered.push(kit.ComboOption { section: "Favorites", ..option.clone() })
+                break
+            }
+        }
+    }
+    for option in move all {
+        if option.favorite is .Available(_) { ordered.push(move option) }
+    }
+    menu.options = move ordered
+}
+
+fn State.favorite_action(
+    mut s: State, picker: Picker, m: kit.ComboMsg, menu: kit.ComboMenu, mut c: ui.Cmds<Msg>
+) -> bool {
+    let .List(action) = m else { return false }
+    let .Favorite(key) | .FavoriteMenu(key) = action else { return false }
+    if !(s.progress is .Editing) { return true }
+    for option in menu.options {
+        let .Pinned(id) | .Available(id) = option.favorite else { continue }
+        if id != key { continue }
+        if action is .FavoriteMenu(_) {
+            let item = ui.Menu.new<Msg>()
+            let change = kit.ComboMsg.List(.Favorite(key.clone()))
+            let label = if option.favorite is .Pinned(_) { "Remove from Favorites" } else { "Add to Favorites" }
+            item.item(label, if picker is .Project { .Project(move change) } else { .Machine(move change) })
+            c.context_menu(move item)
+        } else if picker is .Project { toggle_favorite(mut s.stars.projects, key) }
+        else { toggle_favorite(mut s.stars.machines, key) }
+        break
+    }
+    true
+}
+
+priv fn toggle_favorite(mut ids: Vec<str>, key: str) {
+    if ids.contains(key) { ids.retain { id => id != key } } else { ids.push(key.clone()) }
+}
+
+test "favorite machines and profiles keep their order and never steal a selection" {
+    let s = State.new()
+    let machine = client.workspaces.MachineId { text: "local" }
+    s.machine = .Some(machine)
+    let menu = kit.ComboMenu { selected: "this", options: [
+        kit.ComboOption { id: "this", title: "Computer" }
+        kit.ComboOption { id: "other", title: "Server" }
+        kit.ComboOption { id: "test", title: "Orchard", section: "Sandboxes" }
+    ] }
+    let trial = menu.clone()
+    s.order_favorites(.Machine(2), mut trial)
+    for i in [2u64, 1u64] {
+        let .Available(key) = trial.options[i].favorite else { return assert false }
+        toggle_favorite(mut s.stars.machines, key)
+    }
+    let next = State.new()
+    next.machine = s.machine.clone()
+    next.restore_favorites(s.favorites())
+    next.order_favorites(.Machine(2), mut menu)
+    assert menu.selected == "this" && menu.options[0].title == "Orchard" && menu.options[1].title == "Server"
+    assert menu.options[2].favorite is .Available(_)
+}
+
+test "No project and a server project can be pinned separately, even across a rename" {
+    let s = State.new()
+    s.machine = .Some(client.workspaces.MachineId { text: "first" })
+    let one = api.Project { id: "p", name: "One", origin: .Codevisor, locations: [], created_at: "" }
+    s.catalog = .Ready([one.clone()])
+    s.choose("")
+    let menu = s.project_menu(true, [])
+    let .Available(key) = menu.options[1].favorite else { return assert false }
+    toggle_favorite(mut s.stars.projects, key)
+    toggle_favorite(mut s.stars.projects, ":scratch")
+    s.catalog = .Ready([api.Project { name: "Renamed", ..one }])
+    let now = s.project_menu(true, [])
+    assert now.options[0].title == "Renamed" && now.options[1].id == now.selected
+    assert now.options[2].favorite is .Unsupported
+    s.machine = .Some(client.workspaces.MachineId { text: "other" })
+    let other = s.project_menu(true, [])
+    assert other.options[0].title == "No project" && other.options[1].favorite is .Available(_)
+    toggle_favorite(mut s.stars.projects, ":scratch")
+    assert s.project_menu(true, []).options[0].favorite is .Available(_)
+}

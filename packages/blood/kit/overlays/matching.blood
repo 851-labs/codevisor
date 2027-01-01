@@ -1,9 +1,13 @@
 /// Which entries a search finds, and in what order.
 namespace kit
 
+/// The owner supplies a stable identity, even when filtering or grouping changes row order.
+@derive(Eq) pub enum Favorite { Unsupported, Available(str), Pinned(str) }
+
 /// A value of a searchable menu. Ids are unique within a list. `keywords` are searched but never shown.
 @derive(Eq)
 pub struct ComboOption {
+    pub favorite: Favorite = .Unsupported
     pub id: str
     pub title: str
     pub symbol: Symbol = .None

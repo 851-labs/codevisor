@@ -58,6 +58,7 @@ pub struct State {
     priv catalog: Catalog = .Initial
     priv target: Target = .Default
     priv choices: Vec<Choice> = []
+    priv stars: client.projects.Favorites = client.projects.Favorites {}
     priv recent: Vec<client.projects.LastTarget> = []
     priv setup: client.sandbox_setup.State = client.sandbox_setup.State.new()
     priv lines: kit.list.State
