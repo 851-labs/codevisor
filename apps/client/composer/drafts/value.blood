@@ -3,17 +3,20 @@ namespace client.composer
 
 @derive(std.Json) @std.Json(rename_all: "camelCase") pub struct SavedDraft {
     pub text: str
-    pub editing_goal: Option<str> = .None
+    pub editing_goal: Option<SavedGoal> = .None
     pub files: Vec<SavedFile> = []
     pub selection: Option<SavedSelection> = .None
+    pub project: Option<SavedProject> = .None
 }
+@derive(std.Json) pub struct SavedGoal { pub previous: Option<str> }
+@derive(std.Json) pub struct SavedProject { pub machine: str, pub id: str }
 @derive(std.Json) pub struct SavedSelection {
     pub machine: str
     pub choice: client.models.Selection
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") pub struct SavedFile {
     pub name: str
-    pub path: str
+    pub path: Option<str>
     pub image: Option<Dimensions> = .None
     pub uploaded: Option<UploadedFile> = .None
 }
@@ -23,8 +26,12 @@ namespace client.composer
 pub fn State.snapshot(s: State) -> SavedDraft {
     let files: Vec<SavedFile> = []
     for f in s.files {
+        if f.stage is .Unreadable(_) {
+            files.push(SavedFile { name: f.name.clone(), path: .None })
+            continue
+        }
         if !f.source.starts_with("file:") { continue }
-        let saved = SavedFile { name: f.name.clone(), path: f.source[5..].clone() }
+        let saved = SavedFile { name: f.name.clone(), path: .Some(f.source[5..].clone()) }
         if f.image is .Some(size) { saved.image = .Some(Dimensions { width: size.w, height: size.h }) }
         if f.stage is .Ready(at, remote) {
             saved.uploaded = .Some(UploadedFile { machine: at.text.clone(), file: remote.clone() })
@@ -32,13 +39,11 @@ pub fn State.snapshot(s: State) -> SavedDraft {
         files.push(move saved)
     }
     let selection = s.remembered_selection()
-    let saved = SavedDraft { text: "", files: move files, selection: move selection }
-    match s.purpose {
-        .Message => saved.text = s.text()
-        .Goal(message, quotes, _) => {
-            saved.text = quotes.wire(message.text)
-            saved.editing_goal = .Some(s.text())
-        }
+    let saved = SavedDraft { text: s.text(), files: move files, selection: move selection }
+    saved.editing_goal = match s.purpose {
+        .Message => .None
+        .Armed => .Some(SavedGoal { previous: .None })
+        .Goal(message, quotes, _) => .Some(SavedGoal { previous: .Some(quotes.wire(message.text)) })
     }
     move saved
 }
@@ -46,11 +51,19 @@ pub fn State.snapshot(s: State) -> SavedDraft {
 /// Construct a fresh editor before it mounts. A running editor is never reset by storage.
 pub fn State.from_draft(move draft: SavedDraft) -> State {
     let s = State.new()
-    let message = s.quotes.parse(draft.text)
+    let text = if draft.editing_goal is .Some(goal) && goal.previous is .Some(old) { old } else { draft.text }
+    let message = s.quotes.parse(text)
     s.editor.reset(message)
     s.quotes.refresh(s.editor.text)
     for saved in move draft.files {
         s.serial += 1
+        let .Some(path) = move saved.path else {
+            s.files.push(File {
+                id: s.serial, name: move saved.name, source: "", image: .None
+                stage: .Unreadable("Remove this attachment and choose the file again.")
+            })
+            continue
+        }
         let image: Option<ui.Size> = .None
         if saved.image is .Some(d) { image = .Some(ui.Size { w: d.width, h: d.height }) }
         let stage: Upload = match move saved.uploaded {
@@ -58,12 +71,14 @@ pub fn State.from_draft(move draft: SavedDraft) -> State {
             .Some(upload) => .Ready(client.workspaces.MachineId { text: move upload.machine }, move upload.file)
         }
         s.files.push(File {
-            id: s.serial, name: move saved.name, source: "file:${saved.path}", image, stage: move stage
+            id: s.serial, name: move saved.name, source: "file:$path", image, stage: move stage
         })
     }
-    if draft.editing_goal is .Some(objective) {
-        s.edit_goal()
-        s.editor.reset(objective)
+    if draft.editing_goal is .Some(goal) {
+        if goal.previous is .Some(_) {
+            s.edit_goal()
+            s.editor.reset(draft.text)
+        } else { s.purpose = .Armed }
     }
     s.restored = move draft.selection
     move s

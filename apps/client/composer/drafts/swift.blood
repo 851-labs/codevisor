@@ -1,0 +1,131 @@
+/// Read the Swift archives once at launch. Match by owner before handing a draft to a new editor.
+namespace client.composer
+
+@derive(std.Json) struct Machines { machines: Map<str, std.json.Value> }
+@derive(std.Json) struct Panes { panes: Map<str, std.json.Value> }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct SwiftFile {
+    id: str, name: str, kind: str, staged_path: Option<str> = .None
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct SwiftEntry {
+    project_id: Option<str> = .None
+    project_server_id: Option<str> = .None
+    composer_text: Option<str> = .None
+    prompt: Option<str> = .None
+    attachments: Vec<SwiftFile>
+    selected_harness_id: Option<str> = .None
+    config_by_harness: Map<str, Map<str, str>> = Map.new()
+    mode_id: Option<str> = .None
+    is_goal_composer_armed: bool
+    is_goal_editing: bool
+    composer_text_before_goal_edit: Option<str> = .None
+}
+pub struct SwiftDrafts {
+    priv root: str
+    priv machines: Map<str, SwiftEntry> = Map.new()
+    priv panes: Map<str, SwiftEntry> = Map.new()
+    priv chats: Map<str, SwiftEntry> = Map.new()
+}
+
+pub fn SwiftDrafts.read(folder: str, machines: str, panes: str, chats: str) -> SwiftDrafts {
+    let drafts = SwiftDrafts { root: "$folder/ComposerAttachments" }
+    if (try std.json.decode<Machines>(machines)) is .Ok(values) {
+        drafts.machines = entries(values.machines, false)
+    }
+    if (try std.json.decode<Panes>(panes)) is .Ok(values) {
+        drafts.panes = entries(values.panes, true)
+    }
+    if (try std.json.decode<Map<str, std.json.Value>>(chats)) is .Ok(values) {
+        drafts.chats = entries(values, false)
+    }
+    move drafts
+}
+
+priv fn entries(values: Map<str, std.json.Value>, pane: bool) -> Map<str, SwiftEntry> {
+    let out = Map.new<str, SwiftEntry>()
+    for (key, raw) in values.entries() {
+        if key.is_empty() || (pane && !uuid(key)) { continue }
+        if (try std.json.decode<SwiftEntry>(std.json.encode(raw))) is .Ok(value) {
+            let id = if pane { std.text.lower(key) } else { key.clone() }
+            let _ = out.insert(move id, value)
+        }
+    }
+    move out
+}
+
+priv fn uuid(id: str) -> bool {
+    let bytes = std.bytes.of_str(id)
+    if bytes.len() != 36 { return false }
+    for i in 0..36 {
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if bytes[i] != '-' { return false }
+        } else if !std.text.is_ascii_hexdigit(bytes[i]) { return false }
+    }
+    true
+}
+
+priv fn SwiftFile.path(file: SwiftFile, root: str) -> Option<str> {
+    let path = file.staged_path ?? return .None
+    let parts = std.text.split(path, "/")
+    if parts.len() != 2 || !uuid(parts[0]) || std.text.lower(parts[0]) != std.text.lower(file.id) { return .None }
+    let leaf = parts[1]
+    if leaf.is_empty() || leaf == "." || leaf == ".." || leaf.contains("\\") { return .None }
+    for byte in std.bytes.of_str(leaf) { if byte == 0 { return .None } }
+    .Some("$root/$path")
+}
+
+priv fn SwiftEntry.saved(e: SwiftEntry, root: str, text: str) -> SavedDraft {
+    let draft = SavedDraft { text: text.clone() }
+    if e.is_goal_editing || e.is_goal_composer_armed {
+        draft.editing_goal = .Some(SavedGoal { previous: e.composer_text_before_goal_edit.clone() })
+    }
+    for file in e.attachments {
+        let saved = SavedFile { name: file.name.clone(), path: file.path(root) }
+        if file.kind == "image" { saved.image = .Some(Dimensions { width: 0.0, height: 0.0 }) }
+        draft.files.push(move saved)
+    }
+    move draft
+}
+
+pub fn SwiftDrafts.chat(d: SwiftDrafts, machine: str, id: str) -> Option<SavedDraft> {
+    if !uuid(id) { return .None }
+    let key = "$machine/${std.text.lower(id)}"
+    let entry = d.chats.get(key) ?? return .None
+    .Some(entry.saved(d.root, entry.prompt ?? return .None))
+}
+
+pub fn SwiftDrafts.pane(d: SwiftDrafts, machine: str, id: str) -> Option<SavedDraft> {
+    let entry = d.panes.get(std.text.lower(id)) ?? return .None
+    entry.workspace(d.root, machine)
+}
+
+/// As in ComposerDraftStore, prefer the exact machine slot, then the first redirected slot by name.
+pub fn SwiftDrafts.machine(d: SwiftDrafts, machine: str) -> Option<SavedDraft> {
+    let slot: Option<str> = .None
+    for (key, entry) in d.machines.entries() {
+        if (entry.project_server_id ?? key) != machine { continue }
+        if key == machine { return entry.workspace(d.root, machine) }
+        if slot is .Some(best) && key >= best { continue }
+        slot = .Some(key.clone())
+    }
+    let key = slot ?? return .None
+    let entry = d.machines.get(key) ?? return .None
+    entry.workspace(d.root, machine)
+}
+
+priv fn SwiftEntry.workspace(e: SwiftEntry, root: str, machine: str) -> Option<SavedDraft> {
+    let project = e.project_id ?? return .None
+    if !uuid(project) || (e.project_server_id ?? machine) != machine { return .None }
+    let saved = e.saved(root, e.composer_text ?? return .None)
+    saved.project = .Some(SavedProject { machine: machine.clone(), id: std.text.lower(project) })
+    if e.selected_harness_id is .Some(id) && !id.is_empty() {
+        let config = if (try e.config_by_harness.get(id)) is .Ok(values) { values.clone() } else { Map.new<str, str>() }
+        saved.selection = .Some(SavedSelection {
+            machine: machine.clone(), choice: client.models.Selection {
+                harness_id: id.clone(), harness_account_id: .None, config_selections: move config
+                mode_id: e.mode_id.clone()
+            }
+        })
+    }
+    .Some(move saved)
+}

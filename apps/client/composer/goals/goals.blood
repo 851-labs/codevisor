@@ -1,7 +1,8 @@
 namespace client.composer
 
 /// The draft stays mounted logically even while its place on screen holds the objective.
-enum Purpose { Message, Goal(ui.TextArea, Quotes, Recall) }
+/// Swift can also arm the text already in the field. Back then keeps that editor.
+enum Purpose { Message, Armed, Goal(ui.TextArea, Quotes, Recall) }
 enum GoalState {
     Known(Option<client.chats.Goal>)
     Confirm(client.chats.Goal)
@@ -39,7 +40,7 @@ pub fn State.observe_goal(mut s: State, goal: Option<client.chats.Goal>) {
     if s.goal is .Failed(change, _) && change.original == goal { return }
     s.goal = .Known(goal.clone())
 }
-fn State.editing_goal(s: State) -> bool { s.purpose is .Goal(_, _, _) }
+fn State.editing_goal(s: State) -> bool { s.purpose is .Armed | .Goal(_, _, _) }
 fn State.edit_goal(mut s: State) {
     if s.composing() || s.editing_goal() || s.goal is .Saving(_, _) | .Pending(_) | .Confirm(_) { return }
     let text = ""
@@ -92,6 +93,7 @@ fn State.save_goal(mut s: State, available: Availability) {
         .Pending(_) | .Saving(_, _) | .Confirm(_) => return
     }
     s.goal = .Pending(ChangeGoal { original: move original, action: .Set(text.clone()) })
+    if s.purpose is .Armed { s.editor.reset(""); s.quotes = Quotes {} }
     s.leave_goal()
 }
 fn State.goal_result(mut s: State, id: core.RequestId, result: Result<(), api.Failure>) {
