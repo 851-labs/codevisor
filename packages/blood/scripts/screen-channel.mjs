@@ -54,6 +54,7 @@ async function build(into) {
       env.CARGO_ENCODED_RUSTFLAGS = [env.CARGO_ENCODED_RUSTFLAGS, staticRuntime].filter(Boolean).join("\x1f")
     } else env.RUSTFLAGS = [env.RUSTFLAGS, staticRuntime].filter(Boolean).join(" ")
     args.push("--target", triple)
+    Object.assign(env, windowsLinkers(env.VCToolsInstallDir))
   }
   if (process.platform === "linux") {
     const pkg = await alsa(join(work, "alsa"))
@@ -64,6 +65,15 @@ async function build(into) {
   execFileSync("cargo", args, { cwd: channel, env, stdio: "inherit" })
   await copyFile(join(target, triple, profile, library), join(into, library))
   await rm(work, { recursive: true, force: true })
+}
+
+function windowsLinkers(tools) {
+  if (!tools) return {}
+  const builtHere = join(tools, "bin", `Host${process.arch}`)
+  return {
+    CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: join(builtHere, "x64", "link.exe"),
+    CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER: join(builtHere, "arm64", "link.exe")
+  }
 }
 
 async function alsa(folder) {
