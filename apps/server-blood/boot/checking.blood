@@ -3,37 +3,136 @@
 namespace server.boot
 
 priv const TABLES: str = "select name from sqlite_schema where type = 'table' and rootpage > 0 order by rootpage"
+/// The two largest tables take most of the time, so more of them wouldn't help.
+priv const CHECKERS: u64 = 4
+priv const LOOK_MS: i64 = 5
+priv const LOOKS_PER_TELLING: u64 = 40
+priv const AHEAD_BYTES: u64 = 4_194_304
+
+priv bundle CheckHost = { server.sqlite.Engine, std.sys.Stdio, std.sys.Threads, std.sys.Clock, std.sys.Fs, server.gauges.Machine }
+
+priv enum Verdict { Sound, Damaged(str), Failed(server.db.Failure) }
+
+priv struct Work { tables: Vec<str>, next: u64, done: u64, verdict: Verdict }
+
+priv enum Job { CheckTables, ReadAhead }
+
+priv linear struct Checker { job: Job, path: str, work: std.sync.Shared<std.sync.Mutex<Work>> }
 
 /// Damage that the `kept` copy has too is older than the update. Going back wouldn't help then, so this start goes on.
 /// `tell` hears how many tables are done, and of how many.
-fn check_data(mut db: server.db.Database, kept: str, tell: (u64, u64) -> ()) needs { server.sqlite.Engine, std.sys.Stdio } fails { server.db.Failure } {
-    let .Some(damage) = damage_in(mut db, tell)? else { return }
+fn check_data(path: str, kept: str, tell: (u64, u64) -> ()) needs { CheckHost } fails { server.db.Failure } {
+    let .Some(damage) = damage_in(path, tell)? else { return }
     if !is_damaged(kept, tell) { fail server.db.Failure { message: "The database is damaged: $damage", code: "SQLITE_CORRUPT" } }
     std.sys.Stdio.eprintln("The database was damaged before this update: $damage")
 }
 
-priv fn is_damaged(path: str, tell: (u64, u64) -> ()) -> bool needs { server.sqlite.Engine } {
-    let .Ok(db) = move try server.db.Database.open_to_read(path) else { return false }
-    defer server.db.Database.close(move db)
-    (try damage_in(mut db, tell)) is .Ok(.Some(_))
-}
+priv fn is_damaged(path: str, tell: (u64, u64) -> ()) -> bool needs { CheckHost } { (try damage_in(path, tell)) is .Ok(.Some(_)) }
 
-priv fn damage_in(mut db: server.db.Database, tell: (u64, u64) -> ()) -> Option<str> needs { server.sqlite.Engine } fails { server.db.Failure } {
-    match try first_damage(mut db, tell) {
+priv fn damage_in(path: str, tell: (u64, u64) -> ()) -> Option<str> needs { CheckHost } fails { server.db.Failure } {
+    match try first_damage(path, tell) {
         .Ok(found) => found,
         .Err(failure) => if is_damage_code(failure.code) { .Some(failure.message.clone()) } else { fail failure },
     }
 }
 
-priv fn first_damage(mut db: server.db.Database, tell: (u64, u64) -> ()) -> Option<str> needs { server.sqlite.Engine } fails { server.db.Failure } {
-    let tables = db.texts(TABLES, [])?
-    for index in 0..tables.len() {
-        tell(index, tables.len())
-        let name = tables[index].replace("'", "''")
-        let said = db.text("pragma quick_check('$name')", [])? ?? "ok"
-        if said != "ok" { return .Some(said) }
+priv fn first_damage(path: str, tell: (u64, u64) -> ()) -> Option<str> needs { CheckHost } fails { server.db.Failure } {
+    let tables = tables_in(path)?
+    let total = tables.len()
+    let work = std.sync.Shared.new_mutex(Work { tables, next: 0, done: 0, verdict: .Sound })
+    defer std.sync.Shared.release_mutex(move work)
+    let crew = server.processes.Crew.new()
+    for _ in 0..CHECKERS { start_checker(crew, Checker { job: .CheckTables, path: path.clone(), work: work.share() }) }
+    start_checker(crew, Checker { job: .ReadAhead, path: path.clone(), work: work.share() })
+    let looks: u64 = 0
+    while !is_checked(work) {
+        if looks % LOOKS_PER_TELLING == 0 { tell(work.with_mutex({ mut known => known.done }), total) }
+        looks += 1
+        std.sys.Clock.sleep(std.time.millis(LOOK_MS))
     }
-    .None
+    server.processes.Crew.release(move crew)
+    let verdict: Verdict = work.with_mutex({ mut known => known.verdict.clone() })
+    match verdict {
+        .Sound => .None,
+        .Damaged(damage) => .Some(damage.clone()),
+        .Failed(failure) => fail failure.clone(),
+    }
+}
+
+priv fn start_checker(crew: server.processes.Crew, move checker: Checker) needs { CheckHost } {
+    crew.keep(std.sys.Thread.spawn<Checker, ()>(move checker, std.sys.Thread.Options {}, |move checker| {
+        checker.run()
+        Checker.release(move checker)
+    }), { move refused =>
+        if refused.job is .CheckTables { refused.run() }
+        Checker.release(move refused)
+    })
+}
+
+priv fn tables_in(path: str) -> Vec<str> needs { server.sqlite.Engine } fails { server.db.Failure } {
+    let db = server.db.Database.open_to_read(path)?
+    defer server.db.Database.close(move db)
+    db.texts(TABLES, [])?
+}
+
+priv fn is_checked(work: std.sync.Shared<std.sync.Mutex<Work>>) -> bool { work.with_mutex({ mut known => !(known.verdict is .Sound) || known.done >= known.tables.len() }) }
+
+priv fn Checker.check_tables(checker: Checker) needs { CheckHost } {
+    let problem = try {
+        let db = server.db.Database.open_to_read(checker.path)?
+        defer server.db.Database.close(move db)
+        while checker.next_table() is .Some(table) {
+            let name = table.replace("'", "''")
+            let said = db.text("pragma quick_check('$name')", [])? ?? "ok"
+            checker.note(said)
+        }
+    }
+    if problem is .Err(failure) { checker.work.with_mutex({ mut known => if known.verdict is .Sound { known.verdict = .Failed(failure.clone()) } }) }
+}
+
+priv fn Checker.next_table(checker: Checker) -> Option<str> {
+    checker.work.with_mutex({ mut known =>
+        if known.next >= known.tables.len() || !(known.verdict is .Sound) { return Option<str>.None }
+        known.next += 1
+        Option<str>.Some(known.tables[known.next - 1].clone())
+    })
+}
+
+priv fn Checker.note(checker: Checker, said: str) {
+    checker.work.with_mutex({ mut known =>
+        known.done += 1
+        if said != "ok" { known.verdict = .Damaged(said.clone()) }
+    })
+}
+
+priv fn Checker.run(checker: Checker) needs { CheckHost } {
+    match checker.job {
+        .CheckTables => checker.check_tables(),
+        .ReadAhead => checker.read_ahead(),
+    }
+}
+
+/// The check reads in small pieces from all over the file, which took 97 seconds for 9 GB on a cold disk. Read from front to
+/// back beside it, the file is in memory before most of it is needed, and that takes 11. A file that memory can't hold
+/// would push out what the check is about to read.
+priv fn Checker.read_ahead(checker: Checker) needs { CheckHost } {
+    let .Ok(known) = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(checker.path)) else { return }
+    if known.len > server.gauges.Machine.memory() / 4 * 3 { return }
+    let .Ok(fd) = move try std.sys.Fs.open(checker.path, .Read) else { return }
+    defer std.sys.Fs.close_quiet(move fd)
+    let bytes = std.bytes.Bytes.with_capacity(AHEAD_BYTES)
+    let at: u64 = 0
+    while !is_checked(checker.work) {
+        bytes.clear()
+        let .Ok(count) = try std.sys.Fs.read_at(fd, at, AHEAD_BYTES, mut bytes) else { return }
+        if count == 0 { return }
+        at += count
+    }
+}
+
+priv fn Checker.release(move checker: Checker) {
+    let Checker { job, path, work } = move checker
+    std.sync.Shared.release_mutex(move work)
 }
 
 fn is_damage_code(code: str) -> bool { code == "SQLITE_CORRUPT" || code == "SQLITE_NOTADB" }
