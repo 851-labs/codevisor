@@ -6,11 +6,9 @@ Owned by client-errors. The switch is **Settings → General → Send crash and 
 
 - [ ] (S) Explain in General that the two privacy choices apply to every computer on my account. (waits for client-settings and client-foundation)
 - [ ] (L) Keep my choice on all my machines. An older copy of my settings must never switch reporting back on. (waits for client-settings and client-foundation)
-- [ ] (M) When I see the same error repeatedly, send it once. Keep ordinary notices, cancelled actions, refusals and connection drops out of reports. What a person is told goes through `State.tell` in the window.
 - [ ] (L) When I allow reports, tell Codevisor about unexpected errors while I work, without sending my chats, names, paths, addresses or credentials. (waits for the release owner for production delivery)
 - [ ] (M) Include the update channel, system version and graphics hardware I was using. Keep test builds out of customer reports. (waits for the release owner and client-look)
 - [ ] (M) Tell support whether my saved data was damaged or its folder was unavailable. (waits for client-settings to verify consent when the store cannot open)
-- [ ] (S) Report when a terminal cannot open. (waits for client-files)
 - [ ] (L) If the app crashes on my Mac, send a readable trace the next time I start it, including crashes in native code. (waits for client-mac)
 - [ ] (M) On Linux ARM64, show where the installed app crashed or stopped responding. (waits for Linux ARM64 testing)
 - [ ] (L) On Windows, show where the app crashed without needing a copy of my computer’s memory. (waits for Windows testing)
@@ -34,6 +32,14 @@ Swift’s `PrivacySettingsSync.swift` gives an inherited on choice the oldest ti
 Freeze the six Swift feature choices with the last actions. The pending file holds a number from 0 to 63. Bits from low to high stand for Connected Agents, Developer Mode, Feed, iOS Distribution, the Sentry plugin and Voice. Older records default to zero. A higher bit invalidates the report. Build the sorted `feature_flags` and individual `flag_` tags from this list alone, never from a saved or synced key. The recording uses this window’s choices. Account-wide updates still depend on settings sync.
 
 On Linux, a scratch profile enabled Developer Mode and Feed and included an unknown key. The recording held 6. Turning both choices off before restart still produced exactly those two names on the crash. The unknown key stayed local.
+
+## Repeated errors and terminal opens
+
+Each fixed failure category gets one attempt per reporting session. A repeat cannot replace another failure waiting to be sent. The window keeps one trace per category in memory and releases it after handing it to the worker. Turning off sharing drops the queue. Never compare messages to decide whether two failures are alike.
+
+Only a failed request to create or replace a terminal can produce `TerminalOpenFailed`. A missing working folder, an unreadable reply or a server error qualifies. A 4xx refusal, disconnect, interrupted request, resumed session or a shell that already started and then exited does not. Only the pane still waiting for that request accepts the answer. The report never includes the path, session, server message or terminal text.
+
+On Linux a scratch workspace without a checkout produced one report after opening a terminal and trying again twice. With sharing disabled the same sequence produced no request or pending file. A separate shell that started and exited produced no report.
 
 ## Failed writes
 
