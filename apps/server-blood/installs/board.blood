@@ -3,7 +3,7 @@ namespace server.installs
 pub linear struct Board {
     operations: std.sync.Shared<std.sync.Mutex<std.Map<str, Lifecycle>>>,
     pub updates: server.app.Notes,
-    pub setting_up: server.app.Names,
+    setup: std.sync.Shared<std.sync.Mutex<Setup>>,
     pub processes: server.app.Notes,
     pub checks: server.app.Notes,
     gates: std.sync.Shared<std.sync.Mutex<std.Map<str, ChatGate>>>,
@@ -14,7 +14,7 @@ pub fn Board.new() -> Board {
     Board {
         operations: std.sync.Shared.new_mutex(std.Map.new<str, Lifecycle>()),
         updates: server.app.Notes.new(),
-        setting_up: server.app.Names.new(),
+        setup: std.sync.Shared.new_mutex(Setup.Idle),
         processes: server.app.Notes.new(),
         checks: server.app.Notes.new(),
         gates: std.sync.Shared.new_mutex(std.Map.new<str, ChatGate>()),
@@ -26,7 +26,7 @@ pub fn Board.share(board: Board) -> Board {
     Board {
         operations: board.operations.share(),
         updates: board.updates.share(),
-        setting_up: board.setting_up.share(),
+        setup: board.setup.share(),
         processes: board.processes.share(),
         checks: board.checks.share(),
         gates: board.gates.share(),
@@ -35,10 +35,10 @@ pub fn Board.share(board: Board) -> Board {
 }
 
 pub fn Board.release(move board: Board) {
-    let Board { operations, updates, setting_up, processes, checks, gates, memory } = move board
+    let Board { operations, updates, setup, processes, checks, gates, memory } = move board
     std.sync.Shared.release_mutex(move operations)
     server.app.Notes.release(move updates)
-    server.app.Names.release(move setting_up)
+    std.sync.Shared.release_mutex(move setup)
     server.app.Notes.release(move processes)
     server.app.Notes.release(move checks)
     std.sync.Shared.release_mutex(move gates)
@@ -66,5 +66,5 @@ pub fn Board.is_installing(board: Board, harness: str) -> bool { board.current(h
 
 pub fn Board.is_gated(board: Board, harness: str) -> bool {
     let state = board.current(harness)
-    state.removing() || state.installing() || board.setting_up.has(harness)
+    state.removing() || state.installing() || board.is_setting_up(harness)
 }
