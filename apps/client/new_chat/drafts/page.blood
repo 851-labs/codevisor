@@ -1,0 +1,115 @@
+namespace client.new_chat
+
+struct StartingChat {
+    intent: client.projects.FirstMessage
+    editor: client.composer.State
+    branch: Option<str> = .None
+}
+
+
+fn State.follow_up_draft(mut s: State, mut book: client.composer.DraftBook) {
+    let .Some(page) = move std.mem.replace(mut s.first, .None) else { return }
+    if page.intent.body.id is .Some(chat) {
+        page.editor.chat_draft(page.intent.target.machine, chat, mut book)
+    }
+    s.first = .Some(move page)
+}
+
+fn State.on_follow_up(mut s: State, move m: client.composer.Msg, mut c: ui.Cmds<Msg>) -> Option<Out> {
+    let .Some(page) = move std.mem.replace(mut s.first, .None) else { return .None }
+    if m is .Mounted { field } { c.focus(field) }
+    let out = c.scope({ (move m: client.composer.Msg) -> Msg => .FollowUp(move m) }) { mut cmds =>
+        page.editor.on(move m, .Blocked(.Connecting), mut cmds)
+    }
+    s.first = .Some(move page)
+    if move out is .Some(.Preview(g)) { return .Some(.Preview(move g)) }
+    .None
+}
+
+fn State.starting(s: State, page: StartingChat, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let w = s.landing.page.reading_width(size.w)
+    let layout = client.composer.Layout.new(page.editor, w, p, mut v)
+    let height = layout.height()
+    let room = std.num.max(40.0, size.h - height - kit.SPACE_L)
+    let details = page.intent.checkout.is_some() && s.disclosure is .Open
+    let actions: f32 = if s.progress is .Failed(_, _, _) { 100.0 } else { 0.0 }
+    let limit = std.num.max(40.0, room - actions - if details { 108.0 } else { 36.0 })
+    v.col("starting chat", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { bottom: kit.SPACE_L } }) { mut v =>
+        v.scope("prompt", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
+            let row = s.landing.single_row_height(mut v, w, p.metrics)
+            let h = std.num.min(limit, row + 30.0)
+            v.stack("message", ui.Box { w: .Fill, h: .Fixed(h) }) { mut v =>
+                s.landing.draw(p, mut v, size.w, h)
+            }
+        }
+        v.col("setup", ui.Box { w: .Fixed(w), h: .Hug, gap: kit.SPACE_S }) { mut v =>
+            if page.intent.checkout.is_some() { s.checkout_details(page, p, mut v) }
+            else if s.progress is .Next(_, _) | .Waiting(_, _, _) | .Joining(_, _) | .SentToMachine(_, _) {
+                note(mut v, "Starting chat…", p)
+            }
+            if s.progress is .Failed(_, step, why) {
+                v.text("notice", why, v.style(ui.Style { font: p.font(.Body), color: .Some(p.red) }))
+                v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: kit.SPACE_S }) { mut v =>
+                    kit.button(mut v, "retry", "Try Again", kit.Button { role: .Primary }, p, .Retry)
+                    if step is .Worktree(_, _) {
+                        kit.button(mut v, "folder", "Use Project Folder", kit.Button {}, p, .Folder)
+                    }
+                    kit.button(mut v, "edit", page.edit_title(), kit.Button {}, p, .Edit)
+                }
+            } else if s.progress is .Disconnected(_, _, _) {
+                note(mut v, "Connection lost. Waiting for the machine to reconnect…", p)
+                kit.button(mut v, "edit", page.edit_title(), kit.Button {}, p, .Edit)
+            }
+        }
+        v.spacer("space", .Fill, .Fill)
+        v.stack("editor", ui.Box { w: .Fixed(w), h: .Fixed(height) }) { mut v =>
+            v.scope("follow up", { (move m: client.composer.Msg) -> Msg => .FollowUp(move m) }) { mut v =>
+                page.editor.draw(layout, height, .Blocked(.Connecting), p, mut v)
+                page.editor.draw_tips(p, mut v)
+            }
+        }
+    }
+}
+
+priv fn State.checkout_details(s: State, page: StartingChat, p: kit.Palette, mut v: ui.View<Msg>) {
+    let elapsed = if s.timing is .Running(_, start, _) && v.now_ns >= start {
+        (v.now_ns - start) / 1000000000
+    } else { 0u64 }
+    let failed = s.progress is .Failed(_, _, _)
+    let text = if failed { "Could not set up worktree" } else { "Setting up worktree…  ${elapsed}s" }
+    let open = s.disclosure is .Open
+    let button = kit.Button {
+        role: .Ghost, symbol: if open { .ChevronDown } else { .ChevronRight }, symbol_after: true
+        accessibility_label: if open { "Hide Setup Log" } else { "Show Setup Log" }
+    }
+    let look = p
+    if failed { look.secondary = p.orange }
+    kit.button(mut v, "checkout", text, button, look, .CheckoutDetails)
+    if !open { return }
+    let style = v.style(ui.Style { bg: .Some(p.ink(0.04)), radius: p.clamped_radius(8.0) })
+    v.col("log", ui.Box { w: .Fill, h: .Hug, style, pad: ui.Insets { left: 10.0, top: 6.0, bottom: 6.0 } }) { mut v =>
+        v.text("title", "Logs", v.style(ui.Style { font: p.font(.CaptionStrong), color: .Some(p.secondary) }))
+        let project = if s.project() is .Some(one) { " for ${one.name}" } else { "" }
+        let status = if failed { "Checkout failed" }
+            else if page.branch is .Some(branch) { "Checking out $branch" }
+            else { "Waiting for Git to finish checkout" }
+        v.text("details", "Preparing worktree$project\n$status", v.style(ui.Style { font: p.font(.Body) }))
+    }
+}
+
+priv fn StartingChat.edit_title(page: StartingChat) -> str {
+    if page.editor.text().is_empty() { "Edit Message" } else { "Edit Both Messages" }
+}
+
+/// Leaving checkout abandons the provisional chat ID. Put both messages back in the editable draft.
+fn State.return_to_editor(mut s: State) {
+    let .Some(page) = s.first else { return }
+    let next = page.editor.snapshot()
+    if next.text.is_empty() && next.files.is_empty() { return }
+    let draft = s.composer.snapshot()
+    if !draft.text.is_empty() && !next.text.is_empty() { draft.text.push("\n\n") }
+    draft.text.push(next.text)
+    draft.files.append_move(move next.files)
+    s.composer = client.composer.State.from_draft(move draft)
+    s.composer.project_changed()
+}

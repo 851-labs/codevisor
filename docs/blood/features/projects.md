@@ -87,12 +87,15 @@ The first message on a host waits for a durable local write before the client as
 
 The recovery test also holds a real Git checkout open, kills the client without shutdown and checks that the original message reappears. After releasing Git, it checks for an answer, one checkout and one session with the saved IDs. Group by Project includes empty projects and merges copies by repository. A first chat on a second scratch server kept the draft and produced its first visible answer in 2.10 s in light and 2.22 s in dark using a test agent.
 
+The checkout page uses the first line as its title and keeps the conversation’s reading width and bottom editor. Type the next message during checkout. It belongs to the provisional chat ID, separate from the prompt being delivered. Return stays disabled until the chat opens. Expand the elapsed time for setup details. The project and branch come from the selected project and checkout events. Raw Git output can contain private remote URLs, so this panel reports the setup phase and a correction instead.
+
+After a failed checkout the client waits for a decision, even after restart. Unlike the Swift failure picture, the page offers Try Again, Use Project Folder and Edit Message beside the error so recovery doesn’t require starting over. Leaving a failed checkout with a follow-up returns both messages to the editor for review. It never submits the combined text automatically.
+
 ## Left
 
 - [ ] (S) Match the folder and branch icons in the three menus to Swift. waits for client-look
 - [ ] (S) Compare the disconnected and removed states in both appearances. waits for Pictures of the Swift app to compare with
 - [ ] (S) Open Manage Machines from the machine picker. waits for client-settings
-- [ ] (M) Keep the chat title and composer visible and show elapsed time and setup details while my worktree starts.
 - [ ] (L) Start a side chat in the selected pane and keep the draft there if sending fails. waits for client-layout
 - [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
 - [ ] (M) Add a folder on this Mac with the system folder chooser. waits for client-mac

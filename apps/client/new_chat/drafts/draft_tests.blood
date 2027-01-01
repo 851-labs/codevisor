@@ -93,3 +93,57 @@ test "reopening a pending first message uses the frozen project, checkout, model
         assert next.checkout.is_none() && next.attachments == saved.attachments
     }
 }
+
+test "the next message belongs to the new chat throughout setup and promotion" {
+    let saved = client.projects.FirstMessage {
+        target: client.projects.LastTarget { machine: "laptop", project: .Some("fruit") }
+        body: api.CreateSessionRequest {
+            project_id: "fruit", harness_id: "sample", id: .Some("chat"), workspace_id: .Some("space")
+            title: .Some("First line")
+        }
+        mode: .None, checkout: .Some("tree"), text: "First line", attachments: []
+    }
+    let book = client.composer.DraftBook.new([])
+    let s = State.new()
+    let known = client.samples.snapshot()
+    s.restore_first(saved.clone())
+    s.workspace_draft(known, mut book)
+    let c = ui.Cmds.new<Msg>()
+    let next = client.composer.Msg.Edit(ui.AreaMsg { act: .Insert { text: "Second line" } })
+    let _ = s.on(.FollowUp(move next), known, [], mut c)
+    s.workspace_draft(known, mut book)
+    assert s.pending_title() == "First line"
+    assert s.composer.text() == "First line"
+    assert s.first_message() is .Some(frozen) && frozen.text == "First line"
+    let restored = State.new()
+    restored.restore_first(move saved)
+    restored.workspace_draft(known, mut book)
+    assert restored.first is .Some(page) && page.editor.text() == "Second line"
+    let _ = restored.on(.Sent(client.workspaces.WorkspaceId { text: "space" },
+        client.workspaces.ChatId { text: "chat" }), known, [], mut c)
+    restored.workspace_draft(known, mut book)
+    let open = client.composer.State.new()
+    open.chat_draft("laptop", "chat", mut book)
+    assert open.text() == "Second line" && restored.composer.text().is_empty()
+}
+
+test "reopening a failed checkout waits for a decision and editing recovers both drafts" {
+    let s = State.new()
+    s.restore_first(client.projects.FirstMessage {
+        target: client.projects.LastTarget { machine: "laptop", project: .Some("fruit") }
+        body: api.CreateSessionRequest {
+            project_id: "fruit", harness_id: "sample", id: .Some("chat"), workspace_id: .Some("space")
+        }
+        mode: .None, checkout: .Some("tree"), text: "First", attachments: []
+        checkout_error: .Some("Choose a different branch.")
+    })
+    let c = ui.Cmds.new<Msg>()
+    let known = client.samples.snapshot()
+    assert s.delivery() == .Refused
+    provide { client.samples.Everything } { assert s.ask(known, true) is .None }
+    let next = client.composer.Msg.Edit(ui.AreaMsg { act: .Insert { text: "Second" } })
+    let _ = s.on(.FollowUp(move next), known, [], mut c)
+    let _ = s.on(.Folder, known, [], mut c)
+    assert s.composer.text() == "First\n\nSecond"
+    assert s.delivery() == .Idle && !s.using_worktree()
+}

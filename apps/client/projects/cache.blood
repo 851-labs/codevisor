@@ -41,6 +41,7 @@ pub struct DefaultChange {
     pub body: api.CreateSessionRequest
     pub mode: Option<str>
     pub checkout: Option<str>
+    pub checkout_error: Option<str> = .None
     pub text: str
     pub attachments: Vec<client.chats.Attachment>
 }

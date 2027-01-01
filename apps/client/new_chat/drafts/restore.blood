@@ -48,5 +48,6 @@ pub fn State.workspace_draft(mut s: State, known: client.workspaces.Snapshot, mu
             else { return }
         s.begin(book.machine_place(machine), machine, book)
     }
+    if s.first.is_some() { s.follow_up_draft(mut book) }
     s.persist(mut book)
 }

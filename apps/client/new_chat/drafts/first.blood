@@ -19,12 +19,18 @@ fn State.plan(s: State, prompt: Prompt, host: client.workspaces.Machine) -> Opti
 }
 
 pub fn State.first_message(s: State) -> Option<client.projects.FirstMessage> {
-    if s.progress is .Failed(_, _, _) { return .None }
-    s.first.clone()
+    let saved = s.first?.intent.clone()
+    if s.progress is .Failed(_, .Worktree(_, _), why) { saved.checkout_error = .Some(why.clone()) }
+    else if s.progress is .Failed(_, _, _) { return .None }
+    .Some(move saved)
 }
 fn State.resume_first(mut s: State, move saved: client.projects.FirstMessage) {
     let .Some(chat) = saved.body.id else { return }
     let .Some(space) = saved.body.workspace_id else { return }
+    s.landing.page.top = 28.0
+    s.landing.page.side_margins = 48.0
+    s.landing.page.column_width = 832.0
+    s.landing.bottom_margin = 0.0
     let project = saved.body.project_id
     let step: Step = if saved.checkout is .Some(id) { .Worktree(project.clone(), id.clone()) }
         else if project.is_empty() { .Scratch }
@@ -33,8 +39,17 @@ fn State.resume_first(mut s: State, move saved: client.projects.FirstMessage) {
             chat: client.workspaces.ChatId { text: chat.clone() }
             body: saved.body.clone(), mode: saved.mode.clone()
         }) }
-    s.progress = .Next(Prompt { text: saved.text.clone(), attachments: saved.attachments.clone() }, move step)
-    s.first = .Some(move saved)
+    let prompt = Prompt { text: saved.text.clone(), attachments: saved.attachments.clone() }
+    if move saved.checkout_error is .Some(why) {
+        s.progress = .Failed(move prompt, move step, move why)
+        s.disclosure = .Open
+    } else { s.progress = .Next(move prompt, move step) }
+    saved.checkout_error = .None
+    if move std.mem.replace(mut s.first, .None) is .Some(next) {
+        next.intent = move saved
+        s.first = .Some(move next)
+    }
+    else { s.first = .Some(StartingChat { intent: move saved, editor: s.composer.follow_up() }) }
 }
 
 pub fn State.restore_first(mut s: State, move saved: client.projects.FirstMessage) {
@@ -63,7 +78,11 @@ pub fn State.restore_first(mut s: State, move saved: client.projects.FirstMessag
     s.refresh(0)
 }
 
-pub fn State.has_first(s: State) -> bool { s.first.is_some() && !(s.progress is .Failed(_, _, _)) }
+@derive(Eq) pub enum Delivery { Idle, Sending, Refused }
+pub fn State.delivery(s: State) -> Delivery {
+    if s.first.is_none() { .Idle } else if s.progress is .Failed(_, _, _) { .Refused } else { .Sending }
+}
+pub fn State.has_first(s: State) -> bool { s.first.is_some() }
 pub fn State.confirm_first(mut s: State, chat: client.workspaces.ChatId) -> bool {
     if s.progress is .SentToMachine(_, session) && session.chat == chat && s.first.is_some() {
         s.first = .None

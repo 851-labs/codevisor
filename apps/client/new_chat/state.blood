@@ -69,7 +69,7 @@ pub struct State {
     priv disclosure: Disclosure = .Closed
     priv profiles: Profiles = .Initial
     priv place: Place = .Host
-    priv first: Option<client.projects.FirstMessage> = .None
+    priv first: Option<StartingChat> = .None
     priv progress: Progress = .Editing
     priv machines: kit.ComboBox = kit.ComboBox.new()
     priv projects: kit.ComboBox = kit.ComboBox.new()
@@ -94,6 +94,7 @@ pub enum Msg {
     Compose(client.composer.Msg)
     Machine(kit.ComboMsg), Project(kit.ComboMsg), Location(kit.ComboMsg)
     Loading(client.workspaces.MachineId, core.RequestId), Event(client.projects.Event)
+    FollowUp(client.composer.Msg), CheckoutDetails
     Plan(client.projects.FirstMessage)
     Asked(Step, core.RequestId), Sent(client.workspaces.WorkspaceId, client.workspaces.ChatId)
     SentToMachine, CheckTree(str), Resume(core.RequestId), Folder, Retry, Edit, Reload, Failed(str)
@@ -192,7 +193,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool, sto
         }
         .Checkout(text, project, tree) => {
             if s.first is .Some(saved) {
-                let next = saved.clone()
+                let next = saved.intent.clone()
                 next.body.project_id = project.clone()
                 next.body.worktree_name = tree.clone()
                 next.checkout = .None

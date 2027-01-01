@@ -54,7 +54,12 @@ pub fn State.observe(mut s: State, update: client.workspaces.MachineUpdate) {
             if machine != host { return }
             if event.kind is .WorktreeSetup {
                 let info = event.payload.read<api.WorktreeSetupUpdate>() ?? return
-                info.worktree_id == id && info.project_id == project && info.state is .Completed | .Failed
+                if info.worktree_id != id || info.project_id != project { return }
+                if !info.branch.is_empty() && move std.mem.replace(mut s.first, .None) is .Some(page) {
+                    page.branch = .Some(info.branch.clone())
+                    s.first = .Some(move page)
+                }
+                info.state is .Completed | .Failed
             } else { event.kind is .WorktreeCreated && event.subject_id == id }
         }
         .Machines(_) | .Workspaces { .. } | .Sessions { .. } | .BotSessions { .. } => false
