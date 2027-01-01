@@ -17,9 +17,9 @@ Package {
         }
         linux: Link { c_sources: ["linux/export.c"], c_flags: ["-std=c23"], libs: ["m"] }
         windows: Link {
-            c_sources: ["windows/export.c"]
+            c_sources: ["windows/export.c", "windows/pdf.c"]
             c_flags: ["-std=c23"]
-            libs: ["gdiplus"]
+            libs: ["gdiplus", "runtimeobject", "shcore", "shlwapi"]
         }
     }
 }
