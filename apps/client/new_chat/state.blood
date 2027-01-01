@@ -63,7 +63,8 @@ pub struct State {
     priv stars: client.projects.Favorites = client.projects.Favorites {}
     priv recent: Vec<client.projects.LastTarget> = []
     priv setup: client.sandbox_setup.State = client.sandbox_setup.State.new()
-    priv lines: kit.list.State
+    priv lines: kit.terminal.LogState = kit.terminal.LogState.new()
+    priv timing: SetupClock = .Stopped
     priv disclosure: Disclosure = .Closed
     priv profiles: Profiles = .Initial
     priv place: Place = .Host
@@ -72,7 +73,7 @@ pub struct State {
     priv projects: kit.ComboBox = kit.ComboBox.new()
     priv locations: kit.ComboBox = kit.ComboBox.new()
 }
-pub fn State.new() -> State { State { lines: kit.list.State.new("Sandbox setup log") } }
+pub fn State.new() -> State { State {} }
 pub enum Out {
     AddProject, ManageProjects(Option<str>), ManageSandboxes
     Open(client.workspaces.WorkspaceId, client.workspaces.ChatId, Option<client.models.Selection>)
@@ -80,9 +81,11 @@ pub enum Out {
 }
 pub enum Msg {
     Transcript(transcript.Msg), Typed(transcript.TypedPosition)
-    Profiles(core.RequestId), ReloadProfiles, Checked(core.RequestId, Vec<(str, client.sandboxes.Startup)>)
+    Profiles(core.RequestId), ReloadProfiles, ManageSizes, Checked(core.RequestId, Vec<(str, client.sandboxes.Startup)>)
     ConnectionLimit(client.workspaces.WorkspaceId, client.workspaces.ChatId), Reconnect
-    Backups, SandboxChanged, SandboxAction(Action), Logs, LogList(kit.list.Msg), Connected(client.sandboxes.Workspace)
+    Backups, SandboxChanged, SandboxAction(Action), Logs, LogList(kit.terminal.LogMsg)
+    Connected(client.sandboxes.Workspace)
+    Monitoring(core.RequestId, str), SetupLimit(core.RequestId, str), SetupTick(core.RequestId)
     Setup
     Saving(u64, core.RequestId)
     Compose(client.composer.Msg)

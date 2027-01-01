@@ -120,3 +120,10 @@ priv fn State.hear(mut s: State, move e: client.sandboxes.Event) -> Option<Out> 
     }
     .None
 }
+
+/// Only the outstanding connection can expire. A status check owns a new request.
+pub fn State.expire(mut s: State, request: core.RequestId, box: str) {
+    if s.run is .Starting(id, .Connect) && id == request {
+        s.run = .Interrupted(box.clone(), .Timeout, .Open)
+    }
+}

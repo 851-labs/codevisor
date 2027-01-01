@@ -52,6 +52,10 @@ test "a double retry after clone failure or uncertain delivery reuses the alloca
             let s = State.new()
             let _ = s.on(.Send(target(profile), agent("Hello")))
             let _ = drain_sandbox(mut s)
+            if profile == "timeout" {
+                let .Starting(request, .Connect) = s.run else { assert false; return }
+                s.expire(request, "orchard-1")
+            }
             assert s.run is .Interrupted(_, _, _)
             let _ = s.on(.Retry)
             let _ = s.on(.Retry)

@@ -225,7 +225,41 @@
   "new-machine-menu": ["press Machine"],
   "new-branch-menu": ["key cmd+,", "press Projects", "press emojis", "key space"],
   "new-project": ["press Project", "press Add Project…", "press Add project on Mac Studio"],
-  "new-sandbox-full": ["press Project", "press ledger", "press Machine", "press GPU · At capacity"],
+  "new-sandbox-failed": [
+    "press Project",
+    "press ledger",
+    "press Machine",
+    "press Linux · Private repository",
+    "press Message",
+    "type Cache prompt prefixes between runs."
+  ],
+  "new-sandbox-progress": [
+    "press Project",
+    "press ledger",
+    "press Machine",
+    "type timeout",
+    "press Linux · Setup timeout",
+    "press Message",
+    "type Cache prompt prefixes between runs.",
+    "key enter"
+  ],
+  "new-sandbox-log": [
+    "press Project",
+    "press ledger",
+    "press Machine",
+    "type timeout",
+    "press Linux · Setup timeout",
+    "press Message",
+    "type Cache prompt prefixes between runs.",
+    "key enter",
+    "press Show Setup Log"
+  ],
+  "new-sandbox-full": [
+    "press Project",
+    "press ledger",
+    "press Machine",
+    "press GPU · At capacity, Full"
+  ],
   "new-sandbox-linux": ["press Project", "press ledger", "press Machine", "press Linux"],
   "pane-two": [
     "press Add skin tones to the picker, unread",
