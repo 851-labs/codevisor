@@ -167,6 +167,8 @@ fn draw_generation(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, state: Im
     let top = (h - side - 12.0 - 20.0) / 2.0
     kit.place_at(mut v, "generation", r.x, r.y) { mut v =>
         v.stack("panel", ui.Box { w: .Fixed(w), h: .Fixed(h), style }) { mut v =>
+            let at = ui.Rect.new((w - width) / 2.0, top + side + 12.0, width + 1.0, 20.0)
+            let _ = v.paint_text(words, ui.PaintText { at, font, color: ink })
             let x = (w - side) / 2.0
             if state is .Generating {
                 kit.place_at(mut v, "wheel", x, top) { mut v => kit.spinner(mut v, "spin", r.row.text, side, g.p) }
@@ -174,8 +176,6 @@ fn draw_generation(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, state: Im
                 let symbol: kit.Symbol = if state is .Failed { .ExclamationmarkTriangle } else { .Photo }
                 kit.Glyph { symbol, color: ink }.draw(mut v, "mark", x, top)
             }
-            let at = ui.Rect.new((w - width) / 2.0, top + side + 12.0, width + 1.0, 20.0)
-            let _ = v.paint_text(words, ui.PaintText { at, font, color: ink, pin_y: .Center })
         }
     }
 }
