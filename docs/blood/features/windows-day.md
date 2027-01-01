@@ -16,6 +16,8 @@ The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Disp
 - [x] A focused chat added no banner. Minimizing the app during a turn produced one completion in Windows notification history. Opening the unread chat cleared that entry and left the test alert alone.
 - [x] In an empty client profile, import generated 350 ms WAV, MP3, M4A, CAF and AIFF tones through the file picker. Each Play button responded. All five saved CAFs contained non-silent 44.1 kHz audio and appeared again after restarting. A six-second WAV showed the five-second limit and added no file.
 - [x] Alt+F4 closed the trial client twice. The native host test exercises confirmation buttons and the checkbox.
+- [x] Reopen the installed client from Start with the same scratch data. The OpenCode chat, sample.txt and PowerShell tabs returned. Change Windows display scaling from 100% to 125% with the chat open. The sidebar and composer fit, Ctrl+K focused Search commands and Escape returned focus to Message. Restore 100%.
+- [x] Send another follow-up to the free model, switch to New Chat and minimize. The sidebar marked the conversation unread and Windows recorded one completion for that chat. Closing the client stopped its server. The trial uninstaller removed the application.
 
 ## Left
 
@@ -26,6 +28,6 @@ The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Disp
 - [ ] Compare Notifications again after the settings changes. In both themes the Windows sample shows an extra permission warning, different section names and a different sidebar order. The custom list starts below the fold.
 - [ ] Click a completion banner and check its destination. The VM exposes notification history but its notification center was inaccessible to the desktop driver. Listen to the previews and test alert on hardware with an audio device.
 - [ ] Work in several windows and check focus, close and reopen.
-- [ ] Check the installed app at 150% and move it across displays of different scales.
+- [ ] Check 150% on a larger display and move the window between screens of different scales. The single 1280 × 800 display offered only 100% and 125% in Windows Settings.
 - [ ] On hardware, resume from sleep and continue the chat. On the VM, `powercfg /a` reports no standby state and no hibernation.
 - [ ] Check the fresh install on bare Windows 11 x64 and Arm64 with hardware graphics.
