@@ -36,6 +36,7 @@ pub enum Msg {
     Checkpoint, Queued(Option<core.RequestId>)
     ConfirmRemoval, Restore, Poll(u32)
     Started(core.RequestId), Slow(core.RequestId), Event(client.workspaces.DocumentEvent)
+    Offer(client.workspaces.FileAction)
     OpenFile, NewTab, TogglePreview, Rendered(kit.markdown.Msg), Opening(core.RequestId), Browser(client.links.Answer)
     Inspect, Retry, Save, Keep, Adopt, Reload, Actions
     Press(u64, u32, ui.Mods), Drag(u64), Release, Step(ui.CaretUnit, bool, bool), Erase(ui.CaretUnit, bool)
@@ -141,7 +142,7 @@ priv fn State.written(
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     if s.sync is .Opening | .Reading(_) | .OpenOffline(_) | .Unavailable(_) {
-        if m is .Started(_) | .Slow(_) | .Event(_) | .Retry {} else { return }
+        if m is .Started(_) | .Slow(_) | .Event(_) | .Retry | .Actions {} else { return }
     }
     if s.sync is .Inspecting(_, _) {
         if m is .Inspect | .Keep | .Adopt | .Rendered(_) | .Actions | .Browser(_) | .Opening(_) {} else { return }
@@ -166,7 +167,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             return
         }
-        .OpenFile | .NewTab => {}
+        .Offer(_) | .OpenFile | .NewTab => {}
         .TogglePreview => if s.panel is .Preview(_) {
             s.panel = .Closed
             cmds.focus(s.source)

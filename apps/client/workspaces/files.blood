@@ -32,3 +32,5 @@ pub fn renamed_path(path: str, old: str, next: str) -> str {
     if path.starts_with("$old/") { return "$next${path[old.len()..]}" }
     path.clone()
 }
+
+@derive(Copy, Eq, Show) pub enum FileAction { Download, SaveAs, Copy, Preview }

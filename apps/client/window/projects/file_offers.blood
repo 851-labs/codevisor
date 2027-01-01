@@ -1,0 +1,114 @@
+namespace client.window
+
+/// Capture the source at the click. Focus and the current workspace can change while the panel is open.
+enum FileOffer {
+    Idle, Choosing(client.media.Source)
+    Request(client.media.Source, client.media.Destination)
+    Fetching(core.RequestId, client.media.Destination)
+    Submit(client.media.Export), Writing(core.RequestId, client.media.Destination)
+}
+pub enum FileMsg { Picked, Copy(client.media.Event), Finished(client.media.Saved) }
+
+priv fn file_source(w: client.workspaces.Workspace, path: str) -> Option<client.media.Source> {
+    let root = (w.root ?? return .None).replace("\\", "/")
+    if root.is_empty() { return .None }
+    let prefix = if root.ends_with("/") { root.clone() } else { "$root/" }
+    let clean = path.replace("\\", "/")
+    let child = clean.strip_prefix(prefix) ?? clean.clone()
+    let parts = child.split("/")
+    for part in parts { if part.is_empty() || part == "." || part == ".." || part.contains(":") { return .None } }
+    let name = parts[parts.len() - 1]
+    let origin = client.media.Origin.Workspace { machine: w.machine.text.clone(), path: "$prefix$child" }
+    .Some(client.media.Source { origin, name: name.clone(), kind: client.media.kind(name, "") })
+}
+
+fn State.offer_file(
+    mut s: State, i: u64, path: str, action: client.workspaces.FileAction, mut cmds: ui.Cmds<Msg>
+    host: client.preview.Host = .Main
+) {
+    let w = s.known.workspace(s.pages[i].id()) ?? return
+    let .Some(item) = move file_source(w, path) else {
+        cmds.alert(ui.Alert.new<Msg>("File unavailable", "Choose a file inside this workspace."))
+        return
+    }
+    if action is .Preview { s.on_preview(.Open([item], 0, ui.Id.none()), mut cmds, host); return }
+    if !(s.commands.offer is .Idle) {
+        cmds.alert(ui.Alert.new<Msg>("Preparing a file", "Wait for the current copy to finish."))
+        return
+    }
+    let name = item.name.clone()
+    if action is .SaveAs {
+        s.commands.offer = .Choosing(move item)
+        cmds.save_file(ui.FilePanel { name }, .FileOffer(.Picked))
+        return
+    }
+    let to: client.media.Destination = if action is .Copy { .Attachment(name) } else { .Downloads(name) }
+    s.commands.offer = .Request(move item, move to)
+}
+
+priv fn State.poll_offer(mut s: State) needs { client.media.Library, client.media.Exports } {
+    if s.commands.offer is .Request(source, to) {
+        s.commands.offer = .Fetching(client.media.Library.load(source, .Full), to.clone())
+    } else if s.commands.offer is .Submit(request) {
+        s.commands.offer = .Writing(client.media.Exports.save(request), request.to.clone())
+    }
+}
+
+fn State.offer_event(mut s: State, move msg: FileMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Picked => if s.commands.offer is .Choosing(item) {
+            let paths = cmds.paths()
+            s.commands.offer = if paths.is_empty() { .Idle } else { .Request(item.clone(), .Picked(paths[0].clone())) }
+        }
+        .Copy(e) => if s.commands.offer is .Fetching(id, to) && id == e.id {
+            match move e.state {
+                .Ready(copy) => s.commands.offer = .Submit(client.media.Export {
+                    source: copy.path, content: .Original, to: to.clone()
+                })
+                .Waiting | .Loading { .. } => {}
+                .Failed(reason) => { s.commands.offer = .Idle; cmds.alert(ui.Alert.new<Msg>("Couldn’t get file", reason)) }
+                .Stream(_) => {
+                    s.commands.offer = .Idle
+                    cmds.alert(ui.Alert.new<Msg>("Can’t copy a stream", "Choose a file instead."))
+                }
+            }
+        }
+        .Finished(e) => if s.commands.offer is .Writing(id, to) && id == e.id {
+            if e.result is .Saved(path) && to is .Attachment(name) {
+                cmds.copy_parcel(ui.Parcel { kind: .Other, source: "file:$path", name: name.clone() })
+            }
+            if e.result is .Failed(reason) { cmds.alert(ui.Alert.new<Msg>("Couldn’t save file", reason.clone())) }
+            s.commands.offer = .Idle
+        }
+    }
+}
+
+fn State.take_copies(mut s: State, mut out: Vec<Msg>) needs { client.media.Library, client.media.Exports } {
+    // A cached thumbnail can finish synchronously. Take replies before starting this poll's requests.
+    s.inspector.cancel_images()
+    s.poll_offer()
+    let images: Vec<client.contents.PaneEvent> = []
+    for e in move client.media.Library.take_events() {
+        if s.commands.offer is .Fetching(id, _) && e.id == id { out.push(.FileOffer(.Copy(move e))) }
+        else if s.inspector.expects_image(e.id) { out.push(.Inspector(s.inspector.image_event(move e))) }
+        else if s.feed.expects_image(e.id) { out.push(.Feed(.Picture(move e))) }
+        else { images.push(.Image(move e)) }
+    }
+    if s.has_feed() && move s.feed.ask_pictures() is .Some(m) { out.push(.Feed(move m)) }
+    if !images.is_empty() {
+        s.deliver(mut images, mut out)
+        for image in move images { if image is .Image(event) { out.push(.Preview(.Event(move event))) } }
+    }
+}
+
+test "a file action is bound to its checkout, even for an absolute path" {
+    let space = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "example" }, title: "Scratch", root: .Some("/sample")
+        machine: client.workspaces.MachineId { text: "machine" }
+    }
+    let item = file_source(space, "src/a b.ts")
+    assert item == file_source(space, "/sample/src/a b.ts")
+    assert item is .Some(f) && f.name == "a b.ts" && f.origin is .Workspace { path, .. } && path == "/sample/src/a b.ts"
+    assert file_source(space, "../outside") is .None
+    assert file_source(space, "/another/checkout") is .None
+}

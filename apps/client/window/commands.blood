@@ -2,6 +2,7 @@
 namespace client.window
 
 struct Commands {
+    offer: FileOffer = .Idle
     /// The one with the keyboard, or the one that had it before a layer.
     keyboard: Region = .Page
     keymap: kit.commands.Keymap

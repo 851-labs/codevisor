@@ -65,7 +65,7 @@ pub enum Msg {
     Sidebar(client.sidebar.Msg), Feed(client.feed.Msg), Inspector(client.inspector.Msg), Panes(client.panes.Msg)
     /// For the page of a workspace, which may not show any more.
     Page(client.workspaces.WorkspaceId, client.pages.Msg)
-    Preview(client.preview.Msg)
+    FileOffer(FileMsg), Preview(client.preview.Msg)
     Tooltip(kit.TooltipMsg)
     Card(kit.ToastMsg)
     Native(WindowId, kit.NativeMsg)
