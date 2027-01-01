@@ -1,0 +1,11 @@
+namespace server.plugins.accounts
+
+test "reauthorization requires the original plugin, identity and routing key" {
+    let original: Option<server.values.Value> = .Some(server.values.object().with_text("plugin", "mail").with_text("identity", "first").with_text("routeKey", "team"))
+    assert (try check_returning_account(original, "mail", .Some("first"), .Some("team"))) is .Ok(_)
+    assert (try check_returning_account(original, "mail", .Some("second"), .Some("team"))) is .Err(_)
+    assert (try check_returning_account(original, "mail", .None, .Some("team"))) is .Err(_)
+    assert (try check_returning_account(original, "mail", .Some("first"), .Some("other"))) is .Err(_)
+    assert (try check_returning_account(original, "other", .Some("first"), .Some("team"))) is .Err(_)
+    assert (try check_returning_account(.None, "mail", .Some("first"), .Some("team"))) is .Err(_)
+}

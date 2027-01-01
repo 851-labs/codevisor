@@ -27,7 +27,11 @@ import {
   type OAuthClient,
   type PendingOAuthFlow
 } from "./plugin-account-oauth.js"
-import type { CredentialReference, PluginAccountRecord } from "./plugin-account-store.js"
+import type {
+  CredentialReference,
+  PluginAccountRecord,
+  PluginAccountStore
+} from "./plugin-account-store.js"
 import type { AccountCheck, AccountChecker, PluginVault } from "./plugin-accounts.js"
 import {
   makePendingOAuthFlows,
@@ -45,6 +49,7 @@ export interface OAuthStartInput {
 }
 
 export interface PluginOAuthFlowsDeps {
+  readonly store: PluginAccountStore
   readonly vault: PluginVault
   readonly server: (serverId: string) => Promise<McpServer>
   readonly check?: AccountChecker | undefined
@@ -88,6 +93,15 @@ export const makePluginOAuthFlows = (deps: PluginOAuthFlowsDeps) => {
     const found = await fetchAccountIdentity(spec, tokens.access_token, deps.fetch)
     const checked = await checkSignIn(flow, accountId, tokens.access_token)
     const signedIn = signedInAccount(flow, found, checked)
+    if (flow.accountId !== undefined) {
+      const previous = await deps.store.get(flow.accountId)
+      checkReturningAccount(
+        previous,
+        flow.plugin,
+        checked.identity ?? found.identity,
+        found.routeKey
+      )
+    }
     const credential = await deps.vault.create(
       oauthBundle(spec, flow, tokens, signedIn.identity, deps.now())
     )
@@ -212,6 +226,21 @@ const signedInAccount = (
     ...(checked.routeKeys === undefined ? {} : { routeKeys: checked.routeKeys })
   }
 }
+
+const checkReturningAccount = (
+  previous: PluginAccountRecord | undefined,
+  plugin: string,
+  identity: string | undefined,
+  routeKey: string | undefined
+): void => {
+  if (previous === undefined || previous.plugin !== plugin)
+    throw new HttpFailure(409, "This account was removed. Add it again to sign in.")
+  if (previous.routeKey !== undefined && previous.routeKey !== routeKey)
+    throw new HttpFailure(409, differentAccount)
+  if (!identity || previous.identity !== identity) throw new HttpFailure(409, differentAccount)
+}
+
+const differentAccount = "Couldn’t verify the same account. Try again or add it separately."
 
 const oauthRecord = (
   flow: PendingOAuthFlow,

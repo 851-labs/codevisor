@@ -168,6 +168,26 @@ describe("plugin account OAuth", () => {
     expect(JSON.stringify(changes)).toContain('"routeKeys":["101","202"]')
   })
 
+  it("keeps the old grant when reauthorization returns another identity", async () => {
+    let identity = "first"
+    const { accounts, server, signIn, storedCredential } = await oauthFixture(
+      exampleSpec,
+      {},
+      { catalogId: "example.mail", check: async () => ({ identity }) }
+    )
+    const first = await signIn()
+    await accounts.completeOAuth(first.grant.state, first.grant.code)
+    const [original] = await accounts.list(server.id)
+    const credential = await storedCredential(original!.id)
+    identity = "second"
+    const retry = await signIn({ accountId: original!.id })
+    await expect(accounts.completeOAuth(retry.grant.state, retry.grant.code)).rejects.toThrow(
+      "verify the same account"
+    )
+    expect(await accounts.list(server.id)).toEqual([original])
+    expect(await storedCredential(original!.id)).toEqual(credential)
+  })
+
   it("re-authorizes an account in place, keeping its label and revoking the old grant", async () => {
     const { accounts, server, vault, signIn, storedCredential } = await oauthFixture(exampleSpec)
     const first = await signIn({ label: "Work" })

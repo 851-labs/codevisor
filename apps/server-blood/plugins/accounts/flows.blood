@@ -52,7 +52,11 @@ pub fn finish_sign_in(app: server.app.App, state: str, code: Option<str>, error:
     let context = server.values.object().with_text("id", id).with_text("accessToken", token).with("fields", flow.record("values").with_all(flow.record("secrets")))
     let found = checked_account(app, entry, context)?
     let label = server.text.either(flow.owned("label"), found.owned("label"))
-    let identity = server.text.either(server.text.either(found.owned("identity"), person.owned("identity")), label) ?? "Account"
+    let verified = server.text.either(found.owned("identity"), person.owned("identity"))
+    if flow.has("accountId") {
+        check_returning_account(record_with(app, id)?, flow.said("plugin"), verified, person.owned("routeKey"))?
+    }
+    let identity = server.text.either(verified, label) ?? "Account"
     let credential = server.shared.allowed(try server.vault.store_bundle(app, token_bundle(oauth, flow, authority, tokens, identity)))?
     let record = server.values.object()
         .with_text("id", id)
@@ -69,6 +73,15 @@ pub fn finish_sign_in(app: server.app.App, state: str, code: Option<str>, error:
         .with_text("createdAt", server.db.now())
         .with("credential", credential.shown())
     store_signed_in(app, record)?
+}
+
+fn check_returning_account(previous: Option<server.values.Value>, plugin: str, identity: Option<str>, route: Option<str>) fails { server.http.Refused } {
+    let removed = "This account was removed. Add it again to sign in."
+    let known = previous ?? fail server.http.refused(409, removed)
+    if !known.is_text("plugin", plugin) { fail server.http.refused(409, removed) }
+    if (identity ?? "") == "" || known.owned("identity") != identity || (known.has("routeKey") && known.owned("routeKey") != route) {
+        fail server.http.refused(409, "Couldn’t verify the same account. Try again or add it separately.")
+    }
 }
 
 priv fn random_text(count: u64) -> str needs { std.sys.Random } fails { server.http.Refused } {
