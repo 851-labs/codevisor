@@ -78,6 +78,7 @@ struct Owner {
     initial: Displays = Displays {}
     codec: screen_media.Codec = .Hevc
     title: str = ""
+    decoder: str = ""
 }
 
 fn Owner.ask(o: Owner, operation: str, app: Option<api.Json>) -> Option<Host> needs { api.Transport } {
@@ -122,6 +123,9 @@ fn Owner.start(mut o: Owner, handle: u64, intent: str, progress: client.desktops
         if target(o.display) is .None { o.initial.read(host) }
         let selected = available.agreed(host.video_codec, offer_codecs) ?? return .Some(.UpdateNeeded)
         o.codec = selected
+        let name = if selected is .Hevc { "HEVC" } else { "H.264" }
+        let code = if selected is .Hevc { "hevc" } else { "h264" }
+        o.decoder = if available.hardware.contains(code) { "$name · Hardware" } else { "$name · Software" }
         progress(.ConnectingMedia)
         let grant = host.media ?? return .Some(.NetworkBlocked)
         if screen_media.channel.call(handle, 3, std.bytes.of_str(std.json.encode(grant))) is .None {

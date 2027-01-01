@@ -68,7 +68,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                     if control is .Requesting { kit.spinner(mut v, "grant", "Requesting control", 16.0, p) }
                     if s.transport is .Native(_) && !mac_row { s.draw_mac(p, mut v) }
                     if actions is .Primary { s.actions(room, p, mut v) }
-                    kit.button(mut v, "details", "Connection Details", button, p, .Details)
+                    let anchor = kit.anchor(v, "details")
+                    kit.button(mut v, "details", "Connection Details", button, p, .Details(.Toggle(anchor)))
                     kit.button(mut v, "close", "Disconnect", button, p, .Stop)
                 }
             }
@@ -101,18 +102,11 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                         .Send(.Input(move e, room))
                     }
                 }
-                if s.details is .Open {
-                    let t = s.timing
-                    let key = if t.last_ms is .Some(ms) { "   ·   Key to frame $ms ms" } else { "" }
-                    let protocol = if s.transport is .Vnc { "VNC" } else { "Mac" }
-                    let dimensions = "$protocol   ·   ${image.width} × ${image.height}"
-                    let info = "$dimensions   ·   ${t.received} received   ·   ${t.dropped()} skipped$key"
-                    v.row("info", ui.Box { h: .Fixed(BAR), align: .Center, style }) { mut v => v.text("data", info, label) }
-                }
             }
             kit.toast_layer_in(mut v, "notices", s.toasts, room, p) { m => .Toast(m) }
         }
     }
+    s.draw_details(p, mut v)
 }
 
 priv fn State.draw_mac(s: State, p: kit.Palette, mut v: ui.View<Msg>) {

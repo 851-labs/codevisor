@@ -1,0 +1,15 @@
+namespace client.mac_viewer.live
+
+test "Stage p95 uses nearest rank on a rolling window of 120 tiles" {
+    let series = Samples {}
+    for i in 1..21 { series.record(21 - i) }
+    assert series.p95() == 19
+    for i in 1..121 { series.record(200 - i) }
+    assert series.values.len() == 120 && series.p95() == 193
+}
+
+test "Missing route samples keep network measurements without inventing a round trip" {
+    let text = r#"{"rtt":null,"relay":null,"bytes":7000,"skipped":2,"recovered":17}"#
+    let net = std.json.decode<Network>(text) ?? return assert false
+    assert net.rtt is .None && net.relay is .None && net.skipped == 2 && net.recovered == 17
+}

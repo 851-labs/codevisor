@@ -1,0 +1,41 @@
+namespace client.mac_viewer.live
+
+@derive(std.Json) struct Network {
+    rtt: Option<u64>, relay: Option<bool>, bytes: u64, skipped: u64, recovered: u64
+}
+struct Meter {
+    since: u64 = 0, bytes: u64 = 0
+    capture: Samples = Samples {}, encode: Samples = Samples {}, decode: Samples = Samples {}
+    started: u64 = 0, connect_ms: Option<u64> = .None, decoder: str = ""
+}
+
+struct Samples { values: Vec<u64> = [] }
+
+fn Samples.record(mut m: Samples, us: u64) {
+    if m.values.len() == 120 { let _ = m.values.remove(0) ?? 0u64 }
+    m.values.push(us)
+}
+
+fn Samples.p95(m: Samples) -> u64 {
+    if m.values.is_empty() { return 0 }
+    let sorted = m.values.clone()
+    sorted.sort()
+    sorted[(sorted.len() * 95 - 1) / 100]
+}
+
+fn Media.report(mut m: Media, now: u64) needs { screen_media.channel.Native } {
+    let elapsed = now - m.meter.since
+    m.meter.since = now
+    // Diagnostics are optional. A missing snapshot must never interrupt video.
+    let bytes = screen_media.channel.call(m.handle, 8, []) ?? return
+    // Ignore unreadable optional data from a mismatched native library.
+    let net = std.json.decode<Network>(std.text.from_utf8_lossy(bytes)) ?? return
+    let rate = if net.bytes >= m.meter.bytes { (net.bytes - m.meter.bytes) * 8 / elapsed } else { 0u64 }
+    m.meter.bytes = net.bytes
+    let .Some(video) = m.video else { return }
+    m.displays.updates.push(.Diagnostics(client.mac_viewer.Diagnostics {
+        decoder: m.meter.decoder.clone(), connect_ms: m.meter.connect_ms, streams: video.layout.count
+        rtt: net.rtt, relay: net.relay, kbps: rate, skipped: net.skipped, recovered: net.recovered
+        capture_us: m.meter.capture.p95(), encode_us: m.meter.encode.p95(), decode_us: m.meter.decode.p95()
+    }))
+}

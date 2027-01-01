@@ -23,7 +23,9 @@ fn Viewing.watch(mut v: Viewing, line: worker.WorkerEnd<Job, Output>, move strea
         let next = stream.next()
         for update in move stream.take_updates() {
             if update is .Displays { current, .. } { v.display = current.clone() }
-            line.post(.Update(move update))
+            if update is .Diagnostics(_) {
+                line.post_latest(.Update(move update), { e => e is .Update(.Diagnostics(_)) })
+            } else { line.post(.Update(move update)) }
         }
         if move next is .Some(.Desktop(event)) {
             if event is .Connection(.Failed(why)) {

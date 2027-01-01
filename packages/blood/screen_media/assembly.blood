@@ -37,6 +37,8 @@ pub struct Assembly {
     priv pending_bytes: u64 = 0
     pub missing: u64 = 0
     pub released: u64 = 0
+    /// Complete pictures with new pixels. Refresh frames can repeat the entire canvas.
+    pub changes: u64 = 0
 }
 pub enum Outcome { Waiting, Picture, Stale, Invalid }
 
@@ -113,8 +115,10 @@ priv fn Assembly.release(mut a: Assembly) -> Outcome {
         }
         let l = a.layout
         if a.pixels.is_empty() { a.pixels.resize_u8(l.width * l.height * 4, 0) }
+        let different = a.released == 0
         for tile in move group.decoded {
             let at = tile.stream.to_u64() * l.stripe * l.width * 4
+            if !different && !std.slice.eq(a.pixels[at..at + tile.rgba.len()], tile.rgba) { different = true }
             std.buf.copy_from_slice(mut a.pixels.items, at, tile.rgba, 0, tile.rgba.len())
             a.known |= 1u8 << tile.stream
             a.pending_bytes -= tile.rgba.len()
@@ -122,6 +126,7 @@ priv fn Assembly.release(mut a: Assembly) -> Outcome {
         a.last = .Some(group.id)
         if a.known == l.mask() {
             a.released += 1
+            if different { a.changes += 1 }
             changed = .Picture
         }
     }

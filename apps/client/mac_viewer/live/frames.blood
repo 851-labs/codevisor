@@ -53,10 +53,12 @@ fn Media.frame(mut m: Media, packet: Vec<u8>) needs {
     let stream = packet[1]
     let i = stream.to_u64()
     let result = screen_media.Outcome.Waiting
+    let before = 0u64
     if packet[0] == 10 {
         if move std.mem.take(mut m.video) is .Some(v) {
             if i < v.decoders.len() {
                 v.reset(i)
+                before = v.canvas.changes
                 result = v.canvas.skipped(stream)
                 let _ = screen_media.channel.call(m.handle, 6, [stream])
             }
@@ -74,7 +76,14 @@ fn Media.frame(mut m: Media, packet: Vec<u8>) needs {
             if move std.mem.take(mut m.video) is .Some(old) { Video.close(move old) }
         }
         let v = std.mem.take(mut m.video) ?? Video.new(f, m.codec) ?? return
+        before = v.canvas.changes
+        let start = std.sys.Clock.now()
         result = v.decode(f, stream, packet[2] == 1, packet[end..].to_vec())
+        if !(result is .Invalid) {
+            m.meter.decode.record((std.sys.Clock.now() - start) / 1000)
+            m.meter.capture.record(f.capture_us.to_u64())
+            m.meter.encode.record(f.encode_us.to_u64())
+        }
         if result is .Invalid {
             v.reset(i)
             let _ = screen_media.channel.call(m.handle, 6, [stream])
@@ -87,15 +96,17 @@ fn Media.frame(mut m: Media, packet: Vec<u8>) needs {
         m.video = .Some(move v)
     }
     if result is .Picture && m.video is .Some(video) {
+        if video.canvas.changes == before { return }
         let rgba = video.canvas.picture() ?? return
         let frame = rfb.Bitmap {
             width: video.layout.width.to_u16(), height: video.layout.height.to_u16(), rgba: move rgba
         }
         if m.number == 0 {
+            m.meter.connect_ms = .Some(worker.now_ms() - m.meter.started)
             let _ = m.connection.on(.FirstFrame(.ViewOnly), worker.now_ms())
             m.events.push(.Desktop(.Connection(m.connection.clone())))
         }
-        m.number += 1
+        m.number += video.canvas.changes - before
         m.events.push(.Desktop(.Picture { frame: move frame, number: m.number }))
     }
 }

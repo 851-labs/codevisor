@@ -86,3 +86,9 @@ A desktop host advertising `video-codecs` receives separate hardware and softwar
 H.264 uses High Profile 4:2:0 for compatibility with the [Microsoft decoder](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-decoder). On repeated captures the encoder asks for twice the moving-picture rate up to the profile ceiling. This reduces ringing around small text. Fine colored edges still lose chroma detail compared with 4:4:4. A Linux software comparison is a proxy for this tradeoff. Check the actual Mac encoder with the Swift text fidelity benchmark.
 
 Use the platform's VideoToolbox, Media Foundation or distribution-provided GStreamer decoder. No codec binaries are copied into the package. See [GStreamer licensing](https://gstreamer.freedesktop.org/documentation/frequently-asked-questions/licensing.html) and [FFmpeg licensing](https://www.ffmpeg.org/legal.html) for the distinction between software terms and patent coverage. The Linux probe may use the installed libav plugin. It does not redistribute FFmpeg.
+
+### Reading Connection Details
+
+The panel uses an opaque background so bright video cannot wash out the figures. Frames received counts complete changed pictures, including ones replaced before the window could present them. Frames skipped counts those replacements and excludes a picture waiting to be drawn. A repeated refresh with identical pixels does not count. A loss reported on an individual video stream appears under Tiles skipped because the other tiles in that picture may still arrive.
+
+Key to picture starts with the first outstanding key press and ends when the window submits the next changed picture. This includes client work before sending input and after decoding. It cannot measure physical display scanout or prove that the key caused the change. The latest 120 completed samples give the median and p95. Capture, encode and decode report separate tile percentiles, each measured on its own machine.

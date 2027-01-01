@@ -10,8 +10,17 @@ struct Timing {
     received: u64 = 0
     submitted: u64 = 0
     last_ms: Option<u64> = .None
+    samples: Vec<u64> = []
+    baseline: Option<(u64, u64)> = .None
+    fps: Option<u64> = .None
 }
 
+fn Timing.rate(mut t: Timing, ns: u64) {
+    if t.baseline is .Some((start, frames)) && ns > start {
+        t.fps = .Some((t.submitted - frames) * 1000000000 / (ns - start))
+    }
+    t.baseline = .Some((ns, t.submitted))
+}
 fn Timing.key_down(mut t: Timing, ns: u64) {
     if t.key is .Idle { t.key = .Pressed(ns) }
 }
@@ -26,7 +35,12 @@ fn Timing.submit(mut t: Timing, ns: u64) {
     t.submission = .Idle
     t.submitted += 1
     if t.key is .Uploaded(pressed) {
-        if ns >= pressed { t.last_ms = .Some((ns - pressed) / 1000000) }
+        if ns >= pressed {
+            let ms = (ns - pressed) / 1000000
+            t.last_ms = .Some(ms)
+            if t.samples.len() == 120 { let _ = t.samples.remove(0) ?? 0u64 }
+            t.samples.push(ms)
+        }
         t.key = .Idle
     }
 }
