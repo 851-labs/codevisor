@@ -80,7 +80,10 @@ fn State.call_pill(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>)
             let pad = ui.Insets { left: 14.0, right: 10.0 }
             v.row("failure", ui.Box { pad, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 let style = v.style(ui.Style { font: p.font(.Callout), color: .Some(p.label) })
-                v.text_box("reason", reason.message(), .Fill, .Fixed(44.0), style)
+                let advice = if reason is .MicrophoneDenied && client.device.this_system() is .Mac {
+                    "Allow microphone access in Settings, then quit and reopen Codevisor."
+                } else { reason.message() }
+                v.text_box("reason", advice, .Fill, .Fixed(44.0), style)
                 if reason is .MicrophoneDenied && !(client.device.this_system() is .Linux) {
                     kit.button(mut v, "permissions", "Settings", kit.Button {}, p, .Voice(.Permissions))
                 }

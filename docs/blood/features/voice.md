@@ -14,9 +14,9 @@ Voice choice and credential state come from `voice` sync. Swift uses `voice.call
 
 ## Left
 
-- [ ] (M) Grant or refuse microphone access on Mac and return from System Settings to retry. Waits for client-mac-2.
-- [ ] (M) Keep hearing a call when changing audio devices on Mac and Windows. Waits for client-mac-2 and Windows testing.
-- [ ] (S) Keep the floating call controls in reach after changing displays on Mac and Windows. Waits for client-mac-2 and Windows testing.
+- [ ] (M) Switch default CoreAudio input and output during an active call and again while muted. Check both audio directions, mute and elapsed time. The virtual Mac reported no devices even with the virtual drivers installed.
+- [ ] (M) Keep hearing a call when changing audio devices on Windows.
+- [ ] (S) Keep the floating call controls in reach after changing displays on Windows.
 
 ## Parity check
 
@@ -33,6 +33,17 @@ Related Swift tests include [VoiceCallCenter](../../../packages/swift/CodevisorC
 - `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Voice.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Voice.swift)
 
 [All areas](README.md)
+
+## Mac checks on 26.6.2
+
+The packaged client includes the microphone purpose string and signs the app with the audio input entitlement in both developer and release builds. With no audio devices, the developer package showed [the device warning with Retry and Dismiss](screens/voice-mac-no-device.png) before requesting permission. Retry checked again. Dismiss returned to the bot.
+
+For the remaining checks a separate developer package replaced hardware I/O with a generated microphone tone and a PCM meter. It kept the system permission request and the call worker. The scratch server used a local WebRTC peer and a local WebSocket endpoint. No provider account or physical microphone was involved.
+
+- [x] Allow the [first microphone request](screens/voice-mac-prompt.png) and connect. In another bundle, deny it, open Settings from [the permission warning](screens/voice-mac-denied.png) and enable only that app. macOS required the app to quit. Choosing Later and retrying still showed the warning. After quitting and reopening, the call connected.
+- [x] Keep [the panel visible above another app in light and dark appearances](screens/voice-mac-panels.png). Click the bot name to bring its conversation back. The panel used to draw [a blank rectangle below the controls](screens/voice-mac-before.png) when there was no caption.
+- [x] Tab to [End call](screens/voice-mac-keyboard.png), Shift-Tab back to the microphone and press Return to unmute. The peer measured input peaks above 12,000 before mute, 1 during mute and above 12,000 after unmuting. Generated audio from the peer continued reaching the client while muted. Tabbing back to End call and pressing Return hung up.
+- [x] Drag the call to a temporary second display and remove that display. The panel returned to the original display with the timer running. Hang up and start a new call. It opened at the recovered position.
 
 ## Blood implementation and differences from Swift
 
