@@ -28,8 +28,13 @@ fn State.queue_action(mut s: State, move action: QueueAction, mut cmds: ui.Cmds<
             .Earlier(id) | .Later(id) if prompt.id == id => {
                 if action is .Earlier(_) && i == 0 || action is .Later(_) && i + 1 == rows.len() { return }
                 let next = if action is .Earlier(_) { i - 1 } else { i + 1 }
-                let ids = [s.known.waiting[j].prompt.id.clone() for j in rows]
-                ids.swap(i, next)
+                // A bot may already have published a queued prompt. Leave that slot in place.
+                let ids: Vec<str> = []
+                for j in 0..s.known.waiting.len() {
+                    if !(s.known.waiting[j].stage is .Queued) { continue }
+                    let from = if j == rows[i] { rows[next] } else if j == rows[next] { rows[i] } else { j }
+                    ids.push(s.known.waiting[from].prompt.id.clone())
+                }
                 s.asks.push(.ChangeQueue(.Order(move ids)))
                 if next < s.queue_start || next >= s.queue_start + PAGE { s.queue_start = next / PAGE * PAGE }
             }
@@ -54,4 +59,23 @@ test "queue order excludes unaccepted prompts and moves only the requested messa
     assert s.asks.is_empty()
     s.queue_action(.Earlier("last"), mut c)
     assert s.asks[0] is .ChangeQueue(.Order(ids)) && ids == ["last", "first"]
+}
+
+test "the queue can advance while editing, and saving still targets the original id" {
+    let s = State.new(client.workspaces.ChatId { text: "chat" })
+    s.stage = .Open
+    let c = ui.Cmds.new<Msg>()
+    s.composer = client.composer.State.from_draft(client.composer.SavedDraft { text: "Keep me" })
+    let host = client.workspaces.MachineId { text: "demo" }
+    let _ = s.on(.Composer(.File(.Connect(host))), mut c)
+    s.known.waiting = [client.chats.WaitingPrompt {
+        prompt: client.chats.Prompt { id: "original", text: "Queued text" }, stage: .Queued
+    }]
+    let _ = s.on(.Queue(.Edit("original")), mut c)
+    assert s.composer.text() == "Queued text"
+    s.known.waiting = []
+    let _ = s.on(.Composer(.SendPressed), mut c)
+    assert s.asks.len() == 1
+    assert s.asks[0] is .ChangeQueue(.Edit { id, text, .. }) && id == "original" && text == "Queued text"
+    assert s.composer.text() == "Keep me"
 }

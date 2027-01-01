@@ -132,8 +132,14 @@ pub fn State.draw(
             if !editing && availability.is_working() {
                 let left = if send { x - SIDE - 4.0 } else { x }
                 kit.place(mut v, "stop", ui.Rect.new(left, y, SIDE, SIDE)) { mut v =>
-                    draw_stop(p, mut v)
-                    kit.tooltip(mut v, "main", s.tips, "Stop (Esc)") { move t => .Tip(move t) }
+                    if availability is .Stopping {
+                        kit.place(mut v, "progress", ui.Rect.new(5.0, 5.0, 16.0, 16.0)) { mut v =>
+                            kit.spinner(mut v, "stopping", "Stopping…", 16.0, p)
+                        }
+                    } else {
+                        draw_stop(p, mut v)
+                        kit.tooltip(mut v, "main", s.tips, "Stop (Esc)") { move t => .Tip(move t) }
+                    }
                 }
             }
             if send {
@@ -201,11 +207,11 @@ priv fn draw_send(submission: Submission, editing: bool, p: kit.Palette, mut v: 
         let label = if editing { "Save queued message" } else { "Send" }
         kit.hit_area(mut v, label, state, .SendPressed)
         v.describe_help(label, if editing && is_enabled { "Save queued message (↩)" } else { submission.help() })
-        let icon = if editing { client.icons.Icon.Done } else { client.icons.Icon.Send }
+        let icon = if editing { kit.Symbol.Checkmark } else { client.icons.Icon.Send.symbol() }
         let disabled = p.disabled_label(p.secondary, fill, 0.375)
         let ink = ui.Color.mix_srgb(disabled, ui.Color.srgb(255, 255, 255, 1.0), on)
         v.col("icon", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.system_symbol("symbol", icon.symbol().name(), 20.0, 12.0, ui.SYMBOL_BOLD, .Color { color: ink })
+            v.system_symbol("symbol", icon.name(), 20.0, 12.0, ui.SYMBOL_BOLD, .Color { color: ink })
         }
     }
 }
