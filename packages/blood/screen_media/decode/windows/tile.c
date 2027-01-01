@@ -150,7 +150,8 @@ bool cv_tile_decode(uint64_t handle, const uint8_t *bytes, uint64_t n, uint64_t 
     HRESULT hr = IMFTransform_ProcessInput(t->decoder, 0, in, 0);
     IMFSample_Release(in);
     if (FAILED(hr)) return false;
-    for (int attempt = 0; attempt < 2; ++attempt) {
+    int attempts = 2; // A format change followed by the picture.
+    for (int attempt = 0; attempt < attempts; ++attempt) {
         MFT_OUTPUT_STREAM_INFO info;
         if (FAILED(IMFTransform_GetOutputStreamInfo(t->decoder, 0, &info))) return false;
         MFT_OUTPUT_DATA_BUFFER result = {0};
@@ -163,6 +164,13 @@ bool cv_tile_decode(uint64_t handle, const uint8_t *bytes, uint64_t n, uint64_t 
         bool ok = SUCCEEDED(hr) && result.pSample && pixels(t, result.pSample, out);
         if (result.pSample) IMFSample_Release(result.pSample);
         if (result.pEvents) IMFCollection_Release(result.pEvents);
+        // The Windows H.264 MFT can report NEED_MORE_INPUT just before its
+        // initial stream change. Ask once more without resubmitting the frame.
+        if (attempt == 0 && hr == MF_E_TRANSFORM_NEED_MORE_INPUT &&
+            IsEqualGUID(&t->codec, &MFVideoFormat_H264)) {
+            ++attempts;
+            continue;
+        }
         if (hr != MF_E_TRANSFORM_STREAM_CHANGE || !output_type(t)) return ok;
     }
     return false;
