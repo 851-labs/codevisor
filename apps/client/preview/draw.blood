@@ -1,11 +1,11 @@
 namespace client.preview
 
-priv const BAR: f32 = 48.0
+priv const BAR: f32 = 46.0
 priv fn Gallery.button(
     g: Gallery, key: str, name: str, icon: client.icons.Icon, keys: str, move message: Msg, p: kit.Palette,
     mut v: ui.View<Msg>
 ) {
-    let look = kit.IconButton { role: .Ghost, side: 30.0 }
+    let look = kit.IconButton { role: .Ghost, side: 30.0, symbol_size: 13.0 }
     kit.icon_button(mut v, key, name, icon.symbol(), look, p, move message)
     kit.tooltip(mut v, key, g.tips, kit.tooltip_text(name, keys)) { move t => .Tip(move t) }
 }
@@ -16,9 +16,10 @@ priv fn space(mut v: ui.View<Msg>) {
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let .Some(g) = s.shown else { return }
     let item = g.items[g.at]
-    let margin = if size.w < 640.0 { 8.0 } else { 24.0 }
+    let gutter = if size.w < 580.0 { 8.0 } else { 64.0 }
+    let top = if size.h < 360.0 { 8.0 } else { 36.0 }
     let face = v.style(ui.Style {
-        bg: .Some(p.scrim), overlay: true, fade_enter: !p.reduce_motion, fade_exit: !p.reduce_motion
+        overlay: true, fade_enter: !p.reduce_motion, fade_exit: !p.reduce_motion
     })
     v.stack("lightbox", ui.Box { w: .Fill, h: .Fill, style: face }) { mut v =>
         let focus = v.scope_id()
@@ -35,7 +36,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         v.describe_name(item.name)
         v.key_first(.Escape, ui.Mods {}, .Close)
         v.key_first(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Close)
-        if g.items.len() > 1 {
+        if g.can_page() {
             v.key_first(.Left, ui.Mods {}, .Previous)
             v.key_first(.Right, ui.Mods {}, .Next)
         }
@@ -44,50 +45,90 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             v.key_first(.Left, ui.Mods { opt: true }, .Video(.Skip(-5.0)))
             v.key_first(.Right, ui.Mods { opt: true }, .Video(.Skip(5.0)))
         }
-        let sheet = v.style(ui.Style {
-            bg: .Some(p.window_background), radius: p.clamped_radius(16.0), clip_children: true
-            border: .Some(p.separator), border_w: 0.5, shadow_blur: 36.0, shadow_dy: 10.0, shadow_alpha: p.shadow(0.3)
-            enter_dy: if p.reduce_motion { 0.0 } else { 10.0 }, transition: .Curve(kit.FADE)
-        })
-        let (w, h) = (size.w - 2.0 * margin, size.h - 2.0 * margin)
-        kit.place(mut v, "panel", ui.Rect.new(margin, margin, w, h)) { mut v =>
-            v.col("preview", ui.Box { w: .Fill, h: .Fill, style: sheet }) { mut v =>
-                g.bar(w, p, mut v)
-                s.status(p, mut v)
-                let room = ui.Size { w, h: h - BAR }
-                v.stack("stage", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                    g.content(room, p, mut v)
-                    v.on_input { move e =>
-                        if e.kind is .Wheel { dx, dy, phase, momentum: .None, .. } && !(phase is .None) {
-                            return .Send(.Swipe(phase, dx, dy))
-                        }
-                        .Pass
-                    }
-                }
-            }
+        let w = std.num.min(1500.0, size.w - 2.0 * gutter)
+        let h = size.h - 2.0 * top
+        let left = (size.w - w) * 0.5
+        let shade = v.style(ui.Style { bg: .Some(p.scrim.with_alpha(0.5)), overlay: true })
+        v.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: shade })
+        if !(g.stage is .Image(_, _, .Mark(_, _, _))) { v.on_click(.Close) }
+        v.decorative()
+        kit.place(mut v, "panel", ui.Rect.new(left, top, w, h)) { mut v =>
+            s.panel(g, w, h, left < 64.0, p, mut v)
+        }
+        if g.can_page() && left >= 64.0 {
+            let y = size.h * 0.5 - 17.0
+            g.page(.Back, left - 49.0, y, p, mut v)
+            g.page(.Forward, left + w + 15.0, y, p, mut v)
         }
         kit.tooltip_layer(mut v, g.tips, p) { move t => .Tip(move t) }
     }
 }
-priv fn Gallery.bar(g: Gallery, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let pad = ui.Insets { left: kit.SPACE_M, right: kit.SPACE_M }
-    v.row("toolbar", ui.Box { w: .Fill, h: .Fixed(BAR), align: .Center, pad, gap: kit.SPACE_XS }) { mut v =>
-        g.button("close", "Close Preview", .Dismiss, "Esc", .Close, p, mut v)
+priv fn State.panel(s: State, g: Gallery, w: f32, h: f32, compact: bool, p: kit.Palette, mut v: ui.View<Msg>) {
+    let r = p.clamped_radius(14.0)
+    let sheet = v.style(ui.Style {
+        radius: r, clip_children: true, border: .Some(p.separator), border_w: 1.0
+        shadow_blur: 30.0, shadow_dy: 12.0, shadow_alpha: p.shadow(0.35)
+        enter_dy: if p.reduce_motion { 0.0 } else { 10.0 }, transition: .Curve(kit.FADE)
+    })
+    v.stack("card", ui.Box { w: .Fill, h: .Fill, style: sheet }) { mut v =>
+        v.material("material", .WindowBackground, ui.CornerRadii.new(r, r, r, r))
+        v.col("preview", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            g.bar(w, compact, p, mut v)
+            kit.divider(mut v, "line", p)
+            let room = ui.Size { w, h: h - BAR - 1.0 }
+            v.stack("stage", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                g.content(room, p, mut v)
+            }
+            v.on_input { move e =>
+                if e.kind is .Wheel { dx, dy, phase, momentum: .None, .. } && !(phase is .None) {
+                    return .Send(.Swipe(phase, dx, dy))
+                }
+                .Pass
+            }
+        }
+        kit.place(mut v, "notice", ui.Rect.new(0.0, BAR + 6.0, w, 28.0)) { mut v => s.status(p, mut v) }
+    }
+}
+priv enum Direction { Back, Forward }
+priv fn Gallery.page(g: Gallery, way: Direction, x: f32, y: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let (key, name, icon, action) = match way {
+        .Back => ("previous", "Previous", client.icons.Icon.PreviousItem, Msg.Previous)
+        .Forward => ("next", "Next", client.icons.Icon.NextItem, Msg.Next)
+    }
+    kit.place(mut v, key, ui.Rect.new(x, y, 34.0, 34.0)) { mut v =>
+        v.material_within("material", .Popover, ui.CornerRadii.new(17.0, 17.0, 17.0, 17.0))
+        let look = kit.IconButton { side: 34.0, symbol_size: 15.0, role: .Ghost }
+        kit.icon_button(mut v, "page", name, icon.symbol(), look, p, action.clone())
+        kit.tooltip(mut v, "page", g.tips, name) { move t => .Tip(move t) }
+    }
+}
+priv fn Gallery.bar(g: Gallery, w: f32, compact: bool, p: kit.Palette, mut v: ui.View<Msg>) {
+    let pad = ui.Insets { left: 14.0, right: 8.0 }
+    v.row("toolbar", ui.Box { w: .Fill, h: .Fixed(BAR), align: .Center, pad, gap: 2.0 }) { mut v =>
+        let item = g.items[g.at]
+        let icon: client.icons.Icon = match item.kind {
+            .Picture => .Image, .Video => .VideoFile, .Audio => .AudioFile
+            .Other | .Pdf | .Html | .Markdown | .Model => .File
+        }
+        if w > 760.0 || !(g.stage is .Image(_, _, .Mark(_, _, _))) {
+            v.stack("file", ui.Box { w: .Fixed(22.0), h: .Fixed(16.0) }) { mut v =>
+                kit.draw_icon(mut v, "icon", icon.symbol(), kit.IconStyle { x: 8.0, pt: 16.0, color: p.secondary }, p)
+            }
+            let font = p.font(.Headline)
+            let used = if g.stage is .Image(_, _, .Mark(_, _, _)) { 580.0 } else { 240.0 }
+            let name = kit.truncate(mut v, item.name, font, std.num.max(40.0, w - used), .Middle)
+            v.text("name", name, v.style(ui.Style { font, color: .Some(p.label) }))
+            space(mut v)
+        }
         if g.stage is .Image(_, _, .Mark(_, tool, ink)) {
             g.tools(w, tool, ink, p, mut v)
             return
         }
-        let item = g.items[g.at]
-        let font = p.font(.Body)
-        let name = kit.truncate(mut v, item.name, font, std.num.max(44.0, w - 350.0), .Middle)
-        v.text("name", name, v.style(ui.Style { font, color: .Some(p.label) }))
-        if g.items.len() > 1 {
-            let number = "${g.at + 1} of ${g.items.len()}"
-            v.text("number", number, v.style(ui.Style { font: p.font(.Subheadline), color: .Some(p.secondary) }))
+        if g.can_page() && compact {
+            g.button("previous", "Previous", .PreviousItem, "←", .Previous, p, mut v)
+            g.button("next", "Next", .NextItem, "→", .Next, p, mut v)
         }
-        space(mut v)
         if g.stage is .Image(_, _, _) {
-            g.button("copy", "Copy Original", .CopyOriginal, "⌘C", .Copy, p, mut v)
             g.button("mark", "Mark Up", .Markup, "⌘⇧M", .Mark, p, mut v)
             v.key_first(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy)
             v.key_first(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .Mark)
@@ -95,8 +136,8 @@ priv fn Gallery.bar(g: Gallery, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
         if g.stage is .Image(_, _, _) | .Unsupported(_) | .Movie(_, _) {
             g.button("save", "Save Original As…", .Download, "⌘S", .SaveAs, p, mut v)
         }
-        if g.at > 0 { g.button("previous", "Previous", .PreviousItem, "←", .Previous, p, mut v) }
-        if g.at + 1 < g.items.len() { g.button("next", "Next", .NextItem, "→", .Next, p, mut v) }
+        g.button("more", "More", .FileMenu, "", .More, p, mut v)
+        g.button("close", "Close Preview", .Dismiss, "Esc", .Close, p, mut v)
     }
 }
 
@@ -148,7 +189,7 @@ priv fn Gallery.tools(
             v.on_click(.Ink(color))
         }
     }
-    space(mut v)
+    if w <= 760.0 { space(mut v) }
     if w > 570.0 {
         g.button("undo", "Undo", .UndoMark, "⌘Z", .Undo, p, mut v)
         g.button("redo", "Redo", .RedoMark, "⌘⇧Z", .Redo, p, mut v)

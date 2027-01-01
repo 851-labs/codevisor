@@ -9,10 +9,17 @@ pub extern service Native {
     fn seek(handle: u64, seconds: f64) = "cv_movie_seek"
     fn status(handle: u64, mut out: [f64]) -> u64 = "cv_movie_status"
     fn take_frame(handle: u64) -> u64 = "cv_movie_take_frame"
+    fn size(frame: u64) -> u64 = "cv_movie_size"
+    fn pixels(frame: u64, mut bytes: [u8]) -> u64 = "cv_movie_pixels"
     fn release_frame(frame: u64) = "cv_movie_release_frame"
 }
 pub struct Output { priv file: Option<Session> = .None }
-struct Session { handle: u64, path: str, playing: bool = false, muted: bool = false, seek: u64 = 0 }
+@derive(Eq, Copy) enum Playback { Play, Pause }
+@derive(Eq, Copy) enum Audio { Muted, Audible }
+struct Session {
+    handle: u64, path: str, transport: Playback = .Pause, audio: Audio = .Audible, seek: u64 = 0
+    pixels: Vec<u8> = []
+}
 pub fn Output.new() -> Output { Output {} }
 pub fn Output.close(mut o: Output) needs { Native } {
     if move std.mem.take(mut o.file) is .Some(file) { Native.close(file.handle) }
@@ -42,15 +49,16 @@ pub fn Output.update(
 priv fn Session.advance(
     mut s: Session, mut player: kit.video.Player, mut w: ui.Window, silent: bool
 ) -> bool needs { Native, ui.WindowHost, ui.MacUnsafeHost } {
-    let muted = silent || player.is_muted()
-    if s.muted != muted { s.muted = muted; Native.mute(s.handle, muted) }
+    let audio: Audio = if silent || player.is_muted() { .Muted } else { .Audible }
+    if s.audio != audio { s.audio = audio; Native.mute(s.handle, audio is .Muted) }
     if player.requested_seek() is .Some((n, seconds)) && n != s.seek {
         s.seek = n
         Native.seek(s.handle, seconds)
     }
-    if s.playing != player.should_play() {
-        s.playing = player.should_play()
-        Native.play(s.handle, s.playing)
+    let transport: Playback = if player.should_play() { .Play } else { .Pause }
+    if s.transport != transport {
+        s.transport = transport
+        Native.play(s.handle, transport is .Play)
     }
     // Even unrelated window activity should leave a paused decoder alone.
     if !player.is_busy() { return false }
@@ -64,8 +72,18 @@ priv fn Session.advance(
     let frame = Native.take_frame(s.handle)
     if frame == 0 { return changed }
     defer Native.release_frame(frame)
-    if ui.ExternalSlot.new(kit.video.FRAME_SLOT) is .Some(slot)
-        && w.bind_external(slot, .PixelBuffer, frame, false) { player.receive_frame() }
+    if s.present(frame, mut w) { player.receive_frame() }
     else { player.fail() }
     true
+}
+
+priv fn Session.present(mut s: Session, frame: u64, mut w: ui.Window)
+    -> bool needs { Native, ui.WindowHost, ui.MacUnsafeHost } {
+    let .Some(slot) = ui.ExternalSlot.new(kit.video.FRAME_SLOT) else { return false }
+    if w.bind_external(slot, .PixelBuffer, frame, false) { return true }
+    let dimensions = Native.size(frame)
+    let (width, height) = (dimensions >> 32, dimensions & 0xffffffff)
+    if width == 0 || height == 0 || width > 8192 || height > 8192 || width * height > 16777216 { return false }
+    s.pixels.resize_u8(width * height * 4, 0)
+    Native.pixels(frame, mut s.pixels) == 1 && w.upload_external(slot, s.pixels, width, height, .Bgra8)
 }

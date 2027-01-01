@@ -30,7 +30,7 @@ test "waiting for a copy and loading are distinct and old results never replace 
     s.on(.Retry, mut c)
     assert s.shown is .Some(r) && r.stage is .Request
 }
-test "swiping discards markup only after a horizontal gesture ends" {
+test "swiping pages circularly after the gesture ends and never discards markup" {
     let s = opened()
     let c = ui.Cmds.new<Msg>()
     s.on(reply(1, .Ready(client.media.CopyOnDisk { path: "a", width: 700, height: 400 })), mut c)
@@ -39,7 +39,13 @@ test "swiping discards markup only after a horizontal gesture ends" {
     s.on(.Swipe(.Changed, 70.0, 0.0), mut c)
     assert s.shown is .Some(a) && a.stage is .Image(_, _, .Mark(_, _, _))
     s.on(.Swipe(.Ended, 0.0, 0.0), mut c)
+    assert s.shown is .Some(b) && b.at == 0 && b.stage is .Image(_, _, .Mark(_, _, _))
+    s.on(.Cancel, mut c)
+    s.on(.Swipe(.Began, 0.0, 0.0), mut c)
+    s.on(.Swipe(.Ended, 80.0, 0.0), mut c)
     assert s.shown is .Some(g) && g.at == 1 && g.stage is .Request
+    s.on(.Next, mut c)
+    assert s.shown is .Some(h) && h.at == 0
     s.on(.Close, mut c)
     assert !s.is_open()
 }
@@ -56,6 +62,7 @@ test "Save As snapshots the drawing before a change of selection and ignores a l
         }), mut c)
     }
     s.on(.SaveAs, mut c)
+    s.on(.Cancel, mut c)
     s.on(.Next, mut c)
     let names: Vec<str> = ["new.png"]
     s.chosen(names.view_of())

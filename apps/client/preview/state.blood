@@ -28,7 +28,7 @@ pub enum Msg {
     Zoom(kit.viewer.ZoomMsg), Swipe(ui.ScrollPhase, f32, f32)
     Mark, Tool(kit.viewer.Tool), Ink(kit.viewer.Ink), Draw(ui.DragEvent), Undo, Redo, Cancel
     SaveAs, Chosen, Writing(core.RequestId), Saved(client.media.Saved), Dismiss
-    Copy, Tip(kit.TooltipMsg)
+    More, CopyName, Copy, Tip(kit.TooltipMsg)
 }
 pub fn State.new() -> State { State {} }
 pub fn State.is_open(s: State) -> bool { s.shown is .Some(_) }
@@ -76,10 +76,14 @@ priv fn Gallery.accept(mut g: Gallery, move e: client.media.Event) {
         }
     }
 }
+fn Gallery.can_page(g: Gallery) -> bool {
+    g.items.len() > 1 && !(g.stage is .Image(_, _, .Mark(_, _, _)))
+}
 priv fn Gallery.step(mut g: Gallery, forward: bool, mut cancel: Vec<core.RequestId>) {
-    if forward && g.at + 1 >= g.items.len() || !forward && g.at == 0 { return }
+    if !g.can_page() { return }
     if g.stage.pending() is .Some(id) { cancel.push(id) }
-    g.at = if forward { g.at + 1 } else { g.at - 1 }
+    let n = g.items.len()
+    g.at = (g.at + if forward { 1 } else { n - 1 }) % n
     g.stage = .Request
     g.swipe = .Rest
 }
@@ -141,6 +145,13 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Undo => g.picture(.Undo, mut c)
         .Redo => g.picture(.Redo, mut c)
         .Cancel => g.picture(.Cancel, mut c)
+        .More => {
+            let menu = ui.Menu.new<Msg>()
+            if g.stage is .Image(_, _, _) { menu.item("Copy Original", .Copy) }
+            menu.item("Copy File Name", .CopyName)
+            c.context_menu(move menu)
+        }
+        .CopyName => c.copy_text(g.items[g.at].name.clone())
         .Copy => g.picture(.Copy, mut c)
     }
     s.shown = .Some(move g)

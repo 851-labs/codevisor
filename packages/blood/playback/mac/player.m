@@ -197,3 +197,18 @@ uint64_t cv_movie_take_frame(uint64_t handle) {
     }
 }
 void cv_movie_release_frame(uint64_t frame) { CVPixelBufferRelease((CVPixelBufferRef)(uintptr_t)frame); }
+uint64_t cv_movie_size(uint64_t frame) {
+    CVPixelBufferRef buffer = (CVPixelBufferRef)(uintptr_t)frame;
+    return (CVPixelBufferGetWidth(buffer) << 32) | CVPixelBufferGetHeight(buffer);
+}
+uint64_t cv_movie_pixels(uint64_t frame, uint8_t *out, uint64_t count) {
+    CVPixelBufferRef buffer = (CVPixelBufferRef)(uintptr_t)frame;
+    size_t width = CVPixelBufferGetWidth(buffer) * 4, height = CVPixelBufferGetHeight(buffer);
+    if (count != width * height || CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)) return 0;
+    const uint8_t *in = CVPixelBufferGetBaseAddress(buffer);
+    size_t row = CVPixelBufferGetBytesPerRow(buffer);
+    if (in && row >= width)
+        for (size_t i = 0; i < height; ++i) memcpy(out + i * width, in + i * row, width);
+    CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+    return in && row >= width;
+}
