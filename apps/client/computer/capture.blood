@@ -1,0 +1,97 @@
+namespace client.computer
+
+@derive(Copy, Eq) pub enum Stop { Asked, SessionClosed, Duration, Size, User }
+pub struct Movie { pub path: str, pub bytes: u64, pub seconds: f64 }
+pub enum Capture {
+    Preparing
+    Starting
+    Running(u64)
+    Stopping { since: u64, reason: Stop }
+    Cancelled(Stop)
+    Failed(str)
+    Finished { movie: Movie, reason: Stop }
+}
+pub struct Take {
+    pub session: str
+    pub id: str
+    pub options: Recording
+    pub capture: Capture = .Preparing
+}
+pub struct Recordings { pub entries: Vec<Take> = [] }
+
+pub fn Capture.ended(c: Capture) -> bool {
+    c is .Cancelled(_) | .Failed(_) | .Finished { .. }
+}
+
+pub fn Recordings.reserve(mut r: Recordings, session: str, id: str, options: Recording) fails { Refusal } {
+    if session == "" { fail Refusal { message: "A session is required to record." } }
+    let count: u64 = 0
+    for entry in r.entries {
+        if entry.id == id { fail Refusal { message: "Duplicate recording identifier." } }
+        if entry.session != session { continue }
+        if !entry.capture.ended() {
+            fail Refusal { message: "This session already has an active recording. Use recording_status and stop it first." }
+        }
+        count += 1
+    }
+    if count >= 20 {
+        for i in 0..r.entries.len() {
+            if r.entries[i].session == session {
+                let _ = r.entries.remove(i) catch { std.NotFound => break }
+                break
+            }
+        }
+    }
+    r.entries.push(Take { session: session.clone(), id: id.clone(), options })
+}
+
+pub fn Recordings.find(r: Recordings, session: str, id: str) -> u64 fails { Refusal } {
+    for i in 0..r.entries.len() {
+        if r.entries[i].session == session && r.entries[i].id == id { return i }
+    }
+    fail Refusal { message: "Unknown recording in this session. Use recording_status to list its recordings." }
+}
+
+pub fn Take.begin(mut t: Take) -> bool {
+    if !(t.capture is .Preparing) { return false }
+    t.capture = .Starting
+    true
+}
+
+pub fn Take.started(mut t: Take, now: u64) {
+    if t.capture is .Starting { t.capture = .Running(now) }
+}
+
+pub fn Take.limit(t: Take, now: u64, bytes: u64) -> Option<Stop> {
+    let .Running(since) = t.capture else { return .None }
+    if now >= since && now - since >= t.options.seconds * 1000 { return .Some(.Duration) }
+    if bytes >= 104857600 { return .Some(.Size) }
+    .None
+}
+
+/// Returns true only when the native stream needs a stop request.
+pub fn Take.stop(mut t: Take, reason: Stop) -> bool {
+    match t.capture {
+        .Preparing => { t.capture = .Cancelled(reason); false }
+        .Starting => { t.capture = .Cancelled(reason); true }
+        .Running(since) => { t.capture = .Stopping { since, reason }; true }
+        .Stopping { .. } | .Cancelled(_) | .Failed(_) | .Finished { .. } => false
+    }
+}
+
+pub fn Take.failed(mut t: Take, message: str) {
+    if !t.capture.ended() { t.capture = .Failed(message.clone()) }
+}
+
+pub fn Take.finished(mut t: Take, move movie: Movie) {
+    let reason = match t.capture {
+        .Running(_) => Stop.User
+        .Stopping { reason, .. } => reason
+        .Starting | .Preparing | .Failed(_) | .Cancelled(_) | .Finished { .. } => return
+    }
+    if movie.bytes == 0 || movie.path == "" || !std.f64.is_finite(movie.seconds) || movie.seconds < 0.0 {
+        t.failed("The video file could not be finalized.")
+        return
+    }
+    t.capture = .Finished { movie: move movie, reason }
+}

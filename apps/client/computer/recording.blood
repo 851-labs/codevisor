@@ -1,0 +1,60 @@
+namespace client.computer
+
+pub struct Refusal { pub message: str }
+@derive(Copy, Eq) pub enum Source { Window(u64), Display(u64) }
+@derive(Copy, Eq) pub struct Recording {
+    pub source: Source
+    pub fps: u64 = 30
+    pub maximum: u64 = 1920
+    pub seconds: u64 = 60
+    pub cursor: bool = true
+}
+
+pub fn Recording.read(text: str) -> Recording fails { Refusal } {
+    let doc = std.json.Doc.parse(text) ?? fail Refusal { message: "Invalid recording arguments." }
+    let root = doc.root()
+    let fields = root.fields()
+    let source: Option<Source> = .None
+    let fps: u64 = 30
+    let maximum: u64 = 1920
+    let seconds: u64 = 60
+    let cursor = true
+    let choose = Refusal { message: "Choose exactly one window_id or display_id from list_recording_targets." }
+    while fields.next(root) is .Some(field) {
+        let key = field.key_str()
+        match key {
+            "window_id" | "display_id" => {
+                if source is .Some(_) { fail choose.clone() }
+                let id = integer(field.value, key, 1, 4294967295)?
+                source = .Some(if key == "window_id" { Source.Window(id) } else { Source.Display(id) })
+            }
+            "fps" => fps = integer(field.value, key, 1, 60)?
+            "max_dimension" => maximum = integer(field.value, key, 640, 3840)?
+            "max_duration_seconds" => seconds = integer(field.value, key, 1, 300)?
+            "show_cursor" => cursor = field.value.as_bool() ?? fail Refusal { message: "show_cursor must be a boolean." }
+            _ => {}
+        }
+    }
+    let selected = source ?? fail choose.clone()
+    Recording { source: selected, fps, maximum, seconds, cursor }
+}
+
+priv fn integer(node: std.json.DocNode, key: str, low: u64, high: u64) -> u64 fails { Refusal } {
+    if node.as_f64() is .Some(n) && n >= low.to_f64() && n <= high.to_f64() && n.to_u64().to_f64() == n {
+        return n.to_u64()
+    }
+    fail Refusal { message: "${key} must be an integer in ${low}...${high}." }
+}
+
+pub fn Recording.size(r: Recording, width: f64, height: f64, scale: f64) -> (u64, u64) fails { Refusal } {
+    let w = width * scale
+    let h = height * scale
+    if !std.f64.is_finite(w) || !std.f64.is_finite(h) || w <= 0.0 || h <= 0.0 {
+        fail Refusal { message: "The recording target has no usable dimensions." }
+    }
+    let largest = if w > h { w } else { h }
+    let ratio = if largest > r.maximum.to_f64() { r.maximum.to_f64() / largest } else { 1.0 }
+    (even(w * ratio), even(h * ratio))
+}
+
+priv fn even(n: f64) -> u64 { std.num.max(2u64, n.to_u64() / 2 * 2) }

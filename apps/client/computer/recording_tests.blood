@@ -1,0 +1,77 @@
+namespace client.computer
+
+test "recording picks one target and the Swift defaults" {
+    let .Ok(r) = try Recording.read(r#"{"window_id":2}"#) else { assert false; return }
+    assert r.source == .Window(2)
+    assert r.fps == 30 && r.maximum == 1920 && r.seconds == 60 && r.cursor
+    let text = r#"{"display_id":4294967295,"fps":60,"max_dimension":640,"max_duration_seconds":300,"show_cursor":false}"#
+    let .Ok(d) = try Recording.read(text) else { assert false; return }
+    assert d.source == .Display(4294967295)
+    assert d.fps == 60 && d.maximum == 640 && d.seconds == 300 && !d.cursor
+}
+
+test "recording rejects absent ambiguous and malformed choices" {
+    for text in [
+        "{}", "bad", r#"{"window_id":0}"#, r#"{"display_id":4294967296}"#, r#"{"window_id":1,"display_id":1}"#
+        r#"{"window_id":1,"fps":false}"#, r#"{"window_id":1,"fps":0}"#, r#"{"window_id":1,"fps":61}"#
+        r#"{"window_id":1,"fps":2.5}"#, r#"{"window_id":1,"max_dimension":639}"#
+        r#"{"display_id":1,"max_dimension":3841}"#, r#"{"window_id":1,"max_duration_seconds":301}"#
+        r#"{"window_id":1,"max_duration_seconds":0}"#, r#"{"window_id":1,"show_cursor":1}"#
+        r#"{"window_id":1,"show_cursor":null}"#
+    ] { assert (try Recording.read(text)) is .Err(_) }
+}
+
+test "recording uses even pixel dimensions and scales only to fit" {
+    let r = Recording { source: .Window(1) }
+    assert (try r.size(3840.0, 2160.0, 1.0)) is .Ok((1920, 1080))
+    assert (try r.size(801.0, 601.0, 1.0)) is .Ok((800, 600))
+    assert (try r.size(0.0, 1.0, 1.0)) is .Err(_)
+    let retina = Recording { source: .Display(2), maximum: 3840 }
+    assert (try retina.size(1512.0, 982.0, 2.0)) is .Ok((3024, 1964))
+}
+
+priv fn movie() -> Movie { Movie { path: "demo.mp4", bytes: 42, seconds: 1.5 } }
+
+test "close before capture and late replies cannot reopen a recording" {
+    let r = Recordings {}
+    let options = Recording { source: .Window(3) }
+    assert (try r.reserve("", "1", options)) is .Err(_)
+    assert (try r.reserve("a", "1", options)) is .Ok(_)
+    assert (try r.reserve("a", "2", options)) is .Err(_)
+    assert (try r.reserve("b", "2", options)) is .Ok(_)
+    assert (try r.find("b", "1")) is .Err(_)
+    assert !r.entries[0].stop(.SessionClosed)
+    assert (try r.reserve("a", "3", options)) is .Ok(_)
+    assert !r.entries[0].begin()
+    assert r.entries[1].begin()
+    assert r.entries[1].stop(.SessionClosed)
+    r.entries[1].started(10)
+    r.entries[1].finished(movie())
+    assert r.entries[1].capture is .Cancelled(.SessionClosed)
+    assert r.entries[2].capture is .Preparing
+}
+
+test "only final output makes a movie and stop is idempotent" {
+    let t = Take { session: "a", id: "1", options: Recording { source: .Display(1) } }
+    assert t.begin()
+    t.started(20)
+    assert t.limit(60019, 0) is .None
+    assert t.limit(60020, 0) == .Some(.Duration)
+    assert t.limit(21, 104857600) == .Some(.Size)
+    assert t.stop(.Asked)
+    assert !t.stop(.Asked)
+    assert t.capture is .Stopping { .. }
+    t.finished(movie())
+    t.failed("late")
+    assert t.capture is .Finished { reason: .Asked, .. }
+    assert !t.stop(.Asked)
+}
+
+test "a disappearing window cannot produce a successful movie" {
+    let t = Take { session: "a", id: "1", options: Recording { source: .Window(3) } }
+    assert t.begin()
+    t.started(20)
+    t.failed("window closed")
+    t.finished(movie())
+    assert t.capture is .Failed("window closed")
+}

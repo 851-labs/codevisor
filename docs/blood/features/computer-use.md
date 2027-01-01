@@ -47,3 +47,9 @@ The native permission worker reads the operating system again after each action 
 A request from another machine tells the person where to enable access. Opening local System Settings there would grant access on the wrong computer. On an unsupported local system the sheet explains why Continue is unavailable and leaves Cancel available.
 
 Use `./b client --samples --open review-the-palette` to try the sheet without requesting any system access. Tab from Cancel to Allow Accessibility and press Space. The sample updates the badge and enables Continue.
+
+### Recording lifetime
+
+Blood reserves one recording per session before asking macOS for a target. Always look up a callback by its original session and recording ID. Starting a new recording never reuses a cancelled request. Closing during preparation cancels without starting a stream. Closing during startup also asks macOS to tear down that stream.
+
+A running capture can stop at its time limit or 100 MiB. Stopping waits for the encoder to finish. Only finished output carries a file. A late encoder callback after a failure or cancellation cannot publish a video. Keep the latest twenty records per session without deleting completed files.
