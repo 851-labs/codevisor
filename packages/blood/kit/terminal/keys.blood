@@ -35,6 +35,20 @@ fn program_mods_with(style: ui.KeyStyle, m: ui.Mods) -> terminal.KeyMods {
     terminal.KeyMods { shift: m.shift, alt: m.opt, ctrl: if style is .Mac { m.ctrl } else { m.cmd } }
 }
 
+/// The key for the program: what the person's keyboard types, where `key` is the sign that shortcuts are written with.
+pub fn program_key(key: ui.KeyIn, physical: ui.PhysicalKey) -> ui.KeyIn {
+    if key is .Char { .. } && physical.typed != 0 { .Char { ch: physical.typed } } else { key }
+}
+/// The key of a letter that somebody typed with Alt on a PC, for the program. With Option a Mac makes another letter.
+pub fn alt_key(text: str, mods: ui.Mods) -> Option<ui.KeyIn> { alt_key_with(ui.key_style(), text, mods) }
+fn alt_key_with(style: ui.KeyStyle, text: str, mods: ui.Mods) -> Option<ui.KeyIn> {
+    if style is .Mac || !mods.opt { return .None }
+    let letters = text.chars()
+    let ch = letters.next() ?? return .None
+    if letters.next() is .Some(_) { return .None }
+    .Some(.Char { ch: ch.to_u64().to_u32() })
+}
+
 pub fn key_of(key: ui.KeyIn) -> Option<terminal.Key> {
     let k: terminal.Key = match key {
         .Up => .Up, .Down => .Down, .Left => .Left, .Right => .Right
@@ -71,4 +85,14 @@ test "on a PC the program gets Control, and with Shift it is for the terminal an
     }
     assert letter_on(.Linux, 'c', ctrl) == .Program(terminal.KeyMods { ctrl: true })
     assert letter_on(.Windows, 'c', ctrl) == .Copy
+}
+test "on a PC the program hears of Alt beside a letter, and a Mac types another letter with it" {
+    let (alt, shifted) = (ui.Mods { opt: true }, ui.Mods { opt: true, shift: true })
+    for style in [ui.KeyStyle.Linux, .Windows] {
+        assert alt_key_with(style, "f", alt) == .Some(.Char { ch: 'f' })
+        assert alt_key_with(style, ">", shifted) == .Some(.Char { ch: '>' })
+        assert alt_key_with(style, "f", ui.Mods {}) == .None && alt_key_with(style, "ab", alt) == .None
+        assert letter_on(style, '>', shifted) == .Program(terminal.KeyMods { alt: true, shift: true })
+    }
+    assert alt_key_with(.Mac, "\u{192}", alt) == .None
 }

@@ -1875,7 +1875,14 @@ pub enum InputKind {
 /// didn't say. On a Mac it is the virtual key code. Caps Lock and fn come with a key and when they change, and only
 /// while `View.raw_keys` asks for them.
 @derive(Copy, Eq, Show)
-pub struct PhysicalKey { pub code: u32 = 0, pub caps_lock: bool = false, pub function: bool = false }
+pub struct PhysicalKey {
+    pub code: u32 = 0
+    /// What the key types without Shift, for the program in a terminal. The key of an event is the one that shortcuts are
+    /// written with (`ui.KeyLayout`), and the one for 8 types _ in France. 0 for a key with a name.
+    pub typed: u32 = 0
+    pub caps_lock: bool = false
+    pub function: bool = false
+}
 
 /// What made the text of an `InputKind.Text`. Only that of a key has a `KeyUp` later.
 @derive(Copy, Eq, Show) pub enum TextSource {

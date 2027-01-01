@@ -157,6 +157,9 @@ test "every key shell_mac.m sends decodes to its KeyIn, with Cmd, Shift, Option 
     assert decodes(ui.engine.EV_KEY, 9u32, 102, 0, ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true, ctrl: true })
     assert decodes(ui.engine.EV_TEXT, 4u32, 0, 233, ui.KeyIn.Char { ch: 233u32 }, ui.Mods { opt: true })
     assert decodes(ui.engine.EV_TEXT, 0u32, 0, 32, ui.KeyIn.Space, none)
+    // On a PC a letter with Alt says its key too, and that is what a shortcut names.
+    assert decodes(ui.engine.EV_TEXT, 6u32, '1', '!', ui.KeyIn.Char { ch: '1' }, ui.Mods { shift: true, opt: true })
+    assert decodes(ui.engine.EV_TEXT, 2u32, '1', '!', ui.KeyIn.Char { ch: '!' }, ui.Mods { shift: true })
     assert key_of(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }) is Option.None
     assert key_of(ui.engine.HostEvent { kind: ui.engine.EV_QUIT, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }) is Option.None
 }

@@ -230,7 +230,7 @@ pub struct ImeCursor {
     sel_start: u32
     sel_end: u32
     /// 0 without an editor, else `IME_ON` with what its Undo and Redo can do, or `IME_READ_ONLY`. Both can have
-    /// `IME_COMMANDS` too.
+    /// `IME_COMMANDS` or `IME_TERMINAL` too.
     active: u32
     pad: u32
 }
@@ -249,6 +249,8 @@ pub const IME_COMMANDS: u32 = 32u32
 pub const IME_ELSEWHERE: u32 = 64u32
 /// With `IME_HOLDS_KEYS`: none of them becomes text, and Caps Lock and fn come with them.
 pub const IME_RAW_KEYS: u32 = 128u32
+/// The editor is a terminal, whose program wants to know what a key types with Alt (`EV_TEXT`).
+pub const IME_TERMINAL: u32 = 256u32
 
 /// `ImeCursor.active` for an editor with these steps to take back and to repeat.
 @budget(max_heap_allocs: 0)

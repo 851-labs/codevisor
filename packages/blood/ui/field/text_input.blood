@@ -201,6 +201,7 @@ pub fn View.text_terminal<Msg>(mut v: ui.View<Msg>) {
     let n = v.decl.inputs.len()
     if n == 0 || v.decl.inputs[n - 1].node != v.last_closed { return }
     v.decl.inputs[n - 1].kind = .Terminal
+    v.decl.inputs[n - 1].active = v.decl.inputs[n - 1].active | ui.IME_TERMINAL
 }
 
 /// The editor just given to `View.text_input` is a table. What is pasted goes to the cells that are selected, and not to

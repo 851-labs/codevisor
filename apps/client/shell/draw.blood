@@ -128,7 +128,10 @@ priv fn State.input(s: State, move e: ui.InputEvent, width: f32) -> ui.Reply<Msg
     let row = (std.num.max(0.0, e.y) / ROW).to_u64()
     let at = terminal.Place { line: std.num.min(s.screen.end() - 1, s.first() + row), col }
     match move e.kind {
-        .Text { text } => .Send(.Input(text.clone(), mods))
+        .Text { text } => {
+            if kit.terminal.alt_key(text, mods) is .Some(key) { return .Send(.Key(key, mods, .Press)) }
+            .Send(.Input(text.clone(), mods))
+        }
         .PasteItems { items } => .Send(.Drop(items.clone()))
         .Paste { text } => .Send(.Paste(text.clone()))
         .Composing { text, .. } => .Send(.Marked(text.clone()))
@@ -139,12 +142,14 @@ priv fn State.input(s: State, move e: ui.InputEvent, width: f32) -> ui.Reply<Msg
                 .Program(_) if !s.takes_keys() && key is .Tab | .Enter | .Escape => {
                     if key is .Enter && s.again() is .Some(again) { .Send(move again) } else { .Pass }
                 }
-                .Program(_) => .Send(.Key(key, mods, if repeat { .Repeat } else { .Press }))
+                .Program(_) => {
+                    .Send(.Key(kit.terminal.program_key(key, e.physical), mods, if repeat { .Repeat } else { .Press }))
+                }
                 .Copy => .Send(.Copy), .SelectAll => .Send(.All), .Clear => .Send(.Clear), .Other => .Pass
             }
         }
         .KeyUp { key } => if s.takes_keys() && kit.terminal.key_use(key, mods, false) is .Program(_) {
-            .Send(.Key(key, mods, .Release))
+            .Send(.Key(kit.terminal.program_key(key, e.physical), mods, .Release))
         } else { .Pass }
         .Down { button: .Right, .. } => .Menu(.Menu)
         .Down { button: .Left, .. } => .Send(.Pointer(.Press(.Left), at, mods))
@@ -201,6 +206,21 @@ test "after the shell has ended, Tab finds what can be done and Return starts an
     assert d.focused_name().starts_with("Terminal")
     d.key(.Enter)
     assert d.page.shell.connection is .Opening(.Open)
+}
+
+test "on a PC a letter with Alt goes to the shell with Escape before it" {
+    if ui.key_style() is .Mac { return }
+    let shell = State.new()
+    shell.connection = .Live(Session { id: "sample", sequence: 0, next: 1 })
+    let d = kit.testing.TestWindow.open(600.0, 300.0, Alone { shell: move shell })
+    let (alt, shift) = (4u32, 2u32)
+    let keys: [(u32, i32, i32); 3] = [(alt, 'f', 'f'), (alt | shift, 'f', 'F'), (alt | shift, '.', '>')]
+    for (mods, a, b) in keys {
+        d.send_host_event(ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods, a, b, t_ns: 0 })
+    }
+    let heard = ""
+    if d.page.shell.connection is .Live(session) { for data in session.pending { heard.push(data) } }
+    assert heard == "\u{1b}f\u{1b}F\u{1b}>"
 }
 
 test "echo and heartbeat keep the next Korean syllable marked until it commits" {

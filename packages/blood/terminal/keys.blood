@@ -67,7 +67,8 @@ priv fn function_key(n: u8, mods: KeyMods) -> str {
 }
 /// With Control, a letter becomes the control character it stands for.
 priv fn letter(c: u32, mods: KeyMods) -> str {
-    if !mods.ctrl { return std.text.from_scalar(c) }
+    // A key has the name of its small letter.
+    if !mods.ctrl { return std.text.from_scalar(if mods.shift && c >= 'a' && c <= 'z' { c - 'a' + 'A' } else { c }) }
     let code: Option<u32> = match c {
         '2' | '@' => .Some(0)
         '3' | '[' => .Some(27)

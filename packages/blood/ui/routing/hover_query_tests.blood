@@ -996,6 +996,7 @@ test "post-commit pending focus refreshes hover sidecars and surface visibility"
     assert w.slab.shown.surfaces.len() == 1u64 && w.slab.shown.surfaces[0u64].visible
     assert !w.slab.shown.focus_visible
     let .Some(pick) = w.control(btn_id) else { assert false; return }
+    w.eph.hand = .Keys
     w.pending_focus = .Some(pick.target)
     w.pending = .Paint
     let k1 = w.step_with(app, mut sh, text, focus_surface_app_draw)
@@ -1025,7 +1026,7 @@ test "post-commit pending focus refreshes hover sidecars and surface visibility"
     assert wf.slab.shown.surfaces.len() == 1u64 && wf.slab.shown.surfaces[0u64].visible
     assert !wf.surfaces_dirty
 
-    // Pointer-focused button with hidden focus: resolving pending focus to the same id
+    // Pointer-focused button with hidden focus: resolving pending focus to the same id after a key
     // flips focus_visible false -> true, which also hides the surface.
     let wv = open_scene<Msg>(260.0, 180.0)
     let _ = wv.step_with(app, mut sh, text, focus_surface_app_draw)
@@ -1037,6 +1038,7 @@ test "post-commit pending focus refreshes hover sidecars and surface visibility"
     assert wv.eph.focus == btn_id && wv.eph.pointer_focus && !wv.slab.shown.focus_visible
     assert wv.slab.shown.surfaces.len() == 1u64 && wv.slab.shown.surfaces[0u64].visible
     let .Some(pick_v) = wv.control(btn_id) else { assert false; return }
+    wv.eph.hand = .Keys
     wv.pending_focus = .Some(pick_v.target)
     wv.pending = .Paint
     let kv = wv.step_with(app, mut sh, text, focus_surface_app_draw)
