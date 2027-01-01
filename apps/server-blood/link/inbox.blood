@@ -66,6 +66,14 @@ fn Inbox.position(inbox: Inbox) -> Position { inbox.state.with_mutex({ mut waiti
 
 fn Inbox.has_applied(inbox: Inbox, seq: u64) -> bool { inbox.state.with_mutex({ mut waiting => waiting.acked >= seq }) }
 
+fn Inbox.has_handled(inbox: Inbox, route: str, seq: u64) -> bool {
+    inbox.state.with_mutex({ mut waiting =>
+        let at = waiting.position_of(route) ?? return true
+        let known = waiting.routes[at]
+        !known.events[known.taken.saturating_sub(1)..].any({ arrived => arrived.seq <= seq })
+    })
+}
+
 fn Inbox.begin(inbox: Inbox, journal: str, confirmed: u64, backlog: u64) -> bool {
     inbox.state.with_mutex({ mut waiting =>
         waiting.journal = journal.clone()

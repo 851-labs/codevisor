@@ -1,5 +1,7 @@
 namespace server.managed
 
+priv const EVENTS_PATIENCE_NS: u64 = 10000000000
+priv const EVENTS_LOOK_MS: i64 = 5
 priv const BUSY: str = "Chat is still starting or cannot resume"
 
 pub fn is_paused(app: server.app.App, chat: str) -> bool {
@@ -45,6 +47,7 @@ priv fn pause_chat(app: server.app.App, chat: str, agent: str) needs { server.ap
 
 priv fn paused_chat(app: server.app.App, chat: str, agent: str) needs { server.app.AppHost } fails { Trouble } {
     let result = ask_agent(app, "pauseForRestart", agent, server.values.object())?
+    wait_for_earlier_events(app, chat)?
     let is_over = (app.managed.records.binding(chat) ?? server.values.object()).owned("promptId") is .None
     if is_over { return }
     if !result.is_on("resumesInterruptedTurn") { fail trouble(0, "Chat cannot resume") }
@@ -52,6 +55,15 @@ priv fn paused_chat(app: server.app.App, chat: str, agent: str) needs { server.a
         binding.put("resumeForUpdate", server.values.flag(true))
         true
     })
+}
+
+priv fn wait_for_earlier_events(app: server.app.App, chat: str) needs { server.app.AppHost } fails { Trouble } {
+    let newest = app.runner.position().seq
+    let until = std.sys.Clock.now() + EVENTS_PATIENCE_NS
+    while !app.runner.has_handled(chat, newest) {
+        if std.sys.Clock.now() >= until || app.is_closing() { fail trouble(0, "Chat is busy") }
+        std.sys.Clock.sleep(std.time.millis(EVENTS_LOOK_MS))
+    }
 }
 
 fn resumed_turn(app: server.app.App, chat: str) -> bool needs { server.app.AppHost } {

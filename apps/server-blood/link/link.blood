@@ -97,6 +97,8 @@ pub fn Link.position(link: Link) -> Position { link.inbox.position() }
 
 pub fn Link.has_applied(link: Link, seq: u64) -> bool { link.inbox.has_applied(seq) }
 
+pub fn Link.has_handled(link: Link, route: str, seq: u64) -> bool { link.inbox.has_handled(route, seq) }
+
 pub fn Link.next_route(link: Link) -> Option<str> { link.inbox.next_route() }
 
 pub fn Link.next_event(link: Link, route: str) -> Option<Arrived> { link.inbox.next_event(route) }

@@ -1,5 +1,24 @@
 namespace server.link
 
+test "an event counts as handled only once its route asks for the next one" {
+    let inbox = Inbox.new()
+    let _ = inbox.begin("j", 0, 0)
+    assert inbox.has_handled("chat", 1)
+    inbox.arrive(arrival("chat", 1))
+    inbox.arrive(arrival("other", 2))
+    inbox.arrive(arrival("chat", 3))
+
+    assert !inbox.has_handled("chat", 1)
+    let _ = inbox.next_event("chat")
+    assert !inbox.has_handled("chat", 1)
+    let _ = inbox.next_event("chat")
+    assert inbox.has_handled("chat", 2)
+    assert !inbox.has_handled("chat", 3)
+    let _ = inbox.next_event("chat")
+    assert inbox.has_handled("chat", 3)
+    Inbox.release(move inbox)
+}
+
 priv fn arrival(route: str, seq: u64) -> Arrived { Arrived { journal: "j", seq, route: route.clone(), event: server.values.object(), answers: .None } }
 
 test "an event that arrives is handed out by its route and then confirmed" {
