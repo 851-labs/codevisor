@@ -13,6 +13,11 @@ fn on_input(
         .Wheel { dx, dy, precise, phase, momentum } => {
             let wheel = kit.scroll.AreaWheel.from_event(e, under_pointer(hit), moving) ?? return .Pass
             let is_step = phase is .None && momentum is .None
+            if is_step && !precise && e.mods.shift && dx == 0.0 && wheel.under is .Some(_) {
+                wheel.dx = dy
+                wheel.dy = 0.0
+                if s.scroll_areas.takes(wheel) { return .Send(.ScrollArea(wheel)) }
+            }
             if is_step && dx.abs() > dy.abs() {
                 return if s.scroll_areas.takes(wheel) { .Send(.ScrollArea(wheel)) } else { .Take }
             }

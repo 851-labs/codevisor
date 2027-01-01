@@ -7,25 +7,23 @@ namespace transcript
     pub request: Option<str> = .None
     pub name: str
     pub image: Option<kit.images.Image> = .None
+    pub is_film: bool = false
     pub symbol: kit.Symbol = kit.Symbol.None
     /// What a click opens, or empty.
     pub path: str = ""
 }
 
-priv const IMAGE_HEIGHT: f32 = kit.images.TILE_HEIGHT
+priv const IMAGE_HEIGHT: f32 = 280.0
 priv const CHIP_HEIGHT: f32 = 28.0
 priv const MAX_CHIP_WIDTH: f32 = 240.0
-const ATTACHMENT_GAP: f32 = 6.0
+const ATTACHMENT_GAP: f32 = 8.0
 /// Before the name in a chip, and after it.
 priv const CHIP_TEXT_LEFT: f32 = 28.0
 priv const CHIP_RIGHT_PADDING: f32 = 10.0
 
 priv fn RowAttachment.size<Msg>(one: RowAttachment, mut v: ui.View<Msg>, w: f32, m: kit.Metrics) -> ui.Size {
     if one.image is .Some(image) {
-        let shape = if image.height == 0 { 1.0f32 } else { image.width.to_f32() / image.height.to_f32() }
-        return ui.Size { w: std.f32.round(
-            std.num.clamp(IMAGE_HEIGHT * shape, IMAGE_HEIGHT / 2.0, IMAGE_HEIGHT * 2.0)
-        ), h: IMAGE_HEIGHT }
+        return preview_size(image, w)
     }
     let name = std.f32.ceil(v.measure_text(one.name, m.font(.Body))) + 1.0
     ui.Size {
@@ -37,34 +35,32 @@ priv fn RowAttachment.size<Msg>(one: RowAttachment, mut v: ui.View<Msg>, w: f32,
 fn layout_attachments<Msg>(
     mut v: ui.View<Msg>, all: [RowAttachment], w: f32, m: kit.Metrics, mut out: Vec<ui.Rect>, from_left: bool = false
 ) -> f32 {
-    let sizes = [one.size(mut v, w, m) for one in all]
     let y: f32 = 0.0
-    let i: u64 = 0
-    while i < sizes.len() {
-        let end = i
-        let wide: f32 = 0.0
-        // Only what is equally tall shares a line.
-        while end < sizes.len() && sizes[end].h == sizes[i].h && (end == i || wide + sizes[end].w <= w) {
-            wide += sizes[end].w + ATTACHMENT_GAP
-            end += 1
-        }
-        let x = if from_left { 0.0 } else { w - wide + ATTACHMENT_GAP }
-        for k in i..end {
-            out.push(ui.Rect.new(x, y, sizes[k].w, sizes[k].h))
-            x += sizes[k].w + ATTACHMENT_GAP
-        }
-        y += sizes[i].h + ATTACHMENT_GAP
-        i = end
+    for one in all {
+        let size = one.size(mut v, w, m)
+        let x = if from_left { 0.0 } else { w - size.w }
+        out.push(ui.Rect.new(x, y, size.w, size.h))
+        y += size.h + ATTACHMENT_GAP
     }
     y
 }
 /// The same, before there is anything to measure with.
 @budget(max_heap_allocs: 0)
 fn estimate_attachments_height(all: [RowAttachment]) -> f32 {
-    let (pictures, chips) = (all.any({ g => g.image is .Some(_) }), all.any({ g => g.image is .None }))
-    (if pictures { IMAGE_HEIGHT + ATTACHMENT_GAP } else { 0.0 }) + if chips {
-        CHIP_HEIGHT + ATTACHMENT_GAP
-    } else { 0.0 }
+    let total: f32 = 0.0
+    for one in all {
+        let h = if one.image is .Some(image) { preview_size(image, 360.0).h } else { CHIP_HEIGHT }
+        total += h + ATTACHMENT_GAP
+    }
+    total
+}
+
+priv fn preview_size(image: kit.images.Image, column: f32) -> ui.Size {
+    let width = std.num.min(320.0, std.num.max(1.0, column - 40.0))
+    let ratio = if image.height == 0 || image.width == 0 { 16.0f32 / 9.0 }
+        else { image.width.to_f32() / image.height.to_f32() }
+    let h = std.num.min(IMAGE_HEIGHT, width / ratio)
+    ui.Size { w: std.num.max(1.0, std.f32.round(h * ratio)), h: std.num.max(1.0, std.f32.round(h)) }
 }
 
 fn draw_attachments(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
@@ -78,6 +74,7 @@ fn draw_attachments(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
             let open = Msg.OpenAttachment { row: r.row.id, index: i, me }
             if one.image is .Some(image) {
                 kit.images.thumbnail(mut v, "file", image, ui.Size { w: at.w, h: at.h }, g.p, move open)
+                if one.is_film && image.load_state is .Ready { play_badge(mut v, at) }
             } else { draw_chip(mut v, g, one, at.w, me, move open) }
             kit.tooltip_for(mut v, me, g.s.tips, one.name) { move m => .Tip(move m) }
         }
@@ -98,4 +95,24 @@ priv fn draw_chip(mut v: ui.View<Msg>, g: DrawContext, one: RowAttachment, w: f3
         let spoken: view str = if one.path.is_empty() { one.name } else { opens }
         kit.hit_area(mut v, spoken, kit.ControlState { is_enabled: !one.path.is_empty() }, move open)
     }
+}
+
+priv fn play_badge(mut v: ui.View<Msg>, at: ui.Rect) {
+    if at.w < 24.0 || at.h < 24.0 { return }
+    let badge = ui.Rect.new((at.w - 24.0) / 2.0, (at.h - 24.0) / 2.0, 24.0, 24.0)
+    kit.decoration(mut v, "play", badge, ui.Style {}) { mut v =>
+        let white = ui.Color.from_rgb(0xffffff, 1.0)
+        kit.fill_rect(mut v, ui.Rect.new(0.0, 0.0, 24.0, 24.0), white.with_alpha(0.3), 12.0)
+        kit.fill_rect(mut v, ui.Rect.new(1.0, 1.0, 22.0, 22.0), ui.Color.from_rgb(0, 0.6), 11.0)
+        kit.draw_symbol(mut v, "play", .PlayFill, 12.7, 11.0, ui.SYMBOL_SEMIBOLD, white)
+    }
+}
+
+test "attachment previews fit the opposite inset and keep their aspect ratio" {
+    let image = kit.images.Image { name: "Square", source: "", width: 256, height: 256 }
+    assert preview_size(image, 640.0) == ui.Size { w: 280.0, h: 280.0 }
+    assert preview_size(image, 190.0) == ui.Size { w: 150.0, h: 150.0 }
+    image.width = 640
+    image.height = 360
+    assert preview_size(image, 640.0) == ui.Size { w: 320.0, h: 180.0 }
 }

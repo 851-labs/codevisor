@@ -6,6 +6,8 @@ test "a visible thumbnail loads once and either attachment opens the gallery by 
         let machine = client.workspaces.MachineId { text: "studio" }
         let .Some(m) = d.page.state.thumbnail(machine) else { assert false; return }
         d.send_msg(m)
+        let .Some(poster) = d.page.state.thumbnail(machine) else { assert false; return }
+        d.send_msg(poster)
         assert d.page.state.thumbnail(machine) is .None
         for e in move client.media.Library.take_events() { d.send_msg(.Image(move e)) }
         d.advance_ms(500)
