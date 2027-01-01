@@ -20,6 +20,12 @@ const macIn = (home: string) => ({
     devicetypes: [
       { identifier: "phone", name: "iPhone 17", bundlePath: join(home, "phone.simdevicetype") },
       { identifier: "plain", name: "iPhone 16", bundlePath: join(home, "plain.simdevicetype") },
+      {
+        identifier: "screen",
+        name: "Apple TV",
+        productFamily: "Apple TV",
+        bundlePath: join(home, "screen.simdevicetype")
+      },
       { identifier: "wrist", name: "Watch", productFamily: "Apple Watch" }
     ],
     runtimes: [
@@ -73,23 +79,28 @@ const macIn = (home: string) => ({
   }
 })
 
-const writePhoneFromXcode26 = (home: string): void => {
-  const resources = join(home, "plain.simdevicetype/Contents/Resources")
+const writeDeviceFromXcode26 = (home: string, name: string, profile: JsonFields): void => {
+  const resources = join(home, `${name}.simdevicetype/Contents/Resources`)
   mkdirSync(resources, { recursive: true })
   writeFileSync(join(resources, "round.pdf"), "a mask")
-  writeFileSync(
-    join(resources, "profile.plist"),
-    JSON.stringify({
-      mainScreenWidth: 1206,
-      mainScreenHeight: 2622,
-      mainScreenScale: 3,
-      framebufferMask: "round"
-    })
-  )
+  writeFileSync(join(resources, "profile.plist"), JSON.stringify(profile))
   writeFileSync(
     join(resources, "capabilities.plist"),
     JSON.stringify({ capabilities: { DeviceCornerRadius: 62 } })
   )
+}
+const writeDevicesFromXcode26 = (home: string): void => {
+  writeDeviceFromXcode26(home, "plain", {
+    mainScreenWidth: 1206,
+    mainScreenHeight: 2622,
+    mainScreenScale: 3,
+    framebufferMask: "round"
+  })
+  writeDeviceFromXcode26(home, "screen", {
+    mainScreenWidth: "3840",
+    mainScreenHeight: "2160",
+    mainScreenScale: 2
+  })
 }
 
 const openMac = async (changed: Record<string, unknown> = {}) => {
@@ -131,7 +142,7 @@ const openMac = async (changed: Record<string, unknown> = {}) => {
         }
       })
     )
-    writePhoneFromXcode26(home)
+    writeDevicesFromXcode26(home)
     writeFileSync(join(home, "mac.json"), JSON.stringify({ ...macIn(home), ...changed }))
   })
   await openMacApp(stand.data, () => ({}))
@@ -218,7 +229,7 @@ describe("simulators", () => {
     expect((await mac.get("/v1/simulators/chrome?identifier=no-such-chrome")).status).toBe(404)
   })
 
-  it("finds the only screen of a phone in its profile", async () => {
+  it("finds the only screen of a device in its profile", async () => {
     const mac = await openMac()
     const { body } = await mac.get("/v1/simulators/device-type?identifier=plain")
     expect(body.displays).toEqual([
@@ -231,6 +242,10 @@ describe("simulators", () => {
         mask: Buffer.from("a mask").toString("base64"),
         hasDigitizer: true
       }
+    ])
+    const television = await mac.get("/v1/simulators/device-type?identifier=screen")
+    expect(television.body.displays).toEqual([
+      expect.objectContaining({ width: 3840, height: 2160, scale: 2, hasDigitizer: false })
     ])
   })
 

@@ -2,7 +2,7 @@ namespace server.simulators
 
 const UDID: str = "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$$"
 const PHONE: str = "iPhone"
-const PAD: str = "iPad"
+const TELEVISION: str = "Apple TV"
 
 priv const FAMILIES: [str; 5] = ["iPhone", "iPad", "Apple Watch", "Apple TV", "Apple Vision"]
 priv const NAMELESS: str = "Simulator"

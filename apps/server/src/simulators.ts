@@ -24,8 +24,9 @@ import {
   parseDisplays,
   parseFeatures,
   parseSimulatorList,
+  type RawList,
   stringField,
-  type RawList
+  writtenNumber
 } from "./simulator-parsing.js"
 import { asRecord } from "./unknown-values.js"
 
@@ -119,18 +120,17 @@ const deviceDisplays = (
 ): ReadonlyArray<Record<string, unknown>> => {
   const displays = capabilities["displays"]
   if (Array.isArray(displays) && displays.length > 0) return displays
-  if (family !== "iPhone" && family !== "iPad") return []
-  const width = numberField(profile, "mainScreenWidth")
-  const height = numberField(profile, "mainScreenHeight")
+  const width = writtenNumber(profile, "mainScreenWidth")
+  const height = writtenNumber(profile, "mainScreenHeight")
   if (width === undefined || height === undefined) return []
   const radius = numberField(capabilities, "DeviceCornerRadius")
   return [
     {
       displayType: "integrated",
-      hasDigitizer: true,
+      hasDigitizer: family !== "Apple TV",
       width,
       height,
-      scale: profile["mainScreenScale"],
+      scale: writtenNumber(profile, "mainScreenScale"),
       framebufferMaskIdentifier: profile["framebufferMask"],
       cornerRadiusUL: radius,
       cornerRadiusUR: radius,
