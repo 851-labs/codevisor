@@ -265,13 +265,22 @@ static NSArray<NSFilePromiseReceiver *> *promises_on(NSPasteboard *board) {
     return [all subarrayWithRange:NSMakeRange(0, MIN(all.count, PARCELS_MAX))];
 }
 
+// A picture's display name travels on the same pasteboard item as its file URL, which may name a cache entry.
+static NSPasteboardType const picture_name_type = @"org.blood-ui.picture-name";
+
 // Files come first, then text, then a picture. The caller reads the text of the clipboard itself.
 static NSData *parcels_on(NSPasteboard *board, bool read, bool clipboard) {
     NSMutableData *out = [NSMutableData data];
     NSArray<NSURL *> *files = [board readObjectsForClasses:@[ NSURL.class ] options:@{ NSPasteboardURLReadingFileURLsOnlyKey : @YES }];
     for (NSUInteger i = 0; i < MIN(files.count, PARCELS_MAX); i++) {
         NSURL *url = files[i].filePathURL ?: files[i];
-        put_parcel(out, look_at_file(url, read), [@"file:" stringByAppendingString:url.path ?: @""], url.lastPathComponent ?: @"");
+        Parcel p = look_at_file(url, read);
+        NSString *name = url.lastPathComponent;
+        if (clipboard && files.count == 1 && p.kind == UI_PARCEL_IMAGE) {
+            NSString *title = [board.pasteboardItems.firstObject stringForType:picture_name_type].lastPathComponent;
+            if (title.length && ![title isEqualToString:@"/"] && ![title isEqualToString:@"."] && ![title isEqualToString:@".."]) name = title;
+        }
+        put_parcel(out, p, [@"file:" stringByAppendingString:url.path ?: @""], name ?: @"");
     }
     if (files.count > 0) return out;
     bool words = [board availableTypeFromArray:@[ NSPasteboardTypeString ]] != nil;
@@ -809,6 +818,7 @@ static bool copy_carried(NSPasteboard *board, UiCarried *what) {
     if (file) [item setString:file.absoluteString forType:NSPasteboardTypeFileURL];
     bool picture = what.width > 0 && what.height > 0;
     if (!file && !(picture && (what.data || ![what.source hasPrefix:@"held:"]))) return false;
+    if (file && picture) [item setString:what.name.length ? what.name : @"Image.png" forType:picture_name_type];
     if (picture) [item setDataProvider:what forTypes:@[ NSPasteboardTypePNG ]];
     [board clearContents];
     return [board writeObjects:@[ item ]];
