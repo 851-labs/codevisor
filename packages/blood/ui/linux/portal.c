@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <string.h>
 
+bool sound_play(Words path);
+
 #define PORTAL "org.freedesktop.portal.Desktop"
 #define PORTAL_PATH "/org/freedesktop/portal/desktop"
 #define PORTAL_REQUEST "org.freedesktop.portal.Request"
@@ -207,7 +209,9 @@ size_t portal_chosen(uint64_t host, uint32_t token, uint8_t *out, size_t cap) {
     return len;
 }
 
+static void forget_notices(uint64_t host);
 void portal_forget(uint64_t host) {
+    forget_notices(host);
     for (Choice *c = choices, *next; c; c = next) {
         next = c->next;
         if (c->host != host) continue;
@@ -217,51 +221,139 @@ void portal_forget(uint64_t host) {
 }
 
 // ---- Notices
+// One slot per in-flight or displayed notice. Never reuse one while its Notify reply could still arrive.
+// When full, refuse the request immediately. Zero is reserved for the original untargeted notice.
+typedef struct {
+    enum { AVAILABLE, SENDING, WITHDRAWN, ACCEPTED, DISPLAYED, OPENED, CLOSED, FAILED } state;
+    uint64_t host, key;
+    uint32_t number;
+    char activation[256];
+} Notice;
+enum { NOTICE_LIMIT = 128 };
+static Notice notices[NOTICE_LIMIT];
 
-// The last one. The next takes its place, so they don't pile up.
-static struct {
-    uint64_t host;
-    dbus_uint32_t number;
-    char token[128]; // By which the window may come to the front.
-} notice;
-
+static void close_notice(Notice *n) {
+    if (n->state == SENDING) { n->state = WITHDRAWN; return; }
+    if (n->state == WITHDRAWN) return;
+    if (n->state == DISPLAYED || n->state == ACCEPTED || n->state == OPENED) {
+        DBusMessage *call = dbus_message_new_method_call(NOTICES, NOTICES_PATH, NOTICES, "CloseNotification");
+        if (call) {
+            (void)dbus_message_append_args(call, DBUS_TYPE_UINT32, &n->number, DBUS_TYPE_INVALID);
+            bus_say(bus_session(), call);
+        }
+    }
+    *n = (Notice){0};
+}
+static void forget_notices(uint64_t host) {
+    for (Notice *n = notices; n < notices + NOTICE_LIMIT; ++n) if (n->host == host) close_notice(n);
+}
 static void notice_news(DBusMessage *signal) {
-    dbus_uint32_t number = 0u;
+    uint32_t number, reason;
     const char *text = NULL;
-    if (!dbus_message_get_args(signal, NULL, DBUS_TYPE_UINT32, &number, DBUS_TYPE_STRING, &text, DBUS_TYPE_INVALID) || !number || number != notice.number) return;
-    if (dbus_message_is_signal(signal, NOTICES, "ActivationToken")) (void)snprintf(notice.token, sizeof notice.token, "%s", text);
-    if (!dbus_message_is_signal(signal, NOTICES, "ActionInvoked")) return;
-    BORROW(w, notice.host);
-    if (w && w->desktop) w->desktop->raise(w, notice.token);
-    notice.token[0] = 0;
+    const bool closed = dbus_message_is_signal(signal, NOTICES, "NotificationClosed");
+    if (closed) {
+        if (!dbus_message_get_args(signal, NULL, DBUS_TYPE_UINT32, &number, DBUS_TYPE_UINT32, &reason, DBUS_TYPE_INVALID)) return;
+    } else if (!dbus_message_get_args(signal, NULL, DBUS_TYPE_UINT32, &number, DBUS_TYPE_STRING, &text, DBUS_TYPE_INVALID)) return;
+    for (Notice *n = notices; n < notices + NOTICE_LIMIT; ++n) {
+        if ((n->state != DISPLAYED && n->state != ACCEPTED) || n->number != number) continue;
+        if (closed) n->state = n->key ? CLOSED : AVAILABLE;
+        else if (dbus_message_is_signal(signal, NOTICES, "ActivationToken"))
+            (void)snprintf(n->activation, sizeof n->activation, "%s", text);
+        else if (dbus_message_is_signal(signal, NOTICES, "ActionInvoked") && !strcmp(text, "default")) {
+            n->state = n->key ? OPENED : AVAILABLE;
+            BORROW(w, n->host);
+            if (w && w->desktop) w->desktop->raise(w, n->activation);
+        }
+        return;
+    }
 }
 static void notice_sent(void *context, DBusMessage *answer) {
-    (void)context;
-    if (!answer || !dbus_message_get_args(answer, NULL, DBUS_TYPE_UINT32, &notice.number, DBUS_TYPE_INVALID)) notice.number = 0u;
+    Notice *n = context;
+    const bool withdrawn = n->state == WITHDRAWN;
+    if (!answer || !dbus_message_get_args(answer, NULL, DBUS_TYPE_UINT32, &n->number, DBUS_TYPE_INVALID) || !n->number) {
+        n->state = withdrawn || !n->key ? AVAILABLE : FAILED;
+        return;
+    }
+    n->state = n->key ? ACCEPTED : DISPLAYED;
+    if (withdrawn) close_notice(n);
 }
-bool portal_notice(Window *w, const uint8_t *text, size_t len) {
-    // Nobody has to be told what they see.
-    if (w->focus == WINDOW_FOCUSED) return false;
+static bool send_notice(Window *w, uint64_t key, const char *summary, const char *body, const char *sound) {
     DBusConnection *bus = bus_session();
-    char *summary = bus ? words_copy((Words){ (const char *)text, len }) : NULL;
-    DBusMessage *call = summary ? dbus_message_new_method_call(NOTICES, NOTICES_PATH, NOTICES, "Notify") : NULL;
-    if (!call) { free(summary); return false; }
+    if (!bus) return false;
+    Notice *slot = NULL;
+    for (Notice *n = notices; n < notices + NOTICE_LIMIT; ++n) {
+        if (n->host == w->handle && n->key == key) close_notice(n);
+        if (n->state == AVAILABLE) slot = n;
+    }
+    if (!slot) return false;
+    DBusMessage *call = dbus_message_new_method_call(NOTICES, NOTICES_PATH, NOTICES, "Notify");
+    if (!call) return false;
     static enum { CLICKS_UNHEARD, CLICKS_HEARD } clicks;
-    if (clicks == CLICKS_UNHEARD) bus_hear(bus, NOTICES, "type='signal',interface='" NOTICES "',path='" NOTICES_PATH "'", notice_news);
+    if (clicks == CLICKS_UNHEARD) bus_hear(bus, NOTICES, "type='signal',sender='" NOTICES "',interface='" NOTICES "',path='" NOTICES_PATH "'", notice_news);
     clicks = CLICKS_HEARD;
-    notice.host = w->handle;
-    const char *app = w->title && w->title[0] ? w->title : "Codevisor", *icon = APP_ID, *body = "", *id = APP_ID;
+    *slot = (Notice){ .state = SENDING, .host = w->handle, .key = key };
+    const char *app = "Codevisor", *icon = APP_ID, *id = APP_ID;
     const char *actions[] = { "default", "Open" }, *const *offered = actions;
     const dbus_int32_t until_read = -1;
-    (void)dbus_message_append_args(call, DBUS_TYPE_STRING, &app, DBUS_TYPE_UINT32, &notice.number, DBUS_TYPE_STRING, &icon, DBUS_TYPE_STRING, &summary,
+    (void)dbus_message_append_args(call, DBUS_TYPE_STRING, &app, DBUS_TYPE_UINT32, &slot->number, DBUS_TYPE_STRING, &icon, DBUS_TYPE_STRING, &summary,
         DBUS_TYPE_STRING, &body, DBUS_TYPE_ARRAY, DBUS_TYPE_STRING, &offered, 2, DBUS_TYPE_INVALID);
     DBusMessageIter at, hints;
     dbus_message_iter_init_append(call, &at);
     (void)dbus_message_iter_open_container(&at, DBUS_TYPE_ARRAY, "{sv}", &hints);
     bus_option(&hints, "desktop-entry", DBUS_TYPE_STRING, &id);
+    if (sound && *sound && *sound != '/') bus_option(&hints, "sound-name", DBUS_TYPE_STRING, &sound);
+    else if (sound) {
+        const dbus_bool_t quiet = TRUE;
+        if (*sound) (void)sound_play((Words){ sound, strlen(sound) });
+        bus_option(&hints, "suppress-sound", DBUS_TYPE_BOOLEAN, &quiet);
+    }
     (void)dbus_message_iter_close_container(&at, &hints);
     (void)dbus_message_iter_append_basic(&at, DBUS_TYPE_INT32, &until_read);
-    free(summary);
-    bus_ask(bus, call, notice_sent, NULL);
+    bus_ask(bus, call, notice_sent, slot);
     return true;
+}
+bool portal_notice(Window *w, const uint8_t *text, size_t len) {
+    if (w->focus == WINDOW_FOCUSED) return false;
+    char *summary = words_copy((Words){ (const char *)text, len });
+    const bool sent = summary && send_notice(w, 0, summary, "", NULL);
+    free(summary);
+    return sent;
+}
+// Chat text is plain text, even when the desktop accepts markup in a notification body.
+static char *plain_body(Words words) {
+    char *text = words_copy(words);
+    if (!text || !strpbrk(text, "<>&")) return text;
+    Bytes escaped = {0};
+    for (char *p = text; ; ++p) {
+        const char *entity = *p == '<' ? "&lt;" : *p == '>' ? "&gt;" : *p == '&' ? "&amp;" : NULL;
+        if (!bytes_add(&escaped, entity ? entity : p, entity ? strlen(entity) : 1)) { bytes_free(&escaped); break; }
+        if (!*p) break;
+    }
+    free(text);
+    return (char *)escaped.at;
+}
+uint64_t portal_alert(Window *w, uint64_t kind, uint64_t key, const uint8_t *wire, size_t len) {
+    if (kind == ASK_PLAY) return sound_play((Words){ (const char *)wire, len });
+    if (kind == ASK_BANNER) {
+        if (!key || !len) return 0;
+        Wire in = wire_of(wire, len);
+        const Words title = wire_words(&in), body = wire_words(&in), sound = wire_words(&in);
+        if (in.state != WIRE_GOOD || in.at != in.end) return 0;
+        char *a = words_copy(title), *b = plain_body(body), *c = words_copy(sound);
+        const bool sent = a && (b || !body.len) && (c || !sound.len) && send_notice(w, key, a, b ? b : "", c ? c : "");
+        free(a); free(b); free(c);
+        return sent;
+    }
+    for (Notice *n = notices; n < notices + NOTICE_LIMIT; ++n) {
+        if (n->host != w->handle || !n->key) continue;
+        if (kind == ASK_SENT && n->state == ACCEPTED) { n->state = DISPLAYED; return n->key; }
+        if (kind == ASK_WITHDRAW && n->key == key) { close_notice(n); continue; }
+        if ((kind == ASK_OPENED && n->state == OPENED) || (kind == ASK_CLOSED && n->state == CLOSED) ||
+            (kind == ASK_FAILED && n->state == FAILED)) {
+            const uint64_t result = n->key;
+            close_notice(n);
+            return result;
+        }
+    }
+    return 0;
 }

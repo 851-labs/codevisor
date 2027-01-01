@@ -9,7 +9,9 @@ pub service MachineService {
 }
 /// A recovered connection can retry interrupted reads. A gap also invalidates successful reads.
 @derive(Copy) pub enum Recovery { Reconnected, Missed }
+@derive(Copy, Eq) pub enum SessionOrigin { Baseline, Live }
 pub enum MachineUpdate {
+    Sessions { machine: MachineId, origin: SessionOrigin, sessions: Vec<api.SessionSummary> }
     /// All machines, in the order in which they show.
     Machines(Vec<Machine>)
     BotSessions { machine: MachineId, sessions: Vec<BotSession> }
@@ -23,6 +25,7 @@ pub enum MachineUpdate {
 /// Takes an update in. Gives it back when it is for others.
 pub fn Snapshot.apply(mut s: Snapshot, move update: MachineUpdate) -> Option<MachineUpdate> {
     match move update {
+        .Sessions { .. } => {}
         .Machines(machines) => {
             s.sessions.retain { x => machines.any({ m => m.id == x.machine }) }
             // What a machine had goes with it.

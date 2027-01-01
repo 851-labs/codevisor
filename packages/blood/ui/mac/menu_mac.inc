@@ -980,7 +980,10 @@ static bool ask_for(uint64_t host, uint64_t kind, uint64_t token, const uint8_t 
     return 1;
 }
 
+#include "notifications_mac.inc"
+
 uint64_t blood_ui_ask(uint64_t host, uint64_t kind, uint64_t token, const uint8_t *bytes, uint64_t len) {
+    if (kind >= NOTICE_SHOW && kind <= NOTICE_SENT) return notice_request(host, kind, token, bytes, len);
     {
         BORROW_SHELL(s, host);
         if (s && s->in_pane && bytes && kind == UI_ASK_ALERT && guest_is_lost()) {

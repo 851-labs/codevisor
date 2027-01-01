@@ -1,0 +1,99 @@
+/// Only an opaque number leaves the process. The chat is kept here until the desktop dismisses its banner.
+namespace client.notifications.live
+
+priv const BANNER: u64 = 9
+priv const WITHDRAW: u64 = 10
+priv const OPENED: u64 = 11
+priv const CLOSED: u64 = 12
+priv const FAILED: u64 = 13
+priv const PLAY: u64 = 14
+priv const SENT: u64 = 15
+
+@derive(Eq) enum Purpose { Chat(client.notifications.Target), Test }
+struct Ticket { id: u64, purpose: Purpose }
+pub struct Desk {
+    priv host: u64 = 0
+    priv last: u64 = 0
+    priv tickets: Vec<Ticket> = []
+    priv events: Vec<client.notifications.Event> = []
+}
+pub fn Desk.new() -> Desk { Desk {} }
+pub layer Live: client.notifications.Desktop needs { ui.WindowHost } {
+    let desk: std.sync.Mutex<Desk> = std.sync.Mutex.new(Desk.new())
+    fn attach(host: u64) { desk.with { mut d => d.host = host } }
+    fn send(request: client.notifications.Request) {
+        desk.with { mut d => let host = d.host; d.send(host, request) }
+    }
+    fn take_events() -> Vec<client.notifications.Event> {
+        desk.with { mut d => let host = d.host; d.receive(host) }
+    }
+}
+priv fn Desk.forget(mut d: Desk, id: u64) -> Option<Purpose> {
+    let i = d.tickets.find_index({ t => t.id == id }) ?? return .None
+    let ticket = d.tickets.remove(i) catch { std.NotFound => return .None }
+    .Some(ticket.purpose)
+}
+priv fn Desk.clear(mut d: Desk, host: u64, purpose: Purpose) needs { ui.WindowHost } {
+    let i = d.tickets.find_index({ t => t.purpose == purpose }) ?? return
+    let ticket = d.tickets.remove(i) catch { std.NotFound => return }
+    let _ = ui.WindowHost.ask(host, WITHDRAW, ticket.id, [])
+}
+priv fn Desk.banner(
+    mut d: Desk, host: u64, move purpose: Purpose, content: client.notifications.Content, sound: Option<str>
+) needs { ui.WindowHost } {
+    let wire = std.bytes.Bytes.new()
+    for field in [content.title.clone(), content.body.clone(), sound.clone() ?? ""] {
+        wire.push_u32_le(field.len().to_u32())
+        wire.push_str(field)
+    }
+    d.last += 1
+    if ui.WindowHost.ask(host, BANNER, d.last, wire.view_of()) == 0 {
+        d.failure()
+        return
+    }
+    d.tickets.push(Ticket { id: d.last, purpose: move purpose })
+}
+priv fn Desk.failure(mut d: Desk) {
+    if !d.events.any({ e => e is .Failed(_) }) { d.events.push(.Failed("Couldn’t send the notification.")) }
+}
+priv fn Desk.play(mut d: Desk, host: u64, path: str) needs { ui.WindowHost } {
+    if ui.WindowHost.ask(host, PLAY, 0, std.bytes.of_str(path).view_of()) == 0 {
+        d.events.push(.Failed("Couldn’t play the sound."))
+    }
+}
+priv fn Desk.send(mut d: Desk, host: u64, request: client.notifications.Request) needs { ui.WindowHost } {
+    match request {
+        .Clear(t) => d.clear(host, .Chat(t.clone()))
+        .Preview(path) => d.play(host, path)
+        .Test(content) => {
+            d.clear(host, .Test)
+            d.banner(host, .Test, content, .None)
+        }
+        .Replace { target, content, delivery } => {
+            d.clear(host, .Chat(target.clone()))
+            match delivery {
+                .Silent => {}
+                .Sound(path) => d.play(host, path)
+                .Banner { sound } => d.banner(host, .Chat(target.clone()), content, sound)
+            }
+        }
+    }
+}
+priv fn Desk.receive(mut d: Desk, host: u64) -> Vec<client.notifications.Event> needs { ui.WindowHost } {
+    if !d.tickets.is_empty() {
+        for kind in [SENT, OPENED, CLOSED, FAILED] {
+            while true {
+                let id = ui.WindowHost.ask(host, kind, 0, [])
+                if id == 0 { break }
+                if kind == SENT {
+                    if d.tickets.any({ t => t.id == id && t.purpose == .Test }) { d.events.push(.TestSent) }
+                    continue
+                }
+                let purpose = d.forget(id) ?? continue
+                if kind == FAILED { d.failure() }
+                if kind == OPENED && move purpose is .Chat(target) { d.events.push(.Open(move target)) }
+            }
+        }
+    }
+    std.mem.take(mut d.events)
+}

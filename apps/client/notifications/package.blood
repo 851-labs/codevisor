@@ -1,0 +1,6 @@
+/// Words: when to announce a chat and what the desktop should do.
+Package {
+    name: "client.notifications"
+    caps: []
+    deps: [Dep { name: "api" }, Dep { name: "client.workspaces" }, Dep { name: "client.preferences" }]
+}

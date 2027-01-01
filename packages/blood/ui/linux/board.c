@@ -110,6 +110,7 @@ uint64_t blood_ui_ask(uint64_t host, uint64_t kind, uint64_t token, const uint8_
     BORROW(w, host);
     if (!w || !w->desktop || (len && !wire)) return 0;
     if (kind == UI_ASK_FILES) return portal_files(w, (uint32_t)token, wire, len);
+    if (kind >= ASK_BANNER && kind <= ASK_SENT) return portal_alert(w, kind, token, wire, len);
     return kind == ASK_NOTICE && portal_notice(w, wire, len);
 }
 uint64_t blood_ui_answers(uint64_t host, uint64_t token, uint8_t *out, uint64_t cap) { return portal_chosen(host, (uint32_t)token, out, cap); }

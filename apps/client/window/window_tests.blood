@@ -245,7 +245,7 @@ test "the first turn registers with the desktop once" {
     for w in mut s.known.workspaces { w.tabs.clear() }
     s.chosen.preferences.choose(.Notifications, .On(true))
     s.hear_machines([move update], 0)
-    assert s.desktop_event is .Some(.Question)
+    assert s.desktop_event is .None
 }
 test "what the machines say shows at once, and a workspace that is gone closes" {
     let d = open_window(1280.0, client.samples.snapshot())
@@ -923,4 +923,19 @@ test "the first prompt carries the complete uploaded reference to its chat" {
                 && p.attachments.len() == 1 && p.attachments[0] == expected
         }) })
     }
+}
+
+test "a banner reopens the exact chat tab and a different machine cannot claim it" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    let target = d.page.state.visible_chat() ?? return assert false
+    d.click("Terminal")
+    assert d.page.state.visible_chat() is .None
+    let other = client.notifications.Target {
+        machine: client.workspaces.MachineId { text: "elsewhere" }, chat: target.chat.clone()
+    }
+    d.send_msg(.OpenAlert(other))
+    assert d.page.state.visible_chat() is .None
+    d.send_msg(.OpenAlert(target.clone()))
+    assert d.page.state.visible_chat() == .Some(target)
 }

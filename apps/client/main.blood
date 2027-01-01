@@ -68,7 +68,7 @@ pub fn main() -> u8 {
                     chats.live.LiveBodies(workers.bodies)
                     links.live.Live(workers.browser)
                     saving.Image, saving.Live(workers.saves)
-                    NoMedia, NoPreferences, NoComputer
+                    NoMedia, NoPreferences, NoComputer, notifications.live.Live
                 } {
                     workers.run_while(folders) {
                         while r.next(mut a, windows, draw_window, on, {
@@ -112,7 +112,7 @@ priv fn App.run_turn(
 ) -> (bool, u64)
     needs {
         playback.Native, ui.MacUnsafeHost
-        window.News, ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
+        window.News, notifications.Desktop, ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
         std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
     provide { LiveDesktop(sh.host_handle()) } { a.window.update_desktop() }
@@ -121,6 +121,11 @@ priv fn App.run_turn(
     a.window.remember_bots()
     a.update_screen(mut sh, mut w, t)
     let news = a.window.take_news()
+    if a.source is .Machines(_) {
+        notifications.Desktop.attach(sh.host_handle())
+        let clicks = a.window.notifications(sh.host_handle(), sh.panel_has_key_focus(), news)
+        news.append_move(move clicks)
+    }
     let sent = news.any({ m => m.starts_terminal_request() })
     for m in move news {
         if m.has_echo() { a.window.tools.response() }

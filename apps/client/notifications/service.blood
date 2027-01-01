@@ -1,0 +1,36 @@
+namespace client.notifications
+
+/// A replacement also withdraws the previous banner for this target. Only chat banners can open a chat.
+@derive(Eq) pub enum Request {
+    Clear(Target)
+    Replace { target: Target, content: Content, delivery: Delivery }
+    Preview(str)
+    Test(Content)
+}
+@derive(Eq) pub enum Event { Open(Target), Failed(str), TestSent }
+pub service Desktop {
+    fn attach(host: u64)
+    fn send(request: Request)
+    fn take_events() -> Vec<Event>
+}
+/// Returns the sequence to send to the read endpoint. Reading also retires any banner.
+pub fn Effect.apply(
+    effect: Effect, target: Target, name: str, bot: Option<api.BotMessagePreview>,
+    active: bool, preferences: client.preferences.Preferences
+) -> Option<i64> needs { Desktop } {
+    match effect {
+        .None => {}
+        .Clear => Desktop.send(.Clear(target.clone()))
+        .ReadThrough(sequence) => {
+            Desktop.send(.Clear(target.clone()))
+            return .Some(sequence)
+        }
+        .Announce(kind) => {
+            let delivery = kind.delivery(active, preferences)
+            if delivery != .Silent {
+                Desktop.send(.Replace { target: target.clone(), content: kind.content(name, bot), delivery })
+            }
+        }
+    }
+    .None
+}

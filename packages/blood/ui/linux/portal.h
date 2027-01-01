@@ -9,3 +9,5 @@ size_t portal_chosen(uint64_t host, uint32_t token, uint8_t *out, size_t cap);
 void portal_forget(uint64_t host); // The window closes.
 // A notice outside of the window. A click on it brings the window to the front.
 bool portal_notice(Window *w, const uint8_t *text, size_t len);
+enum { ASK_BANNER = 9, ASK_WITHDRAW, ASK_OPENED, ASK_CLOSED, ASK_FAILED, ASK_PLAY, ASK_SENT };
+uint64_t portal_alert(Window *w, uint64_t kind, uint64_t key, const uint8_t *wire, size_t len);
