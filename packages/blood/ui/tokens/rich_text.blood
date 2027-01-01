@@ -1346,15 +1346,16 @@ priv fn reorder_all_lines_rtl<M: RichMeasurer>(
                 let cl_end_raw: u64 = std.text.cluster_bounded(doc.text, pos, re).end
                 let cl_end: u64 = if cl_end_raw > pos { cl_end_raw } else { pos + 1u64 }
                 let packed: u8 = if cl_end == pos + 1u64 && ch < 0x80u8 {
-                    bidi_pack_class(bidi_class(ch.to_u32()), false)
+                    bidi_packed(ch.to_u32())
                 } else {
                     cluster_packed_bidi(doc.text, pos, cl_end)
                 }
-                // Keep each bare ES/CS separator as its own segment so W4 only binds one between two digits;
+                // Keep each bare ES/CS separator as its own segment so W4 only binds one between two digits, and
+                // each bracket, so N0 finds its pair;
                 // ES/CS/WS with a trailing non-BN scalar are demoted to BIDI_ON by BidiCluster.
                 // Comparing full packed bytes also keeps isolate formatters (ON | L1) separate from plain ON.
                 let raw_cls: u8 = packed & BIDI_CLASS_MASK
-                let is_sep: bool = raw_cls == BIDI_ES || raw_cls == BIDI_CS
+                let is_sep: bool = raw_cls == BIDI_ES || raw_cls == BIDI_CS || raw_cls >= BIDI_BRACKET
                 if seg_packed != BIDI_NONE && (packed != seg_packed || is_sep) {
                     let sw: i64 = measure_slice(measurer, doc.text, seg_start, pos, style)
                     out.scratch_bidi.push(PositionedRun {

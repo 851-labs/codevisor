@@ -23,7 +23,7 @@ What people see every day comes first.
 
 - [ ] (S) KDE Plasma 6. Only 5.27 was tried.
 - [ ] (M) A real screen with 120 Hz, and one with 240. A frame takes about 2 ms with an NVIDIA card and 20 to 35 without one, but nobody has seen it on such a screen.
-- [ ] (S) Messages in Hebrew and Arabic: a wrapped line that starts with an English word runs from the left, and brackets around one come apart. The engine orders messages itself, so this is the same on a Mac.
+- [ ] (M) Messages in Hebrew and Arabic: their bold words, code and links stand from the left to the right, and so does a wrapped line that starts with an English word. `ui/text/rich.blood` puts a line together without a direction, so it is the same on a Mac.
 - [ ] (S) Scroll with a real touchpad on X11. It is smooth and glides there, and a finger should move the page as far as on Wayland, but no machine here has one.
 - [ ] (M) Present on Wayland with NVIDIA's driver. The trial machine's driver couldn't, so there the client used software. X11 works with it.
 - [ ] (S) Compare text and glass with the Mac at 200 %. So far that was done at 100 % only. The size of emoji above 13 pt is an assumption.
