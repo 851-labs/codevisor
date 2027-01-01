@@ -5,8 +5,12 @@ pub fn one(id: str, k: Known) -> client.settings.rows.Page<Msg> {
     if k.nothing_yet() is .Some(body) { return client.settings.rows.Page { body: move body } }
     let .Some(any) = k.harnesses.any_of(id) else { return k.missing_page("This harness isn’t there any more", .None) }
     let name = any.name.clone()
-    if k.harnesses.wanted(id) is .No {
+    if !k.listed(id) {
         return k.missing_page("$name isn’t installed", .Some(.new("Add to All Machines", want(id, name, .On))))
+    }
+    if k.harnesses.wanted(id) is .No {
+        let rows = [k.machine_row(m, id) for m in k.machines]
+        return client.settings.rows.Page.new([client.settings.rows.Section.new("Removing $name", move rows)])
     }
     let is_on = k.harnesses.wanted(id) is .On
     let switch = Msg.Switch { harness: id.clone(), name: name.clone() }
@@ -17,6 +21,7 @@ pub fn one(id: str, k: Known) -> client.settings.rows.Page<Msg> {
     sections.push(client.settings.rows.Section.new("Machines", [k.machine_row(m, id) for m in k.machines]))
     if id == "pi" || id == "opencode" { k.provider_sections(id, mut sections) }
     else { k.add_accounts(id, mut sections) }
+    k.shared_files(id, mut sections)
     let uninstall = client.settings.rows.Row.button(
         "uninstall", "Uninstall $name", .destructive("Uninstall…", Msg.AskUninstall { harness: id.clone(), name })
     ).about("From all your machines. Your chats and accounts stay.").found_by("remove delete")

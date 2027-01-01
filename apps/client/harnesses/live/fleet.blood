@@ -48,3 +48,22 @@ fn wanted(h: api.Harness) -> client.harnesses.Wanted {
     if h.lifecycle is .Some(l) && l.phase is .Installing | .Updating | .Failed { return .On }
     .No
 }
+
+@derive(std.Json) struct Blocked { id: str, reason: str }
+@derive(std.Json) struct Changes { blocked: Vec<Blocked> }
+fn applied(id: str, reply: api.Reply) -> Result<(), api.Failure> {
+    match reply.read<Changes>() {
+        .Err(reason) => .Err(reason.clone())
+        .Ok(result) => {
+            for b in result.blocked {
+                if b.id == id { return .Err(.Refused { status: 409, message: b.reason.clone() }) }
+            }
+            .Ok(())
+        }
+    }
+}
+test "a busy chat blocks only its own harness and the reason comes back to the row" {
+    let reply = api.Reply.Answered(api.Json { text: r#"{"blocked":[{"id":"demo","reason":"Finish the chat"}]}"# })
+    assert applied("other", reply) is .Ok(_)
+    assert applied("demo", reply) is .Err(why) && why.message() == "Finish the chat"
+}

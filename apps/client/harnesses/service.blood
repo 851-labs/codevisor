@@ -2,6 +2,7 @@
 namespace client.harnesses
 
 pub service HarnessService {
+    fn files() -> core.RequestId
     fn provider(site: Site, request: ProviderRequest) -> core.RequestId
     fn rescan(machine: client.workspaces.MachineId) -> core.RequestId
     fn list(machine: client.workspaces.MachineId) -> core.RequestId
@@ -20,6 +21,7 @@ pub service HarnessService {
 }
 pub enum Event {
     Provider(core.RequestId, Result<ProviderReply, api.Failure>)
+    Files(core.RequestId, Result<Vec<SharedFile>, api.Failure>)
     Listed(core.RequestId, Result<Vec<Harness>, api.Failure>)
     Created(core.RequestId, str)
     Done(core.RequestId, Result<(), api.Failure>)

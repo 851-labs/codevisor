@@ -109,3 +109,30 @@ test "a stalled browser can be checked again without a second sign-in" {
     let _ = h.on(.Event(.Listed(id(5), .Ok([next]))))
     assert h.sign_ins.is_empty()
 }
+
+test "adding again after cancel uses the empty account on that machine only" {
+    let h = known()
+    h.run(.SignIn { machine: on("a"), harness: "codex", account: .None })
+    h.run(.ChooseMethod { machine: on("a"), harness: "codex", method: codex(.On).methods[0].clone() })
+    let _ = h.on(.Sent(.SignIn(on("a"), "codex"), id(4)))
+    let _ = h.on(.Event(.Created(id(4), "shared-demo")))
+    let draft = Account { id: "shared-demo", name: "New Account", sign_in: .SignedOut }
+    let next = Harness { accounts: [draft], ..codex(.On) }
+    let _ = h.on(.Sent(.List(on("a")), id(5)))
+    let _ = h.on(.Event(.Listed(id(5), .Ok([next]))))
+    h.run(.CancelSignIn { machine: on("a"), harness: "codex" })
+    h.run(.SignIn { machine: on("a"), harness: "codex", account: .None })
+    h.run(.SignIn { machine: on("b"), harness: "codex", account: .None })
+    assert h.sign_ins[0].stage is .Choosing { account: .Some("shared-demo"), .. }
+    assert h.sign_ins[1].stage is .Choosing { account: .None, .. }
+}
+
+test "a saved installation choice asks each reachable machine to apply it" {
+    let h = known()
+    let target = Target.Want { harness: "codex", name: "Codex", wanted: .No }
+    h.run(.Begin(target.clone()))
+    let _ = h.on(.Sent(.Deed(target), id(4)))
+    let _ = h.on(.Event(.Done(id(4), .Ok(()))))
+    assert h.deed_on(on("a"), "codex") is .Some((.Apply(.No), .Wanted))
+    assert h.deed_on(on("b"), "codex") is .Some((.Apply(.No), .Wanted))
+}
