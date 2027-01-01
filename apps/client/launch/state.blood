@@ -27,10 +27,20 @@ pub enum Failure { LocalData(str), Upgrade(str), Server(str), FirstRun(str), Sav
 pub enum Prompt {
     None
     Folders(api.FirstRunFolder)
-    Login
-    Sending(Question)
-    Waiting(core.RequestId, Question)
-    Refused(Question, str)
+    Login(api.FirstRunClaudeCodeLogin)
+    Sending(Choice)
+    Waiting(core.RequestId, Choice)
+    Refused(Choice, str)
+}
+pub enum Choice {
+    Folder(api.FirstRunFolder, api.FirstRunFolderAnswerAccess)
+    Login(api.FirstRunClaudeCodeLogin, api.FirstRunClaudeCodeLoginAnswerChoice)
+}
+pub fn Choice.request(c: Choice) -> Question {
+    match c {
+        .Folder(folder, access) => .Folder(folder.id.clone(), access.clone())
+        .Login(_, choice) => .Login(choice.clone())
+    }
 }
 @derive(Copy, Eq) pub enum Target { Data, Report }
 pub enum OpenResult { Opened, Failed }

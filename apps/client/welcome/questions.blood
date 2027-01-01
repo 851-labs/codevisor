@@ -1,0 +1,118 @@
+namespace client.welcome
+
+pub fn State.prompting(s: State) -> bool {
+    if s.gate is .Setup(_, q) { return !(q is .None) }
+    s.gate is .Health(_, .Git(_), _)
+}
+
+pub fn State.answer<Msg>(mut s: State, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>) -> Option<client.launch.Msg> {
+    if m is .Shown { .. } {
+        let _ = s.sheet.on(m, mut cmds)
+        return .None
+    }
+    let .Close(button) = m else { return .None }
+    s.selection(button)
+}
+fn State.selection(s: State, button: kit.DialogResult) -> Option<client.launch.Msg> {
+    if s.gate is .Health(_, .Git(.Missing | .Failed(_) | .Waiting), _) {
+        if std.os.target_os() == 1 && button == .Confirm { return .Some(.Install) }
+        return .None
+    }
+    let .Setup(_, q) = s.gate else { return .None }
+    match q {
+        .Folders(_) => match button {
+            .Confirm => .Some(.Allow(.Allow))
+            .Cancel => .Some(.Allow(.Decline))
+            _ => .None
+        }
+        .Login(_) => match button {
+            .Confirm => .Some(.Login(.Transfer))
+            .Alternate => .Some(.Login(.SignIn))
+            .Cancel => .Some(.Login(.NotNow))
+            .Back => .None
+        }
+        .Refused(_, _) => if button == .Confirm { .Some(.Retry) } else { .None }
+        .None | .Waiting(_, _) | .Sending(_) => .None
+    }
+}
+
+fn folder_question(folder: api.FirstRunFolder) -> str {
+    let names = folder.projects
+    let subject = "A project is"
+    if names.len() == 1 { subject = "“${names[0]}” is" }
+    if names.len() == 2 { subject = "“${names[0]}” and “${names[1]}” are" }
+    if names.len() > 2 {
+        let more = if names.len() == 3 { "1 more project" } else { "${names.len() - 2} more projects" }
+        subject = "“${names[0]}”, “${names[1]}”, and $more are"
+    }
+    let which = if names.len() == 1 { "this project" } else { "these projects" }
+    "$subject located in ${folder.path}. Would you like to give Codevisor access to $which?"
+}
+priv fn folder_options(folder: api.FirstRunFolder) -> kit.Dialog {
+    let icon = if folder.id.starts_with("volume:") { client.icons.Icon.CheckoutSize } else { client.icons.Icon.Project }
+    kit.Dialog {
+        header: .Setup, w: kit.SETUP_WIDTH, symbol: icon.symbol(), title: "Add Projects from ${folder.name}?"
+        subtitle: folder_question(folder), confirm_title: "Allow", cancel_title: "Not Now"
+    }
+}
+priv fn login_options(login: api.FirstRunClaudeCodeLogin) -> kit.Dialog {
+    let account = login.email.clone() ?? "it"
+    kit.Dialog {
+        header: .Setup, w: kit.SETUP_WIDTH, symbol: client.icons.for_harness("claude-code")
+        title: "Use Your Claude Code Sign-In?"
+        subtitle: "Transferring $account signs you out of Claude Code on this Mac."
+        confirm_title: "Transfer", alternate_title: "Sign In…", cancel_title: "Not Now"
+    }
+}
+priv fn submitting(choice: client.launch.Choice) -> kit.Dialog {
+    let opts = match choice {
+        .Folder(folder, _) => folder_options(folder)
+        .Login(login, _) => login_options(login)
+    }
+    opts.cancel_title = ""
+    opts.alternate_title = ""
+    opts.can_confirm = false
+    opts.status = match choice {
+        .Folder(_, .Allow) => "Waiting for access…"
+        .Login(_, .Transfer) => "Transferring…"
+        .Login(_, .SignIn) => "Opening sign-in…"
+        _ => "Saving…"
+    }
+    opts
+}
+priv fn git_options(state: client.launch.Installation) -> kit.Dialog {
+    let mac = std.os.target_os() == 1
+    let opts = kit.Dialog {
+        header: .Setup, w: kit.SETUP_WIDTH, symbol: client.icons.Icon.Developer.symbol()
+        title: if mac { "Codevisor Needs Apple's Developer Tools" } else { "Codevisor Needs Git" }
+        subtitle: if mac { "They include Git, which Codevisor uses to work with your projects." }
+            else { "Install Git to work with your projects. Codevisor will check again automatically." }
+        confirm_title: if mac { "Install" } else { "" }, cancel_title: "", can_confirm: mac
+    }
+    if !mac { opts.status = "Waiting for Git…"; return opts }
+    match state {
+        .Requested | .Opening => { opts.status = "Opening installer…"; opts.can_confirm = false }
+        .Waiting => opts.status = "Waiting for installation…"
+        .Failed(reason) => opts.text = reason.clone()
+        .Missing => {}
+    }
+    opts
+}
+pub fn State.draw_prompt(s: State, p: kit.Palette, mut v: ui.View<kit.DialogMsg>) {
+    let opts = match s.gate {
+        .Health(_, .Git(state), _) => git_options(state)
+        .Setup(_, .Folders(folder)) => folder_options(folder)
+        .Setup(_, .Login(login)) => login_options(login)
+        .Setup(_, .Sending(choice) | .Waiting(_, choice)) => submitting(choice)
+        .Setup(_, .Refused(choice, reason)) => {
+            let item = submitting(choice)
+            item.status = ""
+            item.text = reason.clone()
+            item.can_confirm = true
+            item.confirm_title = "Try Again"
+            item
+        }
+        _ => return
+    }
+    kit.dialog(mut v, "prompt", s.sheet, opts, p, { m => m.clone() }) { mut _v, _w => }
+}

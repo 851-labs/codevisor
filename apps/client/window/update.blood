@@ -67,6 +67,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Disk(m) => cmds.scope({ (move action: client.welcome.DiskMsg) -> Msg => .Disk(move action) }) { mut c =>
             s.launch.disk.on(m, mut s.chosen.device, mut c)
         }
+        .LaunchSheet(m) => if move s.launch.answer(m, mut cmds) is .Some(answer) {
+            s.handle(.Launch(move answer), mut cmds)
+        }
         .Launch(m) => {
             if m is .Opened(_) { cmds.after(std.time.millis(6000), .Launch(.Slow)) }
             if m is .Health(_, _) { cmds.after(std.time.millis(2000), .Launch(.Probe)) }

@@ -64,7 +64,7 @@ pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
                 .Server(_, .Slow) => kit.button(mut v, "continue", "Continue Anyway", kit.Button {}, p, .Continue)
                 .Updating(detail) | .Health(_, .Upgrade(detail), _) => note(detail, p, mut v)
                 .Health(_, .Starting, _) => kit.spinner(mut v, "progress", title, 18.0, p)
-                .Health(_, .Git(state), _) => git(state, p, mut v)
+                .Health(_, .Git(_), _) => {}
                 .Opening | .Reading | .Saving | .Writing | .Server(_, .Starting) | .Checking | .Asking(_)
                 | .Ready => kit.spinner(mut v, "wait", title, 18.0, p)
             }
@@ -156,39 +156,8 @@ priv fn question(ask: client.launch.Prompt, finished: bool, p: kit.Palette, mut 
             v.key(.Enter, ui.Mods {}, .Start)
             kit.button(mut v, "start", "Get Started", primary, p, .Start)
         }
-        .Folders(folder) => {
-            note("Allow access to ${folder.name} to add these projects?", p, mut v)
-            note(std.text.join(folder.projects, ", "), p, mut v)
-            kit.button(mut v, "allow", "Allow", primary, p, .Allow(.Allow))
-            kit.button(mut v, "skip", "Not Now", kit.Button {}, p, .Allow(.Decline))
-        }
-        .Login => {
-            note("Transfer your Claude Code login to Codevisor?", p, mut v)
-            note("This signs you out of Claude Code in Terminal.", p, mut v)
-            kit.button(mut v, "transfer", "Transfer Login", primary, p, .Login(.Transfer))
-            kit.button(mut v, "signin", "Sign In", kit.Button {}, p, .Login(.SignIn))
-            kit.button(mut v, "skip", "Not Now", kit.Button {}, p, .Login(.NotNow))
-        }
-        .Sending(_) | .Waiting(_, _) => kit.spinner(mut v, "waiting", "Waiting for a response", 18.0, p)
-        .Refused(_, reason) => { note(reason, p, mut v); retry(p, mut v) }
+        .Folders(_) | .Login(_) | .Sending(_) | .Waiting(_, _) | .Refused(_, _) => {}
     }
-}
-
-priv fn git(state: client.launch.Installation, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
-    if std.os.target_os() != 1 {
-        note("Install Git to work with your projects.", p, mut v)
-        kit.spinner(mut v, "check", "Waiting for Git", 18.0, p)
-        return
-    }
-    note("The developer tools include Git, which Codevisor uses for your projects.", p, mut v)
-    match state {
-        .Opening | .Requested => { kit.spinner(mut v, "busy", "Opening installer", 18.0, p); return }
-        .Waiting => note("Waiting for installation to finish…", p, mut v)
-        .Failed(reason) => note(reason, p, mut v)
-        .Missing => {}
-    }
-    v.key(.Enter, ui.Mods {}, .Install)
-    kit.button(mut v, "install", "Install", kit.Button { role: .Primary, size: .Large }, p, .Install)
 }
 
 priv fn recovery(help: client.launch.Help, remote: bool, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {

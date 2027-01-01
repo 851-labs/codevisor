@@ -24,6 +24,7 @@ pub enum Msg {
     LayoutReadFailed(str), LayoutFailed(str), RetryLayouts
     Recorded(client.projects.Receipt), RetryProjectSave
     Launch(client.launch.Msg)
+    LaunchSheet(kit.DialogMsg)
     Disk(client.welcome.DiskMsg)
     Arrange(str, client.workspaces.WorkspaceId, client.pages.LayoutAction, bool)
     ArrangeBot(client.control.Ticket, client.workspaces.WorkspaceId, client.pages.LayoutAction, bool)

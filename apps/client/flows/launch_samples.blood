@@ -1,7 +1,7 @@
 namespace client
 
-/// The four points at which the reference app pauses its first run.
-enum LaunchSample { Harnesses, Projects, Models, Ready }
+/// Pauses and questions in the first-run references.
+enum LaunchSample { Harnesses, Projects, Models, Ready, Folder, Account, Git }
 
 fn launch_sample(name: str) -> Option<LaunchSample> {
     match name {
@@ -9,6 +9,9 @@ fn launch_sample(name: str) -> Option<LaunchSample> {
         "launch-projects" => .Some(.Projects)
         "launch-models" => .Some(.Models)
         "launch-ready" => .Some(.Ready)
+        "setup-folder" => .Some(.Folder)
+        "setup-account" => .Some(.Account)
+        "setup-git" => .Some(.Git)
         _ => .None
     }
 }
@@ -28,14 +31,23 @@ fn LaunchSample.steps(stage: LaunchSample) -> Vec<window.Msg> {
         }
         status.projects = .Some(move projects)
     }
+    let health = api.HealthResponse { ok: true, version: "1", database: .Ready }
+    match stage {
+        .Git => health.git = .Some(.Missing)
+        .Account => status.claude_code_login = .Some(api.FirstRunClaudeCodeLogin {})
+        .Folder => status.folders = .Some([api.FirstRunFolder {
+            id: "documents", name: "Documents", path: "/sample/Documents", projects: ["ledger", "emojis"]
+        }])
+        _ => {}
+    }
     let events: Vec<window.Msg> = [
         .Launch(.Begin), .Launch(.Opened(.Fresh)), .Launch(.Reach(.Online))
         .Launch(.Sent(core.RequestId.new(1)))
-        .Launch(.Health(core.RequestId.new(1), .Ok(api.HealthResponse { ok: true, version: "1", database: .Ready })))
+        .Launch(.Health(core.RequestId.new(1), .Ok(move health)))
         .Launch(.Updated(move status))
     ]
     match stage {
-        .Harnesses | .Projects => {}
+        .Harnesses | .Projects | .Account | .Folder | .Git => {}
         .Models => events.push(.Launch(.Catalog(.Running([]))))
         .Ready => events.push(.Launch(.Catalog(.Done(["4 models"]))))
     }
@@ -56,6 +68,7 @@ test "the launch pictures run through the same gate as the live setup" {
             .Projects => assert p.projects == .Running(["ledger"]) && p.models is .Pending
             .Models => assert p.projects == .Done(["ledger", "emojis", "website"]) && p.models is .Running(_)
             .Ready => assert p.finished()
+            .Account | .Git | .Folder => assert false
         }
         let _ = app.launch.on(.Start)
         if stage is .Ready { assert app.launch.gate is .Saving } else { assert app.launch.gate is .Setup(_, _) }
