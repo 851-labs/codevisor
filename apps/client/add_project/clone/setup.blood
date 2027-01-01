@@ -10,7 +10,7 @@ pub fn State.setup(mut s: State, move target: client.workspaces.MachineId,
     if s is .Background(_, _) { s.show(); return }
     let read = client.projects.Git.Source(p.id.clone())
     let url = if p.repo_url is .Some(u) && host(u) is .Some(_) { u.clone() } else { "" }
-    let repo = Repository { url, name: p.name.clone(), source: .Inspect(move from, move p) }
+    let repo = Repository { url, name: .Chosen(p.name.clone()), source: .Inspect(move from, move p) }
     s = .Open(move target, .Git(.Queued(move repo, read)))
 }
 fn Repository.host_for(r: Repository, target: client.workspaces.MachineId, request: client.projects.Git)

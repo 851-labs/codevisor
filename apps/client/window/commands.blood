@@ -279,12 +279,12 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         // What it shows would be under what was open there.
         if !(c is .ShowWindow) {
             if s.preview.is_open() { s.on_preview(.Close, mut cmds) }
-            if s.adding.state.modal() { s.adding.state.dismiss() }
+            if s.adding.state.modal() { s.handle(.AddProject(.Cancel), mut cmds) }
         }
     }
     if s.adding.state.modal() {
         if c is .Close { s.handle(.AddProject(.Cancel), mut cmds); return }
-        if c is .CloseWindow | .NewChat { s.adding.state.dismiss() }
+        if c is .CloseWindow | .NewChat { s.handle(.AddProject(.Cancel), mut cmds) }
     }
     if s.preview.is_open() {
         if c is .Close { return s.on_preview(.Close, mut cmds) }

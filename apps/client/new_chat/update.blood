@@ -5,6 +5,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
     -> Option<Out> {
     // A machine switch can require another upload in the same turn as Return.
     if m is .Compose(.File(_)) && s.progress is .Preparing(_) { s.progress = .Editing }
+    if s.installing() && m is .Machine(_) | .Project(_) | .Location(_) | .Setup { return .None }
     let was_connecting = s.progress is .Remote(_, _, _)
     let refresh = m is .ConnectionLimit(_, _) | .Reconnect
         | .Asked(_, _) | .Event(_) | .Resume(_) | .Retry | .SandboxChanged | .Connected(_)
@@ -91,6 +92,11 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
                 s.landing.sync([.Changed(move row)], c.now())
                 if s.typed is .Some(from) { s.landing.animate_send(words, from, c.now()) }
                 let prompt = Prompt { text: move words, attachments: move attachments }
+                if s.target is .Missing(source) && s.machine is .Some(destination) {
+                    s.progress = .Installing(move prompt, "Setting up ${source.project.name}…")
+                    s.refresh(c.now())
+                    return .Some(.Setup(destination.clone(), source.clone()))
+                }
                 s.progress = if s.place is .Sandbox(_) && !prompt.attachments.is_empty() {
                     .NeedsHost(move prompt)
                 } else if s.preview(known) is .Some(_) { .Sandbox(move prompt, .Send) }

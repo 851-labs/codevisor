@@ -22,22 +22,12 @@ fn Clone.draw(s: Clone, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
                     note(mut v, "Set an HTTPS or SSH remote on the source machine, then retry setup.", p)
                     return
                 }
-            } else {
-                r.url_field(w, p, mut v)
-                let name = kit.TextField { w, prompt: "Folder name (optional)" }
-                kit.text_field(mut v, "name", "Folder name", r.name, name, p) { move t => .Git(.Name(move t)) }
             }
             v.key(.Enter, ui.Mods {}, .Git(.Start))
             primary(mut v, "Clone", !r.url.is_empty(), p, .Git(.Start))
         }
         .Queued(_, task) | .Waiting(_, task, _) => {
-            let status = match task {
-                .Source(_) => "Checking the source project…", .Publish(_, _) => "Publishing the project…"
-                .Read(_, _) => "Reading environment files…"
-                .Access(_) => "Checking repository access…", .Status(_) => "Checking Git sign-in…"
-                .Login(_) | .Attempt(_) => "Waiting for sign-in…", .Clone(_) | .Check(_) => "Cloning repository…"
-            }
-            note(mut v, status, p)
+            note(mut v, stage(task), p)
         }
         .SignIn(_, host) => {
             note(mut v, "Sign in to $host to continue.", p)
@@ -76,6 +66,62 @@ fn Clone.draw(s: Clone, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
 priv fn Repository.url_field(r: Repository, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let field = kit.field_id(v.scope_id().child("url"))
     if v.place_of(field) is .None { v.tell_first(.Focus(field)) }
-    let url = kit.TextField { w, prompt: "Repository URL" }
+    let url = kit.TextField { w, prompt: "https://github.com/you/project.git" }
     kit.text_field(mut v, "url", "Repository URL", r.url, url, p) { move t => .Git(.Url(move t)) }
+}
+
+
+fn stage(task: client.projects.Git) -> str {
+    match task {
+        .Source(_) => "Checking the source project…", .Publish(_, _) => "Publishing the project…"
+        .Read(_, _) => "Reading environment files…"
+        .Access(_) => "Checking repository access…", .Status(_) => "Checking Git sign-in…"
+        .Login(_) | .Attempt(_) => "Waiting for sign-in…", .Clone(_) | .Check(_) => "Cloning repository…"
+    }
+}
+
+/// While a prompt waits, leave automatic steps in the transcript. Only show the sheet for a choice.
+pub fn State.automatic(s: State) -> Option<str> {
+    let .Open(_, .Git(clone)) = s else { return .None }
+    match clone {
+        .Queued(_, task) | .Waiting(_, task, _) => .Some(stage(task))
+        .Copying(_, _, progress) => {
+            if progress is .Some(current) && current.percent is .Some(n) {
+                return .Some("Cloning · ${current.stage.text()} $n%")
+            }
+            .Some("Cloning repository…")
+        }
+        .Editing(_) | .Failed(_, _) | .Interrupted(_, _) | .SignIn(_, _) | .Authorizing(_, _) => .None
+    }
+}
+
+fn Repository.form(r: Repository, machine: str, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let w = width - 8.0
+    let field = kit.max_form_control_width(w)
+    let enabled = !std.text.trim(r.url).is_empty()
+    v.key(.Escape, ui.Mods {}, .Recent)
+    if enabled { v.key(.Enter, ui.Mods {}, .Git(.Start)) }
+    let pad = ui.Insets.all(4.0)
+    v.col("clone", ui.Box { w: .Fixed(width), h: .Hug, pad, gap: 20.0, align: .Center }) { mut v =>
+        v.col("heading", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 4.0 }) { mut v =>
+            let font = p.font_with_face(.Title3, ui.FACE_SEMIBOLD)
+            v.text("title", "Clone Repository", v.style(ui.Style { font, color: .Some(p.label) }))
+            v.describe_heading(1)
+            note(mut v, "On $machine", p)
+        }
+        kit.form_group(mut v, "repository", "", "", w, p) { mut v =>
+            let first = kit.FormRow { title: "Repository URL", is_first: true, w }
+            kit.form_row(mut v, "link", first, p) { mut v => r.url_field(field, p, mut v) }
+            let second = kit.FormRow { title: "Project Name", w }
+            kit.form_row(mut v, "folder", second, p) { mut v =>
+                let style = kit.TextField { w: field, prompt: "Optional" }
+                kit.text_field(mut v, "name", "Project Name", r.folder(), style, p) { move t => .Git(.Name(move t)) }
+            }
+        }
+        v.row("actions", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+            kit.button(mut v, "cancel", "Cancel", kit.Button {}, p, .Recent)
+            v.rect("spacer", ui.Box { w: .Fill })
+            primary(mut v, "Clone", enabled, p, .Git(.Start))
+        }
+    }
 }

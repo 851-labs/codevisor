@@ -43,6 +43,18 @@ test "setup reads only environment files the person selected on the source machi
     let .Queued(_, request) = selected.clone_request() else { return assert false }
     assert request is .Read(_, paths) && paths == [".env"]
     assert selected.host_for(to, request) == from
+    let c = ui.Cmds.new<Msg>()
+    let wanted = api.ProjectEnvFileContent { path: ".env", contents: "TINT=blue" }
+    let extra = api.ProjectEnvFileContent { path: ".env.local", contents: "PAPER=cream" }
+    let none: Vec<api.ProjectEnvFileContent> = []
+    for files in [none, [extra.clone()], [wanted.clone(), extra.clone()]] {
+        let reply = api.ReadProjectEnvFilesResponse { files: files.clone() }
+        let failure = selected.receive(.Files(.Ok(reply)), mut c)
+        assert failure is .Failed(_, why) && !why.contains("PAPER") && !why.contains("TINT")
+    }
+    let reply = api.ReadProjectEnvFilesResponse { files: [wanted.clone()] }
+    let ok = selected.receive(.Files(.Ok(reply)), mut c)
+    assert ok is .Queued(_, .Clone(body)) && body.env_files == .Some([wanted])
 }
 
 test "reconnecting to a clone keeps the job and never quotes Git diagnostics" {
@@ -180,4 +192,19 @@ test "a late column reply cannot replace a different selection" {
     assert d.state is .Open(_, .Browse(f, .Ready)) && f.path == "/two" && f.trail.len() == 1
     step(mut d, .NewAt(0))
     assert d.state is .Open(_, .Enter(f, .Name(_))) && f.path == "/"
+}
+
+test "the URL suggests a clone folder until the person edits it" {
+    let c = ui.Cmds.new<Msg>()
+    let r = Repository { url: "https://example.com/team/first.git/" }
+    assert r.folder() == "first"
+    let .Editing(next) = clone_step(.Editing(r), .Url("git@example.com:team/second.git"), mut c)
+        else { return assert false }
+    assert next.folder() == "second"
+    let chosen = clone_step(.Editing(next), .Name("sketches"), mut c)
+    let .Editing(last) = clone_step(chosen, .Url("https://example.com/team/third.git"), mut c)
+        else { return assert false }
+    assert last.folder() == "sketches"
+    assert last.clone_request() is .Queued(_, .Clone(body)) && body.name == .Some("sketches")
+    assert Repository { url: "https://user:pass@example.com/team/third" }.folder().is_empty()
 }

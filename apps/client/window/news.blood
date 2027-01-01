@@ -252,6 +252,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         }
         s.chosen.projects.observe(update)
         s.adding.state.observe(update)
+        if s.draft.installing() && s.adding.state.automatic() is .Some(stage) { s.draft.stage(stage, now) }
         s.draft.observe(update)
         s.sidebar.hear(update)
         s.chosen.skills.observe(update)

@@ -186,7 +186,8 @@ priv fn State.draw_layers(s: State, size: ui.Size, p: kit.Palette, mut v: ui.Vie
         mut v, "palette", s.commands.palette.shown, s.commands.palette.items, look, size, p
     ) { move m => .Palette(move m) }
     s.project_notice(p, mut v)
-    if !(s.adding.state is .Closed) {
+    let inline = s.draft.installing() && s.adding.state.automatic() is .Some(_)
+    if !inline && !(s.adding.state is .Closed) {
         v.scope("add", { (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut v =>
             s.adding.state.draw(s.known, size, p, mut v)
         }

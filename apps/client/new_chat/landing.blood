@@ -5,6 +5,7 @@ fn State.refresh(mut s: State, now: u64) {
     let words = match s.progress {
         .Editing | .NeedsHost(_) => return
         .Sandbox(_, _) | .Unlinked(_, _, _) => { s.landing.set_status(.None, now); return }
+        .Installing(_, label) => label.clone()
         .Preparing(_) => "Preparing chat…"
         .Disconnected(_, _, _) => "Connection lost. Waiting for the machine to reconnect…"
         .Next(_, .Worktree(_, _)) | .Waiting(_, .Worktree(_, _), _) => "Creating worktree…"
@@ -29,6 +30,10 @@ fn State.status(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
             s.landing.draw(p, mut v, size.w, h)
         }
         if s.progress is .Sandbox(_, _) { s.setup_status(size, p, mut v) }
+        if s.installing() {
+            kit.button(mut v, "edit", "Edit Message", kit.Button {}, p, .Edit)
+            v.key(.Escape, ui.Mods {}, .Edit)
+        }
         if s.progress is .Unlinked(_, _, _) {
             note(mut v, "The sandbox started but its chat hasn’t connected. Check your connection and try again.", p)
             kit.button(mut v, "reconnect", "Check Connection", kit.Button { role: .Primary }, p, .Reconnect)
@@ -181,4 +186,31 @@ fn State.setup_failure(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
             v.text("reason", words, v.style(ui.Style { font: p.font(.Subheadline), color: .Some(p.label) }))
         }
     }
+}
+
+pub fn State.installing(s: State) -> bool { s.progress is .Installing(_, _) }
+
+pub fn State.stage(mut s: State, label: str, now: u64) {
+    if s.progress is .Installing(prompt, old) && label != old {
+        s.progress = .Installing(prompt.clone(), label.clone())
+        s.refresh(now)
+    }
+}
+
+pub fn State.cancel_setup(mut s: State) {
+    if s.installing() { s.progress = .Editing }
+}
+
+/// Only the copy returned for this machine and repository may receive the pending prompt.
+pub fn State.installed(mut s: State, move machine: client.workspaces.MachineId, move p: api.Project, now: u64) {
+    if !s.installing() { return }
+    let .Installing(text, _) = move std.mem.replace(mut s.progress, .Editing) else { return }
+    if s.machine != .Some(machine.clone()) { return }
+    let .Missing(from) = s.target else { return }
+    if from.project.repo_key is .Some(key) && !key.is_empty() && p.repo_key != .Some(key.clone()) { return }
+    // A local connection can use an alias while the server reports its durable ID.
+    if !p.locations.any({ l => l.project_id == p.id }) { return }
+    s.added(move machine, move p)
+    s.progress = .Preparing(move text)
+    s.refresh(now)
 }

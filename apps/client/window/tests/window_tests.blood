@@ -1388,3 +1388,40 @@ test "a workspace without simulator support leaves Simulator out of search and R
     assert d.shows("No matching options")
     assert d.page.state.take_simulators().is_empty()
 }
+
+test "sending to a missing checkout shows the prompt before setup and starts once the copy is ready" {
+    let known = client.samples.snapshot()
+    let d = open_window(1280.0, known)
+    let project = api.Project {
+        id: "folio", name: "folio", created_at: "", origin: .Codevisor, locations: []
+        repo_url: .Some("https://example.com/team/folio.git")
+    }
+    provide { client.samples.Everything } {
+        for _ in 0..6 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        let source = known.machines[1]
+        d.page.state.chosen.projects.listed(source, [move project])
+        d.type_text("Check the index")
+        assert d.shows("Project")
+        d.click("Project")
+        rest(mut d)
+        let items = d.page.state.project_sources()
+        let .Some(item) = items.find({ item => item.project.id == "folio" }) else { return assert false }
+        d.send_msg(.Draft(.Project(.List(.Pick(item.key())))))
+        rest(mut d)
+        assert d.shows("Set Up Project…")
+        d.send_msg(.Draft(.Compose(.DraftPick(.Parameter(.Config("model"), "haiku")))))
+        d.send_msg(.Draft(.Compose(.SendPressed)))
+        assert d.page.state.draft.installing() && d.page.state.adding.state.automatic() is .Some(_)
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        rest(mut d)
+        assert d.page.state.adding.state is .Open(_, .Git(.Editing(_)))
+        assert d.shows("Copy .env")
+        assert d.says("example.com")
+        assert d.shows("Clone")
+        d.click("Clone")
+        for _ in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        d.advance_ms(1200)
+        for _ in 0..16 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    }
+    assert d.page.state.title() == "Check the index"
+}

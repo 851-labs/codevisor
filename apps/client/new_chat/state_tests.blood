@@ -405,3 +405,36 @@ test "losing the session response keeps the worktree and both IDs for the retry"
         assert again.body.worktree_name == .Some("fruit")
     }
 }
+
+test "a pending prompt waits for the selected repository on the chosen machine" {
+    let known = client.samples.snapshot()
+    let from = known.machines[0].id.clone()
+    let to = known.machines[1].id.clone()
+    let original = api.Project {
+        id: "local", name: "ledger", repo_key: .Some("example.com/ledger"), origin: .Codevisor
+        locations: [], created_at: ""
+    }
+    let folder = api.ProjectLocation {
+        id: "folder", project_id: "copy", server_id: to.text.clone(), folder_path: "ledger", created_at: ""
+        is_git_repository: .Some(true)
+    }
+    let copy = api.Project { id: "copy", locations: [move folder], ..original.clone() }
+    let s = State.new()
+    s.catalog = .Ready([])
+    s.machine = .Some(to.clone())
+    s.target = .Missing(Source { machine: from.clone(), project: original.clone() })
+    assert s.availability(known) is .Ready
+    s.pick(.Worktree)
+    for i in 0..4 {
+        s.progress = .Installing(Prompt { text: "Keep me" }, "Setting up…")
+        s.stage("Cloning…", 1)
+        if i == 0 { s.cancel_setup() }
+        let result = if i == 1 { api.Project { repo_key: .None, ..copy.clone() } } else { copy.clone() }
+        s.installed(if i == 2 { from.clone() } else { to.clone() }, move result, 2)
+        if i < 3 { assert s.progress is .Editing && s.target is .Missing(_) }
+    }
+    assert s.progress is .Preparing(prompt) && prompt.text == "Keep me"
+    assert s.target is .Project { id, location: .Worktree } && id == "copy"
+    s.installed(to, copy, 3)
+    assert s.progress is .Preparing(_)
+}

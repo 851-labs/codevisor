@@ -38,6 +38,7 @@ enum Progress {
     Editing
     NeedsHost(Prompt)
     Sandbox(Prompt, Action)
+    Installing(Prompt, str)
     Preparing(Prompt)
     Building(Prompt, str, str)
     Disconnected(Prompt, Step, core.RequestId)
@@ -217,7 +218,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
             client.chats.Chats.open(host.id, session.chat)
             return .Some(.Sent(session.workspace.clone(), session.chat.clone()))
         }
-        .Editing | .Building(_, _, _) | .Sandbox(_, _) | .NeedsHost(_)
+        .Editing | .Installing(_, _) | .Building(_, _, _) | .Sandbox(_, _) | .NeedsHost(_)
         | .Waiting(_, _, _) | .Disconnected(_, _, _) | .Failed(_, _, _) => return .None
     }
     let request: client.projects.Request = match step {
@@ -238,7 +239,10 @@ fn State.availability(s: State, known: client.workspaces.Snapshot) -> client.com
         .Available | .Server => {}
     }
     if s.catalog is .Failed(_) | .Stale(_) | .Refreshing(_, _) { return .Unavailable }
-    if s.target is .Missing(_) { return .Unavailable }
+    if s.target is .Missing(source) {
+        if !(s.place is .Host) || !(s.catalog is .Ready(_)) { return .Unavailable }
+        if !(known.machine(source.machine) is .Some(from) && from.reach is .Online) { return .Unavailable }
+    }
     if s.target is .Remembered(_) && s.catalog is .Ready(_) { return .Unavailable }
     let .Some(m) = s.host(known) else { return .Unavailable }
     match m.reach {
