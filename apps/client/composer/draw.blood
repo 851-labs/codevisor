@@ -38,6 +38,9 @@ pub fn Layout.offset(c: Layout, s: State) -> f32 { s.editor.offset(c.flow, c.hei
 pub fn State.draw(
     s: State, c: Layout, h: f32, availability: Availability, p: kit.Palette, mut v: ui.View<Msg>
 ) {
+    if s.editor.focused && availability == .Running && !s.composing() {
+        v.key(.Enter, ui.Mods { cmd: true }, .QueuePressed)
+    }
     v.glass_box("glass", p.glass(p.clamped_radius(RADIUS)), ui.Box { w: .Fixed(c.w), h: .Fixed(h) }) { mut v =>
         v.stack("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.on_drop { move event =>

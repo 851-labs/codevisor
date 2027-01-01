@@ -34,11 +34,10 @@ pub layer LiveChats(
     }
     fn load_earlier(chat: client.workspaces.ChatId) { pass_on(client_end, .LoadEarlier(chat.clone())) }
     fn send(chat: client.workspaces.ChatId, text: str, attachments: Vec<client.chats.Attachment>) -> str {
-        // A system without random numbers can't open a connection either.
-        let id = std.Uuid.text(std.Uuid.v4() ?? std.Uuid.nil())
-        let prompt = client.chats.Prompt { id: id.clone(), text: text.clone(), attachments: attachments.clone() }
-        pass_on(client_end, .Prompt { chat: chat.clone(), change: .Send(move prompt) })
-        id
+        submit_prompt(client_end, chat, text, attachments, .Automatic)
+    }
+    fn queue(chat: client.workspaces.ChatId, text: str, attachments: Vec<client.chats.Attachment>) -> str {
+        submit_prompt(client_end, chat, text, attachments, .Queue)
     }
     fn retry(chat: client.workspaces.ChatId, prompt: str) {
         pass_on(client_end, .Prompt { chat: chat.clone(), change: .Retry(prompt.clone()) })
@@ -48,4 +47,15 @@ pub layer LiveChats(
     }
     fn stop(chat: client.workspaces.ChatId) { pass_on(client_end, .Stop(chat.clone())) }
     fn take_events() -> Vec<client.chats.ChatEvent> { client_end.take_events() }
+}
+
+priv fn submit_prompt(
+    client_end: worker.ClientEnd<Job, client.chats.ChatEvent>, chat: client.workspaces.ChatId, text: str
+    attachments: Vec<client.chats.Attachment>, delivery: client.chats.Delivery
+) -> str needs { std.sys.Random } {
+    // A system without random numbers can't open a connection either.
+    let id = std.Uuid.text(std.Uuid.v4() ?? std.Uuid.nil())
+    let prompt = client.chats.Prompt { id: id.clone(), text: text.clone(), attachments: attachments.clone(), delivery }
+    pass_on(client_end, .Prompt { chat: chat.clone(), change: .Send(move prompt) })
+    id
 }

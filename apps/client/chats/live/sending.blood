@@ -38,6 +38,7 @@ fn deliver(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.cha
         let answer: Result<api.PromptAcceptedResponse, api.Failure> = match client.calls.Addresses.address(machine) {
             .Ok(at) => api.Transport.send(at, api.post_session_prompt(chat.text, api.PromptRequest {
                 text: prompt.text.clone(), message_id: .Some(prompt.id.clone())
+                delivery: if prompt.delivery == .Queue { .Some(.Queue) } else { .None }
                 client_action_id: .Some(prompt.id.clone())
                 attachments: references(prompt.attachments)
             })).read<api.PromptAcceptedResponse>()
