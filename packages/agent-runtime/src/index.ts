@@ -12,6 +12,7 @@ import { readHarnessFingerprint } from "./harness-fingerprint.js"
 import { inspectHarnessSession } from "./inspect-harness.js"
 import { placeConfigValue } from "./model-selection.js"
 import { adapterPromise, runtimeEffect, withoutEnv } from "./types.js"
+import type { AgentSessionHandle, AgentSessionMetadata } from "./types.js"
 import { unavailableUsageLimits } from "./usage-limits.js"
 
 export * from "./types.js"
@@ -259,15 +260,34 @@ export const makeAgentRuntime = (config: AgentRuntimeConfig = {}): AgentRuntimeS
               sessionOptions
             )
           )
-          const { metadata, handle } = guard.adopt({
+          const adopted = guard.adopt({
             metadata: loaded.metadata ?? { configOptions: [], sessionId: loaded.sessionId },
             handle: loaded.handle
           })
+          const { handle } = adopted
+          const metadata = await keepChosenMode(
+            adopted.metadata,
+            handle,
+            existing?.harnessId === harnessId ? existing.metadata : undefined
+          )
           return manageSession(harnessId, metadata, cwd, handle, events.eventSource, sink, account)
         })
       ),
     ...makeAgentSessionOperations(core)
   }
+}
+
+const keepChosenMode = async (
+  loaded: AgentSessionMetadata,
+  handle: AgentSessionHandle,
+  replaced: AgentSessionMetadata | undefined
+): Promise<AgentSessionMetadata> => {
+  const chosen = replaced?.modes?.currentModeId
+  const modes = loaded.modes
+  if (chosen === undefined || modes === undefined || modes.currentModeId === chosen) return loaded
+
+  await Effect.runPromise(handle.setMode(chosen))
+  return { ...loaded, modes: { ...modes, currentModeId: chosen } }
 }
 
 const noUsageLimitsDetail = "This harness does not expose account usage limits."

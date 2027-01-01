@@ -213,6 +213,7 @@ const newCodexSession = (thread: OpenedThread): CodexSession => ({
   emit: thread.emit,
   interruptRequested: false,
   pausedForRestart: false,
+  clientClosed: false,
   itemKinds: new Map(),
   itemTitles: new Map(),
   key: thread.resumeThreadId ?? thread.threadId,
@@ -256,6 +257,7 @@ const attachToClient = (session: CodexSession, resumed: boolean): void => {
 }
 
 const handleClientClosed = (session: CodexSession, error: Error): void => {
+  session.clientClosed = true
   session.titleGenerator?.close()
   if (session.pausedForRestart) return
   session.pendingPrompt?.resolve({ stopReason: "cancelled" })
