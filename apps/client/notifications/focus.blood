@@ -38,12 +38,17 @@ priv fn Attention.read(a: Attention) -> Effect {
 pub fn Coordinator.change(
     mut c: Coordinator, target: Target, origin: Origin, a: Attention, audience: Audience
 ) -> Effect {
-    let previous: Option<Attention> = match c.known.lookup(target) {
+    let prior_entry = c.known.lookup(target)
+    let previous: Option<Attention> = match prior_entry {
         .Some(entry) => .Some(entry.attention)
         .None => .None
     }
     if previous is .Some(old) && a.latest < old.latest { return .None }
     let _ = c.known.insert(target.clone(), Entry { attention: a, audience })
+    if audience == .Archived {
+        if prior_entry is .Some(old) && old.audience != .Archived && !old.attention.quiet() { return .Clear }
+        return .None
+    }
     let quiet = previous is .Some(before) && !before.quiet() && a.quiet()
     if c.focus is .Here { owner, target: t, reading } && t == target {
         if origin == .MarkUnread {
@@ -58,7 +63,7 @@ pub fn Coordinator.change(
         return a.read()
     }
     if quiet { return .Clear }
-    if origin != .Live || audience == .Archived { return .None }
+    if origin != .Live { return .None }
     let prior = previous ?? return .None
     let kind = a.edge(prior) ?? return .None
     if audience == .Followers {

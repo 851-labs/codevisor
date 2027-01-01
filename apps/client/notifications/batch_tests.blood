@@ -127,3 +127,19 @@ test "the same chat ID on two machines has independent banners, focus, replay an
     }])
     assert next.len() == 1 && next[0].target == away && next[0].effect == .Announce(.Finished)
 }
+
+test "an archive arriving after an agent error withdraws that banner once" {
+    let c = seeded()
+    let known = client.workspaces.Snapshot {}
+    let item = completion()
+    item.created_by_agent_id = .Some("parent")
+    item.has_unread_error = .Some(true)
+    c.follow(1, .Some(chat("one")))
+    let error = c.batch(known, [live(item)])
+    assert error.len() == 1 && error[0].effect == .Announce(.ActionRequired)
+    item.is_archived = .Some(true)
+    let closed = c.batch(known, [live(item)])
+    assert closed.len() == 1 && closed[0].target == chat("one") && closed[0].effect == .Clear
+    assert c.batch(known, [live(item)]).is_empty()
+    assert !c.owned(chat("one"))
+}
