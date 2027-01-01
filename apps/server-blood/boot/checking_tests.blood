@@ -1,0 +1,51 @@
+namespace server.boot
+
+priv const PAGE: u64 = 4096
+priv const FILL: str = "create table notes (id integer primary key, text text); with recursive counted(n) as (select 1 union all select n + 1 from counted where n < 2000) insert into notes (text) select printf('note %d %s', n, hex(zeroblob(200))) from counted;"
+
+@derive(Copy) priv enum Damage { None, InTheMiddle, CutOff }
+
+priv fn database_in(folder: str, name: str, damage: Damage) -> str needs { server.db.Host } fails { server.db.Failure, std.sys.IoError } {
+    let path = server.files.join(folder, name)
+    {
+        let db = server.db.Database.open(path, "", server.db.Places { root: "" })?
+        defer server.db.Database.close(move db)
+        db.script(FILL)?
+        db.script("pragma journal_mode = DELETE")?
+    }
+    let bytes = std.sys.Fs.read(path)?
+    let middle = bytes.len() / PAGE / 2 * PAGE
+    match damage {
+        .None => {},
+        .InTheMiddle => for at in middle..middle + 4 * PAGE { bytes[at] = 'x' },
+        .CutOff => bytes.truncate(middle),
+    }
+    std.sys.Fs.write(path, bytes)?
+    path
+}
+
+/// What the first start finds in a database with this damage when its kept copy has that one.
+priv fn finding(damage: Damage, kept: Damage) -> str needs { server.db.Host, std.sys.Env } fails { server.db.Failure, std.sys.IoError } {
+    let folder = std.r#test.TempDir.with_prefix("codevisor-check")?
+    defer folder.close_quiet()
+    let path = database_in(folder.path(), "server.sqlite", damage)?
+    let copy = database_in(folder.path(), "server.sqlite.again", kept)?
+    let .Ok(db) = move try server.db.Database.open(path, "", server.db.Places { root: "" }) else { return "not opened" }
+    defer server.db.Database.close(move db)
+    if (try check_data(mut db, copy, { done, total => })) is .Err(failure) { failure.code.clone() } else { "goes on" }
+}
+
+test "the first start after an update finds damage anywhere in the database" {
+    provide { std.sys.Host, std.os.Libc, server.sqlite.Engine } {
+        assert finding(.None, .None)? == "goes on"
+        assert finding(.InTheMiddle, .None)? == "SQLITE_CORRUPT"
+        let cut_off = finding(.CutOff, .None)?
+        assert cut_off == "SQLITE_CORRUPT" || cut_off == "not opened"
+    }
+}
+
+test "damage from before the update doesn't stop it" {
+    provide { std.sys.Host, std.os.Libc, server.sqlite.Engine } {
+        assert finding(.InTheMiddle, .InTheMiddle)? == "goes on"
+    }
+}
