@@ -3,6 +3,7 @@
 #pragma once
 #include "cargo.h"
 #include "host.h"
+#include "keys.h"
 #include "settings.h"
 #include <poll.h>
 
@@ -22,6 +23,10 @@ typedef enum { WAY_NONE = 0, WAY_COPY = 1, WAY_MOVE = 2, WAY_LINK = 4 } DragWay;
 // What a drag shows under the pointer: pixels as BGRA with their alpha in them, and where their corner lies from the
 // pointer, in pixels.
 typedef struct { uint32_t width, height; int32_t x, y; uint8_t *pixels; } DragPicture;
+
+// What the input method hears of the caret. CARET_ANEW: the text has the keyboard from now on, or the app took the marked
+// text itself, so what was begun is over.
+typedef enum { CARET_MOVED, CARET_ANEW } CaretNews;
 
 struct Desktop {
     // Makes the window, not yet shown, and says what the renderer draws on. `native` is then set.
@@ -43,7 +48,7 @@ struct Desktop {
     // Before a frame is drawn, and when there was none after all. The answer to the first is window_seen().
     void (*frame)(Window *w);
     void (*no_frame)(Window *w);
-    void (*caret)(Window *w); // `w->caret` changed: where an input method shows what it offers.
+    void (*caret)(Window *w, CaretNews news); // `w->caret` changed: where an input method shows what it offers.
     bool (*display)(Window *w, bool at_pointer, DisplayMetrics *out);
     float (*refresh_hz)(const Window *w); // Of the screen it is on, or 0.
     // What another app left on a board: as which types it can be had, until the next event, and it as one of them, which
@@ -135,6 +140,9 @@ void window_rezoom(Window *w, float before); // That changed.
 // ---- keys.c: the keyboard
 
 struct xkb_keymap;
+// What the letters that the person types are for. Input methods only see those of texts.
+typedef enum { LETTERS_ARE_KEYS, LETTERS_ARE_TEXT, LETTERS_ARE_SECRET } Letters;
+Letters keys_letters(const Window *w);
 struct xkb_context *keys_context(void);
 void keys_take_map(struct xkb_keymap *map);
 void keys_set_mods(Window *w, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
@@ -142,6 +150,9 @@ void keys_set_repeat(int32_t each_second, int32_t delay_ms);
 uint32_t keys_mods(void);
 void keys_press(Window *w, uint32_t code); // An xkb code. It repeats until the key is up.
 void keys_release(Window *w, uint32_t code);
+Key keys_named(uint32_t sym, uint32_t mods); // A key that nobody pressed.
+// What a key does that no input method took.
+void keys_enter(Window *w, Key key);
 void keys_drop(void); // The window lost the keyboard.
 uint64_t keys_due(void);
 void keys_run(uint64_t now);

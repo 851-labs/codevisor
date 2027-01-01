@@ -1,15 +1,16 @@
 // The keyboard, as xkbcommon reads it. Ctrl stands for the Command of a Mac: an app hears of Ctrl+N what it hears of ⌘N
 // there.
 #define _GNU_SOURCE
-#include "desktop.h"
+#include "ibus.h"
 #include <locale.h>
 #include <string.h>
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-compose.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
-// ui.IME_COMMANDS in ImeCursor.active: letters are commands there, as in a terminal.
-#define CARET_TAKES_COMMANDS 32u
+// ui.IME_ON, IME_READ_ONLY, IME_HOLDS_KEYS and IME_COMMANDS in ImeCursor.active, and ui.SECRET_INPUT in its `pad`.
+enum { CARET_IN_TEXT = 1u, CARET_READS = 8u, CARET_HOLDS_KEYS = 16u, CARET_TAKES_COMMANDS = 32u };
+#define CARET_IS_SECRET UINT32_MAX
 
 static struct {
     struct xkb_context *context;
@@ -154,6 +155,12 @@ static uint32_t own_control(const Window *w, uint32_t mods, xkb_keysym_t sym) {
     return is_letter(sym) || (sym >= XKB_KEY_bracketleft && sym <= XKB_KEY_underscore) ? control : mods;
 }
 
+Letters keys_letters(const Window *w) {
+    const uint32_t a = w->caret.active;
+    if (!(a & CARET_IN_TEXT) || a & (CARET_READS | CARET_HOLDS_KEYS | CARET_TAKES_COMMANDS)) return LETTERS_ARE_KEYS;
+    return w->caret.pad == CARET_IS_SECRET ? LETTERS_ARE_SECRET : LETTERS_ARE_TEXT;
+}
+
 // ---- Presses
 
 static void type(Window *w, uint32_t ch, uint32_t mods) {
@@ -176,16 +183,23 @@ static bool composed(Window *w, xkb_keysym_t sym, uint32_t mods, bool repeats) {
     return keys.composes = !chord && status != XKB_COMPOSE_NOTHING;
 }
 
-static void press(Window *w, uint32_t code, bool repeats) {
-    xkb_keysym_t sym = xkb_state_key_get_one_sym(keys.state, code);
-    const uint32_t held = keys_mods();
-    if (composed(w, sym, held, repeats)) return;
-    if (held & (UI_MOD_CMD | UI_MOD_CTRL)) sym = chord_sym(code, sym);
-    const uint32_t mods = own_control(w, held, sym), all = mods | (repeats ? UI_MOD_REPEAT : 0u);
+static Key key_of(uint32_t code, typeof(((Key *)0)->how) how) {
+    const xkb_keysym_t sym = xkb_state_key_get_one_sym(keys.state, code);
+    return (Key){ .sym = sym, .chord = chord_sym(code, sym), .text = xkb_state_key_get_utf32(keys.state, code), .mods = keys_mods(), .how = how };
+}
+Key keys_named(uint32_t sym, uint32_t mods) {
+    return (Key){ .sym = sym, .chord = xkb_keysym_to_lower(sym), .text = xkb_keysym_to_utf32(sym), .mods = mods, .how = KEY_PRESSED };
+}
+void keys_enter(Window *w, Key key) {
+    const bool repeats = key.how == KEY_REPEATS;
+    if (composed(w, key.sym, key.mods, repeats)) return;
+    const xkb_keysym_t sym = key.mods & (UI_MOD_CMD | UI_MOD_CTRL) ? key.chord : key.sym;
+    const uint32_t mods = own_control(w, key.mods, sym), all = mods | (repeats ? UI_MOD_REPEAT : 0u);
     const int32_t name = named(sym);
-    if (name == UI_KEY_F11 && !mods) {
+    const bool ours = !(w->caret.active & CARET_HOLDS_KEYS);
+    if (ours && name == UI_KEY_F11 && !mods) {
         if (!repeats) (void)blood_ui_toggle_fullscreen(w->handle);
-    } else if (mods == UI_MOD_CMD && (sym | 32u) == 'q') {
+    } else if (ours && mods == UI_MOD_CMD && (sym | 32u) == 'q') {
         window_push(w, (HostEvent){ .kind = UI_INBOX_EV_QUIT, .mods = UI_QUIT_APP, .t_ns = host_now() });
     } else if (name) {
         window_push(w, (HostEvent){ .kind = UI_INBOX_EV_KEY, .mods = all, .a = name, .t_ns = host_now() });
@@ -194,20 +208,26 @@ static void press(Window *w, uint32_t code, bool repeats) {
         if (ch >= 'A' && ch <= 'Z') ch += 32u;
         if (is_text(ch)) window_push(w, (HostEvent){ .kind = UI_INBOX_EV_KEY, .mods = all, .a = (int32_t)ch, .t_ns = host_now() });
     } else {
-        type(w, xkb_state_key_get_utf32(keys.state, code), all);
+        type(w, key.text, all);
     }
+}
+// The modifiers as X11 numbers them: the real ones come first in every layout.
+static uint32_t held_mods(void) { return xkb_state_serialize_mods(keys.state, XKB_STATE_MODS_EFFECTIVE) & 0xFFu; }
+static void press(Window *w, uint32_t code, typeof(((Key *)0)->how) how) {
+    const Key key = key_of(code, how);
+    if (!ibus_sees(w, code, held_mods(), key)) keys_enter(w, key);
 }
 
 void keys_press(Window *w, uint32_t code) {
     if (!keys.state) return;
     w->glide.state = GLIDE_NONE;
-    press(w, code, false);
+    press(w, code, KEY_PRESSED);
     if (!keys.each_second || !xkb_keymap_key_repeats(keys.map, code)) return;
     keys.repeat = (typeof(keys.repeat)){ .state = REPEAT_RUNS, .window = w, .code = code, .due = blood_ui_probe_clock() + (uint64_t)keys.delay_ms * 1000000uLL };
 }
 void keys_release(Window *w, uint32_t code) {
-    (void)w;
     if (keys.repeat.code == code) keys.repeat.state = REPEAT_NONE;
+    if (keys.state) ibus_sees_release(w, code, held_mods(), xkb_state_key_get_one_sym(keys.state, code));
 }
 void keys_drop(void) {
     keys.repeat.state = REPEAT_NONE;
@@ -220,5 +240,5 @@ void keys_run(uint64_t now) {
     const uint64_t each = 1000000000uLL / (uint64_t)keys.each_second;
     // One at a time, also when the app was busy for long: nobody wants the rest after letting go.
     keys.repeat.due = now - keys.repeat.due > each ? now + each : keys.repeat.due + each;
-    press(keys.repeat.window, keys.repeat.code, true);
+    press(keys.repeat.window, keys.repeat.code, KEY_REPEATS);
 }

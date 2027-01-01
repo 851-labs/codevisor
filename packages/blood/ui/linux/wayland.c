@@ -498,38 +498,44 @@ static const struct wl_seat_listener seat_listener = { .capabilities = seat_capa
 
 // ---- Input methods
 
-static void wayland_caret(Window *w) {
+static void wayland_caret(Window *w, CaretNews news) {
     if (!wl.text || wl.keyed != w) return;
-    const bool opens = w->caret.active != 0u;
-    if (!opens && !wl.texts_open) return;
-    if (opens && !wl.texts_open) {
-        zwp_text_input_v3_enable(wl.text);
-        zwp_text_input_v3_set_content_type(wl.text, ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE, ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NORMAL);
-    }
-    if (opens) {
+    const Letters letters = keys_letters(w);
+    if (letters == LETTERS_ARE_KEYS && wl.texts_open == LETTERS_ARE_KEYS) return;
+    if (letters == LETTERS_ARE_KEYS) zwp_text_input_v3_disable(wl.text);
+    else {
+        // Only the end of a text ends what the person had begun to type.
+        const bool anew = news == CARET_ANEW || letters != wl.texts_open;
+        if (anew && wl.texts_open != LETTERS_ARE_KEYS) {
+            zwp_text_input_v3_disable(wl.text);
+            zwp_text_input_v3_commit(wl.text);
+        }
+        if (anew) zwp_text_input_v3_enable(wl.text);
+        const bool secret = letters == LETTERS_ARE_SECRET;
+        zwp_text_input_v3_set_content_type(wl.text,
+            secret ? ZWP_TEXT_INPUT_V3_CONTENT_HINT_HIDDEN_TEXT | ZWP_TEXT_INPUT_V3_CONTENT_HINT_SENSITIVE_DATA : ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE,
+            secret ? ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_PASSWORD : ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_NORMAL);
         const float margin = frame_margin(w), zoom = window_zoom(w);
         zwp_text_input_v3_set_cursor_rectangle(wl.text, (int32_t)(w->caret.x * zoom + margin), (int32_t)(w->caret.y * zoom + margin),
             (int32_t)fmaxf(1.0f, w->caret.w * zoom), (int32_t)fmaxf(1.0f, w->caret.h * zoom));
-    } else {
-        zwp_text_input_v3_disable(wl.text);
     }
-    wl.texts_open = opens;
+    wl.texts_open = letters;
     zwp_text_input_v3_commit(wl.text);
 }
 static void text_enter(void *data, struct zwp_text_input_v3 *text, struct wl_surface *surface) {
     (void)data; (void)text;
-    wl.texts_open = false;
+    wl.texts_open = LETTERS_ARE_KEYS;
     Window *w = window_of(surface);
     if (!w) return;
     if (!wl.keyed) wl.keyed = w;
-    wayland_caret(w);
+    wayland_caret(w, CARET_ANEW);
 }
 static void text_leave(void *data, struct zwp_text_input_v3 *text, struct wl_surface *surface) {
     (void)data;
     Window *w = window_of(surface);
     zwp_text_input_v3_disable(text);
     zwp_text_input_v3_commit(text);
-    wl.texts_open = false;
+    wl.texts_open = LETTERS_ARE_KEYS;
     if (w) window_marks(w, NULL, 0u, 0, 0);
 }
 static void text_preedit(void *data, struct zwp_text_input_v3 *text, const char *marked, int32_t begin, int32_t end) {

@@ -1,5 +1,5 @@
 // The pointer in a window: what belongs to its frame and what to the app, and how scrolling goes on after the fingers.
-#include "desktop.h"
+#include "ibus.h"
 #include <math.h>
 
 #define DRAG_START 4.0f // Points until a press on the toolbar moves the window.
@@ -199,15 +199,17 @@ static bool glide_runs(void *window, void *now) {
     return false;
 }
 uint64_t input_due(void) {
-    uint64_t due = keys_due();
+    uint64_t due = keys_due() < ibus_due() ? keys_due() : ibus_due();
     (void)ui_host_table_for_each(&g_windows, glide_due, &due);
     return due;
 }
 void input_run(uint64_t now) {
     keys_run(now);
+    ibus_run(now);
     (void)ui_host_table_for_each(&g_windows, glide_runs, &now);
 }
 void input_forget(Window *w) {
     keys_drop();
+    ibus_leaves(w);
     w->glide.state = GLIDE_NONE;
 }
