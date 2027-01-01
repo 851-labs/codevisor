@@ -51,3 +51,16 @@ For example, a follow-up agent turn can run while an earlier error remains unrea
 | Any routed assistant | Normal finish, stale stream cleanup or other completion | Complete                                                                                                        |
 
 A finish keeps an existing Complete timestamp, otherwise records the event time. Missing reason, detail and kind inherit previous values. The incoming retry policy always wins. Turn end clears the current pointer. Stale cleanup clears it only for the matching item.
+
+## Transcript pagination
+
+| Cursor     | Input                                 | Rows read                        |
+| ---------- | ------------------------------------- | -------------------------------- |
+| Newest     | No bound                              | Descending from the end          |
+| Oldest     | Forward database call without a bound | Ascending from the beginning     |
+| Before     | Nonnegative whole position            | Descending below the position    |
+| After      | after: followed by a position         | Ascending above the position     |
+| BeforeItem | before-id: followed by an item ID     | Resolve the ID and read below it |
+| AfterItem  | after-id: followed by an item ID      | Resolve the ID and read above it |
+
+Each request selects one cursor. Pages are returned in chronological order. Recaps and reports use the next earlier bound until they reach their stop condition. Search always goes backward from the resolved bound, even for an after cursor. Malformed bounds still return 400 and a missing item still raises the existing lookup error.

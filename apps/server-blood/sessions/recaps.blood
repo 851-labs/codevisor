@@ -52,13 +52,15 @@ priv fn last_units(text: str, most: u64) -> str {
 priv fn recent_items(app: server.app.App, chat: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
     let pages: Vec<server.values.Value> = []
     let size: u64 = 0
-    let before: Option<server.values.Value> = .None
+    let cursor = server.chats.PageCursor.Newest
     while true {
-        let page = app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { before: before.clone(), limit: PAGE_ITEMS })? })?
+        let page = app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { cursor: cursor.clone(), limit: PAGE_ITEMS })? })?
         for item in page.items_of("items") { size += server.text.unit_length(item.said("text")) }
-        before = if page.owned("nextBefore") is .Some(position) { .Some(server.values.real(std.num.parse_f64(position) ?? 0.0)) } else { .None }
+        let next = page.owned("nextBefore")
         pages.push(page)
-        if before is .None || size >= LONGEST_RECAP { break }
+        if size >= LONGEST_RECAP { break }
+        let .Some(position) = next else { break }
+        cursor = .Before { position: (std.num.parse_f64(position) ?? 0.0).to_i64() }
     }
     let items: Vec<server.values.Value> = []
     for back in 0..pages.len() { items.append_cloned(pages[pages.len() - 1 - back].items_of("items").to_vec()) }

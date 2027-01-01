@@ -1,6 +1,6 @@
 namespace server.chats
 
-pub struct PageRequest { pub before: Option<server.values.Value> = .None, pub limit: i64, pub is_forward: bool = false }
+pub struct PageRequest { pub cursor: PageCursor = .Newest, pub limit: i64 }
 
 @derive(sql.Row) struct PageRow { id: str, position: i64, text: str, plan_document: Option<str> }
 
@@ -46,10 +46,9 @@ pub fn read_page(mut db: server.db.Database, session: str, request: PageRequest)
 
 priv fn requested_page(mut db: server.db.Database, session: str, request: PageRequest) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
     let summary = server.workspaces.session_summary(mut db, session)?
-    let before = page_position(mut db, session, request.before)?
     let limit = std.num.max(1, std.num.min(LARGEST_PAGE, request.limit))
-    let page = within_budget(page_rows(mut db, session, before, limit, request.is_forward)?, limit)
-    if !request.is_forward { page.reverse() }
+    let page = within_budget(page_rows(mut db, session, request.cursor, limit)?, limit)
+    if !request.cursor.ascending() { page.reverse() }
     page_of(mut db, session, summary, page)?
 }
 
@@ -58,17 +57,20 @@ pub fn pending_question_in(raw: Option<str>) -> Option<server.values.Value> {
     if server.shapes.matches("QuestionPayload", parsed) { .Some(parsed) } else { .None }
 }
 
-fn page_position(mut db: server.db.Database, session: str, before: Option<server.values.Value>) -> Option<i64> needs { server.db.Host } fails { server.db.Failure } {
-    let .Some(asked) = before else { return .None }
-    let .Some(item) = asked.as_text() else { return if asked.as_number() is .Some(position) { .Some(position.to_i64()) } else { .None } }
-    let id = server.db.canonical_id(item.to_owned())
+fn page_position(mut db: server.db.Database, session: str, cursor: PageCursor) -> Option<i64> needs { server.db.Host } fails { server.db.Failure } {
+    let id = match cursor {
+        .Newest | .Oldest => return .None,
+        .Before { position } | .After { position } => return .Some(position),
+        .BeforeItem { id } | .AfterItem { id } => server.db.canonical_id(id),
+    }
     let found = db.whole(ITEM_POSITION, [sql.text(session), sql.text(id), sql.text(id)])?
     if found is .None { fail server.db.failed_with("Transcript cursor item no longer exists") }
     found
 }
 
-priv fn page_rows(mut db: server.db.Database, session: str, before: Option<i64>, limit: i64, is_forward: bool) -> Vec<PageRow> needs { server.db.Host } fails { server.db.Failure } {
-    let (side, order) = if is_forward { (">", "asc") } else { ("<", "desc") }
+priv fn page_rows(mut db: server.db.Database, session: str, cursor: PageCursor, limit: i64) -> Vec<PageRow> needs { server.db.Host } fails { server.db.Failure } {
+    let before = page_position(mut db, session, cursor)?
+    let (side, order) = if cursor.ascending() { (">", "asc") } else { ("<", "desc") }
     let query = "$PAGE_COLUMNS where $RENDERABLE and (? is null or position $side ?) order by position $order limit ?"
     db.all<PageRow>(query, [sql.text(session), server.db.maybe_whole(before), server.db.maybe_whole(before), .Int(limit)])?
 }

@@ -8,7 +8,7 @@ fn opened_session(app: server.app.App, chat: str, payload: server.values.Value) 
     let session = existing_or_new(app, chat, payload, wanted)?
     server.values.object()
         .with("session", session)
-        .with("transcript", transcript_page(app, chat, server.chats.PageRequest { before: .None, limit, is_forward: false })?)
+        .with("transcript", transcript_page(app, chat, server.chats.PageRequest { limit })?)
         .with("runtime", app.with_store({ mut store => server.workspaces.runtime_state(mut store.db, chat)? })?)
         .with_some("conversation", newest_conversation(app, chat)?)
 }
