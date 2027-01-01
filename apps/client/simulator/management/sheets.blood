@@ -1,0 +1,249 @@
+/// The sheets over a pane: all devices of its Mac, a new one, and another name for one. Deleting asks with an alert.
+namespace client.simulator
+
+const MANAGE: str = "manage-simulators"
+priv const LIST_WIDTH: f32 = 560.0
+priv const LIST_HEIGHT: f32 = 340.0
+
+/// From the list of all devices a sheet leads back to it.
+@derive(Copy, Eq) enum From { Device, List }
+@derive(Eq) enum Sheet {
+    Closed
+    Devices
+    New(Draft, From)
+    Rename { udid: str, name: str, from: From }
+}
+/// An empty name is that of the kind of device.
+@derive(Eq) struct Draft { name: str = "", kind: str, runtime: str }
+
+@derive(Copy) enum Choice { Kind, Runtime }
+pub enum Admin {
+    Open, New, Actions(str), Rename(str), Delete(str), ConfirmDelete(str)
+    Name(str), Options(Choice), Kind(str), Runtime(str)
+    Answer(kit.DialogMsg)
+    /// Something went wrong on the Mac, and nobody has read it yet.
+    Explain
+}
+
+fn State.admin(mut s: State, move msg: Admin, mut c: ui.Cmds<Msg>) {
+    if msg is .Explain { s.explain(mut c); return }
+    let .Ready(list) = s.manager.catalog else { return }
+    match move msg {
+        .Explain => {}
+        .Open => s.show_sheet(.Devices)
+        .New => {
+            let from: From = if s.sheet is .Devices { .List } else { .Device }
+            s.show_sheet(.New(Draft.new(list, s.manager.device()), from))
+        }
+        .Actions(id) => {
+            let menu = ui.Menu.new<Msg>()
+            menu.item("Rename…", .Admin(.Rename(id.clone())))
+            menu.line()
+            menu.item("Delete…", .Admin(.Delete(move id)))
+            menu.destructive()
+            c.pull_down(move menu)
+        }
+        .Rename(udid) => if name_of(list, udid) is .Some(name) {
+            let from: From = if s.sheet is .Devices { .List } else { .Device }
+            s.show_sheet(.Rename { udid, name, from })
+        }
+        .Delete(udid) => if name_of(list, udid) is .Some(name) {
+            let alert = ui.Alert.new<Msg>("Delete $name?", "Its apps and data are removed from the Mac.")
+            alert.button("Delete Simulator", .Destructive, .Admin(.ConfirmDelete(move udid)))
+            alert.cancel("Cancel")
+            c.alert(move alert)
+        }
+        .ConfirmDelete(udid) => s.pending.push(.Delete(move udid))
+        .Name(text) => s.sheet = match move s.sheet.clone() {
+            .New(draft, from) => .New(Draft { name: move text, ..draft }, from)
+            .Rename { udid, from, .. } => .Rename { udid, name: move text, from }
+            .Closed => .Closed
+            .Devices => .Devices
+        }
+        .Options(choice) => if s.sheet is .New(draft, _) { c.pop_up(draft.menu(choice, list)) }
+        .Kind(id) => if s.sheet is .New(draft, from) { s.sheet = .New(draft.with_kind(id, list), from) }
+        .Runtime(id) => if s.sheet is .New(draft, from) {
+            s.sheet = .New(Draft { runtime: move id, ..draft.clone() }, from)
+        }
+        .Answer(m) => if s.dialog.on(m, mut c) is .Some(answer) { s.finish_sheet(answer == .Confirm, list.clone()) }
+    }
+}
+
+priv fn State.show_sheet(mut s: State, move sheet: Sheet) {
+    // One sheet takes the place of the other, and the keyboard goes back to where it was before the first.
+    if s.dialog.is_open() { s.dialog.refocus() } else { s.dialog.open() }
+    s.sheet = move sheet
+}
+priv fn State.finish_sheet(mut s: State, confirmed: bool, move list: api.SimulatorList) {
+    let from: From = match s.sheet {
+        .Closed | .Devices => .Device
+        .New(draft, from) => {
+            if confirmed { s.pending.push(.Create(draft.request(list))) }
+            from
+        }
+        .Rename { udid, name, from } => {
+            if confirmed { s.pending.push(.Rename(udid.clone(), name.clone())) }
+            from
+        }
+    }
+    s.sheet = .Closed
+    if from is .List { s.show_sheet(.Devices) }
+}
+priv fn State.explain(mut s: State, mut c: ui.Cmds<Msg>) {
+    let .Failed(why) = s.manager.operation else { return }
+    let alert = ui.Alert.new<Msg>("Simulator", why)
+    alert.cancel("OK")
+    c.alert(move alert)
+    s.manager.operation = .Idle
+}
+
+priv fn name_of(list: api.SimulatorList, udid: str) -> Option<str> {
+    for d in list.devices { if d.udid == udid { return .Some(d.name.clone()) } }
+    .None
+}
+
+/// Another one like the device that shows, or an iPhone.
+priv fn Draft.new(list: api.SimulatorList, like: Option<api.SimulatorDevice>) -> Draft {
+    let kinds = list.device_types
+    let kind = if like is .Some(d) { d.device_type.identifier.clone() }
+        else if kinds.find({ k => k.product_family == "iPhone" }) is .Some(phone) { phone.identifier.clone() }
+        else if kinds.is_empty() { "" } else { kinds[0].identifier.clone() }
+    Draft { kind: "", runtime: "" }.with_kind(kind, list)
+}
+/// The version stays if the other kind runs it. Otherwise it is the newest.
+priv fn Draft.with_kind(d: Draft, kind: str, list: api.SimulatorList) -> Draft {
+    let fitting = [r.identifier.clone() for r in list.runtimes if r.device_type_identifiers.contains(kind)]
+    let runtime = if fitting.contains(d.runtime) { d.runtime.clone() }
+        else if fitting.is_empty() { "" } else { fitting[fitting.len() - 1].clone() }
+    Draft { name: d.name.clone(), kind: kind.clone(), runtime }
+}
+priv fn Draft.kind_name(d: Draft, list: api.SimulatorList) -> str {
+    for k in list.device_types { if k.identifier == d.kind { return k.name.clone() } }
+    "Simulator"
+}
+priv fn Draft.runtime_name(d: Draft, list: api.SimulatorList) -> str {
+    for r in list.runtimes { if r.identifier == d.runtime { return r.name.clone() } }
+    "None"
+}
+priv fn Draft.request(d: Draft, list: api.SimulatorList) -> api.SimulatorCreateDevice {
+    let name = d.name.trim().clone()
+    api.SimulatorCreateDevice {
+        name: if name.is_empty() { d.kind_name(list) } else { name }
+        device_type_identifier: d.kind.clone(), runtime_identifier: d.runtime.clone()
+    }
+}
+priv fn Draft.menu(d: Draft, choice: Choice, list: api.SimulatorList) -> ui.Menu<Msg> {
+    let menu = ui.Menu.new<Msg>()
+    match choice {
+        .Kind => for family in FAMILIES {
+            let kinds = [k.clone() for k in list.device_types if k.product_family == family]
+            if kinds.is_empty() { continue }
+            menu.header(family)
+            for k in kinds {
+                menu.item(k.name, .Admin(.Kind(k.identifier.clone())))
+                menu.checked(k.identifier == d.kind)
+            }
+        }
+        .Runtime => for r in list.runtimes {
+            if !r.device_type_identifiers.contains(d.kind) { continue }
+            menu.item(r.name, .Admin(.Runtime(r.identifier.clone())))
+            menu.checked(r.identifier == d.runtime)
+        }
+    }
+    menu
+}
+
+/// Over the whole window, as a sheet is.
+fn State.draw_sheet(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.manager.operation is .Failed(_) { v.tell(.Admin(.Explain)) }
+    let .Ready(list) = s.manager.catalog else { return }
+    match s.sheet {
+        .Closed => {}
+        .Devices => {
+            let look = kit.Dialog {
+                title: "Simulators", header: .Form, w: LIST_WIDTH, confirm_title: "Done", cancel_title: ""
+            }
+            kit.dialog(mut v, "devices", s.dialog, look, p, { m => answered(m) }) { mut v, w =>
+                s.draw_devices(w, p, mut v)
+            }
+        }
+        .New(draft, _) => {
+            let look = kit.Dialog {
+                title: "New Simulator", header: .Setup, w: kit.SETUP_WIDTH, confirm_title: "Create"
+                can_confirm: !draft.kind.is_empty() && !draft.runtime.is_empty()
+                focus: ["new", "rows", "Name", "line", "trailing", "value", "field"]
+            }
+            kit.dialog(mut v, "new", s.dialog, look, p, { m => answered(m) }) { mut v, w =>
+                draft.draw(list, w, p, mut v)
+            }
+        }
+        .Rename { name, .. } => {
+            let look = kit.Dialog {
+                title: "Rename Simulator", confirm_title: "Rename", can_confirm: !name.trim().is_empty()
+                focus: ["name", "field"]
+            }
+            kit.dialog(mut v, "rename", s.dialog, look, p, { m => answered(m) }) { mut v, w =>
+                let field = kit.TextField { w, prompt: "Name" }
+                kit.text_field(mut v, "name", "Name", name, field, p) { move t => .Admin(.Name(move t)) }
+            }
+        }
+    }
+}
+priv fn answered(m: kit.DialogMsg) -> Msg { .Admin(.Answer(m)) }
+
+priv fn State.draw_devices(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let note = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
+    v.col("list", ui.Box { w: .Fill, h: .Hug, min_h: LIST_HEIGHT, gap: 10.0 }) { mut v =>
+        kit.form_group(mut v, "all", "", "", w, p) { mut v =>
+            let first = true
+            for d in s.menu.options {
+                if d.id == MANAGE { continue }
+                let deleting = s.manager.is_deleting(d.id)
+                let detail = if deleting { "${d.detail} · Deleting…" } else { d.detail.clone() }
+                let row = kit.FormRow { title: d.title.clone(), detail, is_first: first, w }
+                kit.form_row(mut v, d.id, row, p) { mut v =>
+                    if deleting { kit.spinner(mut v, "deleting", "Deleting ${d.title}", 16.0, p); return }
+                    let more = kit.IconButton { opens_menu: true }
+                    let icon = client.icons.Icon.DeviceActions.symbol()
+                    kit.icon_button(
+                        mut v, "more", "Actions for ${d.title}", icon, more, p, .Admin(.Actions(d.id.clone()))
+                    )
+                }
+                first = false
+            }
+            if first {
+                let empty = ui.Box { h: .Fixed(p.metrics.form_row_height), align: .Center, justify: .Center }
+                v.row("empty", empty) { mut v => v.text("none", "No Simulators", note) }
+            }
+        }
+        v.row("more", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .End, gap: kit.SPACE_S }) { mut v =>
+            if s.manager.operation is .Saving { request: .Create(_), .. } | .Reading { request: .Create(_), .. } {
+                kit.spinner(mut v, "creating", "Creating simulator", 14.0, p)
+                v.text("progress", "Creating…", note)
+            }
+            let new = kit.Button { symbol: client.icons.Icon.Add.symbol() }
+            new.state.is_enabled = !s.manager.is_busy()
+            kit.button(mut v, "new", "New Simulator…", new, p, .Admin(.New))
+        }
+    }
+}
+
+priv fn Draft.draw(d: Draft, list: api.SimulatorList, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let widest = kit.max_form_control_width(w)
+    kit.form_group(mut v, "new", "", "", w, p) { mut v =>
+        let row = kit.FormRow { title: "Name", is_read_by_control: true, is_first: true, w }
+        kit.form_row(mut v, "Name", row, p) { mut v =>
+            let field = kit.TextField { w: widest, prompt: d.kind_name(list), is_plain: true }
+            kit.text_field(mut v, "value", "Name", d.name, field, p) { move t => .Admin(.Name(move t)) }
+        }
+        draw_choice("Device", d.kind_name(list), .Kind, w, p, mut v)
+        draw_choice("OS Version", d.runtime_name(list), .Runtime, w, p, mut v)
+    }
+}
+priv fn draw_choice(title: str, value: str, choice: Choice, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    kit.form_row(mut v, title, kit.FormRow { title: title.clone(), is_read_by_control: true, w }, p) { mut v =>
+        let look = kit.PopUpButton { is_borderless: true }
+        look.w = std.num.min(kit.pop_up_button_width(mut v, value, look, p.metrics), kit.max_form_control_width(w))
+        kit.pop_up_button(mut v, "pick", title, value, look, p, .Admin(.Options(choice)))
+    }
+}

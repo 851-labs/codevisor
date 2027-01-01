@@ -124,7 +124,30 @@ test "the shadow lies lower than the device and fades out before its picture end
     let studio = Studio.new()
     let art = studio.draw(wish(.None, display(40, 48, 10), 0)) ?? return assert false
     let (w, h) = (art.shadow.width.to_u64(), art.shadow.height.to_u64())
-    assert at(art.shadow, 0, 0).3 == 0 && at(art.shadow, w / 2, 0).3 <= 1 && at(art.shadow, w / 2, h / 2).3 > 20
+    assert at(art.shadow, 0, 0).3 == 0 && at(art.shadow, w / 2, 0).3 <= 1
     let middle = art.shadow_place.y + art.shadow_place.h / 2.0
     assert middle > 30.0 + 5.0 && middle < 30.0 + 15.0
+}
+
+test "behind the device its shadow is solid, so that no line of the page shows at the edge of the screen" {
+    let studio = Studio.new()
+    let large = wish(.None, display(160, 240, 10), 0)
+    large.room = client.simulators.Size { w: 172.0, h: 252.0 }
+    let art = studio.draw(large) ?? return assert false
+    let (place, screen, frame) = (art.shadow_place, art.layout.screen, art.layout.frame)
+    let step = place.w / art.shadow.width.to_f64()
+    for y in 0..art.shadow.height.to_u64() {
+        for x in 0..art.shadow.width.to_u64() {
+            let (left, top) = (place.x + x.to_f64() * step, place.y + y.to_f64() * step)
+            let (right, bottom) = (left + step, top + step)
+            let alpha = at(art.shadow, x, y).3
+            let beside = top > screen.y + 20.0 && bottom < screen.bottom() - 20.0
+            let over = left > screen.x + 20.0 && right < screen.right() - 20.0
+            if beside && right > screen.x - 1.0 && left < screen.right() + 1.0
+                || over && bottom > screen.y - 1.0 && top < screen.bottom() + 1.0 { assert alpha == 255 }
+            if right < frame.x || left > frame.right() || bottom < frame.y || top > frame.bottom() {
+                assert alpha < 128
+            }
+        }
+    }
 }

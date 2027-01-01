@@ -41,24 +41,52 @@ test "Switching, restarting and hiding immediately withdraw the command target" 
         assert s.running() is .None
     }
 }
-test "A refused rename restores the old name and deletion requires confirmation" {
+test "a refused rename restores the old name, and every change names its device" {
     provide { TestHost } {
         let s = Manager { machine: client.workspaces.MachineId { text: "host" } }
         s.on(.Show)
         s.on(devices(1))
         s.on(.Choose(.Some("a")))
-        s.on(.Rename("New"))
-        assert s.device() is .Some(d) && d.name == "New"
+        s.on(.Rename("a", " New "))
+        assert s.device() is .Some(d) && d.name == "New" && s.running().is_some()
         s.on(.Answer(Event { id: core.RequestId { number: 2 }, result: .Err(.Refused { status: 409, message: "Busy" }) }))
         assert s.device() is .Some(d) && d.name == "First"
         assert s.operation is .Failed(why) && why == "Busy"
-        s.on(.Delete)
-        assert s.operation is .ConfirmDelete(_)
         s.on(.Cancel)
-        s.on(.ConfirmDelete)
+        s.on(.Rename("a", "First"))
+        s.on(.Delete("gone"))
         assert s.operation is .Idle
-        s.on(.Delete)
-        s.on(.ConfirmDelete)
-        assert s.operation is .Saving { id, request: .Perform(action) } && id.number == 3 && action.action is .Delete
+        s.on(.Delete("b"))
+        assert s.operation is .Saving { id, request: .Perform(p) } && id.number == 3 && p.udid == "b"
+        assert s.is_deleting("b") && s.running().is_some()
+    }
+}
+test "the devices stay on screen until the list after a change is there" {
+    provide { TestHost } {
+        let s = Manager { machine: client.workspaces.MachineId { text: "host" } }
+        s.on(.Show)
+        s.on(devices(1))
+        s.on(.Choose(.Some("a")))
+        s.on(.Delete("a"))
+        assert s.running() is .None && s.activity() is .Some(.Delete)
+        s.on(.Answer(Event { id: core.RequestId { number: 2 }, result: .Ok(.Changed) }))
+        assert s.catalog is .Ready(_) && s.is_deleting("a") && s.is_busy()
+        s.on(.Shutdown)
+        assert s.operation is .Reading { id, .. } && id.number == 3
+        s.on(devices(3))
+        assert s.operation is .Idle && s.running().is_some()
+    }
+}
+test "a new device is chosen where none was" {
+    for (had, chosen) in [("", "b"), ("a", "a")] {
+        provide { TestHost } {
+            let s = Manager { machine: client.workspaces.MachineId { text: "host" } }
+            s.on(.Show)
+            s.on(devices(1))
+            if !had.is_empty() { s.on(.Choose(.Some(had.clone()))) }
+            s.operation = .Saving { id: core.RequestId { number: 90 }, request: .List }
+            s.on(.Answer(Event { id: core.RequestId { number: 90 }, result: .Ok(.Created(Created { udid: "b" })) }))
+            assert s.preferences.udid == .Some(chosen.clone())
+        }
     }
 }

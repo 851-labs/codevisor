@@ -1,6 +1,7 @@
 namespace client.simulator
 
-enum Page { Devices, Types, Versions(str), Name(str, str, str), Rename(str) }
+/// In the order of every list of devices.
+const FAMILIES: [str; 5] = ["iPhone", "iPad", "Apple Watch", "Apple TV", "Apple Vision"]
 pub enum Msg {
     Admin(Admin)
     Screenshot(client.simulators.StreamId), Chosen, Dismiss
@@ -8,7 +9,7 @@ pub enum Msg {
     Settings, Done, Options(Picker), Change(api.SimulatorSettingsChange)
     Screen(ScreenEvent)
     Device(client.simulators.Msg), Pick(kit.ComboPanelMsg), Focus(ui.Id)
-    Retry, New, Rename, Edit(str), Save, Cancel
+    Retry
     /// The choices of the button that turns the device.
     TurnMenu(client.simulators.StreamId, ui.Id)
 }
@@ -20,8 +21,8 @@ pub struct State {
     priv settings: client.simulators.Settings = .Closed
     priv shot: Screenshot = .Idle
     priv screen: Screen = .Detached
-    priv management: Management = .Closed
-    priv page: Page = .Devices
+    priv sheet: Sheet = .Closed
+    priv dialog: kit.DialogState = kit.DialogState.new()
     priv picker: kit.ComboBox = kit.ComboBox.new()
     priv panel: kit.ComboPanelState = kit.ComboPanelState.new()
     priv menu: kit.ComboMenu = kit.ComboMenu { options: [] }
@@ -35,58 +36,36 @@ pub fn State.new(machine: client.workspaces.MachineId, preferences: client.simul
     State { manager: client.simulators.Manager { machine: machine.clone(), preferences: preferences.clone() } }
 }
 
-fn State.open(mut s: State, move page: Page) {
-    s.page = move page
+/// Another choice, or other devices to choose from.
+priv fn State.renew(mut s: State) {
     s.field = ui.Id.none()
     s.picker = kit.ComboBox.new()
     s.panel = kit.ComboPanelState.new()
     s.populate()
 }
 
-priv fn family_order(family: str) -> u64 {
-    match family {
-        "iPhone" => 0, "iPad" => 1, "Apple Watch" => 2, "Apple TV" => 3, "Apple Vision" => 4
-        _ => 5
-    }
-}
+priv fn family_order(family: str) -> u64 { FAMILIES.find_index({ f => f == family }) ?? FAMILIES.len() }
 
 fn State.populate(mut s: State) {
     s.menu.options.clear()
     s.menu.selected = ""
     let .Ready(list) = s.manager.catalog else { return }
-    match s.page {
-        .Devices => {
-            s.menu.selected = s.manager.preferences.udid.clone() ?? ""
-            let order: Vec<u64> = [i for i in 0..list.devices.len()]
-            order.sort_by { a, b =>
-                let left = family_order(list.devices[a].device_type.product_family)
-                let right = family_order(list.devices[b].device_type.product_family)
-                left.cmp(right).then(a.cmp(b))
-            }
-            for i in order {
-                let d = list.devices[i]
-                let status = if client.simulators.power(d) is .Booted { " · Running" } else { "" }
-                s.menu.options.push(kit.ComboOption {
-                    id: d.udid.clone(), title: d.name.clone(), detail: "${d.runtime.name}$status"
-                    keywords: d.device_type.name.clone()
-                })
-            }
-            if !s.menu.selected.is_empty() && s.management is .Closed {
-                s.menu.options.push(kit.ComboOption { id: MANAGE, title: "Manage Simulators…" })
-            }
-        }
-        .Types => for kind in list.device_types {
-            if list.runtimes.any({ r => r.device_type_identifiers.contains(kind.identifier) }) {
-                s.menu.options.push(kit.ComboOption { id: kind.identifier.clone(), title: kind.name.clone() })
-            }
-        }
-        .Versions(kind) => for r in list.runtimes {
-            if r.device_type_identifiers.contains(kind) {
-                s.menu.options.push(kit.ComboOption { id: r.identifier.clone(), title: r.name.clone() })
-            }
-        }
-        .Name(_, _, _) | .Rename(_) => {}
+    s.menu.selected = s.manager.preferences.udid.clone() ?? ""
+    let order: Vec<u64> = [i for i in 0..list.devices.len()]
+    order.sort_by { a, b =>
+        let left = family_order(list.devices[a].device_type.product_family)
+        let right = family_order(list.devices[b].device_type.product_family)
+        left.cmp(right).then(a.cmp(b))
     }
+    for i in order {
+        let d = list.devices[i]
+        let status = if client.simulators.power(d) is .Booted { " · Running" } else { "" }
+        s.menu.options.push(kit.ComboOption {
+            id: d.udid.clone(), title: d.name.clone(), detail: "${d.runtime.name}$status"
+            keywords: d.device_type.name.clone()
+        })
+    }
+    s.menu.options.push(kit.ComboOption { id: MANAGE, title: "Manage Simulators…", section: kit.COMBO_ACTIONS.clone() })
 }
 
 /// Drop stale work before the host changes. A new list validates the saved device on return.
@@ -99,6 +78,8 @@ pub fn State.host(mut s: State, reason: Option<client.simulators.Unavailable>) {
         s.outgoing.append_move(move release)
         s.shot = .Idle
         s.refresh = .Paused
+        s.sheet = .Closed
+        s.dialog = kit.DialogState.new()
         s.pending.push(.Block(why))
     } else if s.manager.catalog is .Unavailable(_) {
         s.pending.push(.Show)
@@ -113,15 +94,12 @@ fn State.advance(mut s: State, replies: [client.simulators.Event]) -> bool needs
         if s.screen is .Failed(_) { s.screen = .Detached }
         s.popover = .Closed
         s.settings = .Closed
-        s.management = .Closed
         s.manager.on(move action)
-        if !(s.manager.operation is .Failed(_)) { s.open(.Devices) }
+        s.renew()
     }
-    if s.manage_device() { changed = true }
     if s.manager.target() is .Some(target) { s.settings.submit(target) }
     if s.screen is .Waiting(_) | .Showing(_, _) { s.refresh_frame() }
     for event in replies {
-        if s.managed(event) { changed = true; continue }
         if s.refreshed(event) { changed = true; continue }
         if s.frame_event(event) { changed = true; continue }
         if s.manager.target() is .Some(target) && s.settings.receive(event, target) {
@@ -132,12 +110,11 @@ fn State.advance(mut s: State, replies: [client.simulators.Event]) -> bool needs
         }
         if !s.manager.awaits(event) { continue }
         s.manager.on(.Answer(event.clone()))
-        if !(s.manager.operation is .Failed(_)) { s.open(.Devices) }
+        s.renew()
         changed = true
     }
     if s.screen is .Waiting(a) | .Showing(a, _) {
-        if (!(s.page is .Devices) && s.management is .Closed) || !(s.manager.operation is .Idle)
-            || s.manager.target() != .Some(a.target.clone()) {
+        if s.manager.target() != .Some(a.target.clone()) {
             let release = s.detach()
             s.outgoing.append_move(move release)
         }
@@ -147,32 +124,12 @@ fn State.advance(mut s: State, replies: [client.simulators.Event]) -> bool needs
 
 pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
     if s.manager.catalog is .Unavailable(_) { return }
-    if msg is .Cancel && !(s.management is .Closed) { s.admin(.Close, mut c); return }
-    if msg is .Edit(text) && s.management is .Rename(id, _) {
-        s.management = .Rename(id.clone(), text.clone())
-        return
-    }
-    if msg is .Save && s.management is .Rename(id, name) {
-        if !name.trim().is_empty() {
-            let body = api.SimulatorRenameDevice { udid: id.clone(), name: name.trim().clone() }
-            s.management = .Submit(.Rename(move body))
-        }
-        return
-    }
-    if msg is .Save && s.management is .Adding {
-        if s.page is .Name(kind, os, name) && !name.trim().is_empty() {
-            s.management = .Submit(.Create(api.SimulatorCreateDevice {
-                device_type_identifier: kind.clone(), runtime_identifier: os.clone(), name: name.trim().clone()
-            }))
-        }
-        return
-    }
     match move msg {
         .Admin(action) => s.admin(move action, mut c)
         .Screenshot(id) => s.choose_path(id, mut c)
         .Chosen => s.chosen(c.paths())
         .Dismiss => if !s.shot.busy() { s.shot = .Idle }
-        .Switch(event) => if s.page is .Devices && s.settings is .Closed {
+        .Switch(event) => if s.settings is .Closed {
             let choice = s.picker.on(move event, s.menu, mut c) ?? return
             if choice.id == MANAGE { s.admin(.Open, mut c); return }
             if s.menu.selected != choice.id { s.pending.push(.Choose(.Some(move choice.id))) }
@@ -184,8 +141,8 @@ pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
                 .Shutdown => { menu.item("Start", .Device(.Start)); menu.line() }
                 .Transition(_) => {}
             }
-            menu.item("Rename…", .Rename)
-            menu.item("Delete…", .Device(.Delete))
+            menu.item("Rename…", .Admin(.Rename(device.udid.clone())))
+            menu.item("Delete…", .Admin(.Delete(device.udid.clone())))
             menu.destructive()
             c.pull_down(move menu)
         }
@@ -215,36 +172,12 @@ pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Device(event) => s.pending.push(move event)
         .Retry => if s.screen is .Failed(_) { s.screen = .Detached }
-        .New => {
-            if s.management is .List { s.management = .Adding }
-            s.open(.Types)
-        }
-        .Rename => if move s.manager.device() is .Some(d) { s.open(.Rename(move d.name)) }
-        .Edit(text) => match s.page {
-            .Name(kind, os, _) => s.page = .Name(kind.clone(), os.clone(), move text)
-            .Rename(_) => s.page = .Rename(move text)
-            .Devices | .Types | .Versions(_) => {}
-        }
-        .Save => match s.page {
-            .Name(kind, os, name) => s.pending.push(.Create(api.SimulatorCreateDevice {
-                device_type_identifier: kind.clone(), runtime_identifier: os.clone(), name: name.clone()
-            }))
-            .Rename(name) => s.pending.push(.Rename(name.clone()))
-            .Devices | .Types | .Versions(_) => {}
-        }
-        .Cancel => { s.pending.push(.Cancel); s.open(.Devices) }
         .Focus(id) => { s.field = id; c.focus(id) }
         .Pick(event) => {
             let choice = s.panel.on(move event, s.menu, mut c) ?? return
-            match s.page {
-                .Devices => {
-                    s.pending.push(.Choose(.Some(move choice.id)))
-                    s.field = ui.Id.none()
-                }
-                .Types => s.open(.Versions(move choice.id))
-                .Versions(kind) => s.open(.Name(kind.clone(), move choice.id, ""))
-                .Name(_, _, _) | .Rename(_) => {}
-            }
+            if choice.id == MANAGE { s.admin(.Open, mut c); return }
+            s.pending.push(.Choose(.Some(move choice.id)))
+            s.field = ui.Id.none()
         }
     }
 }
@@ -259,7 +192,7 @@ priv fn State.finish_settings(mut s: State) {
 }
 
 pub fn State.visible_target(s: State) -> Option<client.simulators.Target> {
-    if (s.page is .Devices || !(s.management is .Closed)) && s.manager.operation is .Idle && !(s.screen is .Failed(_)) {
+    if !(s.screen is .Failed(_)) {
         return s.manager.target()
     }
     .None

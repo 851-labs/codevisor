@@ -20,14 +20,17 @@ pub enum Catalog {
 }
 pub enum Operation {
     Idle
-    ConfirmDelete(str)
     Saving { id: core.RequestId, request: Request }
+    /// Done. The devices of before stay until the list comes that shows it.
+    Reading { id: core.RequestId, request: Request }
     Failed(str)
 }
 pub enum Msg {
     Show, Hide, Block(Unavailable), Reload, Choose(Option<str>)
-    Rename(str), Create(api.SimulatorCreateDevice)
-    Start, Shutdown, Restart, Delete, ConfirmDelete, Cancel
+    /// Each names its device, which needn't be the chosen one.
+    Rename(str, str), Delete(str)
+    Create(api.SimulatorCreateDevice)
+    Start, Shutdown, Restart, Cancel
     Answer(Event)
 }
 
@@ -44,18 +47,34 @@ pub fn Manager.device(s: Manager) -> Option<api.SimulatorDevice> {
     for device in list.devices {
         if device.udid == id {
             let item = device.clone()
-            if s.operation is .Saving { request: .Rename(rename), .. } && rename.udid == id {
-                item.name = rename.name.clone()
-            }
+            if s.operation is .Saving { request: .Rename(rename), .. } | .Reading { request: .Rename(rename), .. }
+                && rename.udid == id { item.name = rename.name.clone() }
             return .Some(move item)
         }
     }
     .None
 }
 
+/// What the host is doing with the chosen device.
+pub fn Manager.activity(s: Manager) -> Option<api.SimulatorDeviceActionAction> {
+    let id = s.preferences.udid ?? return .None
+    if s.performing() is .Some(p) && p.udid == id { .Some(p.action.clone()) } else { .None }
+}
+pub fn Manager.is_deleting(s: Manager, udid: str) -> bool {
+    s.performing() is .Some(p) && p.udid == udid && p.action is .Delete
+}
+priv fn Manager.performing(s: Manager) -> Option<api.SimulatorDeviceAction> {
+    match s.operation {
+        .Saving { request: .Perform(p), .. } | .Reading { request: .Perform(p), .. } => .Some(p.clone())
+        .Saving { .. } | .Reading { .. } | .Idle | .Failed(_) => .None
+    }
+}
+/// Whether another change has to wait.
+pub fn Manager.is_busy(s: Manager) -> bool { s.operation is .Saving { .. } | .Reading { .. } }
+
 /// No stream or focused commands survive a restart, a lost host or a hidden pane.
 pub fn Manager.running(s: Manager) -> Option<api.SimulatorDevice> {
-    if s.operation is .Saving { request: .Perform(_), .. } { return .None }
+    if s.activity().is_some() { return .None }
     let device = s.device() ?? return .None
     if power(device) is .Booted { .Some(move device) } else { .None }
 }
@@ -77,24 +96,34 @@ priv fn Manager.answer(mut s: Manager, move e: Event) needs { Simulators } {
         if s.catalog is .Ready(_) && s.device() is .None { s.preferences.udid = .None }
         return
     }
-    if !(s.operation is .Saving { id, .. } && id == e.id) { return }
+    if s.operation is .Reading { id, .. } && id == e.id {
+        s.operation = match move e.result {
+            .Ok(.Devices(list)) => { s.catalog = .Ready(move list); Operation.Idle }
+            .Err(why) => .Failed(why.message())
+            _ => .Failed("The host did not return a list of simulators.")
+        }
+        if s.device() is .None { s.preferences.udid = .None }
+        return
+    }
+    let .Saving { id, request } = s.operation.clone() else { return }
+    if id != e.id { return }
     match move e.result {
         .Err(why) => {
             s.operation = .Failed(why.message())
             if why is .Interrupted { .. } { s.refresh() }
             return
         }
-        .Ok(.Created(device)) => s.preferences.udid = .Some(move device.udid)
+        // The first one of a pane is the one it was made for.
+        .Ok(.Created(device)) => if s.preferences.udid is .None { s.preferences.udid = .Some(move device.udid) }
         .Ok(.Changed) => {}
         _ => return
     }
-    s.operation = .Idle
-    s.refresh()
+    s.operation = .Reading { id: Simulators.ask(s.machine, .List), request }
 }
 
 pub fn Manager.awaits(s: Manager, event: Event) -> bool {
     if s.catalog is .Loading(id) { return event.id == id }
-    s.operation is .Saving { id, .. } && event.id == id
+    s.operation is .Saving { id, .. } | .Reading { id, .. } && event.id == id
 }
 
 pub fn Manager.on(mut s: Manager, move msg: Msg) needs { Simulators } {
@@ -111,12 +140,8 @@ priv fn Manager.act(mut s: Manager, msg: Msg) needs { Simulators } {
         .Show => if s.catalog is .Closed | .Unavailable(_) { s.refresh() }
         _ if s.catalog is .Unavailable(_) => {}
         .Answer(_) => {}
-        _ if s.catalog is .Closed || s.operation is .Saving { .. } => {}
+        _ if s.catalog is .Closed || s.is_busy() => {}
         .Cancel => s.operation = .Idle
-        .ConfirmDelete => if s.operation is .ConfirmDelete(id) && s.preferences.udid == .Some(id.clone()) {
-            s.save(.Perform(api.SimulatorDeviceAction { udid: id.clone(), action: .Delete }))
-        }
-        _ if s.operation is .ConfirmDelete(_) => {}
         .Reload => { s.operation = .Idle; s.refresh() }
         _ if !(s.catalog is .Ready(_)) => {}
         .Choose(id) => {
@@ -137,19 +162,25 @@ priv fn Manager.act(mut s: Manager, msg: Msg) needs { Simulators } {
                 }
             }
         }
-        .Rename(text) => {
-            let device = s.device() ?? return
+        .Rename(udid, text) => if s.named(udid) is .Some(old) {
             let name = text.trim().clone()
-            if name.is_empty() || name == device.name { return }
-            s.save(.Rename(api.SimulatorRenameDevice { udid: move device.udid, name }))
+            if name.is_empty() || name == old { return }
+            s.save(.Rename(api.SimulatorRenameDevice { udid: udid.clone(), name }))
         }
-        .Delete => if move s.device() is .Some(device) { s.operation = .ConfirmDelete(move device.udid) }
+        .Delete(udid) => if s.named(udid) is .Some(_) {
+            s.save(.Perform(api.SimulatorDeviceAction { udid: udid.clone(), action: .Delete }))
+        }
         .Start => s.perform(.Boot)
         .Shutdown => s.perform(.Shutdown)
         .Restart => s.perform(.Restart)
     }
 }
 
+priv fn Manager.named(s: Manager, udid: str) -> Option<str> {
+    let .Ready(list) = s.catalog else { return .None }
+    for d in list.devices { if d.udid == udid { return .Some(d.name.clone()) } }
+    .None
+}
 priv fn Manager.perform(mut s: Manager, move action: api.SimulatorDeviceActionAction) needs { Simulators } {
     let device = s.device() ?? return
     match action {
