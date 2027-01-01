@@ -16,8 +16,9 @@ pub struct NativeAsk {
 pub enum DrawnNative {
     /// `owner` is the node it belongs to. `pointer` is where in the window it was pressed, or none for a key.
     Menu { items: Vec<ui.MenuNode>, style: ui.MenuStyle, owner: ui.Id, pointer: Option<(f32, f32)> }
-    /// The first button is the default one, and they count from 1.
-    Alert { title: str, text: str, critical: bool, buttons: Vec<(str, ui.AlertRole)> }
+    /// The first button is the default one, and they count from 1. `box` can be ticked with them: then the answer has
+    /// `ui.engine.ALERT_TICKED` too.
+    Alert { title: str, text: str, critical: bool, buttons: Vec<(str, ui.AlertRole)>, box: Option<str> }
 }
 
 /// What the window has to draw in front of everything else, until it is answered. Ask in every draw: a menu that
@@ -124,17 +125,23 @@ fn MenuDesk.run_standard<Msg>(mut d: MenuDesk<Msg>, choice: u32, now_ns: u64) ->
 }
 
 /// `[critical: u8][title][text]([role: u8][label])*`, as `alert_wire` writes it.
-priv fn read_alert(bytes: [u8]) -> ui.DrawnNative {
+fn read_alert(bytes: [u8]) -> ui.DrawnNative {
     let at: u64 = 1
     let title = kept_text(bytes, mut at)
     let text = kept_text(bytes, mut at)
     let buttons: Vec<(str, ui.AlertRole)> = []
+    let box: Option<str> = .None
     while at < bytes.len() {
-        let role: ui.AlertRole = match bytes[at] & 3 { 1 => .Cancel, 2 => .Destructive, _ => .Normal }
+        let role = bytes[at]
         at += 1
-        buttons.push((kept_text(bytes, mut at), role))
+        let label = kept_text(bytes, mut at)
+        if role == ALERT_BOX {
+            box = .Some(move label)
+            continue
+        }
+        buttons.push((move label, match role & 3 { 1 => .Cancel, 2 => .Destructive, _ => .Normal }))
     }
-    .Alert { title: move title, text: move text, critical: !bytes.is_empty() && bytes[0] == 1, buttons: move buttons }
+    .Alert { title: move title, text: move text, critical: !bytes.is_empty() && bytes[0] == 1, buttons: move buttons, box: move box }
 }
 
 /// Keeps the menu or alert of an errand for the next draw, if the system has none and the window draws them.

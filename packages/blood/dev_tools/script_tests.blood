@@ -108,6 +108,8 @@ test "a step can be for the window beside the main one" {
 test "an item of a menu is picked by its number" {
     assert steps("1 pick 2")[0].action == dev_tools.script.Action.PickMenuItem { item: 2 }
     assert wrong_line("1 pick") == 1 && wrong_line("1 pick -1") == 1
+    assert steps("1 pick 2 ticked")[0].action == dev_tools.script.Action.PickMenuItem { item: 2 | ui.engine.ALERT_TICKED }
+    assert wrong_line("1 pick 0 ticked") == 1 && wrong_line("1 pick 2 twice") == 1
 }
 
 test "a line without a time starts now, with the same verbs" {

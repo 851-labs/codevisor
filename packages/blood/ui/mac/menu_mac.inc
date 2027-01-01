@@ -799,8 +799,9 @@ static bool is_editing_item(NSMenuItem *item) {
 static void install_bar(NSMenu *bar) {
     g_edit_menu = nil;
     g_close_menu_item = nil;
-    NSMenu *windows = nil, *services = nil;
+    NSMenu *windows = nil, *services = nil, *help = nil;
     for (NSMenuItem *top in bar.itemArray) {
+        if ([top.submenu.title isEqualToString:@"Help"]) help = top.submenu;
         for (NSMenuItem *item in top.submenu.itemArray) {
             if (item.action == @selector(copy:)) g_edit_menu = top.submenu;
             if (item.action == @selector(performClose:)) g_close_menu_item = item;
@@ -813,6 +814,8 @@ static void install_bar(NSMenu *bar) {
     NSApp.mainMenu = bar;
     if (windows) NSApp.windowsMenu = windows;
     if (services) NSApp.servicesMenu = services;
+    // Its search finds the items of all menus.
+    if (help) NSApp.helpMenu = help;
 }
 
 // ---- Alerts and file panels
@@ -852,6 +855,11 @@ static NSAlert *read_alert(NSData *wire, uint32_t *alone) {
     while (!w.bad && w.at < w.end) {
         uint32_t role = wire_number(&w, 1);
         NSString *title = wire_text(&w, 4);
+        if (role == 8u) {
+            alert.showsSuppressionButton = YES;
+            alert.suppressionButton.title = title;
+            continue;
+        }
         number++;
         if (alone && (role & 4u)) *alone = number;
         if (alone && (role & 3u) == 1u) continue;
@@ -863,8 +871,10 @@ static NSAlert *read_alert(NSData *wire, uint32_t *alone) {
     return w.bad ? nil : alert;
 }
 
-static uint32_t alert_choice(NSModalResponse code) {
-    return code >= NSAlertFirstButtonReturn ? (uint32_t)(code - NSAlertFirstButtonReturn + 1) : 0u;
+static uint32_t alert_choice(NSAlert *alert, NSModalResponse code) {
+    if (code < NSAlertFirstButtonReturn) return 0u;
+    uint32_t ticked = alert.showsSuppressionButton && alert.suppressionButton.state == NSControlStateValueOn ? UI_ALERT_TICKED : 0u;
+    return (uint32_t)(code - NSAlertFirstButtonReturn + 1) | ticked;
 }
 
 // The app has no window that it could slide out of. Its loop goes on beside the alert, as beside a menu.
@@ -877,7 +887,7 @@ static void open_alone(uint64_t app, uint32_t token, NSAlert *alert) {
         NSModalResponse code = [alert runModal];
         g_stands_alone = false;
         unshare_loop();
-        push_answer(app, UI_ANSWER_DIALOG, alert_choice(code), token);
+        push_answer(app, UI_ANSWER_DIALOG, alert_choice(alert, code), token);
     };
 }
 
@@ -889,7 +899,7 @@ static void open_alert(uint64_t host, uint32_t token, NSData *wire) {
     alert.window.appearance = window.effectiveAppearance;
     sheet_opens(host);
     [alert beginSheetModalForWindow:window completionHandler:^(NSModalResponse code) {
-        sheet_answers(host, alert_choice(code), token);
+        sheet_answers(host, alert_choice(alert, code), token);
     }];
 }
 

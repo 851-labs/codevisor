@@ -15,7 +15,7 @@ pub fn open(title: str, wanted: ui.Size, look: ui.Appearance) -> Option<(ui.Wind
     let sh = ui.Window.open(wanted.w, wanted.h, title, theme(look), HIDDEN_WINDOW_MODE)
     if !sh.is_open() { return .None }
     let _ = sh.set_appearance(look)
-    let size = sh.settle_place(title, wanted, MIN_SIZE)
+    let size = sh.settle_place(title, "", wanted, MIN_SIZE)
     sh.set_visible(true)
     .Some((move sh, size))
 }

@@ -115,6 +115,8 @@ typedef struct MacShell {
     int32_t            launch_prev_pid;
     bool               changing_policy;
     bool               screen_share_private;
+    NSString          *place_name;        // What its place is kept under (place_mac.inc), or nil.
+    bool               fills_when_shown;  // It filled the screen when its place was kept.
     bool               has_origin;
     float              win_x;
     float              win_y;
@@ -2213,8 +2215,11 @@ static void notify_fullscreen_transition_failed(uint64_t handle, NSWindow *windo
 // ticks strictly to its own shell.
 @interface UiWinDelegate : NSObject <NSWindowDelegate>
 @property (nonatomic, assign) uint64_t shellHandle;
+@property (nonatomic, assign) BOOL keepsPlace;
 - (void)onDisplayLink:(id)link;
 @end
+static void place_changes(UiWinDelegate *delegate);
+static void place_closes(MacShell *s);
 
 static void sync_displays(void) {
     for (NSWindow *window in NSApp.windows) {
@@ -2248,6 +2253,7 @@ static void sync_displays(void) {
             wake = shell_sync_fullscreen_toolbar(s, target) && !s->headless;
         }
     }
+    place_changes(self);
     if (wake) post_wakeup_event();
 }
 - (void)windowDidExitFullScreen:(NSNotification *)n {
@@ -2261,6 +2267,7 @@ static void sync_displays(void) {
             wake = shell_sync_fullscreen_toolbar(s, target) && !s->headless;
         }
     }
+    place_changes(self);
     if (wake) post_wakeup_event();
 }
 - (void)windowDidFailToEnterFullScreen:(NSWindow *)window {
@@ -2273,10 +2280,11 @@ static void sync_displays(void) {
         self.shellHandle, window, @UI_MAC_WINDOW_DID_FAIL_TO_EXIT_FULLSCREEN_NOTIFICATION
     );
 }
-- (void)windowDidMove:(NSNotification *)n { (void)n; caret_moved(self.shellHandle); }
+- (void)windowDidMove:(NSNotification *)n { (void)n; caret_moved(self.shellHandle); place_changes(self); }
 - (void)windowDidResize:(NSNotification *)n {
     (void)n;
     caret_moved(self.shellHandle);
+    place_changes(self);
     draw_step_of_resize(self.shellHandle);
 }
 - (void)windowDidChangeOcclusionState:(NSNotification *)n { (void)n; shell_sync_covered(self.shellHandle); }
@@ -2426,7 +2434,6 @@ static void detach_appkit(MacShell *s) {
         bool was_key = closing.isKeyWindow || (NSApp != nil && [NSApp keyWindow] == closing);
         bool resync = s->tabbed || g_close_menu_tabbed || g_close_menu_desired;
         closing.delegate = nil;
-        [closing setFrameAutosaveName:@""];  // The next window of its kind takes the place.
         // Close directly without a prior orderOut: so AppKit can run its normal key-window handoff.
         [closing close];
         if (was_key && NSApp && NSApp.isActive) {
@@ -2977,9 +2984,12 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
         } else {
             guest_shows_window();
             if (s->window.isMiniaturized) [s->window deminiaturize:nil];
+            bool fills = s->fills_when_shown;
+            s->fills_when_shown = false;
             if (opens_without_focus()) { [s->window orderFront:nil]; return 1; }
             [s->window makeKeyAndOrderFront:nil];
             if (!guest_asks_front()) [NSApp activate];
+            if (fills) [s->window toggleFullScreen:nil];
         }
         if (visible && !s->no_key && s->metal_view && !s->window.attachedSheet) [s->window makeFirstResponder:s->metal_view];
     }
@@ -5220,7 +5230,7 @@ uint64_t blood_ui_close(uint64_t host) {
         // A resize that goes on without its window can't end it anymore.
         unshare_loop_for_resize(host);
         BORROW_SHELL(s, host);
-        if (s) { panes_close(s); guest_close(s); }
+        if (s) { place_closes(s); panes_close(s); guest_close(s); }
         forget_answers(host);
         close_app_host(host);
     }

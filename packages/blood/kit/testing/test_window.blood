@@ -62,6 +62,22 @@ pub fn TestWindow.send_msg<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<
     ui.dispatch(mut d.scene, mut d.page, msg)
     d.show()
 }
+/// The alert that waits for an answer: its title, and what it has to choose from.
+pub fn TestWindow.alert<Page: ui.App<Msg>, Msg: std.Clone>(d: TestWindow<Page, Msg>) -> Option<ui.Native> {
+    let (_, alert) = d.scene.waiting_alert()?
+    .Some(alert)
+}
+/// Presses a button of that alert, with its box ticked or not.
+pub fn TestWindow.answer_alert<Page: ui.App<Msg>, Msg: std.Clone>(
+    mut d: TestWindow<Page, Msg>, button: str, ticked: bool = false
+) {
+    let .Some((token, .Alert { buttons, .. })) = d.scene.waiting_alert() else { return assert "an alert" == "none" }
+    let at = buttons.find_index({ one => one == button }) ?? return assert button == "a button of the alert"
+    let choice = at.to_u32() + 1 | (if ticked { ui.engine.ALERT_TICKED } else { 0 })
+    d.send_host_event(ui.engine.HostEvent {
+        kind: ui.engine.EV_MENU, mods: ui.engine.ANSWER_DIALOG, a: choice.to_i32(), b: token.to_i32(), t_ns: 0
+    })
+}
 /// Draws `n` frames, for a test that counts them. To let time go by use `advance_ms`.
 pub fn TestWindow.draw_frames<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, n: u64) {
     for _ in 0..n { d.advance_ns(d.frame_ns) }

@@ -73,3 +73,11 @@ test "a menu tells its numbers, and only what is there can be picked" {
     assert dialog_text(menu).contains("1 \"Delete\"") && dialog_text(menu).contains("2 \"Cancel\"")
     assert can_pick(menu, 0) && can_pick(menu, 2) && !can_pick(menu, 3)
 }
+
+test "only an alert with a box can be answered with it ticked" {
+    let plain = ui.Native.Alert { title: "Quit?", text: "", buttons: ["Quit", "Cancel"] }
+    let asks = ui.Native.Alert { title: "Quit?", text: "", buttons: ["Quit", "Cancel"], box: .Some("Do not ask me again") }
+    assert dialog_text(asks).contains("box \"Do not ask me again\"") && !dialog_text(plain).contains("box")
+    assert can_pick(asks, 1) && can_pick(asks, 1 | ui.engine.ALERT_TICKED) && !can_pick(plain, 1 | ui.engine.ALERT_TICKED)
+    assert !can_pick(asks, 3 | ui.engine.ALERT_TICKED)
+}

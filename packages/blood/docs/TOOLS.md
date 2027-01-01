@@ -71,7 +71,7 @@ window main 1280x820
   #10 list "Workspaces" 0,52 270x768
 ```
 
-`do` takes the actions of scripts without a time: the start of `dev_tools/script.blood` lists them. It answers once everything rests, and stops at the first line that fails. If something never stops moving, it says so after 3 seconds. Menus, alerts and file dialogs don't open: the tree shows what they would, and `do 'pick 2'` takes an item by its number.
+`do` takes the actions of scripts without a time: the start of `dev_tools/script.blood` lists them. It answers once everything rests, and stops at the first line that fails. If something never stops moving, it says so after 3 seconds. Menus, alerts and file dialogs don't open: the tree shows what they would, and `do 'pick 2'` takes an item by its number, `do 'pick 1 ticked'` with the box of the alert ticked.
 
 On Windows, `ctrl`, `alt` and `win` mean the physical keys, including with `hold` and `with`. The same script can say `cmd` and `opt` everywhere for the primary shortcut key and Option or Alt.
 

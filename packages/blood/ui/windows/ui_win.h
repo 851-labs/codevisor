@@ -68,7 +68,8 @@ bool     ui_gpu_save_png(UiGpu *g, const char *path);
     UI_CAP_LAYER_OVERLAY      | \
     UI_CAP_SCREEN_SHARE_PRIV  | \
     UI_CAP_A11Y               | \
-    UI_CAP_IME                  \
+    UI_CAP_IME                | \
+    UI_CAP_DRAWN_ALERTS         \
 )
 
 typedef enum UiWinCursor {

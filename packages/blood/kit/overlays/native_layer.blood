@@ -20,12 +20,19 @@ pub enum NativeMsg {
     Alert(DialogMsg)
     /// One of an alert's buttons for which a dialog has no place.
     Press(u32)
+    /// The alert's box.
+    Tick
 }
 
 /// What is open. `Closed` has the number of the last one: the window hears only after the next frame that it was
 /// answered, and asks for it until then.
 priv enum NativeShown {
-    Closed(u32), Menu { ask: ui.NativeAsk, menu: MenuState }, Alert { ask: ui.NativeAsk, dialog: DialogState }
+    Closed(u32), Menu { ask: ui.NativeAsk, menu: MenuState }, Alert { ask: ui.NativeAsk, dialog: DialogState, box: AlertBox }
+}
+@derive(Copy, Eq) priv enum AlertBox { Absent, Clear, Ticked }
+/// The answer for the button with this index, with what the box adds to it.
+priv fn AlertBox.answer(b: AlertBox, button: u64) -> u32 {
+    (button.to_u32() + 1) | (if b is .Ticked { ui.engine.ALERT_TICKED } else { 0 })
 }
 pub struct NativeState { priv shown: NativeShown = .Closed(0) }
 pub fn NativeState.new() -> NativeState { NativeState {} }
@@ -51,24 +58,28 @@ pub fn NativeState.on<Msg>(mut s: NativeState, move m: NativeMsg, mut c: ui.Cmds
             s.shown = if open { .Menu { ask: ask.clone(), menu: move now } } else { .Closed(ask.number) }
             if picked is .Some(id) { c.answer_native(id) } else if !open { c.answer_native(0) }
         }
-        .Alert(m) => if s.shown is .Alert { ask, dialog } && ask.what is .Alert { buttons, .. } {
+        .Alert(m) => if s.shown is .Alert { ask, dialog, box } && ask.what is .Alert { buttons, .. } {
             let places = AlertPlaces.of(buttons)
             // Escape does nothing when there is no way back.
             if m is .Close(.Cancel) && places.cancel is .None { return }
             let now = dialog
             let answer = now.on(m, mut c) ?? {
-                s.shown = .Alert { ask: ask.clone(), dialog: now }
+                s.shown = .Alert { ask: ask.clone(), dialog: now, box }
                 return
             }
             s.shown = .Closed(ask.number)
             let choice = match answer { .Confirm => places.confirm, .Alternate => places.alternate, .Cancel => places.cancel }
-            c.answer_native(if choice is .Some(i) { i.to_u32() + 1 } else { 0 })
+            c.answer_native(if choice is .Some(i) { box.answer(i) } else { 0 })
         }
-        .Press(choice) => if s.shown is .Alert { ask, dialog } {
+        .Press(button) => if s.shown is .Alert { ask, dialog, box } {
             let now = dialog
             now.close(mut c)
             s.shown = .Closed(ask.number)
-            c.answer_native(choice)
+            c.answer_native(box.answer(button.to_u64()))
+        }
+        .Tick => if s.shown is .Alert { ask, dialog, box } {
+            let next: AlertBox = match box { .Absent => .Absent, .Clear => .Ticked, .Ticked => .Clear }
+            s.shown = .Alert { ask: ask.clone(), dialog, box: next }
         }
     }
 }
@@ -79,7 +90,8 @@ priv fn NativeState.open<Msg>(
     let .Menu { items, style, owner, pointer } = ask.what else {
         let dialog = DialogState.new()
         dialog.open()
-        s.shown = .Alert { ask: move ask, dialog }
+        let box: AlertBox = if ask.what is .Alert { box: .Some(_), .. } { .Clear } else { .Absent }
+        s.shown = .Alert { ask: move ask, dialog, box }
         return
     }
     // The same one with more in it: the menu finds its rows again by itself.
@@ -145,8 +157,8 @@ priv fn draw_native_menu<Msg: std.Clone>(mut v: ui.View<Msg>, s: NativeState, p:
 }
 priv fn button_title(buttons: [(str, ui.AlertRole)], i: Option<u64>) -> str { if i is .Some(k) { buttons[k].0.clone() } else { "" } }
 priv fn draw_native_alert<Msg: std.Clone>(mut v: ui.View<Msg>, s: NativeState, p: Palette, send: (move NativeMsg) -> Msg) {
-    let .Alert { ask, dialog } = s.shown else { return }
-    let .Alert { title, text, critical, buttons } = ask.what else { return }
+    let .Alert { ask, dialog, box: ticked } = s.shown else { return }
+    let .Alert { title, text, critical, buttons, box } = ask.what else { return }
     let at = AlertPlaces.of(buttons)
     let look = Dialog {
         title: title.clone(), text: text.clone(), symbol: if critical { .ExclamationmarkTriangleFill } else { .None }
@@ -155,9 +167,13 @@ priv fn draw_native_alert<Msg: std.Clone>(mut v: ui.View<Msg>, s: NativeState, p
         is_destructive: at.confirm is .Some(i) && buttons[i].1 is .Destructive
     }
     kit.dialog(mut v, "alert", dialog, look, p, { (m: DialogMsg) -> Msg => send(.Alert(m)) }) { mut v, w =>
+        if box is .Some(label) {
+            let state: CheckState = if ticked is .Ticked { .On } else { .Off }
+            checkbox(mut v, "box", label, state, CheckboxStyle { max_w: w }, p, send(.Tick))
+        }
         for i in 0..buttons.len() {
             if at.confirm == .Some(i) || at.alternate == .Some(i) || at.cancel == .Some(i) { continue }
-            button(mut v, "more $i", buttons[i].0, Button { size: .Large, w }, p, send(.Press(i.to_u32() + 1)))
+            button(mut v, "more $i", buttons[i].0, Button { size: .Large, w }, p, send(.Press(i.to_u32())))
         }
     }
 }

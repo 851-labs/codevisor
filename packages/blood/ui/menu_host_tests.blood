@@ -2,7 +2,7 @@
 namespace ui.menu_host_tests
 
 @derive(Eq, Show)
-priv enum Msg { Row(u64), Chose(str), Click, PopUp, Files, Photos, Parcels, Asked, Alert, Deleted, Bar, LongBar, Bad, Dismiss, Tree, Into(str), Fill(str), Refill }
+priv enum Msg { Row(u64), Chose(str), Click, PopUp, Files, Photos, Parcels, Asked, Alert, AskToQuit, Quit, NeverAsk, Deleted, Bar, LongBar, Bad, Dismiss, Tree, Into(str), Fill(str), Refill }
 
 priv struct State {
     log: Vec<str> = []
@@ -77,6 +77,15 @@ priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
             a.cancel("Cancel")
             cmds.alert(move a)
         }
+        .AskToQuit => {
+            let a = ui.Alert.new<Msg>("Quit?", "")
+            a.button("Quit", .Normal, .Quit)
+            a.cancel("Cancel")
+            a.box("Do not ask me again", .NeverAsk)
+            cmds.alert(move a)
+        }
+        .Quit => s.log.push("quit")
+        .NeverAsk => s.log.push("never ask")
         .Bar => {
             let m = ui.Menu.new<Msg>()
             m.menu("File") { mut f => f.item("Open…", .Files); f.key(ui.cmd("o")) }
@@ -279,6 +288,33 @@ test "an alert answers with its button's message, once" {
     d.send(.Alert)
     d.answer(ui.engine.ANSWER_DIALOG, 2, d.w.menus.token)
     assert d.s.log == ["deleted"] && d.w.menus.dialogs.is_empty()
+}
+
+test "the box of an alert is heard before the button it was ticked with, and not when the alert is only closed" {
+    let d = Desk.open()
+    d.send(.AskToQuit)
+    let .Some((_, .Alert { buttons, box, .. })) = d.w.waiting_alert() else { return assert "an alert" == "none" }
+    assert buttons == ["Quit", "Cancel"] && box == .Some("Do not ask me again")
+    d.answer(ui.engine.ANSWER_DIALOG, 1 | ui.engine.ALERT_TICKED.to_i32(), d.w.menus.token)
+    assert d.s.log == ["never ask", "quit"]
+    d.send(.AskToQuit)
+    d.answer(ui.engine.ANSWER_DIALOG, 1, d.w.menus.token)
+    assert d.s.log == ["never ask", "quit", "quit"]
+    d.send(.AskToQuit)
+    d.answer(ui.engine.ANSWER_DIALOG, 2 | ui.engine.ALERT_TICKED.to_i32(), d.w.menus.token)
+    assert d.s.log == ["never ask", "quit", "quit"] && d.w.menus.dialogs.is_empty()
+}
+
+test "an alert that is open already doesn't open twice" {
+    let d = Desk.open()
+    d.send(.AskToQuit)
+    let token = d.w.menus.token
+    d.send(.AskToQuit)
+    assert d.w.menus.dialogs.len() == 1 && d.w.menus.errands.len() == 1
+    d.send(.Alert)
+    assert d.w.menus.dialogs.len() == 2
+    d.answer(ui.engine.ANSWER_DIALOG, 1, token)
+    assert d.s.log == ["quit"]
 }
 
 test "the button that answers alone says so, and no other does" {

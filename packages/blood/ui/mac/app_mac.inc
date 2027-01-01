@@ -206,11 +206,14 @@ uint64_t blood_ui_app_claim(const uint8_t *path, uint64_t len, uint64_t wait_ms)
     if (held < 0) return 0uLL;
     if (!is_own_file(held)) { close(held); return 0uLL; }
     const uint64_t until = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + wait_ms * 1000000uLL;
+    bool called = false;
     while (flock(held, LOCK_EX | LOCK_NB) != 0) {
         const bool taken = errno == EWOULDBLOCK;
+        // The person shouldn't wait to see it. If that copy is about to end instead, this one goes on.
+        if (taken && !called) @autoreleasepool { call_other_copy(claim_name(path, len)); }
+        called = true;
         if (!taken || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= until) {
             close(held);
-            if (taken) @autoreleasepool { call_other_copy(claim_name(path, len)); }
             return taken ? UI_CLAIM_TAKEN : 0uLL;
         }
         usleep(50000);

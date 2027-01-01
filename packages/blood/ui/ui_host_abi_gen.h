@@ -292,7 +292,7 @@ extern uint64_t blood_ui_set_dock_icon_visible(uint64_t host, uint64_t visible);
 extern uint64_t blood_ui_panel_has_key_focus(uint64_t host);
 extern uint64_t blood_ui_panel_origin(uint64_t host, float *xy_out_ptr, uint64_t xy_out_len);
 extern uint64_t blood_ui_set_panel_origin(uint64_t host, float x, float y);
-extern uint64_t blood_ui_remember_place(uint64_t host, const uint8_t *name_ptr, uint64_t name_len);
+extern uint64_t blood_ui_remember_place(uint64_t host, const uint8_t *name_ptr, uint64_t name_len, const uint8_t *former_ptr, uint64_t former_len);
 extern uint64_t blood_ui_hide_to_app(uint64_t host, int32_t target_pid);
 extern int32_t blood_ui_launch_prev_pid(uint64_t host);
 extern uint64_t blood_ui_reload_shaders(uint64_t host, const uint8_t *msl_ptr, uint64_t msl_len);

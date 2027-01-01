@@ -12,6 +12,7 @@
 ///     2.9 key cmd+shift+p | key escape
 ///     3.0 type hello
 ///     3.0 pick 2                    choose the second item of the open menu, or close it with 0
+///     3.0 pick 1 ticked             press the first button of an alert with its box ticked
 ///     3.0 choose /Projects/lamp     answer an open file dialog, only without a window; pick 0 cancels it
 ///     3.2 settle                    wait until nothing moves, 3 s at most
 ///     3.2 mark scroll               in the report of --bench, what follows is a part with this name
@@ -189,8 +190,7 @@ priv fn Verb.argument_kind(v: Verb) -> ArgumentKind {
         // The last number of these is how long they take.
         .Glide | .Drag => .Numbers(5)
         .Wheel => .Numbers(3)
-        .Pick => .Numbers(1)
-        .Press | .Key | .Type | .Choose | .Shot | .Mark | .Side | .With | .Hold | .Menu | .Item => .Words
+        .Press | .Key | .Type | .Pick | .Choose | .Shot | .Mark | .Side | .With | .Hold | .Menu | .Item => .Words
         .Settle | .Dock | .Quit => .Nothing
     }
 }
@@ -259,8 +259,15 @@ priv fn add_line(mut out: Vec<Step>, line: str) fails { std.Malformed } {
             }
         }
         .Pick => {
-            if n[0] < 0.0 { fail std.Malformed { at: 0 } }
-            out.push(Step { at_ms: at, action: .PickMenuItem { item: n[0].to_u32() } })
+            let words = rest.split(" ")
+            let item = dev_tools.options.parse_whole_number(words[0]) ?? fail std.Malformed { at: 0 }
+            if item >= ui.engine.ALERT_TICKED.to_u64() { fail std.Malformed { at: 0 } }
+            let ticked = match words.len() {
+                1 => 0
+                2 if words[1] == "ticked" && item > 0 => ui.engine.ALERT_TICKED
+                _ => fail std.Malformed { at: 0 }
+            }
+            out.push(Step { at_ms: at, action: .PickMenuItem { item: item.to_u32() | ticked } })
         }
         .Choose => out.push(Step { at_ms: at, action: .ChooseFile { path: rest } })
         .Settle => out.push(Step { at_ms: at, action: .Settle })

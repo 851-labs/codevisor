@@ -49,6 +49,7 @@ impl ui.App<Msg> for Page {
                 alert.cancel("Cancel")
                 alert.button("Keep a Copy", .Normal, .Did("copied"))
                 alert.button("Ask Later", .Normal, .Did("later"))
+                if s.did.contains("later") { alert.box("Never ask again", .Did("never")) }
                 cmds.alert(move alert)
             }
         }
@@ -166,4 +167,31 @@ test "an alert shows all its buttons and answers once" {
     d.key(.Escape)
     serve(mut d)
     assert d.page.did.len() == 3 && !d.page.natives.is_open()
+}
+
+test "the box of an alert goes with the button that is pressed" {
+    let d = page()
+    d.page.did = ["later"]
+    d.redraw()
+    for (tick, button, says) in [(false, "Delete", "deleted"), (true, "Delete", "never, deleted"), (true, "Keep a Copy", "never, copied")] {
+        d.page.did = ["later"]
+        d.press_with_keyboard("Delete")
+        serve(mut d)
+        d.advance_ms(600)
+        assert d.shows("Never ask again")
+        if tick { d.press_with_keyboard("Never ask again") }
+        d.press_with_keyboard(button)
+        serve(mut d)
+        let heard = [one.clone() for one in d.page.did if one != "later"]
+        assert std.text.join(heard, ", ") == says && !d.shows("Delete it?")
+    }
+    // Going back is no answer, so the box counts for nothing.
+    d.page.did = ["later"]
+    d.press_with_keyboard("Delete")
+    serve(mut d)
+    d.advance_ms(600)
+    d.press_with_keyboard("Never ask again")
+    d.key(.Escape)
+    serve(mut d)
+    assert d.page.did == ["later"] && !d.page.natives.is_open()
 }
