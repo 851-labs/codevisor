@@ -6,6 +6,8 @@ Package {
     deps: [
         Dep { name: "client.profile", caps: [.Clock, .Fs, .Process], allow_ffi: true }
         Dep { name: "client.sounds", caps: [.Clock, .Fs], allow_ffi: true }
+        Dep { name: "client.mac_host", allow_ffi: true }
+        Dep { name: "client.computer.host", caps: [.Clock, .Scheduler], allow_ffi: true }
         Dep { name: "client.computer.permissions", allow_ffi: true }
         Dep { name: "client.launch.live", caps: [.Clock, .Scheduler] }
         Dep { name: "client.launch" }

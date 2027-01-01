@@ -172,7 +172,7 @@ fn Workers.run_while(
     k: Workers, folders: Folders, controls_workspace: bool, own: installed.Launch, body: () -> ()
 ) needs {
     installed.Computer, std.sys.Stdio
-    screen_media.channel.Native, screen_media.decode.Native
+    mac_host.Native, screen_media.channel.Native, screen_media.decode.Native
     computer.permissions.Privacy, sounds.Audio
     projects.storage.Disk, profile.Database, saving.Image, api.Transport, calls.Addresses, connection.AddressBook
     worker.Wake, std.tasks.Tasks
@@ -180,6 +180,8 @@ fn Workers.run_while(
 } {
     let servers = folders.servers()
     scope {
+        let companion = fork { run_companion(folders.server_data) }
+        defer std.tasks.Task.cancel(move companion)
         let starting_server = fork { own.run() }
         defer std.tasks.Task.cancel(move starting_server)
         let searching = fork { find.live.run(k.search_end) }
@@ -348,4 +350,28 @@ fn Workers.close(move k: Workers) {
     calls.Line.close(std.sync.Mutex.into_inner(move files), move files_end)
     machines.close(move machines_end)
     chats.close(move chats_end)
+}
+
+priv fn run_companion(folder: str) needs { mac_host.Native, std.tasks.Tasks, std.sys.Clock } {
+    if std.os.target_os() != MAC_OS || !mac_host.start(folder) { return }
+    defer mac_host.stop()
+    scope {
+        let screens = fork { answer_while_stopped() }
+        defer std.tasks.Task.cancel(move screens)
+        computer.host.run(folder)
+    }
+}
+
+/// A running Computer Use bridge is reachable even when screen sharing is off.
+priv fn answer_while_stopped() needs { mac_host.Native, std.tasks.Tasks } {
+    loop {
+        match move mac_host.take(.ScreenSharing) {
+            .Some(.Request { ticket, .. }) => {
+                let why = mac_host.Reply.Failure { message: "Screen Sharing host is stopped.", code: "" }
+                let _ = mac_host.respond(ticket, move why)
+            }
+            .Some(.Disconnected(_)) => {}
+            .None => { std.tasks.sleep(std.time.millis(20)) ?? return }
+        }
+    }
 }
