@@ -33,8 +33,12 @@ priv fn note_deadline(app: server.app.App, mut due: Map<str, f64>, chat: str) ne
 
 priv fn settled_or_due(app: server.app.App, chat: str) -> Option<f64> needs { server.app.AppHost } {
     let .Ok(outcome) = try app.with_store({ mut store => server.chats.settle_attention(mut store.db, chat, server.db.now())? }) else { return .None }
-    if outcome.is_settled {
-        log_trouble("show a finished chat", try { tell_attention(app, chat)?
+    match outcome {
+        .Unchanged => return .None,
+        .Due { at } => return .Some(time_of(.Some(at.clone()))),
+        .Finished => {},
+    }
+    log_trouble("show a finished chat", try { tell_attention(app, chat)?
         Option<str>.None
     } catch {
         server.http.Refused { message, .. } => .Some(message),
@@ -42,10 +46,7 @@ priv fn settled_or_due(app: server.app.App, chat: str) -> Option<f64> needs { se
         server.db.Failure { message, .. } => .Some(message),
         server.link.Failure { message, .. } => .Some(message),
     })
-        return .None
-    }
-    if outcome.next_due_at is .None { return .None }
-    .Some(time_of(outcome.next_due_at))
+    .None
 }
 
 priv fn tell_attention(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } { let _ = app.say("session.attention.updated", chat, server.sessions.summary_of(app, chat)?)? }

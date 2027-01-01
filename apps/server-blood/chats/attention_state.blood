@@ -1,0 +1,155 @@
+namespace server.chats
+
+struct Attention {
+    revision: i64 = 0,
+    turn: AttentionTurn = .Idle,
+    runtime: RuntimeReport = .Unreported(.Idle),
+    plan: PlanReview = .Clear(.None),
+    error: ErrorNotice = .Clear(.None),
+}
+
+enum AttentionTurn { Idle, Active, Continuing, Held, Scheduled { due: str } }
+enum PlanReview { Clear { mode: Option<str> }, Pending { mode: Option<str> } }
+enum ErrorNotice { Clear { last: Option<TurnFailure> }, Unread { last: Option<TurnFailure> } }
+@derive(Copy) enum TurnFailure { Error, UsageLimit }
+@derive(Copy) enum RuntimeReport { Unreported { value: Runtime }, Reported { value: Runtime } }
+@derive(Copy) enum Runtime { Idle, Running, RequiresAction }
+
+pub enum Settlement { Unchanged, Due { at: str }, Finished }
+struct AttentionStep { state: Attention, result: Settlement = .Unchanged }
+
+enum AttentionEvent {
+    Start { by_agent: bool },
+    Message { starts: bool },
+    Mode { mode: str },
+    Report { runtime: Runtime },
+    End { failure: Option<TurnFailure> },
+    Pause,
+    Failed,
+    Review,
+    Hold,
+    Schedule { due: str },
+    Finish,
+    BotEnd,
+    BotMessage,
+    Dismiss,
+    Acknowledge,
+}
+
+fn Attention.on(mut state: Attention, event: AttentionEvent) {
+    match event {
+        .Start { by_agent } => {
+            state.turn = state.turn.started()
+            state.error = if by_agent && state.error is .Unread { .. } { .Unread(.None) } else { .Clear(.None) }
+        },
+        .Message { starts } => {
+            state.on(.Dismiss)
+            state.on(.Acknowledge)
+            if starts { state.turn = state.turn.started() }
+        },
+        .Mode { mode } => {
+            state.plan = if mode == "plan" && state.plan is .Pending { .. } { .Pending(.Some(mode.clone())) } else { .Clear(.Some(mode.clone())) }
+        },
+        .Report { runtime } => state.runtime = .Reported(runtime),
+        .End { failure } => state.error = match state.error {
+            .Clear { .. } => .Clear(failure.clone()),
+            .Unread { .. } => .Unread(failure.clone()),
+        },
+        .Pause => match state.turn {
+            .Active => state.turn = .Idle,
+            .Continuing => state.turn = .Held,
+            .Idle | .Held | .Scheduled { .. } => {},
+        },
+        .Failed => {
+            state.error = .Unread(state.error.last())
+            state.on(.Finish)
+        },
+        .Review => {
+            state.plan = .Pending(state.plan.mode())
+            state.turn = .Idle
+        },
+        .Hold => state.turn = .Held,
+        .Schedule { due } => state.turn = .Scheduled { due: due.clone() },
+        .Finish => {
+            state.revision += 1
+            state.turn = .Idle
+        },
+        .BotEnd => state.turn = .Idle,
+        .BotMessage => state.revision += 1,
+        .Dismiss => state.plan = .Clear(state.plan.mode()),
+        .Acknowledge => state.error = .Clear(state.error.last()),
+    }
+}
+
+fn PlanReview.mode(plan: PlanReview) -> Option<str> {
+    match plan { .Clear { mode } | .Pending { mode } => mode.clone() }
+}
+
+fn ErrorNotice.last(error: ErrorNotice) -> Option<TurnFailure> {
+    match error { .Clear { last } | .Unread { last } => last.clone() }
+}
+
+fn AttentionTurn.pending(turn: AttentionTurn) -> bool {
+    match turn {
+        .Idle | .Active => false,
+        .Continuing | .Held | .Scheduled { .. } => true,
+    }
+}
+
+fn AttentionTurn.active(turn: AttentionTurn) -> bool {
+    match turn {
+        .Active | .Continuing => true,
+        .Idle | .Held | .Scheduled { .. } => false,
+    }
+}
+
+fn runtime_of(value: str) -> Runtime {
+    if value == "running" { return .Running }
+    if value == "requires_action" { return .RequiresAction }
+    .Idle
+}
+
+fn RuntimeReport.text(report: RuntimeReport) -> str {
+    let runtime = match report { .Reported { value } | .Unreported { value } => value }
+    match runtime { .Idle => "idle", .Running => "running", .RequiresAction => "requires_action" }
+}
+
+fn ErrorNotice.failure(error: ErrorNotice) -> Option<str> {
+    match error.last() {
+        .Some(.Error) => .Some("error"),
+        .Some(.UsageLimit) => .Some("usageLimit"),
+        .None => .None,
+    }
+}
+
+fn AttentionTurn.due(turn: AttentionTurn) -> Option<str> {
+    match turn {
+        .Scheduled { due } => .Some(due.clone()),
+        .Active | .Continuing | .Idle | .Held => .None,
+    }
+}
+
+fn AttentionRow.decoded(row: AttentionRow) -> Attention {
+    let turn: AttentionTurn = if row.turn_active == 1 {
+        if row.pending_finish == 1 { .Continuing } else { .Active }
+    } else if row.pending_finish == 1 {
+        if row.settle_due_at is .Some(due) { .Scheduled { due: due.clone() } } else { .Held }
+    } else { .Idle }
+    let failure = row.last_turn_failure ?? ""
+    let last: Option<TurnFailure> = if failure == "error" { .Some(.Error) } else if failure == "usageLimit" { .Some(.UsageLimit) } else { .None }
+    let mode = row.current_mode_id.clone()
+    let runtime = runtime_of(row.runtime_state)
+    Attention {
+        revision: row.attention_revision, turn,
+        runtime: if row.has_runtime_state == 1 { .Reported(runtime) } else { .Unreported(runtime) },
+        plan: if row.pending_plan_approval == 1 { .Pending(mode) } else { .Clear(mode) },
+        error: if row.errored == 1 { .Unread(last) } else { .Clear(last) },
+    }
+}
+
+fn AttentionTurn.started(turn: AttentionTurn) -> AttentionTurn {
+    match turn {
+        .Idle | .Active => .Active,
+        .Held | .Scheduled { .. } | .Continuing => .Continuing,
+    }
+}
