@@ -17,7 +17,9 @@ pub fn State.on(
         .StepMatch(by) => out = s.step_match(by, known, mut cmds)
         .EnterPage => s.enter_page()
         .Form(.TypeSecret(id, input)) => {
-            if s.place is .Plugins {
+            if s.sandbox is .Sheet(.Login, _, _, _) {
+                if s.form.hold(id, move input, s.page) { return s.add_orchard() }
+            } else if s.place is .Plugins {
                 if s.form.hold(id, move input, s.page) {
                     return [Out.Page(.Plugin(.Submit))]
                 }

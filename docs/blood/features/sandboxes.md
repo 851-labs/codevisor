@@ -13,9 +13,9 @@ Orchard is a simulation. These items stay open until the connected app works and
 - [ ] (M) Keep working in the same chat as the machine appears, moves to a new device or reconnects. Explain why I cannot create a worktree there. Verification waits for Swift pictures and provider access.
 - [ ] (M) Wake a paused machine by hand or by sending. Hold further messages until the same machine reconnects. Verification waits for Swift pictures and provider access.
 - [ ] (S) Tell whether my machine failed, is being removed, was archived or has an unknown status and show the next safe action. Verification waits for Swift pictures and provider access.
-- [ ] (M) Find my providers, other profiles and chat backups in long lists and keep changes across restarts on my host or in Cloud.
-- [ ] (S) See what keys and sign-ins Cloud will hold and choose whether to enable sandboxes.
-- [ ] (M) Add my first provider from empty settings, pick a vendor, sign in and choose an eligible Mac or see why none is available.
+- [ ] (M) Find my providers, other profiles and chat backups in long lists and keep changes across restarts on my host or in Cloud. Account storage waits for provider access.
+- [ ] (S) See what keys and sign-ins Cloud will hold and choose whether to enable sandboxes. Verification waits for Cloud access and a Swift picture.
+- [ ] (M) Add my first provider from empty settings, pick a vendor, sign in and choose an eligible Mac or see why none is available. Sign-in waits for provider access and matching sheet styling from client-look.
 - [ ] (L) Follow each provider’s setup steps, including required and advanced fields, generated values and host limits.
 - [ ] (M) Add and edit reusable profiles, see the running price including GPU and recover my previous settings after a failed save.
 - [ ] (M) Choose a custom image, copy the Codevisor installation instructions and rebuild it before starting.
@@ -88,6 +88,14 @@ Open Settings → Sandboxes. Orchard keeps its state in memory until the app clo
 Use only sample values. The generated provider key, GitHub token and plugin credentials are
 stand-ins. The settings page never contacts a provider. The profile chooser in the sample
 client reads back the profiles saved here.
+
+Orchard Cloud accepts a nonblank sample token. Use made-up text. Back and Cancel
+discard the value, and Add Provider checks only that a value was entered. The host
+chooser comes before sign-in so a Mac can be selected without a Cloud token.
+
+Other Profiles lists sizes with no provider. Choose a provider there to recover one.
+Failed backup checks appear in Chat Backups with Check Again. The machine stays
+available until the backup check succeeds and the person confirms Archive.
 
 Open a profile to change its name, image or size. Return or leaving a field saves it.
 Back and Escape return to the list. Choose Edit… under the provider to find Provider

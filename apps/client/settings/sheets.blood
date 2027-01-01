@@ -2,7 +2,7 @@ namespace client.settings
 
 /// While editing, the page behind the dialog keeps its own focus and field IDs.
 enum SandboxLayer {
-    Closed, Providers
+    Closed
     Sheet(pages.SandboxDialog, kit.DialogState, rows.Page<pages.Msg>, form.State)
 }
 fn State.update_sandbox(mut s: State, boxes: pages.Sandboxes) {
@@ -12,7 +12,7 @@ fn State.update_sandbox(mut s: State, boxes: pages.Sandboxes) {
         let dialog = kit.DialogState.new()
         dialog.open()
         s.sandbox = .Sheet(kind, dialog, boxes.overview(), form.State.new())
-    } else { s.sandbox = if boxes.can_add() { .Providers } else { .Closed } }
+    } else { s.sandbox = .Closed }
 }
 fn State.on_sheet(mut s: State, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
     if s.sandbox is .Sheet(kind, dialog, _, _) {
@@ -22,6 +22,11 @@ fn State.on_sheet(mut s: State, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>) -> Vec
             if move s.sandbox is .Sheet(_, _, background, form) {
                 s.sandbox = .Sheet(kind, next, move background, move form)
             } else { s.sandbox = .Closed }
+        } else if kind is .Login {
+            if m is .Close(.Confirm) { return s.add_orchard() }
+            s.form.forget("orchard-token")
+            if m is .Close(.Cancel) { return [.Page(.Sandbox(.Hosts))] }
+            return [.Page(.Sandbox(.Cancel))]
         } else if kind is .Create && m is .Close(.Confirm) {
             let out = s.leave_page(mut cmds)
             out.push(.Page(.Sandbox(.Save)))
@@ -45,6 +50,16 @@ fn SandboxLayer.draw_sheet(
         opts.focus = [
             "fields", "page", "sections", "section 0", "group", "rows", "name", "all", "row", "line"
             "trailing", "end", "control", "field"
+        ]
+    } else if kind is .Login {
+        opts.title = "Set Up Orchard"
+        opts.confirm_title = "Add Provider"
+        opts.can_confirm = form.entered().contains("orchard-token")
+        opts.alternate_title = "Cancel"
+        opts.cancel_title = "Back"
+        opts.focus = [
+            "fields", "page", "sections", "section 0", "group", "rows", "orchard-token", "all", "row", "line"
+            "trailing", "end", "control", "field", "field"
         ]
     } else {
         opts.title = "Choose a Sandbox Vendor"
@@ -161,4 +176,11 @@ fn SkillLayer.draw_sheet(
             if kind is .Source(_) { v.spacer("space", .Fill, .Fixed(60.0)) }
         }
     }
+}
+
+/// Orchard needs only a nonblank sample. No credentials enter an account, message or request.
+fn State.add_orchard(mut s: State) -> Vec<Out> {
+    if !s.form.entered().contains("orchard-token") { return [] }
+    s.form.forget("orchard-token")
+    [.Page(.Sandbox(.Save))]
 }

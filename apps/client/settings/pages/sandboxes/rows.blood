@@ -31,6 +31,11 @@ fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
         .Vendor => page_of([section("", [
             client.settings.rows.Row.open("orchard", "Orchard", .Quiet, Msg.Sandbox(.Hosts)).with_icon(.Sandbox)
         ])])
+        .Login => page_of([section("", [
+            row("orchard-token", "Access token", .Secret {
+                status: .Quiet, prompt: "Sample only", done: "Add Provider", msg: .Sandbox(.Save)
+            })
+        ])])
         .Hosts => {
             let group = section("Choose a host", [
                 sandbox_row("orchard", "Orchard Cloud", [sandbox_button("Choose", .Vendor(.Cloud))])
@@ -91,6 +96,9 @@ fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
             page_of([move group])
         }
     }
+    if s.can_add() || s.dialog() is .Some(_) {
+        page.add = .Some(sandbox_button("Add Provider…", .New))
+    }
     s.with_status(move page)
 }
 fn Sandboxes.with_status(s: Sandboxes, move page: client.settings.rows.Page<Msg>) -> client.settings.rows.Page<Msg> {
@@ -123,20 +131,31 @@ fn Sandboxes.with_status(s: Sandboxes, move page: client.settings.rows.Page<Msg>
 pub fn Sandboxes.overview(s: Sandboxes) -> client.settings.rows.Page<Msg> {
     if s.account.access is .Disabled {
         return client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
-            icon: .Sandbox, title: "Enable sandboxes?"
-            text: "Provider keys and sign-ins are stored in the cloud for your machines. This demo uses only mock data."
-            button: .Some(sandbox_button("Enable Sandboxes", .Consent))
+            icon: .Sandbox, title: "Sandboxes"
+            text: "Sandboxes run from Codevisor Cloud, which keeps your keys and sign-ins. Orchard uses sample data only."
+            button: .Some(sandbox_button("Continue", .Consent))
         }) }
     }
-    if s.account.providers.is_empty() && s.account.backups.is_empty() && s.account.instances.is_empty() {
+    if s.account.other_profiles.is_empty() && s.account.providers.is_empty()
+        && s.account.backups.is_empty() && s.account.instances.is_empty() {
         return client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
             icon: .Sandbox, title: "No Sandbox Providers", text: "Add a provider to run chats in a sandbox."
             button: .Some(sandbox_button("Add Provider…", .New))
         }) }
     }
     let groups: Vec<client.settings.rows.Section<Msg>> = []
+    let failures = section("Chat Backups", [])
+    for m in s.account.instances {
+        if m.backup_check is .Failed(why) {
+            failures.rows.push(sandbox_row("retry-${m.id}", m.workspace, [
+                sandbox_button("Check Again", .Archive(m.id.clone()))
+            ]).about(why).with_icon(.Warning))
+        }
+    }
+    if !failures.rows.is_empty() { groups.push(move failures) }
     for p in s.account.providers {
         let group = section(p.name, [])
+        group.symbol = client.icons.Icon.Sandbox.symbol()
         for f in p.profiles {
             group.rows.push(client.settings.rows.Row.open("profile-${f.id}", f.name, .Quiet,
                 Msg.Go(client.settings.places.Link { place: .SandboxProfile(f.id.clone()) }))
@@ -153,7 +172,15 @@ pub fn Sandboxes.overview(s: Sandboxes) -> client.settings.rows.Page<Msg> {
         ]
         groups.push(move group)
     }
-    if groups.is_empty() {
+    if !s.account.other_profiles.is_empty() {
+        let other = section("Other Profiles", [])
+        for f in s.account.other_profiles {
+            other.rows.push(client.settings.rows.Row.open("profile-${f.id}", f.name, .Quiet,
+                Msg.Go(client.settings.places.Link { place: .SandboxProfile(f.id.clone()) })))
+        }
+        groups.push(move other)
+    }
+    if s.account.providers.is_empty() {
         let add = section("", [])
         add.rows.push(client.settings.rows.Row.value("none", "No providers yet", ""))
         add.buttons.push(sandbox_button("Integrations…", .Integrations))

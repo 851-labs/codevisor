@@ -14,7 +14,7 @@ enum Change {
     Failed(client.sandboxes.Operation, str)
 }
 enum Screen {
-    Overview, Manage(str), Backups, Vendor, Hosts, Create(str, client.sandboxes.Profile)
+    Overview, Manage(str), Backups, Vendor, Hosts, Login, Create(str, client.sandboxes.Profile)
     Provider(client.sandboxes.Provider), Profile(str, client.sandboxes.Profile)
     Environment(client.sandboxes.Environment), Plugin(client.sandboxes.Environment, client.sandboxes.Integration)
     Confirm(Removal), Details(str), Restore(str)
@@ -28,7 +28,7 @@ enum Screen {
 }
 @derive(Eq) pub enum SandboxAction {
     CopyImage, Consent, New, Hosts, Manage(str), Vendor(client.sandboxes.Host), Provider(str)
-    AddProfile(str), Profile(str, str)
+    AddProfile(str), Profile(str, str), Attach(str, str)
     Field(SandboxField), Input(SandboxField, str), Enable, Git, Integrations, NewPlugin, Secret
     EditField(str, SandboxField), Commit(str, SandboxField, str), RemoveProfile(str, str)
     Ask(Removal), Cancel, Confirm, Save, Again
@@ -72,12 +72,17 @@ pub fn Sandboxes.learn(mut s: Sandboxes, move update: SandboxUpdate) {
                     s.change = .Ready
                 }
                 .Checked(backup) => if op is .ArchiveCheck(box) {
+                    for m in mut s.account.instances { if m.id == box { m.backup_check = .Unchecked } }
                     s.screen = .Confirm(.Archive(box.clone(), move backup))
                     s.change = .Ready
                 }
                 .PowerChanged(_, _) => {}
                 .Failed(reason) => {
                     s.account = before.clone()
+                    if op is .ArchiveCheck(box) {
+                        for m in mut s.account.instances { if m.id == box { m.backup_check = .Failed(reason.clone()) } }
+                        s.screen = .Overview
+                    }
                     s.change = .Failed(op.clone(), move reason)
                 }
             }
@@ -110,11 +115,24 @@ pub fn Sandboxes.on(mut s: Sandboxes, move action: SandboxAction) {
         .New => s.screen = .Vendor
         .Hosts => s.screen = .Hosts
         .Manage(id) => s.screen = .Manage(move id)
+        .Vendor(.Cloud) => s.screen = .Login
         .Vendor(host) => s.screen = .Provider(client.sandboxes.Provider {
             id: "provider-${s.serial}", name: "Orchard", host
         })
         .Provider(id) => if s.account.providers.find({ p => p.id == id }) is .Some(p) {
             s.screen = .Provider(p.clone())
+        }
+        .Attach(profile, provider) => {
+            let next = s.account.clone()
+            let .Some(i) = next.providers.find_index({ p => p.id == provider }) else { return }
+            let .Some(f) = next.other_profiles.find({ f => f.id == profile }) else { return }
+            if next.providers[i].host is .Mac(_) && f.size is .Gpu {
+                s.change = .Invalid("Choose a provider with a GPU for this profile.")
+                return
+            }
+            next.providers[i].profiles.push(f.clone())
+            next.other_profiles.retain { one => one.id != profile }
+            s.queue(.Save(move next))
         }
         .AddProfile(id) => s.screen = .Create(id.clone(), client.sandboxes.Profile {
             id: "$id-${s.serial}-linux", name: "Sandbox", size: .Small, image: "Linux 24"
@@ -229,6 +247,9 @@ fn Sandboxes.input(mut s: Sandboxes, field: SandboxField, move text: str) {
 fn Sandboxes.save(mut s: Sandboxes) {
     let next = s.account.clone()
     match s.screen {
+        .Login => next.providers.push(client.sandboxes.Provider {
+            id: "provider-${s.serial}", name: "Orchard", host: .Cloud
+        })
         .Provider(provider) => {
             if std.text.trim(provider.name).is_empty() { s.change = .Invalid("Enter a provider name."); return }
             if provider.host is .Cloud && std.text.trim(provider.location).is_empty() {
@@ -327,9 +348,10 @@ pub fn Sandboxes.published(mut s: Sandboxes) {
 }
 
 
-@derive(Copy, Eq) pub enum SandboxDialog { Choose, Create }
+@derive(Copy, Eq) pub enum SandboxDialog { Choose, Login, Create }
 pub fn Sandboxes.dialog(s: Sandboxes) -> Option<SandboxDialog> {
     if s.screen is .Vendor { return .Some(.Choose) }
+    if s.screen is .Login { return .Some(.Login) }
     if s.screen is .Create(_, _) { return .Some(.Create) }
     .None
 }
