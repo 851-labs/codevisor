@@ -139,3 +139,32 @@ test "the pending question appears once with its introduction through an unrelat
         assert d.shows("By country name") && !d.shows("Waiting for an answer")
     }
 }
+
+test "Return during submission cannot send the draft under the picker" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.click("Message")
+        d.type_text("Do not send")
+        let q = client.chats.Question { id: "why", title: "Why?", options: [] }
+        let request = client.chats.Questionnaire { id: "review", questions: [q] }
+        say(mut d, .Request(.Some(.Question(request))))
+        d.draw_frames(2)
+        d.click("Your answer")
+        d.type_text("Keep the detail")
+        d.key(.Enter)
+        d.draw_frames(2)
+        assert d.page.state.questions.busy()
+        d.key(.Enter)
+        d.key(.Escape)
+        assert d.page.state.composer.text() == "Do not send" && d.page.state.asks.is_empty()
+        let id = core.RequestId.new(28)
+        d.send_msg(.Questions(.Sent(id)))
+        let failure = client.answers.Event { id, result: .Err(.Refused { status: 409, message: "Review this" }) }
+        d.send_msg(.Questions(.Finished(failure)))
+        d.draw_frames(3)
+        assert d.shows("Review this")
+        d.click("Submit answers")
+        assert d.page.state.questions.busy()
+        assert d.page.state.composer.text() == "Do not send"
+    }
+}

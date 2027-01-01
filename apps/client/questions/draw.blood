@@ -2,8 +2,9 @@ namespace client.questions
 
 priv const ROW: f32 = 34.0
 priv const PLAN_HEIGHT: f32 = 96.0
-priv const VISIBLE: u64 = 5
+const VISIBLE: u64 = 5
 pub fn State.height(s: State, has_proposal: bool = false) -> f32 {
+    if s.busy() { return 36.0 }
     let form = match s.state {
         .Editing(f) | .Failed(f, _) => f
         .Idle | .Sending(_, _) | .Waiting(_, _) | .Answered(_) | .Continue(_) | .PlanCleared(_) => return 0.0
@@ -12,17 +13,26 @@ pub fn State.height(s: State, has_proposal: bool = false) -> f32 {
     let input = page.other() || page.spec.kind is .Approval
     let plan = if !has_proposal && form.purpose is .Plan(doc) && !doc.is_empty() { PLAN_HEIGHT + 4.0 } else { 0.0 }
     if form.purpose is .Plan(_) {
-        let detail = if s.state is .Failed(_, _) { 20.0 } else { 0.0 }
+        let detail = if s.state is .Failed(_, _) { 38.0 } else { 0.0 }
         return plan + 150.0 + detail + if page.picked.contains(1) { 34.0 } else { 0.0 }
     }
     let message = if s.in_turn() && !form.request.message.is_empty() { 24.0 } else { 0.0 }
     let row = if s.in_turn() { 30.0 } else { ROW }
-    message + plan + 100.0 + row * std.num.min(VISIBLE, page.count()).to_f32() + if input { 34.0 } else { 0.0 }
+    let detail = if s.state is .Failed(_, _) { 38.0 } else { 0.0 }
+    let rows = row * page.lines(form.request.message).to_f32()
+    message + plan + 100.0 + detail + rows + if input { 34.0 } else { 0.0 }
 }
 
 pub fn State.draw(
     s: State, w: f32, p: kit.Palette, permits_keys: bool, mut v: ui.View<Msg>, has_proposal: bool = false
 ) {
+    if s.busy() {
+        v.row("sending", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            kit.spinner(mut v, "progress", "Sending", 14.0, p)
+            v.text("status", "Sending…", v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Body) }))
+        }
+        return
+    }
     let f = match s.state {
         .Editing(f) | .Failed(f, _) => f
         .Idle | .Sending(_, _) | .Waiting(_, _) | .Answered(_) | .Continue(_) | .PlanCleared(_) => return
@@ -59,10 +69,19 @@ priv fn State.contents(
         let field = kit.field_id(v.scope_id().child("answer"))
         let secure = kit.field_id(v.scope_id().child("secret").child("answer"))
         let focused = v.focus_within(field) || v.focus_within(secure)
+        if s.state is .Failed(_, reason) {
+            let error = v.style(ui.Style { color: .Some(p.red), font: p.font(.Body) })
+            let box = ui.Box { w: .Fill, h: .Fixed(34.0) }
+            kit.scroll.area(mut v, "failure", p, box, kit.scroll.ScrollAreaStyle {}) { mut v =>
+                v.text_box("reason", reason, .Fill, .Hug, error)
+                v.describe_help(reason, reason)
+            }
+        }
         let list = v.scope_id().child("options")
         let size = ui.Box { w: .Fill, h: .Fill }
         kit.scroll.area(mut v, "options", p, size, kit.scroll.ScrollAreaStyle { gap: 4.0 }) { mut v =>
-            if inline && !f.request.message.is_empty() {
+            let context = inline && !f.request.message.is_empty()
+            if context {
                 let text = f.request.message
                 let style = v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Callout) })
                 v.text_box("context", text, .Fill, .Hug, style)
@@ -71,11 +90,10 @@ priv fn State.contents(
             let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
             let count = if f.purpose is .Plan(_) { "Plan" }
                 else if f.pages.len() > 1 { "Question ${i + 1} of ${f.pages.len()}" } else { "Question" }
-            let title = if s.state is .Failed(_, why) { why.clone() } else { count.clone() }
-            if !plan || s.state is .Failed(_, _) {
+            if !plan {
                 let header = v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Body) })
-                v.text_box("header", title, .Fill, .Hug, header)
-                v.describe_help(title, title)
+                v.text_box("header", count, .Fill, .Hug, header)
+                v.describe_help(count, count)
             }
             if !has_proposal && f.purpose is .Plan(doc) && !doc.is_empty() {
                 let style = v.style(ui.Style { color: .Some(p.label), font: p.font(.Body) })
@@ -90,6 +108,8 @@ priv fn State.contents(
             }
             for row in 0..page.count() { page.draw_row(row, p, mut v, plan) }
         }
+        // Let the kit scroll this area before the transcript behind it sees the wheel.
+        v.on_input_masked(ui.InputMask.of(.Wheel), { move _ => .Pass })
         let wants_field = s.state is .Editing(_) && page.focus is .Requested
         let feedback = if plan { page.picked.contains(1) } else { page.spec.kind is .Approval }
         if page.other() || feedback {
@@ -139,7 +159,7 @@ priv fn State.contents(
             v.key_first(.Right, ui.Mods {}, .Next)
             v.key_first(.Space, ui.Mods {}, .Choose(page.highlight))
             for n in 0..std.num.min<u64>(9, page.count()) {
-                v.key_first(.Char('1' + n.to_u32()), ui.Mods {}, .Choose(n))
+                v.key_first(.Char('1' + n.to_u32()), ui.Mods {}, .Pick(list, n))
             }
             v.key_first(.Enter, ui.Mods {}, .Enter)
         }

@@ -1,4 +1,4 @@
-/// The reply is taken off the screen immediately. A failure brings back exactly the form that was sent.
+/// Keep the submitted form until its request settles so a refusal can restore every answer.
 namespace client.questions
 
 pub struct State {
@@ -21,7 +21,8 @@ enum Stage {
 
 pub enum Msg {
     Advance(str, u64, u64), Choose(u64), Previous, Next, Up, Down, Enter, Submit, Dismiss
-    Move(ui.Id, u64), Type(str), Secure(kit.SecretMsg), Field(ui.Id)
+    Move(ui.Id, u64), Pick(ui.Id, u64)
+    Type(str), Secure(kit.SecretMsg), Field(ui.Id)
     Sent(core.RequestId), Finished(client.answers.Event)
 }
 pub fn State.observe(mut s: State, request: Option<client.chats.Request>, plan: Placement = .Above) {
@@ -70,6 +71,7 @@ pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.wo
 pub fn State.accepts(s: State, event: client.answers.Event) -> bool {
     s.state is .Waiting(_, id) && event.id == id
 }
+pub fn State.busy(s: State) -> bool { s.state is .Sending(_, _) | .Waiting(_, _) | .Continue(_) }
 pub fn State.showing(s: State) -> bool { s.state is .Editing(_) | .Failed(_, _) }
 
 pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
@@ -90,6 +92,10 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         return
     }
     if !s.showing() { return }
+    if m is .Pick(list, row) {
+        c.scroll(kit.scroll.content_id(list).child("choice $row"), .Reveal, false)
+        m = .Choose(row)
+    }
     if m is .Field(id) {
         if s.state is .Editing(form) {
             let next = form.clone()
@@ -105,6 +111,8 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             && form.pages[page].highlight == row && form.pages[page].picked.contains(row) { m = .Next }
         else { return }
     }
+    let failure: Option<str> = if s.state is .Failed(_, reason) { .Some(reason.clone()) } else { .None }
+    let editing = m is .Type(_) | .Choose(_) | .Secure(.Insert(_) | .Erase(_, _))
     let f = match move std.mem.replace(mut s.state, .Idle) {
         .Editing(f) | .Failed(f, _) => move f
         .Idle | .Sending(_, _) | .Waiting(_, _) | .Answered(_) | .Continue(_) | .PlanCleared(_) => return
@@ -126,7 +134,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Next => if !last { f.page += 1 }
         .Move(list, row) => if row < count {
             f.pages[i].highlight = row
-            if row == 0 { c.scroll(list.child("view"), .Start, false) }
+            if row == 0 { c.scroll(kit.scroll.content_id(list), .Start, false) }
             else { c.scroll(kit.scroll.content_id(list).child("choice $row"), .Reveal, false) }
         }
         .Up => f.pages[i].highlight = f.pages[i].highlight.saturating_sub(1)
@@ -148,7 +156,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
                 c.after(std.time.millis(250), .Advance(f.request.id.clone(), i, row))
             }
         }
-        .Field(_) => return
+        .Field(_) | .Pick(_, _) => return
         .Enter | .Submit => {
             let row = f.pages[i].highlight
             // The button and text field confirm the checked answer. Only list navigation accepts the highlight.
@@ -171,5 +179,6 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         s.revision += 1
         if f.pages[f.page].other() { f.pages[f.page].focus = .Requested }
     }
-    s.state = .Editing(move f)
+    if !editing && failure is .Some(why) { s.state = .Failed(move f, why.clone()) }
+    else { s.state = .Editing(move f) }
 }
