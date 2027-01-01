@@ -1,0 +1,11 @@
+/// Adapter: upload a prompt attachment on a worker.
+Package {
+    name: "client.uploads.live"
+    caps: [.Clock, .Fs, .Net, .Random, .Scheduler]
+    deps: [
+        Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }, Dep { name: "worker", caps: [.Clock] }
+        Dep { name: "client.uploads" }, Dep { name: "client.chats" }
+        Dep { name: "api" }, Dep { name: "client.workspaces" }, Dep { name: "core" }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
+    ]
+}

@@ -1,0 +1,6 @@
+/// Words: upload a local file to the machine that will receive a prompt.
+Package {
+    name: "client.uploads"
+    caps: []
+    deps: [Dep { name: "client.chats" }, Dep { name: "core" }, Dep { name: "client.workspaces" }]
+}
