@@ -38,6 +38,7 @@ export interface ChatBindings {
   readonly remove: (chatId: string) => void
   readonly set: (chatId: string, binding: ChatBinding) => void
   readonly all: () => ReadonlyArray<readonly [string, ChatBinding]>
+  readonly chatOf: (sessionId: string) => ChatBinding | undefined
   readonly cwdOf: (sessionId: string) => string | undefined
   readonly handled: (commandKey: string) => boolean
   readonly markHandled: (commandKey: string) => void
@@ -76,6 +77,16 @@ export const openChatBindings = (dataDir: string): ChatBindings => {
     renameSync(temporary, path)
   }
 
+  const chatOf = (sessionId: string): ChatBinding | undefined => {
+    const key = sessionId.toLowerCase()
+    for (const [chatId, binding] of chats) {
+      if (chatId.toLowerCase() === key || binding.agentSessionId?.toLowerCase() === key) {
+        return binding
+      }
+    }
+    return undefined
+  }
+
   return {
     sealedKey: (chatId) => keys.get(chatId),
     rememberKey: (chatId, sealed) => {
@@ -91,15 +102,8 @@ export const openChatBindings = (dataDir: string): ChatBindings => {
       save()
     },
     all: () => [...chats],
-    cwdOf: (sessionId) => {
-      const key = sessionId.toLowerCase()
-      for (const [chatId, binding] of chats) {
-        if (chatId.toLowerCase() === key || binding.agentSessionId?.toLowerCase() === key) {
-          return binding.cwd
-        }
-      }
-      return undefined
-    },
+    chatOf,
+    cwdOf: (sessionId) => chatOf(sessionId)?.cwd,
     handled: (commandKey) => handled.has(commandKey),
     markHandled: (commandKey) => {
       handled.add(commandKey)

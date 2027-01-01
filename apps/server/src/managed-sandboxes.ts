@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 
-import { decode, Sandbox, SandboxesResponse, type Project } from "@codevisor/api"
+import { decode, inStartersMode, Sandbox, SandboxesResponse, type Project } from "@codevisor/api"
 import { makeFleet } from "@codevisor/mcp/gateway-core"
 import type { ManagedMachine } from "@codevisor/runner/standalone"
 
@@ -18,7 +18,7 @@ import { HttpFailure } from "./server-context.js"
 import { field, isRecord, stringField } from "./unknown-values.js"
 
 type RequestCloud = CloudSandboxClient["request"]
-type SandboxHost = Pick<ManagedMachine, "machine" | "fleet" | "project">
+type SandboxHost = Pick<ManagedMachine, "machine" | "fleet" | "project" | "starterOf">
 
 const retryPath = /^\/api\/sandboxes\/[^/]+\/retry$/
 
@@ -101,7 +101,7 @@ const restoreArchived = async (request: RequestCloud, workspaceId: string, sandb
 const sandboxAgents = (
   request: RequestCloud,
   events: SandboxEvents,
-  { machine, fleet }: SandboxHost
+  { machine, fleet, starterOf }: SandboxHost
 ) => {
   const targets = makeFleet({
     cloud: fleet,
@@ -118,7 +118,8 @@ const sandboxAgents = (
         const target = targets.byId(machineId)
         if (!target) throw new HttpFailure(503, "The new sandbox is unavailable")
 
-        const started = await targets.invoke(target, tool, args, {
+        const starter = sessionId === undefined ? undefined : starterOf?.(sessionId)
+        const started = await targets.invoke(target, tool, inStartersMode(tool, args, starter), {
           machineId: machine.id,
           machineName: machine.name,
           ...(sessionId === undefined ? {} : { sessionId })

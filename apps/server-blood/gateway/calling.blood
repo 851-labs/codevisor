@@ -63,7 +63,8 @@ priv fn Run.call_elsewhere(run: Run, machine: server.values.Value, call: server.
         fail coded_problem("${machine.said("name")} is unreachable: this server has no machine link", UNAVAILABLE, .Some(details))
     }
     if call.path.starts_with(BROWSER) { run.note_remote_browser(machine.said("id")) }
-    server.fleet.call_machine(run.app, machine.said("id"), call.path, run.with_caller_defaults(call.path, call.args), run.origin(), { => run.is_stopped() }) catch { trouble => {
+    let args = run.with_caller_defaults(call.path, call.args)?
+    server.fleet.call_machine(run.app, machine.said("id"), call.path, args, run.origin(), { => run.is_stopped() }) catch { trouble => {
         let refused = server.fleet.refusal_of(trouble)
         fail server.sandbox.ToolProblem { message: refused.message, code: refused.code, details: refused.details }
     } }

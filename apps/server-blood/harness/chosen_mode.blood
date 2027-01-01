@@ -48,9 +48,18 @@ pub fn mode_for_started(choices: server.values.Value, modes: server.values.Value
     if !is_named_mode(chosen) { return .Some(chosen) }
     let is_planning = is_plan_in(modes, chosen)
     if is_same_harness && !is_planning { return .Some(chosen) }
-    let access = if mode_named(modes, chosen) is .Some(mode) { mode.said("canonicalId") } else { "" }
+    let access = if mode_named(modes, chosen) is .Some(mode) { mode.said("canonicalId") } else { known_access(chosen) }
     if access == "fullAccess" && !is_planning { return .None }
     .Some(if access == "autoEdit" && !is_planning { EDITING.clone() } else { ASKING.clone() })
+}
+
+/// An order to start an agent, with the limit of the one that starts it in place of any that the order brought along.
+pub fn limited_start(order: server.values.Value, harness: str, mode: Option<str>) -> server.values.Value {
+    let given = order.record("callerDefaults")
+    if mode is .None && !given.has("configSelections") { return order.clone() }
+    let defaults = given.clone().without("configSelections").with_text("harness", harness)
+    if mode is .Some(limit) { defaults = move defaults.with("configSelections", server.values.object().with_text(CHOSEN_MODE, limit)) }
+    order.clone().with("callerDefaults", defaults)
 }
 
 pub fn offered_mode(modes: server.values.Value, chosen: str) -> Option<str> {
@@ -67,6 +76,15 @@ pub fn mode_name(modes: server.values.Value, chosen: str) -> str {
     if chosen == ASKING { return "Ask first" }
     if chosen == EDITING { return "Accept edits" }
     chosen.clone()
+}
+
+/// For a chat whose modes nobody has read here: those of Codex and Claude Code.
+priv fn known_access(mode: str) -> str {
+    match mode {
+        "agent-full-access" | "bypassPermissions" => "fullAccess",
+        "acceptEdits" => "autoEdit",
+        _ => "",
+    }
 }
 
 priv fn mode_named(modes: server.values.Value, id: str) -> Option<server.values.Value> {

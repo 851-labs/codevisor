@@ -37,6 +37,17 @@ fn start_order(args: server.values.Value) -> server.values.Value fails { server.
     order
 }
 
+/// The mode of an agent on another machine that starts this one goes before the mode of the chat it is put under.
+fn with_starters_limit(order: server.values.Value, args: server.values.Value) -> server.values.Value {
+    let defaults = args.record("callerDefaults")
+    let .Some(mode) = server.harness.chosen_mode(defaults.record("configSelections")) else { return order.clone() }
+    if order.has("harness") { return order.clone().with_text("mode", mode) }
+    let harness = defaults.said("harness")
+    if CHILD_HARNESSES.to_vec().contains(harness) { return order.clone().with_text("harness", harness).with_text("mode", mode) }
+    let picks = server.values.object().with_text(server.harness.CHOSEN_MODE, mode)
+    order.clone().with_some_text("mode", server.harness.mode_for_started(picks, server.values.object(), false))
+}
+
 fn ask_child(run: server.gateway.Run, action: str, details: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } { for_tool(try child_call(run.app, run.door.chat, details.clone().with_text("action", action)))? }
 
 fn child_call(app: server.app.App, parent: str, order: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } { act_on_session(app, parent, "agents", order)? }

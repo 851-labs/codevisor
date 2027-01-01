@@ -3,23 +3,39 @@ namespace server.gateway
 priv const REMOTE_START: str = "codevisor.agents.start"
 priv const DEFAULTS: str = "callerDefaults"
 
-fn Run.with_caller_defaults(run: Run, path: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
-    if path != REMOTE_START || !args.is_object() || args.has(DEFAULTS) { return args.clone() }
-    let .Ok(defaults) = try run.caller_defaults(args) else { return args.clone() }
+priv const UNREADABLE: str = "This chat's permission mode couldn't be read, so no agent was started on the other machine"
+
+fn Run.with_caller_defaults(run: Run, path: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    if path != REMOTE_START || !args.is_object() { return args.clone() }
+    if server.managed.is_managed(run.app) { return run.limited_from_sandbox(args) }
+    if run.door.client is .Some(_) { return run.with_project(args) }
+    let .Ok(defaults) = try run.caller_defaults(args) else { fail problem(UNREADABLE) }
+    args.clone().with(DEFAULTS, defaults.clone())
+}
+
+priv fn Run.limited_from_sandbox(run: Run, args: server.values.Value) -> server.values.Value {
+    let .Some(starter) = server.managed.starter_of(run.app, run.door.chat) else { return args.clone() }
+    let harness = starter.said("harnessId")
+    let is_same = (args.owned("harness") ?? harness.clone()) == harness
+    server.harness.limited_start(args, harness, server.harness.mode_for_started(starter.record("configSelections"), server.values.object(), is_same))
+}
+
+priv fn Run.with_project(run: Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    if args.has(DEFAULTS) { return args.clone() }
+    let .Ok(defaults) = try run.project_defaults(args) else { return args.clone() }
     args.clone().with_some(DEFAULTS, defaults.clone())
 }
 
-priv fn Run.caller_defaults(run: Run, args: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
-    if run.door.client is .Some(_) { return run.project_defaults(args)? }
+priv fn Run.caller_defaults(run: Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
     let chat = server.sessions.summary_of(run.app, run.door.chat)?
     let runtime = run.app.with_store({ mut store => server.workspaces.runtime_state(mut store.db, chat.said("id"))? })?
     let mode = server.sessions.mode_for_agent_of(run.app, chat, args.owned("harness") ?? chat.said("harnessId"))?
     let choices = server.harness.without_mode_choices(chat.record("configSelections")).with_some_text(server.harness.CHOSEN_MODE, mode)
     let picks = server.sessions.with_running_thought_level(choices, runtime)
-    .Some(server.values.object()
+    server.values.object()
         .with_copy_as("harness", chat, "harnessId")
         .with_some("configSelections", if picks.names().len > 0 { .Some(picks) } else { .None })
-        .with_some("project", project_source(run.app, args.owned("project") ?? chat.said("projectId"))?))
+        .with_some("project", project_source(run.app, args.owned("project") ?? chat.said("projectId"))?)
 }
 
 priv fn Run.project_defaults(run: Run, args: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {

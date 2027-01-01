@@ -15,9 +15,7 @@ priv fn in_starters_mode(app: server.app.App, tool: str, args: server.values.Val
     let .Some(id) = chat else { return args.clone() }
     let .Ok(starter) = try server.sessions.summary_of(app, id) else { return args.clone() }
     let .Ok(mode) = try server.sessions.mode_for_agent_of(app, starter, args.said("harness")) else { return args.clone() }
-    let .Some(chosen) = mode else { return args.clone() }
-    let picks = server.values.object().with_text(server.harness.CHOSEN_MODE, chosen)
-    args.clone().with("callerDefaults", server.values.object().with_copy_as("harness", starter, "harnessId").with("configSelections", picks))
+    server.harness.limited_start(args, starter.said("harnessId"), mode)
 }
 
 fn ask_sandbox(app: server.app.App, machine: str, tool: str, args: server.values.Value, is_repeatable: bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {

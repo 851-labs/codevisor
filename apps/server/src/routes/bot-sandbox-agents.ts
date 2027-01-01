@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 
 import {
+  AGENT_START,
   isCloudHostedSandboxProvider,
   SandboxAgentStart,
   type Bot,
@@ -11,7 +12,7 @@ import {
 import { Option, Schema } from "effect"
 
 import { PeerAnswerError } from "../infra/machine-link.js"
-import { AGENT_START, inStartersMode } from "../infra/sandbox-agent-mode.js"
+import { inModeOfChat } from "../infra/sandbox-agent-mode.js"
 import { FLEET_SANDBOX_AGENT, startArguments } from "../infra/sandbox-agent-start.js"
 import { cloudSandboxFor, wakeLocalSandbox } from "../infra/sandbox-peers.js"
 import { failureMessage, HttpFailure, run } from "../server-context.js"
@@ -203,7 +204,7 @@ const launchOnChild = async (route: RouteContext, call: FleetCall, request: type
     route,
     machineId,
     AGENT_START,
-    await inStartersMode(route.services.db, AGENT_START, order, sessionId),
+    await inModeOfChat(route.services.db, AGENT_START, order, sessionId),
     sessionId
   )
 }

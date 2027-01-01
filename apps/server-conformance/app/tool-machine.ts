@@ -64,9 +64,9 @@ export const startMachine = async ({
   const get = async (path: string) => (await jsonRequest(server, path)).body
   await post("/v1/projects", { folderPath: folder, id: project, name: "Tools" })
 
-  const newChat = async (title: string) =>
+  const newChat = async (title: string, picks: object = {}) =>
     decode(SessionSummary)(
-      (await post("/v1/sessions", { projectId: project, harnessId: "codex", title })).body
+      (await post("/v1/sessions", { projectId: project, harnessId: "codex", title, ...picks })).body
     )
   const ask = (chat: string, text: string) => post(`/v1/sessions/${chat}/prompt`, { text })
   const toolsOf = async (chat: string) => {

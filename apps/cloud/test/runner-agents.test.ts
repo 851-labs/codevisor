@@ -12,10 +12,10 @@ import { agent, setupRunnerAgents, start } from "./runner-agent-test-support.js"
 it("starts a child with no more rights than the mode its parent works in", async () => {
   const { parent, machine, signIn } = await setupRunnerAgents()
   await signIn()
-  const childIn = async (modeId: string, harness: string) => {
+  const childIn = async (modeId: string, harness: string, order = {}) => {
     const chosen = { seq: 1, kind: "session.updated", payload: { modeId } }
     await uploadEvents(machine, parent.id, `${modeId}-${harness}`, [chosen])
-    const { agentId } = agent.parse(await parent.call("agents", { ...start, harness }))
+    const { agentId } = agent.parse(await parent.call("agents", { ...start, harness, ...order }))
     const child = sessionClient(machine, agentId.toUpperCase())
     const session = { ...parent.session, id: child.id, harnessId: harness }
     return child.call("open", { session, project: parent.project })
@@ -23,6 +23,10 @@ it("starts a child with no more rights than the mode its parent works in", async
 
   expect(await childIn("read-only", "claude-code")).toMatchObject({
     session: { configSelections: { mode: "access:ask" } }
+  })
+  const elsewhere = { mode: "plan" }
+  expect(await childIn("agent", "claude-code", elsewhere)).toMatchObject({
+    session: { configSelections: { mode: "plan" } }
   })
   const unlimited = await childIn("agent-full-access", "claude-code")
   expect(unlimited).not.toHaveProperty("session.configSelections")

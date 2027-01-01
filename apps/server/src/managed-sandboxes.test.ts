@@ -244,7 +244,9 @@ describe("sandbox operations from a managed server", () => {
         machines: () => [presence("new-device", { serverId: "new-server" })],
         request: invoke
       }
-      const sandboxes = managedSandboxes(request, { machine, fleet })
+      const limited = { harnessId: "codex", configSelections: { mode: "read-only" } }
+      const starterOf = (chatId: string) => (chatId === caller.id ? limited : undefined)
+      const sandboxes = managedSandboxes(request, { machine, fleet, starterOf })
       const server = await startWithApp({ ...services, sandboxes }, undefined, machine)
       const input = { ...agent, sandbox: FAKE_PROFILE.name, callerAgentId: caller.id }
 
@@ -267,7 +269,12 @@ describe("sandbox operations from a managed server", () => {
       expect(destination).toBe("new-device")
       expect(JSON.parse(message)).toMatchObject({
         path: "codevisor.agents.start",
-        args: { ...agent, project: "clone", checkout: "project" },
+        args: {
+          ...agent,
+          project: "clone",
+          checkout: "project",
+          callerDefaults: { harness: "codex", configSelections: { mode: "read-only" } }
+        },
         origin: { machineId: machine.id, sessionId: caller.id }
       })
     }

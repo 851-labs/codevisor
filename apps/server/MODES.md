@@ -56,6 +56,11 @@ Without a mode before Plan, a chat goes to full access after an approved plan, a
   that plans, and on another harness, it is `access:ask` or `access:autoEdit`: at its first start the
   harness's own mode for it is chosen and stored. Asking first means read-only where a harness has it,
   because what one harness does only after asking, another one may do in the project's folder without.
+- The limit goes along with the order to start an agent, as `callerDefaults.configSelections.mode`. The machine of the
+  starter writes it there, so an agent can't give itself more. A cloud sandbox puts it beside the order that it sends to
+  the cloud, where it goes before the mode of the chat that the agent is put under.
+- Where the limit would get lost, nobody is started: when the starter's mode can't be read, and when an agent is to go
+  into a sandbox of another machine, whose order has no place for it.
 - **Bots** have no Plan mode, so a stored Plan is left out for them.
 
 Cursor, OpenCode, Grok Build and other ACP harnesses follow the same rules with the modes they offer.

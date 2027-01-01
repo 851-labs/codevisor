@@ -7,7 +7,8 @@ import {
   FLEET_EXEC_TASK_PATH,
   type Project,
   type HubInboxItem,
-  type InboxOAuthResult
+  type InboxOAuthResult,
+  type AgentStarter
 } from "@codevisor/api"
 import { execTaskFinishedMessage, fromMachine } from "@codevisor/chat-core/session-event-messages"
 import {
@@ -40,6 +41,7 @@ import { agentGateway } from "./agent-gateway.js"
 import { syncProjectBranch } from "./branch-sync.js"
 import { openChatBindings } from "./chat-bindings.js"
 import { makeChatCommands } from "./chat-commands.js"
+import { starterIn } from "./chat-control-state.js"
 import { chatInbox, runnerKeys } from "./chat-inbox.js"
 import { chatNotifier, type NotifyChat } from "./chat-notices.js"
 import { chatRecoveryClient } from "./chat-recovery.js"
@@ -76,6 +78,7 @@ export interface ManagedMachine {
   readonly sessions: MachineSessionRoutes
   readonly notifyChat?: NotifyChat | undefined
   readonly cwd: (id: string) => string | undefined
+  readonly starterOf?: (chatId: string) => AgentStarter | undefined
   readonly secretKey: string
   readonly ack: (ids: readonly string[], results: readonly InboxOAuthResult[]) => void
   readonly refresh: () => Promise<void>
@@ -227,6 +230,7 @@ export const startStandaloneRunner = async (
       feed,
       cloud: fleetCloud,
       plugins,
+      starterOf: starterIn(bindings),
       onEvent,
       request: (...args) => sessions.agentRequest(...args),
       root: project.folderPath,
@@ -302,6 +306,7 @@ export const startStandaloneRunner = async (
         log
       }),
     cwd: (id) => bindings.cwdOf(id),
+    starterOf: starterIn(bindings),
     secretKey: config.secretKey,
     ack: (ids, results) => connection?.ackInboxItems(ids, results),
     refresh: async () => {

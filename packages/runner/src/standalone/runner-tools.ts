@@ -1,4 +1,10 @@
-import { executionJobNotFound, executionJobWaitMs, type MachineCallOrigin } from "@codevisor/api"
+import {
+  executionJobNotFound,
+  executionJobWaitMs,
+  inStartersMode,
+  type AgentStarter,
+  type MachineCallOrigin
+} from "@codevisor/api"
 import {
   budgetedCodevisorWait,
   makeCodeExecutor,
@@ -48,6 +54,7 @@ export interface ToolHost {
   readonly machine: { readonly id: string; readonly name: string }
   readonly cloud: FleetCloud
   readonly feed?: FeedGate | undefined
+  readonly starterOf?: ((chatId: string) => AgentStarter | undefined) | undefined
   readonly local?: (
     path: string,
     args: Record<string, unknown>,
@@ -191,7 +198,8 @@ const dispatch = async (caller: Caller, { path, args, target }: CodeToolCall) =>
   if (target?.machine) {
     const peer = fleet.byId(target.machine)
     if (!peer) throw new Error("Unknown machine: " + target.machine)
-    return fleet.invoke(peer, path, args, origin, signal)
+    const order = inStartersMode(path, args, host.starterOf?.(origin.sessionId))
+    return fleet.invoke(peer, path, order, origin, signal)
   }
   const input = z.record(z.string(), z.unknown()).parse(args ?? {})
   const tool = path.replace(/^codevisor\./, "")

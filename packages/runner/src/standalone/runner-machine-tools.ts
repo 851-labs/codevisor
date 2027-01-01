@@ -19,7 +19,7 @@ import type { CheckoutService } from "@codevisor/worktrees"
 import { z } from "zod"
 
 import type { ChatBindings } from "./chat-bindings.js"
-import { childStart, waitForAgents } from "./runner-children.js"
+import { orderedStart, waitForAgents } from "./runner-children.js"
 import { agentBranchDiff, readAgentItem, searchAgentTranscript } from "./runner-debug.js"
 import { invokeAgent } from "./runner-gateway.js"
 import { isRunnerPluginPath } from "./runner-plugins.js"
@@ -149,7 +149,7 @@ export const runnerMachineTools = ({
     if (path === DESCRIBE_SKILL_PATH)
       return describeSkill(await skillsFor(await offersFeed()), args)
     if (path === "codevisor.agents.start" && args.sandbox === undefined) {
-      return request(await mainId(), "agents", "", { ...childStart.parse(args), action: "start" })
+      return request(await mainId(), "agents", "", { ...orderedStart(args), action: "start" })
     }
     if (path === "codevisor.agents.wait")
       return waitForAgents((id) => request(id, "agent", ""), args, signal)
