@@ -30,6 +30,8 @@ Related Swift tests include [QuestionDraft](../../../packages/swift/CodevisorCor
 
 The plan card replaces an empty message field. If the person is typing, editing a queued message or composing marked text, the card stays above that editor until the decision. Keeping the same editor mounted protects the selection and undo history. Request Changes opens the feedback field and keeps Plan mode. Implement Plan switches to Agent. When the proposal is already in the transcript the card shows only the decision.
 
+While editing a goal, the draft saves the objective and its caret alongside the earlier message and both ends of its selection. After reopening, Escape restores that selection in its original direction. Submitting the objective returns the saved draft to the message, even if the person closes the app without typing another character.
+
 ## Left
 
 - [ ] (M) Keep my choices, free text and focus with the right question when I leave the chat and return.
@@ -39,8 +41,7 @@ The plan card replaces an empty message field. If the person is typing, editing 
 - [ ] (S) Dismiss with Escape without sending an answer. Return to a still-open question from its transcript entry.
 - [ ] (M) Keep my plan note if switching mode, clearing approval or sending the follow-up fails.
 - [ ] (S) Expand and collapse earlier answers and notes. Tell an answer from a dismissal or an agent moving on even when folded, and never submit an old answer again.
-- [ ] (M) Start a goal with /goal, edit it and return to my previous message with Escape. Keep the goal text after a failed start and reject a blank objective.
-- [ ] (M) Reopen a goal edit after quitting with both the objective and my earlier draft intact. This waits for client-feed.
+- [ ] (M) Keep the goal text after a failed start and retry without disturbing a newer message.
 - [ ] (S) See when a goal is active, paused, blocked, usage limited, budget limited or complete. Pause, resume, edit or confirm clearing it and see the result from another device.
 - [ ] (S) Keep goal changes disabled offline, while reconnecting and during updates. Keep plan and goal modes mutually exclusive and hide both in bot chats.
 - [ ] (M) Allow or decline Computer Use from the requesting turn, see which permissions are missing and return the actual result to the agent. This waits for client-control.

@@ -8,7 +8,11 @@ namespace client.composer
     pub selection: Option<SavedSelection> = .None
     pub project: Option<SavedProject> = .None
 }
-@derive(std.Json) pub struct SavedGoal { pub previous: Option<str> }
+@derive(std.Json) pub struct SavedGoal {
+    pub previous: Option<str>
+    pub selection: Option<ParkedSelection> = .None
+}
+@derive(std.Json) pub struct ParkedSelection { pub anchor: u64, pub head: u64 }
 @derive(Eq, std.Json) pub struct SavedProject {
     pub machine: str, pub id: str
     pub sandbox: Option<str> = .None
@@ -51,7 +55,10 @@ priv fn State.snapshot_of(s: State, move text: str, source: Vec<File>) -> SavedD
     saved.editing_goal = match s.purpose {
         .Message | .Queue(_) => .None
         .Armed => .Some(SavedGoal { previous: .None })
-        .Goal(message, quotes, _) => .Some(SavedGoal { previous: .Some(quotes.wire(message.text)) })
+        .Goal(message, quotes, _) => .Some(SavedGoal {
+            previous: .Some(quotes.wire(message.text))
+            selection: .Some(ParkedSelection { anchor: message.anchor, head: message.head })
+        })
     }
     move saved
 }
@@ -79,6 +86,10 @@ pub fn State.from_draft(move draft: SavedDraft) -> State {
     }
     if draft.editing_goal is .Some(goal) {
         if goal.previous is .Some(_) {
+            if goal.selection is .Some(selection) {
+                s.editor.anchor = ui.edit_snap(s.editor.text, 0, s.editor.text.len, selection.anchor)
+                s.editor.head = ui.edit_snap(s.editor.text, 0, s.editor.text.len, selection.head)
+            }
             s.edit_goal()
             s.editor.reset(draft.text)
         } else { s.purpose = .Armed }

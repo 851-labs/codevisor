@@ -95,6 +95,7 @@ fn State.save_goal(mut s: State, available: Availability) {
     s.goal = .Pending(ChangeGoal { original: move original, action: .Set(text.clone()) })
     if s.purpose is .Armed { s.editor.reset(""); s.quotes = Quotes {} }
     s.leave_goal()
+    s.sync = .Changed
 }
 fn State.goal_result(mut s: State, id: core.RequestId, result: Result<(), api.Failure>) {
     if s.goal is .Saving(current, change) && current == id {
