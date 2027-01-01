@@ -11,7 +11,7 @@ enum Stage {
     Waiting(Form, core.RequestId)
     Answered(str)
     Continue(Form)
-    PlanCleared
+    PlanCleared(str)
 }
 
 pub enum Msg {
@@ -22,9 +22,16 @@ pub enum Msg {
 pub fn State.observe(mut s: State, request: Option<client.chats.Request>) {
     if request is .Some(.PlanApproval(document)) {
         match s.state {
-            .PlanCleared | .Continue(_) => return
+            .PlanCleared(old) => if old == document || document.is_empty() { return }
+            .Continue(_) => return
             .Editing(f) | .Failed(f, _) | .Sending(f, _) | .Waiting(f, _) =>
-                if f.purpose is .Plan(old) && old == document { return }
+                if f.purpose is .Plan(old) {
+                    if old == document || document.is_empty() { return }
+                    if old.is_empty() {
+                        f.purpose = .Plan(document.clone())
+                        return
+                    }
+                }
             .Idle | .Answered(_) => {}
         }
         s.state = .Editing(Form.plan(document))
@@ -39,7 +46,7 @@ pub fn State.observe(mut s: State, request: Option<client.chats.Request>) {
     }
     if q.questions.is_empty() { s.state = .Idle; return }
     match s.state {
-        .Idle | .PlanCleared | .Continue(_) => {}
+        .Idle | .PlanCleared(_) | .Continue(_) => {}
         .Editing(f) | .Failed(f, _) | .Sending(f, _) | .Waiting(f, _) =>
             if f.purpose is .Question && f.request.id == q.id { return }
         .Answered(id) => if id == q.id { return }
@@ -64,8 +71,8 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     if m is .Finished(e) {
         if s.state is .Waiting(f, id) && e.id == id {
             s.state = match e.result {
-                .Ok(_) => if f.purpose is .Plan(_) {
-                    if f.next_step() is .Some(_) { .Continue(f.clone()) } else { .PlanCleared }
+                .Ok(_) => if f.purpose is .Plan(doc) {
+                    if f.next_step() is .Some(_) { .Continue(f.clone()) } else { .PlanCleared(doc.clone()) }
                 } else { .Answered(f.request.id.clone()) }
                 .Err(why) => .Failed(f.clone(), why.message())
             }
@@ -80,7 +87,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     }
     let f = match move std.mem.replace(mut s.state, .Idle) {
         .Editing(f) | .Failed(f, _) => move f
-        .Idle | .Sending(_, _) | .Waiting(_, _) | .Answered(_) | .Continue(_) | .PlanCleared => return
+        .Idle | .Sending(_, _) | .Waiting(_, _) | .Answered(_) | .Continue(_) | .PlanCleared(_) => return
     }
     let i = f.page
     let count = f.pages[i].count()

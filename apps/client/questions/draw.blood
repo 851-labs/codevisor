@@ -1,21 +1,23 @@
 namespace client.questions
 
 priv const ROW: f32 = 34.0
+priv const PLAN_HEIGHT: f32 = 96.0
 priv const VISIBLE: u64 = 5
 pub fn State.height(s: State) -> f32 {
     let form = match s.state {
         .Editing(f) | .Failed(f, _) => f
-        .Idle | .Sending(_, _) | .Waiting(_, _) | .Answered(_) | .Continue(_) | .PlanCleared => return 0.0
+        .Idle | .Sending(_, _) | .Waiting(_, _) | .Answered(_) | .Continue(_) | .PlanCleared(_) => return 0.0
     }
     let page = form.pages[form.page]
     let input = page.other() || page.spec.kind is .Approval
-    100.0 + ROW * std.num.min(VISIBLE, page.count()).to_f32() + if input { 34.0 } else { 0.0 }
+    let plan = if form.purpose is .Plan(doc) && !doc.is_empty() { PLAN_HEIGHT + 4.0 } else { 0.0 }
+    plan + 100.0 + ROW * std.num.min(VISIBLE, page.count()).to_f32() + if input { 34.0 } else { 0.0 }
 }
 
 pub fn State.draw(s: State, w: f32, p: kit.Palette, permits_keys: bool, mut v: ui.View<Msg>) {
     let f = match s.state {
         .Editing(f) | .Failed(f, _) => f
-        .Idle | .Sending(_, _) | .Waiting(_, _) | .Answered(_) | .Continue(_) | .PlanCleared => return
+        .Idle | .Sending(_, _) | .Waiting(_, _) | .Answered(_) | .Continue(_) | .PlanCleared(_) => return
     }
     let i = f.page
     let page = f.pages[i]
@@ -28,9 +30,16 @@ pub fn State.draw(s: State, w: f32, p: kit.Palette, permits_keys: bool, mut v: u
             let secure = kit.field_id(v.scope_id().child("secret").child("answer"))
             let focused = v.focus_within(field) || v.focus_within(secure)
             let prompt = kit.truncate(mut v, page.spec.title, p.font(.Body), width, .Tail)
-            let count = if f.pages.len() > 1 { "Question ${i + 1} of ${f.pages.len()}" } else { "Question" }
+            let count = if f.purpose is .Plan(_) { "Plan" }
+                else if f.pages.len() > 1 { "Question ${i + 1} of ${f.pages.len()}" } else { "Question" }
             let title = if s.state is .Failed(_, why) { why.clone() } else { count.clone() }
             v.text("header", title, v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Body) }))
+            if f.purpose is .Plan(doc) && !doc.is_empty() {
+                let style = v.style(ui.Style { color: .Some(p.label), font: p.font(.Body) })
+                v.scroll("Proposed plan", ui.Box { w: .Fill, h: .Fixed(PLAN_HEIGHT) }) { mut v =>
+                    v.text_box("document", doc, .Fill, .Hug, style)
+                }
+            }
             v.text("title", prompt, v.style(ui.Style { color: .Some(p.label), font: p.font(.Body) }))
             let first = (page.highlight + 1).saturating_sub(VISIBLE)
             let end = std.num.min(page.count(), first + VISIBLE)
