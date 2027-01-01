@@ -186,6 +186,9 @@ priv fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>, mut 
     }
 }
 fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.MachineUpdate>, now: u64) {
+    let answered = s.history.restore is .Waiting(id, _) && updates.any({ u =>
+        u is .Workspaces { machine, .. } && machine == id
+    })
     let rows = updates.any({ u => u is .Machines(_) | .Workspaces { .. } })
     let changed = updates.any({ u => u is .Machines(_) | .BotSessions { .. } | .Missed { .. } })
     for update in move updates {
@@ -233,7 +236,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
     if changed && s.side is .Bots { s.bots.show(s.known, now) }
     s.pages.retain { page => s.known.workspace(page.id()) is .Some(_) }
     let is_gone = s.shown is .Workspace(id) && s.known.workspace(id) is .None
-    if rows { s.sidebar.show(s.known, s.shown, now) }
+    if rows { s.sidebar.show(s.known, s.shown, now); s.resume_sidebar(answered, now) }
     if is_gone { s.show(.NewChat, now) }
     if s.shown is .Archived(id) && client.sidebar.archived(s.known, id).is_none() {
         let key = id.clone()

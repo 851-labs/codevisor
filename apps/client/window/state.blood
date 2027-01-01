@@ -117,6 +117,7 @@ pub fn State.open(mut s: State, id: client.workspaces.WorkspaceId, now: u64) {
     s.show(.Workspace(id.clone()), now)
 }
 fn State.show(mut s: State, move what: client.sidebar.Selection, now: u64) {
+    s.history.restore = .Idle
     if s.shown != what { s.inspector.change_workspace() }
     s.shown = move what
     s.panes.show_page(s.shown is .Workspace(_))

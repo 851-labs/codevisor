@@ -1,0 +1,73 @@
+namespace client.window
+
+test "relaunch retains a missing archive through catch-up and ignores another machine's answer" {
+    let source = client.samples.snapshot()
+    let w = source.workspaces[0].clone()
+    let machine = w.machine.clone()
+    source.archived.push(w.clone())
+    source.workspaces.clear()
+    let before = State.new(source.clone())
+    before.show(.Archived(w.id.clone()), 1)
+    let text = before.saved_sidebar()
+    source.archived.clear()
+    source.machines[0].reach = .CatchingUp
+    let restored = State.new(source.clone())
+    restored.restore_sidebar(text)
+    restored.hear_machines([.Workspaces { machine: machine.clone(), workspaces: [], archived: [] }], 2)
+    assert restored.shown is .NewChat && restored.saved_sidebar() == text
+    source.machines[0].reach = .Online
+    restored.hear_machines([.Machines(source.machines.clone())], 3)
+    let other = source.machines[1].id.clone()
+    restored.hear_machines([.Workspaces { machine: other, workspaces: [], archived: [] }], 4)
+    assert restored.history.restore is .Waiting(_, _)
+    restored.hear_machines([.Workspaces { machine, workspaces: [], archived: [w.clone()] }], 5)
+    assert restored.shown == .Archived(w.id.clone()) && restored.history.back.is_empty()
+}
+
+test "manual navigation cancels a late restore and a definitive removal clears the saved page" {
+    let source = client.samples.snapshot()
+    let w = source.workspaces.remove(0) catch { std.NotFound => return assert false }
+    let before = State.new(source.clone())
+    before.known.workspaces.push(w.clone())
+    before.open(w.id, 0)
+    let text = before.saved_sidebar()
+    let after = State.new(source.clone())
+    after.restore_sidebar(text)
+    assert after.history.restore is .Waiting(_, _)
+    after.show(.NewChat, 2)
+    after.hear_machines([.Workspaces { machine: w.machine.clone(), workspaces: [w.clone()], archived: [] }], 3)
+    assert after.shown is .NewChat
+    let gone = State.new(source.clone())
+    gone.restore_sidebar(text)
+    gone.hear_machines([.Workspaces { machine: w.machine.clone(), workspaces: [], archived: [] }], 4)
+    assert gone.history.restore is .Idle && gone.shown is .NewChat
+}
+
+test "the cached Code page survives a launch in Bots, without restoring travel history" {
+    let known = client.samples.snapshot()
+    let before = State.new(known.clone())
+    let id = known.workspaces[0].id.clone()
+    before.open(id, 1)
+    before.side = .Bots
+    let after = State.new(known.clone())
+    after.restore_sidebar(before.saved_sidebar())
+    assert after.side is .Bots && after.shown == .Workspace(id)
+    assert after.history.back.is_empty() && after.history.forward.is_empty()
+}
+
+test "only deliberate collapse survives narrow windows and an unreadable cache leaves the defaults" {
+    let s = State.new(client.samples.snapshot())
+    s.restore_sidebar("{")
+    assert s.shown is .NewChat && s.panes.sidebar_preferred()
+    s.panes.resize(500.0)
+    let wide = State.new(client.samples.snapshot())
+    wide.restore_sidebar(s.saved_sidebar())
+    assert wide.panes.placement(.Sidebar) is .Beside
+    wide.panes.toggle(.Sidebar, 1)
+    wide.panes.resize(500.0)
+    wide.panes.toggle(.Sidebar, 2)
+    assert wide.panes.placement(.Sidebar) is .Drawer
+    let restored = State.new(client.samples.snapshot())
+    restored.restore_sidebar(wide.saved_sidebar())
+    assert restored.panes.placement(.Sidebar) is .Hidden
+}

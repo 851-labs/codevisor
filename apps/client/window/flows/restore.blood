@@ -1,0 +1,85 @@
+namespace client.window
+
+/// A destination is provisional until the owning machine supplies its list.
+enum Restore { Idle, Waiting(client.workspaces.MachineId, client.sidebar.Selection) }
+
+/// A cache record holds stable identifiers only. The history, editor state and archive page size are transient.
+// Independent: the column can be collapsed with any selection, including New Chat.
+@derive(std.Json) priv struct SavedSidebar {
+    mode: str
+    collapsed: bool = false
+    groups: client.sidebar.Disclosures
+    code: Option<LastWorkspace>
+}
+@derive(std.Json) priv struct LastWorkspace { machine: str, id: str, collection: str }
+
+priv fn encode_choice(
+    machine: client.workspaces.MachineId, choice: client.sidebar.Selection
+) -> Option<LastWorkspace> {
+    let (id, collection) = match choice {
+        .Workspace(id) => (id.text.clone(), "active")
+        .Archived(id) => (id.text.clone(), "archive")
+        .NewChat => return .None
+    }
+    .Some(LastWorkspace { machine: machine.text.clone(), id, collection })
+}
+priv fn State.last_workspace(s: State) -> Option<LastWorkspace> {
+    if s.history.restore is .Waiting(machine, choice) { return encode_choice(machine, choice) }
+    match s.shown {
+        .Workspace(id) => {
+            let w = s.known.workspace(id) ?? return .None
+            encode_choice(w.machine, s.shown)
+        }
+        .Archived(id) => {
+            let w = client.sidebar.archived(s.known, id) ?? return .None
+            encode_choice(w.machine, s.shown)
+        }
+        .NewChat => .None
+    }
+}
+pub fn State.saved_sidebar(s: State) -> str {
+    std.json.encode(SavedSidebar {
+        collapsed: !s.panes.sidebar_preferred()
+        mode: if s.side is .Bots { "chat" } else { "code" }
+        groups: s.sidebar.disclosures(), code: s.last_workspace()
+    })
+}
+
+pub fn State.restore_sidebar(mut s: State, text: str) {
+    // An unrecognized cache leaves the initial New Chat page alone.
+    let saved = std.json.decode<SavedSidebar>(text) ?? return
+    if saved.collapsed && s.panes.placement(.Sidebar) is .Beside { s.panes.toggle(.Sidebar, 0) }
+    s.sidebar.restore_disclosures(saved.groups)
+    s.sidebar.show(s.known, s.shown, 0)
+    if saved.code is .Some(entry) && !entry.id.is_empty() && !entry.machine.is_empty() {
+        let id = client.workspaces.WorkspaceId { text: entry.id.clone() }
+        let choice: client.sidebar.Selection = match entry.collection {
+            "active" => .Workspace(move id), "archive" => .Archived(move id), _ => return
+        }
+        let machine = client.workspaces.MachineId { text: entry.machine.clone() }
+        s.history.restore = .Waiting(move machine, move choice)
+        s.resume_sidebar(false, 0)
+    }
+    if saved.mode == "chat" {
+        s.side = .Bots
+        s.panes.show_page(false)
+        s.bots.show(s.known, 0)
+    }
+}
+
+fn State.resume_sidebar(mut s: State, answered: bool, now: u64) {
+    let .Waiting(machine, choice) = s.history.restore else { return }
+    let available = match choice {
+        .Workspace(id) => s.known.workspace(id) is .Some(w) && w.machine == machine
+        .Archived(id) => client.sidebar.archived(s.known, id) is .Some(w) && w.machine == machine
+        .NewChat => false
+    }
+    if !available {
+        if answered && s.known.machine(machine) is .Some(host) && host.reach is .Online { s.history.restore = .Idle }
+        return
+    }
+    let side = s.side
+    let selected = choice.clone()
+    if selected is .Workspace(id) { s.open(id, now) } else { s.show(move selected, now) }
+    if side is .Bots { s.side = .Bots; s.panes.show_page(false) }
+}
