@@ -217,6 +217,9 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
                 s.recover(machine.id, .Reconnected)
             }
         }
+        if update is .Sessions { machine, origin, sessions } {
+            for page in mut s.pages { page.observe_sessions(machine, origin, sessions) }
+        }
         if update is .Workspaces { workspaces, .. } {
             for page in mut s.pages {
                 if workspaces.find_index({ w => w.id == page.id() }) is .Some(i) { page.reconcile(workspaces[i], now) }

@@ -64,6 +64,7 @@ priv fn SavedTab.restore(saved: SavedTab, w: client.workspaces.Workspace, mut se
             if w.tabs.find_index({ item => item.id.text == key }) is .Some(k) {
                 let item = w.tabs[k]
                 leaf.origin = .Shared(key.clone())
+                if item.content is .Terminal { leaf.terminal_resource = item.resource.clone() }
                 leaf.title = item.title.clone()
                 leaf.descriptor = item.content.clone()
                 leaf.content = client.contents.State.new(item.content)
