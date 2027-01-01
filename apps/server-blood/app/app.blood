@@ -45,6 +45,7 @@ pub linear struct App {
     pub trees: server.processes.Trees,
     pub installs: server.installs.Board,
     pub refreshing: Names,
+    pub deliveries: server.fleet.Deliveries,
     pub signins: server.signins.Desk,
     pub abilities: server.harnesses.Shelf,
     pub limits: Notes,
@@ -136,6 +137,7 @@ pub fn App.share(app: App) -> App {
         trees: app.trees.share(),
         installs: app.installs.share(),
         refreshing: app.refreshing.share(),
+        deliveries: app.deliveries.share(),
         signins: app.signins.share(),
         abilities: app.abilities.share(),
         limits: app.limits.share(),
@@ -202,7 +204,7 @@ pub fn App.share(app: App) -> App {
 }
 
 pub fn App.release(move app: App) needs { Parting } {
-    let App { settings, store, feed, runner, cabinet, annotator, pausing, crew, lanes, clones, setups, worktree_setups, repo_urls, recaps, prompt_turns, prompt_actions, retrying, resuming, resume_slots, archiving, pull_requests, environments, trees, installs, refreshing, signins, abilities, limits, rounds, git_checks, provider_flows, provider_pool, restarts, updates, suggestions, clients, handoffs, lines, proxy, gauges, checked_bundles, progress, departures, jobs, toolbox, gateways, turn_clients, suppressed, upstreams, vault, cloud, tickets, remote_browsers, git_sign_ins, shared, catalog, watching, plugin_cards, settling, app_keys, audited_apps, simulators, iphone, asking, repls, computer, recordings, calls, voice_previews, browsers, panes, screens, tasks, remote_tasks, copies, git, vm_tools, sandboxes, vnc_seats, desktops, fault_limiter, managed, bot_homes, storage, stressed, viewers, stage } = move app
+    let App { settings, store, feed, runner, cabinet, annotator, pausing, crew, lanes, clones, setups, worktree_setups, repo_urls, recaps, prompt_turns, prompt_actions, retrying, resuming, resume_slots, archiving, pull_requests, environments, trees, installs, refreshing, deliveries, signins, abilities, limits, rounds, git_checks, provider_flows, provider_pool, restarts, updates, suggestions, clients, handoffs, lines, proxy, gauges, checked_bundles, progress, departures, jobs, toolbox, gateways, turn_clients, suppressed, upstreams, vault, cloud, tickets, remote_browsers, git_sign_ins, shared, catalog, watching, plugin_cards, settling, app_keys, audited_apps, simulators, iphone, asking, repls, computer, recordings, calls, voice_previews, browsers, panes, screens, tasks, remote_tasks, copies, git, vm_tools, sandboxes, vnc_seats, desktops, fault_limiter, managed, bot_homes, storage, stressed, viewers, stage } = move app
     std.sync.Shared.release_mutex_with(move store, { move last => Store.close(move last) })
     Feed.release(move feed)
     server.link.Link.release(move runner)
@@ -283,6 +285,7 @@ pub fn App.release(move app: App) needs { Parting } {
     server.environment.Environments.release(move environments)
     server.processes.Trees.release(move trees)
     server.installs.Board.release(move installs)
+    server.fleet.Deliveries.release(move deliveries)
     Names.release(move refreshing)
     server.signins.Desk.release(move signins)
     server.harnesses.Shelf.release(move abilities)
@@ -398,6 +401,7 @@ fn App.new(settings: Settings, move db: server.db.Database, move runner: server.
         trees: move trees,
         installs: server.installs.Board.new(),
         refreshing: Names.new(),
+        deliveries: server.fleet.Deliveries.new(),
         signins: server.signins.Desk.new(),
         abilities: server.harnesses.Shelf.new(),
         limits: Notes.new(),

@@ -1,0 +1,44 @@
+namespace server.fleet
+
+pub linear struct Deliveries { priv lanes: std.sync.Shared<std.sync.Mutex<Map<str, Delivery>>> }
+
+priv enum Delivery { Running, RunAgain }
+
+enum DeliveryEvent { Requested, Finished }
+
+@derive(Eq) enum Action { Start, Wait, Rescan }
+
+pub fn Deliveries.new() -> Deliveries { Deliveries { lanes: std.sync.Shared.new_mutex(Map.new<str, Delivery>()) } }
+
+pub fn Deliveries.share(deliveries: Deliveries) -> Deliveries { Deliveries { lanes: deliveries.lanes.share() } }
+
+pub fn Deliveries.release(move deliveries: Deliveries) {
+    let Deliveries { lanes } = move deliveries
+    std.sync.Shared.release_mutex(move lanes)
+}
+
+fn Deliveries.on(deliveries: Deliveries, machine: str, event: DeliveryEvent) -> Action {
+    deliveries.lanes.with_mutex({ mut lanes =>
+        match event {
+            .Requested => match lanes.lookup(machine) {
+                .None => {
+                    lanes.insert(machine.clone(), .Running)
+                    .Start
+                },
+                .Some(.Running) => {
+                    lanes.insert(machine.clone(), .RunAgain)
+                    .Wait
+                },
+                .Some(.RunAgain) => .Wait,
+            },
+            .Finished => {
+                let action: Action = match lanes.lookup(machine) {
+                    .None | .Some(.Running) => .Wait,
+                    .Some(.RunAgain) => .Rescan,
+                }
+                let _ = lanes.remove(machine)
+                action
+            },
+        }
+    })
+}

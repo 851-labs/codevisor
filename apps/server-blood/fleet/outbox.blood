@@ -6,8 +6,6 @@ priv const LONGEST_WAIT_MS: f64 = 604800000.0
 priv const MEMORY_MS: f64 = 2592000000.0
 priv const ATTEMPT_NS: u64 = 60000000000
 priv const RETRYABLE: [u16; 3] = [408, 425, 429]
-priv const LANE: str = "fleet-calls:"
-priv const AGAIN: str = "fleet-calls-again:"
 
 pub fn send_calls(app: server.app.App) needs { server.app.AppHost } {
     let oldest = server.text.moment_text(server.text.now_ms() - LONGEST_WAIT_MS)
@@ -24,10 +22,7 @@ pub fn forget_old_deliveries(app: server.app.App) needs { server.app.AppHost } {
 }
 
 priv fn start_delivering(app: server.app.App, machine: str) needs { server.app.AppHost } {
-    if !app.refreshing.add("$LANE$machine") {
-        let _ = app.refreshing.add("$AGAIN$machine")
-        return
-    }
+    if app.deliveries.on(machine, .Requested) != .Start { return }
     app.crew.keep(std.sys.Thread.spawn<Delivering, ()>(move Delivering { app: app.share(), machine: machine.clone() }, std.sys.Thread.Options {}, |move delivering| {
         delivering.run()
         Delivering.end(move delivering)
@@ -36,8 +31,7 @@ priv fn start_delivering(app: server.app.App, machine: str) needs { server.app.A
 
 priv fn Delivering.end(move delivering: Delivering) needs { server.app.AppHost } {
     let Delivering { app, machine } = move delivering
-    let _ = app.refreshing.drop("$LANE$machine")
-    if app.refreshing.drop("$AGAIN$machine") && !app.is_closing() { app.later(.SendFleetCalls, server.values.object()) }
+    if app.deliveries.on(machine, .Finished) == .Rescan && !app.is_closing() { app.later(.SendFleetCalls, server.values.object()) }
     server.app.App.release(move app)
 }
 
