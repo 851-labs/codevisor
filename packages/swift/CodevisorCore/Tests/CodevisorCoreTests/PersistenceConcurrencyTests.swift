@@ -44,4 +44,18 @@ struct PersistenceConcurrencyTests {
     for (index, id) in ids.enumerated() { #expect(reloaded.load(sessionId: id) == states[index]) }
   }
 
+  @Test("A drain returns only after its caller's write, also while others drain")
+  func concurrentDrains() {
+    let saved = InMemoryStore()
+    let missed = InMemoryStore()
+    for round in 0..<20 {
+      concurrentWrites(count: 64) { index in
+        let key = "\(round)-\(index)"
+        PersistenceEncoding.enqueueLatest(owner: UUID(), key: key) { try? saved.saveData(Data(), forKey: key) }
+        PersistenceEncoding.drain()
+        if saved.loadData(forKey: key) == nil { try? missed.saveData(Data(), forKey: "missed") }
+      }
+    }
+    #expect(missed.loadData(forKey: "missed") == nil)
+  }
 }
