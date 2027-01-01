@@ -36,3 +36,11 @@ Left and Right move through a group. A horizontal swipe moves one item when the 
 Save Original As copies the selected full file on a worker. In Mark Up the same shortcut saves a PNG at the source resolution. The viewer captures the selected path and finished strokes when opening the file panel. Changing selection cannot redirect a pending save. Choose a new name. Existing files, including the original and cache entry, are never replaced.
 
 The window provides `client.media.Exports`. The live layer calls the platform renderer on the export worker. The sample layer answers without touching disk. A source with no viewer can still offer Save Original As once a local file is ready.
+
+## Playback
+
+Selecting a video or sound recording requests just that file. The full local copy starts playing as soon as the library delivers it. Space pauses and resumes. Option plus an arrow seeks five seconds. In a group, the unmodified arrows wrap from the last item to the first. Paging is disabled while marking up. Escape restores focus to the opener.
+
+The window owns one `playback.Output`. The [kit player](../kit/video/player.blood) owns the transport. Its state controls whether the window needs another tick. A paused player finishes a pending seek or first frame, then stops querying the decoder. Moving to another item releases the old player. Headless windows mute the output before playing.
+
+Mac uses AVFoundation and passes pixel buffers to Metal. The [Mac adapter](../playback/mac/player.m) adapts Miso’s video player under the [existing notice](../THIRD_PARTY_NOTICES.md). Linux loads [GStreamer playbin](https://gstreamer.freedesktop.org/documentation/playback/playbin.html) with an app sink and the installed decoders. Windows uses [Media Foundation in frame server mode](https://learn.microsoft.com/en-us/windows/win32/api/mfmediaengine/nf-mfmediaengine-imfmediaengineclassfactory-createinstance). The latter two adapters upload BGRA frames into the kit’s external image slot. They need testing on their respective platforms.

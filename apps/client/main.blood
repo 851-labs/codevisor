@@ -16,6 +16,7 @@ priv const EXAMPLE: str = "add-skin-tones-to-the-picker"
 pub fn main() -> u8 {
     // The layers of the platform are chosen here and nowhere else.
     provide {
+        playback.Native, ui.MacUnsafeHost
         std.sys.Host, ui.WindowHost, ui.AppHost, ui.ProbeHost, ui.PrivateBoard, dev_tools.drive.Socket
         dev_tools.film.Encoder, std.os.Libc
     } {
@@ -35,6 +36,7 @@ pub fn main() -> u8 {
                 while r.next(mut a, windows, draw_window, on, {
                     (mut a, _id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(mut sh, mut w, t)
                 }, { (mut a, app, mut w) -> u64 =>
+                    a.output.close()
                     dev_tools.tools.run_without_window(mut a.window.tools, app, mut w)
                 }) {
                     a.window.tools.look(r)
@@ -68,6 +70,7 @@ pub fn main() -> u8 {
                         while r.next(mut a, windows, draw_window, on, {
                             (mut a, _id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(mut sh, mut w, t)
                         }, { (mut a, app, mut w) -> u64 =>
+                            a.output.close()
                             dev_tools.tools.run_without_window(mut a.window.tools, app, mut w)
                         }) {
                             a.window.tools.look(r)
@@ -78,6 +81,7 @@ pub fn main() -> u8 {
                 projects.live.remember(folders.cache, a.window.last_target())
             }
         }
+        a.output.close()
         r.close()
         if a.window.tools.pictures.is_on { a.window.tools.pictures.finish(picture_names()) } else { 0 }
     }
@@ -85,6 +89,7 @@ pub fn main() -> u8 {
 
 /// The window, and the pictures of it that are still to take.
 struct App {
+    output: playback.Output = playback.Output.new()
     window: window.State
     source: Source
     first: Vec<window.Msg> = []
@@ -102,6 +107,7 @@ priv fn App.run_turn(
     mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
 ) -> (bool, u64)
     needs {
+        playback.Native, ui.MacUnsafeHost
         window.News, ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
         std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
@@ -122,7 +128,9 @@ priv fn App.run_turn(
         }
     }
     if a.window.tools.pictures.is_on && !a.next_picture(sh, mut w) { a.window.tools.end_run(sh.host_handle()) }
-    dev_tools.tools.run_after_turn(mut a.window.tools, sh, mut w, t)
+    let busy = a.window.advance_movie(mut a.output, mut sh, mut w)
+    let (keep, wait) = dev_tools.tools.run_after_turn(mut a.window.tools, sh, mut w, t)
+    (keep, if busy && (wait == 0 || wait > 8) { 8 } else { wait })
 }
 fn App.send(mut a: App, mut w: ui.Scene<window.Msg>, move m: window.Msg) {
     ui.dispatch_with(mut w, mut a, move m, { a, mut v => draw_window(.Main, a, mut v) }, on)
