@@ -1,0 +1,16 @@
+## Cursor subagent tasks
+
+| From                          | Input                              | To and effect                                                                                         |
+| ----------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Unknown call                  | Task tool input                    | Standalone with learned description, prompt and kind                                                  |
+| Unknown call                  | Spawn naming this parent and call  | Announced, remember child route                                                                       |
+| Announced                     | First tool event                   | Streaming with its input                                                                              |
+| Standalone                    | Spawn                              | Streaming with existing input                                                                         |
+| Standalone or Streaming       | More tool events                   | Keep phase, merge supplied metadata                                                                   |
+| Announced or Streaming        | Repeated spawn                     | Keep phase and update the child route                                                                 |
+| Streaming                     | Background tool reports completion | Suppress that completion, the child owns the outcome                                                  |
+| Standalone or foreground task | Tool reports completion            | Forward completion                                                                                    |
+| Known child                   | Child terminal report              | Forward completed, cancelled or failed. Disconnection maps to failure. Keep the route for late events |
+| Any                           | Task metadata notification         | Build an update without changing the saved input                                                      |
+
+Nested calls stay rooted at the original session. Non-task tools without a known call pass through. Unknown children, incomplete announcements and nonterminal child status updates produce no event.
