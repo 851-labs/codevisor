@@ -4,7 +4,8 @@ import { dirname, join } from "node:path"
 import { parseArgs } from "node:util"
 
 import { bloodArtifactsRoot } from "../../../devtools/src/blood-artifact.ts"
-import { pinnedBytes } from "../../../devtools/src/blood-linux.ts"
+import { findClang, pinnedBytes } from "../../../devtools/src/blood-linux.ts"
+import { OLDEST_CLANG, smallWgpu } from "./wgpu.mjs"
 
 const NFPM = {
   version: "2.49.2",
@@ -47,6 +48,7 @@ const { values } = parseArgs({ options: { version: { type: "string", default: "0
 const output = join(root, "build/packages")
 const staged = join(output, "root")
 
+if ((await smallWgpu(await findClang(OLDEST_CLANG))) === undefined) throw new Error("A package needs Rust and libclang, for a wgpu that takes little memory")
 rmSync(output, { recursive: true, force: true })
 stage()
 const config = join(output, "nfpm.json")

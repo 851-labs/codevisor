@@ -9,8 +9,8 @@ import { ensureStoreEntry, touchStoreEntry } from "../../../devtools/src/apfs-cl
 import { withArtifactLock } from "../../../devtools/src/artifact-lock.ts"
 import { bloodArtifactsRoot } from "../../../devtools/src/blood-artifact.ts"
 import { findClang, pinnedBytes, unpackSysroot } from "../../../devtools/src/blood-linux.ts"
+import { OLDEST_CLANG, smallWgpu } from "./wgpu.mjs"
 
-const OLDEST_CLANG = 19
 const MACHINES = { arm64: "aarch64", x64: "x86_64" }
 const HARFBUZZ_WITHOUT_LIBSTDCXX =
   "-std=c++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics -DHAVE_FREETYPE=1 -DHAVE_PTHREAD=1".split(" ")
@@ -38,18 +38,19 @@ async function linuxSystem() {
   const texts = await Promise.all(
     ["sysroot.lock.json", "libraries.lock.json", "system.mjs"].map((name) => readFile(join(here, name), "utf8"))
   )
-  const key = createHash("sha256").update([clang, ...texts].join("\0")).digest("hex").slice(0, 16)
+  const wgpu = await smallWgpu(clang)
+  const key = createHash("sha256").update([clang, wgpu, ...texts].join("\0")).digest("hex").slice(0, 16)
   const store = join(bloodArtifactsRoot(), "linux-system")
   const entry = `${process.arch}-${key}`
   const [sysroot, sources] = texts.map((text, index) => (index < 2 ? JSON.parse(text) : text))
   const folder = await withArtifactLock(join(store, `.${entry}.lock`), () =>
-    ensureStoreEntry(store, entry, (staging) => build(staging, clang, sysroot, sources))
+    ensureStoreEntry(store, entry, (staging) => build(staging, clang, wgpu, sysroot, sources))
   )
   await touchStoreEntry(store, entry)
   return folder
 }
 
-async function build(folder, clang, sysroot, sources) {
+async function build(folder, clang, wgpu, sysroot, sources) {
   console.error("Making the Linux that the client is built for. This happens once.")
   await unpackSysroot(join(folder, "sysroot"), sysroot, process.arch)
   await writeCompiler(folder, clang)
@@ -58,6 +59,8 @@ async function build(folder, clang, sysroot, sources) {
 
   await mkdir(join(folder, "fonts"))
   await writeFile(join(folder, "fonts/NotoColorEmoji.ttf"), await pinnedBytes(sources.emoji.places, sources.emoji.sha256))
+  if (wgpu) await cp(wgpu, join(folder, "lib/libwgpu_native.a"))
+  else console.error("Without Rust and libclang the client takes the released wgpu, which needs 60 MB more with some GPUs.")
 
   const work = join(folder, "work")
   const freetype = await unpackSource(work, sources.freetype)

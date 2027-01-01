@@ -19,5 +19,11 @@
       "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@v2.047/fonts/NotoColorEmoji.ttf"
     ],
     "sha256": "39ee3c587e10e89669b9ff32703261d10d5f9c4dd5ad147b6b5a1c5200591817"
+  },
+  "wgpu": {
+    "version": "v29.0.1.1",
+    "repository": "https://github.com/gfx-rs/wgpu-native.git",
+    "commit": "6aed50955d934ac36049ba8d002034841633ae02",
+    "submodules": ["ffi/webgpu-headers"]
   }
 }

@@ -12,6 +12,12 @@ export interface PinnedPackages {
   readonly packages: Readonly<Record<string, Readonly<Record<string, string>>>>
 }
 
+export interface PinnedCheckout {
+  readonly repository: string
+  readonly commit: string
+  readonly submodules?: ReadonlyArray<string>
+}
+
 type Download = (url: string) => Promise<Response>
 
 export interface DownloadOptions {
@@ -47,7 +53,10 @@ export async function findClang(
   throw new Error(`Install clang ${oldest} or newer and lld to build on Linux`)
 }
 
-async function onPath(name: string, search: string): Promise<string | undefined> {
+export async function onPath(
+  name: string,
+  search: string = process.env.PATH ?? ""
+): Promise<string | undefined> {
   for (const folder of search.split(":").filter(Boolean)) {
     if (await pathExists(join(folder, name))) return join(folder, name)
   }
@@ -89,6 +98,20 @@ export async function pinnedBytes(
     }
   }
   throw new Error(problems.join("\n"))
+}
+
+export async function checkOut(
+  folder: string,
+  { repository, commit, submodules = [] }: PinnedCheckout
+): Promise<void> {
+  const git = (...words: ReadonlyArray<string>) => run("git", ["-C", folder, ...words])
+  await mkdir(folder, { recursive: true })
+  await git("init", "--quiet")
+  await git("fetch", "--quiet", "--depth", "1", repository, commit)
+  await git("-c", "advice.detachedHead=false", "checkout", "--quiet", commit)
+  for (const path of submodules) {
+    await git("submodule", "--quiet", "update", "--init", "--depth", "1", path)
+  }
 }
 
 async function bytesFrom(
