@@ -32,7 +32,7 @@ fn Written.take(mut w: Written, mut text: str, patch: Patch) -> bool {
 
 /// How many units a scalar with this first byte takes.
 priv fn units(first: u8) -> u64 { if first >= 0xf0 { 2 } else if first & 0xc0 == 0x80 { 0 } else { 1 } }
-priv fn utf16_len(text: str) -> u64 {
+fn utf16_len(text: str) -> u64 {
     let bytes: [u8] = text
     let n: u64 = 0
     for b in bytes { n += units(b) }

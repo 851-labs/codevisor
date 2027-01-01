@@ -2,6 +2,7 @@
 namespace client.conversation
 
 struct Reading {
+    owner: str
     line: transcript.RowId
     source: client.chats.Body
     progress: Fetch
@@ -12,8 +13,8 @@ enum Fetch {
     Here(str)
     Failed(str)
 }
-priv fn body_id(source: client.chats.Body) -> transcript.RowId {
-    row_id(source.item, "body ${source.key} ${source.field} ${source.revision}")
+fn body_id(source: client.chats.Body) -> transcript.RowId {
+    row_id(source.item, "body ${source.key} ${source.field} ${source.revision} ${source.bytes}")
 }
 fn body_step(source: client.chats.Body, bodies: Vec<Reading>, start: str) -> transcript.WorkStep {
     let id = body_id(source)
@@ -71,7 +72,7 @@ fn State.receive_body(mut s: State, event: client.chats.BodyEvent, now: u64) {
                 body.progress = .Here(move text)
             }
         }
-        let _ = changed.insert(body.source.item.clone())
+        let _ = changed.insert(body.owner.clone())
         break
     }
     if !changed.is_empty() { s.sync_rows(.Items(move changed), now) }
@@ -87,10 +88,18 @@ priv fn find_body(step: client.chats.Step, id: transcript.RowId) -> Option<clien
 
 fn State.open_body(mut s: State, id: transcript.RowId) {
     for item in s.known.items {
+        if item is .Prompt(p) && p.more is .Some(source) && body_id(source) == id {
+            s.bodies.push(reading_for(p.id, source))
+            return
+        }
         let .Turn(turn) = item else { continue }
         for part in turn.parts {
+            if part is .Said(m) && m.more is .Some(source) && body_id(source) == id {
+                s.bodies.push(reading_for(turn.id, source))
+                return
+            }
             if part is .Did(step) && find_body(step, id) is .Some(source) {
-                s.bodies.push(Reading { line: id, source: source.clone(), progress: .Ask { at: 0, text: "" } })
+                s.bodies.push(reading_for(turn.id, source))
                 return
             }
         }
@@ -107,8 +116,36 @@ fn State.drop_hidden(mut s: State, now: u64) {
         let id = s.bodies[i].line
         if visible.contains(id) && s.transcript.step_is_open(id) { continue }
         s.transcript.set_expanded(id, false)
-        let _ = changed.insert(s.bodies[i].source.item.clone())
+        let _ = changed.insert(s.bodies[i].owner.clone())
         let _ = s.bodies.try_remove(i)
     }
     if !changed.is_empty() { s.sync_rows(.Items(move changed), now) }
+}
+
+priv fn reading_for(owner: str, source: client.chats.Body) -> Reading {
+    Reading { owner: owner.clone(), line: body_id(source), source: source.clone(), progress: .Ask { at: 0, text: "" } }
+}
+
+fn message_disclosure(source: client.chats.Body, bodies: Vec<Reading>) -> transcript.WorkStep {
+    let id = body_id(source)
+    let step = transcript.WorkStep {
+        id: .Some(id), title: "Show full message", opens_message: true, detail: "Loading message…"
+    }
+    for body in bodies {
+        if body.line != id { continue }
+        match body.progress {
+            .Ask { .. } | .Loading { .. } => {}
+            .Here(_) => { step.title = "Show less"; step.detail = "" }
+            .Failed(reason) => step.detail = "$reason\nReopen to try again."
+        }
+    }
+    move step
+}
+fn message_text(text: str, more: Option<client.chats.Body>, bodies: Vec<Reading>) -> view str from { text, bodies } {
+    if more is .Some(source) {
+        for body in bodies {
+            if body.source == source && body.progress is .Here(all) { return all }
+        }
+    }
+    text
 }

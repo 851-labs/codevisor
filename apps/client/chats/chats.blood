@@ -7,6 +7,7 @@ namespace client.chats
     pub id: str
     pub text: str
     pub attachments: Vec<Attachment> = []
+    pub more: Option<Body> = .None
 }
 /// Some text of the agent, as Markdown. It can say several things in a turn, with work between them.
 @derive(Eq, Show) pub struct Message {
@@ -15,6 +16,7 @@ namespace client.chats
     pub id: str
     pub text: str
     pub attachments: Vec<Attachment> = []
+    pub more: Option<Body> = .None
 }
 @derive(Eq, Show) pub enum Progress {
     Running(Activity)
