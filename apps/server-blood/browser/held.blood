@@ -7,8 +7,7 @@ pub struct Held {
     pub selected: Option<str> = .None,
     pub tabs: Vec<OwnTab> = [],
     pub marks: Vec<Marked> = [],
-    pub name: Option<str> = .None,
-    pub group: Option<f64> = .None,
+    pub grouping: Grouping = .Unnamed,
     pub cursor: Option<server.hands.Cursor> = .None,
     pub pointers: std.Map<str, server.hands.Pointer> = std.Map.new<str, server.hands.Pointer>(),
 }

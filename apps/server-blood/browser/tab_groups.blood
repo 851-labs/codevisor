@@ -5,10 +5,33 @@ priv const LONGEST_NAME: u64 = 100
 priv const OWN_COLOR: str = "blue"
 priv const CHROME_ONLY: str = "Tab groups are only available with the user Chrome backend"
 
+pub enum Grouping {
+    Unnamed,
+    Named { name: str },
+    Grouped { name: str, id: f64 },
+}
+
+enum GroupEvent { Rename { name: str }, Created { id: Option<f64> } }
+
+fn Grouping.on(mut grouping: Grouping, event: GroupEvent) {
+    match event {
+        .Rename { name } => match grouping {
+            .Unnamed | .Named { .. } => grouping = .Named { name: name.clone() },
+            .Grouped { id, .. } => grouping = .Grouped { name: name.clone(), id },
+        },
+        .Created { id } => match grouping {
+            .Unnamed => {},
+            .Named { name } | .Grouped { name, .. } => {
+                grouping = if id is .Some(known) { .Grouped { name: name.clone(), id: known } } else { .Named { name: name.clone() } }
+            },
+        },
+    }
+}
+
 fn name_chat(act: Act) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
     let name = std.text.trim(act.text("name")?)
     if name == "" || server.text.unit_length(name) > LONGEST_NAME { fail plain("Session name must contain 1–100 characters") }
-    act.change({ mut held => held.name = .Some(name.clone()) })
+    act.change({ mut held => held.grouping.on(.Rename { name: name.clone() }) })
     group_created(act)?
     server.tabs.json_result(server.values.object().with_text("name", name))
 }
@@ -16,18 +39,20 @@ fn name_chat(act: Act) -> server.values.Value needs { server.app.AppHost } fails
 fn group_created(act: Act) needs { server.app.AppHost } fails { server.thrown.Thrown } {
     if act.place.kind != .Extension { return }
     let held = act.held()
-    let name = held.name ?? return
+    let name = match held.grouping {
+        .Unnamed => return,
+        .Named { name } | .Grouped { name, .. } => name.clone(),
+    }
     let ids: Vec<str> = [tab.id.clone() for tab in held.tabs if tab.origin == .Created]
     if ids.is_empty() { return }
     let groups = ask_groups(act, "list", server.values.object())?.items_of("groups").to_vec()
-    let known = held.group
-    if known is .Some(id) && groups.any({ group => group.number_of("id") == .Some(id) }) {
+    if held.grouping is .Grouped { id, .. } && groups.any({ group => group.number_of("id") == .Some(id) }) {
         let _ = ask_groups(act, "add", server.values.object().with_real("groupId", id).with("tabIds", server.values.texts(ids)))?
         let _ = ask_groups(act, "update", server.values.object().with_real("groupId", id).with_text("title", name))?
         return
     }
     let made = ask_groups(act, "create", server.values.object().with("tabIds", server.values.texts(ids)).with_text("title", name).with_text("color", OWN_COLOR))?
-    act.change({ mut held => held.group = made.record("group").number_of("id") })
+    act.change({ mut held => held.grouping.on(.Created { id: made.record("group").number_of("id") }) })
 }
 
 fn change_groups(act: Act) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
@@ -59,7 +84,7 @@ priv fn ensure_group(act: Act) -> server.values.Value needs { server.app.AppHost
     let looks = looks(act)?
     let groups = ask_groups(act, "list", server.values.object())?.items_of("groups").to_vec()
     let at = groups.find_index({ group => group.is_text("title", title) }) ?? return ask_groups(act, "create", server.values.object().with("tabIds", ids).with_all(looks))?.with_flag("created", true)
-    let id = groups[at].number_of("id") ?? 0.0
+    let id = checked_group_id(groups[at].number_of("id"))?
     let known = groups[at].texts_of("tabIds")
     let missing: Vec<str> = [wanted.clone() for wanted in ids.texts() if !known.contains(wanted)]
     if !missing.is_empty() { let _ = ask_groups(act, "add", server.values.object().with_real("groupId", id).with("tabIds", server.values.texts(missing)))? }
@@ -76,9 +101,12 @@ priv fn tab_ids(act: Act) -> server.values.Value fails { server.thrown.Thrown } 
 }
 
 priv fn group_id(act: Act) -> f64 fails { server.thrown.Thrown } {
-    let id = act.args.number_of("groupId") ?? -1.0
-    if id < 0.0 || id.trunc() != id { fail plain("groupId must be the id of a group returned by tab_groups") }
-    id
+    checked_group_id(act.args.number_of("groupId"))?
+}
+
+fn checked_group_id(value: Option<f64>) -> f64 fails { server.thrown.Thrown } {
+    if value is .Some(id) && id >= 0.0 && id.trunc() == id { return id }
+    fail plain("groupId must be the id of a group returned by tab_groups")
 }
 
 priv fn looks(act: Act) -> server.values.Value fails { server.thrown.Thrown } {

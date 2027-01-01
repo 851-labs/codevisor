@@ -1,0 +1,19 @@
+namespace server.browser
+
+test "a missing group id cannot select group zero" {
+    assert (try checked_group_id(.None)) is .Err(_)
+    let .Ok(id) = try checked_group_id(.Some(0.0)) else { assert false; return }
+    assert id == 0.0
+    assert (try checked_group_id(.Some(1.5))) is .Err(_)
+}
+
+test "renaming keeps a group until creation returns a replacement" {
+    let grouping = Grouping.Unnamed
+    grouping.on(.Rename { name: "Notes" })
+    grouping.on(.Created { id: .Some(0.0) })
+    grouping.on(.Rename { name: "Research" })
+    let .Grouped { name, id } = grouping else { assert false; return }
+    assert name == "Research" && id == 0.0
+    grouping.on(.Created { id: .None })
+    assert grouping is .Named { name: "Research" }
+}
