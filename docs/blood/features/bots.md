@@ -27,19 +27,15 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 
 ## Left
 
-- [ ] (M) Reopen Bots on my last bot, step through bots with the keyboard and return to Code without losing my place.
-- [ ] (M) Pin, group, drag and reorder bots, then see the same order and folded sections after reopening. Undo a refused move.
-- [ ] (M) See unread previews, working faces, questions, approvals and failures change as messages arrive, including an empty chat and a still face with reduced motion.
-- [ ] (M) Read and send messages, stop or retry a turn, and scroll into older history without a duplicate as new messages arrive.
-- [ ] (M) Follow a thread from its participants, return to the conversation and remember the open thread for each bot.
+- [ ] (M) Drag bots between groups and see an earlier order restored if a move is refused.
+- [ ] (M) See a request for input, an approval or a failure as it arrives, and a still working face with reduced motion.
+- [ ] (M) Retry a turn and scroll into older history without duplicates as new messages arrive.
 - [ ] (S) See the bot’s face and name in the toolbar when the sidebar is hidden, with the same spacing and shadow as on Mac.
-- [ ] (M) Open New Bot from the toolbar or menu, name it and create it without a project, with clear feedback while saving or retrying.
 - [ ] (M) Choose a machine, signed-in harness and model, including while choices load or none are available.
 - [ ] (M) Set and change the instructions my bot follows.
 - [ ] (M) Rename my bot even when its harness is offline and keep my edits if saving fails.
 - [ ] (M) Preview and change the face, hat, glasses and their colors, remove accessories or cancel without losing other edits.
-- [ ] (M) Fork a bot with a different model and choose whether to move its agents.
-- [ ] (S) Archive from the keyboard or menu, reopen Archived and restore a bot, including when either change is refused.
+- [ ] (M) Choose whether to move my agents when I fork a bot.
 - [ ] (S) See what deleting a bot loses, including unpushed work, and recover if deletion fails.
 - [ ] (M) Split, move and resize my bot chat and get my layout back after opening a thread or agent.
 - [ ] (M) Inspect a hosted agent while its project loads and return safely if the agent disappears or is archived.
@@ -49,7 +45,9 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 - [ ] (L) Fork across machines and find or clone missing repositories on the destination.
 - [ ] (L) Start a bot in a sandbox, verify its destination and retry a failed workspace link without making a second bot.
 
-Swift comparisons cover the list, conversation, thread and New Bot in both appearances.
+On Linux a scratch server exercised creating a bot without projects, saving model options, renaming it and changing its hat, forking with a different model, archiving and restoring it, reopening the last bot, switching with the keyboard and returning to an open thread. The same run covered pinning, grouping, reordering, sending, stopping and reading. A reply sent through the server’s session messages route appeared as unread and cleared on opening. Like Swift the preview shows the most recent bot reply, even after a newer outgoing message.
+
+Swift comparisons cover the list, conversation, thread, New Bot, Edit Bot and Edit Mascot in both appearances. The sample model catalog differs by harness. The shared chat controls, mascot artwork and sheet spacing still differ.
 
 ## Swift references
 

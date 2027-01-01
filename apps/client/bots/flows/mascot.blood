@@ -248,7 +248,7 @@ fn swatch(id: str, fallback: ui.Color) -> ui.Color {
 }
 
 /// Lower gradient stops from packages/bot-mascot/src/data/bot-mascot-data.json.
-priv fn bottom(id: str) -> u32 {
+fn bottom(id: str) -> u32 {
     match id {
         "classic" => 0xE0E1E7
         "mint" => 0x6FD6B8

@@ -72,12 +72,24 @@ pub fn State.toolbar(
     let page = s.pages.current(key) ?? return
     let actions: Vec<kit.ToolbarAction> = []
     let commands: Vec<Msg> = []
+    let start = at.x
     if page.jump() is .Some((label, jump)) {
         let icon = if page.home() { client.icons.Icon.BotThreads } else { client.icons.Icon.ConversationBack }
-        actions.push(kit.ToolbarAction {
+        let action = kit.ToolbarAction {
             symbol: icon.symbol(), label: label.clone(), opens_menu: jump is .Pick, hides_menu_arrow: true
-        })
-        commands.push(.Talk(key.clone(), jump.clone()))
+        }
+        if page.home() || at.w < 120.0 {
+            actions.push(move action)
+            commands.push(.Talk(key.clone(), jump.clone()))
+        } else {
+            let back = kit.toolbar_group_width([action.symbol.clone()])
+            kit.place(mut v, "return", ui.Rect.new(at.x, at.y, back, at.h)) { mut v =>
+                kit.toolbar_group(mut v, "back", "Navigation", [action.clone()], kit.ToolbarGroup {}, p) { i =>
+                    Msg.Talk(key.clone(), jump.clone())
+                }
+            }
+            start = at.x + back + kit.SPACE_S
+        }
     }
     if callable && at.w >= 160.0 {
         actions.push(kit.ToolbarAction { symbol: client.icons.Icon.BotCall.symbol(), label: "Call" })
@@ -93,13 +105,13 @@ pub fn State.toolbar(
         kit.toolbar_group(mut v, "tools", "Bot actions", actions, kit.ToolbarGroup {}, p) { i => commands[i].clone() }
     }
     let center = left + width / 2.0
-    let room = std.num.min(center - at.x, x - center) * 2.0 - kit.SPACE_M
+    let room = std.num.min(center - start, x - center) * 2.0 - kit.SPACE_M
     if room >= 80.0 && (page.thread() is .Some(_) || left == 0.0 && page.home()) {
         s.header(key, b, page, center, room, p, mut v)
     }
     let end = if left == 0.0 || page.thread() is .Some(_) { center - 90.0 } else { x - kit.SPACE_S }
-    if end <= at.x { return }
-    kit.place(mut v, "status", ui.Rect.new(at.x, at.y, end - at.x, at.h)) { mut v =>
+    if end <= start { return }
+    kit.place(mut v, "status", ui.Rect.new(start, at.y, end - start, at.h)) { mut v =>
         v.scope("topics", { (move m: client.bot_pages.Msg) -> Msg => .Talk(key.clone(), move m) }) { mut v =>
             v.row("pages", ui.Box { h: .Fill, align: .Center, gap: kit.SPACE_S }) { mut v =>
                 page.controls(p, mut v)
