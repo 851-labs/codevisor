@@ -130,3 +130,14 @@ test "submitting a plan note cannot switch Request Changes to a highlighted Impl
     s.on(.Submit, mut c)
     assert s.state is .Sending(f, .ClearPlan) && f.next_step() is .Some(.Feedback("Include flags"))
 }
+
+test "the recommended tag changes only the presentation, including after a non-ASCII label" {
+    let label = "🇯🇵 Japan (RECOMMENDED)"
+    assert option_title(label) == "🇯🇵 Japan  Recommended"
+    assert option_title("(recommended)") == "(recommended)"
+    let q = example("options")
+    q.questions[0].options[0].label = label.clone()
+    let form = Form.of(q)
+    form.pages[0].choose(0)
+    assert form.pages[0].entry() is .Some(entry) && entry.answers == [label]
+}

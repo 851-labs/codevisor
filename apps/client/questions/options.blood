@@ -1,0 +1,27 @@
+namespace client.questions
+
+/// Reserve additional space for wrapped labels within the same five-row limit.
+fn Page.lines(page: Page, context: str) -> u64 {
+    let n = page.count()
+    if n >= VISIBLE { return VISIBLE }
+    if page.spec.title.len > 64 || context.len > 64 { n += 2 }
+    for option in page.spec.options {
+        if !option.detail.is_empty() || option.label.len > 54 { n += 1 }
+    }
+    std.num.min(n, VISIBLE)
+}
+
+/// Keep the agent's original answer untouched in Page.entry.
+fn option_title(label: str) -> str {
+    let at: u64 = 0
+    while at < label.len {
+        let start = at + (label[at..].find("(") ?? break)
+        let end = start + (label[start..].find(")") ?? break) + 1
+        if std.text.lower(label[start..end]) == "(recommended)" {
+            let name = std.text.trim("${label[..start]}${label[end..]}")
+            if !name.is_empty() { return "$name  Recommended" }
+        }
+        at = start + 1
+    }
+    label.clone()
+}

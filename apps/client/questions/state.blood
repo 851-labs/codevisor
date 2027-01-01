@@ -3,6 +3,7 @@ namespace client.questions
 
 pub struct State {
     priv state: Stage = .Idle
+    priv rows: ui.Id = ui.Id.none()
     /// Invalidates queued input when the visible form, page or submission changes.
     priv revision: u64 = 0
 }
@@ -21,7 +22,7 @@ enum Stage {
 
 pub enum Msg {
     Advance(str, u64, u64), Choose(u64), Previous, Next, Up, Down, Enter, Submit, Dismiss
-    Type(str), Secure(kit.SecretMsg), Field(ui.Id)
+    Type(str), Secure(kit.SecretMsg), Field(ui.Id), Rows(ui.Id)
     Sent(core.RequestId), Finished(client.answers.Event)
 }
 pub fn State.observe(mut s: State, request: Option<client.chats.Request>, plan: Placement = .Above) {
@@ -90,6 +91,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         return
     }
     if !s.showing() { return }
+    if m is .Rows(id) { s.rows = id; return }
     if m is .Field(id) { c.focus(id); return }
     if m is .Advance(id, page, row) {
         if s.state is .Editing(form) && form.request.id == id && form.page == page
@@ -104,6 +106,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     let count = f.pages[i].count()
     let last = i + 1 == f.pages.len()
     let use_highlight = m is .Enter
+    let reveal = m is .Up | .Down | .Choose(_)
     match move m {
         .Dismiss => {
             let id = f.request.id.clone()
@@ -131,7 +134,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
                 c.after(std.time.millis(250), .Advance(f.request.id.clone(), i, row))
             }
         }
-        .Field(_) => return
+        .Field(_) | .Rows(_) => return
         .Enter | .Submit => {
             let row = f.pages[i].highlight
             // The button and text field confirm the checked answer. Only list navigation accepts the highlight.
@@ -151,5 +154,8 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Sent(_) | .Finished(_) => {}
     }
     if f.page != i { s.revision += 1 }
+    else if reveal && !s.rows.is_none() && f.pages[i].spec.kind is .Choose && count > 0 {
+        c.scroll(s.rows.child("choice ${f.pages[i].highlight}"), .Reveal, false)
+    }
     s.state = .Editing(move f)
 }

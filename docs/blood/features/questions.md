@@ -32,10 +32,11 @@ The plan card replaces an empty message field. If the person is typing, editing 
 
 While editing a goal, the draft saves the objective and its caret alongside the earlier message and both ends of its selection. After reopening, Escape restores that selection in its original direction. Submitting the objective returns the saved draft to the message, even if the person closes the app without typing another character.
 
+The question, context and options share one scrolling area so long text wraps without pushing the answer field or buttons off the card. Arrow and number keys bring the highlighted choice into view. The Recommended hint is for display only. The agent gets its original label.
+
 ## Left
 
 - [ ] (M) Keep my choices, free text and focus with the right question when I leave the chat and return.
-- [ ] (S) Read long questions, descriptions and the recommended choice in full. Scroll long lists with the highlight.
 - [ ] (M) Recover my answer and the reason if it fails, and close the right card when another device answers or the agent replaces it. Check this across a reconnect.
 - [ ] (S) Keep a private answer masked and out of the transcript.
 - [ ] (S) Dismiss with Escape without sending an answer. Return to a still-open question from its transcript entry.
