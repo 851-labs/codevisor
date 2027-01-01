@@ -1,0 +1,15 @@
+namespace client.pane_order
+
+test "a move puts every shared leaf between the neighbors, leaving local slots alone" {
+    let a = Placed { pane: "a", key: "ffee000000002" }
+    let b = Placed { pane: "b", key: "ffee000000008" }
+    let c = Placed { pane: "c", key: "ffee00000000a" }
+    let d = Placed { pane: "d", key: "ffee00000000b" }
+    let tabs: Vec<Vec<Placed>> = [[a.clone()], [], [d, c], [b.clone()]]
+    assert sorted_slots(tabs) == [0, 1, 3, 2]
+    let moved = positions(tabs, 2)
+    assert moved.len() == 2 && moved[0].pane == "d" && moved[1].pane == "c"
+    assert valid(moved[0].key) && valid(moved[1].key)
+    assert a.key < moved[0].key && moved[0].key < moved[1].key && moved[1].key < b.key
+    assert positions(tabs, 1).is_empty()
+}

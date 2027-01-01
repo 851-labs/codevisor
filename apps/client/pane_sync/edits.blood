@@ -1,0 +1,61 @@
+/// Optimistic changes survive an older snapshot, including one after a successful reply.
+/// A newer edit of the same field replaces the older one. Late replies can't undo it.
+namespace client.pane_sync
+
+@derive(Eq, Show) pub enum Edit { Name(str), Position(str) }
+enum Progress { Queued, Sending(core.RequestId), Accepted }
+struct Entry { pane: str, edit: Edit, progress: Progress }
+pub struct Edits { priv entries: Vec<Entry> = [] }
+pub fn Edits.new() -> Edits { Edits {} }
+
+priv fn Edit.same_field(a: Edit, b: Edit) -> bool {
+    a is .Name(_) && b is .Name(_) || a is .Position(_) && b is .Position(_)
+}
+pub fn Edits.queue(mut e: Edits, pane: str, move edit: Edit) {
+    e.entries.retain { one => one.pane != pane || !one.edit.same_field(edit) }
+    e.entries.push(Entry { pane: pane.clone(), edit, progress: .Queued })
+}
+pub fn Edits.discard(mut e: Edits, pane: str) { e.entries.retain { one => one.pane != pane } }
+
+pub fn Edits.observe(mut e: Edits, pane: str, name: str, position: str) {
+    e.entries.retain { one =>
+        one.pane != pane || match one.edit { .Name(n) => n != name, .Position(p) => p != position }
+    }
+}
+
+pub fn Edits.position(e: Edits, pane: str, fallback: str) -> str {
+    for one in e.entries { if one.pane == pane && one.edit is .Position(p) { return p.clone() } }
+    fallback.clone()
+}
+pub fn Edits.name(e: Edits, pane: str) -> Option<str> {
+    for one in e.entries { if one.pane == pane && one.edit is .Name(n) { return .Some(n.clone()) } }
+    .None
+}
+
+pub struct Sent { priv pane: str, priv edit: Edit, priv request: core.RequestId }
+
+pub fn Edits.send(
+    e: Edits, machine: client.workspaces.MachineId, workspace: client.workspaces.WorkspaceId
+) -> Option<Sent> needs { Panes } {
+    let i = e.entries.find_index({ one => one.progress is .Queued }) ?? return .None
+    let one = e.entries[i]
+    let write: Write = match one.edit { .Name(n) => .Rename(n.clone()), .Position(p) => .Position(p.clone()) }
+    let change = Change { workspace: workspace.clone(), pane: one.pane.clone(), write }
+    let request = Panes.submit(machine, change)
+    .Some(Sent { pane: one.pane.clone(), edit: one.edit.clone(), request })
+}
+pub fn Edits.sent(mut e: Edits, sent: Sent) {
+    for one in mut e.entries {
+        if one.pane == sent.pane && one.edit == sent.edit { one.progress = .Sending(sent.request); return }
+    }
+}
+/// On failure the visible title or order comes from the latest snapshot again.
+pub fn Edits.answer(mut e: Edits, answer: Answer) -> Option<(str, Edit, str)> {
+    let i = e.entries.find_index({ one => one.progress is .Sending(id) && id == answer.id }) ?? return .None
+    if answer.result is .Err(why) {
+        let one = e.entries.remove(i) catch { std.NotFound => return .None }
+        return .Some((move one.pane, move one.edit, why.message()))
+    }
+    e.entries[i].progress = .Accepted
+    .None
+}

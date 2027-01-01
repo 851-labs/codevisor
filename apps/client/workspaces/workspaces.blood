@@ -48,6 +48,9 @@ namespace client.workspaces
     Fork { chat: ChatId, machine: MachineId }
 }
 @derive(Eq, Show) pub struct Tab {
+    pub position: str = ""
+    /// The server stores this pane title. A terminal shows its live title and the main chat shows the workspace name.
+    pub stored_title: str = ""
     pub harness: str = ""
     pub parent: Parent = .Root
     pub created: str = ""
