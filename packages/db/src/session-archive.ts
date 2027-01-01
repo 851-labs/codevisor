@@ -1,3 +1,4 @@
+import type { EventEnvelope } from "@codevisor/api"
 import type Database from "better-sqlite3"
 import type { Effect } from "effect"
 
@@ -11,7 +12,9 @@ import { retireSessionTurn, retireWorkspaceTurns } from "./session-turn-retire.j
 
 export interface SessionStandingService extends DeferredArchivesService {
   readonly retireSessionTurn: (id: string) => Effect.Effect<void, DatabaseError>
-  readonly archiveSession: (id: string) => Effect.Effect<void, DatabaseError>
+  readonly archiveSession: (
+    id: string
+  ) => Effect.Effect<ReadonlyArray<EventEnvelope>, DatabaseError>
   readonly detachSession: (id: string) => Effect.Effect<void, DatabaseError>
 }
 

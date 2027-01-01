@@ -3,11 +3,13 @@ import { existsSync } from "node:fs"
 import { decode, DetachedAgent, SessionSummary, Workspace, Worktree } from "@codevisor/api"
 import { Schema } from "effect"
 import { describe, expect, it, vi } from "vitest"
+import { WebSocket } from "ws"
 
 import { archiveJobs } from "../archive-jobs.js"
 import { jsonRequest, run } from "../test-support.js"
 import { withWorktreeLifecycle } from "../worktree-lifecycle.js"
 import { createBot, decodeBot, setUp, type Running } from "./bot-test-support.js"
+import { parseFrame } from "./session-test-support.js"
 
 const chatIn = (running: Running, id: string, references: Record<string, string> = {}) =>
   jsonRequest(running.server, "/v1/sessions", {
@@ -113,6 +115,44 @@ describe("archiving an agent's workspace", () => {
       "loose-child",
       "loose-grandchild"
     ])
+  })
+
+  it("delivers an archived child to a live navigation subscriber without a tab change", async () => {
+    const running = await setUp()
+    await running.addProject("api-project", "api")
+    await chatIn(running, "lead")
+    await looseChat(running, "helper", "lead")
+    const panes = await run(running.services.db.listWorkspacePanes)
+    expect(panes.some((pane) => pane.resourceId === "helper")).toBe(false)
+
+    const socket = new WebSocket(
+      `${running.server.url.replace("http:", "ws:")}/v1/events/socket?sync=1`
+    )
+    const frames: ReturnType<typeof parseFrame>[] = []
+    socket.on("message", (data: Buffer) => frames.push(parseFrame(data.toString())))
+    try {
+      await vi.waitFor(() => expect(frames.at(-1)?.kind).toBe("keepalive"))
+      frames.length = 0
+      const archived = await jsonRequest(running.server, "/v1/agents/helper/archive", {
+        body: JSON.stringify({ callerAgentId: "lead" }),
+        method: "POST"
+      })
+      expect(archived.status).toBe(200)
+      await vi.waitFor(() =>
+        expect(frames).toContainEqual(
+          expect.objectContaining({
+            kind: "navigation.changed",
+            payload: expect.objectContaining({
+              sessions: expect.arrayContaining([
+                expect.objectContaining({ id: "helper", isArchived: true })
+              ])
+            })
+          })
+        )
+      )
+    } finally {
+      socket.terminate()
+    }
   })
 
   it("archives what a chat owns when an agent archives that chat", async () => {

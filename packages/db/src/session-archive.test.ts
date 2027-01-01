@@ -28,6 +28,18 @@ const archivedById = async (db: CodevisorDatabaseService) =>
   new Map((await run(db.listSessions)).map((chat) => [chat.id, chat.isArchived === true]))
 
 describe("chat archived state", () => {
+  it("returns the journaled navigation change only when the chat becomes archived", async () => {
+    const { db } = await openDatabase()
+    const project = await run(db.createProject({ folderPath: "/tmp/chat-archive" }))
+    const { session } = await workspaceWithChat(db, project.id, "shown")
+    const { eventCursor } = await run(db.getNavigationSnapshot)
+
+    const changes = await run(db.archiveSession(session.id))
+    const batch = await run(db.readSyncBatch(eventCursor))
+    expect(changes).toMatchObject([{ kind: "navigation.changed", id: batch.cursor }])
+    expect(await run(db.archiveSession(session.id))).toEqual([])
+  })
+
   it("archives and restores a workspace's chats with it", async () => {
     const { db } = await openDatabase()
     const project = await run(db.createProject({ folderPath: "/tmp/chat-archive" }))

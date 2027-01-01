@@ -1,5 +1,6 @@
 import type { SessionSummary, Workspace, WorkspacePane } from "@codevisor/api"
 import type { CheckoutService, TrashHandle } from "@codevisor/worktrees"
+import { Effect } from "effect"
 
 import {
   archiveAgentsCreatedBy,
@@ -231,7 +232,11 @@ export const archiveChatAndOwned = async (
   const { services, fanout, turns } = context
   await clearPromptQueue(services, fanout, chat.id)
   forgetRetiredSessionTurn(services, turns, chat.id)
-  await run(services.db.archiveSession(chat.id))
+  await run(
+    Effect.flatMap(services.db.archiveSession(chat.id), (changes) =>
+      Effect.forEach(changes, (event) => fanout.publish(event), { discard: true })
+    )
+  )
   await closeChatTabs(services, fanout, chat.id)
   await scheduleChatCleanup(context, chat.id, cleanup)
   await archiveAgentsOf(context, [chat.id])
