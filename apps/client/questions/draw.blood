@@ -119,9 +119,11 @@ priv fn Page.draw_row(page: Page, row: u64, w: f32, p: kit.Palette, mut v: ui.Vi
                 v.rect("mark", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), style: mark })
             }
             v.text_box("option", short, .Fill, .Hug, v.style(ui.Style { color: .Some(ink), font: p.font(.Body) }))
+            v.decorative()
             if row < 9 {
                 let color = if active { ink } else { p.secondary }
                 v.text("shortcut", "${row + 1}", v.style(ui.Style { color: .Some(color), font: p.font(.Body) }))
+                v.decorative()
             }
         }
         kit.hit_area(mut v, title, kit.ControlState {}, .Choose(row))
