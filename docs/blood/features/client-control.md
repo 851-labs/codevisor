@@ -48,13 +48,15 @@ On X11 the requested frame must fit the current display’s work area. Headless 
 
 Use two isolated servers and pass the second data folder to `--also-server`. Each server should list one window with the same client and host IDs. Select a workspace through each server in turn. Only its server should see the active workspace. Check the selected chat, tab and split against the window. Read both contexts at once, toggle the shared sidebar from either machine, then restart with the same client profile. The last visibility choice should survive.
 
+A project lookup may outlive its control socket. The client checks for a disconnect before posting New Chat to the window and carries the original deadline through opening and native reads. A Settings editor keeps its draft when an agent requests dismissal. Context remains available while the sheet is open.
+
+On a scratch server, switching bots hid the previous bot's layout and returning restored both panes. Edits under Edit Bot were refused. Dragging a pane from above its neighbour to its left kept their IDs in order. Resizing with the earlier observation failed and left both halves equal. Listing clients reads the window again and replaces that observation.
+
 ## Left
 
 - [ ] (M) Open a workspace, tab or pane and return to the selected chat, or to the main chat if it disappeared. Restoring the selected pane waits for client-layout and client-settings.
-- [ ] (S) Check that asking a sandbox machine for New Chat leaves my selection alone. New Chat, Home, Settings, missing projects and closed destinations passed on two scratch servers.
+- [ ] (S) Check that asking a sandbox machine for New Chat leaves my selection alone. Real Cloud machines wait for client-foundation. New Chat, Home, Settings, missing projects and closed destinations passed on two scratch servers.
 - [ ] (M) Split, resize, move and detach panes and reorder tabs while I also close or move a tab. The scratch window kept focus and size until restart, then lost the split. Restoring it waits for client-layout and client-settings.
 - [ ] (M) Focus, minimize, restore, move, resize and enter or leave full screen on Mac and Windows. Check the returned frame on a second display and after a refused or slow transition.
 - [ ] (M) Keep my window unchanged during startup, setup, an open sheet or a lost connection. Check that reconnecting never repeats a command.
 - [ ] (S) Check an archived chat with history while keeping its layout read-only. An empty archive reports the right page and refuses edits.
-- [ ] (M) Rearrange a bot's splits without offering tab commands. Check the result while switching bots and while a bot editor is open.
-- [ ] (S) Check rotating a split by hand while the agent is resizing it. Keeping the same pane order after rotation is covered by the window tests. A fresh observation replaces the previous one.

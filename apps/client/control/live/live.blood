@@ -90,11 +90,31 @@ priv fn connect(
         let received = worker.now_ms()
         if request.command is .Page(.NewChat(page)) && page.project_id is .Some(id) {
             let projects = api.Transport.send(to, api.get_projects()).read<Vec<api.Project>>()
+            if !connected(mut socket, route, generation, received + 3000) { return true }
             request.command = validate(id, projects, worker.now_ms().saturating_sub(received))
         }
         splits.check(mut request)
         let reply = perform(state, turn, replies, mut splits, move request, received + 4000) ?? return true
         if (try socket.send_text(reply)) is .Err(_) { return true }
+    }
+}
+
+/// A project lookup can outlive the socket. Drain any competing requests before
+/// handing the change to the window so a close behind them cancels it too.
+priv fn connected(mut socket: http_client.WebSocket, route: Route, generation: u64, until: u64) -> bool needs {
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
+} {
+    loop {
+        match move (try socket.next(2)) {
+            .Err(.TimedOut) => return true
+            .Ok(.Text(text)) => {
+                let next = client.control.read(route.machine, generation, text) ?? return false
+                let why = client.control.Refusal { message: "Window is changing" }
+                if (try socket.send_text(client.control.response(next.ticket.id, .Err(why)))) is .Err(_) { return false }
+                if worker.now_ms() >= until { return false }
+            }
+            _ => return false
+        }
     }
 }
 
