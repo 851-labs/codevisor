@@ -1,0 +1,35 @@
+namespace client.desktop_setup.live
+
+pub struct Question { pub operation: client.desktop_setup.Operation }
+impl client.calls.Question<client.desktop_setup.Event> for Question {
+    fn request(q: Self) -> api.Request {
+        match q.operation {
+            .Status => api.get_desktop()
+            .Install => api.post_desktop_packages()
+            .ReplaceOld => api.post_desktop_replace_old()
+            .Start => api.post_desktop_start()
+            .ReplaceUnmanaged => {
+                let r = api.post_desktop_start()
+                r.add_query("replace", "1")
+                r
+            }
+            .Remove => api.delete_desktop()
+            .StopSharing => {
+                let r = api.delete_desktop()
+                r.add_query("unshare", "1")
+                r
+            }
+        }
+    }
+
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.desktop_setup.Event {
+        client.desktop_setup.Event { id, result: reply.read<api.DesktopStatus>() }
+    }
+}
+
+pub layer Live(line: view Mutex<client.calls.Line<Question, client.desktop_setup.Event>>): client.desktop_setup.Setup {
+    fn ask(machine: client.workspaces.MachineId, operation: client.desktop_setup.Operation) -> core.RequestId {
+        line.with { mut l => l.ask(machine, Question { operation }) }
+    }
+    fn take_events() -> Vec<client.desktop_setup.Event> { line.with { mut l => l.take_events() } }
+}

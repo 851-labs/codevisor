@@ -1,0 +1,90 @@
+namespace client.desktop_setup
+
+priv layer Fake: Setup {
+    fn ask(machine: client.workspaces.MachineId, operation: Operation) -> core.RequestId {
+        core.RequestId { number: 7 }
+    }
+    fn take_events() -> Vec<Event> { [] }
+}
+priv fn machine() -> State { State { machine: client.workspaces.MachineId { text: "scratch" } } }
+priv fn desktop() -> api.DesktopStatus {
+    api.DesktopStatus { state: .None, account: "demo", system: "Linux", missing: [], starts_at_boot: false, log_hint: "" }
+}
+priv fn answer(status: api.DesktopStatus) -> Msg {
+    .Answer(Event { id: core.RequestId { number: 7 }, result: .Ok(status.clone()) })
+}
+
+test "An install still busy on the next check does not send the install again" {
+    provide { Fake } {
+        let s = machine()
+        let status = desktop()
+        status.missing = ["Xfce"]
+        status.package_manager = .Some("apt")
+        status.sudo = .Some(.Passwordless)
+        s.advance(status.clone(), .Prepare)
+        assert s.phase is .Pending(_, .Install, .Installed)
+        status.busy = .Some("Installing")
+        s.on(answer(status))
+        assert s.phase is .Waiting(.Installed)
+        s.on(.Check)
+        assert s.phase is .Pending(_, .Status, .Installed)
+        status.busy = .None
+        s.on(answer(status))
+        assert s.phase is .Failed(_)
+    }
+}
+
+test "A managed desktop can be removed and a shared one can only be unshared" {
+    provide { Fake } {
+        let s = machine()
+        let status = desktop()
+        status.state = .Running
+        s.advance(status.clone(), .Inspect)
+        s.on(.Remove)
+        assert s.phase is .Asking(.Remove, _)
+        s.on(.Cancel)
+        s.on(.Confirm)
+        assert s.phase is .Ready(_)
+        status.unmanaged = .Some(true)
+        s.advance(status.clone(), .Inspect)
+        s.on(.Remove)
+        assert s.phase is .Asking(.StopSharing, _)
+        s.on(.Confirm)
+        assert s.phase is .Pending(_, .StopSharing, .Finish)
+        s.on(.Answer(Event { id: core.RequestId { number: 6 }, result: .Ok(desktop()) }))
+        assert s.phase is .Pending(_, .StopSharing, .Finish)
+        s.on(answer(desktop()))
+        assert s.phase is .NoDesktop(_)
+    }
+}
+
+test "Replacing old and unmanaged desktops needs separate consent" {
+    provide { Fake } {
+        let s = machine()
+        let status = desktop()
+        status.old_desktop = .Some(api.OldDesktop { units: ["old"] })
+        status.sudo = .Some(.Passwordless)
+        s.advance(status.clone(), .Prepare)
+        assert s.phase is .Asking(.ReplaceOld, _)
+        s.on(.Confirm)
+        assert s.phase is .Pending(_, .ReplaceOld, .RemovedOld)
+        status.old_desktop = .None
+        status.unmanaged = .Some(true)
+        s.on(answer(status))
+        assert s.phase is .Asking(.ReplaceUnmanaged, _)
+        s.on(.Confirm)
+        assert s.phase is .Pending(_, .ReplaceUnmanaged, .Finish)
+    }
+}
+
+test "A password prompt stays in the terminal" {
+    provide { Fake } {
+        let s = machine()
+        let status = desktop()
+        status.missing = ["TigerVNC"]
+        status.package_manager = .Some("apt")
+        status.sudo = .Some(.Password)
+        s.advance(move status, .Prepare)
+        assert s.phase is .NeedsAdministrator(_, command) && command == "codevisor desktop setup"
+    }
+}
