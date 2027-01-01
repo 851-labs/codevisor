@@ -1,3 +1,5 @@
 namespace client.files
 
-fn icons() -> kit.tree.IconProvider { kit.tree.IconProvider { inset: -6.0, ..client.icons.for_tree() } }
+fn icons() -> kit.tree.IconProvider {
+    kit.tree.IconProvider { inset: -6.0, offset_x: -2.0, offset_y: 1.0, ..client.icons.for_tree() }
+}

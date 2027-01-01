@@ -125,10 +125,12 @@ pub fn State.draw(
                 let style = v.style(ui.Style { clip_children: true })
                 let stack = v.open_stack("diff", ui.Box { w: .Fill, h: .Fill, style })
                 let viewed_key = keys.label("review.viewed")
+                let ink = ui.Color.over_srgb(p.window_background, p.label, p.label.alpha())
+                let palette = kit.Palette { foreground: ink, ..p }
                 s.rows.draw(mut v, p, look, { (move m: kit.list.RowsMsg) -> Msg => .Rows(move m) }, row_info) {
                     mut v, move r =>
                     let b = s.block(r.row)
-                    s.draw_row(files[b.file], b, r, viewed_key, p, mut v)
+                    s.draw_row(files[b.file], b, r, viewed_key, palette, mut v)
                 }
                 v.main_stop()
                 if s.rows.row_at(0.0, v.now_ns) is .Some(row) {
@@ -298,7 +300,7 @@ priv fn State.cell(
     let col = digits.to_f32() * std.f32.ceil(char_width) + 6.0
     let x = if s.layout is .Unified { col * 2.0 + 22.0 } else { col + 22.0 }
     let margin = ui.Rect.new(rect.x, 0.0, x - 6.0, c.band)
-    let _ = v.paint_rect(ui.PaintRect { at: margin, fill: kit.white(0.08) })
+    let _ = v.paint_rect(ui.PaintRect { at: margin, fill: kit.black(0.08) })
     if mark is .Added | .Deleted {
         let fill = tint.scale_alpha(0.12)
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(rect.x, 0.0, rect.w, c.band), fill })
@@ -329,8 +331,7 @@ priv fn State.cell(
             spans.retain { token => !(token.role is .Punctuation) }
         }
         let seen = kit.cells.Viewport { scroll_x: s.left, w: area.w, tab_width: 4, char_width, face }
-        let palette = kit.Palette { foreground: p.label, ..p }
-        kit.cells.paint_code(mut v, line, spans, seen, area, palette)
+        kit.cells.paint_code(mut v, line, spans, seen, area, p)
     }
     if s.comments.is_empty() { return }
     let side: Side = if mark is .Deleted { .Before(pair.before ?? 0) } else { .After(pair.after ?? 0) }
