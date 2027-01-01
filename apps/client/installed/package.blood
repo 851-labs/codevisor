@@ -1,8 +1,9 @@
 /// Adapter: Codevisor as an installed app, which starts its server and tells the guard of an update whether it works.
-/// "First launch" in docs/blood/UPDATE-PATH.md says what that takes. So far Windows has no installed app.
+/// "First launch" in docs/blood/UPDATE-PATH.md says what that takes.
 ///
-/// `linux/starter.c` is a program of its own, which the package has in /usr/lib/codevisor. It starts the newest version
-/// of the app, or of its server.
+/// The starters are programs of their own. `linux/starter.c` is in /usr/lib/codevisor and starts the newest version of
+/// the app, or of its server. `windows/starter.c` is the Codevisor.exe that shortcuts, links and the start at login
+/// point to. An update never replaces it, so it only chooses the version, and the app starts its server itself.
 Package {
     name: "client.installed"
     caps: [.Clock, .Env, .Fs, .Process, .Scheduler]
@@ -16,6 +17,10 @@ Package {
             frameworks: ["AppKit", "ServiceManagement"]
             libs: ["sqlite3"]
         }
-        windows: Link { c_sources: ["windows/none.c"], c_flags: ["-std=c23"] }
+        windows: Link {
+            c_sources: ["windows/app.c", "windows/data.c", "windows/server.c"]
+            c_flags: ["-std=c23", "-Wall", "-Werror", "-D_CRT_SECURE_NO_WARNINGS"]
+            libs: ["advapi32", "shell32", "user32"]
+        }
     }
 }

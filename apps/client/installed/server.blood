@@ -1,5 +1,5 @@
 /// The server in this app. macOS runs it, also when the app is closed, and starts it again when it ends. On Linux
-/// systemd does that for the person, and without it the app starts the server itself.
+/// systemd does that for the person, and without it the app starts the server itself, as it does on Windows.
 namespace client.installed
 
 priv const AGENT: str = "com.851labs.Codevisor.ServerAgent.plist"
@@ -30,6 +30,11 @@ fn ServerStart.progress(s: ServerStart) -> Progress {
     }
 }
 
+/// Who runs the server, in the words of each system.
+priv fn App.agent(a: App) -> str {
+    match std.os.target() { .MacOs => AGENT, .Windows => a.data(), _ => UNIT }
+}
+
 /// Starts the server, and tells the guard how this start ends, if there is one. Runs beside the window until this task
 /// is cancelled.
 pub fn Launch.run(l: Launch) needs { Computer, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } {
@@ -37,7 +42,7 @@ pub fn Launch.run(l: Launch) needs { Computer, std.tasks.Tasks, std.sys.Fs, std.
     let has_own_server = Computer.has_own_server(l.app.data())
     let before = ServerStart.read(l.app)
     let is_running = before.build == l.app.build && Computer.is_own(before.pid)
-    if !has_own_server && !is_running { Computer.start_agent(if std.os.target_os() == MAC_OS { AGENT } else { UNIT }) }
+    if !has_own_server && !is_running { Computer.start_agent(l.app.agent()) }
     if l.start == .Ordinary { return }
     let end = if has_own_server { Progress.Healthy } else { l.await_server(before, is_running) ?? return }
     if end == .Healthy { await_window() ?? return }

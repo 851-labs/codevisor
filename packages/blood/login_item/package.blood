@@ -1,5 +1,5 @@
-/// Whether the system opens the app when the person logs in, for an app that is installed. macOS keeps that itself, and
-/// on Linux it is a file.
+/// Whether the system opens the app when the person logs in, for an app that is installed. macOS keeps that itself, on
+/// Linux it is a file, and on Windows a value in the registry.
 Package {
     name: "login_item"
     caps: []
@@ -11,6 +11,6 @@ Package {
             c_flags: ["-std=c23", "-fobjc-arc"]
             frameworks: ["AppKit", "ServiceManagement"]
         }
-        windows: Link { c_sources: ["absent.c"], c_flags: ["-std=c23"] }
+        windows: Link { c_sources: ["windows/login_item.c"], c_flags: ["-std=c23"], libs: ["advapi32", "shell32"] }
     }
 }
