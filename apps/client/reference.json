@@ -471,5 +471,7 @@
     "press Add",
     "press Edit…",
     "move 600 22"
-  ]
+  ],
+  "sharing-viewer": [],
+  "sharing-details": ["press Connection Details"]
 }

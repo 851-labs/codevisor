@@ -149,8 +149,8 @@ pub layer MacViewer: client.mac_viewer.MacViewer {
         updates.with { mut q =>
             q.push(displays(display))
             q.push(.Diagnostics(client.mac_viewer.Diagnostics {
-                decoder: "HEVC · Hardware", streams: 4, connect_ms: .Some(284), rtt: .Some(14), relay: .Some(false)
-                kbps: 4820, skipped: 2, recovered: 7, capture_us: 3200, encode_us: 2100, decode_us: 1200
+                decoder: "HEVC · Hardware", streams: 1, connect_ms: .Some(284), rtt_us: .Some(14000)
+                relay: .Some(false), kbps: 4820, skipped: 0, recovered: 0, capture_us: 0, encode_us: 0, decode_us: 1200
             }))
         }
         events.with { mut q =>

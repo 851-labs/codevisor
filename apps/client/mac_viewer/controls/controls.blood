@@ -33,6 +33,12 @@ fn Selection.display(s: Selection) -> str {
 
 fn Sound.volume(s: Sound) -> u8 { if s is .Playing(n) { n } else { 0 } }
 
+/// How large the shared display is. The picture can be smaller than that.
+pub fn State.size(s: State) -> Option<(u64, u64)> {
+    let selected = s.selection.display()
+    for d in s.choices { if d.id == selected { return .Some((d.width, d.height)) } }
+    .None
+}
 /// 0 while it is silent.
 pub fn State.volume(s: State) -> u8 { s.sound.volume() }
 pub fn State.set_volume(mut s: State, volume: u8) {

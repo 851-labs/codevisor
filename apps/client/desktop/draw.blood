@@ -1,7 +1,8 @@
 namespace client.desktop
 
-/// Where the controls of a desktop are: over its picture, or in the toolbar of the window.
-@derive(Copy, Eq) pub enum Controls { Own { left: f32, right: f32 }, Window }
+/// Where the controls of a desktop are: in the bar of its own window, beside the buttons of that, over the picture of a
+/// pane, or in the toolbar of the main window.
+@derive(Copy, Eq) pub enum Controls { Own { left: f32, right: f32 }, Pane, Window }
 
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let (left, right) = v.look().caption_insets()
@@ -10,7 +11,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
 
 fn State.draw_content(s: State, size: ui.Size, controls: Controls, p: kit.Palette, mut v: ui.View<Msg>) {
     let live = s.connection is .Live { .. }
-    let bar = if controls is .Own { .. } { BAR } else { 0.0 }
+    let bar = if controls is .Window { 0.0 } else { BAR }
     let room = ui.Size { w: size.w, h: std.num.max(1.0, size.h - bar) }
     if s.connection.accepts_input() && s.resolution.follows() {
         let (w, h) = (room.w.to_u16(), room.h.to_u16())
@@ -25,11 +26,12 @@ fn State.draw_content(s: State, size: ui.Size, controls: Controls, p: kit.Palett
         return
     }
     v.col("desktop", ui.Box { w: .Fill, h: .Fill, style }) { mut v =>
-        if controls is .Own { left, right } {
+        if !(controls is .Window) {
+            let (left, right) = if controls is .Own { left, right } { (left, right) } else { (0.0f32, 0.0f32) }
             let first = ui.Insets { left: std.num.max(kit.SPACE_M, left), right: std.num.max(kit.SPACE_S, right) }
             v.row("controls", ui.Box { h: .Fixed(BAR), align: .Center, pad: first }) { mut v =>
                 let side = p.metrics.toolbar_control_height
-                s.toolbar(ui.Size { w: size.w - first.left - first.right, h: side }, p, mut v)
+                s.toolbar(ui.Size { w: size.w - first.left - first.right, h: side }, p, mut v, controls is .Own { .. })
             }
         }
         v.stack("area", ui.Box { w: .Fill, h: .Fill }) { mut v =>

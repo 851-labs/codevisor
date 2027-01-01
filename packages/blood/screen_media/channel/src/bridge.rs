@@ -73,7 +73,7 @@ impl Bridge {
                         let stats = session.media.stats();
                         let path = session.connection.paths().into_iter().find(|p| p.selected);
                         Ok(serde_json::to_vec(&serde_json::json!({
-                            "rtt": path.as_ref().map(|p| p.rtt_ms.round() as u64),
+                            "rtt_us": path.as_ref().map(|p| (p.rtt_ms * 1000.).round() as u64),
                             "relay": path.map(|p| p.is_relay),
                             "bytes": stats.bytes_received,
                             "skipped": stats.frames_skipped,

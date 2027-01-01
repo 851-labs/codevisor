@@ -20,8 +20,7 @@ pub fn State.draw(
             part.draw_pane(size, p, mut v, layout.placement)
         }
         .Desktop(part) => v.scope("desktop", { (move m: client.desktop.PaneMsg) -> Msg => .Desktop(move m) }) { mut v =>
-            let controls: client.desktop.Controls = if layout.placement is .Window(_) { .Window }
-                else { .Own { left: 0.0, right: 0.0 } }
+            let controls: client.desktop.Controls = if layout.placement is .Window(_) { .Window } else { .Pane }
             part.draw(size, controls, p, mut v)
         }
         .Side(part) => v.scope("side", { (move m: client.new_chat.SideMsg) -> Msg => .Side(move m) }) { mut v =>

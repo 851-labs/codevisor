@@ -1,7 +1,7 @@
 namespace client.mac_viewer.live
 
 @derive(std.Json) struct Network {
-    rtt: Option<u64>, relay: Option<bool>, bytes: u64, skipped: u64, recovered: u64
+    rtt_us: Option<u64>, relay: Option<bool>, bytes: u64, skipped: u64, recovered: u64
 }
 struct Meter {
     since: u64 = 0, bytes: u64 = 0
@@ -35,7 +35,7 @@ fn Media.report(mut m: Media, now: u64) needs { screen_media.channel.Native } {
     let .Some(video) = m.video else { return }
     m.displays.updates.push(.Diagnostics(client.mac_viewer.Diagnostics {
         decoder: m.meter.decoder.clone(), connect_ms: m.meter.connect_ms, streams: video.layout.count
-        rtt: net.rtt, relay: net.relay, kbps: rate, skipped: net.skipped, recovered: net.recovered
+        rtt_us: net.rtt_us, relay: net.relay, kbps: rate, skipped: net.skipped, recovered: net.recovered
         capture_us: m.meter.capture.p95(), encode_us: m.meter.encode.p95(), decode_us: m.meter.decode.p95()
     }))
 }

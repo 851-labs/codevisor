@@ -116,6 +116,7 @@ function drawn(name, look, { width, height }) {
   const file = join(output, `${name}-${look}-client.png`)
   const pane = name.startsWith("simulator-") ? ["--simulator"] : []
   pane.push("--world", worlds[name] ?? "ordinary")
+  if (name.startsWith("sharing-")) pane.push("--desktop", "--native")
   if (["settings-machines", "settings-machine-edit"].includes(name)) pane.push("--all-online")
   if (name === "sidebar-feed") pane.push("--feed")
   if (name.startsWith("feed")) pane.push("--open", "feed")
