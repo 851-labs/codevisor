@@ -111,7 +111,7 @@ export const settings: Icon = {
     primary("gear", pen.ring(gear, { width: 0.94 })),
     secondary("eye", pen.dot(8, 8, 1.4))
   ],
-  filled: (pen) => [primary("gear", pen.solid(gear), cut(pen.plain(circle(8, 8, 1.8))))]
+  filled: (pen) => [primary("gear", pen.solid(gear), cut(pen.plain(circle(8, 8, 3))))]
 }
 
 const BALL = 5.9

@@ -26,16 +26,18 @@ export const terminal: Icon = {
 const LID_BOTTOM = 11.8
 const lid = [
   at(1.9, LID_BOTTOM),
-  at(1.9, 3.1, 1.8, EASE),
-  at(14.1, 3.1, 1.8, EASE),
+  at(1.9, 3.6, 1.3, EASE),
+  at(14.1, 3.6, 1.3, EASE),
   at(14.1, LID_BOTTOM)
 ]
-const deck = (pen: Pen): Shape[] => pen.line([at(0.1, 12.5), at(15.9, 12.5)], { width: 1.7 })
+const lidGlass = [...lid.slice(0, 3), at(14.1, LID_BOTTOM)]
+const deck = (pen: Pen): Shape[] => pen.line([at(0.1, 12.4), at(15.9, 12.4)], { width: 1.35 })
 
 export const laptop: Icon = {
   name: "laptop",
   title: "This computer",
   outlined: (pen) => [primary("lid", pen.line(lid)), secondary("deck", deck(pen))],
+  shade: { percent: 25, draw: (pen) => pen.plain(lidGlass) },
   filled: (pen) => [primary("lid", pen.solid(lid)), secondary("deck", deck(pen))]
 }
 
@@ -54,15 +56,18 @@ export const cloud: Icon = {
 
 const upperRack = body({ left: 2.3, top: 2.4, right: 13.7, bottom: 6.8 }, 1.65, 0.9)
 const lowerRack = body({ left: 2.3, top: 9.2, right: 13.7, bottom: 13.6 }, 0.9, 1.65)
-const RACK = { width: DETAIL }
+const RACK = { width: 0.95 }
 const LIGHTS = [4.6, 11.4]
+const drives = (pen: Pen): Shape[] =>
+  LIGHTS.flatMap((y) => pen.line([at(8.4, y), at(11, y)], { width: DETAIL }))
 
 export const server: Icon = {
   name: "server",
   title: "Server",
   outlined: (pen) => [
     primary("racks", pen.ring(upperRack, RACK), pen.ring(lowerRack, RACK)),
-    secondary("lights", ...LIGHTS.map((y) => pen.dot(5, y, 0.74)))
+    secondary("lights", ...LIGHTS.map((y) => pen.dot(5, y, 0.74))),
+    secondary("drives", drives(pen))
   ],
   filled: (pen) => [
     primary(

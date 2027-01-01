@@ -17,10 +17,10 @@ const folderOf = (top: number, bottom: number): Corner[] => [
   at(1.4, bottom, 1.45, EASE)
 ]
 
-export const folder = centered({
+const bareFolder = centered({
   name: "folder",
   title: "Folder",
-  outlined: (pen) => [primary("folder", pen.ring(folderOf(2.8, 13), { width: 1.03 }))],
+  outlined: (pen) => [primary("folder", pen.ring(folderOf(2.8, 13), { width: 0.98 }))],
   filled: (pen) => [
     secondary(
       "back",
@@ -44,6 +44,14 @@ export const folder = centered({
     )
   ]
 })
+
+export const folder: Icon = {
+  ...bareFolder,
+  outlined: (pen) => [
+    ...bareFolder.outlined(pen),
+    secondary("fold", pen.line([at(1.9, 7), at(14.1, 7)], { width: 0.8 }))
+  ]
+}
 
 const flap = [at(4.7, 7.4, 0.9), at(15.1, 7.4, 0.9), at(13.15, 13, 1.35), at(1.95, 13, 0.75)]
 
@@ -235,8 +243,8 @@ export const files: ReadonlyArray<Icon> = [
   holding("file-move", "Move the file", page, aside),
   folder,
   folderOpen,
-  marked(folder, "folder-new", "New folder", ADDED),
-  marked(folder, "folder-missing", "Folder not found", UNKNOWN),
+  marked(bareFolder, "folder-new", "New folder", ADDED),
+  marked(bareFolder, "folder-missing", "Folder not found", UNKNOWN),
   repository,
   attach,
   copy,

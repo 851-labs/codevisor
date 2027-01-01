@@ -26,7 +26,7 @@ priv fn unavailable_project() -> client.settings.rows.Section<Msg> {
     let back = Msg.Go(client.settings.places.Link { place: .Projects })
     let button = client.settings.rows.Button.new("Back to Projects", move back)
     let missing = project_row("missing", "Project Unavailable", [move button])
-    section("", [missing.with_icon(.Project).about("This project may have been removed.")])
+    section("", [missing.with_quiet_icon(client.icons.Icon.Project.solid()).about("This project may have been removed.")])
 }
 fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
     let s = k.projects
@@ -63,7 +63,7 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
                     let source = p.repo_key.clone() ?? location(p)
                     let go = Msg.Go(client.settings.places.Link { place: .Project(group.clone()) })
                     let link = client.settings.rows.Row.open(group, p.name, .Quiet, move go)
-                    list.push(link.about(source).with_icon(.Project))
+                    list.push(link.about(source).with_quiet_icon(client.icons.Icon.Project.solid()))
                 }
             }
             list.sort_by { a, b => std.text.lower(a.title).cmp(std.text.lower(b.title)).then(a.id.cmp(b.id)) }

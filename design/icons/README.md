@@ -44,6 +44,10 @@ Some pairs match as they are, such as `sidebar` and `sidebar-closed`, `add` and 
 
 An icon that has to be calm at 11 points can be too simple when it is large. Then `large` holds a second drawing for 20 points and more. `subagents` has one: the small drawing leaves out the legs of the bot. `reasoning` has one too: its lobes are deeper, and the small brain is closer to an oval. The small `offline` has heavier lines, because it says at the end of a row that a machine can’t be reached.
 
+## Shades
+
+A computer can have a weaker fill in its screen, as the Swift app has it where the icon tells which machine something is on. `shade` says what is filled and with how much of the ink, in percent. The Blood package then has the outlined icon once more with that layer below it, such as `codevisor.laptop.shaded`. The fill lies under the strokes up to their middle, so that no light shows between them.
+
 ## Weigh them
 
 `node design/icons/tools/weigh.ts` measures how dark each icon looks from a distance and how much ink it has, and names those outside the band. The band is a hint and not a test: a dot, an ant or a dashed circle may lie outside it. So also look at rows of mixed icons, blurred.
@@ -52,7 +56,7 @@ An icon that has to be calm at 11 points can be too simple when it is large. The
 
 `node design/icons/build.ts` writes the Blood package `packages/blood/codevisor_icons`, which is committed:
 
-- `codevisor_icons.c`: outlines for the renderer, by names such as `codevisor.archive`, `codevisor.archive.fill` and `codevisor.subagents.large`.
+- `codevisor_icons.c`: outlines for the renderer, by names such as `codevisor.archive`, `codevisor.archive.fill`, `codevisor.subagents.large` and `codevisor.laptop.shaded`.
 - `catalog.blood`: an enum with every icon.
 
 It also writes `packages/blood/brand_logos`: the logo of each harness and of those who run sandboxes, by names such as `harness.codex` and `sandbox.modal`. `logos/brands.ts` reads them from the symbols of the Swift app and puts them on our grid. So a new logo goes there, as the README beside `packages/swift/CodevisorUI/Symbols` says. Then run `build.ts`.

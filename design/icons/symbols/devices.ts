@@ -5,7 +5,7 @@ import { at } from "../source/polygon.ts"
 import type { Corner } from "../source/polygon.ts"
 import { EASE, arc, body, circle, mirrored } from "../source/shapes.ts"
 import type { Box } from "../source/shapes.ts"
-import { shrink } from "../source/stroke.ts"
+import { grow, shrink } from "../source/stroke.ts"
 import { DETAIL, headAt, shape } from "./shared.ts"
 import { off, slash } from "./states.ts"
 
@@ -29,21 +29,27 @@ const withDetail = (
   ]
 })
 
-const screen = body({ left: 1, top: 1.6, right: 15, bottom: 11 }, 2.05, 1.2)
+const screen = body({ left: 1.2, top: 2, right: 14.8, bottom: 11 }, 1.55, 1.2)
 const stand = (pen: Pen): Shape[] => [
-  ...pen.line([at(8, 11), at(8, 13.8)], { width: 2.7 }),
-  ...pen.line([at(4.7, 14.1), at(11.3, 14.1)], { width: 1.5 })
+  ...pen.line([at(8, 11), at(8, 13.8)], { width: 1.8 }),
+  ...pen.line([at(5.1, 14.1), at(10.9, 14.1)], { width: 1.05 })
 ]
 const nothing = (): Shape[] => []
 
-const glass = body({ left: 1, top: 1.6, right: 15, bottom: 9.9 }, 2.05, 0.9)
+const glass = body({ left: 1.2, top: 2, right: 14.8, bottom: 10.4 }, 1.55, 0.9)
+const FRAME = 0.88
 const monitor = (name: string, title: string, inside: (pen: Pen) => Shape[]): Icon => ({
   ...withDetail(name, title, screen, inside, stand),
   outlined: (pen) => [
-    primary("frame", pen.solid(screen), cut(pen.plain(shrink(glass, pen.stroke / 2)))),
+    primary(
+      "frame",
+      pen.plain(grow(screen, (pen.stroke * FRAME) / 2)),
+      cut(pen.plain(shrink(glass, (pen.stroke * FRAME) / 2)))
+    ),
     secondary("inside", inside(pen)),
     primary("outside", stand(pen))
-  ]
+  ],
+  shade: { percent: 32, draw: (pen) => pen.plain(glass) }
 })
 
 const desktop = monitor("desktop", "Desktop computer", nothing)
@@ -53,14 +59,14 @@ const desktopAlert = monitor("desktop-alert", "Desktop can’t be shown", (pen) 
 ])
 
 const lowBox = body({ left: 1.6, top: 6, right: 14.4, bottom: 11.6 }, 1.9, 1.35)
-const studio = body({ left: 1.5, top: 3.9, right: 14.5, bottom: 11.3 }, 2.1, 1.5)
+const studio = body({ left: 1, top: 4.3, right: 15, bottom: 11.7 }, 1.6, 1.4)
 const studioPorts = (pen: Pen): Shape[] => [
-  ...[4.7, 6.9].flatMap((x) => pen.line([at(x, 7.1), at(x, 9.2)])),
-  ...pen.dot(11.4, 8.15, 0.9)
+  ...[4.1, 6.1].flatMap((x) => pen.line([at(x, 8.1), at(x, 9.7)], { width: DETAIL })),
+  ...pen.dot(11.9, 8.9, 0.8)
 ]
-const studioFoot = (pen: Pen): Shape[] => pen.line([at(4.6, 13.3), at(11.4, 13.3)])
 
 const allInOne = body({ left: 1.3, top: 1.7, right: 14.7, bottom: 11.3 }, 2, 1.5)
+const allInOneGlass = body({ left: 1.3, top: 1.7, right: 14.7, bottom: 8.5 }, 2, 0.3)
 const chin = (pen: Pen): Shape[] => pen.line([at(1.5, 8.5), at(14.5, 8.5)], { width: 0.92 })
 const post = (pen: Pen): Shape[] => [
   ...pen.line([at(8, 11.3), at(8, 14)]),
@@ -276,7 +282,7 @@ const lab: Icon = {
   ]
 }
 
-const CRATE = { width: 0.91 }
+const CRATE = { width: 0.97 }
 const crate = boxed({ left: 2.1, top: 2.2, right: 13.9, bottom: 13.8 }, 5.9, 2)
 const crateSeam = [at(2.3, 5.9), at(13.7, 5.9)]
 const tape = (pen: Pen): Shape[] => pen.line([at(8, 2.5), at(8, 8.1)], CRATE)
@@ -307,8 +313,11 @@ export const devices: ReadonlyArray<Icon> = [
   desktopAlert,
   off(desktop, "No machine", slash(at(2.7, 1.8), at(14.3, 13.4))),
   withDetail("mini-computer", "Small computer", lowBox, (pen) => pen.dot(11.3, 8.8, 0.95)),
-  withDetail("all-in-one", "Computer in its screen", allInOne, chin, post),
-  withDetail("studio-computer", "Studio computer", studio, studioPorts, studioFoot),
+  {
+    ...withDetail("all-in-one", "Computer in its screen", allInOne, chin, post),
+    shade: { percent: 32, draw: (pen) => pen.plain(allInOneGlass) }
+  },
+  withDetail("studio-computer", "Studio computer", studio, studioPorts),
   withDetail("workstation", "Workstation", standing, grille, feet),
   withDetail("tower", "PC", tower, drives),
   phone,

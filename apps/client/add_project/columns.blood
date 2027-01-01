@@ -6,7 +6,7 @@ pub enum Child { Ready, Queued(str), Waiting(str, core.RequestId), Failed(str, s
 fn Folder.listing(move reply: api.FsListResponse, hidden: bool) -> Folder {
     let items = [kit.ComboOption {
         id: e.path.clone(), title: e.name.clone(), detail: if e.is_git_repo { "git" } else { "" }
-        symbol: client.icons.Icon.Project.symbol()
+        symbol: client.icons.Icon.Project.solid()
     } for e in reply.entries]
     Folder { path: move reply.path, parent: move reply.parent, hidden, menu: kit.ComboMenu { options: move items } }
 }

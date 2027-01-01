@@ -60,10 +60,7 @@ priv fn component_row(
     c: client.updates.Component, m: client.updates.OnMachine, o: client.updates.Overview
 ) -> client.settings.rows.Row<Msg> {
     let target = client.updates.Target { machine: m.id.clone(), subject: c.subject.clone() }
-    let (id, symbol): (str, kit.Symbol) = match c.subject {
-        .Codevisor => ("codevisor ${m.id.text}", client.icons.app_symbol())
-        .Harness(id) => ("$id ${m.id.text}", client.icons.for_harness(id))
-    }
+    let id = match c.subject { .Codevisor => "codevisor ${m.id.text}", .Harness(id) => "$id ${m.id.text}" }
     let status: client.settings.rows.Status = .Quiet
     let buttons: Vec<client.settings.rows.Button<Msg>> = []
     match c.state {
@@ -88,8 +85,11 @@ priv fn component_row(
             buttons.push(move again)
         }
     }
-    let out = row(id, c.name, .Buttons { status, buttons: move buttons }).with_symbol(move symbol)
-        .found_by("update version ${m.name}")
+    let plain = row(id, c.name, .Buttons { status, buttons: move buttons }).found_by("update version ${m.name}")
+    let out = match c.subject {
+        .Codevisor => plain.with_quiet_icon(client.icons.app_symbol())
+        .Harness(id) => plain.with_quiet_logo(client.icons.for_harness(id))
+    }
     if c.state is .Failed { .. } { out.about_problem(c.detail()) } else { out.about(c.detail()) }
 }
 priv fn way_back(w: client.updates.WayBack, u: Updates) -> client.settings.rows.Row<Msg> {
@@ -101,7 +101,7 @@ priv fn way_back(w: client.updates.WayBack, u: Updates) -> client.settings.rows.
         .Offered | .Failed { .. } => .Quiet
     }
     let out = row("go-back", "Codevisor ${w.version}", .Buttons { status, buttons: [move button] })
-        .with_symbol(client.icons.app_symbol()).found_by("previous version restore downgrade undo update")
+        .with_quiet_icon(client.icons.app_symbol()).found_by("previous version restore downgrade undo update")
     match w.going {
         .Offered => out.about("You can go back until ${u.clock.day(w.until_ms)}")
         .Working(work) => out.about(work.words)

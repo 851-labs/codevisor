@@ -24,7 +24,7 @@ fn Known.add_group(k: Known, id: str, name: str, mut rows: Vec<client.settings.r
     buttons.push(.with_icon("Manage $name", .MachineActions, .Show(.Some(id.clone()))))
     let label = spoken(name, k.summary(id))
     let head = client.settings.rows.Row.new<Msg>(id, name, .Buttons { status: .Quiet, buttons })
-        .with_symbol(client.icons.for_harness(id)).found_by("harness agent cli").in_state(k.choice_state(id, name))
+        .with_logo(client.icons.for_harness(id)).found_by("harness agent cli").in_state(k.choice_state(id, name))
     head.title_action = .Some(.new(label, .Act(.Inspect(move open))))
     rows.push(move head)
     for m in k.machines {

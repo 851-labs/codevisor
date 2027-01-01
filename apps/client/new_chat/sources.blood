@@ -23,7 +23,7 @@ fn State.add_sources(s: State, copies: Vec<client.projects.Candidate>, mut menu:
         menu.options.push(kit.ComboOption {
             id: item.key(), title: item.project.name.clone()
             detail: if item.reach is .Online(_) { item.name.clone() } else { "${item.name} · Offline" }
-            section: "On Other Machines", symbol: client.icons.Icon.Project.symbol()
+            section: "On Other Machines", symbol: client.icons.Icon.Project.solid()
         })
     }
 }

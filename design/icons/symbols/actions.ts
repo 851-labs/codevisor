@@ -4,7 +4,7 @@ import { cut, primary, secondary } from "../source/pen.ts"
 import type { Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
 import { EASE, circle } from "../source/shapes.ts"
-import { FREE_ARROW, arrowUp, crossed, turned } from "./shared.ts"
+import { FREE_ARROW, arrowUp, crossed, holding, turned } from "./shared.ts"
 import { UNREAD, marked, off, slash } from "./states.ts"
 
 export const add: Icon = {
@@ -39,6 +39,10 @@ export const more: Icon = {
   title: "More",
   outlined: (pen) => [primary("dots", ...[3, 8, 13].map((x) => pen.bead(x, 8, 1.28)))]
 }
+
+const options = holding("options", "Options", circle(8, 8, 6.2), (pen) =>
+  [5, 8, 11].flatMap((x) => pen.bead(x, 8, 0.95))
+)
 
 const lid = (pen: Pen): Shape[] => [
   ...pen.line([at(2, 4.3), at(14, 4.3)]),
@@ -196,6 +200,7 @@ export const actions: ReadonlyArray<Icon> = [
   remove,
   done,
   more,
+  options,
   send,
   deleted,
   archive,

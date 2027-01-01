@@ -163,7 +163,7 @@ priv fn draw_section_title<M, Msg>(section: client.settings.rows.Section<M>, p: 
         let gap = if section.symbol.is_none() { kit.SPACE_M } else { kit.SPACE_S }
         v.row("title", ui.Box { gap, pad: ui.Insets { bottom, ..pad } }) { mut v =>
             if !section.symbol.is_none() {
-                v.system_symbol("icon", section.symbol.name(), 16.0, 14.0, 0, .Color { color: p.secondary })
+                v.system_symbol("icon", section.symbol.name(), 16.0, 14.0, 0, .Color { color: p.label })
                 v.decorative()
             }
             let ink = ui.Style { font: p.font_with_face(.Body, ui.FACE_SEMIBOLD), color: .Some(p.label) }

@@ -65,7 +65,7 @@ priv fn Page.rows(page: Page, pending: Option<Task>, w: f32, p: kit.Palette, mut
         for i in 0..rows.len() {
             let x = rows[i]
             let line = kit.FormRow {
-                title: x.folder_name.clone(), lead: .Symbol(client.icons.Icon.Project.symbol()), w, is_first: i == 0
+                title: x.folder_name.clone(), lead: .QuietSymbol(client.icons.Icon.Project.solid()), w, is_first: i == 0
             }
             kit.form_row(mut v, x.project_id, line, p) { mut v =>
                 let look = kit.Button { state, size: .Small, accessibility_label: "Remove ${x.folder_name}" }

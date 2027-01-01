@@ -57,7 +57,7 @@ pub fn list(k: Known) -> client.settings.rows.Page<Msg> {
 /// One that can be added.
 fn Known.offered(k: Known, id: str, name: str) -> client.settings.rows.Row<Msg> {
     client.settings.rows.Row.button(id, name, .new("Add", want(id, name, .On)))
-        .with_symbol(client.icons.for_harness(id)).found_by("harness agent cli install")
+        .with_logo(client.icons.for_harness(id)).found_by("harness agent cli install")
         .in_state(k.choice_state(id, name))
 }
 

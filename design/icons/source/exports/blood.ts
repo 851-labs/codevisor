@@ -1,6 +1,6 @@
 import type { Icon } from "../icon.ts"
 import { GRID, STROKES, UNITS_PER_POINT_SIZE } from "../render.ts"
-import { besideText, lettersOf, mastersOf, numberText, pointsOf } from "./master.ts"
+import { besideText, lettersOf, mastersOf, numberText, pointsOf, shadedOf } from "./master.ts"
 import type { Master } from "./master.ts"
 
 const POINT_SIZE = 100
@@ -10,7 +10,7 @@ const WEIGHTS = { regular: -0.1816, semibold: 0.1684 }
 
 export const bloodTable = (icons: ReadonlyArray<Icon>): string => {
   const strokes = [STROKES.regular, STROKES.semibold]
-  const masters = mastersOf(icons, strokes)
+  const masters = [...mastersOf(icons, strokes), ...shadedOf(icons, strokes)]
   return [
     "// Codevisor's icons, by names that macOS doesn't know. Made by design/icons. Don't edit it.",
     '#include "../../ui/mac/ui_outlines.h"',
@@ -49,16 +49,25 @@ const numbers = (master: Master): string[] => {
   }))
   return [
     `static const int16_t ${idOf(master)}_at[] = { ${list(middle)} };`,
-    `static const int16_t ${idOf(master)}_step[] = { ${list(steps)} };`
+    `static const int16_t ${idOf(master)}_step[] = { ${list(steps)} };`,
+    ...(isShaded(master)
+      ? [`static const uint8_t ${idOf(master)}_layers[] = { ${covers(master)} };`]
+      : [])
   ]
 }
+
+const isShaded = (master: Master): boolean => master.layers.some((layer) => layer.percent)
+const covers = (master: Master): string =>
+  master.layers.map((layer) => layer.percent ?? 100).join(", ")
 
 const entry = (master: Master): string => {
   const side = numberText(GRID * TABLE_UNIT, 2)
   const top = numberText(besideText({ x: 0, y: 0 }, TABLE_UNIT, POINT_SIZE).y, 2)
-  const letters = master.layers.map((layer) => lettersOf(layer.weights[0]!)).join("")
+  const shaded = isShaded(master)
+  const letters = master.layers.map((layer) => lettersOf(layer.weights[0]!)).join(shaded ? "|" : "")
+  const layers = shaded ? ` .layers = ${idOf(master)}_layers,` : ""
   return `    { .name = "codevisor.${master.name}", .view_box = { 0, ${top}, ${side}, ${side} }, .commands = "${letters}",
-      .at_tenths = ${idOf(master)}_at, .step_tenths = ${idOf(master)}_step, .snaps_to_pixels = true },`
+      .at_tenths = ${idOf(master)}_at, .step_tenths = ${idOf(master)}_step,${layers} .snaps_to_pixels = true },`
 }
 
 const caseOf = (icon: Icon): string =>

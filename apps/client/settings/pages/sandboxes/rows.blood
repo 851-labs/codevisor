@@ -29,7 +29,8 @@ fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
         }
         .Confirm(removal) => s.confirmation(removal)
         .Vendor => page_of([section("", [
-            client.settings.rows.Row.open("orchard", "Orchard", .Quiet, Msg.Sandbox(.Hosts)).with_icon(.Sandbox)
+            client.settings.rows.Row.open("orchard", "Orchard", .Quiet, Msg.Sandbox(.Hosts))
+                .with_quiet_icon(client.icons.Icon.Sandbox.symbol())
         ])])
         .Login => page_of([section("", [
             row("orchard-token", "Access token", .Secret {
