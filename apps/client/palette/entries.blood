@@ -10,6 +10,8 @@ namespace client.palette
     /// A file of the workspace in the window, by its path.
     File(str)
     Setting(client.settings.places.Link)
+    /// A section of the inspector, by its id.
+    Inspector(str)
     /// By its key in the list of bots.
     Bot(str)
 }
@@ -45,7 +47,7 @@ pub struct Entry {
 priv fn Target.id(t: Target) -> str {
     match t {
         .Command(id) => "command $id", .Workspace(id) => "workspace ${id.text}", .Tab(w, t) => "tab ${w.text} ${t.text}"
-        .File(path) => "file $path", .Setting(link) => link.to_text(), .Bot(key) => "bot $key"
+        .File(path) => "file $path", .Setting(link) => link.to_text(), .Inspector(id) => "inspector $id", .Bot(key) => "bot $key"
     }
 }
 /// `detail` says where it is, after the title. It is searched, and so is `more`, which isn't shown.

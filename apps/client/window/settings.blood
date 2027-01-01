@@ -22,7 +22,7 @@ fn State.known_to_settings(s: State) -> client.settings.pages.Known from { s } {
         voice: s.chosen.voice.options, calling: s.chosen.voice.call.attempt() is .Some(_)
         projects: s.chosen.projects, sandboxes: s.chosen.sandboxes, plugins: s.chosen.plugins
         preferences: s.chosen.preferences, device: s.chosen.device
-        keymap: s.commands.keymap, commands: s.commands.menu_bar.groups
+        keymap: s.commands.keymap, shortcuts: s.commands.menu_bar.groups
         machines: s.known.machines, harnesses: s.chosen.harnesses, skills: s.chosen.skills
         updates: client.settings.pages.Updates {
             overview: s.chosen.updates.overview(), clock: s.chosen.updates.clock()

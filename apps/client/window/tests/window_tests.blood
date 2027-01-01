@@ -255,7 +255,7 @@ test "on every system a key does one thing in each place, and leaves alone what 
                 let label = keymap.label_in(c.id(), now)
                 // Only in the menus and the palette.
                 if c is .NewBot | .NewProject | .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts
-                    | .CloseTab {
+                    | .CloseTab | .PinWorkspace | .RenameWorkspace | .ToggleDebugOverlay {
                     assert label.is_empty()
                     continue
                 }
@@ -269,8 +269,9 @@ test "on every system a key does one thing in each place, and leaves alone what 
             for b in c.default_bindings { for one in b.keys.chords() {
                 // The key with the logo.
                 assert ("$style ${c.id}", style is .Mac || !one.mods.ctrl) == ("$style ${c.id}", true)
-                // Control with a letter is for the program in a shell.
-                let is_program = one.key is .Char { ch } && ch >= 'a' && ch <= 'z' && !one.mods.shift && !one.mods.opt
+                // Control with a letter is for the program in a shell, and Control-[ is Escape there.
+                let is_sent = one.key is .Char { ch } && (ch >= 'a' && ch <= 'z' || ch == '[' || ch == ']')
+                let is_program = is_sent && !one.mods.shift && !one.mods.opt
                 let is_usual = style is .Mac || b.context != "shell" || !is_program
                 assert ("$style ${c.id}", is_usual) == ("$style ${c.id}", true)
             } }

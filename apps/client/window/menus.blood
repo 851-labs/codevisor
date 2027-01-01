@@ -6,15 +6,8 @@ struct MenuBar {
     says: str = ""
     simulator: Option<client.simulator.Commands> = .None
     /// The commands as the page of shortcuts lists them.
-    groups: Vec<client.settings.pages.CommandGroup> = groups_for_settings()
+    groups: Vec<client.settings.pages.ShortcutGroup> = groups_for_settings()
 }
-priv fn groups_for_settings() -> Vec<client.settings.pages.CommandGroup> {
-    [
-        client.settings.pages.CommandGroup { title: title.clone(), commands: [c.for_kit() for c in all] }
-        for (title, all) in command_groups()
-    ]
-}
-
 fn State.simulator_commands(s: State) -> Option<client.simulator.Commands> {
     if s.preview.shows_in(.Main) || !(s.windows.main is .Front(_)) { return .None }
     if s.simulator is .Some(part) { return part.commands() }
@@ -53,7 +46,8 @@ fn State.menu_bar(s: State) -> ui.Menu<Msg> {
         f.line()
         s.add_items(mut f, [Command.Save])
         f.line()
-        s.add_items(mut f, [if s.side is .Bots { Command.ArchiveBot } else { .ArchiveWorkspace }])
+        if s.side is .Bots { s.add_items(mut f, [Command.ArchiveBot]) }
+        else { s.add_items(mut f, [Command.PinWorkspace, .RenameWorkspace, .ArchiveWorkspace]) }
     }
     m.menu("Edit") { mut e =>
         if s.can_run(.Undo) { s.add_items(mut e, [Command.Undo, .Redo]) } else { e.standard(.Undo); e.standard(.Redo) }
@@ -73,6 +67,8 @@ fn State.menu_bar(s: State) -> ui.Menu<Msg> {
         s.add_items(mut w, [Command.ToggleSidebar, .ToggleInspector])
         w.line()
         s.add_items(mut w, [Command.ShowCommands])
+        // Nobody else would know what it is for.
+        if s.can_run(.ToggleDebugOverlay) { s.add_items(mut w, [Command.ToggleDebugOverlay]) }
         w.line()
         w.menu("Split") { mut p =>
             s.add_items(mut p, [Command.SplitLeft, .SplitRight, .SplitUp, .SplitDown])
@@ -136,30 +132,6 @@ fn State.life(s: State) -> ui.app.Life<Msg> {
     .MenuBar { item: ui.BarItem { icon: client.icons.MARK, label: "Codevisor" }, menu: m }
 }
 
-/// The commands by the menu they are in, for the page of shortcuts.
-fn command_groups() -> Vec<(str, Vec<Command>)> {
-    [
-        ("Codevisor", [Command.Updates, .Settings, .Shortcuts, .ShowWindow, .Quit])
-        ("Bots", [Command.NewBot, .ArchiveBot])
-        ("Chats and Tabs", [
-            Command.NewChat, .NewTab, .Close, .CloseTab, .CloseWindow, .Reopen, .NextTab, .PreviousTab
-        ])
-        ("Select Tab", [Command.Tab1, .Tab2, .Tab3, .Tab4, .Tab5, .Tab6, .Tab7, .Tab8, .Tab9])
-        ("Move the Keyboard", [
-            Command.FocusLeft, .FocusRight, .FocusUp, .FocusDown, .NextRegion, .PreviousRegion
-        ])
-        ("Find in Chat", [Command.FindChat, .FindNext, .FindPrevious])
-        ("Selection", [Command.AddToChat])
-        ("Files", [Command.NewProject, .Save, .ShowFind, .Jump, .Undo, .Redo])
-        ("Changes", [Command.Scope, .Files, .Switch, .Previous, .Next, .Viewed, .Comment])
-        ("Browser", [Command.OpenLocation, .DevTools, .Reload, .LoadAnew, .ZoomIn, .ZoomOut, .ResetZoom])
-        ("View", [Command.ShowCommands, .Bots, .Code, .Feed, .ToggleSidebar, .ToggleInspector])
-        ("Splits", [Command.SplitLeft, .SplitRight, .SplitUp, .SplitDown, .NextPane, .PreviousPane])
-        ("Workspaces", [
-            Command.ArchiveWorkspace, .Back, .Forward, .NextRow, .PreviousRow, .NextWorkspace, .PreviousWorkspace
-        ])
-    ]
-}
 /// Resolve the slot at invocation time. The ninth shortcut always means the last tab.
 fn Command.tab_slot(c: Command) -> Option<u64> {
     if c is .Tab1 { return .Some(0) }

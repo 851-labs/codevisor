@@ -4,11 +4,21 @@ namespace client.settings.pages
 fn shortcuts(k: Known) -> client.settings.rows.Page<Msg> {
     let sections: Vec<client.settings.rows.Section<Msg>> = []
     let is_changed = false
-    for group in k.commands {
+    for group in k.shortcuts {
         let rows: Vec<client.settings.rows.Row<Msg>> = []
-        for c in group.commands {
-            is_changed = is_changed || k.keymap.is_customized(c.id)
-            rows.push(command_row(k, c))
+        for one in group.rows {
+            match one {
+                .Command { command: c, note } => {
+                    is_changed = is_changed || k.keymap.is_customized(c.id)
+                    rows.push(command_row(k, c, note))
+                }
+                .Fixed { title, keys, note } => {
+                    let control: client.settings.rows.Control<Msg> = .Buttons {
+                        status: .Words(keys.clone()), buttons: []
+                    }
+                    rows.push(row("fixed $title", title, move control).about(note).found_by("shortcut key hotkey $keys"))
+                }
+            }
         }
         sections.push(section(group.title, move rows))
     }
@@ -25,9 +35,10 @@ fn shortcuts(k: Known) -> client.settings.rows.Page<Msg> {
     sections.push(section("", []).with_buttons([move reset]))
     page_of(move sections)
 }
-priv fn command_row(k: Known, c: kit.commands.Command) -> client.settings.rows.Row<Msg> {
+priv fn command_row(k: Known, c: kit.commands.Command, note: str) -> client.settings.rows.Row<Msg> {
     let keys = k.keymap.keys_of(c.id)
-    let (problems, taken): (Vec<str>, Vec<str>) = ([], [])
+    let (problems, about): (Vec<str>, Vec<str>) = ([], [])
+    if !note.is_empty() { about.push(note.clone()) }
     let labels = ""
     for one in keys {
         let label = one.label()
@@ -37,7 +48,7 @@ priv fn command_row(k: Known, c: kit.commands.Command) -> client.settings.rows.R
             let words = conflict_words(other, label)
             // Where these keys win, nothing is wrong here, but the person may miss the other command.
             if other.takes_precedence == .Some(true) {
-                taken.push(words)
+                about.push(words)
             } else if problem.is_empty() { problem = words }
         }
         problems.push(move problem)
@@ -47,7 +58,7 @@ priv fn command_row(k: Known, c: kit.commands.Command) -> client.settings.rows.R
     row(
         "keys ${c.id}", title,
         .Keys { keys: move keys, is_changed, problems: move problems, msg: .SetKeys(c.id.clone()) }
-    ).about(std.text.join(taken, " ")).found_by("shortcut key hotkey ${c.keywords}$labels").in_state(k.save_state(.Shortcuts))
+    ).about(std.text.join(about, ". ")).found_by("shortcut key hotkey ${c.keywords}$labels").in_state(k.save_state(.Shortcuts))
 }
 priv fn conflict_words(c: kit.commands.Conflict, keys: str) -> str {
     match c.kind {

@@ -226,6 +226,20 @@ test "a drawer, the palette and the settings give the keyboard back" {
         assert keyboard(d) == .Page && !d.scene.focused().is_none() && d.scene.focused() != inside
     }
 }
+test "one drawer takes the place of the other with the keyboard, and Escape leads to the page" {
+    let d = open_scenery(.Drawer)
+    for (toggle, to, pane) in [
+        (Command.ToggleInspector, Region.Inspector, client.panes.Pane.Inspector), (.ToggleSidebar, .Sidebar, .Sidebar)
+        (.ToggleInspector, .Inspector, .Inspector)
+    ] {
+        press(mut d, toggle)
+        rest(mut d)
+        assert keyboard(d) == to && d.page.state.panes.placement(pane) is .Drawer
+    }
+    d.key(.Escape)
+    rest(mut d)
+    assert keyboard(d) == .Page && d.page.state.panes.placement(.Inspector) is .Hidden
+}
 test "another tab or workspace comes back with the keyboard where it was" {
     let d = open_scenery(.Tabs)
     let first = d.scene.focused()

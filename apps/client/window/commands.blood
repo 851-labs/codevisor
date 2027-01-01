@@ -5,6 +5,8 @@ struct Commands {
     offer: FileOffer = .Idle
     /// The one with the keyboard, or the one that had it before a layer.
     keyboard: Region = .Page
+    /// Where a command took the keyboard from to edit a name. It goes back there.
+    named_from: Option<Region> = .None
     keymap: kit.commands.Keymap
     strokes: kit.commands.KeySequenceState = kit.commands.KeySequenceState.new()
     palette: client.palette.State = client.palette.State.new()
@@ -19,6 +21,7 @@ fn Commands.new() -> Commands {
     Back, Forward, NextRow, PreviousRow
     Bots, Code, Feed, NewBot, ArchiveBot, ArchiveWorkspace, NewProject, NewChat, NewTab, Close, CloseWindow
     ShowCommands, ToggleSidebar, ToggleInspector
+    PinWorkspace, RenameWorkspace, ToggleDebugOverlay
     SplitLeft, SplitUp, CloseTab, Reopen
     Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9
     SplitRight, SplitDown, NextPane, PreviousPane, NextTab, PreviousTab, NextWorkspace, PreviousWorkspace
@@ -34,11 +37,13 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
         .Back => ("history.back", "Back"), .Forward => ("history.forward", "Forward")
         .NextRow => ("sidebar.next", "Next Sidebar Item"), .PreviousRow => ("sidebar.previous", "Previous Sidebar Item")
         .ArchiveWorkspace => ("workspace.archive", "Archive Workspace")
+        .PinWorkspace => ("workspace.pin", "Pin Workspace"), .RenameWorkspace => ("workspace.rename", "Rename Workspace…")
+        .ToggleDebugOverlay => ("debug-overlay", "Toggle Debug Overlay")
         .NewBot => ("bot.new", "New Bot…"), .ArchiveBot => ("bot.archive", "Archive Bot")
         .Bots => ("bots", "Switch to Bots"), .Code => ("code", "Switch to Code"), .Feed => ("feed", "Show Feed")
         .NewProject => ("project.new", "New Project…")
         .NewChat => ("chat.new", "New Chat"), .NewTab => ("tab.new", "New Tab")
-        .Close => ("pane.close", "Close"), .CloseWindow => ("window.close", "Close Window")
+        .Close => ("pane.close", "Close Split"), .CloseWindow => ("window.close", "Close Window")
         .ShowCommands => ("commands", "Command Palette…")
         .ToggleSidebar => ("sidebar", "Toggle Sidebar"), .ToggleInspector => ("inspector", "Toggle Inspector")
         .CloseTab => ("tab.close", "Close Tab"), .Reopen => ("pane.reopen", "Reopen Closed Pane")
@@ -52,10 +57,11 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
         .SplitLeft => ("pane.split-left", "Split Left"), .SplitUp => ("pane.split-up", "Split Up")
         .SplitRight => ("pane.split-right", "Split Right"), .SplitDown => ("pane.split-down", "Split Down")
         .NextPane => ("pane.next", "Next Split"), .PreviousPane => ("pane.previous", "Previous Split")
-        .NextTab => ("tab.next", "Next Tab"), .PreviousTab => ("tab.previous", "Previous Tab")
+        .NextTab => ("tab.next", "Next Tab in Workspace")
+        .PreviousTab => ("tab.previous", "Previous Tab in Workspace")
         .NextWorkspace => ("workspace.next", "Next Workspace")
         .PreviousWorkspace => ("workspace.previous", "Previous Workspace")
-        .AddToChat => ("chat.quote", "Add to Chat")
+        .AddToChat => ("chat.quote", "Add Selection to Chat")
         .FindChat => ("chat.find", "Find in Chat…"), .FindNext => ("chat.next", "Find Next")
         .FindPrevious => ("chat.previous", "Find Previous")
         .NextRegion => ("focus.next", "Next Part of the Window")
@@ -116,7 +122,8 @@ priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
         .Back | .Forward | .NextRow | .PreviousRow | .NewProject | .NewBot | .ArchiveBot | .ArchiveWorkspace
         | .Bots | .Code | .Feed | .NewChat | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector
         | .NextWorkspace | .PreviousWorkspace | .NextRegion | .PreviousRegion | .FocusLeft | .FocusRight | .FocusUp
-        | .FocusDown | .ShowWindow | .Settings | .Updates | .Shortcuts | .Quit => .None
+        | .FocusDown | .ShowWindow | .Settings | .Updates | .Shortcuts | .Quit
+        | .PinWorkspace | .RenameWorkspace | .ToggleDebugOverlay => .None
     }
 }
 /// Whether it works while the main window is closed or behind the settings. It brings that to the front then.
@@ -145,6 +152,11 @@ fn State.can_run(s: State, c: Command) -> bool {
     }
     if (s.side is .Bots || s.shown is .Archived(_)) && (c is .NextTab | .PreviousTab) { return true }
     if c is .ArchiveWorkspace { return s.side is .Code && s.shown is .Workspace(_) }
+    if c is .PinWorkspace | .RenameWorkspace {
+        let .Some(id) = s.workspace_in_front() else { return false }
+        return if c is .PinWorkspace { s.sidebar.can_pin(id) } else { s.sidebar.can_rename(id) }
+    }
+    if c is .ToggleDebugOverlay { return s.chosen.preferences.is_on(.DeveloperMode) }
     if c is .ArchiveBot { return s.side is .Bots && s.bots.can_archive() }
     if c is .Close { return true }
     if c.tab_slot() is .Some(slot) {
@@ -175,14 +187,23 @@ fn State.command_now(s: State, c: Command) -> kit.commands.Command {
 fn State.title_now(s: State, c: Command) -> Option<str> {
     if c is .ToggleSidebar { return .Some(if s.shows_pane(.Sidebar) { "Hide Sidebar" } else { "Show Sidebar" }) }
     if c is .ToggleInspector { return .Some(if s.shows_pane(.Inspector) { "Hide Inspector" } else { "Show Inspector" }) }
-    if c is .Close && s.front() is .Main && s.page_index() is .Some(_) { return .Some("Close Split") }
+    if c is .ToggleDebugOverlay { return .Some(if s.tools.is_hud_on { "Hide Debug Overlay" } else { "Show Debug Overlay" }) }
     if c is .ShowFind && s.side is .Code && s.page_index() is .Some(i) {
         if s.pages[i].place() is .Browser { return .Some("Find on Page…") }
         if s.pages[i].place() is .Editor { return .Some("Find in File…") }
     }
+    // What closes is the window, or what lies over it.
+    if c is .Close && (!(s.front() is .Main) || !(s.side is .Code) || s.page_index().is_none()) { return .Some("Close") }
+    if c is .PinWorkspace && s.workspace_in_front() is .Some(id) && s.sidebar.is_pinned(id) {
+        return .Some("Unpin Workspace")
+    }
     .None
 }
-priv fn State.shows_pane(s: State, pane: client.panes.Pane) -> bool { !(s.panes.placement(pane) is .Hidden) }
+/// The one that the page shows, with its row in the sidebar.
+priv fn State.workspace_in_front(s: State) -> Option<client.workspaces.WorkspaceId> {
+    if s.side is .Code && s.shown is .Workspace(id) { .Some(id.clone()) } else { .None }
+}
+fn State.shows_pane(s: State, pane: client.panes.Pane) -> bool { !(s.panes.placement(pane) is .Hidden) }
 fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     if c is .Back | .Forward { return s.perform(c, mut cmds) }
     let old = s.destination()
@@ -252,6 +273,17 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
             let change = client.sidebar.edit(w, .Archive)
             s.handle(.Sidebar(.Edit(move change)), mut cmds)
         }
+        .PinWorkspace => if s.workspace_in_front() is .Some(id) {
+            s.handle(.Sidebar(client.sidebar.Msg.pin(id, !s.sidebar.is_pinned(id))), mut cmds)
+        }
+        .RenameWorkspace => if s.workspace_in_front() is .Some(id) {
+            // Its name is a field in the sidebar.
+            let from = s.commands.keyboard
+            if s.panes.placement(.Sidebar) is .Hidden { s.perform(.ToggleSidebar, mut cmds) }
+            s.handle(.Sidebar(client.sidebar.Msg.rename(id)), mut cmds)
+            s.commands.named_from = .Some(from)
+        }
+        .ToggleDebugOverlay => s.tools.toggle_hud()
         .ArchiveBot => s.bots.begin(.Archive)
         .NewBot | .Bots => {
             if c is .NewBot { s.bots.new_bot(s.known) }
@@ -269,7 +301,9 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         .NewChat => {
             s.side = .Code
             s.show(.NewChat, now)
+            // To write, also when it shows already and the keyboard is at its project.
             s.go_to(.Page, mut cmds)
+            cmds.focus_main(Region.Page.id())
         }
         .ShowCommands => s.open_palette(now)
         .ToggleSidebar => {

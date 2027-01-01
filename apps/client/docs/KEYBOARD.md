@@ -52,7 +52,8 @@ In the page there is no further out. There Escape belongs to the pane, for insta
 | The row after and before in the sidebar. While it is hidden, the tab                                          | ⇧⌘] ⇧⌘[         | Ctrl+Shift+] and [                    |
 | The workspace after and before                                                                                | ⌥⌘↓ ⌥⌘↑         | Alt+↓ ↑, in a terminal Ctrl+Shift+↓ ↑ |
 | The tab after and before                                                                                      | ⌃⇥ ⌃⇧⇥          | Ctrl+Tab, Ctrl+Shift+Tab              |
-| Back and forward through what was open                                                                        | ⌘[ ⌘]           | Ctrl+[ and ]                          |
+| Back and forward through what was open                                                                        | ⌘[ ⌘]           | Alt+← →, also Ctrl+[ ] but in a shell |
+| Bots and Code                                                                                                 | ⌥⌘← ⌥⌘→         | Alt+1, Alt+2                          |
 | Select Tab 1–9 in this workspace. Nine selects the last tab.                                                  | ⌘1–9            | Ctrl+1–9, Ctrl+Shift+1–9 in a shell   |
 | New Tab                                                                                                       | ⌘T              | Ctrl+T, Ctrl+Shift+T in a shell       |
 | Close the focused split or its tab                                                                            | ⌘W              | Ctrl+W, Ctrl+Shift+W in a shell       |
@@ -62,7 +63,7 @@ In the page there is no further out. There Escape belongs to the pane, for insta
 | Split Down                                                                                                    | ⇧⌘D             | Ctrl+Shift+D                          |
 | Split Left or Split Up                                                                                        | Command palette | Command palette                       |
 
-A command that shows something also moves there: a new tab, a split, a file from the palette, Find. Toggle Sidebar and Toggle Inspector only show and hide, except that a drawer is a layer and takes the keyboard.
+A command that shows something also moves there: a new tab, a split, a file from the palette, Find. One that starts something goes to the main control, whatever had the keyboard there before: New Chat goes to the message, also from its own page, and a new bot to the message for it. Toggle Sidebar and Toggle Inspector only show and hide, except that a drawer is a layer and takes the keyboard.
 
 A click works as the keyboard does. On a workspace, a tab or a file it goes in, so that a person can type at once.
 
@@ -92,7 +93,7 @@ The engine and the kit draw all of this. A pane never draws a ring of its own.
 3. **What is a command goes into the one list,** `Command` in `window/commands.blood`, with the place where it counts. Bind a key yourself only for what the focused control does, with `v.on_key`, and only without ⌘ or ⌃.
 4. **Let Escape pass** when there is nothing of yours to end or to close.
 5. **Put `v.arrow_keys()` on a group of controls,** such as a form or a row of buttons, and arrows move between them. Lists of `kit.list`, `kit.tree` and `kit.navigation` do it already.
-6. **An editor or a terminal keeps Tab and Escape,** and never F6 or a key with ⌘ that it doesn't need itself.
+6. **An editor or a terminal keeps Tab and Escape,** and never F6 or a key with ⌘ that it doesn't need itself. A terminal whose program has ended gives them back, and Return starts another. A question of the terminal, such as whether to paste several lines, has the keyboard until it is answered.
 7. **Everything has a name** that a screen reader says, and that doesn't only repeat its icon. `apps/client/window/tests/keyboard_tests.blood` walks through the whole window by keyboard. It fails for what can't be reached and for what has no name. Add your pane to its `Scenery`.
 
 ## One state for each thing
@@ -111,6 +112,8 @@ Which control has the keyboard is known to the engine alone. Nobody keeps a copy
 `Command` is the only list. The menu bar, the palette, the tooltips and the settings read it, and a command that can't run now is off in the menu and missing in the palette.
 
 - **The palette** has each command once, in the order, the section and with the icon of `palette_commands` in `window/flows/palette.blood`. A test fails for a new command that isn't there. Below the commands come bots and workspaces. Chats, tabs, files and settings show when somebody types. What is found as it was typed hides guesses, and what somebody uses often comes first. `client.palette` ranks them, and `State.go` takes the keyboard along to where they lead.
+- **The page of shortcuts** in the settings has the same groups, in `window/flows/navigation/shortcuts.blood`, with a note for a command whose name doesn't say where it counts. Keys of a control, such as Return in the message field, are listed there too, but can't be changed.
+- **Tab gets to every control,** whatever “Keyboard navigation” in the settings of macOS says, so the client doesn't offer to turn that on as the Swift app does.
 - **Names of keys** are those of the Mac in the code: `cmd` is ⌘, and Ctrl on Windows and Linux. What has other keys there is in `pc_keys`, beside `mac_keys`, and so are those for a terminal, whose program gets Ctrl with a letter. Ctrl+Alt types signs on many of those keyboards, so nothing uses it with a sign.
 - **The closer place wins.** A key that means something in a terminal means that there, and its usual command is still in the menu, in the palette and, for the palette itself, on ⇧⌘P.
 - **Keyboard layouts.** A shortcut with a letter goes by the letter that the key types. One with a sign that the layout types only with ⌥ or not at all, such as `[` on a German keyboard, goes by the place of the key on a US keyboard, as in the menus of macOS. Labels show the key that the person has to press.
@@ -132,5 +135,6 @@ The same keys with several meanings, and who gets them:
 | ⌘[ ⌘]       | Everywhere                 | Back and forward through what was open                                                |
 | ⇧⌘[ ⇧⌘]     | The sidebar shows          | The row before and after                                                              |
 |             | It is hidden               | The tab before and after                                                              |
-| ⌥⌘← ⌥⌘→     | Everywhere                 | Bots and Code                                                                         |
+| ⌥⌘← ⌥⌘→     | Everywhere                 | Bots and Code. Alt+1 and Alt+2 on a PC, where GNOME changes its workspace with them   |
+| Ctrl+[ ]    | A terminal on a PC         | Escape, and a jump in editors. Alt+← and → go back and forward there                  |
 | ⌘← ⌘→       | Simulator                  | Turns it. In text they move the caret                                                 |

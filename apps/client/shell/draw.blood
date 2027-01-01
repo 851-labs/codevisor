@@ -19,11 +19,14 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
         let grid = client.workspaces.Grid { cols, rows }
         let surface = v.scope_id().child("surface")
         let field = kit.field_id(v.scope_id().child("find").child("query"))
+        let question = v.scope_id().child("prompt").child("question")
         if s.surface != surface || s.grid != grid { v.tell_first(.Mount(surface, field, grid)) }
         if selected && s.presence is .Hidden && v.focused_id().is_none() { v.tell_first(.Enter(surface)) }
         let focused = v.is_focused(surface) && p.is_active
         let presence: client.workspaces.Presence = if focused { .Focused } else { .Visible }
         if s.presence != presence { v.tell_first(.Presence(presence)) }
+        // What is typed would go to the program before the question is answered.
+        if v.is_focused(surface) && !(s.prompt is .None) { v.tell_first(.Question(question)) }
         let style = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
         let small = kit.Button { size: .Small }
         match s.connection {
@@ -63,14 +66,21 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
         }
         if !(s.prompt is .None) {
             v.row("prompt", ui.Box { gap: kit.SPACE_S, align: .Center }) { mut v =>
+                v.focus_region(question)
                 let action = match s.prompt {
                     .Run(_) => "Run Command", .Paste(_) => "Paste multiple lines", .Clipboard(_) => "Allow Clipboard Write"
                     .Link(_) => "Copy Link", .Error(_) | .None => ""
                 }
                 if s.prompt is .Run(command) { v.text("command", command, style) }
                 if s.prompt is .Error(reason) { v.text("message", reason, style) }
-                if !action.is_empty() { kit.button(mut v, "accept", action, small, p, .Allow) }
+                // Space or Return may be meant for the program when it asks by itself.
+                let is_asked_for = s.prompt is .Run(_) | .Paste(_) | .Link(_)
+                if !action.is_empty() {
+                    kit.button(mut v, "accept", action, small, p, .Allow)
+                    if is_asked_for { v.main_stop() }
+                }
                 kit.button(mut v, "dismiss", "Dismiss", small, p, .Cancel)
+                if !is_asked_for { v.main_stop() }
                 v.key_first(.Escape, ui.Mods {}, .Cancel)
             }
         }
@@ -125,11 +135,14 @@ priv fn State.input(s: State, move e: ui.InputEvent, width: f32) -> ui.Reply<Msg
         .Key { key, repeat } => {
             if key is .F { n: 6 } | .Hotkey { .. } | .Command { .. } { return .Pass }
             match kit.terminal.key_use(key, mods, s.selected() is .Some(_)) {
+                .Program(_) if !s.takes_keys() && key is .Tab | .Enter | .Escape => {
+                    if key is .Enter && s.again() is .Some(again) { .Send(move again) } else { .Pass }
+                }
                 .Program(_) => .Send(.Key(key, mods, if repeat { .Repeat } else { .Press }))
                 .Copy => .Send(.Copy), .SelectAll => .Send(.All), .Clear => .Send(.Clear), .Other => .Pass
             }
         }
-        .KeyUp { key } => if kit.terminal.key_use(key, mods, false) is .Program(_) {
+        .KeyUp { key } => if s.takes_keys() && kit.terminal.key_use(key, mods, false) is .Program(_) {
             .Send(.Key(key, mods, .Release))
         } else { .Pass }
         .Down { button: .Right, .. } => .Menu(.Menu)
@@ -143,4 +156,48 @@ priv fn State.input(s: State, move e: ui.InputEvent, width: f32) -> ui.Reply<Msg
         .Wheel { dy, .. } => .Send(.Wheel(dy, at, mods))
         _ => .Pass
     }
+}
+
+priv struct Alone { shell: State }
+impl ui.App<Msg> for Alone {
+    fn draw(a: Alone, mut v: ui.View<Msg>) {
+        a.shell.draw(ui.Size { w: v.width(), h: v.height() }, kit.standard_palette(false), mut v, true)
+    }
+    fn on(mut a: Alone, m: Msg, mut c: ui.Cmds<Msg>) { a.shell.on(m.clone(), mut c) }
+}
+
+test "a question of the terminal takes the keyboard, and the answer gives it back" {
+    let shell = State.new()
+    shell.connection = .Live(Session { id: "sample", sequence: 0, next: 1 })
+    let d = kit.testing.TestWindow.open(600.0, 300.0, Alone { shell: move shell })
+    assert d.focused_name().starts_with("Terminal")
+    // A program has Tab.
+    d.key(.Tab)
+    assert d.focused_name().starts_with("Terminal")
+    d.send_msg(.Paste("pwd\ndate"))
+    d.redraw()
+    assert d.focused_name().starts_with("Paste multiple lines")
+    d.key(.Enter)
+    d.redraw()
+    assert d.focused_name().starts_with("Terminal") && d.page.shell.prompt is .None
+    assert d.page.shell.connection is .Live(v) && v.pending.len() == 2
+    d.page.shell.prompt = .Clipboard("words")
+    d.redraw()
+    assert d.focused_name().starts_with("Dismiss")
+    d.key(.Escape)
+    d.redraw()
+    assert d.focused_name().starts_with("Terminal") && d.page.shell.prompt is .None
+}
+
+test "after the shell has ended, Tab finds what can be done and Return starts another" {
+    let shell = State.new()
+    shell.connection = .Ended("sample", .Exited(0))
+    let d = kit.testing.TestWindow.open(600.0, 300.0, Alone { shell: move shell })
+    assert d.focused_name().starts_with("Terminal")
+    d.key(.Tab)
+    assert d.focused_name().starts_with("Exited 0")
+    d.key(.Tab, ui.Mods { shift: true })
+    assert d.focused_name().starts_with("Terminal")
+    d.key(.Enter)
+    assert d.page.shell.connection is .Opening(.Open)
 }

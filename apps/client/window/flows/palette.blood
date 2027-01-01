@@ -5,7 +5,8 @@ namespace client.window
 fn palette_commands() -> Vec<(client.palette.Section, Vec<(Command, client.icons.Icon)>)> {
     [
         (client.palette.Section.Workspace, [
-            (Command.ArchiveWorkspace, client.icons.Icon.Archive), (.ArchiveBot, .Archive)
+            (Command.PinWorkspace, client.icons.Icon.Pin), (.RenameWorkspace, .Markup)
+            (.ArchiveWorkspace, .Archive), (.ArchiveBot, .Archive)
         ])
         (.General, [
             (Command.NewChat, client.icons.Icon.NewChat), (.NewBot, .NewBot), (.NewProject, .NewProject)
@@ -39,6 +40,7 @@ fn palette_commands() -> Vec<(client.palette.Section, Vec<(Command, client.icons
             (.NextRow, .NextChange), (.PreviousWorkspace, .PreviousChange), (.NextWorkspace, .NextChange)
             (.NextRegion, .Shortcuts), (.PreviousRegion, .Shortcuts)
         ])
+        (.Developer, [(Command.ToggleDebugOverlay, client.icons.Icon.Developer)])
     ]
 }
 
@@ -63,6 +65,12 @@ priv fn State.palette_entries(s: State) -> Vec<client.palette.Entry> {
             for item in kit.commands.palette_items([move one], s.commands.keymap, places) {
                 out.push(client.palette.Entry.of_command(item, section))
             }
+        }
+    }
+    if s.can_run(.ToggleInspector) && s.page_index() is .Some(i) && s.known.workspace(s.pages[i].id()) is .Some(w) {
+        for (id, title, symbol) in s.inspector.choices(w.harness) {
+            let to = client.palette.Target.Inspector(id.clone())
+            out.push(client.palette.Entry.new(to, .Inspector, "Show $title", symbol))
         }
     }
     for b in s.bots.found() {
@@ -96,6 +104,11 @@ fn State.go(mut s: State, move to: client.palette.Target, mut cmds: ui.Cmds<Msg>
     match to {
         .Command(id) => return if command_named(id) is .Some(c) { s.run(c, mut cmds) }
         .Setting(link) => return s.open_settings(.Some(link.clone()), cmds.now())
+        .Inspector(id) => {
+            if s.panes.placement(.Inspector) is .Hidden { s.run(.ToggleInspector, mut cmds) }
+            s.choose(.InspectorTab, .Text(id.clone()))
+            return s.go_to(.Inspector, mut cmds)
+        }
         .Workspace(_) | .Tab(_, _) | .File(_) | .Bot(_) => {}
     }
     let (now, old) = (cmds.now(), s.destination())
@@ -110,7 +123,7 @@ fn State.go(mut s: State, move to: client.palette.Target, mut cmds: ui.Cmds<Msg>
             s.run(.Bots, mut cmds)
             s.bots.reopen(key, s.known, now)
         }
-        .Command(_) | .Setting(_) => {}
+        .Command(_) | .Setting(_) | .Inspector(_) => {}
     }
     s.record(old)
     s.go_to(.Page, mut cmds)

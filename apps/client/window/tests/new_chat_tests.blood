@@ -28,6 +28,13 @@ test "New Chat accepts the first keystroke and sends into the new workspace" {
     assert d.shows("Message")
 }
 
+test "New Chat goes to the message, wherever the keyboard was on its page" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    assert d.tab_to("Machine")
+    press(mut d, .NewChat)
+    assert d.focused_name().starts_with("Message")
+}
+
 test "adding a folder on the selected machine keeps the draft" {
     let d = open_window(1280.0, client.samples.snapshot())
     d.type_text("Check emoji search")

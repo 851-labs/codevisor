@@ -50,13 +50,6 @@ Related Swift tests include [Catalog](../../../packages/swift/Autocomplete/Tests
 
 What the Mac app does here and the new client doesn't yet, or what was only tried with made-up data. The first lines matter most.
 
-- [ ] (S) Pin and rename the workspace that is open from ⌘K, and go right to a section of the inspector from there.
-- [ ] (M) Put the browser’s keys in the menu bar, ⌘K and Settings: the address, reload with and without the cache, developer tools, zoom, and Find on Page. This waits for client-files.
-- [ ] (S) Settings → Shortcuts lists the same keys in the same groups as the Mac app, and says where each one counts.
-- [ ] (S) Offer once to turn on keyboard navigation of the Mac when I press Tab twice and it is off. “Not Now” holds for good.
-- [ ] (S) With Developer Mode on, show the frame rate, processor and memory from ⌘K.
-- [ ] (M) Change a shortcut in Settings. The Mac app can’t.
-- [ ] (S) On Windows and Linux, Ctrl+[ goes back also in a terminal, where programs need it as Escape.
 - [ ] (M) Try every shortcut on a German, a French and a Japanese keyboard. So far only tests do.
 - [ ] (S) In ⌘K, show the picture of each bot beside its name.
 - [ ] (M) Let VoiceOver, Narrator and Orca read the whole window to somebody. So far tests check that everything has a name and can be reached.

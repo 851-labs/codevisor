@@ -1751,6 +1751,7 @@ priv fn run_effect<Msg>(mut w: ui.Scene<Msg>, move effect: ui.Effect<Msg>) {
         ui.Effect.FocusBack { key } => ui.engine.ask_focus(mut w, key, .Back)
         ui.Effect.FocusCaret { key } => ui.engine.ask_focus(mut w, key, .Kept)
         ui.Effect.FocusIn { key } => ui.engine.ask_region(mut w, key)
+        ui.Effect.FocusMain { key } => ui.engine.ask_main(mut w, key)
         ui.Effect.Animate { key, prop, to, token } => {
             let from = if w.motion.has_track(key, prop) { w.motion.at(key, prop, w.now_ns) }
                 else { shown_prop_pose(w.slab.shown, key, prop) }

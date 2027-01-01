@@ -8,7 +8,7 @@ fn Command.mac_keys(c: Command) -> (str, str) {
         .PreviousRow => "shift+cmd+[", .NextRow => "shift+cmd+]"
         .NewBot => "", .ArchiveBot | .ArchiveWorkspace => "shift+cmd+a"
         .Bots => "opt+cmd+left", .Code => "opt+cmd+right", .Feed => "shift+cmd+h"
-        .NewProject | .CloseTab => "", .Reopen => "shift+cmd+t"
+        .NewProject | .CloseTab | .PinWorkspace | .RenameWorkspace | .ToggleDebugOverlay => "", .Reopen => "shift+cmd+t"
         .Tab1 => "cmd+1", .Tab2 => "cmd+2", .Tab3 => "cmd+3"
         .Tab4 => "cmd+4", .Tab5 => "cmd+5", .Tab6 => "cmd+6"
         .Tab7 => "cmd+7", .Tab8 => "cmd+8", .Tab9 => "cmd+9"
@@ -35,12 +35,14 @@ fn Command.mac_keys(c: Command) -> (str, str) {
 /// key with the logo belongs to the desktop, and so do Control and Option with the arrows.
 fn Command.pc_keys(c: Command) -> (str, str) {
     match c {
-        .Back => ("cmd+[", "cmd+["), .Forward => ("cmd+]", "cmd+]")
+        // In a shell Control-[ is Escape, and editors jump with Control-].
+        .Back => ("opt+left or cmd+[", "opt+left"), .Forward => ("opt+right or cmd+]", "opt+right")
         .PreviousRow => ("shift+cmd+[", "shift+cmd+["), .NextRow => ("shift+cmd+]", "shift+cmd+]")
         .NewBot => ("", ""), .ArchiveBot | .ArchiveWorkspace => ("shift+cmd+a", "")
-        .Bots => ("opt+cmd+left", "opt+cmd+left"), .Code => ("opt+cmd+right", "opt+cmd+right")
+        .Bots => ("opt+1", "opt+1"), .Code => ("opt+2", "opt+2")
         .Feed => ("shift+cmd+h", "shift+cmd+h")
-        .NewProject | .CloseTab => ("", ""), .Reopen => ("shift+cmd+r", "shift+cmd+r")
+        .NewProject | .CloseTab | .PinWorkspace | .RenameWorkspace | .ToggleDebugOverlay => ("", "")
+        .Reopen => ("shift+cmd+r", "shift+cmd+r")
         .Tab1 => ("cmd+1", "shift+cmd+1"), .Tab2 => ("cmd+2", "shift+cmd+2"), .Tab3 => ("cmd+3", "shift+cmd+3")
         .Tab4 => ("cmd+4", "shift+cmd+4"), .Tab5 => ("cmd+5", "shift+cmd+5"), .Tab6 => ("cmd+6", "shift+cmd+6")
         .Tab7 => ("cmd+7", "shift+cmd+7"), .Tab8 => ("cmd+8", "shift+cmd+8"), .Tab9 => ("cmd+9", "shift+cmd+9")
@@ -80,13 +82,13 @@ fn Command.place(c: Command) -> str {
         .OpenLocation | .DevTools | .Reload | .LoadAnew | .ZoomIn | .ZoomOut | .ResetZoom => "browser"
         .Tab1 | .Tab2 | .Tab3 | .Tab4 | .Tab5 | .Tab6 | .Tab7 | .Tab8 | .Tab9 => "workspace"
         .Back | .Forward => "navigation"
-        .ArchiveBot => "bots", .ArchiveWorkspace => "workspace"
+        .ArchiveBot => "bots", .ArchiveWorkspace | .PinWorkspace | .RenameWorkspace => "workspace"
         .NextRow | .PreviousRow | .NewProject | .NewBot
         | .Bots | .Code | .Feed | .NewChat | .NewTab | .Close | .CloseWindow | .ShowCommands | .ToggleSidebar
         | .ToggleInspector | .SplitRight | .SplitDown | .NextPane | .PreviousPane | .NextTab | .PreviousTab
         | .NextWorkspace | .PreviousWorkspace
         | .NextRegion | .PreviousRegion | .FocusLeft | .FocusRight | .FocusUp | .FocusDown | .SplitLeft | .SplitUp
-        | .CloseTab | .Reopen
+        | .CloseTab | .Reopen | .ToggleDebugOverlay
         | .ShowWindow | .Settings | .Updates | .Shortcuts | .Quit => ""
     }
 }

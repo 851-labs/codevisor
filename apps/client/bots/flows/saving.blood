@@ -31,6 +31,7 @@ fn State.sent(mut s: State, why: Purpose, id: core.RequestId) {
         .Saving(ticket, f) => s.editor = .Saving(ticket, move f)
     }
 }
+fn State.is_adding(s: State) -> bool { s.editor is .Saving(_, f) && f.action is .New | .Fork }
 fn State.answer(mut s: State, move event: client.workspaces.BotEvent) {
     match move std.mem.replace(mut s.editor, .Closed) {
         .Loading(f) => {

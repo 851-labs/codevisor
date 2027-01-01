@@ -14,15 +14,20 @@ pub struct Known {
     pub preferences: view client.preferences.Preferences
     pub device: view client.device.Device
     pub keymap: view kit.commands.Keymap
-    /// The commands by the menu they are in.
-    pub commands: view Vec<CommandGroup>
+    pub shortcuts: view Vec<ShortcutGroup>
     pub machines: view Vec<client.workspaces.Machine>
     pub harnesses: view client.harnesses.Harnesses
     pub skills: view Skills
     pub voice: view client.voice.line.Options, pub calling: bool
     pub updates: Updates
 }
-pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command> }
+pub struct ShortcutGroup { pub title: str, pub rows: Vec<ShortcutRow> }
+/// `note` says where the keys count, or what else they do.
+pub enum ShortcutRow {
+    Command { command: kit.commands.Command, note: str }
+    /// Keys of a control, which nobody can change.
+    Fixed { title: str, keys: str, note: str }
+}
 
 /// What the controls do.
 @derive(Eq) pub enum Msg {

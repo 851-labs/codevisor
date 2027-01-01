@@ -58,3 +58,36 @@ test "the keys that open the palette close it, and the list is gone with it" {
     d.key(.Char('p'), ui.Mods { cmd: true, shift: true })
     assert d.page.state.commands.palette.is_open()
 }
+test "a workspace is pinned and renamed without the mouse" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .ToggleSidebar)
+    look_for(mut d, "rename")
+    d.key(.Enter)
+    rest(mut d)
+    // The sidebar comes back for it, and the whole name is selected.
+    assert d.page.state.shows_pane(.Sidebar)
+    d.type_text("Spend per model")
+    d.key(.Enter)
+    rest(mut d)
+    // Then the keyboard is where it was before.
+    assert d.shows("Spend per model") && d.page.state.commands.keyboard == .Page
+    assert d.focused_name().starts_with("Message")
+}
+test "a section of the inspector opens with the keyboard in it" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    press(mut d, .ToggleInspector)
+    look_for(mut d, "show files")
+    d.key(.Enter)
+    rest(mut d)
+    assert d.page.state.inspector.tab() == "files" && d.page.state.commands.keyboard == .Inspector
+}
+test "the debug overlay is there for developers" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    assert !d.page.state.can_run(.ToggleDebugOverlay)
+    d.page.state.choose(.DeveloperMode, .On(true))
+    look_for(mut d, "debug")
+    d.key(.Enter)
+    assert d.page.state.tools.is_hud_on
+}

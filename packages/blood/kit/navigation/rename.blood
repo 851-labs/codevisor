@@ -10,12 +10,12 @@ pub fn State.begin_rename(mut s: State, id: str, mut cmds: ui.Cmds<Msg>) {
     cmds.focus(kit.field_id(s.box.child("rename")))
 }
 
-fn State.end_rename(mut s: State, keep: bool, mut cmds: ui.Cmds<Msg>) -> Option<Event> {
+/// The list has the keyboard again after Return and Escape. Somebody who clicked elsewhere stays there.
+fn State.end_rename(mut s: State, keep: bool) -> Option<Event> {
     let .Some(r) = s.rename else { return .None }
     let id = r.id.clone()
     let title = r.text.trim()
     s.rename = .None
-    cmds.focus(s.focus_id())
     let same = match s.item(id) { .Some(item) => item.title == title, .None => true }
     if keep && !same && !title.is_empty() { .Some(.Renamed { id: move id, title: move title }) } else { .None }
 }
@@ -25,11 +25,14 @@ fn State.draw_editor(s: State, mut v: ui.View<Msg>, p: kit.Palette, w: f32, now:
     let .Some(r) = s.rename else { return }
     let .Some(at) = s.rect(r.id, now) else { return }
     let .Some(item) = s.item(r.id) else { return }
-    let k = s.marks(item, RowMetrics.of(item, s.layout.extra_height), w)
+    let metrics = RowMetrics.of(item, s.layout.extra_height)
+    let k = s.marks(item, metrics, w)
     let x = s.title_x(item, k) - 3.0
     let high: f32 = 20.0
-    let y = at.y + k.mid - high / 2.0
+    // Over the title alone, when there is a second line under it.
+    let y = at.y + k.mid - metrics.subtitle * 8.0 - high / 2.0
     if y < s.top - high { return }
+    let end = if item.trailing_symbol.is_none() { k.end + 2.0 } else { k.end - TRAILING_STEP }
     let hold = v.open_stack(
         "rename", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: std.num.max(0.0, y) } },
     )
@@ -43,13 +46,13 @@ fn State.draw_editor(s: State, mut v: ui.View<Msg>, p: kit.Palette, w: f32, now:
     let id = kit.field_id(v.scope_id())
     v.field(
         "field", "Name", r.text,
-        ui.FieldSpec { w: .Fixed(std.num.max(40.0, k.end - x + 2.0)), h: .Fixed(high), style },
+        ui.FieldSpec { w: .Fixed(std.num.max(40.0, end - x)), h: .Fixed(high), style },
         { (move text: str) -> Msg => .Edit(move text) },
     )
     v.on_key(.Enter, ui.Mods {}, .EditDone(true))
     v.on_key(.Escape, ui.Mods {}, .EditDone(false))
     let here = v.is_focused(id)
     if here && !r.had_focus { v.tell(.EditSeen) }
-    if !here && r.had_focus { v.tell(.EditDone(true)) }
+    if !here && r.had_focus { v.tell(.EditLeft) }
     v.end(move hold)
 }
