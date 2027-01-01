@@ -10,6 +10,7 @@ pub fn App.later(app: App, duty: Duty, about: server.values.Value) needs { AppHo
         errand.run()
         Errand.end(move errand)
     }), { move errand =>
+        if errand.duty == .MoveFiles { errand.app.storage.launch_failed() }
         if errand.duty == .ContinueAfterUpdate { server.restarts.dispatch_refused(errand.app, errand.about) }
         Errand.end(move errand)
     })
