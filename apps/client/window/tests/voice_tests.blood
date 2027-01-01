@@ -117,6 +117,18 @@ test "the phone stays out of hosted agents and a click on the pill reopens the s
     }
 }
 
+test "the Mac microphone warning explains when the new permission takes effect" {
+    if !std.os.macos() { return }
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        let bot = client.voice.Bot { machine: d.page.state.known.machines[0].id.clone(), session: "demo", name: "Scout" }
+        d.page.state.chosen.voice.call = .Failed(move bot, .MicrophoneDenied)
+        settle_phone(mut d)
+        assert d.shows("Allow microphone access in Settings, then quit and reopen Codevisor.")
+        assert d.shows("Settings") && d.shows("Retry") && d.shows("Dismiss")
+    }
+}
+
 test "retry while offline cannot reopen audio" {
     provide { client.samples.Everything } {
         let d = open_window(1280.0, client.samples.snapshot())

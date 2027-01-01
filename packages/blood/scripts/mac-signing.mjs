@@ -2,13 +2,14 @@ import { join } from "node:path"
 import { DESIGNATED_REQUIREMENT, IDENTITY } from "../../../scripts/release/blood-app/identity.mjs"
 
 export function macSigning(sign, environment) {
-  if (!sign) return { identifier: "dev.codevisor.Codevisor", flags: ["--force", "--sign", "-"], appFlags: [], requirement: [] }
+  const appFlags = ["--entitlements", join(import.meta.dirname, "../../../scripts/release/app-entitlements.plist")]
+  if (!sign) return { identifier: "dev.codevisor.Codevisor", flags: ["--force", "--sign", "-"], appFlags, requirement: [] }
   const certificate = environment.APPLE_CODESIGN_IDENTITY?.trim()
   if (!certificate || certificate === "-") throw new Error("--sign requires APPLE_CODESIGN_IDENTITY for Developer ID signing")
   return {
     identifier: IDENTITY.bundleIdentifier,
     flags: ["--force", "--options", "runtime", "--timestamp", "--sign", certificate],
-    appFlags: ["--entitlements", join(import.meta.dirname, "../../../scripts/release/app-entitlements.plist")],
+    appFlags,
     requirement: [`-R=${DESIGNATED_REQUIREMENT}`]
   }
 }

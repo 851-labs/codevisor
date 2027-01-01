@@ -727,6 +727,7 @@ priv fn run_mac_shell_probe(
             "win.opaque = YES;",
             "win.backgroundColor = [NSColor windowBackgroundColor];",
             "win.opaque = NO;",
+            "if (s->is_panel || (!s->headless && !s->window && !s->in_pane)) return;",
             "win.backgroundColor = [NSColor clearColor];",
             "start_light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua",
             "static bool apply_appearance(MacShell *s, bool light)",
