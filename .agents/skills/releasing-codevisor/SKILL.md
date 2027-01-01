@@ -107,7 +107,9 @@ Verify all of the following before reporting success:
   commit, which may be behind main HEAD when `alpha_tag` was given).
 - The Stable macOS ZIP (`Codevisor-macOS-arm64.zip`, the only architecture
   built) has the same SHA-256 as the Alpha ZIP it was promoted from.
-- The GitHub release body equals the generated changelog and is non-empty.
+- The GitHub release body lists the changes of the generated changelog with
+  their pull requests and is non-empty. GitHub allows 125,000 characters; longer
+  notes end with a link to the complete ones on the update server.
 - The arm64 Sparkle appcast contains the promoted build without an Alpha
   channel, and its enclosure has a valid Ed25519 signature.
 - `https://updates.codevisor.dev/server/stable.json` reports `VERSION` and all
