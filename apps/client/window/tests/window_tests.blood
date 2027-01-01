@@ -1104,6 +1104,9 @@ test "a simulator tab and split use the workspace machine and unmount on close" 
         open_workspace(mut d, "Chart token spend per model")
         press(mut d, command)
         rest(mut d)
+        provide { client.samples.Everything } {
+            for m in move d.page.state.take_news() { d.send_msg(m) }
+        }
         d.type_text("simulator")
         d.key(.Enter)
         rest(mut d)
@@ -1250,4 +1253,21 @@ test "full disk access cannot be confirmed until the system reports a grant" {
     assert d.shows("Restart Codevisor to use Full Disk Access.")
     d.key(.Escape, ui.Mods {})
     assert !d.page.state.launch.disk.is_open()
+}
+
+test "a workspace without simulator support leaves Simulator out of search and Return" {
+    let known = client.samples.snapshot()
+    for machine in mut known.machines { machine.simulators = .Unavailable }
+    let d = open_window(1440.0, known)
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .NewTab)
+    rest(mut d)
+    provide { client.samples.Everything } {
+        for m in move d.page.state.take_news() { d.send_msg(m) }
+    }
+    d.type_text("simulator")
+    d.key(.Enter)
+    rest(mut d)
+    assert d.shows("No matching options")
+    assert d.page.state.take_simulators().is_empty()
 }

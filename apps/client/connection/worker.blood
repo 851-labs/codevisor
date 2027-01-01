@@ -109,6 +109,7 @@ priv fn follow(
                 let cursor = all.event_cursor
                 worker.shared_lock(state).with { mut l =>
                     l.state.machines[i].machine.name = info.name.clone()
+                    l.state.machines[i].machine.simulators = simulator_support(info.features)
                     l.state.machines[i].machine.kind = reported_kind(info.icon)
                     l.state.machines[i].icon = info.icon.clone()
                     l.state.machines[i].records = .Some(move all)
@@ -128,6 +129,10 @@ priv fn follow(
     stream.close()
     end
 }
+fn simulator_support(features: Option<Vec<str>>) -> client.workspaces.SimulatorSupport {
+    if features is .Some(all) && all.contains("simulator-v1") { .Available } else { .Unavailable }
+}
+
 /// What a server is, and all that it has.
 priv fn load(at: api.Address) -> Result<(api.ServerInfo, api.NavigationSnapshot), api.Failure> needs { api.Transport } {
     let info = match move api.Transport.send(at, api.get_info()).read<api.ServerInfo>() {

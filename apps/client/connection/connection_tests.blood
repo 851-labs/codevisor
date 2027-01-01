@@ -99,7 +99,7 @@ priv fn wait_for(
                 message("keepalive", 7, 7, "{}"), message("navigation.changed", 9, 7, asks)
             ]))
             ("/v1/events/socket?since=9&", .Messages([message("snapshot_required", 9, 9, "{}")]))
-            ("/v1/info", .Json(INFO.clone()))
+            ("/v1/info", .Json(INFO.replace("}", r#","features":["simulator-v1"]}"#)))
             ("/v1/navigation", .Json(records(20, [workspace("x", "Second", "")], [], [], "")))
             ("/v1/events/socket?since=20&", .Messages([message("keepalive", 20, 20, "{}")]))
         ]))
@@ -127,6 +127,7 @@ priv fn wait_for(
                 std.tasks.Task.cancel(move work)
                 std.tasks.Task.cancel(move serving)
                 assert asked && again && saved
+                assert known.machines[0].simulators is .Available
             }
         }
         assert script.with({ s => s.asked.len() }) == 7
@@ -222,4 +223,10 @@ test "only the active checkout supplies the workspace worktree name" {
     assert workspaces_of(r, machine)[0].worktree == .Some("feature")
     r.checkouts[0].retired_at = .Some("2026-01-02T00:00:00Z")
     assert workspaces_of(r, machine)[0].worktree.is_none()
+}
+
+test "only the advertised simulator feature enables a new simulator pane" {
+    assert simulator_support(.None) is .Unavailable
+    assert simulator_support(.Some(["screen-sharing-v1", "simulator-v10"])) is .Unavailable
+    assert simulator_support(.Some(["screen-sharing-v1", "simulator-v1"])) is .Available
 }

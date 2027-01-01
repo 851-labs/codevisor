@@ -29,24 +29,34 @@ fn Choice.content(c: Choice, path: str) -> client.workspaces.TabContent {
 pub enum Msg {
     Mounted(ui.Id), MountedQuietly(ui.Id), Search(str), Step(bool, ui.Id, ui.Id)
     Choose(Choice), Back, Open
+    Simulators(client.workspaces.SimulatorSupport)
 }
 @derive(Eq, Show) pub enum Out { Chosen { title: str, content: client.workspaces.TabContent } }
 enum Page { Options { query: str, selected: u64 }, File(str) }
 pub struct State {
+    pub simulators: client.workspaces.SimulatorSupport = .Unavailable
     priv page: Page = .Options { query: "", selected: 0 }
     priv field: ui.Id = ui.Id.none()
 }
 pub fn State.new() -> State { State {} }
 pub fn State.surface_id(s: State) -> ui.Id { s.field }
 
-priv fn matches(query: str) -> Vec<Choice> {
+priv fn State.matches(s: State, query: str) -> Vec<Choice> {
     let needle = std.text.lower(std.text.trim(query))
     let choices = Choice.values()
-    choices.retain { c => needle.is_empty() || std.text.contains(c.words(), needle) }
+    choices.retain { c =>
+        (c != .Simulator || s.simulators is .Available) && (needle.is_empty() || std.text.contains(c.words(), needle))
+    }
     choices
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
+        .Simulators(support) => {
+            s.simulators = support
+            if s.page is .Options { query, selected } && selected >= s.matches(query).len() {
+                s.page = .Options { query: query.clone(), selected: 0 }
+            }
+        }
         .MountedQuietly(id) => s.field = id
         .Mounted(id) => {
             if s.field.is_none() { cmds.focus(id) }
@@ -59,7 +69,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             }
         }
         .Step(back, rows, scroll) => if s.page is .Options { query, selected } {
-            let choices = matches(query)
+            let choices = s.matches(query)
             let count = choices.len()
             if count > 0 {
                 let next = (selected + if back { count - 1 } else { 1 }) % count
@@ -69,6 +79,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 s.page = .Options { query: query.clone(), selected: next }
             }
         }
+        .Choose(.Simulator) if s.simulators is .Unavailable => return .None
         .Choose(.File) => {
             s.page = .File("")
             cmds.focus(s.field)
@@ -110,7 +121,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                             w: inner, prompt: "Open in This Tab", accessibility_label: "Search new tab options"
                         }
                         kit.search_field(mut v, "search", query, field, p) { move text => .Search(text) }
-                        let choices = matches(query)
+                        let choices = s.matches(query)
                         if choices.is_empty() {
                             let look = ui.Style { color: .Some(p.secondary), font: p.font(.Body) }
                             v.text("empty", "No matching options", v.style(look))
