@@ -66,7 +66,7 @@ fn Quotes.refresh(mut q: Quotes, text: str) {
 
 fn State.copy_selection(s: State) -> Option<str> {
     if s.quotes.shown.is_empty() || s.composing() || s.editor.lo() == s.editor.hi() { return .None }
-    let selected = s.editor.text[s.editor.lo()..s.editor.hi()]
+    let selected = s.editor.text[s.editor.lo()..s.editor.hi()].clone()
     if !selected.contains("❞") { return .None }
     .Some(s.quotes.wire(selected))
 }
@@ -97,5 +97,26 @@ test "multiple sources with identical words keep distinct references after editi
     assert !text.contains("codevisor-quote")
     assert q.wire(text) == "$first and $second"
     assert text.next_grapheme(0) == marker(0).len
-    assert q.wire(text[text.next_grapheme(0)..]) == "  and $second"
+    assert q.wire(text[text.next_grapheme(0)..].clone()) == "  and $second"
+}
+
+test "the source chip follows undo and redo and restores the wire form on copy and paste" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State.new()
+    let source = Quote { item_id: "a", text: "Two\nlines" }
+    let wire = source.inline()
+    let _ = s.on(.AddQuote(move source), .Ready, mut c)
+    assert !s.editor.text.contains("codevisor-quote")
+    assert s.text() == wire
+    assert s.on(.Reveal(0), .Ready, mut c) is .Some(.RevealQuote { item_id: "a", text: "Two\nlines" })
+    let _ = s.on(.Edit(ui.AreaMsg { act: .Undo }), .Ready, mut c)
+    assert s.text().is_empty() && s.quotes.shown.is_empty()
+    let _ = s.on(.Edit(ui.AreaMsg { act: .Redo }), .Ready, mut c)
+    assert s.quotes.shown.len() == 1
+    s.editor.anchor = 0
+    s.editor.head = s.editor.text.len
+    assert s.copy_selection() == .Some(wire)
+    let other = State.new()
+    let _ = other.on(.Edit(ui.AreaMsg { act: .Paste { text: wire.clone() } }), .Ready, mut c)
+    assert other.text() == wire && other.quotes.shown.len() == 1
 }
