@@ -14,3 +14,40 @@ test "a late answer about capacity cannot enable Send on a different host" {
     s.checked(id, [(profile.id.clone(), .Prepare)])
     assert s.capacity() is .Blocked(.Unavailable)
 }
+
+test "a relocated chat waits for one online sandbox and never resends its prompt" {
+    let known = client.samples.snapshot()
+    let w = known.workspaces[0].clone()
+    let .Chat { id, .. } = w.tabs[0].content else { return assert false }
+    let chat = id.clone()
+    let s = State.new()
+    let old = client.workspaces.WorkspaceId { text: "previous" }
+    s.progress = .Unlinked(Prompt { text: "Only once" }, old.clone(), chat.clone())
+    provide { client.samples.Everything } {
+        assert s.ask(known, true) is .None
+        known.machines[0].kind = .Sandbox
+        known.machines[0].reach = .Connecting
+        assert s.ask(known, true) is .None
+        known.machines[0].reach = .Online
+        let other = w.clone()
+        other.id.text = "other"
+        known.workspaces.push(move other)
+        assert s.ask(known, true) is .None
+        known.workspaces.retain { item => item.id.text != "other" }
+        assert s.ask(known, true) is .Some(.Sent(space, agent)) && space == w.id && agent == chat
+        assert client.chats.Chats.take_events().is_empty()
+    }
+}
+
+test "archived, destroying and unknown replies keep the allocation and draft for different actions" {
+    let box = api.Sandbox {
+        id: "garden", name: "Linux", provider: .AppleContainer, project_id: "orchard"
+        state: .Archived, created_at: ""
+    }
+    let prompt = Prompt { text: "Keep me" }
+    assert received(prompt, box) is .Halted(t, id, .Archived) && t.text == prompt.text && id == box.id
+    box.state = .Destroying
+    assert received(prompt, box) is .Halted(_, _, .Destroying)
+    box.state = .Unrecognized("pending")
+    assert received(prompt, box) is .Halted(_, _, .Unknown)
+}

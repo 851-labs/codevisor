@@ -14,7 +14,8 @@ fn State.refresh(mut s: State, now: u64) {
         .Next(_, _) | .Waiting(_, _, _) | .Checkout(_, _, _) => "Starting chat…"
         .Remote(_, _, _) => "Connecting to the sandbox…"
         .Joining(_, _) | .SentToMachine(_, _) => "Opening chat…"
-        .Failed(_, _, _) => { s.landing.set_status(.None, now); return }
+        .OpeningBackups(_) => "Opening chat backups…"
+        .Failed(_, _, _) | .Halted(_, _, _) => { s.landing.set_status(.None, now); return }
     }
     let status = transcript.Row.status(words).with_id(transcript.RowId.from_key(2))
     s.landing.set_status(.Some(move status), now)
@@ -31,11 +32,18 @@ fn State.status(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
             note(mut v, "The sandbox started but its chat hasn’t connected. Check your connection and try again.", p)
             kit.button(mut v, "reconnect", "Check Connection", kit.Button { role: .Primary }, p, .Reconnect)
         }
+        if s.progress is .Halted(_, _, problem) {
+            note(mut v, problem.message(), p)
+            let primary = kit.Button { role: .Primary }
+            if problem is .Destroying { kit.button(mut v, "choose", "Choose Profile", primary, p, .Edit) }
+            else if problem is .Archived { kit.button(mut v, "backups", "Open Chat Backups", primary, p, .Retry) }
+            else { kit.button(mut v, "check", "Check Status", primary, p, .Retry) }
+        }
         if s.progress is .NeedsHost(_) {
             note(mut v, "To send these files, choose a machine or remove them before starting a sandbox.", p)
             kit.button(mut v, "edit", "Edit Message", kit.Button {}, p, .Edit)
         }
-        if s.progress is .Failed(_, _, why) {
+        if s.progress is .Failed(_, step, why) {
             v.text("notice", why, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
             v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: kit.SPACE_S }) { mut v =>
                 kit.button(mut v, "retry", "Try Again", kit.Button { role: .Primary }, p, .Retry)

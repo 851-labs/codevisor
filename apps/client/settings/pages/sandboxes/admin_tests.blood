@@ -136,3 +136,20 @@ test "an enabled empty account offers a vendor and then the available hosts" {
     s.on(.Cancel)
     assert s.screen is .Overview && s.account.providers.is_empty()
 }
+
+test "wake immediately waits for reconnect and a refused wake returns to paused" {
+    let s = loaded()
+    s.account.instances.push(client.sandboxes.Instance {
+        id: "box", workspace: "Review search", provider: "sample", profile: "small"
+        version: .Current("1"), power: .Paused
+    })
+    let original = s.account.clone()
+    s.on(.Wake("box"))
+    assert s.account.instances[0].power is .Waking
+    let id = core.RequestId.new(5)
+    s.learn(.Started(id, .Wake("box"), original.clone()))
+    s.on(.Wake("box"))
+    assert s.change is .Waiting(_, .Wake(_), _)
+    s.learn(.Answer(client.sandboxes.Answer { id, reply: .Failed("Offline") }))
+    assert s.account == original && s.change is .Failed(.Wake(_), _)
+}

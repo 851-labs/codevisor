@@ -10,9 +10,9 @@ Orchard is a simulation. These items stay open until the connected app works and
 - [ ] (M) Read the last 2,000 setup log lines and see where a failed clone, missing folder or failed device link stopped. Verification waits for Swift pictures and provider access.
 - [ ] (M) Retry interrupted setup on the original machine. After a rejected start, send from New Chat to start fresh. Verification waits for Swift pictures and provider access.
 - [ ] (M) Check a lost reply, unknown machine, timeout or missing connection without renting twice or sending my first message twice. Verification waits for Swift pictures and provider access.
-- [ ] (M) Keep working in the same chat as the machine appears, moves to a new device or reconnects. Explain why I cannot create a worktree there.
-- [ ] (M) Wake a paused machine by hand or by sending. Hold further messages until the same machine reconnects.
-- [ ] (S) Tell whether my machine failed, is being removed, was archived or has an unknown status and show the next safe action.
+- [ ] (M) Keep working in the same chat as the machine appears, moves to a new device or reconnects. Explain why I cannot create a worktree there. Verification waits for Swift pictures and provider access.
+- [ ] (M) Wake a paused machine by hand or by sending. Hold further messages until the same machine reconnects. Verification waits for Swift pictures and provider access.
+- [ ] (S) Tell whether my machine failed, is being removed, was archived or has an unknown status and show the next safe action. Verification waits for Swift pictures and provider access.
 - [ ] (M) Find my providers, other profiles and chat backups in long lists and keep changes across restarts on my host or in Cloud.
 - [ ] (S) See what keys and sign-ins Cloud will hold and choose whether to enable sandboxes.
 - [ ] (M) Add my first provider from empty settings, pick a vendor, sign in and choose an eligible Mac or see why none is available.
@@ -150,6 +150,11 @@ When a provider reports success but the workspace has not appeared after 30 seco
 New Chat offers Check Connection. It keeps watching for the same workspace and chat
 even if the original host disappears. This avoids starting another machine or sending
 the first message twice when the device list arrives late.
+
+When the original workspace disappears, the client can follow the same chat ID to one online
+sandbox. Two possible destinations leave it waiting. This avoids opening a different chat
+with the same title or sending the draft again. Removing a machine offers a new profile,
+an archive opens Chat Backups, and an unknown state checks the same allocation.
 
 Adjust the palette is an older mock backup. Restoring it or sharing it with Studio
 upgrades the saved message to a checkpoint. A refused restore leaves the original
