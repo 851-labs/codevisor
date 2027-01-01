@@ -10,7 +10,10 @@ fn State.find_suggestions(mut s: State) {
     let rows = match s.picker {
         .Ready(h) | .Refused(h, _) => t.matches(s.skills, h)
         .Draft(d) => {
-            let .Ready { all, selected } = d.catalog else { return }
+            let .Ready { all, selected } = d.catalog else {
+                s.suggestions = .Closed
+                return
+            }
             t.matches(s.skills, all[selected])
         }
         .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_) | .Pending(_, _) | .Saving(_, _, _) => {

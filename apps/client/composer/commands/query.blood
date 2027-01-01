@@ -7,10 +7,11 @@ namespace client.composer
 fn token(area: ui.TextArea) -> Option<Token> {
     if area.head != area.anchor || area.composing() || area.head == 0 { return .None }
     let text = area.text
-    if !text.contains("/") && !text.contains("$") { return .None }
     let at = area.head
     while at > 0 {
-        let start = std.text.prev_grapheme(text, at)
+        // Walk only the current word. Trigger characters and whitespace are single scalars.
+        let start = at - 1
+        while start > 0 && (text.byte(start) & 0xC0) == 0x80 { start -= 1 }
         let word = text[start..at]
         if word == "/" || word == "$" {
             if start != 0 && !std.text.trim(text[std.text.prev_grapheme(text, start)..start]).is_empty() {
