@@ -45,3 +45,37 @@ test "only a receipt for the latest edit releases project writes" {
     d.changed()
     assert d is .Changed(4)
 }
+
+fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<Msg>) -> Option<client.new_chat.Out> {
+    let picker = m is .Machine(_) | .Project(_) | .Location(_) | .Folder
+    let previous: Option<client.projects.LastTarget> = if picker { s.last_target() } else { .None }
+    let worktree = s.draft.using_worktree()
+    if m is .Event(e) {
+        if e.answer is .Listed(.Ok(all)) && s.draft.listing(e.id) is .Some(id)
+            && s.known.machine(id) is .Some(host) {
+            s.chosen.projects.listed(host, all)
+            s.chosen.project_disk.changed()
+        }
+        if e.answer is .Saved(_) { s.chosen.project_disk.changed() }
+        if e.answer is .Saved(.Ok(_)) && s.draft.saving(e.id) is .Some(choice) {
+            s.chosen.projects.share(choice)
+        }
+    }
+    let out = cmds.scope({ (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut c =>
+        s.draft.on(move m, s.known, mut c)
+    }
+    if picker && (previous != s.last_target() || worktree != s.draft.using_worktree()) {
+        s.chosen.project_disk.changed()
+    }
+    move out
+}
+fn State.project_news(mut s: State, mut out: Vec<Msg>) needs { client.projects.ProjectStore, client.projects.Projects } {
+    s.record_projects()
+    for r in move client.projects.ProjectStore.receipts() { out.push(.Recorded(move r)) }
+    let stored = s.chosen.project_disk is .Saved(_)
+    if stored && move s.draft.save() is .Some(m) { out.push(.Draft(move m)) }
+    let projects = s.settings is .Some(page) && page.place() is .Projects
+    for u in move s.chosen.projects.news(projects, stored, s.known.machines) {
+        out.push(.Learned(.Project(move u)))
+    }
+}

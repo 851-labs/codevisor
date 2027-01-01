@@ -87,10 +87,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     }
     s.imports.ask()
     if move s.adding.ask() is .Some(m) { out.push(.AddProject(move m)) }
-    s.record_projects()
-    for r in move client.projects.ProjectStore.receipts() { out.push(.Recorded(move r)) }
-    let stored = s.chosen.project_disk is .Saved(_)
-    if stored && move s.draft.save() is .Some(m) { out.push(.Draft(move m)) }
+    s.project_news(mut out)
     let events: Vec<client.contents.PaneEvent> = []
     for e in move client.find.Search.take_events() { events.push(.Found(move e)) }
     for e in move client.chats.Bodies.take_events() { events.push(.Body(move e)) }
@@ -205,10 +202,6 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     }
     for m in move s.preview.ask() { out.push(.Preview(move m)) }
     out.append_move(s.learned())
-    let projects = s.settings is .Some(page) && page.place() is .Projects
-    for u in move s.chosen.projects.news(projects, stored, s.known.machines) {
-        out.push(.Learned(.Project(move u)))
-    }
     let boxes = s.settings is .Some(page) && page.place() is .Sandboxes
     for u in move s.chosen.sandboxes.news(boxes) { out.push(.Learned(.Sandbox(move u))) }
     out

@@ -124,26 +124,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .Draft(m) => {
-            let picker = m is .Machine(_) | .Project(_) | .Location(_) | .Folder
-            let previous: Option<client.projects.LastTarget> = if picker { s.last_target() } else { .None }
-            let worktree = s.draft.using_worktree()
-            if m is .Event(e) {
-                if e.answer is .Listed(.Ok(all)) && s.draft.listing(e.id) is .Some(id)
-                    && s.known.machine(id) is .Some(host) {
-                    s.chosen.projects.listed(host, all)
-                    s.chosen.project_disk.changed()
-                }
-                if e.answer is .Saved(_) { s.chosen.project_disk.changed() }
-                if e.answer is .Saved(.Ok(_)) && s.draft.saving(e.id) is .Some(choice) {
-                    s.chosen.projects.share(choice)
-                }
-            }
-            let out = cmds.scope({ (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut c =>
-                s.draft.on(move m, s.known, mut c)
-            }
-            if picker && (previous != s.last_target() || worktree != s.draft.using_worktree()) {
-                s.chosen.project_disk.changed()
-            }
+            let out = s.on_draft(move m, mut cmds)
             if s.side is .Code && s.shown is .NewChat {
                 match move out {
                     .Some(.Open(space, chat, choice)) => {
