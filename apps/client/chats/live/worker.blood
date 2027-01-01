@@ -153,7 +153,7 @@ priv fn follow(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client
 priv fn follow_once(
     number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>
 ) -> FollowEnd needs {
-    api.Transport, client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random
+    api.Transport, client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
 } {
     let (machine, chat, known) = worker.shared_lock(state).with({ mut l => l.state.place_of(number) }) ?? return .Over
     let .Ok(at) = client.calls.Addresses.address(machine) else { return .Lost }
@@ -161,7 +161,7 @@ priv fn follow_once(
         .Some(cursor) => cursor
         .None => match load(at, chat, .None) {
             .Ok(page) => {
-                let r = Record.of(page)
+                let r = Record.of(page, std.sys.Clock.wall().ns / 1_000_000)
                 let cursor = r.cursor
                 worker.shared_lock(state).with { mut l => take_record(mut l, number, move r) }
                 cursor

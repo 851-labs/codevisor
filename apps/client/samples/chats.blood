@@ -158,7 +158,7 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
     let first = std.text.upper(ask[..1])
     let last: client.chats.Item = match name {
         "cache-prompt-prefixes-between-runs" => .Turn(client.chats.Turn {
-            id: "cache", progress: .Running(.Working("Running tests")), parts: [
+            id: "cache", elapsed: .Fixed(165), progress: .Running(.Working("Running tests")), parts: [
                 .Said(client.chats.Message { id: "start", text: "I’ll check how the cache handles repeated prompts." })
                 .Did(client.chats.Step {
                     id: "find", title: "Found the cache", kind: .Command, stage: .Done { exit: .Some(0) }

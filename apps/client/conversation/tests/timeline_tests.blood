@@ -1,0 +1,38 @@
+namespace client.conversation
+
+test "work keeps the first tool id of a group and its category order across notes" {
+    let chat = client.samples.sample_chat("cache-prompt-prefixes-between-runs-chat")
+    let .Turn(t) = chat.items[1] else { assert false; return }
+    let steps: Vec<transcript.WorkStep> = []
+    add_steps(mut steps, t, timeline_end(t), [])
+    assert steps.len() == 4 && steps[1].children.len() == 4
+    assert steps[1].title == "Ran 2 commands, read a file, and edited a file"
+    assert steps[1].id == .Some(row_id(t.id, "group find"))
+    assert steps[1].children[1].id == .Some(row_id(t.id, "tool read"))
+    assert steps[3].title == "Running tests"
+    let made = rows_of(chat, .All, [])
+    let kept = rows_of(chat, .Items(Set.new()), [])
+    assert made.len() == kept.len()
+    for i in 0..made.len() {
+        assert made[i] is .Changed(r) && kept[i] is .Unchanged(id) && r.id == id
+    }
+}
+
+test "the clock counts from reopening and a tick cannot change a finished answer" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let t = client.chats.Turn {
+            id: "run", progress: .Running(.Working("Test")), elapsed: .Live(59)
+            parts: [.Did(client.chats.Step { id: "a", title: "Test", kind: .Command, stage: .Running })]
+        }
+        say(mut d, .Whole(client.chats.Chat { items: [.Turn(t.clone())] }))
+        assert d.page.state.transcript.row_texts()[0] == "Working for 59s"
+        d.advance_ms(1100)
+        assert d.page.state.transcript.row_texts()[0] == "Working for 1m"
+        t.progress = .Ended { seconds: 61 }
+        say(mut d, .Item(.Turn(t.clone())))
+        d.advance_ms(1500)
+        assert d.page.state.transcript.row_texts()[0] == "Worked for 1m 1s"
+        assert d.page.state.timer is .Idle
+    }
+}

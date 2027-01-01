@@ -71,7 +71,11 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
         }
         return
     }
-    for part in t.parts {
+    let end = timeline_end(t)
+    if end > 0 { out.push(.Unchanged(row_id(t.id, "working"))) }
+    for i in 0..t.parts.len() {
+        let part = t.parts[i]
+        if i < end && !(part is .Did(step) && step.kind is .ImageGeneration) { continue }
         let id = match part {
             .Said(m) => {
                 if m.more is .Some(source) { out.push(.Unchanged(body_id(source))) }
@@ -127,7 +131,10 @@ priv fn turn_rows(t: client.chats.Turn, bodies: Vec<Reading>, tiles: Vec<Tile> =
         return out
     }
     let is_writing = t.progress is .Running(.Writing)
+    let end = timeline_end(t)
+    if end > 0 { out.push(working_row(t, end, bodies)) }
     for i in 0..n {
+        if i < end && !(t.parts[i] is .Did(step) && step.kind is .ImageGeneration) { continue }
         if t.parts[i] is .Asked(a) { out.push(question_row(t.id, a)); continue }
         if t.parts[i] is .Did(step) {
             if step.stage is .Generated(_) { continue }
@@ -170,22 +177,13 @@ priv fn work_row(t: client.chats.Turn, seconds: u64, bodies: Vec<Reading>) -> Op
         .OnServer | .Loading(_) => notes.push(transcript.WorkStep { note: "Loading steps…" })
         .Failed(reason) => notes.push(transcript.WorkStep { detail: "$reason\nReopen to try again." })
     }
-    for part in t.parts[..earlier] {
-        if part is .Did(step) && !(step.kind is .ImageGeneration) {
-            notes.push(tool_step(t.id, step, bodies))
-        }
-        if part is .Said(m) {
-            if m.more is .Some(source) { notes.push(message_disclosure(source, bodies)) }
-            let text = message_text(m.text, m.more, bodies).to_owned()
-            notes.push(transcript.WorkStep { id: .Some(row_id(t.id, "note ${m.id}")), note: move text })
-        }
-    }
+    add_steps(mut notes, t, earlier, bodies)
     if notes.is_empty() { return .Some(transcript.Row.note(title).with_id(id)) }
     let step = transcript.WorkStep { id: .Some(id), title, children: notes }
     let assets = kit.markdown.Assets { workspace_files: true, presentation: .Conversation }
     .Some(transcript.Row.work_with_assets(step, assets).with_id(id))
 }
-priv fn duration(seconds: u64) -> str {
+fn duration(seconds: u64) -> str {
     if seconds < 60 { return "${seconds}s" }
     let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
     if h > 0 { "${h}h ${m}m" } else if s == 0 { "${m}m" } else { "${m}m ${s}s" }

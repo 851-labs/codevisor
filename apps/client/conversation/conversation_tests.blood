@@ -342,6 +342,8 @@ test "only expanding full output fetches pages and closing the parent releases t
     provide { client.samples.Chats, client.samples.Bodies } {
         let d = open_chat("cache-prompt-prefixes-between-runs-chat")
         let machine = client.workspaces.MachineId { text: "laptop" }
+        d.press_with_keyboard("Ran 2 commands, read a file, and edited a file")
+        d.advance_ms(500)
         d.press_with_keyboard("Ran cache tests")
         d.advance_ms(500)
         assert d.page.state.ask_body(machine) is .None

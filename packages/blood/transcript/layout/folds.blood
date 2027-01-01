@@ -27,6 +27,9 @@ fn Row.last_line_indent<Msg>(row: Row, mut v: ui.View<Msg>, m: kit.Metrics) -> f
 priv const LINE_GAP: f32 = 15.0
 @budget(max_heap_allocs: 0)
 priv fn Line.gap_above(line: Line, above: LineAbove) -> f32 {
+    if line.placement is .Entry {
+        return match above { .Nothing => 0.0, .Title => 12.0, .Line(_) => 7.0 }
+    }
     match above {
         .Nothing => 0.0
         .Title => if line.is_strip() { 11.0 } else if line.is_in_group { 5.0 } else { LINE_GAP }
@@ -116,7 +119,7 @@ priv fn layout_text<Msg>(
     mut v: ui.View<Msg>, s: State, mut shown: RowLayout, c: kit.markdown.TextColumn, i: u64, y: f32, top: f32,
 ) -> f32 {
     let line = s.rows[shown.row].lines[i]
-    let x: f32 = if line.has_leading_arrow {
+    let x: f32 = if line.placement is .Entry { 26.0 } else if line.has_leading_arrow {
         22.0
     } else if c.doc.blocks[line.first_block].kind is .ToolOutput {
         if line.is_in_group { 48.0 } else { 24.0 }

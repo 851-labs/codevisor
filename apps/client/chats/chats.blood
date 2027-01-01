@@ -43,7 +43,10 @@ namespace client.chats
     /// The agent asked something.
     WaitingForAnswer
 }
+/// Elapsed time at the first event or snapshot. Samples can hold the clock still for pictures.
+@derive(Copy, Eq, Show) pub enum Elapsed { Live(u64), Fixed(u64) }
 @derive(Eq, Show) pub struct Turn {
+    pub elapsed: Elapsed = .Live(0)
     pub id: str
     pub parts: Vec<Part> = []
     pub progress: Progress

@@ -2,6 +2,7 @@
 namespace client.conversation
 
 pub struct State {
+    priv timer: WorkTimer = .Idle
     priv questions: client.questions.State = client.questions.State.new()
     priv find: kit.FindState = kit.FindState.new()
     priv search: Search = .Closed
@@ -46,6 +47,7 @@ enum Ask {
 }
 
 pub enum Msg {
+    WorkTick(transcript.RowId)
     ShowTool(str)
     Questions(client.questions.Msg)
     AddToChat

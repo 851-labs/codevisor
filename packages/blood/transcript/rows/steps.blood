@@ -4,6 +4,7 @@ namespace transcript
 /// Work a person can open: a tool call, a group of them, or a whole turn. `detail` is what it printed and
 /// `note` is Markdown the agent wrote on the way.
 pub struct WorkStep {
+    pub is_timeline: bool = false
     /// The subagent that it gave work to. The title of that is a link then, like the name of a file.
     pub subagent: Option<SubagentLink> = .None
     /// Names the step for good, so that it stays open while the rows around it change.
@@ -40,7 +41,9 @@ fn Line.link_text(l: Line) -> Option<LinkText> {
 }
 
 /// One line of work. Its children follow it, up to `children_end`.
+@derive(Copy, Eq) enum Placement { Plain, Header, Entry }
 struct Line {
+    placement: Placement = .Plain
     id: Option<RowId> = .None
     title: str
     symbol: kit.Symbol = .None
@@ -78,7 +81,7 @@ fn Line.is_text(l: Line) -> bool { l.blocks_end > l.first_block }
 @budget(max_heap_allocs: 0)
 fn Line.is_strip(l: Line) -> bool { !l.images.is_empty() }
 fn Line.has_same_content(a: Line, b: Line) -> bool {
-    a.id == b.id && a.title == b.title && a.symbol == b.symbol && a.file == b.file
+    a.placement == b.placement && a.id == b.id && a.title == b.title && a.symbol == b.symbol && a.file == b.file
         && a.subagent == b.subagent && a.children_end == b.children_end
         && a.is_in_group == b.is_in_group && a.first_block == b.first_block && a.blocks_end == b.blocks_end
         && a.opens_message == b.opens_message
@@ -103,11 +106,13 @@ priv fn add_step(
 ) {
     // A turn's own steps line up with it. Those of a group sit beside its rule.
     let (child, led) = match parent { .Some(p) => (!p.symbol.is_none(), p.has_leading_arrow), .None => (false, false) }
+    let placement: Placement = if step.is_timeline { .Header }
+        else if parent is .Some(p) && p.is_timeline { .Entry } else { .Plain }
     let me = lines.len()
     // A step without a title is only its text.
     if !step.title.is_empty() {
         lines.push(Line {
-            opens_message: step.opens_message
+            placement, opens_message: step.opens_message
             id: step.id, has_leading_arrow: step.has_leading_arrow, title: step.title.clone()
             symbol: step.symbol.clone()
             file: step.file.clone(), subagent: step.subagent.clone(), open: step.open, is_in_group: child
@@ -116,7 +121,9 @@ priv fn add_step(
     if !step.note.is_empty() {
         let first = doc.blocks.len()
         doc.add(kit.markdown.Doc.from_markdown_with_assets(step.note, assets))
-        lines.push(Line { title: "", children_end: lines.len() + 1, first_block: first, blocks_end: doc.blocks.len() })
+        lines.push(Line {
+            placement, title: "", children_end: lines.len() + 1, first_block: first, blocks_end: doc.blocks.len()
+        })
     }
     if !step.detail.is_empty() {
         let first = doc.blocks.len()
@@ -161,3 +168,12 @@ pub fn State.opened_step(s: State, line: LineId) -> Option<RowId> {
 
 /// Whether a person has opened this disclosure.
 pub fn State.step_is_open(s: State, id: RowId) -> bool { s.expanded.lookup(id) ?? false }
+
+/// Only the words of the fixed-height heading change as time passes.
+pub fn State.set_work_title(mut s: State, id: RowId, title: str) {
+    let i = s.row_index(id) ?? return
+    if s.rows[i].lines.is_empty() || !(s.rows[i].lines[0].placement is .Header) { return }
+    s.rows[i].text = title.clone()
+    s.rows[i].lines[0].title = title.clone()
+    s.rows[i].lines[0].text_change = .None
+}
