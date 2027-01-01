@@ -28,7 +28,11 @@ else
     exit 2
 fi
 app=/usr/lib/codevisor/codevisor-app
-if ldd "$app" | grep "not found"; then exit 1; fi
+for binary in "$app" /usr/lib/codevisor/libscreen_channel.so; do
+    test -s "$binary"
+    libraries=$(ldd "$binary")
+    if echo "$libraries" | grep "not found"; then exit 1; fi
+done
 
 work=$(mktemp -d)
 cd "$work"

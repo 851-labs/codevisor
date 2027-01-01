@@ -1,0 +1,43 @@
+import { execFileSync } from "node:child_process"
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { parseArgs } from "node:util"
+
+const { values } = parseArgs({ options: { version: { type: "string", default: "0.0.1-dev" } } })
+const version = values.version
+if (!/^\d+\.\d+\.\d+([+-][A-Za-z0-9.+-]+)?$/.test(version)) throw new Error("Expected a version like 1.2.3")
+const output = join(import.meta.dirname, "../../../build/packages")
+const mac = process.platform === "darwin"
+if (!mac && process.platform !== "win32") throw new Error("Use linux/package.mjs on Linux")
+const app = join(output, mac ? "Codevisor.app" : "Codevisor")
+const bin = mac ? join(app, "Contents/MacOS") : app
+const resources = mac ? join(app, "Contents/Resources") : app
+rmSync(output, { recursive: true, force: true })
+mkdirSync(bin, { recursive: true })
+mkdirSync(resources, { recursive: true })
+copyFileSync("LICENSE", join(resources, "LICENSE"))
+copyFileSync("packages/blood/THIRD_PARTY_NOTICES.md", join(resources, "THIRD_PARTY_NOTICES.md"))
+if (mac) {
+  copyFileSync("build/client", join(bin, "Codevisor"))
+  const library = join(bin, "libscreen_channel.dylib")
+  copyFileSync("build/libscreen_channel.dylib", library)
+  const number = version.split(/[+-]/)[0]
+  writeFileSync(join(app, "Contents/Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>Codevisor</string>
+<key>CFBundleIdentifier</key><string>dev.codevisor.Codevisor</string>
+<key>CFBundleName</key><string>Codevisor</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>${number}</string>
+<key>CFBundleVersion</key><string>${number}</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>\n`)
+  for (const path of [library, app]) execFileSync("codesign", ["--force", "--sign", "-", path])
+  execFileSync("codesign", ["--verify", "--deep", "--strict", app])
+  execFileSync("ditto", ["-c", "-k", "--keepParent", app, join(output, `Codevisor-${version}-mac.zip`)])
+} else {
+  copyFileSync("build/client.exe", join(bin, "Codevisor.exe"))
+  copyFileSync("build/screen_channel.dll", join(bin, "screen_channel.dll"))
+  execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    `Compress-Archive -LiteralPath Codevisor -DestinationPath Codevisor-${version}-windows.zip -ErrorAction Stop`], { cwd: output })
+}

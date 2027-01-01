@@ -16,6 +16,9 @@ const APP_ID = "dev.codevisor.Codevisor"
 const ICON_SIZES = [32, 64, 128, 256]
 const DEBIAN_PACKAGES = [
   "libc6 (>= 2.30)",
+  "libasound2t64 | libasound2",
+  "gstreamer1.0-plugins-base",
+  "gstreamer1.0-libav",
   "libdbus-1-3",
   "libfontconfig1",
   "libwayland-client0 (>= 1.20)",
@@ -29,6 +32,9 @@ const DEBIAN_PACKAGES = [
 ]
 const LIBRARIES_FOR_RPM = [
   "libc.so.6(GLIBC_2.30)",
+  "libasound.so.2()",
+  "libgstapp-1.0.so.0()",
+  "libgstvideo-1.0.so.0()",
   "libdbus-1.so.3()",
   "libfontconfig.so.1()",
   "libwayland-client.so.0()",
@@ -41,7 +47,7 @@ const LIBRARIES_FOR_RPM = [
   "libvulkan.so.1()"
 ].map((name) => `${name}(64bit)`)
 const EMOJI_FOR_RPM = ["google-noto-color-emoji-fonts", "google-noto-emoji-color-fonts", "google-noto-coloremoji-fonts"]
-const ARCH_PACKAGES = ["glibc", "dbus", "fontconfig", "wayland", "libx11", "libxcb", "libxkbcommon", "libxkbcommon-x11", "gdk-pixbuf2", "noto-fonts-emoji", "vulkan-icd-loader"]
+const ARCH_PACKAGES = ["glibc", "alsa-lib", "gst-plugins-base", "gst-libav", "dbus", "fontconfig", "wayland", "libx11", "libxcb", "libxkbcommon", "libxkbcommon-x11", "gdk-pixbuf2", "noto-fonts-emoji", "vulkan-icd-loader"]
 
 const root = join(import.meta.dirname, "../../../..")
 const { values } = parseArgs({ options: { version: { type: "string", default: "0.0.1-dev" } } })
@@ -63,6 +69,7 @@ cpSync(join(dirname(process.env.BLOOD_CC), "fonts"), join(output, "fonts"), { re
 function stage() {
   const own = join(root, "apps/client/linux")
   put(join(root, "build/client"), "usr/lib/codevisor/codevisor-app", 0o755)
+  put(join(root, "build/libscreen_channel.so"), "usr/lib/codevisor/libscreen_channel.so", 0o755)
   put(join(own, "codevisor-app"), "usr/bin/codevisor-app", 0o755)
   put(join(own, `${APP_ID}.desktop`), `usr/share/applications/${APP_ID}.desktop`)
   put(join(own, `${APP_ID}.metainfo.xml`), `usr/share/metainfo/${APP_ID}.metainfo.xml`)
@@ -96,7 +103,7 @@ function configuration() {
     contents: [{ src: staged, dst: "/", type: "tree" }],
     overrides: {
       deb: { depends: DEBIAN_PACKAGES, recommends: ["mesa-vulkan-drivers", "xdg-desktop-portal", "fonts-noto-color-emoji"] },
-      rpm: { depends: LIBRARIES_FOR_RPM, recommends: ["mesa-vulkan-drivers", "xdg-desktop-portal", ...EMOJI_FOR_RPM] },
+      rpm: { depends: LIBRARIES_FOR_RPM, recommends: ["mesa-vulkan-drivers", "xdg-desktop-portal", ...EMOJI_FOR_RPM, "gstreamer1-plugin-libav", "gstreamer-plugins-libav"] },
       archlinux: { depends: ARCH_PACKAGES }
     },
     rpm: { summary: "Work with coding agents on all your machines", group: "Development/Tools" }
