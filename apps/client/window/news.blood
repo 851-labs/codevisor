@@ -138,7 +138,10 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     let channel = s.chosen.preferences.text(.UpdateChannel)
     if move s.draft.sandbox_news(s.known, visible, channel) is .Some(m) {
         if m is .Connected(_) { s.chosen.sandboxes.published() }
-        if m is .Backups { out.push(.OpenSettings(client.settings.places.Link { place: .Sandboxes })) }
+        if m is .Backups {
+            s.chosen.sandboxes.show_backups()
+            out.push(.OpenSettings(client.settings.places.Link { place: .Sandboxes }))
+        }
         out.push(.Draft(move m))
     }
     if move s.draft.models(s.known, visible) is .Some(m) { out.push(.Draft(move m)) }
@@ -203,7 +206,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     }
     for m in move s.preview.ask() { out.push(.Preview(move m)) }
     out.append_move(s.learned())
-    let boxes = s.settings is .Some(page) && page.place() is .Sandboxes
+    let boxes = s.settings is .Some(page) && page.place().in_list() is .Sandboxes
     for u in move s.chosen.sandboxes.news(boxes) { out.push(.Learned(.Sandbox(move u))) }
     out
 }

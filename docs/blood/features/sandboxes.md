@@ -55,8 +55,11 @@ Use only sample values. The generated provider key, GitHub token and plugin cred
 stand-ins. The settings page never contacts a provider. The profile chooser in the sample
 client reads back the profiles saved here.
 
-A profile includes a machine size, an image and startup settings. The editor labels the
-hardware choice Machine size so changing it is distinct from renaming the profile.
+Open a profile to change its name, image or size. Return or leaving a field saves it.
+Back and Escape return to the list. Choose Edit… under the provider to find Provider
+settings, Integrations, Profile options, running sandboxes and Chat Backups. Profile
+options includes prices, Git preinstallation and sample controls. Keeping those controls
+on the provider page leaves the everyday profile editor as compact as the Swift one.
 
 While a provider or profile is in use, the page names each workspace and offers Archive.
 Swift can archive several workspaces as part of deleting a provider. Orchard asks separately
@@ -71,7 +74,7 @@ a new workspace, leaving the original checkpoint available to its recipients.
 
 ## Pausing a sample chat
 
-Start a sample chat on Linux. In Sandboxes settings, choose Pause on that workspace.
+Start a sample chat on Linux. In Settings → Sandboxes → Edit…, choose Pause on that workspace.
 The machine stays in the sidebar with a hint to send a message. Wake in Settings
 and sending from the conversation both reconnect the same machine. Messages stay
 in the sending queue until it answers. The first message starts the wake, and
@@ -89,7 +92,7 @@ mascot available to edit. Connected clients never offer these sample hosts.
 
 ## Reproducing startup failures
 
-In Settings → Sandboxes, edit a profile and change Sample startup. Prepare ahead
+In Settings → Sandboxes → Edit…, open a row under Profile options and change Sample startup. Prepare ahead
 is the normal path. Each failure leaves the message in the draft or on the setup
 screen with a recovery action. The setting is specific to the sample provider.
 
