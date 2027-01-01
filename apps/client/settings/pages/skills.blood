@@ -12,7 +12,7 @@ enum Transfer {
     Invalid(str), Failed(client.workspaces.SkillRequest, str)
 }
 enum Editor {
-    Closed, New(api.CreateSkillRequest), Edit(str, str), Source(str)
+    Closed, New(api.CreateSkillRequest), Edit(str, str, str), Source(str)
     Select(str, Vec<api.RemoteSkillCandidate>, Vec<str>)
 }
 @derive(Eq) pub enum SkillAction {
@@ -89,7 +89,9 @@ pub fn Skills.learn(mut s: Skills, move update: SkillUpdate) {
             s.items = move list.skills
             if !(request is .List) { s.editor = .Closed }
         }
-        .Content(.Ok(file)) => if request is .Read(dir) { s.editor = .Edit(dir.clone(), file.content) }
+        .Content(.Ok(file)) => if request is .Read(dir) {
+            s.editor = .Edit(dir.clone(), file.content.clone(), file.content)
+        }
         .Found(.Ok(result)) => if request is .Discover(source) {
             let selected = [item.directory_name.clone() for item in result.skills if !item.already_exists]
             s.editor = .Select(source.clone(), result.skills, selected)
@@ -132,7 +134,9 @@ pub fn Skills.on(mut s: Skills, move a: SkillAction) {
                     body.content = .Some(value.clone())
                     s.editor = .New(body)
                 }
-                if s.editor is .Edit(dir, _) { s.editor = .Edit(dir.clone(), value) }
+                if s.editor is .Edit(dir, original, _) {
+                    s.editor = .Edit(dir.clone(), original.clone(), value)
+                }
             }
             .Location => s.editor = .Source(value)
         }
@@ -148,11 +152,18 @@ pub fn Skills.on(mut s: Skills, move a: SkillAction) {
         }
         .Save => match s.editor {
             .New(d) => {
-                if std.text.trim(d.name).is_empty() || std.text.trim(d.description).is_empty() {
-                    s.load = .Invalid("Give the skill a name and a description.")
-                } else { s.load = .Queued(.Create(d.clone())) }
+                if std.text.trim(d.name).is_empty() { s.load = .Invalid("Give the skill a name.") }
+                else {
+                    let body = d.clone()
+                    let raw = body.content ?? ""
+                    let text = std.text.trim(raw)
+                    body.content = if text.is_empty() { .None } else { .Some(text.clone()) }
+                    s.load = .Queued(.Create(move body))
+                }
             }
-            .Edit(dir, content) => s.load = .Queued(.Save(dir.clone(), content.clone()))
+            .Edit(dir, original, content) => if content != original {
+                s.load = .Queued(.Save(dir.clone(), content.clone()))
+            }
             .Source(source) => {
                 let path = std.text.trim(source)
                 if path.is_empty() || std.text.contains(path, "@") {
@@ -180,15 +191,11 @@ fn skills(k: Known) -> client.settings.rows.Page<Msg> {
         }) }
     }
     let machine = k.machines[0]
-    let form = skill_section(s)
-    let page = page_of([form])
-    if s.editor is .Closed {
-        let add = skill_button("Add Skill", .AddMenu)
-        add.opens_menu = true
-        add.is_enabled = s.load is .Ready | .Failed(_, _) | .Invalid(_)
-        page.add = .Some(move add)
-        if !s.items.is_empty() { page.row_height = .Some(53.0) }
-    }
+    let page = skill_page(s)
+    let add = skill_button("Add Skill", .AddMenu)
+    add.opens_menu = true
+    add.is_enabled = s.editor is .Closed && s.load is .Ready | .Failed(_, _) | .Invalid(_)
+    page.add = .Some(move add)
     if !(machine.reach is .Online) {
         page.notices.push(client.settings.rows.Notice { id: "offline", kind: .Warning, title: "${machine.name} is offline" })
     }
@@ -198,7 +205,7 @@ fn skills(k: Known) -> client.settings.rows.Page<Msg> {
         })
         .Failed(_, reason) => page.notices.push(client.settings.rows.Notice {
             id: "skill-error", kind: .Error, title: "Couldn’t finish", text: reason.clone()
-            button: .Some(skill_button("Try Again", .Retry))
+            button: if s.editor is .Closed { .Some(skill_button("Try Again", .Retry)) } else { .None }
         })
         .Needed => if s.items.is_empty() && s.editor is .Closed { page.body = .Loading("Loading skills…") }
         .Queued(q) | .Waiting(_, q) => {
@@ -213,66 +220,100 @@ fn skills(k: Known) -> client.settings.rows.Page<Msg> {
     }
     page
 }
-priv fn skill_section(s: Skills) -> client.settings.rows.Section<Msg> {
-    let form = section("Library", [])
-    let submit = "Save"
-    match s.editor {
-        .Closed => {
-            form.title = ""
-            for item in s.items {
-                let dir = item.directory_name
-                let status: client.settings.rows.Status = if item.invalid == .Some(true) {
-                    .Warning("Invalid SKILL.md")
-                } else { .Quiet }
-                form.rows.push(row("skill-$dir", item.name, .Buttons { status, buttons: [
-                    client.settings.rows.Button {
-                        title: "Actions for ${item.name}", icon: .Some(.SkillActions)
-                        opens_menu: true, msg: Msg.Skill(.Actions(dir.clone()))
-                    }
-                ] }).with_icon(.SkillBook).found_by(item.description ?? ""))
+fn skill_section(s: Skills) -> client.settings.rows.Section<Msg> {
+    let form = section("", [])
+    for item in s.items {
+        let dir = item.directory_name
+        let status: client.settings.rows.Status = if item.invalid == .Some(true) {
+            .Warning("Invalid SKILL.md")
+        } else { .Quiet }
+        form.rows.push(row("skill-$dir", item.name, .Buttons { status, buttons: [
+            client.settings.rows.Button {
+                title: "Actions for ${item.name}", icon: .Some(.SkillActions)
+                opens_menu: true, msg: Msg.Skill(.Actions(dir.clone()))
             }
-            if s.items.is_empty() { form.rows.push(client.settings.rows.Row.value("empty", "No skills yet.", "")) }
-            return form
+        ] }).with_icon(.SkillBook).found_by(item.description ?? ""))
+    }
+    if s.items.is_empty() { form.rows.push(client.settings.rows.Row.value("empty", "No skills yet.", "")) }
+    form
+}
+
+pub enum SkillDialog {
+    New(str), Edit(str, str), Source(str), Selection(u64), Working(str)
+}
+pub fn Skills.dialog(s: Skills) -> Option<SkillDialog> {
+    if s.editor is .Closed { return .None }
+    if s.load is .Queued(q) | .Waiting(_, q) {
+        let label = match q {
+            .Create(_) => "Creating…", .Save(_, _) => "Saving…", .Discover(_) => "Finding…"
+            .Import(_, _) => "Importing…", .Read(_) | .List | .Remove(_) => "Loading…"
         }
-        .New(d) => {
-            form.title = "New Skill"
-            form.rows = [
-                client.settings.rows.Row.field("name", "Name", d.name, Msg.Skill(.Name)),
-                client.settings.rows.Row.field("description", "Description", d.description, Msg.Skill(.Description)),
-                row("instructions", "Instructions", .LongField { value: d.content.clone() ?? "", prompt: "Steps for the agent", msg: .Skill(.Content) })
-            ]
-            submit = "Create"
-        }
-        .Edit(dir, content) => {
-            form.title = dir.clone()
-            form.rows.push(row("file", "SKILL.md", .LongField { value: content.clone(), prompt: "", msg: .Skill(.Content) }))
-            form.note = "Keep the name and description between the opening and closing --- lines."
-        }
-        .Source(source) => {
-            form.title = "Import Skills"
-            form.rows.push(client.settings.rows.Row.field("source", "Source", source, Msg.Skill(.Location)))
-            form.note = "Enter a public repository URL or owner/repository."
-            submit = "Find Skills"
-        }
-        .Select(_, items, names) => {
-            form.title = "Choose Skills"
-            if items.is_empty() { form.rows.push(client.settings.rows.Row.value("none", "No skills found", "")) }
+        return .Some(.Working(move label))
+    }
+    match s.editor {
+        .Closed => .None
+        .New(d) => .Some(.New(d.name.clone()))
+        .Edit(_, original, text) => .Some(.Edit(original.clone(), text.clone()))
+        .Source(source) => .Some(.Source(source.clone()))
+        .Select(_, _, names) => .Some(.Selection(names.len()))
+    }
+}
+pub fn Skills.overview(s: Skills) -> client.settings.rows.Page<Msg> {
+    let page = page_of([skill_section(s)])
+    if !s.items.is_empty() { page.row_height = .Some(53.0) }
+    page
+}
+
+priv fn content(id: str, text: str, height: f32) -> client.settings.rows.Row<Msg> {
+    let body = row(id, "Skill content", .LongField { value: text.clone(), prompt: "", msg: .Skill(.Content) })
+    body.document_height = .Some(height)
+    body
+}
+
+priv fn skill_name(s: Skills, dir: str) -> str {
+    if s.items.find({ item => item.directory_name == dir }) is .Some(item) { item.name.clone() } else { dir.clone() }
+}
+
+priv fn skill_page(s: Skills) -> client.settings.rows.Page<Msg> {
+    match s.editor {
+        .Closed => s.overview()
+        .New(d) => page_of([
+            section("", [
+                row("name", "Name", .Field { value: d.name.clone(), prompt: "Deploy checklist", msg: .Skill(.Name) })
+                row("description", "Description", .Field {
+                    value: d.description.clone(), prompt: "When to use this skill and what it does", msg: .Skill(.Description)
+                })
+            ])
+            section("Content", [content("instructions", d.content ?? "", 140.0)])
+        ])
+        .Edit(dir, _, text) => page_of([
+            section("", [client.settings.rows.Row.value("directory", "Skill", skill_name(s, dir))])
+            section("SKILL.md", [content("file", text, 300.0)])
+        ])
+        .Source(source) => page_of([section("", [
+            row("source", "Source", .Field {
+                value: source.clone(), prompt: "https://github.com/vercel-labs/skills", msg: .Skill(.Location)
+            })
+        ])])
+        .Select(source, items, names) => {
+            let found = section("Skills Found (${items.len()})", [])
+            if items.is_empty() { found.rows.push(client.settings.rows.Row.value("none", "No skills found", "")) }
+            let available: u64 = 0
             for item in items {
                 let dir = item.directory_name
                 let r = client.settings.rows.Row.switch(
                     "candidate-$dir", item.name, names.contains(dir), Msg.Skill(.Toggle(dir.clone()))
                 )
                 if item.already_exists { r.state = .Off { reason: "Already added" } }
-                form.rows.push(r.about(item.description ?? ""))
+                else { available += 1 }
+                found.rows.push(r.about(item.description ?? ""))
             }
-            form.buttons = [skill_button("Back", .Back), skill_button("Select All", .All(true)), skill_button("Deselect All", .All(false))]
-            submit = "Import ${names.len()}"
+            if available > 0 {
+                let all = names.len() == available
+                let label = if all { "Deselect All" } else { "Select All" }
+                found.buttons = [client.settings.rows.Button.new(label, Msg.Skill(.All(!all)))]
+            }
+            page_of([section("", [client.settings.rows.Row.value("where", "Source", source)]), move found])
         }
     }
-    form.buttons.push(skill_button("Cancel", .Cancel))
-    let button = skill_button(submit, .Save)
-    button.kind = .Primary
-    if s.editor is .Select(_, _, names) { button.is_enabled = !names.is_empty() }
-    form.buttons.push(button)
-    form
 }

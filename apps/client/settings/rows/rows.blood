@@ -66,6 +66,8 @@ pub struct Row<M> {
     /// An icon of ours, or the logo of what the row is about.
     pub symbol: kit.Symbol = .None
     pub control: Control<M>
+    /// For a full document, the heading of its section labels it and the row title is spoken.
+    pub document_height: Option<f32> = .None
     pub state: RowState<M> = .Ready
 }
 /// How things stand with a row.

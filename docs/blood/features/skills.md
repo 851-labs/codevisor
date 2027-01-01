@@ -6,6 +6,12 @@
 - Add from URL → enter source → Find Skills. Show finding, no skills at source, error, available names/descriptions and Already added. Exclude existing entries from bulk selection. Select All, Deselect All, individual toggles, return to source and import the selected count. Prevent another submission during import.
 - Confirm Remove Skill affects every device. Composer’s session catalog can differ from installed library. Merge Built-in, Project, Personal, Plugin and Codevisor sources. Native names win case-insensitive collisions and the harness supplies the invocation prefix. Skip invalid or reserved legacy entries. Refresh after configuration changes. Use `/` or `$` in composer. No dedicated settings shortcut.
 
+### Blood settings
+
+Add from URL accepts a repository folder on the server machine as well as a web address. A local folder must be a Git checkout. A folder picker for arbitrary directories would need to distinguish the computer running the client from the one hosting the library. Swift has no such picker.
+
+The edit sheet has a visible “Edit Skill” heading so the dialog has a name for assistive technology. After a rejected save, the field keeps the current draft and Save submits the corrected text. The shared editor still differs from Swift in its font and field background.
+
 ## Persistence and service
 
 Server library and `codevisor-skills` sync namespace persist content by directory. Candidate selection and editor buffer are temporary. GET/POST `/v1/skills`, GET/PUT/DELETE `/v1/skills/{directory}`, POST `/v1/skills/discover-remote`, `/v1/skills/import-remote`, `/v1/sync/skills/reconcile`, GET `/v1/composer-skills`. Observe `sync.changed` and session skill updates.

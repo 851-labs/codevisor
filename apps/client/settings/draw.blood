@@ -34,6 +34,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             v.describe_name("Page")
         }
         s.sandbox.draw_sheet(s.form, s.page, p, mut v)
+        s.skill.draw_sheet(s.form, s.page, p, mut v)
         kit.tooltip_layer(mut v, s.tooltips, p) { move m => .Tooltip(move m) }
     }
 }
@@ -83,7 +84,10 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
                 if s.page.row_height is .Some(height) { look.metrics.form_row_height = height }
                 if s.place.in_list() is .Sandboxes { look.metrics.form_row_height = 37.0 }
                 if s.sandbox is .Sheet(_, _, background, form) { form.draw(background, room, look, mut v) }
-                else { s.form.draw(s.page, room, look, mut v) }
+                else if s.skill is .Sheet(_, _, background, form) {
+                    if background.row_height is .Some(height) { look.metrics.form_row_height = height }
+                    form.draw(background, room, look, mut v)
+                } else { s.form.draw(s.page, room, look, mut v) }
             }
         }
     }
