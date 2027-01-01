@@ -4,16 +4,17 @@
 
 - [x] Stream a live iPhone simulator, type, tap and rotate with the frame. Five taps took 53–61 ms from dispatch to the first changed picture upload on the same Mac, with a median of 55 ms.
 - [x] Save a live simulator screenshot at its native 1206 × 2622 resolution and verify the PNG.
+- [x] Open Simulator from New Tab and Split Right on a Mac with Xcode. Searching for “sim” opened the device list in either pane.
 - [x] Find a running iPhone by its name and model, filter by watchOS and see phones, watches and TVs in Swift’s order. Escape kept the checked phone. Choosing a stopped phone showed Start.
+- [x] Open Manage Simulators from the device menu. Adding, renaming and deleting another iPad left the selected iPhone unchanged.
 - [x] Create and rename a disposable iPad Air. Cancelling deletion kept it. Confirming removed its CoreSimulator data directory and returned to the updated picker.
 
 ![The running iPhone stays checked while choosing another simulator](screens/simulator-switch.png)
 
 ## Left
 
-A check stays open until it works on a real Mac and the matching view has been compared with Swift. Live iPhone video and switching to Dark have worked on a Mac. The workspace and split pictures so far use sample devices. The new tab checks the Mac’s advertised simulator support. The Swift picker and Device Settings captures are pending. Run `./b compare simulator-device simulator-picker simulator-settings` once they are published. Linux samples show grouped settings and retain disconnected audio routes. The Linux scratch server hides Simulator. On Mac, starting the host before connecting restores Simulator in New Tab. With Blood alone the running device is listed but its stream still fails on retry. A failed video request now leaves the device controls available and reports the stream failure separately from the machine’s online state. Device Settings opens over the running screen. Closing the popover keeps queued edits until the Mac answers. Opening the searchable device menu keeps the current device selected until another is chosen.
+A check stays open until it works on a real Mac and the matching view has been compared with Swift. Live iPhone video and switching to Dark have worked on a Mac. The new tab checks the Mac’s advertised simulator support. The Swift picker and Device Settings captures are pending. Run `./b compare simulator-device simulator-picker simulator-settings` once they are published. Linux samples show grouped settings and retain disconnected audio routes. The Linux scratch server hides Simulator. On Mac, starting the host before connecting restores Simulator in New Tab. With Blood alone the running device is listed but its stream still fails on retry. A failed video request now leaves the device controls available and reports the stream failure separately from the machine’s online state. Device Settings opens over the running screen. Closing the popover keeps queued edits until the Mac answers. Opening the searchable device menu keeps the current device selected until another is chosen.
 
-- [ ] (S) Open Simulator in a split on a supported Mac. Verify the new tab and split pictures after the startup fix. waits for client-mac-2
 - [ ] (S) Reopen a workspace on the same device, or return to the picker if it was removed. Keep my previous choice if the server refuses a switch. waits for client-mac-2
 - [ ] (M) Drag, swipe from an edge and pinch with Option on iPhone. Check tapping, typing, dragging and pinching on iPad. waits for client-mac-2
 - [ ] (M) Use both rotation shortcuts and check that edge swipes and taps still land correctly after a turn on an idle screen. waits for client-mac-2
@@ -24,7 +25,6 @@ A check stays open until it works on a real Mac and the matching view has been c
 - [ ] (M) Recover when the Mac goes offline or a running device cannot be shown. Release held input, keep unavailable actions disabled and let me try again. waits for client-mac-2
 - [ ] (L) See the actual device bezel, screen cutouts and corners at any pane size. waits for client-mac-2 for device dimensions and the Swift comparison
 - [ ] (S) Press and hold the side buttons in their correct positions. waits for client-mac-2
-- [ ] (M) Open Manage Simulators from the picker and add, rename or delete another device without leaving the one I am using. waits for client-mac-2
 - [ ] (M) On a Mac with no devices, add the first simulator with a name, model and compatible OS. See progress and a useful error if creation or renaming fails. waits for client-mac-2
 - [ ] (S) Switch between Light and Dark, adjust Liquid Glass and see the saved values when I reopen Device Settings. waits for client-mac-2
 - [ ] (S) Choose a fixed location, simulate a run, bike ride or freeway drive, then stop simulated travel. waits for client-mac-2
