@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { test } from "node:test"
 
+import { feedFile, postedThreads } from "./feed.mjs"
 import { transcriptOf } from "./transcripts.mjs"
 import { chats, machines } from "./world.mjs"
 
@@ -46,4 +47,14 @@ test("the machine stats endpoint reports whole bytes", () => {
       assert.ok(Number.isSafeInteger(usage.totalBytes))
     }
   }
+})
+
+test("the feed has the same posts, and every picture in them is there", async () => {
+  const text = (await samples("feed/posts")).replaceAll("\n", " ")
+  for (const post of postedThreads.flat()) {
+    assert.ok(text.includes(post.text.replaceAll("\n", " ")), post.text)
+    assert.ok(text.includes(`${post.minutes}, `), `${post.minutes} minutes`)
+    for (const { fileId } of post.media ?? []) assert.ok(await feedFile(`/v1/files/${fileId}`))
+  }
+  assert.equal(await feedFile("/v1/files/..%2Fart%2Fsecret.png"), undefined)
 })

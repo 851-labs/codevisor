@@ -101,7 +101,10 @@ priv fn State.apply_preference(mut s: State, setting: client.preferences.Setting
             if s.side is .Bots { s.bots.show(s.known, 0) }
         }
         .SidebarCollapsed => s.panes.restore_sidebar(!s.chosen.preferences.is_on(setting))
-        .SidebarSelections => if s.shown is .NewChat { s.restore_sidebar(s.chosen.preferences.text(setting)) }
+        // Whichever of the two comes first, a feed that was open before comes back.
+        .SidebarSelections | .Feed => if s.shown is .NewChat {
+            s.restore_sidebar(s.chosen.preferences.text(.SidebarSelections))
+        }
         .SidebarArchive => {
             s.sidebar.restore_archive(s.chosen.preferences.is_on(setting))
             s.sidebar.show(s.known, s.shown, 0)
@@ -125,12 +128,12 @@ priv fn State.apply_preference(mut s: State, setting: client.preferences.Setting
         // Asked for when it matters, or by a part that isn't here yet.
         .AskBeforeQuitting | .AskBeforeClosing | .MenuBarMode | .KeepArchived | .ShareAnalytics | .ShareCrashReports
         | .Notifications | .Banners | .Sounds | .FinishedSound | .QuestionSound | .UpdateChannel | .ConnectedAgents
-        | .DeveloperMode | .Feed | .IosDistribution | .SentryEvents | .Voice => {}
+        | .DeveloperMode | .IosDistribution | .SentryEvents | .Voice => {}
     }
 }
-priv const APPLIED_HERE: [client.preferences.Setting; 12] = [
+priv const APPLIED_HERE: [client.preferences.Setting; 13] = [
     .Appearance, .Shortcuts, .InspectorPresented, .InspectorTab, .InspectorCollapsed,
-    .SidebarMode, .SidebarCollapsed, .SidebarSelections, .SidebarGroups,
+    .SidebarMode, .SidebarCollapsed, .SidebarSelections, .Feed, .SidebarGroups,
     .SidebarArchive, .SidebarList, .SidebarPinned
 ]
 fn State.refresh_settings(mut s: State, now: u64) {

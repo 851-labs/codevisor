@@ -58,6 +58,7 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Optio
             s.web_page = .None
             if answer is .Failed(_) { s.complain("The link couldn’t be opened", address, mut cmds) }
         }
+        .ChatIsGone => s.complain("The chat isn’t there any more", "It was deleted on its machine.", mut cmds)
         .Clock(wall) => s.set_clock(move wall, mut cmds)
         .Tick(serial) => if s.clock_state == .Running(serial) && s.is_open() { s.clock_state = .Wanted }
         .Toast(m) => { let _ = s.toasts.on(m, mut cmds) { m => .Toast(m) } }

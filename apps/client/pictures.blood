@@ -7,7 +7,7 @@ namespace client
     Bots, BotEditor, BotMascot, BotProjects, SandboxBot
     ComputerUse, ComputerSetup, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
-    History, Find, Quote, Ordered
+    History, Find, Quote, Ordered, Feed
     Photos, URLs, Activity, Harness, Machine, Files, Editor, Review
     Settings, ProjectSettings, Appearance, Notifications, Shortcuts, Plugins
     SandboxSettings, SandboxProfile, SandboxInUse, SandboxEmpty, SandboxEdit, SandboxNew, SandboxVendor
@@ -26,7 +26,7 @@ priv fn Picture.name(p: Picture) -> str {
         .SandboxBot => "sandbox-bot"
         .BotProjects => "bot-projects", .BotEditor => "bot-editor", .Bots => "bots"
         .Agents => "child-agents"
-        .Ordered => "workspace-order"
+        .Ordered => "workspace-order", .Feed => "feed"
         .Archived => "archived"
         .Tools => "chat-tools", .History => "chat-history"
         .Quote => "chat-quote", .Find => "chat-find"
@@ -153,6 +153,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             ]
         }
         .SettingsSearch => [.Run("settings"), .Settings(.Search("sound"))]
+        .Feed => show_feed()
         .History => [window.Msg.open(workspaces.WorkspaceId { text: "earlier-work-0" })]
         .Find => [open, .Run("chat.find")]
         .Photos => [open, window.Msg.gallery_media()], .URLs => [open, window.Msg.gallery_links()]
@@ -210,6 +211,8 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Drawer => [open, .Run("sidebar")], .Palette => [open, .Run("commands")]
     }
 }
+/// As somebody does who has turned it on.
+fn show_feed() -> Vec<window.Msg> { [.Learned(.Preference(.Changed(.Feed, .On(true)))), .Run("feed")] }
 priv fn settings_page(place: settings.places.Place) -> window.Msg {
     .OpenSettings(settings.places.Link { place: place.clone() })
 }
@@ -262,7 +265,7 @@ fn App.next_picture(
             snapshot.workspaces.retain { w => w.id.text != samples.WITH_TABS }
         }
     }
-    a.window = window.State.new(move snapshot)
+    a.window = window.State.new(move snapshot, samples.READ_UNTIL_MS)
     a.window.tools = move tools
     let size = if picture is .SandboxSettings | .SandboxEmpty | .SandboxEdit | .SandboxNew | .SandboxVendor {
         ui.Size { w: 900.0, h: 872.0 }

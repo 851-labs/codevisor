@@ -138,7 +138,7 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             v.scope("preview", { (move m: client.preview.Msg) -> Msg => .Preview(move m) }) { mut v =>
                 s.preview.draw(ui.Size { w, h }, p, mut v)
             }
-        } else { kit.tooltip_layer(mut v, s.tooltips, p) { move m => .Tooltip(move m) } }
+        } else { kit.tooltip_layer(mut v, s.overlays.tooltips, p) { move m => .Tooltip(move m) } }
     }
 }
 /// What lies over the page, and over the settings as well.
@@ -152,7 +152,7 @@ priv fn State.draw_layers(s: State, size: ui.Size, p: kit.Palette, mut v: ui.Vie
     kit.command_palette(
         mut v, "palette", s.commands.palette, s.commands.items, look, size, p
     ) { move m => .Palette(move m) }
-    kit.native_layer(mut v, s.natives, p) { move m => .Native(move m) }
+    kit.native_layer(mut v, s.overlays.natives, p) { move m => .Native(move m) }
     s.project_notice(p, mut v)
     if !(s.adding is .Closed) {
         v.scope("add", { (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut v =>
@@ -175,7 +175,7 @@ priv fn State.draw_sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.V
                 s.sidebar.draw(w, h, p, mut v, !s.tools.pictures.is_on)
             }
             for (id, text) in move s.sidebar.tooltips(v.now_ns) {
-                kit.tooltip_for(mut v, id, s.tooltips, text) { move m => .Tooltip(move m) }
+                kit.tooltip_for(mut v, id, s.overlays.tooltips, text) { move m => .Tooltip(move m) }
             }
         }
     }
@@ -195,6 +195,13 @@ priv fn State.draw_inspector(s: State, w: f32, p: kit.Palette, mut v: ui.View<Ms
 /// The page under the toolbar.
 priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let room = ui.Rect.new(0.0, kit.TOOLBAR_HEIGHT, size.w, std.num.max(size.h - kit.TOOLBAR_HEIGHT, 1.0))
+    if s.shows_feed() {
+        // Its posts go on under the bar.
+        v.scope("feed", { (move m: client.feed.Msg) -> Msg => .Feed(move m) }) { mut v =>
+            s.feed.draw(size, kit.TOOLBAR_HEIGHT, p, mut v)
+        }
+        return
+    }
     kit.place(mut v, "content", room) { mut v =>
         if s.side is .Bots {
             v.scope("bots", { (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut v =>

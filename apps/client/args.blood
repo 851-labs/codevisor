@@ -3,7 +3,7 @@ namespace client
 
 struct ArgumentError { reason: str }
 
-fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env } fails { ArgumentError } {
+fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { ArgumentError } {
     let source = source_of(args)
     let known = match source {
         .Samples => if args.any({ x => x == "--many" }) { samples.long_snapshot(MANY) } else { samples.snapshot() }
@@ -16,7 +16,9 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env } fails { A
         known.workspaces.push(samples.preview_workspace())
     }
     if source is .Samples && args.any({ arg => arg == "review-the-palette" }) { samples.add_computer_setup(mut known) }
-    let a = App { window: window.State.new(move known), source: move source }
+    // What came before the window opened doesn't count as new. What was read isn't kept yet.
+    let read_until_ms = if source is .Samples { samples.READ_UNTIL_MS } else { std.time.wall_ns() / 1_000_000 }
+    let a = App { window: window.State.new(move known, read_until_ms), source: move source }
     if a.source is .Machines(folders) { a.window.restore_bots(connection.last_bots(folders.cache)) }
     let display: Option<str> = .None
     let open: Option<str> = .None
@@ -51,7 +53,11 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env } fails { A
     } else if !viewer && a.source is .Machines(_) { let _ = a.window.launch.on(.Begin) }
     // The compositor can show the first submitted frame while the next one
     // is still drawing. Start on the requested page, even on a slow device.
-    if open is .Some(id) { a.window.open(workspaces.WorkspaceId { text: id }, 0) }
+    match move open {
+        .Some("feed") => a.first.append_move(show_feed())
+        .Some(id) => a.window.open(workspaces.WorkspaceId { text: id }, 0)
+        .None => {}
+    }
     if o.pictures {
         a.start_pictures(o.names, o.approve)?
     } else if !o.names.is_empty() { fail ArgumentError { reason: "it takes no ${o.names[0]}, see --help" } }

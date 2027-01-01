@@ -18,7 +18,7 @@ fn Commands.new() -> Commands {
 /// One line for each, by where it is in the menu bar.
 @derive(Copy, Eq, Show, std.Variants) enum Command {
     Back, Forward, NextRow, PreviousRow
-    Bots, Code, NewBot, ArchiveBot, ArchiveWorkspace, NewProject, NewChat, NewTab, Close, CloseWindow
+    Bots, Code, Feed, NewBot, ArchiveBot, ArchiveWorkspace, NewProject, NewChat, NewTab, Close, CloseWindow
     ShowCommands, ToggleSidebar, ToggleInspector
     SplitRight, SplitDown, NextPane, PreviousPane, NextTab, PreviousTab, NextWorkspace, PreviousWorkspace
     FindChat, FindNext, FindPrevious, AddToChat
@@ -32,7 +32,7 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
         .NextRow => ("sidebar.next", "Next Sidebar Item"), .PreviousRow => ("sidebar.previous", "Previous Sidebar Item")
         .ArchiveWorkspace => ("workspace.archive", "Archive Workspace")
         .NewBot => ("bot.new", "New Bot"), .ArchiveBot => ("bot.archive", "Archive Bot")
-        .Bots => ("bots", "Show Bots"), .Code => ("code", "Show Code")
+        .Bots => ("bots", "Show Bots"), .Code => ("code", "Show Code"), .Feed => ("feed", "Show Feed")
         .NewProject => ("project.new", "New Project…")
         .NewChat => ("chat.new", "New Chat"), .NewTab => ("tab.new", "New Tab")
         .Close => ("pane.close", "Close"), .CloseWindow => ("window.close", "Close Window")
@@ -66,7 +66,7 @@ priv fn Command.mac_keys(c: Command) -> (str, str) {
         .Back => "cmd+[", .Forward => "cmd+]"
         .PreviousRow => "shift+cmd+[", .NextRow => "shift+cmd+]"
         .NewBot => "", .ArchiveBot | .ArchiveWorkspace => "shift+cmd+a"
-        .Bots => "opt+cmd+left", .Code => "opt+cmd+right"
+        .Bots => "opt+cmd+left", .Code => "opt+cmd+right", .Feed => "shift+cmd+h"
         .NewProject => ""
         .NewChat => "cmd+n", .NewTab => "cmd+t", .Close => "cmd+w", .CloseWindow => "shift+cmd+w"
         .ShowCommands => "cmd+k", .ToggleSidebar => "cmd+b", .ToggleInspector => "opt+cmd+b"
@@ -90,6 +90,7 @@ priv fn Command.pc_keys(c: Command) -> (str, str) {
         .PreviousRow => ("shift+cmd+[", "shift+cmd+["), .NextRow => ("shift+cmd+]", "shift+cmd+]")
         .NewBot => ("", ""), .ArchiveBot | .ArchiveWorkspace => ("shift+cmd+a", "")
         .Bots => ("opt+cmd+left", "opt+cmd+left"), .Code => ("opt+cmd+right", "opt+cmd+right")
+        .Feed => ("shift+cmd+h", "shift+cmd+h")
         .NewProject => ("", "")
         .NewChat => ("cmd+n", "shift+cmd+n"), .NewTab => ("cmd+t", "shift+cmd+t")
         // Not Control-Shift-W for the window, which closes only the shell in one.
@@ -120,8 +121,8 @@ fn Command.place(c: Command) -> str {
         .Back | .Forward => "navigation"
         .ArchiveBot => "bots", .ArchiveWorkspace => "workspace"
         .NextRow | .PreviousRow | .NewProject | .NewBot
-        | .Bots | .Code | .NewChat | .NewTab | .Close | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector
-        | .SplitRight
+        | .Bots | .Code | .Feed | .NewChat | .NewTab | .Close | .CloseWindow | .ShowCommands | .ToggleSidebar
+        | .ToggleInspector | .SplitRight
         | .SplitDown | .NextPane | .PreviousPane | .NextTab | .PreviousTab | .NextWorkspace | .PreviousWorkspace
         | .Settings | .Quit => ""
     }
@@ -136,7 +137,7 @@ fn command_groups() -> Vec<(str, Vec<Command>)> {
         ("Selection", [Command.AddToChat])
         ("Files", [Command.NewProject, .Save, .ShowFind, .Jump, .Undo, .Redo])
         ("Changes", [Command.Scope, .Files, .Switch, .Previous, .Next, .Viewed, .Comment])
-        ("View", [Command.ShowCommands, .Bots, .Code, .ToggleSidebar, .ToggleInspector])
+        ("View", [Command.ShowCommands, .Bots, .Code, .Feed, .ToggleSidebar, .ToggleInspector])
         ("Splits", [Command.SplitRight, .SplitDown, .NextPane, .PreviousPane])
         ("Workspaces", [
             Command.ArchiveWorkspace, .Back, .Forward, .NextRow, .PreviousRow, .NextWorkspace, .PreviousWorkspace
@@ -166,8 +167,8 @@ priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
         .SplitDown => .Some(.SplitDown), .NextPane => .Some(.NextPane), .PreviousPane => .Some(.PreviousPane)
         .NextTab => .Some(.NextTab), .PreviousTab => .Some(.PreviousTab)
         .Back | .Forward | .NextRow | .PreviousRow | .NewProject | .NewBot | .ArchiveBot | .ArchiveWorkspace
-        | .Bots | .Code | .NewChat | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector | .NextWorkspace
-        | .PreviousWorkspace | .Settings | .Quit => .None
+        | .Bots | .Code | .Feed | .NewChat | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector
+        | .NextWorkspace | .PreviousWorkspace | .Settings | .Quit => .None
     }
 }
 /// Whether what it does shows in the window, so that the settings over it have to go first.
@@ -178,8 +179,8 @@ priv fn Command.closes_settings(c: Command) -> bool {
         .AddToChat | .FindChat | .FindNext | .FindPrevious | .Save | .ShowFind | .Jump | .Undo | .Redo
         | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => false
         .Back | .Forward | .NextRow | .PreviousRow | .NewProject | .NewBot | .ArchiveBot | .ArchiveWorkspace
-        | .Bots | .Code | .NewChat | .NewTab | .Close | .ToggleSidebar | .ToggleInspector | .SplitRight | .SplitDown
-        | .NextPane
+        | .Bots | .Code | .Feed | .NewChat | .NewTab | .Close | .ToggleSidebar | .ToggleInspector | .SplitRight
+        | .SplitDown | .NextPane
         | .PreviousPane | .NextTab | .PreviousTab | .NextWorkspace | .PreviousWorkspace => true
     }
 }
@@ -188,6 +189,8 @@ priv fn State.can_run(s: State, c: Command) -> bool {
     if c is .ShowCommands && s.simulator_commands() is .Some(items) && items.keyboard { return false }
     if s.preview.is_open() { return c is .Close | .CloseWindow | .Quit | .Undo | .Redo }
     if s.settings.is_some() && (c is .Back | .Forward) { return false }
+    if c is .Feed { return s.has_feed() }
+    if c is .Back && s.shows_feed() && s.feed.shows_thread() { return true }
     if c is .Back { return s.history.back.any({ d => s.can_visit(d) }) }
     if c is .Forward { return s.history.forward.any({ d => s.can_visit(d) }) }
     if c is .NextRow | .PreviousRow && s.panes.placement(.Sidebar) is .Hidden {
@@ -231,6 +234,8 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         s.on_settings(.Close, mut cmds)
         if c is .Close { return }
     }
+    // A thread was opened from the posts, so the way back leads to them first.
+    if c is .Back && s.shows_feed() && s.feed.shows_thread() { return s.on_feed(.Back, mut cmds) }
     if c is .Back | .Forward { return s.travel(c is .Back, now) }
     if c is .NextRow | .PreviousRow && s.panes.placement(.Sidebar) is .Hidden {
         return s.perform(if c is .NextRow { .NextTab } else { .PreviousTab }, mut cmds)
@@ -260,6 +265,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
             s.bots.show(s.known, now)
         }
         .Code => { s.side = .Code; s.panes.show_page(s.shown is .Workspace(_)) }
+        .Feed => { s.show_feed(now); s.feed_takes_keyboard(mut cmds) }
         .NewProject => s.adding.show()
         .NewChat => { s.side = .Code; s.show(.NewChat, now); s.draft.focus(mut cmds) }
         .ShowCommands => {
@@ -347,7 +353,7 @@ priv fn State.menu_bar(s: State) -> ui.Menu<Msg> {
         s.add_items(mut r, [Command.Previous, Command.Next, Command.Viewed, Command.Comment])
     }
     m.menu("View") { mut w =>
-        s.add_items(mut w, [Command.ShowCommands, Command.Bots, Command.Code,
+        s.add_items(mut w, [Command.ShowCommands, Command.Bots, Command.Code, Command.Feed,
             Command.ToggleSidebar, Command.ToggleInspector])
         w.line()
         s.add_items(mut w, [Command.SplitRight, Command.SplitDown, Command.NextPane, Command.PreviousPane])

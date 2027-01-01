@@ -24,6 +24,10 @@ fn State.saved_sidebar(s: State) -> str {
             let w = client.sidebar.archived(s.known, id) ?? return old
             (w.machine.text.clone(), id.text.clone(), "archivedWorkspace")
         }
+        .Feed => {
+            entries.code = .Some(api.Json.of(Remembered { selection: api.Json { text: FEED_PAGE } }))
+            return std.json.encode(entries)
+        }
         .NewChat => {
             if s.history.restore is .Waiting(_, _) { return old }
             entries.code = .None
@@ -42,6 +46,10 @@ fn State.restore_sidebar(mut s: State, text: str) {
     let entry = saved.code ?? return
     // Older versions can remember a page this app cannot open.
     let page = entry.read<Remembered>() ?? return
+    if (try page.selection.read<FeedPage>()) is .Ok(_) {
+        if s.has_feed() { s.show(.Feed, 0) }
+        return
+    }
     let (machine, choice) = if move (try page.selection.read<Active>()) is .Ok(a) {
         let id = client.workspaces.WorkspaceId { text: a.workspace.id }
         (a.workspace.server_id, client.sidebar.Selection.Workspace(id))
@@ -56,6 +64,8 @@ fn State.restore_sidebar(mut s: State, text: str) {
     s.history.restore = .Waiting(client.workspaces.MachineId { text: machine }, move choice)
     s.resume_sidebar(false, 0)
 }
+@derive(std.Json) priv struct FeedPage { feed: api.Json }
+priv const FEED_PAGE: str = "{\"feed\":{}}"
 @derive(std.Json) priv struct Active { workspace: Link }
 @derive(std.Json) priv struct Session { session: Link }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Archived { archived_workspace: Link }
@@ -72,7 +82,7 @@ fn State.resume_sidebar(mut s: State, answered: bool, now: u64) {
     let available = match choice {
         .Workspace(id) => s.known.workspace(id) is .Some(w) && w.machine == machine
         .Archived(id) => client.sidebar.archived(s.known, id) is .Some(w) && w.machine == machine
-        .NewChat => false
+        .NewChat | .Feed => false
     }
     if !available {
         if answered && s.known.machine(machine) is .Some(host) && host.reach is .Online { s.history.restore = .Idle }

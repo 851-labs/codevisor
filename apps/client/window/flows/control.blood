@@ -9,7 +9,7 @@ pub fn State.direct(s: State, request: client.control.Request) -> Vec<Msg> fails
     if s.side is .Bots && s.bots.sheet_open() { fail refused("Dismiss the window's sheet first") }
     if s.launch.chrome.showing(s.computer_target()) { fail refused("Dismiss the Chrome sheet first") }
     if s.computer_setup.showing(s.computer_target()) { fail refused("Dismiss the Computer Use sheet first") }
-    if s.adding.modal() || s.preview.is_open() || s.commands.palette.is_open() || s.natives.is_open() {
+    if s.adding.modal() || s.preview.is_open() || s.commands.palette.is_open() || s.overlays.natives.is_open() {
         fail refused("Dismiss the window's sheet first")
     }
     let .Some(host) = s.known.machine(machine) else { fail refused("Window is still loading") }
@@ -76,8 +76,10 @@ pub fn State.context(s: State, machine: client.workspaces.MachineId, active: boo
             is_active: active, page: .Some(api.ClientPageContext { page: "onboarding" }), workspaces: []
         }
     }
-    let page = if s.side is .Bots { "bot" } else {
-        match s.shown { .Workspace(_) => "workspace", .Archived(_) => "archived_workspace", .NewChat => "new_chat" }
+    let page = if s.shows_feed() { "feed" } else if s.side is .Bots { "bot" } else {
+        match s.shown {
+            .Workspace(_) => "workspace", .Archived(_) => "archived_workspace", .NewChat | .Feed => "new_chat"
+        }
     }
     let page_info = api.ClientPageContext { page }
     if s.settings is .Some(settings) {

@@ -4,6 +4,7 @@ fn bot_key(machine: client.workspaces.MachineId, bot: api.Bot) -> str { "bot:${m
 
 fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
     let rows: Vec<kit.navigation.Item> = []
+    if s.new_posts is .Some(n) { rows.push(client.filing.feed_row(n)) }
     let archived: Vec<kit.navigation.Item> = []
     let grouped = Map.new<str, Vec<kit.navigation.Item>>()
     let machines: Vec<kit.navigation.Item> = []
@@ -88,8 +89,8 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
         rows.push(move item)
     }
     s.section(mut rows, "archive", "Archived", move archived)
-    s.order = [r.id.clone() for r in rows if r.id.starts_with("bot:")]
-    if s.selected is .Some(key) && s.find(key) is .None { s.selected = .None }
+    s.order = [r.id.clone() for r in rows if r.id.starts_with("bot:") || r.id == client.filing.FEED_ROW]
+    if s.selected is .Some(key) && s.find(key) is .None && !s.is_feed(key) { s.selected = .None }
     if s.selected is .None {
         for key in s.order {
             if s.find(key) is .Some(b) && !b.is_archived { s.selected = .Some(key.clone()); break }

@@ -1,0 +1,68 @@
+namespace client.window
+
+test "the feed is there for somebody who turned it on, beside both lists, and leads to the chats of its agents" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        press(mut d, .Feed)
+        assert d.page.state.title() == "Codevisor" && !d.shows("Feed")
+        d.send_msg(.Learned(.Preference(.Changed(.Feed, .On(true)))))
+        for _ in 0..8 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Feed, 2 new posts")
+        press(mut d, .Feed)
+        rest(mut d)
+        assert d.page.state.title() == "Feed" && d.shows("New posts above") && !d.shows("Feed, 2 new posts")
+        // The way back leads out of a thread first, and then to what showed before.
+        d.click("Show 2 more replies")
+        rest(mut d)
+        assert d.shows("You, 33m")
+        press(mut d, .Back)
+        rest(mut d)
+        assert d.page.state.title() == "Feed" && !d.shows("You, 33m")
+        // So does its row.
+        d.click("Show 2 more replies")
+        rest(mut d)
+        d.click("Feed")
+        rest(mut d)
+        assert d.page.state.title() == "Feed" && !d.shows("You, 33m")
+        press(mut d, .Back)
+        assert d.page.state.title() == "Codevisor" && !d.page.state.shows_feed()
+        press(mut d, .Forward)
+        assert d.page.state.shows_feed()
+        d.click("Open Add skin tones to the picker")
+        rest(mut d)
+        assert d.page.state.title() == "Add skin tones to the picker"
+        press(mut d, .Back)
+        assert d.page.state.title() == "Feed"
+        // Each list keeps what was open beside it.
+        press(mut d, .Bots)
+        rest(mut d)
+        assert d.page.state.title() == "Codevisor" && !d.shows("New posts above")
+        d.click("Feed")
+        rest(mut d)
+        assert d.page.state.title() == "Feed" && d.page.state.side is .Bots
+        press(mut d, .Code)
+        assert d.page.state.title() == "Feed"
+        d.send_msg(.Learned(.Preference(.Changed(.Feed, .On(false)))))
+        rest(mut d)
+        assert d.page.state.title() == "Codevisor" && !d.shows("Feed")
+        press(mut d, .Bots)
+        rest(mut d)
+        assert d.page.state.title() == "Codevisor" && !d.shows("Feed")
+    }
+}
+
+test "the feed is open again after a start, whichever of its two settings comes first" {
+    let before = State.new(client.samples.snapshot())
+    before.choose(.Feed, .On(true))
+    before.show(.Feed, 1)
+    let saved = before.saved_sidebar()
+    assert saved.contains("{\"feed\":{}}")
+    for is_first in [true, false] {
+        let after = State.new(client.samples.snapshot())
+        if is_first { after.choose(.Feed, .On(true)) }
+        after.choose(.SidebarSelections, .Text(saved.clone()))
+        assert after.shows_feed() == is_first
+        if !is_first { after.choose(.Feed, .On(true)) }
+        assert after.shows_feed() && after.history.back.is_empty()
+    }
+}

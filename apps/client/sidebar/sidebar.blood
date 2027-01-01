@@ -12,15 +12,11 @@ pub enum Msg {
     List(kit.navigation.Msg), Group(Grouping), Updates
     Arrange(client.filing.Arrange), Answer(client.workspaces.FilingEvent)
 }
-/// A link may point inside a folded group.
-pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg {
-    .Reveal(id.clone())
-}
 pub enum Out {
     Archived(client.workspaces.WorkspaceId), ArchivedTab(Tab)
     Saved(client.workspaces.WorkspaceChange)
     NewChatIn { machine: client.workspaces.MachineId, project: Option<str> }
-    Disclosures, Updates, NewChat, Open(client.workspaces.WorkspaceId)
+    Disclosures, Updates, NewChat, Feed, Open(client.workspaces.WorkspaceId)
     SplitTab(Tab, kit.dock.Side)
     Tab(Tab, TabAction), NewTab(client.workspaces.WorkspaceId)
 }
@@ -29,7 +25,7 @@ pub enum TabAction { Open, Close, Rename(str), Move(u64) }
 
 /// What is open in the window, which the list shows selected.
 @derive(Eq, Show) pub enum Selection {
-    NewChat, Workspace(client.workspaces.WorkspaceId), Archived(client.workspaces.WorkspaceId)
+    NewChat, Feed, Workspace(client.workspaces.WorkspaceId), Archived(client.workspaces.WorkspaceId)
 }
 
 pub struct State {
@@ -49,6 +45,8 @@ pub struct State {
     priv choice: Grouping = .Automatic
     priv footer: Footer = .Hidden
     priv folded: Vec<Group> = []
+    /// How many posts are new, for somebody who has the feed.
+    priv new_posts: Option<u64> = .None
 }
 pub fn State.new() -> State {
     let options = kit.navigation.Options {

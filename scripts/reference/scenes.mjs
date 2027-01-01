@@ -1,3 +1,4 @@
+import { readUntil } from "./feed.mjs"
 import { chatNamed, machines } from "./world.mjs"
 
 const machineOf = (chat) => `cloud:${chat.project.machine}`
@@ -10,6 +11,7 @@ const inspector = (tab) => prefer("workspace.inspectorTab", storedTab[tab] ?? ta
 const settings = (tab) => ["say", `settings ${tab}`]
 
 const doneChat = "Add skin tones to the picker"
+const feedPreferences = { "featureFlags.feed": true, "feed.lastSeen": readUntil }
 
 const inspectorTabs = ["info", "harness", "machine", "media", "links", "files"]
 const storedTab = { media: "photos" }
@@ -80,6 +82,19 @@ export const tours = {
       ],
       bots: [prefer("sidebar.grouping", "flat"), prefer("sidebar.mode", "chat")]
     }
+  },
+  feed: {
+    preferences: feedPreferences,
+    shots: {
+      "sidebar-feed": [],
+      feed: [["press", "Feed"]],
+      "feed-thread": [["press", "Show 2 more replies"]]
+    }
+  },
+  "empty-feed": {
+    preferences: feedPreferences,
+    machines: Object.fromEntries(machines.map(({ deviceId }) => [deviceId, { hasPosts: false }])),
+    shots: { "feed-empty": [["press", "Feed"]] }
   },
   settings: {
     window: "second",
