@@ -1,6 +1,6 @@
 #!/bin/sh
-# Installs what `./b package` made on a fresh system and looks at it there: every library is found, a window opens, and
-# the pictures are those that we approved. It is for a container that gives root and has nothing on it yet:
+# Installs what `./b package` made on a fresh system and looks at it there: every library is found, a window opens, also
+# with OpenGL where there is no Vulkan driver, and the pictures are those that we approved. It is for a container that gives root and has nothing on it yet:
 #
 #   docker run --rm -v "$PWD:/repo:ro" fedora:latest sh /repo/packages/blood/scripts/linux/try-package.sh
 #
@@ -13,16 +13,16 @@ echo "On $(. /etc/os-release && echo "$PRETTY_NAME")"
 if command -v apt-get >/dev/null; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get -qq update
-    apt-get -qq install -y --no-install-recommends "$packages"/*.deb mesa-vulkan-drivers xvfb >/dev/null
+    apt-get -qq install -y --no-install-recommends "$packages"/*.deb libegl1 libegl-mesa0 mesa-vulkan-drivers xvfb >/dev/null
 elif command -v dnf >/dev/null; then
-    dnf -qy install --setopt=install_weak_deps=False "$packages"/*.rpm mesa-vulkan-drivers xorg-x11-server-Xvfb >/dev/null
+    dnf -qy install --setopt=install_weak_deps=False "$packages"/*.rpm mesa-dri-drivers mesa-libEGL mesa-vulkan-drivers xorg-x11-server-Xvfb >/dev/null
 elif command -v zypper >/dev/null; then
     zypper -qn refresh >/dev/null
-    zypper -qn --no-gpg-checks install --no-recommends "$packages"/*.rpm libvulkan_lvp xorg-x11-server-Xvfb >/dev/null
+    zypper -qn --no-gpg-checks install --no-recommends "$packages"/*.rpm libvulkan_lvp Mesa-dri Mesa-libEGL1 xorg-x11-server-Xvfb >/dev/null
 elif command -v pacman >/dev/null; then
     pacman -Syu --noconfirm --noprogressbar >/dev/null
     pacman -U --noconfirm --noprogressbar "$packages"/*.pkg.tar.zst >/dev/null
-    pacman -S --noconfirm --noprogressbar vulkan-swrast xorg-server-xvfb >/dev/null
+    pacman -S --noconfirm --noprogressbar mesa vulkan-swrast xorg-server-xvfb >/dev/null
 else
     echo "try-package: no package manager that we have a package for" >&2
     exit 2
@@ -50,8 +50,12 @@ until [ -S /tmp/.X11-unix/X57 ]; do
     if [ $tries = 100 ]; then echo "try-package: Xvfb didn't start" >&2; exit 1; fi
     sleep 0.1
 done
-DISPLAY=:57 timeout 60 codevisor-app --shot window
-if [ ! -s build/shots/window.png ]; then echo "try-package: the window wasn't captured" >&2; exit 1; fi
+export DISPLAY=:57
+timeout 60 codevisor-app --shot vulkan
+VK_DRIVER_FILES=/nowhere.json timeout 60 codevisor-app --shot opengl
+for shot in vulkan opengl; do
+    if [ ! -s "build/shots/$shot.png" ]; then echo "try-package: the window wasn't captured with $shot" >&2; exit 1; fi
+done
 
 ln -s "$repo/apps" apps
 . "$repo/packages/blood/scripts/linux/fonts.sh"

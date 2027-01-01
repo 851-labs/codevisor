@@ -8,7 +8,7 @@ import { promisify } from "node:util"
 
 import { onTestFinished, test } from "vitest"
 
-import { findClang, pinnedBytes, portable, unpackSysroot } from "./blood-linux.ts"
+import { checkOut, findClang, pinnedBytes, portable, unpackSysroot } from "./blood-linux.ts"
 
 const run = promisify(execFile)
 
@@ -126,4 +126,25 @@ test("a build for other machines uses no instructions that only this one has", (
     BLOOD_CPU: "generic"
   })
   assert.equal(portable("/clang", { BLOOD_CPU: "native" }).BLOOD_CPU, "native")
+})
+
+test("sources come at their pinned commit, even when the repository went on", async () => {
+  const repository = await folder()
+  const git = (...words: ReadonlyArray<string>) =>
+    run("git", ["-C", repository, "-c", "user.name=a", "-c", "user.email=a@b.test", ...words])
+  await git("init", "--quiet")
+  await git("config", "uploadpack.allowReachableSHA1InWant", "true")
+  const commitOf = async (text: string) => {
+    await writeFile(join(repository, "source.rs"), text)
+    await git("add", ".")
+    await git("commit", "--quiet", "--message", text)
+    return (await git("rev-parse", "HEAD")).stdout.trim()
+  }
+  const commit = await commitOf("pinned")
+  await commitOf("later")
+
+  const checkout = join(await folder(), "sources")
+  await checkOut(checkout, { repository: `file://${repository}`, commit })
+
+  assert.equal(await readFile(join(checkout, "source.rs"), "utf8"), "pinned")
 })

@@ -17,7 +17,21 @@ Measured on an NVIDIA RTX 4000 Ada (driver 595), a window of 2560 by 1640 pixels
 
 The time and the memory are the driver's. wgpu also draws with OpenGL where there is no Vulkan at all, which every Linux desktop has through Mesa.
 
-`ui/package.blood` pins the archives of wgpu-native by their checksums, and Blood fetches them. They are linked into the program, so nobody installs anything. A Mac fetches one too, because Blood wants an archive for each target of a package, and links nothing of it.
+`ui/package.blood` pins the archives of wgpu-native by their checksums, and Blood fetches them. They ask the driver for memory in blocks of 64 MB and more, which is for games. So Linux and Windows build the same version with small blocks where there is Rust (`scripts/linux/wgpu.mjs`, `ui/windows/shaders`). They are linked into the program, so nobody installs anything. A Mac fetches one too, because Blood wants an archive for each target of a package, and links nothing of it.
+
+## Starting on Linux
+
+The client at 1280 by 820 points and 1.5 pixels for each, with everything in memory from an earlier start. The first time on a computer, NVIDIA's driver compiles the shaders, and Mesa's keeps them in a cache as well.
+
+| | RTX 4000 Ada before | now | llvmpipe before | now |
+| --- | --- | --- | --- | --- |
+| from the start of the program to the window with its picture, on X11 | 563 ms | 445 ms | 580 ms | 350 ms |
+| memory of its own (PSS) | 168 MB | 82 MB | 131 MB | 128 MB |
+| memory of the card | 233 MB | 85 MB | none | none |
+
+- NVIDIA's driver takes 280 of the 445 ms to open. Vulkan opens the drivers of all vendors before it can say which GPUs there are, and the one that draws without a GPU brings a whole compiler. `renderer/drivers.inc` leaves out those whose hardware isn't in the computer. When the others find nothing, OpenGL is next, and then Vulkan with all of them. `VK_DRIVER_FILES` and the other variables of Vulkan still decide when somebody sets them.
+- `renderer/pipes.inc` makes the pipelines on four threads while the window gets its first frame, so the first menu doesn't wait for a shader either. In software each costs 3 MB, so there only those that every window needs are made ahead.
+- A GPU counts as found when it can show the window and has compiled one of our shaders.
 
 ## Lifetime and presentation
 

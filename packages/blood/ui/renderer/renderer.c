@@ -4,7 +4,8 @@
 // A frame goes to a texture of our own first and from there to the window. So glass can read it, a picture of the last
 // frame can be taken at any time, and the window is free to have whatever format and corners it wants.
 //
-// All windows share one device (Gpu). Everything runs on the thread of the window.
+// All windows share one device (Gpu). Everything runs on the thread of the window, and on Linux pipes.inc has some of its own.
+#define _GNU_SOURCE
 #define _CRT_SECURE_NO_WARNINGS // Microsoft's names for getenv and fopen exist nowhere else.
 #include "../ui_renderer.h"
 #include "../ui_clips.h"
@@ -26,14 +27,12 @@
 #define FILMS 16u
 #define MAX_GLYPHS (1u << 18)
 
-typedef enum {
-    PIPE_QUAD, PIPE_TRI, PIPE_GLYPH, PIPE_GLYPH_COLOR, PIPE_GLYPH_LESS, PIPE_STROKE, PIPE_IMAGE, PIPE_BLUR_FIRST, PIPE_BLUR, PIPE_LOOK,
-    PIPE_GLASS, PIPE_EDGE, PIPE_EDGE_LESS, PIPE_FILM_FIRST, PIPE_FILM, PIPE_FILM_WIDE, PIPE_SHOW, PIPE_GLASS_SINGLE, PIPE_COUNT
-} Pipe;
+#include "pipes_types.inc"
 
 typedef struct {
     WGPUInstance        instance;
     WGPUAdapter         adapter;
+    WGPUInstanceBackend backend;
     WGPUDevice          device;
     WGPUQueue           queue;
     WGPUShaderModule    shader;
@@ -41,7 +40,7 @@ typedef struct {
     WGPUBindGroupLayout groups[4];
     // With the first two of these, the first three, and all.
     WGPUPipelineLayout  layouts[3];
-    WGPURenderPipeline  pipes[PIPE_COUNT];
+    Pipes               pipes;
     WGPUTextureFormat   show_format; // of PIPE_SHOW
     WGPUSampler         linear, nearest;
     WGPUTexture         blank;
@@ -49,8 +48,8 @@ typedef struct {
     uint32_t            max_size;
     UiGpuInfo           info;
     // wgpu tells of an error while the call that made it still runs. What was recorded then can't be submitted.
-    bool                failed;
-    bool                lost;
+    _Atomic bool        failed;
+    _Atomic bool        lost;
     bool                has_clock; // It can say how long it drew.
     uint32_t            users;
 } Gpu;
@@ -190,12 +189,13 @@ static UiGpuKind kind_of(WGPUAdapterType type) {
 
 // A window asks little of a GPU, so the one that takes less power comes first and software last. UI_GPU=software takes
 // that one, for tests, and UI_GPU=opengl does without Vulkan.
+enum { RANK_LITTLE_POWER, RANK_MUCH_POWER, RANK_SOFTWARE, RANK_NONE };
 static int rank_of(UiGpuKind kind, const char *wish) {
-    if (wish && strcmp(wish, "software") == 0) return kind == UI_GPU_SOFTWARE ? 0 : 9;
+    if (wish && strcmp(wish, "software") == 0) return kind == UI_GPU_SOFTWARE ? RANK_LITTLE_POWER : RANK_NONE;
     switch (kind) {
-    case UI_GPU_INTEGRATED: return 0;
-    case UI_GPU_DISCRETE: return 1;
-    default: return 2;
+    case UI_GPU_INTEGRATED: return RANK_LITTLE_POWER;
+    case UI_GPU_DISCRETE: return RANK_MUCH_POWER;
+    default: return RANK_SOFTWARE;
     }
 }
 
@@ -243,7 +243,7 @@ static WGPUSurface make_surface(WGPUInstance instance, const UiSurface *surface)
 }
 
 static bool can_show(WGPUAdapter adapter, WGPUSurface surface) {
-    if (!surface) return true;
+    if (!surface) return false;
     WGPUSurfaceCapabilities caps = WGPU_SURFACE_CAPABILITIES_INIT;
     if (wgpuSurfaceGetCapabilities(surface, adapter, &caps) != WGPUStatus_Success) return false;
     bool ok = caps.formatCount > 0 && caps.presentModeCount > 0;
@@ -251,8 +251,12 @@ static bool can_show(WGPUAdapter adapter, WGPUSurface surface) {
     return ok;
 }
 
-// Finds a GPU on one backend that can show the window, and leaves its instance and adapter in `g`.
-static bool find_adapter(Gpu *g, WGPUInstanceBackend backend, const char *wish, const UiSurface *window, WGPUSurface *surface) {
+#ifdef __linux__
+#include "drivers.inc"
+#endif
+
+// Finds a GPU on one backend that can show the window and is no worse than `worst`. Leaves its instance and adapter in `g`.
+static bool find_adapter(Gpu *g, WGPUInstanceBackend backend, int worst, const char *wish, const UiSurface *window, WGPUSurface *surface) {
     WGPUInstanceExtras extras = { .chain = { .sType = (WGPUSType)WGPUSType_InstanceExtras }, .backends = backend };
     // OpenGL has to know the connection before it can show anything there.
     if (window && window->kind == UI_WAYLAND) {
@@ -266,18 +270,20 @@ static bool find_adapter(Gpu *g, WGPUInstanceBackend backend, const char *wish, 
     desc.nextInChain = &extras.chain;
     WGPUInstance instance = wgpuCreateInstance(&desc);
     if (!instance) return false;
-    if (window && !(*surface = make_surface(instance, window))) { wgpuInstanceRelease(instance); return false; }
-    WGPUAdapter found[16];
+    g->instance = instance;
+    g->backend = backend;
+    // To ask how many there are first would open all of them twice. No computer has nearly as many.
+    WGPUAdapter found[256];
     WGPUInstanceEnumerateAdapterOptions which = { .backends = backend };
-    size_t n = wgpuInstanceEnumerateAdapters(instance, &which, NULL);
-    if (n > 16) n = 0;
-    if (n) n = wgpuInstanceEnumerateAdapters(instance, &which, found);
-    int best = 9;
+    size_t n = wgpuInstanceEnumerateAdapters(instance, &which, found);
+    // Without a driver there is nothing to make a surface with, and wgpu ends the program when it is asked for one.
+    if (n && window) *surface = make_surface(instance, window);
+    int best = worst + 1;
     for (size_t i = 0; i < n; i++) {
         WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
         wgpuAdapterGetInfo(found[i], &info);
         int rank = rank_of(kind_of(info.adapterType), wish);
-        if (rank < best && wgpuAdapterHasFeature(found[i], WGPUFeatureName_DualSourceBlending) && can_show(found[i], *surface)) {
+        if (rank < best && wgpuAdapterHasFeature(found[i], WGPUFeatureName_DualSourceBlending) && (!window || can_show(found[i], *surface))) {
             best = rank;
             if (g->adapter) wgpuAdapterRelease(g->adapter);
             g->adapter = found[i];
@@ -289,14 +295,7 @@ static bool find_adapter(Gpu *g, WGPUInstanceBackend backend, const char *wish, 
         }
         wgpuAdapterInfoFreeMembers(info);
     }
-    if (!g->adapter) {
-        if (*surface) wgpuSurfaceRelease(*surface);
-        *surface = NULL;
-        wgpuInstanceRelease(instance);
-        return false;
-    }
-    g->instance = instance;
-    return true;
+    return g->adapter;
 }
 
 static bool open_device(Gpu *g) {
@@ -393,8 +392,10 @@ static bool make_shared(Gpu *g) {
     return !g->failed && g->blank_view;
 }
 
+#include "pipes.inc"
+
 static void close_gpu(Gpu *g) {
-    for (uint32_t i = 0; i < PIPE_COUNT; i++) if (g->pipes[i]) wgpuRenderPipelineRelease(g->pipes[i]);
+    drop_pipes(g);
     if (g->blank_view) wgpuTextureViewRelease(g->blank_view);
     if (g->blank) wgpuTextureRelease(g->blank);
     if (g->linear) wgpuSamplerRelease(g->linear);
@@ -409,6 +410,38 @@ static void close_gpu(Gpu *g) {
     free(g);
 }
 
+// A GPU of one backend that shows the window and takes our shaders, or null.
+static Gpu *try_gpu(WGPUInstanceBackend backend, int worst, const UiSurface *window, WGPUSurface *surface) {
+    Gpu *g = calloc(1, sizeof(Gpu));
+    if (!g) return NULL;
+    start_pipes(&g->pipes);
+    if (find_adapter(g, backend, worst, getenv("UI_GPU"), window, surface) && open_device(g) && make_shared(g) && takes_shaders(g)) return g;
+    if (*surface) wgpuSurfaceRelease(*surface);
+    *surface = NULL;
+    close_gpu(g);
+    return NULL;
+}
+
+static Gpu *find_gpu(const UiSurface *window, WGPUSurface *surface) {
+    Gpu *g = NULL;
+#ifdef _WIN32
+    g = try_gpu(WGPUInstanceBackend_DX12, RANK_SOFTWARE, window, surface);
+    if (!g) g = try_gpu(WGPUInstanceBackend_Vulkan, RANK_SOFTWARE, window, surface);
+#else
+    const char *wish = getenv("UI_GPU");
+    const bool opengl = wish && strcmp(wish, "opengl") == 0;
+    if (!opengl) g = try_gpu(WGPUInstanceBackend_Vulkan, RANK_SOFTWARE, window, surface);
+    if (!g && !opengl && drivers_left_out()) {
+        // An old GPU has OpenGL alone, and is still quicker than none.
+        g = try_gpu(WGPUInstanceBackend_GL, RANK_MUCH_POWER, window, surface);
+        ask_every_driver();
+        if (!g) g = try_gpu(WGPUInstanceBackend_Vulkan, RANK_SOFTWARE, window, surface);
+    }
+    if (!g) g = try_gpu(WGPUInstanceBackend_GL, RANK_SOFTWARE, window, surface);
+#endif
+    return g;
+}
+
 // The GPU of all windows, and what it shows this one on. Without a window `surface` stays null.
 static Gpu *open_gpu(const UiSurface *window, WGPUSurface *surface) {
     if (window && window->kind == UI_HEADLESS) window = NULL;
@@ -417,24 +450,14 @@ static Gpu *open_gpu(const UiSurface *window, WGPUSurface *surface) {
         the_gpu->users++;
         return the_gpu;
     }
-    Gpu *g = calloc(1, sizeof(Gpu));
-    if (!g) return NULL;
-    const char *wish = getenv("UI_GPU");
-#ifdef _WIN32
-    bool found = find_adapter(g, WGPUInstanceBackend_DX12, wish, window, surface) || find_adapter(g, WGPUInstanceBackend_Vulkan, wish, window, surface);
-#else
-    bool found = (!(wish && strcmp(wish, "opengl") == 0) && find_adapter(g, WGPUInstanceBackend_Vulkan, wish, window, surface))
-        || find_adapter(g, WGPUInstanceBackend_GL, wish, window, surface);
-#endif
-    if (!found || !open_device(g) || !make_shared(g)) {
+    Gpu *g = find_gpu(window, surface);
+    if (!g) {
         fprintf(stderr, "ui renderer: found no GPU to draw with, and no driver that does without one\n");
-        if (*surface) wgpuSurfaceRelease(*surface);
-        *surface = NULL;
-        close_gpu(g);
         return NULL;
     }
     g->users = 1;
     the_gpu = g;
+    make_pipes_ahead(g);
     return g;
 }
 
@@ -442,63 +465,6 @@ static void leave_gpu(Gpu *g) {
     if (--g->users > 0) return;
     if (the_gpu == g) the_gpu = NULL;
     close_gpu(g);
-}
-
-// Pipelines are made when a frame needs them for the first time.
-static WGPURenderPipeline pipe(Gpu *g, Pipe which) {
-    if (g->pipes[which]) return g->pipes[which];
-    static const struct { const char *vs, *fs; uint8_t layout; bool strip; } parts[PIPE_COUNT] = {
-        [PIPE_QUAD]        = { "quad_vs", "quad_fs", 0, false },
-        [PIPE_TRI]         = { "tri_vs", "tri_fs", 0, false },
-        [PIPE_GLYPH]       = { "glyph_vs", "glyph_fs", 1, false },
-        [PIPE_GLYPH_COLOR] = { "glyph_vs", "color_glyph_fs", 1, false },
-        [PIPE_GLYPH_LESS]  = { "glyph_vs", "glyph_fs", 1, false },
-        [PIPE_STROKE]      = { "stroke_vs", "stroke_fs", 0, false },
-        [PIPE_IMAGE]       = { "image_vs", "image_fs", 1, false },
-        [PIPE_BLUR_FIRST]  = { "vs_fullscreen", "fs_blur_first", 2, false },
-        [PIPE_BLUR]        = { "vs_fullscreen", "fs_blur", 2, false },
-        [PIPE_LOOK]        = { "vs_fullscreen", "fs_look", 2, false },
-        [PIPE_GLASS_SINGLE] = { "vs_glass", "fs_glass_single", 2, true },
-        [PIPE_GLASS]       = { "vs_glass", "fs_glass", 2, true },
-        [PIPE_EDGE]        = { "vs_glass", "fs_edge", 2, true },
-        [PIPE_EDGE_LESS]   = { "vs_glass", "fs_edge", 2, true },
-        [PIPE_FILM_FIRST]  = { "vs_film", "fs_film_first", 2, true },
-        [PIPE_FILM]        = { "vs_fullscreen", "fs_film", 2, false },
-        [PIPE_FILM_WIDE]   = { "vs_film", "fs_film_wide", 2, true },
-        [PIPE_SHOW]        = { "vs_fullscreen", "fs_show", 2, false },
-    };
-    WGPUColorTargetState target = WGPU_COLOR_TARGET_STATE_INIT;
-    target.format = TARGET_FORMAT;
-    target.writeMask = WGPUColorWriteMask_All;
-    WGPUBlendState blend;
-    memset(&blend, 0, sizeof(blend));
-    switch (which) {
-    case PIPE_BLUR_FIRST: case PIPE_BLUR: target.format = WGPUTextureFormat_RGB10A2Unorm; break;
-    case PIPE_LOOK: target.format = WGPUTextureFormat_RGBA8Unorm; break;
-    case PIPE_FILM_FIRST: case PIPE_FILM: case PIPE_FILM_WIDE: target.format = WGPUTextureFormat_RGBA16Float; break;
-    case PIPE_SHOW: target.format = g->show_format; break;
-    default: {
-        // Premultiplied source-over with the mask of QuadFOut: glass keeps a part of what is under it.
-        bool dual = which == PIPE_QUAD || which == PIPE_GLASS || which == PIPE_GLASS_SINGLE;
-        WGPUBlendFactor kept = dual ? WGPUBlendFactor_OneMinusSrc1Alpha : WGPUBlendFactor_OneMinusSrcAlpha;
-        blend.color = blend.alpha = (WGPUBlendComponent){ WGPUBlendOperation_Add, WGPUBlendFactor_One, kept };
-        if (which == PIPE_GLYPH_LESS) blend.color.dstFactor = WGPUBlendFactor_One;
-        if (which == PIPE_GLYPH_LESS || which == PIPE_EDGE_LESS) blend.color.operation = WGPUBlendOperation_ReverseSubtract;
-        target.blend = &blend;
-    }
-    }
-    WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
-    fragment.module = g->shader;
-    fragment.entryPoint = text_of(parts[which].fs);
-    fragment.targetCount = 1;
-    fragment.targets = &target;
-    WGPURenderPipelineDescriptor desc = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
-    desc.layout = g->layouts[parts[which].layout];
-    desc.vertex.module = g->shader;
-    desc.vertex.entryPoint = text_of(parts[which].vs);
-    desc.primitive.topology = parts[which].strip ? WGPUPrimitiveTopology_TriangleStrip : WGPUPrimitiveTopology_TriangleList;
-    desc.fragment = &fragment;
-    return g->pipes[which] = wgpuDeviceCreateRenderPipeline(g->device, &desc);
 }
 
 // --------------------------------------------------------------------------------------------- Textures and instances
