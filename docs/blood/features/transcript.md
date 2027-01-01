@@ -24,6 +24,47 @@ Server history plus local client transcript and attachment caches survive restar
 
 **Finding an original.** A quote can point beyond the history on screen. Offer Load Earlier Messages while there are older pages and Retry Finding Original if the machine stops answering. This keeps a connection failure from looking like a deleted message. If the original survives an edit that changed the quoted words, go to the message without highlighting an unrelated copy.
 
+## Left
+
+- [ ] (M) Keep my place when an older page arrives during a live edit, with no repeated messages or lost edits. This waits for client-foundation.
+- [ ] (M) Scroll quickly through thousands of messages while an answer streams without stuttering or using more memory as I read back.
+- [ ] (M) Stay on the same line when I resize the window, a picture loads or I fold output, and follow new words only when I return to the bottom.
+- [ ] (S) Return to the same place after switching workspaces, including a chat that kept receiving text while I was away.
+- [ ] (S) Move through a long answer with arrows, Home, End and Page Up or Down, and jump back to the latest message.
+- [ ] (M) See when the agent is thinking and expand its earlier reasoning separately from the work it did.
+- [ ] (M) See why an answer stopped, including after reopening the chat, without an empty button or a cut-off explanation.
+- [ ] (M) Retry the latest eligible interrupted answer once with my original prompt and attachments. This waits for client-foundation.
+- [ ] (M) Read plans and their steps after approval or reopening the chat, including which steps are done.
+- [ ] (S) Read nested numbered lists, bullets and checklists with the right indentation as each line streams in.
+- [ ] (M) Recognize mentions in sent and older messages and open the person or resource I mentioned.
+- [ ] (M) Select and copy across messages that scroll off screen, including long answers that are still changing.
+- [ ] (S) Copy a whole sent, pending or bot message from its menu without copying controls or hidden markup.
+- [ ] (M) Add my selection to chat with the keyboard, then follow the quote back through older pages and see the original words highlighted.
+- [ ] (S) Tell a missing original from a connection failure and retry finding it when the machine returns.
+- [ ] (M) Find text in unloaded and shortened answers on the Blood server, with the same count and highlight as the words I can see.
+- [ ] (S) Open Find from Edit, step both ways with the keyboard, see when nothing matches and keep my result as the answer grows.
+- [ ] (M) Keep links, hover targets and selected words under my pointer when streaming Markdown changes shape.
+- [ ] (M) See cached messages and attachments after restarting, even before my machine reconnects. This waits for client-foundation.
+- [ ] (M) Tell an empty chat from one that is loading older messages, syncing or reconnecting.
+- [ ] (M) Read an archived chat without a send action, reset a removed tab and see why an unavailable agent cannot reply. This waits for client-foundation.
+- [ ] (S) Keep expanded sections separate in two views of a chat and clear temporary searches and selections when I close a view.
+- [ ] (M) See who sent each message, its attachments and quoted text, and whether a queued message is still waiting or needs attention. This waits for client-foundation.
+- [ ] (M) Read headings, tables and highlighted code, scroll wide examples and copy code without extra text.
+- [ ] (M) Open file references and inline media and tell whether a preview is loading, offline or missing.
+- [ ] (M) Expand a turn, earlier steps, implementation, groups and individual calls independently and see how long the work took.
+- [ ] (L) Inspect nested calls, full input and output, exit status, pending diffs and running, blocked, failed or cancelled steps without losing my place.
+- [ ] (M) See image generation progress, cancel a request, understand a failure and open the resulting image.
+- [ ] (M) Open a child agent from its parent step and return to the same place in the parent chat.
+- [ ] (M) Recognize the app, skill or site behind a step by its name and icon and follow a workflow through a failed step.
+- [ ] (S) Tell where the chat forked or earlier context was compacted.
+- [ ] (M) Read the goal, answer summary and setup requests in context after reopening a chat. This waits for client-composer.
+- [ ] (M) Use plugin cards and inline apps without leaving the answer. This waits for client-plugins.
+- [ ] (M) Follow sandbox startup and logs, wake a paused session and recognize a restart.
+- [ ] (M) Resolve a sign-in or account refusal and see when a usage limit resets.
+- [ ] (M) Tell when jobs and background tasks finished or failed without mistaking their notices for messages I sent.
+- [ ] (M) Recognize plugin events, answer delivery, bot creation and thread replies as distinct updates.
+- [ ] (L) With iOS Distribution enabled, see a build’s title and version on Mac, hand it to my iPhone and request another after expiry.
+
 ## Parity check
 
 Search ignores case and skips assistant worked narration while including final answer code. Start near the viewport, wrap both ways and preserve current match during streaming. Locate quotes across rows and whitespace changes. Restore above-bottom reading position after resizing with new messages.
