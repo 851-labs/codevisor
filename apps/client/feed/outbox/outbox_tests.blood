@@ -1,0 +1,92 @@
+/// A person posts while a machine takes it, refuses it, or isn't there.
+namespace client.feed.outbox
+
+/// Numbers the questions from `first` and answers none.
+priv layer Asking(first: u64): client.feed.posts.FeedService {
+    fn load(_machine: client.workspaces.MachineId, _before: Option<client.feed.posts.Cursor>) -> core.RequestId {
+        core.RequestId.new(0)
+    }
+    fn load_thread(_machine: client.workspaces.MachineId, _post: str) -> core.RequestId { core.RequestId.new(0) }
+    fn load_people(_machine: client.workspaces.MachineId) -> core.RequestId { core.RequestId.new(0) }
+    fn post(_machine: client.workspaces.MachineId, _post: client.feed.posts.NewPost) -> core.RequestId {
+        core.RequestId.new(first)
+    }
+    fn like(_machine: client.workspaces.MachineId, _post: str, _is_liked: bool) -> core.RequestId {
+        core.RequestId.new(0)
+    }
+    fn delete(_machine: client.workspaces.MachineId, _post: str) -> core.RequestId { core.RequestId.new(0) }
+    fn take_events() -> Vec<client.feed.posts.FeedEvent> { [] }
+    fn new_id() -> str { "" }
+}
+priv layer Store(all: view std.sync.Mutex<Vec<client.drafts.Draft>>): client.drafts.Drafts {
+    fn save(draft: client.drafts.Draft) { all.with { mut all => client.drafts.put(mut all, draft) } }
+}
+priv fn laptop() -> client.workspaces.MachineId { client.workspaces.MachineId { text: "laptop" } }
+priv fn note(id: str) -> client.feed.posts.Post {
+    client.feed.posts.Post {
+        id: id.clone(), root: "r", answers: .Some("r"), machine: laptop(), author: client.feed.posts.Person.you()
+        text: "Hi @fixer", at_ms: 1
+    }
+}
+priv fn fixer() -> client.feed.posts.Person {
+    client.feed.posts.Person {
+        role: .Agent { chat: "c", machine: laptop(), harness: "codex" }, handle: "fixer", name: "Fix it"
+    }
+}
+priv fn send(mut b: Outbox, first: u64, is_online: bool) {
+    let asked = provide { Asking(first) } { b.ask({ _post => if is_online { .Some(laptop()) } else { .None } }) }
+    b.sent(asked)
+}
+priv fn delivery(b: Outbox, id: str) -> Option<Delivery> {
+    let (delivery, _) = b.progress(id) ?? return .None
+    .Some(delivery)
+}
+test "a post waits for a machine, and is gone from here once one has it" {
+    let b = Outbox.new()
+    b.add(note("a"), [], 0)
+    send(mut b, 7, false)
+    assert delivery(b, "a") == .Some(.Waiting)
+    send(mut b, 7, true)
+    assert delivery(b, "a") == .Some(.Sending(core.RequestId.new(7)))
+    // It is asked once.
+    send(mut b, 8, true)
+    b.take_answer(core.RequestId.new(8), .Ok(note("a")))
+    assert b.has("a")
+    b.take_answer(core.RequestId.new(7), .Ok(note("a")))
+    assert !b.has("a")
+}
+test "one that failed says why, and goes again when somebody wants that" {
+    let b = Outbox.new()
+    b.add(note("a"), [], 0)
+    send(mut b, 1, true)
+    assert b.take_back("a") is .None
+    b.take_answer(core.RequestId.new(1), .Err(.Refused { status: 500, message: "The disk is full" }))
+    send(mut b, 2, true)
+    assert delivery(b, "a") == .Some(.Failed("The disk is full"))
+    b.retry("a", 5)
+    assert b.progress("a") == .Some((.Waiting, 5))
+    send(mut b, 3, true)
+    // The answer got lost, and the machine has it all the same.
+    b.settle(["a"])
+    assert !b.has("a")
+}
+test "what no machine has is still there after the next start, and nothing else is" {
+    let store: std.sync.Mutex<Vec<client.drafts.Draft>> = std.sync.Mutex.new([])
+    let b = Outbox.new()
+    provide { Store(store) } {
+        for id in ["sent", "failed", "waiting", "removed"] { b.add(note(id), [fixer()], 0) }
+        b.keep()
+        b.settle(["sent"])
+        let _ = b.take_back("removed")
+        provide { Asking(4) } { b.sent([("failed", core.RequestId.new(4))]) }
+        b.take_answer(core.RequestId.new(4), .Err(.Refused { status: 500, message: "The disk is full" }))
+        b.keep()
+    }
+    let next = Outbox.new()
+    next.restore(std.sync.Mutex.into_inner(move store))
+    assert [one.post.id.clone() for one in next.all()] == ["waiting", "failed"]
+    assert delivery(next, "waiting") == .Some(.Waiting)
+    assert delivery(next, "failed") == .Some(.Failed("The disk is full"))
+    let one = next.all()[0]
+    assert one.mentions == [fixer()] && one.post.links.len() == 1 && one.post.answers == .Some("r")
+}

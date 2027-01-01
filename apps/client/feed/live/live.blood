@@ -3,6 +3,7 @@ namespace client.feed.live
 
 pub enum Question {
     Load { before: Option<str> }, LoadThread { post: str }
+    LoadPeople, Post(client.feed.posts.NewPost)
     Like { post: str, is_liked: bool }, Delete { post: str }
 }
 impl client.calls.Question<client.feed.posts.FeedEvent> for Question {
@@ -10,6 +11,8 @@ impl client.calls.Question<client.feed.posts.FeedEvent> for Question {
         match q {
             .Load { before } => api.get_feed(api.GetFeedQuery { before: before.clone() })
             .LoadThread { post } => api.get_feed_post(post)
+            .LoadPeople => api.get_feed_people(api.GetFeedPeopleQuery {})
+            .Post(post) => api.post_feed_posts(post.for_server())
             .Like { post, is_liked } => api.put_feed_post_like(post, api.LikeFeedPostRequest { liked: is_liked })
             .Delete { post } => api.delete_feed_post(post)
         }
@@ -22,6 +25,13 @@ impl client.calls.Question<client.feed.posts.FeedEvent> for Question {
             .LoadThread { .. } => .LoadedThread(id, match reply.read<api.FeedThread>() {
                 .Ok(thread) => .Ok(client.feed.posts.Page.from_thread(thread)), .Err(why) => .Err(why.clone())
             })
+            .LoadPeople => .LoadedPeople(id, match reply.read<api.FeedPeople>() {
+                .Ok(all) => .Ok([client.feed.posts.Person.from_server(p) for p in all.people])
+                .Err(why) => .Err(why.clone())
+            })
+            .Post(_) => .Posted(id, match reply.read<api.CreatedFeedPost>() {
+                .Ok(made) => .Ok(client.feed.posts.Post.from_server(made.post)), .Err(why) => .Err(why.clone())
+            })
             .Like { .. } => .Liked(id, reply.done())
             .Delete { .. } => .Deleted(id, reply.done())
         }
@@ -30,13 +40,24 @@ impl client.calls.Question<client.feed.posts.FeedEvent> for Question {
 
 pub layer LiveFeed(
     line: view std.sync.Mutex<client.calls.Line<Question, client.feed.posts.FeedEvent>>
-): client.feed.posts.FeedService {
+): client.feed.posts.FeedService needs { std.sys.Random } {
     fn load(machine: client.workspaces.MachineId, before: Option<client.feed.posts.Cursor>) -> core.RequestId {
         let from: Option<str> = if before is .Some(cursor) { .Some(cursor.text.clone()) } else { .None }
         line.with { mut l => l.ask(machine, .Load { before: from.clone() }) }
     }
     fn load_thread(machine: client.workspaces.MachineId, post: str) -> core.RequestId {
         line.with { mut l => l.ask(machine, .LoadThread { post: post.clone() }) }
+    }
+    fn load_people(machine: client.workspaces.MachineId) -> core.RequestId {
+        line.with { mut l => l.ask(machine, .LoadPeople) }
+    }
+    fn new_id() -> str {
+        // The system always has random bytes. Without them no post could be told from another.
+        let id = std.Uuid.v4() ?? return ""
+        "$id"
+    }
+    fn post(machine: client.workspaces.MachineId, post: client.feed.posts.NewPost) -> core.RequestId {
+        line.with { mut l => l.ask(machine, .Post(post.clone())) }
     }
     fn like(machine: client.workspaces.MachineId, post: str, is_liked: bool) -> core.RequestId {
         line.with { mut l => l.ask(machine, .Like { post: post.clone(), is_liked }) }

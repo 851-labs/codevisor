@@ -12,11 +12,16 @@ priv layer Noting(last: u64): client.feed.posts.FeedService, Questions {
     fn load_thread(machine: client.workspaces.MachineId, post: str) -> core.RequestId {
         all.with { mut all => note(mut all, last, "${machine.text} thread $post") }
     }
+    fn load_people(_machine: client.workspaces.MachineId) -> core.RequestId { core.RequestId.new(0) }
+    fn post(_machine: client.workspaces.MachineId, _post: client.feed.posts.NewPost) -> core.RequestId {
+        core.RequestId.new(0)
+    }
     fn like(_machine: client.workspaces.MachineId, _post: str, _is_liked: bool) -> core.RequestId {
         core.RequestId.new(0)
     }
     fn delete(_machine: client.workspaces.MachineId, _post: str) -> core.RequestId { core.RequestId.new(0) }
     fn take_events() -> Vec<client.feed.posts.FeedEvent> { [] }
+    fn new_id() -> str { "" }
     fn take() -> Vec<(core.RequestId, str)> { all.with { mut all => std.mem.take(mut all) } }
 }
 priv fn note(mut all: Vec<(core.RequestId, str)>, last: u64, move what: str) -> core.RequestId {
@@ -193,4 +198,30 @@ test "the line under what is new stays until the page is left" {
     t.apply(.Posted(post("h", "h", 90)), id("studio"))
     t.see_thread("g")
     assert t.unread_count() == 1
+}
+test "what the person posts is there before any machine has it, and stays as the machine has it" {
+    let t = filled()
+    let since = t.newest_ms()
+    t.expect(yours("a1", "a", 60))
+    assert shown(t, .Some(since)) == ["c+0", "b+0", "a+1"] && t.holder("a1", id("laptop")) is .None
+    // A page that doesn't have it yet takes nothing away, and neither does a machine that goes.
+    t.refresh(id("laptop"))
+    let asked = ask(mut t, 10)
+    t.take_page(asked[0].0, page([post("b", "b", 20), post("a", "a", 10)], .None))
+    t.set_machines([m.clone() for m in machines(.Online(.Relay)) if m.id == id("laptop")])
+    assert shown(t, .None) == ["b+0", "a+1"]
+    t.apply(.Posted(yours("a1", "a", 15)), id("laptop"))
+    assert shown(t, .None) == ["b+0", "a+1"] && t.holder("a1", id("laptop")) == .Some(id("laptop"))
+    assert t.post("a1") is .Some(p) && p.at_ms == 15
+    t.withdraw("a1")
+    assert t.post("a1") is .Some(_)
+}
+test "a post that somebody gives up leaves nothing" {
+    let t = filled()
+    t.expect(yours("d", "d", 60))
+    t.expect(yours("a1", "a", 61))
+    assert shown(t, .None) == ["d+0", "c+0", "b+0", "a+1"]
+    t.withdraw("d")
+    t.withdraw("a1")
+    assert shown(t, .None) == ["c+0", "b+0", "a+0"] && t.post("d") is .None
 }

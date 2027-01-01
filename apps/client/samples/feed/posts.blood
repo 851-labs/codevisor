@@ -38,20 +38,22 @@ priv fn scout() -> client.feed.posts.Person {
     }
 }
 
+/// Who can be mentioned.
+fn everybody() -> Vec<client.feed.posts.Person> {
+    [picker(), search(), prefixes(), spend(), pricing(), blog(), fans(), scout()]
+}
+
 /// Begins a thread, `minutes` ago.
 priv fn thread(id: str, minutes: i64, author: client.feed.posts.Person, text: str) -> Thread {
     Thread { posts: [post(id, id, minutes, author, text)] }
 }
 priv fn post(id: str, root: str, minutes: i64, author: client.feed.posts.Person, text: str) -> client.feed.posts.Post {
-    let everybody: Vec<client.feed.posts.Person> = [
-        picker(), search(), prefixes(), spend(), pricing(), blog(), fans(), scout()
-    ]
     client.feed.posts.Post {
         id: id.clone(), root: root.clone(), author: author.clone(), text: text.clone()
         machine: if author.role is .Agent { machine, .. } { machine.clone() } else {
             client.workspaces.MachineId { text: "laptop" }
         }
-        links: client.feed.posts.find_links(text, everybody), at_ms: SAMPLE_NOW_MS - minutes * MINUTE
+        links: client.feed.posts.find_links(text, everybody()), at_ms: SAMPLE_NOW_MS - minutes * MINUTE
     }
 }
 /// A reply to the last post, or to the one called `answers`.

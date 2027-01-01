@@ -10,8 +10,12 @@ priv const EARLIER_THREADS: u64 = 10_000
 
 priv enum FeedQuestion {
     Load(core.RequestId, Option<client.feed.posts.Cursor>), LoadNothing(core.RequestId), LoadThread(core.RequestId, str)
+    LoadPeople(core.RequestId), Post(core.RequestId, client.workspaces.MachineId, client.feed.posts.NewPost)
     Like(core.RequestId, str, bool), Delete(core.RequestId, str)
 }
+/// A post with this in it is refused, and one with the other never gets an answer, to see how both look.
+pub const REFUSED: str = "disk full"
+pub const UNANSWERED: str = "no answer"
 priv struct FeedBank { serial: u64 = 0, pending: Vec<FeedQuestion> = [], threads: Vec<Thread> }
 /// A post and its replies, the oldest first.
 struct Thread { posts: Vec<client.feed.posts.Post> }
@@ -32,6 +36,13 @@ pub layer Feed: client.feed.posts.FeedService {
     fn load_thread(_machine: client.workspaces.MachineId, post: str) -> core.RequestId {
         bank.with { mut b => b.add({ id => .LoadThread(id, post.clone()) }) }
     }
+    fn load_people(_machine: client.workspaces.MachineId) -> core.RequestId {
+        bank.with { mut b => b.add({ id => .LoadPeople(id) }) }
+    }
+    fn new_id() -> str { bank.with { mut b => b.serial += 1; "written${b.serial}" } }
+    fn post(machine: client.workspaces.MachineId, post: client.feed.posts.NewPost) -> core.RequestId {
+        bank.with { mut b => b.add({ id => .Post(id, machine.clone(), post.clone()) }) }
+    }
     fn like(_machine: client.workspaces.MachineId, post: str, is_liked: bool) -> core.RequestId {
         bank.with { mut b => b.add({ id => .Like(id, post.clone(), is_liked) }) }
     }
@@ -42,7 +53,10 @@ pub layer Feed: client.feed.posts.FeedService {
         bank.with { mut b =>
             let out: Vec<client.feed.posts.FeedEvent> = []
             let pending = std.mem.take(mut b.pending)
-            for q in move pending { out.push(b.answer(q)) }
+            for q in move pending {
+                if q is .Post(_, _, post) && post.text.contains(UNANSWERED) { continue }
+                out.push(b.answer(q))
+            }
             out
         }
     }
@@ -58,6 +72,10 @@ priv fn FeedBank.answer(mut b: FeedBank, question: FeedQuestion) -> client.feed.
             }
             .LoadedThread(id, .Ok(client.feed.posts.Page { posts }))
         }
+        .LoadPeople(id) => .LoadedPeople(id, .Ok(everybody()))
+        .Post(id, machine, post) => .Posted(id, if post.text.contains(REFUSED) {
+            .Err(.Refused { status: 500, message: "The disk of this machine is full." })
+        } else { .Ok(b.publish(machine, post)) })
         .Like(id, post, is_liked) => {
             for t in mut b.threads {
                 for p in mut t.posts {
@@ -74,6 +92,27 @@ priv fn FeedBank.answer(mut b: FeedBank, question: FeedQuestion) -> client.feed.
             .Deleted(id, .Ok(()))
         }
     }
+}
+/// The person wrote it just now.
+priv fn FeedBank.publish(
+    mut b: FeedBank, machine: client.workspaces.MachineId, new: client.feed.posts.NewPost
+) -> client.feed.posts.Post {
+    let post = client.feed.posts.Post {
+        id: new.id.clone(), root: new.id.clone(), answers: new.answers.clone(), machine: machine.clone()
+        author: client.feed.posts.Person.you(), text: new.text.clone()
+        links: client.feed.posts.find_links(new.text, new.mentions), at_ms: SAMPLE_NOW_MS + b.serial.to_i64()
+    }
+    if new.answers is .Some(answered) {
+        if b.threads.find_index({ t => t.posts.any { p => p.id == answered } }) is .Some(i) {
+            post.root = b.threads[i].posts[0].id.clone()
+            b.threads[i].posts.push(post.clone())
+            return post
+        }
+    }
+    let all: Vec<Thread> = [Thread { posts: [post.clone()] }]
+    all.append_move(std.mem.take(mut b.threads))
+    b.threads = move all
+    post
 }
 /// After the threads that somebody wrote come `EARLIER_THREADS` that are made as they are asked for.
 priv fn FeedBank.page(b: FeedBank, before: Option<client.feed.posts.Cursor>) -> client.feed.posts.Page {

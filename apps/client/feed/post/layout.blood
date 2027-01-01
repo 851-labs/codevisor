@@ -29,6 +29,15 @@ pub fn column_in(w: f32) -> (f32, f32) {
     (((w - inner) / 2.0).round(), std.num.max(inner, 1.0))
 }
 
+/// Whether a machine has the post.
+@derive(Eq) pub enum Status {
+    /// Or so lately sent that nobody could read that it is on its way.
+    Delivered
+    /// No machine is there that can take it.
+    Waiting
+    Sending
+    Failed(str)
+}
 /// What a post shows.
 pub struct PostView {
     pub post: view client.feed.posts.Post
@@ -42,6 +51,7 @@ pub struct PostView {
     pub answers: str = ""
     pub replies: u64 = 0
     pub age: str
+    pub status: Status = .Delivered
 }
 /// What texts need and no post has. See `kit.markdown.TextOptions`.
 pub struct TextTools {
@@ -57,8 +67,6 @@ pub struct PostLayout {
     /// The column of the words.
     priv x: f32
     priv text_w: f32
-    /// The baseline of the line with the name.
-    priv name_baseline: f32
     priv answers_baseline: f32
     priv text_y: f32
     priv text_h: f32
@@ -76,7 +84,6 @@ pub fn lay_out<M>(mut v: ui.View<M>, s: PostView, tools: TextTools, w: f32, p: k
     let x = left + AVATAR + GUTTER
     let text_w = std.num.max(inner - AVATAR - GUTTER, 1.0)
     let line = p.line_height(.Body)
-    let name_baseline = y + baseline_in(p, .Body)
     y += line
     let answers_baseline = y + 1.0 + baseline_in(p, .Subheadline)
     if !s.answers.is_empty() { y += small_line(p) + 1.0 }
@@ -106,7 +113,7 @@ pub fn lay_out<M>(mut v: ui.View<M>, s: PostView, tools: TextTools, w: f32, p: k
     let goes_on = s.line is .Begins | .BeginsOver | .GoesOn
     y = actions_y + ACTIONS_HEIGHT + if goes_on { THREAD_GAP } else { ROW_PADDING }
     PostLayout {
-        w, avatar, x, text_w, name_baseline, answers_baseline, text_y, text_h, text, more_y, media, actions_y, h: y
+        w, avatar, x, text_w, answers_baseline, text_y, text_h, text, more_y, media, actions_y, h: y
     }
 }
 /// Posts are short, so their lines are as close as those of a label.

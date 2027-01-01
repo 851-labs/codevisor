@@ -106,16 +106,16 @@ fn State.draw_waiting(s: State, size: ui.Size, bar: f32, p: kit.Palette, mut v: 
     let shown = v.spring("waiting", if n > 0 { 1.0 } else { 0.0 }, p.scaled_motion(kit.EXPAND))
     if shown <= 0.01 { return }
     let label = post.count(std.num.max(n, 1), "new post", "new posts")
-    let font = p.font(.Body)
-    let w = std.f32.ceil(v.measure_text(label, font)) + 32.0
-    let h: f32 = 28.0
-    let y = bar + if p.reduce_motion { 6.0 } else { 6.0 * shown - h * (1.0 - shown) }
+    let font = p.font_with_face(.Subheadline, ui.FACE_MEDIUM)
+    let w = kit.glass_button_width(mut v, label, font, true)
+    let h = p.metrics.heights.regular
+    let y = bar + if p.reduce_motion { 10.0 } else { 10.0 * shown - h * (1.0 - shown) }
     let look = ui.Style { opacity: ui.clamp01(shown) }
     let g = v.open_stack("waiting", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) })
     kit.place_styled(mut v, "pill", ui.Rect.new(((size.w - w) / 2.0).round(), y, w, h), look) { mut v =>
         kit.glass_button(mut v, "button", label, kit.GlassButton {
-            w, h, state: kit.ControlState { is_tab_stop: false }
-        }, p, .ShowLatest)
+            w, h, font: .Some(font), is_prominent: true, state: kit.ControlState { is_tab_stop: false }
+        }, p, .ShowLatest, .Some(client.icons.Icon.ShowNewest.symbol()))
     }
     v.end(move g)
 }
@@ -159,6 +159,9 @@ priv fn draw_invitation(p: kit.Palette, mut v: ui.View<Msg>) {
         let quiet = ui.Style { font: p.centered(.Body), color: .Some(p.secondary) }
         let text = "Your agents and bots share what they’ve finished here, and you can like, reply, or @mention them."
         v.text("text", text, v.style(quiet))
+    }
+    v.col("write", ui.Box { w: .Hug, pad: ui.Insets { top: 24.0 } }) { mut v =>
+        kit.button(mut v, "button", "New Post", kit.Button { role: .Primary, size: .Large }, p, .Write)
     }
 }
 /// Where posts are about to be. They come after a moment, since most answers are faster than that.

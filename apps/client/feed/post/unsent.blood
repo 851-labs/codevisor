@@ -1,0 +1,56 @@
+/// What stands under a post that no machine has yet, in place of its buttons: why, and what can be done about it.
+namespace client.feed.post
+
+priv const CHOICE_GAP: f32 = 12.0
+
+/// The words, their color, and the whole story for their tip.
+priv fn Status.words(s: Status, p: kit.Palette) -> (str, ui.Color, str) {
+    match s {
+        .Delivered => ("", p.secondary, "")
+        .Waiting => ("Waiting for a machine", p.secondary, "It’s sent when a machine that can take it is connected.")
+        .Sending => ("Sending…", p.secondary, "")
+        .Failed(why) => ("Not sent. $why", p.red, why.clone())
+    }
+}
+priv fn Status.choices(s: Status) -> Vec<(str, UnsentAction)> {
+    match s {
+        .Delivered | .Sending => []
+        .Waiting => [("Edit", .Edit), ("Delete", .Remove)]
+        .Failed(_) => [("Try Again", .Retry), ("Edit", .Edit), ("Delete", .Remove)]
+    }
+}
+/// Long reasons give way to what can be done.
+fn PostLayout.draw_unsent<M: std.Clone>(
+    l: PostLayout, mut v: ui.View<M>, status: Status, tips: kit.TooltipState, p: kit.Palette
+    send: (move Action) -> M from {}
+) {
+    let (font, line) = (p.font(.Body), p.line_height(.Body))
+    let y = l.actions_y + ((ACTIONS_HEIGHT - line) / 2.0).round()
+    let choices = status.choices()
+    let choices_w: f32 = 0.0
+    for (title, _) in choices { choices_w += CHOICE_GAP + std.f32.ceil(v.measure_text(title, font)) }
+    let (words, color, story) = status.words(p)
+    let shown = kit.truncate(mut v, words, font, std.num.max(l.text_w - choices_w, 48.0), .Tail)
+    let w = std.f32.ceil(v.measure_text(shown, font))
+    kit.place(mut v, "status", ui.Rect.new(l.x, y, w, line)) { mut v =>
+        let g = v.open_stack("tip", ui.Box { w: .Fill, h: .Fill })
+        kit.paint_text(mut v, shown, 0.0, baseline_in(p, .Body), w, font, color)
+        v.end(move g)
+        v.on_input { move _e => .Pass }
+        v.skip_tab()
+        v.keep_focus()
+        v.decorative()
+        if !story.is_empty() {
+            let me = v.scope_id().child("tip")
+            kit.tooltip_for(mut v, me, tips, story) { move m => send(.Tip(move m)) }
+        }
+    }
+    let x = l.x + w + CHOICE_GAP
+    for (title, action) in choices {
+        let w = std.f32.ceil(v.measure_text(title, font))
+        kit.place(mut v, title, ui.Rect.new(x, y, w, line)) { mut v =>
+            kit.link(mut v, "link", title, kit.ControlState { is_tab_stop: false }, p, send(.Unsent(action)))
+        }
+        x += w + CHOICE_GAP
+    }
+}

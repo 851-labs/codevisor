@@ -1,32 +1,38 @@
 /// The feed as somebody reads it, with the machines of the samples.
 namespace client.feed
 
-priv bundle News = { posts.FeedService, client.local_time.LocalTime, client.links.Browser }
-priv struct Reader { state: State, outs: Vec<Out> = [] }
+bundle News = { posts.FeedService, client.local_time.LocalTime, client.links.Browser }
+struct Reader { state: State, outs: Vec<Out> = [] }
 impl ui.App<Msg> for Reader {
     fn draw(page: Reader, mut v: ui.View<Msg>) {
         let p = kit.palette_of(v.look())
-        page.state.draw(ui.Size { w: v.width(), h: v.height() }, 52.0, p, mut v)
+        // As in the window, the sheet lies over the page.
+        v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            page.state.draw(ui.Size { w: v.width(), h: v.height() }, 52.0, p, mut v)
+            page.state.draw_sheet(p, mut v)
+        }
     }
     fn on(mut page: Reader, m: Msg, mut cmds: ui.Cmds<Msg>) {
         if page.state.on(m.clone(), mut cmds) is .Some(out) { page.outs.push(out) }
     }
 }
-priv fn machine(id: str, reach: client.workspaces.Reach) -> client.workspaces.Machine {
+priv fn machine_id(id: str) -> client.workspaces.MachineId { client.workspaces.MachineId { text: id.clone() } }
+fn machine(id: str, reach: client.workspaces.Reach) -> client.workspaces.Machine {
     client.workspaces.Machine {
         id: client.workspaces.MachineId { text: id.clone() }, name: id.clone(), kind: .Laptop, reach: reach.clone()
     }
 }
 /// Answers everything that the page asks, until it asks nothing more.
-priv fn hear(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News } {
+fn hear(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News } {
     for _ in 0..20 {
         let all = d.page.state.ask()
         if all.is_empty() { return }
         for m in move all { d.send_msg(m) }
     }
 }
-priv fn open_feed() -> kit.testing.TestWindow<Reader, Msg> needs { News } {
+fn open_feed(drafts: Vec<client.drafts.Draft> = []) -> kit.testing.TestWindow<Reader, Msg> needs { News } {
     let d = kit.testing.TestWindow.open(900.0, 800.0, Reader { state: State.new() })
+    d.page.state.restore_drafts(drafts)
     d.page.state.set_machines([machine("laptop", .Online(.Relay)), machine("studio", .Online(.Relay))], 0)
     d.page.state.open(0)
     hear(mut d)
@@ -35,11 +41,11 @@ priv fn open_feed() -> kit.testing.TestWindow<Reader, Msg> needs { News } {
     d
 }
 /// An agent posts, `minutes` after the newest post of the samples.
-priv fn post(mut d: kit.testing.TestWindow<Reader, Msg>, id: str, text: str, minutes: i64) {
+fn post(mut d: kit.testing.TestWindow<Reader, Msg>, id: str, text: str, minutes: i64) {
     let one = posts.Post {
         id: id.clone(), root: id.clone(), machine: client.workspaces.MachineId { text: "studio" }
         author: posts.Person {
-            role: .Bot { id: "b", chat: "b", machine: client.workspaces.MachineId { text: "studio" }, harness: "" }
+            role: .Bot { id: "b", chat: "b", machine: machine_id("studio"), harness: "codex" }
             handle: "b", name: "Bot $id"
         }
         text: text.clone(), links: posts.find_links(text, [])
@@ -49,7 +55,7 @@ priv fn post(mut d: kit.testing.TestWindow<Reader, Msg>, id: str, text: str, min
     d.redraw()
     d.advance_ms(300)
 }
-priv fn plain(mut d: kit.testing.TestWindow<Reader, Msg>, key: ui.KeyIn) { d.key(key, ui.Mods {}); d.advance_ms(400) }
+fn plain(mut d: kit.testing.TestWindow<Reader, Msg>, key: ui.KeyIn) { d.key(key, ui.Mods {}); d.advance_ms(400) }
 
 test "what somebody reads stays where it is when posts come, and a button brings them" {
     provide { client.samples.Feed, client.samples.SampleTime, client.samples.Browser } {

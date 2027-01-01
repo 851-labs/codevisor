@@ -31,7 +31,7 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
     Account, Machines, General, Appearance, Notifications, Shortcuts, Plugins, Skills, Voice, Developer
     MachineActions
     /// The feed.
-    Feed, Like, Liked, Reply, Copy, OpenChat, Person, Play, Back
+    Feed, NewPost, ShowNewest, Like, Liked, Reply, Mention, Copy, OpenChat, Person, Play, Back
 }
 /// Every icon is drawn on a square of this size, so that icons in a column share one middle.
 priv const ICON_SIDE: f32 = 16.0
@@ -101,7 +101,8 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .Account => .Person, .Machines => .Desktop, .MachineActions => .More
         .General => .Settings, .Appearance => .Appearance, .Notifications => .Notifications, .Shortcuts => .Keyboard
         .Plugins => .Plugin, .Skills => .Skills, .Voice => .Voice, .Developer => .Build
-        .Feed => .Feed, .Like | .Liked => .Like, .Reply => .Chat, .Copy => .Copy, .OpenChat => .GoTo
+        .Feed => .Feed, .NewPost => .NewChat, .ShowNewest => .MoveUp, .Mention => .Mention, .Like | .Liked => .Like
+        .Reply => .Chat, .Copy => .Copy, .OpenChat => .GoTo
         .Person => .Person, .Play => .Play, .Back => .Back
     }
 }

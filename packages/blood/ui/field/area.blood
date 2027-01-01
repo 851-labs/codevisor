@@ -64,6 +64,8 @@ pub struct AreaLook {
     pub color: ui.Color
     pub selection: ui.Color
     pub caret: ui.Color
+    /// Large text has a wider one on the Mac.
+    pub caret_w: f32 = 1.0
     pub bar: ui.Color
     /// The selection of a window that is not in front, which has no caret either.
     pub behind: ui.Color = ui.Color.srgb(128, 128, 128, 0.4)
@@ -80,6 +82,25 @@ pub struct AreaLook {
     /// Return that just confirmed marked text must not also submit this editor.
     pub confirm_return: bool = false
     pub keys: ui.KeyStyle = ui.key_style()
+    /// A list of suggestions is open around the editor. Up, Down, Return and Tab go to that.
+    pub lends_keys: bool = false
+    /// Words in a color of their own, in the order of the text. They don't overlap.
+    pub tints: Vec<AreaTint> = []
+}
+/// Bytes of the text and their color.
+@derive(Copy, Eq) pub struct AreaTint { pub lo: u64, pub hi: u64, pub color: ui.Color }
+/// The color of the letter at `at`.
+@budget(max_heap_allocs: 0)
+priv fn AreaLook.color_at(look: AreaLook, at: u64) -> ui.Color {
+    for t in look.tints { if at >= t.lo && at < t.hi { return t.color } }
+    look.color
+}
+/// Whether a line has words in another color. One whose letters run both ways is drawn whole, in one color.
+@budget(max_heap_allocs: 0)
+priv fn AreaLook.tints_line(look: AreaLook, flow: TextFlow, l: FlowLine) -> bool {
+    if !look.tints.any({ t => t.lo < l.end && t.hi > l.start }) { return false }
+    for k in l.first..l.first + l.count - 1 { if flow.xs[k + 1] < flow.xs[k] { return false } }
+    true
 }
 
 pub enum AreaAct {
@@ -885,7 +906,7 @@ pub fn TextArea.draw(a: TextArea, key: str, flow: TextFlow, look: AreaLook, box_
             let _ = v.paint_rect(ui.PaintRect { at, fill: look.caret, radius: 0.5 })
         } else if lo == hi && a.focused && look.front {
             let x = std.num.min<f32>(std.num.max<f32>(cx - 1.0, 0.0), flow.width)
-            let at = ui.Rect.new(x, cy - scroll, 1.0, flow.line_h)
+            let at = ui.Rect.new(x, cy - scroll, look.caret_w, flow.line_h)
             let _ = v.paint_rect(ui.PaintRect { at, fill: look.caret, radius: 0.5, beat: a.beat })
         }
         if bar > 0.01 {
@@ -899,7 +920,8 @@ pub fn TextArea.draw(a: TextArea, key: str, flow: TextFlow, look: AreaLook, box_
             if y > box_h { break }
             let l = flow.lines[i]
             if l.end == l.start { continue }
-            if !l.tabs {
+            let is_tinted = look.tints_line(flow, l)
+            if !l.tabs && !is_tinted {
                 let _ = v.paint_text(cut(shown, l.start, l.end), ui.PaintText { at: ui.Rect.new(l.x, y, l.w + 80.0, flow.line_h), color: look.color, font: look.font })
                 continue
             }
@@ -908,8 +930,9 @@ pub fn TextArea.draw(a: TextArea, key: str, flow: TextFlow, look: AreaLook, box_
             while k < stop {
                 if b[flow.at[k]] == '\t' { k += 1; continue }
                 let from = k
-                while k < stop && b[flow.at[k]] != '\t' { k += 1 }
-                let _ = v.paint_text(cut(shown, flow.at[from], flow.at[k]), ui.PaintText { at: ui.Rect.new(flow.xs[from], y, flow.xs[k] - flow.xs[from] + 80.0, flow.line_h), color: look.color, font: look.font })
+                let color = if is_tinted { look.color_at(flow.at[k]) } else { look.color }
+                while k < stop && b[flow.at[k]] != '\t' && (!is_tinted || look.color_at(flow.at[k]) == color) { k += 1 }
+                let _ = v.paint_text(cut(shown, flow.at[from], flow.at[k]), ui.PaintText { at: ui.Rect.new(flow.xs[from], y, flow.xs[k] - flow.xs[from] + 80.0, flow.line_h), color, font: look.font })
             }
         }
     }
@@ -923,6 +946,9 @@ pub fn TextArea.draw(a: TextArea, key: str, flow: TextFlow, look: AreaLook, box_
             return .Menu(AreaMsg { scroll: .Some(scroll), act: .Menu { anchor: from, head: to, read_only: look.read_only } })
         }
         if (look.tabs_on || look.read_only) && ev.kind is .Key { key: .Tab, .. } { return .Pass }
+        if look.lends_keys && !a.composing() && ev.mods == (ui.Mods {}) && ev.kind is .Key { key, .. } {
+            if key is .Up | .Down | .Enter | .Tab { return .Pass }
+        }
         match move ev.kind {
             .Down { button, clicks } => {
                 if !(button is .Left) { return .Pass }

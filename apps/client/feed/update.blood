@@ -39,6 +39,17 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Optio
         .CopyAddress(address) => cmds.copy_text(address)
         .ShowThread(key) => s.open_thread(key, .Pointer, mut cmds)
         .Back => s.go_back()
+        .Compose(m) => {
+            let written = cmds.scope({ (move m: compose.Msg) -> Msg => .Compose(move m) }) { mut c =>
+                s.compose.on(move m, mut c)
+            }
+            if move written is .Some(w) { s.publish(move w, mut cmds) }
+        }
+        .Write => s.write()
+        .Unsent(id, action) => s.on_unsent(id, action, mut cmds)
+        .Handed(all) => s.outbox.sent(all)
+        .StillSending => {}
+        .NewId(id) => if !id.is_empty() { s.new_id = .Some(move id) }
         .ShowLatest => {
             s.release(now)
             s.set_current(.None)
@@ -71,12 +82,15 @@ fn State.on_post(mut s: State, key: u64, move action: post.Action, mut cmds: ui.
     let post = (s.post_with_key(key) ?? return .None).to_owned()
     match move action {
         .OpenAuthor => return chat_of(post.author)
-        .Like => if s.holder_of(post.id) is .Some(machine) {
+        // No machine has it yet that could like it.
+        .Like => if s.outbox.has(post.id) {} else if s.holder_of(post.id) is .Some(machine) {
             let is_liked = !post.is_liked_by_you()
             s.timeline.like(post.id, is_liked, s.now_ms(cmds.now()))
             s.errands.like(post.id, machine, is_liked)
         }
-        .Reply | .ShowAll => if !s.shows_thread() { s.open_thread(key, .Pointer, mut cmds) }
+        .ShowAll => if !s.shows_thread() { s.open_thread(key, .Pointer, mut cmds) }
+        .Reply => s.reply_to(key)
+        .Unsent(action) => s.on_unsent(post.id, action, mut cmds)
         .OpenMedia(i) => return s.open_media(key, i)
         .OpenLink(label) => {
             let target = (s.text_of(key) ?? return .None).target_called(label)
@@ -95,7 +109,7 @@ priv fn State.holder_of(mut s: State, id: str) -> Option<client.workspaces.Machi
     }
     found
 }
-priv fn State.complain(mut s: State, what: str, why: str) {
+fn State.complain(mut s: State, what: str, why: str) {
     s.complaints.push(Complaint { what: what.clone(), why: why.clone() })
 }
 /// What didn't work since the last call.
@@ -148,6 +162,11 @@ priv fn State.take_answer(mut s: State, e: posts.FeedEvent, now: u64) {
     match e {
         .Loaded(id, answer) => s.timeline.take_page(id, answer)
         .LoadedThread(id, answer) => s.timeline.take_thread(id, answer)
+        .LoadedPeople(id, answer) => s.compose.take_people(id, answer)
+        .Posted(id, answer) => {
+            if answer is .Ok(post) { s.timeline.apply(.Posted(post.clone()), post.machine) }
+            s.outbox.take_answer(id, answer)
+        }
         .Liked(id, answer) => {
             let .Some(.Like { post, is_liked, .. }) = s.errands.take(id) else { return }
             let .Err(failure) = answer else { return }
@@ -164,12 +183,13 @@ priv fn State.take_answer(mut s: State, e: posts.FeedEvent, now: u64) {
             }
         }
     }
+    s.settle_outbox()
     s.arrange(now)
     s.load_ahead()
 }
 
 /// What time it is at `now`, the time of a frame.
-priv fn State.now_ms(s: State, now: u64) -> i64 {
+fn State.now_ms(s: State, now: u64) -> i64 {
     s.clock.now_ms + (now.saturating_sub(s.clock_read_ns) / 1_000_000).to_i64()
 }
 /// The ages that show go by this clock. It runs again when the first of them is another one.
@@ -205,6 +225,7 @@ priv fn State.ask_to_delete(s: State, key: u64, mut cmds: ui.Cmds<Msg>) {
 /// Everything that can be done to a post, with the keys for it.
 priv fn State.menu(s: State, key: u64, link: Option<u32>) -> Option<ui.Menu<Msg>> {
     let post = s.post_with_key(key) ?? return .None
+    if s.outbox.progress(post.id) is .Some((delivery, _)) { return s.unsent_menu(key, post, delivery) }
     let m = ui.Menu.new<Msg>()
     if link is .Some(i) && s.text_of(key) is .Some(text) && text.target(i) is .Some(.Web(address)) {
         m.item("Open Link", .Post(key, .OpenLink(address.clone())))

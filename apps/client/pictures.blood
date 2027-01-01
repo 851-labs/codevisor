@@ -7,7 +7,7 @@ namespace client
     Bots, BotCall, BotEditor, BotMascot, BotProjects, SandboxBot
     ComputerUse, ComputerSetup, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, AgentRun, Archived, Split, Floating, Drawer, Palette
-    History, Find, Quote, Ordered, Feed, FeedPictures, FeedEmpty, Cards
+    History, Find, Quote, Ordered, Feed, FeedPictures, FeedPost, FeedReply, FeedEmpty, Cards
     Photos, URLs, Activity, OfflineInspector, Harness, Machine, Files, Editor, Review
     Account, AccountEmail, AccountSignedIn, LinkedAccounts, ConnectedAgents, MachineList, MachineEdit
     Settings, Updates, UpdatesUnderWay, ProjectSettings, Appearance, Notifications, Shortcuts, Plugins
@@ -30,7 +30,7 @@ priv fn Picture.name(p: Picture) -> str {
         .Agents => "child-agents"
         .AgentRun => "chat-agent"
         .Ordered => "workspace-order", .Feed => "feed", .FeedEmpty => "feed-empty", .Cards => "cards"
-        .FeedPictures => "feed-pictures"
+        .FeedPictures => "feed-pictures", .FeedPost => "feed-post", .FeedReply => "feed-reply"
         .Archived => "archived"
         .Tools => "chat-tools", .History => "chat-history"
         .Quote => "chat-quote", .Find => "chat-find"
@@ -182,7 +182,13 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             ]
         }
         .SettingsSearch => [.Run("settings"), .Settings(.Search("sound"))]
-        .Feed | .FeedPictures | .FeedEmpty => show_feed()
+        .Feed | .FeedPictures | .FeedReply | .FeedEmpty => show_feed()
+        .FeedPost => {
+            let all = show_feed()
+            all.push(.Feed(.Write))
+            all.push(.Feed(.typed("The release is out, see https://example.com/notes.\n@token-spend thanks! And @p")))
+            all
+        }
         // Two things that the page in front knows nothing about.
         .Cards => [open, .Machines([samples.harness_notice()]), .Feed(.ChatIsGone)]
         .History => [window.Msg.open(workspaces.WorkspaceId { text: "earlier-work-0" })]
@@ -255,6 +261,12 @@ priv fn Picture.hands(p: Picture) -> Vec<(u32, i32, i32)> {
         return [
             (ui.engine.EV_MOVE, 510, 90), (ui.engine.EV_DOWN, 510, 90)
             (ui.engine.EV_MOVE, 560, 154), (ui.engine.EV_MOVE, 620, 198), (ui.engine.EV_UP, 620, 198), away
+        ]
+    }
+    // The button under the second post.
+    if p is .FeedReply {
+        return [
+            (ui.engine.EV_MOVE, 525, 628), (ui.engine.EV_DOWN, 525, 628), (ui.engine.EV_UP, 525, 628), away
         ]
     }
     // Down to a post with two of them.
@@ -345,9 +357,12 @@ fn App.next_picture(
     let hands = picture.hands()
     if !hands.is_empty() {
         let steps: Vec<dev_tools.script.Step> = [dev_tools.script.Step { at_ms: 0, action: .Settle }]
-        for (kind, x, y) in hands {
+        for i in 0..hands.len() {
+            let (kind, x, y) = hands[i]
             let mods: u32 = if kind == ui.engine.EV_SCROLL { ui.engine.WHEEL_PRECISE } else { 0 }
-            steps.push(dev_tools.script.Step { at_ms: 0, action: .Event { kind, mods, a: x * 16, b: y * 16 } })
+            // What the others did is there before the last one comes.
+            let at_ms: u64 = if i + 1 == hands.len() { 800 } else { 0 }
+            steps.push(dev_tools.script.Step { at_ms, action: .Event { kind, mods, a: x * 16, b: y * 16 } })
         }
         steps.append_move(std.mem.take(mut a.window.tools.steps))
         a.window.tools.steps = move steps

@@ -12,8 +12,11 @@ priv const POST: str = r#"{"id":"a","rootId":"a","machineId":"laptop","author":{
 priv fn words(e: client.feed.posts.FeedEvent) -> str {
     match e {
         .Loaded(id, .Ok(page)) | .LoadedThread(id, .Ok(page)) => "${id.number} has ${page.posts[0].text}"
+        .LoadedPeople(id, .Ok(all)) => "${id.number} knows ${all[0].handle}"
+        .Posted(id, .Ok(post)) => "${id.number} took ${post.text}"
         .Liked(id, .Ok(_)) | .Deleted(id, .Ok(_)) => "${id.number} done"
-        .Loaded(id, .Err(why)) | .LoadedThread(id, .Err(why)) | .Liked(id, .Err(why)) | .Deleted(id, .Err(why)) => {
+        .Loaded(id, .Err(why)) | .LoadedThread(id, .Err(why)) | .Liked(id, .Err(why)) | .Deleted(id, .Err(why))
+        | .LoadedPeople(id, .Err(why)) | .Posted(id, .Err(why)) => {
             "${id.number} failed: ${why.message()}"
         }
     }
@@ -29,6 +32,11 @@ priv fn words(e: client.feed.posts.FeedEvent) -> str {
         api.testing.Server.answer(.Get, "/v1/feed/posts/a", thread)
         api.testing.Server.answer(.Put, "/v1/feed/posts/a/like", POST)
         api.testing.Server.fail_with(.Delete, "/v1/feed/posts/a", .Refused { status: 404, message: "It’s gone" })
+        let you = r#"{"kind":"user","handle":"user","name":"You"}"#
+        api.testing.Server.answer(.Get, "/v1/feed/people", "{\"people\":[$you]}")
+        api.testing.Server.answer(
+            .Post, "/v1/feed/posts", "{\"post\":$POST,\"pinged\":[],\"unknownMentions\":[]}"
+        )
         let laptop = client.workspaces.MachineId { text: "laptop" }
         scope {
             let work = fork { client.calls.run_worker<Question, client.feed.posts.FeedEvent>(worker_end) }
@@ -37,11 +45,16 @@ priv fn words(e: client.feed.posts.FeedEvent) -> str {
             let _ = client.feed.posts.FeedService.like(laptop, "a", true)
             let _ = client.feed.posts.FeedService.delete(laptop, "a")
             let _ = client.feed.posts.FeedService.load(client.workspaces.MachineId { text: "studio" }, .None)
+            let _ = client.feed.posts.FeedService.load_people(laptop)
+            let _ = client.feed.posts.FeedService.post(laptop, client.feed.posts.NewPost { id: "a", text: "Hi" })
             let deadline = worker.now_ms() + 5000
             assert shared.with({ mut l => l.flush(deadline) })
             let said = [words(e) for e in client.feed.posts.FeedService.take_events()]
             said.sort()
-            assert said == ["1 has Hi", "2 has Hi", "3 done", "4 failed: It’s gone", "5 failed: It’s asleep"]
+            assert said == [
+                "1 has Hi", "2 has Hi", "3 done", "4 failed: It’s gone", "5 failed: It’s asleep", "6 knows user"
+                "7 took Hi"
+            ]
             std.tasks.Task.cancel(move work)
         }
     }

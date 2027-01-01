@@ -1,0 +1,51 @@
+/// A post that no machine has yet outlives the app. It is kept as a draft is, and goes on its way after the next start.
+namespace client.feed.outbox
+
+/// The places of these among all drafts.
+priv const PLACE: str = "feed-unsent/"
+
+/// What a draft doesn't say of a post.
+@derive(std.Json) priv struct Kept {
+    root: str
+    answers: Option<str> = .None
+    machine: str
+    at_ms: i64
+    mentions: Vec<api.FeedPerson>
+    /// Why it wasn't sent. Without it, the post was still on its way.
+    failed: Option<str> = .None
+}
+priv fn place_of(id: str) -> client.drafts.DraftPlace { client.drafts.DraftPlace { text: "$PLACE$id" } }
+priv fn Outgoing.to_keep(one: Outgoing) -> client.drafts.Draft {
+    let p: view client.feed.posts.Post = one.post
+    let more = Kept {
+        root: p.root.clone(), answers: p.answers.clone(), machine: p.machine.text.clone(), at_ms: p.at_ms
+        mentions: [who.for_server() for who in one.mentions]
+        failed: if one.delivery is .Failed(why) { .Some(why.clone()) } else { .None }
+    }
+    client.drafts.Draft { place: place_of(p.id), text: p.text.clone(), extra: std.json.encode(more) }
+}
+priv fn read_kept(d: client.drafts.Draft) -> Option<Outgoing> {
+    if !d.place.text.starts_with(PLACE) { return .None }
+    let more = std.json.decode<Kept>(d.extra) ?? return .None
+    let mentions = [client.feed.posts.Person.from_server(who) for who in more.mentions]
+    let post = client.feed.posts.Post {
+        id: d.place.text[PLACE.len()..].clone(), root: more.root.clone(), answers: more.answers.clone()
+        machine: client.workspaces.MachineId { text: more.machine.clone() }, author: client.feed.posts.Person.you()
+        text: d.text.clone(), links: client.feed.posts.find_links(d.text, mentions), at_ms: more.at_ms
+    }
+    let delivery: Delivery = if more.failed is .Some(why) { .Failed(why.clone()) } else { .Waiting }
+    .Some(Outgoing { post, mentions, delivery })
+}
+/// Those of `drafts` that are posts on their way.
+pub fn Outbox.restore(mut b: Outbox, drafts: Vec<client.drafts.Draft>) {
+    for d in drafts { if read_kept(d) is .Some(one) { b.all.push(move one) } }
+}
+/// Gives the store what changed. Call it after every message, so that it comes before the machines hear of it.
+pub fn Outbox.keep(mut b: Outbox) needs { client.drafts.Drafts } {
+    for id in b.changed {
+        client.drafts.Drafts.save(match b.all.find({ one => one.post.id == id }) {
+            .Some(one) => one.to_keep(), .None => client.drafts.Draft { place: place_of(id) }
+        })
+    }
+    b.changed.clear()
+}

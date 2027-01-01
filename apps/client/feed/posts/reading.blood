@@ -46,6 +46,33 @@ pub fn Person.from_server(p: api.FeedPerson) -> Person {
 }
 /// What `feed.changed` carries.
 @derive(std.Json) priv struct FeedChanged { change: api.FeedChange }
+/// Somebody as a server wants to hear of them.
+pub fn Person.for_server(p: Person) -> api.FeedPerson {
+    let out = api.FeedPerson { kind: .User, handle: p.handle.clone(), name: p.name.clone() }
+    match p.role {
+        .You => {}
+        .Agent { chat, machine, harness } => {
+            out.kind = .Agent
+            out.agent_id = .Some(chat.clone())
+            out.machine_id = .Some(machine.text.clone())
+            if !harness.is_empty() { out.harness_id = .Some(harness.clone()) }
+        }
+        .Bot { id, chat, machine, harness } => {
+            out.kind = .Bot
+            out.bot_id = .Some(id.clone())
+            if !harness.is_empty() { out.harness_id = .Some(harness.clone()) }
+            out.agent_id = .Some(chat.clone())
+            out.machine_id = .Some(machine.text.clone())
+        }
+    }
+    out
+}
+pub fn NewPost.for_server(p: NewPost) -> api.CreateFeedPostRequest {
+    api.CreateFeedPostRequest {
+        id: .Some(p.id.clone()), text: p.text.clone(), reply_to_id: p.answers.clone()
+        mentions: .Some([one.for_server() for one in p.mentions])
+    }
+}
 /// What a machine's event says about the feed, or nothing when it is about something else.
 pub fn Change.from_event(event: api.EventEnvelope) -> Option<Change> {
     if event.kind != api.EventKind.FeedChanged { return .None }
@@ -83,6 +110,11 @@ test "an event becomes what happened to a post" {
     assert p.media[0].size == .Pixels { w: 720, h: 1280 }
     assert [p.text[l.start..l.end].clone() for l in p.links] == ["@user", "https://example.com"]
     assert p.links[0].to == LinkTarget.Person(Person.you())
+    // The server hears of the same person that it told of.
+    assert p.author.for_server() == api.FeedPerson {
+        kind: .Agent, handle: "fixer", name: "Fix it", agent_id: .Some("s1"), machine_id: .Some("studio")
+        harness_id: .Some("codex")
+    }
     assert Change.from_event(event(r#"{"change":{"type":"poll"}}"#)) is .None
     assert Change.from_event(event("{")) is .None
 }

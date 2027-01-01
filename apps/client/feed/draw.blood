@@ -1,8 +1,11 @@
 /// Draws the page: the column of posts, what lies over it, and what stands there when there is nothing.
 namespace client.feed
 
-/// After the last post.
-priv const BOTTOM_MARGIN: f32 = 24.0
+/// The round button over the posts, and how far it is from the corner of the page.
+priv const WRITE_SIDE: f32 = 36.0
+priv const WRITE_MARGIN: f32 = 20.0
+/// The last post goes this far above the end of the page, which is above the button.
+priv const LAST_MARGIN: f32 = 64.0
 
 /// The page, under a bar that is `bar` tall.
 pub fn State.draw(s: State, size: ui.Size, bar: f32, p: kit.Palette, mut v: ui.View<Msg>) {
@@ -14,16 +17,40 @@ pub fn State.draw(s: State, size: ui.Size, bar: f32, p: kit.Palette, mut v: ui.V
         kit.place(mut v, "gone", under) { mut v => kit.empty_state(mut v, "page", gone, p, .Some(.Back), .None) }
     } else if !s.shows_thread() && s.timeline.emptiness() is .Some(why) {
         kit.place(mut v, "empty", under) { mut v => s.draw_empty(why, ui.Size { w: under.w, h: under.h }, p, mut v) }
-    } else {
+    }
+    if !s.list().rows.is_empty() {
         s.draw_column(s.list(), size, bar, p, mut v)
         if !s.shows_thread() { s.draw_waiting(size, bar, p, mut v) }
     }
+    if !s.list().rows.is_empty() { s.draw_write_button(size, p, mut v) }
     kit.tooltip_layer(mut v, s.tips, p) { move m => .Tip(move m) }
 }
+/// Draws what somebody writes over everything else. For the root of the window, in every frame.
+pub fn State.draw_sheet(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.scope("writing", { (move m: compose.Msg) -> Msg => .Compose(move m) }) { mut v =>
+        s.compose.draw(s.clock, s.people, p, mut v)
+    }
+}
+/// The one button of the page, in its corner.
+priv fn State.draw_write_button(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let (name, icon, tip) = if s.shows_thread() { ("Reply", client.icons.Icon.Reply, "Reply (N)") } else {
+        ("New Post", client.icons.Icon.NewPost, "New Post (N)")
+    }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let layer = v.open_stack("write", ui.Box { w: .Fill, h: .Fill, style: over })
+    let (side, inset) = (WRITE_SIDE, WRITE_SIDE + WRITE_MARGIN)
+    kit.place(mut v, "place", ui.Rect.new(size.w - inset, size.h - inset, side, side)) { mut v =>
+        let look = kit.GlassIconButton { side, size: 12.0, is_prominent: true }
+        kit.glass_icon_button(mut v, "button", name, icon.symbol(), look, p, .Write)
+        kit.tooltip(mut v, "button", s.tips, tip) { move m => .Tip(move m) }
+    }
+    v.end(move layer)
+}
 
+/// The posts. The last one can go above the button.
 priv fn State.draw_column(s: State, l: List, size: ui.Size, bar: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let room = column.Room {
-        w: size.w, h: size.h, bar, above: bar, below: BOTTOM_MARGIN
+        w: size.w, h: size.h, bar, above: bar, below: LAST_MARGIN
         is_motion_reduced: p.reduce_motion || !(v.springs.pref is .Full)
     }
     let o = l.column.open(mut v, room, { move m => .Column(move m) })
@@ -41,7 +68,7 @@ priv fn State.draw_column(s: State, l: List, size: ui.Size, bar: f32, p: kit.Pal
     }
     for i in l.column.near(o) {
         let h = row_height(l.rows[i], p)
-        if s.view_of(l, i) is .Some(one) {
+        if s.view_of(l, i, v.now_ns) is .Some(one) {
             let laid = post.lay_out(mut v, one, s.text_tools, size.w, p)
             h = laid.h
             laid.recycle(mut v)
@@ -53,7 +80,7 @@ priv fn State.draw_column(s: State, l: List, size: ui.Size, bar: f32, p: kit.Pal
     })
 }
 /// What a post shows in its row.
-priv fn State.view_of(s: State, l: List, i: u64) -> Option<post.PostView> {
+priv fn State.view_of(s: State, l: List, i: u64, now: u64) -> Option<post.PostView> {
     let .Post { thread, entry, line, has_rule } = l.rows[i] else { return .None }
     let one = s.timeline.at(thread)
     let post: view posts.Post = one.entries[entry].post
@@ -61,7 +88,7 @@ priv fn State.view_of(s: State, l: List, i: u64) -> Option<post.PostView> {
     .Some(post.PostView {
         post, people: s.people, images: s.images, text: s.text_of(post_key(post.id)) ?? return .None, line, has_rule
         answers: answered(s.timeline, one, entry, above), age: s.clock.age(post.at_ms)
-        replies: if entry == 0 { one.entries.len() - 1 } else { 0 }
+        replies: if entry == 0 { one.entries.len() - 1 } else { 0 }, status: s.status_of(post.id, now)
     })
 }
 priv fn State.draw_post(
@@ -69,7 +96,7 @@ priv fn State.draw_post(
     mut v: ui.View<Msg>
 ) {
     let key = l.column.key_at(i)
-    let .Some(one) = s.view_of(l, i) else { return }
+    let .Some(one) = s.view_of(l, i, v.now_ns) else { return }
     let laid = post.lay_out(mut v, one, s.text_tools, p_width(l), p)
     let selected: Option<post.Selected> = .None
     if s.chosen is .Some(c) && c.key == key && c.selection.bytes(0) is .Some((from, to)) {

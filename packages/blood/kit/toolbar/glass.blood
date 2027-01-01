@@ -24,6 +24,8 @@ pub struct GlassAppearance {
     pub watch: ui.GlassWatch
     /// How strong everything on it is. It fades a little in the middle, where the text changes from black to white.
     pub content_opacity: f32
+    /// Its own color, for a button that stands out.
+    pub tint: Option<ui.Color> = .None
 }
 
 /// Glass takes less time to change than it takes to notice.
@@ -51,9 +53,20 @@ pub fn adaptive_glass<Msg>(mut v: ui.View<Msg>, p: Palette) -> (GlassAppearance,
     }, if (night > 0.5) == p.dark { p } else { p.for_opposite_glass() })
 }
 
+/// The same in the accent color when `is_prominent`, and the color of what is on it. A window behind another one has
+/// no color, and neither has a button that is off.
+@budget(max_heap_allocs: 0)
+fn GlassAppearance.prominent(
+    t: GlassAppearance, is_prominent: bool, is_enabled: bool, p: Palette
+) -> (GlassAppearance, ui.Color) {
+    if !is_prominent || !is_enabled || !p.is_active { return (t, p.glass_symbol_color(is_enabled)) }
+    (GlassAppearance { tint: .Some(p.accent), ..t }, p.on_accent)
+}
+
 /// `look` as far as it has changed.
 pub fn GlassAppearance.blend(t: GlassAppearance, look: ui.GlassLook) -> ui.GlassLook {
-    ui.GlassLook { night: .Some(t.darkness), watch: t.watch, ..look }
+    let tint = if t.tint is .Some(_) { t.tint } else { look.tint }
+    ui.GlassLook { night: .Some(t.darkness), watch: t.watch, tint, ..look }
 }
 
 /// A capsule of glass that grows about its middle while `held`.
@@ -79,11 +92,27 @@ fn glass_capsule<Msg>(
 @derive(Copy) pub struct GlassButton {
     pub w: f32 = 112.0
     pub h: f32 = GLASS_BUTTON_HEIGHT
+    /// That of the body without one.
+    pub font: Option<ui.Font> = .None
+    /// In the accent color, for the one thing that a page is for.
+    pub is_prominent: bool = false
     pub state: ControlState = ControlState {}
 }
+/// From a symbol to the title after it, and how large the symbol is beside the font.
+priv const GLASS_LABEL_GAP: f32 = 4.0
+priv const GLASS_LABEL_SYMBOL: f32 = 1.0
 
-/// A glass capsule with a title.
-pub fn glass_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, b: GlassButton, p: Palette, move msg: Msg) {
+/// How wide a glass button is that has room at both ends of its title.
+pub fn glass_button_width<Msg>(mut v: ui.View<Msg>, label: str, font: ui.Font, has_symbol: bool) -> f32 {
+    let symbol: f32 = if has_symbol { font.size_pt * GLASS_LABEL_SYMBOL + GLASS_LABEL_GAP } else { 0.0 }
+    std.f32.ceil(v.measure_text(label, font) + symbol) + 24.0
+}
+
+/// A glass capsule with a title, and with `symbol` before it.
+pub fn glass_button<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, b: GlassButton, p: Palette, move msg: Msg
+    symbol: Option<Symbol> = .None
+) {
     let id = glass_id(v.scope_id().child(key))
     let f = interaction(mut v, id, b.state, p)
     v.stack(
@@ -92,17 +121,22 @@ pub fn glass_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, b: GlassButt
         }
     ) { mut v =>
         let (turn, p) = adaptive_glass(mut v, p)
+        let (turn, ink) = turn.prominent(b.is_prominent, b.state.is_enabled, p)
         glass_capsule(mut v, b.w, b.h, f.is_pressed, turn, p) { mut v =>
             let r = ui.Rect.new(0.0, 0.0, b.w, b.h)
             glass_highlight(mut v, r, WholeShare.all(r), f, p)
             preview_focus_ring(mut v, f, r, p.capsule_radius(r.h), p)
-            let font = p.font(.Body)
+            let font = b.font ?? p.font(.Body)
+            let side: f32 = if symbol is .Some(_) { font.size_pt * GLASS_LABEL_SYMBOL } else { 0.0 }
+            let before: f32 = if symbol is .Some(_) { side + GLASS_LABEL_GAP } else { 0.0 }
             let text = v.measure_text(label, font)
             // AppKit puts a centered title on the nearest pixel.
-            paint_line(mut v, label, std.f32.round(b.w - text) / 2.0, text + 4.0, font, p.glass_symbol_color(
-                b.state.is_enabled
-            ))
+            let x = std.f32.round(b.w - before - text) / 2.0
+            paint_line(mut v, label, x + before, text + 4.0, font, ink)
             hit_area(mut v, label, b.state, move msg)
+            if symbol is .Some(symbol) {
+                draw_symbol(mut v, "symbol", symbol, x + side / 2.0, side, ui.SYMBOL_MEDIUM, ink)
+            }
         }
     }
 }
@@ -157,6 +191,8 @@ fn glass_highlight<Msg>(mut v: ui.View<Msg>, r: ui.Rect, whole: WholeShare, f: I
     pub size: f32 = 13.0
     /// The symbol's weight, one of the `ui.SYMBOL_*`.
     pub weight: u8 = 0
+    /// In the accent color, for the one thing that a page is for.
+    pub is_prominent: bool = false
     pub state: ControlState = ControlState {}
 }
 
@@ -175,13 +211,13 @@ pub fn glass_icon_button<Msg>(
         }
     ) { mut v =>
         let (turn, p) = adaptive_glass(mut v, p)
+        let (turn, ink) = turn.prominent(b.is_prominent, b.state.is_enabled, p)
         glass_capsule(mut v, b.side, b.side, f.is_pressed, turn, p) { mut v =>
             let r = ui.Rect.new(0.0, 0.0, b.side, b.side)
             glass_highlight(mut v, r, WholeShare.all(r), f, p)
             preview_focus_ring(mut v, f, r, p.capsule_radius(r.h), p)
             hit_area(mut v, label, b.state, move msg)
-            let (x, ink) = (b.side / 2.0, p.glass_symbol_color(b.state.is_enabled))
-            draw_symbol(mut v, "symbol", symbol, x, b.size, b.weight, ink)
+            draw_symbol(mut v, "symbol", symbol, b.side / 2.0, b.size, b.weight, ink)
         }
     }
 }
