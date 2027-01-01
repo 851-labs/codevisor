@@ -1,6 +1,6 @@
 namespace server.cloud
 
-priv linear struct Keeping { app: server.app.App, generation: u64 }
+priv linear struct Keeping { app: server.app.App, generation: u64, traffic: std.sync.Shared<std.sync.Mutex<Traffic>> }
 
 pub enum Parting { Stopped, Revoked, Unsupported, Lost }
 
@@ -17,14 +17,15 @@ priv const UNSUPPORTED_CODE: u16 = 4200
 priv const REMOVED: str = "Cloud: the relay refused this machine's credential; re-checking every 5 minutes. If this machine was removed from the account, run `codevisor auth logout` and then `codevisor auth login` to add it again."
 
 fn keep_connected(app: server.app.App, generation: u64) needs { server.app.AppHost } {
-    app.crew.keep(std.sys.Thread.spawn<Keeping, ()>(move Keeping { app: app.share(), generation }, std.sys.Thread.Options {}, |move keeping| {
+    app.crew.keep(std.sys.Thread.spawn<Keeping, ()>(move Keeping { app: app.share(), generation, traffic: std.sync.Shared.new_mutex(Traffic.new(std.sys.Clock.now())) }, std.sys.Thread.Options {}, |move keeping| {
         keeping.run()
         Keeping.end(move keeping)
     }), { move refused => Keeping.end(move refused) })
 }
 
 priv fn Keeping.end(move keeping: Keeping) needs { server.app.AppHost } {
-    let Keeping { app, generation } = move keeping
+    let Keeping { app, generation, traffic } = move keeping
+    std.sync.Shared.release_mutex(move traffic)
     server.app.App.release(move app)
 }
 
@@ -162,9 +163,11 @@ priv fn Keeping.converse(keeping: Keeping, identity: Identity, hub: server.relay
     let now = std.sys.Clock.now()
     let pulse = std.sync.Shared.new_mutex(Pulse.begin(now))
     conversation.hold(mut connection, TICK_MS, { moment, mut connection =>
+        keeping.report_traffic()
         match moment {
             .Heard { message: .Text { text } } => {
                 let frame = server.values.parse_json_text(text) ?? server.values.missing()
+                keeping.count("relay", control_kind(frame), text.len)
                 if frame.is_text("t", "welcome") {
                     attempt.with { count => count.store(0, .Relaxed) }
                     pulse.with_mutex({ mut pulse => pulse.receive(.Welcome, outbox) })
@@ -285,11 +288,16 @@ priv fn Keeping.hear_envelopes(keeping: Keeping, receiver: server.relay.Receiver
     for envelope in envelopes {
         let .Some(frame) = server.relay.frame_in(envelope.header) else { continue }
         if envelope.header.owned("peerId") is .Some(peer) {
+            let closing: Option<(str, str)> = if frame.kind is .Close { .. } { receiver.source(peer, frame.channel) } else { .None }
             receiver.hear(keeping.app, peer, peer_in(envelope.header), frame, envelope.payload)
+            let source = if closing is .Some(_) { closing.clone() } else { receiver.source(peer, frame.channel) }
+            let (device, kind) = source ?? (envelope.header.owned("peerDeviceId") ?? "unknown", "peer")
+            keeping.count(device, "$kind.${frame.name()}", envelope.wire_bytes)
             continue
         }
         let machine = envelope.header.owned("machineId") ?? continue
         if move keeping.app.cloud.opener(.Some(keeping.generation)) is .Some(opener) {
+            keeping.count(machine, "${opener.operation(machine, frame.channel)}-reply.${frame.name()}", envelope.wire_bytes)
             opener.hear(machine, frame, envelope.payload)
             server.relay.Opener.release(move opener)
         }
@@ -312,4 +320,15 @@ priv fn random_part() -> f64 needs { std.sys.Random } {
 priv fn take_item(app: server.app.App, frame: server.values.Value) needs { server.app.AppHost } {
     if server.managed.is_managed(app) && frame.is_text("kind", server.managed.CHAT_COMMAND) { return server.managed.take_command(app, frame) }
     queue_inbox_item(app, frame)
+}
+
+
+priv fn Keeping.count(keeping: Keeping, device: str, kind: str, bytes: u64) {
+    keeping.traffic.with_mutex({ mut traffic => traffic.add(device, kind, bytes) })
+}
+
+priv fn Keeping.report_traffic(keeping: Keeping) needs { server.app.AppHost } {
+    let now = std.sys.Clock.now()
+    let report = keeping.traffic.with_mutex({ mut traffic => traffic.take_report(now) })
+    if report is .Some(window) { keeping.note(window.line(now, keeping.app.cloud.machines() ?? [])) }
 }

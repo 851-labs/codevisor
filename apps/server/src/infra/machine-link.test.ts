@@ -1,7 +1,7 @@
 import type { CloudMachinePresence } from "@codevisor/api"
 import { CodeExecutionToolError } from "@codevisor/automation"
 import type { GatewayExchange } from "@codevisor/cloud-client"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { makeMachineLink, type MachineLinkCloud } from "./machine-link.js"
 
@@ -54,6 +54,33 @@ const failure = async (promise: Promise<unknown>): Promise<CodeExecutionToolErro
   }
   return error
 }
+
+it("reports the remote start round trip only above two seconds", async () => {
+  let now = 0
+  let latency = 2000
+  const { machineLink } = link({
+    cloud: async () => {
+      now += latency
+      return ok("done")
+    }
+  })
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now)
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined)
+  try {
+    const start = () =>
+      machineLink.invoke("machine-laptop", "codevisor.agents.start", { prompt: "private" }, origin)
+    await start()
+    expect(log).not.toHaveBeenCalled()
+    latency = 2001
+    await start()
+    expect(log).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/\[Studio\] agents.start: remote call took 2001 ms$/)
+    )
+  } finally {
+    log.mockRestore()
+    clock.mockRestore()
+  }
+})
 
 describe("machine list", () => {
   it("merges this machine and hub presence under stable ids", async () => {

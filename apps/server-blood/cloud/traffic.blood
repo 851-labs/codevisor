@@ -1,0 +1,47 @@
+namespace server.cloud
+
+const WINDOW_NS: u64 = 60000000000
+priv const MAX_SOURCES: u64 = 512
+
+struct Traffic { since: u64, total: u64 = 0, entries: Map<str, Delivery> }
+struct Delivery { device: str, kind: str, bytes: u64 }
+
+fn Traffic.new(now: u64) -> Traffic { Traffic { since: now, entries: Map.new<str, Delivery>() } }
+
+fn Traffic.add(mut traffic: Traffic, device: str, kind: str, bytes: u64) {
+    traffic.total += bytes
+    let key = "$kind:$device"
+    let prior = traffic.entries.lookup(key)
+    if prior is .None && traffic.entries.len() >= MAX_SOURCES {
+        let other = traffic.entries.lookup("") ?? Delivery { device: "other", kind: "other", bytes: 0 }
+        other.bytes += bytes
+        traffic.entries.insert("", other)
+        return
+    }
+    let item = prior ?? Delivery { device: device.clone(), kind: kind.clone(), bytes: 0 }
+    item.bytes += bytes
+    traffic.entries.insert(key, item)
+}
+
+fn Traffic.take_report(mut traffic: Traffic, now: u64) -> Option<Traffic> {
+    let elapsed = now - traffic.since
+    if elapsed < WINDOW_NS { return .None }
+    let last = std.mem.replace(mut traffic, Traffic.new(now))
+    if last.total <= elapsed / 1000 { return .None }
+    .Some(last)
+}
+
+fn Traffic.line(traffic: Traffic, now: u64, machines: Vec<server.values.Value>) -> str {
+    let rows: Vec<str> = []
+    for (_, entry) in traffic.entries.entries() {
+        let name = if machine_with(machines, entry.device) is .Some(machine) { machine.owned("name") ?? entry.device.clone() } else { entry.device.clone() }
+        rows.push(server.values.object().with_text("machine", name).with_text("kind", entry.kind).with_number("bytes", entry.bytes).to_json())
+    }
+    let elapsed = (now - traffic.since) / 1000000
+    "Cloud: relay received ${traffic.total} bytes in $elapsed ms [${std.text.join(rows, ",")}]"
+}
+
+fn control_kind(frame: server.values.Value) -> str {
+    let kind = frame.said("t")
+    if ["welcome", "pong", "error", "peer-gone", "presence", "machine-reset", "peer-devices", "inbox-item", "role-holders", "role-lease"].to_vec().contains(kind) { kind } else { "control" }
+}

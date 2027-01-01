@@ -15,7 +15,7 @@ pub fn ask_machine(app: server.app.App, device: str, body: str, is_stopped: () -
     opener.ask_gateway(server.relay.Target { device: device.clone(), public_key: target.said("publicKey") }, body, is_stopped)?
 }
 
-priv fn machine_with(machines: Vec<server.values.Value>, device: str) -> Option<server.values.Value> {
+fn machine_with(machines: Vec<server.values.Value>, device: str) -> Option<server.values.Value> {
     for machine in machines { if machine.is_text("deviceId", device) { return .Some(machine.clone()) } }
     .None
 }

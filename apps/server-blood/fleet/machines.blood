@@ -79,6 +79,8 @@ pub fn call_machine(app: server.app.App, machine: str, path: str, args: server.v
         .Nowhere => fail unavailable(machine, machine, .BeforeSend, "No machine \"$machine\" on this account", .None),
     }
     let body = server.values.object().with_text("path", path).with_some("args", if args.is_missing() { .None } else { .Some(args.clone()) }).with("origin", origin.clone())
+    let started = std.sys.Clock.now()
+    defer if path == "codevisor.agents.start" { server.delegates.log_step(app, "remote call", started) }
     match try server.cloud.ask_machine(app, peer.presence.said("deviceId"), body.to_json(), is_stopped) {
         .Ok(exchange) => peer.answer_in(exchange)?,
         .Err(failure) => fail peer.failure_of(failure),

@@ -30,6 +30,7 @@ export interface MachineConnectionOptions {
   realtimeUrl?: () => string
   channelHandlers: Record<string, ChannelHandler>
   onStateChange?: (state: MachineConnectionState) => void
+  onTraffic?: (line: string) => void
   onDelay?: (line: string) => void
   onDisconnect?: (reason: MachineDisconnectReason) => void
   peerKeyPins?: PeerKeyPinStore

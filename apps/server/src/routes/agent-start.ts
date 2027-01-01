@@ -9,6 +9,7 @@ import {
   type StartedAgent
 } from "@codevisor/api"
 
+import { startStep as measureStart } from "../infra/agent-start-timing.js"
 import { HttpFailure, readSchema, run, writeJson } from "../server-context.js"
 import { agentProjectId } from "./agent-start-project.js"
 import { startOnce, type StartResult } from "./agent-start-result.js"
@@ -30,11 +31,16 @@ import type { RouteContext } from "./route-context.js"
 import { createSessionIfMissing, findSession } from "./session-workspace.js"
 import { deleteServerSession } from "./sessions.js"
 
+const startStep = <T>({ config }: RouteContext, step: string, work: () => Promise<T>) =>
+  measureStart(() => config.cloud?.machineName?.() ?? config.name, step, work)
+
 export const AGENT_START_CLEANUP_MS = 30_000
 
 export const startAgent = async (route: RouteContext): Promise<boolean> => {
-  const request = await readSchema(route.request, StartAgentRequest)
-  const caller = await callerOf(route, request)
+  const request = await startStep(route, "read request", () =>
+    readSchema(route.request, StartAgentRequest)
+  )
+  const caller = await startStep(route, "resolve caller", () => callerOf(route, request))
   const start = () => startForCaller(route, request, caller)
   const action = request.clientActionId
   let result: StartResult
@@ -45,7 +51,9 @@ export const startAgent = async (route: RouteContext): Promise<boolean> => {
       caller: caller.creator?.agentId ?? "",
       action
     }
-    result = await startOnce(route.services.db, key, start)
+    result = await startOnce(route.services.db, key, start, (step, work) =>
+      startStep(route, step, work)
+    )
   }
   writeJson(route.response, result.status, result.body)
   return true
@@ -63,15 +71,24 @@ const startForCaller = async (
     callerModel: inheritedModel(caller, harnessId),
     callerProjectId: caller.projectId
   }
-  const delegated = await delegateFromSandboxBot(route, request, sandboxPlan)
+  const delegated = await startStep(route, "delegate sandbox bot", () =>
+    delegateFromSandboxBot(route, request, sandboxPlan)
+  )
   if (delegated !== undefined) return delegated
   assertPlacementChosen(request)
-  if (request.sandbox !== undefined && (await profileIsInCloud(route, request.sandbox))) {
-    return startAgentOnCloudSandbox(route, request, sandboxPlan)
+  const { sandbox } = request
+  if (
+    sandbox !== undefined &&
+    (await startStep(route, "resolve profile", () => profileIsInCloud(route, sandbox)))
+  ) {
+    return startStep(route, "cloud sandbox", () =>
+      startAgentOnCloudSandbox(route, request, sandboxPlan)
+    )
   }
   const created: Array<() => Promise<unknown>> = []
-  const projectId = await agentProjectId(route, request, caller.projectId, created)
-  const { sandbox } = request
+  const projectId = await startStep(route, "resolve project", () =>
+    agentProjectId(route, request, caller.projectId, created)
+  )
   if (sandbox !== undefined) {
     const plan = {
       projectId,
@@ -80,9 +97,11 @@ const startForCaller = async (
       callerModel: inheritedModel(caller, harnessId)
     }
     try {
-      return await startAgentOnSandbox(route, { ...request, sandbox }, plan)
+      return await startStep(route, "local sandbox", () =>
+        startAgentOnSandbox(route, { ...request, sandbox }, plan)
+      )
     } catch (cause) {
-      throw await rolledBack(cause, created)
+      throw await startStep(route, "rollback", () => rolledBack(cause, created))
     }
   }
 
@@ -90,7 +109,7 @@ const startForCaller = async (
     const started = await startPlanned(route, request, { projectId, harnessId, caller }, created)
     return { status: 201, body: started }
   } catch (cause) {
-    throw await rolledBack(cause, created)
+    throw await startStep(route, "rollback", () => rolledBack(cause, created))
   }
 }
 
@@ -144,27 +163,34 @@ const startPlanned = async (
   created: Array<() => Promise<unknown>>
 ): Promise<StartedAgent> => {
   const { services, fanout, routeState, config } = route
-  const placement = await placementFor(route, request, plan, created)
-  const { session } = await createSessionIfMissing(
-    services,
-    fanout,
-    routeState,
-    config,
-    {
-      projectId: plan.projectId,
-      harnessId: plan.harnessId,
-      title: request.title,
-      createdBy: "agent",
-      ...placement,
-      ...optionalFields(request, plan)
-    },
-    true,
-    plan.caller.creator
+  const placement = await startStep(route, "prepare checkout", () =>
+    placementFor(route, request, plan, created)
+  )
+  const { session } = await startStep(route, "create session", () =>
+    createSessionIfMissing(
+      services,
+      fanout,
+      routeState,
+      config,
+      {
+        projectId: plan.projectId,
+        harnessId: plan.harnessId,
+        title: request.title,
+        createdBy: "agent",
+        ...placement,
+        ...optionalFields(request, plan)
+      },
+      true,
+      plan.caller.creator
+    )
   )
   created.push(() => deleteServerSession(services, fanout, session.id))
-  if (request.standalone === true) await run(services.db.detachSession(session.id))
+  if (request.standalone === true)
+    await startStep(route, "detach session", () => run(services.db.detachSession(session.id)))
 
-  const subscribed = await subscribeCaller(route, plan.caller, session.id)
+  const subscribed = await startStep(route, "subscribe caller", () =>
+    subscribeCaller(route, plan.caller, session.id)
+  )
   const delivered = await sendFirstPrompt(route, session.id, request.prompt, plan.caller.creator)
   return { ...startedAgent(session, placement), delivered, subscribed }
 }
@@ -319,20 +345,24 @@ const sendFirstPrompt = async (
   sentByAgent: AgentRef | undefined
 ) => {
   const { services, fanout, routeState, config } = route
-  await refuseWhileUpdating(services, routeState, agentId)
-  const queued = await run(
-    services.db.createPromptQueueItem(agentId, prompt, [], undefined, undefined, "user", {
-      sentByAgent
-    })
+  await startStep(route, "check update", () => refuseWhileUpdating(services, routeState, agentId))
+  const queued = await startStep(route, "queue prompt", () =>
+    run(
+      services.db.createPromptQueueItem(agentId, prompt, [], undefined, undefined, "user", {
+        sentByAgent
+      })
+    )
   )
-  const outcome = await deliverQueuedPrompt(
-    services,
-    fanout,
-    routeState,
-    config.id,
-    agentId,
-    queued.id,
-    defaultPromptDelivery
+  const outcome = await startStep(route, "deliver prompt", () =>
+    deliverQueuedPrompt(
+      services,
+      fanout,
+      routeState,
+      config.id,
+      agentId,
+      queued.id,
+      defaultPromptDelivery
+    )
   )
   void drainPromptQueue(services, fanout, routeState, config.id, agentId).catch(() => undefined)
   return outcome.delivered

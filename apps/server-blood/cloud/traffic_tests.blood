@@ -1,0 +1,19 @@
+namespace server.cloud
+
+test "relay traffic is quiet through one MB per second and starts a fresh minute" {
+    let traffic = Traffic.new(0)
+    traffic.add("one", "gateway.data", 60000000)
+    assert traffic.take_report(WINDOW_NS) is .None
+    traffic.add("two", "gateway-reply.data", 30000000)
+    traffic.add("two", "gateway-reply.data", 20000000)
+    traffic.add("one", "http.data", 10000001)
+    assert traffic.take_report(WINDOW_NS * 2 - 1) is .None
+    let report = traffic.take_report(WINDOW_NS * 2)
+    assert report is .Some(_)
+    if report is .Some(last) {
+        assert last.total == 60000001
+        assert last.entries.len() == 2
+        assert last.line(WINDOW_NS * 2, []).contains("50000000")
+    }
+    assert traffic.take_report(WINDOW_NS * 3) is .None
+}

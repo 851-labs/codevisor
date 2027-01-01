@@ -8,6 +8,8 @@ linear struct Channels { priv live: Vec<Live> }
 
 linear struct Live {
     key: str,
+    device: str,
+    kind: str,
     peer: str,
     channel: str,
     cipher: server.crypto.Cipher,
@@ -69,7 +71,7 @@ fn Live.end(move live: Live, reason: str) needs { server.wire.SocketControl, std
 }
 
 fn Live.release(move live: Live) {
-    let Live { key, peer, channel, cipher, next_receive, next_send, limits_arrivals, arrival_credit, is_flow_controlled, credit, is_compressed, takes_bytes, waiting, waiting_bytes, ending, inbox, bell, guarded, listener } = move live
+    let Live { key, device, kind, peer, channel, cipher, next_receive, next_send, limits_arrivals, arrival_credit, is_flow_controlled, credit, is_compressed, takes_bytes, waiting, waiting_bytes, ending, inbox, bell, guarded, listener } = move live
     std.sync.Sink.release(move inbox)
     std.sync.Sink.release(move bell)
     if move listener is .Some(outbox) { server.http.Outbox.release(move outbox) }

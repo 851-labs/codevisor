@@ -1,0 +1,6 @@
+namespace server.delegates
+
+test "only slow start steps are logged" {
+    assert slow_step("prepare checkout", 2000000000) is .None
+    assert slow_step("prepare checkout", 2500000000) == .Some("agents.start: prepare checkout took 2500 ms")
+}

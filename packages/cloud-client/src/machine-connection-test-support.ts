@@ -136,6 +136,7 @@ export interface Harness {
 
 export const harness = (
   overrides: {
+    onTraffic?: (line: string) => void
     handlers?: Record<string, (channel: IncomingChannel) => void>
     credentials?: typeof credentials
     device?: { name: string; os?: string; icon?: string; appVersion?: string; serverId?: string }
@@ -158,6 +159,7 @@ export const harness = (
   const channels: IncomingChannel[] = []
   const welcomes: { resumed: boolean; replayedFrames: number }[] = []
   const connection = new CloudMachineConnection({
+    ...(overrides.onTraffic === undefined ? {} : { onTraffic: overrides.onTraffic }),
     credentials: overrides.credentials ?? credentials,
     device: overrides.device ?? { name: "vps", os: "linux", appVersion: "1.0.0" },
     socketFactory: (url, requestHeaders) => {

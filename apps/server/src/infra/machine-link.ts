@@ -12,6 +12,8 @@ import {
   type FleetPeer
 } from "@codevisor/mcp/gateway-core"
 
+import { startStep } from "./agent-start-timing.js"
+
 export { PeerAnswerError, relativeAge } from "@codevisor/mcp/gateway-core"
 
 export interface MachineLinkCloud {
@@ -110,7 +112,10 @@ export const makeMachineLink = (options: MachineLinkOptions): MachineLink => {
           undefined
         )
       }
-      return fleet.invoke(peer, path, args, origin, signal)
+      const invoke = () => fleet.invoke(peer, path, args, origin, signal)
+      return path === "codevisor.agents.start"
+        ? startStep(self.name, "remote call", invoke)
+        : invoke()
     }
   }
 }

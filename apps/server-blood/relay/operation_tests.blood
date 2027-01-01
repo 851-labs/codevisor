@@ -1,0 +1,7 @@
+namespace server.relay
+
+test "gateway counters use only known operation names" {
+    let first = server.values.object().with_text("kind", "chunk")
+    assert gateway_operation(first.clone().with_text("data", "{\"path\":\"fleet.sandbox_chats\",\"args\":")) == "fleet.sandbox_chats"
+    assert gateway_operation(first.clone().with_text("data", "{\"path\":\"sensitive\"}")) == "gateway"
+}
