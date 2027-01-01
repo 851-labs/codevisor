@@ -1,0 +1,94 @@
+namespace client.window
+
+test "bot control edits the visible dock and Full covers it without replacing the draft or focus" {
+    provide { client.samples.Everything } {
+        let d = open_window(1540.0, client.samples.snapshot())
+        press(mut d, .Bots)
+        settle_bot_dock(mut d)
+        d.click("Scout, Unread All checks passed.")
+        settle_bot_dock(mut d)
+        d.click("Message")
+        d.type_text("Keep the draft")
+        let m = client.workspaces.MachineId { text: "laptop" }
+        let w = client.workspaces.WorkspaceId { text: "00000000-0000-4000-8000-000000000003" }
+        let c = ui.Cmds.new<client.bots.Msg>()
+        let start = d.page.state.bots.layout_snapshot(m, w) ?? return assert false
+        let first = start.tabs[0].active_leaf_id.clone()
+        assert d.page.state.bots.apply_layout(m, w, .Split(first.clone(), .Right), true, mut c) is .Ok(_)
+        settle_bot_dock(mut d)
+        assert d.shows("Terminal") && d.shows("Send")
+        let split = d.page.state.bots.layout_snapshot(m, w) ?? return assert false
+        let second = split.tabs[0].active_leaf_id.clone()
+        assert second != first
+        let shift = client.pages.LayoutAction.Move(second.clone(), first, .Bottom)
+        assert d.page.state.bots.apply_layout(m, w, move shift, true, mut c) is .Ok(_)
+        let moved = d.page.state.bots.layout_snapshot(m, w) ?? return assert false
+        let branch = moved.tabs[0].splits[0]
+        assert branch.orientation == "vertical"
+        let size = client.pages.LayoutAction.Resize(moved.tab_id.clone(), [], [0.55, 0.45], branch.children.clone())
+        assert d.page.state.bots.apply_layout(m, w, move size, false, mut c) is .Ok(_)
+        assert d.page.state.bots.apply_layout(m, w, .Detach(second.clone()), true, mut c) is .Err(_)
+        d.send_msg(.Bots(.Talk("bot:laptop:Scout", .Full)))
+        settle_bot_dock(mut d)
+        assert !d.shows("Terminal") && !d.shows("Message")
+        assert d.page.state.bots.layout_snapshot(m, w) is .None
+        d.click("Back to Conversation")
+        settle_bot_dock(mut d)
+        assert d.shows("Send") && d.shows("Terminal")
+        press(mut d, .PreviousTab)
+        assert d.page.state.bots.layout_snapshot(m, w) is .None
+        press(mut d, .NextTab)
+        settle_bot_dock(mut d)
+        let back = d.page.state.bots.layout_snapshot(m, w) ?? return assert false
+        assert back.tabs[0].active_leaf_id == second && back.tabs[0].splits[0].fractions[0] > 0.54
+        assert d.shows("Send") && d.shows("Terminal")
+    }
+}
+
+priv fn settle_bot_dock(mut d: kit.testing.TestWindow<Page, Msg>) needs { News } {
+    for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    rest(mut d)
+}
+
+test "a bot thread and a hosted agent both cover and uncover the existing split" {
+    provide { client.samples.Everything } {
+        let d = open_window(1540.0, client.samples.snapshot())
+        press(mut d, .Bots)
+        settle_bot_dock(mut d)
+        let m = client.workspaces.MachineId { text: "laptop" }
+        for (number, title) in [("1", "Thread with Orbit"), ("2", "Inspect Check keyboard navigation")] {
+            if number == "2" { d.click("Orbit, Needs your answer") }
+            settle_bot_dock(mut d)
+            let w = client.workspaces.WorkspaceId { text: "00000000-0000-4000-8000-00000000000$number" }
+            let c = ui.Cmds.new<client.bots.Msg>()
+            let start = d.page.state.bots.layout_snapshot(m, w) ?? return assert false
+            let a = client.pages.LayoutAction.Split(start.tabs[0].active_leaf_id.clone(), .Right)
+            assert d.page.state.bots.apply_layout(m, w, move a, false, mut c) is .Ok(_)
+            settle_bot_dock(mut d)
+            assert d.shows("Terminal")
+            d.click(title)
+            settle_bot_dock(mut d)
+            assert !d.shows("Terminal") && d.page.state.bots.layout_snapshot(m, w) is .None
+            d.click("Back to Conversation")
+            settle_bot_dock(mut d)
+            let back = d.page.state.bots.layout_snapshot(m, w) ?? return assert false
+            assert back.tabs[0].active_leaf_id == start.tabs[0].active_leaf_id
+            assert back.tabs[0].panes.len() == 2 && d.shows("Terminal")
+        }
+    }
+}
+
+test "the window sends split and close to the bot conversation without closing the window" {
+    provide { client.samples.Everything } {
+        let d = open_window(1540.0, client.samples.snapshot())
+        press(mut d, .Bots)
+        settle_bot_dock(mut d)
+        d.click("Message")
+        press(mut d, .SplitRight)
+        settle_bot_dock(mut d)
+        assert d.shows("Terminal") && d.shows("Message")
+        press(mut d, .Close)
+        settle_bot_dock(mut d)
+        assert d.shows("Message") && !d.shows("Terminal")
+    }
+}

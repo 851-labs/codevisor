@@ -135,6 +135,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     if move s.bots.sandbox_news() is .Some(m) { out.push(.Bots(move m)) }
     if move s.bots.ask_composer() is .Some(m) { out.push(.Bots(move m)) }
     for m in move s.bots.ask(s.known, s.side is .Bots) { out.push(.Bots(move m)) }
+    for m in move s.bots.ask_docks(s.side is .Bots) { out.push(.Bots(move m)) }
     s.deliver(mut events, mut out)
     for page in s.pages { if page.stop_closed() { out.push(.Page(page.id().to_owned(), .Stopped)) } }
     // A cached thumbnail can finish synchronously. Take replies before starting this poll's requests.
@@ -163,6 +164,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     out
 }
 priv fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>, mut out: Vec<Msg>) {
+    for m in move s.bots.deliver_docks(mut events) { out.push(.Bots(move m)) }
     for page in s.pages {
         if events.is_empty() { break }
         for m in move page.deliver(mut events) { out.push(.Page(page.id().to_owned(), move m)) }

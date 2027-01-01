@@ -4,7 +4,7 @@ namespace client.pages
 
 pub fn State.pending_content(s: State) -> bool { !s.touched.is_empty() }
 
-priv bundle Services = {
+pub bundle Services = {
     client.uploads.Uploads
     client.find.Search, client.links.Browser, client.models.Models, client.chats.Bodies
     client.answers.Answers

@@ -1,0 +1,58 @@
+namespace client.bots
+
+priv fn State.dock_key(
+    s: State, machine: client.workspaces.MachineId, workspace: client.workspaces.WorkspaceId
+) -> Option<str> {
+    let key = s.selected ?? return .None
+    let (i, j) = s.index.lookup(key) ?? return .None
+    let d = s.directories[i]
+    let b = d.records[j]
+    if d.machine != machine || b.is_archived || std.text.lower(b.workspace_id) != workspace.text { return .None }
+    .Some(key.clone())
+}
+
+pub fn State.layout_snapshot(
+    s: State, machine: client.workspaces.MachineId, workspace: client.workspaces.WorkspaceId
+) -> Option<client.pages.LayoutSnapshot> {
+    let key = s.dock_key(machine, workspace) ?? return .None
+    let page = s.pages.current(key) ?? return .None
+    page.layout_snapshot()
+}
+
+pub fn State.apply_layout(
+    mut s: State, machine: client.workspaces.MachineId, workspace: client.workspaces.WorkspaceId
+    move action: client.pages.LayoutAction, focus: bool, mut cmds: ui.Cmds<Msg>
+) -> Result<(), client.pages.LayoutError> {
+    let key = s.dock_key(machine, workspace) ?? return .Err(.MissingTab)
+    cmds.scope({ (move m: client.bot_pages.Msg) -> Msg => .Talk(key.clone(), move m) }) { mut c =>
+        s.pages.apply_layout(key, move action, focus, mut c)
+    }
+}
+
+pub fn State.ask_docks(mut s: State, shows: bool) -> Vec<Msg> needs { client.pages.Services } {
+    let selected: Option<str> = if shows { s.selected.clone() } else { .None }
+    let out: Vec<Msg> = []
+    for (key, m) in move s.pages.ask_docks(selected) { out.push(.Talk(key, move m)) }
+    out
+}
+pub fn State.deliver_docks(s: State, mut events: Vec<client.contents.PaneEvent>) -> Vec<Msg> {
+    let out: Vec<Msg> = []
+    for (key, m) in move s.pages.deliver_docks(mut events) { out.push(.Talk(key, move m)) }
+    out
+}
+
+/// Resolve the same page commands the window offers for Code. Tab stepping still visits bots.
+pub fn State.dock_command(s: State, action: client.pages.Action) -> Option<Msg> {
+    if s.sheet.is_open() || s.sheet_open() { return .None }
+    let key = s.selected ?? return .None
+    let page = s.pages.current(key) ?? return .None
+    if !page.has_dock() { return .None }
+    let command = kit.dock.PaneCommand.Next
+    if action is .SplitRight { command = .Split(.Right) }
+    else if action is .SplitDown { command = .Split(.Bottom) }
+    else if !page.split_open() { return .None }
+    else if action is .Close { command = .Close }
+    else if action is .PreviousPane { command = .Previous }
+    else if !(action is .NextPane) { return .None }
+    .Some(.Talk(key.clone(), .Dock(.Panes(.Command(command)))))
+}

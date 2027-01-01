@@ -1,6 +1,7 @@
 namespace client.bot_pages
 
 pub enum Msg {
+    Dock(client.pages.Msg)
     Published(Vec<api.BotMessage>), Refresh
     Chat(Page, client.conversation.Msg), Pick, Full, Agent(str), Open(str), Conversation, Older, Retry
     Sent(Target, core.RequestId)
@@ -10,6 +11,7 @@ pub enum Target { Topics, Home, Thread(str) }
 enum List { Needed, Waiting(core.RequestId), Ready, Failed(str) }
 struct Topic { id: str, history: History<api.ThreadMessage> = History<api.ThreadMessage> {} }
 pub struct State {
+    priv deck: Deck = .Cached
     priv machine: client.workspaces.MachineId
     priv bot: str
     priv attention: client.workspaces.Attention = .None
@@ -24,11 +26,13 @@ pub struct State {
 }
 pub fn State.new(machine: client.workspaces.MachineId, b: api.Bot) -> State {
     let s = State { machine: machine.clone(), bot: b.id.clone(), session: b.session_id.clone() }
+    s.mount(b)
     s.start()
     s
 }
 fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
+        .Dock(m) => s.on_dock(move m, mut cmds)
         .Published(messages) => {
             for message in move messages {
                 if message.session_id == s.session { s.history.insert(move message, { m => m.sequence }) }
