@@ -183,6 +183,8 @@ pub struct Scene<Msg> {
     is_first: bool = false
     pending: ui.engine.FrameKind
     later: Vec<ui.engine.Later<Msg>>
+    /// How many messages the app has answered in this window.
+    answered: u64
     priv cmd_buf: ui.Cmds<Msg>
     priv cmd_pending: Vec<ui.Effect<Msg>>
     now_ns: u64
@@ -311,6 +313,7 @@ priv fn open_scene<Msg>(window: u64, cap: u64, vw: f32, vh: f32, shown_id: u64, 
         draft: new_view<Msg>(cap, vw, vh, draft_id)
         pending: ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Open }
         later: Vec.with_capacity(later_cap)
+        answered: 0
         cmd_buf: ui.Cmds.new<Msg>()
         cmd_pending: Vec.new<ui.Effect<Msg>>()
         now_ns: 0
@@ -1786,6 +1789,7 @@ priv fn Scene.catch_up<Msg>(mut w: ui.Scene<Msg>) {
 /// Internal to `packages/blood/ui`: marks a rebuild and takes the reusable `Cmds` sink before calling `on`.
 fn dispatch_prepare<Msg>(mut w: ui.Scene<Msg>) -> ui.Cmds<Msg> {
     w.catch_up()
+    w.answered += 1
     w.hover_only_paint = false
     if !w.is_first { w.pending = w.pending.join(ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Msg }) }
     w.is_first = false

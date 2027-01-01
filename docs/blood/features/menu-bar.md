@@ -18,7 +18,6 @@
 
 ## Left
 
-- [ ] (M) Open the settings in a window of their own, beside the chats, and in menu bar mode without opening the chats at all. They still cover the main window.
 - [ ] (S) Turn on "Open at login" in the installed app and find Codevisor open after logging in. So far macOS was only asked for it by tests that stand in for it.
 - [ ] (S) Restart Codevisor with the button in its settings, after allowing something that macOS only gives to an app that starts anew. The button says that it can't yet.
 - [ ] (S) Quit with a web page open that asks before it closes, without losing what was typed there. This waits for client-files.

@@ -1,14 +1,16 @@
 /// How toasts move, frame by frame.
 namespace kit.toasts_tests
 
-priv enum Msg { Toast(kit.ToastMsg), Show(str) }
+priv enum Msg { Toast(kit.ToastMsg), Show(str), ShowFor(kit.Toast) }
 /// It is as large as the window unless it says otherwise.
-priv struct Page { toasts: kit.ToastState = kit.ToastState.new(), size: Option<ui.Size> = .None }
+priv struct Page {
+    toasts: kit.ToastState = kit.ToastState.new(), size: Option<ui.Size> = .None, is_in_front: bool = true
+}
 
 impl ui.App<Msg> for Page {
     fn draw(s: Page, mut v: ui.View<Msg>) {
         v.stack("root", ui.Box { h: .Fill }) { mut v =>
-            let p = kit.standard_palette(false)
+            let p = kit.Palette { is_active: s.is_in_front, ..kit.standard_palette(false) }
             if s.size is .Some(size) {
                 kit.toast_layer_in(mut v, "toasts", s.toasts, size, p) { m => .Toast(m) }
             } else { kit.toast_layer(mut v, "toasts", s.toasts, p) { m => .Toast(m) } }
@@ -23,6 +25,7 @@ priv fn answer(mut s: Page, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let t = kit.Toast { text: move text, is_persistent: true }
             s.toasts.show(move t, mut cmds) { m => .Toast(m) }
         }
+        .ShowFor(t) => s.toasts.show(move t, mut cmds) { m => .Toast(m) }
     }
 }
 priv fn page(names: Vec<str>) -> kit.testing.TestWindow<Page, Msg> {
@@ -32,21 +35,21 @@ priv fn page(names: Vec<str>) -> kit.testing.TestWindow<Page, Msg> {
     move d
 }
 /// The distance from one toast to the next at rest: its height with the space between two.
-priv const STEP: f32 = 20.0 + 14.0 * 2.0 + 8.0
+priv const STEP: f32 = 13.0 + 12.0 * 2.0 + kit.TOAST_GAP
 
 /// Watches `name` for a second. It never moves more than a small step in a frame. Gives its first and last place and
-/// the farthest it went up.
+/// the farthest it went down.
 priv fn watch(mut d: kit.testing.TestWindow<Page, Msg>, name: str) -> (f32, f32, f32) {
     let first = d.rect_of(name).y
-    let (last, least) = (first, first)
+    let (last, most) = (first, first)
     for _ in 0..120 {
         d.draw_frames(1)
         let now = d.rect_of(name).y
         assert (now - last).abs() < 6.0
         last = now
-        least = std.num.min(least, now)
+        most = std.num.max(most, now)
     }
-    (first, last, least)
+    (first, last, most)
 }
 
 test "the toasts of a page beside a sidebar are in the corner of the page" {
@@ -55,33 +58,33 @@ test "the toasts of a page beside a sidebar are in the corner of the page" {
     d.send_msg(.Show("A"))
     d.advance_ms(1500)
     let at = d.rect_of("A")
-    assert at.x > 0.0 && at.right() <= 420.0 - kit.SPACE_L && at.y > 200.0 && at.bottom() <= 300.0 - kit.SPACE_L
+    assert at.x > 0.0 && at.right() <= 420.0 - kit.TOAST_MARGIN && at.y >= kit.TOAST_MARGIN && at.bottom() < 100.0
 }
-test "a new toast pushes the others up, and never lies on them" {
+test "a new toast pushes the others down, and never lies on them" {
     let d = page(["A", "B"])
     let (a, b) = (d.rect_of("A"), d.rect_of("B"))
-    assert b.y - a.y == STEP
+    assert a.y - b.y == STEP
     d.send_msg(.Show("C"))
     let last = b.y
     for _ in 0..120 {
         d.draw_frames(1)
         let now = d.rect_of("B").y
         assert (now - last).abs() < 6.0
-        assert (now - d.rect_of("A").y - STEP).abs() < 0.6
-        if d.shows("C") { assert (d.rect_of("C").y - now - STEP).abs() < 0.6 }
+        assert (d.rect_of("A").y - now - STEP).abs() < 0.6
+        if d.shows("C") { assert (now - d.rect_of("C").y - STEP).abs() < 0.6 }
         last = now
     }
-    assert last == b.y - STEP && d.rect_of("C").y == b.y
+    assert last == b.y + STEP && d.rect_of("C").y == b.y
 }
-test "the ones above fall when one in the middle goes, and the one below stays" {
+test "the ones below move up when one in the middle goes, and the one above stays" {
     let d = page(["A", "B", "C"])
     let (b, c) = (d.rect_of("B").y, d.rect_of("C").y)
     d.send_msg(.Toast(.Close(2)))
     let (from, to, _) = watch(mut d, "A")
-    assert (from - (b - STEP)).abs() < 1.0 && to == b
+    assert (from - (b + STEP)).abs() < 1.0 && to == b
     assert d.rect_of("C").y == c && !d.shows("B") && d.page.toasts.entries.len() == 2
 }
-test "a toast that comes while another falls turns it around without a jump" {
+test "a toast that comes while another moves up turns it around without a jump" {
     let d = page(["A", "B"])
     d.send_msg(.Toast(.Close(2)))
     d.draw_frames(12)
@@ -93,7 +96,7 @@ test "a toast that comes while another falls turns it around without a jump" {
         last = now
         d.draw_frames(1)
     }
-    assert last == d.rect_of("C").y - STEP
+    assert last == d.rect_of("C").y + STEP
 }
 test "a hand takes a toast along, and it springs back or goes" {
     let d = page(["A"])
@@ -128,4 +131,37 @@ test "two fingers swipe a toast away" {
     d.send_input(.Wheel { x, y, dx: 0.0, dy: 0.0, phase: .Ended, momentum_phase: .None, precise: true })
     d.advance_ms(1200)
     assert !d.shows("A") && d.page.toasts.entries.is_empty()
+}
+test "a toast that was there as the window closed has its whole time in the next one" {
+    let d = page([])
+    d.send_msg(.ShowFor(kit.Toast { text: "It didn’t work", kind: .Error }))
+    d.advance_ms(8000)
+    d.page.toasts.hold()
+    d.scene.invalidate()
+    d.advance_ms(9000)
+    assert d.shows("It didn’t work")
+    d.advance_ms(2500)
+    assert !d.shows("It didn’t work")
+}
+test "somebody who works in another app finds what went wrong when they come back" {
+    let d = page([])
+    d.page.is_in_front = false
+    d.send_msg(.ShowFor(kit.Toast { text: "It didn’t work", kind: .Error }))
+    d.advance_ms(60_000)
+    assert d.shows("It didn’t work")
+    d.page.is_in_front = true
+    d.scene.invalidate()
+    d.advance_ms(9000)
+    assert d.shows("It didn’t work")
+    d.advance_ms(2500)
+    assert !d.shows("It didn’t work")
+}
+test "a long reason ends after four lines" {
+    let d = page([])
+    let words = std.text.join(["word" for _ in 0..200], " ")
+    d.send_msg(.ShowFor(kit.Toast { text: "It didn’t work", detail: move words, kind: .Error }))
+    d.advance_ms(1000)
+    let card = ui.key("root").child("toasts").child("toast-1").child("across").child("card")
+    let at = d.scene.rect_of(card) ?? ui.Rect.zero()
+    assert at.y == kit.TOAST_MARGIN && at.h == 12.0 * 2.0 + 13.0 * 5.0 + 2.0
 }

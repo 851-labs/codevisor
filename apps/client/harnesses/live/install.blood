@@ -43,6 +43,9 @@ priv fn agent(h: api.Harness) -> client.harnesses.Harness {
             .Unauthenticated => .SignedOut, .Expired => .Expired
             .Unavailable | .Error | .Unrecognized(_) => .Unclear((auth.detail ?? "Account unavailable").clone())
         }
+        if auth.notice is .Some(n) {
+            a.notice = .Some(client.harnesses.Notice { id: n.id.clone(), message: n.message.clone() })
+        }
     }
     a
 }

@@ -1,0 +1,60 @@
+/// What a page of the window does by a command, and what it asks the window for.
+namespace client.window
+
+fn State.run_in_page(mut s: State, i: u64, action: client.pages.Action, mut cmds: ui.Cmds<Msg>) {
+    let id = s.pages[i].id().to_owned()
+    let out = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
+        s.pages[i].run(action, mut c)
+    }
+    s.on_page_out(i, move out, mut cmds)
+}
+fn State.preview_files(mut s: State, machine: str, files: Vec<client.chats.Attachment>, at: i64,
+    me: ui.Id, mut cmds: ui.Cmds<Msg>
+) {
+    let items = [client.media.Source {
+        origin: .Attachment { machines: [machine.clone()], file: file.file_id.clone() }
+        name: file.name.clone(), bytes: file.size_bytes, kind: client.media.kind(file.name, file.mime_type)
+    } for file in files]
+    s.on_preview(.Open(move items, at, me), mut cmds)
+}
+fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Out>, mut cmds: ui.Cmds<Msg>) {
+    match move out {
+        .Some(.Progress(chat, panel)) => {
+            let saved = s.pages[i].save_progress(s.chosen.preferences, chat, panel)
+            s.choose(.OpenProgress, .Text(move saved))
+        }
+        .Some(.AccountSettings(chat, issue)) => {
+            let space = s.known.workspace(s.pages[i].id()) ?? return
+            let link = match agent_of(space, chat) {
+                .Some(id) if issue is .SignIn => client.settings.pages.sign_in_row(id)
+                .Some(id) => client.settings.places.Link { place: .Harness(id) }
+                .None => client.settings.places.Link { place: .Harnesses }
+            }
+            s.open_settings(.Some(move link), cmds.now())
+        }
+        .Some(.Preview(files, at, me)) => {
+            let space = s.known.workspace(s.pages[i].id()) ?? return
+            s.preview_files(space.machine.text, files, at, me, mut cmds)
+        }
+        .Some(.Attention(change)) => s.handle(.Sidebar(.Edit(move change)), mut cmds)
+        .Some(.ClosedLast) => {
+            let alert = ui.Alert.new<Msg>("Close this window?", "Are you sure you want to close this window?")
+            alert.button("Close", .Normal, .Run(Command.CloseWindow.id()))
+            alert.cancel("Cancel")
+            cmds.alert(move alert)
+        }
+        .Some(.Working(target)) => {
+            let yes = Msg.Page(s.pages[i].id().to_owned(), .Confirm(move target))
+            if !s.chosen.preferences.is_on(.AskBeforeClosing) { return s.handle(move yes, mut cmds) }
+            let alert = ui.Alert.new<Msg>(
+                "Are you sure you want to close this chat?", "The agent is still working. Closing this chat will stop it."
+            )
+            alert.button("Close", .Destructive, move yes)
+            alert.cancel("Cancel")
+            alert.box("Do not ask me again", .SkipWorkingWarning)
+            cmds.alert(move alert)
+        }
+        .Some(.WentIn) => s.go_to(.Page, mut cmds)
+        .None => {}
+    }
+}

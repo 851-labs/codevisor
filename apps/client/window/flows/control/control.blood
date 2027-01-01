@@ -64,7 +64,7 @@ priv fn State.navigate(s: State, machine: client.workspaces.MachineId, n: api.Cl
     let .Some(w) = s.known.workspace(id) else { fail refused("Workspace is not available on this machine") }
     if w.machine != machine { fail refused("Workspace is not available on this machine") }
     let selecting: Vec<Msg> = []
-    if s.settings is .Some(_) { selecting.push(.Settings(.Close)) }
+    if !(s.windows.main is .Front(_)) { selecting.push(Msg.show_window()) }
     selecting.push(Msg.open(id))
     if n.destination is .Some(target) {
         let snapshot = s.snapshot(w)
@@ -120,7 +120,7 @@ priv fn State.start_chat(s: State, host: client.workspaces.Machine, move project
     if host.sandbox is .Some(_) { fail refused("New Chat can't target a sandbox machine") }
     if s.draft.target_problem(host.id, .None) is .Some(why) { fail refused(why) }
     let changes: Vec<Msg> = []
-    if s.settings is .Some(_) { changes.push(.Settings(.Close)) }
+    if !(s.windows.main is .Front(_)) { changes.push(Msg.show_window()) }
     changes.push(.Target(host.id.clone(), move project))
     move changes
 }

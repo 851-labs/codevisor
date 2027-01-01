@@ -19,7 +19,7 @@
 ///     3.2 shot after-press          capture the window; time stands still meanwhile
 ///     3.3 size 900 600              resize the window, as far as it and the screen allow
 ///     3.3 behind                    look as if another app were in front, and `front` as before
-///     3.3 side press Accounts       any of these but quit, in the window beside the main one
+///     3.3 side press Accounts       any of these but quit, in the window beside the one in front
 ///     3.3 dock                      click the app in the Dock, or start it a second time
 ///     3.3 menu View > Zoom In       choose from the menu bar, by the end of its path
 ///     3.3 item Quit Codevisor       choose from the menu of the app's own item in the menu bar

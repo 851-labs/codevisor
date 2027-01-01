@@ -1,0 +1,96 @@
+/// The settings in a window of their own, beside the main one or without it.
+namespace client.window
+
+/// As in the Swift app, which doesn't let it get smaller either.
+pub const SETTINGS_SIZE: ui.Size = ui.Size { w: 780.0, h: 560.0 }
+/// Where the Swift app kept the place of this window.
+priv const FORMER_SETTINGS_PLACE: str = "com_apple_SwiftUI_Settings_window"
+
+fn State.settings_window(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
+    let .Some(settings) = s.settings else { return }
+    let spec = dev_tools.window.spec("Settings", s.tools.headless.size ?? SETTINGS_SIZE, s.appearance)
+    spec.role = .Auxiliary
+    spec.least = SETTINGS_SIZE
+    spec.former_kind = FORMER_SETTINGS_PLACE
+    spec.faces = kit.theme_fonts()
+    sh.window(.Settings, settings.title(), move spec, .Settings(.Close))
+    sh.on_key(.Keyed(.Settings))
+    sh.raised(settings.raised())
+}
+fn State.draw_settings(s: State, mut v: ui.View<Msg>) {
+    let .Some(settings) = s.settings else { return }
+    let p = s.tools.palette(v.look())
+    let size = ui.Size { w: v.width(), h: v.height() }
+    v.stack("window", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        s.commands.strokes.bind(mut v, s.commands.keymap, []) { m => .Keys(m) }
+        if s.launch.waits_for_data() {
+            v.scope("launch", { (move m: client.launch.Msg) -> Msg => .Launch(move m) }) { mut v =>
+                client.welcome.draw(s.launch, p, mut v)
+            }
+            return
+        }
+        v.scope("settings", { (move m: client.settings.Msg) -> Msg => .Settings(move m) }) { mut v =>
+            settings.draw(size, p, mut v)
+        }
+        if s.windows.between.adds_in is .Settings { s.draw_adding(size, p, mut v) }
+        if s.front() is .Settings { kit.native_layer(mut v, s.overlays.natives, p) { move m => .Native(move m) } }
+        v.scope("disk-permission", { (move m: client.welcome.DiskMsg) -> Msg => .Disk(move m) }) { mut v =>
+            s.launch.disk.draw(s.chosen.device, p, mut v)
+        }
+    }
+}
+
+/// The sheet that adds a project, in the window where somebody asked for it. Without it, the main one has the progress.
+fn State.draw_adding(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    // New Chat says by itself how far the project is that it waits for.
+    let is_inline = s.draft.installing() && s.adding.state.automatic() is .Some(_)
+    if is_inline || s.adding.state is .Closed { return }
+    v.scope("add", { (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut v =>
+        s.adding.state.draw(s.known, size, p, mut v)
+    }
+}
+fn State.adds_in(s: State, id: WindowId) -> bool { s.adding.state.modal() && s.windows.between.adds_in == id }
+
+/// The window that commands are for. Panes and viewers belong to the main one.
+pub fn State.front(s: State) -> WindowId {
+    if s.settings is .None || s.windows.main is .Front(_) { .Main } else { .Settings }
+}
+fn Windows.give_keys(mut w: Windows, id: WindowId) {
+    if w.main is .Front(raised) && id is .Settings { w.main = .Behind(raised) }
+    else if w.main is .Behind(raised) && !(id is .Settings) { w.main = .Front(raised) }
+}
+
+/// Opens the settings at a row, or brings them to the front.
+fn State.open_settings(mut s: State, link: Option<client.settings.places.Link>, now: u64) {
+    s.windows.give_keys(.Settings)
+    if s.settings is .None {
+        s.chosen.harnesses.follow(s.known.machines)
+        s.chosen.harnesses.machines.want(.None)
+        s.settings = .Some(client.settings.State.open(link, s.known_to_settings(), now))
+        return
+    }
+    if move s.settings.take() is .Some(settings) {
+        settings.raise()
+        s.settings = .Some(move settings)
+    }
+    s.tell_settings(if link is .Some(l) { .Go(l.clone()) } else { .FocusSearch })
+}
+fn State.close_settings(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.settings = .None
+    s.windows.give_keys(.Main)
+    s.windows.between.later.retain { one => one.0 != .Settings }
+    if s.adds_in(.Settings) { s.handle(.AddProject(.Cancel), mut cmds) }
+    s.windows.between.adds_in = .Main
+    if s.launch.disk.is_open() { s.handle(.Disk(.Sheet(.Close(.Cancel))), mut cmds) }
+}
+/// For the settings, from another window. It moves the keyboard and scrolls, which only a turn of their window can do.
+fn State.tell_settings(mut s: State, move m: client.settings.Msg) {
+    s.windows.between.later.push((.Settings, .Settings(move m)))
+}
+/// What was said in another window and has to happen in this one.
+pub fn State.take_later(mut s: State, id: WindowId) -> Vec<Msg> {
+    let all = std.mem.take(mut s.windows.between.later)
+    let out: Vec<Msg> = []
+    for (to, m) in move all { if to == id { out.push(move m) } else { s.windows.between.later.push((to, move m)) } }
+    out
+}

@@ -35,11 +35,13 @@ test "what the search found follows what becomes known" {
     assert !d.shows("No custom sounds") && title(d) == "Notifications"
 }
 
-test "a key opens the settings with the keyboard in the search, and Escape closes them" {
+test "a key opens the settings with the keyboard in the search, and Escape only ends a search" {
     let d = open_settings()
     assert title(d) == "General" && d.focused_name().starts_with("Search settings")
+    d.type_text("dark")
     d.key(.Escape)
-    assert title(d) == "closed" && d.shows("What should we build?")
+    d.key(.Escape)
+    assert title(d) == "Appearance"
 }
 test "what is typed shows its row, and Return gives that the keyboard" {
     let d = open_settings()
@@ -102,13 +104,22 @@ test "other keys count at once, and one that is taken says by what" {
     assert d.shows("$label does “New Chat” now.")
     assert d.page.state.chosen.preferences.text(.Shortcuts) == "chat.new = cmd+b\n"
 }
-test "a command closes the settings and then does its work" {
+test "Close is for the settings while they are in front, and what shows in the main window brings that there" {
     let d = open_settings()
+    assert d.page.state.front() == .Settings
+    // The tabs are in the other window.
+    d.key(.Char('t'), CMD)
+    assert d.page.state.front() == .Settings
     d.key(.Char('w'), CMD)
-    assert title(d) == "closed"
+    assert title(d) == "closed" && d.page.state.front() == .Main
     d.key(.Char(','), CMD)
     d.key(.Char('n'), CMD)
-    assert title(d) == "closed" && d.shows("What should we build?")
+    assert title(d) == "General" && d.page.state.front() == .Main && d.focused_name().starts_with("Message")
+    // They are still open behind it, and a command of theirs is for them again.
+    d.send_msg(.Keyed(.Settings))
+    assert d.page.state.front() == .Settings
+    d.send_msg(.OpenSettings(client.settings.places.Link { place: .Appearance }))
+    assert title(d) == "Appearance"
 }
 
 priv layer NoPluginWrites: client.preferences.Store {

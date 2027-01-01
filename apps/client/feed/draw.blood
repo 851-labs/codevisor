@@ -18,7 +18,6 @@ pub fn State.draw(s: State, size: ui.Size, bar: f32, p: kit.Palette, mut v: ui.V
         s.draw_column(s.list(), size, bar, p, mut v)
         if !s.shows_thread() { s.draw_waiting(size, bar, p, mut v) }
     }
-    kit.toast_layer_in(mut v, "toasts", s.toasts, size, p) { m => .Toast(m) }
     kit.tooltip_layer(mut v, s.tips, p) { move m => .Tip(move m) }
 }
 

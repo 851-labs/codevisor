@@ -1,0 +1,79 @@
+/// The unsent messages of the Swift app, taken over at the first start.
+namespace client
+
+/// Take over each Swift archive once. The profile transaction also records an empty import.
+fn import_composers(folder: str) needs { sqlite.Native, std.sys.Fs } {
+    for name in ["composer-drafts", "composer-pane-drafts", "composer-chat-drafts"] {
+        if profile.has_imported(folder, name) { continue }
+        let json = profile.swift_value(folder, name) ?? ""
+        let source = match name {
+            "composer-drafts" => composer.SwiftDrafts.read(folder, json, "", "")
+            "composer-pane-drafts" => composer.SwiftDrafts.read(folder, "", json, "")
+            _ => composer.SwiftDrafts.read(folder, "", "", json)
+        }
+        let _ = import_archive(folder, name, source)
+    }
+}
+
+priv fn import_archive(
+    folder: str, name: str, source: composer.SwiftDrafts
+) -> bool needs { sqlite.Native, std.sys.Fs } {
+    let all: Vec<drafts.Draft> = []
+    for item in move source.all() {
+        for blob in item.blobs {
+            // Leave this archive unmarked on a disk error so the next start retries it.
+            if !(std.sys.Fs.exists(blob.path) ?? return false) {
+                let old = "$folder/DraftAttachments/${blob.key}.json"
+                // A failed read must not turn a recoverable file into a permanent missing chip.
+                let bytes = if std.sys.Fs.exists(old) ?? return false {
+                    // Return before recording the import so a read error can be retried.
+                    std.sys.Fs.read(old) ?? return false
+                } else {
+                    profile.swift_bytes(folder, blob.key) ?? continue
+                }
+                if (try std.sys.Fs.make_dir_all(blob.directory)) is .Err(_) { return false }
+                if (try std.sys.Fs.write_atomic(blob.path, bytes.view_of())) is .Err(_) { return false }
+            }
+            item.saved.files[blob.index].path = .Some(blob.path.clone())
+        }
+        all.push(drafts.Draft {
+            place: move item.place, caret: item.saved.text.len, extra: std.json.encode(item.saved)
+        })
+    }
+    profile.import_drafts(folder, name, all)
+}
+
+@tag("live") test "Swift draft takeover stages an old attachment once and leaves the original intact" {
+    provide { std.sys.Host, sqlite.Native } {
+        let temp = std.test.TempDir.with_prefix("takeover")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let folder = temp.path()
+        let id = "aaaaaaaa-1111-2222-3333-444444444444"
+        let key = "composer-draft-attachment-$id"
+        let source = r#"{"offline/aaaaaaaa-1111-2222-3333-444444444444":{
+            "prompt":"Review","attachments":[
+                {"id":"AAAAAAAA-1111-2222-3333-444444444444","name":"notes.txt","kind":"file"}
+            ], "isGoalComposerArmed":false, "isGoalEditing":false
+        }}"#
+        let db = storage.Database.open(folder)?
+        let wrote = try db.apply([
+            .Put { table: .Values, key: "composer-chat-drafts", json: source.clone() }
+            .Put { table: .Values, key: key.clone(), json: "Notes" }
+        ])
+        storage.Database.close(move db)
+        let _ = wrote?
+        import_composers(folder)
+        let all = profile.drafts(folder)
+        assert all.len() == 1 && all[0].place.text == "chat/offline/$id" && all[0].caret == 6
+        let saved = std.json.decode<composer.SavedDraft>(all[0].extra)?
+        assert saved.files[0].path == .Some("$folder/ComposerAttachments/$id/notes.txt")
+        let bytes = std.sys.Fs.read("$folder/ComposerAttachments/$id/notes.txt")?
+        assert profile.swift_bytes(folder, key) == .Some(bytes)
+        let again = storage.Database.open(folder)?
+        let removed = try again.apply([.Remove { table: .Values, key: "draft.chat/offline/$id" }])
+        storage.Database.close(move again)
+        let _ = removed?
+        import_composers(folder)
+        assert profile.drafts(folder).is_empty()
+    }
+}

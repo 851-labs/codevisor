@@ -310,15 +310,15 @@ test "the sandbox chooser and profile sheet allow inspection but block agent cha
     }
 }
 
-test "opening a checked project closes Settings only after the project check succeeds" {
+test "opening a checked project brings the main window in front of the settings once the check succeeds" {
     let d = open_window(1280.0, client.samples.snapshot())
     let settings = api.ClientPageRequestSettings { section: .Some("general") }
     send_request(mut d, .Page(.Settings(settings)))
     let missing = asked("laptop", .Refuse("Project is unavailable on this machine"))
     assert (try d.page.state.direct(missing)) is .Err(_)
-    assert d.page.state.settings is .Some(_)
+    assert d.page.state.front() == .Settings
     send_request(mut d, .Project("ledger"))
-    assert d.page.state.settings is .None && d.page.state.shown is .NewChat
+    assert d.page.state.front() == .Main && d.page.state.shown is .NewChat
 }
 
 test "the skill editor blocks changes but lets the agent read Settings" {

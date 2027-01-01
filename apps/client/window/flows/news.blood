@@ -40,7 +40,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     s.launch.poll()
     s.phone_news(mut out)
     if s.history.alert_link is .Directory(target, from) {
-        if s.destination() != from || s.settings is .Some(_) || !s.controls_workspace()
+        if s.destination() != from || !s.controls_workspace()
             || !(s.known.machine(target.machine) is .Some(m) && m.reach is .Online(_)) {
             s.history.alert_link = .Idle
         } else if !s.bots.loading_directory(target.machine) {
@@ -239,6 +239,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
     if rows { s.feed.people_changed() }
     let machines = updates.any({ u => u is .Machines(_) })
     let changed = updates.any({ u => u is .Machines(_) | .BotSessions { .. } | .Missed { .. } })
+    let back: Vec<client.workspaces.MachineId> = []
     for update in move updates {
         s.inspector.remember(update)
         if s.shown is .Workspace(id) && s.known.workspace(id) is .Some(space) {
@@ -271,6 +272,8 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
                 if !(machine.reach is .Online(_)) { continue }
                 if s.known.machine(machine.id) is .Some(old) && old.reach is .Online(_) { continue }
                 s.recover(machine.id, .Reconnected)
+                // Its harnesses can have said something while nobody was connected.
+                back.push(machine.id.clone())
             }
         }
         if update is .Sessions { machine, origin, sessions } {
@@ -281,6 +284,10 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
                 if workspaces.find_index({ w => w.id == page.id() }) is .Some(i) { page.reconcile(workspaces[i], now) }
             }
         }
+        if update is .Event { event, .. } && event.kind is .HarnessNotice
+            && move (try event.payload.read<api.HarnessNotice>()) is .Ok(said) {
+            s.chosen.harnesses.say(client.harnesses.Notice { id: move said.id, message: move said.message })
+        }
         let to_ask = s.machines_to_ask_again(update)
         match move s.known.apply(move update) {
             .Some(.Missed { machine }) => { s.feed.refresh(machine); s.recover(machine, .Missed) }
@@ -289,7 +296,8 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         }
         for one in move to_ask { s.chosen.harnesses.machines.want(.Some(one)) }
     }
-    if s.settings is .Some(_) { s.chosen.harnesses.follow(s.known.machines) }
+    if machines { s.chosen.harnesses.follow(s.known.machines) }
+    for one in move back { s.chosen.harnesses.machines.want(.Some(one)) }
     if machines { s.feed.set_machines(s.known.machines, now) }
     s.refresh_settings(now)
     if changed && s.side is .Bots { s.bots.show(s.known, now) }
@@ -316,27 +324,6 @@ priv fn State.recover(mut s: State, machine: client.workspaces.MachineId, why: c
     }
 }
 
-fn State.visible_chat(s: State) -> Option<client.notifications.Target> {
-    if s.launch.covered() || s.settings is .Some(_) || !s.is_open() || !s.controls_workspace() { return .None }
-    if s.side is .Bots {
-        if s.bots.sheet_open() { return .None }
-        let (machine, chat) = s.bots.visible_chat() ?? return .None
-        return .Some(client.notifications.Target {
-            machine, chat: client.workspaces.ChatId { text: std.text.lower(chat.text) }
-        })
-    }
-    let i = s.page_index() ?? return .None
-    let (machine, chat) = s.pages[i].visible_chat() ?? return .None
-    .Some(client.notifications.Target { machine, chat })
-}
-/// The reader covers the workspace without changing the selected tab.
-fn State.attention_chat(s: State) -> Option<client.notifications.Target> {
-    if move s.inspector.transcript() is .Some((machine, chat)) {
-        if s.launch.covered() || s.settings is .Some(_) || !s.is_open() || !s.controls_workspace() { return .None }
-        return .Some(client.notifications.Target { machine, chat })
-    }
-    s.visible_chat()
-}
 pub fn State.test_sound(s: State) -> Option<str> {
     if s.chosen.preferences.is_on(.Sounds) { .Some(s.chosen.preferences.text(.FinishedSound)) } else { .None }
 }
@@ -372,7 +359,7 @@ pub fn State.notifications(
 }
 
 fn State.shows_code_sidebar(s: State) -> bool {
-    s.side is .Code && !(s.panes.placement(.Sidebar) is .Hidden) && s.settings.is_none()
+    s.side is .Code && !(s.panes.placement(.Sidebar) is .Hidden)
         && !s.launch.covered() && s.controls_workspace()
 }
 

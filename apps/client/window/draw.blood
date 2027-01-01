@@ -11,7 +11,8 @@ pub fn windows(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
     sh.lives(s.life())
     sh.on_reopen(.Run(Command.ShowWindow.id()))
     sh.on_quit(.Quitting(.Begin), s.quitting is .SavingSettings)
-    if s.windows.main is .Open(raised) { s.ask_for_main(raised, mut sh) }
+    if s.windows.main is .Front(raised) | .Behind(raised) { s.ask_for_main(raised, mut sh) }
+    s.settings_window(mut sh)
     s.viewer_windows(mut sh)
     s.pane_windows(mut sh)
 }
@@ -22,11 +23,13 @@ priv fn State.ask_for_main(s: State, raised: u64, mut sh: ui.app.Shell<WindowId,
     spec.faces = kit.theme_fonts()
     sh.window(.Main, s.title(), move spec, .Run(Command.CloseWindow.id()))
     sh.on_open(.Start)
+    sh.on_key(.Keyed(.Main))
     sh.raised(raised)
 }
 pub fn draw_window(id: WindowId, s: State, mut v: ui.View<Msg>) {
     if id is .Pane(key) { s.draw_pane_window(key, mut v); return }
     if id is .Viewer(key) { s.draw_viewer(key, mut v); return }
+    if id is .Settings { s.draw_settings(mut v); return }
     s.tools.frame(Msg.ToggleHud, mut v) { mut v => s.draw(s.tools.palette(v.look()), mut v) }
 }
 
@@ -84,6 +87,7 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         v.scope("history", { (move m: client.inspector.Msg) -> Msg => .Inspector(move m) }) { mut v =>
             s.inspector.draw_history(p, mut v)
         }
+        s.draw_cards(ui.Size { w, h }, p, mut v)
         return
     }
     if !s.panes.is_window_width(w) { v.tell_first(.Resized(w)) }
@@ -94,19 +98,13 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         if !s.launch.covered() && !s.preview.is_open() {
             s.commands.strokes.bind(mut v, s.commands.keymap, s.places()) { m => .Keys(m) }
         }
-        if s.settings is .Some(settings) {
-            v.scope("settings", { (move m: client.settings.Msg) -> Msg => .Settings(move m) }) { mut v =>
-                settings.draw(ui.Size { w, h }, p, mut v)
-            }
-            s.draw_layers(ui.Size { w, h }, p, mut v)
-            v.scope("disk-permission", { (move m: client.welcome.DiskMsg) -> Msg => .Disk(move m) }) { mut v =>
-                s.launch.disk.draw(s.chosen.device, p, mut v)
-            }
-            return
-        }
         v.row("panes", ui.Box { h: .Fill }) { mut v =>
             v.stack("sidebar", ui.Box { w: .Fixed(f.left), h: .Fill, style: clip }) { mut v =>
-                if f.left > 0.0 { s.draw_sidebar(f.sidebar, h, p, mut v) }
+                if f.left > 0.0 {
+                    v.focus_region(Region.Sidebar.id())
+                    v.material("material", .Sidebar, ui.CornerRadii {})
+                    s.draw_sidebar(ui.Size { w: f.sidebar, h }, p, mut v)
+                }
             }
             v.describe_name("Sidebar")
             let page = v.style(ui.Style { bg: .Some(p.content_background), clip_children: true })
@@ -124,7 +122,11 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             }
             v.describe_name("Page")
             v.stack("inspector", ui.Box { w: .Fixed(f.right), h: .Fill, style: clip }) { mut v =>
-                if f.right > 0.0 { s.draw_inspector(f.inspector, p, mut v) }
+                if f.right > 0.0 {
+                    v.focus_region(Region.Inspector.id())
+                    v.material("material", .Sidebar, ui.CornerRadii {})
+                    s.draw_inspector(ui.Size { w: f.inspector, h }, kit.TOOLBAR_HEIGHT, p, mut v)
+                }
             }
             v.describe_name("Inspector")
         }
@@ -136,7 +138,7 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             v.arrow_keys()
             s.draw_toolbar(f, w, p, mut v)
         }
-        s.draw_drawer(f, ui.Size { w, h }, p, mut v)
+        s.draw_drawers(ui.Size { w, h }, p, mut v)
         if s.shown is .Workspace(id) && s.known.workspace(id) is .Some(space) {
             v.scope("activity", { (move m: client.inspector.Msg) -> Msg => .Inspector(move m) }) { mut v =>
                 let online = s.known.machine(space.machine) is .Some(host) && host.reach is .Online(_)
@@ -182,31 +184,25 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         }
     }
 }
-/// What lies over the page, and over the settings as well.
+/// What lies over the page.
 priv fn State.draw_layers(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     if !s.bots.sheet_open() { s.call_pill(size, p, mut v) }
-    if s.side is .Code && s.shown is .NewChat && s.settings is .None {
+    if s.side is .Code && s.shown is .NewChat {
         v.scope("draft menus", { (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut v =>
             s.draft.menus(s.known, s.project_sources(), p, mut v)
         }
     }
+    s.draw_cards(size, p, mut v)
     let look = kit.CommandPaletteStyle { prompt: "Search commands" }
     kit.command_palette(
         mut v, "palette", s.commands.palette.shown, s.commands.palette.items, look, size, p
     ) { move m => .Palette(move m) }
-    s.project_notice(p, mut v)
-    let inline = s.draft.installing() && s.adding.state.automatic() is .Some(_)
-    if !inline && !(s.adding.state is .Closed) {
-        v.scope("add", { (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut v =>
-            s.adding.state.draw(s.known, size, p, mut v)
-        }
-    }
-    kit.native_layer(mut v, s.overlays.natives, p) { move m => .Native(move m) }
+    if s.windows.between.adds_in is .Main { s.draw_adding(size, p, mut v) }
+    if s.front() is .Main { kit.native_layer(mut v, s.overlays.natives, p) { move m => .Native(move m) } }
 }
-/// The sidebar `w` wide, on its material. While it slides, it goes along with its right edge.
-priv fn State.draw_sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    v.focus_region(Region.Sidebar.id())
-    v.material("material", .Sidebar, ui.CornerRadii {})
+/// The sidebar. While it slides, it goes along with its right edge.
+fn State.draw_sidebar(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let (w, h) = (size.w, size.h)
     v.row("slide", ui.Box { h: .Fill, justify: .End }) { mut v =>
         v.stack("content", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
             if s.side is .Bots {
@@ -228,22 +224,21 @@ priv fn State.draw_sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.V
         }
     }
 }
-priv fn State.draw_inspector(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    v.focus_region(Region.Inspector.id())
-    v.material("material", .Sidebar, ui.CornerRadii {})
+/// The bar of the window covers the first `bar` points of it.
+fn State.draw_inspector(s: State, size: ui.Size, bar: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let .Workspace(id) = s.shown else { return }
     let .Some(workspace) = s.known.workspace(id) else { return }
-    v.stack("content", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+    v.stack("content", ui.Box { w: .Fixed(size.w), h: .Fill }) { mut v =>
         v.scope("sections", { (move m: client.inspector.Msg) -> Msg => .Inspector(m) }) { mut v =>
             let can_preview = !s.in_window(workspace.machine)
                 && !(s.screen() is .Some(.Pane(_, _, _)) | .Some(.Window(_)))
             let of = client.inspector.Subject {
-                workspace, machine: s.known.machine(workspace.machine), can_preview, known: .Some(s.known)
+                workspace, machine: s.known.machine(workspace.machine), can_preview, known: .Some(s.known), bar
             }
             if s.inspector.parent_workspace(of) is .Some(parent) && parent.attention() is .Working {
                 of.parent_status = s.sidebar.working_status(parent)
             }
-            s.inspector.draw(of, w, p, mut v)
+            s.inspector.draw(of, size, p, mut v)
         }
     }
 }
@@ -281,45 +276,6 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
             }
             v.scope("history", { (move m: client.add_project.ImportMsg) -> Msg => .Import(move m) }) { mut v =>
                 s.imports.draw(room.w, p, mut v)
-            }
-        }
-    }
-}
-/// The pane that lies over the page in a narrow window. A click beside it or Escape closes it.
-priv fn State.draw_drawer(s: State, f: client.panes.Frame, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    let has_sidebar = s.panes.placement(.Sidebar) is .Drawer
-    let has_inspector = s.panes.placement(.Inspector) is .Drawer
-    let slide = p.scaled_motion(kit.PANEL_RESIZE)
-    let left = v.spring("sidebar drawer", if has_sidebar { 1.0 } else { 0.0 }, slide)
-    let right = v.spring("inspector drawer", if has_inspector { 1.0 } else { 0.0 }, slide)
-    if left <= 0.0 && right <= 0.0 && !has_sidebar && !has_inspector { return }
-    v.stack("drawers", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-        if has_sidebar || has_inspector {
-            v.key(.Escape, ui.Mods {}, .Panes(.CloseDrawer))
-            kit.place(mut v, "beside", ui.Rect.new(0.0, 0.0, size.w, size.h)) { mut v =>
-                kit.invisible_button(mut v, "Close", size.w, size.h, p, .Panes(.CloseDrawer))
-                // Escape does it for the keyboard.
-                v.skip_tab()
-            }
-        }
-        let panel = ui.Style {
-            bg: .Some(p.window_background), clip_children: true, shadow_blur: 24.0, shadow_dy: 4.0, shadow_alpha: 0.3
-        }
-        // From the first frame on, so that the keyboard can go there.
-        if left > 0.0 || has_sidebar {
-            let at = ui.Rect.new((left - 1.0) * f.sidebar, 0.0, f.sidebar, size.h)
-            kit.place_styled(mut v, "sidebar", at, panel) { mut v =>
-                s.draw_sidebar(f.sidebar, size.h, p, mut v)
-                s.draw_drawer_button(.ToggleSidebar, .ShowSidebar, f.sidebar, p, mut v)
-            }
-        }
-        if right > 0.0 || has_inspector {
-            let at = ui.Rect.new(size.w - right * f.inspector, 0.0, f.inspector, size.h)
-            kit.place_styled(mut v, "inspector", at, panel) { mut v =>
-                s.draw_inspector(f.inspector, p, mut v)
-                // The buttons of the window lie over the drawer where they are on this side.
-                let (_, buttons) = v.look().caption_insets()
-                s.draw_drawer_button(.ToggleInspector, .ShowInspector, f.inspector - buttons, p, mut v)
             }
         }
     }

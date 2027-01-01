@@ -151,7 +151,7 @@ priv fn Attention.urgency(a: Attention) -> u8 {
 }
 
 /// All that is known, in the order in which it shows.
-@derive(Eq, Show) pub struct Snapshot {
+@derive(Eq) pub struct Snapshot {
     pub archived: Vec<Workspace> = []
     pub updates: u64 = 0
     pub sessions: Vec<BotSession> = [], pub machines: Vec<Machine> = [], pub workspaces: Vec<Workspace> = []

@@ -65,7 +65,7 @@ fn PictureCheck.advance_clock(mut a: PictureCheck, host: u64) needs { ui.WindowH
     a.clock_ns += FRAME_NS
     a.refresh(host)
 }
-priv fn PictureCheck.refresh(a: PictureCheck, host: u64) needs { ui.WindowHost, ui.ProbeHost } {
+fn PictureCheck.refresh(a: PictureCheck, host: u64) needs { ui.WindowHost, ui.ProbeHost } {
     ui.ProbeHost.stop_clock(a.clock_ns)
     let _ = ui.WindowHost.post_event(host, ui.engine.EV_TICK.to_u64(), 0, 0, 0)
 }

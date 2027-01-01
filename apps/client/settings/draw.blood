@@ -101,7 +101,7 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
     }
     s.draw_bar(size.w, p, mut v)
 }
-/// Back and Forward with the name of the page, and at the end what closes the settings.
+/// Back and Forward with the name of the page, and at the end what adds to it.
 priv fn State.draw_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     // The list is wide enough for the buttons of the window on the other side.
     let (_, buttons) = v.look().caption_insets()
@@ -140,12 +140,6 @@ priv fn State.draw_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
                 }
                 kit.group_tooltips(mut v, "button", s.tooltips, [add.title.clone()]) { move m => .Tooltip(move m) }
             }
-        }
-        v.stack("close", ui.Box { w: .Fixed(h), h: .Fixed(h) }) { mut v =>
-            let name = kit.tooltip_text("Close Settings", kit.key_symbols("escape"))
-            let icon = client.icons.Icon.Dismiss.symbol()
-            kit.toolbar_button(mut v, "button", name, icon, kit.ControlState {}, p, .Close)
-            kit.tooltip(mut v, "button", s.tooltips, name) { move m => .Tooltip(move m) }
         }
     }
 }

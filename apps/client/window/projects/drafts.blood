@@ -1,21 +1,28 @@
 namespace client.window
 
+/// What is stored of the pages for the next start.
+struct Kept {
+    choices: client.composer.ChoiceWrites = client.composer.ChoiceWrites.new()
+    unsent: client.composer.DraftBook = client.composer.DraftBook.new([])
+    layouts: client.pages.Layouts = client.pages.Layouts.read([], .None)
+}
+
 pub fn State.restore_drafts(mut s: State, move all: Vec<client.drafts.Draft>) {
-    s.history.unsent = client.composer.DraftBook.new(move all)
-    s.draft.workspace_draft(s.known, mut s.history.unsent)
+    s.history.kept.unsent = client.composer.DraftBook.new(move all)
+    s.draft.workspace_draft(s.known, mut s.history.kept.unsent)
 }
 pub fn State.record_drafts(mut s: State, closing: bool = false) needs { client.drafts.Drafts } {
-    if closing { s.history.unsent.finish() }
-    s.history.unsent.flush()
+    if closing { s.history.kept.unsent.finish() }
+    s.history.kept.unsent.flush()
 }
 
 pub fn State.restore_choices(mut s: State, move json: Option<str>) {
-    s.history.choices.current = client.composer.Defaults.read(json)
+    s.history.kept.choices.current = client.composer.Defaults.read(json)
 }
 pub fn State.save_choices(mut s: State) -> Option<(core.RequestId, str)> {
-    s.history.choices.take()
+    s.history.kept.choices.take()
 }
 pub fn State.finish_choices(mut s: State, id: core.RequestId, move result: client.composer.ChoiceSave) -> Option<Msg> {
-    let why = s.history.choices.finish(id, move result) ?? return .None
+    let why = s.history.kept.choices.finish(id, move result) ?? return .None
     .Some(.ChoicesFailed(move why))
 }

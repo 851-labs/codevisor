@@ -4,7 +4,7 @@ namespace client.window
 /// A title with less room isn't worth reading.
 priv const MIN_TITLE_WIDTH: f32 = 24.0
 /// The switch between the bots and the code.
-priv const AREA_SWITCH_WIDTH: f32 = 112.0
+const AREA_SWITCH_WIDTH: f32 = 112.0
 
 fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let p = p.on_frame()
@@ -15,10 +15,7 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
     // The button goes along with the edge of the sidebar, and stops at those of the window.
     let lead = std.num.max(buttons, f.left - side - kit.SPACE_S)
     let at = ui.Rect.new(lead, y, side, side)
-    // A drawer has the button on itself, because it covers this one.
-    if !(s.panes.placement(.Sidebar) is .Drawer) {
-        s.draw_pane_button("sidebar button", .ToggleSidebar, .ShowSidebar, at, p, mut v)
-    }
+    s.draw_pane_button("sidebar button", .ToggleSidebar, .ShowSidebar, at, p, mut v)
     let area = lead - AREA_SWITCH_WIDTH - kit.SPACE_S
     if area >= buttons { s.draw_area_switch(ui.Rect.new(area, y, AREA_SWITCH_WIDTH, side), p, mut v) }
     if s.shows_feed() {
@@ -52,9 +49,7 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
     // The button stands at the front of an open inspector, and goes to the end of the window with its edge.
     let end = std.num.min(w - right - side - kit.SPACE_S, w - f.right + kit.SPACE_S)
     let at = ui.Rect.new(end, y, side, side)
-    if !(s.panes.placement(.Inspector) is .Drawer) {
-        s.draw_pane_button("inspector button", .ToggleInspector, .ShowInspector, at, p, mut v)
-    }
+    s.draw_pane_button("inspector button", .ToggleInspector, .ShowInspector, at, p, mut v)
     let room = std.num.min(end - kit.SPACE_M, w - f.right - kit.SPACE_L) - x
     if room < MIN_TITLE_WIDTH { return }
     let menu = Msg.Page(s.pages[i].id().to_owned(), .TabMenu(s.pages[i].selected_id().to_owned()))
@@ -71,7 +66,7 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
         }
     }
 }
-priv fn State.draw_area_switch(s: State, at: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>) {
+fn State.draw_area_switch(s: State, at: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>) {
     kit.place(mut v, "side", at) { mut v =>
         let is_bots = s.side is .Bots
         let areas: [kit.ToolbarAction; 2] = [
@@ -82,14 +77,6 @@ priv fn State.draw_area_switch(s: State, at: ui.Rect, p: kit.Palette, mut v: ui.
             .Run(if i == 0 { "bots" } else { "code" })
         }
     }
-}
-/// The same button at the end of a drawer that is `w` wide.
-fn State.draw_drawer_button(
-    s: State, c: Command, icon: client.icons.Icon, w: f32, p: kit.Palette, mut v: ui.View<Msg>
-) {
-    let side = p.metrics.toolbar_control_height
-    let at = ui.Rect.new(w - side - kit.SPACE_S, (kit.TOOLBAR_HEIGHT - side) / 2.0, side, side)
-    s.draw_pane_button("drawer button", c, icon, at, p, mut v)
 }
 priv fn State.draw_pane_button(
     s: State, key: str, c: Command, icon: client.icons.Icon, at: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>

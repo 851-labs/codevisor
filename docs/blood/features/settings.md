@@ -18,9 +18,8 @@ Open Settings with ⌘, and use ⌘[ / ⌘] for local Back/Forward. General is i
 
 ## Left
 
-- [ ] (M) Open Settings in a window of its own, with the size, the sidebar order, the spacing and the switches of the Swift app in light and dark. Today it covers the main window.
+- [ ] (M) See the settings with the sidebar order, the spacing and the switches of the Swift app in light and dark.
 - [ ] (M) Change a setting that counts on all my machines: usage analytics, crash reports, the experiments and how long archived chats are kept. Today they are kept only on this computer, and the time for archived chats not at all.
-- [ ] (S) Let Codevisor open when I log in, and see when the system has turned that off.
 - [ ] (S) Choose Stable or Alpha, with the choice locked while an update is checked or installed. This waits for the updater.
 - [ ] (S) Grant Full Disk Access from General and see it change after I come back. Screen Recording and Accessibility are there, and I have tried their buttons only with made-up answers.
 - [ ] (M) Delete all app data on this Mac, with Delete and Restart, a clear scope and a message if something couldn't be deleted. The question is there, and nothing is deleted yet.

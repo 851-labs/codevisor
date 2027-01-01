@@ -291,13 +291,13 @@ test "the keyboard tab move keeps the active page and leaves the main chat at th
     assert d.page.state.title() == "Add skin tones to the picker"
 }
 
-test "native menu commands cannot open settings behind startup" {
+test "the settings open beside the cover of the start, and wait for the data of this computer" {
     let d = open_window(1280.0, client.samples.snapshot())
     d.send_msg(.Launch(.Begin))
     d.send_msg(.Run("settings"))
-    assert d.page.state.settings is .None
+    assert d.page.state.front() == .Settings && d.shows("Opening Codevisor") && !d.shows("Search settings")
     d.send_msg(.Launch(.Problem(.Server("Unavailable"))))
+    assert d.page.state.launch.covered() && d.shows("Search settings") && !d.page.state.can_run(.NewChat)
     d.send_msg(.Launch(.Continue))
-    d.send_msg(.Run("settings"))
-    assert d.page.state.settings is .Some(_)
+    assert d.page.state.can_run(.NewChat)
 }

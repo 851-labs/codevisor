@@ -1,0 +1,101 @@
+/// What went wrong is on a card at the top right, once, and what was there stays known.
+namespace client.window
+
+priv fn cards(d: kit.testing.TestWindow<Page, Msg>) -> view Cards { d.page.state.overlays.cards }
+/// With a workspace, because New Chat has no inspector.
+priv fn open_cards() -> kit.testing.TestWindow<Page, Msg> {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }))
+    d
+}
+/// The store says that it couldn't write this setting.
+priv fn refuse(mut d: kit.testing.TestWindow<Page, Msg>, setting: client.preferences.Setting) {
+    let .Saving { id, .. } = d.page.state.chosen.preferences.save_of(setting) else { return assert false }
+    d.send_msg(.Learned(.Preference(.WriteFailed(id, "The disk is full."))))
+    rest(mut d)
+}
+priv fn accept(mut d: kit.testing.TestWindow<Page, Msg>, setting: client.preferences.Setting) {
+    let .Saving { id, .. } = d.page.state.chosen.preferences.save_of(setting) else { return assert false }
+    d.send_msg(.Learned(.Preference(.Saved(id))))
+    rest(mut d)
+}
+/// What a screen reader says for it.
+priv const UNSAVED_CARD: str = "Couldn’t Save Your Data. Recent changes may be lost. Check that your disk isn’t full."
+
+test "what can’t be saved is on one card, which goes when it is saved after all" {
+    let d = open_cards()
+    d.send_msg(.Run("inspector"))
+    d.send_msg(.Run("sidebar"))
+    refuse(mut d, .InspectorPresented)
+    let first = d.rect_of(UNSAVED_CARD)
+    assert first.y > kit.TOOLBAR_HEIGHT && first.x > 900.0
+    refuse(mut d, .SidebarCollapsed)
+    // Both are on the same card.
+    assert d.rect_of(UNSAVED_CARD) == first && cards(d).unsaved.len() == 2
+    d.click("Try Again")
+    rest(mut d)
+    assert !d.shows(UNSAVED_CARD) && cards(d).unsaved.is_empty()
+    refuse(mut d, .InspectorPresented)
+    accept(mut d, .SidebarCollapsed)
+    assert d.shows(UNSAVED_CARD)
+    d.send_msg(.Run("inspector"))
+    accept(mut d, .InspectorPresented)
+    assert !d.shows(UNSAVED_CARD)
+}
+test "a card that was closed doesn’t come back with every click while the disk is full" {
+    let d = open_cards()
+    d.send_msg(.Run("inspector"))
+    refuse(mut d, .InspectorPresented)
+    assert d.shows(UNSAVED_CARD)
+    d.click("Dismiss")
+    rest(mut d)
+    d.send_msg(.Run("inspector"))
+    refuse(mut d, .InspectorPresented)
+    assert !d.shows(UNSAVED_CARD)
+}
+test "the settings say in the row what the card would say" {
+    let d = open_cards()
+    d.send_msg(.Run("settings"))
+    d.send_msg(.SetAppearance(.Dark))
+    refuse(mut d, .Appearance)
+    assert cards(d).unsaved.is_empty()
+    d.send_msg(.Keyed(.Main))
+    d.send_msg(.Run("inspector"))
+    refuse(mut d, .InspectorPresented)
+    assert cards(d).unsaved == [.Setting(.InspectorPresented)]
+}
+test "projects that can’t be saved are on the same card, and are saved once more from there" {
+    let d = open_cards()
+    d.page.state.chosen.project_disk = .Writing(4)
+    d.send_msg(.Recorded(.Failed(4)))
+    rest(mut d)
+    d.click("Try Again")
+    assert d.page.state.chosen.project_disk is .Changed(5)
+}
+test "what a harness says is there until somebody has read it, and only once on this computer" {
+    let d = open_cards()
+    let words = "Claude is now signed in through Codevisor on all your machines. Claude Code on this Mac"
+    let notice = client.harnesses.Notice { id: "moved", message: words.clone() }
+    let asked = core.RequestId.new(900)
+    let laptop = client.workspaces.MachineId { text: "laptop" }
+    let .Ok(claude) = move client.samples.harnesses_of(laptop) else { return assert false }
+    claude[0].notice = .Some(move notice)
+    for _ in 0..2 { d.send_msg(.Learned(.Harness(.Event(.Listed(asked, .Ok(claude.clone())))))) }
+    d.advance_ms(30_000)
+    assert cards(d).shown.is_visible("moved")
+    assert d.page.state.chosen.preferences.text(.HarnessNotices) == r#"["moved"]"#
+    d.click("Dismiss")
+    d.send_msg(.Learned(.Harness(.Event(.Listed(asked, .Ok(claude.clone()))))))
+    rest(mut d)
+    assert !cards(d).shown.is_visible("moved")
+    d.send_msg(.Machines([client.samples.harness_notice()]))
+    assert cards(d).shown.is_visible("sample-takeover")
+}
+test "what went wrong while the window was closed is there when it opens" {
+    let d = open_cards()
+    d.send_msg(.Run("window.close"))
+    d.send_msg(.Machines([client.samples.harness_notice()]))
+    d.send_msg(Msg.show_window())
+    rest(mut d)
+    assert cards(d).shown.is_visible("sample-takeover")
+}

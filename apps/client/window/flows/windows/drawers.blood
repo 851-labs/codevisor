@@ -1,0 +1,77 @@
+/// The pane that lies over the page in a narrow window: a panel of glass under the toolbar, and the page is dimmed
+/// beside it. A click there or Escape closes it, and so does its button in the toolbar.
+namespace client.window
+
+priv const SIDEBAR_DRAWER_WIDTH: f32 = 270.0
+priv const INSPECTOR_DRAWER_WIDTH: f32 = 300.0
+/// Between the drawer and the edges of the window.
+priv const DRAWER_MARGIN: f32 = 8.0
+priv const DRAWER_RADIUS: f32 = 12.0
+priv const DIMMED: f32 = 0.12
+
+fn State.draw_drawers(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let slide = p.scaled_motion(kit.PANEL_RESIZE)
+    let is_open = [s.panes.placement(pane) is .Drawer for pane in client.panes.Pane.values()]
+    let left = v.spring("sidebar drawer", if is_open[0] { 1.0 } else { 0.0 }, slide)
+    let right = v.spring("inspector drawer", if is_open[1] { 1.0 } else { 0.0 }, slide)
+    if left <= 0.0 && right <= 0.0 && !is_open[0] && !is_open[1] { return }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("drawers", ui.Box { h: .Fill, pad: ui.Insets { top: kit.TOOLBAR_HEIGHT }, style: over }) { mut v =>
+        let room = ui.Size { w: size.w, h: std.num.max(size.h - kit.TOOLBAR_HEIGHT, 1.0) }
+        let shade = kit.black(DIMMED * ui.clamp01(std.num.max(left, right)))
+        v.rect("shade", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(shade) }) })
+        v.decorative()
+        if is_open[0] || is_open[1] {
+            v.key(.Escape, ui.Mods {}, .Panes(.CloseDrawer))
+            kit.place(mut v, "beside", ui.Rect.new(0.0, 0.0, room.w, room.h)) { mut v =>
+                kit.invisible_button(mut v, "Close", room.w, room.h, p, .Panes(.CloseDrawer))
+                // Escape does it for the keyboard.
+                v.skip_tab()
+            }
+        }
+        // From the first frame on, so that the keyboard can go there.
+        if left > 0.0 || is_open[0] { s.draw_drawer(.Sidebar, left, room, p, mut v) }
+        if right > 0.0 || is_open[1] { s.draw_drawer(.Inspector, right, room, p, mut v) }
+    }
+}
+/// `shown` of it, from 0 outside of the window to 1 in its place.
+priv fn State.draw_drawer(
+    s: State, pane: client.panes.Pane, shown: f32, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let usual = match pane { .Sidebar => SIDEBAR_DRAWER_WIDTH, .Inspector => INSPECTOR_DRAWER_WIDTH }
+    let size = ui.Size {
+        w: std.num.min(usual, room.w - DRAWER_MARGIN * 2.0), h: std.num.max(room.h - DRAWER_MARGIN * 2.0, 1.0)
+    }
+    // How much of it and of its margin is in the window. What sticks out at the left can't be given a place, so the
+    // row ends where the drawer does.
+    let inside = (size.w + DRAWER_MARGIN) * shown
+    let line = match pane {
+        .Sidebar => ui.Box { w: .Fixed(std.num.max(inside, 0.0)), h: .Fill, justify: .End }
+        .Inspector => ui.Box { h: .Fill, pad: ui.Insets { left: std.num.max(room.w - inside, 0.0) } }
+    }
+    line.pad.top = DRAWER_MARGIN
+    let radius = p.clamped_radius(DRAWER_RADIUS)
+    let key = match pane { .Sidebar => "sidebar", .Inspector => "inspector" }
+    let row = v.open_row(key, line)
+    let panel = ui.Style { overlay: true, opacity: ui.clamp01(shown) }
+    let look = ui.GlassLook { lift: 1.0, ..p.glass(radius) }
+    v.glass_box("panel", look, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: v.style(panel) }) { mut v =>
+        let clip = v.style(ui.Style { clip_children: true, radius, squircle: true })
+        v.stack("content", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: clip }) { mut v =>
+            v.focus_region(match pane { .Sidebar => Region.Sidebar.id(), .Inspector => Region.Inspector.id() })
+            let on = p.on_glass()
+            match pane {
+                .Sidebar => {
+                    s.draw_sidebar(size, on, mut v)
+                    // Where the bar of the window is over a sidebar beside the page.
+                    let side = p.metrics.toolbar_control_height
+                    let (x, y) = ((size.w - AREA_SWITCH_WIDTH) / 2.0, (kit.TOOLBAR_HEIGHT - side) / 2.0)
+                    s.draw_area_switch(ui.Rect.new(x, y, AREA_SWITCH_WIDTH, side), on, mut v)
+                }
+                .Inspector => s.draw_inspector(size, 0.0, on, mut v)
+            }
+        }
+    }
+    v.describe_name(match pane { .Sidebar => "Sidebar", .Inspector => "Inspector" })
+    v.end(move row)
+}

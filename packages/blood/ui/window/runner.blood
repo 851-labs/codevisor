@@ -134,7 +134,7 @@ struct Open<WinId, Msg> {
     shown: bool = false
     timed: bool = false
     wait_ms: u64 = 0
-    /// Messages that it got in this turn.
+    /// Messages that it answered in this turn, also those that the app gave it between its frames.
     heard: u64 = 0
     /// What the app itself passed on to it, for its next turn.
     mail: Vec<Msg> = []
@@ -184,6 +184,8 @@ pub struct Runner<WinId, Msg> {
     priv app: Alone<Msg>
     priv bar: Option<Bar<Msg>> = .None
     priv key: Option<WinId> = .None
+    /// The window in front, where there is no screen that would say so.
+    priv on_top: Option<WinId> = .None
     priv pool: ui.LiveRelayoutPool
     /// Its windows have no screen, and this many pixels for a point.
     priv headless: Option<ui.BackingScale> = .None
@@ -377,7 +379,9 @@ priv fn Runner.settle<WinId: std.Eq + std.Copy, Msg: std.Clone + std.Storable>(
 ) needs { ui.WindowHost } {
     let Shell { wanted, quits, deciding, .. } = move shell
     let going = r.open.any({ w => w.scene.quit }) || r.app.scene.quit
-    if r.asked && !deciding && !going {
+    // The window in front may not have been told yet.
+    let waits = r.open.any({ w => !w.mail.is_empty() })
+    if r.asked && !deciding && !going && !waits {
         r.asked = false
         let _ = ui.WindowHost.refuse_quit()
     }
@@ -386,8 +390,10 @@ priv fn Runner.settle<WinId: std.Eq + std.Copy, Msg: std.Clone + std.Storable>(
     while i < r.open.len() {
         if wanted.any({ w => w.id == r.open[i].id }) { i += 1; continue }
         r.open[i].sh.close()
+        let was_on_top = r.on_top == .Some(r.open[i].id)
         let gone = r.open.remove(i) catch { std.NotFound {} => break }
         r.leave_to_app(move gone)
+        if was_on_top && !r.open.is_empty() { r.pass_key(r.open.len() - 1) }
         r.hurry = true
     }
     for want in move wanted {
@@ -412,7 +418,7 @@ priv fn Runner.settle<WinId: std.Eq + std.Copy, Msg: std.Clone + std.Storable>(
         }
         if r.open[at].raised != raised {
             r.open[at].raised = raised
-            if r.open[at].shown { r.open[at].sh.set_visible(true) }
+            if r.open[at].shown { r.open[at].sh.set_visible(true); r.pass_key(at) }
         }
         if r.open[at].revision != revision {
             r.open[at].revision = revision
@@ -477,6 +483,9 @@ priv fn Runner.share_bar<WinId, Msg: std.Clone>(mut r: Runner<WinId, Msg>, from:
 priv fn Runner.new_key<WinId: std.Eq + std.Copy, Msg>(mut r: Runner<WinId, Msg>) -> Option<u64> {
     let last: Option<u64> = .None
     for i in 0..r.open.len() {
+        if r.on_top is .Some(top) && r.open[i].id != top && r.open[i].scene.slab.v.look.key {
+            r.open[i].scene.set_look(ui.Look { key: false, ..r.open[i].scene.slab.v.look })
+        }
         if !r.open[i].shown || !r.open[i].scene.slab.v.look.key { continue }
         if r.key is .Some(k) && k == r.open[i].id { return .None }
         last = .Some(i)
@@ -625,6 +634,7 @@ pub fn Runner.next<WinId: std.Eq + std.Copy + std.Storable, S: std.Storable, Msg
         let pump: ui.engine.Pump<Msg> = .Draw
         let news: Option<Msg> = .None
         let starts = !is_app
+        let answered = if is_app { 0 } else { r.open[i].scene.answered }
         let frames: u64 = 0
         if is_app {
             r.wake_app()
@@ -639,7 +649,6 @@ pub fn Runner.next<WinId: std.Eq + std.Copy + std.Storable, S: std.Storable, Msg
             r.open[i].opens = .None
             if news is .None && key == .Some(i) { news = r.open[i].keyed.clone() }
             if news is .None { news = r.open[i].mail.try_remove(0) }
-            r.open[i].heard = 0
         }
         let done = false
         defer { if !done && !is_app { drv.abort(mut r.open[i].scene) } }
@@ -670,11 +679,13 @@ pub fn Runner.next<WinId: std.Eq + std.Copy + std.Storable, S: std.Storable, Msg
                     if drv.ended_by is .App {
                         drv.ended_by = .Nothing
                         r.hurry = true
-                        // Every window hears of it, and one of them asks.
-                        if r.asked || r.front() != .Some(i) { break }
+                        // macOS tells every window, a tool only one. The one in front asks, whoever heard of it.
+                        if r.asked { break }
                         r.asked = true
-                        if r.quits.clone() is .Some(m) { pump = .On { msg: move m }; continue }
-                        break
+                        let .Some(m) = r.quits.clone() else { break }
+                        if r.front() is .Some(f) && f != i { r.open[f].mail.push(move m); break }
+                        pump = .On { msg: move m }
+                        continue
                     }
                     if drv.ended_by is .Window {
                         drv.ended_by = .Nothing
@@ -682,16 +693,10 @@ pub fn Runner.next<WinId: std.Eq + std.Copy + std.Storable, S: std.Storable, Msg
                     } else { break }
                 }
                 .Draw => {
-                    if starts || drv.is_over() {
+                    if drv.is_over() {
                         // No event carries this message, so what it was answered with runs here.
                         let next = ui.pop_next_send(mut r.open[i].scene, 0)
                         if r.open[i].scene.quit { r.quit = true; break }
-                        if starts {
-                            news = move next
-                            if news is .None { news = r.open[i].mail.try_remove(0) }
-                            pump = .Draw
-                            continue
-                        }
                         let .Some(m) = move next else { break }
                         pump = .On { msg: move m }
                         continue
@@ -726,8 +731,13 @@ pub fn Runner.next<WinId: std.Eq + std.Copy + std.Storable, S: std.Storable, Msg
                         continue
                     }
                     ui.dispatch_enqueue(mut r.open[i].scene, move sink2)
-                    r.open[i].heard += 1
                     pump = drv.after_on(mut r.open[i].scene)
+                    if starts {
+                        // No event carries this one either. An event after it would hide that the app is to quit.
+                        news = ui.pop_next_send(mut r.open[i].scene, 0)
+                        if r.open[i].scene.quit { r.quit = true; break }
+                        if news is .None { news = r.open[i].mail.try_remove(0) }
+                    }
                 }
             }
         }
@@ -738,6 +748,7 @@ pub fn Runner.next<WinId: std.Eq + std.Copy + std.Storable, S: std.Storable, Msg
             if r.open.is_empty() { r.app.wait_ms = alone(mut state, r.app.host, mut r.app.scene) }
             continue
         }
+        r.open[i].heard = r.open[i].scene.answered - answered
         said += r.open[i].heard
         if r.quit { return false }
         r.share_bar(.Some(i))
@@ -757,12 +768,20 @@ pub fn send_alone<S, Msg>(
 }
 
 /// Puts a new window on screen once its second frame, which has what the first one asked for, is ready.
-priv fn Runner.show<WinId, Msg>(mut r: Runner<WinId, Msg>, i: u64) needs { ui.WindowHost } {
+priv fn Runner.show<WinId: std.Copy, Msg>(mut r: Runner<WinId, Msg>, i: u64) needs { ui.WindowHost } {
     if r.open[i].shown { return }
     r.hurry = true
     if r.open[i].scene.frames < 2 { r.open[i].scene.invalidate(); return }
     r.open[i].sh.set_visible(true)
     r.open[i].shown = true
+    r.pass_key(i)
+}
+/// Without a screen the host has no order of windows, and says of each that it has the keyboard. So the one that came to
+/// the front last has it, and `new_key` takes it from the others. One that floats leaves it where it is.
+priv fn Runner.pass_key<WinId: std.Copy, Msg>(mut r: Runner<WinId, Msg>, to: u64) {
+    if r.headless is .None || r.open[to].floats { return }
+    r.on_top = .Some(r.open[to].id)
+    r.open[to].scene.set_look(ui.Look { key: true, ..r.open[to].scene.slab.v.look })
 }
 
 /// What one window heard may show in the others.

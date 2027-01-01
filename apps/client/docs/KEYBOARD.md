@@ -15,7 +15,9 @@ The keyboard is always in one **region**, and a window never loses it. In `clien
 | `Page`      | The panes of the selected tab. Each split is a small region of its own | The main control of the pane: the composer, the text, the rows |
 | `Inspector` | Its sections, and what the selected one shows                          | The list of the section                                        |
 
-Over the regions lie **layers**: a menu, the palette, a sheet, a popover, a drawer, the settings. A layer takes the keyboard when it opens, and nothing under it hears a key. When it closes, the keyboard goes back to the control that had it, with the same selection.
+Over the regions lie **layers**: a menu, the palette, a sheet, a popover, a drawer. A layer takes the keyboard when it opens, and nothing under it hears a key. When it closes, the keyboard goes back to the control that had it, with the same selection.
+
+The settings have a window of their own, and each window remembers where its keyboard was. Escape leads out of a search there and up to the page above, and ⌘W closes them.
 
 ## What each key does
 

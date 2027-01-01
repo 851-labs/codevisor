@@ -149,7 +149,9 @@ test "a link goes to the browser, and when that doesn’t work the feed says so"
             assert answers.len() == 1 && d.page.state.awaits_page(answers[0])
             d.send_msg(.PageAnswered(answers[0]))
             d.advance_ms(600)
-            assert d.shows("The link couldn’t be opened") == is_broken && !d.page.state.awaits_page(answers[0])
+            let said = [c.what.clone() for c in d.page.state.take_complaints()]
+            assert said == if is_broken { ["The link couldn’t be opened"] } else { [] }
+            assert !d.page.state.awaits_page(answers[0])
         }
         assert d.page.outs.is_empty()
     }

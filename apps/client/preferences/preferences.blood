@@ -48,6 +48,10 @@ pub fn Preferences.save_of(p: Preferences, setting: Setting) -> Save {
 }
 /// Whether the store has yet to answer for one of them.
 pub fn Preferences.is_saving(p: Preferences) -> bool { p.entries.any { e => e.save is .Saving { .. } } }
+/// The setting that is being saved with this id.
+pub fn Preferences.saving_with(p: Preferences, id: core.RequestId) -> Option<Setting> {
+    if p.saving(id) is .Some(i) { .Some(p.entries[i].setting) } else { .None }
+}
 /// The person chose this.
 pub fn Preferences.choose(mut p: Preferences, setting: Setting, move value: Value) {
     let before = p.value(setting)

@@ -114,7 +114,7 @@ priv fn App.dispatch_request(
                 }
                 return
             }
-            for change in move changes { a.send(mut w, move change) }
+            for change in move changes { a.send(.Main, mut w, move change) }
             let observed = a.window.reached(request, active)
             report(request.ticket, observed, state, a.window.sidebar_visible())
         }
