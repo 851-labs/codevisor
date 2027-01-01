@@ -37,6 +37,7 @@ static inline uint32_t ui_win_sanitize_caller_face(uint32_t face) {
 // QuadInst.flags, ImageInst.flags, TriInst.meta[1], and StrokeInst.meta[2] overlay bit.
 #define UI_FLAG_OVERLAY      4u
 #define UI_ATLAS_DIM         2048u
+#define UI_ICON_ATLAS_DIM    1024u
 #ifndef UI_NO_CLIP
 #define UI_NO_CLIP           0xFFFFFFFFu
 #endif
@@ -142,6 +143,9 @@ uint32_t       ui_text_shape_band(
 );
 bool           ui_text_take_dirty(UiText *t, uint32_t *y0, uint32_t *y1);
 const uint8_t *ui_text_atlas(const UiText *t);
+// The icons with colors of their own: RGBA8, premultiplied after it was encoded as sRGB. NULL until there is one.
+const uint8_t *ui_text_icon_atlas(const UiText *t);
+bool           ui_text_take_dirty_icons(UiText *t, uint32_t *y0, uint32_t *y1);
 // Forces the entire atlas dirty (e.g., after D3D12 device-removed recovery rebuilds the GPU atlas).
 void           ui_text_mark_all_dirty(UiText *t);
 // Restores a dirty row span [y0, y1) when an atlas upload command list aborts before submission.
