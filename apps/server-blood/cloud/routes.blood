@@ -11,7 +11,7 @@ pub fn cloud_reply(app: server.app.App, request: server.http.Request, mut connec
     if request.is("GET", "/v1/roles") { return .Some(server.http.ok(roles_view(app))) }
     if request.is("GET", "/v1/cloud") { return .Some(server.http.ok(standing_view(app))) }
     if !request.path.starts_with("/v1/cloud/") { return .None }
-    if request.is("GET", "/v1/cloud/local-network") { return .Some(server.http.ok(server.values.object().with_text("permission", server.lan.permission()))) }
+    if request.is("GET", "/v1/cloud/local-network") { return .Some(server.http.ok(server.values.object().with_text("permission", local_network.permission()))) }
     if !app.settings.joins_cloud { fail server.http.refused(501, "This server cannot manage its cloud connection") }
     if request.is("POST", "/v1/cloud/connect") { return .Some(connect_reply(app, mut connection)?) }
     if request.is("POST", "/v1/cloud/disconnect") { return .Some(disconnect_reply(app)) }
@@ -80,7 +80,7 @@ priv fn direct_paths_reply(app: server.app.App, mut connection: server.http.Conn
 priv fn direct_view(app: server.app.App) -> server.values.Value needs { server.app.AppHost } {
     let device = app.cloud.device()
     let has_hosts = device is .Some(_) && app.settings.allows_direct_paths && app.settings.host != "127.0.0.1" && app.settings.host != "localhost"
-    let hosts = if has_hosts { server.lan.addresses() } else { [] }
+    let hosts = if has_hosts { local_network.addresses() } else { [] }
     server.values.object()
         .with("deviceId", if device is .Some(id) { server.values.text(id) } else { server.values.null() })
         .with_number("port", app.cloud.port().to_u64())

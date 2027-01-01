@@ -33,7 +33,9 @@ priv fn preference(json: Option<str>) -> client.machines.Lan {
         .Some(_) | .None => .NotSetUp
     }
 }
-fn lan(folder: str) -> client.machines.Lan needs { sqlite.Native, std.sys.Fs, api.Transport, client.calls.Addresses } {
+fn lan(folder: str) -> client.machines.Lan needs {
+    sqlite.Native, std.sys.Fs, api.Transport, client.calls.Addresses, local_network.Lan
+} {
     if folder.is_empty() { return .NotSetUp }
     let file = client.storage.Database.open_existing(folder) ?? return .NotSetUp
     let .Some(db) = move file else { return .NotSetUp }
@@ -41,10 +43,18 @@ fn lan(folder: str) -> client.machines.Lan needs { sqlite.Native, std.sys.Fs, ap
     let choice = preference(db.value(.Preferences, ACCESS) ?? return .NotSetUp)
     if !(choice is .On) { return choice }
     let reply = local(api.Request.new(.Get, "/v1/cloud/local-network"))
-    if reply.read<Permission>() is .Ok(answer) && answer.permission == "denied" {
-        return .Blocked { app: false, server: true }
-    }
-    .On
+    let server = reply.read<Permission>() is .Ok(answer) && answer.permission == "denied"
+    permissions(local_network.permission() == "denied", server)
+}
+priv fn permissions(app: bool, server: bool) -> client.machines.Lan {
+    if app || server { .Blocked { app, server } } else { .On }
+}
+
+test "each process can be denied local access independently" {
+    assert permissions(false, false) is .On
+    assert permissions(true, false) is .Blocked { app: true, server: false }
+    assert permissions(false, true) is .Blocked { app: false, server: true }
+    assert permissions(true, true) is .Blocked { app: true, server: true }
 }
 fn changes(on: bool) -> Vec<client.storage.Change> {
     let writes: Vec<client.storage.Change> = [.Put {

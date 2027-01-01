@@ -22,7 +22,7 @@ pub fn main() -> u8 {
         server.secrets.Sealing,
         server.crypto.Locks, server.crypto.Backend,
         server.http.Dialler,
-        server.tunnel.Tunnels, server.lan.Lan, server.mascots.Artwork,
+        server.tunnel.Tunnels, local_network.Lan, server.mascots.Artwork,
         server.https.Https,
         server.gauges.Machine,
         server.previews.Drawing,

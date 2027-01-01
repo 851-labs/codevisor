@@ -1,0 +1,11 @@
+/// Adapter: local interface addresses and the permission of the process that asks.
+Package {
+    name: "local_network"
+    caps: []
+    ffi: Ffi {
+        symbols: ["codevisor_lan_*"]
+        macos: Link { c_sources: ["native/lan.c"] }
+        linux: Link { c_sources: ["native/lan.c"] }
+        windows: Link { c_sources: ["windows/lan.c"], libs: ["iphlpapi", "ws2_32"] }
+    }
+}

@@ -33,8 +33,7 @@ const OWN_SOURCES = [
   "sandbox_engine.c",
   "engine_host_unix.c",
   process.platform === "darwin" ? "confinement_macos.c" : "confinement_linux.c",
-  "seal.c",
-  "lan.c"
+  "seal.c"
 ]
 const OWN_HEADERS = ["confinement.h", "engine_host.h", "launching.h"]
 

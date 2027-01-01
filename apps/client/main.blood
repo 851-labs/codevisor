@@ -90,7 +90,7 @@ pub fn main() -> u8 {
                 provide {
                     std.tasks.PoolTasks, window_wake.Native, window_wake.WindowWake, api.live.HttpTransport
                     cloud.live.Account(account_line), cloud.live.Machines(account_line)
-                    network.Native, SystemPath
+                    network.Native, SystemPath, local_network.Lan
                     web_host.Live(workers.web)
                     connection.KnownAddresses, connection.LiveMachines(workers.machines)
                     sidebar_server.Live(workers.filing)

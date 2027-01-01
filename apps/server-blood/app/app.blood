@@ -16,7 +16,7 @@ pub bundle AppHost = {
     server.secrets.Sealing,
     server.crypto.Locks, relay_channel.Locks,
     server.http.Dialler,
-    server.tunnel.Tunnels, server.lan.Lan, server.mascots.Artwork,
+    server.tunnel.Tunnels, local_network.Lan, server.mascots.Artwork,
 }
 
 pub linear struct App {
