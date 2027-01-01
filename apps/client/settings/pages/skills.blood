@@ -8,6 +8,7 @@ pub struct Skills {
 pub fn Skills.new() -> Skills { Skills {} }
 enum Transfer {
     Needed, Ready, Queued(client.workspaces.SkillRequest)
+    Refreshing(core.RequestId), Superseded(core.RequestId)
     Waiting(core.RequestId, client.workspaces.SkillRequest)
     Invalid(str), Failed(client.workspaces.SkillRequest, str)
 }
@@ -58,7 +59,8 @@ fn skill_action(move action: SkillAction, given: client.settings.rows.Given, mut
 }
 pub fn Skills.observe(mut s: Skills, update: client.workspaces.MachineUpdate) {
     if update is .Missed { .. } || (update is .Event { event, .. } && event.kind is .SyncChanged) {
-        if s.load is .Ready | .Failed(.List, _) { s.load = .Needed }
+        if s.load is .Refreshing(id) { s.load = .Superseded(id) }
+        else if s.load is .Ready | .Failed(.List, _) { s.load = .Needed }
     }
 }
 pub fn Skills.news(s: Skills, open: bool, machines: Vec<client.workspaces.Machine>) -> Vec<SkillUpdate> needs {
@@ -69,7 +71,7 @@ pub fn Skills.news(s: Skills, open: bool, machines: Vec<client.workspaces.Machin
     let request: client.workspaces.SkillRequest = match s.load {
         .Needed => if open && s.editor is .Closed { .List } else { return out }
         .Queued(q) => q.clone()
-        .Waiting(_, _) | .Ready | .Invalid(_) | .Failed(_, _) => return out
+        .Refreshing(_) | .Superseded(_) | .Waiting(_, _) | .Ready | .Invalid(_) | .Failed(_, _) => return out
     }
     out.push(.Started(client.workspaces.Skills.ask(machines[0].id, request), move request))
     out
@@ -77,13 +79,20 @@ pub fn Skills.news(s: Skills, open: bool, machines: Vec<client.workspaces.Machin
 pub fn Skills.learn(mut s: Skills, move update: SkillUpdate) {
     let event = match move update {
         .Started(id, request) => {
-            s.load = .Waiting(id, request)
+            if request is .List { s.load = .Refreshing(id) } else { s.load = .Waiting(id, request) }
             return
         }
         .Answer(e) => move e
     }
-    let .Waiting(id, request) = s.load else { return }
-    if event.id != id { return }
+    let request: client.workspaces.SkillRequest = match s.load {
+        .Superseded(id) => {
+            if id == event.id { s.load = .Needed }
+            return
+        }
+        .Refreshing(id) => if id == event.id { .List } else { return }
+        .Waiting(id, q) => if id == event.id { q.clone() } else { return }
+        .Ready | .Needed | .Queued(_) | .Invalid(_) | .Failed(_, _) => return
+    }
     match move event.answer {
         .List(.Ok(list)) => {
             s.items = move list.skills
@@ -105,8 +114,9 @@ pub fn Skills.learn(mut s: Skills, move update: SkillUpdate) {
 }
 pub fn Skills.on(mut s: Skills, move a: SkillAction) {
     if s.load is .Waiting(_, _) | .Queued(_) { return }
+    if s.load is .Refreshing(_) | .Superseded(_) { s.load = .Needed }
     if a is .Retry && s.load is .Failed(q, _) {
-        s.load = .Queued(q.clone())
+        if q is .List { s.load = .Needed } else { s.load = .Queued(q.clone()) }
         return
     }
     if s.load is .Failed(_, _) | .Invalid(_) { s.load = .Ready }
@@ -194,7 +204,9 @@ fn skills(k: Known) -> client.settings.rows.Page<Msg> {
     let page = skill_page(s)
     let add = skill_button("Add Skill", .AddMenu)
     add.opens_menu = true
-    add.is_enabled = s.editor is .Closed && s.load is .Ready | .Failed(_, _) | .Invalid(_)
+    let available = s.load is .Ready | .Failed(_, _) | .Invalid(_) || !s.items.is_empty() &&
+        s.load is .Needed | .Refreshing(_) | .Superseded(_)
+    add.is_enabled = s.editor is .Closed && available
     page.add = .Some(move add)
     if !(machine.reach is .Online(_)) {
         page.notices.push(client.settings.rows.Notice { id: "offline", kind: .Warning, title: "${machine.name} is offline" })
@@ -207,7 +219,9 @@ fn skills(k: Known) -> client.settings.rows.Page<Msg> {
             id: "skill-error", kind: .Error, title: "Couldn’t finish", text: reason.clone()
             button: if s.editor is .Closed { .Some(skill_button("Try Again", .Retry)) } else { .None }
         })
-        .Needed => if s.items.is_empty() && s.editor is .Closed { page.body = .Loading("Loading skills…") }
+        .Needed | .Refreshing(_) | .Superseded(_) => {
+            if s.items.is_empty() && s.editor is .Closed { page.body = .Loading("Loading skills…") }
+        }
         .Queued(q) | .Waiting(_, q) => {
             let title = match q {
                 .List => "Loading skills…", .Read(_) => "Opening skill…", .Discover(_) => "Finding skills…"

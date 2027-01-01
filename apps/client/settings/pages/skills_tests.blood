@@ -109,3 +109,40 @@ test "a skill description grows in its row and the whole file uses a document ed
     let .Sections(fields) = edit.body else { assert false; return }
     assert fields[1].rows[0].editor_layout is .Document(height) && height == 300.0
 }
+
+test "sync during a library read discards that answer and coalesces misses into one more read" {
+    let s = Skills.new()
+    let id = core.RequestId.new(71)
+    let next = core.RequestId.new(72)
+    let here = client.workspaces.MachineId { text: "here" }
+    let entry = api.Skill { name: "Notes", directory_name: "notes", path: "", description: .None }
+    s.items = [entry]
+    s.learn(.Started(id, .List))
+    s.observe(.Missed { machine: here.clone() })
+    s.observe(.Missed { machine: here })
+    s.learn(.Answer(client.workspaces.SkillEvent {
+        id: next, answer: .List(.Ok(api.SkillsList { dir: "", skills: [] }))
+    }))
+    assert s.load is .Superseded(original) && original == id
+    s.learn(.Answer(client.workspaces.SkillEvent { id, answer: .List(.Ok(api.SkillsList { dir: "", skills: [] })) }))
+    assert s.load is .Needed && s.items.len() == 1
+    s.learn(.Started(next, .List))
+    s.learn(.Answer(client.workspaces.SkillEvent {
+        id: next, answer: .List(.Ok(api.SkillsList { dir: "", skills: [] }))
+    }))
+    assert s.load is .Ready && s.items.is_empty()
+}
+
+test "an editor opened while refreshing keeps typed work and asks for fresh rows after cancel" {
+    let s = Skills.new()
+    let id = core.RequestId.new(73)
+    s.learn(.Started(id, .List))
+    s.on(.New)
+    s.on(.Text(.Name, "Notes"))
+    s.learn(.Answer(client.workspaces.SkillEvent {
+        id, answer: .List(.Err(.Refused { status: 503, message: "Offline" }))
+    }))
+    assert s.dialog() is .Some(.New("Notes"))
+    s.on(.Cancel)
+    assert s.load is .Needed && s.editor is .Closed
+}
