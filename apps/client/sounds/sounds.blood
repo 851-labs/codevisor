@@ -1,0 +1,97 @@
+namespace client.sounds
+
+pub enum Job { Task(core.RequestId, client.device.Task), Refresh, Flush(u64) }
+pub shareable extern service Audio {
+    fn convert(source: [u8], destination: [u8]) -> u64 = "cv_sound_convert"
+    fn permission(action: u64) -> u64 = "cv_sound_permission"
+}
+
+priv fn stem(path: str) -> str {
+    let parts = std.text.split(path.replace("\\", "/"), "/")
+    let name = parts[parts.len() - 1].clone()
+    let parts_of_name = std.text.split(name, ".")
+    if parts_of_name.len() == 1 { return name }
+    let base = std.text.join([parts_of_name[i].clone() for i in 0..(parts_of_name.len() - 1)], ".")
+    if base.is_empty() || base.starts_with(".") { "Sound" } else { base }
+}
+priv fn catalog(folder: str, own: bool) -> Vec<client.device.Sound> needs { std.sys.Fs } {
+    let out: Vec<client.device.Sound> = []
+    // Neither the custom folder nor the Mac system sounds directory needs to exist.
+    let files = std.sys.Fs.list(folder) ?? return out
+    for e in move files {
+        if e.kind != .File || e.name.starts_with(".") { continue }
+        let name = std.text.lower(e.name)
+        if !(name.ends_with(".caf") || (!own && name.ends_with(".aiff"))) { continue }
+        out.push(client.device.Sound { path: "$folder/${e.name}", name: stem(e.name), is_own: own })
+    }
+    out.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)).then(a.path.cmp(b.path)) }
+    out
+}
+priv fn facts(folder: str, number: u64) -> client.device.Facts needs { Audio, std.sys.Fs } {
+    let sounds = catalog("/System/Library/Sounds", false)
+    if sounds.is_empty() {
+        sounds.push(client.device.Sound { path: "/System/Library/Sounds/Glass.aiff", name: "Glass" })
+    }
+    sounds.append_move(catalog(folder, true))
+    let access: client.device.Access = match Audio.permission(0) {
+        1 => .NotAsked, 2 => .Granted, 3 => .Denied, 4 => .NotNeeded, _ => .Unknown
+    }
+    client.device.Facts { number, sounds, access: [(.Notifications, access)] }
+}
+priv fn add(folder: str, path: str) -> client.device.Answer needs { Audio, std.sys.Fs } {
+    std.sys.Fs.make_dir_all(folder) catch { _ => return .Failed("Couldn’t open the sounds folder.") }
+    let base = stem(path)
+    for i in 1..1001 {
+        let file = if i == 1 { "$folder/$base.caf" } else { "$folder/$base $i.caf" }
+        match Audio.convert(std.bytes.of_str(path), std.bytes.of_str(file)) {
+            1 => return .Done
+            2 => return .Failed("Choose a sound that lasts five seconds or less.")
+            3 => return .Failed("The sound is empty.")
+            4 => return .Failed("Couldn’t save the sound.")
+            5 => continue
+            6 => return .Failed("Audio conversion isn’t available on this computer.")
+            _ => return .Failed("Couldn’t read this sound. Choose another audio file.")
+        }
+    }
+    .Failed("Choose a different file name.")
+}
+priv fn perform(folder: str, task: client.device.Task) -> client.device.Answer needs { Audio, std.sys.Fs } {
+    match task {
+        .AddSound(path) => add(folder, path)
+        .RemoveSound(path) => {
+            if !catalog(folder, true).any({ s => s.path == path }) { return .Failed("Sound not found.") }
+            std.sys.Fs.remove(path) catch { _ => return .Failed("Couldn’t remove the sound.") }
+            .Done
+        }
+        .Ask(.Notifications) => {
+            if Audio.permission(1) == 2 { .Done } else { .Failed("Allow notifications in System Settings.") }
+        }
+        .OpenSystemSettings(.Notifications) => {
+            if Audio.permission(2) == 2 { .Done } else { .Failed("Couldn’t open System Settings.") }
+        }
+        .Ask(_) | .OpenSystemSettings(_) | .Restart | .RestartInMenuBar(_) | .DeleteAppData | .OpenAtLogin(_)
+        | .PlaySound(_) | .SendTestNotification => .Failed("This action isn’t available here.")
+    }
+}
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.device.Update>>, profile: str)
+    needs { Audio, worker.Wake, std.sys.Fs } {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    let folder = "$profile/sounds"
+    let number = 1u64
+    line.post(.Facts(facts(folder, number)))
+    while line.next() is .Some(job) {
+        match job {
+            .Flush(id) => { line.mark_flushed(id); continue }
+            .Refresh => {}
+            .Task(id, task) => line.post(.Answer(id, perform(folder, task)))
+        }
+        number += 1
+        line.post(.Facts(facts(folder, number)))
+    }
+}
+test "sound names keep inner dots without retaining a source directory" {
+    assert stem("folder/Bell.wav") == "Bell"
+    assert stem("folder/sub/Soft.tick.aiff") == "Soft.tick"
+    assert stem(".caf") == "Sound"
+}

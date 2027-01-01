@@ -1,0 +1,19 @@
+/// Adapter: the sounds kept on this computer and notification permission.
+Package {
+    name: "client.sounds"
+    caps: [.Clock, .Fs]
+    deps: [
+        Dep { name: "core" }, Dep { name: "worker", caps: [.Clock] }
+        Dep { name: "client.notifications" }, Dep { name: "client.device" }
+    ]
+    ffi: Ffi {
+        symbols: ["cv_sound_*"]
+        linux: Link { c_sources: ["linux/convert.c"], c_flags: ["-std=c23"], libs: ["dl"] }
+        macos: Link {
+            c_sources: ["mac/convert.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AVFoundation", "Foundation", "UserNotifications", "AppKit"]
+        }
+        windows: Link { c_sources: ["windows/convert.c"], c_flags: ["-std=c23"] }
+    }
+}

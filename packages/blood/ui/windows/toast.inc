@@ -116,11 +116,15 @@ static HRESULT make_toast(ToastItem *item) {
     WindowsDeleteString(app); WindowsDeleteString(data);
     return hr;
 }
+#include "caf.inc"
 static void toast_sound(const WCHAR *path) {
     if (!path || !*path) return;
     if (!wcscmp(path, L"/System/Library/Sounds/Glass.aiff"))
         PlaySoundW(L"SystemNotification", NULL, SND_ASYNC | SND_ALIAS);
-    else PlaySoundW(path, NULL, SND_ASYNC | SND_FILENAME);
+    else if (wcslen(path) > 4 && !_wcsicmp(path + wcslen(path) - 4, L".caf")) {
+        FILE *f = _wfopen(path, L"rb");
+        if (f) { caf_play(f); fclose(f); }
+    } else PlaySoundW(path, NULL, SND_ASYNC | SND_FILENAME | SND_NODEFAULT);
 }
 static void toast_dispose(ToastItem *item) {
     if (item->toast) {
@@ -140,8 +144,8 @@ static DWORD WINAPI toast_worker(void *arg) {
         if (InterlockedCompareExchange(&item->state, SUCCEEDED(hr) ? TOAST_ACCEPTED : TOAST_REFUSED,
                                        TOAST_STARTING) == TOAST_REMOVED) toast_dispose(item);
         else {
-            if (SUCCEEDED(hr)) toast_sound(item->sound);
             blood_windows_wake();
+            if (SUCCEEDED(hr)) toast_sound(item->sound);
         }
     }
     if (SUCCEEDED(init)) RoUninitialize();

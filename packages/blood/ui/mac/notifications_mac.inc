@@ -67,12 +67,28 @@ static UNNotificationSound *notice_sound(NSString *path) {
     }
     return [UNNotificationSound soundNamed:name];
 }
+static void notice_play(NSString *path) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSSound *sound = [[NSSound alloc] initWithContentsOfFile:path byReference:NO];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            static NSSound *playing;
+            [playing stop];
+            playing = sound;
+            if (![playing play]) NSBeep();
+        });
+    });
+}
 static void schedule_notice(CvNotice *entry, UNMutableNotificationContent *content, NSString *path) {
     UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
     [center getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
         if (settings.authorizationStatus == UNAuthorizationStatusDenied ||
             settings.authorizationStatus == UNAuthorizationStatusNotDetermined) {
-            dispatch_async(dispatch_get_main_queue(), ^{ entry.phase = Refused; post_wakeup_event_now(); });
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!notices[entry.identifier]) return;
+                if (path.length) notice_play(path);
+                entry.phase = Refused;
+                post_wakeup_event_now();
+            });
             return;
         }
         content.sound = notice_sound(path);
@@ -95,15 +111,7 @@ static uint64_t notice_request(uint64_t host, uint64_t kind, uint64_t ticket, co
         if (!len || !bytes) return 0;
         NSString *path = [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding];
         if (!path.length) return 0;
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            NSSound *sound = [[NSSound alloc] initWithContentsOfFile:path byReference:NO];
-            dispatch_async(dispatch_get_main_queue(), ^{
-                static NSSound *playing;
-                [playing stop];
-                playing = sound;
-                if (![playing play]) NSBeep();
-            });
-        });
+        notice_play(path);
         return 1;
     }
     if (kind == NOTICE_SHOW) {

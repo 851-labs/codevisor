@@ -80,7 +80,7 @@ pub fn main() -> u8 {
                     links.live.Live(workers.browser)
                     saving.Image, saving.Live(workers.saves)
                     profile.Database, profile.Local(workers.local), profile.Store(workers.local)
-                    NoMedia, NoComputer, notifications.live.Live
+                    NoMedia, notifications.live.Live, sounds.Audio, sounds.Host(workers.audio)
                     samples.Sandboxes, NoSampleWorld
                 } {
                     let controls_workspace = a.window.controls_workspace()

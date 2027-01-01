@@ -13,6 +13,7 @@ priv const SENT: u64 = 15
 struct Ticket { id: u64, purpose: Purpose }
 pub struct Desk {
     priv host: u64 = 0
+    priv trial: Option<(u64, client.notifications.Trial)> = .None
     priv last: u64 = 0
     priv tickets: Vec<Ticket> = []
     priv events: Vec<client.notifications.Event> = []
@@ -20,6 +21,24 @@ pub struct Desk {
 pub fn Desk.new() -> Desk { Desk {} }
 pub layer Live: client.notifications.Desktop needs { ui.WindowHost } {
     let desk: std.sync.Mutex<Desk> = std.sync.Mutex.new(Desk.new())
+    fn preview(path: str) -> bool {
+        desk.with { mut d => ui.WindowHost.ask(d.host, PLAY, 0, std.bytes.of_str(path).view_of()) != 0 }
+    }
+    fn test_banner(id: u64) -> client.notifications.Trial {
+        desk.with { mut d =>
+            if d.trial is .Some(previous) && previous.0 == id { return previous.1.clone() }
+            let host = d.host
+            d.trial = .Some((id, .Pending))
+            d.send(host, .Test(client.notifications.Content {
+                title: "Codevisor", body: "This is a test notification."
+            }))
+            if !d.tickets.any({ t => t.purpose == .Test }) {
+                d.trial = .Some((id, .Failed("Notifications aren’t available.")))
+            }
+            if d.trial is .Some(current) { return current.1.clone() }
+            .Pending
+        }
+    }
     fn attach(host: u64) { desk.with { mut d => d.host = host } }
     fn send(request: client.notifications.Request) {
         desk.with { mut d => let host = d.host; d.send(host, request) }
@@ -86,11 +105,19 @@ priv fn Desk.receive(mut d: Desk, host: u64) -> Vec<client.notifications.Event> 
                 let id = ui.WindowHost.ask(host, kind, 0, [])
                 if id == 0 { break }
                 if kind == SENT {
-                    if d.tickets.any({ t => t.id == id && t.purpose == .Test }) { d.events.push(.TestSent) }
+                    if d.tickets.any({ t => t.id == id && t.purpose == .Test }) {
+                        d.events.push(.TestSent)
+                        if d.trial is .Some(attempt) { d.trial = .Some((attempt.0, .Sent)) }
+                    }
                     continue
                 }
                 let purpose = d.forget(id) ?? continue
-                if kind == FAILED { d.failure() }
+                if kind == FAILED {
+                    if purpose == .Test && d.trial is .Some(attempt) {
+                        d.trial = .Some((attempt.0, .Failed("Check notification permission in system settings.")))
+                    }
+                    d.failure()
+                }
                 if kind == OPENED && move purpose is .Chat(target) { d.events.push(.Open(move target)) }
             }
         }

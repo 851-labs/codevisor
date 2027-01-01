@@ -20,8 +20,10 @@ struct Workers {
     priv search_end: std.sync.Channel<worker.WorkerEnd<find.live.Job, find.Answer>>
     browser: worker.ClientEnd<links.live.Job, links.Answer>
     priv browser_end: std.sync.Channel<worker.WorkerEnd<links.live.Job, links.Answer>>
+    audio: worker.ClientEnd<sounds.Job, device.Update>
     local: worker.ClientEnd<profile.Job, launch.Change>
     saves: worker.ClientEnd<saving.Job, media.Saved>
+    priv audio_end: std.sync.Channel<worker.WorkerEnd<sounds.Job, device.Update>>
     priv local_end: std.sync.Channel<worker.WorkerEnd<profile.Job, launch.Change>>
     priv saves_end: std.sync.Channel<worker.WorkerEnd<saving.Job, media.Saved>>
     previews: worker.ClientEnd<computer.Request, computer.Event>
@@ -82,6 +84,7 @@ priv const QUIT_TIMEOUT_MS: u64 = 2000
 fn Workers.open() -> Workers {
     let (search, search_end) = worker.open<find.live.Job, find.Answer>()
     let (browser, browser_end) = worker.open<links.live.Job, links.Answer>()
+    let (audio, audio_end) = worker.open<sounds.Job, device.Update>()
     let (local, local_end) = worker.open<profile.Job, launch.Change>()
     let (saves, saves_end) = worker.open<saving.Job, media.Saved>()
     let (machines, machines_end) = connection.open()
@@ -112,6 +115,7 @@ fn Workers.open() -> Workers {
     Workers {
         search: move search, search_end: move search_end
         browser: move browser, browser_end: move browser_end
+        audio: move audio, audio_end: move audio_end
         local: move local, local_end: move local_end
         saves: move saves, saves_end: move saves_end
         previews: move previews, preview_end: move preview_end
@@ -147,7 +151,8 @@ fn Workers.open() -> Workers {
 @inline
 fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, body: () -> ()) needs {
     screen_media.channel.Native, screen_media.decode.Native
-    profile.Database, saving.Image, api.Transport, calls.Addresses, connection.AddressBook, worker.Wake, std.tasks.Tasks
+    sounds.Audio, profile.Database, saving.Image, api.Transport, calls.Addresses, connection.AddressBook
+    worker.Wake, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
 } {
     let servers = folders.servers()
@@ -156,8 +161,10 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
         defer std.tasks.Task.cancel(move searching)
         let browsing = fork { links.live.run(k.browser_end) }
         defer std.tasks.Task.cancel(move browsing)
+        let listening = fork { sounds.run(k.audio_end, folders.profile) }
         let opening = fork { profile.run(k.local_end, folders.profile) }
         let exporting = fork { saving.run(k.saves_end) }
+        defer std.tasks.Task.cancel(move listening)
         defer std.tasks.Task.cancel(move opening)
         defer std.tasks.Task.cancel(move exporting)
         let connecting = fork { connection.run_worker(k.machines_end, servers, folders.cache) }
@@ -219,6 +226,7 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
         body()
         let deadline = worker.now_ms() + QUIT_TIMEOUT_MS
         let _ = k.chats.flush(deadline, { id => .Flush(id) })
+        let _ = k.audio.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.local.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.saves.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.terminals.flush(deadline, { id => .Flush(id) })
@@ -244,6 +252,7 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
 fn Workers.close(move k: Workers) {
     let Workers { search, search_end, browser, browser_end, saves, saves_end, local, local_end, terminals, terminal_end,
         previews, preview_end, control_line, control_end,
+        audio, audio_end,
         mac, mac_end,
         desktops, desktop_end,
         machines, chats, chats_end
@@ -278,6 +287,7 @@ fn Workers.close(move k: Workers) {
     calls.Line.close(std.sync.Mutex.into_inner(move documents), move docs_end)
     search.close(move search_end)
     browser.close(move browser_end)
+    audio.close(move audio_end)
     local.close(move local_end)
     saves.close(move saves_end)
     previews.close(move preview_end)
