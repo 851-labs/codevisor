@@ -30,3 +30,9 @@ window.Msg.preview(move items, at, from)
 A part such as the feed returns the three arguments in its `Out`. Its parent maps that outcome to the window message. This keeps the part independent of the window. Pass the whole group, including mixed media. The viewer requests only the selected original. It cancels an unfinished request on changing items and restores focus on close. A new selection gets its own zoom, undo history and marks.
 
 Left and Right move through a group. A horizontal swipe moves one item when the picture fits. Pinch, drag, double-click or use the zoom bar to inspect it. Choose Mark Up for freehand strokes, arrows, rectangles and ovals. Undo and redo apply only to the current drawing. Copy Original always takes the unchanged picture. Escape or the Close command returns to the tile.
+
+## Save a copy
+
+Save Original As copies the selected full file on a worker. In Mark Up the same shortcut saves a PNG at the source resolution. The viewer captures the selected path and finished strokes when opening the file panel. Changing selection cannot redirect a pending save. Choose a new name. Existing files, including the original and cache entry, are never replaced.
+
+The window provides `client.media.Exports`. The live layer calls the platform renderer on the export worker. The sample layer answers without touching disk. A source with no viewer can still offer Save Original As once a local file is ready.

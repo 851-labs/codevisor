@@ -29,6 +29,9 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             v.key_first(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
             v.key_first(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Redo)
         }
+        if g.stage is .Image(_, _, _) | .Unsupported(_) {
+            v.key_first(.Char { ch: 's' }, ui.Mods { cmd: true }, .SaveAs)
+        }
         v.describe_name(item.name)
         v.key_first(.Escape, ui.Mods {}, .Close)
         v.key_first(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Close)
@@ -43,6 +46,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         kit.place(mut v, "panel", ui.Rect.new(margin, margin, w, h)) { mut v =>
             v.col("preview", ui.Box { w: .Fill, h: .Fill, style: sheet }) { mut v =>
                 g.bar(w, p, mut v)
+                s.status(p, mut v)
                 let room = ui.Size { w, h: h - BAR }
                 v.stack("stage", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
                     g.content(room, p, mut v)
@@ -81,6 +85,9 @@ priv fn Gallery.bar(g: Gallery, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
             v.key_first(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy)
             v.key_first(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .Mark)
         }
+        if g.stage is .Image(_, _, _) | .Unsupported(_) {
+            g.button("save", "Save Original As…", .Download, "⌘S", .SaveAs, p, mut v)
+        }
         if g.at > 0 { g.button("previous", "Previous", .PreviousItem, "←", .Previous, p, mut v) }
         if g.at + 1 < g.items.len() { g.button("next", "Next", .NextItem, "→", .Next, p, mut v) }
     }
@@ -99,7 +106,7 @@ priv fn Gallery.content(g: Gallery, room: ui.Size, p: kit.Palette, mut v: ui.Vie
             .Waiting(_) => "Waiting for a copy from another machine"
             .Request | .Loading(_, _) => "Loading preview"
             .Failed(reason) => reason.clone()
-            .Unsupported => "No preview available"
+            .Unsupported(_) => "No preview available"
             .Image(_, _, _) => return
         }
         v.text("label", label, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
@@ -135,4 +142,5 @@ priv fn Gallery.tools(
         g.button("redo", "Redo", .RedoMark, "⌘⇧Z", .Redo, p, mut v)
     }
     kit.button(mut v, "cancel", "Cancel", small, p, .Cancel)
+    g.button("save", "Save Marked Copy…", .Download, "⌘S", .SaveAs, p, mut v)
 }
