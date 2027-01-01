@@ -105,7 +105,7 @@ test "waits for another program to let go of the network database" {
         let machine = new_machine("fuse.mfs", LOTS)?
         defer server.files.remove_tree_quietly(machine.folder)
         write(machine.path, "logged")?
-        let reader = server.sqlite.open_connection(machine.path, server.sqlite.OpenOptions {})?
+        let reader = server.sqlite.open_connection(machine.path, .Configured)?
         defer server.sqlite.close_connection(move reader)
         server.sqlite.run_script(mut reader, "insert into notes values ('kept open')")?
         assert machine.open() == Home { database: machine.path.clone() }

@@ -1,9 +1,19 @@
 namespace server.sqlite
 
-pub struct OpenOptions {
-    pub read_only: bool = false
-    pub busy_ms: i32 = 5000
-    pub keeps_settings: bool = false
+@derive(Copy, Eq) pub enum OpenOptions { Configured, KeepSettings, ReadOnly, Lease }
+
+fn OpenOptions.busy_ms(mode: OpenOptions) -> i32 {
+    match mode {
+        .Configured | .KeepSettings | .ReadOnly => 5000,
+        .Lease => 0,
+    }
+}
+
+test "only the ownership lease refuses to wait for a busy database" {
+    assert OpenOptions.Lease.busy_ms() == 0
+    assert OpenOptions.ReadOnly.busy_ms() == 5000
+    assert OpenOptions.KeepSettings.busy_ms() == 5000
+    assert OpenOptions.Configured.busy_ms() == 5000
 }
 
 pub service Sqlite {

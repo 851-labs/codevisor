@@ -30,14 +30,14 @@ pub fn passed<T>(move outcome: Result<T, Failure>) -> T fails { Failure } {
 pub fn missing(resource: str, id: str) -> Failure { Failure { message: "$resource not found: $id", missing: resource.clone() } }
 
 pub fn Database.open(path: str, server_id: str, places: Places) -> Database needs { server.sqlite.Engine } fails { Failure } {
-    let db = opened_with(path, server.sqlite.OpenOptions { keeps_settings: true }, server_id, places)?
+    let db = opened_with(path, .KeepSettings, server_id, places)?
     errdefer Database.close(move db)
     db.configure()?
     move db
 }
 
 pub fn Database.open_to_read(path: str) -> Database needs { server.sqlite.Engine } fails { Failure } {
-    opened_with(path, server.sqlite.OpenOptions { read_only: true }, "", Places { root: "" })?
+    opened_with(path, .ReadOnly, "", Places { root: "" })?
 }
 
 priv fn opened_with(path: str, options: server.sqlite.OpenOptions, server_id: str, places: Places) -> Database needs { server.sqlite.Engine } fails { Failure } {

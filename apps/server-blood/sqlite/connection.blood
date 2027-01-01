@@ -16,12 +16,12 @@ pub struct Connection {
 
 pub fn open_connection(path: str, options: OpenOptions) -> Connection needs { Engine } fails { sql.Error } {
     let status: i32 = OK
-    let read_only: i32 = if options.read_only { 1 } else { 0 }
-    let db = Engine.open(std.bytes.of_str(path), read_only, options.busy_ms, mut status)
+    let read_only: i32 = if options == .ReadOnly { 1 } else { 0 }
+    let db = Engine.open(std.bytes.of_str(path), read_only, options.busy_ms(), mut status)
     if db == 0 { fail error_for(status) }
     let connection = Connection { db, statements: Map.new<str, u64>() }
     errdefer close_connection(move connection)
-    if !options.read_only && !options.keeps_settings { configure(mut connection)? }
+    if options == .Configured { configure(mut connection)? }
     connection
 }
 
