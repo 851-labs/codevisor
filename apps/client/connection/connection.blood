@@ -48,7 +48,7 @@ fn Place.address(p: Place) -> Result<api.Address, api.Failure> needs { std.sys.F
 
 pub enum Job {
     Flush(u64), Layout(client.workspaces.BotLayout), Bots(Vec<client.workspaces.BotDirectory>)
-    LookAt(Vec<client.workspaces.ChatPlace>)
+    RetryOffline, LookAt(Vec<client.workspaces.ChatPlace>)
 }
 pub fn open() -> (
     worker.ClientEnd<Job, client.workspaces.MachineUpdate>
@@ -64,6 +64,7 @@ pub layer LiveMachines(
         if records is .Some(all) { client_end.send_latest(.Bots(all.clone()), { old => old is .Bots(_) }) }
         client_end.send_latest(.Layout(layout.clone()), { old => old is .Layout(_) })
     }
+    fn retry_offline() { client_end.send_latest(.RetryOffline, { old => old is .RetryOffline }) }
     fn take_updates() -> Vec<client.workspaces.MachineUpdate> { client_end.take_events() }
     fn look_at(chats: Vec<client.workspaces.ChatPlace>) {
         let is_news = looked_at.with { mut before =>

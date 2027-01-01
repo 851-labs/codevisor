@@ -44,11 +44,12 @@ pub fn run_worker(
     let (jobs, state) = worker.WorkerEnd.split(worker_end.recv() ?? return, move hub)
     // One signal is enough for whoever saves all after it.
     let changed = std.sync.Channel.new<()>(1)
+    let retries = [std.sync.Channel.new<()>(1) for _ in servers]
     let reads = [std.sync.Channel.new<()>(1) for _ in servers]
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         for i in 0..servers.len() {
-            tasks.push(fork { stay_connected(i, servers[i], servers[0].place, state, changed, reads[i]) })
+            tasks.push(fork { stay_connected(i, servers[i], servers[0].place, state, changed, reads[i], retries[i]) })
             tasks.push(fork { send_marks(i, servers[i], state, reads[i]) })
         }
         tasks.push(fork { save_changes(state, changed, folder) })
@@ -59,6 +60,13 @@ pub fn run_worker(
                 .Layout(layout) => {
                     lists.layout = move layout
                     save_bots(folder, lists)
+                }
+                .RetryOffline => worker.shared_lock(state).with { mut l =>
+                    for i in 0..servers.len() {
+                        if l.state.machines[i].machine.reach is .Offline { .. } {
+                            let _ = retries[i].try_send(())
+                        }
+                    }
                 }
                 .LookAt(chats) => {
                     worker.shared_lock(state).with { mut l => l.state.watch(chats) }
@@ -74,6 +82,7 @@ pub fn run_worker(
         for one in move tasks { std.tasks.Task.cancel(move one) }
     }
     std.sync.Channel.release(move changed)
+    for one in move retries { std.sync.Channel.release(move one) }
     for one in move reads { std.sync.Channel.release(move one) }
     worker.release_state(move state)
     worker.JobReceiver.release(move jobs)
@@ -83,13 +92,14 @@ pub fn run_worker(
 priv fn stay_connected(
     i: u64, server: Server, home: Place
     state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
-    changed: std.sync.Channel<()>, read: std.sync.Channel<()>
+    changed: std.sync.Channel<()>, read: std.sync.Channel<()>, again: std.sync.Channel<()>
 ) needs {
     api.Transport, AddressBook, worker.Wake, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
     let retry = api.live.Retry.new()
     loop {
+        if (try std.tasks.sleep(std.time.millis(0))) is .Err(_) { return }
         retry.begin()
         match move follow(i, server, home, state, changed, read) {
             .Missed => worker.shared_lock(state).with { mut l =>
@@ -103,7 +113,8 @@ priv fn stay_connected(
                 }
             }
         }
-        if !retry.wait() { return }
+        let delay = retry.next_delay_ms()
+        if again.recv_timeout(delay * 1_000_000) is .Err(.Closed) { return }
     }
 }
 /// Asks for what isn't known, and then takes in each event, until the connection ends. Gives why it did.

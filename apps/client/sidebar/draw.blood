@@ -66,7 +66,13 @@ pub fn State.draw_footer(s: State, w: f32, y: f32, page: kit.Palette, mut v: ui.
     s.footer.draw(w, y, page.on_pane(), mut v)
 }
 
-enum Footer { Hidden, Syncing, Offline, Available(u64), Updating }
+enum Footer { Hidden, Syncing, Offline, RetryRequested, Available(u64), Updating }
+
+pub fn State.take_retry(mut s: State) -> bool {
+    if !(s.footer is .RetryRequested) { return false }
+    s.footer = .Offline
+    true
+}
 
 fn footer(known: client.workspaces.Snapshot) -> Footer {
     match known.updates {
@@ -75,29 +81,52 @@ fn footer(known: client.workspaces.Snapshot) -> Footer {
         .None => {}
     }
     if known.machines.any({ m => m.reach is .Connecting | .CatchingUp }) { return .Syncing }
-    if !known.machines.is_empty() && !known.machines.any({ m => m.reach is .Online(_) }) { return .Offline }
+    if known.machines.any({ m => m.reach is .Offline { .. } }) { return .Offline }
     .Hidden
 }
 fn Footer.draw(f: Footer, w: f32, y: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let (icon, label) = match f {
         .Hidden => return
-        .Syncing => (client.icons.Icon.Running, "Syncing…")
-        .Offline => (client.icons.Icon.Disconnected, "Offline")
+        .Syncing | .RetryRequested => (client.icons.Icon.Running, "Syncing…")
+        .Offline => (client.icons.Icon.Disconnected, "Offline · Try Again")
         .Available(n) => (client.icons.Icon.Updates, if n == 1 { "1 update available" } else { "$n updates available" })
         .Updating => (client.icons.Icon.Running, "Updating…")
     }
     kit.place(mut v, "bottom", ui.Rect.new(0.0, y, w, 32.0)) { mut v =>
         v.col("footer", ui.Box { h: .Fill }) { mut v =>
             kit.divider(mut v, "line", p)
-            let active = f is .Available(_) | .Updating
+            let active = f is .Available(_) | .Updating | .Offline
             let colors = p.ghost_colors(active)
             colors.disabled_label = p.secondary
             kit.ghost_button(mut v, "notice", w, 31.0, colors) { mut v, style =>
                 let content = kit.GhostLabel { icon_width: 16.0, metrics: p.metrics }
                 content.draw(mut v, icon.symbol(), label, w, 31.0, style)
             }
-            if active { kit.ghost_button_action(mut v, label, true, .Updates) }
+            if f is .Offline { kit.ghost_button_action(mut v, label, true, .RetryOffline) }
+            else if active { kit.ghost_button_action(mut v, label, true, .Updates) }
             else { v.describe_name(label) }
         }
     }
+}
+
+test "one machine can retry without losing the online machine" {
+    let known = client.workspaces.Snapshot {}
+    for name in ["First", "Second"] {
+        known.machines.push(client.workspaces.Machine {
+            id: client.workspaces.MachineId { text: name.clone() }, name: name.clone()
+            kind: .Server, reach: .Online(.Relay)
+        })
+    }
+    let s = State.new()
+    let cmds = ui.Cmds.new<Msg>()
+    s.show(known, .NewChat, 0)
+    assert s.footer is .Hidden
+    known.machines[1].reach = .Offline { reason: "Away", last_seen: .None }
+    s.show(known, .NewChat, 1)
+    assert s.footer is .Offline
+    let _ = s.on(.RetryOffline, known, .NewChat, mut cmds)
+    assert s.take_retry() && !s.take_retry()
+    known.machines[1].reach = .CatchingUp
+    s.show(known, .NewChat, 2)
+    assert s.footer is .Syncing
 }
