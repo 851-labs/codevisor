@@ -78,8 +78,8 @@ describe("Codex turn failures", () => {
     expect(ended).toMatchObject({
       stopReason: "end_turn",
       stopDetail: message,
+      stopKind: "refused",
       turnState: "ended"
     })
-    expect(ended).not.toHaveProperty("stopKind")
   })
 })

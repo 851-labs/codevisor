@@ -27,6 +27,8 @@ priv fn HarnessFailure.is_access(failure: HarnessFailure) -> bool {
     failure.status == .Some(FORBIDDEN) || is_one_of(failure.code, ACCESS_CODES) || server.text.matches(failure.message, ACCESS_TEXT)
 }
 
+pub const REFUSED: str = "refused"
+
 pub fn is_refusal(message: str) -> bool { server.text.matches(message, REFUSAL_TEXT) }
 
 pub fn is_one_of(text: str, known: [str]) -> bool {

@@ -167,7 +167,7 @@ priv fn definition_2(name: str) -> str {
         "TurnFailure" => r##"["l","error","usageLimit"]"##,
         "TurnInitiator" => r##"["l","user","agent"]"##,
         "TurnLifecycle" => r##"["o",["turnId","s"],["turnState",["l","started","ended"]],["initiatedBy","@TurnInitiator"],["stopReason?","s"],["stopDetail?","s"],["stopKind?","@TurnStopKind"],["resetsAt?","s"],["retryable?","b"]]"##,
-        "TurnStopKind" => r##"["l","usageLimit","authRequired","forbidden","harnessFailed","notInstalled","interrupted","pausedForUpdate"]"##,
+        "TurnStopKind" => r##"["l","usageLimit","authRequired","forbidden","harnessFailed","refused","notInstalled","interrupted","pausedForUpdate"]"##,
         "UpdateApplyState" => r##"["o",["progress?","n"],["state",["l","draining","installing","failed"]],["message?","s"],["targetVersion?","s"],["targetBuildNumber?","n"],["at","s"]]"##,
         "UpdateBotRequest" => r##"["o",["name?","s"],["symbolName?","s"],["mascot?","@BotMascotPatch"],["isArchived?","b"],["configSelections?",["r","s"]],["about?","s"]]"##,
         "UpdateHarnessAccountRequest" => r##"["o",["label?","s"]]"##,
