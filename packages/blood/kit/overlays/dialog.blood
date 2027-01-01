@@ -15,7 +15,7 @@
 namespace kit
 
 /// The button that closed a dialog.
-@derive(Copy, Eq, Show) pub enum DialogResult { Confirm, Alternate, Cancel }
+@derive(Copy, Eq, Show) pub enum DialogResult { Confirm, Alternate, Cancel, Back }
 
 @derive(Copy, Eq)
 pub enum DialogMsg {
@@ -61,19 +61,22 @@ pub fn DialogState.on<Msg>(mut s: DialogState, m: DialogMsg, mut c: ui.Cmds<Msg>
 /// `Center` is for a question. `Top` hangs from the top of the window like a sheet, for a task with more in it.
 @derive(Copy, Eq) pub enum DialogPosition { Center, Top }
 
-/// Setup puts the symbol above the centered title and leaves room around a permission form.
+/// Setup is a sheet for a task: the symbol above the centered title, on a solid surface, and Cancel at the front.
+/// `SetupTile` has the symbol in white on a tile, for a thing with an icon of its own, such as a machine.
 ///
 /// ```blood
 /// let setup = kit.Dialog {
-///     header: .Setup, symbol: .Display, title: "Allow Computer Use", position: .Top, w: 460.0
+///     header: .Setup, symbol: .Display, title: "Allow Computer Use", w: kit.SETUP_WIDTH
 ///     confirm_title: "Continue", can_confirm: false
 /// }
 /// ```
-@derive(Copy, Eq) pub enum DialogHeader { Leading, Setup }
+@derive(Copy, Eq) pub enum DialogHeader { Leading, Setup, SetupTile }
 
 pub struct Dialog {
     pub header: DialogHeader = .Leading
     pub title: str
+    /// Quieter words right under the title of a setup, such as where a machine is.
+    pub subtitle: str = ""
     /// Under the title. A long one scrolls together with the body.
     pub text: str = ""
     /// Beside the title, such as a warning sign.
@@ -83,6 +86,12 @@ pub struct Dialog {
     pub cancel_title: str = "Cancel"
     /// A third choice at the leading edge, such as "Don't Save".
     pub alternate_title: str = ""
+    /// `Removal` when the third choice loses something.
+    pub alternate_role: ButtonRole = .Plain
+    /// Goes a step back in a setup, which answers `.Back`.
+    pub back_title: str = ""
+    /// What a setup waits for, beside a spinner: "Waiting for sign-in…".
+    pub status: str = ""
     /// Confirming loses something. The button is red, and Return doesn't press it unless it has the keyboard.
     pub is_destructive: bool = false
     /// Whether it can be confirmed now, for a form that isn't complete.
@@ -118,11 +127,11 @@ pub fn dialog<Msg: std.Clone>(
         back: v.focused_id(), focus: dialog_focus(v.scope_id().child(key).child("panel").child("on"), o)
     }
     let says: Vec<Msg> = []
-    for m in [DialogMsg.Close(.Confirm), .Close(.Alternate), .Close(.Cancel), shown] { says.push(send(m)) }
+    for m in [DialogMsg.Close(.Confirm), .Close(.Alternate), .Close(.Cancel), .Close(.Back), shown] { says.push(send(m)) }
     let g = open_dialog(mut v, key, o, p)
     body(mut v, g.w)
     close_dialog(mut v, move g, o, p, says)
-    if s.stage is .Opening { v.tell(says[3].clone()) }
+    if s.stage is .Opening { v.tell(says[4].clone()) }
 }
 
 struct OpenDialog {
@@ -130,7 +139,10 @@ struct OpenDialog {
     /// The width of the body.
     w: f32
 }
-priv fn Dialog.padding(o: Dialog) -> f32 { if o.header is .Setup { 24.0 } else { DIALOG_PADDING } }
+@budget(max_heap_allocs: 0)
+fn Dialog.is_setup(o: Dialog) -> bool { o.header is .Setup | .SetupTile }
+@budget(max_heap_allocs: 0)
+fn Dialog.padding(o: Dialog) -> f32 { if o.is_setup() { SETUP_PADDING } else { DIALOG_PADDING } }
 priv fn Dialog.scroll(o: Dialog) -> kit.scroll.ScrollAreaStyle {
     kit.scroll.ScrollAreaStyle { pad: ui.Insets { left: o.padding(), right: o.padding() } }
 }
@@ -140,12 +152,15 @@ priv fn open_dialog<Msg>(mut v: ui.View<Msg>, key: str, o: Dialog, p: Palette) -
     let at = dialog_frame(mut v, o)
     let veil = dialog_scrim(mut v, key, o, at, p)
     let panel = v.open_stack("panel", ui.Box { w: .Fixed(at.w), h: .Hug, style: v.style(dialog_motion(o, p)) })
-    // Glass, as a system alert is. Reduce Transparency makes it solid.
-    v.glass("glass", ui.GlassLook { lift: 1.0, ..p.glass(p.clamped_radius(DIALOG_RADIUS)) }, .Fill, .Fill)
+    if o.is_setup() { setup_surface(mut v, p) } else {
+        // Glass, as a system alert is. Reduce Transparency makes it solid.
+        v.glass("glass", ui.GlassLook { lift: 1.0, ..p.glass(p.clamped_radius(DIALOG_RADIUS)) }, .Fill, .Fill)
+    }
     let on = v.open_col("on", ui.Box { h: .Hug })
     let w = at.w - o.padding() * 2.0
     let head = dialog_title(mut v, o, w, p)
-    let most = std.num.max(at.h - head - dialog_footer_height(p), MIN_DIALOG_BODY_HEIGHT)
+    let foot = if o.is_setup() { setup_footer_height(p) } else { dialog_footer_height(p) }
+    let most = std.num.max(at.h - head - foot, MIN_DIALOG_BODY_HEIGHT)
     let area = kit.scroll.open_area(mut v, "inside", ui.Box { h: .Hug, max_h: most }, o.scroll())
     if !o.text.is_empty() {
         let look = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
@@ -157,14 +172,15 @@ priv fn open_dialog<Msg>(mut v: ui.View<Msg>, key: str, o: Dialog, p: Palette) -
     OpenDialog { scrim: move veil, panel: move panel, on: move on, area: move area, body: move body, w }
 }
 
-/// `says` are the messages of the buttons: confirm, other, cancel.
+/// `says` are the messages of the buttons: confirm, other, cancel, back.
 priv fn close_dialog<Msg: std.Clone>(
     mut v: ui.View<Msg>, move g: OpenDialog, o: Dialog, p: Palette, says: [Msg]
 ) {
     let OpenDialog { scrim: veil, panel, on, area, body, .. } = move g
     v.end(move body)
     kit.scroll.close_area(mut v, move area, p, o.scroll())
-    dialog_buttons(mut v, o, p, says)
+    if o.is_setup() { setup_buttons(mut v, o, p, says) } else { dialog_buttons(mut v, o, p, says) }
+    dialog_keys(mut v, o, says)
     v.end(move on)
     v.end(move panel)
     v.end(move veil)
@@ -213,7 +229,7 @@ priv fn dialog_motion(o: Dialog, p: Palette) -> ui.Style {
 
 /// The title with its symbol, in as many lines as it needs. Returns how tall that is.
 priv fn dialog_title<Msg>(mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette) -> f32 {
-    if o.header is .Setup { return setup_header(mut v, o, w, p) }
+    if o.is_setup() { return setup_header(mut v, o, w, p) }
     let font = p.font_with_face(.Large, ui.FACE_SEMIBOLD)
     let lead: f32 = if o.symbol.is_none() { 0.0 } else { DIALOG_SYMBOL_SIZE + SPACE_S }
     let lines = v.wrap_rich(o.title, [ui.RichSpan { end: o.title.len().to_u32(), font }], w - lead).lines.len()
@@ -235,35 +251,18 @@ priv fn dialog_buttons<Msg: std.Clone>(
     mut v: ui.View<Msg>, o: Dialog, p: Palette, says: [Msg]
 ) {
     let b = Button { size: .Large, min_w: MIN_DIALOG_BUTTON_WIDTH }
-    let pad = ui.Insets { top: 16.0, left: o.padding(), right: o.padding(), bottom: 24.0 }
-    let insets = if o.header is .Setup { pad } else { ui.Insets.all(DIALOG_PADDING) }
+    let insets = ui.Insets.all(DIALOG_PADDING)
     v.row("buttons", ui.Box { h: .Fixed(dialog_footer_height(p)), gap: SPACE_S, pad: insets }) { mut v =>
-        if !o.alternate_title.is_empty() { button(mut v, "other", o.alternate_title, b, p, says[1].clone()) }
+        if !o.alternate_title.is_empty() { button(mut v, "other", o.alternate_title, Button { role: o.alternate_role, ..b.clone() }, p, says[1].clone()) }
         v.space()
         if !o.cancel_title.is_empty() { button(mut v, "cancel", o.cancel_title, b, p, says[2].clone()) }
         let role: ButtonRole = if o.is_destructive { .Destructive } else { .Primary }
         button(mut v, "confirm", o.confirm_title, Button {
             role, state: ControlState { is_enabled: o.can_confirm }, ..b
         }, p, says[0].clone())
-        v.key(.Escape, ui.Mods {}, says[2].clone())
-        if o.can_confirm && !o.is_destructive { v.key(.Enter, ui.Mods {}, says[0].clone()) }
     }
 }
-
-priv fn setup_header<Msg>(mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette) -> f32 {
-    let font = p.font_with_face(.Title3, ui.FACE_SEMIBOLD)
-    let lines = v.wrap_rich(o.title, [ui.RichSpan { end: o.title.len().to_u32(), font }], w).lines.len()
-    let icon: f32 = if o.symbol.is_none() { 0.0 } else { 40.0 }
-    let h = 24.0 + icon + std.num.max(lines, 1).to_f32() * p.line_height(.Title3) + 16.0
-    let box = ui.Box { h: .Fixed(h), align: .Center, gap: 10.0, pad: ui.Insets { top: 24.0 } }
-    v.col("head", box) { mut v =>
-        if !o.symbol.is_none() {
-            v.system_symbol("symbol", o.symbol.name(), 30.0, 30.0, ui.SYMBOL_MEDIUM, .Color { color: p.secondary })
-            v.decorative()
-        }
-        let ink = v.style(ui.Style { font, color: .Some(p.label), text_align: .Some(.Center) })
-        v.text_box("title", o.title, .Fixed(w), .Hug, ink)
-        v.describe_heading(1)
-    }
-    h
+priv fn dialog_keys<Msg: std.Clone>(mut v: ui.View<Msg>, o: Dialog, says: [Msg]) {
+    v.key(.Escape, ui.Mods {}, says[2].clone())
+    if o.can_confirm && !o.is_destructive { v.key(.Enter, ui.Mods {}, says[0].clone()) }
 }

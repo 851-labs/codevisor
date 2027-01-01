@@ -68,7 +68,7 @@ pub fn NativeState.on<Msg>(mut s: NativeState, move m: NativeMsg, mut c: ui.Cmds
                 return
             }
             s.shown = .Closed(ask.number)
-            let choice = match answer { .Confirm => places.confirm, .Alternate => places.alternate, .Cancel => places.cancel }
+            let choice = match answer { .Confirm => places.confirm, .Alternate => places.alternate, .Cancel | .Back => places.cancel }
             c.answer_native(if choice is .Some(i) { box.answer(i) } else { 0 })
         }
         .Press(button) => if s.shown is .Alert { ask, dialog, box } {

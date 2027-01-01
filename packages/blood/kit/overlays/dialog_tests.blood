@@ -108,3 +108,20 @@ test "the setup header keeps its title and keyboard actions at the top of a form
     assert d.page.log == [kit.DialogResult.Cancel]
     assert d.focused_name().starts_with("Open")
 }
+
+test "a setup has Cancel and the removal at the front, and goes back" {
+    let d = opened(kit.Dialog {
+        header: .SetupTile, title: "Studio", subtitle: "Connected", symbol: .Display, w: kit.SETUP_WIDTH
+        alternate_title: "Disconnect…", alternate_role: .Removal, back_title: "Back", confirm_title: "Save"
+    })
+    let (cancel, remove, back, save) = (d.rect_of("Cancel"), d.rect_of("Disconnect…"), d.rect_of("Back"), d.rect_of("Save"))
+    assert cancel.x < remove.x && remove.right() < back.x && back.right() < save.x
+    assert cancel.y == save.y && cancel.h == 28.0
+    d.click("Back")
+    assert d.page.log == [kit.DialogResult.Back] && !d.page.ask.is_open()
+}
+
+test "a setup that waits says so" {
+    let d = opened(kit.Dialog { header: .Setup, title: "Sign In", status: "Waiting for sign-in…", can_confirm: false })
+    assert d.shows("Waiting for sign-in…")
+}
