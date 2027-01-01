@@ -1,0 +1,19 @@
+namespace client.inspector.history
+
+test "events from other chats cannot replace the open transcript or revive it after Close" {
+    let c = ui.Cmds.new<Msg>()
+    let s: State = .Closed
+    let machine = client.workspaces.MachineId { text: "host" }
+    let one = client.workspaces.ChatId { text: "one" }
+    let two = client.workspaces.ChatId { text: "two" }
+    s.on(.Show(machine.clone(), one.clone(), "First"), mut c)
+    let e = client.chats.ChatEvent { chat: one.clone(), changes: [.Whole(client.chats.Chat {})] }
+    let .Some(reply) = s.receive(e) else { return assert false }
+    s.on(.Show(machine.clone(), two.clone(), "Second"), mut c)
+    s.on(move reply, mut c)
+    assert s is .Showing(r) && r.chat == two
+    assert s.receive(e).is_none()
+    s.on(.Close, mut c)
+    assert s is .Closed
+    assert s.receive(e).is_none()
+}

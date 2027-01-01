@@ -111,6 +111,8 @@ priv fn Activity.show_children(
         if child.archived == .Some(true) { continue }
         v.col(child.agent_id, ui.Box { gap: kit.SPACE_XS }) { mut v =>
             let target = client.workspaces.ChatId { text: child.agent_id.clone() }
+            let button = kit.Button { size: .Small, state: kit.ControlState { is_enabled: enabled } }
+            kit.button(mut v, "read", "Full Transcript", button, p, Msg.read(machine, target, child.title))
             work_button(mut v, "open", child.title, true, p, .Visit(machine.clone(), move target))
             work_button(mut v, "archive", "Archive Agent", enabled, p, .Propose(.Archive(child.agent_id.clone())))
         }
@@ -152,6 +154,11 @@ fn State.draw_activity(
                 work_button(mut v, "parent", "Open Parent", true, p, .Visit(machine.clone(), chat.clone()))
             }
         }
+    }
+    if space.main_chat is .Some(chat) {
+        let open = Msg.read(space.machine, chat, space.title)
+        let button = kit.Button { size: .Small, state: kit.ControlState { is_enabled: online } }
+        kit.button(mut v, "read", "Full Transcript", button, p, move open)
     }
     a.operation.draw(online, p, mut v)
     if !a.mirrors.status(online).is_empty() || a.mirrors.data() is .Some(m) && !m.items.is_empty() {

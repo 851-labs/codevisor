@@ -192,7 +192,10 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             if out is .Some(.Visit(machine, chat)) {
                 let target = client.notifications.Target { machine: machine.clone(), chat: chat.clone() }
-                s.open_alert(target, mut cmds)
+                if s.known.workspaces.any({ w => w.machine == machine &&
+                    w.tabs.any({ t => t.content is .Chat { id, .. } && id == chat }) }) {
+                    s.open_alert(target, mut cmds)
+                } else { s.handle(.Inspector(client.inspector.Msg.read(machine, chat, "Transcript")), mut cmds) }
             }
             if out is .Some(.Preview(items, at, from)) { s.on_preview(.Open(items.clone(), at, from), mut cmds) }
             if out is .Some(.Open(path, permanent)) && s.page_index() is .Some(i) {

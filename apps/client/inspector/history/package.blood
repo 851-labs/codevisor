@@ -1,0 +1,10 @@
+/// Part: read-only conversations opened from an inspector.
+Package {
+    name: "client.inspector.history"
+    caps: []
+    deps: [
+        Dep { name: "client.chats" }, Dep { name: "client.workspaces" }
+        Dep { name: "client.conversation", allow_ffi: true }
+        Dep { name: "kit", allow_ffi: true }, Dep { name: "ui", allow_ffi: true }
+    ]
+}

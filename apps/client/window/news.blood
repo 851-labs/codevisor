@@ -105,6 +105,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     for event in move client.chats.Chats.take_events() {
         let e = move event
         s.computer_setup.receive(mut e)
+        if move s.inspector.history_event(e) is .Some(m) { out.push(.Inspector(move m)) }
         if move s.sidebar.history_event(e) is .Some(m) { out.push(.Sidebar(move m)) }
         for m in move s.bots.chat_events(e) { out.push(.Bots(move m)) }
         events.push(.Chat(move e))
@@ -137,6 +138,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     if s.shows_code_sidebar() {
         for m in move s.sidebar.ask_git(s.known) { out.push(.Sidebar(move m)) }
     }
+    if move s.inspector.ask_history() is .Some(m) { out.push(.Inspector(move m)) }
     if s.side is .Code && move s.sidebar.ask_reader() is .Some(m) { out.push(.Sidebar(move m)) }
     let bots = client.workspaces.Bots.take_events()
     if !bots.is_empty() { out.push(.Bots(.Answers(move bots))) }
@@ -157,7 +159,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         let shows = selected == .Some(i)
         if !shows && !s.pages[i].pending_content() { continue }
         let space = s.known.workspace(s.pages[i].id()) ?? continue
-        if shows && !(s.panes.placement(.Inspector) is .Hidden)
+        if shows && !s.inspector.reading() && !(s.panes.placement(.Inspector) is .Hidden)
             && s.known.machine(space.machine) is .Some(host) && host.reach is .Online {
             if s.desktop is .None && s.inspector.poll_desktop(space.machine) {
                 out.push(.Inspector(.Desktop(.Changed)))

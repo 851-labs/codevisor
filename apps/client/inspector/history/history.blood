@@ -1,0 +1,66 @@
+/// The read-only transcript uses the same conversation and history delivery as an archived workspace.
+namespace client.inspector.history
+
+pub enum Msg {
+    Show(client.workspaces.MachineId, client.workspaces.ChatId, str)
+    Content(client.workspaces.ChatId, client.conversation.Msg)
+    Close
+}
+pub enum State { Closed, Showing(Reader) }
+pub struct Reader {
+    priv machine: client.workspaces.MachineId
+    priv chat: client.workspaces.ChatId
+    priv title: str
+    priv content: client.conversation.State
+}
+
+pub fn State.ask(s: State) -> Option<Msg> needs { client.chats.Chats } {
+    if s is .Showing(r) {
+        if move r.content.ask(r.machine, true) is .Some(m) { return .Some(.Content(r.chat.clone(), move m)) }
+    }
+    .None
+}
+pub fn State.receive(s: State, e: client.chats.ChatEvent) -> Option<Msg> {
+    if s is .Showing(r) && r.content.accepts(e) {
+        return .Some(.Content(r.chat.clone(), .Event(e.clone())))
+    }
+    .None
+}
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move m {
+        .Close => s = .Closed
+        .Show(machine, chat, title) => {
+            let content = client.conversation.State.new(chat)
+            s = .Showing(Reader { machine: move machine, chat: move chat, title: move title, content: move content })
+        }
+        .Content(id, msg) => {
+            if !(s is .Showing(current) && current.chat == id) { return }
+            let .Showing(r) = move std.mem.replace(mut s, .Closed) else { return }
+            let _ = cmds.scope({ (move x: client.conversation.Msg) -> Msg => .Content(id.clone(), move x) }) {
+                mut c => r.content.on(move msg, mut c)
+            }
+            s = .Showing(move r)
+        }
+    }
+}
+pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Showing(r) = s else { return }
+    let h = kit.TOOLBAR_HEIGHT
+    let size = ui.Size { w: v.width(), h: std.num.max(1.0, v.height() - h) }
+    v.col("reader", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Close)
+        v.row("toolbar", ui.Box { w: .Fill, h: .Fixed(h), align: .Center, gap: kit.SPACE_M }) { mut v =>
+            v.spacer("leading", .Fixed(kit.SPACE_S), .Fixed(1.0))
+            kit.button(mut v, "back", "Close Transcript", kit.Button {}, p, .Close)
+            let ink = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
+            v.text_box("title", r.title, .Fill, .Hug, ink)
+            v.describe_heading(1)
+        }
+        let id = r.chat.clone()
+        v.scope("chat", { (move x: client.conversation.Msg) -> Msg => .Content(id.clone(), move x) }) {
+            mut v =>
+            r.content.read_only(size, p, mut v)
+            r.content.draw_tips(p, mut v)
+        }
+    }
+}
