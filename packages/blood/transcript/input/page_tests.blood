@@ -1,0 +1,42 @@
+namespace transcript
+
+test "page keys overlap the visible words even with a tall composer and header" {
+    let d = desk_of(talk(150))
+    let state = d.page.view
+    state.top = 48.0
+    state.anchor = .Row { row: 25, within: 12.0 }
+    let covers: [f32; 4] = [0.0, 130.0, 332.0, 620.0]
+    for cover in covers {
+        let plan = FrameLayout.new(mut d.scene.slab.v, state, W, H, cover, kit.Metrics {})
+        let at = plan.scroll_position()
+        plan.release(mut d.scene.slab.v)
+        let step: f32 = if cover == 620.0 { 16.0 } else { H - cover - state.top - 60.0 }
+        assert on_key(state, .PageDown, ui.Mods {}, at) is .Send(.ScrollTo(to)) && to.distance == step
+        assert on_key(state, .PageUp, ui.Mods {}, at) is .Send(.ScrollTo(to)) && to.distance == 0.0 - step
+        assert on_key(state, .Space, ui.Mods { shift: true }, at) is .Send(.ScrollTo(to)) && to.distance == 0.0 - step
+    }
+}
+
+test "a paragraph below a gap keeps its position as earlier text rewraps" {
+    let s = State {}
+    let words = std.text.join(["A few words near the top." for _ in 0..24], " ")
+    let tail = std.text.join(["Keep reading." for _ in 0..180], "\n\n")
+    s.push(Row.reply("$words\n\nThe first visible paragraph.\n\n$tail"))
+    let d = desk_of(move s)
+    d.page.view.anchor = .Row { row: 0, within: 0.0 }
+    let initial = plan_of(mut d)
+    let top = initial.rows[0].gap_above + initial.rows[0].text_layout.texts[1].y
+    initial.release(mut d.scene.slab.v)
+    d.page.view.anchor = .Row { row: 0, within: top - 4.0 }
+    d.redraw()
+    d.draw_frames(5)
+    assert d.page.view.reading is .Some(_)
+    let widths: [f32; 4] = [460.0, 800.0, 500.0, W]
+    for width in widths {
+        let plan = FrameLayout.new(mut d.scene.slab.v, d.page.view, width, H, 0.0, kit.Metrics {})
+        let row = plan.rows[0]
+        let y = row.y + row.gap_above + row.text_layout.texts[1].y
+        plan.release(mut d.scene.slab.v)
+        assert (y - 4.0).abs() < 0.5
+    }
+}

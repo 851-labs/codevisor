@@ -20,7 +20,7 @@ struct FrameLayout {
 /// Where the window is, for what an input wants to do with it.
 @derive(Copy) struct ScrollPosition {
     anchor: Anchor, final_anchor: Anchor, up: f32, down: f32, rest_up: f32, rest_down: f32, offset: f32
-    window_height: f32
+    window_height: f32, cover: f32
 }
 fn FrameLayout.scroll_position(plan: FrameLayout) -> ScrollPosition {
     let offset = plan.motion_offset + plan.overscroll
@@ -32,7 +32,7 @@ fn FrameLayout.scroll_position(plan: FrameLayout) -> ScrollPosition {
     ScrollPosition {
         anchor: plan.anchor(), final_anchor: rest, up: plan.room_above, down: plan.room_below
         rest_up: plan.final_room_above, rest_down: plan.final_room_below
-        offset, window_height: plan.page_size.h
+        offset, window_height: plan.page_size.h, cover: plan.page_size.cover
     }
 }
 

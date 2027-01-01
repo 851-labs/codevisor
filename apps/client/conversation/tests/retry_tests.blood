@@ -36,7 +36,8 @@ test "an old, shortened or read-only prompt cannot be sent by a stale retry clic
     assert retry_prompt(chat, .Interactive) is .None
     p.source = .External
     chat.items = [.Prompt(p.clone()), .Turn(turn.clone())]
-    assert retry_prompt(chat, .Interactive) == .Some((row_id("t", "end"), 0))
+    assert retry_prompt(chat, .Interactive) is .None
+    p.source = .Written
     p.more = .Some(client.chats.Body { item: "one", key: "body", field: "text", bytes: 42, revision: 1 })
     chat.items = [.Prompt(p), .Turn(turn)]
     assert retry_prompt(chat, .Interactive) is .None

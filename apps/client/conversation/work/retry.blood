@@ -15,8 +15,8 @@ fn retry_prompt(c: client.chats.Chat, access: Access) -> Option<(transcript.RowI
         i -= 1
         let .Prompt(p) = c.items[i] else { continue }
         match p.source {
-            // Some servers give even a complete prompt a text resource. Only a longer body is missing.
-            .External | .Written => return if p.more is .Some(_) { .None } else { .Some((id, i)) }
+            .External => return .None
+            .Written => return if p.more is .Some(_) { .None } else { .Some((id, i)) }
             .Event => if fallback is .None { fallback = .Some(i) }
             .ForkMarker => {}
         }
