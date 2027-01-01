@@ -228,6 +228,9 @@ pub fn State.restore_tab(mut s: State, key: str) {
     }
 }
 
+pub fn State.transcript(s: State) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId)> {
+    s.reader.target()
+}
 pub fn State.reading(s: State) -> bool { s.reader is .Showing(_) }
 pub fn State.history_event(s: State, e: client.chats.ChatEvent) -> Option<Msg> {
     if move s.reader.receive(e) is .Some(m) { return .Some(.History(move m)) }

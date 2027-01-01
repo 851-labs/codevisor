@@ -63,7 +63,7 @@ test "only a view on the right machine follows an owned chat and archive always 
     assert c.change(t, .Live, Attention { action: .Question }, .Followers) == .None
     c.follow(1, .Some(t.clone()))
     assert c.change(t, .Live, Attention { action: .Error }, .Followers) == .Announce(.ActionRequired)
-    assert c.change(t, .Live, Attention { action: .Question }, .Archived) == .None
+    assert c.change(t, .Live, Attention { action: .Question }, .Archived) == .Clear
     c.follow(1, .None)
     assert c.change(t, .Live, Attention { action: .Error }, .Followers) == .None
 }

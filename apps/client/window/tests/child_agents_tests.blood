@@ -55,3 +55,35 @@ test "the same chat on a second machine counts separately and a repeated pane co
     rest(mut d)
     assert d.page.state.shown is .Workspace(w) && w.text == "review"
 }
+
+test "alerts follow the open transcript and a parent alert returns to the workspace" {
+    let d = open_window(1280.0, client.samples.with_agents())
+    open_workspace(mut d, "Add skin tones to the picker")
+    rest(mut d)
+    let parent = d.page.state.visible_chat() ?? return assert false
+    let child = client.notifications.Target {
+        machine: parent.machine.clone(), chat: client.workspaces.ChatId { text: "review" }
+    }
+    d.send_msg(.Inspector(client.inspector.Msg.read(child.machine, child.chat, "Review")))
+    assert d.page.state.attention_chat() == .Some(child.clone())
+    d.send_msg(.OpenAlert(child.clone()))
+    assert d.page.state.attention_chat() == .Some(child)
+    d.send_msg(.OpenAlert(parent.clone()))
+    assert !d.page.state.inspector.reading()
+    assert d.page.state.attention_chat() == .Some(parent)
+}
+
+test "a banner for an owned agent can reopen its transcript after it closes" {
+    let d = open_window(1280.0, client.samples.with_agents())
+    open_workspace(mut d, "Add skin tones to the picker")
+    rest(mut d)
+    let parent = d.page.state.visible_chat() ?? return assert false
+    let child = client.notifications.Target {
+        machine: parent.machine.clone(), chat: client.workspaces.ChatId { text: "review" }
+    }
+    let _ = d.page.state.alerts.change(child, .Snapshot, client.notifications.Attention {}, .Followers)
+    d.send_msg(.OpenAlert(child.clone()))
+    assert d.page.state.attention_chat() == .Some(child)
+    d.send_msg(.Inspector(.History(.Close)))
+    assert d.page.state.attention_chat() == .Some(parent)
+}

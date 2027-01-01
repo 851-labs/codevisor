@@ -21,10 +21,10 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 
 ## Left
 
-- [ ] (M) Keep archived chats and workspaces quiet, including a finish arriving as I archive. Only hear about an agent owned by another chat while I have that agent open.
+- [ ] (M) See the banner disappear immediately when I archive an agent without a tab, even if nothing else happens. (waits for server-states)
 - [ ] (M) Get a single Notification Center alert on Mac, open the exact chat from it and clear it when read or replaced. (waits for client-mac-2)
-- [ ] (M) Click a Windows toast to open the exact chat and check replacement. One background completion appeared in Windows history and opening the chat cleared just that entry.
-- [ ] (M) See “Chat” for an unnamed chat and the message and attachments for a bot. Open the right bot, agent or split pane from a live banner.
+- [ ] (M) Click a Windows toast to open the exact chat and check replacement. One background completion appeared in Windows history and opening the chat cleared just that entry. (waits for client-windows)
+- [ ] (M) See “Chat” for an unnamed chat and the message and attachments for a bot. Open the right bot, bot agent or split pane from a live banner.
 - [ ] (M) Keep alerts silent in menu bar mode and see why in Settings and when restarting into that mode. (waits for app-life)
 - [ ] (M) See the round preview icons, muted empty list and spacing from Swift on the Mac notification page. (waits for client-mac-2)
 - [ ] (M) See whether alerts are allowed, denied, managed or waiting for my choice in General and Notifications. Allow them or open System Settings and see the change on return. (waits for client-mac-2)
@@ -39,6 +39,10 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 Settings imported WAV, MP3, M4A, AIFF and CAF and invoked each preview. All five non-silent files survived relaunch. Settings rejected a six-second WAV.
 
 ## Linux verification
+
+With a scratch server, a simulated harness and the Linux desktop service, a child completing out of view was silent. Opening its transcript marked the child read. Finishing while focused stayed silent, and finishing while minimized delivered one banner. Clicking restored that transcript. A different chat’s banner left the reader and opened that chat without reading the child. The reader now supplies its own machine and chat because the selected tab behind it is hidden.
+
+Pausing the client across a completion and workspace archive produced no alert on resume or restore. Tests cover both delivery orders. A later agent archive withdraws an existing error banner when the update arrives. For a child without a tab the scratch server returned success and showed the archive in navigation, but its event socket only delivered the change on the next write.
 
 With a real server and an isolated file chooser returning generated sounds, importing Chime twice through the two pickers selected Chime and Chime 2 and played the correct tone once each. Reopening kept both choices. Removing the first reset only its picker to Glass. Read-only storage surfaced both save and removal errors, kept the old selection, and allowed retry. Empty, undecodable and overlong files did not replace either choice.
 
