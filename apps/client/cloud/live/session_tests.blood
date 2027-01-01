@@ -179,3 +179,35 @@ test "a browser sign-in verifies its ticket and a link never replaces the sessio
         assert s.token() == .Ok("original")
     }
 }
+
+test "a Swift update and a second launch keep one local machine, one peer and the same app identity" {
+    provide { Replies, client.cloud.vault.Temporary } {
+        let store = client.cloud.vault.Scope.Development("upgrade")
+        let key = "com.851labs.Codevisor.cloud-session.development.upgrade"
+        let secret = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        let home = r#"{"deviceId":"here","name":"Desk","icon":"macmini","publicKey":"second","online":true,"lastSeenAt":""}"#
+        let cache = "{\"serverURL\":\"test\",\"userId\":\"sample\",\"machines\":[$home,$ROW,$ROW]}"
+        client.cloud.vault.Items.write(key, "session-token", .Some("valid"))?
+        client.cloud.vault.Items.write(key, "app-device-id", .Some("original"))?
+        client.cloud.vault.Items.write(key, "app-device-secret-key", .Some(secret.clone()))?
+        client.cloud.vault.Items.write(key, "machine-key-pins", .Some(r#"{"one":"first"}"#))?
+        client.cloud.vault.Items.write(key, "", .Some(cache))?
+        let local = client.workspaces.Machine { id: here(), name: "Here", kind: .IMac, reach: .Online(.ThisComputer) }
+        for i in 0..2 {
+            let prior = restore(store, "test")?
+            let rows = prior.roster(local, .Some("here"), .On, client.workspaces.reported_kind)
+            assert rows.all.len() == 2 && rows.all[0].machine.id == here()
+            if i == 0 { assert rows.all[0].machine.name == "Desk" && rows.all[0].machine.kind is .MacMini }
+            assert rows.all[1].machine.id.text == "cloud:one"
+            assert client.cloud.device_id(rows.all[1].machine.id) == .Some("one")
+            assert prior.machines.all({ m => m.trusted_key is .None })
+            let now = refresh(store, "test")?
+            assert now.session is .SignedIn(who) && who.id == "sample"
+            assert now.machines.len() == 1 && now.machines[0].trusted_key == .Some("first")
+            assert store.read(.Session)? == .Some("valid")
+            assert store.read(.Secret)? == .Some(secret.clone())
+            assert store.read(.Device)? == .Some("original")
+            assert store.pins()?.lookup("one") == .Some("first")
+        }
+    }
+}

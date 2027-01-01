@@ -29,6 +29,15 @@ pub struct Account {
     pub machines: Vec<Machine> = []
 }
 
+/// Swift persists this id in workspace selections. Cloud requests and key pins use the device id alone.
+pub fn machine_id(device: str) -> client.workspaces.MachineId {
+    client.workspaces.MachineId { text: "cloud:$device" }
+}
+pub fn device_id(machine: client.workspaces.MachineId) -> Option<str> {
+    let id = machine.text.strip_prefix("cloud:") ?? return .None
+    if id.is_empty() { .None } else { .Some(id) }
+}
+
 /// Always keep the local navigation id, including when the cloud lists this computer under a device id.
 pub fn Account.roster(
     a: Account, local: client.workspaces.Machine, device: Option<str>, lan: client.machines.Lan
@@ -37,6 +46,8 @@ pub fn Account.roster(
     let all: Vec<client.machines.Details> = [client.machines.Details { machine: local.clone(), origin: .ThisComputer }]
     for m in a.machines {
         if device is .Some(id) && m.device == id {
+            if !m.name.is_empty() { all[0].machine.name = m.name.clone() }
+            if m.icon is .Some(_) { all[0].machine.kind = kind(m.icon) }
             all[0].system = m.system.clone() ?? ""
             all[0].version = m.version.clone() ?? ""
             continue
@@ -44,7 +55,7 @@ pub fn Account.roster(
         if m.device == local.id.text { continue }
         let origin: client.machines.Origin = if m.sandbox is .Some(box) { .Sandbox(box.clone()) } else { .Account }
         let machine = client.workspaces.Machine {
-            id: client.workspaces.MachineId { text: m.device.clone() }, name: m.name.clone()
+            id: machine_id(m.device), name: m.name.clone()
             kind: if m.sandbox is .Some(_) { .Sandbox } else { kind(m.icon) }
             reach: m.reach.clone(), sandbox: m.sandbox.clone()
         }

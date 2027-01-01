@@ -14,7 +14,8 @@ fn State.edit(
     mut s: State, machine: client.workspaces.MachineId, deed: client.machines.Deed
 ) -> Result<(), api.Failure> needs { Host, Web } {
     if !(s.account.session is .SignedIn(_)) { return .Err(unavailable()) }
-    let id = if machine == here() { s.device.clone() ?? return .Err(unavailable()) } else { machine.text.clone() }
+    let id = if machine == here() { s.device.clone() ?? return .Err(unavailable()) }
+        else { client.cloud.device_id(machine) ?? return .Err(denied(404)) }
     let i = s.account.machines.find_index({ m => m.device == id }) ?? return .Err(denied(404))
     let .Ok(token) = s.token() else { return .Err(locked()) }
     let path = "/api/machines/${api.segment(id)}"
