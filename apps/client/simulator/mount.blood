@@ -28,9 +28,11 @@ pub fn State.present(mut s: State, move event: ScreenEvent) {
 }
 
 /// Drain the shared service once. Each request belongs to exactly one manager, frame or settings sheet.
-pub fn poll(mut mounts: Vec<Mount>) -> bool needs { client.simulators.Simulators, client.simulators.Screenshots } {
+pub fn poll(mut mounts: Vec<Mount>, now: u64) -> bool
+    needs { client.simulators.Simulators, client.simulators.Screenshots } {
     let changed = false
     for m in mut mounts {
+        m.state.check_list(m.visible, now)
         if m.state.advance([]) { changed = true }
         if m.state.save_screenshot() { changed = true }
     }
@@ -60,4 +62,47 @@ pub fn State.release_on_close(s: State) -> Vec<Delivery> {
         return deliveries(a.id, held.release())
     }
     []
+}
+
+/// A background list never takes the place of the catalog on screen.
+enum Refresh { Paused, Due(u64), Asking(core.RequestId) }
+
+priv fn State.check_list(mut s: State, visible: bool, now: u64) needs { client.simulators.Simulators } {
+    if !visible || !s.pending.is_empty() || !(s.page is .Devices) || !(s.manager.operation is .Idle)
+        || !(s.manager.catalog is .Ready(_)) {
+        s.refresh = .Paused
+        return
+    }
+    if s.refresh is .Paused || s.refresh is .Due(at) && now >= at {
+        s.refresh = .Asking(client.simulators.Simulators.ask(s.manager.machine, .List))
+    }
+}
+
+fn State.refreshed(mut s: State, event: client.simulators.Event) -> bool {
+    if !(s.refresh is .Asking(id) && event.id == id) { return false }
+    s.refresh = .Paused
+    let .Ok(.Devices(list)) = event.result else { return false }
+    if s.manager.catalog is .Ready(current) && current == list { return false }
+    s.manager.catalog = .Ready(list.clone())
+    if s.manager.device() is .None { s.manager.preferences.udid = .None }
+    if s.manager.running() is .None { s.settings = .Closed }
+    s.populate()
+    true
+}
+
+pub fn next_check(mut mounts: Vec<Mount>, now: u64) -> u64 {
+    let wait = 0u64
+    for m in mut mounts {
+        if !m.visible || !(m.state.manager.catalog is .Ready(_)) || !(m.state.manager.operation is .Idle)
+            || !(m.state.page is .Devices) { continue }
+        if m.state.refresh is .Paused {
+            let busy = m.state.manager.device() is .Some(d) && client.simulators.power(d) is .Transition(_)
+            m.state.refresh = .Due(now + if busy { 1000 } else { 6000 })
+        }
+        if m.state.refresh is .Due(at) {
+            let delay = if at > now { at - now } else { 1u64 }
+            if wait == 0 || delay < wait { wait = delay }
+        }
+    }
+    wait
 }

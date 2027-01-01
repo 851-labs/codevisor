@@ -164,7 +164,7 @@ priv fn App.run_turn(
     let first = std.mem.take(mut a.first)
     for m in move first { a.send(mut w, move m) }
     a.window.remember_bots()
-    a.update_simulator(mut sh, mut w)
+    let devices = a.update_simulator(mut sh, mut w)
     if a.window.screen_window() is .Main { a.update_screen(mut sh, mut w, t) }
     let news = a.window.take_news()
     if a.source is .Machines(_) {
@@ -188,6 +188,7 @@ priv fn App.run_turn(
     if a.window.tools.pictures.is_on && !a.next_picture(sh, mut w) { a.window.tools.end_run(sh.host_handle()) }
     let busy = a.window.advance_movie(mut a.output, mut sh, mut w)
     let (keep, wait) = dev_tools.tools.run_after_turn(mut a.window.tools, sh, mut w, t)
+    if devices > 0 && (wait == 0 || devices < wait) { wait = devices }
     (keep, if (busy || !(a.transition is .Idle)) && (wait == 0 || wait > 8) { 8 } else { wait })
 }
 fn App.send(mut a: App, mut w: ui.Scene<window.Msg>, move m: window.Msg) {

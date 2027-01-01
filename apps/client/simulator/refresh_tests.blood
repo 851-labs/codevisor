@@ -1,0 +1,49 @@
+namespace client.simulator
+
+test "visible panes notice another viewer shutting down the device and pause when hidden" {
+    let machine = client.workspaces.MachineId { text: "studio" }
+    let part = State.workspace(machine, .Some("one"))
+    let panes: Vec<Mount> = [Mount { location: .Window, visible: true, state: move part }]
+    provide { client.samples.simulators.Host, client.samples.simulators.Screenshots } {
+        assert poll(mut panes, 10)
+        assert panes[0].state.visible_target().is_some()
+        assert next_check(mut panes, 10) == 6000
+        let _ = client.simulators.Simulators.ask(machine, .Perform(api.SimulatorDeviceAction {
+            udid: "one", action: .Shutdown
+        }))
+        assert !poll(mut panes, 6009)
+        assert next_check(mut panes, 6009) == 1
+        assert poll(mut panes, 6010)
+        assert panes[0].state.visible_target() is .None
+        assert panes[0].state.manager.preferences.udid == .Some("one")
+        panes[0].visible = false
+        let _ = client.simulators.Simulators.ask(machine, .Perform(api.SimulatorDeviceAction {
+            udid: "one", action: .Boot
+        }))
+        assert !poll(mut panes, 8000)
+        assert next_check(mut panes, 8000) == 0
+        panes[0].visible = true
+        assert poll(mut panes, 8001)
+        assert panes[0].state.visible_target().is_some()
+    }
+}
+
+test "a transition checks after one second and a list failure keeps the last good catalog" {
+    let machine = client.workspaces.MachineId { text: "studio" }
+    let panes: Vec<Mount> = [Mount { location: .Window, visible: true, state: State.workspace(machine, .Some("one")) }]
+    provide { client.samples.simulators.Host, client.samples.simulators.Screenshots } {
+        assert poll(mut panes, 0)
+        let catalog = std.mem.replace(mut panes[0].state.manager.catalog, .Closed)
+        let .Ready(list) = move catalog else { return assert false }
+        list.devices[0].state = "Booting"
+        panes[0].state.manager.catalog = .Ready(move list)
+        assert next_check(mut panes, 0) == 1000
+        let request = core.RequestId.new(100)
+        panes[0].state.refresh = .Asking(request)
+        assert !panes[0].state.refreshed(client.simulators.Event {
+            id: request, result: .Err(.Refused { status: 503, message: "Temporarily unavailable" })
+        })
+        assert panes[0].state.manager.catalog is .Ready(saved) && saved.devices[0].state == "Booting"
+        assert next_check(mut panes, 1000) == 1000
+    }
+}
