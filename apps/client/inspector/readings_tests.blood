@@ -42,3 +42,37 @@ test "pace is unknown early and predicts exhaustion from elapsed usage" {
     assert pace(80.0, 18000.0, 10800.0) is .Deficit(40, 1800)
     assert pace(100.0, 18000.0, 10800.0) is .Exhausted
 }
+
+test "response timing only accepts the current sample and keeps the previous reading on failure" {
+    let l: Latency = .Unknown
+    let a = core.RequestId.new(1)
+    let b = core.RequestId.new(2)
+    l.start(a, 1000000)
+    l.finish(a, 4000000, true)
+    assert l.label() == "3 ms"
+    l.start(b, 6000000)
+    l.finish(a, 10000000, true)
+    assert l is .Updating(_, _, _) && l.label() == "3 ms"
+    l.finish(b, 11000000, false)
+    assert l is .LastKnown(3)
+}
+
+test "usage fallback keeps zero counts, avoids double counting categories and bounds free space" {
+    let rows: Vec<kit.Description> = [row("Output", "35", true)]
+    let usage = api.SessionUsage {
+        used: .Some(120), size: .Some(100), output_tokens: .Some(35), cached_input_tokens: .Some(0)
+    }
+    add_totals(usage, false, mut rows)
+    assert rows.len() == 4 && rows[2].value == "0 tokens" && rows[3].value == "0"
+}
+
+test "the focused chat owns the session usage even when another session changed last" {
+    let s = State.new()
+    let _ = s.totals.insert("other", .Some(api.SessionUsage { used: .Some(50) }))
+    let _ = s.totals.insert("active", .Some(api.SessionUsage { used: .Some(10) }))
+    let id = client.workspaces.ChatId { text: "ACTIVE" }
+    s.follow(.Some(id))
+    assert s.usage() is .Some(u) && u.used == .Some(10)
+    s.follow(.None)
+    assert s.usage().is_none()
+}

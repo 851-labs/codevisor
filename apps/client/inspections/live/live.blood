@@ -8,7 +8,7 @@ impl client.calls.Question<client.inspections.Event> for Question {
             .Size(id) => api.get_workspace_size(id)
             .Limits(chat) => api.get_session_usage_limits(chat)
             .Context(chat) => api.get_session_context(chat)
-            .Local(chat) => api.get_session(chat)
+            .Local(chat) => api.get_session_transcript(chat, api.GetSessionTranscriptQuery { limit: .Some(1) })
             .Children(chat) => api.get_agents(api.GetAgentsQuery { created_by_agent_id: .Some(chat.clone()) })
             .Remote(id) => api.Request.new(.Get, "/v1/workspaces/${api.segment(id)}/exec-tasks")
             .Mirrors(id) => api.Request.new(.Get, "/v1/workspaces/${api.segment(id)}/mirrors")

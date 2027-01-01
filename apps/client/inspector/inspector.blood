@@ -10,6 +10,7 @@ fn Section.title(s: Section) -> str {
 @derive(Copy, Eq) pub enum Card { Details, Stats, Usage, Context, Tasks, Mirrors, Children, Subscriptions }
 pub enum Msg {
     Gallery(GalleryMsg)
+    UpdateUsage(core.RequestId)
     Work(Intent)
     Tabs(kit.ScrollingTabsMsg), Fold(Card)
     Started(Query, core.RequestId), Answer(client.inspections.Event), Refresh, Resample(core.RequestId)
@@ -20,6 +21,7 @@ pub enum Out {
     Open(str, bool), Visit(client.workspaces.MachineId, client.workspaces.ChatId) }
 pub struct State {
     priv cancel: Vec<core.RequestId> = []
+    priv totals: std.Map<str, Option<api.SessionUsage>> = std.Map.new()
     priv focus: Focus = .Other
     priv readings: Readings = Readings {}
     priv section: Section = .Info
@@ -64,15 +66,23 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             .Context => s.readings.context.begin(id)
             .Git => s.readings.git.begin(id)
             .Size => s.readings.size.begin(id)
-            .Stats => s.readings.stats.begin(id)
+            .Stats => {
+                s.readings.stats.begin(id)
+                s.readings.latency.start(id, cmds.now())
+            }
             .Links => s.readings.gallery.links.start(id)
             .Media => s.readings.gallery.media.start(id)
         }
         .Answer(event) => {
             let id = event.id
+            let usage = event.answer is .Limits(.Ok(_))
             let sample = event.answer is .Stats(.Ok(_))
+            if event.answer is .Stats(_) { s.readings.latency.finish(id, cmds.now(), sample) }
             let output = event.answer is .Output(.Ok(_))
             s.readings.receive(move event)
+            if usage && s.readings.limits is .Ready(active, _) && active == id {
+                cmds.after(std.time.millis(120000), .UpdateUsage(id))
+            }
             if output && s.readings.activity.detail is .Output(_, .Ready(current, _)) && current == id {
                 cmds.after(std.time.millis(2000), .Work(.Follow(id)))
             }
@@ -80,6 +90,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             if sample && s.readings.stats is .Ready(current, _) && current == id {
                 cmds.after(std.time.millis(3000), .Resample(id))
             }
+        }
+        .UpdateUsage(id) => if s.readings.limits is .Ready(active, _) && active == id {
+            s.readings.limits.refresh()
+            s.readings.context.refresh()
         }
         .Resample(id) => s.readings.resample(id)
         .Files(msg) => {
