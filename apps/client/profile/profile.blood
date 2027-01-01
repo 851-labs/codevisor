@@ -84,7 +84,7 @@ fn Settings.preferences(s: Settings) -> client.preferences.Update {
 pub fn pending_report(folder: str) -> str { "$folder/trial-report" }
 
 /// An absent report needs no cleanup. A failed preference write must not undo the deletion.
-fn purge_reports(folder: str) needs { std.sys.Fs } {
+priv fn purge_reports(folder: str) needs { std.sys.Fs } {
     let _ = try std.sys.Fs.remove(pending_report(folder))
 }
 

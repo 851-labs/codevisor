@@ -5,6 +5,7 @@ Owned by client-errors. The switch is **Settings → General → Send crash and 
 ## Left
 
 - [ ] (M) When I switch from Swift, keep my choice in General without asking me again, even if I turned off crash reports but left analytics on.
+- [ ] (S) Show the same two privacy switches, saved positions and explanation in General as in Swift, in light and dark mode. (waits for client-settings)
 - [ ] (M) When I turn reports off, stop recording immediately and clear unsent reports, even after a restart or if saving my choice fails.
 - [ ] (L) Keep my choice on all my machines. An older copy of my settings must never switch reporting back on. (waits for client-settings and client-foundation)
 - [ ] (M) When I see the same error repeatedly, send it once. Keep ordinary notices, cancelled actions, refusals and connection drops out of reports. (waits for app-life)
