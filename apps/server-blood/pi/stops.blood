@@ -6,10 +6,16 @@ priv const USAGE_LIMITS: [str; 3] = [
     "\\b(?:GoUsageLimitError|FreeUsageLimitError)\\b|Monthly usage limit reached",
 ]
 
-pub fn failure_detail(outcome: Option<Outcome>) -> Option<str> {
-    let ended = outcome?
-    if ended.reason != "error" { return .None }
-    .Some(ended.error.clone() ?? "Pi stopped with an error.")
+fn outcome_of(message: server.values.Value) -> Outcome {
+    if !message.is_text("stopReason", "error") { return .Completed }
+    .Failed { detail: message.filled("errorMessage") ?? "Pi stopped with an error." }
+}
+
+pub fn failure_detail(outcome: Outcome) -> Option<str> {
+    match outcome {
+        .Pending | .Completed => .None,
+        .Failed { detail } => .Some(detail.clone()),
+    }
 }
 
 pub fn stop_for(detail: str, now_ms: f64) -> server.values.Value {
@@ -20,4 +26,17 @@ pub fn stop_for(detail: str, now_ms: f64) -> server.values.Value {
 priv fn is_usage_limit(detail: str) -> bool {
     for pattern in USAGE_LIMITS { if server.text.matches(detail, pattern) { return true } }
     server.harness.is_out_of_credits(detail)
+}
+
+test "the final assistant message determines the Pi failure" {
+    let mapper = Mapper {}
+    let message = server.values.object().with_text("role", "assistant")
+    let failed = message.clone().with_text("stopReason", "error")
+    let _ = mapper.take("message_end", server.values.object().with("message", failed), .None)
+    assert failure_detail(mapper.outcome) == .Some("Pi stopped with an error.")
+    let done = message.with_text("stopReason", "stop").with_text("errorMessage", "unused")
+    let _ = mapper.take("message_end", server.values.object().with("message", done), .None)
+    assert mapper.outcome is .Completed
+    mapper.start_run()
+    assert mapper.outcome is .Pending
 }
