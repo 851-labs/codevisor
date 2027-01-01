@@ -15,6 +15,7 @@ pub layer Host: client.simulators.Simulators {
 }
 
 priv struct Lab {
+    settings: std.Map<str, api.SimulatorSettings> = std.Map.new()
     list: api.SimulatorList
     serial: u64 = 0
     events: Vec<client.simulators.Event> = []
@@ -76,7 +77,24 @@ priv fn Lab.answer(mut l: Lab, q: client.simulators.Request) -> client.simulator
                 features: [], displays: [display]
             })
         }
-        .Settings(_) | .Change(_) | .Chrome(_) => {}
+        .Settings(id) => return .Settings(l.settings.get(id) ?? defaults())
+        .Change(edit) => {
+            let value = client.simulators.apply(l.settings.get(edit.udid) ?? defaults(), edit)
+            l.settings.insert(edit.udid.clone(), value.clone())
+            return .Settings(move value)
+        }
+        .Chrome(_) => {}
     }
     fail api.Failure.Refused { status: 404, message: "Unavailable on this simulator." }
+}
+
+priv fn defaults() -> api.SimulatorSettings {
+    api.SimulatorSettings {
+        appearance: .Some(.Light), liquid_glass: .Some(0.35), color_filter: .Some(.None), content_size: .Some(.Large)
+        increase_contrast: .Some(false), reduce_motion: .Some(false), show_borders: .Some(false)
+        reduce_transparency: .Some(false), voice_over: .Some(false), location: .None, volume: .Some(60.0)
+        audio_output: .Some("system"), audio_input: .Some("system")
+        audio_outputs: .Some([api.SimulatorAudioDevice { uid: "speakers", name: "Speakers" }])
+        audio_inputs: .Some([api.SimulatorAudioDevice { uid: "mic", name: "Microphone" }])
+    }
 }

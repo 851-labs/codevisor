@@ -2,12 +2,14 @@ namespace client.simulator
 
 enum Page { Devices, Types, Versions(str), Name(str, str, str), Rename(str) }
 pub enum Msg {
+    Settings, Done, Options(Picker), Change(api.SimulatorSettingsChange)
     Screen(ScreenEvent)
     Device(client.simulators.Msg), Pick(kit.ComboPanelMsg), Focus(ui.Id)
     Retry, New, Rename, Edit(str), Save, Cancel
 }
 pub struct State {
     pub manager: client.simulators.Manager
+    priv settings: client.simulators.Settings = .Closed
     priv screen: Screen = .Detached
     priv page: Page = .Devices
     priv panel: kit.ComboPanelState = kit.ComboPanelState.new()
@@ -56,14 +58,21 @@ pub fn State.update(mut s: State) -> bool needs { client.simulators.Simulators }
     let changed = !s.pending.is_empty()
     for action in move std.mem.take(mut s.pending) {
         if s.screen is .Failed(_) { s.screen = .Detached }
+        s.settings = .Closed
         s.manager.on(move action)
         if !(s.manager.operation is .Failed(_)) { s.open(.Devices) }
     }
+    if s.manager.target() is .Some(target) { s.settings.submit(target) }
     // A successful edit can also return the refreshed catalog in the same turn in samples.
     for _ in 0..2 {
         let replies = client.simulators.Simulators.take_events()
         if replies.is_empty() { break }
         for event in move replies {
+            if s.settings.receive(event) {
+                if s.manager.target() is .Some(target) { s.settings.submit(target) }
+                changed = true
+                continue
+            }
             if !s.manager.awaits(event) { continue }
             s.manager.on(.Answer(move event))
             if !(s.manager.operation is .Failed(_)) { s.open(.Devices) }
@@ -82,6 +91,12 @@ pub fn State.update(mut s: State) -> bool needs { client.simulators.Simulators }
 
 pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
     match move msg {
+        .Settings => if s.manager.running() is .Some(_) { s.settings = .Opening }
+        .Done => s.settings = .Closed
+        .Options(picker) => if s.settings.shown() is .Some(value) && s.manager.target() is .Some(target) {
+            picker.open(value, target.udid, mut c)
+        }
+        .Change(edit) => if s.manager.preferences.udid == .Some(edit.udid.clone()) { s.settings.edit(move edit) }
         .Screen(event) => {
             let batch = s.screen_event(move event)
             s.outgoing.append_move(move batch)

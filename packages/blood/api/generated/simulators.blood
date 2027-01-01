@@ -156,7 +156,7 @@ impl std.Json for SimulatorLocation {
 
 @derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SimulatorSettings {
     @std.Json(omit_empty: true) pub appearance: Option<SimulatorAppearance> = .None
-    @std.Json(omit_empty: true) pub liquid_glass: Option<i64> = .None
+    @std.Json(omit_empty: true) pub liquid_glass: Option<f64> = .None
     @std.Json(omit_empty: true) pub color_filter: Option<SimulatorColorFilter> = .None
     @std.Json(omit_empty: true) pub content_size: Option<SimulatorContentSize> = .None
     @std.Json(omit_empty: true) pub increase_contrast: Option<bool> = .None
@@ -175,7 +175,7 @@ impl std.Json for SimulatorLocation {
 @derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SimulatorSettingsChange {
     pub udid: str
     @std.Json(omit_empty: true) pub appearance: Option<SimulatorAppearance> = .None
-    @std.Json(omit_empty: true) pub liquid_glass: Option<i64> = .None
+    @std.Json(omit_empty: true) pub liquid_glass: Option<f64> = .None
     @std.Json(omit_empty: true) pub color_filter: Option<SimulatorColorFilter> = .None
     @std.Json(omit_empty: true) pub content_size: Option<SimulatorContentSize> = .None
     @std.Json(omit_empty: true) pub increase_contrast: Option<bool> = .None

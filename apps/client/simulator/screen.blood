@@ -116,6 +116,7 @@ fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevic
     let row = ui.Box { w: .Hug, h: .Hug, gap: kit.SPACE_S, align: .Center }
     v.row("buttons", row) { mut v =>
         let b = kit.Button { size: .Small }
+        kit.button(mut v, "settings", "Device Settings…", b, p, .Settings)
         if family == "Apple TV" {
             kit.button(mut v, "back", "Back", b, p, .Screen(.Press(a.id, .Back)))
             kit.button(mut v, "tv", "TV", b, p, .Screen(.Press(a.id, .Home)))

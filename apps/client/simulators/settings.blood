@@ -1,0 +1,100 @@
+namespace client.simulators
+
+/// A pending write owns the confirmed snapshot. Later slider changes coalesce while the host responds.
+pub enum Settings {
+    Closed
+    Opening
+    Loading(core.RequestId)
+    Unavailable(str)
+    Ready(api.SimulatorSettings)
+    Edited(api.SimulatorSettings, api.SimulatorSettingsChange)
+    Saving(core.RequestId, api.SimulatorSettings, api.SimulatorSettingsChange, Option<api.SimulatorSettingsChange>)
+    Refused(api.SimulatorSettings, str)
+}
+
+pub fn Settings.shown(s: Settings) -> Option<api.SimulatorSettings> {
+    match s {
+        .Closed | .Opening | .Loading(_) | .Unavailable(_) => .None
+        .Ready(value) | .Refused(value, _) => .Some(value.clone())
+        .Edited(value, draft) => .Some(apply(value, draft))
+        .Saving(_, value, draft, next) => {
+            let current = apply(value, draft)
+            if next is .Some(edit) { .Some(apply(current, edit)) } else { .Some(move current) }
+        }
+    }
+}
+
+pub fn Settings.edit(mut s: Settings, move edit: api.SimulatorSettingsChange) {
+    let old = std.mem.replace(mut s, .Closed)
+    s = match move old {
+        .Ready(value) | .Refused(value, _) => .Edited(move value, move edit)
+        .Edited(value, draft) => { combine(mut draft, edit); .Edited(move value, move draft) }
+        .Saving(id, value, draft, next) => {
+            let change = next ?? api.SimulatorSettingsChange { udid: edit.udid.clone() }
+            combine(mut change, edit)
+            .Saving(id, move value, move draft, .Some(move change))
+        }
+        .Closed => .Closed
+        .Opening => .Opening
+        .Loading(id) => .Loading(id)
+        .Unavailable(why) => .Unavailable(move why)
+    }
+}
+
+pub fn Settings.submit(mut s: Settings, target: Target) needs { Simulators } {
+    if s is .Opening { s = .Loading(Simulators.ask(target.machine, .Settings(target.udid.clone()))) }
+    if s is .Edited(value, draft) {
+        let id = Simulators.ask(target.machine, .Change(draft.clone()))
+        s = .Saving(id, value.clone(), draft.clone(), .None)
+    }
+}
+
+pub fn Settings.receive(mut s: Settings, event: Event) -> bool {
+    if s is .Loading(id) | .Saving(id, _, _, _) {
+        if id != event.id { return false }
+        if event.result is .Ok(.Settings(value)) {
+            if s is .Saving(_, _, _, .Some(next)) { s = .Edited(value.clone(), next.clone()) }
+            else { s = .Ready(value.clone()) }
+        } else {
+            let why = if event.result is .Err(error) { error.message() } else { "No device settings returned." }
+            if s is .Saving(_, confirmed, _, _) { s = .Refused(confirmed.clone(), move why) }
+            else { s = .Unavailable(move why) }
+        }
+        return true
+    }
+    false
+}
+
+priv fn combine(mut draft: api.SimulatorSettingsChange, edit: api.SimulatorSettingsChange) {
+    if edit.appearance is .Some(_) { draft.appearance = edit.appearance.clone() }
+    if edit.liquid_glass is .Some(_) { draft.liquid_glass = edit.liquid_glass.clone() }
+    if edit.color_filter is .Some(_) { draft.color_filter = edit.color_filter.clone() }
+    if edit.content_size is .Some(_) { draft.content_size = edit.content_size.clone() }
+    if edit.increase_contrast is .Some(_) { draft.increase_contrast = edit.increase_contrast.clone() }
+    if edit.reduce_motion is .Some(_) { draft.reduce_motion = edit.reduce_motion.clone() }
+    if edit.show_borders is .Some(_) { draft.show_borders = edit.show_borders.clone() }
+    if edit.reduce_transparency is .Some(_) { draft.reduce_transparency = edit.reduce_transparency.clone() }
+    if edit.voice_over is .Some(_) { draft.voice_over = edit.voice_over.clone() }
+    if edit.location is .Some(_) { draft.location = edit.location.clone() }
+    if edit.volume is .Some(_) { draft.volume = edit.volume.clone() }
+    if edit.audio_output is .Some(_) { draft.audio_output = edit.audio_output.clone() }
+    if edit.audio_input is .Some(_) { draft.audio_input = edit.audio_input.clone() }
+}
+
+pub fn apply(base: api.SimulatorSettings, edit: api.SimulatorSettingsChange) -> api.SimulatorSettings {
+    let value = base.clone()
+    if edit.appearance is .Some(_) { value.appearance = edit.appearance.clone() }
+    if edit.liquid_glass is .Some(_) { value.liquid_glass = edit.liquid_glass.clone() }
+    if edit.color_filter is .Some(_) { value.color_filter = edit.color_filter.clone() }
+    if edit.content_size is .Some(_) { value.content_size = edit.content_size.clone() }
+    if edit.increase_contrast is .Some(_) { value.increase_contrast = edit.increase_contrast.clone() }
+    if edit.reduce_motion is .Some(_) { value.reduce_motion = edit.reduce_motion.clone() }
+    if edit.show_borders is .Some(_) { value.show_borders = edit.show_borders.clone() }
+    if edit.reduce_transparency is .Some(_) { value.reduce_transparency = edit.reduce_transparency.clone() }
+    if edit.voice_over is .Some(_) { value.voice_over = edit.voice_over.clone() }
+    if edit.location is .Some(place) { value.location = place.clone() }
+    if edit.volume is .Some(_) { value.volume = edit.volume.clone() }
+    if edit.audio_output is .Some(_) { value.audio_output = edit.audio_output.clone() }
+    if edit.audio_input is .Some(_) { value.audio_input = edit.audio_input.clone() }
+    value
+}
