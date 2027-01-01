@@ -22,3 +22,13 @@ namespace client
         assert events[1] is .Picture { number: 1, .. }
     }
 }
+
+@tag("live") test "Mac displays are explicit, and never interpreted as simulator or Computer Use targets" {
+    provide { std.sys.Host } {
+        let a = App.from_args(["--samples", "--desktop", "--native", "--display", "wide"])?
+        assert a.window.desktop is .Some(s) && s.transport is .Native(id) && id == "wide"
+        assert (try App.from_args(["--desktop", "--display", "wide"])) is .Err(_)
+        assert (try App.from_args(["--desktop", "--native", "--display", "simulator:demo"])) is .Err(_)
+        assert (try App.from_args(["--desktop", "--native", "--display", "computer-use:demo"])) is .Err(_)
+    }
+}

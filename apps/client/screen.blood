@@ -5,20 +5,29 @@ priv const SCREEN_SLOT: u32 = 41
 priv const CURSOR_SLOT: u32 = 42
 
 fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn) needs {
-    desktops.Desktops, ui.WindowHost
+    desktops.Desktops, mac_viewer.MacViewer, ui.WindowHost
 } {
     let .Some(s) = move std.mem.take(mut a.window.desktop) else { return }
     let submitted = s.needs_receipt() && t.rebuilt
+    let target = s.transport.clone()
     let requests = s.take_requests()
     a.window.desktop = .Some(move s)
     if submitted { a.send(mut w, .Desktop(.Submitted(ui.WindowHost.now_ns()))) }
     for request in move requests {
-        if request is .SendClipboard {
-            if sh.clipboard_read() is .Some(text) { desktops.Desktops.send(.Clipboard(move text)) }
-            else { a.send(mut w, .Desktop(.Notice("There’s no text to send."))) }
-        } else { desktops.Desktops.send(move request) }
+        let job = if request is .SendClipboard {
+            let .Some(text) = sh.clipboard_read() else {
+                a.send(mut w, .Desktop(.Notice("There’s no text to send.")))
+                continue
+            }
+            desktops.Request.Clipboard(move text)
+        } else { move request }
+        if target is .Native(display) {
+            if job is .Open(machine) { mac_viewer.MacViewer.open(machine, display) }
+            else { mac_viewer.MacViewer.send(move job) }
+        } else { desktops.Desktops.send(move job) }
     }
-    for event in move desktops.Desktops.take_events() {
+    let events = if target is .Native(_) { mac_viewer.MacViewer.take_events() } else { desktops.Desktops.take_events() }
+    for event in move events {
         let msg: desktop.Msg = match move event {
             .Connection(state) => .Connection(move state)
             .Picture { frame, number } => {

@@ -33,3 +33,13 @@ test "View only, letterboxes and stale pixels never pass a click to the host" {
     click(mut s, 300.0, 150.0)
     assert s.picture is .Some(_) && s.take_requests().is_empty()
 }
+
+test "retry on another machine preserves the selected Mac display" {
+    let s = State.open(client.workspaces.MachineId { text: "studio" }, .Native("wide"))
+    let _ = s.take_requests()
+    send(mut s, .Connection(.Failed(.NetworkBlocked)))
+    send(mut s, .Connect)
+    let jobs = s.take_requests()
+    assert jobs.len() == 1 && jobs[0] is .Open(machine) && machine.text == "studio"
+    assert s.transport is .Native(id) && id == "wide"
+}

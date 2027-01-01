@@ -7,7 +7,10 @@ pub enum Msg {
 }
 enum Details { Closed, Open }
 enum Pointer { Away, Here(u16, u16, u8) }
+pub enum Transport { Vnc, Native(str) }
 pub struct State {
+    pub transport: Transport
+    priv machine: client.workspaces.MachineId
     priv connection: client.desktops.Connection = .Off
     priv picture: Option<kit.video.Surface> = .None
     priv shape: Option<(kit.video.Surface, u16, u16)> = .None
@@ -21,7 +24,10 @@ pub struct State {
 }
 
 pub fn State.new() -> State {
-    let s = State {}
+    State.open(client.workspaces.MachineId { text: "local" }, .Vnc)
+}
+pub fn State.open(move machine: client.workspaces.MachineId, move transport: Transport) -> State {
+    let s = State { machine: move machine, transport: move transport }
     s.connect()
     s
 }
@@ -33,7 +39,7 @@ priv fn State.connect(mut s: State) {
     s.pointer = .Away
     s.clipboard = .None
     s.timing = Timing {}
-    s.requests.push(.Open(client.workspaces.MachineId { text: "local" }))
+    s.requests.push(.Open(s.machine.clone()))
 }
 pub fn State.take_requests(mut s: State) -> Vec<client.desktops.Request> { std.mem.take(mut s.requests) }
 

@@ -108,3 +108,17 @@ pub layer Desktops: client.desktops.Desktops {
     }
     fn take_events() -> Vec<client.desktops.Event> { events.with { mut q => std.mem.take(mut q) } }
 }
+
+pub layer MacViewer: client.mac_viewer.MacViewer {
+    let events: std.sync.Mutex<Vec<client.desktops.Event>> = std.sync.Mutex.new([])
+    fn open(machine: client.workspaces.MachineId, display: str) {
+        events.with { mut q =>
+            q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
+            q.push(.Picture { frame: test_card(), number: 1 })
+        }
+    }
+    fn send(move request: client.desktops.Request) {
+        if request is .Close { events.with { mut q => q.push(.Connection(.Off)) } }
+    }
+    fn take_events() -> Vec<client.desktops.Event> { events.with { mut q => std.mem.take(mut q) } }
+}

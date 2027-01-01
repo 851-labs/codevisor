@@ -60,3 +60,9 @@ The test measures key send to the first changed decoded picture. The viewer meas
 | Linux, view only                     | Linux, control                                            |
 | ------------------------------------ | --------------------------------------------------------- |
 | ![View only](screens/linux-view.png) | ![Controlling a test terminal](screens/linux-control.png) |
+
+## Selecting a viewer
+
+Use `./b client --desktop` for the server’s VNC desktop. For a Mac server, build the channel library with `packages/blood/screen_media/channel/build.sh`, then use `./b client --desktop --native`. Add `--display ID` to request a particular display. The client keeps the machine and display on Retry. It never falls back to another display or transport. Simulator and Computer Use targets have their own entry points.
+
+Add `--samples` to check the toolbar and aspect fit against a test card without contacting a server. This does not exercise the native decoder or prove that a Mac is sharing.
