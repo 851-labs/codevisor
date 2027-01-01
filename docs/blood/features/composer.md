@@ -20,7 +20,7 @@ GET `/v1/composer-skills`, file upload `/v1/files?name=…`, GET `/v1/files/{id}
 
 **Reconsider** Return can perform a command when the user expects to send literal text. Keep the highlighted action and Escape route conspicuous.
 
-**Linux composer** The paperclip names the file action directly. Quoted sources have their own buttons above the typing area so a long quotation cannot push the caret out of view. A single quotation mark holds each position in the text and follows undo, redo and deletion. Copying that selection includes the original source and words.
+**Linux composer** The plus button opens file and photo choices. Model search opens above the editor so the results stay on screen near the bottom of a small window. Return and Escape put the caret back where the search started. Quoted sources have their own buttons above the typing area so a long quotation cannot push the caret out of view. A single quotation mark holds each position in the text and follows undo, redo and deletion. Copying that selection includes the original source and words.
 
 ## Parity check
 

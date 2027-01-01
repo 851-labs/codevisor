@@ -227,6 +227,9 @@ fn apply_confirmation(mut h: client.models.Harness, move confirmation: client.mo
 }
 
 fn parameters(h: client.models.Harness, mut menu: ui.Menu<Msg>) {
+    if h.options.any({ o => o.id is .Config("model") && !o.choices.is_empty() }) {
+        menu.item("Search models…", .Search(.Open))
+    }
     let rows: u64 = 0
     for opt in h.options { rows += 2 + opt.choices.len() }
     for opt in h.options {

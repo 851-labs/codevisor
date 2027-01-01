@@ -98,10 +98,12 @@ fn State.suggest(mut s: State, move m: SuggestionMsg, a: Availability, mut cmds:
     if rows[at].action is .Compact { .Some(.Compact) } else { .None }
 }
 fn State.menu_height(s: State) -> f32 {
+    if s.search is .Open { menu, .. } { return 84.0 + 29.0 * std.num.min<u64>(5, menu.options.len()).to_f32() }
     let .Open(_, rows, _) = s.suggestions else { return if s.fork is .Idle { 0.0 } else { ROW + 6.0 } }
     ROW * std.num.clamp<u64>(rows.len(), 1, MAX_ROWS).to_f32() + 6.0
 }
 fn State.menu_rows(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.search is .Open { .. } { s.draw_search(width, p, mut v); return }
     let .Open(_, rows, at) = s.suggestions else {
         match s.fork {
             .Idle => {}
