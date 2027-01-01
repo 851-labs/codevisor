@@ -468,7 +468,8 @@ priv fn run_due_steps<Msg>(mut k: DevTools, own: u64, mut w: ui.Scene<Msg>) -> u
                 if posted { return 0 }
                 let file = name.clone()
                 if k.pictures.is_on {
-                    k.pictures.check_picture(host, w.rect_of(k.picture_part), file, w.slab.v.look.dark)
+                    let part = dev_tools.pictures.backing_rect(w.rect_of(k.picture_part), k.headless.scale)
+                    k.pictures.check_picture(host, part, file, w.slab.v.look.dark)
                 } else if k.headless.is_on || ui.ProbeHost.window_number(host) == 0 {
                     capture_frame(mut k, host, file, w.slab.v.look.dark)
                 } else { capture_window(mut k, host, file) }

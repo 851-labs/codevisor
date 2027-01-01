@@ -179,21 +179,11 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Floating => [
             open, .Run("pane.split-right"), .Page(workspaces.WorkspaceId { text: samples.WITH_TABS.clone() }, .FloatFocused)
         ]
-        .SandboxClone | .SandboxFull => {
-            let id = core.RequestId.new(100)
-            let profiles = api.SandboxProfilesResponse { profiles: samples.orchard_profiles() }
-            let event = projects.Event { id, answer: .Profiles(.Ok(move profiles)) }
-            let text = ui.AreaMsg { act: .Insert { text: "Check emoji search" } }
-            let account = samples.orchard_account()
-            let answers = [(f.id.clone(), f.startup) for f in account.providers[0].profiles]
-            let profile = if p is .SandboxFull { "full" } else { "clone" }
-            [
-                .Draft(.Profiles(id)), .Draft(.Event(move event)), .Draft(.Checked(id, move answers))
-                .Draft(.Machine(.Popover { to: .Toggle(ui.key("machine")), list: ui.Id.none() }))
-                .Draft(.Machine(.List(.Pick(profile))))
-                .Draft(.Compose(.Edit(move text))), .Draft(.Compose(.SendPressed))
-            ]
+        .SandboxClone => {
+            let text = ui.AreaMsg { act: .Insert { text: "Cache prompt prefixes between runs." } }
+            [.Draft(.Compose(.Edit(move text)))]
         }
+        .SandboxFull => []
         .ImportChats => [
             .AddProject(.Open)
             .AddProject(.Host(workspaces.MachineId { text: "laptop" }))
@@ -264,6 +254,11 @@ fn App.next_picture(
         }
     }
     a.window = window.State.new(move snapshot, samples.READ_UNTIL_MS)
+    if picture is .SandboxClone | .SandboxFull {
+        // Restore the choice before the catalog arrives. Let Orchard prepare and report its own failure.
+        let profile = if picture is .SandboxFull { "full" } else { "clone" }
+        a.window.restore_target(samples.orchard_choice(profile))
+    }
     a.window.tools = move tools
     let size = if picture is .SandboxSettings | .SandboxEmpty | .SandboxEdit | .SandboxNew | .SandboxVendor {
         ui.Size { w: 900.0, h: 872.0 }

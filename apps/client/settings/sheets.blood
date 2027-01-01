@@ -73,8 +73,8 @@ fn SandboxLayer.draw_sheet(
         ]
     } else {
         opts.title = "Choose a Sandbox Vendor"
-        opts.confirm_title = "Cancel"
-        opts.cancel_title = ""
+        opts.confirm_title = ""
+        opts.can_confirm = false
         opts.focus = ["fields", "page", "sections", "section 0", "group", "rows", "orchard", "touch"]
     }
     kit.dialog(mut v, "sandbox", dialog, opts, p, { m => .SandboxSheet(m) }) { mut v, w =>

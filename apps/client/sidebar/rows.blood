@@ -2,7 +2,6 @@
 namespace client.sidebar
 
 priv const WORKSPACE_PREFIX: str = "workspace:"
-const SETUP_ROW: str = "sandbox-setup"
 priv const NEW_CHAT_ROW: str = "new-chat"
 /// A row with the name of the project under its title.
 const TWO_LINES: f32 = 42.0
@@ -140,13 +139,7 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
         heading.is_expanded = .Some(!s.folded.contains(all))
         out.push(move heading)
         if !s.folded.contains(all) {
-            if s.pending_sandbox is .Some(item) {
-                let row = kit.navigation.Item.new(SETUP_ROW, item.0, client.icons.Icon.Sandbox.symbol())
-                row.height = TWO_LINES
-                row.subtitle = item.1.clone()
-                row.accessibility_label = "${item.0}, ${item.1}"
-                out.push(move row)
-            }
+            s.add_setup(mut out)
             for i in loose { s.append_family(mut out, i, known, mode, .None) }
             for group in move headings {
                 if reachable.contains(group.id) { add_chat(mut group) }
@@ -403,13 +396,4 @@ test "a project heading seeds the preferred reachable copy by server ID, not by 
     assert s.seed("repository:notes", known, selected) is .Some((_, .Some("id-one")))
     assert s.seed("machine:two", known, selected).is_none()
     assert s.seed("machine:one", known, selected) is .Some((_, .None))
-}
-
-pub fn State.pending_setup(mut s: State, move row: Option<(str, str)>) -> bool {
-    if s.pending_sandbox == row { return false }
-    s.pending_sandbox = move row
-    true
-}
-fn State.selected_row(s: State, selection: Selection) -> str {
-    if selection is .NewChat && s.list.item(SETUP_ROW).is_some() { SETUP_ROW.clone() } else { selection.row_id() }
 }
