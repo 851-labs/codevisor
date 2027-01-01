@@ -72,7 +72,7 @@ Run-Checked clang @('-std=c23','-O1',"-I$work/include", "$PSScriptRoot/bake.c",'
 Push-Location $stages
 $env:UI_GPU = 'software'
 $entries = @(Run-Checked "$work/bake.exe" @())
-if ($entries.Count -eq 0) { throw 'No FXC bytecode was generated' }
+if ($entries.Count -eq 0) { throw 'Direct3D 12 pipelines succeeded but the FXC recorder emitted no stages. Check the pinned wgpu-hal FXC hook.' }
 [IO.File]::WriteAllLines("$stages/list.rs", [string[]](@('&[') + $entries + @(']')), $utf8)
 Pop-Location
 

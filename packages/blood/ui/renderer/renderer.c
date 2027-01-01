@@ -254,6 +254,11 @@ static bool can_show(WGPUAdapter adapter, WGPUSurface surface) {
 // Finds a GPU on one backend that can show the window, and leaves its instance and adapter in `g`.
 static bool find_adapter(Gpu *g, WGPUInstanceBackend backend, const char *wish, const UiSurface *window, WGPUSurface *surface) {
     WGPUInstanceExtras extras = { .chain = { .sType = (WGPUSType)WGPUSType_InstanceExtras }, .backends = backend };
+#ifdef _WIN32
+    // The baked stages are FXC bytecode. Auto would silently switch to DXC
+    // when the Windows SDK puts dxcompiler.dll on the builder's PATH.
+    if (backend == WGPUInstanceBackend_DX12) extras.dx12ShaderCompiler = WGPUDx12Compiler_Fxc;
+#endif
     // OpenGL has to know the connection before it can show anything there.
     if (window && window->kind == UI_WAYLAND) {
         extras.displayHandle.type = WGPUNativeDisplayHandleType_Wayland;
