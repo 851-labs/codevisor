@@ -16,7 +16,7 @@ pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32)
 /// the films of the rows.
 pub fn State.draw_under_bars(
     s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32, cover: f32, hover: f32 = 0.0
-    player: kit.video.Player = kit.video.Player.new()
+    player: kit.video.Player = kit.video.Player.new(), tools: SelectionTools = .Copy
 ) -> Option<Thumb> {
     let plan = FrameLayout.new(mut v, s, w, h, cover, p.metrics)
     let selection = live_selection(plan, mut v, s, h)
@@ -33,6 +33,7 @@ pub fn State.draw_under_bars(
         if !plan.rows.is_empty() { draw_rows(mut v, g) }
         if s.top > 0.0 { kit.scroll.top_edge_effect(mut v, "top edge", s.top, plan.hidden_above, p, hover) }
         draw_scroll_to_end(mut v, g)
+        if tools is .Quote { draw_quote(mut v, g) }
     }
     let thumb = plan.thumb(s, v.now_ns, v.scrollers_take_room)
     let (hit, place, keys) = (
@@ -40,12 +41,17 @@ pub fn State.draw_under_bars(
     )
     let moving = plan.moving_area(s)
     v.describe_name("Conversation")
-    v.on_input { move e => if keys is .Some(m) { .Send(m) } else { on_input(s, e, hit, moving, place, thumb) } }
+    v.on_input { move e =>
+        if keys is .Some(m) { .Send(m) } else { on_input(s, e, hit, moving, place, thumb, tools) }
+    }
     v.always_tab()
     if s.has_window_page_keys { page_keys(mut v, s, place) }
     // Rows that fold or a long line that unwraps can bring the end back, and then the page follows it again.
     let free = s.pressed_at is .None && s.thumb_drag is .None && !plan.is_busy()
-    if s.anchor is .Row { .. } && plan.final_room_below < 0.5 && free { v.tell(.ReachedEnd) }
+    if s.anchor is .End && s.holds_end() && free && place.anchor is .Row { .. } {
+        v.tell(.HoldSelection(place.anchor))
+    }
+    if s.anchor is .Row { .. } && plan.final_room_below < 0.5 && free && !s.holds_end() { v.tell(.ReachedEnd) }
     if free && !s.is_moving(v.now_ns) && s.overscroll == 0.0 { plan.remember_line(s, mut v) }
     // A selection can start beside the words.
     if s.drag is .Some(_) { v.cursor(.Text) }

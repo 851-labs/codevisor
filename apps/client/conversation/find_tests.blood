@@ -1,6 +1,6 @@
 namespace client.conversation
 
-priv fn answers(mut d: kit.testing.TestWindow<Page, Msg>) needs { client.find.Search } {
+fn answers(mut d: kit.testing.TestWindow<Page, Msg>) needs { client.find.Search } {
     if d.page.state.ask_find() is .Some(m) { d.send_msg(m) }
     for a in move client.find.Search.take_events() { d.send_msg(.Found(move a)) }
     d.draw_frames(2)

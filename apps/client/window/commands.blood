@@ -20,7 +20,7 @@ fn Commands.new() -> Commands {
     Bots, Code, NewBot, ArchiveBot, ArchiveWorkspace, NewProject, NewChat, NewTab, Close, CloseWindow
     ShowCommands, ToggleSidebar, ToggleInspector
     SplitRight, SplitDown, NextPane, PreviousPane, NextTab, PreviousTab, NextWorkspace, PreviousWorkspace
-    FindChat, FindNext, FindPrevious
+    FindChat, FindNext, FindPrevious, AddToChat
     Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
     Settings, Quit
 }
@@ -42,6 +42,7 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
         .NextTab => ("tab.next", "Next Tab"), .PreviousTab => ("tab.previous", "Previous Tab")
         .NextWorkspace => ("workspace.next", "Next Workspace")
         .PreviousWorkspace => ("workspace.previous", "Previous Workspace")
+        .AddToChat => ("chat.quote", "Add to Chat")
         .FindChat => ("chat.find", "Find in Chat…"), .FindNext => ("chat.next", "Find Next")
         .FindPrevious => ("chat.previous", "Find Previous")
         .Save => ("editor.save", "Save"), .ShowFind => ("editor.showfind", "Find…")
@@ -71,6 +72,7 @@ priv fn Command.mac_keys(c: Command) -> (str, str) {
         .SplitRight => "cmd+d", .SplitDown => "shift+cmd+d"
         .NextPane => "opt+cmd+]", .PreviousPane => "opt+cmd+[", .NextTab => "ctrl+tab", .PreviousTab => "shift+ctrl+tab"
         .NextWorkspace => "opt+cmd+down", .PreviousWorkspace => "opt+cmd+up"
+        .AddToChat => "cmd+l"
         .FindChat => "cmd+f", .FindNext => "cmd+g", .FindPrevious => "shift+cmd+g"
         .Save => "cmd+s", .ShowFind => "cmd+f", .Jump => "ctrl+g", .Undo => "cmd+z", .Redo => "shift+cmd+z"
         .Scope => "shift+cmd+m", .Files => "shift+cmd+f", .Switch => "shift+cmd+u"
@@ -98,6 +100,7 @@ priv fn Command.pc_keys(c: Command) -> (str, str) {
         .NextTab => ("cmd+tab or cmd+pagedown", "cmd+tab or cmd+pagedown")
         .PreviousTab => ("shift+cmd+tab or cmd+pageup", "shift+cmd+tab or cmd+pageup")
         .NextWorkspace => ("opt+down", "shift+cmd+down"), .PreviousWorkspace => ("opt+up", "shift+cmd+up")
+        .AddToChat => ("cmd+l", "")
         .FindChat => ("cmd+f", ""), .FindNext => ("cmd+g", ""), .FindPrevious => ("shift+cmd+g", "")
         .Save => ("cmd+s", ""), .ShowFind => ("cmd+f", "shift+cmd+f"), .Jump => ("cmd+g", "")
         .Undo => ("cmd+z", ""), .Redo => ("shift+cmd+z or cmd+y", "")
@@ -110,7 +113,7 @@ priv fn Command.pc_keys(c: Command) -> (str, str) {
 /// Where its usual keys count, or nothing for the whole window.
 fn Command.place(c: Command) -> str {
     match c {
-        .FindChat | .FindNext | .FindPrevious => "chat"
+        .AddToChat | .FindChat | .FindNext | .FindPrevious => "chat"
         .Save | .ShowFind | .Jump | .Undo | .Redo => "editor"
         .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => "review"
         .Back | .Forward => "navigation"
@@ -128,7 +131,7 @@ fn command_groups() -> Vec<(str, Vec<Command>)> {
         ("Codevisor", [Command.Settings, .Quit])
         ("Bots", [Command.NewBot, .ArchiveBot])
         ("Chats and Tabs", [Command.NewChat, .NewTab, .Close, .CloseWindow, .NextTab, .PreviousTab])
-        ("Find in Chat", [Command.FindChat, .FindNext, .FindPrevious])
+        ("Chat", [Command.FindChat, .FindNext, .FindPrevious, .AddToChat])
         ("Files", [Command.NewProject, .Save, .ShowFind, .Jump, .Undo, .Redo])
         ("Changes", [Command.Scope, .Files, .Switch, .Previous, .Next, .Viewed, .Comment])
         ("View", [Command.ShowCommands, .Bots, .Code, .ToggleSidebar, .ToggleInspector])
@@ -143,6 +146,7 @@ fn command_named(id: str) -> Option<Command> { Command.values().find({ c => c.id
 /// Those that a page does by itself.
 priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
     match c {
+        .AddToChat => .Some(.AddToChat)
         .FindChat => .Some(.FindChat), .FindNext => .Some(.FindNext), .FindPrevious => .Some(.FindPrevious)
         .Save => .Some(.Save)
         .ShowFind => .Some(.ShowFind)
@@ -169,7 +173,7 @@ priv fn Command.closes_settings(c: Command) -> bool {
     match c {
         .Settings | .Quit | .CloseWindow | .ShowCommands => false
         // They are for what is behind the settings, so they don't run at all.
-        .FindChat | .FindNext | .FindPrevious | .Save | .ShowFind | .Jump | .Undo | .Redo
+        .AddToChat | .FindChat | .FindNext | .FindPrevious | .Save | .ShowFind | .Jump | .Undo | .Redo
         | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => false
         .Back | .Forward | .NextRow | .PreviousRow | .NewProject | .NewBot | .ArchiveBot | .ArchiveWorkspace
         | .Bots | .Code | .NewChat | .NewTab | .Close | .ToggleSidebar | .ToggleInspector | .SplitRight | .SplitDown
@@ -263,7 +267,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         // Without a page there is only the window to close, and the app ends with its last window.
         .Close | .CloseWindow | .Quit => s.quit(mut cmds)
         .Settings => s.open_settings(.None, mut cmds)
-        .FindChat | .FindNext | .FindPrevious | .Save | .ShowFind | .Jump | .Undo | .Redo
+        .AddToChat | .FindChat | .FindNext | .FindPrevious | .Save | .ShowFind | .Jump | .Undo | .Redo
         | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => {}
         .NewTab | .SplitRight | .SplitDown | .NextPane | .PreviousPane => {}
         .NextTab | .PreviousTab => s.bots.step(c is .PreviousTab, now)
@@ -305,7 +309,9 @@ priv fn State.menu_bar(s: State) -> ui.Menu<Msg> {
             e.standard(one)
         }
         e.line()
-        if s.can_run(.FindChat) { s.add_items(mut e, [Command.FindChat, .FindNext, .FindPrevious]) }
+        if s.can_run(.FindChat) {
+            s.add_items(mut e, [Command.FindChat, .FindNext, .FindPrevious, .AddToChat])
+        }
         else { s.add_items(mut e, [Command.ShowFind, Command.Jump]) }
     }
     m.menu("Changes") { mut r =>

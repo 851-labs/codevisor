@@ -1,0 +1,98 @@
+namespace client.conversation
+
+priv fn example() -> client.chats.Chat {
+    client.chats.Chat { items: [
+        .Prompt(client.chats.Prompt { id: "request", text: "Which trail?" })
+        .Turn(client.chats.Turn {
+            id: "turn", progress: .Ended { seconds: 0 }
+            parts: [.Said(client.chats.Message { id: "route", text: "The **blue** one." })]
+        })
+    ] }
+}
+priv fn choose(mut d: kit.testing.TestWindow<Page, Msg>, row: u64) {
+    let a = kit.markdown.Pos { text_index: row, byte: 0 }
+    let b = kit.markdown.Pos { text_index: 1, byte: 8 }
+    let selection = kit.markdown.Selection.from_anchor(a, kit.markdown.Caret { pos: b })
+    d.send_msg(.Transcript(.ExtendSelection { selection, go: .None }))
+    d.draw_frames(2)
+}
+test "Add to Chat quotes a cross-message selection under its first source and clears the selection" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        say(mut d, .Whole(example()))
+        d.advance_ms(1500)
+        assert !d.page.state.can_quote()
+        choose(mut d, 0)
+        assert d.shows("Add to Chat") && d.page.state.can_quote()
+        d.click("Add to Chat")
+        d.draw_frames(2)
+        assert d.page.state.composer.text().contains("message=\"request\"")
+        assert d.page.state.composer.text().contains("Which trail?\n\nThe blue")
+        assert !d.page.state.can_quote() && !d.shows("Add to Chat")
+    }
+}
+test "a reply quote uses its message identity and rendered text" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        say(mut d, .Whole(example()))
+        d.advance_ms(1500)
+        choose(mut d, 1)
+        d.send_msg(.AddToChat)
+        d.draw_frames(2)
+        assert d.page.state.composer.text().contains("role=\"assistant\" message=\"route\">The blue</codevisor-quote>")
+    }
+}
+
+test "the quote locator crosses rows and whitespace changes but never accepts a later copy" {
+    provide { client.samples.Chats, client.samples.Search } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        say(mut d, .Whole(example()))
+        d.page.state.reveal(Source { item_id: "request", text: "trail?   The\nblue" })
+        d.redraw()
+        answers(mut d)
+        assert d.page.state.transcript.selected() == "trail?\n\nThe blue"
+        d.page.state.reveal(Source { item_id: "request", text: "The blue" })
+        d.redraw()
+        answers(mut d)
+        assert d.shows("Original message not found")
+        d.click("Dismiss")
+        assert d.page.state.original is .Idle
+    }
+}
+test "a quote outside the current page can load its original before declaring it lost" {
+    provide { client.samples.Chats, client.samples.Search } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        say(mut d, .Whole(client.samples.long_chat(15)))
+        d.page.state.reveal(Source { item_id: "route", text: "blue" })
+        d.redraw()
+        d.draw_frames(2)
+        assert !d.shows("Original message not found") && d.shows("Load Earlier Messages")
+        d.click("Load Earlier Messages")
+        assert d.page.state.original is .Loading(_, _)
+        say(mut d, .Earlier { items: example().items, has_earlier: false })
+        answers(mut d)
+        d.advance_ms(1500)
+        assert d.page.state.transcript.selected() == "blue"
+        d.page.state.reveal(Source { item_id: "missing", text: "blue" })
+        d.redraw()
+        d.draw_frames(2)
+        assert d.shows("Original message not found")
+    }
+}
+
+test "retry a page the machine never delivered and ignore a timeout after dismissal" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        say(mut d, .Whole(client.samples.long_chat(15)))
+        d.page.state.reveal(Source { item_id: "missing", text: "blue" })
+        d.redraw()
+        d.send_msg(.LoadSource)
+        let .Loading(_, at) = d.page.state.original else { return assert false }
+        d.send_msg(.SourceTimeout(at))
+        assert d.shows("Retry Finding Original")
+        d.click("Retry Finding Original")
+        d.click("Dismiss")
+        d.send_msg(.SourceTimeout(at))
+        assert d.page.state.original is .Idle
+    }
+}

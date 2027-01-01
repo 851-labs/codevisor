@@ -1,0 +1,123 @@
+namespace client.conversation
+
+/// A selection across replies names the first selected message, as on the Mac.
+pub fn State.can_quote(s: State) -> bool { s.transcript.first_selected_message() is .Some(_) }
+
+fn State.add_quote(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let source = s.transcript.first_selected_message() ?? return
+    let (id, role) = s.origin(source) ?? return
+    let text = s.transcript.selected()
+    if text.is_empty() { return }
+    cmds.scope({ (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut c =>
+        s.transcript.quoted(mut c)
+    }
+    let q = client.composer.Quote { item_id: id, text: move text, role }
+    cmds.send(.Composer(.AddQuote(move q)))
+}
+
+priv fn State.origin(s: State, source: transcript.RowId) -> Option<(str, client.composer.QuoteRole)> {
+    for w in s.known.waiting {
+        if row_id(w.prompt.id, "prompt") == source { return .Some((w.prompt.id.clone(), .User)) }
+    }
+    for item in s.known.items {
+        match item {
+            .Prompt(p) => if row_id(p.id, "prompt") == source { return .Some((p.id.clone(), .User)) }
+            .Turn(t) => {
+                for part in t.parts {
+                    if part is .Said(m) && message_row_id(t.id, m.id) == source {
+                        return .Some((m.id.clone(), .Assistant))
+                    }
+                }
+            }
+        }
+    }
+    .None
+}
+
+struct Source { item_id: str, text: str }
+enum Original {
+    Idle, Requested(Source, u64), Looking(core.RequestId, Source)
+    Earlier(Source), Loading(Source, u64), Failed(Source), Missing
+}
+
+/// Use the server's message id. Older transcripts can name the whole turn instead.
+priv fn State.source_row(s: State, id: str) -> Option<u64> {
+    for item in s.known.items {
+        match item {
+            .Prompt(p) => if p.id == id { return s.transcript.row_index(row_id(id, "prompt")) }
+            .Turn(t) => {
+                for part in t.parts {
+                    if part is .Said(m) && (m.id == id || t.id == id) {
+                        if s.transcript.row_index(message_row_id(t.id, m.id)) is .Some(i) { return .Some(i) }
+                    }
+                }
+            }
+        }
+    }
+    s.transcript.row_index(row_id(id, "prompt"))
+}
+
+fn State.reveal(mut s: State, move q: Source) {
+    s.search = .Closed
+    s.transcript.top = 0.0
+    s.transcript.highlight = .None
+    s.transcript.clear_selection()
+    if s.source_row(q.item_id) is .Some(i) { s.original = .Requested(move q, i) }
+    else if s.known.has_earlier { s.original = .Earlier(move q) }
+    else { s.original = .Missing }
+}
+fn State.load_source(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.original is .Earlier(q) | .Failed(q) {
+        if s.source_row(q.item_id) is .Some(i) { s.original = .Requested(q.clone(), i); return }
+        if s.earlier is .Resting || s.original is .Failed(_) { s.asks.push(.LoadEarlier) }
+        let now = cmds.now()
+        s.original = .Loading(q.clone(), now)
+        cmds.after(std.time.millis(8000), .SourceTimeout(now))
+    }
+}
+/// A result names row numbers. If a page arrived before it, ask again with the new numbers.
+fn State.recheck_original(mut s: State, paging: bool) {
+    match s.original {
+        .Looking(_, q) | .Requested(q, _) => s.reveal(q.clone())
+        .Loading(q, _) | .Earlier(q) => {
+            if s.stage is .Failed { .. } | .Closed { s.original = .Failed(q.clone()) }
+            else if paging || s.source_row(q.item_id) is .Some(_) { s.reveal(q.clone()) }
+        }
+        .Failed(q) => if paging { s.reveal(q.clone()) }
+        .Missing | .Idle => {}
+    }
+}
+fn State.located(mut s: State, move answer: client.find.Answer) {
+    let .Looking(_, q) = move std.mem.replace(mut s.original, .Idle) else { return }
+    let .Found(_, hits) = move answer else { s.original = .Failed(move q); return }
+    if hits.is_empty() { s.original = .Missing; return }
+    let first = hits[0]
+    let last = hits[hits.len() - 1]
+    s.transcript.reveal_selection(
+        kit.markdown.Pos { text_index: first.row, byte: first.lo }
+        kit.markdown.Pos { text_index: last.row, byte: last.hi }
+    )
+}
+fn State.draw_original(s: State, x: f32, bottom: f32, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.original is .Idle { return }
+    let height: f32 = 40.0
+    let at = ui.Rect.new(x, bottom - height - kit.SPACE_S, w, height)
+    kit.place(mut v, "original", at) { mut v =>
+        let style = v.style(ui.Style { bg: .Some(p.content_background) })
+        let small = kit.Button { size: .Small }
+        v.row("status", ui.Box { style, align: .Center, justify: .Center, gap: kit.SPACE_S }) { mut v =>
+            match s.original {
+                .Loading(_, _) | .Requested(_, _) | .Looking(_, _) => {
+                    kit.spinner(mut v, "loading", "Finding the original message", 16.0, p)
+                }
+                .Failed(_) => kit.button(mut v, "retry", "Retry Finding Original", small, p, .LoadSource)
+                .Earlier(_) => kit.button(mut v, "earlier", "Load Earlier Messages", small, p, .LoadSource)
+                .Missing => v.text("missing", "Original message not found", v.style(ui.Style {
+                    font: p.font(.Callout), color: .Some(p.secondary)
+                }))
+                .Idle => {}
+            }
+            kit.button(mut v, "dismiss", "Dismiss", small, p, .DismissSource)
+        }
+    }
+}

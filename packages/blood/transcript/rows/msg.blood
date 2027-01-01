@@ -36,6 +36,7 @@ pub enum Msg {
     Wheel { page: WheelInput, wheel: kit.scroll.AreaWheel }
     /// The end came into view after something folded.
     ReachedEnd
+    HoldSelection(Anchor), ResumeEnd(u64)
     /// The first visible line of a stationary page, before it wraps or receives media.
     Reading { from: Anchor, line: ReadingLine }
     ScrollTo(ScrollTarget)
@@ -80,7 +81,8 @@ pub enum Msg {
     Accept
     Decline
     /// A right click, on a link or beside one.
-    Menu { pos: kit.markdown.Pos, link: Option<(u64, u32)> }
+    Menu { pos: kit.markdown.Pos, link: Option<(u64, u32)>, tools: SelectionTools }
+    AddToChat
     CopyLink { row: RowId, to: str }
     /// The file that a link goes to, selected in the Finder.
     ShowLinkInFinder { row: RowId, to: str }
@@ -103,6 +105,7 @@ pub enum Msg {
 
 /// What the app has to do itself.
 @derive(Eq, Show) pub enum Out {
+    AddToChat
     /// A quote in a prompt points back to these words in an earlier message.
     RevealQuote { item_id: str, text: str }
     OpenLink(str)

@@ -41,6 +41,7 @@ pub struct State {
     /// The guessed height above each row.
     priv row_offsets: Vec<f32> = [0.0]
     priv anchor: Anchor = .End
+    priv end_hold: EndHold = .Free
     /// The line measured at this scroll position. A different position invalidates it.
     priv reading: Option<ReadingLine> = .None
     /// Moves what is drawn away from `at`, and dies out.

@@ -5,7 +5,7 @@ namespace client.pages
 @derive(Copy, Eq, Show, std.Variants) pub enum Action {
     NewTab, NextTab, PreviousTab, SplitLeft, SplitRight, SplitUp, SplitDown, NextPane, PreviousPane
     FocusLeft, FocusRight, FocusUp, FocusDown, CloseTab, Reopen
-    FindChat, FindNext, FindPrevious
+    FindChat, FindNext, FindPrevious, AddToChat
     Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
     /// The pane with the keyboard, or its tab when it is the only one there.
     Close
@@ -134,6 +134,10 @@ pub fn State.allows(s: State, a: Action) -> bool {
     let place = s.place()
     match a {
         .Reopen => !s.recent.is_empty()
+        .AddToChat => {
+            let t = s.tabs[s.selected]
+            t.leaves[t.focused_leaf()].content.can_quote()
+        }
         .FindChat | .FindNext | .FindPrevious => place is .Chat
         .ShowFind => place is .Shell | .Editor
         .Save | .Jump | .Undo | .Redo => place is .Editor
