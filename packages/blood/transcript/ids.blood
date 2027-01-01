@@ -111,3 +111,11 @@ pub fn State.visible_ids(s: State) -> Vec<RowId> {
 
 /// The words the rows were made from, in order.
 pub fn State.row_texts(s: State) -> Vec<str> { [row.text.clone() for row in s.rows] }
+
+/// When paging, the header may disappear or move above the incoming page.
+/// Keep the first content row at its current position instead. A reader who moved on stays there.
+pub fn State.hold_after_header(mut s: State, header: RowId, height: f32) {
+    if s.rows.len() > 1 && s.rows[0].id == header && s.anchor is .Row { row: 0, within } {
+        s.anchor = .Row { row: 1, within: within - height }
+    }
+}

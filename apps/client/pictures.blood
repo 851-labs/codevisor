@@ -6,12 +6,14 @@ namespace client
     Bots, BotEditor, BotProjects
     NewChat, Chat, Links
     CloseWindow, Tabs, Split, Drawer, Palette
+    History
     Files, Editor, Review
     Settings, Appearance, Notifications, Shortcuts, Plugins, Skills, Developer, SettingsSearch, NarrowSettings
 }
 priv fn Picture.name(p: Picture) -> str {
     match p {
         .BotProjects => "bot-projects", .BotEditor => "bot-editor", .Bots => "bots"
+        .History => "chat-history"
         .Editor => "editor", .Files => "files", .Review => "review"
         .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
         .Shortcuts => "settings-shortcuts", .Plugins => "settings-plugins"
@@ -43,6 +45,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Skills => [settings_page(.Skills)]
         .Developer => [settings_page(.Developer)]
         .SettingsSearch => [.Run("settings"), .Settings(.Search("sound"))]
+        .History => [window.Msg.open(workspaces.WorkspaceId { text: "earlier-work-0" })]
         .Files => [open, window.Msg.files()]
         .Review => [
             window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" }), .Run("tab.next")
@@ -89,7 +92,7 @@ fn App.next_picture(
         on(mut app, move msg, move cmds)
     }
     let tools = std.mem.replace(mut a.window.tools, dev_tools.tools.DevTools.new())
-    a.window = window.State.new(samples.snapshot())
+    a.window = window.State.new(if picture is .History { samples.long_snapshot(1) } else { samples.snapshot() })
     a.window.tools = move tools
     dev_tools.tools.resize_window(sh, ui.Size { w: picture.width(), h: window.DEFAULT_SIZE.h })
     // They come with the next turn, when the window has its size.

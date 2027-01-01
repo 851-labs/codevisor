@@ -75,6 +75,57 @@ test "a message that the machine refused can be sent again" {
         assert d.page.state.asks.len() == 1 && d.page.state.asks[0] is .Retry("no")
     }
 }
+test "the first prompt stays put when history arrives, including the last page" {
+    provide { client.samples.Chats } {
+        for more in [true, false] {
+            let d = open_chat("earlier-work-0-chat")
+            d.page.state.transcript.scroll_to_share(0.0, 700.0)
+            d.redraw()
+            d.advance_ms(600)
+            let rows = ui.key("chat").child("said").child("transcript").child("rows")
+            let first = rows.child(d.page.state.transcript.rows[1].id.view_key())
+            let before = d.scene.rect_of(first)
+            assert before is .Some(_)
+            say(mut d, .Earlier { items: client.samples.sample_chat("x-chat").items, has_earlier: more })
+            for _ in 0..45 {
+                d.draw_frames(1)
+                assert d.scene.rect_of(first) == before
+            }
+        }
+    }
+}
+
+test "streaming at the end leaves the middle of a long history in place" {
+    provide { client.samples.Chats } {
+        let d = open_chat("earlier-work-0-chat")
+        let answer = client.chats.Turn {
+            id: "latest", progress: .Running(.Writing), messages: [client.chats.Message { id: "one", text: "First" }]
+        }
+        say(mut d, .Item(.Turn(answer.clone())))
+        d.advance_ms(600)
+        let middle = message_row_id("turn 100", "0")
+        d.page.state.transcript.scroll_to_row(middle, 80.0)
+        d.redraw()
+        let row = ui.key("chat").child("said").child("transcript").child("rows").child(middle.view_key())
+        let before = d.scene.rect_of(row)
+        assert before is .Some(_)
+        for i in 0..20 {
+            answer.messages[0].text = "First **answer** $i"
+            say(mut d, .Item(.Turn(answer.clone())))
+            d.draw_frames(1)
+            assert d.scene.rect_of(row) == before
+        }
+        // A replacement may have the same number of messages and a new identity.
+        answer.messages[0] = client.chats.Message { id: "two", text: "Corrected" }
+        say(mut d, .Item(.Turn(answer)))
+        let n = d.page.state.transcript.rows.len()
+        assert d.page.state.transcript.rows[n - 1].id == message_row_id("latest", "two")
+        assert d.page.state.transcript.rows[n - 1].text == "Corrected"
+        d.advance_ms(600)
+        assert d.scene.rect_of(row) == before
+    }
+}
+
 test "earlier items are asked for once each time that somebody gets to the first" {
     provide { client.samples.Chats } {
         let d = open_chat("earlier-work-0-chat")
@@ -82,7 +133,7 @@ test "earlier items are asked for once each time that somebody gets to the first
         assert d.page.state.known.has_earlier && d.page.state.earlier == .Resting
         for _ in 0..800 { d.send_input(.Wheel { x: 450.0, y: 300.0, dx: 0.0, dy: -900.0, precise: true }) }
         d.advance_ms(600)
-        assert d.page.state.earlier == .Asked && d.page.state.asks.len() == 1
+        assert d.page.state.earlier is .Asked { .. } && d.page.state.asks.len() == 1
         // The machine is away: nothing comes, and the window rests.
         d.page.state.asks = []
         d.advance_ms(1500)
@@ -108,7 +159,7 @@ test "a chat that can’t be read says why, and is asked for again" {
 test "a chat after a long day draws no more than a short one, and nothing while nobody writes" {
     provide { client.samples.Chats } {
         let counts: Vec<u64> = []
-        for turns in [20u64, 400] {
+        for turns in [20u64, 2000] {
             let d = open_chat("chart-token-spend-per-model-chat")
             say(mut d, .Whole(client.samples.long_chat(turns)))
             d.advance_ms(1500)
