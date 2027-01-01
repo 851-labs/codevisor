@@ -223,3 +223,12 @@ test "a slow or failed model lookup lets setup finish once" {
         assert !s.covered()
     }
 }
+
+test "a successful scan with no recent projects is complete" {
+    let status = complete_setup()
+    status.projects = .Some([])
+    let finished = progress(status, .Done(["Demo"]))
+    assert finished.projects is .Done(items) && items.is_empty() && finished.finished()
+    status.state = .Failed
+    assert progress(status, .Done(["Demo"])).projects is .Failed(_)
+}

@@ -2,6 +2,7 @@ namespace client.conversation
 
 fn question_row(turn: str, a: client.chats.Interaction) -> transcript.Row {
     let id = row_id(turn, "question ${a.request.id}")
+    if a.setup_request() is .Some(setup) { return setup_row(id, setup) }
     if a.plugin() is .Some(link) { return plugin_row(id, a, link) }
     let (title, body) = client.questions.summary(a)
     let step = transcript.WorkStep {
@@ -17,9 +18,11 @@ priv fn plugin_row(
     let name = a.request.questions[0].title
     let state: transcript.InlineAction = if a.outcome is .Answered(_) { .Connected }
         else if link is .Unavailable { .Unavailable } else { .Connect }
+    let detail = if state is .Unavailable { "This request has no installed plugin or catalog entry to open." }
+        else { a.request.message.clone() }
     let card = transcript.Card {
         style: .Inline(state), symbol: client.icons.Icon.Plugins.symbol(), title: name.clone()
-        detail: a.request.message.clone(), accept_title: if state is .Connect { "Connect" } else { "" }
+        detail, accept_title: if state is .Connect { "Connect" } else { "" }
     }
     transcript.Row.card(card).with_id(id)
 }
@@ -31,7 +34,9 @@ fn State.plugin_at(s: State, row: transcript.RowId) -> Option<Out> {
         for part in t.parts {
             let .Asked(a) = part else { continue }
             if !(a.outcome is .Waiting) || row != row_id(t.id, "question ${a.request.id}") { continue }
-            if a.plugin() is .Some(link) { return .Some(.PluginSettings(link.to_owned())) }
+            if a.plugin() is .Some(link) && !(link is .Unavailable) {
+                return .Some(.PluginSettings(link.to_owned()))
+            }
         }
     }
     .None

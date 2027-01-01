@@ -25,3 +25,29 @@ pub fn Questionnaire.setup(request: Questionnaire, state: SetupState) -> Option<
     }
     .None
 }
+
+@derive(Copy, Eq, Show) pub enum SetupAction { Open, Decline }
+@derive(Eq, Show) pub struct SetupChoice {
+    pub chat: client.workspaces.ChatId
+    pub request: str
+    pub kind: SetupRequest
+    pub action: SetupAction
+}
+
+/// A request without an owning row still needs a sheet, for example in a filtered conversation.
+pub fn ChatEvent.offers_setup(e: ChatEvent, id: str) -> bool {
+    for change in e.changes {
+        if change is .Item(item) && offers(item, id) { return true }
+        if change is .Whole(chat) && chat.items.any({ item => offers(item, id) }) { return true }
+    }
+    false
+}
+
+priv fn offers(item: Item, id: str) -> bool {
+    let .Turn(t) = item else { return false }
+    for part in t.parts {
+        if part is .Asked(a) && a.request.id == id && a.outcome is .Waiting
+            && a.setup_request() is .Some(_) { return true }
+    }
+    false
+}

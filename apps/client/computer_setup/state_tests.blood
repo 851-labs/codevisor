@@ -89,3 +89,28 @@ test "the latest permission probe replaces a failed request and a retry is shown
     assert permission_step(d, .Accessibility) is .Granted
     assert permission_step(d, .ScreenRecording) is .Granted
 }
+
+test "a pending turn offers setup without covering the chat and only its buttons can respond" {
+    let chat = client.workspaces.ChatId { text: "sample" }
+    let here = client.computer.Target { machine: client.workspaces.MachineId { text: "local" }, chat: chat.clone() }
+    let .Some(.Question(q)) = question("first") else { assert false; return }
+    let interaction = client.chats.Interaction { request: q, outcome: .Waiting }
+    let t = client.chats.Turn { id: "ask", parts: [.Asked(interaction)], progress: .Running(.WaitingForAnswer) }
+    let event = client.chats.ChatEvent {
+        chat: chat.clone(), changes: [.Item(.Turn(t)), .Request(question("first"))]
+    }
+    let s = State.new()
+    s.receive(mut event)
+    s.follow(.Some(here.clone()))
+    assert !s.showing(.Some(here.clone()))
+    let choice = client.chats.SetupChoice {
+        chat, request: "old", kind: .ComputerUse(.Pending), action: .Decline
+    }
+    s.choose(here, choice)
+    assert s.prompts[0].stage is .Offered
+    choice.request = "first"
+    s.choose(here, choice)
+    choice.action = .Open
+    s.choose(here, choice)
+    assert s.prompts[0].stage is .Sending(_, .Dismiss("first"))
+}

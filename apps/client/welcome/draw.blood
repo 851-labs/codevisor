@@ -125,6 +125,7 @@ priv fn row(stage: Stage, step: client.launch.Step, w: f32, p: kit.Palette, mut 
     let available = w - 40.0 - 28.0 - 32.0 - v.measure_text(title, p.font(.Body))
     let width = std.num.clamp(available, 0.0, 200.0)
     let detail = match step {
+        .Done(items) if stage is .Projects && items.is_empty() => "None found"
         .Done(items) | .Running(items) => stage.summary(items, { text =>
             v.measure_text(text, p.font(.Callout)) <= width
         })

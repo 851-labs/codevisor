@@ -22,6 +22,15 @@ fn State.on_page_out(
             let saved = s.pages[i].save_progress(s.chosen.preferences, chat, panel)
             s.choose(.OpenProgress, .Text(move saved))
         }
+        .Some(.TurnSetup(choice)) => {
+            let target = s.computer_target() ?? return
+            let space = s.known.workspace(s.pages[i].id()) ?? return
+            if target.chat != choice.chat || target.machine != space.machine { return }
+            match choice.kind {
+                .ComputerUse(_) => s.computer_setup.choose(target, choice)
+                .Chrome(_) => s.launch.chrome.choose(target, choice)
+            }
+        }
         .Some(.PluginSettings(link)) => {
             let space = s.known.workspace(s.pages[i].id()) ?? return
             s.chosen.plugins.follow(space.machine, link)
@@ -52,7 +61,8 @@ fn State.on_page_out(
             let yes = Msg.Page(s.pages[i].id().to_owned(), .Confirm(move target))
             if !s.chosen.preferences.is_on(.AskBeforeClosing) { return s.handle(move yes, mut cmds) }
             let alert = ui.Alert.new<Msg>(
-                "Are you sure you want to close this chat?", "The agent is still working. Closing this chat will stop it."
+                "Are you sure you want to close this chat?",
+                "The agent is still working. Closing this chat will stop it."
             )
             alert.button("Close", .Destructive, move yes)
             alert.cancel("Cancel")

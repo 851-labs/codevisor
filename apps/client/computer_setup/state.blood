@@ -2,6 +2,7 @@ namespace client.computer_setup
 
 struct Active { target: client.computer.Target, dialog: kit.DialogState }
 enum Stage {
+    Offered
     Ready
     Open(Active)
     Refused(Active, str)
@@ -52,6 +53,20 @@ pub fn State.receive(mut s: State, mut e: client.chats.ChatEvent) {
             .Gate(gate) => .Gate(move gate)
             .Stop(stop) => .Stop(stop)
             .Problem(why) => .Problem(move why), .Resume(resume) => .Resume(resume)
+        }
+    }
+    for x in mut s.prompts {
+        if x.chat == e.chat && x.stage is .Ready && e.offers_setup(x.id) { x.stage = .Offered }
+    }
+}
+
+pub fn State.choose(mut s: State, t: client.computer.Target, choice: client.chats.SetupChoice) {
+    if choice.chat != t.chat { return }
+    for x in mut s.prompts {
+        if x.chat != t.chat || x.id != choice.request || !(x.stage is .Offered) { continue }
+        x.stage = match choice.action {
+            .Open => .Open(Active { target: t.clone(), dialog: sheet() })
+            .Decline => .Sending(t.clone(), .Dismiss(x.id.clone()))
         }
     }
 }
@@ -144,13 +159,13 @@ pub fn State.answered(mut s: State, e: client.answers.Event) -> bool {
 fn Stage.dialog(s: Stage) -> Option<kit.DialogState> {
     match s {
         .Open(d) | .Refused(d, _) => .Some(d.dialog)
-        .Ready | .Sending(_, _) | .Waiting(_, _) | .Answered => .None
+        .Offered | .Ready | .Sending(_, _) | .Waiting(_, _) | .Answered => .None
     }
 }
 
 fn Stage.belongs(s: Stage, target: client.computer.Target) -> bool {
     match s {
         .Open(active) | .Refused(active, _) => active.target == target
-        .Ready | .Sending(_, _) | .Waiting(_, _) | .Answered => false
+        .Offered | .Ready | .Sending(_, _) | .Waiting(_, _) | .Answered => false
     }
 }

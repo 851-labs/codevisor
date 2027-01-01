@@ -348,5 +348,5 @@ test "reusing a turn preserves every row id and its order" {
 /// The active picker already shows the prompt. After resolution the same part becomes its history row.
 priv fn pending_answer(t: client.chats.Turn, part: client.chats.Part) -> bool {
     t.progress is .Running(.WaitingForAnswer) && part is .Asked(q) && q.outcome is .Waiting
-        && q.plugin().is_none()
+        && q.plugin().is_none() && q.setup_request().is_none()
 }

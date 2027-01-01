@@ -56,6 +56,8 @@ Chrome and Full Disk Access use the shared solid setup sheet and card. Chrome ke
 
 Use `./b drive start --samples --open check-the-picker-in-chrome` to exercise this sheet without installing anything. The sample simulates the connection. Native Chrome installation and the packaged Mac permission guide remain unverified.
 
+A successful recent-project scan with no results shows a checkmark and “None found”. An empty circle next to “You’re all set” looked like unfinished work. A scan that is still running or failed keeps its own progress or error.
+
 ## Left
 
 - [ ] (M) Keep settled permissions when upgrading from the packaged Swift app. (waits for client-mac-2)
