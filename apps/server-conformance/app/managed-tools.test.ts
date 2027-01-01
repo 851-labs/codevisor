@@ -10,6 +10,7 @@ import { parsed, shaped } from "./reading.js"
 import { Refused } from "./stand-in-chats.js"
 import { greeting, PATIENCE, startSandbox, toolsOf } from "./stand-in-sandbox.js"
 import type { Answer } from "./tool-machine.js"
+import { powershellCommands } from "./windows-exec.js"
 
 const said = (answer: unknown): string => shaped<Answer>(answer).content[0]?.text ?? ""
 
@@ -119,7 +120,7 @@ it("runs commands and tells the chat where it is", async () => {
   }))
   const { result } = await tools.result(`async () => {
     const here = await context.current()
-    const ran = await machines.current.exec({ command: "echo hi; pwd", cwd: ${JSON.stringify(sandbox.folder)} })
+    const ran = await machines.current.exec({ command: ${JSON.stringify(process.platform === "win32" ? powershellCommands.greeting : "echo hi; pwd")}, cwd: ${JSON.stringify(sandbox.folder)} })
     const task = await machines.current.exec({ command: "echo later", run_in_background: true })
     return { here, ran, task }
   }`)
@@ -152,9 +153,12 @@ it("runs commands and tells the chat where it is", async () => {
 it("keeps long runs as jobs and tells the chat when they finish", async () => {
   const { sandbox, chat, tools } = await readyChat()
   const signal = join(sandbox.folder, "carry-on")
-  const waitsForSignal = `until [ -e ${signal} ]; do sleep 0.1; done`
+  const waitsForSignal =
+    process.platform === "win32"
+      ? powershellCommands.waitFor(signal)
+      : `until [ -e ${signal} ]; do sleep 0.1; done`
   const answer = await tools.execute(
-    `async () => { await machines.current.exec({ command: "${waitsForSignal}" }); return "finished" }`,
+    `async () => { await machines.current.exec({ command: ${JSON.stringify(waitsForSignal)} }); return "finished" }`,
     { timeout_ms: 1000 }
   )
   const { jobId } = parsed<{ jobId: string }>(said(answer))

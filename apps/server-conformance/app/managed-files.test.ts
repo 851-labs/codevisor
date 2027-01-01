@@ -174,8 +174,11 @@ it("uploads a generated picture once even when the cloud's answer is lost", asyn
 const says = (text: string) => notify("item/agentMessage/delta", { itemId: "m", delta: text })
 
 it("keeps the files an answer links to, and nothing outside the project", async () => {
+  const link = process.platform === "win32" ? "linked/outside.zip" : "outside.zip"
   const words =
-    "See [shots](shots.zip), ![six](<Six Ready.png>), [out](../outside.zip), [link](outside.zip) and `[code](sample.txt)`."
+    "See [shots](shots.zip), ![six](<Six Ready.png>), [out](../outside.zip), [link](" +
+    link +
+    ") and `[code](sample.txt)`."
   const answer = [
     startedItem({ type: "agentMessage", id: "m" }),
     says(words.slice(0, 20)),
@@ -189,7 +192,11 @@ it("keeps the files an answer links to, and nothing outside the project", async 
   writeFileSync(join(sandbox.folder, "sample.txt"), "ignore")
   mkdirSync(join(sandbox.base === "" ? "" : sandbox.home, "elsewhere"))
   writeFileSync(join(sandbox.folder, "..", "outside.zip"), "private")
-  symlinkSync(join(sandbox.folder, "..", "outside.zip"), join(sandbox.folder, "outside.zip"))
+  if (process.platform === "win32") {
+    const elsewhere = join(sandbox.home, "elsewhere")
+    writeFileSync(join(elsewhere, "outside.zip"), "private")
+    symlinkSync(elsewhere, join(sandbox.folder, "linked"), "junction")
+  } else symlinkSync(join(sandbox.folder, "..", "outside.zip"), join(sandbox.folder, "outside.zip"))
 
   const chat = sandbox.chats.newChat()
   await sandbox.send(chat, chat.start)

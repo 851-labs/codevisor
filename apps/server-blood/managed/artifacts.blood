@@ -2,7 +2,7 @@ namespace server.managed
 
 priv const CLIMBS: str = r"(^|/)\.\.(/|$)"
 
-priv struct Place { path: str, name: str }
+struct Place { path: str, name: str }
 
 priv const SANDBOX_LINK: str = "sandbox:/mnt/data/"
 priv const SHARED_FOLDER: str = "/mnt/data"
@@ -119,6 +119,7 @@ priv fn captured_file(app: server.app.App, folder: str, reference: server.delive
 }
 
 priv fn place_of(app: server.app.App, folder: str, target: str) -> Option<Place> needs { server.app.AppHost } {
+    if std.os.target() == .Windows { return windows_place(folder, target, app.settings.data) }
     let path = linked_path(target)?
     let is_shared = target.starts_with(SANDBOX_LINK)
     if is_shared && path.starts_with("/") { return .None }
