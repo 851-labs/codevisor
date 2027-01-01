@@ -6,12 +6,14 @@ fn State.refresh(mut s: State, now: u64) {
         .Editing | .NeedsHost(_) => return
         .Sandbox(_, _) => { s.landing.set_status(.None, now); return }
         .Preparing(_) => "Preparing chat…"
-        .Next(_, .Worktree(_)) | .Waiting(_, .Worktree(_), _) => "Creating worktree…"
+        .Next(_, .Worktree(_, _)) | .Waiting(_, .Worktree(_, _), _) => "Creating worktree…"
+        .Building(_, _, _) | .Next(_, .CheckTree(_, _)) | .Waiting(_, .CheckTree(_, _), _) =>
+            "Preparing the checkout…"
         .Next(_, .Wait(_) | .Retry(_) | .Sandbox(_)) | .Waiting(_, .Wait(_) | .Retry(_) | .Sandbox(_), _) =>
             "Starting sandbox…"
         .Next(_, _) | .Waiting(_, _, _) | .Checkout(_, _, _) => "Starting chat…"
         .Remote(_, _, _) => "Connecting to the sandbox…"
-        .Joining(_, _) => "Opening chat…"
+        .Joining(_, _) | .SentToMachine(_, _) => "Opening chat…"
         .Failed(_, _, _) => { s.landing.set_status(.None, now); return }
     }
     let status = transcript.Row.status(words).with_id(transcript.RowId.from_key(2))
@@ -33,6 +35,9 @@ fn State.status(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
             v.text("notice", why, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
             v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: kit.SPACE_S }) { mut v =>
                 kit.button(mut v, "retry", "Try Again", kit.Button { role: .Primary }, p, .Retry)
+                if s.progress is .Failed(_, .Worktree(_, _), _) {
+                    kit.button(mut v, "folder", "Use Project Folder", kit.Button {}, p, .Folder)
+                }
                 kit.button(mut v, "edit", "Edit Message", kit.Button {}, p, .Edit)
             }
         }

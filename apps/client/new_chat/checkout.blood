@@ -1,0 +1,58 @@
+namespace client.new_chat
+
+/// The server accepts a repeated setup ID. Losing the answer must never create a second checkout.
+fn checkout(text: Prompt, step: Step, status: api.WorktreeSetupStatus) -> Progress {
+    let .Worktree(project, id) | .CheckTree(project, id) = step else {
+        return .Failed(text.clone(), step.clone(), "Unexpected checkout response. Edit the message and try again.")
+    }
+    let retry = Step.Worktree(project.clone(), id.clone())
+    if status.worktree_id != id {
+        return .Failed(text.clone(), retry, "The machine reported a different worktree. Retry to check this one.")
+    }
+    match status.state {
+        .Running => .Building(text.clone(), project.clone(), id.clone())
+        .Failed => .Failed(text.clone(), retry, checkout_error(status.message.clone() ?? ""))
+        .Completed => {
+            if status.worktree is .Some(w) && w.id == id && w.project_id == project && !w.name.is_empty() {
+                return .Checkout(text.clone(), project.clone(), .Some(w.name.clone()))
+            }
+            .Failed(text.clone(), retry, "The checkout doesn’t match this project. Retry to verify the worktree.")
+        }
+        .Unrecognized(_) => .Failed(text.clone(), retry, "Update the machine and retry this checkout.")
+    }
+}
+
+/// Do not display Git output. It can contain a private remote or credentials.
+fn checkout_error(message: str) -> str {
+    let why = std.text.lower(message)
+    if why.contains("disk") || why.contains("enospc") || why.contains("no space") {
+        return "Free disk space on the selected machine, then try again."
+    }
+    if why.contains("permission") || why.contains("authentication") || why.contains("access denied") {
+        return "Check write access to the project and sign in to its Git host, then try again."
+    }
+    if why.contains("branch") || why.contains("revision") || why.contains("refspec") {
+        return "The base branch is unavailable. Choose a different branch in Projects, then try again."
+    }
+    if why.contains("repository") || why.contains("commit") || why.contains("head") {
+        return "Check that the folder is a Git repository with a commit, or use the project folder."
+    }
+    "Check the Git remote and the machine’s connection, then try again or use the project folder."
+}
+
+pub fn State.observe(mut s: State, update: client.workspaces.MachineUpdate) {
+    let .Building(prompt, project, id) = s.progress else { return }
+    let .Some(host) = s.machine else { return }
+    let check = match update {
+        .Missed { machine } => machine == host
+        .Event { machine, event } => {
+            if machine != host { return }
+            if event.kind is .WorktreeSetup {
+                let info = event.payload.read<api.WorktreeSetupUpdate>() ?? return
+                info.worktree_id == id && info.project_id == project && info.state is .Completed | .Failed
+            } else { event.kind is .WorktreeCreated && event.subject_id == id }
+        }
+        .Machines(_) | .Workspaces { .. } | .Sessions { .. } | .BotSessions { .. } => false
+    }
+    if check { s.progress = .Next(prompt.clone(), .CheckTree(project.clone(), id.clone())) }
+}
