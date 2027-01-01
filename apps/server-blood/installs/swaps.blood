@@ -17,17 +17,7 @@ pub fn bundled_app(app: server.app.App, harness: str) -> Option<server.values.Va
 pub fn begin_bundled_update(app: server.app.App, harness: str) needs { server.app.AppHost } fails { server.http.Refused } {
     let .Some(swap) = bundled_swap(app, harness) else { fail server.http.refused(409, "$harness has no bundled desktop app") }
     open_swap(app, swap, .Direct)?
-    app.later(.SwapApp, swap.packed())
-}
-
-pub fn finish_swap(app: server.app.App, packed: server.values.Value) needs { server.app.AppHost } {
-    let _ = carry_out_swap(app, Swap {
-        harness: packed.said("harness"),
-        bundle: packed.said("bundle"),
-        feed: packed.said("feed"),
-        target_version: packed.owned("target"),
-        is_harness: packed.is_on("isHarness"),
-    })
+    launch(app, .Bundle { swap })
 }
 
 fn swap_bundle(app: server.app.App, swap: Swap) -> bool needs { server.app.AppHost } fails { server.http.Refused } {
@@ -63,7 +53,7 @@ priv fn open_swap(app: server.app.App, swap: Swap, origin: Source) needs { serve
     if advance(app, swap.harness, step) is .None { fail already_running(swap.harness) }
 }
 
-priv fn carry_out_swap(app: server.app.App, swap: Swap) -> bool needs { server.app.AppHost } {
+fn carry_out_swap(app: server.app.App, swap: Swap) -> bool needs { server.app.AppHost } {
     let problem = swap_problem(app, swap)
     let _ = advance(app, swap.harness, .Finish { problem: problem.clone() })
     problem is .None
@@ -79,13 +69,4 @@ priv fn swap_problem(app: server.app.App, swap: Swap) -> Option<str> needs { ser
     check_again(app)
     if swap.is_harness { record_installed(app, swap.harness, installed) }
     finish_setup(app, swap.harness)
-}
-
-priv fn Swap.packed(swap: Swap) -> server.values.Value {
-    server.values.object()
-        .with_text("harness", swap.harness)
-        .with_text("bundle", swap.bundle)
-        .with_text("feed", swap.feed)
-        .with_some_text("target", swap.target_version)
-        .with_flag("isHarness", swap.is_harness)
 }

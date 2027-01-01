@@ -54,3 +54,17 @@ The board holds one lifecycle per harness. Claims, failure dismissal and complet
 | SkipOnce or HeldAfterFailure | Check for automatic install     | Free or Held respectively. Skip this attempt   |
 | Free or Held                 | Check for automatic install     | Unchanged. Check if installation is needed     |
 | Any                          | Release without matching holder | Unchanged                                      |
+
+## Background installation work
+
+| From                 | Event                       | To and effect                                                                     |
+| -------------------- | --------------------------- | --------------------------------------------------------------------------------- |
+| Registered terminal  | Submit                      | Command carrying operation and terminal                                           |
+| Direct bundle update | Submit                      | Bundle carrying swap                                                              |
+| Command              | Launch succeeds             | Run, verify and finish the operation. Release applicable gates                    |
+| Bundle               | Launch succeeds             | Swap, verify and finish                                                           |
+| Command              | Launch refused              | Close the terminal without an exit code, publish failed and release waiting chats |
+| Bundle               | Launch refused              | Publish failed with the target version                                            |
+| Either               | Worker ends or launch fails | Release its app reference once                                                    |
+
+The worker now receives its typed payload directly. The old internal JSON packers, their decoders and the two generic dispatch cases are gone. Public lifecycle and terminal fields remain unchanged.

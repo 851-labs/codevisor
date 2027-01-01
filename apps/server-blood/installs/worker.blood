@@ -1,0 +1,77 @@
+namespace server.installs
+
+enum Work { Command { operation: Operation, terminal: str }, Bundle { swap: Swap } }
+
+priv linear struct Worker { app: server.app.App, work: Work }
+
+priv const NO_WORKER: str = "Couldn't start the installation worker"
+
+fn launch(app: server.app.App, move work: Work) needs { server.app.AppHost } {
+    let worker = Worker { app: app.share(), work: move work }
+    app.crew.keep(std.sys.Thread.spawn<Worker, ()>(move worker, std.sys.Thread.Options {}, |move worker| {
+        worker.run()
+        Worker.release(move worker)
+    }), { move refused =>
+        refused.failed_to_start()
+        Worker.release(move refused)
+    })
+}
+
+priv fn Worker.release(move worker: Worker) needs { server.app.AppHost } {
+    let Worker { app, work } = move worker
+    server.app.App.release(move app)
+}
+
+priv fn Worker.run(worker: Worker) needs { server.app.AppHost } {
+    match worker.work {
+        .Command { operation, terminal } => finish_operation(worker.app, operation, terminal),
+        .Bundle { swap } => { let _ = carry_out_swap(worker.app, swap) },
+    }
+}
+
+priv fn Worker.failed_to_start(worker: Worker) needs { server.app.AppHost } {
+    let app = worker.app
+    match worker.work {
+        .Command { operation, terminal } => {
+            tell_terminal(app, "externalTerminalExit", server.values.object().with_text("terminalId", terminal))
+            let _ = advance(app, operation.harness, refused_launch())
+            release_gate(app, operation.harness)
+        },
+        .Bundle { swap } => { let _ = advance(app, swap.harness, refused_launch()) },
+    }
+}
+
+priv fn refused_launch() -> Step { .Finish { problem: .Some(NO_WORKER.clone()) } }
+
+test "worker launch failure frees a running install and retains its terminal" {
+    let board = Board.new()
+    defer Board.release(move board)
+    let action: Action = .Install { method: "package" }
+    let _ = board.advance("sample", .Start { action })
+    let _ = board.advance("sample", .Register { terminal: "first", started: "now" })
+    assert board.is_gated("sample")
+    let _ = board.advance("sample", refused_launch())
+    assert !board.is_gated("sample")
+    let shown = board.operation("sample") ?? server.values.missing()
+    assert shown.is_text("failedPhase", "installing")
+    assert shown.is_text("terminalId", "first")
+    assert shown.is_text("methodId", "package")
+    assert shown.is_text("error", NO_WORKER)
+}
+
+test "a refused bundle worker keeps the target on its failure" {
+    let board = Board.new()
+    defer Board.release(move board)
+    let _ = board.advance("sample", .Swap { target: .Some("2"), started: "now", origin: .Direct })
+    let _ = board.advance("sample", refused_launch())
+    let shown = board.operation("sample") ?? server.values.missing()
+    assert shown.is_text("failedPhase", "updating")
+    assert shown.is_text("targetVersion", "2")
+}
+
+test "public operation tags never expose a removal path" {
+    let action: Action = .Uninstall { path: "sample-file" }
+    assert action.tagged(server.values.object()).to_json() == "{}"
+    let update: Action = .Update { method: .None, target: .Some("2") }
+    assert update.tagged(server.values.object()).is_text("targetVersion", "2")
+}
