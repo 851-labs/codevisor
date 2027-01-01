@@ -5,6 +5,14 @@ priv const LARGEST_WHOLE: f64 = 9007199254740991.0
 priv const ITEM_ID: str = "^[a-fA-F0-9-]{36}$$"
 
 fn transcript_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.id_at("GET", "/v1/sessions/:id/transcript/search")? is .Some(chat) {
+        let q = request.said("q")
+        if q.is_empty() { fail server.http.bad_request("Missing search text") }
+        let before = position_in(request.asked("before"))?
+        let windowed = request.said("window") == "1"
+        let found = app.with_store({ mut store => server.chats.search_history(mut store.db, chat, q, before, windowed)? })?
+        return .Some(server.http.ok(found))
+    }
     if request.id_at("GET", "/v1/sessions/:id/transcript")? is .Some(chat) { return .Some(server.http.ok(transcript_page(app, chat, page_request(request)?)?)) }
     if request.at("GET", "/v1/sessions/:id/transcript/:itemId/body")? is .Some(found) {
         return .Some(server.http.ok(body_page(app, found.said("id"), found.said("itemId"), request)?))

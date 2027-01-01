@@ -58,7 +58,7 @@ pub fn pending_question_in(raw: Option<str>) -> Option<server.values.Value> {
     if server.shapes.matches("QuestionPayload", parsed) { .Some(parsed) } else { .None }
 }
 
-priv fn page_position(mut db: server.db.Database, session: str, before: Option<server.values.Value>) -> Option<i64> needs { server.db.Host } fails { server.db.Failure } {
+fn page_position(mut db: server.db.Database, session: str, before: Option<server.values.Value>) -> Option<i64> needs { server.db.Host } fails { server.db.Failure } {
     let .Some(asked) = before else { return .None }
     let .Some(item) = asked.as_text() else { return if asked.as_number() is .Some(position) { .Some(position.to_i64()) } else { .None } }
     let id = server.db.canonical_id(item.to_owned())

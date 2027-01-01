@@ -1,0 +1,8 @@
+namespace server.chats
+
+test "history counts non-overlapping occurrences across Unicode case and chunk boundaries" {
+    assert occurrences("AaAaA", "aa") == 2
+    assert occurrences("Été été", "été") == 2
+    assert occurrences("abcdef", "") == 0
+    assert occurrences("no match", "absent") == 0
+}
