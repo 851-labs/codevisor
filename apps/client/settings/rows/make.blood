@@ -101,9 +101,9 @@ priv fn map_button<A, B>(move b: Button<A>, wrap: (move A) -> B) -> Button<B> {
     Button { title, msg: wrap(move msg), kind, icon, opens_menu, is_enabled }
 }
 priv fn map_section<A, B>(move s: Section<A>, wrap: (move A) -> B) -> Section<B> {
-    let Section { title, rows, scope, note, buttons, button_pad, off_reason } = move s
+    let Section { layout, title, rows, scope, note, buttons, button_pad, off_reason } = move s
     Section {
-        title, rows: [map_row(move r, wrap) for r in move rows], scope, note
+        layout, title, rows: [map_row(move r, wrap) for r in move rows], scope, note
         buttons: [map_button(move b, wrap) for b in move buttons], button_pad, off_reason
     }
 }

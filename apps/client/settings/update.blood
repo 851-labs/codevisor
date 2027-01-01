@@ -70,6 +70,7 @@ pub fn State.on(
         }
         .Go(link) => out = s.go(link, known, mut cmds)
         .GoInHistory(step) => {
+            if step < 0 && s.catalog_query() is .Some(_) { return [.Page(.Plugin(.Home))] }
             if s.history.go(s.here(), step < 0) is .Some(to) {
                 out = s.leave_page(mut cmds)
                 s.search = .Idle
@@ -98,6 +99,9 @@ pub fn State.on(
             s.search = .Idle
             s.apply_list(known, now)
             cmds.focus(s.list.focus_id())
+        } else if s.catalog_query() is .Some(query) {
+            if !query.is_empty() { return [.Page(.Plugin(.Set(.Search, "")))] }
+            return [.Page(.Plugin(.Home))]
         } else if s.place.parent() is .Some(parent) {
             out = s.show_link(places.Link { place: parent }, false, false, known, mut cmds)
         }

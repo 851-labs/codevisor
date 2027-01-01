@@ -151,8 +151,15 @@ priv fn State.draw_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
             kit.group_tooltips(mut v, "buttons", s.tooltips, tips) { move m => .Tooltip(move m) }
         }
         let ink = ui.Style { font: p.font_with_face(.Title3, ui.FACE_SEMIBOLD), color: .Some(p.label) }
-        v.text_box("title", s.title, .Fill, .Hug, v.style(ink))
+        let title = if s.catalog_query() is .Some(_) { "Browse Plugins" } else { s.title.clone() }
+        v.text_box("title", title, .Fill, .Hug, v.style(ink))
         v.describe_heading(1)
+        if s.catalog_query() is .Some(query) {
+            let width = std.num.clamp(w - end - 225.0, 110.0, 318.0)
+            kit.search_field(mut v, "catalog", query, kit.SearchField { w: width, prompt: "Search plugins" }, p) {
+                move text => .Form(.Send(.Plugin(.Set(.Search, move text)), .Press))
+            }
+        }
         if s.place is .Projects {
             let add = Msg.Form(.Send(.Project(.Add), .Press))
             let name = "Add Project"

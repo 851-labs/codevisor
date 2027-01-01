@@ -35,6 +35,8 @@ Related Swift tests include [PluginSetupModel](../../../packages/swift/Codevisor
 
 ## Blood settings
 
+Browse Plugins filters cards as you type in the toolbar, including publisher and description. Clear Search restores the full catalog without another request. Escape clears the field first and Back returns to Plugins. The name and the Add or Open button both take you to the same place. Each button includes the plugin name for screen readers.
+
 The machine picker scopes the list and tool inspection. Opening a server shows all machines together. As in Swift, the list matches servers by name. Each machine supplies its own server ID and effective state, including the local override. A refused switch restores the previous value. Tools are read-only, as in Swift. The local OAuth handoff uses the server’s browser ticket. The settings page stays available for checking, cancelling or retrying when a browser window goes away without a callback.
 
 A potential extension beyond Swift would allow individual tools to be disabled. That requires enforcement at the gateway and an explicit policy for how a project or session inherits the setting.
@@ -59,7 +61,7 @@ Reinstalling a plugin can restore a local off switch. Read it before offering ac
 
 ## Left
 
-- [ ] (M) Browse and search the catalog in cards, open installed plugins and recover from an empty search, a missing plugin or a failed load.
+- [ ] (M) See catalog icons, open a website from a card and recover from a missing plugin or failed load.
 - [ ] (M) Review the publisher, website, permissions, configuration and expandable tool, skill, event and pane counts before installing.
 - [ ] (M) Complete a guided connection with required, optional and generated fields, revisit earlier steps and retry a rejected credential.
 - [ ] (M) Recognize a successful renewal of the same account and recover from an expired browser attempt or a different identity.
