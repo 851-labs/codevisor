@@ -19,7 +19,7 @@ pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg {
     .Reveal(id.clone())
 }
 pub enum Out {
-    Archived(client.workspaces.WorkspaceId)
+    Archived(client.workspaces.WorkspaceId), ArchivedTab(Tab)
     Saved(client.workspaces.WorkspaceChange)
     NewChatIn { machine: client.workspaces.MachineId, project: Option<str> }
     Updates, NewChat, Open(client.workspaces.WorkspaceId)
@@ -72,6 +72,7 @@ priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection:
     s.family = family(known, s.groups, selection)
     s.footer = footer(known)
     let selected = selection.row_id()
+    if selection is .Archived(id) && archived(known, id) is .Some(w) { selected = s.archive_row(w) }
     if selection is .Workspace(key) && (try s.strips.get(key)) is .Ok(strip)
         && strip.items.len() > 1 {
         selected = strip.selected(key)
@@ -203,7 +204,7 @@ pub fn State.on(
             return .None
         }
         .Cycle(back) => {
-            s.cycle(known, back)
+            s.cycle(known, back, cmds.now())
             return .None
         }
         .Reveal(id) => return .Some(.Open(move id))
@@ -338,6 +339,13 @@ pub fn State.on(
         }
         .Some(.Menu(key)) => {
             let menu = ui.Menu.new<Msg>()
+            if key is .Some(row) && s.tab_under(row, true) is .Some(tab) {
+                if archived(known, tab.workspace) is .Some(w) && !s.busy(w.id) {
+                    menu.item("Restore Workspace", .Edit(edit(w, .Restore)))
+                    cmds.context_menu_at(s.list.menu_id(key), move menu)
+                }
+                return .None
+            }
             if key is .Some(row) && Selection.of_row(row) is .Some(.Archived(id)) {
                 if archived(known, id) is .Some(w) && !s.busy(id) {
                     menu.item("Restore", .Edit(edit(w, .Restore)))
