@@ -5,10 +5,10 @@ enum Clipboard {
     Idle
     Requested { format: Format, id: str, until: u64 }
     Receiving { format: Format, id: str, size: u64, data: Vec<u8>, next: u64, until: u64 }
-    Sending { format: Format, id: str, data: Vec<u8>, next: u64, until: u64 }
-    Finishing { id: str, until: u64 }
+    Sending { format: Format, id: str, data: Vec<u8>, next: u64, until: u64, purpose: client.desktops.Purpose }
+    Finishing { id: str, until: u64, purpose: client.desktops.Purpose }
 }
-enum ClipAction { Ignore, Received(str, str), Send(str), Notice(str), Cancel(str, str) }
+enum ClipAction { Ignore, Received(str, client.desktops.Copy), Send(str), Notice(str), Cancel(str, str) }
 
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct ClipAck { id: str, next_index: u64 }
 @derive(std.Json) struct ClipResult { id: str, error: Option<str> }
@@ -21,18 +21,35 @@ enum ClipAction { Ignore, Received(str, str), Send(str), Notice(str), Cancel(str
 }
 @derive(std.Json) struct ClipEnvelope { version: u64, message: ClipMessage }
 
-fn Clipboard.begin(mut c: Clipboard, id: str, text: str, now: u64, format: Format = .Plain) -> ClipAction {
+fn Clipboard.begin(
+    mut c: Clipboard, id: str, copy: client.desktops.Copy, now: u64, format: Format = .Plain
+    purpose: client.desktops.Purpose = .Asked
+) -> ClipAction {
     if !(c is .Idle) { return .Notice("The clipboard is busy. Try again.") }
-    let data = if format is .Archive {
-        archive(text) ?? return .Notice("The clipboard must fit in a 32 MiB archive.")
-    } else {
-        if text.len() > 65536 { return .Notice("Clipboard text must be 64 KiB or smaller.") }
-        std.bytes.of_str(text)
+    let bytes: Result<Vec<u8>, str> = match format {
+        .Archive => if !copy.archive.is_empty() { .Ok(copy.archive.clone()) }
+            else if move archive(copy.text) is .Some(data) { .Ok(move data) }
+            else { .Err("The clipboard must be 32 MB or smaller.") }
+        .Plain => match plain(copy) {
+            .None => .Err("The clipboard does not contain plain text.")
+            .Some(text) if text.len() > 65536 => .Err("Clipboard text must be 64 KiB or smaller.")
+            .Some(text) => .Ok(std.bytes.of_str(text).to_vec())
+        }
+    }
+    let data = match move bytes {
+        .Ok(data) => move data
+        .Err(why) => return if purpose is .Asked { .Notice(move why) } else { .Ignore }
     }
     let count = data.len()
     let extra = if format is .Archive { ",\"richContent\":true" } else { "" }
-    c = .Sending { format, id: id.clone(), data: move data, next: 0, until: now + 10000 }
+    c = .Sending { format, id: id.clone(), data: move data, next: 0, until: now + 10000, purpose }
     .Send("\"begin\":{\"id\":\"$id\",\"bytes\":${count}$extra}")
+}
+
+/// For a host that only takes text.
+priv fn plain(copy: client.desktops.Copy) -> Option<str> {
+    if copy.archive.is_empty() { return .Some(copy.text.clone()) }
+    unarchive(copy.archive) ?? .None
 }
 
 fn Clipboard.stop(mut c: Clipboard, reason: str) -> ClipAction {
@@ -77,7 +94,9 @@ fn Clipboard.receive(mut c: Clipboard, payload: str, now: u64,
             if result.error is .None && !(c is .Finishing { .. }) {
                 return c.stop("Invalid clipboard completion.")
             }
+            let is_shared = c is .Sending { purpose: .Shared, .. } | .Finishing { purpose: .Shared, .. }
             c = .Idle
+            if is_shared { return .Ignore }
             return .Notice(result.error.clone() ?? "Clipboard sent to the host.")
         }
     }
@@ -87,26 +106,26 @@ fn Clipboard.receive(mut c: Clipboard, payload: str, now: u64,
         if std.text.lower(ack.id) != id { return .Ignore }
         if ack.next_index != next { return c.stop("Invalid clipboard acknowledgment.") }
     } else { return .Ignore }
-    let .Sending { format, id, data, next, .. } = move std.mem.replace(mut c, Clipboard.Idle) else {
+    let .Sending { format, id, data, next, purpose, .. } = move std.mem.replace(mut c, Clipboard.Idle) else {
         return .Ignore
     }
     let offset = next * format.chunk()
     if offset >= data.len() {
-        c = .Finishing { id: id.clone(), until: now + 10000 }
+        c = .Finishing { id: id.clone(), until: now + 10000, purpose }
         return .Send("\"end\":{\"id\":\"$id\"}")
     }
     let chunk = std.enc.base64_str(data[offset..std.num.min(offset + format.chunk(), data.len())], .Standard)
-    c = .Sending { format, id: id.clone(), data: move data, next: next + 1, until: now + 10000 }
+    c = .Sending { format, id: id.clone(), data: move data, next: next + 1, until: now + 10000, purpose }
     .Send("\"chunk\":{\"id\":\"$id\",\"index\":$next,\"data\":\"$chunk\"}")
 }
 
 fn Media.clip(mut m: Media, move action: ClipAction) needs { screen_media.channel.Native } {
     match move action {
         .Ignore => {}
-        .Received(id, text) => {
+        .Received(id, copy) => {
             let _ = send_clip(m.handle, "\"result\":{\"id\":\"$id\"}")
-            if m.receiving is .Listening { m.events.push(.Desktop(.SharedCopy(move text))) }
-            else { m.events.push(.Desktop(.Clipboard(move text))) }
+            let purpose: client.desktops.Purpose = if m.receiving is .Listening { .Shared } else { .Asked }
+            m.events.push(.Desktop(.Copied(move copy, purpose)))
         }
         .Notice(text) => m.events.push(.Desktop(.Notice(move text)))
         .Cancel(id, reason) => {
@@ -148,9 +167,12 @@ priv fn Clipboard.incoming(mut c: Clipboard, msg: ClipMessage, now: u64) -> Clip
     }
     if msg.end is .Some(e) && std.text.lower(e.id) == id {
         if data.len() != size { return .Cancel(id.clone(), "The clipboard transfer was incomplete.") }
-        let value = if format is .Archive { unarchive(data) } else { (try std.text.from_utf8(data)).ok() }
-        let text = value ?? return .Cancel(id.clone(), "The clipboard has no supported text.")
-        return .Received(id.clone(), move text)
+        if format is .Archive {
+            let text = unarchive(data) ?? return .Cancel(id.clone(), "The clipboard has nothing that can be shared.")
+            return .Received(id.clone(), client.desktops.Copy { text: text ?? "", archive: move data })
+        }
+        let text = (try std.text.from_utf8(data)).ok() ?? return .Cancel(id.clone(), "The clipboard has no supported text.")
+        return .Received(id.clone(), client.desktops.Copy { text: move text })
     }
     if msg.chunk is .Some(chunk) && std.text.lower(chunk.id) == id {
         let bytes = (try std.enc.base64_decode_vec(std.bytes.of_str(chunk.data), .Standard)).ok()

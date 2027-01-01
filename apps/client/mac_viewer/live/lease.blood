@@ -22,7 +22,7 @@ fn Media.control(mut m: Media, move next: Lease, now: u64) {
         .Requesting { .. } => .Requesting
         .Granted(_) => .Granted
     }
-    if next is .ViewOnly { m.clipboard = .Idle; m.receiving = .Manual }
+    if next is .ViewOnly { m.clipboard = .Idle; m.receiving = .Manual; m.next_copy = .None }
     m.lease = move next
     let _ = m.connection.on(.ControlChanged(control), now)
     m.events.push(.Desktop(.Connection(m.connection.clone())))
@@ -88,6 +88,20 @@ fn Media.tick(mut m: Media, now: u64) needs { screen_media.channel.Native } {
     }
 }
 
+priv fn Media.send_copy(
+    mut m: Media, copy: client.desktops.Copy, purpose: client.desktops.Purpose, now: u64
+) needs { screen_media.channel.Native, std.sys.Random } {
+    let id = std.text.lower(std.Uuid.text(std.Uuid.v4() ?? return))
+    let action = m.clipboard.begin(id, copy, now, m.format, purpose)
+    m.clip(move action)
+}
+
+/// The newest copy that had to wait for another one to get across.
+fn Media.send_waiting_copy(mut m: Media, now: u64) needs { screen_media.channel.Native, std.sys.Random } {
+    if !(m.clipboard is .Idle) || !(m.lease is .Granted(_)) { return }
+    if move m.next_copy.take() is .Some(copy) { m.send_copy(copy, .Shared, now) }
+}
+
 fn Media.input(mut m: Media, request: client.desktops.Request, now: u64)
     needs { screen_media.channel.Native, std.sys.Random } {
     if request is .ReceiveCopies(enabled) {
@@ -117,10 +131,9 @@ fn Media.input(mut m: Media, request: client.desktops.Request, now: u64)
         m.clip(move action)
         return
     }
-    if request is .Clipboard(text) {
-        let id = std.text.lower(std.Uuid.text(std.Uuid.v4() ?? return))
-        let action = m.clipboard.begin(id, text, now, m.format)
-        m.clip(move action)
+    if request is .Share(copy, purpose) {
+        if purpose is .Shared && !(m.clipboard is .Idle) { m.next_copy = .Some(copy.clone()); return }
+        m.send_copy(copy, purpose, now)
         return
     }
     let input = state.clone()

@@ -24,6 +24,8 @@ struct Media {
     format: Format = .Plain
     receiving: Subscription = .Manual
     clipboard: Clipboard = .Idle
+    /// Copied while another copy was on its way.
+    next_copy: Option<client.desktops.Copy> = .None
 }
 
 fn Stream.open(machine: client.workspaces.MachineId, display: str) -> Stream needs {
@@ -222,6 +224,7 @@ priv fn Media.packet(mut m: Media, move packet: Vec<u8>, now: u64, t: Threads) n
         2 => if m.lease is .Granted(_) && packet.len() <= 81921 {
             let action = m.clipboard.receive(std.text.from_utf8_lossy(packet[1..]), now, m.receiving, m.format)
             m.clip(move action)
+            m.send_waiting_copy(now)
         }
         3 => if packet.len() <= 1025 && handshake(std.text.from_utf8_lossy(packet[1..])) is .Archive {
             m.format = .Archive
