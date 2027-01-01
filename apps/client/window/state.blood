@@ -12,6 +12,7 @@ pub enum Msg {
     Launch(client.launch.Msg)
     Disk(client.welcome.DiskMsg)
     Arrange(str, client.workspaces.WorkspaceId, client.pages.LayoutAction, bool)
+    ArrangeBot(client.control.Ticket, client.workspaces.WorkspaceId, client.pages.LayoutAction, bool)
     Destination(client.workspaces.WorkspaceId, api.ClientNavigationRequestDestination)
     Target(client.workspaces.MachineId, Option<str>)
     Viewer(u64, ViewerAction)

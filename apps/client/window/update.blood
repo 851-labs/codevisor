@@ -45,6 +45,10 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 }
             }
         }
+        .ArrangeBot(ticket, id, action, focus) => {
+            let result = s.arrange_bot(ticket.machine, id, move action, focus, mut cmds)
+            s.receipt = .Answer(move ticket.id, result)
+        }
         .Arrange(key, id, action, focus) => {
             s.receipt = .Answer(move key, s.arrange(id, move action, focus, mut cmds))
         }
