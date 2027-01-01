@@ -22,7 +22,7 @@ fn Viewing.watch(
 } {
     defer Stream.close(move stream)
     if v.volume != 100 { stream.sound(v.volume) }
-    stream.attend { mut s, t => v.follow(line, jobs, mut s, t) }
+    stream.attend { mut s, t => v.follow(line, jobs, mut s, t) } ?? .Retry
 }
 
 priv fn Viewing.follow(
@@ -55,14 +55,20 @@ priv fn Viewing.follow(
             .Closed => return .Leave(.None)
             .Timer => {}
             .Arrived(next) => item = .Some(move next)
-            .Asked(.Open(next, target)) => return .Leave(.Some(.Open(move next, move target)))
-            .Asked(.Send(.Close)) => {
+            .Asked(.Open(next, target), _) => return .Leave(.Some(.Open(move next, move target)))
+            .Asked(.Send(.Close), _) => {
                 line.post(.Desktop(.Connection(.Off)))
                 return .Leave(.Some(.Send(.Close)))
             }
-            .Asked(.Send(input)) => if v.connection is .Live { .. } { stream.send(input) }
-            .Asked(.Choose(id)) => if v.connection is .Live { .. } { stream.choose(id) }
-            .Asked(.Sound(volume)) => { v.volume = volume; stream.sound(volume) }
+            .Asked(job, also) => {
+                item = move also
+                match move job {
+                    .Send(input) => if v.connection is .Live { .. } { stream.send(input) }
+                    .Choose(id) => if v.connection is .Live { .. } { stream.choose(id) }
+                    .Sound(volume) => { v.volume = volume; stream.sound(volume) }
+                    .Open(_, _) => {}
+                }
+            }
         }
         stream.take(move item, t)
     }

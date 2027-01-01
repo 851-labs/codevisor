@@ -22,27 +22,34 @@ pub fn watch_preview<Job: std.Storable + std.Portable>(
     let title = if stream is .Connected { owner, .. } && !owner.title.is_empty() { owner.title.clone() }
         else { "Live View" }
     if !turn(.Titled(move title)) { return .TimedOut }
-    stream.attend { mut s, t =>
-        loop {
-            while move s.event() is .Some(next) {
-                let .Desktop(event) = move next else { continue }
-                let event: client.desktops.Event = match move event {
-                    .Picture { frame, number } => {
-                        let bitmap = move (bitmap_of(move frame) ?? continue)
-                        .Picture { frame: .Pixels(move bitmap), number }
-                    }
-                    other => move other
+    let end = stream.attend { mut s, t => show_preview(jobs, step_ms, mut s, t, turn) }
+    move end ?? .Closed
+}
+
+priv fn show_preview<Job: std.Storable + std.Portable>(
+    jobs: std.sync.Receiver<Job>, step_ms: u64, mut s: Stream, t: Threads, turn: (move PreviewTurn) -> bool
+) -> worker.NextJob<Job> needs {
+    std.sys.Random, std.sys.Clock, std.sys.Poll, screen_media.channel.Native, screen_media.decode.Native
+} {
+    loop {
+        while move s.event() is .Some(next) {
+            let .Desktop(event) = move next else { continue }
+            let event: client.desktops.Event = match move event {
+                .Picture { frame, number } => {
+                    let bitmap = move (bitmap_of(move frame) ?? continue)
+                    .Picture { frame: .Pixels(move bitmap), number }
                 }
-                if !turn(.Event(move event)) { return .TimedOut }
+                other => move other
             }
-            let item: Option<Arrival> = .None
-            match move t.wait(jobs, std.num.min(s.due(), worker.now_ms() + step_ms)) {
-                .Closed => return .Closed
-                .Asked(job) => return .Job(move job)
-                .Timer => if !turn(.Tick) { return .TimedOut }
-                .Arrived(next) => item = .Some(move next)
-            }
-            s.take(move item, t)
+            if !turn(.Event(move event)) { return .TimedOut }
         }
+        let item: Option<Arrival> = .None
+        match move t.wait(jobs, std.num.min(s.due(), worker.now_ms() + step_ms)) {
+            .Closed => return .Closed
+            .Asked(job, _) => return .Job(move job)
+            .Timer => if !turn(.Tick) { return .TimedOut }
+            .Arrived(next) => item = .Some(move next)
+        }
+        s.take(move item, t)
     }
 }

@@ -1,0 +1,39 @@
+namespace client.mac_viewer.live
+
+priv enum Ask { Look, End }
+
+@tag("live") test "the threads of a viewer start, hear what a person does, and end with it" {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, screen_media.channel.Native, screen_media.decode.Native, NoServer
+    } {
+        let asked = std.sync.Channel.new<Ask>(4)
+        let jobs = asked.with_receiver { r => r.share() }
+        let _ = asked.try_send(.Look)
+        let _ = asked.try_send(.End)
+        let stream = Stream.Failed(.CantReach)
+        let seen = stream.attend { mut s, t => walk(mut s, t, jobs) }
+        assert seen == .Some(["failed", "look", "end", "timer"])
+        Stream.close(move stream)
+        std.sync.Receiver.release(move jobs)
+        std.sync.Channel.release(move asked)
+    }
+}
+
+priv fn walk(mut s: Stream, t: Threads, jobs: std.sync.Receiver<Ask>) -> Vec<str> needs {
+    std.sys.Poll, std.sys.Clock, screen_media.channel.Native, screen_media.decode.Native
+} {
+    let seen: Vec<str> = []
+    if s.event() is .Some(.Desktop(.Connection(.Failed(.CantReach)))) { seen.push("failed") }
+    for _ in 0..3 {
+        // Two things were asked for. After them nobody asks, so the last wait ends when its time is over.
+        seen.push(match move t.wait(jobs, worker.now_ms() + 20) {
+            .Asked(.Look, _) => "look", .Asked(.End, _) => "end", .Timer => "timer", .Arrived(_) => "arrived", .Closed => "closed"
+        })
+        s.take(.None, t)
+    }
+    move seen
+}
+
+priv layer NoServer: api.Transport {
+    fn send(_at: api.Address, _request: api.Request) -> api.Reply { .Failed(.Unreachable { reason: "No server" }) }
+}

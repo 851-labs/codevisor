@@ -14,12 +14,14 @@ enum Work {
     /// The stream begins again with a whole picture.
     Restart(u8)
 }
-enum Wanted<Job: std.Storable> { Arrived(Arrival), Asked(Job), Timer, Closed }
+/// What a wait ends with. A job can come together with something that arrived.
+enum Wanted<Job: std.Storable> { Arrived(Arrival), Asked(Job, Option<Arrival>), Timer, Closed }
 
-struct Threads {
-    arrivals: view std.sync.Channel<Arrival>
-    work: view Vec<std.sync.Channel<Work>>
-    beats: view std.sync.Channel<Option<str>>
+/// The ends of the channels that the worker has.
+linear struct Threads {
+    arrivals: std.sync.Receiver<Arrival>
+    work: Vec<std.sync.Sink<Work>>
+    beats: std.sync.Sink<Option<str>>
 }
 
 /// False when that thread has more to do than it can keep.
@@ -31,53 +33,65 @@ fn Threads.beat(t: Threads, wanted: Option<str>) { let _ = t.beats.try_send(want
 /// What the person does comes first. Without either it returns at `due_ms`.
 fn Threads.wait<Job: std.Storable + std.Portable>(t: Threads, jobs: std.sync.Receiver<Job>, due_ms: u64)
     -> Wanted<Job> needs { std.sys.Poll, std.sys.Clock } {
-    if move jobs.try_recv() is .Ok(job) { return .Asked(move job) }
+    if move jobs.try_recv() is .Ok(job) { return .Asked(move job, .None) }
     if move t.arrivals.try_recv() is .Ok(item) { return .Arrived(move item) }
     let now = worker.now_ms()
     if due_ms <= now { return .Timer }
     let slot = std.sync.IoSlot.new()
     // Both watches are gone before it closes.
     defer { let _ = try std.sync.IoSlot.close(move slot) }
-    let arrivals = t.arrivals.with_receiver { r => r.share() }
-    defer std.sync.Receiver.release(move arrivals)
     let a = slot.chan(jobs)
-    let b = slot.chan(arrivals)
+    let b = slot.chan(t.arrivals)
     let until = std.sync.wait_clock_ns() + (due_ms - now) * 1000000
     let chosen: Option<Option<u32>> = try std.sync.wait_any(mut slot, [a.source(), b.source()], .Some(until))
-    let job = slot.remove_chan(move a)
+    // A watch may have taken something already, also when the other one woke first. Neither may be lost, and what
+    // arrived must keep its order.
+    let asked = slot.remove_chan(move a)
     let item = slot.remove_chan(move b)
-    if move item is .Some(late) { let _ = t.arrivals.try_send(move late) }
-    if move job is .Some(asked) { return .Asked(move asked) }
-    if chosen is .None | .Some(.Some(0)) {
-        if move jobs.try_recv() is .Ok(asked) { return .Asked(move asked) }
+    if move asked is .Some(job) { return .Asked(move job, move item) }
+    if move item is .Some(next) { return .Arrived(move next) }
+    if chosen is .None { return .Closed }
+    if chosen is .Some(.Some(0)) {
+        if move jobs.try_recv() is .Ok(job) { return .Asked(move job, .None) }
         return .Closed
     }
     if move t.arrivals.try_recv() is .Ok(next) { return .Arrived(move next) }
     .Timer
 }
 
-/// Starts the threads of a stream, and ends them after `body`.
-fn Stream.attend<Out: std.Storable>(mut s: Stream, body: (mut Stream, Threads) -> Out) -> Out needs {
+/// Starts the threads of a stream, and ends them after `body`, which says what comes next.
+fn Stream.attend<Out: std.Storable>(mut s: Stream, body: (mut Stream, Threads) -> Out) -> Option<Out> needs {
     std.tasks.Tasks, std.sys.Clock, api.Transport, screen_media.channel.Native, screen_media.decode.Native
 } {
     let arrivals = std.sync.Channel.new<Arrival>(64)
     let beats = std.sync.Channel.new<Option<str>>(1)
     let work = [std.sync.Channel.new<Work>(32) for _ in 0..DECODERS]
+    let t = Threads {
+        arrivals: arrivals.with_receiver { r => r.share() }, beats: beats.sink(), work: [q.sink() for q in work]
+    }
     let (feed, codec, owner) = s.sources()
-    let out = scope {
+    let out: Option<Out> = .None
+    scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         tasks.push(fork { receive(feed, arrivals) })
         tasks.push(fork { ask_server(owner, beats, arrivals) })
-        for i in 0..DECODERS { tasks.push(fork { decode(codec, work[i], arrivals) }) }
-        let out = body(mut s, Threads { arrivals, work, beats })
+        // One line for each of the `DECODERS`: Blood 0.0.30 can't build a loop of forks before the call of `body`.
+        tasks.push(fork { decode(codec, work[0], arrivals) })
+        tasks.push(fork { decode(codec, work[1], arrivals) })
+        tasks.push(fork { decode(codec, work[2], arrivals) })
+        tasks.push(fork { decode(codec, work[3], arrivals) })
+        out = .Some(body(mut s, t))
         // The feed ends with its connection, and the others when nothing more can come.
         s.disconnect()
         std.sync.Channel.close(beats)
         for queue in work { std.sync.Channel.close(queue) }
         std.sync.Channel.close(arrivals)
         for task in move tasks { std.tasks.Task.join_ok(move task) }
-        move out
     }
+    let Threads { arrivals: incoming, work: sinks, beats: asks } = move t
+    std.sync.Receiver.release(move incoming)
+    std.sync.Sink.release(move asks)
+    for sink in move sinks { std.sync.Sink.release(move sink) }
     std.sync.Channel.close_drain(move arrivals) { move item =>
         if item is .Strip(strip) && strip.image != 0 { screen_media.decode.Native.release(strip.image) }
     }

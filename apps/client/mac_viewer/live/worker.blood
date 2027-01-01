@@ -110,7 +110,7 @@ pub fn run_simulator(
     defer std.sync.Receiver.release(move jobs)
     let stream = Stream.open(machine, "simulator:$udid")
     defer Stream.close(move stream)
-    stream.attend { mut s, t => show_simulator(line, jobs, mut s, t) }
+    let _ = stream.attend { mut s, t => show_simulator(line, jobs, mut s, t) }
 }
 
 priv fn show_simulator(
@@ -151,10 +151,11 @@ priv fn show_simulator(
         }
         let item: Option<Arrival> = .None
         match move t.wait(jobs, stream.due()) {
-            .Closed | .Asked(.Close) => return
+            .Closed | .Asked(.Close, _) => return
             .Timer => {}
             .Arrived(next) => item = .Some(move next)
-            .Asked(.Input(bytes)) => {
+            .Asked(.Input(bytes), also) => {
+                item = move also
                 if !stream.simulator(bytes) { line.post(.Desktop(.Notice("Simulator input was not delivered."))) }
             }
         }
