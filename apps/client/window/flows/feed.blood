@@ -18,6 +18,7 @@ fn State.settle_feed(mut s: State, now: u64) {
         for m in s.known.machines { if m.reach is .Online { s.bots.ensure_directory(m.id) } }
         s.feed.meet(s.people())
     }
+    if s.has_feed() { s.feed.share_read(mut s.sidebar.preferences, now) }
     let new_posts: Option<u64> = if s.has_feed() { .Some(s.feed.unread_count()) } else { .None }
     if s.sidebar.set_feed(new_posts) { s.sidebar.show(s.known, s.shown, now) }
     if s.bots.set_feed(new_posts) && s.side is .Bots { s.bots.show(s.known, now) }

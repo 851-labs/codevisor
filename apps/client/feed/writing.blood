@@ -51,8 +51,10 @@ fn State.status_of(s: State, id: str, now: u64) -> post.Status {
     let is_late = now.saturating_sub(since) >= LATE_MS.to_u64() * 1_000_000
     match delivery {
         .Failed(why) => .Failed(why.clone())
-        .Waiting => if !is_late { .Delivered } else if s.outbox.is_moving(id) { .Sending } else { .Waiting }
-        .Sending(_) => if is_late { .Sending } else { .Delivered }
+        .Waiting => if !is_late { .Delivered } else if s.outbox.is_moving(id) {
+            .Sending(attached.percent(s.outbox.files(id)))
+        } else { .Waiting }
+        .Sending(_) => if is_late { .Sending(.None) } else { .Delivered }
     }
 }
 

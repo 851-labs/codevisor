@@ -15,7 +15,7 @@ impl ui.App<Msg> for Page {
 }
 fn open_window(w: f32, known: client.workspaces.Snapshot) -> kit.testing.TestWindow<Page, Msg> {
     let d = kit.testing.TestWindow.open(w, 820.0, Page {
-        state: State.new(known.clone(), client.samples.READ_UNTIL_MS)
+        state: State.new(known.clone(), .Some(client.samples.READ_UNTIL_MS))
     })
     d.send_msg(.Start)
     d

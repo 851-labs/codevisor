@@ -31,7 +31,8 @@ pub enum Out {
 
 pub struct State {
     priv projects: Vec<ProjectHeading> = []
-    priv preferences: client.filing.Preferences = client.filing.Preferences.new()
+    /// What goes to every machine of the account. The feed keeps there what was read.
+    pub preferences: client.filing.Preferences = client.filing.Preferences.new()
     priv details: Vec<Property>
     priv spinner: Spinner = .Idle(0)
     priv clock: Clock = .Idle(0)

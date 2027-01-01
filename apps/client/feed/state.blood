@@ -12,6 +12,8 @@ pub enum Msg {
     Menu { key: u64, link: Option<u32> }
     CopyText(u64), CopySelection, SelectAll, CopyAddress(str)
     ShowThread(u64), Back, ShowLatest, Retry
+    /// Whether the person is at the window that shows the page.
+    Attended(bool)
     AskToDelete(u64), Delete(str)
     /// The button for a new post, or for a reply to the thread that is open.
     Write
@@ -57,8 +59,13 @@ struct Page { place: Place, list: List }
 /// Whether the timeline may move. Somebody who reads gets nothing new before they ask for it.
 @derive(Copy, Eq, Show) enum Reading { Latest, Since(i64) }
 
-/// Whether the page shows in the window.
-@derive(Copy, Eq) enum Presence { Away, Shown }
+/// Whether the page shows in the window, and to somebody.
+@derive(Copy, Eq) enum Presence {
+    Away
+    /// The person is in another window or another app, so what comes isn't read.
+    Unattended
+    Attended
+}
 
 /// A web page that the person wants to see in their browser.
 @derive(Eq) enum WebPage { None, Wanted(str), Opening(core.RequestId, str) }
@@ -69,6 +76,9 @@ struct Page { place: Place, list: List }
 /// Whether everybody is called what they are called elsewhere in the window.
 @derive(Copy, Eq) enum PeopleState { Wanted, Known }
 
+/// What the other devices and this one have told each other of what was read, as of these changes of both.
+@derive(Copy, Eq) enum SharedRead { NotYet, At(u64, u64) }
+
 pub struct State {
     // Independent: words stay selected while the pointer is on a link of another post.
     priv timeline: timeline.Timeline = timeline.Timeline.new()
@@ -76,6 +86,7 @@ pub struct State {
     priv pages: Vec<Page> = [Page { place: .Timeline, list: List {} }]
     priv presence: Presence = .Away
     priv reading: Reading = .Latest
+    priv shared_read: SharedRead = .NotYet
     /// The words of the posts that are in the rows, by `text_key`.
     priv texts: std.BTreeMap<u64, post.PostText> = std.BTreeMap.new()
     priv text_tools: post.TextTools = post.TextTools.new()
@@ -103,10 +114,10 @@ pub struct State {
     priv complaints: Vec<Complaint> = []
     priv tips: kit.TooltipState = kit.TooltipState.new()
 }
-/// Everything up to `read_until_ms` was read before.
-pub fn State.new(read_until_ms: i64 = 0) -> State {
+/// Everything up to `read_until_ms` was read before. Without one, `share_read` says what was.
+pub fn State.new(read_until_ms: Option<i64> = .None) -> State {
     let s = State {}
-    s.timeline.set_seen(read_until_ms)
+    if read_until_ms is .Some(ms) { s.timeline.set_marks(timeline.Marks.until(ms)) }
     s
 }
 /// After the start of the app. `all` are the drafts of every feature.
@@ -121,6 +132,27 @@ pub fn State.keep_drafts(mut s: State) needs { client.drafts.Drafts } {
     s.outbox.keep()
 }
 
+/// Takes in what was read before this start or on another device, and tells them what was read here. `choices` go to
+/// every machine of the account. Call it after every message.
+pub fn State.share_read(mut s: State, mut choices: client.filing.Preferences, now: u64) {
+    if !choices.is_known() || s.shared_read == .At(choices.generation, s.timeline.marks_serial()) { return }
+    let kept = timeline.Marks.until(0)
+    let all = s.timeline.marks() ?? timeline.Marks.until(0)
+    for name in timeline.MARKS {
+        if choices.get(name) is .Some(value) { let _ = kept.learn(name, value) }
+        for value in choices.versions(name) { let _ = all.learn(name, value) }
+    }
+    if kept != all {
+        for name in timeline.MARKS {
+            if all.value(name) is .Some(value) && kept.value(name) != .Some(value.clone()) {
+                choices.set(name, .Some(move value))
+            }
+        }
+    }
+    s.timeline.set_marks(move all)
+    s.shared_read = .At(choices.generation, s.timeline.marks_serial())
+    s.settle(now)
+}
 /// For the sidebar.
 pub fn State.unread_count(s: State) -> u64 { s.timeline.unread_count() }
 pub fn State.shows_thread(s: State) -> bool { s.place() is .Thread(_) }
@@ -130,12 +162,19 @@ pub fn State.is_writing(s: State) -> bool { s.compose.is_open() }
 pub fn State.title(s: State) -> str { if s.shows_thread() { "" } else { "Feed" } }
 
 fn State.is_open(s: State) -> bool { !(s.presence is .Away) }
-/// The page comes to the window.
+/// The page comes to the window. `Attended` says whether the person is there.
 pub fn State.open(mut s: State, now: u64) {
     if s.is_open() { return }
-    s.presence = .Shown
+    s.presence = .Unattended
     s.clock_state = .Wanted
     s.settle(now)
+}
+pub fn State.is_attended(s: State) -> bool { s.presence is .Attended }
+/// The person comes to the window that shows the page, or goes. What came in between has a line under it.
+fn State.attend(mut s: State, is_there: bool) {
+    if !s.is_open() { return }
+    if is_there && !s.is_attended() && s.reading is .Latest && s.timeline.unread_count() > 0 { s.timeline.leave() }
+    s.presence = if is_there { .Attended } else { .Unattended }
 }
 /// Another page shows. The feed stays where it is, for when somebody comes back.
 pub fn State.leave(mut s: State) {
@@ -242,7 +281,7 @@ fn State.settle(mut s: State, now: u64) {
         s.reading = .Latest
         s.arrange(now)
     }
-    if !s.is_open() { return }
+    if !s.is_attended() { return }
     if s.place() is .Thread(root) { s.timeline.see_thread(root.clone()) }
     // The line over what was read before comes with it.
     if s.reading is .Latest && s.timeline.see() { s.arrange(now) }

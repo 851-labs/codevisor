@@ -130,6 +130,20 @@ test "a post doesn't wait for its pictures to be seen, and says after a while th
         assert d.says("Sending") && d.page.state.outbox.all()[0].delivery is .Waiting
     }
 }
+test "a large file says how much of it has gone up, in the sheet and under the post" {
+    provide { Samples } {
+        let d = open_feed()
+        begin(mut d)
+        drop(mut d, [picture("${client.samples.UNANSWERED}.png")])
+        hear(mut d)
+        d.advance_ms(600)
+        // The ring is only for the eyes.
+        assert d.shows("${client.samples.UNANSWERED}.png, 42% uploaded")
+        d.key(.Enter, ui.Mods {})
+        rest(mut d)
+        assert d.says("Sending, 42%")
+    }
+}
 test "pictures are still there after the next start, in a draft and in a post that no machine has" {
     let store: std.sync.Mutex<Vec<client.drafts.Draft>> = std.sync.Mutex.new([])
     provide { Busy, client.samples.Feed, client.samples.SampleTime, client.samples.Browser, Kept(store) } {

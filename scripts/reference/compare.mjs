@@ -110,8 +110,9 @@ function drawn(name, look, { width, height }) {
   const file = join(output, `${name}-${look}-client.png`)
   const pane = name.startsWith("simulator-") ? ["--simulator"] : []
   if (["settings-machines", "settings-machine-edit"].includes(name)) pane.push("--all-online")
-  if (["sidebar-feed", "feed", "feed-thread"].includes(name))
+  if (name === "sidebar-feed" || name.startsWith("feed"))
     pane.push("--open", "feed", "--all-online")
+  if (["feed-empty", "feed-compose", "feed-mentions"].includes(name)) pane.push("--no-posts")
   drive(
     "start",
     "--name",

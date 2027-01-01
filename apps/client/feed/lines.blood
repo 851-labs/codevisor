@@ -152,7 +152,7 @@ priv fn draw_invitation(p: kit.Palette, mut v: ui.View<Msg>) {
         post.draw_example(mut v, p)
         v.decorative()
     }
-    v.col("words", ui.Box { w: .Hug, max_w: 340.0, gap: 8.0, align: .Center, pad: ui.Insets { top: 12.0 } }) { mut v =>
+    v.col("words", ui.Box { w: .Hug, max_w: 340.0, gap: 9.0, align: .Center, pad: ui.Insets { top: 12.0 } }) { mut v =>
         let title = ui.Style { font: p.centered(.Title2, ui.FACE_BOLD), color: .Some(p.label) }
         v.text("title", "No Posts Yet", v.style(title))
         v.describe_heading(2)
@@ -161,7 +161,11 @@ priv fn draw_invitation(p: kit.Palette, mut v: ui.View<Msg>) {
         v.text("text", text, v.style(quiet))
     }
     v.col("write", ui.Box { w: .Hug, pad: ui.Insets { top: 24.0 } }) { mut v =>
-        kit.button(mut v, "button", "New Post", kit.Button { role: .Primary, size: .Large }, p, .Write)
+        let look = kit.Button {
+            role: .Primary, size: .Large, w: 108.0, h: 28.0
+            font: .Some(p.font_with_face(.Body, ui.FACE_SEMIBOLD))
+        }
+        kit.button(mut v, "button", "New Post", look, p, .Write)
     }
 }
 /// Where posts are about to be. They come after a moment, since most answers are faster than that.

@@ -153,7 +153,8 @@ pub fn State.accepts_upload(s: State, e: client.uploads.Event) -> bool {
 fn State.uploaded(mut s: State, e: client.uploads.Event) {
     for f in mut s.files {
         if f.stage is .Sending(at, id) && id == e.id {
-            f.stage = match e.result {
+            let .Done(result) = e.news else { continue }
+            f.stage = match result {
                 .Ok(file) => .Ready(at.clone(), file.clone())
                 .Err(why) => .Failed(at.clone(), why.message())
             }

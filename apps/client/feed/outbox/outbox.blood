@@ -75,10 +75,10 @@ pub fn Outbox.files_sent(mut b: Outbox, all: Vec<client.feed.attached.Start>, no
 pub fn Outbox.expects_file(b: Outbox, e: client.uploads.Event) -> bool {
     b.all.any { one => client.feed.attached.expects(one.files, e) }
 }
-/// A machine has a file, or couldn't take it. Then its post can't go there either.
+/// More of a file has gone up, or a machine has it, or couldn't take it. Then its post can't go there either.
 pub fn Outbox.take_file(mut b: Outbox, e: client.uploads.Event) {
     for one in mut b.all {
-        if !client.feed.attached.take(mut one.files, e) { continue }
+        if !client.feed.attached.take(mut one.files, e) || e.news is .Part { .. } { continue }
         if client.feed.attached.problem(one.files) is .Some(why) { one.delivery = .Failed(why) }
         b.changed.push(one.post.id.clone())
     }

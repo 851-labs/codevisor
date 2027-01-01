@@ -17,7 +17,7 @@ pub layer Live(line: view worker.ClientEnd<Job, client.uploads.Event>, profile: 
     fn start(machine: client.workspaces.MachineId, path: str, name: str) -> core.RequestId {
         let id = serial.with { mut n => n += 1; core.RequestId.new(n) }
         line.send(Job { id, machine: machine.clone(), path: path.clone(), name: name.clone() }, { j =>
-            client.uploads.Event { id: j.id, result: .Err(.Unreadable { reason: "Too many uploads. Try again." }) }
+            client.uploads.Event { id: j.id, news: .Done(.Err(.Unreadable { reason: "Too many uploads. Try again." })) }
         })
         id
     }
@@ -32,7 +32,10 @@ pub fn run(
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
     while line.next() is .Some(job) {
-        line.post(client.uploads.Event { id: job.id, result: upload(job) })
+        let result = upload(job) { sent, of =>
+            line.post(client.uploads.Event { id: job.id, news: .Part { sent, of } })
+        }
+        line.post(client.uploads.Event { id: job.id, news: .Done(move result) })
     }
 }
 
@@ -54,7 +57,11 @@ priv fn tidy(folder: str, drafts: Vec<client.drafts.Draft>, now_ns: i64) needs {
 }
 
 priv fn unread() -> api.Failure { .Unreadable { reason: "Can’t read this file" } }
-priv fn upload(job: Job) -> Result<client.chats.Attachment, api.Failure> needs {
+/// Whether the piece that ends at `sent` begins another hundredth of the file. More often nobody could see it.
+priv fn is_news(sent: u64, piece: u64, of: u64) -> bool {
+    of > 0 && sent * 100 / of > sent.saturating_sub(piece) * 100 / of
+}
+priv fn upload(job: Job, tell: (u64, u64) -> ()) -> Result<client.chats.Attachment, api.Failure> needs {
     client.calls.Addresses, std.sys.Fs, std.sys.Net, std.sys.Poll
 } {
     let at = match move client.calls.Addresses.address(job.machine) {
@@ -66,6 +73,8 @@ priv fn upload(job: Job) -> Result<client.chats.Attachment, api.Failure> needs {
     let request = api.post_files(api.PostFilesQuery { name: .Some(job.name.clone()) })
     // The server believes the type, and a post shows only what is a picture or a video.
     let reply = api.live.upload(at, request, client.media.mime_type(job.name), count) { at, most, mut into =>
+        // What comes before this piece has left.
+        if is_news(at, most, count) { tell(at, count) }
         // Nothing added says that it can't be read.
         let _ = try std.sys.Fs.read_at(file, at, most, mut into)
     }
@@ -83,6 +92,12 @@ priv fn upload(job: Job) -> Result<client.chats.Attachment, api.Failure> needs {
 priv fn names(folder: str) -> Vec<str> needs { std.sys.Fs } {
     let all = std.sys.Fs.list(folder) ?? { assert false; [] }
     [e.name.clone() for e in all]
+}
+test "a large file tells of every hundredth, and a small one only that it is there" {
+    let told: u64 = 0
+    for piece in 0..2000 { if is_news(piece * 262_144, 262_144, 2000 * 262_144) { told += 1 } }
+    assert told == 99
+    assert !is_news(0, 900, 900) && !is_news(0, 0, 0)
 }
 test "a pasted picture stays as long as a draft names it, and a week after that" {
     provide { std.sys.MemFs } {

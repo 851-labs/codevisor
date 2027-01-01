@@ -196,7 +196,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             all.push(.Feed(.Write))
             all.push(.Feed(.typed("Tones and the film are done.")))
             all.push(.Feed(.attached([
-                art("Northern.mp4", 0, 0), art("${samples.REFUSED}.png", 256, 256)
+                art("${samples.UNANSWERED}.mp4", 0, 0), art("${samples.REFUSED}.png", 256, 256)
             ])))
             all
         }
@@ -354,7 +354,7 @@ fn App.next_picture(
             snapshot.workspaces.retain { w => w.id.text != samples.WITH_TABS }
         }
     }
-    a.window = window.State.new(move snapshot, samples.READ_UNTIL_MS)
+    a.window = window.State.new(move snapshot, .Some(samples.READ_UNTIL_MS))
     if picture is .BotCall { a.window.restore_bots(samples.pixel_selected()) }
     if picture is .BrowserPermission {
         let _ = a.window.browser_prompt(.Some(browser_control.Scope {

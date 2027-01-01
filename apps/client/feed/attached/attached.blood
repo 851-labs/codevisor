@@ -14,7 +14,8 @@ pub struct File {
 pub enum Upload {
     /// For a machine that can take it.
     Wanted
-    Sending { machine: client.workspaces.MachineId, request: core.RequestId, since: u64 }
+    /// `sent` bytes of it have left.
+    Sending { machine: client.workspaces.MachineId, request: core.RequestId, since: u64, sent: u64 = 0 }
     /// The machine has it, and calls it `file`.
     There { machine: client.workspaces.MachineId, file: str }
     Failed { machine: client.workspaces.MachineId, why: api.Failure }
@@ -57,15 +58,44 @@ pub fn begin(mut all: Vec<File>, starts: Vec<Start>, now: u64) {
 pub fn expects(all: Vec<File>, e: client.uploads.Event) -> bool {
     all.any { f => f.upload is .Sending { request, .. } && request == e.id }
 }
-/// The answer of a machine. Whether it was about one of these.
+/// How much of one has gone up or what the machine answered. Whether it was about one of these.
 pub fn take(mut all: Vec<File>, e: client.uploads.Event) -> bool {
     let i = all.find_index({ f => f.upload is .Sending { request, .. } && request == e.id }) ?? return false
-    let .Sending { machine, .. } = all[i].upload.clone() else { return false }
-    all[i].upload = match e.result {
+    let .Sending { machine, request, since, .. } = all[i].upload.clone() else { return false }
+    let result = match e.news {
+        .Done(result) => result.clone()
+        .Part { sent, of } => {
+            all[i].upload = .Sending { machine, request, since, sent }
+            // The system knew another size when it was attached, or none.
+            all[i].bytes = of
+            return true
+        }
+    }
+    all[i].upload = match result {
         .Ok(made) => .There { machine, file: made.file_id.clone() }
         .Err(why) => .Failed { machine, why: why.clone() }
     }
     true
+}
+/// In hundredths, for somebody who can't see the ring.
+pub fn File.percent(f: File) -> Option<u64> { percent([f.clone()]) }
+/// How much of it has gone up, from 0 to 1. None before anything did.
+pub fn File.share(f: File) -> Option<f32> {
+    let .Sending { sent, .. } = f.upload else { return .None }
+    if sent == 0 || f.bytes == 0 { return .None }
+    .Some((std.num.min(sent, f.bytes).to_f64() / f.bytes.to_f64()).to_f32())
+}
+/// The same for all of a post together, in hundredths. None while nothing goes up.
+pub fn percent(all: Vec<File>) -> Option<u64> {
+    let (sent, of): (u64, u64) = (0, 0)
+    for f in all {
+        of += f.bytes
+        sent += match f.upload {
+            .Sending { sent, .. } => sent, .There { .. } => f.bytes, .Wanted | .Failed { .. } => 0
+        }
+    }
+    if sent == 0 || of == 0 || !all.any({ f => f.upload is .Sending { .. } }) { return .None }
+    .Some(std.num.min(sent, of) * 100 / of)
 }
 /// What `machine` calls them, once it has all of them.
 pub fn on_machine(all: Vec<File>, machine: client.workspaces.MachineId) -> Option<Vec<str>> {
@@ -141,6 +171,19 @@ test "files go to the machine of the post once, and again to another" {
         assert kept.media() == all[0].media() && on_machine([kept], id("studio")) is .Some(_)
     }
 }
+test "the share of a post that has gone up counts all of its files" {
+    provide { client.samples.Uploads } {
+        let all: Vec<File> = [file("${client.samples.UNANSWERED}.mp4"), file("a.png")]
+        all[1].bytes = 100
+        assert percent(all) is .None && all[0].share() is .None
+        begin(mut all, send(all, id("laptop")), 5)
+        assert percent(all) is .None
+        hear(mut all)
+        assert all[0].share() is .Some(share) && share > 0.41 && share < 0.43 && all[1].share() is .None
+        // The small one is there, and 42 of the 100 bytes of the other.
+        assert percent(all) == .Some(71)
+    }
+}
 test "one that failed says why, and waits for the person unless the connection was gone" {
     provide { client.samples.Uploads } {
         let all: Vec<File> = [file("${client.samples.REFUSED}.png")]
@@ -154,7 +197,7 @@ test "one that failed says why, and waits for the person unless the connection w
         begin(mut all, send(all, id("laptop")), 6)
         let .Sending { request, .. } = all[0].upload else { assert false; return }
         let lost: api.Failure = .Interrupted { reason: "" }
-        assert take(mut all, client.uploads.Event { id: request, result: .Err(lost) })
+        assert take(mut all, client.uploads.Event { id: request, news: .Done(.Err(lost)) })
         assert all[0].upload is .Failed { .. }
         retry_lost(mut all)
         assert all[0].upload is .Wanted

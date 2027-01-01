@@ -59,7 +59,7 @@ fn LaunchSample.steps(stage: LaunchSample) -> Vec<window.Msg> {
 test "the launch pictures run through the same gate as the live setup" {
     for name in ["launch-harnesses", "launch-projects", "launch-models", "launch-ready"] {
         let stage = launch_sample(name) ?? return assert false
-        let app = window.State.new(samples.snapshot(), samples.READ_UNTIL_MS)
+        let app = window.State.new(samples.snapshot(), .Some(samples.READ_UNTIL_MS))
         for event in move stage.steps() {
             let .Launch(m) = move event else { return assert false }
             let _ = app.launch.on(move m)

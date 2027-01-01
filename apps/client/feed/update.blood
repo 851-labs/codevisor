@@ -39,6 +39,7 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Optio
         .CopyAddress(address) => cmds.copy_text(address)
         .ShowThread(key) => s.open_thread(key, .Pointer, mut cmds)
         .Back => s.go_back()
+        .Attended(is_there) => s.attend(is_there)
         .Compose(m) => {
             let limit = s.upload_limit()
             let written = cmds.scope({ (move m: compose.Msg) -> Msg => .Compose(move m) }) { mut c =>

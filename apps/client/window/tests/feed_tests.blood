@@ -10,6 +10,10 @@ test "the feed is there for somebody who turned it on, beside both lists, and le
         assert d.shows("Feed, 2 new posts")
         press(mut d, .Feed)
         rest(mut d)
+        // Nothing is read while the person is in another app.
+        assert look(mut d, .Main, false) == 0 && d.shows("Feed, 2 new posts") && !d.shows("New posts above")
+        assert look(mut d, .Main, true) == 1
+        rest(mut d)
         assert d.page.state.title() == "Feed" && d.shows("New posts above") && !d.shows("Feed, 2 new posts")
         // The way back leads out of a thread first, and then to what showed before.
         d.click("Show 2 more replies")

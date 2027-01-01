@@ -36,7 +36,8 @@ pub fn State.expects_file(s: State, e: client.uploads.Event) -> bool {
 pub fn State.take_file(mut s: State, e: client.uploads.Event) {
     for place in s.places() {
         let has_it = s.change_files(place) { mut files => client.feed.attached.take(mut files, e) }
-        if has_it { s.mark_changed(place) }
+        // How much has gone up isn't kept.
+        if has_it && e.news is .Done(_) { s.mark_changed(place) }
     }
 }
 /// A machine can be reached again, so what couldn't be sent there is worth another try.

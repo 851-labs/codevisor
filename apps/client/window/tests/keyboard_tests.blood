@@ -189,6 +189,7 @@ test "a click on a workspace goes into it" {
 }
 test "the feed gets the keyboard from its command, and from its row in both lists" {
     let d = open_scenery(.Feed)
+    let _ = look(mut d, .Main, true)
     assert keyboard(d) == .Page && d.focused_name().starts_with("Posts")
     for side in [Command.Code, Command.Bots] {
         press(mut d, side)

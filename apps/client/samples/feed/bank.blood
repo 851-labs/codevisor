@@ -16,7 +16,9 @@ priv enum FeedQuestion {
 /// A post with this in it is refused, and one with the other never gets an answer, to see how both look.
 pub const REFUSED: str = "disk full"
 pub const UNANSWERED: str = "no answer"
-priv struct FeedBank { serial: u64 = 0, pending: Vec<FeedQuestion> = [], threads: Vec<Thread> }
+priv struct FeedBank {
+    serial: u64 = 0, pending: Vec<FeedQuestion> = [], threads: Vec<Thread>, earlier: u64 = EARLIER_THREADS
+}
 /// A post and its replies, the oldest first.
 struct Thread { posts: Vec<client.feed.posts.Post> }
 priv fn Thread.bumped_ms(t: Thread) -> i64 { t.posts[t.posts.len() - 1].at_ms }
@@ -27,7 +29,9 @@ priv fn FeedBank.add(mut b: FeedBank, question: core.RequestId -> FeedQuestion) 
     id
 }
 priv fn feed_bank() -> std.sync.Mutex<FeedBank> { std.sync.Mutex.new(FeedBank { threads: feed_threads() }) }
-pub layer Feed: client.feed.posts.FeedService {
+/// To see how the feed looks before anybody posted.
+pub service SamplePosts { fn clear() }
+pub layer Feed: client.feed.posts.FeedService, SamplePosts {
     let bank: std.sync.Mutex<FeedBank> = feed_bank()
     fn load(machine: client.workspaces.MachineId, before: Option<client.feed.posts.Cursor>) -> core.RequestId {
         let is_fresh = machine.text == FRESH
@@ -39,6 +43,7 @@ pub layer Feed: client.feed.posts.FeedService {
     fn load_people(_machine: client.workspaces.MachineId) -> core.RequestId {
         bank.with { mut b => b.add({ id => .LoadPeople(id) }) }
     }
+    fn clear() { bank.with { mut b => b.threads.clear(); b.earlier = 0 } }
     fn new_id() -> str { bank.with { mut b => b.serial += 1; "written${b.serial}" } }
     fn post(machine: client.workspaces.MachineId, post: client.feed.posts.NewPost) -> core.RequestId {
         bank.with { mut b => b.add({ id => .Post(id, machine.clone(), post.clone()) }) }
@@ -121,11 +126,11 @@ priv fn FeedBank.publish(
     b.threads = move all
     post
 }
-/// After the threads that somebody wrote come `EARLIER_THREADS` that are made as they are asked for.
+/// After the threads that somebody wrote come the earlier ones, which are made as they are asked for.
 priv fn FeedBank.page(b: FeedBank, before: Option<client.feed.posts.Cursor>) -> client.feed.posts.Page {
     let first: u64 = 0
     if before is .Some(cursor) { first = std.num.parse_u64(cursor.text) ?? 0 }
-    let all = b.threads.len() + EARLIER_THREADS
+    let all = b.threads.len() + b.earlier
     let end = std.num.min(first + THREADS_A_PAGE, all)
     let posts: Vec<client.feed.posts.Post> = []
     let last_ms: i64 = 0

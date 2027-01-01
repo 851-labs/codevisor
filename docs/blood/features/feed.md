@@ -4,8 +4,7 @@
 
 Reading, posting, replying and mentioning work with real servers. A line goes when it does too, and matches its picture of the Swift app.
 
-- [ ] (S) Keep what I have read after a restart and on my other devices, so that only new posts count as new.
-- [ ] (S) Every state looks like its picture of the Swift app: the feed, a thread, no posts, and the row with new posts in the sidebar. waits for client-look
+- [ ] (S) Take a large video out again while it goes up, and the next one starts at once.
 
 ## Read and respond
 
@@ -20,13 +19,17 @@ Reading, posting, replying and mentioning work with real servers. A line goes wh
 - The sheet is made from the shared sheet parts. Mac: `SetupSheetLayout` with a centered `SetupSheetHeader`, the composer in a `PermissionCard`, and Cancel, a round Add Photo or Video button and `SheetPrimaryButton`. iPhone: a round close button, `SheetConfirmToolbarItem`, and a round glass Add Photo or Video button above the keyboard.
 - Type @ for people suggestions, prefix matches first. ↑/↓ wrap, Tab or Return accepts, Esc hides suggestions until the text changes. No global posting chord. Preserve selected identities, pending upload target and retry identity. Explain when no machine can post. Keep failed content editable. Show newest after success.
 - On purpose different in the new client: the sheet looks like X’s compose window, as #2752 draws it for the Swift app. What is posted shows at once and the sheet closes. If a machine refuses it, or none is there, the post says so and can be tried again, edited or deleted. It waits for a machine even over a restart. What is written in a sheet that closes stays, one draft for new posts and one for each reply, with the cursor. R answers the post that the keyboard is on, and N starts a new one.
-- Also on purpose: photos and videos go up while somebody still writes, and Post doesn’t wait for them. The post shows at once with its pictures and goes out when all of them are on the machine that gets it. They can be dropped anywhere on the sheet, and on the timeline, which opens New Post with them, or a reply in a thread. They belong to the draft, so they are there again after a restart. A pasted picture is kept with the app’s data until no draft needs it. A file that couldn’t go up says why under the pictures, and has a button to try again.
+- Also on purpose: photos and videos go up while somebody still writes, and Post doesn’t wait for them. The post shows at once with its pictures and goes out when all of them are on the machine that gets it. They can be dropped anywhere on the sheet, and on the timeline, which opens New Post with them, or a reply in a thread. They belong to the draft, so they are there again after a restart. A pasted picture is kept with the app’s data until no draft needs it. A file that couldn’t go up says why under the pictures, and has a button to try again. A large one shows a ring that fills as it goes up, and a post that waits for it says how much of all its files has left, such as “Sending… 42%”.
 
 ## State and wire
 
-Server machines own posts, likes, deletion and files. Client syncs `feed.lastSeen`. Composer and media staging are temporary. GET `/v1/feed`, `/v1/feed/people`, `/v1/feed/posts/{id}`, POST `/v1/feed/posts`, DELETE `/v1/feed/posts/{id}`, PUT `/like` on a post with the desired liked state, upload/read `/v1/files`. Refresh on `feed.changed` and machine reconnect. Resolve media against available copies.
+Server machines own posts, likes, deletion and files. Client syncs `feed.lastSeen`. The new client also syncs `feed.seenThreads`, the threads that were opened by themselves, which the Swift app forgets when it quits. Both are in the `client-preferences` list and only grow: a device that was away and read less takes nothing back. Until the account or this computer says what was read, nothing is called new and nothing is asked. Posts count as read only while the person is at the window, so a feed that is open behind another app reads nothing. Composer and media staging are temporary. GET `/v1/feed`, `/v1/feed/people`, `/v1/feed/posts/{id}`, POST `/v1/feed/posts`, DELETE `/v1/feed/posts/{id}`, PUT `/like` on a post with the desired liked state, upload/read `/v1/files`. Refresh on `feed.changed` and machine reconnect. Resolve media against available copies.
 
 A reply notifies the author of the post it answers, everyone it mentions, and every agent mentioned earlier in the thread. An agent that only posted there hears direct replies.
+
+## Speed
+
+`./b client --samples --light --headless --bench --open feed --script apps/client/speed/feed.txt` scrolls, writes and likes with the first page, goes down through 3,300 posts, and does the same again. On a rented Apple silicon Mac the work of a frame took, at the 95th percentile, 0.9 ms with one page and 1.2 ms with 3,300 posts while scrolling, and 0.7 and 1.2 ms while typing. The longest was 4.6 ms, of the 8.3 that a frame has at 120 Hz. At rest it draws nothing.
 
 ## Parity check
 

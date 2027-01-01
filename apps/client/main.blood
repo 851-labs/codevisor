@@ -61,6 +61,7 @@ pub fn main() -> u8 {
         match a.source.clone() {
             .Samples => provide { samples.Everything } {
                 if args.any({ arg => arg == "--all-online" }) { samples.SampleAccount.signed_in() }
+                if args.any({ arg => arg == "--no-posts" }) { samples.SamplePosts.clear() }
                 if args.any({ arg => arg == "review-the-palette" }) { samples.SampleDevice.use_system(.Mac) }
                 while r.next(mut a, windows, draw_window, on, {
                     (mut a, id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(id, mut sh, mut w, t)

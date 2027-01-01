@@ -8,13 +8,14 @@ priv fn Status.words(s: Status, p: kit.Palette) -> (str, ui.Color, str) {
     match s {
         .Delivered => ("", p.secondary, "")
         .Waiting => ("Waiting for a machine", p.secondary, "It’s sent when a machine that can take it is connected.")
-        .Sending => ("Sending…", p.secondary, "")
+        .Sending(.None) => ("Sending…", p.secondary, "")
+        .Sending(.Some(percent)) => ("Sending… $percent%", p.secondary, "")
         .Failed(why) => ("Not sent. $why", p.red, why.clone())
     }
 }
 priv fn Status.choices(s: Status) -> Vec<(str, UnsentAction)> {
     match s {
-        .Delivered | .Sending => []
+        .Delivered | .Sending(_) => []
         .Waiting => [("Edit", .Edit), ("Delete", .Remove)]
         .Failed(_) => [("Try Again", .Retry), ("Edit", .Edit), ("Delete", .Remove)]
     }

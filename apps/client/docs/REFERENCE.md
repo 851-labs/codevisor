@@ -54,6 +54,7 @@ On Windows and Linux, use the same Swift pictures to check layout, sizes and ord
 | Linux title bar   | The buttons are where the desktop has them, mostly at the right.                                          | People choose their side and number for all apps at once.          |
 | Cards             | The reason is gray. The newest card is on top, and more than three wait for room.                         | Pale red on pink is hard to read, and no message is lost.          |
 | Cards             | The ten seconds run only while the window is in front. “Couldn’t Save Your Data” stays and has Try Again. | Nobody misses what went wrong while they were in another app.      |
+| New post, reply   | They look like X’s compose window: large words on the sheet, no title, a cross to close.                  | The Swift app gets the same look with #2752.                       |
 | Menu bar mode     | The switch counts at once, without a question about restarting.                                           | The app doesn’t have to start anew for it.                         |
 | Quit              | The question names websites where changes may be lost, also when it is switched off.                      | The Swift app closes such pages without a word.                    |
 

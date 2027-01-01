@@ -92,9 +92,15 @@ pub fn Change.from_event(event: api.EventEnvelope) -> Option<Change> {
     }
 }
 /// A time that can't be read is as old as it gets, so that it never holds a place among what is new.
-fn read_time(text: str) -> i64 {
+pub fn read_time(text: str) -> i64 {
     let .Ok(t) = try std.time.parse_rfc3339(text) else { return 0 }
     t.ns / 1_000_000
+}
+/// As the server writes the time of a post. Always with three places, because Swift compares the texts.
+pub fn time_text(ms: i64) -> str {
+    // One nanosecond more leaves all nine places, and the first three are what counts.
+    let text = std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1_000_000 + 1 })
+    "${text[..23]}Z"
 }
 
 priv const POST: str = r#"{"id":"b","rootId":"a","replyToId":"a","machineId":"studio","author":{"kind":"agent","handle":"fixer","name":"Fix it","agentId":"s1","machineId":"studio","harnessId":"codex"},"text":"@user see https://example.com","media":[{"fileId":"f","name":"a.mp4","mimeType":"video/mp4","sizeBytes":12,"sha256":"x","width":720,"height":1280}],"mentions":[{"kind":"user","handle":"user","name":"User"}],"likes":[],"createdAt":"2026-01-02T03:04:05.006Z"}"#
