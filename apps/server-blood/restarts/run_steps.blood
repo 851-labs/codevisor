@@ -38,7 +38,7 @@ priv fn finish_run(app: server.app.App) needs { server.app.AppHost } {
 }
 
 priv fn pause_all_chats(app: server.app.App, scope: Scope) -> bool needs { server.app.AppHost } {
-    if scope.is_all { return true }
+    if scope is .All { return true }
     advance(app, { mut run =>
         run.pause_all()
     })

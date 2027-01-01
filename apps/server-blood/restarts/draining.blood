@@ -34,7 +34,7 @@ pub fn begin_in_background(app: server.app.App, wanted: Scope) needs { server.ap
             .Settled | .Follow(_) => return,
             .Start { drain, generation, scope } => {
                 tell_change(app)
-                return app.later(.DrainForRestart, server.values.object().with_number("drain", drain).with_number("generation", generation).with_flag("isAll", scope.is_all).with("harnesses", server.values.texts(scope.harnesses)))
+                return app.later(.DrainForRestart, scope.encode(server.values.object().with_number("drain", drain).with_number("generation", generation)))
             },
         }
     }
@@ -42,7 +42,7 @@ pub fn begin_in_background(app: server.app.App, wanted: Scope) needs { server.ap
 
 pub fn drain_for_errand(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
     log("Restart drain started: pausing live turns before restarting")
-    let scope = Scope { is_all: about.is_on("isAll"), harnesses: about.texts_of("harnesses") }
+    let scope = scope_of(about)
     run_drain(app, (about.number_of("drain") ?? 0.0).to_u64(), (about.number_of("generation") ?? 0.0).to_u64(), scope)
 }
 

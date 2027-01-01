@@ -68,7 +68,7 @@ fn Board.join(board: Board, wanted: Scope, now: str) -> Joining {
             progress.started_at = now.clone()
         } else {
             let widened = progress.scope.widened(wanted)
-            if widened.is_same(progress.scope) {
+            if widened == progress.scope {
                 return match state.drain.pending() {
                     .None => Joining.Settled,
                     .Some(id) => Joining.Follow { drain: id },

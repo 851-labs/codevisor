@@ -9,14 +9,14 @@ priv const SERVER_NAME: str = "Codevisor"
 pub fn drain_state(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
     let (visible, progress) = app.restarts.with({ mut state => (state.drain.visible(), state.drain.progress()) })
     let Progress { scope, live, started_at } = progress
-    let remaining = if scope.is_all { live_chats(app)?.len() } else { live }
+    let remaining = if scope is .All { live_chats(app)?.len() } else { live }
     let state = server.values.object()
         .with_text("state", visible.name())
         .with_number("remaining", remaining)
         .with_text("startedAt", started_at)
         .with("pausedSessionIds", server.values.texts(paused_chats(app)))
-    if visible == .Idle || scope.is_all { return state }
-    state.with("harnessIds", server.values.texts(scope.harnesses)).with("harnessNames", names_of(scope.harnesses))
+    let .Harnesses { ids } = scope else { return state }
+    state.with("harnessIds", server.values.texts(ids)).with("harnessNames", names_of(ids))
 }
 
 fn remaining(app: server.app.App) -> u64 needs { server.app.AppHost } fails { server.db.Failure } { (drain_state(app)?.number_of("remaining") ?? 0.0).to_u64() }
@@ -31,7 +31,7 @@ fn live_chats(app: server.app.App) -> Vec<str> needs { server.app.AppHost } fail
 
 fn live_chats_in(app: server.app.App, scope: Scope) -> Vec<str> needs { server.app.AppHost } fails { server.db.Failure } {
     let live = live_chats(app)?
-    if scope.is_all { return live }
+    if scope is .All { return live }
     [chat.clone() for chat in live if scope.covers(harness_of(app, chat)?)]
 }
 
@@ -39,7 +39,7 @@ fn harness_of(app: server.app.App, chat: str) -> Option<str> needs { server.app.
 
 fn gate_for(app: server.app.App, harness: Option<str>) -> server.values.Value {
     let scope = app.restarts.scope()
-    let id: str = if scope.is_all { SERVER_GATE.clone() } else { harness ?? SERVER_GATE.clone() }
+    let id: str = if scope is .All { SERVER_GATE.clone() } else { harness ?? SERVER_GATE.clone() }
     if id == SERVER_GATE { return server_gate() }
     server.values.object().with_text("harnessId", id).with_text("harnessName", server.catalog.name_of(id))
 }
