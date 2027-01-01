@@ -20,6 +20,7 @@ final class SimulatorDeviceControl {
   private var fingers: [Int: CGPoint] = [:]
   private var fingerOrder: [Int] = []
   private var gestureEdge: UInt64 = 0
+  private var crownTurn = SimulatorCrownTurn()
   private var touchTargets: [String: UInt64] = [:]
   private let queue = DispatchQueue(label: "codevisor.simulator.control", qos: .userInteractive)
   private var postureRamp: Task<Void, Never>?
@@ -171,6 +172,12 @@ final class SimulatorDeviceControl {
     } else if let legacy = legacyHID() {
       legacy.button(page: usage.page, usage: usage.usage, down: down)
     }
+  }
+
+  func crown(_ delta: Double) {
+    guard family == "Apple Watch", delta.isFinite, delta != 0 else { return }
+    let steps = crownTurn.steps(scrolledUp: delta)
+    if steps != 0 { legacyHID()?.crown(steps) }
   }
 
   func key(_ usage: Int, down: Bool) {
