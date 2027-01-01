@@ -1,13 +1,15 @@
 namespace client.desktop
 
 /// Only user choices. Never persist a grant, pending action, frame or clipboard content.
+// Independent: any display size can be used with either destination for screenshots.
 @derive(Eq, std.Json) pub struct Choices {
     pub machine: str
     pub display: str = ""
     pub volume: u8 = 100
+    pub local_screenshots: bool = true
     pub dynamic: bool = false
 }
-pub enum Edit { Dynamic(bool), Sound(u8), Display(str) }
+pub enum Edit { LocalScreenshots(bool), Dynamic(bool), Sound(u8), Display(str) }
 
 pub fn choices(raw: str, machine: str) -> Choices {
     // An unreadable preference has no usable choices. Start from the safe defaults for this machine.
@@ -30,6 +32,7 @@ pub fn remember(raw: str, machine: str, changes: Vec<Edit>) -> str {
         match change {
             .Sound(level) => item.volume = std.num.min(100u8, level)
             .Display(display) => item.display = display.clone()
+            .LocalScreenshots(local) => item.local_screenshots = local
             .Dynamic(enabled) => item.dynamic = enabled
         }
     }
