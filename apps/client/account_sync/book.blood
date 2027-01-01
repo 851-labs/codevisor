@@ -1,0 +1,95 @@
+namespace client.account_sync
+
+/// The two Swift namespaces. Only copy keys whose type and meaning this client knows.
+@derive(std.Json) pub struct Record {
+    pub settings: Vec<api.SyncEntry> = []
+    pub flags: Vec<api.SyncEntry> = []
+}
+pub struct Book {
+    pub record: Record = Record {}
+    pub revision: u64 = 0
+    priv links: Vec<Link> = []
+    priv edits: Vec<(client.preferences.Setting, client.preferences.Value)> = []
+}
+pub fn Book.new() -> Book { Book {} }
+
+priv fn later(a: api.SyncTimestamp, b: api.SyncTimestamp) -> bool {
+    if a.wall_ms != b.wall_ms { return a.wall_ms > b.wall_ms }
+    if a.counter != b.counter { return a.counter > b.counter }
+    a.device_id > b.device_id
+}
+priv fn next(rows: Vec<api.SyncEntry>, device: str, now: i64) -> api.SyncTimestamp {
+    let stamp = api.SyncTimestamp { wall_ms: now, counter: 0, device_id: device.clone() }
+    for row in rows {
+        let t = row.timestamp
+        if t.wall_ms > stamp.wall_ms || t.wall_ms == stamp.wall_ms && t.counter >= stamp.counter {
+            stamp.wall_ms = t.wall_ms
+            stamp.counter = t.counter + 1
+        }
+    }
+    move stamp
+}
+fn value(setting: client.preferences.Setting, entry: api.SyncEntry) -> Option<client.preferences.Value> {
+    if entry.deleted ?? false {
+        if setting is .ShareAnalytics | .ShareCrashReports { return .Some(.On(false)) }
+        return .Some(setting.default_value())
+    }
+    if setting is .KeepArchived {
+        let text = entry.value.read<str>() ?? return .None
+        if text == client.preferences.SEVEN_DAYS || text == client.preferences.THIRTY_DAYS
+            || text == client.preferences.NINETY_DAYS || text == client.preferences.FOREVER {
+            return .Some(.Text(move text))
+        }
+        return .None
+    }
+    .Some(.On(entry.value.read<bool>() ?? return .None))
+}
+fn setting_of(list: str, name: str) -> Option<client.preferences.Setting> {
+    for s in client.preferences.Setting.values() {
+        for place in s.places() {
+            if place is .Synced { list: one, key } && one == list && key == name { return .Some(s) }
+        }
+    }
+    .None
+}
+fn Book.entries(b: Book, list: str) -> view Vec<api.SyncEntry> {
+    if list == "settings" { b.record.settings } else { b.record.flags }
+}
+priv fn merge(mut rows: Vec<api.SyncEntry>, entry: api.SyncEntry) -> bool {
+    if rows.find_index({ e => e.key == entry.key }) is .Some(i) {
+        if !later(entry.timestamp, rows[i].timestamp) { return false }
+        rows[i] = entry.clone()
+    } else { rows.push(entry.clone()) }
+    true
+}
+fn Book.adopt(mut b: Book, list: str, entry: api.SyncEntry) -> bool {
+    let changed = if list == "settings" { merge(mut b.record.settings, entry) }
+        else { merge(mut b.record.flags, entry) }
+    if changed { b.revision += 1 }
+    changed
+}
+/// Remote choices pass through the same local store. Do not send them back with a later date.
+pub fn Book.saved(mut b: Book, setting: client.preferences.Setting, move choice: client.preferences.Value) {
+    if !setting.is_for_account() { return }
+    b.edits.retain { one => one.0 != setting }
+    for place in setting.places() {
+        if place is .Synced { list, key } {
+            for e in b.entries(list) {
+                if e.key == key && value(setting, e) is .Some(old) && old == choice { return }
+            }
+        }
+    }
+    b.edits.push((setting, move choice))
+}
+fn Book.stamp(mut b: Book, device: str, now: i64) {
+    for (setting, choice) in move std.mem.take(mut b.edits) {
+        for place in setting.places() {
+            let .Synced { list, key } = place else { continue }
+            let json = match choice { .On(on) => api.Json.of(on), .Text(t) => api.Json.of(t) }
+            let entry = api.SyncEntry {
+                key: key.clone(), value: json, timestamp: next(b.entries(list), device, now)
+            }
+            let _ = b.adopt(list, entry)
+        }
+    }
+}

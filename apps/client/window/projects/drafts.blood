@@ -2,6 +2,7 @@ namespace client.window
 
 /// What is stored of the pages for the next start.
 struct Kept {
+    account: client.account_sync.Book = client.account_sync.Book.new()
     choices: client.composer.ChoiceWrites = client.composer.ChoiceWrites.new()
     unsent: client.composer.DraftBook = client.composer.DraftBook.new([])
     layouts: client.pages.Layouts = client.pages.Layouts.read([], .None)

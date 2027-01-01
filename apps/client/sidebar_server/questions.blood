@@ -9,6 +9,7 @@ impl client.calls.Question<client.workspaces.FilingEvent> for Question {
                 through_sequence: through
             })
             .Change(change) => request_change(change)
+            .Exchange(list, entries) => api.put_sync(list, api.PutSyncRequest { entries: entries.clone() })
             .Preferences => api.get_sync("client-preferences")
             .SavePreferences(entries) => api.put_sync("client-preferences", api.PutSyncRequest { entries: entries.clone() })
             .Sections => api.get_sync("workspace-sections")
@@ -16,7 +17,7 @@ impl client.calls.Question<client.workspaces.FilingEvent> for Question {
         }
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.FilingEvent {
-        if q.request is .Preferences | .SavePreferences(_) { return .Preferences(id, reply.read()) }
+        if q.request is .Preferences | .SavePreferences(_) | .Exchange(_, _) { return .Preferences(id, reply.read()) }
         if q.request is .Git(key) { return .Git(key.clone(), id, reply.read()) }
         if q.request is .Change(_) | .Read(_, _) { .Changed(id, reply.done()) } else { .Sections(id, reply.read()) }
     }

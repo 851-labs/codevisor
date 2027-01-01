@@ -1,0 +1,68 @@
+namespace client.account_sync
+
+enum Transfer { Needed, Waiting(core.RequestId, u64), Current(u64), Retry(i64), Refused(u64, str) }
+struct Link { machine: client.workspaces.MachineId, list: str, transfer: Transfer = .Needed }
+
+pub fn Book.hear(mut b: Book, update: client.workspaces.MachineUpdate) {
+    if update is .Machines(hosts) {
+        b.links.retain { link => hosts.any({ m => m.id == link.machine && m.reach is .Online(_) }) }
+    }
+    if update is .Event { machine, event } && event.kind is .SyncChanged {
+        for link in mut b.links {
+            if link.machine == machine && link.list == event.subject_id { link.transfer = .Needed }
+        }
+    }
+}
+
+pub fn Book.drive(mut b: Book, hosts: Vec<client.workspaces.Machine>) needs { client.workspaces.Filing } {
+    if !b.edits.is_empty() {
+        let (device, now) = client.workspaces.Filing.stamp()
+        if !device.is_empty() { b.stamp(device, now) }
+    }
+    for host in hosts {
+        if !(host.reach is .Online(_)) { continue }
+        for list in ["settings", "feature-flags"] {
+            if !b.links.any({ one => one.machine == host.id && one.list == list }) {
+                b.links.push(Link { machine: host.id.clone(), list: list.clone() })
+            }
+        }
+    }
+    for i in 0..b.links.len() {
+        let link = b.links[i]
+        match link.transfer {
+            .Current(v) | .Refused(v, _) => if v == b.revision { continue }
+            .Waiting(_, _) => continue
+            .Retry(at) => if client.workspaces.Filing.now_ms() < at { continue }
+            .Needed => {}
+        }
+        let request = client.workspaces.FilingRequest.Exchange(link.list.clone(), b.entries(link.list).to_owned())
+        let id = client.workspaces.Filing.ask(link.machine, request)
+        b.links[i].transfer = .Waiting(id, b.revision)
+    }
+}
+
+pub fn Book.owns(b: Book, id: core.RequestId) -> bool {
+    b.links.any({ one => one.transfer is .Waiting(ticket, _) && ticket == id })
+}
+
+pub fn Book.answer(
+    mut b: Book, id: core.RequestId, reply: Result<api.SyncDocument, api.Failure>, now: i64
+) -> Vec<(client.preferences.Setting, client.preferences.Value)> {
+    let i = b.links.find_index({ one => one.transfer is .Waiting(ticket, _) && ticket == id }) ?? return []
+    let .Waiting(_, version) = b.links[i].transfer else { return [] }
+    let list = b.links[i].list.clone()
+    if reply is .Err(why) {
+        b.links[i].transfer = if why.is_for_later() { .Retry(now + 5000) } else { .Refused(version, why.message()) }
+        return []
+    }
+    let .Ok(doc) = reply else { return [] }
+    if doc.namespace_ != list { b.links[i].transfer = .Retry(now + 5000); return [] }
+    let changed: Vec<(client.preferences.Setting, client.preferences.Value)> = []
+    for e in doc.entries {
+        let setting = setting_of(list, e.key) ?? continue
+        let choice = value(setting, e) ?? continue
+        if b.adopt(list, e) { changed.push((setting, move choice)) }
+    }
+    b.links[i].transfer = .Current(version)
+    move changed
+}

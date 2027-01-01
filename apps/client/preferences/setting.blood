@@ -75,7 +75,7 @@ pub fn Setting.places(s: Setting) -> Vec<Place> {
         .AskBeforeQuitting => [.SettingsField("confirmBeforeQuitting")]
         .AskBeforeClosing => [.SettingsField("confirmBeforeClosingWorkingChat")]
         .MenuBarMode => [.SystemDefault("CodevisorRunsInMenuBar")]
-        .KeepArchived => [synced("archivedChatRetention")]
+        .KeepArchived => [.PreferenceRow("archivedChatRetention"), synced("archivedChatRetention")]
         .ShareAnalytics => [.SettingsField("shareAnalytics"), synced("shareAnalytics")]
         .ShareCrashReports => [.SettingsField("shareCrashReports"), synced("shareCrashReports")]
         // The Swift app doesn't know these two rows, and leaves them alone.
