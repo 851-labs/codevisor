@@ -19,3 +19,12 @@ test "captions accumulate only inside a response and close reasons follow the pe
     assert message(drop, mut caption) is .Some(.Failed(.Disconnected))
     assert message("{\"type\":\"session.closed\"}", mut caption) is .Some(.Finished)
 }
+
+test "a stalled preview fails only after three seconds without a single write" {
+    let s = Stream { id: 1, device: 0, peer: 0, phase: .Preview([], 0) }
+    assert !s.stalled(0, 5)
+    assert !s.stalled(0, 3004)
+    assert !s.stalled(128, 3005)
+    assert !s.stalled(0, 5000)
+    assert s.stalled(0, 8000)
+}

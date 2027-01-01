@@ -82,7 +82,11 @@ pub fn Options.receive(mut o: Options, event: client.voice.Event) {
             }
         }
         .Audio(id, .Finished) => if o.preview is .Playing(n) && n == id { o.preview = .Silent }
-        .Audio(id, .Failed(e)) => if o.preview is .Playing(n) && n == id { o.preview = .Failed(e.message()) }
+        .Audio(id, .Failed(e)) => if o.preview is .Playing(n) && n == id {
+            // Preview opens only the output. A missing speaker needs no microphone troubleshooting.
+            let why = if e is .NoDevice { client.voice.Failure.Preview.message() } else { e.message() }
+            o.preview = .Failed(why)
+        }
         .Server(_, _) | .Audio(_, _) => {}
     }
 }

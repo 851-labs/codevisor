@@ -7,6 +7,7 @@ enum Phase {
 struct Stream {
     id: u64, device: u64, peer: u64, phase: Phase
     mic: Vec<u8> = [], silence: Vec<u8> = [], speaker: Vec<u8> = []
+    blocked_since: Option<u64> = .None
     muted: bool = false, caption: str = ""
     render_at: u64 = 0, meter_at: u64 = 0, local: f32 = 0.0, remote: f32 = 0.0
 }

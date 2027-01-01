@@ -1,5 +1,6 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
+#import <CoreAudio/CoreAudio.h>
 #include <stdatomic.h>
 
 typedef struct {
@@ -56,6 +57,13 @@ static OSStatus capture(void *ptr, AudioUnitRenderActionFlags *flags, const Audi
 }
 
 static int start(Device *d, bool duplex) {
+    AudioObjectPropertyAddress outputDevice = {
+        kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
+    };
+    AudioDeviceID device = kAudioObjectUnknown;
+    UInt32 size = sizeof device;
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &outputDevice, 0, NULL, &size, &device) != noErr ||
+        device == kAudioObjectUnknown) return 3;
     AudioComponentDescription desc = {
         kAudioUnitType_Output,
         duplex ? kAudioUnitSubType_VoiceProcessingIO : kAudioUnitSubType_DefaultOutput,

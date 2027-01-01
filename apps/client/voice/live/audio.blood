@@ -51,6 +51,17 @@ fn message(text: str, mut caption: str) -> Option<client.voice.Sound> {
     }
 }
 
+// A full speaker buffer is normal for a few ticks. If the route disappears it may never drain.
+fn Stream.stalled(mut s: Stream, written: u64, now: u64) -> bool {
+    if written != 0 {
+        s.blocked_since = .None
+        return false
+    }
+    let since = s.blocked_since ?? now
+    s.blocked_since = .Some(since)
+    now >= since + 3000
+}
+
 fn Stream.tick(mut s: Stream, now: u64) -> Option<client.voice.Sound> needs {
     client.voice.device.Native, screen_media.channel.Native
 } {
@@ -58,6 +69,7 @@ fn Stream.tick(mut s: Stream, now: u64) -> Option<client.voice.Sound> needs {
         let .Preview(pcm, offset) = move std.mem.replace(mut s.phase, .Opening) else { return .Some(.Failed(.Preview)) }
         let end = if offset + 1920 < pcm.len() { offset + 1920 } else { pcm.len() }
         let n = client.voice.device.Native.write(s.device, pcm[offset..end])
+        if s.stalled(n, now) { return .Some(.Failed(.Preview)) }
         s.phase = if offset + n == pcm.len() { .Draining(now + 200) } else { .Preview(move pcm, offset + n) }
         return .None
     }
