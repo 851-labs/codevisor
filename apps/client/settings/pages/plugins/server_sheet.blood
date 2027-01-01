@@ -1,0 +1,83 @@
+namespace client.settings.pages
+
+@derive(Copy, Eq) pub enum ServerGroup { OAuth, Values }
+@derive(Copy, Eq) enum FoldState { Collapsed, Expanded }
+struct ServerFolds { oauth: FoldState = .Collapsed, values: FoldState = .Collapsed }
+
+fn ServerFolds.toggle(mut f: ServerFolds, group: ServerGroup) {
+    match group {
+        .OAuth => f.oauth = if f.oauth is .Collapsed { .Expanded } else { .Collapsed }
+        .Values => f.values = if f.values is .Collapsed { .Expanded } else { .Collapsed }
+    }
+}
+
+fn input(id: str, title: str, text: str, prompt: str, field: PluginField) -> client.settings.rows.Row<Msg> {
+    row(id, title, .Field { value: text.clone(), prompt: prompt.clone(), msg: .Plugin(.Field(field)) })
+}
+fn transport_row(d: client.workspaces.ServerDraft) -> client.settings.rows.Row<Msg> {
+    let selected = if d.target is .Local(_, _) { "local" } else { "http" }
+    row("transport", "Transport", .Choice {
+        picker: .Segments, options: [.new("http", "HTTP"), .new("local", "STDIO")]
+        selected: selected.clone(), more: [], msg: .Plugin(.Field(.Transport))
+    })
+}
+fn folded(id: str, title: str, group: ServerGroup, state: FoldState) -> client.settings.rows.Section<Msg> {
+    let header = client.settings.rows.Row.open(id, title, .Quiet, Msg.Plugin(.Fold(group)))
+    header.symbol = if state is .Expanded { .ChevronDown } else { .ChevronRight }
+    section("", [move header])
+}
+fn consent(name: str) -> client.settings.rows.Section<Msg> {
+    let subject = if name.is_empty() { "this plugin" } else { name.clone() }
+    let terms = plug_button("Plugin terms", .Ask(.Visit("https://codevisor.dev/terms#plugins")))
+    terms.kind = .Link
+    let notice = "By installing, you allow $subject to access your computer and receive workspace events"
+    notice.push(" and anything you share, across your devices.")
+    let item = client.settings.rows.Row.button("terms", notice, move terms)
+    item.tone = .Sentence
+    section("", [move item])
+}
+
+/// Validate public edits before the focused field loses the keyboard. Secure controls supply names only.
+pub fn Plugins.server_dialog(
+    p: Plugins, edit: Option<(PluginField, str)>, entered: Vec<str>
+) -> Option<AccountDialog> {
+    let .Add(d) = p.screen else { return .None }
+    if !(d.origin is .New) { return .None }
+    if p.task is .Queued(_) | .Waiting(_, _) { return .Some(.Waiting) }
+    let copy = Plugins.new()
+    copy.screen = .Add(d.clone())
+    if edit is .Some((field, text)) { copy.change(field, text) }
+    let .Add(body) = copy.screen else { return .None }
+    let field = if body.target is .Http(_, _) { "url" } else { "command" }
+    let complete = submit(body, entered) is .Queued(_)
+    .Some(.Server { field: field.clone(), complete })
+}
+
+test "Add MCP validates the visible URL and name before blur and leaves the draft unchanged" {
+    let p = Plugins.new()
+    p.on(.Add)
+    assert p.server_dialog(.None, []) is .Some(.Server { field: "url", complete: false })
+    p.on(.Set(.Url, "https://example.invalid/mcp"))
+    assert p.server_dialog(.Some((.Name, "Library")), []) is .Some(.Server { complete: true, .. })
+    assert p.server_dialog(.None, []) is .Some(.Server { complete: false, .. })
+    p.on(.Set(.Name, "Library"))
+    p.on(.Set(.Auth, "bearer"))
+    assert p.server_dialog(.None, []) is .Some(.Server { complete: false, .. })
+    assert p.server_dialog(.None, ["bearer"]) is .Some(.Server { complete: true, .. })
+    p.on(.Set(.Transport, "local"))
+    assert p.server_dialog(.None, []) is .Some(.Server { field: "command", complete: false })
+    assert p.server_dialog(.Some((.Command, "node")), []) is .Some(.Server { complete: true, .. })
+}
+
+test "header and OAuth groups fold independently and a new sheet starts collapsed" {
+    let p = Plugins.new()
+    p.on(.Add)
+    p.on(.Fold(.Values))
+    p.on(.Fold(.OAuth))
+    p.on(.Fold(.Values))
+    assert p.folds.values == .Collapsed && p.folds.oauth == .Expanded
+    p.on(.Home)
+    assert p.server_dialog(.None, []).is_none()
+    p.on(.Add)
+    assert p.folds.values == .Collapsed && p.folds.oauth == .Collapsed
+}

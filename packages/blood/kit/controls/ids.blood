@@ -9,6 +9,6 @@ pub fn glass_id(at: ui.Id) -> ui.Id { hit_id(at.child("on")) }
 /// Where the text goes in `field`, `search_field` and `secure_field`.
 pub fn field_id(at: ui.Id) -> ui.Id { at.child("field") }
 /// The segment numbered `i` of `segmented_control`.
-fn segment_id(at: ui.Id, i: u64) -> ui.Id { hit_id(at.child("segment-$i").child("face")) }
+pub fn segment_id(at: ui.Id, i: u64) -> ui.Id { hit_id(at.child("segment-$i").child("face")) }
 /// The action numbered `i` of `toolbar_group` and `toolbar_history`.
 fn action_id(at: ui.Id, i: u64) -> ui.Id { hit_id(at.child("on").child("actions").child("action-$i")) }

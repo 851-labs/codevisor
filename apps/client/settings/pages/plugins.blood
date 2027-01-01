@@ -1,6 +1,7 @@
 namespace client.settings.pages
 
 pub struct Plugins {
+    priv folds: ServerFolds = ServerFolds {}
     priv lists: Vec<PluginInventory> = []
     priv peers: Vec<Peer> = []
     priv target: TargetMachine = .First
@@ -37,7 +38,7 @@ pub enum PluginUpdate {
     Peer(client.workspaces.MachineId, bool), RepeatPeer(client.workspaces.MachineId, bool)
     ReloadPeer(client.workspaces.MachineId), CopyUrl(str), ReloadHooks, AddName, DropName(u64), Earlier(u64)
     Configure(str, client.workspaces.AccountMode), Answer(str), Write(str, str)
-    Check, CancelLogin, Home, Open(str), Inspect(str), Ask(client.workspaces.PluginRequest)
+    Fold(ServerGroup), Check, CancelLogin, Home, Open(str), Inspect(str), Ask(client.workspaces.PluginRequest)
     Confirm(client.workspaces.PluginRequest)
     Toggle(str), Retry, Add, Edit(str), Keep(str, bool), Submit, Field(PluginField), Set(PluginField, str)
 }
@@ -357,7 +358,8 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
             draft.names.retain { pair => pair.0 != index }
             p.screen = .Add(draft)
         }
-        .Add => p.screen = .Add(client.workspaces.ServerDraft {})
+        .Add => { p.folds = ServerFolds {}; p.screen = .Add(client.workspaces.ServerDraft {}) }
+        .Fold(group) => p.folds.toggle(group)
         .Earlier(index) => if p.screen is .Account(d) && d.setup is .Guide(guide, current) && index < current {
             let draft = d.clone()
             draft.setup = .Guide(guide.clone(), index)

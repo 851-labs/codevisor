@@ -185,6 +185,7 @@ fn Plugins.change(mut p: Plugins, field: PluginField, text: str) {
     }
     let .Add(d) = p.screen else { return }
     let body = d.clone()
+    if field is .Transport { p.folds = ServerFolds {} }
     match field {
         .Key(index) => for pair in mut body.names {
             if pair.0 == index { pair.1 = std.text.trim(text) }
@@ -364,6 +365,7 @@ fn Plugins.begin_account(
 }
 
 pub enum AccountDialog {
+    Server { field: str, complete: bool }
     Install { id: str, title: str, detail: str, action: str }
     Editing { server: str, title: str, action: str, complete: bool }
     Waiting

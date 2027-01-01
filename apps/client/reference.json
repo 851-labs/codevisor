@@ -76,35 +76,35 @@
     "key cmd+,",
     "press Skills",
     "press Add Skill",
-    "press Add Manually…",
+    { "menu": "Add Manually…", "index": 2 },
     "move 600 22"
   ],
   "settings-skill-import": [
     "key cmd+,",
     "press Skills",
     "press Add Skill",
-    "press Add from URL…",
+    { "menu": "Add from URL…", "index": 1 },
     "move 600 22"
   ],
   "settings-skill-edit": [
     "key cmd+,",
     "press Skills",
     "press Actions for release-notes",
-    "press Edit…",
+    { "menu": "Edit…", "index": 1 },
     "move 600 22"
   ],
   "settings-mcp-editor": [
     "key cmd+,",
     "press Plugins",
     "press Add Plugin",
-    "pick 2",
+    { "menu": "Add MCP…", "index": 2 },
     "move 600 22"
   ],
   "settings-plugin-catalog": [
     "key cmd+,",
     "press Plugins",
     "press Add Plugin",
-    "pick 1",
+    { "menu": "Browse Plugins…", "index": 1 },
     "move 600 22"
   ],
   "settings-harnesses": ["key cmd+,", "press Harnesses", "move 600 22"],
@@ -122,7 +122,7 @@
     "key cmd+,",
     "press Plugins",
     "press Add Plugin",
-    "pick 1",
+    { "menu": "Browse Plugins…", "index": 1 },
     "press Library",
     "move 600 22"
   ],
@@ -375,7 +375,7 @@
     "key cmd+,",
     "press Plugins",
     "press Add Plugin",
-    "pick 1",
+    { "menu": "Browse Plugins…", "index": 1 },
     "press Library",
     "press Add Account",
     "move 600 22"
@@ -384,7 +384,7 @@
     "key cmd+,",
     "press Plugins",
     "press Add Plugin",
-    "pick 1",
+    { "menu": "Browse Plugins…", "index": 1 },
     "press Library",
     "press Add Account",
     "type Design",
