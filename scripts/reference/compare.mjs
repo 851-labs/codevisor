@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 
 import { runSteps } from "./menu-steps.mjs"
+import { describeMove, movedBlocks } from "./places.mjs"
 import { blank, paste, readPng, writePng } from "./png.mjs"
 
 const branch = "swift-reference"
@@ -25,6 +26,7 @@ const { values: options, positionals } = parseArgs({
     light: { type: "boolean", default: false },
     dark: { type: "boolean", default: false },
     picture: { type: "string" },
+    places: { type: "boolean", default: false },
     list: { type: "boolean", default: false },
     help: { type: "boolean", short: "h", default: false }
   }
@@ -43,6 +45,7 @@ if (options.help) {
 
   ./b compare [NAME ...] [--light | --dark]   draws the client without a window. Without names: all with published pictures
   ./b compare NAME --light --picture FILE     takes a picture of yours instead, such as one of a real window
+  ./b compare NAME --places                   also says which words and controls stand somewhere else
   ./b compare --list                          the pictures of the Swift app that there are
 
 For each it writes three files to build/compare: NAME-light.png with the Swift app at the left and the client at the
@@ -99,6 +102,8 @@ async function compareAll(look) {
       await save(`${title}-over`, combined(swift, client, mixed))
       await save(`${title}-differences`, combined(swift, client, marked))
       console.log(`${join("build/compare", title)}.png  ${differentShare(swift, client)} % differs`)
+      if (options.places)
+        for (const block of movedBlocks(swift, client)) console.log(describeMove(block))
     } catch (error) {
       console.error(`Could not compare ${title}: ${error.message}`)
       process.exitCode = 1
