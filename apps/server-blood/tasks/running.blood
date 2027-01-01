@@ -34,7 +34,10 @@ pub fn start(app: server.app.App, command: Command, caller: Option<str>) -> Task
     app.crew.keep(std.sys.Thread.spawn<Working, ()>(move working, std.sys.Thread.Options {}, |move working| {
         working.run()
         Working.end(move working)
-    }), { move refused => Working.end(move refused) })
+    }), { move refused =>
+        refused.launch_failed()
+        Working.end(move refused)
+    })
     task
 }
 
@@ -50,6 +53,12 @@ pub fn stop(app: server.app.App, id: str) -> Option<Task> needs { server.app.App
 priv fn Working.run(working: Working) needs { server.app.AppHost } {
     let finished = carry_out(working.app, working.task, .None, { => false })
     announce(working.app, working.caller, finished.task, short_output_of(finished.task))
+}
+
+priv fn Working.launch_failed(working: Working) needs { server.app.AppHost } {
+    let _: Option<()> = try server.files.write_text(working.task.output_path, "Could not start the background task.\n")
+    let finished = working.app.tasks.finish(working.task.id, .None, server.db.now()) ?? return
+    announce(working.app, working.caller, finished, short_output_of(finished))
 }
 
 priv fn Working.end(move working: Working) needs { server.app.AppHost } {

@@ -22,27 +22,30 @@ pub fn Board.get(board: Board, id: str) -> Option<Task> { board.held.with_mutex(
 pub fn Board.running(board: Board) -> Vec<Task> { board.held.with_mutex({ mut tasks => [task.clone() for task in tasks.all if task.is_running()] }) }
 
 pub fn Board.activity(board: Board) -> Activity {
-    let running = board.running().len()
-    Activity { running, last_active_at: board.held.with_mutex({ mut tasks => tasks.last_active_at.clone() }) }
+    board.held.with_mutex({ mut tasks =>
+        let running: u64 = 0
+        for task in tasks.all { if task.is_running() { running += 1 } }
+        Activity { running, last_active_at: tasks.last_active_at.clone() }
+    })
 }
 
 pub fn Board.stop(board: Board, id: str) {
     board.held.with_mutex({ mut tasks =>
         let at = tasks.all.find_index({ task => task.id == id }) ?? return ()
-        if tasks.all[at].is_running() { tasks.all[at].is_stopped = true }
+        tasks.all[at].stop()
     })
 }
 
 fn Board.begin(board: Board, task: Task) { board.held.with_mutex({ mut tasks => tasks.all.push(task.clone()) }) }
 
-fn Board.is_stopped(board: Board, id: str) -> bool { if board.get(id) is .Some(task) { task.is_stopped } else { true } }
+fn Board.is_stopped(board: Board, id: str) -> bool { if board.get(id) is .Some(task) { task.stop_requested() } else { true } }
 
 fn Board.finish(board: Board, id: str, exit_code: Option<u8>, now: str) -> Option<Task> {
     board.held.with_mutex({ mut tasks =>
-        tasks.last_active_at = .Some(now.clone())
         let at = tasks.all.find_index({ task => task.id == id }) ?? return Option<Task>.None
-        tasks.all[at].exit_code = exit_code
-        tasks.all[at].finished_at = .Some(now.clone())
+        if !tasks.all[at].is_running() { return .Some(tasks.all[at].clone()) }
+        tasks.last_active_at = .Some(now.clone())
+        tasks.all[at].finish(exit_code, now)
         let finished = tasks.all[at].clone()
         tasks.drop_oldest()
         .Some(finished)
