@@ -35,7 +35,9 @@ struct Setup {
 /// Nothing where this app can't update itself: a program that isn't installed, or one that came without the updater.
 fn App.setup(a: App) -> Option<Setup> needs { Computer, std.sys.Fs, std.sys.Process } {
     if a.build == 0 { return .None }
-    match std.os.target() { .MacOs => a.mac_setup(), .Linux => a.linux_setup(), _ => .None }
+    match std.os.target() {
+        .MacOs => a.mac_setup(), .Linux => a.linux_setup(), .Windows => a.windows_setup(), _ => .None
+    }
 }
 
 priv const IN_BUNDLE: str = "/Contents/MacOS/"
@@ -73,6 +75,27 @@ priv fn App.linux_setup(a: App) -> Option<Setup> needs { Computer, std.sys.Fs, s
         system: "linux-$processor-app", key, program, fetched: "$own/fetch", kept: folder
         place: .Pointer { path: "$own/linux-build", versions, installed: PACKAGED }
         runs: .Desktop { path: LINUX_APP, args: [], server_unit: .None }
+    })
+}
+priv const WINDOWS_APP: str = "bin/Codevisor.exe"
+/// Setup put the starter of `windows/starter.c`, the versions and `windows-build` into one folder of the person. None
+/// of the versions stays for good, so the plan has none for `installed`, and the file always names the one that starts.
+priv fn App.windows_setup(a: App) -> Option<Setup> needs { Computer, std.sys.Fs, std.sys.Process } {
+    let .Ok(this) = try std.sys.Process.self_path() else { return .None }
+    let folder = before(this.replace("\\", "/"), "/$WINDOWS_APP")?
+    let versions = before(folder, "/windows-")?
+    let own = before(versions, "/versions")?
+    let program = "$folder/libexec/${guard_file()}"
+    for needed in [program.clone(), "$own/Codevisor.exe"] {
+        let .Ok(true) = try std.sys.Fs.exists(needed) else { return .None }
+    }
+    let key = Computer.info("updateKey")
+    if key.is_empty() { return .None }
+    let processor = if std.os.host_cpu() == .X86_64 { "x64" } else { "arm64" }
+    .Some(Setup {
+        system: "windows-$processor-app", key, program, fetched: "$own/fetch", kept: folder
+        place: .Pointer { path: "$own/windows-build", installed: versions.clone(), versions }
+        runs: .Desktop { path: WINDOWS_APP, args: [], server_unit: .None }
     })
 }
 /// The folder of the updates, or one beside the app when that is on another disk than the person's folder.

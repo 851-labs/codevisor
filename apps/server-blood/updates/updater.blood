@@ -78,7 +78,7 @@ pub fn share_fetched(app: server.app.App) -> Option<f64> needs { std.sys.Fs } {
 fn Updater.prepare(updater: Updater, plan: server.values.Value) needs { server.app.AppHost } fails { server.thrown.Thrown } {
     let path = server.files.join(updater.folder, PLAN)
     server.boot.write_state(path, plan)?
-    let launch = server.processes.Launch { program: updater.program.clone(), args: ["prepare", path, updater.record()], timeout_ns: LONGEST_KEEPING_NS }
+    let launch = server.processes.Launch { program: updater.program.clone(), args: ["prepare", path, updater.record()], timeout_ns: LONGEST_KEEPING_NS, leaves_program: true }
     let output = launch.asked()?
     if output.status == .Code(0) { return }
     fail server.thrown.Thrown.plain("Codevisor could not keep a copy of this version, so it did not update. ${launch.complaint(output)}")

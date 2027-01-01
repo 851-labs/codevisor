@@ -172,9 +172,15 @@ Machines cross at different times, so both clients must work with both servers.
 **The app on Windows** is new, so nobody crosses to it. Its installer lays it out so that the first update finds what the guard expects:
 
 - `%LOCALAPPDATA%\Programs\Codevisor`, per person and without administrator rights. The guard can't write to Program Files or into an MSIX package.
-- Each version in `versions\windows-<build>`, with `BUILD.json` at its top, `vcruntime140.dll` beside every program and the guard in `libexec\codevisor-update.exe`.
-- `windows-build` beside `versions`, with the number of the version that starts.
-- A small `Codevisor.exe` at the top that only starts that version. Shortcuts, `codevisor://` links and start at login point to it, never to the folder of a version.
+- Each version in `versions\windows-<build>`, in the layout of the one on Linux: `BUILD.json` at its top, `bin` with the app and its server, and `libexec` with the runner and the guard. `vcruntime140.dll` is beside every program.
+- `windows-build` beside `versions`, with the number of the version that starts. None of them stays for good, so the plan names no `installed` one. Without a usable number the newest whole version starts.
+- A small `Codevisor.exe` at the top, `apps/client/installed/windows/starter.c`. Shortcuts, `codevisor://` links and start at login point to it, never to the folder of a version. An update doesn't replace it, so it only chooses the version and hands over the link. All else is in the app.
+- `fetch` beside `versions`: where a download waits, as the guard moves the new version with a rename.
+- Nobody on Windows runs a server for a person, so the app starts its own, hidden and with `logs\server.log`, and it goes on when the app ends. It listens only on this computer. The firewall knows a program by its path, and would ask again after each update.
+- The data of the server, the record, the copies and the guard are in `%USERPROFILE%\.codevisor`, as everywhere. What the app keeps for itself is in `%LOCALAPPDATA%\Codevisor`.
+- `runs` is a `desktop` that starts `bin\Codevisor.exe`, without a `server_unit`. In the feed it is `windows-x64-app`, as `Codevisor-Windows-x64.tar.gz`. `App.windows_setup` has the values of the plan.
+
+`packages/blood/scripts/windows-client/try-app.mjs` goes through it with a trial installation, which takes a version that works and one that crashes from a signed feed that is made up.
 
 **The app on Linux** is new too, and it goes the same way as on Windows. What a package installed belongs to the system, so an update never touches it:
 

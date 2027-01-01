@@ -30,11 +30,6 @@ const lifetime = join(root, "trial-running")
 const data = join(root, "data.sqlite")
 const network = join(root, "network")
 const { privateKey, publicKey } = signingKeys()
-const tls = process.env.CODEVISOR_TRIAL_TLS
-const cannotFetch =
-  isWindows && tls === undefined
-    ? "Windows has to trust the certificate in CODEVISOR_TRIAL_TLS"
-    : false
 let server
 let running
 
@@ -46,7 +41,7 @@ before(async () => {
   if (isWindows) writeFileSync(lifetime, "")
   writeFileSync(data, "precious")
   makeVersion(join(root, "installed"), 1, "works")
-  if (!cannotFetch) server = await serve()
+  server = await serve()
 })
 
 after(async () => {
@@ -81,7 +76,7 @@ test("the version that runs asks for the one before it, and doesn't have to wait
   assert.equal((await run("go-back", record)).status, 1)
 })
 
-test("a newer version is seen, and then fetched", { skip: cannotFetch }, async () => {
+test("a newer version is seen, and then fetched", async () => {
   publish(3, "crashes")
   assert.equal(JSON.parse((await askFeed("check")).answer).state, "offered")
   const { state, staged } = await fetchNewest()
@@ -97,11 +92,11 @@ test("a version that crashes gives its place back", async () => {
   assert.ok(!existsSync(join(root, "update/data.sqlite")))
 })
 
-test("it isn't fetched again", { skip: cannotFetch }, async () => {
+test("it isn't fetched again", async () => {
   assert.equal((await fetchNewest()).state, "up_to_date")
 })
 
-test("a feed that somebody changed is refused", { skip: cannotFetch }, async () => {
+test("a feed that somebody changed is refused", async () => {
   const path = join(network, "feed.json")
   const feed = JSON.parse(readFileSync(path, "utf8"))
   const release = JSON.parse(Buffer.from(feed.payload, "base64"))
@@ -154,10 +149,7 @@ function raw(key, type) {
 
 async function serve() {
   const [key, certificate] = [join(root, "key.pem"), join(root, "certificate.pem")]
-  if (tls === undefined) makeCertificate(key, certificate)
-  else
-    for (const name of ["key.pem", "certificate.pem"])
-      copyFileSync(join(tls, name), join(root, name))
+  makeCertificate(key, certificate)
   const options = { key: readFileSync(key), cert: readFileSync(certificate) }
   const listening = createServer(options, (request, response) => {
     const path = join(network, request.url.slice(1))

@@ -10,6 +10,6 @@ Package {
             c_sources: ["mac/access.m"], c_flags: ["-std=c23", "-fobjc-arc"]
             frameworks: ["AppKit", "ApplicationServices", "CoreGraphics"]
         }
-        windows: Link { c_sources: ["windows/access.c"], c_flags: ["-std=c23"] }
+        windows: Link { c_sources: ["windows/access.c"], c_flags: ["-std=c23"], libs: ["user32"] }
     }
 }
