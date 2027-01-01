@@ -28,6 +28,7 @@ const DEBIAN_PACKAGES = [
   "libxkbcommon0 (>= 1.0)",
   "libxkbcommon-x11-0 (>= 1.0)",
   "libgdk-pixbuf-2.0-0",
+  ...(process.arch === "x64" ? ["libunwind8"] : []),
   "libvulkan1"
 ]
 const LIBRARIES_FOR_RPM = [
@@ -44,10 +45,11 @@ const LIBRARIES_FOR_RPM = [
   "libxkbcommon.so.0()",
   "libxkbcommon-x11.so.0()",
   "libgdk_pixbuf-2.0.so.0()",
+  ...(process.arch === "x64" ? ["libunwind.so.8()"] : []),
   "libvulkan.so.1()"
 ].map((name) => `${name}(64bit)`)
 const EMOJI_FOR_RPM = ["google-noto-color-emoji-fonts", "google-noto-emoji-color-fonts", "google-noto-coloremoji-fonts"]
-const ARCH_PACKAGES = ["glibc", "alsa-lib", "gst-plugins-base", "gst-libav", "dbus", "fontconfig", "wayland", "libx11", "libxcb", "libxkbcommon", "libxkbcommon-x11", "gdk-pixbuf2", "noto-fonts-emoji", "vulkan-icd-loader"]
+const ARCH_PACKAGES = ["glibc", "alsa-lib", "gst-plugins-base", "gst-libav", "dbus", "fontconfig", "wayland", "libx11", "libxcb", "libxkbcommon", "libxkbcommon-x11", "gdk-pixbuf2", "noto-fonts-emoji", ...(process.arch === "x64" ? ["libunwind"] : []), "vulkan-icd-loader"]
 
 const root = join(import.meta.dirname, "../../../..")
 const { values } = parseArgs({ options: { version: { type: "string", default: "0.0.1-dev" }, build: { type: "string", default: "1" } } })
@@ -70,6 +72,7 @@ cpSync(join(dirname(process.env.BLOOD_CC), "fonts"), join(output, "fonts"), { re
 function stage() {
   const own = join(root, "apps/client/linux")
   put(join(root, "build/client"), "usr/lib/codevisor/codevisor-app", 0o755)
+  execFileSync("strip", ["--strip-debug", join(staged, "usr/lib/codevisor/codevisor-app")])
   put(join(root, "build/libscreen_channel.so"), "usr/lib/codevisor/libscreen_channel.so", 0o755)
   writeFileSync(join(staged, "usr/lib/codevisor/build"), `${values.build}\n`)
   put(join(own, `${APP_ID}.desktop`), `usr/share/applications/${APP_ID}.desktop`)
