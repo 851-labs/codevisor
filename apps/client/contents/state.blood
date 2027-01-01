@@ -94,7 +94,7 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace, tab: str, pane: u
         return .Some(.Editor(move m))
     }
     if s is .Review(part) && part.request() is .Some(mode) {
-        return .Some(.Review(.Started(client.workspaces.Review.diff(space.machine, space.id, mode))))
+        return .Some(.Review(.Started(client.workspaces.Review.diff(space.machine, space.root, mode))))
     }
     .None
 }
@@ -121,3 +121,11 @@ pub fn Msg.previous() -> Msg { .Review(.Previous) }
 pub fn Msg.next() -> Msg { .Review(.Next) }
 pub fn Msg.viewed() -> Msg { .Review(.Viewed) }
 pub fn Msg.comment() -> Msg { .Review(.Comment) }
+
+pub fn State.reconnect(mut s: State) {
+    if s is .Review(_) {
+        let .Review(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State {})) else { return }
+        part.reconnect()
+        s = .Review(move part)
+    }
+}

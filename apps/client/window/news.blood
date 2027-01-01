@@ -34,6 +34,9 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
             if s.known.machine(space.machine) is .Some(old) && !(old.reach is .Online)
                 && machines.any({ m => m.id == space.machine && m.reach is .Online }) {
                 s.inspector.reconnect()
+                for page in mut s.pages {
+                    if s.known.workspace(page.id()) is .Some(w) && w.machine == space.machine { page.reconnect() }
+                }
             }
         }
         // An event is for the part that shows what it is about.

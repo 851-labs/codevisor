@@ -1,0 +1,79 @@
+namespace client.checkout
+
+/// Longest increasing subsequence of lines unique on both sides. Repeated boilerplate is matched from the ends
+/// of each gap. Even with two entirely different files the work is bounded by O(n log n) and space by O(n).
+priv struct Match { old: u64, new: u64, previous: Option<u64> }
+priv fn positions(lines: [str]) -> Map<str, u64> {
+    let at = Map.new<str, u64>()
+    for i in 0..lines.len() {
+        let place = if at.lookup(lines[i]) is .Some(_) { lines.len() } else { i }
+        let _ = at.insert(lines[i].clone(), place)
+    }
+    move at
+}
+priv fn anchors(old: [str], new: [str]) -> Vec<Match> {
+    let a = positions(old)
+    let b = positions(new)
+    let ends: Vec<u64> = []
+    let candidates: Vec<Match> = []
+    for i in 0..old.len() {
+        if a.lookup(old[i]) != .Some(i) { continue }
+        let j = b.lookup(old[i]) ?? continue
+        if j == new.len() { continue }
+        let k = std.slice.partition_point(ends, { at => candidates[at].new < j })
+        let previous: Option<u64> = if k == 0 { .None } else { .Some(ends[k - 1]) }
+        if k == ends.len() { ends.push(candidates.len()) } else { ends[k] = candidates.len() }
+        candidates.push(Match { old: i, new: j, previous })
+    }
+    let out: Vec<Match> = []
+    if ends.is_empty() { return out }
+    let link: Option<u64> = .Some(ends[ends.len() - 1])
+    while link is .Some(at) {
+        out.push(candidates[at].clone())
+        link = candidates[at].previous
+    }
+    out
+}
+priv fn lines(s: str) -> Vec<str> {
+    if s.is_empty() { return [] }
+    let parts = s.split("\n")
+    if s.ends_with("\n") { let _ = parts.pop() ?? return [] }
+    else { let last = parts.len() - 1; parts[last].push("  ∖ No newline at end of file") }
+    move parts
+}
+fn hunks(before: str, after: str) -> Vec<client.workspaces.Hunk> {
+    let old = lines(before)
+    let new = lines(after)
+    let matches = anchors(old, new)
+    let out: Vec<client.workspaces.Hunk> = []
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < old.len() || j < new.len() {
+        let start = i
+        let other = j
+        while i < old.len() && j < new.len() && old[i] == new[j] { i += 1; j += 1 }
+        if start < i {
+            out.push(client.workspaces.Hunk { old: start + 1, new: other + 1, body: .Context(old[start..i].to_vec()) })
+        }
+        if i == old.len() && j == new.len() { break }
+        let x = old.len()
+        let y = new.len()
+        while move (try matches.pop()) is .Ok(anchor) {
+            if anchor.old >= i && anchor.new >= j { x = anchor.old; y = anchor.new; break }
+        }
+        while x > i && y > j && old[x - 1] == new[y - 1] { x -= 1; y -= 1 }
+        out.push(client.workspaces.Hunk {
+            old: i + 1, new: j + 1, body: .Replace { removed: old[i..x].to_vec(), added: new[j..y].to_vec() }
+        })
+        i = x
+        j = y
+    }
+    move out
+}
+
+test "anchors separate edits, matching repeated lines and keeping the two line numbers" {
+    let h = hunks("a\nold\n}\nmiddle\n}\nx\n", "a\nnew\nextra\n}\nmiddle\n}\ny\n")
+    assert h.len() == 4
+    assert h[2].body is .Context(lines) && lines == ["}", "middle", "}"]
+    assert h[3].old == 6 && h[3].new == 7
+}

@@ -9,7 +9,7 @@ namespace client.review
 struct Comment { at: Anchor, body: str }
 enum Load {
     Waiting, Loading(client.workspaces.Wait), Offline(str)
-    Ready(Vec<client.workspaces.Change>), Unavailable(str)
+    Ready(Vec<client.workspaces.Change>, client.workspaces.Coverage), Unavailable(str)
 }
 
 pub struct State {
@@ -63,7 +63,7 @@ fn State.select(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
 fn State.open(mut s: State, row: u64, mut cmds: ui.Cmds<Msg>) {
     if row >= s.rows.count() { return }
     let b = s.block(row)
-    let .Ready(files) = s.load else { return }
+    let .Ready(files, _) = s.load else { return }
     let f = files[b.file]
     match b.kind {
         .Header => {
@@ -104,7 +104,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             cmds.pop_up(move menu)
         }
-        .Files => if s.load is .Ready(files) {
+        .Files => if s.load is .Ready(files, _) {
             let menu = ui.Menu.new<Msg>()
             for i in 0..files.len() {
                 menu.item(files[i].path, .Jump(i))
@@ -114,11 +114,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Jump(i) => if i < s.files.len() {
             let first = s.files[i].start
-            if s.load is .Ready(files) && s.folded.contains(files[i].path) { s.open(first, mut cmds) }
+            if s.load is .Ready(files, _) && s.folded.contains(files[i].path) { s.open(first, mut cmds) }
             s.select(std.num.min(first + 1, s.rows.count() - 1), mut cmds)
         }
         .Toggle(i) => if i < s.files.len() { s.open(s.files[i].start, mut cmds) }
-        .Mark(i) => if s.load is .Ready(files) && i < files.len() {
+        .Mark(i) => if s.load is .Ready(files, _) && i < files.len() {
             let r = revision(files[i])
             if s.viewed.contains(r) { s.viewed.retain { v => v != r } } else { s.viewed.push(r) }
         }
@@ -138,10 +138,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 }
             }
             s.revealed = []
+            let coverage: client.workspaces.Coverage = if diff is .Partial(_) { .Limited } else { .Complete }
             s.load = match move diff {
-                .Files(files) => {
+                .Files(files) | .Partial(files) => {
                     s.viewed.retain { r => files.any({ f => f.path == r.path && f.fingerprint == r.fingerprint }) }
-                    .Ready(files)
+                    .Ready(files, coverage)
                 }
                 .NoRepository => .Unavailable("No Git repository")
                 .MissingBranch => .Unavailable("Branch unavailable")
@@ -171,7 +172,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Next | .Previous => {
             let target: Option<u64> = .None
-            if s.load is .Ready(files) {
+            if s.load is .Ready(files, _) {
                 for b in s.blocks {
                     if b.kind is .Gap(_) { continue }
                     if b.kind is .Code(j) && files[b.file].patch is .Text(h) && h[j].body is .Context(_) { continue }
@@ -198,3 +199,5 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Cancel => { s.draft = .None; cmds.focus(s.rows.focus_id()) }
     }
 }
+
+pub fn State.reconnect(mut s: State) { if s.load is .Offline(_) { s.load = .Waiting } }
