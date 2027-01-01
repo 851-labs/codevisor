@@ -7,6 +7,7 @@ pub struct Start {
     pub mode: Option<str>
 }
 pub enum Request {
+    History(History)
     Profiles, Sandbox(api.CreateSandboxRequest), Wait(str), Retry(str)
     Default(str, api.ProjectRunLocation)
     Git(Git)
@@ -14,6 +15,7 @@ pub enum Request {
     Recent, ListFolder(str, bool), NewFolder(str), Add(str)
 }
 pub enum Answer {
+    History(HistoryAnswer)
     Profiles(Result<api.SandboxProfilesResponse, api.Failure>)
     Sandbox(Result<api.Sandbox, api.Failure>)
     Saved(Result<(), api.Failure>)
@@ -38,4 +40,17 @@ pub service Projects {
 @derive(Eq, std.Json) pub struct LastTarget {
     pub machine: str
     pub project: Option<str>
+}
+
+pub enum History {
+    Harnesses
+    Sessions(str)
+    Known
+    Save(api.CreateSessionRequest)
+}
+pub enum HistoryAnswer {
+    Harnesses(Result<Vec<str>, api.Failure>)
+    Sessions(Result<Vec<api.AgentSessionSummary>, api.Failure>)
+    Known(Result<Vec<api.SessionSummary>, api.Failure>)
+    Saved(Result<(), api.Failure>)
 }

@@ -4,7 +4,7 @@ namespace client
 
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
     Bots, BotEditor, BotMascot, BotProjects
-    NewChat, SandboxClone, SandboxFull, Chat, Links, Tools
+    NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered
     Files, Editor, Review
@@ -25,6 +25,7 @@ priv fn Picture.name(p: Picture) -> str {
         .Skills => "settings-skills", .Developer => "settings-developer"
         .SettingsSearch => "settings-search", .NarrowSettings => "settings-narrow"
         .SandboxClone => "sandbox-clone", .SandboxFull => "sandbox-full"
+        .ImportChats => "import-chats"
         .NewChat => "new-chat", .Chat => "chat", .Links => "chat-links"
         .CloseWindow => "close-window"
         .Floating => "floating"
@@ -90,6 +91,16 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
                 .Draft(.Compose(.Edit(move text))), .Draft(.Compose(.SendPressed))
             ]
         }
+        .ImportChats => [
+            .AddProject(.Host(workspaces.MachineId { text: "laptop" }))
+            .AddProject(.Asked(core.RequestId.new(800)))
+            .AddProject(.Event(projects.Event {
+                id: core.RequestId.new(800), answer: .Recent(.Ok([api.ProjectRecommendation {
+                    name: "orchard", path: "/sample/orchard", session_count: 2
+                }]))
+            }))
+            .AddProject(.Pick(.Pick("/sample/orchard"))), .AddProject(.Submit)
+        ]
         .NewChat => [], .Tabs => [open], .Split => [open, .Run("pane.split-right"), .Run("pane.split-down")]
         .Drawer => [open, .Run("sidebar")], .Palette => [open, .Run("commands")]
     }

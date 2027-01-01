@@ -152,7 +152,7 @@ fn State.hear(mut s: State, move e: client.projects.Event) {
         .Scratch(.Err(why)) | .Worktree(.Err(why)) | .Started(.Err(why)) => {
             .Failed(text.clone(), step.clone(), why.message())
         }
-        .Saved(_) | .Git(_) | .Listed(_) | .Recent(_) | .Folder(_) | .Created(_) | .Added(_) => return
+        .History(_) | .Saved(_) | .Git(_) | .Listed(_) | .Recent(_) | .Folder(_) | .Created(_) | .Added(_) => return
     }
 }
 

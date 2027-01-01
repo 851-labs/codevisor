@@ -44,3 +44,5 @@ Option 1, 2 and 3 open the machine, project and run-location searches where thos
 The pending prompt uses the conversation transcript. Retrying session creation reuses both IDs. A sandbox that starts its own agent receives the first prompt as part of that request, so opening the resulting chat must not send it again.
 
 In Add Project, Go to Folder and New Folder keep the exact input on error. Use Edit to correct it or Try Again to repeat the operation. Only the source host reads selected environment files. Setup shows structured progress instead of raw Git output, which can include credentials.
+
+Adding a project starts a background check for earlier chats from ready harnesses. The import offer stays above the editor so that discovery never interrupts typing. Only sessions in the selected folder qualify. The machine, harness and agent session ID identify an existing chat. Importing is optional, and retrying an interrupted write uses the same chat ID.

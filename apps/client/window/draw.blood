@@ -163,6 +163,9 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
             v.scope("draft", { (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut v =>
                 s.draft.draw(s.known, ui.Size { w: room.w, h: room.h }, p, mut v)
             }
+            v.scope("history", { (move m: client.add_project.ImportMsg) -> Msg => .Import(move m) }) { mut v =>
+                s.imports.draw(room.w, p, mut v)
+            }
         }
     }
 }

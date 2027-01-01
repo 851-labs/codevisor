@@ -1,0 +1,49 @@
+namespace client.add_project
+
+priv fn orchard() -> Job {
+    Job {
+        machine: client.workspaces.MachineId { text: "laptop" }, project: "fruit", name: "orchard"
+        folder: "/sample/orchard"
+    }
+}
+
+test "discovery only offers chats in this folder and skips duplicate and known sessions" {
+    let j = orchard()
+    let a = api.AgentSessionSummary { session_id: "one", cwd: j.folder.clone() }
+    let b = api.AgentSessionSummary { session_id: "two", cwd: j.folder.clone() }
+    let other = api.AgentSessionSummary { session_id: "three", cwd: "/sample/orchard/sub" }
+    let next = j.receive(.Read("demo", [], []), .Sessions(.Ok([a.clone(), a, b, other])))
+    assert next is .Next(.Known(found)) && found.len() == 2
+    let .Next(step) = move next else { return }
+    let known = api.SessionSummary {
+        id: "local", project_id: "fruit", server_id: "laptop", harness_id: "demo", agent_session_id: .Some("one")
+        title: "Known", origin: .Codevisor, created_at: ""
+    }
+    let offer = j.receive(move step, .Known(.Ok([known])))
+    assert offer is .Offer(rows) && rows.len() == 1 && rows[0].agent_session_id == .Some("two")
+        && rows[0].origin is .Some(.Imported) && rows[0].project_id == "fruit"
+}
+
+test "import retries the same chat and ignores late replies" {
+    let i = Imports.new()
+    let job = orchard()
+    let body = api.CreateSessionRequest { project_id: "fruit", harness_id: "demo", id: .Some("stable") }
+    job.state = .Waiting(.Save(body, []), core.RequestId.new(7))
+    i.jobs.push(job)
+    i.on(.Answer(core.RequestId.new(6), .Saved(.Ok(()))))
+    assert i.jobs[0].state is .Waiting(_, _)
+    i.on(.Answer(core.RequestId.new(7), .Saved(.Err(.Refused { status: 503, message: "Unavailable" }))))
+    assert i.jobs[0].state is .Failed(_, _)
+    i.on(.Retry)
+    assert i.jobs[0].state is .Next(.Save(r, _)) && r.id == .Some("stable")
+}
+
+test "dismissing the import offer never creates a chat" {
+    let i = Imports.new()
+    let job = orchard()
+    job.state = .Offer([api.CreateSessionRequest { project_id: "fruit", harness_id: "demo" }])
+    i.jobs.push(job)
+    i.on(.Dismiss)
+    assert i.jobs.is_empty()
+    assert orchard().receive(.Harnesses, .Harnesses(.Ok([]))) is .Done
+}
