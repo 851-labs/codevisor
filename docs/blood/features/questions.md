@@ -26,6 +26,8 @@ Space and the number keys choose a row. Moving the highlight before the timer fi
 
 Related Swift tests include [QuestionDraft](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/QuestionDraftTests.swift), [SessionControllerPlanMode](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/SessionControllerPlanModeTests.swift), [SessionControllerGoalStart](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/SessionControllerGoalStartTests.swift).
 
+The plan card replaces an empty message field. If the person is typing, editing a queued message or composing marked text, the card stays above that editor until the decision. Keeping the same editor mounted protects the selection and undo history. Request Changes opens the feedback field and keeps Plan mode. Implement Plan switches to Agent. When the proposal is already in the transcript the card shows only the decision.
+
 ## Left
 
 - [ ] (M) Answer a live question without losing my message or moving its caret. Keep my choices, free text and focus with the right question when I change pages or return to the chat.
@@ -33,7 +35,7 @@ Related Swift tests include [QuestionDraft](../../../packages/swift/CodevisorCor
 - [ ] (M) Submit only once, recover my answer and the reason if it fails, and close the right card when another device answers or the agent replaces it. Check this across a reconnect.
 - [ ] (S) Keep a private answer masked and out of the transcript.
 - [ ] (S) Dismiss with Escape without sending an answer. Return to a still-open question from its transcript entry.
-- [ ] (M) Read the whole proposed plan and choose Implement Plan or Request Changes with optional feedback. Keep my note if changing mode, clearing approval or continuing fails.
+- [ ] (M) Keep my plan note if switching mode, clearing approval or sending the follow-up fails.
 - [ ] (S) Expand and collapse earlier answers and notes. Tell an answer from a dismissal or an agent moving on even when folded, and never submit an old answer again.
 - [ ] (M) Start a goal with /goal, edit it and return to my previous message with Escape. Keep the goal text after a failed start and reject a blank objective.
 - [ ] (M) Reopen a goal edit after quitting with both the objective and my earlier draft intact. This waits for client-feed.

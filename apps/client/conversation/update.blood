@@ -238,7 +238,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
     mark_failure(s.known, mut ids)
     let changed: Changed = if whole { .All } else { .Items(move ids) }
     if s.installation() is .None { s.install = .Unknown }
-    s.questions.observe(s.known.request)
+    s.questions.observe(s.known.request, if s.composer.can_show_plan() { .InPlace } else { .Above })
     if paging {
         let rows = rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier, now, s.participants())
         s.transcript.sync_history(move rows, earlier_row_id(), now)

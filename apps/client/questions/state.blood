@@ -24,7 +24,7 @@ pub enum Msg {
     Type(str), Secure(kit.SecretMsg), Field(ui.Id)
     Sent(core.RequestId), Finished(client.answers.Event)
 }
-pub fn State.observe(mut s: State, request: Option<client.chats.Request>) {
+pub fn State.observe(mut s: State, request: Option<client.chats.Request>, plan: Placement = .Above) {
     if request is .Some(.PlanApproval(document)) {
         match s.state {
             .PlanCleared(old) => if old == document || document.is_empty() { return }
@@ -40,7 +40,9 @@ pub fn State.observe(mut s: State, request: Option<client.chats.Request>) {
             .Idle | .Answered(_) => {}
         }
         s.revision += 1
-        s.state = .Editing(Form.plan(document))
+        let f = Form.plan(document)
+        f.placement = plan.clone()
+        s.state = .Editing(move f)
         return
     }
     let .Some(.Question(q)) = request else {

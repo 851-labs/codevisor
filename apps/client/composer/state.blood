@@ -177,3 +177,9 @@ pub fn State.accepted(mut s: State) {
 pub fn State.allows_answer_keys(s: State) -> bool {
     s.purpose is .Message && !s.composing() && (!s.editor.focused || (s.editor.text.is_empty() && s.files.is_empty()))
 }
+
+/// Never unmount a live edit to show a plan approval.
+pub fn State.can_show_plan(s: State) -> bool {
+    s.purpose is .Message && !s.composing() && s.editor.text.is_empty()
+        && s.files.is_empty() && s.suggestions is .Closed && s.search is .Closed
+}
