@@ -9,16 +9,10 @@ pub fn shell_directory(reported: str) -> Option<str> {
     if !reported.starts_with(FILE_SCHEME) { return .None }
 
     let encoded = path_after_host(reported, FILE_SCHEME)?
+    if reported.starts_with("file:///") && server.files.windows_drive_url(encoded) { return server.files.windows_file_path(encoded) }
     let path = ""
     let decoded = try std.enc.push_percent_decode(mut path, encoded)
     if decoded is .Err(_) { return .None }
-    if reported.starts_with("file:///") && windows_drive_url(encoded) {
-        let lower = std.text.lower(encoded)
-        if lower.contains("%2f") || lower.contains("%5c") || path.contains("\u{0}") { return .None }
-        let drive_path = path[1..].clone()
-        let folder = std.path.normalize_in(.Windows, drive_path)
-        return .Some(folder)
-    }
     .Some(path)
 }
 

@@ -89,7 +89,7 @@ priv fn attached_files(app: server.app.App, inputs: [server.values.Value]) -> Ve
     let files: Vec<server.values.Value> = []
     for input in inputs {
         let path = input.said("path")
-        if !path.starts_with("/") { fail server.http.refused(422, "Attachment paths must be absolute: $path") }
+        if !server.files.is_absolute(path) { fail server.http.refused(422, "Attachment paths must be absolute: $path") }
         let captured = try server.delivery.capture_file(app, .Path { path: path.clone() }, files, .None)
         let file = match captured {
             .Ok(known) => known.clone(),

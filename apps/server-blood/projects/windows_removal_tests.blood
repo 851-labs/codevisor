@@ -1,0 +1,12 @@
+namespace server.projects
+
+test "Windows project removal protects roots, home and worktree ancestors" {
+    if std.os.target() != .Windows { return }
+    let home = "C:\\people\\user"
+    let worktrees = "D:\\work\\trees"
+    for path in ["C:\\", "C:\\people", "C:/People/USER", "D:\\WORK\\trees", "D:\\work\\other\\..", "C:relative", "relative", "\\\\host\\share\\"] {
+        assert !windows_deletable(path, home, worktrees)
+    }
+    assert windows_deletable("C:\\people\\user\\repo", home, worktrees)
+    assert windows_deletable("D:\\worker", home, worktrees)
+}

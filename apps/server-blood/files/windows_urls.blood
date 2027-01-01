@@ -1,0 +1,20 @@
+namespace server.files
+
+pub fn windows_drive_url(encoded: str) -> bool {
+    let bytes = std.bytes.of_str(encoded)
+    if bytes.len() < 4 || bytes[0] != 47 || bytes[2] != 58 || bytes[3] != 47 { return false }
+    let drive = bytes[1]
+    (drive >= 65 && drive <= 90) || (drive >= 97 && drive <= 122)
+}
+
+pub fn windows_file_path(encoded: str) -> Option<str> {
+    if !windows_drive_url(encoded) { return .None }
+    let lower = std.text.lower(encoded)
+    if lower.contains("%2f") || lower.contains("%5c") { return .None }
+    let path = ""
+    let decoded = try std.enc.push_percent_decode(mut path, encoded)
+    if decoded is .Err(_) || path.contains("\u{0}") { return .None }
+    let drive_path = path[1..].clone()
+    let folder = std.path.normalize_in(.Windows, drive_path)
+    .Some(folder)
+}
