@@ -1,0 +1,49 @@
+namespace client.sounds
+
+priv enum Progress { Waiting, Answer(client.device.Answer) }
+priv struct Entry { id: core.RequestId, task: client.device.Task, progress: Progress }
+priv struct Queue { tasks: Vec<Entry> = [] }
+priv fn Queue.answer(mut q: Queue, id: core.RequestId, move answer: client.device.Answer) {
+    if q.tasks.find_index({ e => e.id == id }) is .Some(i) {
+        q.tasks[i].progress = .Answer(move answer)
+    }
+}
+pub layer Host(line: view worker.ClientEnd<Job, client.device.Update>): client.device.Host
+    needs { client.notifications.Desktop } {
+    let queue: std.sync.Mutex<Queue> = std.sync.Mutex.new(Queue {})
+    fn facts_after(number: u64) -> Option<client.device.Facts> {
+        let fresh: Option<client.device.Facts> = .None
+        for event in move line.take_events() {
+            match move event {
+                .Facts(facts) => if facts.number > number { fresh = .Some(move facts) }
+                .Answer(id, answer) => queue.with { mut q => q.answer(id, answer.clone()) }
+            }
+        }
+        fresh
+    }
+    fn run(id: core.RequestId, task: client.device.Task) -> client.device.Answer {
+        if task is .SendTestNotification {
+            return match client.notifications.Desktop.test_banner(id.number) {
+                .Pending => .Pending, .Sent => .Done, .Failed(reason) => .Failed(reason)
+            }
+        }
+        if task is .PlaySound(path) {
+            if client.notifications.Desktop.preview(path) { return .Done }
+            return .Failed("Couldn’t play this sound.")
+        }
+        queue.with { mut q =>
+            if q.tasks.find_index({ e => e.id == id }) is .Some(i) {
+                if q.tasks[i].progress is .Answer(answer) {
+                    let result = answer.clone()
+                    q.tasks.retain { e => e.id != id }
+                    return result
+                }
+                return .Pending
+            }
+            q.tasks.retain { e => e.task != task }
+            q.tasks.push(Entry { id, task: task.clone(), progress: .Waiting })
+            line.send_latest(.Task(id, task.clone()), { _ => false })
+            .Pending
+        }
+    }
+}

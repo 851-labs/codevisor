@@ -96,3 +96,33 @@ test "a task is asked for until it is over" {
     d.on(.Answer(core.RequestId.new(1), .Done))
     assert d.progress(.SendTestNotification) == .Some(.Pending)
 }
+
+/// Only pending and failed imports have no sound row of their own.
+pub fn Device.imports(d: Device) -> Vec<Task> {
+    [r.task.clone() for r in d.runs if r.task is .AddSound(_) && !(r.answer is .Done)]
+}
+test "a failed sound import stays visible until a successful retry" {
+    let d = Device.new()
+    d.begin(.AddSound("Bell.wav"))
+    d.on(.Answer(core.RequestId.new(1), .Failed("Empty file")))
+    assert d.imports() == [.AddSound("Bell.wav")]
+    d.begin(.AddSound("Bell.wav"))
+    d.on(.Answer(core.RequestId.new(2), .Done))
+    assert d.imports().is_empty()
+}
+
+pub fn Device.removed_sound(d: Device, u: Update) -> Option<str> {
+    let .Answer(id, .Done) = u else { return .None }
+    let run = d.runs.find({ run => run.id == id })?
+    let .RemoveSound(path) = run.task else { return .None }
+    .Some(path.clone())
+}
+test "only success on the current removal retires a sound" {
+    let d = Device.new()
+    d.begin(.RemoveSound("Bell.caf"))
+    let first = core.RequestId.new(1)
+    assert d.removed_sound(.Answer(first, .Failed("Locked"))) is .None
+    d.begin(.RemoveSound("Bell.caf"))
+    assert d.removed_sound(.Answer(first, .Done)) is .None
+    assert d.removed_sound(.Answer(core.RequestId.new(2), .Done)) == .Some("Bell.caf")
+}

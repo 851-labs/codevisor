@@ -1,11 +1,6 @@
 /// Stands in for the services that only have samples so far. Each goes away when its live layer comes.
 namespace client
 
-layer NoComputer: device.Host {
-    fn facts_after(_number: u64) -> Option<device.Facts> { .None }
-    fn run(_id: core.RequestId, _task: device.Task) -> device.Answer { .Failed("This version can’t do that yet.") }
-}
-
 /// The live media adapter is being added with the feed.
 layer NoMedia: media.Library {
     let ids: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
