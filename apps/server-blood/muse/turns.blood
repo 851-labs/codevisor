@@ -26,7 +26,7 @@ pub fn Session.cancel(session: Session) -> server.harness.Stopped needs { server
         if state.turn is .None { return Option<server.harness.Pending>.None }
         let target: Option<str> = .None
         state.change_turn { mut turn => target = turn.phase.cancel() }
-        let request = server.values.object().with_text("commandId", command_id()).with_text("sessionId", state.key).with_some_text("turnId", target)
+        let request = server.values.object().with_text("commandId", command_id()).with_text("sessionId", state.attachment.key() ?? "").with_some_text("turnId", target)
         .Some(session.client.ask("turn/interrupt", .Some(request)))
     }
     if move pending is .Some(asked) { let _ = said(try server.harness.Pending.receive(move asked))? }
@@ -66,7 +66,7 @@ priv fn Session.start(session: Session, mut state: State, prompt: server.harness
     state.end_turn(Outcome {})
     let asked = session.client.reserve()
     state.start_turn(.Starting { request: asked.id, command: command.clone() }, .User { finished: move finished })
-    let request = server.values.object().with_text("commandId", command).with("input", turn_input(prompt, state.skills)).with_text("sessionId", state.key)
+    let request = server.values.object().with_text("commandId", command).with("input", turn_input(prompt, state.attachment.skills())).with_text("sessionId", state.attachment.key() ?? "")
     session.client.ask_as(asked.id, "turn/start", .Some(request))
     (move asked, state.turn_id() ?? "")
 }
@@ -74,7 +74,7 @@ priv fn Session.start(session: Session, mut state: State, prompt: server.harness
 priv fn State.steering(state: State, prompt: server.harness.Prompt) -> Option<(str, server.values.Value)> {
     let .Some(turn) = state.turn else { return .None }
     let .Open { target } = turn.phase else { return .None }
-    .Some((target.id()?, turn_input(prompt, state.skills)))
+    .Some((target.id()?, turn_input(prompt, state.attachment.skills())))
 }
 
 priv fn Session.pick_model(session: Session, value: str) needs { server.harness.HarnessHost } fails { server.harness.Failure } {

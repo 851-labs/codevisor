@@ -13,7 +13,7 @@ pub fn open(host: server.harness.Host, emitter: server.harness.Emitter, opening:
     let folder = server.files.real_path(opening.folder) ?? opening.folder.clone()
     let env = opening.launch_env(host.env_for(folder)?)
     let (client, incoming) = start_host(host, opening, CHAT_ARGS.to_vec(), env, folder, true)?
-    let session = Session.begin(move client, host, emitter, opening.resume.clone() ?? "")
+    let session = Session.begin(move client, host, emitter, opening.resume.clone())
     session.follow(move incoming)
     match try session.prepare(opening, folder) {
         .Ok(_) => move session,
@@ -32,17 +32,15 @@ priv fn Session.prepare(session: Session, opening: server.harness.Opening, folde
     let started = if opening.resume is .Some(id) { session.resume(id, opening.gateway)? } else { session.start_new(folder, opening.gateway)? }
     let .Some(key) = started.owned("sessionId") else { fail server.harness.failed("Muse Code didn't return a session.") }
     session.change { mut state =>
-        state.key = key.clone()
+        state.attachment.identify(key)
         state.mapper.scope = key.clone()
         if state.choices.model is .None || started.owned("modelId") is .Some(_) { state.choices.model = started.owned("modelId") }
     }
     let listed = try session.client.request("model/list", server.values.object().with_text("sessionId", key))
     if listed is .Ok(answer) { session.change { mut state => state.choices.take_models(models_from(answer)) } }
+    let revision = session.change { mut state => state.attachment.version() }
     let skills: Option<server.values.Value> = session.list_skills()
-    session.change { mut state =>
-        state.skills = skills.clone()
-        state.is_attached = true
-    }
+    session.change { mut state => state.attachment.attach(revision, skills) }
 }
 
 priv fn Session.start_new(session: Session, folder: str, gateway: Option<server.harness.ToolGateway>) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {

@@ -45,3 +45,20 @@ Only Following, Queued, Finishing and FinalRead hold up the parent. The reader p
 | Running phase                                 | Matching end or unqueue                   | Drain children then end if this is still the same local turn                          |
 | Running phase                                 | Start refused, transport failure or close | End the affected turn                                                                 |
 | Any turn ending                               | Settle questions and emit stop            | Idle. User turns notify the waiting prompt. Agent turns have no waiter                |
+
+## Attaching Muse sessions
+
+| From                   | Event                                       | To and effect                                                |
+| ---------------------- | ------------------------------------------- | ------------------------------------------------------------ |
+| New or resumed session | Begin                                       | Preparing with optional resume key and initial change number |
+| Preparing or Refreshed | Start or resume returns                     | Record the actual session key                                |
+| Any                    | Skills changed                              | Advance change number. Read skills asynchronously            |
+| Any                    | Stale refresh or failed refresh             | Keep current list                                            |
+| Preparing or Refreshed | Latest refresh succeeds                     | Refreshed with published revision and list. Emit update      |
+| Preparing              | Opening skill read ends                     | Attached with the initial result, including absence          |
+| Refreshed              | Opening read ends after a newer publication | Attached with newer published skills                         |
+| Refreshed              | Opening read started after publication      | Attached with opening result                                 |
+| Attached               | Latest refresh succeeds                     | Replace list and emit update                                 |
+| Attached               | Incoming notice, request or process exit    | Wait for adoption before handling                            |
+| Preparing or Refreshed | Same incoming events                        | Handle immediately                                           |
+| Any                    | Session released                            | Release associated resources                                 |

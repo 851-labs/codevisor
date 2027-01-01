@@ -1,0 +1,87 @@
+namespace server.muse
+
+enum Attachment {
+    Preparing { key: Option<str>, change: u64 },
+    Refreshed { key: Option<str>, change: u64, listed: u64, skills: server.values.Value },
+    Attached { key: str, change: u64, skills: Option<server.values.Value> },
+}
+
+fn Attachment.key(attachment: Attachment) -> Option<str> {
+    match attachment {
+        .Preparing { key, .. } | .Refreshed { key, .. } => key.clone(),
+        .Attached { key, .. } => .Some(key.clone()),
+    }
+}
+
+fn Attachment.skills(attachment: Attachment) -> Option<server.values.Value> {
+    match attachment {
+        .Preparing { .. } => .None,
+        .Refreshed { skills, .. } => .Some(skills.clone()),
+        .Attached { skills, .. } => skills.clone(),
+    }
+}
+
+fn Attachment.version(attachment: Attachment) -> u64 {
+    match attachment {
+        .Preparing { change, .. } | .Refreshed { change, .. } | .Attached { change, .. } => change,
+    }
+}
+
+fn Attachment.identify(mut attachment: Attachment, id: str) {
+    let key: Option<str> = .Some(id.clone())
+    match attachment {
+        .Preparing { change, .. } => attachment = .Preparing { key, change },
+        .Refreshed { change, listed, skills, .. } => attachment = .Refreshed { key, change, listed, skills: skills.clone() },
+        .Attached { .. } => {},
+    }
+}
+
+fn Attachment.changed(mut attachment: Attachment) -> u64 {
+    let change = attachment.version() + 1
+    attachment = match attachment {
+        .Preparing { key, .. } => .Preparing { key: key.clone(), change },
+        .Refreshed { key, listed, skills, .. } => .Refreshed { key: key.clone(), change, listed, skills: skills.clone() },
+        .Attached { key, skills, .. } => .Attached { key: key.clone(), change, skills: skills.clone() },
+    }
+    change
+}
+
+fn Attachment.publish(mut attachment: Attachment, revision: u64, value: server.values.Value) -> bool {
+    if attachment.version() != revision { return false }
+    attachment = match attachment {
+        .Preparing { key, change } | .Refreshed { key, change, .. } => .Refreshed { key: key.clone(), change, listed: revision, skills: value.clone() },
+        .Attached { key, change, .. } => .Attached { key: key.clone(), change, skills: .Some(value.clone()) },
+    }
+    true
+}
+
+fn Attachment.attach(mut attachment: Attachment, started: u64, initial: Option<server.values.Value>) {
+    let key = attachment.key() ?? return
+    let skills: Option<server.values.Value> = match attachment {
+        .Preparing { .. } => initial.clone(),
+        .Refreshed { listed, skills, .. } => if listed > started { .Some(skills.clone()) } else { initial.clone() },
+        .Attached { .. } => return,
+    }
+    attachment = .Attached { key, change: attachment.version(), skills }
+}
+
+test "a refresh published during the opening read survives attachment and an older reply" {
+    let attachment: Attachment = .Preparing { key: .None, change: 0 }
+    attachment.identify("session")
+    let started = attachment.version()
+    let fresh = attachment.changed()
+    assert attachment.publish(fresh, server.values.text("latest"))
+    let _ = attachment.changed()
+    attachment.attach(started, .Some(server.values.text("old")))
+    assert !attachment.publish(fresh, server.values.text("late"))
+    assert attachment.skills() is .Some(value) && value.as_text() == .Some("latest")
+}
+
+test "an unanswered skill refresh leaves the opening list usable" {
+    let attachment: Attachment = .Preparing { key: .Some("session"), change: 0 }
+    let next = attachment.changed()
+    attachment.attach(0, .Some(server.values.text("base")))
+    assert attachment.skills() is .Some(value) && value.as_text() == .Some("base")
+    assert attachment.publish(next, server.values.text("next"))
+    assert attachment.skills() is .Some(updated) && updated.as_text() == .Some("next")
+}

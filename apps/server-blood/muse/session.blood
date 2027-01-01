@@ -12,7 +12,7 @@ priv linear struct Follower { session: Session, incoming: std.sync.Channel<serve
 
 priv linear struct AsideRun { session: Session, aside: Aside }
 
-pub fn Session.begin(move client: server.harness.Client, host: server.harness.Host, emitter: server.harness.Emitter, key: str) -> Session needs { server.harness.HarnessHost } {
+pub fn Session.begin(move client: server.harness.Client, host: server.harness.Host, emitter: server.harness.Emitter, key: Option<str>) -> Session needs { server.harness.HarnessHost } {
     let errands = std.sync.Channel.unbounded<Errand>()
     let state = State.new(key, emitter, errands.sink())
     let session = Session { client: move client, host: host.share(), state: std.sync.Shared.new_mutex(move state) }
@@ -32,13 +32,13 @@ pub fn Session.release(move session: Session) needs { server.harness.Leaving } {
 pub fn Session.change<T: ?Discard>(session: Session, act: (mut State) -> T from { act }) -> T { std.sync.Shared.with_mutex(session.state, act) }
 
 pub fn Session.command(session: Session, method: str, fields: server.values.Value) -> server.values.Value needs { server.harness.EmitHost } fails { server.harness.Refusal } {
-    let key = session.change { mut state => state.key.clone() }
+    let key = session.change { mut state => state.attachment.key() ?? "" }
     session.client.request(method, server.values.object().with_text("commandId", command_id()).with_text("sessionId", key).with_all(fields))?
 }
 
 pub fn Session.metadata(session: Session) -> server.values.Value {
     session.change { mut state =>
-        server.values.object().with("configOptions", state.choices.options()).with_text("sessionId", state.key).with_some("skills", state.skills.clone())
+        server.values.object().with("configOptions", state.choices.options()).with_text("sessionId", state.attachment.key() ?? "").with_some("skills", state.attachment.skills())
     }
 }
 
@@ -64,7 +64,7 @@ pub fn Session.close(session: Session) needs { server.harness.HarnessHost } {
 }
 
 pub fn Session.list_skills(session: Session) -> Option<server.values.Value> {
-    let key = session.change { mut state => state.key.clone() }
+    let key = session.change { mut state => state.attachment.key() ?? "" }
     let .Ok(listed) = try session.client.request("skill/list", server.values.object().with_text("sessionId", key)) else { return .None }
     .Some(skills_from(listed))
 }
@@ -111,14 +111,13 @@ priv fn Session.renew_skills(session: Session, change: u64) needs { server.harne
     let listed: Option<server.values.Value> = session.list_skills()
     let .Some(skills) = listed else { return }
     session.change { mut state =>
-        if state.skill_changes != change { return }
-        state.skills = .Some(skills.clone())
+        if !state.attachment.publish(change, skills) { return }
         state.emitter.output(server.harness.skills_update(skills))
     }
 }
 
 priv fn Session.wait_until_ready(session: Session) {
-    let emitter: Option<server.harness.Emitter> = session.change { mut state => if state.is_attached { .Some(state.emitter.share()) } else { .None } }
+    let emitter: Option<server.harness.Emitter> = session.change { mut state => if state.attachment is .Attached { .. } { .Some(state.emitter.share()) } else { .None } }
     let .Some(known) = move emitter else { return }
     known.wait_until_adopted()
     server.harness.Emitter.release(move known)
