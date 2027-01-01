@@ -1608,7 +1608,10 @@ static void win_set_active_state(WinShell *s, bool active, bool resync_dwm) {
             if (active) (void)apply_dwm_attributes(s);
             else apply_dwm_border(s);
         }
-        if (changed) win_notify_caption_change(s);
+        // look_changed already schedules a frame with the new appearance.
+        // Painting the previous frame again inside ShowWindow blocks activation
+        // on the swap chain, particularly with the software adapter.
+        if (changed && !active) win_notify_caption_change(s);
     }
 }
 
@@ -5157,7 +5160,7 @@ static void win_stamp_caption_buttons(
     const UiText *txt = ui_gpu_text(s->gpu);
     bool has_icon_face = ui_text_has_icon_face(txt);
     bool zoomed = (s->hwnd != NULL && IsZoomed(s->hwnd) != FALSE);
-    bool active = s->win_active || s->pending_activate;
+    bool active = s->win_active || s->pending_activate || (s->hidden && !win_shell_non_activating(s));
     bool light = s->wants_glass ? !s->glass_dark : s->theme_light;
     float ww = (float)s->w_pt;
 
