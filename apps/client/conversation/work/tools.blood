@@ -53,9 +53,10 @@ fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transc
         })
     } else { .None }
     transcript.WorkStep {
+        caption: if step.kind is .Command && step.title != title { step.title.clone() } else { "" }
         subagent, id: .Some(row_id(turn, "tool ${step.id}")), symbol: icon.symbol(), title, detail, file
         output_style
-        file_symbols: patch_symbols(step.patch), patch: step.patch.clone()
+        patch: step.patch.clone()
         children: move children
     }
 }
@@ -112,17 +113,4 @@ priv fn child_title(step: client.chats.Step, fallback: str) -> str {
         if !task.trim().is_empty() { return task[..task.find("\n") ?? task.len()].clone() }
     }
     fallback.clone()
-}
-
-/// A file starts at every patch line without a context, addition or deletion prefix.
-priv fn patch_symbols(patch: Option<str>) -> Vec<kit.Symbol> {
-    let .Some(text) = patch else { return [] }
-    let out: Vec<kit.Symbol> = []
-    let start: u64 = 0
-    while start < text.len() {
-        let end = start + (text[start..].find("\n") ?? (text.len() - start))
-        if !(text.byte(start) is ' ' | '+' | '-') { out.push(client.icons.for_file(text[start..end].clone())) }
-        start = end + 1
-    }
-    move out
 }

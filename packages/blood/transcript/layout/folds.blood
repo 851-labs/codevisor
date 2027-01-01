@@ -33,7 +33,7 @@ priv fn Line.gap_above(line: Line, above: LineAbove) -> f32 {
     }
     match above {
         .Nothing => 0.0
-        .Title => if line.is_strip() { 11.0 } else if line.is_in_group { 5.0 } else { LINE_GAP }
+        .Title => if line.is_strip() { 11.0 } else if line.is_in_group { 0.0 } else { LINE_GAP }
         .Line(beside) => if line.is_in_group { LINE_GAP * (1.0 - beside) } else { LINE_GAP - 5.0 * beside }
     }
 }
@@ -74,13 +74,17 @@ priv fn layout_section<Msg>(
             let share = line.appear_progress(mut v)
             y += line.gap_above(above) * share
             let run = line.subagent is .Some(agent) && agent.kind is .Run(_)
-            let ordinary: f32 = if line.has_leading_arrow { 26.0 } else if line.is_in_group { 24.0 } else { 23.0 }
+            // The first command abuts the disclosure. Its shorter hit area leaves the
+            // two buttons disjoint. Later commands keep their 24-point pitch.
+            let first = line.is_in_group && above is .Title && !line.has_leading_arrow && !run
+            let ordinary: f32 = if line.has_leading_arrow { 26.0 } else if first { 18.0 }
+                else if line.is_in_group { 24.0 } else { 23.0 }
             let h = c.theme.size(if line.placement is .RunChip { 23.0 } else if run { 46.0 } else { ordinary })
             let open = expansion(mut v, s, mut shown, i, c.theme.metrics)
             let at = shown.lines.len()
             shown.lines.push(LineLayout { line: i, y, h, open_progress: open, appear_progress: share })
             if share < 1.0 { shown.text_layout.is_animating = true }
-            y += h * share
+            y += (h + if first { 3.0 } else { 0.0 }) * share
             // The final thinking line leaves the same separation before a reply as prose.
             if line.placement is .Thinking { y += 7.0 * share }
             let beside: f32 = 0.0
@@ -97,6 +101,7 @@ priv fn layout_section<Msg>(
                     if shown.text_layout.texts[k].clip_bottom > until { shown.text_layout.texts[k].clip_bottom = until }
                 }
                 y += inside
+                if line.placement is .Entry && row.lines[i + 1].is_in_group { y += 8.0 * open }
                 if row.lines[line.children_end - 1].is_in_group { beside = open }
             }
             above = .Line(if line.is_in_group { 1.0 } else { beside })
@@ -128,7 +133,7 @@ priv fn layout_text<Msg>(
     let x: f32 = if line.placement is .Entry { 26.0 } else if line.has_leading_arrow {
         22.0
     } else if c.doc.blocks[line.first_block].kind is .ToolOutput {
-        if line.is_in_group { 48.0 } else { 24.0 }
+        if line.is_in_group { 52.0 } else { 24.0 }
     } else {
         0.0
     }
@@ -145,8 +150,8 @@ priv fn layout_text<Msg>(
     let body = line.first_block
     let at = top + y + lead
     if line.output_style is .Patch {
-        let room = std.num.max(1.0, c.w - x - line.patch_inset() - PATCH_TOTAL)
-        let header = kit.markdown.TextColumn { x: x + line.patch_inset(), w: room, ..c }
+        let room = std.num.max(1.0, c.w - x - PATCH_INSET - PATCH_TOTAL)
+        let header = kit.markdown.TextColumn { x: x + PATCH_INSET, w: room, ..c }
         let _ = kit.markdown.layout_blocks(mut v, set, mut shown.text_layout, header, body, body + 1, at)
         shown.text_layout.texts[first].visible_lines = std.num.min(1, shown.text_layout.texts[first].visible_lines)
         at += shown.text_layout.texts[first].height() + 2.0
@@ -155,8 +160,16 @@ priv fn layout_text<Msg>(
     let end = if body == line.blocks_end { at } else {
         kit.markdown.layout_blocks(mut v, set, mut shown.text_layout, place, body, line.blocks_end, at)
     }
-    let bottom: f32 = if line.output_style is .Patch && body < line.blocks_end { 4.0 } else { 0.0 }
-    let h = std.f32.ceil(end - top - y - trim - bottom - 0.01)
+    if line.output_style is .Patch && body < line.blocks_end {
+        let index = first + 1
+        let body_height = shown.text_layout.texts[index].visible_lines.to_f32()
+        let pitch = c.theme.size(14.0)
+        end = at + pitch * body_height + c.theme.size(16.0)
+        shown.text_layout.texts[index].line_height = pitch
+        shown.text_layout.texts[index].baseline = c.theme.size(12.0)
+        shown.text_layout.texts[index].y += c.theme.size(6.0)
+    }
+    let h = std.f32.ceil(end - top - y - trim - 0.01)
     shown.lines.push(LineLayout { line: i, y, h, gutter, first_body: first, bodies_end: shown.text_layout.texts.len() })
     h
 }

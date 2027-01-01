@@ -11,12 +11,13 @@ pub struct WorkStep {
     /// Names the step for good, so that it stays open while the rows around it change.
     pub id: Option<RowId> = .None
     pub title: str = ""
+    /// Short visible name when the full title includes a status for the tooltip and screen reader.
+    pub caption: str = ""
     pub symbol: kit.Symbol = .None
     /// The file it read. Its line then says "Read" and the name of the file, which is a link. Give it a
     /// `title` that says the same, for a screen reader.
     pub file: str = ""
     pub detail: str = ""
-    pub file_symbols: Vec<kit.Symbol> = []
     pub patch: Option<str> = .None
     pub note: str = ""
     /// Images it looked at, in a strip.
@@ -62,6 +63,7 @@ struct Line {
     placement: Placement = .Plain
     id: Option<RowId> = .None
     title: str
+    caption: str = ""
     symbol: kit.Symbol = .None
     file: str = ""
     subagent: Option<SubagentLink> = .None
@@ -99,6 +101,7 @@ fn Line.is_text(l: Line) -> bool { l.blocks_end > l.first_block }
 fn Line.is_strip(l: Line) -> bool { !l.images.is_empty() }
 fn Line.has_same_content(a: Line, b: Line) -> bool {
     a.output_style == b.output_style && a.edits == b.edits
+        && a.caption == b.caption
         && a.placement == b.placement && a.id == b.id && a.title == b.title && a.symbol == b.symbol && a.file == b.file
         && a.subagent == b.subagent && a.children_end == b.children_end
         && a.is_in_group == b.is_in_group && a.first_block == b.first_block && a.blocks_end == b.blocks_end
@@ -131,6 +134,7 @@ priv fn add_step(
     if !step.title.is_empty() {
         lines.push(Line {
             placement, opens_message: step.opens_message
+            caption: step.caption.clone()
             id: step.id, has_leading_arrow: step.has_leading_arrow, title: step.title.clone()
             symbol: step.symbol.clone()
             file: step.file.clone(), subagent: step.subagent.clone(), open: step.open, is_in_group: child
@@ -165,7 +169,7 @@ priv fn add_step(
     }
     if step.patch is .Some(patch) {
         if !step.title.is_empty() { lines[me].edits = .Some(edit_count(patch)) }
-        add_patch(mut lines, mut doc, patch, child, step.file_symbols)
+        add_patch(mut lines, mut doc, patch, child)
     }
     if !step.images.is_empty() {
         let id: Option<RowId> = match step.id { .Some(id) => .Some(id.image_strip_id()), .None => .None }

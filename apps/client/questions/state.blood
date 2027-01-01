@@ -20,6 +20,7 @@ enum Stage {
 }
 
 pub enum Msg {
+    Info(kit.PopoverMsg)
     Advance(str, u64, u64), Choose(u64), Previous, Next, Up, Down, Enter, Submit, Dismiss
     Move(ui.Id, u64), Pick(ui.Id, u64)
     Type(str), Secure(kit.SecretMsg), Field(ui.Id)
@@ -138,6 +139,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     let last = i + 1 == f.pages.len()
     let use_highlight = m is .Enter
     match move m {
+        .Info(event) => f.pages[i].info.on(event, mut c)
         .Dismiss => {
             if f.purpose is .Plan(doc, .Cleared) {
                 s.state = .PlanCleared(doc.clone())
@@ -200,6 +202,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Sent(_) | .Finished(_) => {}
     }
     if f.page != i {
+        f.pages[i].info = .Closed
         s.revision += 1
         if f.pages[f.page].other() { f.pages[f.page].focus = .Requested }
     }

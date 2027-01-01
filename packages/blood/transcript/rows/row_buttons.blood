@@ -170,6 +170,8 @@ fn draw_scroll_to_end(mut v: ui.View<Msg>, g: DrawContext) {
     }
 }
 
+/// The assistant result reserves a 200-point row around a 180-point preview.
+const IMAGE_RESULT_HEIGHT: f32 = 200.0
 const IMAGE_ACTIVITY_HEIGHT: f32 = 180.0
 @derive(Copy, Eq, Show) pub enum ImageActivity { Generating, Failed, Cancelled }
 

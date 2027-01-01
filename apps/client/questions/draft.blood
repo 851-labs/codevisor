@@ -4,6 +4,7 @@ namespace client.questions
 enum Input { Plain(str), Secret(kit.SecretState) }
 enum EntryFocus { Automatic, Requested, Settled }
 struct Page {
+    info: kit.PopoverState = .Closed
     focus: EntryFocus = .Automatic
     spec: client.chats.Question
     picked: Set<u64> = Set.new()

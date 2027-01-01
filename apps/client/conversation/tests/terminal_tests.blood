@@ -8,6 +8,7 @@ test "terminal text keeps the command and its output together and the status out
     let made = tool_step("t", step, [])
     assert made.detail == "rg prefix src\nsrc/cache.ts"
     assert made.title == "Found the cache · Exit 0"
+    assert made.caption == "Found the cache"
     assert made.output_style == .Terminal(13)
     step.stage = .Failed { reason: "", exit: .Some(1) }
     step.output = ""

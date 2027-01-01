@@ -124,12 +124,6 @@ priv fn paint_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Lin
 priv fn draw_text_access(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout, top: f32) {
     if spot.bodies_end <= spot.first_body || spot.h <= 0.0 { return }
     let first: view kit.markdown.LaidText = r.shown.text_layout.texts[spot.first_body]
-    if line.output_style is .Patch && !line.symbol.is_none() {
-        let x = r.x + first.x - line.patch_inset() + 8.0
-        kit.Glyph { symbol: line.symbol, color: g.p.secondary }.draw(
-            mut v, "file${spot.line}", x, top + first.height() / 2.0 - 5.0
-        )
-    }
     let at = kit.open_place_at(mut v, "said${spot.line}", r.x + first.x, top)
     if line.output_style is .Patch {
         v.stack("path", ui.Box { w: .Fixed(first.w), h: .Fixed(first.height() + 5.0) }) { mut v => }
@@ -158,7 +152,7 @@ const SYMBOL_SLOT: f32 = 24.0
 priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout, y: f32) {
     if line.placement is .Header && r.is_visible(y, spot.h)
         && g.s.clock is .Ready(clock) && clock.id == r.row.id { v.tell(.WorkInView(clock.id)) }
-    let inset: f32 = if line.is_in_group { SYMBOL_SLOT } else if line.placement is .Entry { 2.0 } else { 0.0 }
+    let inset: f32 = if line.is_in_group { SYMBOL_SLOT + 2.0 } else if line.placement is .Entry { 2.0 } else { 0.0 }
     let w = g.plan.page_size.column - inset
     let has = line.opens_message || line.children_end > spot.line + 1
     let ink = kit.markdown.TextColor.Secondary.color(g.p)
@@ -178,7 +172,7 @@ priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line:
     let lit = has && v.is_focused(v.scope_id().child("head"))
     // All of the row is the button, also beside its words.
     let head = v.open_stack("head", ui.Box { w: .Fixed(w), h: .Fixed(spot.h) })
-    let x: f32 = if line.symbol.is_none() { 0.0 } else { SYMBOL_SLOT }
+    let x: f32 = if line.symbol.is_none() { 0.0 } else if line.is_in_group { 26.0 } else { SYMBOL_SLOT }
     let base = g.row_baseline(spot.h)
     let link = line.link_text()
     let words = if link is .Some(link) { draw_line_link(mut v, g, link, x, base, w) } else {
@@ -193,12 +187,15 @@ priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line:
         let arrow = std.num.min(w - arrow_space, end + 7.5)
         let progress: f32 = if line.opens_message && line.open { 1.0 } else { spot.open_progress }
         if group { Chevron.Leading.draw(mut v, progress, ink, 2.0, spot.h / 2.0 - 6.0) }
-        else { look.draw(mut v, progress, ink, arrow, spot.h / 2.0 - 6.0) }
+        else if !(line.placement is .Header) || lit || !line.open {
+            look.draw(mut v, progress, ink, arrow, spot.h / 2.0 - 6.0)
+        }
         if lit { draw_focus_ring(mut v, g, arrow + arrow_space, spot.h) }
         kit.set_accessibility_label(mut v, line.title)
     }
     v.end(move head)
     add_toggle(mut v, g, r, line, spot)
+    if !line.caption.is_empty() { tooltip(mut v, g, "head", line.title) }
     if link is .Some(link) && words.1 > words.0 {
         // The name opens it. The rest of the line folds.
         let over = kit.open_place_at(mut v, "file", words.0, 0.0)
@@ -230,8 +227,9 @@ priv fn draw_line_title(mut v: ui.View<Msg>, g: DrawContext, line: Line, x: f32,
         laid.paint(mut v, x, base, font, ink)
         return (x, x + std.f32.ceil(laid.w))
     }
-    let short = kit.truncate_if_needed(mut v, line.title, font, room, .Tail)
-    let words = kit.truncated_or_full(short, line.title)
+    let title = if line.caption.is_empty() { line.title } else { line.caption }
+    let short = kit.truncate_if_needed(mut v, title, font, room, .Tail)
+    let words = kit.truncated_or_full(short, title)
     let wide = v.measure_text(words, font)
     kit.paint_text(mut v, words, x, base, wide, font, ink)
     (x, x + std.f32.ceil(wide))

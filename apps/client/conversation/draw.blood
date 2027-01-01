@@ -127,17 +127,21 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
             if inline && s.transcript.is_at_end() && above == ask + 8.0 && end is .Some(last) {
                 top = std.num.min(top, std.num.max(header, last + 32.0))
             }
-            kit.place(mut v, "questions", ui.Rect.new(x, top, width, ask)) { mut v =>
-                let revision = s.questions.revision()
-                v.scope("request", { (move m: client.questions.Msg) -> Msg => .CardInput(revision, move m) }) { mut v =>
-                    let permits = owns_keys && s.composer.allows_answer_keys() && s.search is .Closed
-                    if s.questions.busy() && owns_keys && s.search is .Closed && !s.composer.composing() {
-                        // A repeated Return must not send the draft underneath the pending answer.
-                        v.key_first(.Enter, ui.Mods {}, .Submit)
-                        v.key_first(.Escape, ui.Mods {}, .Dismiss)
-                    }
-                    s.questions.draw(width, p, permits, mut v, proposal)
+            let revision = s.questions.revision()
+            v.scope("request", { (move m: client.questions.Msg) -> Msg => .CardInput(revision, move m) }) { mut v =>
+                let at = kit.open_place_at(mut v, "questions", x, top)
+                let box = v.open_stack("card", ui.Box { w: .Fixed(width), h: .Fixed(ask) })
+                let root = v.scope_id()
+                let permits = owns_keys && s.composer.allows_answer_keys() && s.search is .Closed
+                if s.questions.busy() && owns_keys && s.search is .Closed && !s.composer.composing() {
+                    // A repeated Return must not send the draft underneath the pending answer.
+                    v.key_first(.Enter, ui.Mods {}, .Submit)
+                    v.key_first(.Escape, ui.Mods {}, .Dismiss)
                 }
+                s.questions.draw(width, p, permits, mut v, proposal)
+                v.end(move box)
+                v.end(move at)
+                s.questions.draw_info(root, p, mut v)
             }
         }
         if !replacing {

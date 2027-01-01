@@ -168,3 +168,23 @@ test "Return during submission cannot send the draft under the picker" {
         assert d.page.state.composer.text() == "Do not send"
     }
 }
+
+test "reading an option explanation does not answer the question" {
+    provide { client.samples.Chats } {
+        let d = open_chat("fix-search-for-flag-emoji-chat")
+        d.draw_frames(3)
+        assert d.shows("About By country name") && !d.shows("About Other")
+        let other = d.rect_of("Other")
+        d.click("About By country name")
+        d.draw_frames(4)
+        assert d.shows("Typing “norway” finds the flag")
+        assert d.rect_of("Other").y == other.y
+        assert d.rect_of("Typing “norway” finds the flag").bottom() <= d.rect_of("About By country name").y
+        d.key(.Escape)
+        d.draw_frames(3)
+        assert d.page.state.questions.showing() && !d.shows("Typing “norway” finds the flag")
+        d.press_with_keyboard("About Both")
+        d.draw_frames(4)
+        assert d.shows("Names first, then codes")
+    }
+}
