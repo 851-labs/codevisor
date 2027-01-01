@@ -107,7 +107,7 @@ Never run `git reset --soft origin/main` to combine commits. Worktrees share `or
 Use `git reset --soft "$(git merge-base HEAD origin/main)"` instead, then commit and rebase onto main.
 
 1. `./b check`, `./b style`, and `./b test` with the folders you changed, all in one command. With `--live` only for a change to what those tests use.
-2. `./b pictures`, and look at each difference in `build/pictures`: is it what you meant to change? Don't put approved pictures into your pull request while many areas change at once. They are binary, so every second one would conflict, and one change renews them for all three systems. A new screen needs only its case in `Picture`.
+2. `./b pictures`, and look at each difference in `build/pictures`: is it what you meant to change? Don't put approved pictures into your pull request. They are binary, so every second one would conflict, and only GitHub's machines draw those of all three systems. After the merge `Check client pictures` fails until someone approves the new look, and that is you: see "Pictures" in `packages/blood/docs/TOOLS.md`. A new screen needs only its case in `Picture`.
 3. Use what you changed with `./b drive`, and look at a picture of it. If something moves, film it and look at the frames.
 4. `./b speed` when it could have become slower.
 5. `bun run ship`. Its push runs `./b style` once more, and refuses what it finds in the files you changed.

@@ -19,12 +19,14 @@ timed() {
     echo "ci: $* took $(($(date +%s) - began)) s" | cut -c1-200
     return $result
 }
-# Several areas change their look every hour, so a picture that differs is told, and only one that can't be drawn fails.
+# A picture that differs fails only the check that is there for it, so that it hides nothing in the others.
 pictures() {
     result=0
     timed ./b pictures || result=$?
     if [ $result != 3 ]; then return $result; fi
-    echo "::warning::Some pictures aren't the approved ones. This run keeps them: client-pictures-*"
+    echo "::$1::Some pictures aren't the approved ones. This run keeps them: client-pictures-*. Look at each one that differs." \
+        "If they are right, packages/blood/scripts/renew-pictures.sh approves them."
+    [ "$1" = warning ]
 }
 case "${1:-} ${2:-}" in
 "plan ")
@@ -44,7 +46,7 @@ case "${1:-} ${2:-}" in
     failed=
     timed ./b check --all || failed="$failed check"
     # The two after it need wgpu, which a build brings. The jobs that install the package expect these pictures.
-    pictures || failed="$failed pictures"
+    pictures warning || failed="$failed pictures"
     timed sh packages/blood/ui/renderer/test.sh || failed="$failed renderer"
     timed sh packages/blood/ui/linux/test.sh || failed="$failed desktop"
     timed sh packages/blood/scripts/linux/starter-test.sh || failed="$failed starter"
@@ -54,7 +56,7 @@ case "${1:-} ${2:-}" in
     if [ -n "$failed" ]; then echo "Failed:$failed" >&2; exit 1; fi
     ;;
 "run linux-package") timed ./b package ;;
-"run pictures") pictures ;;
+"run pictures") pictures error ;;
 "run test-"*)
     # Blood's own place for it goes by the folder of the checkout, which is a new one in each run.
     export BLOOD_DB="$HOME/.codevisor-development/artifacts/blood/ci-store"
