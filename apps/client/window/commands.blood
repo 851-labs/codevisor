@@ -213,7 +213,7 @@ fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
 priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     if !s.can_run(c) { return }
     if !(s.adding is .Closed) {
-        if c is .Close { s.adding = .Closed; return }
+        if c is .Close { s.handle(.AddProject(.Cancel), mut cmds); return }
         if c is .Quit | .CloseWindow | .NewChat { s.adding = .Closed } else { return }
     }
     if s.preview.is_open() {
