@@ -385,3 +385,22 @@ test "pin a bot and move it to a group without losing its selection" {
         assert d.shows("Pixel, Working…")
     }
 }
+
+test "attach a repository to a bot and remove its last checkout" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        press(mut d, .Bots)
+        deliver_bots(mut d)
+        d.click("Projects")
+        deliver_bots(mut d)
+        assert d.shows("No projects attached")
+        d.send_msg(.Bots(.Project(.Add("Design"))))
+        deliver_bots(mut d)
+        assert d.shows("Remove Design")
+        d.click("Remove Design")
+        deliver_bots(mut d)
+        assert d.shows("No projects attached")
+        d.click("Done")
+        assert d.shows("Pixel")
+    }
+}

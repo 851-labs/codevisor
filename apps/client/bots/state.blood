@@ -7,6 +7,7 @@ struct Directory {
     records: Vec<api.Bot> = []
 }
 pub enum Msg {
+    Project(client.bot_projects.Msg)
     Arrange(Arrange), For(str, Action)
     Editor(Edit), Sent(Purpose, core.RequestId)
     List(kit.navigation.Msg)
@@ -16,6 +17,7 @@ pub enum Msg {
 enum Cache { Clean, Selection, Records }
 pub struct State {
     priv cache: Cache = .Clean
+    priv projects: client.bot_projects.State = .Closed
     priv groups: Groups = Groups {}
     priv editor: Editor = .Closed
     priv directories: Vec<Directory> = []
@@ -33,6 +35,7 @@ pub fn State.new() -> State {
 pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Vec<Msg> needs { client.workspaces.Bots } {
     let out: Vec<Msg> = []
     s.ask_editor(mut out)
+    if move s.projects.ask() is .Some(m) { out.push(.Project(move m)) }
     if !s.directories.is_empty() { if move s.groups.ask(known) is .Some(m) { out.push(move m) } }
     for d in s.directories {
         if d.load is .Needed && known.machine(d.machine) is .Some(m) && m.reach is .Online {
@@ -66,6 +69,12 @@ pub fn State.show(mut s: State, known: client.workspaces.Snapshot, now: u64) {
 }
 pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) -> bool {
     match move msg {
+        .Project(m) => {
+            cmds.scope({ (move a: client.bot_projects.Msg) -> Msg => .Project(move a) }) { mut c =>
+                s.projects.on(move m, mut c)
+            }
+            return false
+        }
         .Arrange(a) => s.groups.on(move a)
         .For(key, action) => {
             s.selected = .Some(move key)
@@ -95,6 +104,7 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
                     if s.index.contains(id) {
                         s.changed()
                         s.selected = .Some(move id)
+                        s.projects = .Closed
                         s.groups.prompt = .Closed
                         s.edit(.Cancel, mut cmds)
                         return true
@@ -120,6 +130,12 @@ pub fn State.step(mut s: State, back: bool, now: u64) {
         .Some(i) => (i + if back { n - 1 } else { 1 }) % n
         .None => if back { n - 1 } else { 0 }
     }
+    s.projects = .Closed
+    s.groups.prompt = .Closed
+    match s.editor {
+        .Queued(_) | .Saving(_, _) => {}
+        .Closed | .Target | .Loading(_) | .Editing(_) | .Confirm(_) | .Failed(_, _) => s.editor = .Closed
+    }
     let id = s.order[next].clone()
     s.selected = .Some(id.clone())
     s.list.select(id, now)
@@ -127,6 +143,14 @@ pub fn State.step(mut s: State, back: bool, now: u64) {
 }
 
 priv fn State.receive(mut s: State, move e: client.workspaces.BotEvent) {
+    if move s.projects.answer(e) is .Some((machine, bot)) {
+        for d in mut s.directories {
+            if d.machine != machine { continue }
+            for b in mut d.records { if b.id == bot.id { b = bot.clone() } }
+        }
+        s.cache = .Records
+        return
+    }
     if e.answer is .Sections(result) { s.groups.answer(e.id, result.clone()); s.changed(); return }
     if !(e.answer is .Listed(_)) { s.answer(move e); return }
     let .Listed(result) = move e.answer else { return }

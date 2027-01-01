@@ -1,0 +1,37 @@
+namespace client.bot_projects
+
+test "only unattached local Git repositories are offered" {
+    let bot = api.Bot {
+        id: "ink", name: "Ink", server_id: "local", session_id: "chat", workspace_id: "", project_id: ""
+        root_path: "", symbol_name: "", harness_id: "", created_at: "", projects: [], is_archived: false
+        mascot: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
+    }
+    let page = Page { machine: client.workspaces.MachineId { text: "local" }, bot }
+    let x = api.ProjectLocation {
+        id: "one", project_id: "repo", server_id: "other", created_at: "", folder_path: "", is_git_repository: .Some(true)
+    }
+    let project = api.Project { id: "repo", name: "Client", created_at: "", origin: .Codevisor, locations: [x] }
+    assert !page.can_add(project)
+    project.locations[0].server_id = "local"
+    assert page.can_add(project)
+    project.locations[0].is_git_repository = .Some(false)
+    assert !page.can_add(project)
+}
+
+test "a failed checkout retries attachment without cloning twice" {
+    let b = api.Bot {
+        id: "bot", name: "Ink", server_id: "server", session_id: "", workspace_id: "", project_id: ""
+        root_path: "", symbol_name: "", harness_id: "", created_at: "", projects: [], is_archived: false
+        mascot: api.BotMascot { color: "mint", hat: "none", eyewear: "none" }
+    }
+    let machine = client.workspaces.MachineId { text: "local" }
+    let id = core.RequestId.new(1)
+    let s = State.Waiting(Page { machine: machine.clone(), bot: b.clone() }, .Attach("repo"), id)
+    let failure = api.Failure.Refused { status: 409, message: "Checkout busy" }
+    assert s.answer(client.workspaces.BotEvent { id, answer: .Saved(.Err(failure)) }) is .None
+    assert s is .Failed(_, .Attach("repo"), "Checkout busy")
+    let .Failed(page, task, _) = s else { return assert false }
+    s = .Waiting(page.clone(), task.clone(), core.RequestId.new(2))
+    let saved = s.answer(client.workspaces.BotEvent { id: core.RequestId.new(2), answer: .Saved(.Ok(b)) })
+    assert saved is .Some((owner, _)) && owner == machine
+}

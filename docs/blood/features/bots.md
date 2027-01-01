@@ -43,3 +43,5 @@ The list labels working, unanswered and failed turns in words as well as color. 
 The editor shows a live preview above the identity choices. Renaming needs no model discovery, so an existing bot can be renamed when its harness is unavailable. While a save is pending the row shows the edit over the latest server record. A refusal reveals that record again and keeps the draft available. Local lists, collapsed groups and selection live in the client cache.
 
 Open a row menu with Shift+F10 or Control+Enter. Pinning moves a bot to a shared Pinned group above custom groups. Unpinning or ungrouping returns it to its machine. The same section and member records work in Swift. Empty groups stay available as move destinations in the menu. A folded section shows its count. An offline machine keeps its cached rows with an Offline label and disappears if it has none.
+
+Projects can be managed from the bot page without opening the identity editor. A new folder or clone must be a Git repository on the destination before attachment. If setup succeeds and the checkout fails, retry attaches the existing project again. Removing the last checkout leaves the bot available.
