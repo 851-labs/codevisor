@@ -1,0 +1,100 @@
+/// What is known of the machines, and what the person is changing about them.
+namespace client.machines
+
+pub struct Machines {
+    pub details: client.remote.Load<Vec<Details>> = .First(.Rest)
+    /// Asked for while the page of a machine shows.
+    pub storage: client.remote.OnMachines<Storage> = client.remote.no_machines()
+    priv deeds: client.remote.Deeds<(client.workspaces.MachineId, Deed)> = client.remote.no_deeds()
+}
+@derive(Eq) pub enum Act {
+    Begin(client.workspaces.MachineId, Deed)
+    Look, LookAtStorage(client.workspaces.MachineId)
+}
+pub enum Update { Sent(Question, core.RequestId), Event(Event) }
+pub enum Question { Details, Storage(client.workspaces.MachineId), Deed(client.workspaces.MachineId, Deed) }
+
+pub fn Machines.new() -> Machines { Machines {} }
+pub fn Machines.of(s: Machines, id: client.workspaces.MachineId) -> Option<view Details> {
+    let all = s.details.value() ?? return .None
+    for one in all { if one.id == id { return .Some(one) } }
+    .None
+}
+/// The page of this one shows.
+pub fn Machines.open(mut s: Machines, id: client.workspaces.MachineId) {
+    if s.storage.load_of(id) is .Some(load) && load.ask() is .Rest && load.value() is .None { s.storage.want(.Some(id)) }
+}
+/// The last deed of this kind on a machine, with how far it is.
+pub fn Machines.deed(
+    s: Machines, id: client.workspaces.MachineId, is_it: Deed -> bool
+) -> Option<(Deed, client.remote.Ask)> {
+    let ((_, deed), ask) = s.deeds.find({ one => one.0 == id && is_it(one.1) })?
+    .Some((deed.clone(), ask))
+}
+pub fn Machines.run(mut s: Machines, move act: Act) {
+    match move act {
+        .Begin(id, deed) => {
+            let is_same_kind = { (other: Deed) -> bool => match deed {
+                .Rename(_) => other is .Rename(_), .SetIcon(_) => other is .SetIcon(_), .TrustKey => other is .TrustKey
+                .Disconnect => other is .Disconnect, .MoveTo(_) => other is .MoveTo(_)
+            } }
+            s.deeds.drop_where({ one => one.0 == id && is_same_kind(one.1) })
+            s.deeds.begin((id, deed))
+        }
+        .Look => s.details.want()
+        .LookAtStorage(id) => s.storage.want(.Some(id))
+    }
+}
+/// Sends what is wanted, and brings what came in. The window calls it once a turn.
+pub fn Machines.take_updates(s: Machines) -> Vec<Update> needs { MachineSettingsService } {
+    let out: Vec<Update> = []
+    if s.details.is_wanted() { out.push(.Sent(.Details, MachineSettingsService.details())) }
+    for id in s.storage.wanted() { out.push(.Sent(.Storage(id.clone()), MachineSettingsService.storage(id))) }
+    for (id, deed) in s.deeds.wanted() {
+        out.push(.Sent(.Deed(id.clone(), deed.clone()), MachineSettingsService.act(id, deed)))
+    }
+    for e in move MachineSettingsService.take_events() { out.push(.Event(move e)) }
+    out
+}
+pub fn Machines.on(mut s: Machines, move u: Update) {
+    match move u {
+        .Sent(.Details, id) => s.details.sent(id)
+        .Sent(.Storage(machine), id) => s.storage.sent(machine, id)
+        .Sent(.Deed(machine, deed), id) => s.deeds.sent((machine, deed), id)
+        .Event(.Details(id, answer)) => s.details.take(id, move answer)
+        .Event(.Storage(id, answer)) => { let _ = s.storage.take(id, move answer) }
+        .Event(.Done(id, answer)) => if s.deeds.take(id, answer) is .Some((machine, deed)) {
+            s.details.change { mut all => apply(mut all, machine, deed) }
+            s.details.want()
+            if deed is .MoveTo(_) { s.storage.want(.Some(machine)) }
+        }
+        .Event(.Changed) => s.details.want()
+        .Event(.StorageChanged(machine)) => s.storage.want(.Some(machine))
+    }
+}
+/// It counts here at once.
+priv fn apply(mut all: Vec<Details>, machine: client.workspaces.MachineId, deed: Deed) {
+    if deed is .Disconnect { all.retain { one => one.id != machine } }
+    for one in mut all {
+        if one.id != machine { continue }
+        match deed {
+            .SetIcon(icon) => one.icon = icon.clone(), .TrustKey => one.trust = .Known
+            .Rename(_) | .Disconnect | .MoveTo(_) => {}
+        }
+    }
+}
+
+test "a machine that is trusted again is so at once, and one that leaves is gone" {
+    let id = client.workspaces.MachineId { text: "a" }
+    let s = Machines.new()
+    s.details = .Known([Details { id: id.clone(), trust: .KeyChanged }], .Rest)
+    let n: u64 = 0
+    for deed in [Deed.TrustKey, .Disconnect] {
+        n += 1
+        s.run(.Begin(id.clone(), deed.clone()))
+        s.on(.Sent(.Deed(id.clone(), deed.clone()), core.RequestId.new(n)))
+        s.on(.Event(.Done(core.RequestId.new(n), .Ok(()))))
+        if deed is .TrustKey { assert s.of(id) is .Some(one) && one.trust is .Known }
+    }
+    assert s.of(id) is .None
+}

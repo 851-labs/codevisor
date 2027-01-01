@@ -1,0 +1,133 @@
+/// All machines have the same key and the same voice. The key never comes back from there, only whether there is one.
+namespace client.voice
+
+@derive(Eq) pub struct Settings { pub has_key: bool, pub voice: str, pub voices: Vec<Voice> }
+@derive(Eq) pub struct Voice { pub id: str, pub name: str, pub detail: str = "" }
+@derive(Eq) pub enum Deed { SaveKey(str), RemoveKey, Choose(str) }
+
+pub service VoiceService {
+    fn load() -> core.RequestId
+    fn act(deed: Deed) -> core.RequestId
+    /// Says a sentence in this voice. It ends by itself, or with `stop`.
+    fn play(voice: str) -> core.RequestId
+    fn stop()
+    fn take_events() -> Vec<Event>
+}
+pub enum Event {
+    Loaded(core.RequestId, Result<Settings, api.Failure>)
+    /// Gives back what is set now.
+    Done(core.RequestId, Result<Settings, api.Failure>)
+    /// It is heard from now on.
+    Playing(core.RequestId, Result<(), api.Failure>)
+    Ended, Changed
+}
+/// Whether the voice is heard.
+pub enum Trial {
+    Silent
+    Starting { voice: str, ask: client.remote.Ask }
+    Playing
+    Stopping
+}
+
+pub struct VoiceState {
+    pub settings: client.remote.Load<Settings> = .First(.Rest)
+    pub trial: Trial = .Silent
+    priv deeds: client.remote.Deeds<Deed> = client.remote.no_deeds()
+}
+@derive(Eq) pub enum Act { Begin(Deed), Play, Stop, Look }
+pub enum Update { Sent(Question, core.RequestId), Stopped, Event(Event) }
+pub enum Question { Load, Deed(Deed), Play }
+
+pub fn VoiceState.new() -> VoiceState { VoiceState {} }
+/// The voice that the person chose last, also while that is on its way.
+pub fn VoiceState.chosen(s: VoiceState) -> str {
+    for d in s.deeds.all() { if d is .Choose(id) { return id } }
+    if s.settings.value() is .Some(now) { now.voice.clone() } else { "" }
+}
+pub fn VoiceState.choosing(s: VoiceState) -> client.remote.Ask { s.deeds.progress({ d => d is .Choose(_) }) }
+pub fn VoiceState.saving_key(s: VoiceState) -> Option<(Deed, client.remote.Ask)> {
+    s.deeds.find({ d => d is .SaveKey(_) | .RemoveKey })
+}
+pub fn VoiceState.run(mut s: VoiceState, move act: Act) {
+    match move act {
+        .Begin(deed) => {
+            match deed {
+                .Choose(_) => {
+                    s.deeds.drop_where({ d => d is .Choose(_) })
+                    if !(s.trial is .Silent) { s.trial = .Stopping }
+                }
+                .SaveKey(_) | .RemoveKey => s.deeds.drop_where({ d => d is .SaveKey(_) | .RemoveKey })
+            }
+            s.deeds.begin(deed)
+        }
+        .Play => s.trial = .Starting { voice: s.chosen(), ask: .Wanted }
+        .Stop => s.trial = .Stopping
+        .Look => s.settings.want()
+    }
+}
+/// Sends what is wanted, and brings what came in. The window calls it once a turn.
+pub fn VoiceState.take_updates(s: VoiceState) -> Vec<Update> needs { VoiceService } {
+    let out: Vec<Update> = []
+    if s.settings.is_wanted() { out.push(.Sent(.Load, VoiceService.load())) }
+    for d in s.deeds.wanted() { out.push(.Sent(.Deed(d.clone()), VoiceService.act(d))) }
+    match s.trial {
+        .Starting { voice, ask: .Wanted } => out.push(.Sent(.Play, VoiceService.play(voice)))
+        .Stopping => {
+            VoiceService.stop()
+            out.push(.Stopped)
+        }
+        .Silent | .Starting { .. } | .Playing => {}
+    }
+    for e in move VoiceService.take_events() { out.push(.Event(move e)) }
+    out
+}
+pub fn VoiceState.on(mut s: VoiceState, move u: Update) {
+    match move u {
+        .Sent(.Load, id) => s.settings.sent(id)
+        .Sent(.Deed(deed), id) => s.deeds.sent(deed, id)
+        .Sent(.Play, id) => if s.trial is .Starting { voice, .. } {
+            s.trial = .Starting { voice: voice.clone(), ask: .Sent(id) }
+        }
+        .Stopped => s.trial = .Silent
+        .Event(.Loaded(id, answer)) => s.settings.take(id, move answer)
+        .Event(.Done(id, answer)) => {
+            let done: Result<(), api.Failure> = match answer { .Ok(_) => .Ok(()), .Err(why) => .Err(why.clone()) }
+            let is_known = s.deeds.take(id, done) is .Some(_)
+            if is_known && answer is .Ok(now) { s.settings = .Known(now.clone(), .Rest) }
+        }
+        .Event(.Playing(id, answer)) => if s.trial is .Starting { voice, ask } && ask.awaits(id) {
+            s.trial = match answer {
+                .Ok(_) => .Playing, .Err(why) => .Starting { voice: voice.clone(), ask: .Failed(why.clone()) }
+            }
+        }
+        .Event(.Ended) => if s.trial is .Playing { s.trial = .Silent }
+        .Event(.Changed) => s.settings.want()
+    }
+}
+
+priv fn id(n: u64) -> core.RequestId { core.RequestId.new(n) }
+test "another voice counts at once, and what is heard of the old one stops" {
+    let s = VoiceState.new()
+    s.settings = .Known(Settings { has_key: true, voice: "a", voices: [] }, .Rest)
+    s.run(.Play)
+    s.on(.Sent(.Play, id(1)))
+    s.on(.Event(.Playing(id(1), .Ok(()))))
+    assert s.trial is .Playing
+    s.run(.Begin(.Choose("b")))
+    assert s.chosen() == "b" && s.trial is .Stopping
+    s.on(.Stopped)
+    // The sentence of the old voice ends late.
+    s.on(.Event(.Ended))
+    s.on(.Sent(.Deed(.Choose("b")), id(2)))
+    s.on(.Event(.Done(id(2), .Ok(Settings { has_key: true, voice: "b", voices: [] }))))
+    assert s.chosen() == "b" && s.choosing() == .Rest && s.trial is .Silent
+}
+test "a voice that can't be heard says why, until it is tried again" {
+    let s = VoiceState.new()
+    s.run(.Play)
+    s.on(.Sent(.Play, id(1)))
+    s.on(.Event(.Playing(id(1), .Err(.Refused { status: 401, message: "The key is wrong" }))))
+    assert s.trial is .Starting { ask: .Failed(_), .. }
+    s.run(.Play)
+    assert s.trial is .Starting { ask: .Wanted, .. }
+}

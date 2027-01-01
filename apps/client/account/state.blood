@@ -1,0 +1,236 @@
+/// The account as far as it is known, and a sign-in from the first choice to the end.
+namespace client.account
+
+pub struct Account {
+    pub session: client.remote.Load<Session> = .First(.Rest)
+    pub agents: client.remote.Load<ConnectedAgents> = .First(.Rest)
+    pub entry: Entry = .Choosing
+    priv deeds: client.remote.Deeds<Deed> = client.remote.no_deeds()
+}
+/// How far the person is with signing in.
+pub enum Entry {
+    Choosing
+    /// The browser has it. `page` opens it again.
+    Browser { provider: Provider, page: str, ask: client.remote.Ask }
+    Email { form: Form, email: str, ask: client.remote.Ask, last: Option<Step> }
+}
+@derive(Copy, Eq, Show) pub enum Form {
+    Password, Create
+    /// A code came by email, for the new account.
+    Verify
+    /// The address, to get a code for another password.
+    Forgot
+    Reset
+}
+@derive(Eq) pub enum Act {
+    SignIn(Provider)
+    Show(Form), WriteEmail(str)
+    /// With what the form asks for last: a password, or the code.
+    Send(str)
+    /// The code for another password, which is asked for next.
+    WriteCode(str)
+    SendAgain, Again, Back
+    Begin(Deed)
+    Look, LookForAgents
+}
+pub enum Update { Sent(Question, core.RequestId), Event(Event) }
+pub enum Question { Session, Agents, Step(Step), Deed(Deed) }
+
+pub fn Account.new() -> Account { Account {} }
+pub fn Account.person(a: Account) -> Option<view Person> {
+    match a.session.value() { .Some(.SignedIn(who)) => .Some(who), .Some(_) | .None => .None }
+}
+pub fn Account.progress(a: Account, deed: Deed) -> client.remote.Ask { a.deeds.progress({ d => d == deed }) }
+
+/// A password has to be this long.
+priv const MIN_PASSWORD: u64 = 8
+
+pub fn Account.run(mut a: Account, move act: Act) {
+    match move act {
+        .SignIn(.Email) => a.entry = .Email { form: .Password, email: a.email(), ask: .Rest, last: .None }
+        .SignIn(provider) => a.entry = .Browser { provider, page: "", ask: .Wanted }
+        .Show(form) => a.entry = .Email { form, email: a.email(), ask: .Rest, last: .None }
+        .WriteEmail(text) => if a.entry is .Email { form, last, .. } {
+            a.entry = .Email { form, email: std.text.trim(text).clone(), ask: .Rest, last: last.clone() }
+        }
+        .WriteCode(code) => if a.entry is .Email { form: .Reset, email, .. } {
+            let step = Step.ResetPassword { email: email.clone(), code: std.text.trim(code).clone(), password: "" }
+            a.entry = .Email { form: .Reset, email: email.clone(), ask: .Rest, last: .Some(step) }
+        }
+        .Send(text) => a.send(text)
+        .SendAgain => if a.entry is .Email { form, email, .. } {
+            let step: Step = if form is .Verify { .SendAgain(email.clone()) } else { .SendResetCode(email.clone()) }
+            a.ask(move step)
+        }
+        .Again => match a.entry {
+            .Email { last: .Some(step), .. } => a.ask(step.clone())
+            .Browser { provider, .. } => a.entry = .Browser { provider, page: "", ask: .Wanted }
+            .Choosing | .Email { .. } => {}
+        }
+        .Back => a.entry = match a.entry {
+            .Email { form: .Create | .Verify | .Forgot, email, .. } =>
+                .Email { form: .Password, email: email.clone(), ask: .Rest, last: .None }
+            .Email { form: .Reset, email, .. } => .Email { form: .Forgot, email: email.clone(), ask: .Rest, last: .None }
+            .Choosing | .Browser { .. } | .Email { .. } => .Choosing
+        }
+        .Begin(deed) => a.deeds.begin(deed)
+        .Look => a.session.want()
+        .LookForAgents => a.agents.want()
+    }
+}
+priv fn Account.email(a: Account) -> str {
+    if a.entry is .Email { email, .. } { return email.clone() }
+    if a.session.value() is .Some(.Expired(who)) { who.email.clone() } else { "" }
+}
+/// What the form asks for last is there, so the cloud is asked.
+priv fn Account.send(mut a: Account, text: str) {
+    let .Email { form, email, last, .. } = a.entry else { return }
+    let email = email.clone()
+    let missing = missing_words(form, email, text)
+    if !missing.is_empty() { return a.set_entry_ask(.Failed(.Refused { status: 400, message: missing })) }
+    let step: Step = match form {
+        .Password => .WithPassword { email, password: text.clone() }
+        .Create => .Create { email, password: text.clone() }
+        .Verify => .Verify { email, code: std.text.trim(text).clone() }, .Forgot => .SendResetCode(email)
+        .Reset => {
+            let .Some(.ResetPassword { code, .. }) = last else { return }
+            .ResetPassword { email, code: code.clone(), password: text.clone() }
+        }
+    }
+    a.ask(move step)
+}
+/// What the cloud would only refuse, said at once.
+priv fn missing_words(form: Form, email: str, text: str) -> str {
+    if !email.contains("@") { return "Type your email address first." }
+    let is_short = form is .Create | .Reset && text.chars().count() < MIN_PASSWORD
+    if is_short { "A password has at least $MIN_PASSWORD characters." } else { "" }
+}
+priv fn Account.ask(mut a: Account, move step: Step) {
+    if a.entry is .Email { form, email, .. } {
+        a.entry = .Email { form, email: email.clone(), ask: .Wanted, last: .Some(step) }
+    }
+}
+
+/// Sends what is wanted, and brings what came in. The window calls it once a turn.
+pub fn Account.take_updates(a: Account) -> Vec<Update> needs { AccountService } {
+    let out: Vec<Update> = []
+    if a.session.is_wanted() { out.push(.Sent(.Session, AccountService.load())) }
+    if a.agents.is_wanted() { out.push(.Sent(.Agents, AccountService.load_agents())) }
+    match a.entry {
+        .Browser { provider, ask: .Wanted, .. } => {
+            let step = Step.WithBrowser(provider)
+            out.push(.Sent(.Step(step.clone()), AccountService.sign_in(step)))
+        }
+        .Email { last: .Some(step), ask: .Wanted, .. } => out.push(.Sent(.Step(step.clone()), AccountService.sign_in(step)))
+        .Choosing | .Browser { .. } | .Email { .. } => {}
+    }
+    for d in a.deeds.wanted() { out.push(.Sent(.Deed(d.clone()), AccountService.act(d))) }
+    for e in move AccountService.take_events() { out.push(.Event(move e)) }
+    out
+}
+/// Gives back a page that should open now.
+pub fn Account.on(mut a: Account, move u: Update) -> Option<str> {
+    match move u {
+        .Sent(.Session, id) => a.session.sent(id)
+        .Sent(.Agents, id) => a.agents.sent(id)
+        .Sent(.Step(_), id) => a.set_entry_ask(.Sent(id))
+        .Sent(.Deed(deed), id) => a.deeds.sent(deed, id)
+        .Event(.Loaded(id, answer)) => {
+            a.session.take(id, move answer)
+            if a.person() is .Some(_) { a.entry = .Choosing }
+        }
+        .Event(.Agents(id, answer)) => a.agents.take(id, move answer)
+        .Event(.Stepped(id, answer)) => return a.take_step(id, answer)
+        .Event(.Done(id, answer)) => match a.deeds.take(id, answer) {
+            .Some(.SignOut | .DeleteAccount) => {
+                a.session = .Known(.SignedOut, .Wanted)
+                a.agents = .First(.Rest)
+            }
+            .Some(.Connect(_)) => a.session.want()
+            .Some(.DisconnectAgent(_)) => a.agents.want()
+            .None => {}
+        }
+        .Event(.Changed) => a.session.want()
+    }
+    .None
+}
+priv fn Account.set_entry_ask(mut a: Account, move ask: client.remote.Ask) {
+    a.entry = match a.entry {
+        .Choosing => .Choosing
+        .Browser { provider, page, .. } => .Browser { provider, page: page.clone(), ask }
+        .Email { form, email, last, .. } => .Email { form, email: email.clone(), last: last.clone(), ask }
+    }
+}
+priv fn Account.take_step(mut a: Account, id: core.RequestId, answer: Result<After, api.Failure>) -> Option<str> {
+    let is_awaited = match a.entry {
+        .Choosing => false, .Browser { ask, .. } | .Email { ask, .. } => ask.awaits(id)
+    }
+    if !is_awaited { return .None }
+    match answer {
+        .Err(why) => a.set_entry_ask(.Failed(why.clone()))
+        .Ok(.SignedIn(who)) => {
+            a.session = .Known(.SignedIn(who.clone()), .Rest)
+            a.entry = .Choosing
+        }
+        .Ok(.Page(url)) => if a.entry is .Browser { provider, .. } {
+            a.entry = .Browser { provider, page: url.clone(), ask: .Rest }
+            return .Some(url.clone())
+        }
+        .Ok(.CodeSent) => if a.entry is .Email { form, email, .. } {
+            let next: Form = match form { .Create | .Verify => .Verify, .Forgot | .Reset | .Password => .Reset }
+            a.entry = .Email { form: next, email: email.clone(), ask: .Rest, last: .None }
+        }
+    }
+    .None
+}
+
+priv fn id(n: u64) -> core.RequestId { core.RequestId.new(n) }
+priv fn answer(mut a: Account, n: u64, what: Result<After, api.Failure>) -> Option<str> {
+    let _ = a.on(.Sent(.Step(.WithBrowser(.GitHub)), id(n)))
+    a.on(.Event(.Stepped(id(n), what.clone())))
+}
+test "the browser opens once, and the person is there when it is done" {
+    let a = Account.new()
+    a.run(.SignIn(.GitHub))
+    assert answer(mut a, 1, .Ok(.Page("https://example.com"))) == .Some("https://example.com")
+    assert a.entry is .Browser { ask: .Rest, .. }
+    let _ = a.on(.Event(.Changed))
+    let _ = a.on(.Sent(.Session, id(2)))
+    let _ = a.on(.Event(.Loaded(id(2), .Ok(.SignedIn(Person { email: "me@example.com" })))))
+    assert a.person() is .Some(_) && a.entry is .Choosing
+}
+test "a forgotten password goes from the address over the code to another password" {
+    let a = Account.new()
+    a.run(.SignIn(.Email))
+    a.run(.WriteEmail(" me@example.com "))
+    a.run(.Show(.Forgot))
+    a.run(.Send(""))
+    assert a.entry is .Email { last: .Some(.SendResetCode(email)), .. } && email == "me@example.com"
+    let _ = answer(mut a, 1, .Ok(.CodeSent))
+    a.run(.WriteCode("123456"))
+    a.run(.Send("a longer one"))
+    assert a.entry is .Email { form: .Reset, ask: .Wanted, last: .Some(.ResetPassword { code, .. }), .. } && code == "123456"
+    let _ = answer(mut a, 2, .Err(.Refused { status: 400, message: "This code is too old" }))
+    assert a.entry is .Email { ask: .Failed(_), .. }
+    a.run(.Back)
+    assert a.entry is .Email { form: .Forgot, email, .. } && email == "me@example.com"
+}
+test "what is missing is said without asking the cloud" {
+    let a = Account.new()
+    a.run(.Show(.Create))
+    a.run(.Send("long enough"))
+    assert a.entry is .Email { ask: .Failed(why), .. } && why.message() == "Type your email address first."
+    a.run(.WriteEmail("me@example.com"))
+    a.run(.Send("short"))
+    assert a.entry is .Email { ask: .Failed(why), .. } && why.message() == "A password has at least 8 characters."
+}
+test "an answer that comes after the person went back is dropped" {
+    let a = Account.new()
+    a.run(.SignIn(.Email))
+    a.run(.WriteEmail("me@example.com"))
+    a.run(.Send("password"))
+    let _ = a.on(.Sent(.Step(.WithBrowser(.GitHub)), id(1)))
+    a.run(.Back)
+    let _ = a.on(.Event(.Stepped(id(1), .Ok(.SignedIn(Person { email: "me@example.com" })))))
+    assert a.person() is .None
+}

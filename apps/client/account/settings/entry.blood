@@ -1,0 +1,78 @@
+/// Signing in, one step at a time in the same place of the page.
+namespace client.account.settings
+
+fn entry(e: client.account.Entry) -> Vec<client.settings.rows.Section<Msg>> {
+    match e {
+        .Choosing => [
+            client.settings.rows.Section.new("Sign In", [
+                way_in(.GitHub, .Browser), way_in(.Apple, .Browser), way_in(.Email, .Person)
+            ]).noted("With an account your machines find each other, and your settings are the same on all of them.")
+        ]
+        .Browser { provider, page, ask } => [browser(provider, page, ask)]
+        .Email { form, email, ask, .. } => [email_form(form, email, ask)]
+    }
+}
+priv fn way_in(provider: client.account.Provider, icon: client.icons.Icon) -> client.settings.rows.Row<Msg> {
+    client.settings.rows.Row.open(
+        "sign-in ${provider.title()}", "Continue with ${provider.title()}", .Quiet, Msg.Act(.SignIn(provider))
+    ).with_icon(icon).found_by("login log in register create account")
+}
+priv fn browser(
+    provider: client.account.Provider, page: str, ask: client.remote.Ask
+) -> client.settings.rows.Section<Msg> {
+    let row: client.settings.rows.Row<Msg> = if ask is .Failed(why) {
+        client.settings.rows.Row.value<Msg>("step", "This didn’t work", "")
+            .in_state(.Failed { reason: why.message(), again: .Some(Msg.Act(.Again)) })
+    } else if page.is_empty() {
+        .new("step", "Starting", .Buttons { status: .Busy("One moment…"), buttons: [] })
+    } else {
+        client.settings.rows.Row.new("step", "Go on in your browser", .Buttons {
+            status: .Busy("Waiting…"), buttons: [.new("Open Again", Msg.OpenPage(page.clone()))]
+        }).about("This page goes on by itself once you are signed in.")
+    }
+    client.settings.rows.Section.new("Sign In with ${provider.title()}", [move row]).with_buttons([back("Cancel")])
+}
+priv fn back(title: str) -> client.settings.rows.Button<Msg> { .new(title, Msg.Act(.Back)) }
+
+priv fn email_form(
+    form: client.account.Form, email: str, ask: client.remote.Ask
+) -> client.settings.rows.Section<Msg> {
+    let address: client.settings.rows.Row<Msg> = .new("email", "Email", .Field {
+        value: email.clone(), prompt: "you@example.com", msg: Msg.Email
+    })
+    // What went wrong stands under what is asked for last.
+    let state = client.settings.waiting.row_state(ask, "", Msg.Act(.Again))
+    let to = if email.is_empty() { "your address" } else { email.clone() }
+    let code = { (msg: Msg, about: str) -> client.settings.rows.Row<Msg> =>
+        client.settings.rows.Row.new("code", "Code", .Field { value: "", prompt: "123456", msg: msg.clone() }).about(about)
+    }
+    match form {
+        .Password => client.settings.rows.Section.new("Sign In with Email", [
+            move address, secret("Password", "", "Sign In").in_state(move state)
+        ]).with_buttons([
+            .new("Create Account…", Msg.Act(.Show(.Create))), .new("Forgot Password…", Msg.Act(.Show(.Forgot))), back("Back")
+        ])
+        .Create => client.settings.rows.Section.new("Create an Account", [
+            move address
+            secret("Password", "At least 8 characters.", "Create Account").in_state(move state)
+        ]).with_buttons([back("Back")])
+        .Verify => client.settings.rows.Section.new("Confirm Your Address", [
+            code(Msg.Send, "It is in the message that we sent to $to.").in_state(move state)
+        ]).with_buttons([.new("Send Another Code", Msg.Act(.SendAgain)), back("Back")])
+        .Forgot => client.settings.rows.Section.new("Choose Another Password", [move address.in_state(move state)])
+            .noted("We send a code to this address.").with_buttons([
+                back("Back"), client.settings.rows.Button {
+                    kind: .Primary, ..client.settings.rows.Button.new("Send Code", Msg.Act(.Send("")))
+                }
+            ])
+        .Reset => client.settings.rows.Section.new("Choose Another Password", [
+            code(Msg.Code, "It is in the message that we sent to $to.")
+            secret("New password", "At least 8 characters.", "Save and Sign In").in_state(move state)
+        ]).with_buttons([.new("Send Another Code", Msg.Act(.SendAgain)), back("Back")])
+    }
+}
+priv fn secret(title: str, about: str, done: str) -> client.settings.rows.Row<Msg> {
+    client.settings.rows.Row.new("password", title, .Secret {
+        status: .Quiet, prompt: "", done: done.clone(), msg: Msg.Send
+    }).about(about)
+}

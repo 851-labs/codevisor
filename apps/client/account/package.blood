@@ -1,0 +1,5 @@
+/// Words: the account of a person in Codevisor Cloud, signing in to it, and the agents that they connected.
+Package {
+    name: "client.account", caps: []
+    deps: [Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.remote" }]
+}

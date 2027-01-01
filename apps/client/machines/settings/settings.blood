@@ -1,0 +1,91 @@
+/// The list of machines says of each what stands in the way, if something does.
+namespace client.machines.settings
+
+@derive(Eq) pub enum Msg {
+    Act(client.machines.Act)
+    /// What the person typed or chose comes with these.
+    Rename(client.workspaces.MachineId), SetIcon(client.workspaces.MachineId), AskMove(client.workspaces.MachineId)
+    AskTrust { id: client.workspaces.MachineId, name: str }, AskDisconnect { id: client.workspaces.MachineId, name: str }
+    Show(Option<client.workspaces.MachineId>), ShowAccount
+    Copy(str)
+}
+@derive(Eq) pub enum Out { Act(client.machines.Act), Show(Option<client.workspaces.MachineId>), ShowAccount }
+pub struct Known {
+    pub machines: view Vec<client.workspaces.Machine>
+    pub settings: view client.machines.Machines
+    /// Whether somebody is signed in to an account, which brings the machines together.
+    pub has_account: bool
+}
+
+pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    match move m {
+        .Act(act) => return .Some(.Act(move act)), .Show(id) => return .Some(.Show(move id))
+        .ShowAccount => return .Some(.ShowAccount), .Copy(text) => cmds.copy_text(move text)
+        .Rename(id) => return .Some(.Act(.Begin(id, .Rename(std.text.trim(given.text()).clone()))))
+        .SetIcon(id) => return .Some(.Act(.Begin(id, .SetIcon(given.text()))))
+        .AskMove(id) => ask(
+            "Move the projects to this disk?", "It can take a while. Chats go on, and pause for a moment at the end."
+            "Move", false, id, .MoveTo(given.text()), mut cmds
+        )
+        .AskTrust { id, name } => ask(
+            "Trust the new key of $name?"
+            "This happens when the system or Codevisor was set up again there. If nobody did that, someone may be reading what you send to it."
+            "Trust New Key", true, id, .TrustKey, mut cmds
+        )
+        .AskDisconnect { id, name } => ask(
+            "Disconnect $name?"
+            "It leaves your account, and your other machines don’t reach it any more. Nothing on it changes. To connect it again, sign in there."
+            "Disconnect", true, id, .Disconnect, mut cmds
+        )
+    }
+    .None
+}
+priv fn ask(
+    title: str, text: str, button: str, is_destructive: bool, id: client.workspaces.MachineId
+    move deed: client.machines.Deed, mut cmds: ui.Cmds<Msg>
+) {
+    let alert = ui.Alert.new<Msg>(title, text)
+    alert.button(button, if is_destructive { .Destructive } else { .Normal }, .Act(.Begin(id.clone(), move deed)))
+    alert.cancel("Cancel")
+    cmds.alert(move alert)
+}
+
+pub fn list(k: Known) -> client.settings.rows.Page<Msg> {
+    let rows = [
+        client.settings.rows.Row.open(m.id.text, m.name, k.status(m), Msg.Show(.Some(m.id.clone())))
+            .with_icon(client.icons.for_machine(m.kind)).about(k.reason(m)).found_by("computer server device")
+        for m in k.machines
+    ]
+    let sections: Vec<client.settings.rows.Section<Msg>> = [client.settings.rows.Section.new("Machines", move rows)]
+    if k.has_account { sections.push(add()) }
+    let notices: Vec<client.settings.rows.Notice<Msg>> = []
+    if !k.has_account {
+        notices.push(client.settings.rows.Notice {
+            id: "no-account", title: "Work on all your machines from here"
+            text: "Sign in on each of them with the same account, and they find each other."
+            button: .Some(.new("Sign In…", Msg.ShowAccount))
+        })
+    }
+    client.settings.rows.Page { notices, ..client.settings.rows.Page.new(move sections) }
+}
+priv fn add() -> client.settings.rows.Section<Msg> {
+    let command = "codevisor auth login"
+    client.settings.rows.Section.new("Add a Machine", [
+        .value("add-computer", "On a computer", "Install Codevisor and sign in")
+        client.settings.rows.Row.new("add-server", "On a server", .Buttons {
+            status: .Words(command), buttons: [.new("Copy", Msg.Copy(command))]
+        }).about("Install Codevisor there, and then run this.").found_by("ssh linux connect new")
+    ]).noted("Use the same account there. The machine then shows up here by itself.")
+}
+fn Known.status(k: Known, m: client.workspaces.Machine) -> client.settings.rows.Status {
+    if k.settings.of(m.id) is .Some(one) && one.trust is .KeyChanged { return .Warning("Its key changed") }
+    match m.reach {
+        .Online => .Done("Connected"), .Connecting => .Busy("Connecting…"), .CatchingUp => .Busy("Catching up…")
+        .Offline { .. } => .Words("Offline")
+    }
+}
+/// Why it is offline, because “Offline” alone doesn't say what to do.
+fn Known.reason(k: Known, m: client.workspaces.Machine) -> str {
+    if m.reach is .Offline { reason } { return reason.clone() }
+    if k.settings.of(m.id) is .Some(one) && one.is_this { "You are here" } else { "" }
+}

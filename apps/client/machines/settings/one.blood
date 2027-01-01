@@ -1,0 +1,124 @@
+/// One machine: what it is called, how it is, and where it keeps its projects.
+namespace client.machines.settings
+
+pub fn one(id: client.workspaces.MachineId, k: Known) -> client.settings.rows.Page<Msg> {
+    let at = k.machines.find_index({ m => m.id == id }) ?? return client.settings.rows.Page {
+        body: .Empty(client.settings.rows.EmptyPage {
+            icon: .Disconnected, title: "This machine isn’t in your account any more"
+            button: .Some(.new("All Machines", Msg.Show(.None)))
+        })
+    }
+    let m: view client.workspaces.Machine = k.machines[at]
+    let details = k.settings.of(id)
+    let is_this = details is .Some(one) && one.is_this
+    let notices: Vec<client.settings.rows.Notice<Msg>> = []
+    if details is .Some(one) && one.trust is .KeyChanged {
+        notices.push(client.settings.rows.Notice {
+            id: "key", kind: .Warning, title: "${m.name} has another key than before"
+            text: "Codevisor sends nothing to it until you trust the new one."
+            button: .Some(.new("Trust New Key…", Msg.AskTrust { id: id.clone(), name: m.name.clone() }))
+        })
+    }
+    let sections: Vec<client.settings.rows.Section<Msg>> = [k.identity(m), k.storage_section(m)]
+    if k.has_account && !is_this {
+        let leave = client.settings.rows.Row.button(
+            "disconnect", "Disconnect ${m.name}"
+            .destructive("Disconnect…", Msg.AskDisconnect { id: id.clone(), name: m.name.clone() })
+        ).about("It leaves your account. Nothing on it changes.").found_by("remove delete sign out")
+            .in_state(k.deed_state(id, { d => d is .Disconnect }))
+        sections.push(client.settings.rows.Section.new("", [move leave]))
+    }
+    client.settings.rows.Page { notices, ..client.settings.rows.Page.new(move sections) }
+}
+priv fn Known.deed_state(
+    k: Known, id: client.workspaces.MachineId, is_it: client.machines.Deed -> bool
+) -> client.settings.rows.RowState<Msg> {
+    let (deed, ask) = k.settings.deed(id, is_it) ?? return .Ready
+    client.settings.waiting.row_state(ask, "This wasn’t saved.", Msg.Act(.Begin(id.clone(), deed)))
+}
+priv fn Known.identity(k: Known, m: client.workspaces.Machine) -> client.settings.rows.Section<Msg> {
+    let details = k.settings.of(m.id)
+    let rows: Vec<client.settings.rows.Row<Msg>> = []
+    let state = client.settings.rows.Row.new("state", "State", .Buttons { status: k.status(m), buttons: [] })
+    rows.push(state.about(if m.reach is .Offline { reason } { reason.clone() } else { "" }))
+    if k.has_account {
+        rows.push(
+            client.settings.rows.Row.field("name", "Name", m.name, Msg.Rename(m.id.clone()))
+                .found_by("rename title").in_state(k.deed_state(m.id, { d => d is .Rename(_) }))
+        )
+        let icon = if details is .Some(one) && !one.icon.is_empty() { one.icon.clone() } else { "desktopcomputer" }
+        if k.settings.deed(m.id, { d => d is .SetIcon(_) }) is .Some((.SetIcon(next), _)) { icon = next }
+        let options = [client.settings.rows.Choice.new(name, title) for (name, title) in ICONS]
+        rows.push(
+            client.settings.rows.Row.choice("icon", "Icon", move options, icon, Msg.SetIcon(m.id.clone()))
+                .in_state(k.deed_state(m.id, { d => d is .SetIcon(_) }))
+        )
+    }
+    if details is .Some(one) {
+        if !one.version.is_empty() { rows.push(.value("version", "Codevisor", one.version)) }
+        if !one.system.is_empty() { rows.push(.value("system", "System", one.system)) }
+    }
+    client.settings.rows.Section.new("", move rows)
+}
+/// As the Swift app stores and calls them.
+priv const ICONS: [(str, str); 15] = [
+    ("desktopcomputer", "iMac"), ("laptopcomputer", "MacBook"), ("macmini", "Mac mini"), ("macstudio", "Mac Studio")
+    ("macpro.gen3", "Mac Pro"), ("pc", "PC"), ("server.rack", "Server")
+    ("externaldrive.connected.to.line.below", "Network Storage"), ("cpu", "Chip"), ("cloud", "Cloud"), ("globe", "Globe")
+    ("terminal", "Terminal"), ("house", "Home"), ("building.2", "Office"), ("flask", "Lab")
+]
+
+priv fn Known.storage_section(k: Known, m: client.workspaces.Machine) -> client.settings.rows.Section<Msg> {
+    let look = Msg.Act(.LookAtStorage(m.id.clone()))
+    let load = k.settings.storage.load_of(m.id)
+    let now = k.settings.storage.of(m.id)
+    let .Some(now) = now else {
+        let row = client.settings.rows.Row.new("disk", "Disk", .Buttons { status: .Busy("Looking…"), buttons: [] })
+        if load is .Some(load) && load.problem() is .Some(problem) {
+            row = client.settings.rows.Row.value<Msg>("disk", "Disk", "").in_state(.Failed {
+                reason: client.settings.waiting.problem_words(problem, m.name), again: .Some(move look)
+            })
+        }
+        return client.settings.rows.Section.new("Projects", [move row])
+    }
+    let name_of = { (id: str) -> str =>
+        if now.disks.find({ d => d.id == id }) is .Some(d) { d.name.clone() } else { "another disk" }
+    }
+    let about = "Where ${m.name} keeps projects and worktrees."
+    let row: client.settings.rows.Row<Msg> = match now.moving {
+        .Copying { to, done_bytes, all_bytes } => {
+            let percent = if all_bytes == 0 { 0 } else { done_bytes * 100 / all_bytes }
+            client.settings.rows.Row.new("disk", "Disk", .Buttons {
+                status: .Busy("Copying to ${name_of(to)}, $percent %"), buttons: []
+            }).about("Chats go on meanwhile.")
+        }
+        .Switching { to } => client.settings.rows.Row.new("disk", "Disk", .Buttons {
+            status: .Busy("Switching to ${name_of(to)}…"), buttons: []
+        }).about("Chats pause for a moment.")
+        .Cleaning { .. } => client.settings.rows.Row.new("disk", "Disk", .Buttons {
+            status: .Busy("Removing the old copy…"), buttons: []
+        })
+        .Rest | .Failed(_) => {
+            let options = [
+                client.settings.rows.Choice.new(d.id, if d.free_bytes is .Some(n) { "${d.name}, ${size_words(n)} free" } else { d.name.clone() })
+                for d in now.disks
+            ]
+            client.settings.rows.Row.choice("disk", "Disk", move options, now.disk, Msg.AskMove(m.id.clone())).about(about)
+        }
+    }
+    let state: client.settings.rows.RowState<Msg> = if now.moving is .Failed(why) {
+        .Failed { reason: "The projects are still where they were. $why", again: .None }
+    } else if !now.is_connected {
+        .Failed { reason: "${name_of(now.disk)} isn’t connected, so these projects can’t be used.", again: .Some(move look) }
+    } else { k.deed_state(m.id, { d => d is .MoveTo(_) }) }
+    client.settings.rows.Section.new("Projects", [row.found_by("storage external drive move worktrees").in_state(move state)])
+}
+/// "412 GB", as the Finder counts.
+priv fn size_words(bytes: u64) -> str {
+    let gb = bytes / 1_000_000_000
+    if gb >= 1000 { "${gb / 1000}.${gb % 1000 / 100} TB" } else { "$gb GB" }
+}
+
+test "sizes read as in the Finder" {
+    assert size_words(412_300_000_000) == "412 GB" && size_words(1_850_000_000_000) == "1.8 TB"
+}

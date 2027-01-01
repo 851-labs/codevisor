@@ -1,0 +1,38 @@
+/// A skill is a text that tells an agent how to do something. All machines have the same ones, so there is one list.
+namespace client.skills
+
+@derive(Eq) pub struct Skill {
+    /// The name of its folder.
+    pub id: str
+    pub name: str
+    /// When an agent should use it.
+    pub about: str = ""
+    /// Why no agent can use it as it is, or empty.
+    pub problem: str = ""
+}
+/// One that a link leads to.
+@derive(Eq) pub struct Candidate { pub id: str, pub name: str, pub about: str = "", pub is_there: bool = false }
+
+pub service SkillService {
+    fn list() -> core.RequestId
+    /// Its whole file.
+    fn read(id: str) -> core.RequestId
+    fn find(link: str) -> core.RequestId
+    fn act(deed: Deed) -> core.RequestId
+    fn take_events() -> Vec<Event>
+}
+pub enum Event {
+    Listed(core.RequestId, Result<Vec<Skill>, api.Failure>)
+    Read(core.RequestId, Result<str, api.Failure>)
+    Found(core.RequestId, Result<Vec<Candidate>, api.Failure>)
+    Done(core.RequestId, Result<(), api.Failure>)
+    /// The list is another one, or the text of one in it.
+    Changed
+}
+@derive(Eq) pub enum Deed {
+    Save { id: str, text: str }
+    Remove(str)
+    Create { name: str, about: str, text: str }
+    /// Those of a link, by their ids.
+    Add { link: str, ids: Vec<str> }
+}

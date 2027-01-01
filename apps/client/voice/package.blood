@@ -1,0 +1,5 @@
+/// Words: how a bot sounds on a call, and the key that pays for it.
+Package {
+    name: "client.voice", caps: []
+    deps: [Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.remote" }]
+}

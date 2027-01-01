@@ -1,0 +1,59 @@
+/// A machine beyond its name and whether it answers, which `client.workspaces.Machine` has.
+namespace client.machines
+
+@derive(Eq) pub struct Details {
+    pub id: client.workspaces.MachineId
+    /// The name of its picture, as the account keeps it.
+    pub icon: str = ""
+    pub version: str = ""
+    pub system: str = ""
+    pub is_this: bool = false
+    pub trust: Trust = .Known
+}
+/// A machine proves with a key that it is the one it was.
+@derive(Copy, Eq, Show) pub enum Trust {
+    Known
+    /// It has another key than before. Nothing is sent to it until the person trusts that one.
+    KeyChanged
+}
+/// Where a machine keeps its projects.
+@derive(Eq) pub struct Storage {
+    /// The disk that has them, by its id.
+    pub disk: str
+    pub is_connected: bool = true
+    pub disks: Vec<Disk> = []
+    pub moving: Moving = .Rest
+}
+@derive(Eq) pub struct Disk { pub id: str, pub name: str, pub free_bytes: Option<u64> = .None }
+@derive(Eq) pub enum Moving {
+    Rest
+    Copying { to: str, done_bytes: u64, all_bytes: u64 }
+    /// Chats pause for a moment.
+    Switching { to: str }
+    /// The old copy goes away.
+    Cleaning { to: str }
+    Failed(str)
+}
+@derive(Eq) pub enum Deed {
+    Rename(str), SetIcon(str), TrustKey
+    /// It leaves the account.
+    Disconnect
+    /// By the id of a disk.
+    MoveTo(str)
+}
+
+pub service MachineSettingsService {
+    /// Of all machines of the account.
+    fn details() -> core.RequestId
+    fn storage(machine: client.workspaces.MachineId) -> core.RequestId
+    fn act(machine: client.workspaces.MachineId, deed: Deed) -> core.RequestId
+    fn take_events() -> Vec<Event>
+}
+pub enum Event {
+    Details(core.RequestId, Result<Vec<Details>, api.Failure>)
+    Storage(core.RequestId, Result<Storage, api.Failure>)
+    Done(core.RequestId, Result<(), api.Failure>)
+    Changed
+    /// How far a move is, or the disks are others.
+    StorageChanged(client.workspaces.MachineId)
+}

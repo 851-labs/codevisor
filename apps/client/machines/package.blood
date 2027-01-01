@@ -1,0 +1,5 @@
+/// Words: what can be set about a machine: its name and icon, the disk of its projects, and whether it is trusted.
+Package {
+    name: "client.machines", caps: []
+    deps: [Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.remote" }, Dep { name: "client.workspaces" }]
+}

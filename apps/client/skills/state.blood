@@ -1,0 +1,196 @@
+/// The skills as far as they are known, with the one that is open and those that are being added.
+namespace client.skills
+
+pub struct Skills {
+    pub list: client.remote.Load<Vec<Skill>> = .First(.Rest)
+    /// The text of the one whose page shows, by its id.
+    priv open: Option<(str, client.remote.Load<str>)> = .None
+    pub search: Search = .Idle
+    pub draft: Draft = Draft {}
+    priv deeds: client.remote.Deeds<Deed> = client.remote.no_deeds()
+}
+/// What a link leads to.
+pub enum Search {
+    Idle
+    Looking { link: str, ask: client.remote.Ask }
+    /// `chosen` has the ids of those that will be added.
+    Found { link: str, all: Vec<Candidate>, chosen: Vec<str> }
+}
+/// One that the person is writing. Once they wanted to create it, `is_checked` says what is missing.
+@derive(Eq) pub struct Draft { pub name: str = "", pub about: str = "", pub text: str = "", pub is_checked: bool = false }
+pub fn Draft.is_ready(d: Draft) -> bool { ![d.name, d.about, d.text].any({ x => std.text.trim(x).is_empty() }) }
+
+/// What the person does.
+@derive(Eq) pub enum Act {
+    Begin(Deed)
+    Find(str)
+    Choose(str, bool), ChooseAll(bool), AddChosen
+    WriteName(str), WriteAbout(str), WriteText(str), Create
+    Look
+}
+pub enum Update { Sent(Question, core.RequestId), Event(Event) }
+pub enum Question { List, Read, Find, Deed(Deed) }
+
+pub fn Skills.new() -> Skills { Skills {} }
+/// The page of this one shows, so its text is needed.
+pub fn Skills.open(mut s: Skills, id: str) {
+    if s.open is .Some(o) && o.0 == id { return }
+    s.open = .Some((id.clone(), .First(.Wanted)))
+}
+pub fn Skills.text_of(s: Skills, id: str) -> Option<view client.remote.Load<str>> {
+    if s.open is .Some(o) && o.0 == id { .Some(o.1) } else { .None }
+}
+pub fn Skills.find_by_id(s: Skills, id: str) -> Option<view Skill> {
+    let all = s.list.value() ?? return .None
+    for one in all { if one.id == id { return .Some(one) } }
+    .None
+}
+/// How far saving or removing this one is.
+pub fn Skills.progress(s: Skills, id: str) -> client.remote.Ask {
+    s.deeds.progress({ d => d is .Save { id: other, .. } | .Remove(other) && other == id })
+}
+/// How far adding is, by writing one or from a link.
+pub fn Skills.creating(s: Skills) -> client.remote.Ask { s.deeds.progress({ d => d is .Create { .. } }) }
+pub fn Skills.adding(s: Skills) -> client.remote.Ask { s.deeds.progress({ d => d is .Add { .. } }) }
+
+pub fn Skills.run(mut s: Skills, move act: Act) {
+    match move act {
+        .Begin(deed) => s.deeds.begin(deed)
+        .Find(link) => s.search = if std.text.trim(link).is_empty() { .Idle } else { .Looking { link, ask: .Wanted } }
+        .Choose(id, is_on) => if s.search is .Found { link, all, chosen } {
+            let next = [one.clone() for one in chosen if *one != id]
+            if is_on { next.push(id) }
+            s.search = .Found { link: link.clone(), all: all.clone(), chosen: next }
+        }
+        .ChooseAll(is_on) => if s.search is .Found { link, all, .. } {
+            let chosen: Vec<str> = if is_on { [one.id.clone() for one in all if !one.is_there] } else { [] }
+            s.search = .Found { link: link.clone(), all: all.clone(), chosen }
+        }
+        .AddChosen => if s.search is .Found { link, chosen, .. } && !chosen.is_empty() {
+            s.deeds.begin(.Add { link: link.clone(), ids: chosen.clone() })
+        }
+        .WriteName(text) => s.draft.name = text
+        .WriteAbout(text) => s.draft.about = text
+        .WriteText(text) => s.draft.text = text
+        .Create => if !s.draft.is_ready() { s.draft.is_checked = true } else {
+            let Draft { name, about, text, .. } = s.draft.clone()
+            s.deeds.begin(.Create { name: std.text.trim(name).clone(), about: std.text.trim(about).clone(), text })
+        }
+        .Look => s.list.want()
+    }
+}
+/// Sends what is wanted, and brings what came in. The window calls it once a turn.
+pub fn Skills.take_updates(s: Skills) -> Vec<Update> needs { SkillService } {
+    let out: Vec<Update> = []
+    if s.list.is_wanted() { out.push(.Sent(.List, SkillService.list())) }
+    if s.open is .Some(o) && o.1.is_wanted() { out.push(.Sent(.Read, SkillService.read(o.0))) }
+    if s.search is .Looking { link, ask: .Wanted } { out.push(.Sent(.Find, SkillService.find(link))) }
+    for deed in s.deeds.wanted() { out.push(.Sent(.Deed(deed.clone()), SkillService.act(deed))) }
+    for e in move SkillService.take_events() { out.push(.Event(move e)) }
+    out
+}
+/// Says whether skills were added just now, which ends the page for it.
+pub fn Skills.on(mut s: Skills, move u: Update) -> bool {
+    match move u {
+        .Sent(.List, id) => s.list.sent(id)
+        .Sent(.Read, id) => if s.open is .Some((of, _)) {
+            let load = s.take_open()
+            load.sent(id)
+            s.open = .Some((of.clone(), move load))
+        }
+        .Sent(.Find, id) => if s.search is .Looking { link, .. } {
+            s.search = .Looking { link: link.clone(), ask: .Sent(id) }
+        }
+        .Sent(.Deed(deed), id) => s.deeds.sent(deed, id)
+        .Event(.Listed(id, answer)) => s.list.take(id, move answer)
+        .Event(.Read(id, answer)) => if s.open is .Some((of, _)) {
+            let load = s.take_open()
+            load.take(id, move answer)
+            s.open = .Some((of.clone(), move load))
+        }
+        .Event(.Found(id, answer)) => s.take_found(id, answer)
+        .Event(.Done(id, answer)) => if s.deeds.take(id, answer) is .Some(deed) { return s.finish(deed) }
+        .Event(.Changed) => {
+            s.list.want()
+            if s.open is .Some((of, _)) {
+                let load = s.take_open()
+                load.want()
+                s.open = .Some((of.clone(), move load))
+            }
+        }
+    }
+    false
+}
+priv fn Skills.take_open(mut s: Skills) -> client.remote.Load<str> {
+    let .Some((_, load)) = std.mem.take(mut s.open) else { return .First(.Rest) }
+    move load
+}
+priv fn Skills.take_found(mut s: Skills, id: core.RequestId, answer: Result<Vec<Candidate>, api.Failure>) {
+    let .Looking { link, ask } = s.search else { return }
+    if !ask.awaits(id) { return }
+    s.search = match answer {
+        .Ok(all) => .Found { link: link.clone(), all: all.clone(), chosen: [one.id.clone() for one in all if !one.is_there] }
+        .Err(why) => .Looking { link: link.clone(), ask: .Failed(why.clone()) }
+    }
+}
+priv fn Skills.finish(mut s: Skills, deed: Deed) -> bool {
+    s.list.want()
+    match deed {
+        .Save { id, text } => {
+            if s.open is .Some(o) && o.0 == id { s.open = .Some((id.clone(), .Known(text.clone(), .Rest))) }
+            false
+        }
+        .Remove(id) => {
+            s.list.change { mut all => all.retain { one => one.id != id } }
+            false
+        }
+        .Create { .. } => {
+            s.draft = Draft {}
+            true
+        }
+        .Add { .. } => {
+            s.search = .Idle
+            true
+        }
+    }
+}
+
+priv fn id(n: u64) -> core.RequestId { core.RequestId.new(n) }
+test "those of a link that are not there yet are chosen, and go to the list together" {
+    let s = Skills.new()
+    s.run(.Find("example.com/skills"))
+    let _ = s.on(.Sent(.Find, id(1)))
+    let _ = s.on(.Event(.Found(id(1), .Ok([
+        Candidate { id: "a", name: "A" }, Candidate { id: "b", name: "B", is_there: true }, Candidate { id: "c", name: "C" }
+    ]))))
+    s.run(.Choose("c", false))
+    s.run(.AddChosen)
+    assert s.deeds.wanted() == [Deed.Add { link: "example.com/skills", ids: ["a"] }]
+    let _ = s.on(.Sent(.Deed(.Add { link: "example.com/skills", ids: ["a"] }), id(2)))
+    assert s.on(.Event(.Done(id(2), .Ok(())))) && s.search is .Idle && s.list.is_wanted()
+}
+test "a text that was saved stays as it is, and one that couldn't be saved says so" {
+    let s = Skills.new()
+    s.open("a")
+    let _ = s.on(.Sent(.Read, id(1)))
+    let _ = s.on(.Event(.Read(id(1), .Ok("old"))))
+    let save = Deed.Save { id: "a", text: "new" }
+    s.run(.Begin(save.clone()))
+    let _ = s.on(.Sent(.Deed(save.clone()), id(2)))
+    let _ = s.on(.Event(.Done(id(2), .Err(.Refused { status: 400, message: "It has no name" }))))
+    assert s.progress("a") is .Failed(_) && s.text_of("a") is .Some(load) && load.value() is .Some(text) && text == "old"
+    s.run(.Begin(save.clone()))
+    let _ = s.on(.Sent(.Deed(save), id(3)))
+    let _ = s.on(.Event(.Done(id(3), .Ok(()))))
+    assert s.text_of("a") is .Some(load) && load.value() is .Some(text) && text == "new"
+}
+test "one is created once everything is written" {
+    let s = Skills.new()
+    s.run(.WriteName("Deploy"))
+    s.run(.Create)
+    assert s.deeds.wanted().is_empty() && s.draft.is_checked
+    s.run(.WriteAbout("When to deploy"))
+    s.run(.WriteText("Run the script."))
+    s.run(.Create)
+    assert s.deeds.wanted().len() == 1
+}
