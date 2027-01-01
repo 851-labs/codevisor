@@ -91,6 +91,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         else { events.push(.Upload(move e)) }
     }
     for e in move client.answers.Answers.take_events() {
+        if s.computer_setup.answered(e) { out.push(.ComputerSetup(.Updated)); continue }
         if move s.bots.answered(e) is .Some(m) { out.push(.Bots(move m)) }
         else { events.push(.Answered(move e)) }
     }
@@ -99,12 +100,15 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         if s.draft.accepts(e) { out.push(.Draft(.Compose(.Model(move e)))) }
         else { events.push(.Model(move e)) }
     }
-    for e in move client.chats.Chats.take_events() {
+    for event in move client.chats.Chats.take_events() {
+        let e = move event
+        s.computer_setup.receive(mut e)
         if move s.sidebar.history_event(e) is .Some(m) { out.push(.Sidebar(move m)) }
         for m in move s.bots.chat_events(e) { out.push(.Bots(move m)) }
         events.push(.Chat(move e))
     }
     // A synchronous first echo belongs to the page promoted by Sent on the next turn.
+    s.computer_setup.send()
     let visible = s.side is .Code && s.shown is .NewChat
     let channel = s.chosen.preferences.text(.UpdateChannel)
     if move s.draft.sandbox_news(s.known, visible, channel) is .Some(m) {

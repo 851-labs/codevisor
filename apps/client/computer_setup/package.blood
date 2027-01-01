@@ -1,0 +1,11 @@
+/// Part: the local permission sheet for an agent's Computer Use request.
+Package {
+    name: "client.computer_setup"
+    caps: []
+    deps: [
+        Dep { name: "client.computer" }, Dep { name: "client.device" }
+        Dep { name: "client.chats" }, Dep { name: "client.answers" }, Dep { name: "client.workspaces" }
+        Dep { name: "client.icons" }, Dep { name: "core" }, Dep { name: "api" }
+        Dep { name: "kit", allow_ffi: true }, Dep { name: "ui", allow_ffi: true }
+    ]
+}

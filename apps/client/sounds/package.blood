@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "core" }, Dep { name: "worker", caps: [.Clock] }
         Dep { name: "client.notifications" }, Dep { name: "client.device" }
+        Dep { name: "client.computer.permissions", allow_ffi: true }
     ]
     ffi: Ffi {
         symbols: ["cv_sound_*"]

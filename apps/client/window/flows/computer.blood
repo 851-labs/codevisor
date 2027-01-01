@@ -1,17 +1,31 @@
 namespace client.window
 
-pub fn State.follow_computer(mut s: State) {
-    if !s.launch.covered() && s.controls_workspace() && s.settings is .None {
-        if s.side is .Bots && !s.bots.sheet_open() && s.bots.visible_chat() is .Some((machine, chat)) {
-            s.computer.follow(.Some(client.computer.Target { machine: machine.clone(), chat: chat.clone() }))
-            return
-        }
-        if s.side is .Code && s.visible_chat() is .Some(t) {
-            s.computer.follow(.Some(client.computer.Target { machine: t.machine.clone(), chat: t.chat.clone() }))
-            return
-        }
+fn State.computer_target(s: State) -> Option<client.computer.Target> {
+    if s.launch.covered() || !s.controls_workspace() || s.settings is .Some(_) { return .None }
+    if s.side is .Bots && !s.bots.sheet_open() && s.bots.visible_chat() is .Some((machine, chat)) {
+        return .Some(client.computer.Target { machine: machine.clone(), chat: chat.clone() })
     }
-    s.computer.follow(.None)
+    if s.side is .Code && s.visible_chat() is .Some(t) {
+        return .Some(client.computer.Target { machine: t.machine.clone(), chat: t.chat.clone() })
+    }
+    .None
+}
+
+pub fn State.follow_computer(mut s: State) {
+    let target = s.computer_target()
+    s.computer_setup.follow(target)
+    s.computer.follow(target)
+}
+fn State.setup_computer(mut s: State, move m: client.computer_setup.Msg, mut cmds: ui.Cmds<Msg>) {
+    let target = s.computer_target()
+    cmds.scope({ (move m: client.computer_setup.Msg) -> Msg => .ComputerSetup(move m) }) { mut c =>
+        s.computer_setup.on(move m, target, mut s.chosen.device, mut c)
+    }
+}
+fn State.draw_computer_setup(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.scope("permissions", { (move m: client.computer_setup.Msg) -> Msg => .ComputerSetup(move m) }) { mut v =>
+        s.computer_setup.draw(s.computer_target(), s.chosen.device, p, mut v)
+    }
 }
 
 pub fn State.controls_workspace(s: State) -> bool { s.desktop is .None && s.simulator is .None }

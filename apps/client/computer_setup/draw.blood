@@ -1,0 +1,86 @@
+namespace client.computer_setup
+
+pub fn State.draw(s: State, target: Option<client.computer.Target>, device: client.device.Device,
+    p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Some(t) = target else { return }
+    for x in s.prompts {
+        if x.chat != t.chat { continue }
+        let dialog = match x.stage { .Open(d) | .Refused(d, _) => d, _ => return }
+        let o = kit.Dialog {
+            title: "Allow Computer Use", confirm_title: "Continue", w: 460.0
+            can_confirm: can_continue(t, device), symbol: .Macwindow, position: .Top
+        }
+        let local = t.machine.text == "local"
+        if !local { o.text = "Turn on Accessibility for Codevisor on the Mac running this chat." }
+        else if device.access(.Accessibility) is .NotNeeded {
+            o.text = "Computer Use requires a Mac. Cancel to continue chatting."
+        }
+        let id = x.id.clone()
+        kit.dialog(mut v, id, dialog, o, p, { m => .Act(id.clone(), .Sheet(m)) }) { mut v, w =>
+            if local && !(device.access(.Accessibility) is .NotNeeded) {
+                row(id, .Accessibility, "Accessibility", "Reads on-screen text and controls", .PersonCropCircle,
+                    device, w, p, mut v)
+                divider("screen", p, mut v)
+                row(id, .ScreenRecording, "Screen Recording", "Sees app windows", .Display, device, w, p, mut v)
+                if device.access(.ScreenRecording) is .AfterRestart {
+                    divider("again", p, mut v)
+                    let state = kit.ControlState { is_enabled: device.progress(.Restart) != .Some(.Pending) }
+                    let b = kit.Button { state }
+                    let box = ui.Box { w: .Fill, h: .Fixed(54.0), align: .Center, gap: 12.0 }
+                    v.row("restart", box) { mut v =>
+                        badge(.ArrowClockwise, p, mut v)
+                        v.text("title", "Restart to finish Screen Recording", v.style(ui.Style { color: .Some(p.label) }))
+                        v.space()
+                        kit.button(mut v, "again", "Restart", b, p, .Act(id.clone(), .Restart))
+                    }
+                    problem(device.progress(.Restart), "restart-error", p, mut v)
+                }
+            }
+            if x.stage is .Refused(_, reason) { error_line("error", reason, p, mut v) }
+        }
+        return
+    }
+}
+fn row(id: str, permission: client.device.Permission, title: str, detail: str, symbol: kit.Symbol,
+    device: client.device.Device, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let access = device.access(permission)
+    let progress = device.progress(.Ask(permission))
+    v.col(title, ui.Box { w: .Fixed(w) }) { mut v =>
+        v.row("permission", ui.Box { w: .Fill, h: .Fixed(54.0), align: .Center, gap: 12.0 }) { mut v =>
+            badge(symbol, p, mut v)
+            v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.text("title", title, v.style(ui.Style { font: p.font_with_face(.Body, ui.FACE_MEDIUM), color: .Some(p.label) }))
+                v.text("detail", detail, v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) }))
+            }
+            if access is .Granted | .AfterRestart {
+                v.system_symbol("ok", kit.Symbol.CheckmarkCircleFill.name(), 12.0, 11.0, ui.SYMBOL_MEDIUM,
+                    .Color { color: p.green })
+                v.text("granted", "Granted", v.style(ui.Style { font: p.font(.Callout), color: .Some(p.green) }))
+            } else {
+                let pending = progress == .Some(.Pending) || access is .Unknown
+                let b = kit.Button { accessibility_label: "Allow $title", state: kit.ControlState { is_enabled: !pending } }
+                kit.button(mut v, "allow", if pending { "Waiting…" } else { "Allow…" }, b, p,
+                    .Act(id.clone(), .Ask(permission)))
+            }
+        }
+        if !(access is .Granted | .AfterRestart) { problem(progress, "problem", p, mut v) }
+    }
+}
+fn problem(answer: Option<client.device.Answer>, key: str, p: kit.Palette, mut v: ui.View<Msg>) {
+    if answer is .Some(.Failed(reason)) { error_line(key, reason, p, mut v) }
+}
+fn error_line(key: str, reason: str, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.text(key, reason, v.style(ui.Style { color: .Some(p.red), font: p.font(.Callout) }))
+}
+fn badge(symbol: kit.Symbol, p: kit.Palette, mut v: ui.View<Msg>) {
+    let bg = v.style(ui.Style { bg: .Some(p.secondary.with_alpha(0.12)), radius: p.clamped_radius(8.0) })
+    let box = ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), align: .Center, justify: .Center, style: bg }
+    v.row("icon", box) { mut v =>
+        v.system_symbol("symbol", symbol.name(), 18.0, 15.0, ui.SYMBOL_MEDIUM, .Color { color: p.secondary })
+        v.decorative()
+    }
+}
+fn divider(key: str, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(p.separator) }) })
+    v.decorative()
+}

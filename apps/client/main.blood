@@ -81,7 +81,7 @@ pub fn main() -> u8 {
                     links.live.Live(workers.browser)
                     saving.Image, saving.Live(workers.saves)
                     profile.Database, profile.Local(workers.local), profile.Store(workers.local)
-                    NoMedia, notifications.live.Live, sounds.Audio, sounds.Host(workers.audio)
+                    NoMedia, notifications.live.Live, computer.permissions.Privacy, sounds.Audio, sounds.Host(workers.audio)
                     samples.Sandboxes, NoSampleWorld
                 } {
                     let controls_workspace = a.window.controls_workspace()
@@ -89,7 +89,8 @@ pub fn main() -> u8 {
                         while r.next(mut a, windows, draw_window, on, {
                             (mut a, id, mut sh, mut w, move t) -> (bool, u64) => {
                                 let key = sh.panel_has_key_focus()
-                                if key && a.activation is .Away && std.os.target_os() == MAC_OS {
+                                let refresh = a.window.computer_setup.take_refresh()
+                                if (refresh || key && a.activation is .Away) && std.os.target_os() == MAC_OS {
                                     workers.audio.send_latest(.Refresh, { job => job is .Refresh })
                                 }
                                 a.activation = if key { .Active } else { .Away }

@@ -17,6 +17,7 @@ pub enum Msg {
     Simulator(client.simulator.Msg)
     Setup(client.desktop_setup.pane.Msg), SetupChanged, PollSetup
     Computer(client.live_view.Msg)
+    ComputerSetup(client.computer_setup.Msg)
     Desktop(client.desktop.Msg)
     AddProject(client.add_project.Msg)
     Import(client.add_project.ImportMsg)
@@ -56,6 +57,7 @@ pub struct State {
     priv next_viewer: u64 = 0
     pub simulator: Option<client.simulator.State> = .None
     pub computer: client.live_view.State = client.live_view.State.new()
+    pub computer_setup: client.computer_setup.State = client.computer_setup.State.new()
     pub desktop: Option<Desktop> = .None
     priv adding: client.add_project.State = .Closed
     priv imports: client.add_project.Imports = client.add_project.Imports.new()
