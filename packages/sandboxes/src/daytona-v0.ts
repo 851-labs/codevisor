@@ -58,6 +58,9 @@ export const connectV0 = (credentials: DaytonaCredentials) => {
       if (sandbox.sandboxClass === "windows") return sandbox.pause(startTimeoutSeconds)
       await daytona.stop(sandbox)
     },
+    archive: async (sandboxId: string) => {
+      await (await daytona.get(sandboxId)).archive()
+    },
     remove: async (sandboxId: string) => {
       await (await lookup(sandboxId))?.delete()
     },

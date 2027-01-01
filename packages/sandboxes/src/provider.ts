@@ -4,6 +4,7 @@ import type {
   SandboxFieldMaximums,
   SandboxFieldValues
 } from "./fields.js"
+import type { SandboxMoving } from "./moving.js"
 import type { SandboxPausing } from "./pausing.js"
 
 export const SANDBOX_PROVIDER_IDS = [
@@ -135,6 +136,7 @@ export interface SandboxProvider {
   readonly gui?: (providerMachineId: string) => Promise<GuiEndpoint>
   readonly snapshot?: (providerMachineId: string) => Promise<SnapshotRef>
   readonly pausing?: SandboxPausing
+  readonly moving?: SandboxMoving
 }
 
 export interface SandboxProfileLimits {

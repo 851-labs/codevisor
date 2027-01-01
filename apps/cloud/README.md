@@ -270,11 +270,25 @@ only if it still matches the deadline Codevisor recorded.
 ### Daytona
 
 Linux sandboxes and Macs run on Daytona v2, Windows and self-hosted Daytona on
-v0. A Linux sandbox created on v0 stays there and works as before; its ID tells
-the two apart. A v2 sandbox may only run for a limited time, 24 hours on
-Daytona's Starter plan. Codevisor creates it as persistent, so that it stops at
-the limit and keeps its disk, and renews the limit while it works. The API key
-needs write access to Sandboxes and Images.
+v0. The sandbox's ID tells the two apart. A v2 sandbox may only run for a limited
+time, 24 hours on Daytona's Starter plan. Codevisor creates it as persistent, so
+that it stops at the limit and keeps its disk, and renews the limit while it
+works. The API key needs write access to Sandboxes and Images.
+
+Codevisor moves Linux sandboxes from v0 to v2 while they are paused, or first
+when someone wakes one. A sandbox that never pauses moves after 30 idle minutes.
+`move` in the sandbox's record holds the step:
+
+1. `listing`: start the original, hash every file in Codevisor's home, pause it.
+2. `archiving`: Daytona archives the original and imports a copy into v2.
+3. `comparing`: start the copy and compare its files with the list.
+4. `moved`: the sandbox runs on the copy. The first successful wake deletes the
+   original.
+
+One server at a time holds the move and renews its claim. If it stops, another
+server continues at the recorded step. A copy with any difference is deleted, and
+the sandbox stays on the original. Codevisor tries again after an hour, or after
+four hours when someone was waiting for the sandbox.
 
 ### Windows guests
 

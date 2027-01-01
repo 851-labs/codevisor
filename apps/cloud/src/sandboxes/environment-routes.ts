@@ -22,7 +22,7 @@ import {
 } from "./environment-setup.js"
 import { decodeSyncEntries, machineEnvironment, type MachineEnvironment } from "./environment.js"
 import { SandboxFailure } from "./errors.js"
-import { CLOUD_CREATOR } from "./manager.js"
+import { CLOUD_CREATOR } from "./manager-deps.js"
 import { sandboxRecords } from "./records.js"
 import { sandboxServices } from "./services.js"
 import {

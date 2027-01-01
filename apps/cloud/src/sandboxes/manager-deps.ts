@@ -47,6 +47,7 @@ export interface ConfiguredProvider extends ConnectedProvider {
   readonly options: SandboxFieldValues
 }
 
+export const CLOUD_CREATOR = "codevisor-cloud"
 export const SANDBOX_OWNER_TAG = "codevisor-cloud"
 
 export const connectFor = async (

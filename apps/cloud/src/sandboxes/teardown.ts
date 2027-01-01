@@ -2,6 +2,7 @@ import type { Sandbox } from "@codevisor/api"
 
 import { messageOf, SandboxFailure } from "./errors.js"
 import { connectFor, isoNow, SANDBOX_OWNER_TAG, type ManagerDeps } from "./manager-deps.js"
+import { destroyMachines } from "./move.js"
 import {
   discardSnapshots,
   startForCleanup,
@@ -233,7 +234,7 @@ export const recordBackupFailure = async (
 
 const destroySaved = async (
   deps: ManagerDeps,
-  running: Sandbox,
+  running: StoredSandbox,
   destroyingForArchive: boolean
 ): Promise<void> => {
   const providerMachineId = running.providerMachineId
@@ -245,7 +246,7 @@ const destroySaved = async (
   ) {
     throw new Error("It is no longer archived")
   }
-  await provider.destroy(providerMachineId)
+  await destroyMachines(deps, provider, running)
 }
 
 const finishDestroy = async (
@@ -271,6 +272,7 @@ const finishDestroy = async (
     destroyingSince: _since,
     destroyingForArchive: _reason,
     checkpointAt: _saved,
+    move: _move,
     backupError: _backup,
     replacingDevice,
     restoreFrom: _origin,
@@ -358,7 +360,7 @@ const forgetArchived = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void
 export const releaseUnplaced = async (deps: ManagerDeps, sandbox: StoredSandbox): Promise<void> => {
   if (sandbox.providerMachineId !== undefined) {
     const { provider } = await connectFor(deps, sandbox)
-    await provider.destroy(sandbox.providerMachineId)
+    await destroyMachines(deps, provider, sandbox)
   } else if (sandbox.provisionId !== undefined) {
     const { provider } = await connectFor(deps, sandbox)
     for (const machine of await provider.list(SANDBOX_OWNER_TAG)) {

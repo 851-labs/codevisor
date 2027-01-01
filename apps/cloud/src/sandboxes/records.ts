@@ -4,6 +4,30 @@ import { Option, Schema } from "effect"
 import { SandboxFailure } from "./errors.js"
 import type { SandboxStore } from "./store.js"
 
+const moveProgress = {
+  owner: Schema.optionalKey(Schema.String),
+  retryAt: Schema.optionalKey(Schema.Number)
+}
+
+const SandboxMove = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("listing"), ...moveProgress }),
+  Schema.Struct({
+    state: Schema.Literal("archiving"),
+    files: Schema.String,
+    anew: Schema.optionalKey(Schema.Literal(true)),
+    ...moveProgress
+  }),
+  Schema.Struct({
+    state: Schema.Literal("comparing"),
+    files: Schema.String,
+    copy: Schema.String,
+    anew: Schema.optionalKey(Schema.Literal(true)),
+    ...moveProgress
+  }),
+  Schema.Struct({ state: Schema.Literal("moved"), original: Schema.String })
+])
+export type SandboxMove = typeof SandboxMove.Type
+
 const StoredSandbox = Schema.Struct({
   ...Sandbox.fields,
   runner: Schema.optional(
@@ -25,6 +49,7 @@ const StoredSandbox = Schema.Struct({
       at: Schema.String
     })
   ),
+  move: Schema.optional(SandboxMove),
   checkpointAt: Schema.optional(Schema.Number),
   sharedAccountsVersion: Schema.optional(Schema.String),
   replacingDevice: Schema.optional(Schema.String),
@@ -40,6 +65,7 @@ export const parseStoredSandbox = Schema.decodeUnknownSync(Schema.fromJsonString
 const decodeSandbox = Schema.decodeUnknownOption(StoredSandbox)
 
 export interface SandboxRecords {
+  readonly claimMove: (id: string, owner: string) => Promise<StoredSandbox | undefined>
   readonly claimSetup: (
     id: string,
     owner: string,
@@ -56,6 +82,8 @@ export const sandboxRecords = (store: SandboxStore, userId: string): SandboxReco
   const get = async (id: string) =>
     Option.getOrUndefined(decodeSandbox(await store.record(userId, id)))
   return {
+    claimMove: async (id, owner) =>
+      Option.getOrUndefined(decodeSandbox(await store.moves.claim({ userId, id, owner }))),
     claimSetup: async (id, owner, successor) =>
       Option.getOrUndefined(
         decodeSandbox(await store.setups.claim({ userId, id, owner }, successor))

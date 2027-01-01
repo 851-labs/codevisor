@@ -18,7 +18,7 @@ import { Schema } from "effect"
 
 import type { AuthenticatedMachine } from "../machine-auth.js"
 import { SandboxFailure } from "../sandboxes/errors.js"
-import { CLOUD_CREATOR } from "../sandboxes/manager.js"
+import { CLOUD_CREATOR } from "../sandboxes/manager-deps.js"
 import { parseStoredSandbox } from "../sandboxes/records.js"
 import { pinnedRunnerHarness, type RunnerHarness } from "../sandboxes/runner-setup.js"
 import { attentionSummary } from "./chat-attention.js"

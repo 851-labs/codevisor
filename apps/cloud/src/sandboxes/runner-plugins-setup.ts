@@ -11,7 +11,7 @@ import type { CloudEnv } from "../env.js"
 import { personWriting, writeEnvironment } from "./environment-routes.js"
 import type { MachineEnvironment } from "./environment.js"
 import { SandboxFailure } from "./errors.js"
-import { CLOUD_CREATOR } from "./manager.js"
+import { CLOUD_CREATOR } from "./manager-deps.js"
 import { requireAccountGrant } from "./runner-plugins-auth.js"
 import {
   bundledAccountPlugin,
