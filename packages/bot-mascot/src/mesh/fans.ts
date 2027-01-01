@@ -5,6 +5,7 @@ import { gap, ringOf, WIDE } from "./rings.js"
 import type { Ring } from "./rings.js"
 import { both, FINE } from "./shapes.js"
 import type { Region } from "./shapes.js"
+import { cos, sin } from "./steady.js"
 
 export type Cut = (p: Point) => number
 export interface Fan {
@@ -21,7 +22,7 @@ export const fansOf = (region: Region, cuts: ReadonlyArray<Cut>): Fan[] =>
       return halved([outer, ...holes], "X", middle, cuts)
     }
     const ring = cleaned(ringOf(outer))
-    if (ring.length < 3) return []
+    if (area(ring) < TINY) return []
     const middle = middleOf(ring)
     if (middle) return [{ ring, middle, cuts }]
     const best = linesThrough(outer, ring)
@@ -42,6 +43,8 @@ const piecesOf = (region: Region): Piece[] => {
   clipper.Execute(ClipperLib.ClipType.ctUnion, tree, rule, rule)
   return ClipperLib.JS.PolyTreeToExPolygons(tree)
 }
+
+const TINY = 0.5
 
 type Axis = "X" | "Y"
 interface Line {
@@ -92,7 +95,7 @@ const costOf = (region: Region, line: Line): number => {
   return halves
     .flatMap(piecesOf)
     .map(({ outer }) => cleaned(ringOf(outer)))
-    .reduce((sum, ring) => sum + (ring.length < 3 || middleOf(ring) ? 1 : 4 + inwardOf(ring)), 0)
+    .reduce((sum, ring) => sum + (area(ring) < TINY || middleOf(ring) ? 1 : 4 + inwardOf(ring)), 0)
 }
 const inwardOf = (ring: Ring): number =>
   ring.filter((p, i) => turn(ring.at(i - 1)!, p, ring[(i + 1) % ring.length]!) < 0).length
@@ -104,7 +107,7 @@ const middleOf = (ring: Ring): Point | undefined => {
     [WIDE, WIDE],
     [-WIDE, WIDE]
   ]
-  const seen = ring.reduce<Ring>((left, p, i) => beside(left, p, ring[(i + 1) % ring.length]!), box)
+  const seen = ring.reduce<Ring>((left, _, i) => seenFrom(left, ring, i), box)
   const size = seen.length > 2 ? area(seen) : 0
   if (size < Math.min(0.5, area(ring) / 50)) return undefined
   const sum = seen.reduce<Point>(
@@ -116,6 +119,24 @@ const middleOf = (ring: Ring): Point | undefined => {
     [0, 0]
   )
   return sum
+}
+const WIDEST = (140 / 180) * Math.PI
+const turned = (from: Point, to: Point, angle: number): Point => {
+  const [x, y] = [to[0] - from[0], to[1] - from[1]]
+  return [x * cos(angle) - y * sin(angle), x * sin(angle) + y * cos(angle)]
+}
+const seenFrom = (left: Ring, ring: Ring, i: number): Ring => {
+  const [before, a, b, next] = [-1, 0, 1, 2].map((n) => ring[(i + n + ring.length) % ring.length]!)
+  let seen = beside(left, a!, b!)
+  if (turn(before!, a!, b!) < 0) {
+    const [x, y] = turned(a!, b!, WIDEST)
+    seen = beside(seen, a!, [a![0] - x, a![1] - y])
+  }
+  if (turn(a!, b!, next!) < 0) {
+    const [x, y] = turned(b!, a!, -WIDEST)
+    seen = beside(seen, b!, [b![0] + x, b![1] + y])
+  }
+  return seen
 }
 const beside = (ring: Ring, a: Point, b: Point): Ring =>
   ring.flatMap((p, i) => {
