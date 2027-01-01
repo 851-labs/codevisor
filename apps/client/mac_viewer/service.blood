@@ -3,5 +3,18 @@ namespace client.mac_viewer
 pub service MacViewer {
     fn open(machine: client.workspaces.MachineId, display: str)
     fn send(move request: client.desktops.Request)
+    fn choose(display: str)
+    fn sound(volume: u8)
+    fn take_updates() -> Vec<Update>
     fn take_events() -> Vec<client.desktops.Event>
+}
+
+@derive(Eq) pub struct Display {
+    pub id: str, pub name: str, pub width: u64, pub height: u64
+}
+pub enum Update {
+    Displays { choices: Vec<Display>, current: str }
+    Refused { display: str, reason: str }
+    Volume(u8)
+    AudioUnavailable
 }

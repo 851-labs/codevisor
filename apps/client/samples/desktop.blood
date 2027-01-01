@@ -109,16 +109,46 @@ pub layer Desktops: client.desktops.Desktops {
     fn take_events() -> Vec<client.desktops.Event> { events.with { mut q => std.mem.take(mut q) } }
 }
 
+priv fn displays(display: str) -> client.mac_viewer.Update {
+    .Displays {
+        current: if display.is_empty() { "wide" } else { display.clone() }
+        choices: [
+            client.mac_viewer.Display { id: "wide", name: "Studio Display", width: 2560, height: 1440 }
+            client.mac_viewer.Display { id: "built-in", name: "Built-in Display", width: 1440, height: 900 }
+            client.mac_viewer.Display { id: "sleep", name: "Projector", width: 1920, height: 1080 }
+        ]
+    }
+}
+
 pub layer MacViewer: client.mac_viewer.MacViewer {
     let events: std.sync.Mutex<Vec<client.desktops.Event>> = std.sync.Mutex.new([])
+    let updates: std.sync.Mutex<Vec<client.mac_viewer.Update>> = std.sync.Mutex.new([])
     fn open(machine: client.workspaces.MachineId, display: str) {
+        updates.with { mut q => q.push(displays(display)) }
         events.with { mut q =>
             q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
             q.push(.Picture { frame: test_card(), number: 1 })
         }
     }
+    fn choose(display: str) {
+        updates.with { mut q =>
+            if display == "sleep" {
+                q.push(.Refused { display: display.clone(), reason: "The projector is asleep." })
+            } else { q.push(displays(display)) }
+        }
+    }
+    fn sound(volume: u8) { updates.with { mut q => q.push(.Volume(volume)) } }
+    fn take_updates() -> Vec<client.mac_viewer.Update> { updates.with { mut q => std.mem.take(mut q) } }
     fn send(move request: client.desktops.Request) {
-        if request is .Close { events.with { mut q => q.push(.Connection(.Off)) } }
+        events.with { mut q =>
+            match request {
+                .Close => q.push(.Connection(.Off))
+                .Control => q.push(.Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
+                .Release => q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
+                .Clipboard(text) => q.push(.Clipboard(text.clone()))
+                .Open(_) | .Resize(_, _) | .Pointer(_, _, _) | .Key(_, _) | .SendClipboard => {}
+            }
+        }
     }
     fn take_events() -> Vec<client.desktops.Event> { events.with { mut q => std.mem.take(mut q) } }
 }

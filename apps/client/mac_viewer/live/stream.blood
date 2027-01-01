@@ -8,6 +8,7 @@ struct Media {
     handle: u64, video: Option<Video> = .None, heartbeat: u64, first_frame: u64
     connection: client.desktops.Connection, events: Vec<StreamEvent> = []
     number: u64 = 0
+    displays: Displays = Displays {}
 }
 
 fn Stream.open(machine: client.workspaces.MachineId, display: str) -> Stream needs {
@@ -25,6 +26,7 @@ fn Stream.open(machine: client.workspaces.MachineId, display: str) -> Stream nee
     let now = worker.now_ms()
     let connection = client.desktops.Connection.Connecting { stage: .WaitingForVideo, since_ms: now }
     let media = Media { handle, heartbeat: now + 8000, first_frame: now + 15000, connection: connection.clone() }
+    media.displays = std.mem.replace(mut owner.initial, Displays {})
     media.events.push(.Desktop(.Connection(move connection)))
     .Connected { owner: move owner, media: move media }
 }
@@ -71,11 +73,13 @@ fn Media.next(mut m: Media, owner: Owner) -> Option<StreamEvent> needs {
     if !m.events.is_empty() { return .Some(m.events.remove(0) ?? return .None) }
     let now = worker.now_ms()
     if now >= m.heartbeat {
-        let host = owner.ask("heartbeat", .None) ?? return .Some(.Desktop(.Connection(.Failed(.CantReach))))
+        let wanted = m.displays.next(now)
+        let host = owner.beat(wanted) ?? return .Some(.Desktop(.Connection(.Failed(.CantReach))))
         if host.status != "connecting" && host.status != "viewing" {
             return .Some(.Desktop(.Connection(.Failed(host.failure()))))
         }
-        m.heartbeat = now + 8000
+        if !m.displays.choices.is_empty() { m.displays.read(host) }
+        m.heartbeat = now + if m.displays.change is .Idle { 8000 } else { 1000 }
     }
     if m.number == 0 && now >= m.first_frame { return .Some(.Desktop(.Connection(.Failed(.NoVideo)))) }
     let .Some(packet) = move screen_media.channel.call(m.handle, 4, []) else {
@@ -86,7 +90,10 @@ fn Media.next(mut m: Media, owner: Owner) -> Option<StreamEvent> needs {
         0 => return .Some(.Desktop(.Connection(.Failed(.NetworkBlocked))))
         8 => if packet.len() > 1 && packet.len() <= 4097 { return .Some(.Simulator(packet[1..].to_vec())) }
         9 | 10 => m.frame(packet)
-        11 => return .Some(.Desktop(.Notice("Sound is unavailable on this device.")))
+        11 => {
+            m.displays.updates.push(.AudioUnavailable)
+            return .Some(.Desktop(.Notice("Sound is unavailable on this device.")))
+        }
         _ => {}
     }
     if m.events.is_empty() { return .None }

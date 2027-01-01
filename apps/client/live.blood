@@ -24,8 +24,8 @@ struct Workers {
     priv saves_end: std.sync.Channel<worker.WorkerEnd<saving.Job, media.Saved>>
     control_line: worker.ClientEnd<control.live.Answer, control.live.Pending>
     priv control_end: std.sync.Channel<worker.WorkerEnd<control.live.Answer, control.live.Pending>>
-    mac: worker.ClientEnd<mac_viewer.live.Job, desktops.Event>
-    priv mac_end: std.sync.Channel<worker.WorkerEnd<mac_viewer.live.Job, desktops.Event>>
+    mac: worker.ClientEnd<mac_viewer.live.Job, mac_viewer.live.Output>
+    priv mac_end: std.sync.Channel<worker.WorkerEnd<mac_viewer.live.Job, mac_viewer.live.Output>>
     desktops: worker.ClientEnd<desktops.Request, desktops.Event>
     priv desktop_end: std.sync.Channel<worker.WorkerEnd<desktops.Request, desktops.Event>>
     terminals: worker.ClientEnd<console.Job, workspaces.TerminalEvent>
@@ -85,7 +85,7 @@ fn Workers.open() -> Workers {
     let (review, review_end) = calls.Line.open<checkout.ReviewQuestion, workspaces.ReviewEvent>()
     let (documents, docs_end) = calls.Line.open<checkout.DocumentQuestion, workspaces.DocumentEvent>()
     let (control_line, control_end) = worker.open<control.live.Answer, control.live.Pending>()
-    let (mac, mac_end) = worker.open<mac_viewer.live.Job, desktops.Event>()
+    let (mac, mac_end) = worker.open<mac_viewer.live.Job, mac_viewer.live.Output>()
     let (screens, desktop_end) = worker.open<desktops.Request, desktops.Event>()
     let (terminals, terminal_end) = worker.open<console.Job, workspaces.TerminalEvent>()
     let (chats, chats_end) = chats.live.open()

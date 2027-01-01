@@ -1,0 +1,81 @@
+namespace client.mac_viewer.live
+
+enum Switch { Idle, Requested(str, u64), Waiting(str, u64) }
+struct Displays {
+    change: Switch = .Idle
+    current: str = ""
+    choices: Vec<client.mac_viewer.Display> = []
+    updates: Vec<client.mac_viewer.Update> = []
+}
+
+fn Displays.read(mut d: Displays, host: Host) {
+    if !host.displays.is_empty() {
+        d.choices = []
+        for screen in host.displays {
+            d.choices.push(client.mac_viewer.Display {
+                id: screen.id.clone(), name: screen.name.clone(), width: screen.width, height: screen.height
+            })
+        }
+    }
+    let showing = if host.display is .Some(screen) { screen.id.clone() } else { d.current.clone() }
+    if d.change is .Requested(target, _) | .Waiting(target, _) {
+        if host.reason == .Some("display-unavailable") {
+            d.refuse(host.message ?? "The display is unavailable.")
+            return
+        }
+        if host.reason == .Some("display-switching") || showing != target { return }
+        d.change = .Idle
+    }
+    d.current = showing
+    if d.current.is_empty() && !d.choices.is_empty() { d.current = d.choices[0].id.clone() }
+    d.updates.push(.Displays { choices: d.choices.clone(), current: d.current.clone() })
+}
+
+priv fn Displays.refuse(mut d: Displays, message: str) {
+    if d.change is .Requested(id, _) | .Waiting(id, _) {
+        d.updates.push(.Refused { display: id.clone(), reason: message.clone() })
+        d.change = .Idle
+    }
+}
+
+fn Displays.choose(mut d: Displays, id: str, now: u64) {
+    if !(d.change is .Idle) { return }
+    d.change = .Requested(id.clone(), now + 15000)
+    if id.is_empty() || !d.choices.any({ screen => screen.id == id }) {
+        d.refuse("This display is no longer connected.")
+    }
+}
+
+fn Displays.next(mut d: Displays, now: u64) -> Option<str> {
+    if d.change is .Requested(id, until) {
+        let target = id.clone()
+        d.change = .Waiting(id.clone(), until)
+        return .Some(move target)
+    }
+    if d.change is .Waiting(_, until) && now >= until { d.refuse("The display didn’t change in time.") }
+    .None
+}
+
+fn Stream.choose(mut s: Stream, id: str) needs { std.sys.Clock } {
+    let old = std.mem.replace(mut s, Stream.Failed(.NetworkBlocked))
+    match move old {
+        .Failed(reason) => s = .Failed(move reason)
+        .Connected { owner, media } => {
+            media.displays.choose(id, worker.now_ms())
+            media.heartbeat = 0
+            s = .Connected { owner: move owner, media: move media }
+        }
+    }
+}
+
+fn Stream.take_updates(mut s: Stream) -> Vec<client.mac_viewer.Update> {
+    let old = std.mem.replace(mut s, Stream.Failed(.NetworkBlocked))
+    match move old {
+        .Failed(reason) => { s = .Failed(move reason); [] }
+        .Connected { owner, media } => {
+            let updates = std.mem.take(mut media.displays.updates)
+            s = .Connected { owner: move owner, media: move media }
+            move updates
+        }
+    }
+}
