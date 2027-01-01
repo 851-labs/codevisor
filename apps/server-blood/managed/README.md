@@ -45,3 +45,18 @@ Success clears the streak and updates the remembered branch only when a push was
 | Ready                | Ready          | Ready          | Ready     | Yes                 | Yes                           |
 
 Shutdown stops waiting. Command draining and lost-turn settlement are separate from the connection handshake.
+
+## Managed command admission
+
+| From     | Event                | To and effect                                            |
+| -------- | -------------------- | -------------------------------------------------------- |
+| New gate | Start                | Open with no active commands                             |
+| Open     | Enter                | Open. Count and admit the command                        |
+| Open     | Update starts        | Holding with the active count and empty queue            |
+| Holding  | Enter                | Append to the queue without increasing active count      |
+| Either   | Command acknowledged | Decrement active count down to zero                      |
+| Holding  | Quiet or closing     | Attempt to pause for the update                          |
+| Holding  | Pause succeeds       | Remain held for handoff                                  |
+| Holding  | Pause fails          | Open. Return deferred commands for resubmission in order |
+| Open     | Resume               | Return an empty batch                                    |
+| Holding  | Repeated hold        | Preserve the queue                                       |
