@@ -9,7 +9,7 @@ pub fn State.remember(mut s: State, update: client.workspaces.MachineUpdate) {
     }
 }
 fn State.usage(s: State) -> Option<api.SessionUsage> {
-    let .Chat(chat) = s.focus else { return .None }
+    let chat = match s.focus { .Chat(id) | .Awaiting(id, _) => id, .Other => return .None }
     if (try s.totals.get(std.text.lower(chat.text))) is .Ok(item) { return item.clone() }
     .None
 }

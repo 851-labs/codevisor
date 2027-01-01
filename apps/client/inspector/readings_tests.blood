@@ -134,3 +134,36 @@ test "context percentages round half to even in either direction" {
     assert share_tenths(3100, 200000) == 16
     assert share_tenths(0, 0) == 0
 }
+
+test "the first Harness snapshot waits for both replies and remains visible on retry" {
+    let s = State.new()
+    let chat = client.workspaces.ChatId { text: "one" }
+    s.follow(.Some(chat))
+    s.readings.limits = .Loading(core.RequestId.new(1))
+    s.readings.context = .Ready(core.RequestId.new(2), .None)
+    s.publish_harness()
+    assert s.focus is .Awaiting(_, _)
+    s.readings.limits = .Failed("Unavailable")
+    s.publish_harness()
+    assert s.focus is .Chat(id) && id == chat
+    s.readings.refresh()
+    s.follow(.Some(chat))
+    assert s.focus is .Chat(_) && s.readings.context is .Due(.None)
+    let other = client.workspaces.ChatId { text: "two" }
+    s.follow(.Some(other))
+    assert s.focus is .Awaiting(id, _) && id == other && s.readings.context is .Needed
+}
+
+test "a slow reply can only reveal progress for its own chat" {
+    let s = State.new()
+    let a = client.workspaces.ChatId { text: "one" }
+    let b = client.workspaces.ChatId { text: "two" }
+    s.follow(.Some(a))
+    assert s.focus.delay(core.RequestId.new(1))
+    s.follow(.Some(b))
+    assert s.focus.delay(core.RequestId.new(2))
+    s.focus.show_progress(core.RequestId.new(1))
+    assert s.focus is .Awaiting(_, .Delaying(_))
+    s.focus.show_progress(core.RequestId.new(2))
+    assert s.focus is .Awaiting(_, .Slow)
+}

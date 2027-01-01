@@ -22,7 +22,7 @@ pub enum Msg {
     History(history.Msg)
     Desktop(DesktopMsg)
     Gallery(GalleryMsg)
-    UpdateUsage(core.RequestId)
+    SlowHarness(core.RequestId), UpdateUsage(core.RequestId)
     Work(Intent)
     Tabs(kit.ScrollingTabsMsg), Fold(Card)
     Started(Query, core.RequestId), Answer(client.inspections.Event), Refresh, Resample(core.RequestId)
@@ -82,8 +82,12 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             else { s.folded.push(card) }
         }
         .Refresh => s.readings.refresh()
+        .SlowHarness(id) => s.focus.show_progress(id)
         .Started(query, id) => match query {
-            .Limits => s.readings.limits.begin(id)
+            .Limits => {
+                s.readings.limits.begin(id)
+                if s.focus.delay(id) { cmds.after(std.time.millis(800), .SlowHarness(id)) }
+            }
             .Context => s.readings.context.begin(id)
             .Git => s.readings.git.begin(id)
             .Size => s.readings.size.begin(id)
@@ -102,6 +106,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             let remote = event.answer is .Remote(.Ok(_))
             let output = event.answer is .Output(.Ok(_))
             s.readings.receive(move event)
+            s.publish_harness()
             if remote && s.readings.activity.remote is .Ready(active, _) && active == id {
                 cmds.after(std.time.millis(5000), .Work(.PollRemote(id)))
             }
