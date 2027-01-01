@@ -56,6 +56,7 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         kit.command_palette(
             mut v, "palette", s.commands.palette, s.commands.items, look, ui.Size { w, h }, p
         ) { move m => .Palette(move m) }
+        kit.native_layer(mut v, s.natives, p) { move m => .Native(move m) }
         kit.tooltip_layer(mut v, s.tooltips, p) { move m => .Tooltip(move m) }
     }
 }

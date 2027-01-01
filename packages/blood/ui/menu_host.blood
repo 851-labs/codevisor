@@ -104,7 +104,7 @@ struct HostAsk {
 }
 
 @derive(Copy, Eq)
-enum AskKind { Popup(ui.MenuStyle), Fill, Bar, Alert, Files { ask: u64, looks: bool }, Pick(u32), Release(u64), Save(u64), Copy, Say, DragOut { at: ui.Id, radius: f32 } }
+enum AskKind { Popup(ui.MenuStyle), Fill, Bar, Alert, Files { ask: u64, looks: bool }, Pick(u32), Release(u64), Save(u64), Copy, Say, Answer(u32), DragOut { at: ui.Id, radius: f32 } }
 
 priv fn Cmds.ask_menu<Msg>(mut c: ui.Cmds<Msg>, kind: ui.AskKind, move menu: ui.Menu<Msg>) {
     if !(kind is .Bar) && menu.is_empty() { return }
@@ -377,6 +377,9 @@ enum Errand {
     Popup { token: u32, owner: ui.Id, style: ui.MenuStyle, pointer: Option<(f32, f32)>, wire: std.bytes.Bytes }
     Ask { kind: u64, token: u32, wire: std.bytes.Bytes }
     Pick { id: u32 }
+    /// To what the window draws itself.
+    Answer { id: u32 }
+    FullScreen
     Release { parcel: u64 }
     Save { parcel: u64, path: std.bytes.Bytes }
     Copy { wire: std.bytes.Bytes }
@@ -552,6 +555,7 @@ fn take_asks<Msg>(mut w: ui.Scene<Msg>, mut sink: ui.Cmds<Msg>) {
                 w.menus.errands.push(.Ask { kind: ask, token, wire: move wire })
             }
             .Pick(id) => w.menus.errands.push(.Pick { id })
+            .Answer(id) => w.menus.errands.push(.Answer { id })
             .Release(parcel) => w.menus.errands.push(.Release { parcel })
             .Save(parcel) => w.menus.errands.push(.Save { parcel, path: move wire })
             .Copy => w.menus.errands.push(.Copy { wire: move wire })
@@ -562,7 +566,7 @@ fn take_asks<Msg>(mut w: ui.Scene<Msg>, mut sink: ui.Cmds<Msg>) {
     w.menus.trigger = .None
 }
 
-priv fn close_popup<Msg>(mut w: ui.Scene<Msg>) {
+fn close_popup<Msg>(mut w: ui.Scene<Msg>) {
     w.menus.popup = .None
     w.menus.owner = ui.Id.none()
     w.invalidate()
@@ -649,10 +653,16 @@ fn run_errands<Msg>(host: u64, mut w: ui.Scene<Msg>) needs { ui.WindowHost } {
         let _ = ui.WindowHost.ask(host, ASK_SHEET, 0, [if sheet { 1 } else { 0 }])
     }
     if w.menus.errands.is_empty() { return }
+    for ev in w.serve_drawn(ui.WindowHost.capabilities()) {
+        let _ = ui.WindowHost.post_event(host, ev.kind.to_u64(), ev.mods.to_u64(), ev.a.to_i64(), ev.b.to_i64())
+    }
     let errands = move w.menus.errands
     w.menus.errands = []
     for errand in move errands {
         match move errand {
+            // Nothing is left of it that could be answered.
+            .Answer { .. } => {}
+            .FullScreen => { let _ = ui.WindowHost.toggle_fullscreen(host) }
             .Popup { token, wire, .. } if w.menus.keeps => {
                 let items = read_menu(wire.view_of()) ?? []
                 w.menus.kept.push(Kept { kind: .Menu, token, wire: move wire, items })

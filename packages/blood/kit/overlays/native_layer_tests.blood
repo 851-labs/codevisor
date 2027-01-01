@@ -1,0 +1,153 @@
+/// The menus and alerts that the window draws where the system has none, asked for as on the Mac.
+namespace kit.native_layer_tests
+
+priv enum Msg { Native(kit.NativeMsg), Did(str), Text(str), Row, Choice, More, Fill(str), Delete, Nothing }
+priv struct Page { natives: kit.NativeState = kit.NativeState.new(), did: Vec<str> = [], text: str = "one two" }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        v.stack("root", ui.Box { h: .Fill }) { mut v =>
+            v.col("page", ui.Box { h: .Fill, gap: 20.0, pad: ui.Insets.all(60.0) }) { mut v =>
+                v.row("row", ui.Box { w: .Fixed(200.0), h: .Fixed(40.0) }) { mut v => v.label("Row") }
+                v.on_menu(.Row)
+                kit.pop_up_button(mut v, "choice", "Choice", "Blue", kit.PopUpButton { w: 120.0 }, p, .Choice)
+                kit.button(mut v, "more", "More", kit.Button {}, p, .More)
+                kit.button(mut v, "delete", "Delete", kit.Button {}, p, .Delete)
+                kit.text_field(
+                    mut v, "field", "Field", s.text, kit.TextField { w: 200.0 }, p,
+                    { (move t: str) -> Msg => .Text(move t) }
+                )
+            }
+            kit.native_layer(mut v, s.natives, p) { move m => .Native(move m) }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Native(m) => s.natives.on(m.clone(), mut cmds) { move m => .Native(move m) }
+            .Did(what) => s.did.push(what.clone())
+            .Text(t) => s.text = t.clone()
+            .Nothing => {}
+            .Row | .Choice | .More => {
+                let menu = ui.Menu.new<Msg>()
+                menu.item("Red", .Did("red"))
+                menu.item("Blue", .Did("blue"))
+                menu.checked(true)
+                menu.later("deep", "Deep", ui.MenuIcon {}, .Fill("deep")) { mut m => m.item("Loading…", .Nothing) }
+                match msg {
+                    .Row => cmds.context_menu(move menu), .Choice => cmds.pop_up(move menu), _ => cmds.pull_down(move menu)
+                }
+            }
+            .Fill(key) => {
+                let menu = ui.Menu.new<Msg>()
+                menu.item("Found", .Did("found"))
+                cmds.fill_menu(key, move menu)
+            }
+            .Delete => {
+                let alert = ui.Alert.new<Msg>("Delete it?", "It is gone for good.")
+                alert.button("Delete", .Destructive, .Did("deleted"))
+                alert.cancel("Cancel")
+                alert.button("Keep a Copy", .Normal, .Did("copied"))
+                alert.button("Ask Later", .Normal, .Did("later"))
+                cmds.alert(move alert)
+            }
+        }
+    }
+}
+
+priv fn page() -> kit.testing.TestWindow<Page, Msg> { kit.testing.TestWindow.open(600.0, 500.0, Page {}) }
+/// What the host does for a window on a system without menus, until nothing is left to do.
+priv fn serve(mut d: kit.testing.TestWindow<Page, Msg>) {
+    for _ in 0..6u64 {
+        for e in d.scene.serve_drawn(ui.CAP_DRAWN_MENUS | ui.CAP_DRAWN_ALERTS) { d.send_host_event(e) }
+        d.draw_frames(2)
+    }
+}
+priv fn right_click(mut d: kit.testing.TestWindow<Page, Msg>, name: str) {
+    let r = d.rect_of(name)
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    d.right_click_at(x, y)
+    serve(mut d)
+    // A moment later the button comes up, over the menu that is there by now.
+    d.send_host_event(ui.engine.HostEvent {
+        kind: ui.engine.EV_UP, mods: 1 << ui.engine.BUTTON_SHIFT, t_ns: d.scene.now_ns
+        a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32()
+    })
+    serve(mut d)
+}
+
+test "a context menu opens at the pointer, and a click or the keyboard chooses from it" {
+    let d = page()
+    let row = d.rect_of("Row")
+    right_click(mut d, "Row")
+    let red = d.rect_of("Red")
+    assert d.page.natives.is_open() && red.x == row.x + row.w / 2.0 && red.y > row.y + row.h / 2.0
+    d.click("Red")
+    serve(mut d)
+    assert d.page.did == ["red"] && !d.page.natives.is_open() && !d.shows("Red")
+    right_click(mut d, "Row")
+    d.key(.Down)
+    d.key(.Down)
+    d.key(.Enter)
+    serve(mut d)
+    assert d.page.did == ["red", "blue"]
+    right_click(mut d, "Row")
+    d.key(.Escape)
+    serve(mut d)
+    assert d.page.did.len() == 2 && !d.page.natives.is_open()
+    // The app can open the next one.
+    right_click(mut d, "Row")
+    assert d.page.natives.is_open()
+}
+
+test "a pop-up button's menu lies over it with the chosen item on its title" {
+    let d = page()
+    let button = d.rect_of("Choice")
+    d.click("Choice")
+    serve(mut d)
+    let blue = d.rect_of("Blue")
+    assert (blue.y + blue.h / 2.0 - button.y - button.h / 2.0).abs() < 1.0
+}
+
+test "a submenu fills when it opens" {
+    let d = page()
+    d.press_with_keyboard("More")
+    serve(mut d)
+    d.key(.End)
+    d.key(.Right)
+    serve(mut d)
+    assert d.shows("Found") && !d.shows("Loading…")
+    d.click("Found")
+    serve(mut d)
+    assert d.page.did == ["found"]
+}
+
+test "a field's menu cuts what is selected, and the field has the keyboard again" {
+    let d = page()
+    right_click(mut d, "Field")
+    assert d.shows("Cut") && d.shows("Paste")
+    d.click("Cut")
+    serve(mut d)
+    assert d.focused_name().starts_with("Field")
+    assert d.page.text == "one " || d.page.text == " two"
+}
+
+test "an alert shows all its buttons and answers once" {
+    let d = page()
+    for (name, says) in [("Delete", "deleted"), ("Keep a Copy", "copied"), ("Ask Later", "later")] {
+        d.press_with_keyboard("Delete")
+        serve(mut d)
+        d.advance_ms(600)
+        assert d.shows("Delete it?") && d.shows("It is gone for good.")
+        let n = d.page.did.len()
+        d.press_with_keyboard(name)
+        serve(mut d)
+        assert d.page.did.len() == n + 1 && d.page.did[n] == says && !d.shows("Delete it?")
+    }
+    d.press_with_keyboard("Delete")
+    serve(mut d)
+    d.advance_ms(600)
+    d.key(.Escape)
+    serve(mut d)
+    assert d.page.did.len() == 3 && !d.page.natives.is_open()
+}

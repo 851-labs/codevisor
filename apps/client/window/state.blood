@@ -14,6 +14,7 @@ pub enum Msg {
     /// For the page of a workspace, which may not show any more.
     Page(client.workspaces.WorkspaceId, client.pages.Msg)
     Tooltip(kit.TooltipMsg)
+    Native(kit.NativeMsg)
     /// How wide the window is drawn.
     Resized(f32)
     SetAppearance(ui.Appearance), ToggleHud
@@ -36,6 +37,7 @@ pub struct State {
     priv inspector: client.inspector.State = client.inspector.State.new()
     priv commands: Commands = Commands.new()
     priv tooltips: kit.TooltipState = kit.TooltipState.new()
+    priv natives: kit.NativeState = kit.NativeState.new()
 }
 /// `known` is what was seen last, so that the first frame has it.
 pub fn State.new(move known: client.workspaces.Snapshot) -> State {

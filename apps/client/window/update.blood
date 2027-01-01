@@ -45,6 +45,7 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             s.on_page_out(out, mut cmds)
         }
+        .Native(m) => s.natives.on(move m, mut cmds) { move m => .Native(move m) }
         .Tooltip(m) => s.tooltips.on(move m, mut cmds) { move m => .Tooltip(move m) }
         .Resized(w) => s.panes.resize(w)
         .SetAppearance(look) => s.appearance = look

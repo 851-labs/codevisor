@@ -671,7 +671,7 @@ priv fn prepare_build_view<Msg>(mut w: Scene<Msg>) -> bool {
     let measure_dropped = w.staged_measure_dropped
     w.staged_measure_dropped = false
     if w.staged && !measure_dropped && w.draft.now_ns == w.now_ns && w.draft.vw == w.slab.v.vw && w.draft.vh == w.slab.v.vh
-        && (!w.draft.reads_hover || w.draft.hovered == w.eph.hover) && w.draft.menu_owner == w.menus.owner && w.draft.drop_owner == w.drops.over && w.draft.decl.places == w.places && !w.draft.touch_stale(w.eph)
+        && (!w.draft.reads_hover || w.draft.hovered == w.eph.hover) && w.draft.menu_owner == w.menus.owner && w.menus.drew(w.draft.native) && w.draft.drop_owner == w.drops.over && w.draft.decl.places == w.places && !w.draft.touch_stale(w.eph)
         && !w.draft.measure_stale() && !(w.draft.springs.moving && w.draft.springs.pref != w.motion.pref) {
         swap_draw_target(mut w)
         w.staged = false
@@ -698,6 +698,7 @@ priv fn prepare_build_view<Msg>(mut w: Scene<Msg>) -> bool {
         w.slab.v.window = w.routing.window
         w.slab.v.now_ns = w.now_ns
         w.slab.v.menu_owner = w.menus.owner
+        w.slab.v.native = w.menus.to_draw()
         w.slab.v.drop_owner = w.drops.over
         ui.engine.copy_places(w.places, mut w.slab.v.decl.places)
         w.slab.v.decl.focus_trail = move trail
@@ -765,6 +766,7 @@ fn begin_draft<Msg>(mut w: Scene<Msg>) {
     w.draft.look = w.slab.v.look
     w.draft.decl.ink = w.slab.v.decl.ink
     w.draft.menu_owner = w.menus.owner
+    w.draft.native = w.menus.to_draw()
     w.draft.drop_owner = w.drops.over
     ui.engine.copy_places(w.places, mut w.draft.decl.places)
     ui.fill_trail(w.slab.v.decl, w.eph.focus, mut w.draft.decl.focus_trail)
@@ -908,6 +910,7 @@ priv fn begin_probe_draw<Msg>(mut w: Scene<Msg>, target: ui.Id, include_self: bo
     w.draft.look = w.slab.v.look
     w.draft.decl.ink = w.slab.v.decl.ink
     w.draft.menu_owner = w.menus.owner
+    w.draft.native = w.menus.to_draw()
     w.draft.drop_owner = w.drops.over
     ui.engine.copy_places(w.places, mut w.draft.decl.places)
     ui.fill_trail(w.slab.v.decl, w.eph.focus, mut w.draft.decl.focus_trail)
