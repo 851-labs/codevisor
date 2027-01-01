@@ -28,7 +28,7 @@ fn confirmed(e: client.chats.ChatEvent) -> bool {
         if c is .Item(.Prompt(p)) && p.id == e.chat.text { return true }
         if c is .Whole(chat) && chat.items.any({ i => i is .Prompt(p) && p.id == e.chat.text }) { return true }
         if c is .Waiting(all) && all.any({ item =>
-            item.prompt.id == e.chat.text && item.stage is .Queued | .Refused { .. }
+            item.prompt.id == e.chat.text && item.stage is .Accepted | .AwaitingStep | .Queued | .Refused { .. }
         }) { return true }
     }
     false
