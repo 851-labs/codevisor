@@ -88,7 +88,7 @@
     func body(content: Content) -> some View {
       content
         .preferredColorScheme(ReferenceRun.current?.appearance == "dark" ? .dark : .light)
-        .environment(\.controlActiveState, .key)
+        .environment(\.controlActiveState, ReferenceRun.current?.isInactive == true ? .inactive : .key)
     }
   }
 #endif

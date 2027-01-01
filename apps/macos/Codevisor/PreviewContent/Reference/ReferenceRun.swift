@@ -27,6 +27,8 @@
     let latestAppVersion: String?
     let localMachine: Bool?
     let completedOnboarding: Bool
+    var isInactive: Bool?
+    var keepsDesktopTint: Bool?
 
     static let current: ReferenceRun? = {
       guard let path = ProcessInfo.processInfo.environment["CODEVISOR_REFERENCE"] else { return nil }
