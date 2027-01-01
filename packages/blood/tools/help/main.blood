@@ -22,6 +22,7 @@ The client:
   ./b client --script FILE [--bench]          play a script, and report every frame of it
   ./b drive start [...]                       run it without a window and use it from here: tree, do, shot, film
   ./b pictures [NAME ...] [--approve]         compare its pages with the approved pictures
+  ./b compare [NAME ...]                      put it beside the Swift app, see apps/client/docs/REFERENCE.md
 
 packages/blood/docs/TOOLS.md has the rest, and apps/client/AGENTS.md says how to add a feature.
 """

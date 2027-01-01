@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     LaunchTimeline.shared.mark(.appStarted)
     NSWindow.allowsAutomaticWindowTabbing = false
     CVChromiumView.profilesRoot = CodevisorAppVariant.developmentBrowserProfilesURL?.path
-    guard !AppPreview.rendersFixtures else { return }
+    guard !AppPreview.hasOwnEnvironment else { return }
     if MenuBarMode.isEnabled { menuBarDockIcon.start() }
     let scope = AppInstanceLease.Scope.current()
     do {

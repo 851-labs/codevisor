@@ -1,0 +1,44 @@
+# The Swift app is the reference
+
+People who switch from the Swift app must recognise every screen, with at least the same features and details. So an area is done when it matches its picture of the Swift app, in light and in dark. The comparison goes into the pull request.
+
+```sh
+./b compare --list              # the pictures of the Swift app that there are
+./b compare chat-done --light   # the Swift app at the left, this client at the right
+```
+
+It fetches the pictures, draws this client without a window on the same made-up data, and writes three files to `build/compare`:
+
+| File                              | What it shows                                                  |
+| --------------------------------- | -------------------------------------------------------------- |
+| `chat-done-light.png`             | both beside each other. This one goes into the pull request    |
+| `chat-done-light-over.png`        | one over the other. What isn't in the same place has two edges |
+| `chat-done-light-differences.png` | everything that isn't the same, in red                         |
+
+It also prints how much of the picture differs. Use the number to see whether a change brings you closer, not as a goal: a moved row makes all below it differ.
+
+## Measure, don't guess
+
+The pictures have one pixel for each point, so measure places, heights and colors in them. For what a picture can't say, such as a font's weight or a spring, read the Swift code of the view. Put what more than one area needs into `packages/blood/kit`.
+
+## When your screen isn't there yet
+
+- `apps/client/reference.json` says what to do in this client to get to each picture, in the words of `./b drive do`. Add the steps of yours there.
+- The made-up data is the same on both sides: `apps/client/samples` here, and `scripts/reference/world.mjs` for the Swift app. Change both, so that each pair shows the same chat.
+- If the Swift app has no picture of your screen or state, ask the agent that owns the reference. `scripts/reference/README.md` says how they are made.
+
+## A real window on the Mac
+
+Without a window there are no traffic lights, and nothing of the desktop comes through. Take a picture of the real window at 1280 by 820 points and give it to the command:
+
+```sh
+./b compare chat-done --light --picture window.png
+```
+
+## Differences that we want
+
+Only what is listed here may look different. Add a line with the reason when you decide on one.
+
+| Where            | Difference                                           | Reason           |
+| ---------------- | ---------------------------------------------------- | ---------------- |
+| Without a window | no traffic lights and no round corners of the window | macOS draws them |

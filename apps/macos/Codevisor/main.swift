@@ -11,7 +11,9 @@ CVRegisterChromiumMallocZone()
 #endif
 CVPrepareChromiumApplication()
 #if DEBUG
-  if AppStoreScreenshotData.isEnabled {
+  if ReferenceRun.current != nil {
+    ReferenceApp.main()
+  } else if AppStoreScreenshotData.isEnabled {
     AppStoreScreenshotApp.main()
   } else if MenuBarMode.isEnabled {
     MenuBarCodevisorApp.main()

@@ -140,7 +140,7 @@ struct SidebarView: View {
 
   private var newChatRows: some View {
     VStack(alignment: .leading, spacing: 1) {
-      if CodevisorAppVariant.isDevelopment && !AppPreview.isRunning {
+      if CodevisorAppVariant.isDevelopment && !AppPreview.isRunning && !AppPreview.hasOwnEnvironment {
         SidebarDevelopmentWorktreeRow()
       }
       SidebarNewChatRow(selection: $selection, isHoverEnabled: !isReordering)

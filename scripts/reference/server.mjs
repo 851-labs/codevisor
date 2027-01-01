@@ -1,0 +1,186 @@
+import { appendFile } from "node:fs/promises"
+
+import {
+  capabilities,
+  chatsOn,
+  harnessList,
+  machineStats,
+  navigation,
+  openedSession,
+  serverId,
+  serverInfo,
+  sessionContext,
+  sessionRecord,
+  updateInfo,
+  usageLimits,
+  workspaceGit
+} from "./records.mjs"
+import { detailsOf, transcriptOf } from "./transcripts.mjs"
+import { account, appVersion, latestAppVersion } from "./world.mjs"
+
+const keepaliveMilliseconds = 15_000
+const eventCursor = 1
+const notFound = Symbol("not found")
+
+const same = (left, right) => left.toLowerCase() === right.toLowerCase()
+
+const accountRecords = (harnessId) =>
+  [account.email, account.other].map((email, index) => ({
+    id: email,
+    harnessId,
+    profileKind: index === 0 ? "default" : "managed",
+    label: email,
+    email,
+    authState: "authenticated",
+    isActive: index === 0,
+    canLogin: true,
+    canLogout: index !== 0
+  }))
+
+const chatRoutes = {
+  open: openedSession,
+  transcript: (chat) => transcriptOf(chat, eventCursor),
+  "usage-limits": usageLimits,
+  context: sessionContext,
+  queue: () => [],
+  read: sessionRecord,
+  details: (chat, _machine, itemId) => detailsOf(chat, itemId, eventCursor)
+}
+
+const workspaceRoutes = {
+  git: workspaceGit,
+  size: () => ({ sizeBytes: 48_200_000 }),
+  media: () => ({ items: [], hasMore: false }),
+  links: () => ({ items: [], hasMore: false }),
+  mirrors: () => ({ mirrors: [] }),
+  "exec-tasks": () => ({ tasks: [] })
+}
+
+const plainRoutes = {
+  "/v1/health": () => ({ ok: true, version: appVersion, database: "ready", git: "ready" }),
+  "/v1/info": serverInfo,
+  "/v1/update": updateInfo,
+  "/v1/navigation": navigation,
+  "/v1/sessions": (machine) => chatsOn(machine).map((chat) => sessionRecord(chat, machine)),
+  "/v1/harnesses": harnessList,
+  "/v1/capabilities": capabilities,
+  "/v1/machine/stats": machineStats,
+  "/v1/events/cursor": () => ({ cursor: eventCursor }),
+  "/v1/cloud": (machine) => ({ connected: true, deviceId: machine.deviceId }),
+  "/v1/bots": () => ({ bots: [] }),
+  "/v1/feed": () => ({ threads: [] }),
+  "/v1/mcps": () => [],
+  "/v1/skills": () => ({ skills: [] }),
+  "/v1/composer-skills": () => ({ skills: [] }),
+  "/v1/plugins/events/subscriptions": () => ({ subscriptions: [] })
+}
+
+const chatRecordAnswer = (machine, path) => {
+  const match = path.match(/^\/v1\/sessions\/([^/]+)$/)
+  const chat = chatsOn(machine).find((candidate) => same(candidate.id, match?.[1] ?? ""))
+  return chat ? sessionRecord(chat, machine) : notFound
+}
+
+const chatAnswer = (machine, path) => {
+  const match = path.match(/^\/v1\/sessions\/([^/]+)\/([^/]+)(?:\/([^/]+)\/([^/]+))?$/)
+  if (!match) return notFound
+  const [, chatId, kind, itemId, itemKind] = match
+  const chat = chatsOn(machine).find((candidate) => same(candidate.id, chatId))
+  const answer = chatRoutes[itemKind ?? kind]
+  return chat && answer ? answer(chat, machine, itemId) : notFound
+}
+
+const workspaceAnswer = (machine, path) => {
+  const match = path.match(/^\/v1\/workspaces\/([^/]+)\/([^/]+)$/)
+  if (!match) return notFound
+  const chat = chatsOn(machine).find((candidate) => same(candidate.workspaceId, match[1]))
+  const answer = workspaceRoutes[match[2]]
+  return chat && answer ? answer(chat, machine) : notFound
+}
+
+const accountsAnswer = (path) => {
+  const match = path.match(/^\/v1\/harnesses\/([^/]+)\/(accounts|shared-accounts)$/)
+  if (!match) return notFound
+  const accounts = accountRecords(match[1])
+  return match[2] === "accounts" ? accounts : { accounts }
+}
+
+const bodyOf = async (request) => {
+  if (request.method === "GET") return {}
+  return request.json()
+}
+
+const syncAnswer = async (path, request) => {
+  const match = path.match(/^\/v1\/sync\/([^/]+)$/)
+  if (!match) return notFound
+  const body = await bodyOf(request)
+  return { namespace: match[1], entries: body.entries ?? [] }
+}
+
+const answer = async (machine, path, request) => {
+  const plain = plainRoutes[path]
+  if (plain) return plain(machine)
+  const answers = [
+    chatRecordAnswer(machine, path),
+    chatAnswer(machine, path),
+    workspaceAnswer(machine, path),
+    accountsAnswer(path)
+  ]
+  for (const found of answers) {
+    if (found !== notFound) return found
+  }
+  return syncAnswer(path, request)
+}
+
+const keepalive = ({ data: { since, machine } }) => ({
+  id: since,
+  kind: "keepalive",
+  serverId: serverId(machine),
+  subjectId: "",
+  createdAt: new Date().toISOString(),
+  payload: {}
+})
+
+const sendKeepalive = (socket) => socket.send(JSON.stringify(keepalive(socket)))
+
+const sockets = {
+  open(socket) {
+    if (!socket.data.isEventStream) return
+    sendKeepalive(socket)
+    socket.data.timer = setInterval(() => sendKeepalive(socket), keepaliveMilliseconds)
+  },
+  message() {},
+  close(socket) {
+    clearInterval(socket.data.timer)
+  }
+}
+
+const socketData = (machine, url) => ({
+  machine,
+  since: Number(url.searchParams.get("since") ?? eventCursor),
+  isEventStream: url.pathname.endsWith("/events/socket")
+})
+
+export const serveMachine = (machine, missingLog) =>
+  Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    websocket: sockets,
+    async fetch(request, server) {
+      const url = new URL(request.url)
+      if (request.headers.get("upgrade") === "websocket") {
+        if (server.upgrade(request, { data: socketData(machine, url) })) return undefined
+      }
+
+      const found = await answer(machine, url.pathname, request)
+      if (found !== notFound) return Response.json(found)
+
+      await appendFile(
+        missingLog,
+        `${machine.deviceId} ${request.method} ${url.pathname}${url.search}\n`
+      )
+      return Response.json({ error: "The made-up server has no answer for this." }, { status: 404 })
+    }
+  })
+
+export { latestAppVersion }
