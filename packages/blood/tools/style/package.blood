@@ -5,6 +5,7 @@ Package {
     caps: [.Env, .Fs, .Process, .Stdio]
     deps: [
         Dep { name: "tools.common", caps: [.Env, .Fs, .Process, .Stdio] }, Dep { name: "tools.regex" }
+        Dep { name: "tools.style.hidden", caps: [.Env, .Fs, .Process, .Stdio] }
         Dep { name: "tools.style.shape", caps: [.Env, .Fs, .Process, .Stdio] }
     ]
 }

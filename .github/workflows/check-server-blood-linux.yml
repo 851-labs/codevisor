@@ -70,6 +70,9 @@ jobs:
         env:
           BLOOD_TEST_TIMEOUT: "30000"
         run: node apps/server-conformance/run.mjs app serve.test.ts
+      - name: Refuse states without a name
+        if: ${{ !cancelled() && matrix.runner == 'ubuntu-24.04' }}
+        run: ./b style --server
   merges-in-question:
     if: failure() && github.ref == 'refs/heads/main'
     needs: [check]

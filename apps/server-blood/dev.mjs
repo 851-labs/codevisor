@@ -28,6 +28,7 @@ const PROGRAMS = {
 const [command = "test", ...given] = process.argv.slice(2)
 const environment = await environmentFor(command)
 run(["pkg", "fetch"], "ignore")
+if (command === "check") refuseHiddenStates()
 if (command === "programs") await buildPrograms(given)
 else blood([command, ...given])
 
@@ -85,6 +86,13 @@ function buildProgram(name, isRelease) {
   if (symbols && isRelease) flags.push("--symbols")
   blood(["build", entry, ...flags, ...target, "-o", file])
   if (symbols) windowsFrames(file)
+}
+
+function refuseHiddenStates() {
+  if (process.platform === "win32") return
+  const style = spawnSync("sh", ["b", "style", "--server"], { cwd: repo, stdio: "inherit" })
+  if (style.error) throw style.error
+  if (style.status !== 0) process.exit(style.status ?? 1)
 }
 
 function blood(words) {
