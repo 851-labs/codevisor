@@ -3,6 +3,7 @@ Package {
     name: "client.window"
     caps: []
     deps: [
+        Dep { name: "core" }
         Dep { name: "client.composer", allow_ffi: true }, Dep { name: "client.drafts" }
         Dep { name: "client.local_time" }
         Dep { name: "client.chrome_setup", allow_ffi: true }
@@ -41,5 +42,5 @@ Package {
         Dep { name: "client.settings", allow_ffi: true }, Dep { name: "client.settings.pages", allow_ffi: true }
         Dep { name: "client.settings.places" }, Dep { name: "client.workspaces" }
     ]
-    test_deps: [Dep { name: "client.samples" }, Dep { name: "core" }]
+    test_deps: [Dep { name: "client.samples" }]
 }

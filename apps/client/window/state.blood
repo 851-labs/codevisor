@@ -21,6 +21,7 @@ struct Windows {
 }
 pub enum Msg {
     SaveDrafts(u64)
+    LayoutReadFailed(str), LayoutFailed(str), RetryLayouts
     Recorded(client.projects.Receipt), RetryProjectSave
     Launch(client.launch.Msg)
     Disk(client.welcome.DiskMsg)

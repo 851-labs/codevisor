@@ -45,3 +45,22 @@ test "Swift's UUID dictionary restores the selected split, group identities and 
     let other = State.load(w, .None, .Some(source))
     assert other.selected_id() == "a"
 }
+
+test "a Swift side draft keeps its pane key separately from its split group on the next launch" {
+    let source = std.text.join([
+        r#"{"layouts":["SPACE",{"serverId":"local","selectedTabId":"TAB","#,
+        r#""tabs":[{"id":"TAB","activeLeafId":"GROUP","root":{"group":{"id":"GROUP","#,
+        r#""state":{"panes":[{"id":"DRAFT","kind":"chat"}]}}}}]}]}"#
+    ], "")
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "space" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }
+    }
+    let first = Layouts.read([], .Some(source)).open(w)
+    assert first.tabs[0].leaves[0].descriptor is .NewChat
+    let write = first.take_layout_write(core.RequestId.new(1)) ?? return assert false
+    let after = Layouts.read([(write.key.clone(), write.json.clone())], .None).open(w)
+    let leaf = after.tabs[0].leaves[0]
+    assert leaf.wire_id == "group" && leaf.draft_source is .Swift(id) && id == "draft"
+    assert leaf.content is .Side(_) && after.next_write is .Idle
+}

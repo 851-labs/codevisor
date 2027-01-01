@@ -118,3 +118,34 @@ test "reopening a side chat keeps the unsent draft and takes the next keystroke"
     d.type_text(" for later")
     assert d.says("Keep this idea for later")
 }
+
+test "the first snapshot and first open see the same saved split and stale save errors stay quiet" {
+    let d = open_window(1440.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .SplitRight)
+    rest(mut d)
+    let (a, writes) = d.page.state.pending_layouts()
+    assert writes.len() == 1
+    press(mut d, .SplitDown)
+    rest(mut d)
+    let (b, next) = d.page.state.pending_layouts()
+    assert next.len() == 1 && next[0].json != writes[0].json
+    assert d.page.state.finish_layout(a, .Err(.Write("old"))).is_none()
+    assert d.page.state.finish_layout(b, .Err(.Write("full"))) is .Some(.LayoutFailed(_))
+    d.send_msg(.RetryLayouts)
+    let (id, retry) = d.page.state.pending_layouts()
+    assert retry.len() == 1 && retry[0].json == next[0].json
+    assert d.page.state.finish_layout(id, .Ok(())).is_none()
+    let i = d.page.state.page_index() ?? return assert false
+    let page = d.page.state.pages[i]
+    let w = d.page.state.known.workspace(page.id()) ?? return assert false
+    let after = State.new(client.samples.snapshot())
+    after.restore_layouts([(retry[0].key.clone(), retry[0].json.clone())], .None)
+    let snapshot = after.snapshot(w)
+    assert snapshot.tabs[0].splits.len() == 2 && snapshot.pane_id == page.layout_snapshot().pane_id
+    after.open(w.id, 0)
+    let mounted = after.snapshot(w)
+    assert mounted.pane_id == snapshot.pane_id && mounted.tabs[0].splits.len() == 2
+    let (_, unchanged) = after.pending_layouts()
+    assert unchanged.is_empty()
+}

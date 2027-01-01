@@ -64,12 +64,17 @@ pub fn main() -> u8 {
                 let record = projects.storage.read(folders.project_folder()) ?? projects.Checkpoint {
                     target: projects.live.last(folders.cache), copies: projects.live.copies(folders.cache)
                 }
+                restore_layouts(mut a.window, folders.profile) catch { storage.Problem { reason } => {
+                    a.window.skip_layout_writes()
+                    a.first.push(.LayoutReadFailed(move reason))
+                } }
                 a.window.restore_projects(move record)
                 import_composers(folders.profile)
                 a.window.restore_drafts(profile.drafts(folders.profile))
                 let testing = trial(args)
                 defer { if testing is .Some(_) { errors.live.Native.stop() } }
                 let workers = Workers.open()
+                let layouts = storage.Line.new(1, workers.storage)
                 if a.window.desktop is .Some(.Restoring(_)) {
                     workers.local.send_latest(.Viewer, { _ => false })
                 }
@@ -146,6 +151,13 @@ pub fn main() -> u8 {
                                 if a.recorder is .Recording { errors.live.Native.busy(1) }
                                 let result = a.run_turn(id, mut sh, mut w, t)
                                 a.window.record_drafts()
+                                for ack in move layouts.take_saved() {
+                                    let outcome: Result<(), pages.LayoutFailure> = match ack.outcome {
+                                        .Ok(_) => .Ok(()), .Err(e) => .Err(.Write(e.reason.clone()))
+                                    }
+                                    if a.window.finish_layout(ack.id, outcome) is .Some(m) { a.send(mut w, move m) }
+                                }
+                                record_layouts(mut a.window, layouts)
                                 if testing is .Some(target) {
                                     if a.recorder is .Recording { errors.live.Native.busy(0) }
                                     a.reporting(workers.reports, folders.profile, target)
@@ -155,6 +167,7 @@ pub fn main() -> u8 {
                         }, { (mut a, app, mut w) -> u64 => a.run_without_window(app, mut w) }) {
                             a.window.tools.look(r)
                         }
+                        record_layouts(mut a.window, layouts)
                         a.window.record_drafts(true)
                         a.window.record_projects()
                     }
@@ -348,4 +361,24 @@ priv fn import_archive(
         import_composers(folder)
         assert profile.drafts(folder).is_empty()
     }
+}
+
+priv fn restore_layouts(mut state: window.State, folder: str)
+    needs { sqlite.Native, std.sys.Fs } fails { storage.Problem } {
+    let existing = storage.Database.open_existing(folder)?
+    let .Some(db) = move existing else { return }
+    defer storage.Database.close(move db)
+    let rows = db.values_from(.Values, pages.LAYOUT_PREFIX)?
+    let swift = db.value(.Values, pages.SWIFT_LAYOUT_KEY) ?? .None
+    state.restore_layouts(move rows, move swift)
+}
+
+priv fn record_layouts(mut state: window.State, line: storage.Line) {
+    let (id, writes) = state.pending_layouts()
+    if writes.is_empty() { return }
+    let changes: Vec<storage.Change> = []
+    for item in move writes {
+        changes.push(.Put { table: .Values, key: move item.key, json: move item.json })
+    }
+    line.save(id, move changes)
 }
