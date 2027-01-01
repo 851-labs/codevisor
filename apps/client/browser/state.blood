@@ -1,94 +1,174 @@
 namespace client.browser
 
-enum Location { Display, Editing(str), Invalid(str, str) }
-enum Life {
-    Start, Opening(client.workspaces.Wait), Open(core.RequestId, client.web.Page)
-    Offline(str), Failed(str)
+@derive(Copy) enum Load {
+    Unopened, Sample, Connecting(core.RequestId), Unavailable(i32), Starting(webview.Page)
+    Loading(webview.Page), WaitingForPaint(webview.Page)
+    Painting(webview.Page), Ready(webview.Page), Failed(webview.Page, i32), Closed
 }
-pub struct State {
-    priv address: str
-    priv life: Life = .Start
-    priv location: Location = .Display
-    priv field: ui.Id = ui.Id.none()
-    priv snapshot: kit.web.Snapshot = .Waiting
-    priv pending: Vec<client.web.Command> = []
-}
-pub enum Msg {
-    Snapshot(core.RequestId, kit.web.Snapshot)
-    Started(core.RequestId), Slow(core.RequestId), Event(client.web.Event), Sent
-    Mounted(ui.Id), Edit, Type(str), Submit, Cancel, Command(client.web.Command), Retry
-}
-
-pub fn State.new(address: str) -> State {
-    let start = if address.is_empty() { "https://www.google.com/" } else { client.web.shared(address) ?? "" }
-    if start.is_empty() { return State { address: "", life: .Failed("Invalid address") } }
-    State { address: start }
-}
-pub fn State.accepts(s: State, id: core.RequestId) -> bool {
-    match s.life {
-        .Opening(wait) => wait.id() == id
-        .Open(current, _) => current == id
-        .Start | .Offline(_) | .Failed(_) => false
+fn Load.page(l: Load) -> Option<webview.Page> {
+    match l {
+        .Unopened | .Sample | .Connecting(_) | .Unavailable(_) | .Closed => .None
+        .Starting(p) | .Loading(p) | .WaitingForPaint(p) | .Painting(p) | .Ready(p) | .Failed(p, _) => .Some(p)
     }
 }
-pub fn State.ask(s: State, machine: client.workspaces.MachineId) -> Option<Msg> needs { client.web.Pages } {
-    if s.life is .Start { return .Some(.Started(client.web.Pages.open(machine, s.address))) }
-    if s.life is .Open(id, _) && !s.pending.is_empty() {
-        client.web.Pages.send(id, s.pending[0])
-        return .Some(.Sent)
+enum Field { Current, Editing(str), Invalid(str, str) }
+pub struct State {
+    pub address: str
+    priv display: str
+    pub title: str = "Browser"
+    pub icon: ui.ImageId = ui.ImageId.none()
+    priv load: Load = .Unopened
+    priv history: webview.History = .Neither
+    priv next: Option<webview.Navigation> = .None
+    priv field: Field = .Current
+    priv generation: u64 = 0
+    priv snapshot: kit.web.Snapshot = .Waiting
+}
+pub enum Msg {
+    Edit(str), Submit, Cancel, Focus(ui.Id), Navigate(webview.Navigation), Update(webview.Event)
+}
+
+pub fn State.new(saved: str) -> State {
+    let address = if saved.trim().is_empty() { HOME.clone() } else { client.web.shared(saved) ?? saved.clone() }
+    let display = display_address(address)
+    State { address, display }
+}
+
+pub fn State.enqueue(mut s: State, move action: webview.Navigation) {
+    s.next = .Some(move action)
+}
+
+pub fn State.turn(
+    mut s: State, mut window: webview.Window, visible: bool
+    machine: client.workspaces.MachineId, replies: Vec<client.web.Reply>
+) -> bool needs { webview.Pages, client.web.Routes } {
+    let changed = false
+    if s.load is .Closed { return false }
+    if s.load is .Sample && s.next.is_none() { return false }
+    if s.load is .Connecting(id) {
+        let i = replies.find_index({ r => r.id == id }) ?? return false
+        let proxy = match replies[i].route {
+            .Fixture => ""
+            .Offline => { s.load = .Unavailable(-130); return true }
+            .Failed => { s.load = .Unavailable(-111); return true }
+            .Proxy(config) => std.json.encode(config)
+        }
+        let .Some(page) = window.open(s.address, proxy) else {
+            if replies[i].route is .Fixture {
+                s.load = .Sample
+                s.title = if s.address == "http://localhost:3000/" { "Emoji picker" } else { "Sample page" }
+            } else { s.load = .Unavailable(-2) }
+            return true
+        }
+        s.load = .Starting(page)
+        changed = true
+    }
+    if s.load.page().is_none() && visible {
+        if s.load is .Unavailable(_) && s.next.is_none() { return false }
+        if move std.mem.take(mut s.next) is .Some(.Visit(url)) {
+            s.display = display_address(url)
+            s.address = move url
+        }
+        let .Address(url) = location(s.address) else { s.load = .Unavailable(-300); return true }
+        s.address = url.clone()
+        s.load = .Connecting(client.web.Routes.connect(machine))
+        return true
+    }
+    let .Some(page) = s.load.page() else { return changed }
+    if move std.mem.take(mut s.next) is .Some(action) {
+        if s.load is .Failed(_, _) { s.load = .Starting(page) }
+        webview.Pages.navigate(page, action)
+        if action is .Visit(_) { webview.Pages.focus(page) }
+    }
+    for event in move webview.Pages.take(page, s.generation, s.address) {
+        if event.change is .Icon(icon) && event.generation == s.generation {
+            s.icon = window.icon(page, icon)
+        }
+        if event.change is .Finished && s.load is .Loading(_) | .Painting(_) { webview.Pages.capture(page) }
+        if event.change is .Changed && visible && s.load is .Ready(_) { webview.Pages.capture(page) }
+        if event.change is .Painted {
+            let .Some(picture) = window.picture(page) else {
+                s.receive(webview.Event { page, generation: event.generation, change: .CaptureFailed })
+                changed = true
+                continue
+            }
+            s.snapshot = .Ready {
+                image: picture.image, size: picture.size, background: picture.background
+            }
+        }
+        s.receive(move event)
+        changed = true
+    }
+    if s.load.page().is_some() { window.keep(page) }
+    changed
+}
+
+fn State.busy(s: State) -> bool {
+    s.load is .Connecting(_) | .Starting(_) | .Loading(_) | .Painting(_) | .WaitingForPaint(_)
+}
+fn State.back(s: State) -> bool { s.history is .Back | .Both }
+fn State.forward(s: State) -> bool { s.history is .Forward | .Both }
+fn State.text(s: State) -> view str from { s } {
+    match s.field { .Current => s.address, .Editing(t) | .Invalid(t, _) => t }
+}
+
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<webview.Navigation> {
+    match m {
+        .Focus(id) => cmds.focus(id)
+        .Edit(text) => s.field = .Editing(text.clone())
+        .Cancel => { s.field = .Current; cmds.focus(ui.Id.none()) }
+        .Submit => {
+            match move location(s.text()).destination() {
+                .Err(reason) => s.field = .Invalid(s.text().to_owned(), reason.message())
+                .Ok(url) => {
+                    s.field = .Current
+                    cmds.focus(ui.Id.none())
+                    return .Some(.Visit(move url))
+                }
+            }
+        }
+        .Navigate(.Back) if !s.back() => return .None
+        .Navigate(.Forward) if !s.forward() => return .None
+        .Navigate(.Stop) if !s.busy() => return .None
+        .Navigate(action) => return .Some(action.clone())
+        .Update(e) => s.receive(e.clone())
     }
     .None
 }
-pub fn State.recover(mut s: State) {
-    if s.life is .Offline(_) { s.life = .Start }
-}
-pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
-    match move m {
-        .Snapshot(id, image) => if s.accepts(id) { s.snapshot = image }
-        .Mounted(field) => {
-            s.field = field
-            if s.location is .Editing(_) | .Invalid(_, _) { cmds.focus(field) }
-        }
-        .Edit => { s.location = .Editing(s.address.clone()); cmds.focus(s.field) }
-        .Type(value) => s.location = .Editing(move value)
-        .Submit => {
-            let text = match s.location { .Display => return, .Editing(t) | .Invalid(t, _) => t.clone() }
-            match client.web.destination(text) {
-                .Empty => s.location = .Invalid(move text, "Enter a search or website name")
-                .Invalid => s.location = .Invalid(move text, "Enter a valid web address")
-                .Visit(url) | .Search(url) => {
-                    s.location = .Display; cmds.focus(ui.Id.none())
-                    s.address = url.clone()
-                    if s.life is .Open(_, _) { s.pending.push(.Visit(move url)) } else { s.life = .Start }
-                }
-            }
-        }
-        .Cancel => {
-            s.location = .Display; cmds.focus(ui.Id.none())
-            if s.life is .Open(_, _) { s.pending.push(.Focus) }
-        }
-        .Command(c) => if s.life is .Open(_, _) { s.pending.push(move c) }
-        .Sent => { let _ = s.pending.remove(0) catch { std.NotFound => return } }
-        .Started(id) => if s.life is .Start {
-            s.snapshot = .Waiting
-            s.life = .Opening(.Quiet(id))
-            cmds.after(std.time.millis(100), .Slow(id))
-        }
-        .Slow(id) => if s.life is .Opening(wait) { s.life = .Opening(wait.reveal(id)) }
-        .Event(e) => if s.accepts(e.id) {
-            match move e.update {
-                .Changed(page) => {
-                    s.address = page.address.clone()
-                    s.life = .Open(e.id, move page)
-                }
-                .Offline(reason) => { s.pending = []; s.life = .Offline(move reason) }
-                .Failed(reason) => { s.pending = []; s.life = .Failed(move reason) }
-            }
-        }
-        .Retry => if s.address.is_empty() { s.location = .Editing(""); cmds.focus(s.field) } else { s.life = .Start }
-    }
-}
 
-pub fn State.page_id(s: State) -> Option<u64> {
-    if s.life is .Open(id, _) { .Some(id.number) } else { .None }
+fn State.receive(mut s: State, move e: webview.Event) {
+    if s.load is .Closed || s.load.page() != .Some(e.page) || e.generation < s.generation { return }
+    // Chromium can load an internal error document after a failed request.
+    // Keep the failure until the user navigates again.
+    if s.load is .Failed(_, _) {
+        if e.change is .History(history) { s.history = history }
+        if !(e.change is .Closed) { return }
+    }
+    let begins = e.change is .Started(_) | .Closed
+    if e.generation > s.generation && !begins { return }
+    match move e.change {
+        .Started(address) => {
+            s.generation = e.generation
+            s.display = display_address(address)
+            s.address = move address
+            s.title = "Browser"
+            s.icon = ui.ImageId.none()
+            s.load = .Loading(e.page)
+        }
+        .Address(address) => { s.display = display_address(address); s.address = move address }
+        .Title(title) => s.title = move title
+        .Icon(_) | .Changed => {}
+        .CaptureFailed => if s.load is .WaitingForPaint(_) { s.load = .Failed(e.page, -2) }
+        .History(history) => s.history = history
+        .Painted => {
+            if s.load is .Loading(_) { s.load = .Painting(e.page) }
+            else if s.load is .WaitingForPaint(_) { s.load = .Ready(e.page) }
+        }
+        .Finished => {
+            if s.load is .Loading(_) { s.load = .WaitingForPaint(e.page) }
+            else if s.load is .Painting(_) { s.load = .Ready(e.page) }
+        }
+        .Failed(code) => if code != -3 { s.load = .Failed(e.page, code) }
+        .Closed => { s.load = .Closed; s.snapshot = .Waiting }
+    }
 }

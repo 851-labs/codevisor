@@ -1,0 +1,23 @@
+namespace client.pages
+
+pub fn State.browser_turn(mut s: State, mut window: webview.Window, shown: bool, replies: Vec<client.web.Reply>)
+    -> bool needs { webview.Pages, client.web.Routes } {
+    let changed = false
+    let selected = s.selected
+    let machine = s.machine.clone()
+    for i in 0..s.tabs.len() {
+        for leaf in mut s.tabs[i].leaves {
+            if !(leaf.content is .Browser(_)) { continue }
+            let .Browser(part) = std.mem.replace(mut leaf.content, .Placeholder(.Empty)) else { continue }
+            if part.turn(mut window, shown && selected == i, machine, replies) {
+                let safe = client.web.shared(part.address)
+                leaf.title = if safe.is_some() { part.title.clone() } else { "Browser" }
+                leaf.descriptor = .Browser { address: safe ?? "" }
+                changed = true
+            }
+            leaf.content = .Browser(move part)
+        }
+    }
+    if changed { s.refresh_strip() }
+    changed
+}

@@ -68,7 +68,7 @@ static void place_surface_box(MacShell *s, UiSurfaceBox *box) {
 }
 
 uint64_t blood_ui_place_surfaces(uint64_t host, const uint32_t *slots, uint64_t slot_count, const float *geometry,
-                                 uint64_t geometry_len) {
+                                 uint64_t geometry_len) { @autoreleasepool {
     if (![NSThread isMainThread] || g_surface_boxes.count == 0) return 0;
     if (geometry_len < slot_count * SURFACE_GEOMETRY_LEN) return 0;
     BORROW_SHELL(s, host);
@@ -89,8 +89,9 @@ uint64_t blood_ui_place_surfaces(uint64_t host, const uint32_t *slots, uint64_t 
     [CATransaction commit];
     return 1;
 }
+}
 
-uint64_t blood_mac_surface_view(uint64_t host, uint64_t slot, uint64_t view) {
+uint64_t blood_mac_surface_view(uint64_t host, uint64_t slot, uint64_t view) { @autoreleasepool {
     if (![NSThread isMainThread] || slot == 0 || slot > UINT32_MAX) return 0;
     BORROW_SHELL(s, host);
     if (!s || s->headless || !s->window || !s->metal_view) return 0;
@@ -127,6 +128,7 @@ uint64_t blood_mac_surface_view(uint64_t host, uint64_t slot, uint64_t view) {
     place_surface_box(s, box);
     [CATransaction commit];
     return 1;
+}
 }
 
 uint64_t blood_mac_surface_keyboard(uint64_t host) {

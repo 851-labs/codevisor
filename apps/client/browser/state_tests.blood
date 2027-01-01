@@ -1,35 +1,99 @@
 namespace client.browser
 
-test "a late page event cannot replace the address being edited or a newer request" {
-    let s = State.new("")
-    let c = ui.Cmds.new<Msg>()
-    let id = core.RequestId.new(1)
-    s.on(.Started(id), mut c)
-    assert s.life is .Opening(.Quiet(_))
-    s.on(.Edit, mut c)
-    s.on(.Type("other.example"), mut c)
-    let page = client.web.Page {
-        address: "https://demo.example/", title: "Demo", activity: .Ready, back: false, forward: false
+priv struct Pane { state: State, sent: Vec<webview.Navigation> = [] }
+impl ui.App<Msg> for Pane {
+    fn draw(a: Pane, mut v: ui.View<Msg>) {
+        a.state.draw(ui.Size { w: v.width(), h: v.height() }, kit.standard_palette(false), mut v)
     }
-    s.on(.Event(client.web.Event { id, update: .Changed(page) }), mut c)
-    s.on(.Slow(id), mut c)
-    assert s.life is .Open(_, _) && s.location is .Editing(value) && value == "other.example"
-    s.on(.Submit, mut c)
-    assert s.pending[0] is .Visit(url) && url == "https://other.example/"
-    s.on(.Event(client.web.Event { id, update: .Offline("Offline") }), mut c)
-    assert s.life is .Offline(_) && s.pending.is_empty()
-    s.recover()
-    s.on(.Started(core.RequestId.new(2)), mut c)
-    s.on(.Event(client.web.Event { id, update: .Failed("Earlier page") }), mut c)
-    assert s.life is .Opening(.Quiet(_))
+    fn on(mut a: Pane, m: Msg, mut cmds: ui.Cmds<Msg>) {
+        if move a.state.on(m.clone(), mut cmds) is .Some(action) { a.sent.push(move action) }
+    }
+}
+
+priv fn event(generation: u64, move change: webview.Change) -> webview.Event {
+    webview.Event { page: webview.Page { slot: 42 }, generation, change }
+}
+
+priv fn opened() -> State {
+    let s = State.new("")
+    s.load = .Starting(webview.Page { slot: 42 })
+    s.receive(event(1, .Started(HOME.clone())))
+    s
+}
+
+test "a redirect cannot replace typed words and Return searches once" {
+    let d = kit.testing.TestWindow.open(620.0, 400.0, Pane { state: opened() })
+    d.key(.Char('l'), ui.Mods { cmd: true })
+    d.type_text("one two")
+    d.send_msg(.Update(event(1, .Address("https://example.org/"))))
+    assert d.page.state.text() == "one two"
+    d.key(.Enter)
+    assert d.page.sent == [.Visit("https://www.google.com/search?q=one%20two")]
+}
+
+test "a failure outlives loading completion and a retry rejects old callbacks" {
+    let d = kit.testing.TestWindow.open(620.0, 400.0, Pane { state: opened() })
+    d.send_msg(.Update(event(1, .History(.Back))))
+    d.send_msg(.Update(event(1, .Failed(-105))))
+    d.send_msg(.Update(event(1, .Finished)))
+    assert d.shows("Can’t Find Server") && d.scene.surface(42) is .None
+    d.send_msg(.Update(event(2, .Started("chrome-error://chromewebdata/"))))
+    assert d.shows("Can’t Find Server")
+    d.click("Try Again")
+    assert d.page.sent == [.Visit(HOME.clone())]
+    d.page.state.load = .Starting(webview.Page { slot: 42 })
+    d.send_msg(.Update(event(2, .Started(HOME.clone()))))
+    d.send_msg(.Update(event(1, .Failed(-102))))
+    d.send_msg(.Update(event(2, .Finished)))
+    assert d.page.state.load is .WaitingForPaint(_)
+    d.send_msg(.Update(event(2, .Painted)))
+    assert d.page.state.load is .Ready(_) && d.scene.surface(42).is_some()
+}
+
+test "paint before finish, another pane and a closed page" {
+    let s = opened()
+    s.receive(event(1, .Painted))
+    assert s.busy()
+    s.receive(event(1, .Finished))
+    assert s.load is .Ready(_)
+    s.receive(webview.Event { page: webview.Page { slot: 41 }, generation: 1, change: .Failed(-105) })
+    assert s.load is .Ready(_)
+    s.receive(event(1, .Closed))
+    s.receive(event(2, .Started("https://example.org/")))
+    assert s.load is .Closed && s.load.page().is_none()
+}
+
+test "the toolbar follows page history and offers Stop only during loading" {
+    let d = kit.testing.TestWindow.open(620.0, 400.0, Pane { state: opened() })
+    d.click("Stop")
+    d.send_msg(.Update(event(1, .Finished)))
+    d.send_msg(.Update(event(1, .Painted)))
+    d.send_msg(.Update(event(1, .History(.Both))))
+    d.click("Back")
+    d.click("Forward")
+    d.click("Reload")
+    d.key(.Char('r'), ui.Mods { cmd: true, shift: true })
+    assert d.page.sent == [.Stop, .Back, .Forward, .Reload, .IgnoreCache]
+}
+
+test "a failed first capture ends loading and a later missed refresh preserves a ready page" {
+    let s = opened()
+    s.receive(event(1, .Finished))
+    s.receive(event(1, .CaptureFailed))
+    assert s.load is .Failed(_, _) && !s.busy()
+    let loaded = opened()
+    loaded.receive(event(1, .Finished))
+    loaded.receive(event(1, .Painted))
+    loaded.receive(event(1, .CaptureFailed))
+    assert loaded.load is .Ready(_)
 }
 
 test "a rejected address stays editable and Escape restores the current location" {
     let s = State.new("localhost:3000")
     let c = ui.Cmds.new<Msg>()
-    s.on(.Type("localhost:70000"), mut c)
-    s.on(.Submit, mut c)
-    assert s.location is .Invalid(text, _) && text == "localhost:70000"
-    s.on(.Cancel, mut c)
-    assert s.location is .Display && s.address == "http://localhost:3000/"
+    let _ = s.on(.Edit("localhost:70000"), mut c)
+    assert s.on(.Submit, mut c).is_none()
+    assert s.field is .Invalid(text, _) && text == "localhost:70000"
+    let _ = s.on(.Cancel, mut c)
+    assert s.field is .Current && s.address == "http://localhost:3000/"
 }

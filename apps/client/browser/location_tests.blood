@@ -1,0 +1,26 @@
+namespace client.browser
+
+test "local servers use HTTP and public sites default to HTTPS" {
+    assert location(" localhost:3000/path ") == .Address("http://localhost:3000/path")
+    assert location("[::1]:8080/test") == .Address("http://[::1]:8080/test")
+    assert location("devbox:8000/a") == .Address("http://devbox:8000/a")
+    assert location("example.org/a?x=1#top") == .Address("https://example.org/a?x=1#top")
+    assert location("https://localhost:3000/test") == .Address("https://localhost:3000/test")
+}
+
+test "search encodes a single query and leaves no extra parameters" {
+    assert location("  C++ & Go  ").destination() is .Ok("https://www.google.com/search?q=C%2B%2B%20%26%20Go")
+    assert location("  ") is .Empty
+}
+
+test "invalid addresses never turn into searches" {
+    for text in ["file:///tmp", "https://", "ftp://example.org", "https://a:b@example.org",
+                 "localhost:0", "localhost:65536", "https://example.org/a b", "alice@example.org"] {
+        assert location(text) is .Invalid
+    }
+}
+
+test "unfocused location hides the path and keeps development ports" {
+    assert display_address("https://www.example.org:443/path") == "example.org"
+    assert display_address("http://localhost:3000/test") == "localhost:3000"
+}

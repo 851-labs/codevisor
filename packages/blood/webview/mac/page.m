@@ -1,0 +1,666 @@
+// Compiled against the pinned SDK. The framework itself is loaded on the first page.
+#import <AppKit/AppKit.h>
+#include <dlfcn.h>
+#ifndef WEB_ENGINE
+// The compiler and headless tests need no Chromium SDK. The app bundles the adapter beside CEF.
+static void *adapter;
+// A scripted headless run has no Metal view to parent the page. Keep a private, unordered window
+// for the child, and let the same snapshot that covers it during a drag supply the visible frame.
+static NSMutableDictionary<NSNumber *, NSWindow *> *offscreen;
+static int32_t holdWindow(uint32_t slot, uint64_t view) {
+    if (!view) {
+        offscreen[@(slot)].contentView = nil;
+        [offscreen removeObjectForKey:@(slot)];
+        return 0;
+    }
+    if (![NSProcessInfo.processInfo.arguments containsObject:@"--headless"]) return 0;
+    if (!offscreen) offscreen = [NSMutableDictionary new];
+    NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 750, 768)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+    win.contentView = (__bridge NSView *)(void *)(uintptr_t)view;
+    offscreen[@(slot)] = win;
+    return 1;
+}
+int32_t web_offscreen(uint32_t slot, uint64_t view) {
+    @autoreleasepool { return holdWindow(slot, view); }
+}
+static void *entry(const char *name) { return adapter ? dlsym(adapter, name) : NULL; }
+void web_prepare(void) {
+    NSString *path = [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"WebPage.dylib"];
+    if (!path) return;
+    adapter = dlopen(path.fileSystemRepresentation, RTLD_LOCAL | RTLD_NOW);
+    void (*prepare)(void) = entry("web_prepare");
+    if (prepare) prepare();
+}
+int32_t web_start(void) {
+    int32_t (*start)(void) = entry("web_start");
+    @autoreleasepool { return start ? start() : 0; }
+}
+uint64_t web_open(uint32_t slot, const uint8_t *url, size_t length, const uint8_t *proxy, size_t size) {
+    typeof(web_open) *openPage = entry("web_open");
+    @autoreleasepool { return openPage(slot, url, length, proxy, size); }
+}
+void web_release(uint64_t view) {
+    typeof(web_release) *release = entry("web_release");
+    @autoreleasepool { release(view); }
+}
+void web_action(uint32_t slot, int32_t action, const uint8_t *url, size_t length) {
+    typeof(web_action) *send = entry("web_action");
+    @autoreleasepool { send(slot, action, url, length); }
+}
+uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity) {
+    typeof(web_take) *take = entry("web_take");
+    @autoreleasepool { return take(slot, out, capacity); }
+}
+uint64_t web_pixels(uint32_t slot, uint8_t *out, size_t capacity, uint32_t *width, uint32_t *height, double *scale) {
+    typeof(web_pixels) *pixels = entry("web_pixels");
+    @autoreleasepool { return pixels(slot, out, capacity, width, height, scale); }
+}
+void web_stop(void) {
+    void (*stop)(void) = entry("web_stop");
+    @autoreleasepool { stop(); }
+}
+#else
+#import <ImageIO/ImageIO.h>
+#include <stdatomic.h>
+#include "include/capi/cef_devtools_message_observer_capi.h"
+#include "include/capi/cef_app_capi.h"
+#include "include/capi/cef_client_capi.h"
+#include "include/capi/cef_parser_capi.h"
+#include "include/capi/cef_request_context_handler_capi.h"
+#include "include/cef_application_mac.h"
+#include "include/cef_api_hash.h"
+
+@interface WebContainer : NSView
+@property(nonatomic) uint32_t slot;
+@property(nonatomic, copy) NSString *initial;
+- (void)changed;
+@end
+
+@interface WebApplication : NSApplication <CefAppProtocol>
+@property(nonatomic, getter=isHandlingSendEvent) BOOL handlingSendEvent;
+@end
+@implementation WebApplication
+- (void)sendEvent:(NSEvent *)event {
+    BOOL previous = self.handlingSendEvent;
+    self.handlingSendEvent = YES;
+    @try { [super sendEvent:event]; }
+    @finally { self.handlingSendEvent = previous; }
+    if (event.type == NSEventTypeScrollWheel || event.type == NSEventTypeLeftMouseUp
+        || event.type == NSEventTypeKeyUp || event.type == NSEventTypeMagnify) {
+        NSView *view = event.window.contentView;
+        NSResponder *target = event.type == NSEventTypeKeyUp ? event.window.firstResponder :
+            [view hitTest:[view.superview convertPoint:event.locationInWindow fromView:nil]];
+        while ([target isKindOfClass:NSView.class] && ![target isKindOfClass:WebContainer.class])
+            target = [(NSView *)target superview];
+        if ([target isKindOfClass:WebContainer.class]) [(WebContainer *)target changed];
+    }
+}
+@end
+
+void web_prepare(void) { [WebApplication sharedApplication]; }
+
+static typeof(cef_string_list_size) *listSize;
+static typeof(cef_string_list_value) *listValue;
+static typeof(cef_do_message_loop_work) *pump;
+static typeof(cef_shutdown) *shutdownCEF;
+static typeof(cef_browser_host_create_browser_sync) *create;
+static NSTimer *nextPump;
+static NSMutableDictionary<NSNumber *, NSValue *> *browsers;
+static NSString *temporaryRoot;
+static void schedule(cef_browser_process_handler_t *self, int64_t delay) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!pump) return;
+        if (nextPump && nextPump.fireDate.timeIntervalSinceNow <= MAX(0, delay) / 1000.0) return;
+        [nextPump invalidate];
+        nextPump = [NSTimer timerWithTimeInterval:MAX(0, delay) / 1000.0 repeats:NO block:^(NSTimer *timer) {
+            nextPump = nil;
+            if (pump) { pump(); if (browsers.count && !nextPump) schedule(NULL, 33); }
+        }];
+        [NSRunLoop.mainRunLoop addTimer:nextPump forMode:NSRunLoopCommonModes];
+    });
+}
+
+// All handlers are shared for the process lifetime. Browser callbacks identify their page by browser id.
+static void add(cef_base_ref_counted_t *self) {}
+static int drop(cef_base_ref_counted_t *self) { return 0; }
+static int alive(cef_base_ref_counted_t *self) { return 1; }
+#define BASE(T) {sizeof(T), add, drop, drop, alive}
+#define RELEASE(x) ((x)->base.release(&(x)->base))
+static cef_browser_process_handler_t process = {
+    .base = BASE(cef_browser_process_handler_t), .on_schedule_message_pump_work = schedule
+};
+static cef_browser_process_handler_t *handler(cef_app_t *self) { return &process; }
+static cef_app_t app = {.base = BASE(cef_app_t), .get_browser_process_handler = handler};
+
+// The caller frees the UTF-16 buffer after the synchronous call.
+static cef_string_t string(NSString *value) {
+    char16_t *chars = calloc(value.length + 1, sizeof(char16_t));
+    [value getCharacters:(unichar *)chars range:NSMakeRange(0, value.length)];
+    return (cef_string_t){chars, value.length, NULL};
+}
+static NSString *text(const cef_string_t *s) {
+    return s && s->length ? [NSString stringWithCharacters:(unichar *)s->str length:s->length] : @"";
+}
+
+static NSMutableDictionary<NSNumber *, NSNumber *> *slots;
+static NSMutableDictionary<NSNumber *, NSMutableDictionary *> *updates;
+
+// One in-memory request context per machine. Never navigate until both preferences succeed.
+@interface WebContext : NSObject
+@property(nonatomic) cef_request_context_t *context;
+@property(nonatomic, copy) NSString *server;
+@property(nonatomic) NSMutableDictionary<NSNumber *, WebContainer *> *pending;
+@end
+@implementation WebContext
+- (void)dealloc {
+    if (_context) _context->base.base.release(&_context->base.base);
+}
+@end
+static NSMutableDictionary<NSString *, WebContext *> *contexts;
+static NSMutableDictionary<NSNumber *, NSDictionary *> *sessions;
+static typeof(cef_request_context_create_context) *makeContext;
+static typeof(cef_parse_json) *parseJSON;
+
+static int authenticate(cef_request_handler_t *self, cef_browser_t *b, const cef_string_t *origin,
+                        int proxy, const cef_string_t *host, int port, const cef_string_t *realm,
+                        const cef_string_t *scheme, cef_auth_callback_t *callback) {
+    // This callback runs on the IO thread. Read the session only on the UI thread.
+    NSNumber *key = @(b->get_identifier(b));
+    RELEASE(b);
+    if (!proxy) { RELEASE(callback); return 0; }
+    NSString *name = text(host);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSNumber *slot = slots[key];
+        NSDictionary *session = slot ? sessions[slot] : nil;
+        NSURL *url = session ? [NSURL URLWithString:session[@"endpoint"]] : nil;
+        NSInteger expected = url.port ? url.port.integerValue : ([url.scheme isEqual:@"https"] ? 443 : 80);
+        if (url.host && [url.host caseInsensitiveCompare:name] == NSOrderedSame && port == expected) {
+            // Each browser session gets one answer. Do not loop on rejected credentials.
+            [sessions removeObjectForKey:slot];
+            cef_string_t user = string(session[@"username"]), password = string(session[@"password"]);
+            callback->cont(callback, &user, &password);
+            free(user.str);
+            free(password.str);
+        } else callback->cancel(callback);
+        RELEASE(callback);
+    });
+    return 1;
+}
+static cef_request_handler_t auth = {.base = BASE(cef_request_handler_t), .get_auth_credentials = authenticate};
+static cef_request_handler_t *get_request(cef_client_t *self) { return &auth; }
+
+static BOOL preference(cef_request_context_t *context, NSString *key, NSString *json) {
+    cef_string_t name = string(key), data = string(json), error = {};
+    cef_value_t *value = parseJSON(&data, JSON_PARSER_RFC);
+    BOOL ok = value && context->base.set_preference(&context->base, &name, value, &error);
+    if (error.dtor) error.dtor(error.str);
+    free(data.str);
+    free(name.str);
+    return ok;
+}
+int32_t web_start(void) {
+    NSBundle *bundle = NSBundle.mainBundle;
+    NSString *name = bundle.executablePath.lastPathComponent;
+    if (![name hasPrefix:@"Codevisor"] || ![NSApp isKindOfClass:WebApplication.class]) return 0;
+    NSString *helper = [name stringByReplacingCharactersInRange:NSMakeRange(0, 9) withString:@"Codevisor Browser Helper"];
+    NSString *dir = bundle.privateFrameworksPath;
+    NSString *path = [dir stringByAppendingPathComponent:[helper stringByAppendingString:@".app"]];
+    NSString *exe = [NSBundle bundleWithPath:path].executablePath;
+    if (!exe) return 0;
+    NSString *framework = @"Chromium Embedded Framework.framework/Chromium Embedded Framework";
+    void *lib = dlopen([dir stringByAppendingPathComponent:framework].fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
+    if (!lib) return 0;
+    typeof(cef_api_hash) *hash = dlsym(lib, "cef_api_hash");
+    typeof(cef_initialize) *initialize = dlsym(lib, "cef_initialize");
+    create = dlsym(lib, "cef_browser_host_create_browser_sync");
+    shutdownCEF = dlsym(lib, "cef_shutdown");
+    listSize = dlsym(lib, "cef_string_list_size");
+    listValue = dlsym(lib, "cef_string_list_value");
+    makeContext = dlsym(lib, "cef_request_context_create_context");
+    parseJSON = dlsym(lib, "cef_parse_json");
+    if (!makeContext || !parseJSON) return 0;
+    if (!hash || !initialize || !create || !shutdownCEF || !listSize || !listValue) return 0;
+    const char *version = hash(CEF_API_VERSION, 0);
+    if (!version || strcmp(version, CEF_API_HASH_PLATFORM)) return 0;
+    char *argv[] = {(char *)bundle.executablePath.fileSystemRepresentation, "--disable-background-networking",
+                    "--disable-component-update", "--no-first-run", "--disable-auto-reload",
+                    "--disable-chrome-login-prompt", "--disable-quic", "--use-mock-keychain", NULL};
+    cef_main_args_t args = {sizeof(argv) / sizeof(*argv) - 1, argv};
+    temporaryRoot = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    cef_settings_t settings = {.size = sizeof(settings), .external_message_pump = 1,
+        .root_cache_path = string(temporaryRoot), .browser_subprocess_path = string(exe), .log_severity = LOGSEVERITY_WARNING};
+    int started = initialize(&args, &settings, &app, NULL);
+    free(settings.browser_subprocess_path.str);
+    free(settings.root_cache_path.str);
+    if (!started) return 0;
+    pump = dlsym(lib, "cef_do_message_loop_work");
+    contexts = [NSMutableDictionary new];
+    sessions = [NSMutableDictionary new];
+    browsers = [NSMutableDictionary new];
+    slots = [NSMutableDictionary new];
+    updates = [NSMutableDictionary new];
+    schedule(&process, 0);
+    return 1;
+}
+
+// Coalesce to the latest fields per page between turns of the window.
+static NSMutableDictionary *updateSlot(NSNumber *slot) {
+    if (!slot) return nil;
+    if (!updates[slot]) {
+        updates[slot] = [NSMutableDictionary new];
+        [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
+             modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
+    }
+    return updates[slot];
+}
+// Coalesce a burst of input into one notification after the compositor has settled.
+static NSMutableDictionary *update(cef_browser_t *browser) {
+    return updateSlot(slots[@(browser->get_identifier(browser))]);
+}
+@implementation WebContainer
+- (void)setFrameSize:(NSSize)size {
+    [super setFrameSize:size];
+    [self changed];
+}
+- (void)changed {
+    if (!self.slot) return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(settled) object:nil];
+    [self performSelector:@selector(settled) withObject:nil afterDelay:0.09];
+}
+- (void)settled {
+    cef_browser_t *b = browsers[@(self.slot)].pointerValue;
+    if (b) update(b)[@"changed"] = @YES;
+}
+@end
+static NSMutableDictionary<NSNumber *, NSValue *> *registrations;
+static NSMutableDictionary<NSNumber *, NSData *> *pictures;
+static NSMutableDictionary<NSNumber *, NSArray *> *sizes;
+static NSMutableDictionary<NSNumber *, NSNumber *> *requests;
+static int sequence;
+
+static void result(cef_dev_tools_message_observer_t *self, cef_browser_t *b, int identifier, int success,
+                   const void *bytes, size_t size) {
+    NSNumber *slot = slots[@(b->get_identifier(b))];
+    RELEASE(b);
+    if (!slot || ![requests[slot] isEqual:@(identifier)]) return;
+    NSData *reply = [NSData dataWithBytes:bytes length:size];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDictionary *json = success ? [NSJSONSerialization JSONObjectWithData:reply options:0 error:NULL] : nil;
+        NSString *data = json[@"data"];
+        NSData *png = data.length ? [[NSData alloc] initWithBase64EncodedString:data options:0] : nil;
+        CGImageSourceRef source = png ? CGImageSourceCreateWithData((__bridge CFDataRef)png, NULL) : NULL;
+        CGImageRef image = source ? CGImageSourceCreateImageAtIndex(source, 0, NULL) : NULL;
+        if (source) CFRelease(source);
+        size_t w = image ? CGImageGetWidth(image) : 0, h = image ? CGImageGetHeight(image) : 0;
+        NSMutableData *rgba = nil;
+        if (w && h && w <= 8192 && h <= 8192 && w * h <= 16777216) {
+            rgba = [NSMutableData dataWithLength:w * h * 4];
+            CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+            CGContextRef ctx = CGBitmapContextCreate(rgba.mutableBytes, w, h, 8, w * 4, rgb,
+                                                      (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+            CGColorSpaceRelease(rgb);
+            if (ctx) {
+                CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), image);
+                CGContextRelease(ctx);
+            } else rgba = nil;
+        }
+        if (image) CGImageRelease(image);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![requests[slot] isEqual:@(identifier)]) return;
+            [requests removeObjectForKey:slot];
+            cef_browser_t *browser = browsers[slot].pointerValue;
+            if (!browser) return;
+            if (rgba) {
+                pictures[slot] = rgba;
+                sizes[slot] = @[@(w), @(h)];
+            }
+            update(browser)[@"picture"] = rgba ? @YES : @NO;
+        });
+    });
+}
+static cef_dev_tools_message_observer_t observer = {
+    .base = BASE(cef_dev_tools_message_observer_t), .on_dev_tools_method_result = result
+};
+static void capture(cef_browser_t *b, NSNumber *slot) {
+    cef_browser_host_t *host = b->get_host(b);
+    if (!registrations[slot]) {
+        cef_registration_t *registration = host->add_dev_tools_message_observer(host, &observer);
+        if (registration) registrations[slot] = [NSValue valueWithPointer:registration];
+    }
+    requests[slot] = @(++sequence);
+    NSString *message = [NSString stringWithFormat:
+        @"{\"id\":%d,\"method\":\"Page.captureScreenshot\",\"params\":{\"format\":\"png\",\"optimizeForSpeed\":true}}", sequence];
+    if (!registrations[slot] || !host->send_dev_tools_message(host, message.UTF8String, message.length)) {
+        [requests removeObjectForKey:slot];
+        update(b)[@"picture"] = @NO;
+    }
+    RELEASE(host);
+}
+uint64_t web_pixels(uint32_t slot, uint8_t *out, size_t capacity, uint32_t *width, uint32_t *height, double *scale) {
+    NSData *rgba = pictures[@(slot)];
+    if (!rgba) return 0;
+    if (capacity >= rgba.length) {
+        *width = [sizes[@(slot)][0] unsignedIntValue];
+        *height = [sizes[@(slot)][1] unsignedIntValue];
+        cef_browser_t *b = browsers[@(slot)].pointerValue;
+        cef_browser_host_t *host = b->get_host(b);
+        NSView *child = (__bridge NSView *)host->get_window_handle(host);
+        *scale = child.window.backingScaleFactor ?: 1;
+        RELEASE(host);
+        memcpy(out, rgba.bytes, rgba.length);
+        [pictures removeObjectForKey:@(slot)];
+    }
+    return rgba.length;
+}
+
+// CEF may keep the callback after its tab goes away. Hold only the slot and request number.
+typedef struct {
+    cef_download_image_callback_t callback;
+    atomic_int refs;
+    uint32_t slot;
+    int request;
+} IconRequest;
+static NSMutableDictionary<NSNumber *, NSNumber *> *icons;
+static void iconAdd(cef_base_ref_counted_t *p) { atomic_fetch_add(&((IconRequest *)p)->refs, 1); }
+static int iconDrop(cef_base_ref_counted_t *p) {
+    if (atomic_fetch_sub(&((IconRequest *)p)->refs, 1) != 1) return 0;
+    free(p);
+    return 1;
+}
+static int iconOne(cef_base_ref_counted_t *p) { return atomic_load(&((IconRequest *)p)->refs) == 1; }
+static void downloaded(cef_download_image_callback_t *self, const cef_string_t *url, int status, cef_image_t *image) {
+    IconRequest *r = (IconRequest *)self;
+    if (!image) return;
+    NSNumber *slot = @(r->slot);
+    cef_browser_t *b = browsers[slot].pointerValue;
+    if (b && [icons[slot] intValue] == r->request) {
+        int w = 0, h = 0;
+        cef_binary_value_t *bitmap = image->get_as_bitmap(image, 2, CEF_COLOR_TYPE_RGBA_8888,
+                                                          CEF_ALPHA_TYPE_PREMULTIPLIED, &w, &h);
+        if (bitmap && w > 0 && w <= 32 && h > 0 && h <= 32) {
+            NSMutableData *data = [NSMutableData dataWithLength:w*h*4];
+            if (bitmap->get_data(bitmap, data.mutableBytes, data.length, 0) == data.length)
+                update(b)[@"icon"] = @{@"w":@(w), @"h":@(h), @"rgba":[data base64EncodedStringWithOptions:0]};
+        }
+        if (bitmap) RELEASE(bitmap);
+    }
+    RELEASE(image);
+}
+static void favicon(cef_display_handler_t *self, cef_browser_t *b, cef_string_list_t urls) {
+    NSNumber *slot = slots[@(b->get_identifier(b))];
+    cef_string_t url = {};
+    if (slot && listSize(urls) && listValue(urls, 0, &url)) {
+        IconRequest *r = calloc(1, sizeof(*r));
+        r->callback = (cef_download_image_callback_t){
+            .base = {sizeof(r->callback), iconAdd, iconDrop, iconOne, alive}, .on_download_image_finished = downloaded};
+        r->refs = 1;
+        r->slot = slot.unsignedIntValue;
+        r->request = ++sequence;
+        icons[slot] = @(r->request);
+        cef_browser_host_t *host = b->get_host(b);
+        host->download_image(host, &url, 1, 32, 0, &r->callback);
+        RELEASE(host);
+        if (url.dtor) url.dtor(url.str);
+    }
+    RELEASE(b);
+}
+
+static void title(cef_display_handler_t *self, cef_browser_t *b, const cef_string_t *value) {
+    update(b)[@"title"] = text(value);
+    RELEASE(b);
+}
+static void address(cef_display_handler_t *self, cef_browser_t *b, cef_frame_t *f, const cef_string_t *value) {
+    if (f->is_main(f)) update(b)[@"address"] = text(value);
+    RELEASE(f);
+    RELEASE(b);
+}
+static void loading(cef_load_handler_t *self, cef_browser_t *b, int busy, int back, int forward) {
+    NSMutableDictionary *change = update(b);
+    if (busy) {
+        NSNumber *slot = slots[@(b->get_identifier(b))];
+        if (slot) { [requests removeObjectForKey:slot]; [icons removeObjectForKey:slot]; }
+        [change removeAllObjects];
+        change[@"started"] = @YES;
+    } else change[@"finished"] = @YES;
+    change[@"back"] = @(back);
+    change[@"forward"] = @(forward);
+    RELEASE(b);
+}
+static void failed(cef_load_handler_t *self, cef_browser_t *b, cef_frame_t *f, cef_errorcode_t code,
+                   const cef_string_t *reason, const cef_string_t *url) {
+    if (f->is_main(f) && code != ERR_ABORTED) {
+        update(b)[@"error"] = @(code);
+        update(b)[@"address"] = text(url);
+    }
+    RELEASE(f);
+    RELEASE(b);
+}
+// A child closes by removing its view. CEF's default would close the workspace window.
+static int detach(cef_life_span_handler_t *self, cef_browser_t *b) {
+    cef_browser_host_t *host = b->get_host(b);
+    NSView *child = (__bridge NSView *)host->get_window_handle(host);
+    dispatch_async(dispatch_get_main_queue(), ^{ [child removeFromSuperview]; });
+    RELEASE(host);
+    RELEASE(b);
+    return 1;
+}
+static void closed(cef_life_span_handler_t *self, cef_browser_t *b) {
+    NSNumber *key = @(b->get_identifier(b));
+    NSNumber *slot = slots[key];
+    if (slot) {
+        update(b)[@"closed"] = @YES;
+        cef_registration_t *r = registrations[slot].pointerValue;
+        if (r) RELEASE(r);
+        [registrations removeObjectForKey:slot];
+        [requests removeObjectForKey:slot];
+        [pictures removeObjectForKey:slot];
+        [icons removeObjectForKey:slot];
+        [sizes removeObjectForKey:slot];
+        [sessions removeObjectForKey:slot];
+        [slots removeObjectForKey:key];
+        cef_browser_t *owned = browsers[slot].pointerValue;
+        [browsers removeObjectForKey:slot];
+        RELEASE(owned);
+    }
+    RELEASE(b);
+}
+// Never let Chromium create a window outside the workspace.
+static int popup(cef_life_span_handler_t *self, cef_browser_t *b, cef_frame_t *frame, int popupId,
+                 const cef_string_t *url, const cef_string_t *name, cef_window_open_disposition_t disposition,
+                 int gesture, const cef_popup_features_t *features, cef_window_info_t *info, cef_client_t **client,
+                 cef_browser_settings_t *settings, cef_dictionary_value_t **extra, int *noScript) {
+    RELEASE(frame);
+    RELEASE(b);
+    return 1;
+}
+static cef_display_handler_t display = {
+    .base = BASE(cef_display_handler_t), .on_title_change = title, .on_address_change = address,
+    .on_favicon_urlchange = favicon
+};
+static cef_load_handler_t load = {
+    .base = BASE(cef_load_handler_t), .on_loading_state_change = loading, .on_load_error = failed
+};
+static cef_life_span_handler_t life = {.base = BASE(cef_life_span_handler_t), .on_before_popup = popup,
+    .do_close = detach, .on_before_close = closed};
+static cef_display_handler_t *get_display(cef_client_t *self) { return &display; }
+static cef_load_handler_t *get_load(cef_client_t *self) { return &load; }
+static cef_life_span_handler_t *get_life(cef_client_t *self) { return &life; }
+static cef_client_t client = {.base = BASE(cef_client_t), .get_display_handler = get_display,
+    .get_request_handler = get_request, .get_load_handler = get_load, .get_life_span_handler = get_life};
+
+static BOOL createPage(WebContainer *view, NSString *value, cef_request_context_t *context) {
+    uint32_t slot = view.slot;
+    cef_window_info_t info = {.size = sizeof(info), .parent_view = (__bridge void *)view,
+        .bounds = {0, 0, (int)view.bounds.size.width, (int)view.bounds.size.height}, .runtime_style = CEF_RUNTIME_STYLE_ALLOY};
+    cef_browser_settings_t settings = {.size = sizeof(settings)};
+    cef_string_t target = string(value);
+    if (context) context->base.base.add_ref(&context->base.base);
+    cef_browser_t *b = create(&info, &client, &target, &settings, NULL, context);
+    free(target.str);
+    if (!b) return 0;
+    browsers[@(slot)] = [NSValue valueWithPointer:b];
+    slots[@(b->get_identifier(b))] = @(slot);
+    schedule(&process, 0);
+    update(b)[@"started"] = @YES;
+    for (NSView *child in view.subviews) child.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    return YES;
+}
+
+static void initialized(cef_request_context_handler_t *self, cef_request_context_t *context) {
+    // The callback can precede the return of create_context.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        for (NSString *machine in contexts.allKeys) {
+            WebContext *route = contexts[machine];
+            context->base.base.add_ref(&context->base.base);
+            if (!route.context->is_same(route.context, context)) continue;
+            NSDictionary *proxy = @{@"mode":@"fixed_servers", @"server":route.server, @"bypass_list":@"<-loopback>"};
+            NSData *data = [NSJSONSerialization dataWithJSONObject:proxy options:0 error:NULL];
+            NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+            BOOL ok = preference(context, @"proxy", json) &&
+                preference(context, @"webrtc.ip_handling_policy", @"\"disable_non_proxied_udp\"");
+            if (!ok) [contexts removeObjectForKey:machine];
+            for (NSNumber *slot in route.pending) {
+                WebContainer *view = route.pending[slot];
+                if (!ok || !createPage(view, view.initial, context)) {
+                    updateSlot(slot)[@"error"] = @(-111);
+                    [sessions removeObjectForKey:slot];
+                }
+                view.initial = nil;
+            }
+            route.pending = nil;
+            break;
+        }
+        context->base.base.release(&context->base.base);
+    });
+}
+static cef_request_context_handler_t contextHandler = {
+    .base = BASE(cef_request_context_handler_t), .on_request_context_initialized = initialized
+};
+
+static BOOL startPage(WebContainer *view, NSString *value, const uint8_t *bytes, size_t size) {
+    if (!size) return createPage(view, value, NULL);
+    NSData *data = [NSData dataWithBytes:bytes length:size];
+    NSDictionary *session = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    NSString *machine = session[@"machine"];
+    NSURL *url = [NSURL URLWithString:session[@"endpoint"]];
+    if (!machine.length || !url.host.length || !([url.scheme isEqual:@"http"] || [url.scheme isEqual:@"https"])) return NO;
+    NSURLComponents *parts = [NSURLComponents new];
+    parts.scheme = url.scheme;
+    parts.host = url.host;
+    parts.port = url.port ?: ([url.scheme isEqual:@"https"] ? @443 : @80);
+    WebContext *route = contexts[machine];
+    if (![route.server isEqual:parts.string]) {
+        if (!parts.string || route.pending.count) return NO;
+        route = [WebContext new];
+        route.server = parts.string;
+        route.pending = [NSMutableDictionary new];
+        cef_request_context_settings_t settings = {.size = sizeof(settings)};
+        route.context = makeContext(&settings, &contextHandler);
+        if (!route.context) return NO;
+        contexts[machine] = route;
+    }
+    NSNumber *slot = @(view.slot);
+    sessions[slot] = session;
+    if (route.pending) {
+        view.initial = value;
+        route.pending[slot] = view;
+        schedule(&process, 0);
+        return YES;
+    }
+    if (createPage(view, value, route.context)) return YES;
+    [sessions removeObjectForKey:slot];
+    return NO;
+}
+
+uint64_t web_open(uint32_t slot, const uint8_t *url, size_t length, const uint8_t *proxy, size_t size) {
+    if (!registrations) {
+        icons = [NSMutableDictionary new];
+        registrations = [NSMutableDictionary new];
+        pictures = [NSMutableDictionary new];
+        sizes = [NSMutableDictionary new];
+        requests = [NSMutableDictionary new];
+    }
+    NSString *value = [[NSString alloc] initWithBytes:url length:length encoding:NSUTF8StringEncoding];
+    WebContainer *view = [[WebContainer alloc] initWithFrame:NSMakeRect(0, 0, 960, 600)];
+    view.slot = slot;
+    // Lay the page out at its real size but keep the initial white frame out of sight.
+    view.alphaValue = 0;
+    if (!startPage(view, value, proxy, size)) return 0;
+    return (uintptr_t)(__bridge_retained void *)view;
+}
+void web_release(uint64_t view) { CFBridgingRelease((void *)(uintptr_t)view); }
+
+void web_action(uint32_t slot, int32_t action, const uint8_t *url, size_t length) {
+    cef_browser_t *b = browsers[@(slot)].pointerValue;
+    if (!b && action == 7) {
+        for (WebContext *route in contexts.allValues) [route.pending removeObjectForKey:@(slot)];
+        [sessions removeObjectForKey:@(slot)];
+        [updates removeObjectForKey:@(slot)];
+    }
+    if (!b) return;
+    switch (action) {
+        case 0: {
+            cef_frame_t *frame = b->get_main_frame(b);
+            if (!frame) return;
+            cef_string_t target = string([[NSString alloc] initWithBytes:url length:length encoding:NSUTF8StringEncoding]);
+            frame->load_url(frame, &target);
+            free(target.str);
+            RELEASE(frame);
+            break;
+        }
+        case 1: b->go_back(b); break;
+        case 2: b->go_forward(b); break;
+        case 3: b->reload(b); break;
+        case 4: b->reload_ignore_cache(b); break;
+        case 5: b->stop_load(b); break;
+        case 8: capture(b, @(slot)); break;
+        case 6: case 7: case 9: {
+            cef_browser_host_t *host = b->get_host(b);
+            if (action == 6) host->set_focus(host, 1);
+            else if (action == 7) host->close_browser(host, 1);
+            else {
+                NSView *child = (__bridge NSView *)host->get_window_handle(host);
+                child.superview.alphaValue = 1;
+            }
+            RELEASE(host);
+            break;
+        }
+    }
+}
+
+uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity) {
+    NSDictionary *change = updates[@(slot)];
+    if (!change) return 0;
+    NSData *json = [NSJSONSerialization dataWithJSONObject:change options:0 error:NULL];
+    if (json.length > capacity) {
+        [updates removeObjectForKey:@(slot)];
+        return json.length;
+    }
+    memcpy(out, json.bytes, json.length);
+    [updates removeObjectForKey:@(slot)];
+    return json.length;
+}
+void web_stop(void) {
+    @autoreleasepool {
+        for (NSNumber *slot in browsers.allKeys) {
+            cef_browser_t *b = browsers[slot].pointerValue;
+            cef_browser_host_t *host = b->get_host(b);
+            NSView *child = (__bridge NSView *)host->get_window_handle(host);
+            [child removeFromSuperview];
+            RELEASE(host);
+        }
+    }
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+    while (browsers.count && deadline.timeIntervalSinceNow > 0) @autoreleasepool {
+        pump();
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    }
+    [nextPump invalidate];
+    pump = NULL;
+    if (browsers.count) { NSLog(@"Chromium did not close all pages at quit"); return; }
+    [contexts removeAllObjects];
+    shutdownCEF();
+    [NSFileManager.defaultManager removeItemAtPath:temporaryRoot error:NULL];
+}
+#endif

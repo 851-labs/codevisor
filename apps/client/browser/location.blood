@@ -1,0 +1,53 @@
+namespace client.browser
+
+const HOME: str = "https://www.google.com/"
+
+@derive(Eq, Show) enum Location { Empty, Invalid, Address(str), Search(str) }
+
+/// Keep classification separate from submission. Only search words can go to a suggestion service.
+fn location(input: str) -> Location {
+    let text = input.trim()
+    if text.is_empty() { return .Empty }
+    let words = std.text.split_whitespace(text)
+    let first = words[0]
+    let host = std.text.lower(first.split("/")[0].split("?")[0].split("#")[0])
+    let explicit = host.ends_with(":") && first.contains("://")
+    let address = explicit || host == "localhost" || host.contains(".") || host.contains(":")
+        || host.starts_with("[") || host.contains("@") || first.contains("/")
+    if !address { return .Search(text.clone()) }
+    if words.len() > 1 { return .Invalid }
+    let url = client.web.navigation(text) ?? return .Invalid
+    .Address(url.href())
+}
+
+enum Problem { Empty, Invalid }
+fn Problem.message(p: Problem) -> str {
+    match p {
+        .Empty => "Enter a web address or search term."
+        .Invalid => "Enter a valid HTTP or HTTPS address without a username or password."
+    }
+}
+
+fn Location.destination(l: Location) -> Result<str, Problem> {
+    match l {
+        .Empty => .Err(.Empty)
+        .Invalid => .Err(.Invalid)
+        .Address(url) => .Ok(url.clone())
+        .Search(query) => {
+            let url = "https://www.google.com/search?q="
+            std.enc.push_percent(mut url, query, .Component)
+            .Ok(move url)
+        }
+    }
+}
+
+fn display_address(address: str) -> str {
+    let parsed: Option<std.url.Url> = try std.url.parse(address)
+    let .Some(url) = parsed else { return address.clone() }
+    let host = if url.host.starts_with("www.") { url.host[4..].clone() } else { url.host.clone() }
+    if url.port is .Some(port) {
+        if url.scheme == "https" && port == 443 || url.scheme == "http" && port == 80 { return host }
+        return "$host:$port"
+    }
+    host
+}

@@ -1,12 +1,7 @@
 namespace client.web_host
 
-pub extern service Native {
-    fn call(op: u64, id: u64, input: [u8], mut output: [u8]) -> u64 = "cv_web_call"
-}
-
 @derive(std.Json) struct Session { username: str, password: str }
-@derive(std.Json) struct Start { machine: str, address: str, endpoint: str, session: Session }
-pub struct Open { priv machine: client.workspaces.MachineId, priv address: str, priv endpoint: str }
+pub struct Open { priv machine: client.workspaces.MachineId, priv endpoint: str }
 pub struct Answer { priv id: core.RequestId, priv page: Open, priv session: Result<Session, api.Failure> }
 
 impl client.calls.Question<Answer> for Open {
@@ -16,76 +11,36 @@ impl client.calls.Question<Answer> for Open {
     }
 }
 
-pub fn call(op: u64, id: u64, text: str) -> u64 needs { Native } {
-    let empty: Vec<u8> = []
-    Native.call(op, id, std.bytes.of_str(text), mut empty)
-}
-
-fn start(a: Answer) -> client.web.Update needs { Native, client.calls.Addresses } {
-    let .Ok(endpoint) = client.calls.Addresses.address(a.page.machine) else { return .Offline("Machine offline") }
-    if endpoint.url != a.page.endpoint { return .Offline("Machine connection changed") }
+fn route(a: Answer) -> client.web.Route needs { client.calls.Addresses } {
+    let .Ok(endpoint) = client.calls.Addresses.address(a.page.machine) else { return .Offline }
+    if endpoint.url != a.page.endpoint { return .Offline }
     let session = match a.session {
-        .Err(e) => return if e is .Unreachable { .. } | .Interrupted { .. } { .Offline(e.message()) }
-            else { .Failed(e.message()) }
+        .Err(e) => return if e is .Unreachable { .. } | .Interrupted { .. } { .Offline } else { .Failed }
         .Ok(s) => s.clone()
     }
-    let start = Start {
-        machine: a.page.machine.text.clone(), address: a.page.address.clone()
-        endpoint: endpoint.url.clone(), session
-    }
-    if call(1, a.id.number, std.json.encode(start)) == 0 { return .Failed("Browser unavailable on this computer") }
-    .Changed(client.web.Page {
-        address: a.page.address.clone(), title: "", activity: .Loading, back: false, forward: false
+    .Proxy(client.web.Proxy {
+        machine: a.page.machine.text.clone(), endpoint: endpoint.url.clone()
+        username: session.username.clone(), password: session.password.clone()
     })
 }
 
-// Independent: loading is possible anywhere in the navigation history.
-@derive(std.Json) struct Change {
-    id: u64, address: str, title: str, loading: bool, back: bool, forward: bool, error: str
-}
-
-fn take() -> Option<client.web.Event> needs { Native } {
-    let bytes: Vec<u8> = []
-    let size = Native.call(2, 0, [], mut bytes)
-    if size == 0 || size > 1048576 { return .None }
-    bytes.resize_u8(size, 0)
-    if Native.call(2, 0, [], mut bytes) != size { return .None }
-    let json = std.bytes.to_str(bytes) ?? return .None
-    let event = std.json.decode<Change>(json) ?? return .None
-    let update: client.web.Update = if event.error.is_empty() {
-        .Changed(client.web.Page {
-            address: event.address.clone(), title: event.title.clone(), back: event.back, forward: event.forward
-            activity: if event.loading { .Loading } else { .Ready }
-        })
-    } else { .Failed(event.error.clone()) }
-    .Some(client.web.Event { id: core.RequestId.new(event.id), update })
-}
-
-pub layer Live(line: view std.sync.Mutex<client.calls.Line<Open, Answer>>): client.web.Pages
-    needs { Native, client.calls.Addresses } {
-    let immediate: std.sync.Mutex<Vec<client.web.Event>> = std.sync.Mutex.new([])
-    fn open(machine: client.workspaces.MachineId, address: str) -> core.RequestId {
+pub layer Live(line: view std.sync.Mutex<client.calls.Line<Open, Answer>>): client.web.Routes
+    needs { client.calls.Addresses } {
+    let immediate: std.sync.Mutex<Vec<client.web.Reply>> = std.sync.Mutex.new([])
+    fn connect(machine: client.workspaces.MachineId) -> core.RequestId {
         let .Ok(endpoint) = client.calls.Addresses.address(machine) else {
             let id = line.with { mut l => l.next_id() }
-            immediate.with { mut events => events.push(client.web.Event { id, update: .Offline("Machine offline") }) }
+            immediate.with { mut events => events.push(client.web.Reply { id, route: .Offline }) }
             return id
         }
-        let page = Open { machine: machine.clone(), address: address.clone(), endpoint: endpoint.url.clone() }
+        let page = Open { machine: machine.clone(), endpoint: endpoint.url.clone() }
         line.with { mut l => l.ask(machine, move page) }
     }
-    fn send(id: core.RequestId, command: client.web.Command) {
-        let op = match command {
-            .Visit(url) => { let _ = call(3, id.number, url); return }
-            .Back => 4, .Forward => 5, .Reload => 6, .ReloadFresh => 7, .Stop => 8, .Focus => 9
-        }
-        let _ = call(op, id.number, "")
-    }
-    fn take_events() -> Vec<client.web.Event> {
+    fn take() -> Vec<client.web.Reply> {
         let events = immediate.with { mut e => std.mem.take(mut e) }
         for a in move line.with({ mut l => l.take_events() }) {
-            events.push(client.web.Event { id: a.id, update: start(a) })
+            events.push(client.web.Reply { id: a.id, route: route(a) })
         }
-        while take() is .Some(e) { events.push(move e) }
         move events
     }
 }

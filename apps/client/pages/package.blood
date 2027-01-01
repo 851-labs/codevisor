@@ -4,6 +4,7 @@ Package {
     caps: []
     deps: [
         Dep { name: "client.web" }
+        Dep { name: "webview", allow_ffi: true }, Dep { name: "client.browser", allow_ffi: true }
         Dep { name: "client.new_chat", allow_ffi: true }
         Dep { name: "client.composer", allow_ffi: true }
         Dep { name: "client.preferences" }

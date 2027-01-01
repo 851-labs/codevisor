@@ -1,0 +1,16 @@
+/// A native web page in a surface of the window.
+Package {
+    name: "webview"
+    caps: []
+    deps: [Dep { name: "ui", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["web_*"]
+        macos: Link {
+            c_sources: ["mac/page.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit"]
+        }
+        linux: Link { c_sources: ["absent.c"] }
+        windows: Link { c_sources: ["absent.c"] }
+    }
+}

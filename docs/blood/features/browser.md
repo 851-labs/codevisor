@@ -4,9 +4,9 @@
 
 - [ ] (L) Open a live page on the workspace’s machine from a tab, split or chat link. Start at Google or the saved address and keep the same page when I move it.
 - [ ] (L) Update from Swift and stay signed in on each machine with the same browser profile. Keep cookies in sync when switching clients.
-- [ ] (M) Use ⌘L to edit an address or search Google. Keep focus and typed text and explain empty or invalid input.
+- [x] (M) Use ⌘L to edit an address or search Google. Keep focus and typed text and explain empty or invalid input.
 - [ ] (M) Suggest matches from my last 200 visits per profile and online search. Ignore stale results and keep typed addresses out of search suggestions.
-- [ ] (M) See the page title, icon, address, startup and first paint. Go back or forward, stop loading, reload with ⌘R or bypass the cache with ⌘⇧R.
+- [x] (M) See the page title, icon, address, startup and first paint. Go back or forward, stop loading, reload with ⌘R or bypass the cache with ⌘⇧R.
 - [ ] (M) Recover with Back or Try Again and tell a missing site, refused connection, proxy issue, secure connection failure, lost machine or redirect loop apart.
 - [ ] (M) Restore navigation, icons and tabs after relaunch without reopening dismissed dialogs. Keep background tabs beside their opener without stealing focus or opening after the parent closes.
 - [ ] (M) Open links and popups with the same sign-in and independent navigation. Answer dialogs and choose whether to leave a page with unsaved work.
@@ -91,7 +91,7 @@ The embedded Frameworks directory added 320.2 MiB and Resources added 18.9 MiB b
 
 ### Covering the native page
 
-Use `kit.web.surface` for a page in a pane. Keep a snapshot underneath it before an overlay appears. The Mac host places or hides the native child in the same transaction as the covering frame. Leave half a point for the pane dividers. Otherwise the inspector's line covers the page even at rest.
+Use `kit.web.surface` for a page in a pane. Keep a snapshot underneath it before an overlay appears. The Mac host places or hides the native child in the same transaction as the covering frame. Leave a whole point around the native page so the snapshot stays aligned to pixels and clears the half-point dividers. Otherwise the inspector's line covers the page even at rest.
 
 A snapshot has the size in points that the page had when captured and the page background. Keep that size while dragging. Clip what no longer fits and fill new space with the background until the resized page paints. This keeps text stationary. The first capture should be ready before revealing the child to avoid Chromium's white startup frame.
 
@@ -101,10 +101,16 @@ In an instrumented Blood sample window on macOS 26.6.2, the native host loaded a
 | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | ![Light page and overlays](../../../packages/blood/scripts/browser/light-page.png) | ![Dark page and overlays](../../../packages/blood/scripts/browser/dark-page.png) |
 
-The same ad hoc signed Blood test executable in a minimal bundle measured 13.5 MiB alone and 353.8 MiB with Chromium, its helpers, resources and the test bridge. The added apparent size was 340.3 MiB, or 138.0 MiB after zipping both bundles with the same settings. The recording adapter was only in the disposable test app. The normal client still needs the shared service and packaging.
+The same ad hoc signed Blood test executable in a minimal bundle measured 13.5 MiB alone and 353.8 MiB with Chromium, its helpers, resources and the test bridge. The added apparent size was 340.3 MiB, or 138.0 MiB after zipping both bundles with the same settings. The recording adapter was only in the disposable test app. The Mac development client uses the shared `webview.Pages` service. The Mac package uses the same adapter via [pages.sh](../../../packages/blood/scripts/browser/pages.sh).
 
 ### Shared page contract
 
-The window owns `client.web.Pages`. Open a browser profile or a plugin instance with a server-issued grant. Return a stable page ID immediately. Place that ID as hidden or visible with window, rectangle and scale. Focus, navigate and close by ID. Route events once per window turn by ID and navigation generation. Closing is terminal. A late callback cannot target another pane. Keep proxy sessions, downloads and profile grants in services. A plugin cannot choose the browser profile.
+The window owns `webview.Pages`. Open a browser profile or a plugin instance with a server-issued grant. Return a stable page ID immediately. Place that ID as hidden or visible with window, rectangle and scale. Focus, navigate and close by ID. Route events once per window turn by ID and navigation generation. Closing is terminal. A late callback cannot target another pane. Keep proxy sessions, downloads and profile grants in services. A plugin cannot choose the browser profile.
 
 Give each plugin installation and account its own isolated request context and storage. Resolve approved origins from the server grant. Enforce them in the host on initial navigation, redirects, frames, subresources, workers and popups. Deny by default on a missing or revoked grant. No ambient browser cookies, native bridge, downloads or automation rights. Sign-in has a separate short-lived context with a scoped callback. Keep provider flows that require a system browser external.
+
+### Mac packaging and profile migration
+
+Use [client.sh](../../../packages/blood/scripts/browser/client.sh) and [embed.sh](../../../packages/blood/scripts/browser/embed.sh) as the development bundle reference. The release bundle needs the signed `WebPage.dylib` alongside the pinned Chromium framework and helper apps in its private Frameworks directory. The client loads the adapter before AppKit startup and starts Chromium only on the first page.
+
+The client itself chooses a fresh disposable root and mock keychain by default. Packaging needs no test-profile flag. Keep that default until a migration using only synthetic profiles has demonstrated that the Swift and Blood clients preserve sign-in and keep machines isolated. Never point a development or migration test at a person's profile.

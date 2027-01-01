@@ -71,17 +71,22 @@ server)
     ;;
 client)
     shift
-    companion=host is_measured=no
+    companion=host is_measured=no window=yes
     for argument in "$@"; do
         case "$argument" in --bench) is_measured=yes ;; esac
         case "$argument" in
         --samples) companion=off ;;
-        --bench | --script | --shot | --pictures | --headless) companion=off; export MISO_BACKGROUND=1 ;;
+        --pictures) companion=off; window=no; export MISO_BACKGROUND=1 ;;
+        --bench | --script | --shot | --headless) companion=off; export MISO_BACKGROUND=1 ;;
         esac
     done
     if [ "$is_measured" = no ]; then build_unoptimized_on_mac; fi
     build_app debug "$companion"
     if [ $# = 0 ]; then set -- --server-data "$(node "$scripts/server.mjs" --folder)" --cache build/client-cache; fi
+    if [ "$platform" = darwin-arm64 ] && [ "$window" = yes ]; then
+        queue sh "$scripts/browser/client.sh"
+        exec build/cef/CodevisorClient.app/Contents/MacOS/CodevisorClient "$@"
+    fi
     exec build/client "$@"
     ;;
 drive)
