@@ -1,0 +1,11 @@
+/// Adapter: one low-delay HEVC decoder for a screen tile.
+Package {
+    name: "screen_media.decode"
+    caps: []
+    test_caps: [.Env]
+    deps: [Dep { name: "screen_media" }]
+    ffi: Ffi {
+        symbols: ["cv_tile_*"]
+        linux: Link { c_sources: ["linux/tile.c"], c_flags: ["-std=c23"], libs: ["dl", "pthread"] }
+    }
+}
