@@ -188,6 +188,7 @@ pub fn main() -> u8 {
 enum Activation { Active, Away }
 struct App {
     recorder: Recorder = .Waiting
+    report_server: u64 = 0
     activation: Activation = .Active
     screen: ScreenSession = .Idle
     devices: Devices = Devices {}
@@ -233,10 +234,14 @@ priv fn App.run_turn(
     let news = a.take_news(sh.host_handle(), sh.panel_has_key_focus())
     let sent = news.any({ m => m.starts_terminal_request() })
     for m in move news {
+        if m is .Launch(.Health(_, .Ok(health))) {
+            a.report_server = errors.live.server_release(health.version)
+            if a.recorder is .Recording(_) { errors.live.Native.server(a.report_server) }
+        }
         if a.recorder is .Recording(_) && a.window.may_report() {
             note_action(m)
             if a.recorder is .Recording(.Quiet) && write_failed(m)
-                && errors.live.write_failure() is .Some(issue) {
+                && errors.live.failure(.Write) is .Some(issue) {
                 a.recorder = .Recording(.Pending(issue.clone()))
             }
         }

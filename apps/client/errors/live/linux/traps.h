@@ -1,8 +1,9 @@
 #pragma once
+#include <errno.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <poll.h>
-#ifndef SYS_close_range
+#if defined(__linux__) && !defined(SYS_close_range)
 #define SYS_close_range 436
 #endif
 
@@ -12,6 +13,7 @@ static int control = -1;
 static struct {
     _Atomic uint64_t steps;
     _Atomic uint8_t flags;
+    _Atomic uint64_t server;
 } *shared_context;
 
 static void trap_line(const char *line, size_t n, int *state, uint32_t *frames, unsigned *count) {
@@ -67,25 +69,41 @@ static void observe(int input, int output, int stop) {
         (void)sent;
     }
     if (count && lseek(output, 0, SEEK_END) == 0) {
-        size_t length = encode(line, 3, build, atomic_load(&shared_context->steps), atomic_load(&shared_context->flags), frames, count);
+        size_t length = encode(line, 3, build, atomic_load(&shared_context->steps), atomic_load(&shared_context->flags),
+                               atomic_load(&shared_context->server), frames, count);
         ssize_t sent = write(output, line, length);
         (void)sent;
     }
     _exit(0);
 }
+static int observer_pipe(int ends[2]) {
+#ifdef __APPLE__
+    if (pipe(ends)) return -1;
+    if (fcntl(ends[0], F_SETFD, FD_CLOEXEC) || fcntl(ends[1], F_SETFD, FD_CLOEXEC)) {
+        close(ends[0]);
+        close(ends[1]);
+        return -1;
+    }
+    return 0;
+#else
+    return pipe2(ends, O_CLOEXEC);
+#endif
+}
 static int start_observer(int fd) {
     int ends[2], done[2];
-    if (pipe2(ends, O_CLOEXEC)) return 0;
-    if (pipe2(done, O_CLOEXEC)) { close(ends[0]); close(ends[1]); return 0; }
+    if (observer_pipe(ends)) return 0;
+    if (observer_pipe(done)) { close(ends[0]); close(ends[1]); return 0; }
     previous_stderr = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3);
     if (previous_stderr < 0) goto failed;
-    shared_context = mmap(NULL, sizeof *shared_context, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_SHARED, -1, 0);
+    shared_context = mmap(NULL, sizeof *shared_context, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
     if (shared_context == MAP_FAILED) goto failed;
     observer = fork();
     if (observer == 0) {
         close(ends[1]);
         if (dup2(ends[0], 0) < 0 || dup2(fd, 1) < 0 || dup2(done[0], 3) < 0) _exit(1);
+#ifdef __linux__
         if (syscall(SYS_close_range, 4, ~0U, 0) < 0)
+#endif
             for (int i = 4; i < 65536; i++) close(i);
         observe(0, 1, 3);
     }

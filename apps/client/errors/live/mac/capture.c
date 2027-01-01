@@ -1,3 +1,6 @@
+#define _DARWIN_C_SOURCE
+#include <CoreFoundation/CoreFoundation.h>
+#include <stdio.h>
 #include <mach/mach_vm.h>
 #include <time.h>
 #include <dispatch/dispatch.h>
@@ -19,11 +22,13 @@
 static _Atomic int pending = -1;
 static _Atomic uint64_t steps;
 static _Atomic uint8_t flags;
+static _Atomic uint64_t server;
 static uint64_t build;
 static uintptr_t base, first, last;
+#include "../linux/traps.h"
 static char file[PATH_MAX];
-static int faults[] = { SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGFPE };
-static struct sigaction previous[5];
+static int faults[] = { SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGFPE, SIGTRAP, SIGSYS };
+static struct sigaction previous[sizeof faults / sizeof *faults];
 static unsigned installed;
 static dispatch_source_t timer;
 static pthread_t window;
@@ -40,11 +45,12 @@ static size_t trace(char record[1024], unsigned kind, uintptr_t pc, uintptr_t fp
         fp = pair[0];
         pc = (pair[1] & 0x0000ffffffffffffULL) - 1;
     }
-    return encode(record, kind, build, atomic_load(&steps), atomic_load(&flags), frames, count);
+    return encode(record, kind, build, atomic_load(&steps), atomic_load(&flags),
+                  atomic_load(&server), frames, count);
 }
-uint64_t cv_report_write_failure(uint8_t *out, uint64_t room) {
+uint64_t cv_report_failure(uint8_t kind, uint8_t *out, uint64_t room) {
     if (room < 1024 || atomic_load(&pending) < 0) return 0;
-    return trace((char *)out, 6, (uintptr_t)__builtin_return_address(0), (uintptr_t)__builtin_frame_address(0));
+    return trace((char *)out, kind, (uintptr_t)__builtin_return_address(0), (uintptr_t)__builtin_frame_address(0));
 }
 static void save(unsigned kind, uintptr_t pc, uintptr_t fp) {
     int fd = atomic_exchange(&pending, -1);
@@ -68,10 +74,16 @@ static void capture(int number, siginfo_t *info, void *opaque) {
 }
 void cv_report_flags(uint8_t value) {
     atomic_store(&flags, value);
+    if (shared_context) atomic_store(&shared_context->flags, value);
+}
+void cv_report_server(uint64_t value) {
+    atomic_store(&server, value);
+    if (shared_context) atomic_store(&shared_context->server, value);
 }
 void cv_report_note(uint8_t step) {
     if (atomic_load(&pending) >= 0 && step >= 1 && step <= 36)
         atomic_store(&steps, (atomic_load(&steps) << 8) | step);
+    if (shared_context) atomic_store(&shared_context->steps, atomic_load(&steps));
 }
 void cv_report_fault(uint8_t kind) {
     save(kind, (uintptr_t)__builtin_return_address(0), (uintptr_t)__builtin_frame_address(0));
@@ -120,8 +132,10 @@ void cv_report_stop(void) {
         unlink(file);
         close(fd);
     }
+    end_observer();
     atomic_store(&steps, 0);
     cv_report_flags(0);
+    cv_report_server(0);
 }
 int cv_report_start(const char *path, size_t length, uint64_t number) {
     if (installed || !number || !length || length >= sizeof file || memchr(path, 0, length)) return 0;
@@ -135,10 +149,11 @@ int cv_report_start(const char *path, size_t length, uint64_t number) {
     int fd = open(file, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return 0;
     build = number;
+    if (fd > 2) start_observer(fd);
     atomic_store(&pending, fd);
     struct sigaction action = { .sa_sigaction = capture, .sa_flags = SA_SIGINFO | SA_RESETHAND };
     sigemptyset(&action.sa_mask);
-    for (unsigned i = 0; i < 5; i++) {
+    for (unsigned i = 0; i < sizeof faults / sizeof *faults; i++) {
         if (sigaction(faults[i], &action, &previous[i])) {
             cv_report_stop();
             return 0;
@@ -157,9 +172,28 @@ uint64_t cv_report_symbol(uint32_t pc, char *out, size_t room) {
     Dl_info info;
     if (!dladdr((void *)(image + pc), &info) || (uintptr_t)info.dli_fbase != image || !info.dli_sname) return 0;
     const char *name = info.dli_sname;
-    if (!strncmp(name, "blood$client_", 13)) name += 13;
+    if (!strncmp(name, "blood$", 6)) {
+        name += 6;
+        const char *separator = strchr(name, '_');
+        if (separator && !strncmp(separator + 1, "client.", 7)) name = separator + 1;
+    }
     size_t n = strcspn(name, "$");
     if (n > room || n != strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.")) return 0;
     memcpy(out, name, n);
     return n;
+}
+
+uint64_t cv_report_packaged(char *out, size_t room) {
+    CFBundleRef app = CFBundleGetMainBundle();
+    if (!app || !CFBundleGetIdentifier(app)) return 0;
+    CFTypeRef version = CFBundleGetValueForInfoDictionaryKey(app, CFSTR("CFBundleShortVersionString"));
+    CFTypeRef number = CFBundleGetValueForInfoDictionaryKey(app, CFSTR("CFBundleVersion"));
+    char v[32], b[24];
+    if (!version || !number || CFGetTypeID(version) != CFStringGetTypeID() ||
+        CFGetTypeID(number) != CFStringGetTypeID() ||
+        !CFStringGetCString(version, v, sizeof v, kCFStringEncodingASCII) ||
+        !CFStringGetCString(number, b, sizeof b, kCFStringEncodingASCII) ||
+        strspn(v, "0123456789.") != strlen(v) || strspn(b, "0123456789") != strlen(b)) return room;
+    int n = snprintf(out, room, "{\"version\":\"%s\",\"number\":\"%s\",\"system\":\"macOS\"}", v, b);
+    return n > 0 ? (size_t)n : room;
 }
