@@ -31,13 +31,17 @@ fn State.place(
 
 fn State.move_menu(s: State, key: str, mut menu: ui.Menu<Msg>) {
     let row = s.list.item(key) ?? return
+    let tabs = s.tab(key).is_some()
     let siblings: Vec<str> = []
     for item in s.list.items() {
         if row.role is .Group {
             if item.role is .Group && item.can_move { siblings.push(item.id.clone()) }
             continue
         }
-        if item.parent != row.parent || !(Selection.of_row(item.id) is .Some(.Workspace(_))) { continue }
+        if item.parent != row.parent { continue }
+        if tabs {
+            if !item.id.starts_with("tab:") { continue }
+        } else if !(Selection.of_row(item.id) is .Some(.Workspace(_))) { continue }
         siblings.push(item.id.clone())
     }
     let i = siblings.find_index({ id => id == key }) ?? return
@@ -85,6 +89,10 @@ priv fn Grouping.order_key(mode: Grouping) -> str {
 
 priv fn order_id(id: str) -> str {
     if id.starts_with("machine:") { return id[8..].clone() }
+    if id.starts_with("project:") {
+        let parts = std.text.split(id, ":")
+        if parts.len() == 3 { return std.text.upper(parts[2]) }
+    }
     if id.starts_with("repository:") { return "repo|${id[11..]}" }
     id.clone()
 }
@@ -121,8 +129,8 @@ priv fn arranged(saved: Vec<str>, shown: Vec<str>) -> Vec<str> {
     result
 }
 
-fn State.move_heading(mut s: State, id: str, before: Option<str>, known: client.workspaces.Snapshot) {
-    let mode = s.grouping(known)
+fn State.move_heading(mut s: State, id: str, before: Option<str>) {
+    let mode = s.grouping()
     let shown: Vec<str> = []
     let moving = order_id(id)
     if before == .Some(id.clone()) { return }
@@ -155,6 +163,8 @@ test "machine headings move with their children and project order stays independ
         })
     }
     let s = State.new()
+    assert s.grouping() == .None
+    s.set_grouping(.Machine)
     s.show(known, .NewChat, 0)
     s.drop("machine:b", .None, .Some("machine:a"), known)
     s.show(known, .NewChat, 0)
@@ -167,4 +177,8 @@ test "machine headings move with their children and project order stays independ
     assert s.list.items()[2].id == "repository:b"
     assert s.saved_order(.Machine) == ["b", "a"]
     assert s.saved_order(.Project) == ["repo|b", "repo|a"]
+}
+
+test "the order of projects without a repository uses the server UUID" {
+    assert order_id("project:laptop:abcd") == "ABCD"
 }

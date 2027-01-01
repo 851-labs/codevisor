@@ -27,7 +27,17 @@ fn State.decorate(
     mode: Grouping, status: str
 ) {
     let parts: Vec<str> = []
-    if s.details.contains(.Status) { append(mut parts, row.title, status) }
+    if s.details.contains(.Status) && !status.is_empty() && row.title != status {
+        parts.push(status.clone())
+        match w.attention() {
+            .Approval | .Question => row.subtitle_prefix = .Some((status.clone(), .Orange))
+            .Failed { .. } => {
+                let tint: kit.navigation.Tint = if status == "Usage Limit" { .Orange } else { .Red }
+                row.subtitle_prefix = .Some((status.clone(), tint))
+            }
+            .None | .Working | .Unread => {}
+        }
+    }
     if s.details.contains(.Project) && mode != .Project { append(mut parts, row.title, w.project) }
     let git = s.git.value(w)
     if s.details.contains(.Branch) { append(mut parts, row.title, git.branch) }
@@ -37,7 +47,7 @@ fn State.decorate(
         row.tooltip = pr.title.clone()
     }
     if mode != .Machine && known.machine(w.machine) is .Some(m) {
-        if s.details.contains(.Machine) && known.machines.len() > 1 {
+        if s.details.contains(.Machine) {
             row.trailing_symbol = client.icons.for_machine(m.kind).symbol()
             row.tooltip = if row.tooltip.is_empty() { m.name.clone() } else { "${m.name} · ${row.tooltip}" }
         }
@@ -51,7 +61,7 @@ fn State.decorate(
         row.tooltip = "Git details unavailable: $reason"
     }
     row.subtitle = std.text.join(parts, " · ")
-    if !row.subtitle.is_empty() { row.height = 44.0 }
+    if !row.subtitle.is_empty() { row.height = TWO_LINES }
 }
 
 /// The viewport is indexed once per layout. Moving by one row never visits the full list.
@@ -59,9 +69,9 @@ enum Timer { Idle, Scheduled }
 struct Git {
     refresh: Timer = .Idle
     paint: Timer = .Idle
-    rows: Vec<(f32, client.workspaces.WorkspaceId)> = []
+    rows: Vec<(f32, client.workspaces.WorkspaceId, u64)> = []
     requests: Map<client.workspaces.WorkspaceId, Lookup> = Map.new<client.workspaces.WorkspaceId, Lookup>()
-    visible: Vec<client.workspaces.WorkspaceId> = []
+    visible: Vec<(client.workspaces.WorkspaceId, u64)> = []
     offset: f32 = -1.0
     height: f32 = 0.0
 }
@@ -78,9 +88,10 @@ fn Git.value(g: Git, w: client.workspaces.Workspace) -> client.workspaces.Decora
 fn Git.index(mut g: Git, rows: Vec<kit.navigation.Item>) {
     g.rows.clear()
     g.visible.clear()
-    let top = kit.TOOLBAR_HEIGHT
-    for row in rows {
-        if Selection.of_row(row.id) is .Some(.Workspace(key)) { g.rows.push((top, key.clone())) }
+    let top = LIST_TOP
+    for i in 0..rows.len() {
+        let row = rows[i]
+        if Selection.of_row(row.id) is .Some(.Workspace(key)) { g.rows.push((top, key.clone(), i)) }
         top += row.height
     }
     g.offset = -1.0
@@ -93,18 +104,22 @@ fn Git.view(mut g: Git, offset: f32, height: f32) {
     let (lo, hi) = (0u64, g.rows.len())
     while lo < hi {
         let middle = (lo + hi) / 2
-        if g.rows[middle].0 + 44.0 <= offset + kit.TOOLBAR_HEIGHT { lo = middle + 1 } else { hi = middle }
+        if g.rows[middle].0 + TWO_LINES <= offset + LIST_TOP { lo = middle + 1 } else { hi = middle }
     }
     for i in lo..g.rows.len() {
         if g.rows[i].0 >= offset + height { break }
-        g.visible.push(g.rows[i].1.clone())
+        g.visible.push((g.rows[i].1.clone(), g.rows[i].2))
     }
 }
 
 pub fn State.ask_git(s: State, known: client.workspaces.Snapshot) -> Vec<Msg> needs { client.workspaces.Filing } {
     let out: Vec<Msg> = []
+    if s.clock is .Idle(_) && s.details.contains(.Status)
+        && s.git.visible.any({ id => s.family.timed.contains(id.0) }) {
+        out.push(.Clock(client.workspaces.Filing.now_ms()))
+    }
     if !s.details.contains(.Branch) && !s.details.contains(.PullRequest) { return out }
-    for key in s.git.visible {
+    for (key, _) in s.git.visible {
         if s.git.requests.contains(key) { continue }
         let w = known.workspace(key) ?? continue
         if w.repository.is_none() || !(known.machine(w.machine) is .Some(m) && m.reach is .Online) { continue }
@@ -131,6 +146,7 @@ test "properties omit headings, repeated text and the title, keeping the mark wh
     let known = client.workspaces.Snapshot {}
     let row = s.workspace_row(w, known, .Machine, .None)
     assert row.detail == "#31" && row.subtitle == "Needs Input · Project"
+    assert row.subtitle_prefix == .Some(("Needs Input", .Orange))
     s.details = [.Project]
     let compact = s.workspace_row(w, known, .Project, .None)
     assert compact.detail.is_empty() && compact.subtitle.is_empty() && compact.symbol == row.symbol
@@ -141,11 +157,11 @@ test "properties omit headings, repeated text and the title, keeping the mark wh
 test "only visible workspace rows are asked about Git" {
     let g = Git {}
     for i in 0..1000 {
-        let y = kit.TOOLBAR_HEIGHT + i.to_f32() * 44.0
-        g.rows.push((y, client.workspaces.WorkspaceId { text: "$i" }))
+        let y = LIST_TOP + i.to_f32() * TWO_LINES
+        g.rows.push((y, client.workspaces.WorkspaceId { text: "$i" }, i))
     }
-    g.view(4400.0, kit.TOOLBAR_HEIGHT + 88.0)
-    assert g.visible.len() == 2 && g.visible[0].text == "100" && g.visible[1].text == "101"
+    g.view(4200.0, LIST_TOP + 84.0)
+    assert g.visible.len() == 2 && g.visible[0].0.text == "100" && g.visible[1].0.text == "101"
 }
 
 pub fn State.tooltips(s: State, now: u64) -> Vec<(ui.Id, str)> { s.list.tooltips(now) }
@@ -181,7 +197,7 @@ priv fn shown(p: client.filing.Preferences, one: Property) -> bool {
     if p.get("sidebar.rowDetails") is .Some(value) && (try value.read<Vec<str>>()) is .Ok(keys) {
         return keys.contains(one.key()) || one == .Handle && keys.contains("worktree")
     }
-    one != .Branch
+    true
 }
 
 fn State.read_choices(mut s: State) {
@@ -206,4 +222,43 @@ test "individual properties override legacy details and the old worktree setting
     s.set_grouping(.None)
     s.read_choices()
     assert s.details.contains(.Handle) && s.choice == .None
+}
+
+enum Clock { Idle(i64), Waiting(i64) }
+fn Clock.wall(c: Clock) -> i64 { match c { .Idle(ms) | .Waiting(ms) => ms } }
+
+fn Clock.status(c: Clock, w: client.workspaces.Workspace) -> str {
+    for t in w.tabs {
+        if t.content is .Chat { attention: .Working, .. } && t.working_since_ms is .Some(start) {
+            return "Working ${elapsed(c.wall() - start)}"
+        }
+    }
+    "Working"
+}
+
+priv fn elapsed(ms: i64) -> str {
+    let seconds = std.num.max(0i64, ms / 1000)
+    let minutes = seconds / 60
+    let hours = minutes / 60
+    if hours >= 24 { return "${hours / 24}d ${hours % 24}h" }
+    if hours > 0 { return "${hours}h ${minutes % 60}m" }
+    if minutes > 0 { return "${minutes}m ${seconds % 60}s" }
+    "${seconds}s"
+}
+
+test "working time floors seconds and uses the two largest units" {
+    assert elapsed(-1000) == "0s" && elapsed(108_999) == "1m 48s"
+    assert elapsed(3_660_000) == "1h 1m" && elapsed(90_000_000) == "1d 1h"
+}
+
+/// Repaint just the second line of visible active rows. Preserve scroll, drag and inline edits.
+fn State.update_times(mut s: State, known: client.workspaces.Snapshot) {
+    for (key, at) in s.git.visible {
+        let i = s.family.timed.lookup(key) ?? continue
+        if i >= known.workspaces.len() || known.workspaces[i].id != key { continue }
+        let w = known.workspaces[i]
+        let mode = if s.groups.parent(key.text).is_some() { Grouping.None } else { s.grouping() }
+        let row = s.workspace_row(w, known, mode, .None)
+        s.list.replace_subtitle(at, row.id, move row.subtitle)
+    }
 }

@@ -114,7 +114,7 @@ fn State.drop(
     mut s: State, id: str, parent: Option<str>, before: Option<str>, known: client.workspaces.Snapshot
 ) {
     if s.list.item(id) is .Some(h) && h.role is .Group && h.can_move {
-        s.move_heading(id, before, known)
+        s.move_heading(id, before)
         return
     }
     if !(s.groups.sync is .Ready) { return }

@@ -4,7 +4,8 @@ namespace client.sidebar
 priv const WORKSPACE_PREFIX: str = "workspace:"
 priv const NEW_CHAT_ROW: str = "new-chat"
 /// A row with the name of the project under its title.
-priv const TWO_LINES: f32 = 44.0
+const TWO_LINES: f32 = 42.0
+const LIST_TOP: f32 = kit.TOOLBAR_HEIGHT + 9.0
 priv const WORKSPACE_INDENTATION: f32 = 8.0
 
 fn Selection.row_id(s: Selection) -> str {
@@ -25,19 +26,22 @@ fn Selection.of_row(id: str) -> Option<Selection> {
 
 @derive(Copy, Eq) pub enum Grouping { Automatic, Machine, Project, None }
 
-fn State.grouping(s: State, known: client.workspaces.Snapshot) -> Grouping {
-    if s.choice != .Automatic { return s.choice }
-    if known.machines.len() > 1 { .Machine } else { .None }
+fn State.grouping(s: State) -> Grouping {
+    if s.choice == .Automatic { .None } else { s.choice }
 }
 
 fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection) -> Vec<kit.navigation.Item> {
-    let out: Vec<kit.navigation.Item> = [kit.navigation.Item.new(NEW_CHAT_ROW, "New Chat", client.icons.Icon.NewChat.symbol())]
+    let out: Vec<kit.navigation.Item> = [kit.navigation.Item.new(NEW_CHAT_ROW, "New chat", client.icons.Icon.NewChat.symbol())]
     out[0].is_fixed = true
+    out[0].height = 30.0
+    out[0].accessibility_label = "New Chat"
+    out[0].indentation = -1.0
     s.notices(mut out)
-    let mode = s.grouping(known)
+    let mode = s.grouping()
     let headings: Vec<kit.navigation.Item> = []
     let children = Map.new<str, Vec<u64>>()
     let loose: Vec<u64> = []
+    let reachable = Set.new<str>()
     if mode == .Machine {
         for m in known.machines {
             headings.push(machine_row(m, s.folded.contains(.Machine(m.id.clone()))))
@@ -59,6 +63,9 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
         } else if mode == .Project && !w.project.is_empty() {
             let group = Group.project(w)
             let key = group.id()
+            if !w.project_id.is_empty() && known.machine(w.machine) is .Some(m) && m.reach is .Online {
+                let _ = reachable.insert(key.clone())
+            }
             if !children.contains(key) {
                 let row = kit.navigation.Item.new(key, w.project, client.icons.Icon.Project.symbol())
                 row.role = .Group
@@ -103,11 +110,13 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
         let all = mode.heading()
         let title = all.id()
         let heading = kit.navigation.Item.heading(title, title)
+        heading.height = 30.0
         heading.is_expanded = .Some(!s.folded.contains(all))
         out.push(move heading)
         if !s.folded.contains(all) {
             for i in loose { s.append_family(mut out, i, known, mode, .None) }
             for group in move headings {
+                if reachable.contains(group.id) { add_chat(mut group) }
                 let id = group.id.clone()
                 let members = children.lookup(id) ?? []
                 let closed = group.is_expanded == .Some(false)
@@ -132,7 +141,8 @@ fn Grouping.heading(mode: Grouping) -> Group {
 }
 fn Group.project(w: client.workspaces.Workspace) -> Group {
     if w.repository is .Some(repo) && !repo.is_empty() { return .Repository(repo.clone()) }
-    .Project(w.machine.clone(), w.project.clone())
+    let id = if w.project_id.is_empty() { w.project.clone() } else { w.project_id.clone() }
+    .Project(w.machine.clone(), id)
 }
 fn Group.id(g: Group) -> str {
     match g {
@@ -155,6 +165,7 @@ priv fn machine_row(m: client.workspaces.Machine, is_folded: bool) -> kit.naviga
     )
     row.role = .Group
     row.is_expanded = .Some(!is_folded)
+    if m.reach is .Online { add_chat(mut row) }
     if m.reach is .Offline { reason } {
         row.is_secondary = true
         row.tooltip = reason.clone()
@@ -169,10 +180,10 @@ fn State.workspace_row(
 ) -> kit.navigation.Item {
     let title = if w.title.is_empty() { "Workspace" } else { w.title.clone() }
     let row = kit.navigation.Item.new(Selection.Workspace(w.id.clone()).row_id(), title, .None)
-    if parent.is_some() { row.indentation = WORKSPACE_INDENTATION }
+    row.indentation = if parent.is_some() { WORKSPACE_INDENTATION } else { -2.0 }
     row.parent = move parent
-    row.truncates_middle = true
-    let status = if w.attention() is .Working { "Working" } else if w.attention() is .Question {
+    row.truncates_middle = false
+    let status = if w.attention() is .Working { s.clock.status(w) } else if w.attention() is .Question {
         "Needs Input"
     } else if w.attention() is .Approval {
         "Needs Approval"
@@ -269,4 +280,55 @@ test "project groups use repository identity, leave loose work outside and revea
     assert s.list.item("workspace:different").is_some() && s.list.item("workspace:loose").is_some()
     s.select(known, .Workspace(known.workspaces[1].id.clone()), 1)
     assert s.list.item("workspace:first").is_some() && s.list.item("workspace:copy").is_some()
+}
+
+priv fn add_chat(mut row: kit.navigation.Item) {
+    row.actions.push(kit.navigation.Action { symbol: client.icons.Icon.Add.symbol(), label: "New Chat in ${row.title}" })
+}
+
+/// Resolve at activation, so a disconnected machine cannot take a draft away from a reachable copy.
+fn State.seed(
+    s: State,
+    key: str, known: client.workspaces.Snapshot, selection: Selection
+) -> Option<(client.workspaces.MachineId, Option<str>)> {
+    let preferred = if selection is .Workspace(id) && known.workspace(id) is .Some(w) {
+        w.machine.text.clone()
+    } else { "" }
+    for machine in known.machines {
+        if key == Group.Machine(machine.id.clone()).id() && machine.reach is .Online {
+            return .Some((machine.id.clone(), .None))
+        }
+    }
+    let fallback: Option<(client.workspaces.MachineId, Option<str>)> = .None
+    for w in known.workspaces {
+        if s.groups.parent(w.id.text).is_some() { continue }
+        if w.project_id.is_empty() || w.project.is_empty() || Group.project(w).id() != key { continue }
+        if !(known.machine(w.machine) is .Some(m) && m.reach is .Online) { continue }
+        if fallback.is_none() || w.machine.text == preferred {
+            fallback = .Some((w.machine.clone(), .Some(w.project_id.clone())))
+            if w.machine.text == preferred { break }
+        }
+    }
+    fallback
+}
+
+test "a project heading seeds the preferred reachable copy by server ID, not by name" {
+    let known = client.workspaces.Snapshot {}
+    for key in ["one", "two"] {
+        let machine = client.workspaces.MachineId { text: key.clone() }
+        known.machines.push(client.workspaces.Machine {
+            id: machine.clone(), name: key.clone(), kind: .Server, reach: .Online
+        })
+        known.workspaces.push(client.workspaces.Workspace {
+            id: client.workspaces.WorkspaceId { text: key.clone() }, title: key.clone(), machine: machine.clone()
+            project: "Notes", project_id: "id-$key", repository: .Some("notes")
+        })
+    }
+    let s = State.new()
+    let selected = Selection.Workspace(known.workspaces[1].id.clone())
+    assert s.seed("repository:notes", known, selected) is .Some((_, .Some("id-two")))
+    known.machines[1].reach = .Offline { reason: "Away" }
+    assert s.seed("repository:notes", known, selected) is .Some((_, .Some("id-one")))
+    assert s.seed("machine:two", known, selected).is_none()
+    assert s.seed("machine:one", known, selected) is .Some((_, .None))
 }

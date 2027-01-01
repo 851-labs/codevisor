@@ -128,7 +128,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             let old = s.destination()
             let .Some(target) = move out else { return }
-            let answered = target is .Saved(_)
+            let handled = target is .Saved(_) | .NewChatIn { .. }
             let focus = enter && target is .Open(_)
             s.visit(move target, mut cmds)
             if focus && s.page_index() is .Some(i) {
@@ -136,7 +136,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 let tab = s.pages[i].selected_id().to_owned()
                 s.handle(.Page(move id, .Tab(.Select(move tab))), mut cmds)
             }
-            if answered { return }
+            if handled { return }
             if browse { cmds.focus(s.sidebar.focus_id()) }
             else if s.shown is .NewChat { s.draft.focus(mut cmds) }
             s.record(old)
@@ -239,11 +239,18 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
             }
         }
         .Updates => s.open_settings(.Some(client.settings.places.Link.to(.Developer, "update-channel")), mut cmds)
+        .NewChatIn { machine, project } => s.handle(.Target(move machine, move project), mut cmds)
         .NewChat => s.show(.NewChat, now)
         .Open(id) => s.open(id, now)
         .NewTab(id) => {
             s.open(id, now)
             if s.shown == .Workspace(id.clone()) && s.page_index() is .Some(i) { s.run_in_page(i, .NewTab, mut cmds) }
+        }
+        .SplitTab(tab, side) => {
+            s.open(tab.workspace, now)
+            if s.shown == .Workspace(tab.workspace.clone()) {
+                s.handle(.Page(tab.workspace.clone(), .MoveTabIntoSplit(tab.id.clone(), side)), mut cmds)
+            }
         }
         .Tab(tab, action) => {
             s.open(tab.workspace, now)

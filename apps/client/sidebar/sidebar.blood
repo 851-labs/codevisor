@@ -3,12 +3,13 @@ namespace client.sidebar
 
 pub enum Msg {
     ToggleProperty(Property), Viewed(f32, f32), Looking(client.workspaces.WorkspaceId, core.RequestId)
-    RefreshGit, RepaintGit, Syncing(core.RequestId)
+    Animate, Frame, Clock(i64), Tick, RefreshGit, RepaintGit, Syncing(core.RequestId)
     ForgetArchived(client.workspaces.WorkspaceId)
-    Move(str, Option<str>)
+    StartIn(str), Move(str, Option<str>)
     History(client.workspaces.WorkspaceId, client.conversation.Msg), Cycle(bool)
     Edit(client.workspaces.WorkspaceChange), Sent(client.workspaces.WorkspaceChange, core.RequestId)
     Reveal(client.workspaces.WorkspaceId)
+    SplitTab(Tab, kit.dock.Side)
     SelectTab(Tab), CloseTab(Tab), RenameRow(str), NewTab(client.workspaces.WorkspaceId)
     List(kit.navigation.Msg), Group(Grouping), Updates
     Arrange(client.filing.Arrange), Answer(client.workspaces.FilingEvent)
@@ -20,7 +21,9 @@ pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg {
 pub enum Out {
     Archived(client.workspaces.WorkspaceId)
     Saved(client.workspaces.WorkspaceChange)
+    NewChatIn { machine: client.workspaces.MachineId, project: Option<str> }
     Updates, NewChat, Open(client.workspaces.WorkspaceId)
+    SplitTab(Tab, kit.dock.Side)
     Tab(Tab, TabAction), NewTab(client.workspaces.WorkspaceId)
 }
 
@@ -33,14 +36,15 @@ pub enum TabAction { Open, Close, Rename(str), Move(u64) }
 
 pub struct State {
     priv preferences: client.filing.Preferences = client.filing.Preferences.new()
-    priv details: Vec<Property> = [.PullRequest, .Machine, .Status, .Project, .Handle]
+    priv details: Vec<Property>
+    priv spinner: Spinner = .Idle(0)
+    priv clock: Clock = .Idle(0)
     priv git: Git = Git {}
     priv reader: Option<Reader> = .None
     priv archive: Archive = .Closed
     priv filed_archives: Vec<client.workspaces.WorkspaceId> = []
     priv saving: Vec<Saving> = []
     priv family: Family = Family {}
-    priv folded_tabs: Vec<client.workspaces.WorkspaceId> = []
     priv strips: Map<client.workspaces.WorkspaceId, Strip> = Map.new<client.workspaces.WorkspaceId, Strip>()
     priv list: kit.navigation.State
     priv groups: client.filing.Groups = client.filing.Groups.new()
@@ -50,9 +54,9 @@ pub struct State {
 }
 pub fn State.new() -> State {
     let options = kit.navigation.Options {
-        top: kit.TOOLBAR_HEIGHT, focuses_headings: true, can_drag_rows: true
+        top: LIST_TOP, focuses_headings: true, can_drag_rows: true
     }
-    State { list: kit.navigation.State.new("Workspaces", options) }
+    State { list: kit.navigation.State.new("Workspaces", options), details: Property.values() }
 }
 /// Shows what is known now. `now` is the time of the frame, for the rows that move.
 pub fn State.show(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
@@ -68,7 +72,7 @@ priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection:
     s.family = family(known, s.groups, selection)
     s.footer = footer(known)
     let selected = selection.row_id()
-    if selection is .Workspace(key) && !s.folded_tabs.contains(key) && (try s.strips.get(key)) is .Ok(strip)
+    if selection is .Workspace(key) && (try s.strips.get(key)) is .Ok(strip)
         && strip.items.len() > 1 {
         selected = strip.selected(key)
     }
@@ -90,7 +94,7 @@ pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: 
         s.show(known, selection, now)
     }
     if s.list.item(id).is_some() {
-        if selection is .Workspace(key) && !s.folded_tabs.contains(key) && (try s.strips.get(key)) is .Ok(strip) {
+        if selection is .Workspace(key) && (try s.strips.get(key)) is .Ok(strip) {
             s.list.select(strip.selected(key), now)
         } else { s.list.select(id, now) }
         return
@@ -99,10 +103,10 @@ pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: 
         let root = index
         while root < s.family.links.len() && s.family.links[root].owner() is .Some(parent) { root = parent }
         let w = known.workspaces[root]
-        let group = if s.grouping(known) == .Machine { Group.Machine(w.machine.clone()) } else {
+        let group = if s.grouping() == .Machine { Group.Machine(w.machine.clone()) } else {
             Group.project(w)
         }
-        let heading = s.grouping(known).heading()
+        let heading = s.grouping().heading()
         let section = s.groups.parent(w.id.text)
         s.folded.retain { one => one != group && one != heading && section != .Some(one.id()) }
     }
@@ -133,6 +137,22 @@ pub fn State.on(
             }
             return .None
         }
+        .Animate => {
+            if s.spinner is .Idle(frame) {
+                s.spinner = .Scheduled(frame)
+                cmds.after(std.time.millis(125), .Frame)
+            }
+            return .None
+        }
+        .Frame => { s.spinner = .Idle((s.spinner.frame() + 1) % 10); return .None }
+        .Clock(ms) => {
+            let changed = s.clock.wall() != ms
+            s.clock = .Waiting(ms)
+            if changed { s.update_times(known) }
+            cmds.after(std.time.millis(1000), .Tick)
+            return .None
+        }
+        .Tick => { s.clock = .Idle(s.clock.wall()); return .None }
         .RefreshGit => {
             s.git.refresh = .Idle
             s.git.requests.clear()
@@ -163,9 +183,17 @@ pub fn State.on(
             }
             return .None
         }
+        .StartIn(key) => {
+            let (machine, project) = s.seed(key, known, selection) ?? return .None
+            return .Some(.NewChatIn { machine, project })
+        }
         .Move(key, before) => {
+            if s.tab(key) is .Some(tab) {
+                let index = s.tab_position(tab, before, known) ?? return .None
+                return .Some(.Tab(tab.clone(), .Move(index)))
+            }
             if s.list.item(key) is .Some(h) && h.role is .Group && h.can_move {
-                s.move_heading(key, before, known)
+                s.move_heading(key, before)
                 s.show(known, selection, cmds.now())
             } else if Selection.of_row(key) is .Some(.Workspace(id)) && s.list.item(key) is .Some(row) {
                 let parent = row.parent.clone()
@@ -180,6 +208,7 @@ pub fn State.on(
         }
         .Reveal(id) => return .Some(.Open(move id))
         .SelectTab(tab) => return .Some(.Tab(move tab, .Open))
+        .SplitTab(tab, side) => return .Some(.SplitTab(move tab, side))
         .CloseTab(tab) => return .Some(.Tab(move tab, .Close))
         .NewTab(id) => return .Some(.NewTab(move id))
         .RenameRow(id) => {
@@ -288,25 +317,21 @@ pub fn State.on(
             return .Some(.Tab(tab.clone(), .Close))
         }
         .Some(.ActionPressed { id, action }) => {
+            if s.list.item(id) is .Some(h) && h.role is .Group && h.actions.any({ a => a.label == action }) {
+                return s.on(.StartIn(id.clone()), known, selection, mut cmds)
+            }
             s.press_control(id, action, known)
             s.show(known, selection, cmds.now())
         }
         .Some(.Dropped { id, group, before }) => {
             if s.tab(id) is .Some(tab) {
                 if group != .Some(Selection.Workspace(tab.workspace.clone()).row_id()) { return .None }
-                let index = s.tab_position(tab, before, known) ?? return .None
-                return .Some(.Tab(tab.clone(), .Move(index)))
+                return s.on(.Move(move id, move before), known, selection, mut cmds)
             }
             s.drop(id, group, before, known)
             s.show(known, selection, cmds.now())
         }
         .Some(.Toggled(id)) => {
-            if Selection.of_row(id) is .Some(.Workspace(key)) {
-                if s.folded_tabs.contains(key) { s.folded_tabs.retain { one => one != key } }
-                else { s.folded_tabs.push(key.clone()) }
-                s.show(known, selection, cmds.now())
-                return .None
-            }
             let group = group_for(id, known, s.groups) ?? return .None
             if s.folded.contains(group) { s.folded.retain { one => one != group } } else { s.folded.push(group) }
             s.show(known, selection, cmds.now())
@@ -321,11 +346,7 @@ pub fn State.on(
                 return .None
             }
             if key is .Some(row) && s.tab(row) is .Some(tab) {
-                menu.item("Open Tab", .SelectTab(tab.clone()))
-                menu.item("Rename Tab…", .RenameRow(row.clone()))
-                if s.list.item(row) is .Some(item) && !item.actions.is_empty() {
-                    menu.item("Close Tab", .CloseTab(tab.clone()))
-                }
+                s.tab_menu(row, tab, mut menu)
                 cmds.context_menu_at(s.list.menu_id(key), move menu)
                 return .None
             }
@@ -345,6 +366,7 @@ pub fn State.on(
                 }
             }
             if key is .Some(row) && s.list.item(row) is .Some(h) && h.role is .Group && h.can_move {
+                if !h.actions.is_empty() { menu.item("New Chat", .StartIn(row.clone())) }
                 s.move_menu(row, mut menu)
             }
             s.filing_menu(key, mut menu)
@@ -356,38 +378,6 @@ pub fn State.on(
             cmds.context_menu_at(s.list.menu_id(key), move menu)
         }
         _ => {}
-    }
-    .None
-}
-/// The pane, `w` by `h`.
-pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Msg>) {
-    let p = page.on_pane()
-    if s.draw_prompt(w, p, mut v) { return }
-    v.stack("all", ui.Box { h: .Fill }) { mut v =>
-        let bottom: f32 = if s.footer is .Hidden { 0.0 } else { 32.0 }
-        let height = std.num.max(0.0, h - bottom)
-        let offset = s.list.offset(v.now_ns)
-        if offset != s.git.offset || height != s.git.height { v.tell(.Viewed(offset, height)) }
-        v.scope("list", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
-            s.list.draw(p, mut v, w, height)
-        }
-        s.footer.draw(w, height, p, mut v)
-        kit.scroll.pane_edge_effect(mut v, "edge", kit.TOOLBAR_HEIGHT, s.list.offset(v.now_ns), p, false)
-    }
-}
-
-/// Walk the rendered order, including New Chat only for row stepping.
-pub fn State.step(s: State, shown: Selection, back: bool, workspaces: bool) -> Option<Out> {
-    let rows = s.list.items()
-    let id = if s.list.selected() is .Some(one) { one.to_owned() } else { shown.row_id() }
-    let n = rows.len
-    if n == 0 { return .None }
-    let at = if back { 0u64 } else { n - 1 }
-    for i in 0..n { if rows[i].id == id { at = i; break } }
-    for _ in 0..n {
-        at = (at + if back { n - 1 } else { 1 }) % n
-        if workspaces && !(Selection.of_row(rows[at].id) is .Some(.Workspace(_))) { continue }
-        if move s.target(rows[at].id, shown) is .Some(next) { return .Some(move next) }
     }
     .None
 }

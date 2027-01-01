@@ -51,9 +51,9 @@ fn collect_workspaces(
         let repository: Option<str> = if projects.lookup(w.project_id) is .Some(at) {
             r.projects[at].repo_key.clone()
         } else { .None }
-        let project = if projects.lookup(w.project_id) is .Some(at) && !(r.projects[at].is_scratch ?? false) {
-            r.projects[at].name.clone()
-        } else { "" }
+        let project = if projects.lookup(w.project_id) is .Some(at) {
+            if r.projects[at].is_scratch ?? false { "" } else { r.projects[at].name.clone() }
+        } else if w.project_id.is_empty() { "" } else { "Unknown Project" }
         let root = w.root_directory.clone()
         if w.default_checkout_id is .Some(id) && checkouts.lookup(id) is .Some(at) {
             let checkout = r.checkouts[at]
@@ -116,6 +116,9 @@ priv fn tab_of(
         tab.harness = session[0].harness_id.clone()
         tab.parent = parent_of(session[0])
         tab.created = session[0].created_at.clone()
+        if session[0].working_started_at is .Some(text) && (try std.time.parse_rfc3339(text)) is .Ok(date) {
+            tab.working_since_ms = .Some(date.ns / 1_000_000)
+        }
     }
     .Some(move tab)
 }

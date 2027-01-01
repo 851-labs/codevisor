@@ -3,7 +3,7 @@
 ## Find and organize work
 
 - Show or collapse the sidebar, resize its column, switch between Code and Bots when enabled. Start in Code. Remember a destination per mode. A deep link or selection switches to its owning mode. Keep Back and Forward across modes, discard forward history on a new choice.
-- Code lists known machines’ workspaces. Exclude bot homes. Keep parent and child relationships, reveal the selected descendant, account for quiet children, missing or archived parents and eligible pinned forks. Expand nested tabs, select a particular tab, create, rename, close or drag tabs. Selection follows the detail view and scrolls into view.
+- Code lists known machines’ workspaces. Exclude bot homes. Keep parent and child relationships, reveal the selected descendant, account for quiet children, missing or archived parents and eligible pinned forks. Always show side tabs under their workspace, select a particular tab, create, rename, close or drag tabs. Selection follows the detail view and scrolls into view.
 - Place pins first, then named sections (including empty ones), then the remaining roots. Grouping offers None, Project or Machine. Keep the automatic choice until the user chooses explicitly. Combine copies of the same repository. Leave projectless rows loose. Use Unknown Project until metadata arrives. A group’s New Chat targets that project on the preferred machine if available, otherwise its member machine.
 - Collapse individual headings or whole lists. Drag rows between insertion gaps or onto a section or pin header, show the proposed drop, suppress hover controls during drag. Reorder headers independently. New Section, Rename Section, Move Up/Down, Delete Section and Move to Section change filing. Deleting a heading preserves its work.
 - Properties toggles PR, machine, status, project, branch and handle. Omit duplicate title or heading detail. Keep working, input required, unread, unread error, disconnected and selected distinguishable at narrow widths. Refresh Git decoration for visible work. Preserve hover actions, context menus and accessibility actions.
@@ -28,7 +28,7 @@ GET `/v1/navigation` and `navigation.changed` on `/v1/events/socket` drive membe
 
 ## Parity check
 
-Default grouping is Machine with two or more known account machines, otherwise None. Every property except Branch defaults on. Only agent-created children qualify as quiet. Reveal on selection, break cyclic links and nest listed tabs only for multi-tab workspaces. A working child can make its idle parent wait. Keep child errors and questions on the child and suppress stale work on sleeping sandboxes.
+Default grouping is a flat list under Workspaces. Machine and Project are explicit choices. Branch is shown by default alongside status and project. Only agent-created children qualify as quiet. Reveal on selection, break cyclic links and nest listed tabs only for multi-tab workspaces. A working child can make its idle parent wait. Keep child errors and questions on the child and suppress stale work on sleeping sandboxes.
 
 Related Swift tests include [SidebarRowStatuses](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/SidebarRowStatusesTests.swift), [SidebarGroupingChoice](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/SidebarGroupingChoiceTests.swift), [SidebarRestore](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/SidebarRestoreTests.swift), [QuietChildren](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/QuietChildrenTests.swift).
 

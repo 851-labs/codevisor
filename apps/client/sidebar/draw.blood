@@ -1,0 +1,92 @@
+namespace client.sidebar
+
+/// The pane, `w` by `h`.
+pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Msg>) {
+    let p = page.on_pane()
+    if s.draw_prompt(w, p, mut v) { return }
+    v.stack("all", ui.Box { h: .Fill }) { mut v =>
+        let bottom: f32 = if s.footer is .Hidden { 0.0 } else { 32.0 }
+        let height = std.num.max(0.0, h - bottom)
+        let offset = s.list.offset(v.now_ns)
+        if offset != s.git.offset || height != s.git.height { v.tell(.Viewed(offset, height)) }
+        if s.spinner is .Idle(_) && !p.reduce_motion && v.springs.pref is .Full && s.working_in_view() {
+            v.tell(.Animate)
+        }
+        v.scope("list", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
+            s.list.draw_with(p, mut v, w, height, .None) { mut v, row, h, motion =>
+                if s.family.working.contains(row.id) {
+                    let frame = if motion { s.spinner.frame() } else { 0 }
+                    working_dots(mut v, row.indentation + 6.0, h, frame, p)
+                }
+            }
+        }
+        s.footer.draw(w, height, p, mut v)
+        kit.scroll.pane_edge_effect(mut v, "edge", kit.TOOLBAR_HEIGHT, s.list.offset(v.now_ns), p, false)
+    }
+}
+
+/// One timer per visible list. Offscreen rows and reduced motion never start another frame.
+enum Spinner { Idle(u64), Scheduled(u64) }
+fn Spinner.frame(spin: Spinner) -> u64 { match spin { .Idle(i) | .Scheduled(i) => i } }
+
+priv fn State.working_in_view(s: State) -> bool {
+    if s.family.working.is_empty() { return false }
+    let items = s.list.items()
+    for (_, at) in s.git.visible {
+        if at < items.len && s.family.working.contains(items[at].id) { return true }
+    }
+    false
+}
+
+/// Braille dot masks from AgentActivityIndicator, with dots 1–3 down the left and 4–6 down the right.
+priv fn dots(frame: u64) -> u64 {
+    match frame {
+        0 => 11, 1 => 25, 2 => 57, 3 => 56, 4 => 60, 5 => 52, 6 => 38, 7 => 39, 8 => 7, _ => 15
+    }
+}
+priv fn working_dots(mut v: ui.View<kit.navigation.Msg>, x: f32, height: f32, frame: u64, p: kit.Palette) {
+    let box = ui.Rect.new(x - 7.0, (height - 15.0) / 2.0, 14.0, 14.0)
+    kit.decoration(mut v, "working", box, ui.Style { blocks_input: false }) { mut v =>
+        v.canvas("dots", ui.Size { w: 14.0, h: 14.0 }) { mut c, _ =>
+            let mask = dots(frame)
+            let stroke = ui.canvas.StrokeStyle { width: 1.9, ink: p.secondary, caps: ui.CAP_ROUND }
+            for i in 0..6 {
+                if (mask & (1u64 << i)) == 0 { continue }
+                let dx = 5.3 + (i / 3).to_f32() * 3.4
+                let dy = 4.0 + (i % 3).to_f32() * 3.4
+                c.line(ui.canvas.Pt.new(dx, dy), ui.canvas.Pt.new(dx + 0.1, dy), stroke)
+            }
+        }
+    }
+}
+
+enum Footer { Hidden, Syncing, Offline, Available(u64) }
+
+fn footer(known: client.workspaces.Snapshot) -> Footer {
+    if known.updates > 0 { return .Available(known.updates) }
+    if known.machines.any({ m => m.reach is .Connecting | .CatchingUp }) { return .Syncing }
+    if !known.machines.is_empty() && !known.machines.any({ m => m.reach is .Online }) { return .Offline }
+    .Hidden
+}
+fn Footer.draw(f: Footer, w: f32, y: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let (icon, label) = match f {
+        .Hidden => return
+        .Syncing => (client.icons.Icon.Running, "Syncing…")
+        .Offline => (client.icons.Icon.Disconnected, "Offline")
+        .Available(n) => (client.icons.Icon.Updates, if n == 1 { "1 update available" } else { "$n updates available" })
+    }
+    kit.place(mut v, "bottom", ui.Rect.new(0.0, y, w, 32.0)) { mut v =>
+        v.col("footer", ui.Box { h: .Fill }) { mut v =>
+            kit.divider(mut v, "line", p)
+            let active = f is .Available(_)
+            let colors = p.ghost_colors(active)
+            colors.disabled_label = p.secondary
+            kit.ghost_button(mut v, "notice", w, 31.0, colors) { mut v, style =>
+                let content = kit.GhostLabel { icon_width: 16.0, metrics: p.metrics }
+                content.draw(mut v, icon.symbol(), label, w, 31.0, style)
+            }
+            if active { kit.ghost_button_action(mut v, label, true, .Updates) }
+            else { v.describe_name(label) }
+        }
+    }
+}

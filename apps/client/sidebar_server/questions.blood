@@ -23,6 +23,7 @@ impl client.calls.Question<client.workspaces.FilingEvent> for Question {
 }
 pub layer Live(line: view Mutex<client.calls.Line<Question, client.workspaces.FilingEvent>>): client.workspaces.Filing
     needs { std.sys.Clock, std.sys.Random } {
+    fn now_ms() -> i64 { std.sys.Clock.wall().ns / 1_000_000 }
     fn stamp() -> (str, i64) { client.filing_stamp.new() }
     fn ask(machine: client.workspaces.MachineId, request: client.workspaces.FilingRequest) -> core.RequestId {
         line.with { mut l => l.ask(machine, Question { request: request.clone() }) }

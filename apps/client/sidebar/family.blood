@@ -2,6 +2,8 @@ namespace client.sidebar
 
 /// Indexed by snapshot position. A quiet child contributes activity even when omitted.
 struct Family {
+    working: Set<str> = Set.new<str>()
+    timed: Map<client.workspaces.WorkspaceId, u64> = Map.new<client.workspaces.WorkspaceId, u64>()
     revealed: Option<client.workspaces.WorkspaceId> = .None
     links: Vec<Link> = []
     waiting: Set<u64> = Set.new<u64>()
@@ -34,6 +36,12 @@ fn family(known: client.workspaces.Snapshot, groups: client.filing.Groups, shown
     }
     for i in 0..known.workspaces.len() {
         let w = known.workspaces[i]
+        if w.attention() is .Working {
+            let _ = f.working.insert(Selection.Workspace(w.id.clone()).row_id())
+            if w.tabs.any({ t => t.working_since_ms.is_some() && t.content is .Chat { attention: .Working, .. } }) {
+                let _ = f.timed.insert(w.id.clone(), i)
+            }
+        }
         let link = Link.Root
         let date = ""
         for t in w.tabs {
@@ -100,7 +108,7 @@ fn State.append_family(
         if s.family.waiting.contains(at) && w.attention() is .None {
             if s.details.contains(.Status) {
                 row.subtitle = if row.subtitle.is_empty() { "Waiting" } else { "Waiting · ${row.subtitle}" }
-                row.height = 44.0
+                row.height = TWO_LINES
             }
             row.symbol = client.icons.Icon.Working.symbol()
             row.accessibility_label = "${row.title}, waiting for a child agent"
@@ -164,7 +172,7 @@ fn State.keep_selected(
     let at = i
     while s.family.links[at].owner() is .Some(parent) { at = parent }
     let root = known.workspaces[at]
-    let mode = s.grouping(known)
+    let mode = s.grouping()
     let heading = mode.heading()
     let owner = if s.groups.parent(root.id.text) is .Some(section) { section.clone() }
         else if s.folded.contains(heading) { heading.id() }
