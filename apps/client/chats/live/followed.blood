@@ -1,8 +1,8 @@
 /// The chats that are open, as all tasks of the worker know them.
 namespace client.chats.live
 
-/// So many chats are followed at a time. One more ends the one that was opened longest ago.
-priv const MAX_FOLLOWED: u64 = 16
+/// As in SessionStore, visible and busy chats do not count against this limit.
+priv const MAX_IDLE: u64 = 12
 
 struct Hub {
     /// The one that was opened last is last.
@@ -55,23 +55,55 @@ fn Hub.open(
     h.followed.push(Followed { number: h.last_number, machine: machine.clone(), chat: chat.clone(), outgoing })
     .Some(h.last_number)
 }
-/// Takes one away when there are too many: the one opened longest ago that has nothing left to send.
-fn Hub.close_oldest(mut h: Hub) -> Option<Followed> {
-    if h.followed.len() <= MAX_FOLLOWED { return .None }
-    h.followed.try_remove(h.followed.find_index({ f => f.outgoing.is_empty() && f.changes.is_empty() })?)
+fn Followed.idle(f: Followed) -> bool {
+    let .Some(r) = f.record else { return false }
+    if !(f.connection is .Current) || f.is_sending || f.stop is .Asked || f.is_running() { return false }
+    if r.question is .Some(_) || r.plan is .Pending(_) || r.goal is .Some(g) && g.status is .Active { return false }
+    f.outgoing.is_empty() && f.changes.is_empty()
+}
+
+/// Count from the newest idle chat back. Touching a cached chat makes it recent again.
+fn Hub.trim(mut h: Hub, visible: Vec<client.workspaces.ChatId>) -> Vec<Followed> {
+    let removed: Vec<Followed> = []
+    for chat in visible {
+        let i = h.index_of_chat(chat) ?? continue
+        if move h.followed.try_remove(i) is .Some(f) { h.followed.push(move f) }
+    }
+    if h.followed.len() <= MAX_IDLE { return removed }
+    let idle: u64 = 0
+    let i = h.followed.len()
+    while i > 0 {
+        i -= 1
+        if !h.followed[i].idle() || visible.any({ id => id == h.followed[i].chat }) { continue }
+        idle += 1
+        if idle > MAX_IDLE && move h.followed.try_remove(i) is .Some(f) { removed.push(move f) }
+    }
+    removed
 }
 fn Hub.index_of_chat(h: Hub, chat: client.workspaces.ChatId) -> Option<u64> {
     h.followed.find_index({ f => f.chat == chat })
 }
 fn Hub.index_of(h: Hub, number: u64) -> Option<u64> { h.followed.find_index({ f => f.number == number }) }
 
-test "one chat more than can be followed ends the oldest, but never one that still sends" {
+test "only hidden idle chats count, including when many turns end together" {
     let h = Hub {}
     let machine = client.workspaces.MachineId { text: "m" }
-    for i in 0..MAX_FOLLOWED { assert h.open(machine, client.workspaces.ChatId { text: "$i" }) == .Some(i + 1) }
+    for i in 0..MAX_IDLE + 8 {
+        assert h.open(machine, client.workspaces.ChatId { text: "$i" }) == .Some(i + 1)
+    }
+    assert h.trim([]).is_empty()
+    for f in mut h.followed { f.record = .Some(Record {}) }
     h.followed[0].outgoing = [Outgoing { prompt: client.chats.Prompt { id: "p", text: "p" }, stage: .Unsent }]
-    assert h.open(machine, client.workspaces.ChatId { text: "1" }) is .None && h.close_oldest() is .None
-    assert h.open(machine, client.workspaces.ChatId { text: "new" }) is .Some(_)
-    assert h.close_oldest() is .Some(f) && f.chat.text == "2"
-    assert h.close_oldest() is .None && h.index_of(1) == .Some(0)
+    h.followed[1].record = .Some(Record { plan: .Pending("plan") })
+    h.followed[2].record = .Some(Record { items: [.Turn(client.chats.Turn { id: "t", progress: .Running(.Thinking) })] })
+    h.followed[3].record = .Some(Record { goal: .Some(client.chats.Goal {
+        objective: "finish", status: .Active, budget: .None, used: 0
+    }) })
+    h.followed[4].connection = .Recovering(.Syncing)
+    let visible: Vec<client.workspaces.ChatId> = [client.workspaces.ChatId { text: "5" }]
+    assert h.open(machine, client.workspaces.ChatId { text: "6" }) is .None
+    let removed = h.trim(visible)
+    assert removed.len() == 2 && removed[0].chat.text == "8" && removed[1].chat.text == "7"
+    assert h.trim(visible).is_empty()
+    assert h.trim([])[0].chat.text == "9"
 }

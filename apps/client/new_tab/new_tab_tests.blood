@@ -17,3 +17,16 @@ test "a bot cannot create a side chat and stale machine choices do nothing" {
     assert s.on(.Choose(.Simulator), mut cmds).is_none()
     assert s.matches("screen").is_empty()
 }
+
+test "typing and wrapping in the short picker keep the field in place" {
+    let s = State.new()
+    let cmds = ui.Cmds.new<Msg>()
+    assert s.list_height() == 120.0
+    let _ = s.on(.Step(true, ui.Id.none(), ui.Id.none()), mut cmds)
+    assert s.matches("")[s.selected] is .Changes
+    let _ = s.on(.Search("no such choice"), mut cmds)
+    assert s.matches(s.query).is_empty() && s.list_height() == 120.0
+    let _ = s.on(.Options(client.workspaces.TabOptions { desktop: .LinuxSetup, simulators: .Available }), mut cmds)
+    assert s.list_height() == 168.0
+    assert s.matches("Open Desktop") == [.Desktop] && s.matches("Open Simulator") == [.Simulator]
+}

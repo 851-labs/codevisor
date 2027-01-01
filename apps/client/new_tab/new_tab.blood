@@ -11,8 +11,8 @@ fn Choice.title(c: Choice) -> str {
 }
 priv fn Choice.words(c: Choice) -> str {
     match c {
-        .Desktop => "desktop screen sharing vnc mac"
-        .Simulator => "apple simulator iphone ipad watch tv"
+        .Desktop => "open desktop screen sharing vnc mac"
+        .Simulator => "open simulator apple simulator iphone ipad watch tv"
         .Chat => "side chat new chat", .Browser => "new browser", .Terminal => "new terminal"
         .File => "open file", .Changes => "review changes"
     }
@@ -86,9 +86,17 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
 }
 
 priv const RADIUS: f32 = 18.0
+priv const ROW: f32 = 24.0
+
+/// Autocomplete.Suggestions keeps the unfiltered list height so typing never moves the field.
+fn State.list_height(s: State) -> f32 {
+    let h = 0.0
+    for c in Choice.values() { if s.offers(c) { h += ROW } }
+    h
+}
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    let w = std.num.clamp(size.w - 40.0, 80.0, 360.0)
-    let pad = kit.SPACE_M
+    let w = std.num.clamp(size.w - 40.0, 80.0, 220.0)
+    let pad = 5.0
     let inner = w - pad * 2.0
     let list = v.scope_id().child("New Tab")
     let scroll = v.open_scroll("New Tab", ui.Box { h: .Fill, pad: ui.Insets.all(20.0) })
@@ -96,28 +104,33 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     v.col("page", page) { mut v =>
         let box = ui.Box { w: .Fixed(w) }
         v.glass_box("picker", p.glass(p.clamped_radius(RADIUS)), box) { mut v =>
-            let rows = ui.Box { gap: kit.SPACE_S, pad: ui.Insets.all(pad) }
+            let rows = ui.Box { pad: ui.Insets { top: pad, left: pad, right: pad, bottom: 4.0 } }
             v.col("choices", rows) { mut v =>
                 let id = kit.field_id(v.scope_id().child("search"))
                 if id != s.field { v.tell_first(.Mounted(id)) }
                 let keys = v.is_focused(id)
                 let field = kit.SearchField {
-                    w: inner, prompt: "Open in This Tab", accessibility_label: "Search new tab options"
+                    w: inner, accessibility_label: "Search new tab options"
                 }
                 kit.search_field(mut v, "search", s.query, field, p) { move text => .Search(text) }
                 v.main_stop()
                 let choices = s.matches(s.query)
-                if choices.is_empty() {
-                    let look = ui.Style { color: .Some(p.secondary), font: p.font(.Body) }
-                    v.text("empty", "No matching options", v.style(look))
-                } else if keys {
-                    v.key_first(.Down, ui.Mods {}, .Step(false, v.scope_id(), list))
-                    v.key_first(.Up, ui.Mods {}, .Step(true, v.scope_id(), list))
-                    v.key(.Enter, ui.Mods {}, .Choose(choices[s.selected]))
-                }
-                for i in 0..choices.len() {
-                    let c = choices[i]
-                    c.row(keys && i == s.selected, inner, p, mut v)
+                v.spacer("gap", .Fill, .Fixed(4.0))
+                let options = ui.Box { w: .Fill, h: .Fixed(s.list_height()) }
+                if choices.is_empty() { options.align = .Center; options.justify = .Center }
+                v.col("options", options) { mut v =>
+                    if choices.is_empty() {
+                        let look = ui.Style { color: .Some(p.secondary), font: p.font(.Body) }
+                        v.text("empty", "No matching options", v.style(look))
+                    } else if keys {
+                        v.key_first(.Down, ui.Mods {}, .Step(false, v.scope_id(), list))
+                        v.key_first(.Up, ui.Mods {}, .Step(true, v.scope_id(), list))
+                        v.key(.Enter, ui.Mods {}, .Choose(choices[s.selected]))
+                    }
+                    for i in 0..choices.len() {
+                        let c = choices[i]
+                        c.row(keys && i == s.selected, inner, p, mut v)
+                    }
                 }
             }
         }
@@ -136,10 +149,10 @@ priv fn Choice.row(c: Choice, selected: bool, w: f32, p: kit.Palette, mut v: ui.
         colors.hover_fill = p.accent
         colors.pressed_fill = p.accent.mix_srgb(p.label, 0.18)
     } else { colors.label = p.label }
-    let h = p.height(.Large)
+    let h = ROW
     let title = c.title()
     kit.ghost_button(mut v, title, w, h, colors) { mut v, style =>
-        let content = kit.GhostLabel { icon_width: 20.0, metrics: p.metrics }
+        let content = kit.GhostLabel { icon_width: 20.5, leading: 11.0, trailing: 11.0, metrics: p.metrics }
         content.draw(mut v, client.icons.for_tab(c.content("")), title, w, h, style)
     }
     kit.ghost_button_action(mut v, title, true, .Choose(c))

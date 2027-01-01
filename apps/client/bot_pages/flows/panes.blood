@@ -19,6 +19,7 @@ fn State.ask_chats(s: State, mut out: Vec<Msg>) needs { client.chats.Chats } {
         if pane.page is .Thread(_) { continue }
         // The full transcript owns delivery for both presentations of the bot session.
         let shows = pane.page is .Full || pane.page == s.page && !(pane.page is .Conversation)
+        if shows { pane.chat.shown() }
         if move pane.chat.ask(s.machine, shows) is .Some(m) { out.push(.Chat(pane.page.clone(), move m)) }
     }
 }

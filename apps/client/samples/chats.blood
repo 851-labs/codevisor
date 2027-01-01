@@ -30,6 +30,8 @@ pub layer Chats: client.chats.Chats, SandboxPrompts {
     fn forget(key: str) {
         desk.with { mut d => d.forget(key) }
     }
+    fn shown(_chat: client.workspaces.ChatId) {}
+    fn finish_poll() {}
     fn open(_machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) {
         desk.with { mut d =>
             let history = d.history.get(chat.text) ?? sample_chat(chat.text)

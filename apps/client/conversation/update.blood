@@ -203,6 +203,17 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
         for change in move event.changes { s.known.apply(move change) }
         return
     }
+    // Closed is the final change of an evicted subscription. Keep the editor and its draft.
+    if !event.changes.is_empty() && event.changes[event.changes.len() - 1] is .Closed {
+        s.end_presentation()
+        s.known = client.chats.Chat {}
+        s.transcript.clear_rows()
+        s.transcript.has_browser_tab = false
+        s.tiles.clear()
+        s.bodies.clear()
+        s.stage = .Closed
+        return
+    }
     let ids: Set<str> = Set.new()
     for change in event.changes {
         match change {
