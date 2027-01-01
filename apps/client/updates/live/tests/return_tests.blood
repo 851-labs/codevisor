@@ -1,7 +1,7 @@
 /// The way back, with the made-up updater and server of `own_tests.blood`.
 namespace client.updates.live
 
-priv fn old_version() -> client.updates.Kept { .Version { version: "0.9", until_ms: 7 } }
+priv fn old_version() -> client.updates.Kept { .Version { version: "0.9", until_ms: 7, app: .Blood } }
 
 test "a kept version is offered until it is gone, and its failure stays until then" {
     let h = Hub {}

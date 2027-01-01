@@ -7,7 +7,7 @@ Package {
         Dep { name: "core" }, Dep { name: "client.workspaces" }
         Dep { name: "client.models" }
         Dep { name: "client.uploads" }, Dep { name: "api" }
-        Dep { name: "client.chats" }
+        Dep { name: "client.chats" }, Dep { name: "client.media" }
         Dep { name: "transcript", allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
         Dep { name: "motion", source: .Blood }, Dep { name: "client.icons", allow_ffi: true }

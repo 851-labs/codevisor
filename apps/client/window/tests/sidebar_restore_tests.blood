@@ -76,7 +76,7 @@ test "only deliberate collapse survives narrow windows and an unreadable cache l
 test "the Swift session link opens its parent workspace and saving Code preserves the Bots record" {
     let source = client.samples.snapshot()
     let w = source.workspaces[0]
-    let id = std.json.encode(w.id.text)
+    let id = std.json.encode(std.text.upper(w.id.text))
     let host = std.json.encode(w.machine.text)
     let bot = r#"{"selection":{"bot":{"serverId":"host","id":"bot"}}}"#
     let session = "{\"session\":{\"serverId\":$host,\"id\":\"chat\"}}"

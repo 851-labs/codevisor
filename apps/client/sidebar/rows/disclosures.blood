@@ -8,7 +8,8 @@ pub fn State.closed_groups(s: State) -> Vec<str> {
     let ids: Vec<str> = []
     for group in s.folded {
         match group {
-            .Project(m, project) => ids.push("project:project|${m.text}|$project")
+            // The Swift app writes and looks for the ids of projects in capitals, and the servers don't.
+            .Project(m, project) => ids.push("project:project|${m.text}|${std.text.upper(project)}")
             .Repository(repo) => ids.push("project:repo|$repo")
             .Section(id) => if id != client.filing.PINNED { ids.push(group.id()) }
             .Machine(_) => ids.push(group.id())
@@ -29,7 +30,7 @@ pub fn State.restore_groups(mut s: State, ids: [str], list: bool, pins: bool) {
         else if key.starts_with("project:project|") {
             let parts = std.text.split(key, "|")
             if parts.len() != 3 { continue }
-            Group.Project(client.workspaces.MachineId { text: parts[1].clone() }, parts[2].clone())
+            Group.Project(client.workspaces.MachineId { text: parts[1].clone() }, std.text.lower(parts[2]))
         } else { continue }
         if !s.folded.contains(group) { s.folded.push(move group) }
     }
@@ -40,9 +41,10 @@ pub fn State.restore_archive(mut s: State, expanded: bool) {
 
 test "folded groups round trip independently of pins and archive depth" {
     let s = State.new()
-    let ids = ["machine:host", "project:repo|repo", "section:examples", "project:project|host|docs"]
+    let ids = ["machine:host", "project:repo|repo", "section:examples", "project:project|host|DOCS"]
     s.restore_groups(ids, false, false)
     assert !s.list_open() && !s.pins_open() && s.closed_groups() == ids
+    assert s.folded.contains(.Project(client.workspaces.MachineId { text: "host" }, "docs"))
     s.restore_archive(true)
     assert s.archive is .Open(10)
 }

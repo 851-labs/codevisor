@@ -330,25 +330,15 @@ pub fn Msg.comment() -> Msg { .Review(.Comment) }
 pub fn Msg.web(o: client.browser.Order) -> Msg { .Browser(client.browser.Msg.to_do(o)) }
 
 pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
-    if s is .Picker(_) {
-        let .Picker(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
-        part.recover(why)
-        s = .Picker(move part)
-    }
-    if s is .Shell(_) {
-        let .Shell(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
-        part.recover(why)
-        s = .Shell(move part)
-    }
-    if s is .Editor(_) {
-        let .Editor(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
-        part.recover(why)
-        s = .Editor(move part)
-    }
-    if s is .Review(_) {
-        let .Review(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
-        part.recover(why)
-        s = .Review(move part)
+    s = match move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) {
+        .Picker(part) => { part.recover(why); .Picker(move part) }
+        .Chat(part) => { part.recover(); .Chat(move part) }
+        .Shell(part) => { part.recover(why); .Shell(move part) }
+        .Editor(part) => { part.recover(why); .Editor(move part) }
+        .Review(part) => { part.recover(why); .Review(move part) }
+        .Run(part) => .Run(move part), .Side(part) => .Side(move part), .Browser(part) => .Browser(move part)
+        .Simulator(part) => .Simulator(move part), .Desktop(part) => .Desktop(move part)
+        .NewTab(part) => .NewTab(move part), .Placeholder(content) => .Placeholder(move content)
     }
 }
 pub fn Msg.find_chat() -> Msg { .Chat(.ShowFind) }

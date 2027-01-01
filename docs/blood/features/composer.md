@@ -34,6 +34,8 @@ A blank New Chat reads the Swift version 7 `composer-defaults` value. The last h
 
 At startup the client imports each Swift archive once, including `composer-chat-drafts` for open chats. A newer draft wins. Clearing it later does not bring back the Swift copy. Offline machines keep their own slots. Staged files stay in place. Older attachment bytes are copied from DraftAttachments or the database. When bytes are missing, the composer keeps an unreadable attachment visible so sending cannot silently omit it.
 
+Somebody who goes back to the Swift app finds the drafts there. At its very end the client writes all three Swift archives from its own drafts, with their files in `ComposerAttachments`, removes its own, and opens the imports again. So the next update brings back what was written in between. A new chat without a project can't be a Swift draft and waits here. This happens only on the way that Settings offers, because the other ways back run before anybody could write something.
+
 Swift’s client SQLite `composer-drafts` and `composer-pane-drafts` retain text, project/server, staged attachment references, harness configuration, mode, goal edit and previous text. `composer-defaults` v7 stores new-workspace choices by machine. Preserve newer payloads. `composer.favoriteModels` stores favorites. Popup highlight and upload progress are ephemeral.
 
 GET `/v1/composer-skills`, file upload `/v1/files?name=…`, GET `/v1/files/{id}` including preview. Session `/v1/sessions/{id}/config`, `/mode`, `/goal`, `/fork`, `/context` and `/usage-limits`. Refresh on `session.updated`, `harness.lifecycle.updated`, `harness.auth.updated` and `session.updateGate.updated`. Delivery belongs to sessions.
@@ -70,7 +72,7 @@ When an uploaded file has no local copy, changing machines keeps its original re
 
 - [ ] (M) Confirm marked text without sending, and keep selection and undo with dead keys and input methods on Mac and Windows.
 - [ ] (L) Recover refused messages after a restart and keep drafts when changing projects.
-- [ ] (S) Check my drafts and attachments after updating the signed Mac app, including a remote chat and a side chat. This waits for the Mac update test.
+- [ ] (S) Check attachments, a remote chat and a side chat after updating the signed Mac app. Text in a chat and in a new chat came across, and back.
 - [ ] (S) Check Send with a missing model, while connecting and while a sandbox is being checked, full or unavailable. The empty and ready messages work in a live chat.
 - [ ] (S) Show when the agent or Codevisor is updating or installing. Keep waiting messages visible, offer Install or Retry when appropriate and show a provider’s refusal without suggesting a retry. Check with an actual installer and provider.
 - [ ] (M) Check the narrow controls with a busy agent and match the Swift card rim, shadow and spacing in both appearances. This waits for client-look.

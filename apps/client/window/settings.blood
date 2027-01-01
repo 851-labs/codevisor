@@ -382,4 +382,6 @@ pub fn State.report_flags(s: State) -> u8 {
     mask
 }
 
+/// Whether the app ends because the person goes back to the Swift version.
+pub fn State.returns_to_swift(s: State) -> bool { s.chosen.updates.overview().returns_to_swift() }
 pub fn State.may_report(s: State) -> bool { s.chosen.preferences.may_report() }

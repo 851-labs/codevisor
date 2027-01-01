@@ -51,18 +51,22 @@ fn State.restore_sidebar(mut s: State, text: str) {
         return
     }
     let (machine, choice) = if move (try page.selection.read<Active>()) is .Ok(a) {
-        let id = client.workspaces.WorkspaceId { text: a.workspace.id }
+        let id = workspace_id(a.workspace.id)
         (a.workspace.server_id, client.sidebar.Selection.Workspace(id))
     } else if move (try page.selection.read<Archived>()) is .Ok(a) {
-        let id = client.workspaces.WorkspaceId { text: a.archived_workspace.id }
+        let id = workspace_id(a.archived_workspace.id)
         (a.archived_workspace.server_id, client.sidebar.Selection.Archived(id))
     } else if move (try page.selection.read<Session>()) is .Ok(a) {
-        let id = client.workspaces.WorkspaceId { text: page.workspace_id ?? return }
+        let id = workspace_id(page.workspace_id ?? return)
         (a.session.server_id, client.sidebar.Selection.Workspace(id))
     } else { return }
     if machine.is_empty() { return }
     s.history.restore = .Waiting(client.workspaces.MachineId { text: machine }, move choice)
     s.resume_sidebar(false, 0)
+}
+/// The Swift app writes its ids in capitals, and the servers don't.
+priv fn workspace_id(id: str) -> client.workspaces.WorkspaceId {
+    client.workspaces.WorkspaceId { text: std.text.lower(id) }
 }
 @derive(std.Json) priv struct FeedPage { feed: api.Json }
 priv const FEED_PAGE: str = "{\"feed\":{}}"

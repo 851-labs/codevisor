@@ -233,6 +233,9 @@ pub fn main() -> u8 {
                     }
                 }
                 workers.close()
+                if a.window.returns_to_swift() && !return_composers(folders.profile) {
+                    std.sys.Stdio.eprintln("The drafts couldn't be given back to the version before")
+                }
             }
         }
         a.output.close()

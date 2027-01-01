@@ -1,0 +1,48 @@
+namespace client.composer
+
+priv const CHAT: str = "aaaaaaaa-1111-2222-3333-444444444444"
+priv const FILE: str = "bbbbbbbb-1111-2222-3333-444444444444"
+priv const PROJECT: str = "cccccccc-1111-2222-3333-444444444444"
+priv const MADE: str = "dddddddd-1111-2222-3333-444444444444"
+
+priv fn draft(place: str, saved: SavedDraft) -> client.drafts.Draft {
+    client.drafts.Draft { place: client.drafts.DraftPlace { text: place.clone() }, extra: std.json.encode(saved) }
+}
+priv fn nothing() -> SwiftDrafts { SwiftDrafts.read("demo", "", "", "") }
+
+/// ChatComposerDrafts.Draft and ComposerPersistedDraft need each of these fields. One that is missing makes the Swift
+/// app drop the whole archive.
+test "a chat's draft has every field that the Swift app needs, and its files where that one looks" {
+    let saved = SavedDraft { text: "Look", files: [
+        SavedFile { name: "a.png", path: .Some("demo/ComposerAttachments/$FILE/a.png"), image: .Some(Dimensions { width: 1.0, height: 1.0 }) }
+        SavedFile { name: "b.txt", path: .Some("/elsewhere/b.txt") }, SavedFile { name: "gone", path: .None }
+    ] }
+    let out = SwiftArchives.of("demo", [draft("chat/local/$CHAT", saved)], nothing(), { => MADE.clone() })
+    for part in [
+        "{\"local/$CHAT\":{", "\"prompt\":\"Look\"", "\"isGoalComposerArmed\":false", "\"isGoalEditing\":false"
+        "\"id\":\"$FILE\",\"name\":\"a.png\",\"kind\":\"image\",\"mimeType\":\"image/png\",\"stagedPath\":\"$FILE/a.png\""
+        "\"id\":\"$MADE\",\"name\":\"b.txt\",\"kind\":\"file\",\"mimeType\":\"text/plain\",\"stagedPath\":\"$MADE/b.txt\""
+    ] { assert out.chats.contains(part) }
+    let to = "demo/ComposerAttachments/$MADE"
+    assert out.copies == [SwiftCopy { from: "/elsewhere/b.txt", directory: to.clone(), to: "$to/b.txt" }]
+    assert [p.text.clone() for p in out.taken] == ["chat/local/$CHAT"]
+}
+test "a goal comes back with the message behind it" {
+    let goal = SavedDraft { text: "Ship it", editing_goal: .Some(SavedGoal { previous: .Some("Before") }) }
+    let out = SwiftArchives.of("demo", [draft("chat/local/$CHAT", goal)], nothing(), { => MADE.clone() })
+    let back = SwiftDrafts.read("demo", "", "", out.chats).chat("local", CHAT)
+    assert back is .Some(saved) && saved.text == "Ship it"
+    assert back is .Some(saved) && saved.editing_goal is .Some(goal) && goal.previous == .Some("Before")
+}
+test "a new chat keeps its project and model, one without a project stays here, and a sent one leaves no text" {
+    let machines = "{\"machines\":{\"local\":{\"projectId\":\"$PROJECT\",\"composerText\":\"Sent\",\"attachments\":[],\"selectedHarnessId\":\"codex\",\"configByHarness\":{\"codex\":{\"model\":\"a\"}},\"isGoalComposerArmed\":false,\"isGoalEditing\":false,\"usesImmediateDefaultsPersistence\":true}}}"
+    let old = SwiftDrafts.read("demo", machines, "", "")
+    let without = SavedDraft { text: "No project" }
+    let out = SwiftArchives.of("demo", [draft("new/studio", without), draft("feed", without)], old, { => MADE.clone() })
+    assert out.taken.is_empty() && out.machines.contains("\"composerText\":\"\"") && !out.machines.contains("studio")
+    assert out.machines.contains("\"usesImmediateDefaultsPersistence\":true")
+    let written = SwiftArchives.of("demo", [draft("new/local", SavedDraft { text: "Beans" })], old, { => MADE.clone() })
+    let back = SwiftDrafts.read("demo", written.machines, written.panes, "").machine("local")
+    assert back is .Some(saved) && saved.text == "Beans" && saved.project is .Some(p) && p.id == PROJECT
+    assert back is .Some(saved) && saved.selection is .Some(s) && s.choice.harness_id == "codex"
+}
