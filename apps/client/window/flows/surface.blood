@@ -2,7 +2,7 @@ namespace client.window
 
 fn State.snapshot(s: State, w: client.workspaces.Workspace) -> client.pages.LayoutSnapshot {
     for p in s.pages { if p.id() == w.id { return p.layout_snapshot() } }
-    client.pages.State.new(w).layout_snapshot()
+    s.workspace_page(w).layout_snapshot()
 }
 
 fn State.surface(s: State, w: client.workspaces.Workspace) -> api.ClientWorkspaceContext {

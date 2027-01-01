@@ -16,9 +16,11 @@ namespace client.pages
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct LegacyPanes {
     selected_pane_id: Option<str>, panes: Vec<LegacyPane>
 }
-@derive(std.Json) priv struct LegacyPane { id: str, kind: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct LegacyPane { id: str, kind: str, chat_session_id: Option<str> = .None }
 
 priv struct ImportTree {
+    imported: Vec<Link> = [], drafts: Vec<u64> = []
     nodes: Vec<kit.dock.StoredNode> = [], shared: Vec<Link> = [], ids: Vec<Link> = [], focus: u64 = 0
 }
 
@@ -41,6 +43,10 @@ priv fn ImportTree.visit(
         let pane = panes[at]
         if pane.kind != "newTab" {
             let item = w.tabs.find_index({ tab => std.text.lower(tab.id.text) == std.text.lower(pane.id) })
+            if pane.kind == "chat" && pane.chat_session_id.is_none() {
+                t.imported.push(Link { pane: id, id: std.text.lower(pane.id) })
+                if item.is_none() { t.drafts.push(id); return true }
+            }
             let shared = if item is .Some(i) { w.tabs[i].id.text.clone() } else { std.text.lower(pane.id) }
             t.shared.push(Link { pane: id, id: shared })
         }
@@ -64,8 +70,8 @@ priv fn LegacyPage.record(page: LegacyPage, w: client.workspaces.Workspace) -> O
         if !t.visit(tab.root, tab.active_leaf_id ?? "", 1.0, 0, w) { return .None }
         let tree = kit.dock.StoredTree { focus: t.focus, next: t.nodes.len() + 1, nodes: move t.nodes }
         tabs.push(SavedTab {
-            id: std.text.lower(tab.id), name: .None, tree, shared: move t.shared, drafts: []
-            identities: .Some(move t.ids)
+            id: std.text.lower(tab.id), name: .None, tree, shared: move t.shared, drafts: move t.drafts
+            identities: .Some(move t.ids), imported: .Some(move t.imported)
         })
     }
     .Some(SavedPage {

@@ -84,7 +84,7 @@ fn State.arrange(
 ) -> Result<(), client.control.Refusal> {
     let .Some(w) = s.known.workspace(id) else { return .Err(refused("Workspace is unavailable")) }
     let old = s.pages.find_index({ p => p.id() == id })
-    if old is .None { s.pages.push(client.pages.State.new(w)) }
+    if old is .None { s.pages.push(s.workspace_page(w)) }
     let i = old ?? (s.pages.len() - 1)
     let result = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
         s.pages[i].apply_layout(move action, focus, mut c)

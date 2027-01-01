@@ -4,8 +4,11 @@ namespace client.pages
 pub const LAYOUT_PREFIX: str = "workspace-layout."
 pub const SWIFT_LAYOUT_KEY: str = "device-layout-v1"
 
+enum LayoutRows { Unavailable, Loaded(Map<str, str>) }
+
 pub struct Layouts {
-    priv rows: Map<str, str>
+    priv revision: u64 = 0
+    priv rows: LayoutRows
     priv legacy: Map<str, api.Json>
 }
 
@@ -16,13 +19,17 @@ pub fn Layouts.read(rows: Vec<(str, str)>, swift: Option<str>) -> Layouts {
     }
     let legacy: Map<str, api.Json> = Map.new()
     if swift is .Some(text) { index_swift(text, mut legacy) }
-    Layouts { rows: saved, legacy }
+    Layouts { rows: .Loaded(saved), legacy }
 }
+
+/// Keep the session usable without overwriting records we could not read.
+pub fn Layouts.unavailable() -> Layouts { Layouts { rows: .Unavailable, legacy: Map.new() } }
 
 fn layout_key(id: client.workspaces.WorkspaceId) -> str { "$LAYOUT_PREFIX${id.text}" }
 
 pub fn Layouts.open(values: Layouts, w: client.workspaces.Workspace) -> State {
-    if values.rows.lookup(layout_key(w.id)) is .Some(json) {
+    let .Loaded(rows) = values.rows else { return State.new(w) }
+    if rows.lookup(layout_key(w.id)) is .Some(json) {
         let s = State.from_layout(w, json)
         s.device = .Ready(.Saved(json.clone()))
         return move s
@@ -79,4 +86,10 @@ pub fn State.layout_failure(s: State) -> Option<LayoutFailure> {
 
 pub fn State.retry_layout(mut s: State) {
     if s.device is .Ready(.Failed(_)) { s.device.changed() }
+}
+
+/// A batch of workspace changes receives one acknowledgement from the database.
+pub fn Layouts.next_batch(mut s: Layouts) -> core.RequestId {
+    s.revision += 1
+    core.RequestId.new(s.revision)
 }

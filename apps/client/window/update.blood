@@ -6,10 +6,11 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let local = !(m is .Learned(.Preference(_)))
     let side = s.side
     let pending = s.history.restore is .Waiting(_, _)
-    let keyboard = m is .Run(_) | .Keys(_) | .Palette(_)
+    let entering = m is .Run(_) | .Keys(_) | .Palette(_) | .Learned(.Preference(_))
+        || pending && m is .Machines(_)
     let before = s.shown.clone()
     s.handle(move m, mut cmds)
-    if keyboard && (side != s.side || before != s.shown) && s.side is .Code && s.settings.is_none() {
+    if entering && (side != s.side || before != s.shown) && s.side is .Code && s.settings.is_none() {
         if s.page_index() is .Some(i) { s.pages[i].focus_current(mut cmds) }
         else if s.shown is .NewChat { s.draft.focus(mut cmds) }
     }
@@ -39,6 +40,18 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
 fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let now = cmds.now()
     match move m {
+        .LayoutReadFailed(reason) => {
+            let alert = ui.Alert.new<Msg>("Could not load your workspace layouts", reason)
+            alert.cancel("OK")
+            cmds.alert(move alert)
+        }
+        .LayoutFailed(reason) => {
+            let alert = ui.Alert.new<Msg>("Could not save your workspace layout", reason)
+            alert.button("Try Again", .Normal, .RetryLayouts)
+            alert.cancel("Keep Open")
+            cmds.alert(move alert)
+        }
+        .RetryLayouts => for page in mut s.pages { page.retry_layout() }
         .SaveDrafts(revision) => s.history.unsent.elapsed(revision)
         .Recorded(receipt) => s.chosen.project_disk.receive(receipt)
         .RetryProjectSave => s.chosen.project_disk.changed()

@@ -101,3 +101,10 @@ test "divider moves do not write intermediate sizes and the final shares survive
     assert settled.nodes[1].share < tree.nodes[1].share
     assert restored == settled
 }
+
+test "a failed read cannot overwrite the previous layout with a fresh page" {
+    let page = Layouts.unavailable().open(scratch_workspace())
+    let c = ui.Cmds.new<Msg>()
+    let _ = page.run(.SplitRight, mut c)
+    assert page.take_layout_write(core.RequestId.new(1)).is_none()
+}
