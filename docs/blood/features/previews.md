@@ -1,5 +1,20 @@
 # Lightbox, media, markup and downloads
 
+## Left
+
+- [ ] (L) Open a picture or recording from a remote checkout and seek without first fetching the whole file. Retry when the machine returns. waits for client-feed
+- [ ] (M) Open pending and sent attachments, generated files, inspector media and feed posts in the viewer over the window I clicked. Keep the right item, zoom and pan, move through mixed sets and return focus with Escape or ⌘W.
+- [ ] (M) See which copies are still on another machine and have them appear when ready. waits for client-feed
+- [ ] (S) Wait for image dimensions without a blank page. Open extensionless files by their declared type and offer a download for unsupported or oversized items, with a clear reason if missing or offline.
+- [ ] (M) Download or Save As for more than pictures. Show progress, the completed location, Show in Finder, copy, retry and useful errors.
+- [ ] (M) Share a local copy of a remote item through the system share menu and see when sharing fails.
+- [ ] (L) Switch between Markdown or HTML source and the rendered page, including linked images and other files relative to the original.
+- [ ] (M) Read native documents and PDFs, select a page and see when the document cannot be displayed.
+- [ ] (M) Play, scrub and step through a real recording frame by frame. Wait for a usable frame before capture and retry playback or capture failures.
+- [ ] (M) Draw freehand, arrows, rectangles and ovals in color on a real image, undo, redo or cancel. Add a rendered copy to chat without changing the original or carrying marks to the next item.
+- [ ] (M) Mark up and export the selected PDF page or video frame. Make it clear whether I am sending the original, a capture or a marked copy.
+- [ ] (L) Load a 3D model with its linked resources and motion, move it, capture the chosen view and mark it up. Retry if loading or capture fails.
+
 ## Inspect and annotate
 
 - Click an attachment, generated asset, inspector media item or file preview. Use Previous/Next or ←/→ within a set, Escape or ⌘W to leave. Keep the overlay in the owning window. Distinguish pending local, saved attachment and live machine file. Wait for image geometry. Preserve zoom and pan interactions.

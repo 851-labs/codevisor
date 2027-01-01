@@ -1,5 +1,17 @@
 # Terminal and shell continuity
 
+## Left
+
+- [ ] (L) Reopen a workspace or switch clients and get the same running shell, directory, scroll position, output and grid. Closing a window should detach, closing the terminal should end it, and an archived terminal must stay ended.
+- [ ] (M) Keep typing in the right shell when I move a split, resize, hide a tab or come back. Tell the machine which pane is visible and focused and restore the size after reconnecting.
+- [ ] (M) Start a terminal from setup or a task in the intended folder. Show when it is waiting for the shell, run the requested command once after the first output and let me retry startup. waits for client-inspector
+- [ ] (L) Interrupt a real session mid-command and resume at the right output line. Keep my typing through a short interruption and never repeat a command, terminal reply or clipboard request during replay.
+- [ ] (M) Detect a stalled connection even when the shell is quiet. Check every five seconds, show when I am reconnecting and ask before starting a replacement shell.
+- [ ] (M) Keep typing and scrolling responsive during a large build. Keep memory use bounded and show each keystroke only once.
+- [ ] (M) Work in full-screen tools over a real connection with wide text, emoji, composed input, mouse selection, scrolling and special keys. Keep pane shortcuts ahead of shell keys and ⌘K scoped to the focused shell.
+- [ ] (M) Drop supported files or text into a shell. Confirm unsafe pastes and clipboard access, and cancel without sending anything.
+- [ ] (S) Use Copy, Paste, Select All, Reset, Read-only and Restart from the menu in a live split. See the exit code or error, then restart or close and reopen a failed shell.
+
 ## Use a shell
 
 - New Tab → Terminal or Open Terminal from setup/tasks. Resolve checkout and working directory. Open or reattach a PTY with current grid size. Feed a requested first command only once after the shell speaks. Distinguish waiting for first output from failed opening.

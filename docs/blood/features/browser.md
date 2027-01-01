@@ -1,5 +1,22 @@
 # Chromium browser and downloads
 
+## Left
+
+- [ ] (L) Open a live page on the workspace’s machine from a tab, split or chat link. Start at Google or the saved address and keep the same page when I move it.
+- [ ] (L) Update from Swift and stay signed in on each machine with the same browser profile. Keep cookies in sync when switching clients.
+- [ ] (M) Use ⌘L to edit an address or search Google. Keep focus and typed text and explain empty or invalid input.
+- [ ] (M) Suggest matches from my last 200 visits per profile and online search. Ignore stale results and keep typed addresses out of search suggestions.
+- [ ] (M) See the page title, icon, address, startup and first paint. Go back or forward, stop loading, reload with ⌘R or bypass the cache with ⌘⇧R.
+- [ ] (M) Recover with Back or Try Again and tell a missing site, refused connection, proxy issue, secure connection failure, lost machine or redirect loop apart.
+- [ ] (M) Restore navigation, icons and tabs after relaunch without reopening dismissed dialogs. Keep background tabs beside their opener without stealing focus or opening after the parent closes.
+- [ ] (M) Open links and popups with the same sign-in and independent navigation. Answer dialogs and choose whether to leave a page with unsaved work.
+- [ ] (M) Find on the focused page with ⌘F and ⌘G or ⌘⇧G. Zoom in, out and reset without triggering chat shortcuts.
+- [ ] (M) Track active, complete, canceled and failed downloads. Cancel, open, reveal in Finder or clear them.
+- [ ] (L) Cover a live or scrolling page with a sheet, palette or split drag without a flash or stale interactive picture. Freeze hidden pages, release memory and reload safely when needed.
+- [ ] (M) Move a live page into a separate browser window and back to the workspace. waits for client-layout
+- [ ] (M) Open Developer Tools with ⌘⌥I and switch between responsive, phone (390 × 844), tablet (820 × 1180) and desktop (1440 × 900) views. Set width and height from 1 to 10,000, rotation, pixel ratio from 0.1 to 8, mobile and touch options, reset and see resize failures.
+- [ ] (L) Let a connected chat open, select, control and close only its own pages, with permission prompts, download progress and device emulation. Refuse missing or disconnected targets and requests to quit the app. waits for client-control
+
 ## Browse
 
 - Open a browser in the workspace on the target machine. Restore its address or start at Google. Address field accepts HTTP(S) or search, suggests history and remote completions. Preserve focus while editing. Show blank/invalid, starting, first paint, loading with Stop, ready, failed with Back/Try Again and closed. Keep URL, title and favicon in the pane.
