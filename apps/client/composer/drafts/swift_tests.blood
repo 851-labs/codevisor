@@ -80,3 +80,22 @@ test "leaving an armed Swift goal without a parked message keeps the current tex
     reopened.leave_goal()
     assert reopened.text() == "Revised" && !reopened.editing_goal()
 }
+
+test "the upgrade keeps offline slots and only stages safe legacy filenames" {
+    let source = r#"{
+        "offline/aaaaaaaa-1111-2222-3333-444444444444": {
+            "prompt":"Check 🐚", "isGoalComposerArmed":false, "isGoalEditing":false, "attachments":[
+                {"id":"AAAAAAAA-1111-2222-3333-444444444444", "name":"notes.txt", "kind":"file"},
+                {"id":"AAAAAAAA-1111-2222-3333-444444444444", "name":"../outside", "kind":"file"},
+                {"id":"bad", "name":"notes.txt", "kind":"file"}
+            ]
+        },
+        "broken": {}
+    }"#
+    let all = SwiftDrafts.read("demo", "", "", source).all()
+    assert all.len() == 1 && all[0].place.text == "chat/offline/$SWIFT_ID"
+    assert all[0].saved.text == "Check 🐚" && all[0].saved.files.len() == 3
+    assert all[0].blobs.len() == 1
+    assert all[0].blobs[0].key == "composer-draft-attachment-$SWIFT_ID"
+    assert all[0].blobs[0].path == "demo/ComposerAttachments/$SWIFT_ID/notes.txt"
+}
