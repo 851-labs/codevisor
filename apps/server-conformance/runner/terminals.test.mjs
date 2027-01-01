@@ -103,7 +103,7 @@ describe("a terminal", together, () => {
         sizes.push(size)
         if (process.platform === "win32") return view.saw(`resize${sizes.length}=${size}!`)
         const count = sizes.filter((value) => value === size).length
-        await until(() => view.text().split(size).length === count + 1, "resize to " + size)
+        return until(() => view.text().split(size).length === count + 1, "resize to " + size)
       }
       await resized("24 80")
       await pane.send({ type: "resize", cols: 100, rows: 30 })
@@ -177,9 +177,13 @@ describe("a terminal", together, () => {
       const pane = await script("echo before; read _; echo after; read _")
       const view = await pane.view()
       await view.saw("before")
+      if (process.platform === "win32") await view.saw("\x1b[?25h")
+      const before = view.text()
       const cleared = await pane.send({ type: "clear" })
       await sleep(500)
-      return { cleared, screen: await pane.screen(), kinds: view.kinds() }
+      const kinds = process.platform === "win32" ? view.text().slice(before.length) : view.kinds()
+      if (process.platform === "win32") assert.equal(kinds, "\x1b[3J")
+      return { cleared, screen: await pane.screen(), kinds }
     })
   })
 })

@@ -121,7 +121,7 @@ const cleaned = (value, root) =>
       .replaceAll(JSON.stringify(root).slice(1, -1), "<root>")
       .replaceAll(root, "<root>")
       .replaceAll(ids, "<id>")
-      .replace(/]8;id=\d+-/g, (value) => (bin ? "]8;id=<process>-" : value))
+      .replace(/]8;id=\d+-/g, (id) => (bin ? "]8;id=<process>-" : id))
   )
 
 const starters = { node: startNodeRunner, blood: startBloodRunner }
