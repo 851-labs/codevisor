@@ -3358,7 +3358,7 @@ static void destroy_shell(WinShell *s, bool save_png) {
     }
 
     if (s->hwnd) {
-        if (*s->tray_title) {
+        if (s->taskbar_created) {
             NOTIFYICONDATAW data = tray_data(s);
             Shell_NotifyIconW(NIM_DELETE, &data);
         }
@@ -4171,6 +4171,7 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
             (void)SetForegroundWindow(s->hwnd);
         }
     }
+    if (was_hidden && *s->tray_title) tray_install(s);
     return 1uLL;
 }
 
