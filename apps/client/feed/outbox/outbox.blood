@@ -1,0 +1,94 @@
+/// A post shows as soon as somebody sends it. Here is what became of it until a machine has it: it waits for one, one
+/// was asked, or that failed and says why. Its id is chosen here, so a machine that gets it twice has it once.
+namespace client.feed.outbox
+
+pub struct Outgoing {
+    pub post: client.feed.posts.Post
+    pub mentions: Vec<client.feed.posts.Person>
+    pub delivery: Delivery = .Waiting
+    /// When somebody sent it, or tried again.
+    priv since: u64 = 0
+}
+@derive(Eq) pub enum Delivery {
+    /// For a machine that can take it.
+    Waiting
+    Sending(core.RequestId)
+    Failed(str)
+}
+pub struct Outbox {
+    priv all: Vec<Outgoing> = []
+    /// Those that the store has to hear of, by their ids: new ones, others that failed, and some that are gone.
+    priv changed: Vec<str> = []
+}
+pub fn Outbox.new() -> Outbox { Outbox {} }
+
+pub fn Outbox.add(mut b: Outbox, post: client.feed.posts.Post, mentions: Vec<client.feed.posts.Person>, now: u64) {
+    b.all.push(Outgoing { post: post.clone(), mentions: mentions.clone(), since: now })
+    b.changed.push(post.id.clone())
+}
+/// How far a post is and since when, or nothing when it isn't one of these.
+pub fn Outbox.progress(b: Outbox, id: str) -> Option<(Delivery, u64)> {
+    for one in b.all { if one.post.id == id { return .Some((one.delivery.clone(), one.since)) } }
+    .None
+}
+pub fn Outbox.has(b: Outbox, id: str) -> bool { b.all.any { one => one.post.id == id } }
+/// One that no machine was asked to take, or that failed.
+pub fn Outbox.resting(b: Outbox, id: str) -> Option<view Outgoing> {
+    let i = b.all.find_index({ one => one.post.id == id && !(one.delivery is .Sending(_)) }) ?? return .None
+    .Some(b.all[i])
+}
+pub fn Outbox.all(b: Outbox) -> view Vec<Outgoing> { b.all }
+
+/// Sends each to the machine that `route` gives for it. `sent` takes in what this gives.
+pub fn Outbox.ask(b: Outbox, route: client.feed.posts.Post -> Option<client.workspaces.MachineId>) -> Vec<(
+    str, core.RequestId
+)> needs { client.feed.posts.FeedService } {
+    let out: Vec<(str, core.RequestId)> = []
+    for one in b.all {
+        if !(one.delivery is .Waiting) { continue }
+        let .Some(machine) = route(one.post) else { continue }
+        let wanted = client.feed.posts.NewPost {
+            id: one.post.id.clone(), text: one.post.text.clone(), answers: one.post.answers.clone()
+            mentions: one.mentions.clone()
+        }
+        out.push((one.post.id.clone(), client.feed.posts.FeedService.post(machine, wanted)))
+    }
+    out
+}
+pub fn Outbox.sent(mut b: Outbox, all: Vec<(str, core.RequestId)>) {
+    for (id, request) in all {
+        for one in mut b.all { if one.post.id == id { one.delivery = .Sending(request) } }
+    }
+}
+/// The answer of a machine.
+pub fn Outbox.take_answer(
+    mut b: Outbox, request: core.RequestId, answer: Result<client.feed.posts.Post, api.Failure>
+) {
+    let i = b.all.find_index({ one => one.delivery == .Sending(request) }) ?? return
+    b.changed.push(b.all[i].post.id.clone())
+    match answer {
+        .Ok(_) => { let _ = b.all.try_remove(i) }
+        .Err(failure) => b.all[i].delivery = .Failed(failure.message())
+    }
+}
+/// Lets those go that a machine has, as its event or its posts say. That can come before the answer, or after an answer
+/// that got lost.
+pub fn Outbox.settle(mut b: Outbox, there: Vec<str>) {
+    if there.is_empty() { return }
+    b.all.retain { one => !there.contains(one.post.id) }
+    for id in there { b.changed.push(id.clone()) }
+}
+pub fn Outbox.retry(mut b: Outbox, id: str, now: u64) {
+    for one in mut b.all {
+        if one.post.id != id || !(one.delivery is .Failed(_)) { continue }
+        one.delivery = .Waiting
+        one.since = now
+        b.changed.push(id.clone())
+    }
+}
+/// Takes out one that no machine was asked to take, or that failed.
+pub fn Outbox.take_back(mut b: Outbox, id: str) -> Option<Outgoing> {
+    let i = b.all.find_index({ one => one.post.id == id && !(one.delivery is .Sending(_)) }) ?? return .None
+    b.changed.push(id.clone())
+    b.all.try_remove(i)
+}

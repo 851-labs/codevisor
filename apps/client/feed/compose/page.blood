@@ -1,0 +1,209 @@
+/// What scrolls in the sheet: the post that is answered, the words, and the people that they can mention.
+namespace client.feed.compose
+
+priv const FACE: f32 = 38.0
+/// From the picture of somebody to their words.
+priv const FACE_GAP: f32 = 12.0
+priv const TEXT_SIZE: f32 = 20.0
+priv const TEXT_LINE: f32 = 23.0
+/// The first line is beside the middle of the picture.
+priv const TEXT_DROP: f32 = (FACE - TEXT_LINE) / 2.0
+/// The picture and the words have this much room without many of them.
+const MIN_WRITING: f32 = 96.0
+/// Between the parts under the words, and under the last one.
+priv const GAP: f32 = 12.0
+/// From the post that is answered to the words.
+priv const ANSWERED_GAP: f32 = 14.0
+priv const MAX_ANSWERED_LINES: u64 = 4
+/// The line between the two pictures keeps clear of both.
+priv const LINE_GAP: f32 = 4.0
+
+/// Where everything is, from the top of the page.
+struct SheetPage {
+    room: f32
+    look: ui.AreaLook
+    answered: Option<Answered> = .None
+    suggested: Option<(Vec<client.feed.posts.Person>, u64)> = .None
+    top: f32, text_h: f32, list_y: f32, why_y: f32, h: f32
+}
+/// The post that is answered, as few words as it takes to know it again.
+struct Answered { lines: Vec<str>, h: f32 }
+
+priv const TEXT_X: f32 = PADDING + FACE + FACE_GAP
+
+fn Sheet.lay_out(
+    s: Sheet, people: Vec<client.feed.posts.Person>, w: f32, p: kit.Palette, mut v: ui.View<Msg>
+) -> SheetPage {
+    let room = std.num.max(w - TEXT_X - PADDING, 1.0)
+    let answered: Option<Answered> = if s.to is .Reply(post) { .Some(lay_out_answered(mut v, post, room, p)) } else {
+        .None
+    }
+    let top = if answered is .Some(one) { one.h } else { 0.0 }
+    let suggested = s.suggested(people)
+    let look = s.editor_look(people, suggested.is_some(), p)
+    let text_h = s.draft.editor.flow(look, room, mut v).height()
+    let y = top + TEXT_DROP + text_h
+    let list_y = y + GAP
+    if suggested is .Some((all, _)) { y = list_y + list_height(all.len()) }
+    let why_y = y + GAP
+    if s.refusal is .Some(_) { y = why_y + p.line_height(.Subheadline) }
+    let h = std.num.max(y, top + MIN_WRITING) + GAP
+    SheetPage { room, look, answered, suggested, top, text_h, list_y, why_y, h }
+}
+priv fn lay_out_answered(
+    mut v: ui.View<Msg>, post: client.feed.posts.Post, w: f32, p: kit.Palette
+) -> Answered {
+    let font = p.font(.Body)
+    let words = if post.text.is_empty() { std.text.join([m.name.clone() for m in post.media], ", ") } else {
+        post.text.clone()
+    }
+    let wrapped = v.wrap_rich(words, [ui.RichSpan { end: words.len().to_u32(), font }], w)
+    let out: Vec<str> = []
+    for i in 0..wrapped.lines.len() {
+        let line = wrapped.lines[i]
+        if i + 1 == MAX_ANSWERED_LINES && i + 1 < wrapped.lines.len() {
+            let rest = words[line.start.to_u64()..].clone()
+            rest = rest.replace("\n", " ")
+            out.push(kit.truncate(mut v, rest, font, w, .Tail))
+            break
+        }
+        out.push(words[line.start.to_u64()..line.end.to_u64()].trim_end())
+    }
+    let h = p.line_height(.Body) * (out.len() + 1).to_f32() + 2.0
+    Answered { lines: move out, h: std.num.max(h, FACE) + ANSWERED_GAP }
+}
+
+/// In the open container, which is as large as the page.
+fn Sheet.draw_page(
+    s: Sheet, l: SheetPage, clock: client.local_time.WallClock, people: client.feed.posts.People, p: kit.Palette
+    mut v: ui.View<Msg>
+) {
+    if s.to is .Reply(post) && l.answered is .Some(one) {
+        draw_answered(mut v, post, people, one, clock.age(post.at_ms), l, p)
+    }
+    client.feed.post.draw_avatar(mut v, ui.Rect.new(PADDING, l.top, FACE, FACE), .You, p)
+    let look: view ui.AreaLook = l.look
+    let flow = s.draft.editor.flow(look, l.room, mut v)
+    let text_y = l.top + TEXT_DROP
+    if s.draft.editor.shown().is_empty() {
+        let at = ui.Rect.new(TEXT_X, text_y, l.room, TEXT_LINE)
+        kit.place_decorative_text(mut v, "prompt", look.hint, at, look.font, p.placeholder)
+    }
+    let (caret_x, caret_y) = flow.caret(ui.FlowSpot { at: s.draft.editor.head })
+    let caret = ui.Rect.new(TEXT_X + caret_x, text_y + caret_y - GAP, 1.0, TEXT_LINE + GAP * 2.0)
+    // A place begins at the corner of the page, and only the box in it is where the caret is.
+    let caret_id = v.scope_id().child("caret").child("at")
+    kit.decoration(mut v, "caret", caret, ui.Style { blocks_input: false }) { mut _v => }
+    kit.place(mut v, "text", ui.Rect.new(TEXT_X, text_y, l.room, l.text_h)) { mut v =>
+        if s.stage is .Opening {
+            let text = v.scope_id().child("area").child("text")
+            v.tell(.Shown { back: v.focused_id(), text, caret: caret_id })
+        }
+        v.scope("area", { (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut v =>
+            s.draft.editor.draw("text", flow, look, l.text_h, l.text_h, mut v)
+        }
+        if l.suggested is .Some(_) {
+            for (key, back) in [(ui.KeyIn.Up, true), (ui.KeyIn.Down, false)] {
+                v.on_key(key, ui.Mods {}, .Suggestions(.Move { back }))
+            }
+            for key in [ui.KeyIn.Enter, ui.KeyIn.Tab] { v.on_key(key, ui.Mods {}, .Suggestions(.Accept)) }
+            v.on_key(.Escape, ui.Mods {}, .Suggestions(.Hide))
+        }
+        v.on_key(.Enter, ui.Mods { cmd: true }, .Post)
+    }
+    if l.suggested is .Some((all, row)) {
+        let at = ui.Rect.new(TEXT_X - ROW_OUTSET, l.list_y, l.room + ROW_OUTSET * 2.0, list_height(all.len()))
+        draw_suggestions(mut v, all, people, row, at, p)
+    }
+    if s.refusal is .Some(why) {
+        let small = p.font(.Subheadline)
+        let at = ui.Rect.new(TEXT_X, l.why_y, l.room, p.line_height(.Subheadline))
+        kit.place_text(mut v, "refusal", kit.truncate(mut v, why, small, l.room, .Tail), at, small, p.red)
+    }
+}
+/// Links and the names of people have the color that they will have in the post.
+priv fn Sheet.editor_look(
+    s: Sheet, people: Vec<client.feed.posts.Person>, lends_keys: bool, p: kit.Palette
+) -> ui.AreaLook {
+    let tints: Vec<ui.AreaTint> = []
+    for link in client.feed.posts.find_links(s.draft.editor.shown(), known(s.draft.picked, people)) {
+        tints.push(ui.AreaTint { lo: link.start, hi: link.end, color: p.link })
+    }
+    let (label, hint) = if s.to is .Reply(_) { ("Reply", "Post your reply") } else { ("Post", "Post an update") }
+    ui.AreaLook {
+        font: ui.Font { size_pt: TEXT_SIZE, ..p.font(.Body) }, line_h: TEXT_LINE, color: p.label, caret: p.accent
+        caret_w: 2.0, bar: p.ink(0.4), selection: p.text_selection, behind: p.text_selection_inactive, front: p.is_key
+        tabs_on: true, lends_keys, label, hint, tints
+    }
+}
+priv fn draw_answered(
+    mut v: ui.View<Msg>, post: client.feed.posts.Post, people: client.feed.posts.People, one: Answered, age: str
+    l: SheetPage, p: kit.Palette
+) {
+    let face = ui.Rect.new(PADDING, 0.0, FACE, FACE)
+    let line = p.line_height(.Body)
+    // What is painted comes before what has a place of its own.
+    client.feed.post.draw_thread_line(mut v, face, one.h - LINE_GAP, p)
+    let _ = client.feed.post.draw_byline(mut v, post.author, people, age, ui.Rect.new(TEXT_X, 0.0, l.room, line), p)
+    client.feed.post.draw_avatar(mut v, face, people.face(post.author), p)
+    let y = line + 2.0
+    for i in 0..one.lines.len() {
+        let row = ui.Rect.new(TEXT_X, y, l.room, line)
+        kit.place_decorative_text(mut v, "answered $i", one.lines[i], row, p.font(.Body), p.label)
+        y += line
+    }
+}
+
+/// The rows reach past the words, so that the pictures in them are under the first letter.
+priv const ROW_OUTSET: f32 = 6.0
+priv const ROW_HEIGHT: f32 = 32.0
+priv const ROW_RADIUS: f32 = 7.0
+priv const ROW_FACE: f32 = 22.0
+priv fn list_height(count: u64) -> f32 { count.to_f32() * ROW_HEIGHT }
+/// The people under the words. `row` is the one that Return takes.
+priv fn draw_suggestions(
+    mut v: ui.View<Msg>, people: Vec<client.feed.posts.Person>, names: client.feed.posts.People, row: u64
+    at: ui.Rect, p: kit.Palette
+) {
+    kit.place_styled(mut v, "people", at, ui.Style { fade_enter: !p.reduce_motion }) { mut v =>
+        for i in 0..people.len() {
+            let who = people[i]
+            let row_at = ui.Rect.new(0.0, i.to_f32() * ROW_HEIGHT, at.w, ROW_HEIGHT)
+            kit.place(mut v, "person ${who.key()}", row_at) { mut v =>
+                draw_suggestion(mut v, who, names, i == row, at.w, p)
+                v.rect("hit", ui.Box { w: .Fill, h: .Fill })
+                v.on_click(.Suggestions(.Pick(i)))
+                v.on_input { move e =>
+                    if e.kind is .Move && i != row { .Send(.Suggestions(.Point(i))) } else { .Pass }
+                }
+                v.describe_role(.Button)
+                v.describe_name("${names.name(who)}, @${who.handle}")
+                v.describe(if i == row { ui.SELECTED } else { 0 }, "")
+                v.describe_place(i + 1, people.len())
+                v.skip_tab()
+                v.keep_focus()
+            }
+        }
+    }
+    v.describe_role(.List)
+    v.describe_name("People to mention")
+}
+priv fn draw_suggestion(
+    mut v: ui.View<Msg>, who: client.feed.posts.Person, names: client.feed.posts.People, is_lit: bool, w: f32
+    p: kit.Palette
+) {
+    if is_lit { kit.fill_rect(mut v, ui.Rect.new(0.0, 0.0, w, ROW_HEIGHT), p.fill, ROW_RADIUS) }
+    let face = ui.Rect.new(ROW_OUTSET, (ROW_HEIGHT - ROW_FACE) / 2.0, ROW_FACE, ROW_FACE)
+    client.feed.post.draw_avatar(mut v, face, names.face(who), p)
+    let (font, line) = (p.font(.Body), p.line_height(.Body))
+    let (x, y) = (face.right() + 8.0, (ROW_HEIGHT - line) / 2.0)
+    let room = std.num.max(w - x - ROW_OUTSET, 1.0)
+    // The handle is what gets written, so a long name gives way to it.
+    let handle = kit.truncate(mut v, "@${who.handle}", font, room * 0.6, .Tail)
+    let handle_w = v.measure_text(handle, font)
+    let name = kit.truncate(mut v, names.name(who), font, std.num.max(room - handle_w - 8.0, 1.0), .Tail)
+    let name_w = v.measure_text(name, font)
+    kit.place_decorative_text(mut v, "name", name, ui.Rect.new(x, y, name_w + 2.0, line), font, p.label)
+    let handle_at = ui.Rect.new(x + name_w + 8.0, y, handle_w + 2.0, line)
+    kit.place_decorative_text(mut v, "handle", handle, handle_at, font, p.secondary)
+}

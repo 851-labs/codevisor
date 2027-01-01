@@ -1,53 +1,54 @@
-/// What the person wants done to a post. It shows at once, and a machine hears of it in the next turn.
-namespace client.feed
+/// Likes and deletions. They show at once, and a machine hears of them in the next turn.
+namespace client.feed.outbox
 
 @derive(Eq) pub enum Errand {
     Like { post: str, machine: client.workspaces.MachineId, is_liked: bool }
     Delete { post: str, machine: client.workspaces.MachineId }
 }
-fn Errand.post(e: Errand) -> view str { match e { .Like { post, .. } | .Delete { post, .. } => post } }
+pub fn Errand.post(e: Errand) -> view str { match e { .Like { post, .. } | .Delete { post, .. } => post } }
 @derive(Copy, Eq) enum ErrandState { Wanted, Waiting(core.RequestId) }
-struct Errands { priv all: Vec<(Errand, ErrandState)> = [] }
+pub struct Errands { priv all: Vec<(Errand, ErrandState)> = [] }
+pub fn Errands.new() -> Errands { Errands {} }
 
 /// Somebody likes a post, or doesn't any more. A machine that is asked already hears of a change of mind after its
 /// answer.
-fn Errands.like(mut r: Errands, post: str, machine: client.workspaces.MachineId, is_liked: bool) {
+pub fn Errands.like(mut r: Errands, post: str, machine: client.workspaces.MachineId, is_liked: bool) {
     r.all.retain { one => !(one.0 is .Like { post: other, .. } && other == post && one.1 is .Wanted) }
     r.all.push((.Like { post: post.clone(), machine: machine.clone(), is_liked }, .Wanted))
 }
-fn Errands.delete(mut r: Errands, post: str, machine: client.workspaces.MachineId) {
+pub fn Errands.delete(mut r: Errands, post: str, machine: client.workspaces.MachineId) {
     if !r.is_deleting(post) { r.all.push((.Delete { post: post.clone(), machine: machine.clone() }, .Wanted)) }
 }
 /// It is on its way out, and stays until a machine says that it is gone.
-fn Errands.is_deleting(r: Errands, post: str) -> bool {
+pub fn Errands.is_deleting(r: Errands, post: str) -> bool {
     r.all.any { one => one.0 is .Delete { post: other, .. } && other == post }
 }
 /// Gives each to its machine, one after the other for each post. `sent` takes in what this gives.
-fn Errands.ask(r: Errands) -> Vec<(Errand, core.RequestId)> needs { posts.FeedService } {
+pub fn Errands.ask(r: Errands) -> Vec<(Errand, core.RequestId)> needs { client.feed.posts.FeedService } {
     let out: Vec<(Errand, core.RequestId)> = []
     for i in 0..r.all.len() {
         let (errand, state) = r.all[i]
         let is_busy = r.all.any { one => one.1 is .Waiting(_) && one.0.post() == errand.post() }
         if is_busy || !(state is .Wanted) { continue }
         out.push((errand.clone(), match errand {
-            .Like { post, machine, is_liked } => posts.FeedService.like(machine, post, is_liked)
-            .Delete { post, machine } => posts.FeedService.delete(machine, post)
+            .Like { post, machine, is_liked } => client.feed.posts.FeedService.like(machine, post, is_liked)
+            .Delete { post, machine } => client.feed.posts.FeedService.delete(machine, post)
         }))
     }
     out
 }
-fn Errands.sent(mut r: Errands, all: Vec<(Errand, core.RequestId)>) {
+pub fn Errands.sent(mut r: Errands, all: Vec<(Errand, core.RequestId)>) {
     for (errand, id) in all {
         for one in mut r.all { if one.0 == errand && one.1 is .Wanted { one.1 = .Waiting(id) } }
     }
 }
 /// The errand that this is the answer to. It is over.
-fn Errands.take(mut r: Errands, id: core.RequestId) -> Option<Errand> {
+pub fn Errands.take(mut r: Errands, id: core.RequestId) -> Option<Errand> {
     let i = r.all.find_index({ one => one.1 == .Waiting(id) }) ?? return .None
     let (errand, _) = (r.all.try_remove(i) ?? return .None)
     .Some(move errand)
 }
 /// Whether the person has changed their mind about a post since.
-fn Errands.wants_like(r: Errands, post: str) -> bool {
+pub fn Errands.wants_like(r: Errands, post: str) -> bool {
     r.all.any { one => one.0 is .Like { post: other, .. } && other == post }
 }

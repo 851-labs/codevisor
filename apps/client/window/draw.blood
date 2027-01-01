@@ -188,6 +188,11 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         v.scope("sandbox archive", { (move m: kit.DialogMsg) -> Msg => .SandboxArchive(move m) }) { mut v =>
             s.chosen.archive.draw(p, mut v)
         }
+        if s.writes_post() {
+            v.scope("new post", { (move m: client.feed.Msg) -> Msg => .Feed(move m) }) { mut v =>
+                s.feed.draw_sheet(p, mut v)
+            }
+        }
         if s.preview.shows_in(.Main) {
             v.scope("preview", { (move m: client.preview.Msg) -> Msg => .Preview(move m) }) { mut v =>
                 s.preview.draw(ui.Size { w, h }, p, mut v)

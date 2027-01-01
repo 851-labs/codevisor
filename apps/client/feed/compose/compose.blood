@@ -1,0 +1,295 @@
+/// What somebody writes in the sheet over the window: a new post, or a reply to one.
+///
+/// The text, its caret and its selection are one value, `ui.TextArea`, and only what somebody types, picks or sends
+/// changes it. Posts that arrive have no way to it.
+namespace client.feed.compose
+
+pub enum Msg {
+    /// The sheet is on screen, with the keyboard for `text`. `back` had it before.
+    Shown { back: ui.Id, text: ui.Id, caret: ui.Id }
+    Close, Post
+    /// A press beside the words.
+    Press
+    Edit(ui.AreaMsg), Suggestions(SuggestionMsg)
+    /// Writes an `@`, for somebody who wants to mention an agent and doesn't know how.
+    StartMention
+    Tip(kit.TooltipMsg)
+    /// The machines were asked who there is.
+    Asked(Vec<(core.RequestId, client.workspaces.MachineId)>)
+}
+pub enum SuggestionMsg { Move { back: bool }, Accept, Hide, Pick(u64), Point(u64) }
+/// Whom something is written to. Each has a draft of its own.
+pub enum Target { Everybody, Reply(client.feed.posts.Post) }
+/// What somebody wants to post. Call `finish` once it is on its way, or `refuse`.
+pub struct Written { pub to: Target, pub text: str, pub mentions: Vec<client.feed.posts.Person> }
+
+@derive(Copy, Eq) enum Suggesting {
+    Off
+    /// While somebody types a handle. `row` is the one that Return takes.
+    On { row: u64 }
+}
+/// Whether the keyboard is in the sheet already.
+@derive(Copy, Eq) enum Stage { Opening, Shown { back: ui.Id, text: ui.Id, caret: ui.Id } }
+struct Draft {
+    editor: ui.TextArea = ui.TextArea {}
+    /// Those who were picked from the suggestions. Another one can have the same handle.
+    picked: Vec<client.feed.posts.Person> = []
+}
+struct Sheet {
+    to: Target
+    draft: Draft
+    stage: Stage = .Opening
+    tips: kit.TooltipState = kit.TooltipState.new()
+    suggesting: Suggesting = .Off
+    /// The keys of those who are in the thread already.
+    near: Vec<str> = []
+    /// Why it couldn't be posted, until the text changes.
+    refusal: Option<str> = .None
+}
+pub struct State {
+    priv sheet: Option<Sheet> = .None
+    /// What is written in the sheets that are closed.
+    priv drafts: std.BTreeMap<str, Draft> = std.BTreeMap.new()
+    /// The places whose drafts the store doesn't have yet as they are now.
+    priv changed: Vec<str> = []
+    priv directory: Directory = Directory {}
+}
+/// The drafts of the feed are kept under this name, and that of a reply under this and the post that it answers.
+priv const PLACE: str = "feed"
+fn Target.place(t: Target) -> str { match t { .Everybody => PLACE.clone(), .Reply(post) => "$PLACE/${post.id}" } }
+
+pub fn State.new() -> State { State {} }
+/// After the start of the app. `all` are the drafts of every feature.
+pub fn State.restore_drafts(mut s: State, all: Vec<client.drafts.Draft>) {
+    for d in all {
+        if d.place.text != PLACE && !d.place.text.starts_with("$PLACE/") { continue }
+        let _ = s.drafts.insert(d.place.text.clone(), Draft.restore(d))
+    }
+}
+/// Gives what has changed to the store. Call it after every message.
+pub fn State.keep_drafts(mut s: State) needs { client.drafts.Drafts } {
+    for place in s.changed { client.drafts.Drafts.save(s.kept_at(place)) }
+    s.changed.clear()
+}
+/// The sheet comes up with what was written in it before. `near` are in the thread already.
+pub fn State.open(mut s: State, move to: Target, move near: Vec<str> = []) {
+    if s.sheet.is_some() { return }
+    let sheet = Sheet { draft: s.drafts.remove(to.place()) ?? Draft {}, near: move near, to: move to }
+    s.sheet = .Some(move sheet)
+    s.directory.want()
+}
+pub fn State.is_open(s: State) -> bool { s.sheet.is_some() }
+/// What was written is on its way, so the sheet goes, and nothing of it stays.
+pub fn State.finish<M>(mut s: State, mut cmds: ui.Cmds<M>) {
+    let .Some(sheet) = s.sheet.take() else { return }
+    sheet.give_back(mut cmds)
+    s.mark_changed(sheet.to.place())
+}
+/// It can't be posted now. Everything stays as it is.
+pub fn State.refuse(mut s: State, why: str) {
+    let .Some(sheet) = s.sheet.take() else { return }
+    sheet.refusal = .Some(why.clone())
+    s.sheet = .Some(move sheet)
+}
+/// What was taken to be sent comes back into its sheet. Whether it did: something else can be written there by now.
+pub fn State.take_back(mut s: State, move w: Written, move near: Vec<str> = []) -> bool {
+    let place = w.to.place()
+    if s.is_open() || s.drafts.get_view(place) is .Some(d) && !d.is_empty() { return false }
+    let Written { to, text, mentions } = move w
+    let _ = s.drafts.insert(place.clone(), Draft { editor: ui.TextArea.of(text), picked: move mentions })
+    s.mark_changed(place)
+    s.open(move to, move near)
+    true
+}
+/// The post is gone, and with it what somebody was about to say to it.
+pub fn State.forget(mut s: State, post: str) {
+    let place = "$PLACE/$post"
+    if s.drafts.remove(place) is .Some(_) { s.mark_changed(place) }
+}
+/// For tests and for the pictures.
+pub fn State.text(s: State) -> str { if s.sheet is .Some(sheet) { sheet.draft.editor.text.clone() } else { "" } }
+
+/// Where the caret is, for a test of what scrolls.
+pub fn State.caret_id(s: State) -> Option<ui.Id> {
+    if s.sheet is .Some(sheet) && sheet.stage is .Shown { caret, .. } { .Some(caret) } else { .None }
+}
+
+/// Asks the machines who there is, when somebody begins to write.
+pub fn State.ask(
+    s: State, online: Vec<client.workspaces.MachineId>
+) -> Option<Msg> needs { client.feed.posts.FeedService } {
+    if !s.directory.is_wanted() { return .None }
+    .Some(.Asked([(client.feed.posts.FeedService.load_people(m), m.clone()) for m in online]))
+}
+priv fn State.kept_at(s: State, place: str) -> client.drafts.Draft {
+    if s.sheet is .Some(sheet) && sheet.to.place() == place { return sheet.draft.to_keep(place) }
+    if s.drafts.get_view(place) is .Some(draft) { return draft.to_keep(place) }
+    client.drafts.Draft { place: client.drafts.DraftPlace { text: place.clone() } }
+}
+/// A machine said who it knows.
+pub fn State.take_people(
+    mut s: State, id: core.RequestId, answer: Result<Vec<client.feed.posts.Person>, api.Failure>
+) { s.directory.take_answer(id, answer) }
+
+fn Draft.is_empty(d: Draft) -> bool { d.editor.shown().trim().is_empty() }
+/// Who was picked is worth nothing without words.
+priv fn Draft.to_keep(d: Draft, place: str) -> client.drafts.Draft {
+    let out = client.drafts.Draft { place: client.drafts.DraftPlace { text: place.clone() } }
+    if d.editor.text.is_empty() { return out }
+    out.text = d.editor.text.clone()
+    out.caret = d.editor.head
+    if !d.picked.is_empty() { out.extra = std.json.encode([who.for_server() for who in d.picked]) }
+    out
+}
+/// The caret is where it was.
+priv fn Draft.restore(kept: client.drafts.Draft) -> Draft {
+    let out = Draft { editor: ui.TextArea.of(kept.text) }
+    let caret = std.num.min(kept.caret, kept.text.len())
+    out.editor.anchor = caret
+    out.editor.head = caret
+    // Without them the text stays, and the machines find those it mentions by their handles.
+    let picked = std.json.decode<Vec<api.FeedPerson>>(kept.extra) ?? return out
+    out.picked = [client.feed.posts.Person.from_server(who) for who in picked]
+    out
+}
+priv fn State.mark_changed(mut s: State, place: str) { if !s.changed.contains(place) { s.changed.push(place.clone()) } }
+
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Written> {
+    if m is .Asked(all) {
+        s.directory.take_asked(all)
+        return .None
+    }
+    let .Some(sheet) = s.sheet.take() else { return .None }
+    match sheet.on(move m, s.directory.all, mut cmds) {
+        .Nothing => {}
+        .Edited => s.mark_changed(sheet.to.place())
+        .Post => {
+            let written = sheet.written(s.directory.all)
+            s.sheet = .Some(move sheet)
+            return written
+        }
+        .Close => {
+            sheet.give_back(mut cmds)
+            if !sheet.draft.is_empty() { let _ = s.drafts.insert(sheet.to.place(), sheet.draft.at_rest()) }
+            return .None
+        }
+    }
+    s.sheet = .Some(move sheet)
+    .None
+}
+/// The keyboard goes back to who had it.
+priv fn Sheet.give_back<M>(s: Sheet, mut cmds: ui.Cmds<M>) {
+    if s.stage is .Shown { back, .. } && !back.is_none() { cmds.focus_back(back) }
+}
+/// What a message did to the sheet. Its text was edited when the caret is somewhere else, for the draft has both.
+@derive(Copy, Eq) priv enum Did { Nothing, Edited, Post, Close }
+priv fn Sheet.on(
+    mut s: Sheet, move m: Msg, people: Vec<client.feed.posts.Person>, mut cmds: ui.Cmds<Msg>
+) -> Did {
+    match move m {
+        .Shown { back, text, caret } => {
+            if s.stage is .Opening {
+                s.stage = .Shown { back, text, caret }
+                cmds.focus(text)
+            }
+            .Nothing
+        }
+        .Close => .Close
+        .Post => .Post
+        .Press => { s.take_keyboard(mut cmds); .Nothing }
+        .Edit(m) => s.edit(move m, mut cmds)
+        .Suggestions(m) => s.on_suggestion(m, people, mut cmds)
+        .StartMention => {
+            s.take_keyboard(mut cmds)
+            let before = s.draft.editor.text[..std.num.min(s.draft.editor.anchor, s.draft.editor.head)]
+            let is_apart = before.is_empty() || before.ends_with(" ") || before.ends_with("\n")
+            s.edit(ui.AreaMsg { act: .Insert { text: if is_apart { "@" } else { " @" } } }, mut cmds)
+        }
+        .Tip(m) => { s.tips.on(move m, mut cmds) { move m => .Tip(move m) }; .Nothing }
+        .Asked(_) => .Nothing
+    }
+}
+priv fn Sheet.take_keyboard(s: Sheet, mut cmds: ui.Cmds<Msg>) { if s.stage is .Shown { text, .. } { cmds.focus(text) } }
+priv fn Sheet.edit(mut s: Sheet, move m: ui.AreaMsg, mut cmds: ui.Cmds<Msg>) -> Did {
+    let caret = s.draft.editor.head
+    let did = cmds.scope(Msg.Edit) { mut c => s.draft.editor.on(move m, mut c) }
+    let has_moved = s.draft.editor.head != caret
+    if (did is .Edited || has_moved) && s.stage is .Shown { caret: spot, .. } { cmds.scroll(spot, .Reveal, false) }
+    match did {
+        .Edited => {
+            s.refusal = .None
+            s.suggesting = if s.draft.typed_handle() is .Some(_) { .On { row: 0 } } else { .Off }
+            .Edited
+        }
+        .Submit => .Post
+        // A caret that went somewhere else isn't about to write that name.
+        .Nothing => {
+            if has_moved || !s.draft.editor.focused { s.suggesting = .Off }
+            if has_moved { .Edited } else { .Nothing }
+        }
+    }
+}
+/// What there is to post, unless an input method isn't done with it yet.
+priv fn Sheet.written(s: Sheet, people: Vec<client.feed.posts.Person>) -> Option<Written> {
+    let text = s.draft.editor.text.trim()
+    if text.is_empty() || s.draft.editor.composing() { return .None }
+    let mentions = mentioned(text, s.draft.picked, people)
+    .Some(Written { to: s.to.clone(), text, mentions })
+}
+/// The draft of a sheet that closed. The keyboard isn't in it any more.
+priv fn Draft.at_rest(d: Draft) -> Draft {
+    let out = Draft { editor: ui.TextArea.of(d.editor.text), picked: d.picked.clone() }
+    out.editor.anchor = d.editor.head
+    out.editor.head = d.editor.head
+    out
+}
+
+/// The place of the `@` of the handle that is being typed.
+fn Draft.typed_handle(d: Draft) -> Option<u64> {
+    let e: view ui.TextArea = d.editor
+    if e.anchor != e.head || e.composing() { return .None }
+    client.feed.posts.typed_handle(e.text, e.head)
+}
+/// Who somebody may mean with what they have typed of a handle, and the row that Return takes.
+fn Sheet.suggested(s: Sheet, people: Vec<client.feed.posts.Person>) -> Option<(Vec<client.feed.posts.Person>, u64)> {
+    let .On { row } = s.suggesting else { return .None }
+    let at = s.draft.typed_handle()?
+    let typed = s.draft.editor.text[at + 1..s.draft.editor.head]
+    let all = suggestions(people, s.near, typed)
+    // The whole handle is there, so there is nothing left to suggest.
+    let is_done = all.len() == 1 && std.text.eq_fold(all[0].handle, typed)
+    if all.is_empty() || is_done { return .None }
+    let last = all.len() - 1
+    .Some((move all, std.num.min(row, last)))
+}
+priv fn Sheet.on_suggestion(
+    mut s: Sheet, m: SuggestionMsg, people: Vec<client.feed.posts.Person>, mut cmds: ui.Cmds<Msg>
+) -> Did {
+    let (all, row) = s.suggested(people) ?? return .Nothing
+    match m {
+        .Move { back } => s.suggesting = .On {
+            row: if back { (row + all.len() - 1) % all.len() } else { (row + 1) % all.len() }
+        }
+        // The pointer and the keys have one row between them.
+        .Point(i) => s.suggesting = .On { row: i }
+        .Hide => s.suggesting = .Off
+        .Accept => { s.mention(all[row], mut cmds); return .Edited }
+        .Pick(i) => if i < all.len() { s.mention(all[i], mut cmds); return .Edited }
+    }
+    .Nothing
+}
+/// Writes the whole handle in place of what was typed of it. One undo brings that back.
+priv fn Sheet.mention(mut s: Sheet, who: client.feed.posts.Person, mut cmds: ui.Cmds<Msg>) {
+    let at = s.draft.typed_handle() ?? return
+    let has_space = s.draft.editor.text.matches_at(s.draft.editor.head, " ")
+    s.draft.editor.anchor = at
+    let text = if has_space { "@${who.handle}" } else { "@${who.handle} " }
+    let _ = cmds.scope(Msg.Edit) { mut c => s.draft.editor.on(ui.AreaMsg { act: .Insert { text } }, mut c) }
+    if has_space {
+        s.draft.editor.head += 1
+        s.draft.editor.anchor = s.draft.editor.head
+    }
+    s.draft.picked.retain { p => p.handle != who.handle }
+    s.draft.picked.push(who.clone())
+    s.suggesting = .Off
+}

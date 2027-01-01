@@ -2,16 +2,10 @@
 
 ## Left
 
-Reading works with real servers. A line goes when it does too, and matches its picture of the Swift app.
+Reading, posting, replying and mentioning work with real servers. A line goes when it does too, and matches its picture of the Swift app.
 
-- [ ] (M) Write a post: text that grows and then scrolls, Return to post, Shift+Return for a new line, and my place in the text kept whatever arrives. waits for feed-fixes, who redesigns New Post
-- [ ] (M) Reply to a post from the timeline or the open thread, and see whom I answer. Reply only opens the thread so far.
-- [ ] (S) Type @ and pick an agent or bot from the list with the arrow keys, Return or Tab.
-- [ ] (M) Keep what I wrote when posting fails, when no machine can take it, or when I close the sheet or quit, and try again.
 - [ ] (M) Add up to four photos or videos with the button, by pasting or by dropping them. See the progress, remove one, try again after a failure, and hear why a file can’t be added.
 - [ ] (S) Keep what I have read after a restart and on my other devices, so that only new posts count as new.
-- [ ] (S) Start the first post with a button while the feed is empty. What it is for shows already.
-- [ ] (S) Start a new post from anywhere on the page with a button that stays in the corner.
 - [ ] (S) Every state looks like its picture of the Swift app: the feed, a thread, no posts, and the row with new posts in the sidebar. waits for client-look
 
 ## Read and respond
@@ -26,6 +20,7 @@ Reading works with real servers. A line goes when it does too, and matches its p
 - While a post is being sent, the Post button shows a spinner in place of its title without changing size. The text stays, can't be edited, and the sheet can't be closed. After a failure everything typed, the media, the keyboard focus and the cursor are where they were, with the reason below the text.
 - The sheet is made from the shared sheet parts. Mac: `SetupSheetLayout` with a centered `SetupSheetHeader`, the composer in a `PermissionCard`, and Cancel, a round Add Photo or Video button and `SheetPrimaryButton`. iPhone: a round close button, `SheetConfirmToolbarItem`, and a round glass Add Photo or Video button above the keyboard.
 - Type @ for people suggestions, prefix matches first. ↑/↓ wrap, Tab or Return accepts, Esc hides suggestions until the text changes. No global posting chord. Preserve selected identities, pending upload target and retry identity. Explain when no machine can post. Keep failed content editable. Show newest after success.
+- On purpose different in the new client: the sheet looks like X’s compose window, as #2752 draws it for the Swift app. What is posted shows at once and the sheet closes. If a machine refuses it, or none is there, the post says so and can be tried again, edited or deleted. It waits for a machine even over a restart. What is written in a sheet that closes stays, one draft for new posts and one for each reply, with the cursor. R answers the post that the keyboard is on, and N starts a new one.
 
 ## State and wire
 

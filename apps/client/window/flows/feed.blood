@@ -4,6 +4,8 @@ namespace client.window
 /// It is there only for somebody who turned it on.
 fn State.has_feed(s: State) -> bool { s.chosen.preferences.is_on(.Feed) }
 fn State.shows_feed(s: State) -> bool { if s.side is .Bots { s.bots.shows_feed() } else { s.shown is .Feed } }
+/// The sheet for a post lies over the window, and nothing else can be done until it is closed.
+fn State.writes_post(s: State) -> bool { s.shows_feed() && s.feed.is_writing() }
 /// Beside the list that shows.
 fn State.show_feed(mut s: State, now: u64) { if s.side is .Bots { s.bots.open_feed(now) } else { s.show(.Feed, now) } }
 

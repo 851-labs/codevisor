@@ -1,0 +1,143 @@
+/// Posts and replies that the person writes: where they go, how they show at once, and what can be done with one that
+/// didn't get to a machine.
+namespace client.feed
+
+/// The machine that takes a new post, or the reply to one: that has to have the other. Nothing while none answers.
+fn State.machine_for(s: State, answers: Option<str>) -> Option<client.workspaces.MachineId> {
+    let .Some(id) = answers else {
+        for machine in s.timeline.online() { return .Some(machine.clone()) }
+        return .None
+    }
+    let first = (s.timeline.post(id) ?? return .None).machine.clone()
+    s.timeline.holder(id, first)
+}
+
+/// Where it will go when one is back.
+priv fn State.likely_machine(s: State, answers: Option<str>) -> client.workspaces.MachineId {
+    if answers is .Some(id) && s.timeline.post(id) is .Some(post) { return post.machine.clone() }
+    for one in s.timeline.sources() { return one.machine.clone() }
+    client.workspaces.MachineId { text: "" }
+}
+
+/// A new post, or a reply to the thread that is open.
+fn State.write(mut s: State) {
+    if s.place() is .Thread(root) {
+        if s.timeline.post(root) is .Some(_) { s.reply_to(post_key(root)) }
+        return
+    }
+    // It can also be written while the posts of others are on their way.
+    if s.timeline.emptiness() is .Some(.NoMachine) { return }
+    s.compose.open(.Everybody)
+}
+/// Somebody wants to answer a post.
+fn State.reply_to(mut s: State, key: u64) {
+    let post = (s.post_with_key(key) ?? return).to_owned()
+    // No machine has it yet that could take a reply to it.
+    if s.outbox.has(post.id) { return }
+    let near = s.people_in(post.root)
+    s.compose.open(.Reply(move post), move near)
+}
+/// The keys of those who are in a thread, for they are who somebody mentions there first.
+priv fn State.people_in(s: State, root: str) -> Vec<str> {
+    let .Some(thread) = s.timeline.thread(root) else { return [] }
+    [e.post.author.key() for e in thread.entries]
+}
+
+/// Most posts are with a machine before anybody could read that they are on their way.
+priv const LATE_MS: i64 = 700
+/// What a post says about its way to a machine.
+fn State.status_of(s: State, id: str, now: u64) -> post.Status {
+    let (delivery, since) = s.outbox.progress(id) ?? return .Delivered
+    let is_late = now.saturating_sub(since) >= LATE_MS.to_u64() * 1_000_000
+    match delivery {
+        .Failed(why) => .Failed(why.clone())
+        .Waiting => if is_late { .Waiting } else { .Delivered }
+        .Sending(_) => if is_late { .Sending } else { .Delivered }
+    }
+}
+
+/// It shows at once. A machine hears of it in the next turn, or when one is back.
+fn State.publish(mut s: State, move w: compose.Written, mut cmds: ui.Cmds<Msg>) {
+    let now = cmds.now()
+    let (answers, root): (Option<str>, Option<str>) = match w.to {
+        .Everybody => (.None, .None), .Reply(post) => (.Some(post.id.clone()), .Some(post.root.clone()))
+    }
+    if answers is .Some(id) && s.timeline.post(id) is .None { return s.compose.refuse("This post was deleted.") }
+    let machine = s.machine_for(answers) ?? s.likely_machine(answers)
+    let id = s.new_id.take() ?? return
+    let post = posts.Post {
+        id: id.clone(), root: root ?? id.clone(), answers, machine, author: posts.Person.you(), text: w.text.clone()
+        links: posts.find_links(w.text, w.mentions), at_ms: s.now_ms(now)
+    }
+    s.timeline.expect(post)
+    s.outbox.add(post, w.mentions, now)
+    cmds.after(std.time.millis(LATE_MS + 1), .StillSending)
+    s.compose.finish(mut cmds)
+    // A reply shows under what it answers, where the person is already.
+    let is_reply = post.is_reply()
+    if !s.shows_thread() && !is_reply { s.release(now) }
+    s.arrange(now)
+    let top = s.top()
+    if s.shows_thread() { s.pages[top].list.column.go_to_end(now) } else if !is_reply {
+        s.set_current(.None)
+        s.pages[top].list.column.go_to_top(now)
+    }
+}
+
+fn State.on_unsent(mut s: State, id: str, action: post.UnsentAction, mut cmds: ui.Cmds<Msg>) {
+    match action {
+        .Retry => {
+            s.outbox.retry(id, cmds.now())
+            cmds.after(std.time.millis(LATE_MS + 1), .StillSending)
+        }
+        .Remove => {
+            if s.outbox.take_back(id) is .None { return }
+            s.timeline.withdraw(id)
+            s.arrange(cmds.now())
+        }
+        .Edit => s.edit_unsent(id, mut cmds)
+    }
+}
+/// It goes back into the sheet that it was written in.
+priv fn State.edit_unsent(mut s: State, id: str, mut cmds: ui.Cmds<Msg>) {
+    let one = (s.outbox.resting(id) ?? return).to_owned()
+    let to: compose.Target = if one.post.answers is .Some(other) {
+        .Reply((s.timeline.post(other) ?? return).to_owned())
+    } else { .Everybody }
+    let near = s.people_in(one.post.root)
+    let written = compose.Written { to: move to, text: one.post.text.clone(), mentions: one.mentions.clone() }
+    if !s.compose.take_back(move written, move near) {
+        return s.complain("Something else is being written there", "Post it or clear it first.")
+    }
+    let _ = s.outbox.take_back(id)
+    s.timeline.withdraw(id)
+    s.arrange(cmds.now())
+}
+/// Lets go of posts that a machine has, and of replies to what was deleted.
+fn State.settle_outbox(mut s: State) {
+    if s.outbox.all().is_empty() { return }
+    s.outbox.settle([
+        one.post.id.clone() for one in s.outbox.all()
+        if s.timeline.is_held(one.post.id) || s.timeline.is_deleted(one.post.root)
+    ])
+}
+fn State.unsent_menu(s: State, key: u64, post: posts.Post, delivery: outbox.Delivery) -> Option<ui.Menu<Msg>> {
+    let m = ui.Menu.new<Msg>()
+    if delivery is .Failed(_) {
+        m.item("Try Again", .Unsent(post.id.clone(), .Retry))
+        kit.add_menu_symbol(mut m, client.icons.Icon.Again.symbol())
+    }
+    if !(delivery is .Sending(_)) {
+        m.item("Edit", .Unsent(post.id.clone(), .Edit))
+        kit.add_menu_symbol(mut m, client.icons.Icon.NewPost.symbol())
+    }
+    m.item("Copy Text", .CopyText(key))
+    kit.add_menu_symbol(mut m, client.icons.Icon.Copy.symbol())
+    if !(delivery is .Sending(_)) {
+        m.line()
+        m.item("Delete", .Unsent(post.id.clone(), .Remove))
+        kit.add_menu_symbol(mut m, client.icons.Icon.Remove.symbol())
+        m.destructive()
+    }
+    .Some(move m)
+}

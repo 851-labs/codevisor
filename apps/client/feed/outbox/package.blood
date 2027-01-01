@@ -1,0 +1,9 @@
+/// Model: what the person did that no machine knows of yet: posts on their way or refused, likes and deletions.
+Package {
+    name: "client.feed.outbox"
+    caps: []
+    deps: [
+        Dep { name: "api" }, Dep { name: "core" }
+        Dep { name: "client.drafts" }, Dep { name: "client.feed.posts" }, Dep { name: "client.workspaces" }
+    ]
+}

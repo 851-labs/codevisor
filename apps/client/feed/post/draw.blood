@@ -7,8 +7,11 @@ pub enum Action {
     OpenMedia(u64)
     /// Its words tell a link from others.
     OpenLink(str)
+    /// One that no machine has yet.
+    Unsent(UnsentAction)
     Tip(kit.TooltipMsg)
 }
+@derive(Copy, Eq) pub enum UnsentAction { Retry, Edit, Remove }
 /// What lies under the whole post.
 @derive(Copy, Eq) pub enum Ground {
     Plain
@@ -54,7 +57,10 @@ pub fn PostLayout.draw<M: std.Clone>(
         }
     }
     l.draw_media(mut v, s, p, send)
-    l.draw_actions(mut v, s, tips, p, send)
+    match s.status {
+        .Delivered => l.draw_actions(mut v, s, tips, p, send)
+        .Waiting | .Sending | .Failed(_) => l.draw_unsent(mut v, s.status, tips, p, send)
+    }
 }
 priv const SHOW_MORE: str = "Show more"
 /// What a screen reader says after who wrote it.
@@ -62,6 +68,12 @@ priv fn PostView.spoken(s: PostView) -> str {
     let out = if s.answers.is_empty() { "" } else { "${s.answers}. " }
     out.push(s.text.all_words())
     for m in s.post.media { out.push(if m.kind is .Video { ". Video ${m.name}" } else { ". Picture ${m.name}" }) }
+    match s.status {
+        .Delivered => {}
+        .Waiting => out.push(". Waiting for a machine")
+        .Sending => out.push(". Sending")
+        .Failed(why) => out.push(". Not sent. $why")
+    }
     if s.replies > 0 { out.push(". ${count(s.replies, "reply", "replies")}") }
     let likes = s.post.likes.len()
     if likes > 0 { out.push(". ${count(likes, "like", "likes")}") }
@@ -82,49 +94,62 @@ priv fn PostLayout.draw_ground<M>(l: PostLayout, mut v: ui.View<M>, s: PostView,
             border_w: if look.ground is .Ring { RING_WIDTH } else { 0.0 }, border_color: p.focus
         })
     }
-    let x = l.avatar.x + (AVATAR - THREAD_LINE_WIDTH) / 2.0
     if s.line is .Begins | .BeginsOver | .GoesOn {
-        let top = l.avatar.bottom() + THREAD_LINE_GAP
-        let end = l.h - if s.line is .BeginsOver { 0.0 } else { THREAD_LINE_GAP }
-        let at = ui.Rect.new(x, top, THREAD_LINE_WIDTH, std.num.max(end - top, 0.0))
-        kit.fill_rect(mut v, at, p.separator, THREAD_LINE_WIDTH / 2.0)
+        draw_thread_line(mut v, l.avatar, l.h - if s.line is .BeginsOver { 0.0 } else { THREAD_LINE_GAP }, p)
     }
+}
+/// From under the avatar of a post down to `end`, where the thread goes on.
+pub fn draw_thread_line<M>(mut v: ui.View<M>, avatar: ui.Rect, end: f32, p: kit.Palette) {
+    let top = avatar.bottom() + THREAD_LINE_GAP
+    let x = avatar.x + (avatar.w - THREAD_LINE_WIDTH) / 2.0
+    let at = ui.Rect.new(x, top, THREAD_LINE_WIDTH, std.num.max(end - top, 0.0))
+    kit.fill_rect(mut v, at, p.separator, THREAD_LINE_WIDTH / 2.0)
+}
+/// Where the parts of a line with somebody's name are that something can be done with.
+@derive(Copy) pub struct Byline { pub name_w: f32, pub age_x: f32, pub age_w: f32 }
+/// The line over the words: who wrote them, and when. It begins at the left of `at` and is as high as a line of text.
+pub fn draw_byline<M>(
+    mut v: ui.View<M>, author: client.feed.posts.Person, people: client.feed.posts.People, age: str, at: ui.Rect
+    p: kit.Palette
+) -> Byline {
+    let (strong, quiet) = (p.font_with_face(.Body, ui.FACE_SEMIBOLD), p.font(.Body))
+    let gap: f32 = 5.0
+    let y = at.y + baseline_in(p, .Body)
+    let age_w = v.measure_text(age, quiet)
+    let dot_w = std.f32.ceil(v.measure_text("·", quiet))
+    let room = std.num.max(at.w - age_w - dot_w - gap * 2.0, 0.0)
+    let name = kit.truncate(mut v, people.name(author), strong, room, .Tail)
+    let name_w = std.f32.ceil(v.measure_text(name, strong))
+    let x = at.x
+    kit.paint_text(mut v, name, x, y, name_w, strong, p.label)
+    x += name_w + gap
+    if !author.is_you() {
+        // A handle that doesn't fit says less than none.
+        let handle = "@${author.handle}"
+        let handle_w = std.f32.ceil(v.measure_text(handle, quiet))
+        if x - at.x + handle_w <= room {
+            kit.paint_text(mut v, handle, x, y, handle_w, quiet, p.secondary)
+            x += handle_w + gap
+        }
+    }
+    kit.paint_text(mut v, "·", x, y, dot_w, quiet, p.tertiary)
+    x += dot_w + gap
+    kit.paint_text(mut v, age, x, y, age_w, quiet, p.secondary)
+    Byline { name_w, age_x: x, age_w }
 }
 priv fn PostLayout.draw_header<M: std.Clone>(
     l: PostLayout, mut v: ui.View<M>, s: PostView, look: Look, tips: kit.TooltipState, p: kit.Palette
     send: (move Action) -> M from {}
 ) {
     let author: view client.feed.posts.Person = s.post.author
-    let (strong, quiet) = (p.font_with_face(.Body, ui.FACE_SEMIBOLD), p.font(.Body))
-    let gap: f32 = 5.0
-    let age_w = v.measure_text(s.age, quiet)
-    let dot_w = std.f32.ceil(v.measure_text("·", quiet))
-    let room = std.num.max(l.text_w - age_w - dot_w - gap * 2.0, 0.0)
-    let full_name = s.people.name(author)
-    let name = kit.truncate(mut v, full_name, strong, room, .Tail)
-    let name_w = std.f32.ceil(v.measure_text(name, strong))
-    let x = l.x
-    kit.paint_text(mut v, name, x, l.name_baseline, name_w, strong, p.label)
-    x += name_w + gap
-    if !author.is_you() {
-        // A handle that doesn't fit says less than none.
-        let handle = "@${author.handle}"
-        let handle_w = std.f32.ceil(v.measure_text(handle, quiet))
-        if x - l.x + handle_w <= room {
-            kit.paint_text(mut v, handle, x, l.name_baseline, handle_w, quiet, p.secondary)
-            x += handle_w + gap
-        }
-    }
-    kit.paint_text(mut v, "·", x, l.name_baseline, dot_w, quiet, p.tertiary)
-    x += dot_w + gap
-    kit.paint_text(mut v, s.age, x, l.name_baseline, age_w, quiet, p.secondary)
+    let line = ui.Rect.new(l.x, l.avatar.y, l.text_w, p.line_height(.Body))
+    let by = draw_byline(mut v, author, s.people, s.age, line, p)
     if !s.answers.is_empty() {
         let font = p.font(.Subheadline)
         let words = kit.truncate(mut v, s.answers, font, l.text_w, .Tail)
         kit.paint_text(mut v, words, l.x, l.answers_baseline, v.measure_text(words, font), font, p.secondary)
     }
-    let line = ui.Rect.new(0.0, l.avatar.y, 0.0, p.line_height(.Body))
-    kit.place(mut v, "age", ui.Rect { x, w: age_w, ..line }) { mut v =>
+    kit.place(mut v, "age", ui.Rect { x: by.age_x, w: by.age_w, ..line }) { mut v =>
         let tip = v.open_stack("tip", ui.Box { w: .Fill, h: .Fill })
         v.end(move tip)
         v.on_input { move _e => .Pass }
@@ -136,7 +161,8 @@ priv fn PostLayout.draw_header<M: std.Clone>(
     }
     draw_avatar(mut v, l.avatar, s.people.face(author), p)
     if !s.people.has_chat(author) { return }
-    for (key, at) in [("author", ui.Rect { x: l.x, w: name_w, ..line }), ("face", l.avatar)] {
+    let full_name = s.people.name(author)
+    for (key, at) in [("author", ui.Rect { w: by.name_w, ..line }), ("face", l.avatar)] {
         kit.place(mut v, key, at) { mut v =>
             let me = v.scope_id().child("button")
             if key == "author" && v.is_hovered(me) {

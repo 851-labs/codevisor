@@ -9,12 +9,14 @@ struct Kept {
 }
 
 pub fn State.restore_drafts(mut s: State, move all: Vec<client.drafts.Draft>) {
+    s.feed.restore_drafts(all)
     s.history.kept.unsent = client.composer.DraftBook.new(move all)
     s.draft.workspace_draft(s.known, mut s.history.kept.unsent)
 }
 pub fn State.record_drafts(mut s: State, closing: bool = false) needs { client.drafts.Drafts } {
     if closing { s.history.kept.unsent.finish() }
     s.history.kept.unsent.flush()
+    s.feed.keep_drafts()
 }
 
 pub fn State.restore_choices(mut s: State, move json: Option<str>) {

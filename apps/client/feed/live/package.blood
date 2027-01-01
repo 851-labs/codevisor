@@ -1,7 +1,7 @@
 /// Adapter: the feed from the servers of the machines.
 Package {
     name: "client.feed.live"
-    caps: [.Clock, .Scheduler]
+    caps: [.Clock, .Random, .Scheduler]
     deps: [
         Dep { name: "api" }, Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
         Dep { name: "client.feed.posts" }, Dep { name: "client.workspaces" }, Dep { name: "core" }

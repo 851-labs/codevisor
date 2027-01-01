@@ -1,0 +1,182 @@
+/// Posts and replies as somebody writes them, with the machines of the samples.
+namespace client.feed
+
+/// Keeps drafts as the disk does.
+priv layer Kept(all: view std.sync.Mutex<Vec<client.drafts.Draft>>): client.drafts.Drafts {
+    fn save(draft: client.drafts.Draft) { all.with { mut all => client.drafts.put(mut all, draft) } }
+}
+priv bundle Samples = { client.samples.Feed, client.samples.SampleTime, client.samples.Browser }
+priv fn written(d: kit.testing.TestWindow<Reader, Msg>) -> str { d.page.state.compose.text() }
+priv fn rest(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News } {
+    hear(mut d)
+    d.advance_ms(1000)
+}
+priv fn begin(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News } {
+    d.type_text("n")
+    rest(mut d)
+}
+
+test "the caret stays where it is while posts come" {
+    provide { Samples } {
+        let d = open_feed()
+        d.click("New Post")
+        rest(mut d)
+        assert d.focused_name().starts_with("Post\n")
+        d.type_text("Hello word")
+        d.key(.Left, ui.Mods {})
+        for i in 0..4 {
+            post(mut d, "new$i", "Something new", 1 + i.to_i64())
+            hear(mut d)
+        }
+        d.type_text("l")
+        assert written(d) == "Hello world" && d.focused_name().starts_with("Post\n")
+        // And nothing moved under somebody who writes.
+        let .Some(first) = d.page.state.post_in_row(0) else { assert false; return }
+        assert first.text != "Something new" && d.page.state.unread_count() == 4
+        d.key(.Up, ui.Mods { shift: true, cmd: true })
+        post(mut d, "last", "Something new", 9)
+        d.type_text("Bye ")
+        assert written(d) == "Bye d"
+    }
+}
+test "a post shows at once at the top, and the keyboard goes back to the posts" {
+    provide { Samples } {
+        let d = open_feed()
+        begin(mut d)
+        d.type_text("One")
+        d.key(.Enter, ui.Mods { shift: true })
+        d.type_text("two")
+        d.key(.Enter, ui.Mods {})
+        d.advance_ms(600)
+        // No machine has answered yet.
+        assert !d.page.state.compose.is_open() && d.focused_name() == "Posts, list"
+        let (mine, next) = (d.rect_of("You, now"), d.rect_of("Add skin tones to the picker, 3m"))
+        assert mine.y < next.y && d.page.state.timeline.at(0).entries[0].post.text == "One\ntwo"
+        rest(mut d)
+        assert d.rect_of("You, now") == mine && d.page.state.outbox.all().is_empty()
+        begin(mut d)
+        assert written(d) == ""
+        d.type_text("   ")
+        d.key(.Enter, ui.Mods {})
+        assert d.page.state.outbox.all().is_empty() && d.page.state.compose.is_open()
+    }
+}
+test "a post that is refused says so, and comes back to be changed" {
+    provide { Samples } {
+        let d = open_feed()
+        begin(mut d)
+        d.type_text("The ${client.samples.REFUSED} thing")
+        d.key(.Enter, ui.Mods { cmd: true })
+        rest(mut d)
+        assert d.shows("You, now") && d.shows("Try Again")
+        d.click("Edit")
+        d.advance_ms(600)
+        assert !d.shows("You, now") && written(d) == "The ${client.samples.REFUSED} thing"
+        d.key(.Enter, ui.Mods {})
+        rest(mut d)
+        d.click("Delete")
+        d.advance_ms(600)
+        assert !d.shows("You, now") && d.page.state.outbox.all().is_empty()
+        begin(mut d)
+        assert written(d) == ""
+    }
+}
+test "a handle is finished from a list, with the keys" {
+    provide { Samples } {
+        let d = open_feed()
+        begin(mut d)
+        d.type_text("Look @p")
+        d.advance_ms(300)
+        assert d.shows("People to mention")
+        d.key(.Down, ui.Mods {})
+        d.key(.Enter, ui.Mods {})
+        assert written(d) == "Look @prompt-cache " || written(d) == "Look @pricing-page "
+        d.type_text("@fan")
+        d.advance_ms(300)
+        // Escape closes the list first, and then the sheet.
+        d.key(.Escape, ui.Mods {})
+        d.advance_ms(300)
+        assert !d.shows("People to mention") && d.focused_name().starts_with("Post\n")
+        d.key(.Enter, ui.Mods {})
+        rest(mut d)
+        let .Some(mine) = d.page.state.post_in_row(0) else { assert false; return }
+        assert mine.author.is_you() && mine.links.len() == 1 && mine.links[0].to is .Person(_)
+    }
+}
+test "a reply says what it answers, and goes there" {
+    provide { Samples } {
+        let d = open_feed()
+        plain(mut d, .Down)
+        plain(mut d, .Down)
+        plain(mut d, .Enter)
+        hear(mut d)
+        plain(mut d, .End)
+        d.type_text("r")
+        rest(mut d)
+        assert d.shows("Close") && d.focused_name().starts_with("Reply\n")
+        d.type_text("Thanks")
+        d.key(.Enter, ui.Mods {})
+        rest(mut d)
+        let last = d.page.state.list().rows.len() - 1
+        let .Some(mine) = d.page.state.post_in_row(last) else { assert false; return }
+        assert mine.text == "Thanks" && mine.root == "prefix" && mine.answers == .Some("prefix-4")
+        assert d.shows("You, now") && !d.shows("Close")
+    }
+}
+test "what somebody writes is there after the next start, each at its place" {
+    let store: std.sync.Mutex<Vec<client.drafts.Draft>> = std.sync.Mutex.new([])
+    provide { Samples, Kept(store) } {
+        let d = open_feed()
+        begin(mut d)
+        d.type_text("Half a post")
+        d.key(.Left, ui.Mods {})
+        plain(mut d, .Escape)
+        assert !d.page.state.compose.is_open()
+        plain(mut d, .Down)
+        plain(mut d, .Down)
+        d.type_text("r")
+        rest(mut d)
+        d.type_text("Half a reply")
+        d.page.state.keep_drafts()
+        // Only the caret moves before the app ends.
+        d.key(.Left, ui.Mods {})
+        d.page.state.keep_drafts()
+    }
+    provide { Samples } {
+        let d = open_feed(std.sync.Mutex.into_inner(move store))
+        begin(mut d)
+        d.type_text("X")
+        assert written(d) == "Half a posXt"
+        plain(mut d, .Escape)
+        plain(mut d, .Down)
+        plain(mut d, .Down)
+        d.type_text("r")
+        rest(mut d)
+        d.type_text("X")
+        assert written(d) == "Half a replXy"
+    }
+}
+test "a long post scrolls in its sheet, with the caret in sight, and a press outside closes it" {
+    provide { Samples } {
+        let d = open_feed()
+        begin(mut d)
+        let low = d.rect_of("Mention an Agent").bottom()
+        for _ in 0..40 {
+            d.type_text("More")
+            d.key(.Enter, ui.Mods { shift: true })
+        }
+        d.advance_ms(300)
+        let tools = d.rect_of("Mention an Agent")
+        assert tools.bottom() > low && tools.bottom() < 800.0 * 0.6 + 56.0
+        let .Some(sheet) = d.page.state.compose.caret_id() else { assert false; return }
+        let caret = d.scene.rect_of(sheet) ?? return assert false
+        assert caret.y >= 108.0 - 1.0 && caret.bottom() <= tools.y
+        d.click("Mention an Agent")
+        d.advance_ms(300)
+        assert written(d).ends_with("@") && d.shows("People to mention") && d.focused_name().starts_with("Post\n")
+        d.click_at(20.0, 700.0)
+        d.advance_ms(600)
+        assert !d.page.state.compose.is_open()
+        assert d.focused_name() == "Posts, list"
+    }
+}

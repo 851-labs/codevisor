@@ -9,7 +9,7 @@ fn State.reply_to_key(s: State, e: ui.InputEvent) -> ui.Reply<Msg> {
     let (has_post, has_words) = (s.list().at is .Some(_), !s.selected_words().is_empty())
     match e.kind {
         .Text { text } => {
-            let is_ours = text == "j" || text == "k" || text == "l" || text == "r"
+            let is_ours = text == "j" || text == "k" || text == "l" || text == "r" || text == "n"
             if is_ours { .Send(.Letter(text.clone())) } else { .Pass }
         }
         .Key { key, .. } => {
@@ -54,6 +54,7 @@ fn State.on_letter(mut s: State, letter: str, mut cmds: ui.Cmds<Msg>) -> Option<
     let now = cmds.now()
     if letter == "j" { s.step(false, now) }
     if letter == "k" { s.step(true, now) }
+    if letter == "n" { s.write() }
     let key = s.list().at ?? return .None
     if letter == "l" { return s.on_post(key, .Like, mut cmds) }
     if letter == "r" { return s.on_post(key, .Reply, mut cmds) }
@@ -131,6 +132,9 @@ priv fn State.enter(mut s: State, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let key = s.list().column.key_at(i)
     match s.list().rows[i] {
         .Post { .. } => {
+            if s.post_in_row(i) is .Some(post) && s.outbox.progress(post.id) is .Some((.Failed(_), _)) {
+                return s.on_post(key, .Unsent(.Retry), mut cmds)
+            }
             if s.shows_thread() { return s.on_post(key, .Reply, mut cmds) }
             s.open_thread(key, .Keyboard, mut cmds)
         }

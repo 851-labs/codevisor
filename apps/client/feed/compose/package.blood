@@ -1,0 +1,11 @@
+/// Part: where somebody writes a post or a reply, and the people they can mention.
+Package {
+    name: "client.feed.compose"
+    caps: []
+    deps: [
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+        Dep { name: "client.drafts" }, Dep { name: "client.feed.posts" }, Dep { name: "client.local_time" }
+        Dep { name: "client.feed.post", allow_ffi: true }, Dep { name: "client.icons", allow_ffi: true }
+        Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.workspaces" }
+    ]
+}

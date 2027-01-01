@@ -13,8 +13,16 @@ pub enum Msg {
     CopyText(u64), CopySelection, SelectAll, CopyAddress(str)
     ShowThread(u64), Back, ShowLatest, Retry
     AskToDelete(u64), Delete(str)
+    /// The button for a new post, or for a reply to the thread that is open.
+    Write
+    Compose(compose.Msg)
+    /// About a post that couldn't be sent, by its id.
+    Unsent(str, post.UnsentAction)
     /// What the machines answered, and what was just asked.
-    News(Vec<posts.FeedEvent>), Asked(Vec<timeline.Asked>), Sent(Vec<(Errand, core.RequestId)>)
+    News(Vec<posts.FeedEvent>), Asked(Vec<timeline.Asked>), Sent(Vec<(outbox.Errand, core.RequestId)>)
+    Handed(Vec<(str, core.RequestId)>), NewId(str)
+    /// A post may have been on its way for long enough to say so.
+    StillSending
     /// The browser was asked to show a page, and whether it did.
     PageAsked(core.RequestId), PageAnswered(client.links.Answer)
     Pictures(PictureTurn), Picture(client.media.Event)
@@ -25,6 +33,8 @@ pub enum Msg {
     Tick(u64)
     Tip(kit.TooltipMsg)
 }
+/// Somebody writes this in the sheet that is open, for the pictures.
+pub fn Msg.typed(text: str) -> Msg { .Compose(.Edit(ui.AreaMsg { act: .Insert { text: text.clone() } })) }
 /// What didn't work, for the window to say.
 @derive(Eq, Show) pub struct Complaint { pub what: str, pub why: str }
 /// What others have to do.
@@ -70,9 +80,13 @@ pub struct State {
     /// The link under the pointer, and the row that it is in.
     priv hovered_link: Option<(u64, u32)> = .None
     priv web_page: WebPage = .None
+    priv errands: outbox.Errands = outbox.Errands.new()
     priv people: posts.People = posts.People.new()
     priv people_state: PeopleState = .Wanted
-    priv errands: Errands = Errands {}
+    priv compose: compose.State = compose.State.new()
+    priv outbox: outbox.Outbox = outbox.Outbox.new()
+    /// For the next post. There is none until the first turn, and for the moment after a post.
+    priv new_id: Option<str> = .None
     priv clock: client.local_time.WallClock = client.local_time.WallClock {}
     priv clock_read_ns: u64 = 0
     priv clock_state: ClockState = .Wanted
@@ -87,10 +101,23 @@ pub fn State.new(read_until_ms: i64 = 0) -> State {
     s.timeline.set_seen(read_until_ms)
     s
 }
+/// After the start of the app. `all` are the drafts of every feature.
+pub fn State.restore_drafts(mut s: State, all: Vec<client.drafts.Draft>) {
+    s.compose.restore_drafts(all)
+    s.outbox.restore(all)
+    for one in s.outbox.all() { s.timeline.expect(one.post) }
+}
+/// Gives what somebody writes, and the posts that no machine has yet, to the store. Call it after every message.
+pub fn State.keep_drafts(mut s: State) needs { client.drafts.Drafts } {
+    s.compose.keep_drafts()
+    s.outbox.keep()
+}
 
 /// For the sidebar.
 pub fn State.unread_count(s: State) -> u64 { s.timeline.unread_count() }
 pub fn State.shows_thread(s: State) -> bool { s.place() is .Thread(_) }
+/// The sheet for a post is open.
+pub fn State.is_writing(s: State) -> bool { s.compose.is_open() }
 /// What the page is called in the bar over it. A thread says itself what it is.
 pub fn State.title(s: State) -> str { if s.shows_thread() { "" } else { "Feed" } }
 
@@ -134,8 +161,11 @@ pub fn State.hear(
     mut s: State, change: posts.Change, from: client.workspaces.MachineId, now: u64
 ) {
     s.timeline.apply(change, from)
-    // A new post is from now.
-    if change is .Posted(_) { s.clock_state = .Wanted }
+    if change is .Posted(_) {
+        // A new post is from now.
+        s.clock_state = .Wanted
+    }
+    s.settle_outbox()
     s.arrange(now)
     s.settle(now)
 }
@@ -189,7 +219,7 @@ priv fn State.prepare_texts(mut s: State, rows: Vec<Row>, extent: post.Extent) {
 /// Whether somebody is in the middle of something that new posts would take away from under them.
 priv fn State.is_reading(s: State) -> bool {
     s.shows_thread() || !s.list().column.is_at_top() || s.list().at is .Some(_) || s.chosen is .Some(_)
-        || !(s.press is .None)
+        || !(s.press is .None) || s.compose.is_open() && !s.timeline.is_filling()
 }
 /// After anything happened: holds the timeline while somebody reads, and lets it go on when they are back at its top.
 /// What shows then has been seen.
@@ -207,13 +237,19 @@ fn State.settle(mut s: State, now: u64) {
 }
 
 /// Once in each turn of the window's loop, also while another page shows: the sidebar counts what is new.
-pub fn State.ask(s: State) -> Vec<Msg> needs { posts.FeedService, client.local_time.LocalTime, client.links.Browser } {
+pub fn State.ask(s: State) -> Vec<Msg> needs {
+    posts.FeedService, client.local_time.LocalTime, client.links.Browser
+} {
     let out: Vec<Msg> = []
     if s.clock_state is .Wanted { out.push(.Clock(client.local_time.LocalTime.clock())) }
     let asked = s.timeline.ask()
     if !asked.is_empty() { out.push(.Asked(move asked)) }
     let sent = s.errands.ask()
     if !sent.is_empty() { out.push(.Sent(move sent)) }
+    if s.new_id is .None { out.push(.NewId(posts.FeedService.new_id())) }
+    if move s.compose.ask(s.timeline.online()) is .Some(m) { out.push(.Compose(move m)) }
+    let handed = s.outbox.ask({ post => s.machine_for(post.answers) })
+    if !handed.is_empty() { out.push(.Handed(move handed)) }
     if s.web_page is .Wanted(address) { out.push(.PageAsked(client.links.Browser.open(address))) }
     let events = posts.FeedService.take_events()
     if !events.is_empty() { out.push(.News(move events)) }

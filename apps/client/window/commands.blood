@@ -125,6 +125,7 @@ fn State.can_run(s: State, c: Command) -> bool {
     if c is .ShowCommands && s.simulator_commands() is .Some(items) && items.keyboard { return false }
     if s.preview.shows_in(.Main) { return c is .Close | .CloseWindow | .Undo | .Redo }
     if s.adds_in(.Main) { return c is .Close | .CloseWindow | .NewChat }
+    if s.writes_post() { return c is .Close | .CloseWindow }
     if c is .Feed { return s.has_feed() }
     if s.inspector.reading() { return c is .Back | .Close | .CloseWindow | .Quit | .ShowWindow }
     if c is .Back && s.shows_feed() && s.feed.shows_thread() { return true }
@@ -191,6 +192,10 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     if s.adds_in(.Main) {
         if c is .Close { s.handle(.AddProject(.Cancel), mut cmds); return }
         if c is .CloseWindow | .NewChat { s.handle(.AddProject(.Cancel), mut cmds) }
+    }
+    if s.writes_post() {
+        s.on_feed(.Compose(.Close), mut cmds)
+        if c is .Close { return }
     }
     if s.preview.shows_in(.Main) {
         if c is .Close { return s.on_preview(.Close, mut cmds) }

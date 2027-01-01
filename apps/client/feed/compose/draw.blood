@@ -1,0 +1,121 @@
+/// Draws the sheet that somebody writes in: how to close it at the top left, large words straight on the sheet, what
+/// else belongs to a post at the bottom left, and Post at the bottom right.
+namespace client.feed.compose
+
+priv const WIDTH: f32 = 600.0
+priv const TOP: f32 = 56.0
+/// Free beside it in a narrow window.
+priv const SIDE: f32 = 32.0
+priv const RADIUS: f32 = 20.0
+/// It gets no taller than this part of the window. From then on everything between its two rows scrolls.
+priv const TALLEST: f32 = 0.6
+/// The rows over and under what scrolls.
+priv const CLOSE_ROW: f32 = 52.0
+priv const TOOL_ROW: f32 = 52.0
+priv const TOOL: f32 = 32.0
+priv const TOOL_GAP: f32 = 4.0
+priv const CLOSE: f32 = 28.0
+/// From the edge of the sheet to its buttons, and to everything else.
+priv const BUTTON_MARGIN: f32 = 12.0
+const PADDING: f32 = 16.0
+
+/// Draw it in the root of the window, after everything that it lies over.
+pub fn State.draw(
+    s: State, clock: client.local_time.WallClock, people: client.feed.posts.People, p: kit.Palette
+    mut v: ui.View<Msg>
+) {
+    let .Some(sheet) = s.sheet else { return }
+    let (all_w, all_h) = (v.width(), v.height())
+    let w = std.num.max(std.num.min(WIDTH, all_w - SIDE * 2.0), 1.0)
+    let page = sheet.lay_out(s.directory.all, w, p, mut v)
+    let most = std.num.max(all_h * TALLEST - CLOSE_ROW - TOOL_ROW - 1.0, page.h.min(MIN_WRITING))
+    let seen = std.num.min(page.h, most)
+    let veil = ui.Style {
+        bg: .Some(ui.Color.from_rgb(0, 0.4)), overlay: true, fade_enter: true, fade_exit: !p.reduce_motion
+    }
+    let g = v.open_stack("sheet", ui.Box { w: .Fill, h: .Fill, style: v.style(veil) })
+    let at = ui.Rect.new(((all_w - w) / 2.0).round(), TOP, w, CLOSE_ROW + seen + 1.0 + TOOL_ROW)
+    let surface = ui.Style {
+        bg: .Some(p.window_background), radius: RADIUS, border_w: 1.0, border: .Some(p.separator)
+        shadow_blur: 30.0, shadow_dy: 12.0, shadow_alpha: 0.3, enter_dy: if p.reduce_motion { 0.0 } else { -16.0 }
+    }
+    kit.place_styled(mut v, "panel", at, surface) { mut v =>
+        kit.fill_rect(mut v, ui.Rect.new(PADDING, CLOSE_ROW + seen, w - PADDING * 2.0, 1.0), p.separator)
+        v.rect("ground", ui.Box { w: .Fill, h: .Fill })
+        v.on_input { move e => if e.kind is .Down { .. } { .Send(.Press) } else { .Take } }
+        v.skip_tab()
+        v.keep_focus()
+        kit.place(mut v, "writing", ui.Rect.new(0.0, CLOSE_ROW, w, seen)) { mut v =>
+            kit.scroll.area(mut v, "view", p, ui.Box { w: .Fill, h: .Fill }, kit.scroll.ScrollAreaStyle {}) { mut v =>
+                let all = v.open_stack("page", ui.Box { w: .Fixed(w), h: .Fixed(page.h) })
+                sheet.draw_page(page, clock, people, p, mut v)
+                v.end(move all)
+            }
+        }
+        sheet.draw_close(p, mut v)
+        sheet.draw_tools(ui.Rect.new(0.0, CLOSE_ROW + seen + 1.0, w, TOOL_ROW), p, mut v)
+        v.key(.Escape, ui.Mods {}, .Close)
+        // The window hears no keys under a dialog.
+        v.key_first(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Close)
+    }
+    kit.tooltip_layer(mut v, sheet.tips, p) { move m => .Tip(move m) }
+    v.end(move g)
+    v.describe_dialog()
+    v.describe_name(if sheet.to is .Reply(_) { "Reply" } else { "New Post" })
+    v.on_input { move e => if e.kind is .Down { .. } { .Send(.Close) } else { .Take } }
+    v.skip_tab()
+    v.keep_focus()
+}
+
+priv fn Sheet.draw_close(s: Sheet, p: kit.Palette, mut v: ui.View<Msg>) {
+    kit.place(mut v, "close", ui.Rect.new(BUTTON_MARGIN, BUTTON_MARGIN, CLOSE, CLOSE)) { mut v =>
+        let me = v.scope_id().child("button")
+        let fill = if v.is_hovered(me) { p.fill_strong } else { p.fill }
+        kit.fill_rect(mut v, ui.Rect.new(0.0, 0.0, CLOSE, CLOSE), fill, CLOSE / 2.0)
+        let icon = client.icons.Icon.Dismiss.symbol()
+        kit.draw_symbol(mut v, "symbol", icon, CLOSE / 2.0, 12.0, ui.SYMBOL_SEMIBOLD, p.label)
+        kit.invisible_button(mut v, "Close", CLOSE, CLOSE, p, .Close)
+        kit.tooltip_for(mut v, me, s.tips, "Close (Esc)") { move m => .Tip(move m) }
+    }
+}
+priv fn Sheet.draw_tools(s: Sheet, row: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>) {
+    let y = row.y + (row.h - TOOL) / 2.0
+    let x = BUTTON_MARGIN
+    for (key, icon, name, tip, msg) in [
+        ("mention", client.icons.Icon.Mention, "Mention an Agent", "Mention an Agent (@)", Msg.StartMention)
+    ] {
+        kit.place(mut v, key, ui.Rect.new(x, y, TOOL, TOOL)) { mut v =>
+            let me = v.scope_id().child("button")
+            let (is_pressed, is_hovered) = (v.is_pressed(me), v.is_hovered(me))
+            let ground = if is_hovered { p.accent.with_alpha(0.14) } else { ui.Color.clear() }
+            kit.fill_rect(mut v, ui.Rect.new(0.0, 0.0, TOOL, TOOL), ground, TOOL / 2.0)
+            let ink = if is_pressed { p.accent.with_alpha(0.6) } else { p.accent }
+            kit.draw_symbol(mut v, "symbol", icon.symbol(), TOOL / 2.0, 16.0, ui.SYMBOL_REGULAR, ink)
+            kit.invisible_button(mut v, name, TOOL, TOOL, p, msg.clone())
+            v.keep_focus()
+            kit.tooltip_for(mut v, me, s.tips, tip) { move m => .Tip(move m) }
+        }
+        x += TOOL + TOOL_GAP
+    }
+    let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
+    let w = std.f32.ceil(v.measure_text("Post", font)) + 32.0
+    let h = p.line_height(.Body) + 14.0
+    let is_ready = !s.draft.is_empty()
+    let at = ui.Rect.new(row.w - BUTTON_MARGIN - w, row.y + (row.h - h) / 2.0, w, h)
+    kit.place_styled(mut v, "post", at, ui.Style { opacity: if is_ready { 1.0 } else { 0.35 } }) { mut v =>
+        let me = v.scope_id().child("button")
+        let shade: f32 = if is_ready && v.is_pressed(me) { 0.1 } else { 0.0 }
+        let fill = ui.Color.mix_srgb(p.accent, ui.Color.from_rgb(0, 1.0), shade)
+        kit.fill_rect(mut v, ui.Rect.new(0.0, 0.0, w, h), fill, h / 2.0)
+        let words = ui.Rect.new(16.0, 7.0, w - 16.0, p.line_height(.Body))
+        kit.place_decorative_text(mut v, "words", "Post", words, font, p.on_accent)
+        if is_ready {
+            kit.invisible_button(mut v, "Post", w, h, p, .Post)
+            kit.tooltip_for(mut v, me, s.tips, "Post (Return)") { move m => .Tip(move m) }
+        } else {
+            v.describe_role(.Button)
+            v.describe_name("Post")
+            v.describe(ui.DISABLED, "")
+        }
+    }
+}

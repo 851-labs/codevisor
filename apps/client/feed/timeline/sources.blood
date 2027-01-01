@@ -32,6 +32,10 @@ struct Lookup { machine: client.workspaces.MachineId, post: str, state: LookupSt
 priv const MAX_CATCH_UP_PAGES: u64 = 10
 
 pub fn Timeline.sources(t: Timeline) -> view Vec<Source> { t.sources }
+/// Those that answer now.
+pub fn Timeline.online(t: Timeline) -> Vec<client.workspaces.MachineId> {
+    [s.machine.clone() for s in t.sources if s.is_online()]
+}
 pub fn Timeline.is_online(t: Timeline, id: client.workspaces.MachineId) -> bool {
     t.sources.any { s => s.machine == id && s.is_online() }
 }
@@ -227,6 +231,10 @@ pub fn Timeline.ending(t: Timeline) -> Ending {
         }
     }
     out
+}
+/// Whether the first posts of a machine are on their way, which can go above those of others.
+pub fn Timeline.is_filling(t: Timeline) -> bool {
+    t.sources.any { s => s.is_online() && s.depth is .Nothing && s.load is .Wanted(_) | .Waiting(_, _) }
 }
 /// Why the page is empty, when it is.
 @derive(Eq, Show) pub enum Emptiness { Loading, Failed(str), NoMachine, NoPosts }

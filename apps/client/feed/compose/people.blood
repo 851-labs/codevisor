@@ -1,0 +1,128 @@
+/// Who can be mentioned, and who of them somebody means with the first letters of a name.
+namespace client.feed.compose
+
+/// Everybody that the machines know. They are asked each time that somebody begins to write, and until they answer the
+/// ones from before count.
+struct Directory {
+    /// The same person once, in the order of the machines.
+    all: Vec<client.feed.posts.Person> = []
+    priv lists: Vec<(client.workspaces.MachineId, Vec<client.feed.posts.Person>)> = []
+    priv asking: Asking = .Idle
+}
+priv enum Asking { Idle, Wanted, Waiting(Vec<(core.RequestId, client.workspaces.MachineId)>) }
+/// Somebody began to write.
+fn Directory.want(mut d: Directory) { d.asking = .Wanted }
+fn Directory.is_wanted(d: Directory) -> bool { d.asking is .Wanted }
+fn Directory.take_asked(mut d: Directory, all: Vec<(core.RequestId, client.workspaces.MachineId)>) {
+    d.asking = if all.is_empty() { .Idle } else { .Waiting(all.clone()) }
+}
+/// A machine that doesn't say keeps the people it had.
+fn Directory.take_answer(
+    mut d: Directory, id: core.RequestId, answer: Result<Vec<client.feed.posts.Person>, api.Failure>
+) {
+    let .Waiting(waiting) = d.asking else { return }
+    let i = waiting.find_index({ one => one.0 == id }) ?? return
+    let machine = waiting[i].1.clone()
+    d.take_asked([(one.0, one.1.clone()) for one in waiting if one.0 != id])
+    let .Ok(people) = answer else { return }
+    d.lists.retain { one => one.0 != machine }
+    d.lists.push((move machine, people.clone()))
+    let keys: std.BTreeSet<str> = std.BTreeSet.new()
+    d.all = []
+    for (_, people) in d.lists {
+        // Nobody calls themselves.
+        for p in people { if !p.is_you() && keys.insert(p.key()) { d.all.push(p.clone()) } }
+    }
+}
+
+/// So many suggestions are quicker to read than more letters are to type.
+priv const MAX_SUGGESTIONS: u64 = 5
+
+/// The people that `typed` can be the beginning of: first those whose handle begins with it, then those with a word
+/// that does. Within both, `near` come first, who are in the thread already.
+fn suggestions(people: Vec<client.feed.posts.Person>, near: Vec<str>, typed: str) -> Vec<client.feed.posts.Person> {
+    let wanted = std.text.lower(typed)
+    let found: Vec<(u64, client.feed.posts.Person)> = []
+    for p in people {
+        let handle = std.text.lower(p.handle)
+        let rank: u64 = if handle.starts_with(wanted) { 0 } else if has_word(p, wanted) { 2 } else { continue }
+        found.push((rank + if near.contains(p.key()) { 0 } else { 1 }, p.clone()))
+    }
+    // It keeps the order of those that are as good.
+    found.sort_by { a, b => a.0.cmp(b.0) }
+    found.truncate(MAX_SUGGESTIONS)
+    [p.clone() for (_, p) in found]
+}
+priv fn has_word(p: client.feed.posts.Person, wanted: str) -> bool {
+    let begins = true
+    let text = std.text.lower("${p.handle} ${p.name}")
+    let at: u64 = 0
+    while at < text.len() {
+        let next = text.decode_char(at)
+        let is_letter = std.text.is_alphanumeric(next.c)
+        if is_letter && begins && text.matches_at(at, wanted) { return true }
+        begins = !is_letter
+        at += next.len
+    }
+    false
+}
+
+/// Those who were picked come first, for two can have the same handle.
+fn known(
+    picked: Vec<client.feed.posts.Person>, people: Vec<client.feed.posts.Person>
+) -> Vec<client.feed.posts.Person> {
+    let out = picked.clone()
+    for p in people { out.push(p.clone()) }
+    out
+}
+/// The people that a text mentions. Two can have the same handle, and then the one that was `picked` is meant.
+fn mentioned(
+    text: str, picked: Vec<client.feed.posts.Person>, people: Vec<client.feed.posts.Person>
+) -> Vec<client.feed.posts.Person> {
+    let out: Vec<client.feed.posts.Person> = []
+    for link in client.feed.posts.find_links(text, known(picked, people)) {
+        let .Person(who) = link.to else { continue }
+        if !out.any({ p => p.key() == who.key() }) { out.push(who.clone()) }
+    }
+    out
+}
+
+priv fn agent(chat: str, handle: str, name: str) -> client.feed.posts.Person {
+    client.feed.posts.Person {
+        handle: handle.clone(), name: name.clone(), role: .Agent {
+            chat: chat.clone(), machine: client.workspaces.MachineId { text: "laptop" }, harness: "codex"
+        }
+    }
+}
+priv fn handles(all: Vec<client.feed.posts.Person>) -> Vec<str> { [p.handle.clone() for p in all] }
+test "the beginning of a handle comes before that of another word, and the thread before others" {
+    let all: Vec<client.feed.posts.Person> = [
+        agent("0", "tests", "Steady tests"), agent("1", "fix-login", "Fix the login"), agent("2", "login", "Login page")
+        agent("3", "search", "Faster search for the login"), agent("4", "logs", "Shorter logs")
+    ]
+    assert handles(suggestions(all, [], "log")) == ["login", "logs", "fix-login", "search"]
+    assert handles(suggestions(all, ["agent:4", "agent:3"], "LOG")) == ["logs", "login", "search", "fix-login"]
+    assert handles(suggestions(all, [], "ogin")) == []
+    assert suggestions(all, [], "").len() == all.len()
+}
+test "of two with the same handle the one that was picked is mentioned, once" {
+    let (one, other) = (agent("1", "fixer", "Fix it"), agent("2", "fixer", "Fix that"))
+    let people: Vec<client.feed.posts.Person> = [one, other.clone()]
+    let found = mentioned("@fixer and @Fixer, not @nobody", [other], people)
+    assert [p.key() for p in found] == ["agent:2"]
+    assert [p.key() for p in mentioned("@fixer", [], people)] == ["agent:1"]
+}
+test "two machines know many of the same people" {
+    let d = Directory {}
+    let laptop = client.workspaces.MachineId { text: "laptop" }
+    let studio = client.workspaces.MachineId { text: "studio" }
+    d.take_asked([(core.RequestId.new(1), laptop), (core.RequestId.new(2), studio.clone())])
+    let (one, other) = (agent("1", "fixer", "Fix it"), agent("2", "logs", "Logs"))
+    d.take_answer(core.RequestId.new(2), .Ok([client.feed.posts.Person.you(), one, other.clone()]))
+    d.take_answer(core.RequestId.new(1), .Ok([other]))
+    d.take_answer(core.RequestId.new(9), .Ok([]))
+    assert handles(d.all) == ["fixer", "logs"]
+    d.take_asked([(core.RequestId.new(3), studio)])
+    d.take_answer(core.RequestId.new(3), .Err(.Unreachable { reason: "Asleep" }))
+    assert handles(d.all) == ["fixer", "logs"]
+}

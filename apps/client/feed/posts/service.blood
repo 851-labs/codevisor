@@ -6,14 +6,27 @@ pub service FeedService {
     fn load(machine: client.workspaces.MachineId, before: Option<Cursor>) -> core.RequestId
     /// The whole thread that a post is in.
     fn load_thread(machine: client.workspaces.MachineId, post: str) -> core.RequestId
+    /// Everybody who can be mentioned, as a machine knows them.
+    fn load_people(machine: client.workspaces.MachineId) -> core.RequestId
+    /// An id for a post that no other has, anywhere.
+    fn new_id() -> str
+    /// A machine that gets the same post twice has it once.
+    fn post(machine: client.workspaces.MachineId, post: NewPost) -> core.RequestId
     fn like(machine: client.workspaces.MachineId, post: str, is_liked: bool) -> core.RequestId
     /// Deletes it on every machine, and its replies with it.
     fn delete(machine: client.workspaces.MachineId, post: str) -> core.RequestId
     fn take_events() -> Vec<FeedEvent>
 }
+/// A post as its writer sends it. Who it mentions is found by the handles in the text, and `mentions` says which of
+/// several people with the same handle is meant.
+@derive(Eq) pub struct NewPost {
+    pub id: str, pub text: str, pub answers: Option<str> = .None, pub mentions: Vec<Person> = []
+}
 pub enum FeedEvent {
     Loaded(core.RequestId, Result<Page, api.Failure>)
     LoadedThread(core.RequestId, Result<Page, api.Failure>)
+    LoadedPeople(core.RequestId, Result<Vec<Person>, api.Failure>)
+    Posted(core.RequestId, Result<Post, api.Failure>)
     Liked(core.RequestId, Result<(), api.Failure>)
     Deleted(core.RequestId, Result<(), api.Failure>)
 }

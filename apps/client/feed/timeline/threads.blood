@@ -15,10 +15,16 @@ pub struct Thread {
 }
 /// Its first post is here. A reply can come before it, and then the thread waits for the rest.
 pub fn Thread.has_root(t: Thread) -> bool { !t.entries.is_empty() && !t.entries[0].post.is_reply() }
-/// The thread with its replies up to `since`: how many of its posts that are, or none when it began later.
+/// The thread with its replies up to `since`: how many of its posts that are, or none when it began later. What the
+/// person wrote doesn't wait, nor what it may answer.
 pub fn Thread.count_until(t: Thread, since: Option<i64>) -> u64 {
     let .Some(ms) = since else { return t.entries.len() }
-    std.slice.partition_point(t.entries, { e => e.post.at_ms <= ms })
+    for i in 0..t.entries.len() {
+        let last = t.entries.len() - 1 - i
+        let p = t.entries[last].post
+        if p.at_ms <= ms || p.author.is_you() { return last + 1 }
+    }
+    0
 }
 /// Where it stood when it had only its first `count` posts, and the news in them.
 pub fn Thread.standing(t: Thread, count: u64) -> (i64, Option<i64>) {
@@ -35,14 +41,23 @@ pub fn Thread.standing(t: Thread, count: u64) -> (i64, Option<i64>) {
     (answered ?? began.at_ms, news)
 }
 fn Thread.add(mut t: Thread, post: client.feed.posts.Post, from: client.workspaces.MachineId) {
+    let holders: Vec<client.workspaces.MachineId> = [from.clone()]
     if t.entries.find_index({ e => e.post.id == post.id }) is .Some(i) {
-        t.entries[i].post = post.clone()
-        if !t.entries[i].holders.contains(from) { t.entries[i].holders.push(from.clone()) }
-    } else {
-        let at = std.slice.partition_point(t.entries, { e => e.is_before(post) })
-        // `partition_point` never gives a place past the end.
-        let _ = try t.entries.insert(at, Entry { post: post.clone(), holders: [from.clone()] })
+        let old: view Entry = t.entries[i]
+        for m in old.holders { if m != from { holders.push(m.clone()) } }
+        if old.post.at_ms == post.at_ms {
+            t.entries[i] = Entry { post: post.clone(), holders }
+            return t.refresh()
+        }
+        // The machine gave it a time of its own.
+        let _ = t.entries.try_remove(i)
     }
+    t.place(Entry { post: post.clone(), holders })
+}
+priv fn Thread.place(mut t: Thread, move e: Entry) {
+    let at = std.slice.partition_point(t.entries, { one => one.is_before(e.post) })
+    // `partition_point` never gives a place past the end.
+    let _ = try t.entries.insert(at, move e)
     t.refresh()
 }
 /// The first post comes first, whatever the clocks of two machines say.
@@ -155,6 +170,35 @@ priv fn Timeline.change_like(mut t: Timeline, post: str, by: client.feed.posts.P
         }
     }
 }
+/// The person posted this, and no machine has it yet.
+pub fn Timeline.expect(mut t: Timeline, post: client.feed.posts.Post) {
+    if t.roots.contains(post.id) { return }
+    // After a start, what it answers isn't here yet.
+    if post.is_reply() && !t.roots.contains(post.root) { t.look_up(post.machine, post.root) }
+    t.roots.insert(post.id.clone(), post.root.clone())
+    let entry = Entry { post: post.clone(), holders: [] }
+    if t.threads.find_index({ one => one.id == post.root }) is .Some(i) { t.threads[i].place(move entry) } else {
+        let one = Thread { id: post.root.clone(), entries: [] }
+        one.place(move entry)
+        t.threads.push(move one)
+    }
+    t.sort()
+}
+/// Whether a machine has it.
+pub fn Timeline.is_held(t: Timeline, id: str) -> bool {
+    let .Some(root) = t.roots.get_view(id) else { return false }
+    t.threads.any { one => one.id == root && one.entries.any({ e => e.post.id == id && !e.holders.is_empty() }) }
+}
+/// The person doesn't want to post it any more. One that a machine has after all stays.
+pub fn Timeline.withdraw(mut t: Timeline, id: str) {
+    let .Some(root) = t.roots.get_cloned(id) else { return }
+    let .Some(i) = t.threads.find_index({ one => one.id == root }) else { return }
+    if t.threads[i].entries.any({ e => e.post.id == id && !e.holders.is_empty() }) { return }
+    t.threads[i].entries.retain { e => e.post.id != id }
+    let _ = t.roots.remove(id)
+    if t.threads[i].entries.is_empty() { let _ = t.threads.try_remove(i) } else { t.threads[i].refresh() }
+    t.sort()
+}
 fn Timeline.add(mut t: Timeline, post: client.feed.posts.Post, from: client.workspaces.MachineId) {
     if t.deleted.contains(post.id) || t.deleted.contains(post.root) { return }
     t.roots.insert(post.id.clone(), post.root.clone())
@@ -182,6 +226,7 @@ pub fn Timeline.delete(mut t: Timeline, id: str) {
 }
 /// The machine doesn't have these any more, though it has what is around them. Nobody else has some of them.
 fn Timeline.forget(mut t: Timeline, machine: client.workspaces.MachineId, ids: Vec<str>) {
+    // One that is still on its way has nobody either, and stays.
     let gone: Vec<str> = []
     for one in mut t.threads {
         for e in mut one.entries {
@@ -189,7 +234,7 @@ fn Timeline.forget(mut t: Timeline, machine: client.workspaces.MachineId, ids: V
             e.holders.retain { m => m != machine }
             if e.holders.is_empty() { gone.push(e.post.id.clone()) }
         }
-        one.entries.retain { e => !e.holders.is_empty() }
+        one.entries.retain { e => !gone.contains(e.post.id) }
         one.refresh()
     }
     for id in gone { let _ = t.roots.remove(id) }
