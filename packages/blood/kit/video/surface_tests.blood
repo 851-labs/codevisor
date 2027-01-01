@@ -23,3 +23,10 @@ test "The cursor hotspot stays over the source pixel when the pane changes shape
     assert at.x == 199.0 && at.y == 148.0 && at.w == 8.0
     assert s.pixel(room, r.x + at.x + 1.0, r.y + at.y + 2.0) == .Some((400, 300))
 }
+
+test "A picture has black behind it only where it leaves bars, or while there is none" {
+    let s = screen()
+    assert s.fills(ui.Size { w: 400.0, h: 300.0 }) && s.fills(ui.Size { w: 320.0, h: 240.4 })
+    assert !s.fills(ui.Size { w: 400.0, h: 302.0 }) && !s.fills(ui.Size { w: 600.0, h: 300.0 })
+    assert !(Surface { image: ui.ImageId.none(), ..s }).fills(ui.Size { w: 400.0, h: 300.0 })
+}

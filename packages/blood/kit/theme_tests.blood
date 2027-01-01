@@ -210,3 +210,16 @@ test "The engine takes a theme's ring and selection, and keeps them when the Mac
     }
     assert kit.MAC.engine_colors() != kit.GRID.engine_colors()
 }
+
+/// Measured behind eight sheets of the Swift app: what is there keeps 0.4 of its brightness, and 102 or 12 is added.
+test "behind a dialog the window is as faded as behind a sheet of macOS 27" {
+    for (dark, more) in [(false, 102.0f32), (true, 12.0)] {
+        let veil = kit.standard_palette(dark).dialog_scrim()
+        for gray in [0u32, 30, 127, 237, 255] {
+            let seen = ui.Color.over_srgb(ui.Color.from_rgb(gray * 0x010101, 1.0), veil, veil.alpha())
+            let wanted = (gray.to_f32() * 0.4 + more).round().to_u32()
+            assert seen.r >= ui.Color.from_rgb((wanted - 1) * 0x010101, 1.0).r
+            assert seen.r <= ui.Color.from_rgb((wanted + 1) * 0x010101, 1.0).r
+        }
+    }
+}

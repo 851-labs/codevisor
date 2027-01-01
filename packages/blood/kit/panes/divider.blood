@@ -63,8 +63,14 @@ pub fn resize_cursor(is_vertical: bool, can_shrink: bool, can_grow: bool) -> ui.
     } else if can_shrink { .ResizeLeft } else { .ResizeRight }
 }
 
-/// The divider, `DIVIDER_HIT_WIDTH` thick and as long as the open container, with a hairline in its middle. A
-/// double-click brings the default width back; so does Return.
+/// Panes beside each other that differ in color need no line between them, as on macOS 27.
+@budget(max_heap_allocs: 0)
+priv fn shows_line(edge: PaneEdge, p: kit.Palette) -> bool {
+    edge is .Bottom || p.has_increased_contrast || p.sidebar_background == p.content_background
+}
+
+/// The divider, `DIVIDER_HIT_WIDTH` thick and as long as the open container, with a hairline in its middle where the
+/// panes don't differ in color. A double-click brings the default width back; so does Return.
 pub fn divider<Msg>(
     mut v: ui.View<Msg>, key: str, d: DividerDrag, s: DividerSpec, p: kit.Palette, send: DividerMsg -> Msg
 ) {
@@ -80,7 +86,8 @@ pub fn divider<Msg>(
     let hold = v.open_row("line", ui.Box { w: .Fill, h: .Fill, pad })
     // A window's separator is one pixel of the display, against the content.
     // With the keyboard on the divider, the focus ring is around the line.
-    let ink = v.style(ui.Style { bg: .Some(p.separator), focus_for: id })
+    let color = if shows_line(edge, p) { p.separator } else { ui.Color.clear() }
+    let ink = v.style(ui.Style { bg: .Some(color), focus_for: id })
     let thin = if lies { ui.Box { h: .Fixed(0.5) } } else { ui.Box { w: .Fixed(0.5), h: .Fill } }
     v.rect("ink", ui.Box { style: ink, ..thin })
     v.end(move hold)
