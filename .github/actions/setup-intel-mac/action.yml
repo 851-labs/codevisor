@@ -1,0 +1,23 @@
+name: Set up an Intel Mac on Apple silicon
+description: >-
+  Installs the Intel versions of Node and Bun on one of GitHub's Arm Macs, where
+  Rosetta runs them, and lets Rust compile for Intel. Start shell scripts with
+  arch -x86_64, so that they take the Mac for an Intel one too.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+      with:
+        node-version-file: .node-version
+        architecture: x64
+    - shell: bash
+      run: |
+        [[ "$(arch -x86_64 uname -m)" == x86_64 ]] || { echo "This Mac has no Rosetta" >&2; exit 1; }
+        [[ "$(node -p process.arch)" == x64 ]] || { echo "This is no Intel Node" >&2; exit 1; }
+        rustup target add x86_64-apple-darwin
+        echo "npm_config_nodedir=$(dirname "$(dirname "$(command -v node)")")" >> "$GITHUB_ENV"
+        version="$(sed -n 's/.*"packageManager": "bun@\(.*\)".*/\1/p' package.json)"
+        curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/bun-intel.zip" \
+          "https://github.com/oven-sh/bun/releases/download/bun-v$version/bun-darwin-x64.zip"
+        unzip -q "$RUNNER_TEMP/bun-intel.zip" -d "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/bun-darwin-x64" >> "$GITHUB_PATH"
