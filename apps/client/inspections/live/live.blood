@@ -18,7 +18,9 @@ impl client.calls.Question<client.inspections.Event> for Question {
         client.inspections.Event { id, answer: move answer }
     }
 }
-pub layer Live(line: view Mutex<client.calls.Line<Question, client.inspections.Event>>): client.inspections.Inspections {
+pub layer Live(
+    line: view Mutex<client.calls.Line<Question, client.inspections.Event>>
+): client.inspections.Inspections {
     fn ask(machine: client.workspaces.MachineId, request: client.inspections.Request) -> core.RequestId {
         line.with { mut l => l.ask(machine, Question { action: request.clone() }) }
     }

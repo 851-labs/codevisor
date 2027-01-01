@@ -1,20 +1,43 @@
 /// The pane on the right: a few sections, one at a time.
 namespace client.inspector
 
-@derive(Copy, Eq, Show, std.Variants) pub enum Section { Info, Media, Links, Files }
-priv fn Section.title(s: Section) -> str {
-    match s { .Info => "Info", .Media => "Media", .Links => "Links", .Files => "Files" }
+@derive(Copy, Eq, Show, std.Variants) pub enum Section { Info, Machine, Media, Links, Files }
+fn Section.title(s: Section) -> str {
+    match s { .Info => "Info", .Machine => "Machine", .Media => "Media", .Links => "Links", .Files => "Files" }
 }
-pub enum Msg { Show(Section), Files(client.files.Msg) }
+pub enum Msg {
+    Started(Query, core.RequestId), Answer(client.inspections.Event), Refresh, Resample(core.RequestId)
+    Show(Section), Files(client.files.Msg)
+}
 pub enum Out { Open(str, bool) }
 pub struct State {
+    priv readings: Readings = Readings {}
     priv section: Section = .Info
     priv files: client.files.State = client.files.State.new()
 }
 pub fn State.new() -> State { State {} }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
-        .Show(section) => s.section = section
+        .Show(section) => {
+            if s.section != section { s.readings.refresh() }
+            s.section = section
+        }
+        .Refresh => s.readings.refresh()
+        .Started(query, id) => match query {
+            .Git => s.readings.git.begin(id)
+            .Size => s.readings.size.begin(id)
+            .Stats => s.readings.stats.begin(id)
+        }
+        .Answer(event) => {
+            let id = event.id
+            let sample = event.answer is .Stats(.Ok(_))
+            s.readings.receive(move event)
+            // Measurements have a three-second cadence. Only the visible Machine page starts a new read.
+            if sample && s.readings.stats is .Ready(current, _) && current == id {
+                cmds.after(std.time.millis(3000), .Resample(id))
+            }
+        }
+        .Resample(id) => s.readings.resample(id)
         .Files(msg) => {
             let out = cmds.scope({ (move m: client.files.Msg) -> Msg => .Files(move m) }) { mut c =>
                 s.files.on(move msg, mut c)
@@ -30,7 +53,10 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> ne
     let m = s.files.ask(space) ?? return .None
     .Some(.Files(move m))
 }
-pub fn State.change_workspace(mut s: State) { s.files = client.files.State.new() }
+pub fn State.change_workspace(mut s: State) {
+    s.files = client.files.State.new()
+    s.readings = Readings {}
+}
 
 /// The workspace in the window and the machine it is on, which can be gone from the list.
 @derive(Copy) pub struct Subject {
@@ -44,12 +70,12 @@ pub fn State.draw(s: State, of: Subject, w: f32, page: kit.Palette, mut v: ui.Vi
     v.col("all", ui.Box { h: .Fill, gap: kit.SPACE_L, pad }) { mut v =>
         let titles = kit.title_segments([one.title() for one in Section.values()])
         let selected = Section.values().find_index({ one => one == s.section }) ?? 0
-        let look = kit.Segmented { w: room }
+        let look = kit.Segmented { w: room, size: .Small }
         kit.segmented_control(mut v, "sections", "Inspector sections", titles, [selected], look, p) { i =>
             .Show(Section.values()[i])
         }
         match s.section {
-            .Info => draw_info(of, room, p, mut v)
+            .Info | .Machine => s.draw_details(of, room, p, mut v)
             .Media => draw_nothing("No Media", p, mut v)
             .Links => draw_nothing("No Links", p, mut v)
             .Files => v.scope("files", { (move m: client.files.Msg) -> Msg => .Files(move m) }) { mut v =>
@@ -62,22 +88,13 @@ pub fn State.draw(s: State, of: Subject, w: f32, page: kit.Palette, mut v: ui.Vi
 priv fn draw_nothing(title: str, p: kit.Palette, mut v: ui.View<Msg>) {
     kit.empty_state(mut v, "nothing", kit.EmptyState { title: title.clone() }, p, .None, .None)
 }
-priv fn draw_info(of: Subject, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let facts: Vec<kit.Description> = []
-    if !of.workspace.project.is_empty() {
-        facts.push(kit.Description { term: "Project", value: of.workspace.project.clone() })
-    }
-    if of.machine is .Some(m) {
-        facts.push(kit.Description { term: "Machine", value: m.name.clone() })
-        facts.push(kit.Description { term: "Connection", value: reach_text(m.reach) })
-    }
-    facts.push(kit.Description { term: "Tabs", value: "${of.workspace.tabs.len()}" })
-    kit.description_list(mut v, "facts", "Details", facts, w, kit.DescriptionList { has_dividers: true }, p)
-}
-priv fn reach_text(r: client.workspaces.Reach) -> str {
+fn reach_text(r: client.workspaces.Reach) -> str {
     match r { .Online => "Connected", .Connecting => "Connecting…", .CatchingUp => "Catching up…", .Offline { reason } => reason.clone() }
 }
-pub fn State.recover(mut s: State, why: client.workspaces.Recovery) { s.files.recover(why) }
+pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
+    s.files.recover(why)
+    s.readings.refresh()
+}
 
 pub fn State.preview(s: State, w: client.workspaces.Workspace, path: str)
     -> Option<(Vec<client.media.Source>, i64, ui.Id)> { s.files.preview(w, path) }
