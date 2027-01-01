@@ -87,11 +87,13 @@ const releaseSite = async (
     "/stable.json": () =>
       JSON.stringify({
         version: VERSION,
+        buildNumber: 42,
         targets: {
           "darwin-arm64": target,
           "darwin-x64": target,
           "linux-x64": target,
-          "linux-arm64": target
+          "linux-arm64": target,
+          "windows-x64": target
         }
       }),
     "/server.tar.gz": () => archive,
@@ -186,7 +188,19 @@ const boot = async (checksum: (archive: Buffer) => string) => {
   return { stand, home, root }
 }
 
-describe("server updates without an app", () => {
+it.runIf(process.platform === "win32")("refuses an unofficial Windows archive", async () => {
+  const { stand, root } = await boot((archive) =>
+    createHash("sha256").update(archive).digest("hex")
+  )
+  expect(await seen(stand, "/v1/update?refresh=1")).toMatchObject({
+    currentVersion: "1.0.0",
+    latestVersion: "1.0.0",
+    updateAvailable: false
+  })
+  expect(readFileSync(join(root, "VERSION"), "utf8")).toBe("1.0.0")
+})
+
+describe.skipIf(process.platform === "win32")("server updates without an app", () => {
   it("downloads, checks and swaps in the release, then starts it", async () => {
     const { stand, home, root } = await boot((archive) =>
       createHash("sha256").update(archive).digest("hex")

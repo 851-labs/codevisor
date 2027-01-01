@@ -127,6 +127,11 @@ Tests must never touch the accounts, keychain or browser of the person who runs 
 
 - The `app` kit runs on Linux too. It leaves out the features that only a Mac has: Computer Use,
   Simulator, iPhone builds, screen sharing from a Mac and local sandboxes.
+- Windows leaves out the three desktop suites that need X11 and D-Bus and the standalone
+  sandbox runner update that uses flock. Its app kit checks rejection of unofficial feeds.
+  Run the numbered Windows installer test in `apps/server-blood/windows/update.test.mjs` and
+  the real server handoff in `apps/update-rehearsal` for installation and rollback. The two
+  Unix archive tests swap a shell script into a folder and use a local HTTP feed.
 - A clean container gives the most reliable results on Linux. Elsewhere, unset `CLAUDE_CONFIG_DIR` and
   every `CODEVISOR_…` variable, keep `TMPDIR` on the disk that holds `/tmp`, and expect the desktop
   tests to fail on a machine that has a desktop of its own. `first-run` needs a `TMPDIR` outside
