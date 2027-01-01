@@ -54,13 +54,13 @@ priv fn item_of(i: api.TranscriptItem) -> client.chats.Item {
         })
     }
     let parts: Vec<client.chats.Part> = []
+    history_questions(i, mut parts)
     if !i.text.is_empty() || !attachments.is_empty() {
         parts.push(.Said(client.chats.Message {
             id: message_id(i), text: i.text.clone(), attachments, more
             revision: i.text_revision ?? 0, position: i.text_position ?? 0
         }))
     }
-    history_questions(i, mut parts)
     let seconds = match (i.started_at, i.ended_at) {
         (.Some(from), .Some(to)) => seconds_between(milliseconds(from), milliseconds(to)), _ => 0
     }
@@ -134,7 +134,10 @@ fn Record.take(
     // One that can't be read is of a newer server, about something that doesn't show here.
     let said = event.payload.read<Said>() ?? return
     if event.kind is .SessionOutput && said.parent_tool_call_id is .None {
-        r.receive_question(event, said, mut changes)
+        if said.session_update is .Some("question" | "question_resolved") {
+            r.receive_question(event, said, mut changes)
+            return
+        }
     }
     if event.kind is .SessionUpdated | .SessionAttentionUpdated { r.receive_status(event.payload, mut changes) }
     match event.kind {
@@ -172,6 +175,18 @@ priv fn Record.end_turn(
 ) {
     let .Turn(turn) = r.items[i] else { return }
     let finished = turn.clone()
+    for j in 0..finished.parts.len() {
+        if finished.parts[j] is .Asked(a) && a.outcome is .Waiting {
+            if r.question is .Some(q) && q.id == a.request.id {
+                r.question = .None
+                changes.push(.Request(r.request()))
+            }
+            let _ = r.resolved.insert(a.request.id.clone())
+            let old = a.clone()
+            old.outcome = .Advanced
+            finished.parts[j] = .Asked(move old)
+        }
+    }
     finished.progress = move end
     r.items[i] = .Turn(move finished)
     changes.push(.Item(r.items[i].clone()))
@@ -243,7 +258,6 @@ priv fn Record.take_output(mut r: Record, said: Said, mut changes: Vec<client.ch
     let activity: client.chats.Activity = match said.session_update ?? "" {
         "agent_message_patch" | "agent_message_chunk" => .Writing
         "agent_thought_chunk" => .Thinking
-        "question" => .WaitingForAnswer, "question_resolved" => .Thinking
         _ => return
     }
     let i = r.turn_index(said) ?? return

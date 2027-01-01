@@ -99,6 +99,10 @@ fn Record.receive_question(mut r: Record, event: api.EventEnvelope, said: Said,
     let i = r.turn_index(said) ?? return
     let .Turn(turn) = r.items[i] else { return }
     let next = turn.clone()
+    if next.progress is .Running(_) {
+        if r.question is .Some(_) { next.progress = .Running(.WaitingForAnswer) }
+        else if next.progress is .Running(.WaitingForAnswer) { next.progress = .Running(.Thinking) }
+    }
     let at = next.parts.find_index({ p => p is .Asked(a) && a.request.id == interaction.request.id })
     if at is .Some(index) { next.parts[index] = .Asked(move interaction) }
     else { next.parts.push(.Asked(move interaction)) }
