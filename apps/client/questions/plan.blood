@@ -1,0 +1,46 @@
+namespace client.questions
+
+/// The server exposes a completed plan separately from harness questions.
+enum Purpose { Question, Plan(str) }
+pub enum NextStep { Implement(str), Feedback(str) }
+fn Form.plan(document: str) -> Form {
+    let q = client.chats.Question {
+        id: "action", title: "Ready to implement this plan?", kind: .Approval
+        options: [
+            client.chats.AnswerOption { label: "Implement Plan", detail: "Start building" }
+            client.chats.AnswerOption { label: "Request Changes", detail: "Keep refining in plan mode" }
+        ]
+    }
+    let f = Form.of(client.chats.Questionnaire { id: "plan", questions: [move q] })
+    f.purpose = .Plan(document.clone())
+    move f
+}
+fn Form.next_step(f: Form) -> Option<NextStep> {
+    if !(f.purpose is .Plan(_)) { return .None }
+    let entry = f.pages[0].entry() ?? return .None
+    let note = entry.note ?? ""
+    if f.pages[0].picked.contains(0) {
+        return .Some(.Implement(if note.is_empty() { "Implement the plan." } else { "Implement the plan.\n\n$note" }))
+    }
+    if note.is_empty() { return .None }
+    .Some(.Feedback(note.clone()))
+}
+pub fn State.next_step(s: State) -> Option<NextStep> {
+    let .Continue(form) = s.state else { return .None }
+    form.next_step()
+}
+pub fn State.proceeded(mut s: State) { s.state = .PlanCleared }
+pub fn State.cannot_proceed(mut s: State, move reason: str) {
+    if s.state is .Continue(form) { s.state = .Failed(form.clone(), move reason) }
+}
+
+test "only implementing a plan prepends the instruction to the note" {
+    let f = Form.plan("Keep this document")
+    f.pages[0].choose(0)
+    f.pages[0].input = .Plain("  Include tests. ")
+    assert f.next_step() is .Some(.Implement("Implement the plan.\n\nInclude tests."))
+    f.pages[0].choose(1)
+    assert f.next_step() is .Some(.Feedback("Include tests."))
+    f.pages[0].input = .Plain("")
+    assert f.next_step() is .None
+}

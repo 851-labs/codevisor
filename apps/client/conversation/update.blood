@@ -57,12 +57,14 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             cmds.scope({ (move m: client.questions.Msg) -> Msg => .Questions(move m) }) { mut c =>
                 s.questions.on(move m, mut c)
             }
+            s.advance_plan()
         }
         .Composer(m) => {
             let availability = s.availability()
             let out = cmds.scope({ (move m: client.composer.Msg) -> Msg => .Composer(move m) }) { mut c =>
                 s.composer.on(move m, availability, mut c)
             }
+            s.advance_plan()
             match move out {
                 .Some(.RevealQuote { item_id, text }) => s.reveal(Source { item_id, text })
                 .Some(.Submit(text, attachments)) => {
@@ -200,4 +202,21 @@ priv fn State.own_queue(s: State, queue: Vec<client.chats.WaitingPrompt>) -> Vec
         if s.known.waiting.any({ w => w.prompt.id == entry.prompt.id }) { own.push(entry.clone()) }
     }
     own
+}
+
+priv fn State.advance_plan(mut s: State) {
+    let step = s.questions.next_step() ?? return
+    let words = match move step {
+        .Feedback(text) => move text
+        .Implement(text) => {
+            match move s.composer.build_mode() {
+                .Waiting => return
+                .Failed(reason) => { s.questions.cannot_proceed(move reason); return }
+                .Ready => {}
+            }
+            move text
+        }
+    }
+    s.questions.proceeded()
+    s.asks.push(.Send { text: move words, attachments: [], from: .None })
 }

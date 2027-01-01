@@ -40,6 +40,7 @@ fn Page.entry(p: Page) -> Option<api.QuestionAnswerEntry> {
 }
 
 struct Form {
+    purpose: Purpose = .Question
     request: client.chats.Questionnaire
     pages: Vec<Page>
     page: u64 = 0
@@ -48,6 +49,7 @@ fn Form.of(request: client.chats.Questionnaire) -> Form {
     Form { request: request.clone(), pages: [Page { spec: q.clone(), input: empty(q.secret) } for q in request.questions] }
 }
 fn Form.reply(f: Form) -> Option<client.answers.Reply> {
+    if f.purpose is .Plan(_) { return .Some(.ClearPlan) }
     let entries = Map.new<str, api.QuestionAnswerEntry>()
     for page in f.pages {
         let .Some(answer) = page.entry() else {

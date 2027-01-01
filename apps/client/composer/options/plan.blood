@@ -1,0 +1,28 @@
+namespace client.composer
+
+pub enum BuildMode { Ready, Waiting, Failed(str) }
+
+/// Keep permission choices explicit. Only the harness's named build mode may replace Plan.
+pub fn State.build_mode(mut s: State) -> BuildMode {
+    let h = match s.picker {
+        .Ready(h) => h
+        .Refused(_, reason) | .Failed(reason) => return .Failed(reason.clone())
+        .Draft(_) => return .Failed("Open the chat before implementing this plan.")
+        _ => return .Waiting
+    }
+    for option in h.options {
+        if !(option.id is .Mode | .Config("mode")) { continue }
+        if !std.text.lower(option.current).starts_with("plan") { return .Ready }
+        let target = option.choices.find({ choice =>
+            let value = std.text.lower(choice.value)
+            value == "build" || value == "agent" || value == "default"
+        })
+        let .Some(choice) = target else { return .Failed("Choose a mode in the composer to implement the plan.") }
+        let key = option.id.clone()
+        let value = choice.value.clone()
+        s.choose(key, value)
+        s.picker_title = s.picker.title()
+        return .Waiting
+    }
+    .Ready
+}

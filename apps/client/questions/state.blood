@@ -9,6 +9,8 @@ enum Stage {
     Sending(Form, client.answers.Reply)
     Waiting(Form, core.RequestId)
     Answered(str)
+    Continue(Form)
+    PlanCleared
 }
 
 pub enum Msg {
@@ -17,11 +19,27 @@ pub enum Msg {
     Sent(core.RequestId), Finished(client.answers.Event)
 }
 pub fn State.observe(mut s: State, request: Option<client.chats.Request>) {
-    let .Some(.Question(q)) = request else { s.state = .Idle; return }
+    if request is .Some(.PlanApproval(document)) {
+        match s.state {
+            .PlanCleared | .Continue(_) => return
+            .Editing(f) | .Failed(f, _) | .Sending(f, _) | .Waiting(f, _) =>
+                if f.purpose is .Plan(old) && old == document { return }
+            .Idle | .Answered(_) => {}
+        }
+        s.state = .Editing(Form.plan(document))
+        return
+    }
+    let .Some(.Question(q)) = request else {
+        // The socket may report the cleared plan before the DELETE returns.
+        if s.state is .Waiting(f, _) && f.purpose is .Plan(_) { return }
+        if s.state is .Continue(_) { return }
+        s.state = .Idle
+        return
+    }
     if q.questions.is_empty() { s.state = .Idle; return }
     match s.state {
-        .Idle => {}
-        .Editing(f) | .Failed(f, _) | .Sending(f, _) | .Waiting(f, _) => if f.request.id == q.id { return }
+        .Idle | .PlanCleared | .Continue(_) => {}
+        .Editing(f) | .Failed(f, _) | .Sending(f, _) | .Waiting(f, _) => if f.purpose is .Question && f.request.id == q.id { return }
         .Answered(id) => if id == q.id { return }
     }
     s.state = .Editing(Form.of(q))
@@ -44,7 +62,9 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     if m is .Finished(e) {
         if s.state is .Waiting(f, id) && e.id == id {
             s.state = match e.result {
-                .Ok(_) => .Answered(f.request.id.clone())
+                .Ok(_) => if f.purpose is .Plan(_) {
+                    if f.next_step() is .Some(_) { .Continue(f.clone()) } else { .PlanCleared }
+                } else { .Answered(f.request.id.clone()) }
                 .Err(why) => .Failed(f.clone(), why.message())
             }
         }
@@ -66,7 +86,10 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     match move m {
         .Dismiss => {
             let id = f.request.id.clone()
-            s.state = .Sending(move f, .Dismiss(move id))
+            if f.purpose is .Plan(_) {
+                f.pages[0].picked = Set.new()
+                s.state = .Sending(move f, .ClearPlan)
+            } else { s.state = .Sending(move f, .Dismiss(move id)) }
             return
         }
         .Previous => f.page = i.saturating_sub(1)
