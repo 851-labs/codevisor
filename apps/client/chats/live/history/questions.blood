@@ -25,7 +25,8 @@ fn resolved(request: client.chats.Questionnaire, outcome: api.QuestionOutcome,
         .Cancelled => .Dismissed
         .AutoResolved => if request.setup(.SetUp) is .Some(_) { .Answered([]) } else { .Advanced }
         .Unrecognized(_) => .Advanced
-        .Answered | .Replied => {
+        .Replied => if request.setup(.SetUp) is .Some(_) { .Answered([]) } else { .Dismissed }
+        .Answered => {
             let entries: Vec<client.chats.Answer> = []
             if answers is .Some(all) {
                 for q in request.questions {

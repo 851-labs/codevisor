@@ -75,6 +75,17 @@ pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.wo
 pub fn State.accepts(s: State, event: client.answers.Event) -> bool {
     s.state is .Waiting(_, id) && event.id == id
 }
+pub fn State.return_to(mut s: State, id: str) -> bool {
+    if s.state is .Editing(f) | .Failed(f, _) {
+        if !(f.purpose is .Question) || f.request.id != id { return false }
+        let next = f.clone()
+        next.pages[next.page].focus = .Requested
+        if s.state is .Failed(_, why) { s.state = .Failed(move next, why.clone()) }
+        else { s.state = .Editing(move next) }
+        return true
+    }
+    false
+}
 pub fn State.busy(s: State) -> bool { s.state is .Sending(_, _) | .Waiting(_, _) | .Continue(_) }
 pub fn State.showing(s: State) -> bool { s.state is .Editing(_) | .Failed(_, _) }
 
@@ -101,10 +112,11 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         m = .Choose(row)
     }
     if m is .Field(id) {
-        if s.state is .Editing(form) {
+        if s.state is .Editing(form) | .Failed(form, _) {
             let next = form.clone()
             next.pages[next.page].focus = .Settled
-            s.state = .Editing(move next)
+            if s.state is .Failed(_, why) { s.state = .Failed(move next, why.clone()) }
+            else { s.state = .Editing(move next) }
         }
         c.focus(id)
         return

@@ -112,7 +112,12 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         .DraftAction(.Manage) | .DraftAction(.SignIn(_)) => {}
         .DraftPick(pick) => { s.pick_draft(move pick); s.picker_title = s.picker.title() }
         .Asked(id) => { s.asked(id); s.picker_title = s.picker.title() }
-        .Model(e) => { s.hear(move e); s.find_suggestions(); s.picker_title = s.picker.title() }
+        .Model(e) => {
+            s.hear(move e)
+            s.goal_after_mode()
+            s.find_suggestions()
+            s.picker_title = s.picker.title()
+        }
         .OpenControl(control) => s.open_control(control, mut cmds)
         .OpenPicker => { s.open_picker(mut cmds); s.picker_title = s.picker.title() }
         .Pick(option, value) => { s.choose(option, value); s.picker_title = s.picker.title() }

@@ -156,6 +156,18 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 s.transcript.on(move m, mut c)
             }
             if toggle is .Some(line) && s.transcript.opened_step(line) is .Some(id) {
+                if s.known.request is .Some(.Question(q)) {
+                    for item in s.known.items {
+                        if item is .Turn(t) && row_id(t.id, "question ${q.id}") == id
+                            && t.parts.any({ part =>
+                                part is .Asked(a) && a.outcome is .Waiting && a.request.id == q.id
+                            })
+                            && s.questions.return_to(q.id) {
+                            s.transcript.scroll_to_end(now)
+                            return .None
+                        }
+                    }
+                }
                 s.open_body(id)
                 for item in s.known.items {
                     if item is .Turn(t) && t.details is .OnServer | .Failed(_) && row_id(t.id, "work") == id {

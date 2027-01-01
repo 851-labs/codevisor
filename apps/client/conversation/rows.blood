@@ -112,7 +112,9 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
     if has_saved_work(t) { out.push(.Unchanged(row_id(t.id, "work"))) }
     let end = split_end(t)
     if split_at_plan(t) is .None {
-        if end > 0 || t.progress is .Running(.Reasoning | .WaitingForAnswer) { out.push(.Unchanged(row_id(t.id, "working"))) }
+        if end > 0 || t.progress is .Running(.Reasoning | .WaitingForAnswer) {
+            out.push(.Unchanged(row_id(t.id, "working")))
+        }
         keep_proposal(mut out, t)
     }
     for i in 0..t.parts.len() {

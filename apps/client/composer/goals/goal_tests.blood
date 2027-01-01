@@ -89,3 +89,49 @@ test "a machine update holds goal changes without taking away the draft or queue
     assert !s.editing_goal() && s.text() == "A draft"
     assert s.goal is .Pending(change) && change.action is .Set("A new objective")
 }
+
+test "starting a goal waits for plan mode to end and preserves both texts through a refusal" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.picker = .Ready(client.models.Harness {
+        id: "test", title: "Test", options: [client.models.Parameter {
+            id: .Mode, title: "Mode", current: "plan", choices: [
+                client.models.Choice { value: "plan", title: "Plan" }
+                client.models.Choice { value: "agent", title: "Agent" }
+            ]
+        }]
+    })
+    s.editor.reset("Draft")
+    s.edit_goal()
+    s.editor.reset("Check the tests")
+    s.save_goal(.Ready)
+    assert s.goal is .LeavingPlan(_) && s.picker is .Pending(_, _)
+    let id = core.RequestId.new(41)
+    s.asked(id)
+    let refused = client.models.Event { id, answer: .Chosen(.Err(.Refused { status: 409, message: "Busy" })) }
+    let _ = s.on(.Model(move refused), .Ready, mut c)
+    assert s.goal is .Failed(_, "Busy") && s.text() == "Draft"
+    s.goal_msg(.Retry, .Ready, mut c)
+    assert s.goal is .LeavingPlan(_)
+    let next = core.RequestId.new(42)
+    s.asked(next)
+    let ok = client.models.Event { id: next, answer: .Chosen(.Ok(.Mode("agent"))) }
+    let _ = s.on(.Model(move ok), .Ready, mut c)
+    assert s.goal is .Pending(change) && change.action is .Set("Check the tests")
+}
+
+test "reconnecting and unavailable chats keep goal changes disabled" {
+    let c = ui.Cmds.new<Msg>()
+    for a in [Availability.Unavailable, .Blocked(.Connecting), .Blocked(.NoHost), .Updating] {
+        let s = State.new()
+        s.observe_goal(.Some(goal()))
+        s.goal_msg(.Pause, a, mut c)
+        s.goal_msg(.Clear, a, mut c)
+        s.goal_msg(.Edit, a, mut c)
+        assert !s.editing_goal() && s.goal is .Known(.Some(_))
+        s.goal_msg(.Edit, .Ready, mut c)
+        s.editor.reset("Wait until connected")
+        s.save_goal(a)
+        assert s.editing_goal() && s.text() == "Wait until connected"
+    }
+}

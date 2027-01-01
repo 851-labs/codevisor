@@ -1,0 +1,41 @@
+namespace client.questions
+
+/// The history decoder has already removed private entries. Count only lines with visible answers.
+pub fn summary(a: client.chats.Interaction) -> (str, str) {
+    match a.outcome {
+        .Waiting => ("Waiting for an answer", std.text.join([q.title.clone() for q in a.request.questions], "\n"))
+        .Dismissed => (if a.request.questions.len() == 1 { "Question dismissed" } else { "Questions dismissed" }, "")
+        .Advanced => ("No answer · the agent moved on", "")
+        .Answered(entries) => {
+            let lines: Vec<str> = []
+            for entry in entries {
+                let text = std.text.join(entry.choices, ", ")
+                let note = std.text.trim(entry.note)
+                if !note.is_empty() {
+                    if !text.is_empty() { text.push("\n") }
+                    text.push(note)
+                }
+                if !text.is_empty() { lines.push("${entry.title}\n$text") }
+            }
+            let title = if lines.is_empty() { "Answered" }
+                else if lines.len() == 1 { "Answered 1 question" } else { "Answered ${lines.len()} questions" }
+            (move title, std.text.join(lines, "\n\n"))
+        }
+    }
+}
+
+test "folded outcomes count visible questions and expanded answers keep their own notes" {
+    let q = client.chats.Question { id: "color", title: "Colour?", options: [] }
+    let request = client.chats.Questionnaire { id: "design", questions: [q] }
+    let a = client.chats.Interaction { request, outcome: .Dismissed }
+    assert summary(a) == ("Question dismissed", "")
+    a.outcome = .Advanced
+    assert summary(a) == ("No answer · the agent moved on", "")
+    a.outcome = .Answered([])
+    assert summary(a) == ("Answered", "")
+    a.outcome = .Answered([
+        client.chats.Answer { title: "Colour?", choices: ["Blue"], note: "Keep it light" }
+        client.chats.Answer { title: "Shape?", choices: ["Circle", "Square"], note: "" }
+    ])
+    assert summary(a) == ("Answered 2 questions", "Colour?\nBlue\nKeep it light\n\nShape?\nCircle, Square")
+}

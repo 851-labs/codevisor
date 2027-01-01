@@ -110,7 +110,7 @@ priv fn State.contents(
         }
         // Let the kit scroll this area before the transcript behind it sees the wheel.
         v.on_input_masked(ui.InputMask.of(.Wheel), { move _ => .Pass })
-        let wants_field = s.state is .Editing(_) && page.focus is .Requested
+        let wants_field = page.focus is .Requested
         let feedback = if plan { page.picked.contains(1) } else { page.spec.kind is .Approval }
         if page.other() || feedback {
             let hint = if page.other() { "Your answer" } else { "Optional feedback" }
@@ -131,6 +131,10 @@ priv fn State.contents(
                     }
                 }
             }
+        }
+        else if wants_field {
+            let row = kit.scroll.content_id(list).child("choice ${page.highlight}")
+            v.tell_first(.Field(kit.hit_id(row)))
         }
         let last = i + 1 == f.pages.len()
         let actions = ui.Box { w: .Fill, align: .Center, justify: if plan || inline { .End } else { .Start }, gap: 6.0 }
