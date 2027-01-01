@@ -6,8 +6,8 @@ priv const FACE: f32 = 38.0
 priv const FACE_GAP: f32 = 12.0
 priv const TEXT_SIZE: f32 = 20.0
 priv const TEXT_LINE: f32 = 23.0
-/// The first line is beside the middle of the picture.
-priv const TEXT_DROP: f32 = (FACE - TEXT_LINE) / 2.0
+/// The first line is beside the middle of the picture, on a whole point.
+priv const TEXT_DROP: f32 = 8.0
 /// The picture and the words have this much room without many of them.
 const MIN_WRITING: f32 = 96.0
 /// Between the parts under the words, and under the last one.
@@ -24,6 +24,10 @@ struct SheetPage {
     look: ui.AreaLook
     answered: Option<Answered> = .None
     suggested: Option<(Vec<client.feed.posts.Person>, u64)> = .None
+    /// The places of the files.
+    tiles: Vec<ui.Rect> = []
+    /// What is wrong with it, under everything else.
+    why: Option<str> = .None
     top: f32, text_h: f32, list_y: f32, why_y: f32, h: f32
 }
 /// The post that is answered, as few words as it takes to know it again.
@@ -32,7 +36,8 @@ struct Answered { lines: Vec<str>, h: f32 }
 priv const TEXT_X: f32 = PADDING + FACE + FACE_GAP
 
 fn Sheet.lay_out(
-    s: Sheet, people: Vec<client.feed.posts.Person>, w: f32, p: kit.Palette, mut v: ui.View<Msg>
+    s: Sheet, people: Vec<client.feed.posts.Person>, images: client.feed.images.Images, w: f32, p: kit.Palette
+    mut v: ui.View<Msg>
 ) -> SheetPage {
     let room = std.num.max(w - TEXT_X - PADDING, 1.0)
     let answered: Option<Answered> = if s.to is .Reply(post) { .Some(lay_out_answered(mut v, post, room, p)) } else {
@@ -45,10 +50,13 @@ fn Sheet.lay_out(
     let y = top + TEXT_DROP + text_h
     let list_y = y + GAP
     if suggested is .Some((all, _)) { y = list_y + list_height(all.len()) }
+    let tiles = tile_frames(s.draft.files, images, TEXT_X, y + GAP, room)
+    if !tiles.is_empty() { y = tiles[tiles.len() - 1].bottom() }
     let why_y = y + GAP
-    if s.refusal is .Some(_) { y = why_y + p.line_height(.Subheadline) }
+    let why = if s.refusal is .Some(_) { s.refusal.clone() } else { client.feed.attached.problem(s.draft.files) }
+    if why is .Some(_) { y = why_y + p.line_height(.Subheadline) }
     let h = std.num.max(y, top + MIN_WRITING) + GAP
-    SheetPage { room, look, answered, suggested, top, text_h, list_y, why_y, h }
+    SheetPage { room, look, answered, suggested, tiles, why, top, text_h, list_y, why_y, h }
 }
 priv fn lay_out_answered(
     mut v: ui.View<Msg>, post: client.feed.posts.Post, w: f32, p: kit.Palette
@@ -74,12 +82,10 @@ priv fn lay_out_answered(
 }
 
 /// In the open container, which is as large as the page.
-fn Sheet.draw_page(
-    s: Sheet, l: SheetPage, clock: client.local_time.WallClock, people: client.feed.posts.People, p: kit.Palette
-    mut v: ui.View<Msg>
-) {
+fn Sheet.draw_page(s: Sheet, l: SheetPage, around: Around, p: kit.Palette, mut v: ui.View<Msg>) {
+    let people: view client.feed.posts.People = around.people
     if s.to is .Reply(post) && l.answered is .Some(one) {
-        draw_answered(mut v, post, people, one, clock.age(post.at_ms), l, p)
+        draw_answered(mut v, post, people, one, around.clock.age(post.at_ms), l, p)
     }
     client.feed.post.draw_avatar(mut v, ui.Rect.new(PADDING, l.top, FACE, FACE), .You, p)
     let look: view ui.AreaLook = l.look
@@ -94,10 +100,13 @@ fn Sheet.draw_page(
     // A place begins at the corner of the page, and only the box in it is where the caret is.
     let caret_id = v.scope_id().child("caret").child("at")
     kit.decoration(mut v, "caret", caret, ui.Style { blocks_input: false }) { mut _v => }
+    let end_id = v.scope_id().child("end").child("at")
+    let end = ui.Rect.new(0.0, l.h - 1.0, 1.0, 1.0)
+    kit.decoration(mut v, "end", end, ui.Style { blocks_input: false }) { mut _v => }
     kit.place(mut v, "text", ui.Rect.new(TEXT_X, text_y, l.room, l.text_h)) { mut v =>
         if s.stage is .Opening {
             let text = v.scope_id().child("area").child("text")
-            v.tell(.Shown { back: v.focused_id(), text, caret: caret_id })
+            v.tell(.Shown { back: v.focused_id(), text, caret: caret_id, end: end_id })
         }
         v.scope("area", { (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut v =>
             s.draft.editor.draw("text", flow, look, l.text_h, l.text_h, mut v)
@@ -115,7 +124,8 @@ fn Sheet.draw_page(
         let at = ui.Rect.new(TEXT_X - ROW_OUTSET, l.list_y, l.room + ROW_OUTSET * 2.0, list_height(all.len()))
         draw_suggestions(mut v, all, people, row, at, p)
     }
-    if s.refusal is .Some(why) {
+    s.draw_tiles(l.tiles, around.images, p, mut v)
+    if l.why is .Some(why) {
         let small = p.font(.Subheadline)
         let at = ui.Rect.new(TEXT_X, l.why_y, l.room, p.line_height(.Subheadline))
         kit.place_text(mut v, "refusal", kit.truncate(mut v, why, small, l.room, .Tail), at, small, p.red)

@@ -139,6 +139,8 @@ priv fn download(
     let source = job.source
     if source.origin is .Local(path) {
         if (try std.sys.Fs.stat(path)) is .Err(_) { return .Failed("The local file is missing or unreadable.") }
+        // A machine gives the preview of its video. Here somebody has to make it.
+        if job.size is .Small && source.kind is .Video { return first_frame(path, folder) }
         return ready(path, source.kind, job.size, folder)
     }
     let (machines, file, query) = match source.origin {
@@ -249,6 +251,27 @@ priv fn ready(path: str, kind: client.media.Kind, size: client.media.Size, folde
         copy.height = client.saving.Image.height(handle)
     }
     .Ready(move copy)
+}
+
+/// As wide as a picture in a post on a sharp screen.
+priv const FRAME_SIDE: u64 = 1280
+/// A picture of a video on this computer. It is made once for each version of the file.
+priv fn first_frame(path: str, folder: Option<str>) -> client.media.State needs {
+    client.saving.Image, std.sys.Fs, std.sys.Process, std.sys.Random
+} {
+    let none = "There is no preview of this video."
+    let .Some(dir) = folder else { return .Failed("No room for a local copy.") }
+    let info = std.sys.Fs.stat(path) ?? return .Failed("The local file is missing or unreadable.")
+    let key = "${info.modified.ns}:${info.len}:$path"
+    let made = "$dir/${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(key)))}.frame.png"
+    if (try std.sys.Fs.stat(made)) is .Ok(_) { return ready(made, .Picture, .Small, folder) }
+    let handle = client.saving.Image.open_video(std.bytes.of_str(path), FRAME_SIDE)
+    if handle == 0 { return .Failed(none) }
+    defer client.saving.Image.close(handle)
+    if client.saving.Image.save(handle, std.bytes.of_str(made)) == 0 { return .Failed(none) }
+    .Ready(client.media.CopyOnDisk {
+        path: made, width: client.saving.Image.width(handle), height: client.saving.Image.height(handle)
+    })
 }
 
 /// A preview can fail separately from downloading the original.

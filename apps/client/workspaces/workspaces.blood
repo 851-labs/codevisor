@@ -58,6 +58,8 @@ pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | 
     pub desktop: DesktopSupport = .Unsupported
     pub sandbox: Option<SandboxOrigin> = .None
     pub simulators: SimulatorSupport = .Unavailable
+    /// It takes no file with more bytes than this, if it said so.
+    pub upload_limit: Option<u64> = .None
 }
 
 /// What a chat needs from the person, from nothing to an answer.

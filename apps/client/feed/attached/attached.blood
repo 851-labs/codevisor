@@ -1,0 +1,162 @@
+/// A picture or a video from this computer that goes into a post. It is sent to the machine that will take the post as
+/// soon as it is attached, so that mostly nobody waits for it after they posted.
+namespace client.feed.attached
+
+/// A post has no more than this.
+pub const MOST: u64 = 4
+
+/// Its path tells it from the others of a post.
+pub struct File {
+    pub path: str, pub name: str, pub kind: client.feed.posts.MediaKind, pub bytes: u64
+    pub size: client.feed.posts.MediaSize
+    pub upload: Upload = .Wanted
+}
+pub enum Upload {
+    /// For a machine that can take it.
+    Wanted
+    Sending { machine: client.workspaces.MachineId, request: core.RequestId, since: u64 }
+    /// The machine has it, and calls it `file`.
+    There { machine: client.workspaces.MachineId, file: str }
+    Failed { machine: client.workspaces.MachineId, why: api.Failure }
+}
+/// A machine was asked to take a file.
+pub struct Start { pub path: str, pub machine: client.workspaces.MachineId, pub request: core.RequestId }
+
+/// As a post has it until a machine tells of the post.
+pub fn File.media(f: File) -> client.feed.posts.Media {
+    client.feed.posts.Media {
+        file: .Here(f.path.clone()), name: f.name.clone(), kind: f.kind, bytes: f.bytes, size: f.size
+    }
+}
+/// Another machine than the one that has it, or that couldn't take it, has to be sent it again.
+priv fn File.has_to_go_to(f: File, to: client.workspaces.MachineId) -> bool {
+    match f.upload {
+        .Wanted => true
+        .Sending { machine, .. } | .There { machine, .. } | .Failed { machine, .. } => machine != to
+    }
+}
+/// Sends what `machine` has to get and doesn't get yet. `begin` takes in what this gives.
+pub fn send(
+    all: Vec<File>, machine: client.workspaces.MachineId
+) -> Vec<Start> needs { client.uploads.Uploads } {
+    [
+        Start {
+            path: f.path.clone(), machine: machine.clone()
+            request: client.uploads.Uploads.start(machine, f.path, f.name)
+        } for f in all if f.has_to_go_to(machine)
+    ]
+}
+pub fn begin(mut all: Vec<File>, starts: Vec<Start>, now: u64) {
+    for f in mut all {
+        for s in starts {
+            if s.path != f.path || !f.has_to_go_to(s.machine) { continue }
+            f.upload = .Sending { machine: s.machine.clone(), request: s.request, since: now }
+        }
+    }
+}
+pub fn expects(all: Vec<File>, e: client.uploads.Event) -> bool {
+    all.any { f => f.upload is .Sending { request, .. } && request == e.id }
+}
+/// The answer of a machine. Whether it was about one of these.
+pub fn take(mut all: Vec<File>, e: client.uploads.Event) -> bool {
+    let i = all.find_index({ f => f.upload is .Sending { request, .. } && request == e.id }) ?? return false
+    let .Sending { machine, .. } = all[i].upload.clone() else { return false }
+    all[i].upload = match e.result {
+        .Ok(made) => .There { machine, file: made.file_id.clone() }
+        .Err(why) => .Failed { machine, why: why.clone() }
+    }
+    true
+}
+/// What `machine` calls them, once it has all of them.
+pub fn on_machine(all: Vec<File>, machine: client.workspaces.MachineId) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    for f in all {
+        let .There { machine: at, file } = f.upload else { return .None }
+        if at != machine { return .None }
+        out.push(file.clone())
+    }
+    .Some(move out)
+}
+/// Why one of them isn't there, for the person.
+pub fn problem(all: Vec<File>) -> Option<str> {
+    for f in all {
+        if f.upload is .Failed { why, .. } { return .Some("“${f.name}” couldn’t be uploaded. ${why.message()}") }
+    }
+    .None
+}
+/// Those that failed go on their way again.
+pub fn retry(mut all: Vec<File>) { for f in mut all { if f.upload is .Failed { .. } { f.upload = .Wanted } } }
+/// The same for those that a machine couldn't take then, mostly because the connection was gone.
+pub fn retry_lost(mut all: Vec<File>) {
+    for f in mut all {
+        if f.upload is .Failed { why, .. } && why.is_for_later() { f.upload = .Wanted }
+    }
+}
+
+/// How one is kept with a draft. What a machine has doesn't have to go there again after the next start.
+@derive(std.Json) pub struct KeptFile {
+    priv path: str, priv name: str, priv kind: client.feed.posts.MediaKind, priv bytes: u64
+    priv width: u32 = 0, priv height: u32 = 0
+    priv there: Option<KeptThere> = .None
+}
+@derive(std.Json) priv struct KeptThere { machine: str, file: str }
+pub fn File.to_keep(f: File) -> KeptFile {
+    let out = KeptFile { path: f.path.clone(), name: f.name.clone(), kind: f.kind, bytes: f.bytes }
+    if f.size is .Pixels { w, h } { out.width = w; out.height = h }
+    if f.upload is .There { machine, file } {
+        out.there = .Some(KeptThere { machine: machine.text.clone(), file: file.clone() })
+    }
+    out
+}
+pub fn KeptFile.restore(k: KeptFile) -> File {
+    File {
+        path: k.path.clone(), name: k.name.clone(), kind: k.kind, bytes: k.bytes
+        size: if k.width > 0 && k.height > 0 { .Pixels { w: k.width, h: k.height } } else { .Unknown }
+        upload: if k.there is .Some(one) {
+            .There { machine: client.workspaces.MachineId { text: one.machine.clone() }, file: one.file.clone() }
+        } else { .Wanted }
+    }
+}
+
+priv fn id(name: str) -> client.workspaces.MachineId { client.workspaces.MachineId { text: name.clone() } }
+priv fn file(name: str) -> File {
+    File { path: "/pictures/$name", name: name.clone(), kind: .Picture, bytes: 9, size: .Pixels { w: 4, h: 3 } }
+}
+priv fn hear(mut all: Vec<File>) needs { client.uploads.Uploads } {
+    for e in client.uploads.Uploads.take_events() { assert expects(all, e) && take(mut all, e) }
+}
+test "files go to the machine of the post once, and again to another" {
+    provide { client.samples.Uploads } {
+        let all: Vec<File> = [file("a.png"), file("b.png")]
+        let starts = send(all, id("laptop"))
+        begin(mut all, starts, 5)
+        assert starts.len() == 2 && send(all, id("laptop")).is_empty() && on_machine(all, id("laptop")) is .None
+        hear(mut all)
+        assert on_machine(all, id("laptop")) is .Some(files) && files.len() == 2 && files[0] != files[1]
+        assert on_machine(all, id("studio")) is .None && send(all, id("laptop")).is_empty()
+        begin(mut all, send(all, id("studio")), 6)
+        hear(mut all)
+        assert on_machine(all, id("studio")) is .Some(_)
+        let kept = all[0].to_keep().restore()
+        assert kept.media() == all[0].media() && on_machine([kept], id("studio")) is .Some(_)
+    }
+}
+test "one that failed says why, and waits for the person unless the connection was gone" {
+    provide { client.samples.Uploads } {
+        let all: Vec<File> = [file("${client.samples.REFUSED}.png")]
+        begin(mut all, send(all, id("laptop")), 5)
+        hear(mut all)
+        assert problem(all) is .Some(why) && why.contains(client.samples.REFUSED)
+        retry_lost(mut all)
+        assert send(all, id("laptop")).is_empty()
+        retry(mut all)
+        assert problem(all) is .None
+        begin(mut all, send(all, id("laptop")), 6)
+        let .Sending { request, .. } = all[0].upload else { assert false; return }
+        let lost: api.Failure = .Interrupted { reason: "" }
+        assert take(mut all, client.uploads.Event { id: request, result: .Err(lost) })
+        assert all[0].upload is .Failed { .. }
+        retry_lost(mut all)
+        assert all[0].upload is .Wanted
+    }
+}

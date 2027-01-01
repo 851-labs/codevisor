@@ -14,3 +14,9 @@ test "only the last extension determines a fallback" {
     assert kind("a.png/folder", "") == .Other
     assert kind("README", "") == .Other
 }
+test "the name tells the server what a file is" {
+    assert mime_type("Two from the walk.PNG") == "image/png"
+    assert mime_type("walk.heic") == "image/heic"
+    assert mime_type("walk.mov") == "video/quicktime"
+    assert mime_type("notes") == "application/octet-stream" && mime_type("a.png/folder") == "application/octet-stream"
+}

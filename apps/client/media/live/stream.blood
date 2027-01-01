@@ -5,19 +5,6 @@ priv struct Stream {
     machine: api.Address, resource: str, id: core.RequestId
 }
 
-priv fn mime(ext: str) -> str {
-    match ext {
-        ".mp4" | ".m4v" => "video/mp4"
-        ".mov" => "video/quicktime"
-        ".webm" => "video/webm"
-        ".mp3" => "audio/mpeg"
-        ".m4a" => "audio/mp4"
-        ".wav" => "audio/wav"
-        ".ogg" => "audio/ogg"
-        _ => "application/octet-stream"
-    }
-}
-
 /// A player gets a temporary URL for one recording. Only the worker knows the machine and its headers.
 fn stream(
     state: std.sync.Mutex<worker.SharedState<Downloads, client.media.Event>>, job: Download
@@ -42,7 +29,8 @@ fn stream(
     }
     worker.Wake.notify()
     let movie = Stream {
-        host, path, mime: mime(ext), total, prefix, machine: machine.clone(), resource: resource.clone(), id
+        host, path, mime: client.media.mime_type(ext), total, prefix, machine: machine.clone()
+        resource: resource.clone(), id
     }
     while !worker.shared_lock(state).with({ mut l => l.state.unwanted.contains(id) }) {
         let until = std.sync.wait_clock_ns() + 200000000

@@ -1,0 +1,117 @@
+/// The pictures and videos under the words: one alone in its own shape, and several in two columns.
+namespace client.feed.compose
+
+priv const MAX_ALONE: f32 = 300.0
+priv const MIN_ALONE: f32 = 64.0
+/// Of a video whose shape nobody knows yet.
+priv const UNKNOWN_SHAPE: f32 = 16.0 / 10.0
+priv const TILE_HEIGHT: f32 = 200.0
+priv const TILE_GAP: f32 = 8.0
+priv const TILE_RADIUS: f32 = 12.0
+/// The round buttons on a picture, and how far they are from its edge.
+priv const ROUND: f32 = 28.0
+priv const ROUND_MARGIN: f32 = 8.0
+
+fn tile_frames(
+    files: Vec<client.feed.attached.File>, images: client.feed.images.Images, x: f32, y: f32, w: f32
+) -> Vec<ui.Rect> {
+    if files.len() == 1 {
+        let (own_w, own_h): (f32, f32) = match images.size(files[0].media()) {
+            .Unknown => (UNKNOWN_SHAPE, 1.0)
+            .Pixels { w, h } => (std.num.max(w, 1).to_f32(), std.num.max(h, 1).to_f32())
+        }
+        let scale = std.num.min(w / own_w, MAX_ALONE / own_h)
+        let tile_w = std.num.clamp(own_w * scale, MIN_ALONE, std.num.max(w, MIN_ALONE)).round()
+        return [ui.Rect.new(x, y, tile_w, std.num.max(own_h * scale, MIN_ALONE).round())]
+    }
+    let tile_w = ((w - TILE_GAP) / 2.0).round()
+    [
+        ui.Rect.new(
+            x + (i % 2).to_f32() * (tile_w + TILE_GAP), y + (i / 2).to_f32() * (TILE_HEIGHT + TILE_GAP), tile_w
+            TILE_HEIGHT
+        ) for i in 0..files.len()
+    ]
+}
+
+fn Sheet.draw_tiles(
+    s: Sheet, frames: Vec<ui.Rect>, images: client.feed.images.Images, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    for i in 0..frames.len() {
+        let (f, at): (view client.feed.attached.File, ui.Rect) = (s.draft.files[i], frames[i])
+        let round = ui.Style {
+            radius: TILE_RADIUS, clip_children: true, fade_enter: !p.reduce_motion, fade_exit: !p.reduce_motion
+        }
+        kit.place_styled(mut v, "file ${f.path}", at, round) { mut v =>
+            client.feed.post.draw_picture(mut v, f.media(), images, at.w, at.h, p)
+            let edge = ui.Style { radius: TILE_RADIUS, border: .Some(p.separator), border_w: 1.0 }
+            v.rect("edge", ui.Box { w: .Fill, h: .Fill, style: v.style(edge) })
+            v.describe_role(.Image)
+            v.describe_name("${f.name}${state_of(f)}")
+            v.describe_place(i + 1, frames.len())
+            let low = at.h - ROUND - ROUND_MARGIN
+            match f.upload {
+                .Wanted | .There { .. } => {}
+                .Sending { since, .. } => if v.now_ns.saturating_sub(since) >= LATE_MS * 1_000_000 {
+                    draw_sending(mut v, ui.Rect.new(ROUND_MARGIN, low, ROUND, ROUND), p)
+                }
+                .Failed { why, .. } => {
+                    let corner = ui.Rect.new(ROUND_MARGIN, low, ROUND, ROUND)
+                    let tip = "Try Again. ${why.message()}"
+                    let again = Round { key: "again", icon: .Again, name: "Try Again", tip, msg: .Retry(f.path.clone()) }
+                    s.draw_round(again, corner, p, mut v)
+                }
+            }
+            let corner = ui.Rect.new(at.w - ROUND - ROUND_MARGIN, ROUND_MARGIN, ROUND, ROUND)
+            let tip = "Remove"
+            let remove = Round {
+                key: "remove", icon: .Dismiss, name: "Remove ${f.name}", tip, msg: .Remove(f.path.clone())
+            }
+            s.draw_round(remove, corner, p, mut v)
+        }
+    }
+}
+priv fn state_of(f: client.feed.attached.File) -> view str from {} {
+    match f.upload { .Wanted | .There { .. } => "", .Sending { .. } => ", uploading", .Failed { .. } => ", not uploaded" }
+}
+/// A button that is dark on every picture.
+priv struct Round { key: str, icon: client.icons.Icon, name: str, tip: str, msg: FileMsg }
+priv fn Sheet.draw_round(s: Sheet, b: Round, at: ui.Rect, p: kit.Palette, mut v: ui.View<Msg>) {
+    kit.place(mut v, b.key, at) { mut v =>
+        let me = v.scope_id().child("button")
+        kit.fill_rect(mut v, ui.Rect.new(0.0, 0.0, ROUND, ROUND), dark(v.is_hovered(me)), ROUND / 2.0)
+        kit.draw_symbol(mut v, "symbol", b.icon.symbol(), ROUND / 2.0, 12.0, ui.SYMBOL_SEMIBOLD, kit.white(1.0))
+        kit.invisible_button(mut v, b.name, ROUND, ROUND, p, .Files(b.msg.clone()))
+        // A press leaves the keyboard with the words.
+        v.keep_focus()
+        kit.tooltip_for(mut v, me, s.tips, b.tip) { move m => .Tip(move m) }
+    }
+}
+priv fn dark(is_hovered: bool) -> ui.Color { ui.Color.from_rgb(0x000000, if is_hovered { 0.8 } else { 0.65 }) }
+priv fn draw_sending(mut v: ui.View<Msg>, at: ui.Rect, p: kit.Palette) {
+    let round = ui.Style { radius: ROUND / 2.0, bg: .Some(dark(false)), fade_enter: !p.reduce_motion }
+    kit.decoration(mut v, "sending", at, round) { mut v =>
+        let side: f32 = 16.0
+        let middle = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }
+        // The rays have the color of the words, which are white on every picture.
+        let light = kit.Palette { foreground: kit.white(1.0), ..p }
+        v.col("middle", middle) { mut v => kit.spinner(mut v, "rays", "Uploading", side, light) }
+    }
+}
+
+priv fn file(w: u32, h: u32) -> client.feed.attached.File {
+    client.feed.attached.File {
+        path: "/$w.png", name: "a.png", kind: .Picture, bytes: 1
+        size: if w == 0 { .Unknown } else { .Pixels { w, h } }
+    }
+}
+priv fn placed(files: Vec<client.feed.attached.File>) -> Vec<ui.Rect> {
+    tile_frames(files, client.feed.images.Images.new(), 10.0, 20.0, 518.0)
+}
+test "one picture keeps its shape, and more stand in two columns" {
+    assert placed([]).is_empty()
+    assert placed([file(1200, 800)]) == [ui.Rect.new(10.0, 20.0, 450.0, 300.0)]
+    assert placed([file(2000, 500)]) == [ui.Rect.new(10.0, 20.0, 518.0, 130.0)]
+    assert placed([file(10, 2000)]) == [ui.Rect.new(10.0, 20.0, 64.0, 300.0)]
+    let four = placed([file(1, 9), file(2, 9), file(3, 9), file(0, 0)])
+    assert four[1] == ui.Rect.new(273.0, 20.0, 255.0, 200.0) && four[3] == ui.Rect.new(273.0, 228.0, 255.0, 200.0)
+}

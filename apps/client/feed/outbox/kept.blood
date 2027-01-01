@@ -11,6 +11,7 @@ priv const PLACE: str = "feed-unsent/"
     machine: str
     at_ms: i64
     mentions: Vec<api.FeedPerson>
+    files: Vec<client.feed.attached.KeptFile> = []
     /// Why it wasn't sent. Without it, the post was still on its way.
     failed: Option<str> = .None
 }
@@ -19,22 +20,27 @@ priv fn Outgoing.to_keep(one: Outgoing) -> client.drafts.Draft {
     let p: view client.feed.posts.Post = one.post
     let more = Kept {
         root: p.root.clone(), answers: p.answers.clone(), machine: p.machine.text.clone(), at_ms: p.at_ms
-        mentions: [who.for_server() for who in one.mentions]
+        mentions: [who.for_server() for who in one.mentions], files: [f.to_keep() for f in one.files]
         failed: if one.delivery is .Failed(why) { .Some(why.clone()) } else { .None }
     }
-    client.drafts.Draft { place: place_of(p.id), text: p.text.clone(), extra: std.json.encode(more) }
+    client.drafts.Draft {
+        place: place_of(p.id), text: p.text.clone(), files: [f.path.clone() for f in one.files]
+        extra: std.json.encode(more)
+    }
 }
 priv fn read_kept(d: client.drafts.Draft) -> Option<Outgoing> {
     if !d.place.text.starts_with(PLACE) { return .None }
     let more = std.json.decode<Kept>(d.extra) ?? return .None
     let mentions = [client.feed.posts.Person.from_server(who) for who in more.mentions]
+    let files = [f.restore() for f in more.files]
     let post = client.feed.posts.Post {
         id: d.place.text[PLACE.len()..].clone(), root: more.root.clone(), answers: more.answers.clone()
         machine: client.workspaces.MachineId { text: more.machine.clone() }, author: client.feed.posts.Person.you()
-        text: d.text.clone(), links: client.feed.posts.find_links(d.text, mentions), at_ms: more.at_ms
+        text: d.text.clone(), links: client.feed.posts.find_links(d.text, mentions), media: [f.media() for f in files]
+        at_ms: more.at_ms
     }
     let delivery: Delivery = if more.failed is .Some(why) { .Failed(why.clone()) } else { .Waiting }
-    .Some(Outgoing { post, mentions, delivery })
+    .Some(Outgoing { post, mentions, files, delivery })
 }
 /// Those of `drafts` that are posts on their way.
 pub fn Outbox.restore(mut b: Outbox, drafts: Vec<client.drafts.Draft>) {

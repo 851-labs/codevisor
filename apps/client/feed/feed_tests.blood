@@ -1,7 +1,8 @@
 /// The feed as somebody reads it, with the machines of the samples.
 namespace client.feed
 
-bundle News = { posts.FeedService, client.local_time.LocalTime, client.links.Browser }
+bundle News = { posts.FeedService, client.local_time.LocalTime, client.links.Browser, client.uploads.Uploads }
+bundle Samples = { client.samples.Feed, client.samples.SampleTime, client.samples.Browser, client.samples.Uploads }
 struct Reader { state: State, outs: Vec<Out> = [] }
 impl ui.App<Msg> for Reader {
     fn draw(page: Reader, mut v: ui.View<Msg>) {
@@ -25,10 +26,18 @@ fn machine(id: str, reach: client.workspaces.Reach) -> client.workspaces.Machine
 /// Answers everything that the page asks, until it asks nothing more.
 fn hear(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News } {
     for _ in 0..20 {
-        let all = d.page.state.ask()
+        let all = news(d)
         if all.is_empty() { return }
         for m in move all { d.send_msg(m) }
     }
+}
+priv fn news(d: kit.testing.TestWindow<Reader, Msg>) -> Vec<Msg> needs { News } {
+    let out: Vec<Msg> = []
+    for e in move client.uploads.Uploads.take_events() {
+        if d.page.state.expects_file(e) { out.push(.Uploaded(move e)) }
+    }
+    out.append_move(d.page.state.ask())
+    out
 }
 fn open_feed(drafts: Vec<client.drafts.Draft> = []) -> kit.testing.TestWindow<Reader, Msg> needs { News } {
     let d = kit.testing.TestWindow.open(900.0, 800.0, Reader { state: State.new() })
@@ -58,7 +67,7 @@ fn post(mut d: kit.testing.TestWindow<Reader, Msg>, id: str, text: str, minutes:
 fn plain(mut d: kit.testing.TestWindow<Reader, Msg>, key: ui.KeyIn) { d.key(key, ui.Mods {}); d.advance_ms(400) }
 
 test "what somebody reads stays where it is when posts come, and a button brings them" {
-    provide { client.samples.Feed, client.samples.SampleTime, client.samples.Browser } {
+    provide { Samples } {
         let d = open_feed()
         post(mut d, "first", "At the top it shows at once", 1)
         d.advance_ms(600)
@@ -76,7 +85,7 @@ test "what somebody reads stays where it is when posts come, and a button brings
     }
 }
 test "every post can be reached, opened, liked and left with keys" {
-    provide { client.samples.Feed, client.samples.SampleTime, client.samples.Browser } {
+    provide { Samples } {
         let d = open_feed()
         plain(mut d, .Down)
         plain(mut d, .Down)
@@ -98,7 +107,7 @@ test "every post can be reached, opened, liked and left with keys" {
     }
 }
 test "a click on words waits for a second one, and that selects a word instead" {
-    provide { client.samples.Feed, client.samples.SampleTime, client.samples.Browser } {
+    provide { Samples } {
         let d = open_feed()
         let words = d.rect_of("Add skin tones to the picker, 3m")
         d.click_at(words.x + 200.0, words.y + 42.0)
@@ -113,7 +122,7 @@ test "a click on words waits for a second one, and that selects a word instead" 
     }
 }
 test "a page without posts says why" {
-    provide { client.samples.Feed, client.samples.SampleTime, client.samples.Browser } {
+    provide { Samples } {
         let d = kit.testing.TestWindow.open(900.0, 800.0, Reader { state: State.new() })
         d.page.state.open(0)
         d.page.state.set_machines([machine("laptop", .Connecting)], 0)
@@ -131,7 +140,7 @@ test "a page without posts says why" {
     }
 }
 test "a page that nobody touches draws nothing, and costs the same with more posts" {
-    provide { client.samples.Feed, client.samples.SampleTime, client.samples.Browser } {
+    provide { Samples } {
         let d = open_feed()
         d.advance_ms(2000)
         assert !d.scene.wants_frame_now()
@@ -145,7 +154,7 @@ test "a page that nobody touches draws nothing, and costs the same with more pos
     }
 }
 test "a link goes to the browser, and when that doesn’t work the feed says so" {
-    provide { client.samples.Feed, client.samples.SampleTime, client.samples.Browser } {
+    provide { Samples } {
         let d = open_feed()
         for (address, is_broken) in [("https://example.org", false), ("https://example.invalid", true)] {
             post(mut d, address, "See $address", 1)
@@ -164,7 +173,7 @@ test "a link goes to the browser, and when that doesn’t work the feed says so"
 }
 
 test "the feed opens the selected attachment and ignores a vanished index" {
-    provide { client.samples.Feed, client.samples.SampleTime, client.samples.Browser } {
+    provide { Samples } {
         let d = open_feed()
         for _ in 0..30 {
             plain(mut d, .Down)
@@ -186,9 +195,9 @@ test "the feed opens the selected attachment and ignores a vanished index" {
 }
 
 /// Answers what the page asks, files last, as the window does.
-priv fn hear_pictures(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News, client.media.Library } {
+fn hear_pictures(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News, client.media.Library } {
     for _ in 0..20 {
-        let all = d.page.state.ask()
+        let all = news(d)
         for e in move client.media.Library.take_events() {
             if d.page.state.expects_image(e.id) { all.push(.Picture(move e)) }
         }
@@ -200,7 +209,7 @@ priv fn hear_pictures(mut d: kit.testing.TestWindow<Reader, Msg>) needs { News, 
 }
 
 test "pictures come as their posts do, keep their place, and open large with the others of the post" {
-    provide { client.samples.Feed, client.samples.SampleTime, client.samples.Browser, client.samples.Media } {
+    provide { Samples, client.samples.Media } {
         let d = open_feed()
         let place = d.rect_of("tones.png, loading")
         hear_pictures(mut d)

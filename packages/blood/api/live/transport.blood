@@ -75,6 +75,7 @@ priv fn failure_of(why: http_client.HttpFailure) -> api.Failure {
     match why {
         .TimedOut => .Interrupted { reason: "It took too long to answer" }
         .Malformed => .Unreadable { reason: "What came back isn’t from a Codevisor server" }
+        .Unread => .Unreadable { reason: "Can’t read this file" }
         .Ended | .Unreachable | .Refused { .. } => .Interrupted { reason: "The connection ended before the answer came" }
     }
 }
@@ -114,5 +115,18 @@ pub fn transfer(
             .Err(.Refused { status, message })
         }
         .Err(why) => .Err(failure_of(why))
+    }
+}
+/// Sends `count` bytes of a file as they are read, and gives what the server says about them.
+pub fn upload(
+    to: api.Address, request: api.Request, content_type: str, count: u64
+    read: (u64, u64, mut std.bytes.Bytes) -> ()
+) -> api.Reply needs { std.sys.Net, std.sys.Poll } {
+    let c = http_client.Connection.open(to.url, CONNECT_TIMEOUT_MS)
+        ?? return .Failed(.Unreachable { reason: NO_ANSWER.clone() })
+    defer c.close()
+    let q = http_client.Question { method: request.method.text(), path: request.path.clone(), headers: headers(to) }
+    match try c.upload(q, content_type, count, ANSWER_TIMEOUT_MS, read) {
+        .Ok(answer) => reply_of(answer), .Err(why) => .Failed(failure_of(why))
     }
 }

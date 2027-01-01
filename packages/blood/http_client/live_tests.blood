@@ -158,3 +158,44 @@ priv fn ask_silent(listener: std.os.Fd) -> str needs { std.sys.Net, std.sys.Poll
         assert asked[0].ends_with("Content-Type: application/octet-stream\r\nContent-Length: 0\r\n\r\n")
     }
 }
+
+/// Answers 200 after the last byte of an upload, or ends the connection when none comes any more.
+priv fn take_upload(listener: std.os.Fd, last: str) -> str needs { std.sys.Net, std.sys.Poll } {
+    let fd = std.sys.Net.accept(listener) ?? return ""
+    let c = Connection.new(move fd, "") ?? return ""
+    defer c.close()
+    c.limit(5000)
+    let mark = std.bytes.of_str(last)
+    while std.bytes.find(c.received.view_of(), 0, c.received.len(), mark) == c.received.len() {
+        c.receive() ?? break
+    }
+    // The other side says what it heard.
+    let _ = try c.send(std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"))
+    std.bytes.to_str(c.received.view_of()) ?? ""
+}
+@tag("live") test "an upload goes out in the pieces that are read, and one that can't be read fails" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener) ?? 0
+        for (readable, said) in [(6u64, "200"), (3, "HttpFailure.Unread")] {
+            let (answer, heard) = scope {
+                let serving = fork { take_upload(listener, "waves.") }
+                let answer = upload_words(port, readable)
+                (answer, std.tasks.Task.join_ok(move serving))
+            }
+            assert answer == said
+            assert heard.contains("Content-Type: image/png\r\nContent-Length: 6\r\n\r\nwav")
+            assert heard.ends_with("waves.") == (readable == 6)
+        }
+    }
+}
+/// "waves." in pieces of three bytes, of which only so many can be read.
+priv fn upload_words(port: u16, readable: u64) -> str needs { std.sys.Net, std.sys.Poll } {
+    let c = Connection.open("http://127.0.0.1:$port", 5000) ?? return "no connection"
+    defer c.close()
+    let q = Question { method: "POST", path: "/files" }
+    match try c.upload(q, "image/png", 6, 5000, { at, _, mut into =>
+        if at < readable { into.push_bytes(std.bytes.of_str("waves."[at..at + 3])) }
+    }) { .Ok(a) => "${a.status}", .Err(why) => "$why" }
+}

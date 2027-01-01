@@ -1,0 +1,162 @@
+/// Pictures and videos in a post, from how they get into it until a machine has them.
+namespace client.feed
+
+priv const WIDE: ui.Parcel = ui.Parcel {
+    kind: .Image, source: "file:/walk/tones.png", name: "tones.png", bytes: 900, width: 1440, height: 900
+}
+priv fn picture(name: str) -> ui.Parcel { ui.Parcel { source: "file:/walk/$name", name: name.clone(), ..WIDE } }
+priv fn drop(mut d: kit.testing.TestWindow<Reader, Msg>, move items: Vec<ui.Parcel>) {
+    d.scene.carry(move items)
+    for phase in [ui.engine.DROP_OVER, ui.engine.DROP_LAND] {
+        let event = ui.engine.HostEvent { kind: ui.engine.EV_DROP, mods: phase, a: 450 * 16, b: 500 * 16, t_ns: 0 }
+        d.send_host_event(event)
+    }
+    d.advance_ms(400)
+}
+priv fn paste(mut d: kit.testing.TestWindow<Reader, Msg>, item: ui.Parcel) {
+    d.send_msg(.Compose(.Edit(ui.AreaMsg { act: .Items { items: [item.clone()] } })))
+}
+priv fn names(d: kit.testing.TestWindow<Reader, Msg>) -> Vec<str> {
+    [f.name.clone() for f in d.page.state.compose.files()]
+}
+/// Keeps what is pasted, and takes files without ever saying so.
+priv layer Busy: client.uploads.Uploads {
+    let count: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    fn paste_path() -> Option<str> { .Some("/pasted/${count.with { mut n => n += 1; n }}.png") }
+    fn start(_machine: client.workspaces.MachineId, _path: str, _name: str) -> core.RequestId {
+        core.RequestId.new(count.with { mut n => n += 1; n })
+    }
+    fn take_events() -> Vec<client.uploads.Event> { [] }
+}
+
+test "a picture that is dropped on the posts goes ahead to the machine, and shows at once when it is posted" {
+    provide { Samples, client.samples.Media } {
+        let d = open_feed()
+        drop(mut d, [WIDE])
+        assert d.page.state.compose.is_open() && names(d) == ["tones.png"]
+        hear_pictures(mut d)
+        d.advance_ms(600)
+        let tile = d.rect_of("tones.png")
+        assert (tile.w, tile.h) == (480.0, 300.0) && d.focused_name().starts_with("Post\n")
+        d.key(.Enter, ui.Mods {})
+        d.advance_ms(600)
+        let .Some(mine) = d.page.state.post_in_row(0) else { assert false; return }
+        assert mine.author.is_you() && mine.media[0].file == .Here("/walk/tones.png")
+        let before = d.rect_of("tones.png")
+        // The machine tells of the post, and calls the picture something else. Nothing of that is to be seen.
+        for _ in 0..3 {
+            for m in d.page.state.ask() { d.send_msg(m) }
+            assert d.rect_of("tones.png") == before
+        }
+        let .Some(there) = d.page.state.post_in_row(0) else { assert false; return }
+        let file = there.media[0].file.clone()
+        let key = file.key().to_owned()
+        assert file is .Machines(_) && d.page.state.outbox.all().is_empty()
+        assert d.page.state.images.small(key) is .Some(shown) && shown.width == 720
+        hear_pictures(mut d)
+        assert d.page.state.images.sharp(key) is .Some(_)
+    }
+}
+test "what can't be in a post is refused in words, and four are enough" {
+    provide { Samples } {
+        let d = open_feed()
+        let laptop = machine("laptop", .Online(.Relay))
+        laptop.upload_limit = .Some(5 * 1024 * 1024)
+        d.page.state.set_machines([laptop], d.scene.now_ns)
+        begin(mut d)
+        drop(mut d, [
+            ui.Parcel { kind: .Folder, source: "file:/walk.mov", name: "walk.mov" }, picture("a.png")
+        ])
+        assert names(d) == ["a.png"] && d.shows("Only images and videos can be added to a post.")
+        drop(mut d, [ui.Parcel { bytes: 6 * 1024 * 1024, ..picture("long.png") }])
+        assert d.shows("“long.png” is too large to upload. Choose a file smaller than 5 MB.")
+        d.type_text("x")
+        assert !d.shows("“long.png” is too large to upload. Choose a file smaller than 5 MB.")
+        // The one that is there already doesn't count.
+        drop(mut d, [picture("a.png"), picture("b.png"), picture("c.png"), picture("d.png"), picture("e.png")])
+        assert names(d) == ["a.png", "b.png", "c.png", "d.png"]
+        assert d.shows("A post can have up to 4 images and videos.")
+        d.click("Remove d.png")
+        d.advance_ms(400)
+        assert names(d) == ["a.png", "b.png", "c.png"]
+        assert !d.shows("A post can have up to 4 images and videos.")
+        // The words are out of sight over the pictures, and still have the keyboard.
+        d.type_text("y")
+        assert written(d) == "xy"
+        drop(mut d, [ui.Parcel { kind: .Other, source: "file:/walk/clip.mov", name: "clip.mov", bytes: 10 }])
+        assert d.page.state.compose.files()[3].kind is .Video
+        d.press_with_keyboard("Remove clip.mov")
+        d.advance_ms(400)
+        assert names(d).len() == 3 && d.focused_name().starts_with("Post\n")
+        d.type_text("z")
+        assert written(d) == "xyz"
+    }
+}
+test "a file that a machine refuses says why, and posting tries it again" {
+    provide { Samples } {
+        let d = open_feed()
+        begin(mut d)
+        let name = "${client.samples.REFUSED}.png"
+        drop(mut d, [picture(name)])
+        rest(mut d)
+        assert d.shows("$name, not uploaded") && d.shows("Try Again")
+        let why = d.page.state.compose.files()[0].upload
+        assert why is .Failed { .. }
+        d.click("Try Again")
+        assert d.page.state.compose.files()[0].upload is .Wanted
+        rest(mut d)
+        d.key(.Enter, ui.Mods {})
+        rest(mut d)
+        // Now it stands at the post itself, which is there with its picture.
+        assert !d.page.state.compose.is_open() && d.shows("You, now") && d.shows("Try Again")
+        d.click("Edit")
+        d.advance_ms(600)
+        assert names(d) == [name] && d.page.state.outbox.all().is_empty()
+    }
+}
+test "a post doesn't wait for its pictures to be seen, and says after a while that it is on its way" {
+    provide { Busy, client.samples.Feed, client.samples.SampleTime, client.samples.Browser } {
+        let d = open_feed()
+        begin(mut d)
+        d.type_text("Look")
+        drop(mut d, [picture("a.png"), picture("b.png")])
+        hear(mut d)
+        d.advance_ms(600)
+        assert d.shows("a.png, uploading")
+        d.key(.Enter, ui.Mods {})
+        d.advance_ms(300)
+        assert d.shows("You, now") && !d.says("Sending")
+        rest(mut d)
+        assert d.says("Sending") && d.page.state.outbox.all()[0].delivery is .Waiting
+    }
+}
+test "pictures are still there after the next start, in a draft and in a post that no machine has" {
+    let store: std.sync.Mutex<Vec<client.drafts.Draft>> = std.sync.Mutex.new([])
+    provide { Busy, client.samples.Feed, client.samples.SampleTime, client.samples.Browser, Kept(store) } {
+        let d = open_feed()
+        begin(mut d)
+        drop(mut d, [picture("a.png")])
+        d.key(.Enter, ui.Mods {})
+        d.advance_ms(600)
+        begin(mut d)
+        paste(mut d, ui.Parcel { source: "held:7", name: "", ..WIDE })
+        // It has no file yet, so nobody can post it.
+        d.key(.Enter, ui.Mods {})
+        assert d.page.state.compose.is_open() && names(d).is_empty()
+        hear(mut d)
+        assert names(d) == ["Image.png"]
+        plain(mut d, .Escape)
+        d.page.state.keep_drafts()
+    }
+    provide { Samples } {
+        let kept = std.sync.Mutex.into_inner(move store)
+        assert kept.any { one => one.files.len() == 1 && one.files[0].starts_with("/pasted/") }
+        let d = open_feed(kept)
+        rest(mut d)
+        // That post is with a machine now.
+        assert d.page.state.outbox.all().is_empty() && d.shows("You, now")
+        begin(mut d)
+        let files = d.page.state.compose.files()
+        assert files.len() == 1 && files[0].path.starts_with("/pasted/") && files[0].size == .Pixels { w: 1440, h: 900 }
+    }
+}

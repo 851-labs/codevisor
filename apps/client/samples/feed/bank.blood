@@ -93,6 +93,12 @@ priv fn FeedBank.answer(mut b: FeedBank, question: FeedQuestion) -> client.feed.
         }
     }
 }
+priv fn written_file(id: str) -> client.feed.posts.Media {
+    let parts = id.split("/")
+    let name = parts[parts.len() - 1].clone()
+    let kind: client.feed.posts.MediaKind = if client.media.kind(name, "") is .Video { .Video } else { .Picture }
+    client.feed.posts.Media { file: .Machines(id.clone()), name, kind, bytes: 12, size: .Unknown }
+}
 /// The person wrote it just now.
 priv fn FeedBank.publish(
     mut b: FeedBank, machine: client.workspaces.MachineId, new: client.feed.posts.NewPost
@@ -101,6 +107,7 @@ priv fn FeedBank.publish(
         id: new.id.clone(), root: new.id.clone(), answers: new.answers.clone(), machine: machine.clone()
         author: client.feed.posts.Person.you(), text: new.text.clone()
         links: client.feed.posts.find_links(new.text, new.mentions), at_ms: SAMPLE_NOW_MS + b.serial.to_i64()
+        media: [written_file(id) for id in new.files]
     }
     if new.answers is .Some(answered) {
         if b.threads.find_index({ t => t.posts.any { p => p.id == answered } }) is .Some(i) {

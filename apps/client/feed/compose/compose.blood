@@ -6,11 +6,11 @@ namespace client.feed.compose
 
 pub enum Msg {
     /// The sheet is on screen, with the keyboard for `text`. `back` had it before.
-    Shown { back: ui.Id, text: ui.Id, caret: ui.Id }
+    Shown { back: ui.Id, text: ui.Id, caret: ui.Id, end: ui.Id }
     Close, Post
     /// A press beside the words.
     Press
-    Edit(ui.AreaMsg), Suggestions(SuggestionMsg)
+    Edit(ui.AreaMsg), Suggestions(SuggestionMsg), Files(FileMsg)
     /// Writes an `@`, for somebody who wants to mention an agent and doesn't know how.
     StartMention
     Tip(kit.TooltipMsg)
@@ -21,7 +21,10 @@ pub enum SuggestionMsg { Move { back: bool }, Accept, Hide, Pick(u64), Point(u64
 /// Whom something is written to. Each has a draft of its own.
 pub enum Target { Everybody, Reply(client.feed.posts.Post) }
 /// What somebody wants to post. Call `finish` once it is on its way, or `refuse`.
-pub struct Written { pub to: Target, pub text: str, pub mentions: Vec<client.feed.posts.Person> }
+pub struct Written {
+    pub to: Target, pub text: str, pub mentions: Vec<client.feed.posts.Person>
+    pub files: Vec<client.feed.attached.File>
+}
 
 @derive(Copy, Eq) enum Suggesting {
     Off
@@ -29,11 +32,12 @@ pub struct Written { pub to: Target, pub text: str, pub mentions: Vec<client.fee
     On { row: u64 }
 }
 /// Whether the keyboard is in the sheet already.
-@derive(Copy, Eq) enum Stage { Opening, Shown { back: ui.Id, text: ui.Id, caret: ui.Id } }
+@derive(Copy, Eq) enum Stage { Opening, Shown { back: ui.Id, text: ui.Id, caret: ui.Id, end: ui.Id } }
 struct Draft {
     editor: ui.TextArea = ui.TextArea {}
     /// Those who were picked from the suggestions. Another one can have the same handle.
     picked: Vec<client.feed.posts.Person> = []
+    files: Vec<client.feed.attached.File> = []
 }
 struct Sheet {
     to: Target
@@ -43,7 +47,7 @@ struct Sheet {
     suggesting: Suggesting = .Off
     /// The keys of those who are in the thread already.
     near: Vec<str> = []
-    /// Why it couldn't be posted, until the text changes.
+    /// Why it couldn't be posted or a file can't be in it, until something changes.
     refusal: Option<str> = .None
 }
 pub struct State {
@@ -52,6 +56,8 @@ pub struct State {
     priv drafts: std.BTreeMap<str, Draft> = std.BTreeMap.new()
     /// The places whose drafts the store doesn't have yet as they are now.
     priv changed: Vec<str> = []
+    /// Pasted pictures that have no file yet.
+    priv pasted: Vec<Pasted> = []
     priv directory: Directory = Directory {}
 }
 /// The drafts of the feed are kept under this name, and that of a reply under this and the post that it answers.
@@ -95,8 +101,10 @@ pub fn State.refuse(mut s: State, why: str) {
 pub fn State.take_back(mut s: State, move w: Written, move near: Vec<str> = []) -> bool {
     let place = w.to.place()
     if s.is_open() || s.drafts.get_view(place) is .Some(d) && !d.is_empty() { return false }
-    let Written { to, text, mentions } = move w
-    let _ = s.drafts.insert(place.clone(), Draft { editor: ui.TextArea.of(text), picked: move mentions })
+    let Written { to, text, mentions, files } = move w
+    let _ = s.drafts.insert(place.clone(), Draft {
+        editor: ui.TextArea.of(text), picked: move mentions, files: move files
+    })
     s.mark_changed(place)
     s.open(move to, move near)
     true
@@ -114,12 +122,27 @@ pub fn State.caret_id(s: State) -> Option<ui.Id> {
     if s.sheet is .Some(sheet) && sheet.stage is .Shown { caret, .. } { .Some(caret) } else { .None }
 }
 
-/// Asks the machines who there is, when somebody begins to write.
+/// The post that is answered in the sheet that is open.
+pub fn State.answers(s: State) -> Option<str> {
+    if s.sheet is .Some(sheet) && sheet.to is .Reply(post) { .Some(post.id.clone()) } else { .None }
+}
+/// Asks the machines who there is when somebody begins to write, and sends the files ahead to `machine`, which takes
+/// the post.
 pub fn State.ask(
-    s: State, online: Vec<client.workspaces.MachineId>
-) -> Option<Msg> needs { client.feed.posts.FeedService } {
-    if !s.directory.is_wanted() { return .None }
-    .Some(.Asked([(client.feed.posts.FeedService.load_people(m), m.clone()) for m in online]))
+    s: State, online: Vec<client.workspaces.MachineId>, machine: Option<client.workspaces.MachineId>
+) -> Vec<Msg> needs { client.feed.posts.FeedService, client.uploads.Uploads } {
+    let out: Vec<Msg> = []
+    if s.directory.is_wanted() {
+        out.push(.Asked([(client.feed.posts.FeedService.load_people(m), m.clone()) for m in online]))
+    }
+    for one in s.pasted {
+        out.push(.Files(.Saved { held: one.parcel.source.clone(), path: client.uploads.Uploads.paste_path() }))
+    }
+    if s.sheet is .Some(sheet) && machine is .Some(at) {
+        let starts = client.feed.attached.send(sheet.draft.files, at)
+        if !starts.is_empty() { out.push(.Files(.Sent(move starts))) }
+    }
+    out
 }
 priv fn State.kept_at(s: State, place: str) -> client.drafts.Draft {
     if s.sheet is .Some(sheet) && sheet.to.place() == place { return sheet.draft.to_keep(place) }
@@ -131,14 +154,22 @@ pub fn State.take_people(
     mut s: State, id: core.RequestId, answer: Result<Vec<client.feed.posts.Person>, api.Failure>
 ) { s.directory.take_answer(id, answer) }
 
-fn Draft.is_empty(d: Draft) -> bool { d.editor.shown().trim().is_empty() }
+fn Draft.is_empty(d: Draft) -> bool { d.editor.shown().trim().is_empty() && d.files.is_empty() }
+/// What a draft doesn't say of a post.
+@derive(std.Json) priv struct Kept {
+    people: Vec<api.FeedPerson> = [], files: Vec<client.feed.attached.KeptFile> = []
+}
 /// Who was picked is worth nothing without words.
 priv fn Draft.to_keep(d: Draft, place: str) -> client.drafts.Draft {
     let out = client.drafts.Draft { place: client.drafts.DraftPlace { text: place.clone() } }
-    if d.editor.text.is_empty() { return out }
+    if d.editor.text.is_empty() && d.files.is_empty() { return out }
     out.text = d.editor.text.clone()
     out.caret = d.editor.head
-    if !d.picked.is_empty() { out.extra = std.json.encode([who.for_server() for who in d.picked]) }
+    out.files = [f.path.clone() for f in d.files]
+    if !d.picked.is_empty() || !d.files.is_empty() {
+        let more = Kept { people: [who.for_server() for who in d.picked], files: [f.to_keep() for f in d.files] }
+        out.extra = std.json.encode(more)
+    }
     out
 }
 /// The caret is where it was.
@@ -148,25 +179,40 @@ priv fn Draft.restore(kept: client.drafts.Draft) -> Draft {
     out.editor.anchor = caret
     out.editor.head = caret
     // Without them the text stays, and the machines find those it mentions by their handles.
-    let picked = std.json.decode<Vec<api.FeedPerson>>(kept.extra) ?? return out
-    out.picked = [client.feed.posts.Person.from_server(who) for who in picked]
+    let more = std.json.decode<Kept>(kept.extra) ?? return out
+    out.picked = [client.feed.posts.Person.from_server(who) for who in more.people]
+    out.files = [f.restore() for f in more.files]
     out
 }
-priv fn State.mark_changed(mut s: State, place: str) { if !s.changed.contains(place) { s.changed.push(place.clone()) } }
+fn State.mark_changed(mut s: State, place: str) { if !s.changed.contains(place) { s.changed.push(place.clone()) } }
 
-pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Written> {
+/// `limit` is how large a file can be for the machine that takes the post, in bytes.
+pub fn State.on(mut s: State, move m: Msg, limit: Option<u64>, mut cmds: ui.Cmds<Msg>) -> Option<Written> {
     if m is .Asked(all) {
         s.directory.take_asked(all)
         return .None
     }
+    // The editor hears of pasted files, and has nothing to do with them.
+    if m is .Edit(e) && e.act is .Items { items } {
+        s.on_files(.Add(items.clone()), limit, mut cmds)
+        return .None
+    }
+    if !(m is .Files(_)) { return s.on_sheet(move m, mut cmds) }
+    let .Files(m) = move m else { return .None }
+    s.on_files(move m, limit, mut cmds)
+    .None
+}
+priv fn State.on_sheet(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Written> {
     let .Some(sheet) = s.sheet.take() else { return .None }
     match sheet.on(move m, s.directory.all, mut cmds) {
         .Nothing => {}
         .Edited => s.mark_changed(sheet.to.place())
         .Post => {
+            // A picture that was just pasted gets its file in the next turn.
             let written = sheet.written(s.directory.all)
+            let is_ready = pasted_at(s.pasted, sheet.to.place()) == 0
             s.sheet = .Some(move sheet)
-            return written
+            return if is_ready { written } else { .None }
         }
         .Close => {
             sheet.give_back(mut cmds)
@@ -187,9 +233,9 @@ priv fn Sheet.on(
     mut s: Sheet, move m: Msg, people: Vec<client.feed.posts.Person>, mut cmds: ui.Cmds<Msg>
 ) -> Did {
     match move m {
-        .Shown { back, text, caret } => {
+        .Shown { back, text, caret, end } => {
             if s.stage is .Opening {
-                s.stage = .Shown { back, text, caret }
+                s.stage = .Shown { back, text, caret, end }
                 cmds.focus(text)
             }
             .Nothing
@@ -206,10 +252,16 @@ priv fn Sheet.on(
             s.edit(ui.AreaMsg { act: .Insert { text: if is_apart { "@" } else { " @" } } }, mut cmds)
         }
         .Tip(m) => { s.tips.on(move m, mut cmds) { move m => .Tip(move m) }; .Nothing }
-        .Asked(_) => .Nothing
+        .Asked(_) | .Files(_) => .Nothing
     }
 }
-priv fn Sheet.take_keyboard(s: Sheet, mut cmds: ui.Cmds<Msg>) { if s.stage is .Shown { text, .. } { cmds.focus(text) } }
+/// Only what is in sight can get the keyboard, so the caret comes back there. Nothing moves for somebody who types.
+fn Sheet.take_keyboard(s: Sheet, mut cmds: ui.Cmds<Msg>) {
+    let .Shown { text, caret, .. } = s.stage else { return }
+    if s.draft.editor.focused { return }
+    cmds.scroll(caret, .Reveal, false)
+    cmds.focus(text)
+}
 priv fn Sheet.edit(mut s: Sheet, move m: ui.AreaMsg, mut cmds: ui.Cmds<Msg>) -> Did {
     let caret = s.draft.editor.head
     let did = cmds.scope(Msg.Edit) { mut c => s.draft.editor.on(move m, mut c) }
@@ -232,13 +284,13 @@ priv fn Sheet.edit(mut s: Sheet, move m: ui.AreaMsg, mut cmds: ui.Cmds<Msg>) -> 
 /// What there is to post, unless an input method isn't done with it yet.
 priv fn Sheet.written(s: Sheet, people: Vec<client.feed.posts.Person>) -> Option<Written> {
     let text = s.draft.editor.text.trim()
-    if text.is_empty() || s.draft.editor.composing() { return .None }
+    if text.is_empty() && s.draft.files.is_empty() || s.draft.editor.composing() { return .None }
     let mentions = mentioned(text, s.draft.picked, people)
-    .Some(Written { to: s.to.clone(), text, mentions })
+    .Some(Written { to: s.to.clone(), text, mentions, files: s.draft.files.clone() })
 }
 /// The draft of a sheet that closed. The keyboard isn't in it any more.
 priv fn Draft.at_rest(d: Draft) -> Draft {
-    let out = Draft { editor: ui.TextArea.of(d.editor.text), picked: d.picked.clone() }
+    let out = Draft { editor: ui.TextArea.of(d.editor.text), picked: d.picked.clone(), files: d.files.clone() }
     out.editor.anchor = d.editor.head
     out.editor.head = d.editor.head
     out

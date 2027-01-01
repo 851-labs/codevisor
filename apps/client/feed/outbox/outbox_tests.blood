@@ -43,7 +43,7 @@ priv fn delivery(b: Outbox, id: str) -> Option<Delivery> {
 }
 test "a post waits for a machine, and is gone from here once one has it" {
     let b = Outbox.new()
-    b.add(note("a"), [], 0)
+    b.add(note("a"), [], [], 0)
     send(mut b, 7, false)
     assert delivery(b, "a") == .Some(.Waiting)
     send(mut b, 7, true)
@@ -57,7 +57,7 @@ test "a post waits for a machine, and is gone from here once one has it" {
 }
 test "one that failed says why, and goes again when somebody wants that" {
     let b = Outbox.new()
-    b.add(note("a"), [], 0)
+    b.add(note("a"), [], [], 0)
     send(mut b, 1, true)
     assert b.take_back("a") is .None
     b.take_answer(core.RequestId.new(1), .Err(.Refused { status: 500, message: "The disk is full" }))
@@ -74,7 +74,7 @@ test "what no machine has is still there after the next start, and nothing else 
     let store: std.sync.Mutex<Vec<client.drafts.Draft>> = std.sync.Mutex.new([])
     let b = Outbox.new()
     provide { Store(store) } {
-        for id in ["sent", "failed", "waiting", "removed"] { b.add(note(id), [fixer()], 0) }
+        for id in ["sent", "failed", "waiting", "removed"] { b.add(note(id), [fixer()], [], 0) }
         b.keep()
         b.settle(["sent"])
         let _ = b.take_back("removed")

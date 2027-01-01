@@ -456,7 +456,7 @@ test "pasted files block Return until the current machine has them and can be se
         d.send_msg(.Composer(.Uploaded(events[1].clone())))
         d.key(.Enter)
         assert d.page.state.asks[0] is .Send { text, attachments, .. }
-            && text.is_empty() && attachments.len() == 1 && attachments[0].file_id == "file-2"
+            && text.is_empty() && attachments.len() == 1 && attachments[0].file_id.starts_with("file-2")
         turn(mut d)
         assert d.page.state.known.items.any({ i => i is .Prompt(p) && p.attachments.len() == 1 })
     }

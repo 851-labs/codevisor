@@ -235,7 +235,7 @@ fn Workers.run_while(
         defer std.tasks.Task.cancel(move loading_pages)
         let downloading = fork { answers.live.run(k.archives_end, folders.cache) }
         defer std.tasks.Task.cancel(move downloading)
-        let uploading = fork { uploads.live.run(k.uploads_end) }
+        let uploading = fork { uploads.live.run(k.uploads_end, folders.profile, profile.drafts(folders.profile)) }
         defer std.tasks.Task.cancel(move uploading)
         let copying = fork { checkout.transfers(k.transfers_end) }
         defer std.tasks.Task.cancel(move copying)

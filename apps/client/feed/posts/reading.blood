@@ -23,7 +23,7 @@ pub fn Post.from_server(p: api.FeedPost) -> Post {
 }
 priv fn Media.from_server(m: api.FeedMedia) -> Media {
     Media {
-        file: m.file_id.clone(), name: m.name.clone(), bytes: std.num.max(m.size_bytes, 0).to_u64()
+        file: .Machines(m.file_id.clone()), name: m.name.clone(), bytes: std.num.max(m.size_bytes, 0).to_u64()
         size: shape(m.width ?? 0, m.height ?? 0), kind: if m.mime_type.starts_with("video/") { .Video } else { .Picture }
     }
 }
@@ -67,10 +67,14 @@ pub fn Person.for_server(p: Person) -> api.FeedPerson {
     }
     out
 }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct MediaInput { file_id: str }
 pub fn NewPost.for_server(p: NewPost) -> api.CreateFeedPostRequest {
     api.CreateFeedPostRequest {
         id: .Some(p.id.clone()), text: p.text.clone(), reply_to_id: p.answers.clone()
         mentions: .Some([one.for_server() for one in p.mentions])
+        media: if p.files.is_empty() { .None } else {
+            .Some([api.Json.of(MediaInput { file_id: f.clone() }) for f in p.files])
+        }
     }
 }
 /// What a machine's event says about the feed, or nothing when it is about something else.
@@ -117,4 +121,10 @@ test "an event becomes what happened to a post" {
     }
     assert Change.from_event(event(r#"{"change":{"type":"poll"}}"#)) is .None
     assert Change.from_event(event("{")) is .None
+}
+test "a new post names its files as the server takes them" {
+    let one = NewPost { id: "a", text: "", files: ["f1", "f2"] }
+    let .Some(media) = one.for_server().media else { assert false; return }
+    assert [m.text.clone() for m in media] == [r#"{"fileId":"f1"}"#, r#"{"fileId":"f2"}"#]
+    assert NewPost { files: [], ..one }.for_server().media is .None
 }

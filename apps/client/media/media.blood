@@ -45,29 +45,56 @@ pub service Library {
     fn take_events() -> Vec<Event>
 }
 
+priv const UNKNOWN_TYPE: str = "application/octet-stream"
+/// The media type that the name of a file tells.
+pub fn mime_type(name: str) -> str {
+    let dot = std.text.rfind(name, ".") ?? return UNKNOWN_TYPE.clone()
+    let ending = std.text.lower(name[dot + 1..])
+    match ending {
+        "png" | "webp" | "heif" | "heic" | "gif" | "avif" | "bmp" => "image/$ending"
+        "jpeg" | "jpg" => "image/jpeg"
+        "tiff" | "tif" => "image/tiff"
+        "mp4" | "m4v" => "video/mp4"
+        "mov" => "video/quicktime"
+        "webm" => "video/webm"
+        "mkv" => "video/x-matroska"
+        "avi" => "video/x-msvideo"
+        "mp3" => "audio/mpeg"
+        "m4a" => "audio/mp4"
+        "wav" => "audio/wav"
+        "aac" => "audio/aac"
+        "flac" => "audio/flac"
+        "ogg" | "opus" => "audio/ogg"
+        "aif" | "aiff" => "audio/aiff"
+        "glb" => "model/gltf-binary"
+        "gltf" => "model/gltf+json"
+        "usdz" => "model/vnd.usdz+zip"
+        "obj" => "model/obj"
+        "stl" => "model/stl"
+        "pdf" => "application/pdf"
+        "md" | "markdown" => "text/markdown"
+        "htm" | "html" => "text/html"
+        "txt" | "log" => "text/plain"
+        "csv" => "text/csv"
+        "tsv" => "text/tab-separated-values"
+        "json" => "application/json"
+        "xml" => "application/xml"
+        "zip" => "application/zip"
+        _ => UNKNOWN_TYPE.clone()
+    }
+}
 /// An explicit media type wins over the name. Servers also send generic binary for known file names.
 pub fn kind(name: str, declared: str) -> Kind {
-    let mime = std.text.lower(declared.split(";")[0].trim())
+    let said = std.text.lower(declared.split(";")[0].trim())
+    let mime = if said.is_empty() || said == UNKNOWN_TYPE { mime_type(name) } else { move said }
     if mime.starts_with("image/") { return .Picture }
     if mime.starts_with("video/") { return .Video }
     if mime.starts_with("audio/") { return .Audio }
     if mime.starts_with("model/") { return .Model }
     match mime {
-        "application/pdf" => return .Pdf
-        "text/markdown" => return .Markdown
-        "text/html" | "application/xhtml+xml" => return .Html
-        "" | "application/octet-stream" => {}
-        _ => return .Other
-    }
-    let dot = std.text.rfind(name, ".") ?? return .Other
-    match std.text.lower(name[dot + 1..]) {
-        "png" | "jpeg" | "jpg" | "webp" | "heif" | "heic" | "gif" | "avif" | "bmp" | "tiff" | "tif" => .Picture
-        "mp4" | "m4v" | "mov" | "webm" | "mkv" | "avi" => .Video
-        "mp3" | "m4a" | "wav" | "aac" | "flac" | "ogg" | "opus" | "aif" | "aiff" => .Audio
-        "pdf" => .Pdf
-        "glb" | "gltf" | "usdz" | "obj" | "stl" => .Model
-        "md" | "markdown" => .Markdown
-        "htm" | "html" => .Html
+        "application/pdf" => .Pdf
+        "text/markdown" => .Markdown
+        "text/html" | "application/xhtml+xml" => .Html
         _ => .Other
     }
 }

@@ -2,14 +2,17 @@ namespace client.uploads.live
 
 pub struct Job { priv id: core.RequestId, priv machine: client.workspaces.MachineId, priv path: str, priv name: str }
 
-pub layer Live(line: view worker.ClientEnd<Job, client.uploads.Event>, cache: str): client.uploads.Uploads needs {
+/// What somebody pasted is kept beside their drafts. A cache could be emptied under them.
+priv fn pasted_folder(profile: str) -> str { "$profile/pasted" }
+
+pub layer Live(line: view worker.ClientEnd<Job, client.uploads.Event>, profile: str): client.uploads.Uploads needs {
     std.sys.Random
 } {
     let serial: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     fn paste_path() -> Option<str> {
-        if cache.is_empty() { return .None }
+        if profile.is_empty() { return .None }
         let id = std.Uuid.v4() ?? return .None
-        .Some("$cache/composer/${std.Uuid.text(id)}.png")
+        .Some("${pasted_folder(profile)}/${std.Uuid.text(id)}.png")
     }
     fn start(machine: client.workspaces.MachineId, path: str, name: str) -> core.RequestId {
         let id = serial.with { mut n => n += 1; core.RequestId.new(n) }
@@ -21,9 +24,11 @@ pub layer Live(line: view worker.ClientEnd<Job, client.uploads.Event>, cache: st
     fn take_events() -> Vec<client.uploads.Event> { line.take_events() }
 }
 
-pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.uploads.Event>>) needs {
-    client.calls.Addresses, worker.Wake, std.sys.Fs, std.sys.Net, std.sys.Poll
-} {
+/// `drafts` are all that there were at the start of the app.
+pub fn run(
+    end: std.sync.Channel<worker.WorkerEnd<Job, client.uploads.Event>>, profile: str, drafts: Vec<client.drafts.Draft>
+) needs { client.calls.Addresses, worker.Wake, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    if !profile.is_empty() { tidy(pasted_folder(profile), drafts, std.time.wall_ns()) }
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
     while line.next() is .Some(job) {
@@ -31,21 +36,70 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.uploads.Event>>) n
     }
 }
 
+/// A week, in case the drafts couldn't be read this time.
+priv const KEPT_NS: i64 = 604_800_000_000_000
+/// Deletes what was pasted long ago and is in no draft any more, because it was sent or taken out.
+priv fn tidy(folder: str, drafts: Vec<client.drafts.Draft>, now_ns: i64) needs { std.sys.Fs } {
+    // Nobody has pasted anything yet.
+    let all = std.sys.Fs.list(folder) ?? return
+    for one in all {
+        if !(one.kind is .File) || !one.name.ends_with(".png") { continue }
+        if drafts.any({ d => d.extra.contains(one.name) || d.files.any { f => f.ends_with(one.name) } }) { continue }
+        // It went in this moment, and nothing is left to do.
+        let info = std.sys.Fs.stat("$folder/${one.name}") ?? continue
+        if now_ns - info.modified.ns < KEPT_NS { continue }
+        // One that stays is tried again after the next start.
+        let _ = try std.sys.Fs.remove("$folder/${one.name}")
+    }
+}
+
+priv fn unread() -> api.Failure { .Unreadable { reason: "Can’t read this file" } }
 priv fn upload(job: Job) -> Result<client.chats.Attachment, api.Failure> needs {
     client.calls.Addresses, std.sys.Fs, std.sys.Net, std.sys.Poll
 } {
     let at = match move client.calls.Addresses.address(job.machine) {
         .Ok(at) => move at, .Err(why) => return .Err(move why)
     }
-    let bytes = std.sys.Fs.read(job.path) ?? return .Err(.Unreadable { reason: "Can’t read this file" })
+    let file = std.sys.Fs.open(job.path, .Read) ?? return .Err(unread())
+    defer std.sys.Fs.close_quiet(move file)
+    let count = std.sys.Fs.size(file) ?? return .Err(unread())
     let request = api.post_files(api.PostFilesQuery { name: .Some(job.name.clone()) })
-    let reply = match move api.live.transfer(at, request, move bytes) {
-        .Ok(data) => move data, .Err(why) => return .Err(move why)
+    // The server believes the type, and a post shows only what is a picture or a video.
+    let reply = api.live.upload(at, request, client.media.mime_type(job.name), count) { at, most, mut into =>
+        // Nothing added says that it can't be read.
+        let _ = try std.sys.Fs.read_at(file, at, most, mut into)
     }
-    let text = std.bytes.to_str(reply.view_of()) ?? return .Err(.Unreadable { reason: "Invalid upload response" })
-    let f = std.json.decode<api.FileMetadata>(text) ?? return .Err(.Unreadable { reason: "Missing file data" })
+    let f = match move reply {
+        .Answered(json) => std.json.decode<api.FileMetadata>(json.text)
+            ?? return .Err(.Unreadable { reason: "Missing file data" })
+        .Failed(why) => return .Err(move why)
+    }
     .Ok(client.chats.Attachment {
         file_id: f.id.clone(), name: f.name.clone(), mime_type: f.mime_type.clone()
         size_bytes: f.size_bytes, kind: f.kind.clone()
     })
+}
+
+priv fn names(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(folder) ?? { assert false; [] }
+    [e.name.clone() for e in all]
+}
+test "a pasted picture stays as long as a draft names it, and a week after that" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/me/pasted")?
+        for name in ["a.png", "b.png", "c.png", "notes.txt"] {
+            std.sys.Fs.write("/me/pasted/$name", std.bytes.of_str("x"))?
+        }
+        let place = client.drafts.DraftPlace { text: "feed" }
+        let drafts: Vec<client.drafts.Draft> = [
+            client.drafts.Draft { place: place.clone(), files: ["/me/pasted/a.png"] }
+            client.drafts.Draft { place, extra: r#"{"files":[{"source":"file:/me/pasted/b.png"}]}"# }
+        ]
+        tidy("/me/pasted", drafts, KEPT_NS / 2)
+        assert names("/me/pasted").len() == 4
+        tidy("/me/pasted", drafts, KEPT_NS * 2)
+        let left = names("/me/pasted")
+        assert !left.contains("c.png") && left.len() == 3
+        tidy("/nowhere", drafts, KEPT_NS * 2)
+    }
 }
