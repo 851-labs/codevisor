@@ -6,12 +6,16 @@ priv enum Actions { Primary, WithDisplay, Separate }
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let live = s.connection is .Live { .. }
     let mac_row = s.transport is .Native(_) && live && size.w < 1290.0
-    let actions = if mac_row && size.w >= 810.0 { Actions.WithDisplay }
+    let actions = if mac_row && size.w >= 840.0 { Actions.WithDisplay }
         else if mac_row { Actions.Separate }
-        else if live && size.w < 810.0 && (s.connection.accepts_input() || s.clipboard is .Some(_)) { Actions.Separate }
+        else if live && size.w < 940.0 && (s.connection.accepts_input() || s.clipboard is .Some(_)) { Actions.Separate }
         else { Actions.Primary }
     let bars = BAR + (if mac_row { BAR } else { 0.0 }) + (if actions is .Separate { BAR } else { 0.0 })
     let room = ui.Size { w: size.w, h: std.num.max(1.0, size.h - bars) }
+    if s.connection.accepts_input() && s.resolution.follows() {
+        let (w, h) = (room.w.to_u16(), room.h.to_u16())
+        if !s.resolution.matches(w, h) { v.tell_first(.Room(w, h)) }
+    }
     let style = v.style(ui.Style { bg: .Some(p.content_background) })
     let label = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
     v.col("desktop", ui.Box { w: .Fill, h: .Fill, style }) { mut v =>
@@ -124,7 +128,13 @@ priv fn State.actions(s: State, room: ui.Size, p: kit.Palette, mut v: ui.View<Ms
         kit.icon_button(mut v, "desktop", "Show Desktop", .Desktopcomputer, b, p, .System(.Desktop))
     }
     if s.connection.accepts_input() {
-        kit.button(mut v, "fit", "Fit Display", button, p, .Fit(room.w.to_u16(), room.h.to_u16()))
+        let fit = Msg.Fit(room.w.to_u16(), room.h.to_u16())
+        if room.w < 520.0 {
+            let b = kit.IconButton { side: 26.0, symbol_size: 15.0 }
+            kit.icon_button(mut v, "fit", "Fit Display", .RectangleCompressVertical, b, p, fit)
+        } else { kit.button(mut v, "fit", "Fit Display", button, p, fit) }
+        let checked: kit.CheckState = if s.resolution.follows() { .On } else { .Off }
+        kit.checkbox(mut v, "dynamic", "Auto Fit", checked, kit.CheckboxStyle {}, p, .Dynamic)
         kit.button(mut v, "send", "Send Clipboard", button, p, .Send)
     }
     if s.clipboard is .Some(_) || (s.transport is .Native(_) && s.connection.accepts_input()) {

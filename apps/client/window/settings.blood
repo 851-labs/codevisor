@@ -105,6 +105,7 @@ priv fn State.apply_preference(mut s: State, setting: client.preferences.Setting
                 s.chosen.preferences.is_on(.SidebarPinned))
             s.sidebar.show(s.known, s.shown, 0)
         }
+        .DesktopChoices => {}
         .InspectorPresented => s.panes.restore_inspector(s.chosen.preferences.is_on(setting))
         .InspectorTab => s.inspector.restore_tab(s.chosen.preferences.text(setting))
         .InspectorCollapsed => s.inspector.restore_collapsed(s.chosen.preferences.text(setting))

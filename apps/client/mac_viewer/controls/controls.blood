@@ -79,3 +79,11 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Dismiss => if s.selection is .Refused { previous, .. } { s.selection = .Showing(previous.clone()) }
     }
 }
+
+pub fn State.changing_to(s: State, display: str) -> bool {
+    s.selection is .Switching { target, .. } && target == display
+}
+
+pub fn State.restore_volume(mut s: State, level: u8) {
+    s.sound = if level == 0 { .Muted(100) } else { .Playing(std.num.min(100u8, level)) }
+}

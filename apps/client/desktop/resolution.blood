@@ -1,0 +1,51 @@
+namespace client.desktop
+
+/// Wait until the window stops moving. Ignore the timer for a superseded size.
+enum Resolution {
+    Fixed
+    Following
+    Waiting(u16, u16)
+    Sent(u16, u16)
+}
+
+fn Resolution.follows(r: Resolution) -> bool { !(r is .Fixed) }
+fn Resolution.matches(r: Resolution, w: u16, h: u16) -> bool {
+    if r is .Waiting(x, y) | .Sent(x, y) { return x == w && y == h }
+    false
+}
+fn State.follow(mut s: State, w: u16, h: u16, mut c: ui.Cmds<Msg>) {
+    if !s.connection.accepts_input() || !s.resolution.follows() || s.resolution.matches(w, h) { return }
+    if w < 1 || h < 1 { return }
+    s.resolution = .Waiting(w, h)
+    c.after(std.time.millis(250), .Resized(w, h))
+}
+fn State.settled(mut s: State, w: u16, h: u16) {
+    if !s.connection.accepts_input() || !(s.resolution is .Waiting(_, _)) || !s.resolution.matches(w, h) { return }
+    s.resolution = .Sent(w, h)
+    if s.picture is .Some(image) && image.width == w.to_u64() && image.height == h.to_u64() { return }
+    s.requests.push(.Resize(w, h))
+}
+
+test "Dynamic resolution coalesces drags, never resizes after release and can be turned off" {
+    let s = State.new()
+    let _ = s.take_requests()
+    let c = ui.Cmds.new<Msg>()
+    s.on(.Connection(.Live { control: .Granted, since_ms: 0, tries: 0 }), mut c)
+    s.on(.Dynamic, mut c)
+    s.on(.Room(800, 600), mut c)
+    s.on(.Room(900, 600), mut c)
+    s.on(.Resized(800, 600), mut c)
+    assert s.take_requests().is_empty()
+    s.on(.Resized(900, 600), mut c)
+    let jobs = s.take_requests()
+    assert jobs.len() == 1 && jobs[0] is .Resize(900, 600)
+    s.on(.Room(950, 600), mut c)
+    s.on(.Dynamic, mut c)
+    s.on(.Resized(950, 600), mut c)
+    assert s.take_requests().is_empty()
+    s.on(.Dynamic, mut c)
+    s.on(.Room(960, 600), mut c)
+    s.on(.Connection(.Live { control: .ViewOnly, since_ms: 0, tries: 0 }), mut c)
+    s.on(.Resized(960, 600), mut c)
+    assert s.take_requests().is_empty()
+}

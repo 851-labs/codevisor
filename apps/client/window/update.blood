@@ -263,6 +263,16 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if what is .Plugin(.Answer(event)) && event.answer is .Ok(.Browser) {
                 cmds.after(std.time.millis(900_000), .Learned(.Plugin(.Timeout(event.id))))
             }
+            if what is .Preference(.Failed(id, _))
+                && s.chosen.preferences.save_of(.DesktopChoices) is .Saving { id: pending, .. }
+                && pending == id && s.screen() is .Some(route) {
+                let m = route.message(.Notice("Couldn’t save these choices. They apply only to this session."))
+                s.handle(move m, mut cmds)
+            }
+            if what is .Preference(.Changed(.DesktopChoices, _)) && s.desktop is .Some(.Restoring(target)) {
+                let machine = client.workspaces.MachineId { text: "local" }
+                s.desktop = .Some(.Viewing(client.desktop.State.open(move machine, target.clone())))
+            }
             s.learn(move what, now)
         }
         .SkipWorkingWarning => s.choose(.AskBeforeClosing, .On(false))

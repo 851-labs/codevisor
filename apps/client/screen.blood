@@ -44,7 +44,8 @@ fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>,
     }
     let .Some(route) = move current else { return }
     let batch = a.window.desktop_batch(route) ?? return
-    let desktop.Batch { transport: target, receipt, requests, controls } = move batch
+    let desktop.Batch { transport: target, receipt, requests, controls, machine, edits } = move batch
+    if !edits.is_empty() { a.window.remember_desktop(machine, edits) }
     if !(route is .Dedicated) && requests.any({ r => r is .Open(_) }) {
         a.screen = .Attached(route.clone(), target.clone())
     }
@@ -65,10 +66,16 @@ fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>,
             }
             desktops.Request.Clipboard(move text)
         } else { move request }
-        if target is .Native(display) {
-            if job is .Open(machine) { mac_viewer.MacViewer.open(machine, display) }
-            else { mac_viewer.MacViewer.send(move job) }
-        } else { desktops.Desktops.send(move job) }
+        if job is .Open(key) {
+            let saved = a.window.desktop_choices(key.text)
+            if target is .Native(display) {
+                let id = if display.is_empty() { saved.display.clone() } else { display.clone() }
+                mac_viewer.MacViewer.open(key, id)
+                if saved.volume != 100 { mac_viewer.MacViewer.sound(saved.volume) }
+            } else { desktops.Desktops.send(.Open(key.clone())) }
+            a.send_screen(mut w, route.message(.Restore(move saved)))
+        } else if target is .Native(_) { mac_viewer.MacViewer.send(move job) }
+        else { desktops.Desktops.send(move job) }
     }
     if target is .Native(_) {
         for update in move mac_viewer.MacViewer.take_updates() {
