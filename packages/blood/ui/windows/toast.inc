@@ -89,7 +89,12 @@ static HRESULT make_toast(ToastItem *item) {
     wcscpy_s(at, room - (at - xml), L"</text><text>");
     at = toast_text(at + wcslen(at), item->body);
     wcscpy_s(at, room - (at - xml), L"</text></binding></visual><audio silent='true'/></toast>");
-    HSTRING data = toast_string(xml), app = toast_string(L"dev.codevisor.Codevisor");
+    // The installed launcher sets the same identity on the process and Start shortcut.
+    PWSTR identity = NULL;
+    HRESULT identified = GetCurrentProcessExplicitAppUserModelID(&identity);
+    HSTRING data = toast_string(xml);
+    HSTRING app = toast_string(SUCCEEDED(identified) ? identity : L"dev.codevisor.Codevisor");
+    if (SUCCEEDED(identified)) CoTaskMemFree(identity);
     HSTRING dom = toast_string(L"Windows.Data.Xml.Dom.XmlDocument");
     HSTRING type = toast_string(L"Windows.UI.Notifications.ToastNotification");
     HSTRING manager = toast_string(L"Windows.UI.Notifications.ToastNotificationManager");

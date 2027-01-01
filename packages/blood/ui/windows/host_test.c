@@ -420,6 +420,22 @@ int main(void) {
         assert(keys == 1);
     }
 
+    WCHAR id[] = L"chat-7";
+    COPYDATASTRUCT data = {0x43564c31, sizeof(id)-sizeof(WCHAR), id};
+    assert(!SendMessageW(hwnd, WM_COPYDATA, 0, (LPARAM)&data));
+    assert(SetPropW(hwnd, L"BloodDesktopActivation", (HANDLE)1));
+    id[0] = L'/';
+    assert(!SendMessageW(hwnd, WM_COPYDATA, 0, (LPARAM)&data));
+    id[0] = L'c';
+    assert(SendMessageW(hwnd, WM_COPYDATA, 0, (LPARAM)&data));
+    assert(!SendMessageW(hwnd, WM_COPYDATA, 0, (LPARAM)&data));
+    const uint64_t token = 0x100000000ULL;
+    assert(blood_ui_answers(host, token, NULL, 0) == 6);
+    assert(blood_ui_answers(host, token, copy, sizeof(copy)) == 6);
+    assert(!memcmp(copy, "chat-7", 6));
+    assert(!blood_ui_answers(host, token, NULL, 0));
+    RemovePropW(hwnd, L"BloodDesktopActivation");
+
     // The app goes on without a window, and what is posted to it wakes it.
     uint64_t app = blood_ui_app_open(0);
     assert(app && app != host && blood_ui_app_open(0) == app);

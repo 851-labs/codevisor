@@ -224,6 +224,8 @@ priv fn App.run_turn(
             a.send(mut w, move m)
         }
     }
+    let open = provide { LiveDesktop(sh.host_handle()) } { a.window.desktop_link() }
+    if move open is .Some(m) { a.send(mut w, move m) }
     if a.window.tools.pictures.is_on && !a.next_picture(sh, mut w) { a.window.tools.end_run(sh.host_handle()) }
     let busy = a.window.advance_movie(mut a.output, mut sh, mut w)
     let (keep, wait) = dev_tools.tools.run_after_turn(mut a.window.tools, sh, mut w, t)
@@ -235,6 +237,10 @@ fn App.send(mut a: App, mut w: ui.Scene<window.Msg>, move m: window.Msg) {
 }
 
 priv layer LiveDesktop(host: u64): workspaces.Desktop needs { ui.WindowHost } {
+    fn take_workspace() -> Option<workspaces.WorkspaceId> {
+        let .Some(id) = ui.engine.activation(host) else { return .None }
+        .Some(workspaces.WorkspaceId { text: move id })
+    }
     fn publish(event: workspaces.DesktopEvent) {
         match event {
             .Register => ui.engine.status_item(host, "Codevisor")

@@ -60,6 +60,11 @@ struct Overlays {
     tooltips: kit.TooltipState = kit.TooltipState.new()
     natives: kit.NativeState = kit.NativeState.new()
 }
+/// Registration can still be pending when a link arrives at launch.
+struct DesktopShell {
+    event: Option<client.workspaces.DesktopEvent> = .Some(.Register)
+    requested: Option<client.workspaces.WorkspaceId> = .None
+}
 pub struct State {
     pub launch: client.welcome.State = client.welcome.State.new()
     priv receipt: Receipt = .None
@@ -76,7 +81,7 @@ pub struct State {
     pub appearance: ui.Appearance = .System
     pub tools: dev_tools.tools.DevTools = dev_tools.tools.DevTools.new()
     priv alerts: client.notifications.Coordinator = client.notifications.Coordinator.new()
-    priv desktop_event: Option<client.workspaces.DesktopEvent> = .Some(.Register)
+    priv shell: DesktopShell = DesktopShell {}
     priv known: client.workspaces.Snapshot
     /// What the page shows. The sidebar has it selected.
     priv history: History = History {}
@@ -129,6 +134,7 @@ pub fn State.open(mut s: State, id: client.workspaces.WorkspaceId, now: u64) {
 }
 fn State.show(mut s: State, move what: client.sidebar.Selection, now: u64) {
     s.history.restore = .Idle
+    s.shell.requested = .None
     if s.shown != what { s.inspector.change_workspace() }
     s.shown = move what
     s.panes.show_page(s.shown is .Workspace(_))
@@ -143,8 +149,8 @@ pub fn Msg.harness() -> Msg { .Inspector(.Show(.Harness)) }
 pub fn Msg.machine_stats() -> Msg { .Inspector(.Show(.Machine)) }
 
 pub fn State.update_desktop(mut s: State) needs { client.workspaces.Desktop } {
-    if s.desktop_event is .Some(event) {
-        s.desktop_event = .None
+    if s.shell.event is .Some(event) {
+        s.shell.event = .None
         client.workspaces.Desktop.publish(event)
     }
 }
@@ -167,6 +173,27 @@ pub fn State.project_copies(s: State) -> Vec<client.projects.Inventory> {
 pub fn State.restore_copies(mut s: State, move copies: Vec<client.projects.Inventory>) {
     s.chosen.projects.restore(move copies)
 }
+pub fn State.open_or_wait(mut s: State, move id: client.workspaces.WorkspaceId) {
+    if s.known.workspace(id) is .Some(_) { s.open(id, 0) } else { s.request_workspace(move id) }
+}
+
+/// At cold start the server may still be opening the database. A later
+/// activation replaces this one and a selection in the window cancels it.
+pub fn State.request_workspace(mut s: State, move id: client.workspaces.WorkspaceId) {
+    s.shell.requested = .Some(move id)
+}
+pub fn State.desktop_link(mut s: State) -> Option<Msg> needs { client.workspaces.Desktop } {
+    if client.workspaces.Desktop.take_workspace() is .Some(id) { s.request_workspace(move id) }
+    let .Some(id) = s.shell.requested else { return .None }
+    if s.known.workspace(id) is .Some(_) {
+        let m = Msg.open(id.clone())
+        s.shell.requested = .None
+        return .Some(move m)
+    }
+    if s.known.machines.all({ m => m.reach is .Online }) { s.shell.requested = .None }
+    .None
+}
+
 pub fn State.last_target(s: State) -> Option<client.projects.LastTarget> { s.draft.remembered() }
 pub fn State.restore_target(mut s: State, move choice: client.projects.LastTarget) { s.draft.restore(move choice) }
 pub fn State.advance_movie(mut s: State, mut output: playback.Output, mut sh: ui.Window, mut w: ui.Scene<Msg>)

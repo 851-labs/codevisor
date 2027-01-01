@@ -2,6 +2,7 @@ namespace client.samples
 
 /// Tests exercise requests without putting anything on the person's desktop.
 pub layer Desktop: client.workspaces.Desktop {
+    fn take_workspace() -> Option<client.workspaces.WorkspaceId> { .None }
     fn publish(event: client.workspaces.DesktopEvent) {}
 }
 

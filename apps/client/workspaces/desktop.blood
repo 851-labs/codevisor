@@ -2,7 +2,10 @@
 namespace client.workspaces
 
 @derive(Copy, Eq) pub enum DesktopEvent { Register, Question }
-pub service Desktop { fn publish(event: DesktopEvent) }
+pub service Desktop {
+    fn publish(event: DesktopEvent)
+    fn take_workspace() -> Option<WorkspaceId>
+}
 
 /// Whether one of these waits for an answer or an approval and didn't before. What is seen for the first time is quiet,
 /// and so is a question that was there before the connection was lost.

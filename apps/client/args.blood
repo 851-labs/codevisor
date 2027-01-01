@@ -55,7 +55,7 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env, std.sys.Cl
     // is still drawing. Start on the requested page, even on a slow device.
     match move open {
         .Some("feed") => a.first.append_move(show_feed())
-        .Some(id) => a.window.open(workspaces.WorkspaceId { text: id }, 0)
+        .Some(id) => a.window.open_or_wait(workspaces.WorkspaceId { text: id })
         .None => {}
     }
     if o.pictures {
