@@ -4,7 +4,7 @@
 
 - [ ] (M) Match Open File in light and dark while browsing a folder and searching. waits for client-look to publish Open File.
 - [ ] (M) Use ⌘Delete to move local selections to Trash. Warn before permanently deleting remote selections and report anything that could not be removed.
-- [ ] (M) Copy selected files with ⌘C or the menu, drag files out or into chat and download folders as archives.
+- [ ] (M) Copy several files at once, drag files out or into chat and download folders as archives.
 - [ ] (L) Drop files or whole folders onto the intended folder. Recreate nested folders, keep both names on collisions and upload up to four files at once.
 - [ ] (M) Follow progress while remote selections are prepared, uploaded, copied or deleted. Dismiss finished work and retry failures without repeating completed transfers.
 
