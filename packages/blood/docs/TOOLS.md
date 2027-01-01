@@ -93,7 +93,13 @@ What it can't show: the title bar, the shortcuts of the menu bar that macOS hand
 
 The server has the data of `bun run dev` in this worktree, in `tmp/.codevisor`, so stop that one first. The client never meets the server of the installed app. With words such as `--samples` or `--light`, `./b client` adds none of its own.
 
-Chats need no agent and no account for a trial. `POST /dev/transcript-stress` makes one with `{"action":"seed","folderPath":"/any/folder","title":"Fix it","turns":3}`, and its answer has the `sessionId`. Then `{"action":"chunk","sessionId":"…","text":"Hello"}` streams text into it, and `{"action":"finish","sessionId":"…"}` ends its turn.
+To try sending, run `./b server --fake-agent`. It has a folder of its own, a workspace with a chat, and a Codex that isn't real: whatever you send, it thinks, runs a command and streams the same answer. It needs no account, and it can be stopped and spoken to in the middle of its turn. Never send prompts to a real agent for a trial, because they use the person's account. The client meets it with:
+
+```sh
+./b drive start --server-data "$(./b server --fake-agent --folder)" --cache build/fake-agent-cache
+```
+
+For a text of your own, `POST /dev/transcript-stress` makes a chat with `{"action":"seed","folderPath":"/any/folder","title":"Fix it","turns":3}`, and its answer has the `sessionId`. Then `{"action":"chunk","sessionId":"…","text":"Hello"}` streams text into it, and `{"action":"finish","sessionId":"…"}` ends its turn.
 
 ## Options of the app
 
