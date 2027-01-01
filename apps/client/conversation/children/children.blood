@@ -81,7 +81,9 @@ fn Children.draw_panel(c: Children, p: kit.Palette, mut v: ui.View<Msg>) {
     let h = std.num.min(380.0, 20.0 + c.items.len().to_f32() * 40.0)
     let content = kit.scroll.content_id(kit.popover_id(v, "agents").child("list"))
     let holder = kit.anchor(v, "agents")
-    let pane: Option<ui.Rect> = if c.panel.is_open() && v.place_of(holder) is .Some(at) { .Some(at.rect) } else { .None }
+    let pane: Option<ui.Rect> = if c.panel.is_open() && v.place_of(holder) is .Some(at) {
+        .Some(at.rect)
+    } else { .None }
     let style = kit.PopoverStyle {
         pane
         placement: kit.Placement { side: .Above }, radius: 12.0, focus: content.child(c.items[0].key())
