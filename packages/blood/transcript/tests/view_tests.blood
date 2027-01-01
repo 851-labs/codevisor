@@ -185,6 +185,18 @@ test "work opens and folds" {
     assert !d.page.view.rows[0].lines[0].open
 }
 
+test "select all leaves distant rows unmeasured and copying still includes the whole range" {
+    let s = State {}
+    for i in 0..800 { s.push(Row.reply("Part **$i**")) }
+    let c = ui.Cmds.new<Msg>()
+    assert s.rows[300].doc is .None
+    let _ = s.on(.SelectAll, mut c)
+    assert s.rows[300].doc is .None
+    let all = s.selected_text()
+    assert all.starts_with("Part 0\n\nPart 1") && all.ends_with("Part 799")
+    assert s.rows[300].doc is .None
+}
+
 test "a selection crosses messages and copies as text" {
     let s = State {}
     s.push(Row.prompt("First question"))
@@ -372,10 +384,10 @@ test "a right click takes the word under it, or keeps the selection it is in" {
     s.prepare_at_end()
     let sink = ui.Cmds.new<Msg>()
     let pos = kit.markdown.Pos { text_index: 0, byte: 6 }
-    assert s.on(.Menu { pos, link: .None }, mut sink) is .None && sink.asks.len() == 1
+    assert s.on(.Menu { pos, link: .None, tools: .Copy }, mut sink) is .None && sink.asks.len() == 1
     assert s.selected_text() == "bold"
     let _ = s.on(.SelectAll, mut sink)
-    let _ = s.on(.Menu { pos, link: .None }, mut sink)
+    let _ = s.on(.Menu { pos, link: .None, tools: .Copy }, mut sink)
     assert s.selected_text() == "Some bold words here."
     let _ = s.on(.CopyPlain(s.rows[0].id), mut sink)
     assert sink.copied == "Some bold words here."

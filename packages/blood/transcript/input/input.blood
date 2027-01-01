@@ -6,7 +6,7 @@ priv const KEY_SCROLL_STEP: f32 = 46.0
 
 fn on_input(
     s: State, move e: ui.InputEvent, hit: Option<Hit>, moving: Option<kit.scroll.HorizontalArea>, at: ScrollPosition
-    thumb: Option<Thumb>
+    thumb: Option<Thumb>, tools: SelectionTools = .Copy
 ) -> ui.Reply<Msg> {
     let h = at.window_height
     match e.kind {
@@ -32,7 +32,7 @@ fn on_input(
         .Down { button, clicks } => {
             if kit.opens_menu(button, e.mods) {
                 let .Some(spot) = hit else { return .Pass }
-                return .Menu(.Menu { pos: spot.pos, link: spot.hover.link() })
+                return .Menu(.Menu { pos: spot.pos, link: spot.hover.link(), tools })
             }
             if !(button is .Left) { return .Pass }
             if thumb is .Some(t) && t.contains(e.x, e.y) {

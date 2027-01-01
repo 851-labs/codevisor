@@ -1,0 +1,57 @@
+/// A quote has to start in the original message. It can run through the following rows.
+namespace client.find
+
+@derive(Copy, Eq) pub enum Goal { Matches, Original }
+@derive(Copy) struct Word { row: u64, byte: u64, start: u64, end: u64 }
+
+/// Record spans in both the displayed document and its whitespace-folded form. Keep bytes, not character counts.
+priv fn append_words(mut words: Vec<Word>, mut folded: str, row: u64, value: str) {
+    let at: u64 = 0
+    while at < value.len() {
+        let c = std.text.decode_char(value, at)
+        if std.text.is_whitespace(c.c) { at += c.len; continue }
+        let byte = at
+        while at < value.len() {
+            let d = std.text.decode_char(value, at)
+            if std.text.is_whitespace(d.c) { break }
+            at += d.len
+        }
+        if !folded.is_empty() { folded.push(" ") }
+        let start = folded.len()
+        folded.push(value[byte..at])
+        words.push(Word { row, byte, start, end: folded.len() })
+    }
+}
+
+/// No amount of matching text in the quoted copy itself can stand in for the original.
+fn Query.locate(q: Query) -> Vec<Hit> {
+    let needle = std.text.join(std.text.split_whitespace(q.needle), " ")
+    if needle.is_empty() || q.entries.is_empty() { return [] }
+    let folded = ""
+    let words: Vec<Word> = []
+    let first: u64 = 0
+    for entry in q.entries {
+        let value = entry.source.visible()
+        let at = value.find(q.needle) ?? value.len()
+        if entry.row == q.entries[0].row && at < value.len() {
+            return [Hit { row: entry.row, ordinal: 0, lo: at.to_u32(), hi: (at + q.needle.len()).to_u32() }]
+        }
+        append_words(mut words, mut folded, entry.row, value)
+        if entry.row == q.entries[0].row { first = folded.len() }
+        if folded.len() >= first + needle.len() { break }
+    }
+    let lo = folded.find(needle) ?? return []
+    if lo >= first { return [] }
+    let hi = lo + needle.len()
+    let hits: Vec<Hit> = []
+    for w in words {
+        if w.end <= lo { continue }
+        if w.start >= hi { break }
+        let a = w.byte + std.num.max(w.start, lo) - w.start
+        let b = w.byte + std.num.min(w.end, hi) - w.start
+        if !hits.is_empty() && hits[hits.len() - 1].row == w.row {
+            hits[hits.len() - 1].hi = b.to_u32()
+        } else { hits.push(Hit { row: w.row, ordinal: 0, lo: a.to_u32(), hi: b.to_u32() }) }
+    }
+    move hits
+}

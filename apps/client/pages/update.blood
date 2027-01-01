@@ -158,6 +158,7 @@ pub fn State.run(mut s: State, a: Action, mut cmds: ui.Cmds<Msg>) -> Option<Out>
             .None
         }
         .Save => s.send(client.contents.Msg.save(), mut cmds)
+        .AddToChat => s.send(client.contents.Msg.add_quote(), mut cmds)
         .FindChat => s.send(client.contents.Msg.find_chat(), mut cmds)
         .FindNext | .FindPrevious => s.send(client.contents.Msg.find_step(a is .FindPrevious), mut cmds)
         .ShowFind => {

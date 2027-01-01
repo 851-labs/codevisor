@@ -54,8 +54,8 @@ fn DrawContext.text_drawing(g: DrawContext, r: RowDrawing) -> kit.markdown.DocPa
     let hover: Option<u32> = if g.s.hover is .Link { row, link } && row == r.shown.row { .Some(link) } else { .None }
     let selected: Option<(u32, u32)> = match g.selection { .Some(s) => s.bytes(r.shown.row), .None => .None }
     let color = g.selection_color
-    if selected is .None && g.s.highlight is .Some(hit) && r.row.id == hit.id {
-        selected = .Some((hit.lo, hit.hi))
+    if selected is .None && g.s.highlight.bytes(r.row.id) is .Some(bytes) {
+        selected = .Some(bytes)
         color = g.p.find_highlight.scale_alpha(0.55)
     }
     kit.markdown.DocPainter {

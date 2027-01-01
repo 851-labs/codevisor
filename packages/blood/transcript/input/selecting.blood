@@ -16,7 +16,6 @@ fn State.begin_selection(mut s: State, pos: kit.markdown.Pos, clicks: u32, exten
 fn State.select_all(mut s: State) {
     let n = s.rows.len()
     if n == 0 { return }
-    for i in 0..n { if s.rows[i].shape.is_text() { s.rows[i].prepare(s.assets) } }
     s.selection = .Some(kit.markdown.Selection.all(s.last_position()))
 }
 
@@ -68,4 +67,36 @@ priv fn Row.copy_range(row: Row, doc: kit.markdown.Doc, from: u64, to: u64, kind
         i += 1
     }
     move out
+}
+
+/// Only prompts and replies have an original that a quote can point to.
+pub fn State.first_selected_message(s: State) -> Option<RowId> {
+    let chosen = s.selection ?? return .None
+    if chosen.is_empty() { return .None }
+    let (a, b) = chosen.ordered()
+    for i in a.text_index..std.num.min(b.text_index + 1, s.rows.len()) {
+        if i == b.text_index && b.byte == 0 { break }
+        if i == a.text_index && a.is_end() { continue }
+        if s.rows[i].shape is .Prompt | .Reply { return .Some(s.rows[i].id) }
+    }
+    .None
+}
+pub fn State.clear_selection(mut s: State) { s.selection = .None }
+
+/// While the composer grows around a pasted quote, a frame at the bottom must not restart following.
+enum EndHold { Free, Quoting(u64) }
+pub fn State.quoted(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.selection = .None
+    let at = cmds.now()
+    s.end_hold = .Quoting(at)
+    cmds.after(std.time.millis(500), .ResumeEnd(at))
+}
+fn State.holds_end(s: State) -> bool {
+    s.end_hold is .Quoting(_) || s.selection is .Some(chosen) && !chosen.is_empty()
+}
+
+/// The part of a work disclosure that was visible to Copy.
+pub fn Row.visible_work(row: Row) -> str {
+    if row.shape is .Work && row.doc is .Some(doc) { return row.copy_range(doc, 0, std.u64.MAX, .Text) }
+    ""
 }

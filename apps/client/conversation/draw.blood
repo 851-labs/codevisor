@@ -34,10 +34,13 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         s.watch_first(mut v)
         let scroller: Option<transcript.Thumb> = .None
         v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
-            scroller = s.transcript.draw_under_bars(p, mut v, size.w, size.h, h + COMPOSER_BOTTOM + GAP)
+            scroller = s.transcript.draw_under_bars(
+                p, mut v, size.w, size.h, h + COMPOSER_BOTTOM + GAP, 0.0, kit.video.Player.new(), .Quote
+            )
         }
         draw_fade(y, size, p, mut v)
         s.draw_browser(x, y, column, p, mut v)
+        s.draw_original(x, y, column, p, mut v)
         kit.place(mut v, "composer", ui.Rect.new(x, y, column, h)) { mut v =>
             // What the glass doesn't use must not reach the transcript behind it.
             v.on_input({ (move e) -> ui.Reply<Msg> =>
