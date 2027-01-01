@@ -191,7 +191,7 @@ fn State.written(mut s: State, a: client.pane_sync.Answer, mut cmds: ui.Cmds<Msg
         }
         if a.result is .Ok(_) | .Err(.Refused { status: 404, .. }) {
             if s.remote.any({ t => t.id.text == s.removals[i].id }) { s.removals[i].progress = .Accepted }
-            else { let _ = try s.removals.remove(i) }
+            else { let _ = s.removals.remove(i) ?? return }
             return
         }
         let r = s.removals.remove(i) catch { std.NotFound => return }

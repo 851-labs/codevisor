@@ -26,10 +26,10 @@ pub fn State.project(mut s: State, mut known: client.workspaces.Snapshot) -> boo
         let closed = known.archived.find_index({ one => one.id == w.id && one.machine == w.machine })
         if active.is_none() && closed.is_none() { continue }
         if was_active {
-            if closed is .Some(i) { let _ = try known.archived.remove(i) }
+            if closed is .Some(i) { let _ = known.archived.remove(i) ?? continue }
             if active is .Some(i) { known.workspaces[i] = w.to_owned() } else { known.workspaces.push(w.to_owned()) }
         } else {
-            if active is .Some(i) { let _ = try known.workspaces.remove(i) }
+            if active is .Some(i) { let _ = known.workspaces.remove(i) ?? continue }
             if closed is .Some(i) { known.archived[i] = w.to_owned() } else { known.archived.push(w.to_owned()) }
         }
     }
@@ -71,15 +71,15 @@ test "offline rename survives an old listing and a refusal restores the latest n
     let _ = known.apply(move update)
     assert next.project(mut known) && known.workspaces[0].title == "Last"
     let id = core.RequestId.new(5)
-    next.saving[0] = .Writing(edit(w, .Rename("Last")), id)
+    next.saving[0] = .Writing(edit(w, .Rename("Last")), id, 0)
     let _ = next.changed(id, .Err(.Refused { status: 403, message: "Denied" }))
     assert next.project(mut known) && known.workspaces[0].title == "Elsewhere"
     assert next.pending().is_empty()
 }
 
 @derive(std.Json) pub struct FilingRecord {
-    preferences: client.filing.SavedPreferences
-    groups: client.filing.SavedGroups
+    priv preferences: client.filing.SavedPreferences
+    priv groups: client.filing.SavedGroups
 }
 pub fn State.serial(s: State) -> u64 { s.revision + s.preferences.generation + s.groups.generation }
 pub fn State.filing_record(s: State) -> FilingRecord {

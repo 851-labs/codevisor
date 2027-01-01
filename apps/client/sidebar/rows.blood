@@ -44,7 +44,7 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
     out[0].accessibility_label = "New Chat"
     out[0].indentation = -1.0
     if s.new_posts is .Some(n) { out.push(client.filing.feed_row(n)) }
-    s.notices(mut out)
+    s.notices(known, mut out)
     let mode = s.grouping()
     let headings: Vec<kit.navigation.Item> = []
     let children = Map.new<str, Vec<u64>>()

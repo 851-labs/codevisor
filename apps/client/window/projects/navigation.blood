@@ -8,59 +8,31 @@ pub const NAVIGATION_KEY: str = "blood-navigation-v1"
     closes: Vec<client.pages.PendingClose> = []
     filing: Option<client.sidebar.FilingRecord> = .None
 }
-enum Durability { Stored(u64), Writing(core.RequestId, u64), Failed(u64), Unreadable }
-struct Navigation {
-    disk: Durability = .Stored(0)
-    revision: u64 = 0
-    edits: u64 = 0
-    waiting: Vec<client.pages.PendingClose> = []
-    closes: Vec<client.pages.PendingClose> = []
-}
-
 pub fn State.restore_navigation(mut s: State, json: Option<str>) {
     let .Some(text) = json else { return }
     let saved = std.json.decode<Journal>(text) catch { _ => {
-        s.navigation.disk = .Unreadable
+        s.history.layouts.unreadable()
         return
     } }
-    s.navigation.waiting = move saved.closes
-    s.navigation.closes = s.navigation.waiting.clone()
+    s.history.layouts.waiting = move saved.closes
     if move saved.filing is .Some(record) { s.sidebar.resume_filing(move record) }
     s.sidebar.resume(move saved.changes)
-    s.sidebar.show(s.known, s.shown, 0)
     s.project_navigation(0)
+    s.sidebar.show(s.known, s.shown, 0)
 }
 
 fn State.navigation_write(mut s: State, batch: core.RequestId) -> Option<client.pages.LayoutWrite> {
-    let closes = s.navigation.waiting.clone()
+    let closes = s.history.layouts.waiting.clone()
     for page in s.pages { page.collect_closes(mut closes) }
-    if closes != s.navigation.closes || s.navigation.edits != s.sidebar.serial() {
-        s.navigation.closes = move closes
-        s.navigation.edits = s.sidebar.serial()
-        s.navigation.revision += 1
-    }
-    let revision = s.navigation.revision
-    match s.navigation.disk {
-        .Unreadable => return .None
-        .Stored(n) | .Writing(_, n) | .Failed(n) => if revision == n { return .None }
-    }
+    if !s.history.layouts.navigation_needed(batch, s.sidebar.serial(), closes.clone()) { return .None }
     let json = std.json.encode(Journal {
-        changes: s.sidebar.pending(), closes: s.navigation.closes.clone(), filing: .Some(s.sidebar.filing_record())
+        changes: s.sidebar.pending(), closes: move closes, filing: .Some(s.sidebar.filing_record())
     })
-    s.navigation.disk = .Writing(batch, revision)
     .Some(client.pages.LayoutWrite { key: NAVIGATION_KEY, json })
 }
 
-fn State.navigation_saved(mut s: State, batch: core.RequestId, outcome: Result<(), client.pages.LayoutFailure>) -> bool {
-    if s.navigation.disk is .Writing(id, revision) && id == batch {
-        s.navigation.disk = if outcome is .Ok(_) { .Stored(revision) } else { .Failed(revision) }
-        return true
-    }
-    false
-}
-
 fn State.project_navigation(mut s: State, now: u64) {
-    s.resume_closes()
+    s.resume_closes(now)
     if !s.sidebar.project(mut s.known) { return }
     for page in mut s.pages {
         if s.known.workspace(page.id()) is .Some(w) { page.reconcile(w, now) }
@@ -70,18 +42,19 @@ fn State.project_navigation(mut s: State, now: u64) {
 }
 
 /// Reopen only pages with outstanding requests, without selecting them.
-priv fn State.resume_closes(mut s: State) {
-    if s.navigation.waiting.is_empty() { return }
+priv fn State.resume_closes(mut s: State, now: u64) {
+    if s.history.layouts.waiting.is_empty() { return }
     for w in s.known.workspaces {
-        if !s.navigation.waiting.any({ r => r.workspace == w.id && r.machine == w.machine }) { continue }
+        if !s.history.layouts.waiting.any({ r => r.workspace == w.id && r.machine == w.machine }) { continue }
         let visible = w.clone()
-        visible.tabs.retain { t => !s.navigation.waiting.any({ r =>
+        visible.tabs.retain { t => !s.history.layouts.waiting.any({ r =>
             r.workspace == w.id && r.machine == w.machine && r.pane == t.id.text
         }) }
         let page = s.history.layouts.open(visible)
-        page.resume_closes(w, s.navigation.waiting)
+        page.resume_closes(w, s.history.layouts.waiting)
+        s.sidebar.follow(s.known, s.shown, page.id(), page.strip(), page.selected_id().to_owned(), now)
         s.pages.push(move page)
-        s.navigation.waiting.retain { r => r.workspace != w.id || r.machine != w.machine }
-        if s.navigation.waiting.is_empty() { return }
+        s.history.layouts.waiting.retain { r => r.workspace != w.id || r.machine != w.machine }
+        if s.history.layouts.waiting.is_empty() { return }
     }
 }

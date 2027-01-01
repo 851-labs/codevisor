@@ -17,7 +17,7 @@ pub fn Groups.new() -> Groups { Groups {} }
 pub enum Prompt { Closed, Name { target: Target, draft: str } }
 pub enum Target { Create(Option<str>), Rename(str, str) }
 pub enum Sync {
-    Needed, Waiting(core.RequestId), Ready, Offline(str)
+    Cached, Needed, Waiting(core.RequestId), Ready, Offline(str)
     Preparing(Change), Pending(Vec<api.SyncEntry>), Writing(core.RequestId, Vec<api.SyncEntry>), Refused(str)
 }
 pub enum Arrange {
@@ -143,7 +143,7 @@ priv fn Groups.prepare(mut g: Groups, what: Change, uuid: str, now: i64) {
 }
 pub fn Groups.on(mut g: Groups, move m: Arrange) {
     if m is .Before(_, _) | .New(_) | .Move(_, _) | .Pin(_) | .Confirm | .Dissolve(_) | .Rename(_) {
-        if !(g.sync is .Ready) { return }
+        if !(g.sync is .Ready | .Cached) { return }
     }
     match move m {
         .Name(text) => if g.prompt is .Name { target, .. } {

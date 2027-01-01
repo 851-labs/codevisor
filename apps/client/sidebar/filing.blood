@@ -3,13 +3,17 @@ namespace client.sidebar
 pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg>
     needs { client.workspaces.Filing } {
     if move s.next_change(known) is .Some(m) { return .Some(move m) }
+    if s.preferences.needs_stamp() && !(s.preferences.transfer is .Failed(_)) {
+        let (uuid, now) = client.workspaces.Filing.stamp()
+        return .Some(.DatePreferences(uuid, now))
+    }
     if s.groups.sync is .Preparing(_) {
         let (uuid, now) = client.workspaces.Filing.stamp()
         return .Some(.Arrange(.Stamp(uuid, now)))
     }
     let .Some(i) = known.machines.find_index({ m => m.reach is .Online(_) }) else { return .None }
     let machine = known.machines[i].id
-    if s.preferences.transfer is .Needed {
+    if s.preferences.transfer is .Needed | .Cached {
         return .Some(.Syncing(client.workspaces.Filing.ask(machine, .Preferences)))
     }
     if s.preferences.pending() {
@@ -21,7 +25,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg>
         return .Some(.ForgetArchived(s.filed_archives[0].clone()))
     }
     match s.groups.sync {
-        .Needed => .Some(.Arrange(.Sent(client.workspaces.Filing.ask(machine, .Sections))))
+        .Needed | .Cached => .Some(.Arrange(.Sent(client.workspaces.Filing.ask(machine, .Sections))))
         .Preparing(_) => .None
         .Pending(entries) => .Some(.Arrange(.Sent(client.workspaces.Filing.ask(machine, .Put(entries.clone())))))
         .Ready | .Waiting(_) | .Writing(_, _) | .Offline(_) | .Refused(_) => .None
@@ -107,7 +111,7 @@ fn State.open_menu(s: State, key: Option<str>, known: client.workspaces.Snapshot
     cmds.context_menu_at(s.list.menu_id(key), move menu)
 }
 priv fn State.filing_menu(s: State, key: Option<str>, mut menu: ui.Menu<Msg>) {
-    if !(s.groups.sync is .Ready) { return }
+    if !(s.groups.sync is .Ready | .Cached) { return }
     let pinned = client.filing.PINNED
     if key is .Some(row) && Selection.of_row(row) is .Some(.Workspace(id)) {
         if s.family.quiet.contains(id) { return }
@@ -144,7 +148,7 @@ priv fn State.filing_menu(s: State, key: Option<str>, mut menu: ui.Menu<Msg>) {
 fn State.draw_prompt(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) -> bool {
     let .Name { draft, target } = s.groups.prompt else { return false }
     let action = if target is .Create(_) { "Create Section" } else { "Rename Section" }
-    let ready = !std.text.trim(draft).is_empty() && s.groups.sync is .Ready
+    let ready = !std.text.trim(draft).is_empty() && s.groups.sync is .Ready | .Cached
     if ready { v.key(.Enter, ui.Mods {}, .Arrange(.Confirm)) }
     v.key(.Escape, ui.Mods {}, .Arrange(.Cancel))
     let width = std.num.max(0.0, w - kit.SPACE_M * 2.0)
@@ -170,7 +174,7 @@ fn State.drop(
         s.move_heading(id, before)
         return
     }
-    if !(s.groups.sync is .Ready) { return }
+    if !(s.groups.sync is .Ready | .Cached) { return }
     if group_for(id, known, s.groups) is .Some(.Section(section)) {
         let target: Option<str> = .None
         if before is .Some(key) && group_for(key, known, s.groups) is .Some(.Section(next)) {
@@ -268,10 +272,10 @@ test "archiving forgets filing only after confirmation, even when navigation bea
     }
     s.arrange(.Pin("w"))
     let ticket = core.RequestId.new(1)
-    s.saving.push(.Writing(edit(w, .Archive), ticket))
+    s.saving.push(.Writing(edit(w, .Archive), ticket, 0))
     let _ = s.changed(ticket, .Err(.Refused { status: 409, message: "Busy" }))
     assert s.filed_archives.is_empty() && s.pins() == ["W"]
-    s.saving = [.Writing(edit(w, .Archive), ticket)]
+    s.saving = [.Writing(edit(w, .Archive), ticket, 0)]
     s.hear(.Workspaces { machine: w.machine.clone(), workspaces: [], archived: [w.clone()] })
     assert s.filed_archives.len() == 1
     s.forget_archived(w.id, client.workspaces.Snapshot { archived: [w.clone()] })
