@@ -188,9 +188,12 @@ test "Info offers only known details and every tab and detail has a symbol" {
     r.size = .Ready(id, api.WorkspaceSize { bytes: .None })
     let rows = r.info(of)
     assert rows.len() == 2 && rows[0].value == "emojis" && rows[1].value == "This Mac"
+    r.size = .Loading(id)
+    let pending = r.info(of)
+    assert pending.len() == 3 && pending[1].value == "Loading…" && pending[2].title == "Machine"
     r.size = .Ready(id, api.WorkspaceSize { bytes: .Some(0) })
     let all = r.info(of)
-    assert all.len() == 3 && all[1].value == "0 B"
+    assert all.len() == pending.len() && all[1].value == "0 B" && all[2].title == "Machine"
     for item in all { assert !(item.icon is .None) }
     r.git = .Ready(id, api.WorkspaceGit { branch: .Some("main"), pull_request: .Some(.None) })
     let checked = r.info(of)

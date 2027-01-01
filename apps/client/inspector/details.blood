@@ -77,6 +77,8 @@ fn Readings.info(r: Readings, of: Subject) -> Vec<InfoRow> {
     }
     if r.size.data() is .Some(size) && size.bytes is .Some(n) {
         rows.push(fact("Size", client.icons.Icon.CheckoutSize.symbol(), bytes(n)))
+    } else if of.machine is .Some(host) && host.reach is .Online && r.size is .Needed | .Loading(_) {
+        rows.push(fact("Size", client.icons.Icon.CheckoutSize.symbol(), "Loading…"))
     }
     if of.machine is .Some(m) && !m.name.is_empty() {
         rows.push(fact("Machine", client.icons.for_machine(m.kind).symbol(), m.name.clone()))
@@ -86,7 +88,7 @@ fn Readings.info(r: Readings, of: Subject) -> Vec<InfoRow> {
 priv fn Readings.info_status(r: Readings, online: bool, empty: bool) -> str {
     if !online { return if empty { "Offline" } else { "Offline · Last known" } }
     let status = r.git.status(online)
-    let size = r.size.status(online)
+    let size = if r.size is .Needed | .Loading(_) { "" } else { r.size.status(online) }
     if status == size {
         if empty && status.is_empty() { return "No details" }
         return status
