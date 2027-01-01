@@ -43,6 +43,7 @@ fn Tint.color(k: Tint, p: kit.Palette) -> ui.Color {
     pub role: Role = Role.Item
     pub height: f32 = kit.SIDEBAR_ROW_HEIGHT
     pub subtitle: str = ""
+    pub preview: Option<Preview> = .None
     /// Only tint a matching leading phrase, keeping the rest in secondary ink.
     pub subtitle_prefix: Option<(str, Tint)> = .None
     pub detail: str = ""

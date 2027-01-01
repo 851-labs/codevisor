@@ -92,3 +92,18 @@ test "the window sends split and close to the bot conversation without closing t
         assert d.shows("Message") && !d.shows("Terminal")
     }
 }
+
+test "stepping through bots wraps past Feed and the closed archive" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        d.send_msg(.Learned(.Preference(.Changed(.Feed, .On(true)))))
+        press(mut d, .Bots)
+        settle_bot_dock(mut d)
+        assert d.shows("Feed, 2 new posts")
+        assert d.page.state.bots.destination() == .Some("bot:laptop:Pixel")
+        press(mut d, .PreviousTab)
+        assert d.page.state.bots.destination() == .Some("bot:studio:Reed")
+        press(mut d, .NextTab)
+        assert d.page.state.bots.destination() == .Some("bot:laptop:Pixel")
+    }
+}

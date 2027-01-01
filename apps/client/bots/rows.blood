@@ -41,7 +41,7 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
                     let _ = s.homes.insert(item.id.clone(), move home)
                 }
             }
-            item.accessibility_label = if !item.is_emphasized { "${b.name}, ${item.subtitle}" } else {
+            item.accessibility_label = if !(item.preview is .Some(.Unread)) { "${b.name}, ${item.subtitle}" } else {
                 "${b.name}, Unread ${item.subtitle}"
             }
             if !b.is_archived && s.groups.parent(b.id) is .Some(parent) {
@@ -89,7 +89,7 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
         rows.push(move item)
     }
     s.section(mut rows, "archive", "Archived", move archived)
-    s.order = [r.id.clone() for r in rows if r.id.starts_with("bot:") || r.id == client.filing.FEED_ROW]
+    s.order = [r.id.clone() for r in rows if r.id.starts_with("bot:")]
     if s.selected is .Some(key) && s.find(key) is .None && !s.is_feed(key) { s.selected = .None }
     if s.selected is .None {
         for key in s.order {
@@ -124,19 +124,20 @@ pub fn State.find(s: State, key: str) -> Option<view api.Bot> {
 priv fn bot_row(
     machine: client.workspaces.MachineId, b: api.Bot) -> kit.navigation.Item {
     let row = kit.navigation.Item.new(bot_key(machine, b), b.name, .None)
-    row.height = 52.0
-    row.indentation = 44.0
+    row.height = 80.0
+    row.preview = .Some(.Message)
+    row.indentation = 52.0
     row.subtitle = "No messages yet"
     row
 }
 priv fn describe(mut row: kit.navigation.Item, x: client.workspaces.BotSession) {
     if !x.preview.is_empty() { row.subtitle = x.preview.clone() }
     match x.attention {
-        .Working => { row.subtitle = "Working…"; row.indicator = .Dot(.Green) }
-        .Question => { row.subtitle = "Needs your answer"; row.indicator = .Dot(.Orange) }
-        .Approval => { row.subtitle = "Needs your approval"; row.indicator = .Dot(.Orange) }
-        .Failed { reason } => { row.subtitle = "Failed · $reason"; row.indicator = .Dot(.Red) }
-        .Unread => { row.indicator = .Dot(.Accent); row.is_emphasized = true }
+        .Working => { row.subtitle = "Working…"; row.preview = .Some(.Typing) }
+        .Question => { row.subtitle = "Needs your answer"; row.preview = .Some(.Notice(.Orange)) }
+        .Approval => { row.subtitle = "Needs your approval"; row.preview = .Some(.Notice(.Orange)) }
+        .Failed { reason } => { row.subtitle = "Failed · $reason"; row.preview = .Some(.Notice(.Red)) }
+        .Unread => { row.preview = .Some(.Unread) }
         .None => {}
     }
 }
