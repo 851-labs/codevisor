@@ -44,7 +44,7 @@ that refuses installers.
 
 ### Tests that work only inside Node
 
-The `server` kit passes on Blood, so a failure there is new. It skips 243 of Node's 2,848 tests, listed
+The `server` kit passes on Blood, so a failure there is new. It skips 244 of Node's 2,848 tests, listed
 by name in `app/inside-node.json`. They replace a service, a function or the clock inside the Node
 process, or look at its memory, and none of that reaches another process. The `app` kit covers the same
 areas from outside:
@@ -61,7 +61,7 @@ areas from outside:
 | Sandboxes                              |      39 | Hand the server a fake sandbox service                                                   | `sandboxes`, `cloud-sandboxes`, `managed-plugins`                                                          |
 | Codevisor Cloud and direct connections |       9 | Hand the server a fake cloud connection                                                  | `cloud`                                                                                                    |
 | Screens, simulators and voice          |      37 | Hand the server a fake desktop, screen, simulator or voice service                       | `desktop-setup`, `desktop-command`, `linux-desktops`, `screen-sharing`, `simulators`, `voice`              |
-| Starting, updating and pages           |      16 | Start parts of the server by hand, or hand it a fake updater or page reader              | `serve`, `updates`, `web-pages`, `machine-doors`                                                           |
+| Starting, updating and pages           |      17 | Start parts of the server by hand, or hand it a fake updater or page reader              | `serve`, `updates`, `app-update-progress`, `web-pages`, `machine-doors`                                    |
 | Test tools                             |       3 | Test the test fixtures or a tool for developers                                          | Not needed                                                                                                 |
 
 Nothing outside Node covers these, because they need a fault or a moment that only the process itself
@@ -85,11 +85,6 @@ fail, for example, use a database trigger (`failing-saves-test-support.ts`). Add
 when that can't be done, and say above if nothing else covers it. A test that passes there and fails on
 Blood shows a gap in Blood.
 
-The restart test in `routes/fresh-agent-sessions` fails now and then. Its fake runtime restarts without
-closing the runner's connection, and the fake runner reports that its agents are gone up to 3 ms later.
-A message sent in between goes to the old agent. When a real runner goes away its connection closes, and
-Blood then forgets its agents at once.
-
 Where the TypeScript server is wrong and Blood is right:
 
 - A terminal whose id starts with a colon, such as `:bg:job`, belongs to any chat that has no agent
@@ -98,6 +93,9 @@ Where the TypeScript server is wrong and Blood is right:
   older one and closes the newer. Blood keeps the newest (`app/browser-use.test.ts`).
 - After a self-update without systemd, the TypeScript server writes its log to `/dev/null`. Blood keeps
   writing to `server.log`.
+- After an update, a person answers a question from before it. The TypeScript server saves the answer and
+  the message that carries it in two steps, so the agent can get the restart notice without the answer.
+  Blood saves both at once.
 - A TypeScript server started by any systemd service, such as cron, asks `systemctl` to restart
   `codevisor-server.service` after an update, and the update fails when there is no such unit. Blood
   asks only when it runs in that unit.
@@ -168,7 +166,7 @@ Tests must never touch the accounts, keychain or browser of the person who runs 
 | Variable                   | Meaning                                                      |
 | -------------------------- | ------------------------------------------------------------ |
 | `BLOOD_SERVER_LOG=1`       | Prints what the server says                                  |
-| `BLOOD_TEST_TIMEOUT`       | Milliseconds for one test, 8,000 unless set                  |
+| `BLOOD_TEST_TIMEOUT`       | Milliseconds for one test, 30,000 unless set                 |
 | `BLOOD_WORKERS`            | Test files at the same time, 6 unless set                    |
 | `BLOOD_SERVER_MOUNT_TABLE` | A file that stands in for the machine's list of disks        |
 | `BLOOD_SERVER_…`           | Switched on by tests that need a part that is off by default |

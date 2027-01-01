@@ -58,9 +58,9 @@ const publishLoadedSessions = (
   channel: RunnerTransport
 ): void => {
   let published = "[]"
-  const look = setInterval(() => {
+  const loadedSessions = () => {
     const known = agents.loadedAgentSessions()
-    const sessions = agents.loadedAgentSessionIds().map(
+    return agents.loadedAgentSessionIds().map(
       (sessionId) =>
         known.find((session) => session.sessionId === sessionId) ?? {
           sessionId,
@@ -68,12 +68,39 @@ const publishLoadedSessions = (
           resumable: true
         }
     )
-    const text = JSON.stringify(sessions)
-    if (text === published) return
-    published = text
+  }
+  const publish = (): void => {
+    const sessions = loadedSessions()
+    published = JSON.stringify(sessions)
     channel.send({ type: "loaded", sessions })
-  }, LOADED_LOOK_MS)
-  channel.onClose(() => clearInterval(look))
+  }
+  const publishChange = (): void => {
+    if (JSON.stringify(loadedSessions()) !== published) publish()
+  }
+  const look = setInterval(publishChange, LOADED_LOOK_MS)
+  const unhook = afterAgentsEnd(agents, publish)
+  channel.onClose(() => {
+    clearInterval(look)
+    unhook()
+  })
+}
+
+const afterAgentsEnd = (agents: object, publish: () => void): (() => void) => {
+  if (!("sinks" in agents) || !(agents.sinks instanceof Map)) return () => undefined
+  const { sinks } = agents
+  sinks.delete = (id: unknown) => {
+    const ended = Map.prototype.delete.call(sinks, id)
+    publish()
+    return ended
+  }
+  sinks.clear = () => {
+    Map.prototype.clear.call(sinks)
+    publish()
+  }
+  return () => {
+    Reflect.deleteProperty(sinks, "delete")
+    Reflect.deleteProperty(sinks, "clear")
+  }
 }
 
 const plainInput = (input: string | PromptInput): string | PromptInput => {

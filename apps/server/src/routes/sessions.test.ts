@@ -7,6 +7,7 @@ import { Schema } from "effect"
 import { describe, expect, it } from "vitest"
 
 import { jsonRequest, run, start, tempDirs, waitFor, listEvents } from "../test-support.js"
+import { endedTurns } from "./bot-test-support.js"
 import {
   CreatedSession,
   Identified,
@@ -249,7 +250,7 @@ describe("sessions routes", () => {
   })
 
   it("creates sessions with harness titles, deferred and concurrent creation, and lookups", async () => {
-    const { agents, server, workspace, workspaceFolder } = await setUpWorkspace()
+    const { agents, server, services, workspace, workspaceFolder } = await setUpWorkspace()
     const session = await createFirstSession(server, workspace)
     await agents.emit(session.agentSessionId, {
       kind: "session.updated",
@@ -321,6 +322,7 @@ describe("sessions routes", () => {
       method: "POST"
     })
     await waitFor(() => agents.prompts.some((prompt) => prompt[1] === "hello deferred"))
+    await waitFor(() => endedTurns({ services }, deferred.id) > 0)
     const deferredDetail = decode(
       Schema.Struct({ session: Schema.Struct({ agentSessionId: Schema.optional(Schema.String) }) })
     )((await jsonRequest(server, `/v1/sessions/${deferred.id}`)).body)

@@ -470,8 +470,11 @@
     {
       "name": "Starting, updating and pages",
       "reason": "Start parts of the server by hand, or hand it a fake updater or page reader",
-      "coveredBy": ["serve", "updates", "web-pages", "machine-doors"],
+      "coveredBy": ["serve", "updates", "app-update-progress", "web-pages", "machine-doors"],
       "tests": {
+        "restart-drain": [
+          "restart drain > preserves fresh host progress after draining and rejects stale progress"
+        ],
         "server": [
           "@codevisor/server > fails startup cleanly when orphan reconciliation cannot read sessions",
           "@codevisor/server > fails startup cleanly when wiring the app throws",
