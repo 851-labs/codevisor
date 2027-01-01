@@ -1,6 +1,6 @@
 namespace server.chrome
 
-priv linear struct Welcome { app: server.app.App, browser: server.tabs.Browser }
+priv linear struct Welcome { app: server.app.App, browser: server.tabs.Browser, arrival: u64 }
 
 priv const PLACE: str = server.browser.EXTENSION
 priv const OVERRIDE: str = "CODEVISOR_BROWSER_CDP_URL"
@@ -37,23 +37,24 @@ pub fn answer_extension(app: server.app.App, request: server.http.Request, mut c
     let origin = request.header("origin")
     let is_expected = if is_native { origin is .None } else { origin == .Some("chrome-extension://$EXTENSION_ID") }
     if !is_expected || !request.is_direct_local() { return .Taken }
+    let arrival = app.browsers.next_arrival()
     let conversation = connection.accept_socket(request)?
     let challenge: Option<Challenge> = if is_native { .Some(challenge_for(app, conversation.outbox)) } else { .None }
-    serve(app, move conversation, mut connection, challenge)
+    serve(app, move conversation, mut connection, challenge, arrival)
     .Taken
 }
 
-priv fn serve(app: server.app.App, move conversation: server.http.Conversation, mut connection: server.http.Connection, challenge: Option<Challenge>) needs { server.app.AppHost } {
+priv fn serve(app: server.app.App, move conversation: server.http.Conversation, mut connection: server.http.Connection, challenge: Option<Challenge>, arrival: u64) needs { server.app.AppHost } {
     let browser = server.tabs.Browser.new(server.cdp.voice_through(conversation.outbox), .Extension, .None, server.chromium.downloads_folder(app), false, false)
     let is_welcome = challenge is .None
-    if is_welcome { welcome(app, browser) }
+    if is_welcome { welcome(app, browser, arrival) }
     let outbox = conversation.outbox.share()
     conversation.hold(mut connection, LOOK_MS, { moment, mut connection =>
         if is_welcome {
             if moment is .Heard { message: .Text { text } } { browser.hear(text) }
         } else if challenge is .Some(asked) && asked.is_met(moment, outbox) {
             is_welcome = true
-            welcome(app, browser)
+            welcome(app, browser, arrival)
         }
         if app.is_closing() { outbox.close(GOING_AWAY, "Codevisor browser relay is closed") }
     })
@@ -68,8 +69,8 @@ const GOING_AWAY: u16 = 1001
 
 priv fn override_address() -> Option<str> needs { std.sys.ProcSys } { server.environment.Environment.inherited().get(OVERRIDE) }
 
-priv fn welcome(app: server.app.App, browser: server.tabs.Browser) needs { server.app.AppHost } {
-    let greeting = Welcome { app: app.share(), browser: browser.share() }
+priv fn welcome(app: server.app.App, browser: server.tabs.Browser, arrival: u64) needs { server.app.AppHost } {
+    let greeting = Welcome { app: app.share(), browser: browser.share(), arrival }
     app.crew.keep(std.sys.Thread.spawn<Welcome, ()>(move greeting, std.sys.Thread.Options {}, |move greeting| {
         greeting.run()
         Welcome.end(move greeting)
@@ -80,15 +81,14 @@ priv fn Welcome.run(greeting: Welcome) needs { server.app.AppHost } {
     let browser = greeting.browser.share()
     defer server.tabs.Browser.release(move browser)
     if !answers(browser) || (try server.browser.announce(browser)) is .Err(_) { return browser.close() }
-    let old = greeting.app.browsers.take(PLACE)
-    greeting.app.browsers.keep(PLACE, browser.share())
-    let .Some(last) = move old else { return }
+    let replaced = greeting.app.browsers.keep_latest(PLACE, browser.share(), greeting.arrival)
+    let .Some(last) = move replaced else { return }
     last.close()
     server.tabs.Browser.release(move last)
 }
 
 priv fn Welcome.end(move greeting: Welcome) needs { server.app.Parting } {
-    let Welcome { app, browser } = move greeting
+    let Welcome { app, browser, arrival } = move greeting
     server.tabs.Browser.release(move browser)
     server.app.App.release(move app)
 }

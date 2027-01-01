@@ -67,7 +67,7 @@ Node's process and needs rewriting. A test that passes there and fails on Blood 
 The stand-in has no plugin catalog, desktop, simulators, voice or sandboxes, so a test of those that
 fails on both with different errors still has to be read.
 
-On January 1, 2027, 254 of 2,836 tests failed on Blood:
+On January 1, 2027, 252 of 2,836 tests failed on Blood:
 
 | Area                                  | Failing | Same failure on Node | To be read or checked |
 | ------------------------------------- | ------: | -------------------: | --------------------: |
@@ -78,13 +78,16 @@ On January 1, 2027, 254 of 2,836 tests failed on Blood:
 | Files and Git                         |      11 |                   11 |                     0 |
 | Plugins and tool servers              |      22 |                   10 |                    12 |
 | Sandboxes                             |      38 |                   38 |                     0 |
-| Screen, desktop, simulators and voice |      38 |                   20 |                    18 |
-| Now and then                          |       2 |                      |                     2 |
+| Screen, desktop, simulators and voice |      37 |                   20 |                    17 |
+| Now and then                          |       1 |                      |                     1 |
 
-The tests in the last column outside the screen and voice area have been read: each passes in a fake
-service or watches a function inside Node's process. None showed a gap in Blood. The 18 about screens,
-desktops, simulators and voice haven't been read yet. The two that fail now and then are in
-`routes/browser-use` and `routes/fresh-agent-sessions`.
+The tests in the last column have all been read. Each passes in a fake service or watches a function
+inside Node's process, and none shows a gap in Blood.
+
+The one that fails now and then is the restart test in `routes/fresh-agent-sessions`. Its fake
+runtime restarts without closing the runner's connection, and the fake runner reports that its agents
+are gone up to 3 ms later. A message sent in between goes to the old agent. When a real runner goes
+away its connection closes, and Blood then forgets its agents at once.
 
 A rewritten test has to pass in Node's own suite, with `--on-node` and on Blood.
 
@@ -92,6 +95,8 @@ Where the TypeScript server is wrong and Blood is right:
 
 - A terminal whose id starts with a colon, such as `:bg:job`, belongs to any chat that has no agent
   yet, so archiving that chat's workspace refuses the terminal. In Blood it belongs to no chat.
+- When Chrome connects twice and the older connection answers last, the TypeScript server keeps the
+  older one and closes the newer. Blood keeps the newest (`app/browser-use.test.ts`).
 
 The kits import the server's and the packages' TypeScript by name, as `@codevisor/runner/src/…`.
 `package-sources.mjs` tells Vitest where those are, and `tsconfig.sources.json` tells TypeScript.

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { WebSocket } from "ws"
 
 import { BUILTIN, openMachine, openShop, textOf } from "./browser-machine.js"
@@ -183,6 +183,24 @@ describe.skipIf(chromeProgram === undefined)("the built-in browser", () => {
   })
 })
 
+const EXTENSION = "chrome-extension://clemkifaacpllomplgomnkbeoiindbhl"
+
+const connectSlowExtension = async (url: string) => {
+  const socket = new WebSocket(`${url.replace("http:", "ws:")}/v1/browser-use/extension/socket`, {
+    headers: { Origin: EXTENSION }
+  })
+  onTestFinished(() => socket.terminate())
+  const released = Promise.withResolvers<void>()
+  const asked = new Promise((resolve) => socket.once("message", resolve))
+  socket.on("message", async (raw: Buffer) => {
+    const { id } = parsed<{ id: number }>(raw.toString())
+    await released.promise
+    socket.send(JSON.stringify({ id, result: { targetInfos: [] } }))
+  })
+  await new Promise((resolve) => socket.once("open", resolve))
+  return { socket, asked, answer: released.resolve }
+}
+
 const OPENS_CHROME = process.platform === "darwin" ? /com\.google\.Chrome/ : /chrome/
 
 describe("connecting Chrome", () => {
@@ -210,6 +228,23 @@ describe("connecting Chrome", () => {
     expect(
       (await fetch(`${server.url}/v1/browser-use/extension/elsewhere`, { method: "POST" })).status
     ).toBe(404)
+  })
+
+  it("keeps the newest Chrome connection when an older one answers late", async () => {
+    const { server, get } = await openMachine()
+    const older = await connectSlowExtension(server.url)
+    await older.asked
+    const newer = await connectSlowExtension(server.url)
+    const olderClosed = new Promise((resolve) => older.socket.once("close", resolve))
+    newer.answer()
+    await vi.waitFor(
+      async () => expect(await get("/v1/browser-use")).toMatchObject({ chromeConnected: true }),
+      PATIENCE
+    )
+    older.answer()
+    await olderClosed
+    expect(newer.socket.readyState).toBe(WebSocket.OPEN)
+    expect(await get("/v1/browser-use")).toMatchObject({ chromeConnected: true })
   })
 
   it.skipIf(chromeProgram === undefined)(
