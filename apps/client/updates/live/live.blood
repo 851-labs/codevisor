@@ -1,0 +1,32 @@
+/// Updates on the machines. `main` starts `run_worker` beside the window and provides the layer, as for
+/// `client.connection`. It finds a machine through `client.calls.Addresses`.
+///
+/// A machine says with an event that something changed, and is then asked again. Every five minutes all are, because a
+/// new version doesn't announce itself. While a server updates, a task looks at it every two seconds.
+namespace client.updates.live
+
+pub enum Job {
+    Follow { machines: Vec<client.workspaces.Machine>, channel: str }
+    LookAt(client.workspaces.MachineId)
+    /// Looks at all. A new look asks each machine to ask where its updates come from.
+    LookAround { is_new: bool }
+    /// A server is at an update that began elsewhere.
+    Resume { machine: client.workspaces.MachineId, version: str, build: Option<i64> }
+    Do(client.updates.Act)
+    Flush(u64)
+}
+pub layer LiveUpdates(client_end: worker.ClientEnd<Job, client.updates.Overview>): client.updates.Updates {
+    fn follow(machines: Vec<client.workspaces.Machine>, channel: str) {
+        let job = Job.Follow { machines: machines.clone(), channel: channel.clone() }
+        client_end.send_latest(move job, { old => old is .Follow { .. } })
+    }
+    fn look_at(machine: client.workspaces.MachineId) {
+        client_end.send_latest(.LookAt(machine.clone()), { old => old is .LookAt(m) && m == machine })
+    }
+    fn run(act: client.updates.Act) { client_end.send_latest(.Do(act.clone()), { _ => false }) }
+    fn take_overview() -> Option<client.updates.Overview> {
+        // The worker joins them, so there is one at most.
+        let all = client_end.take_events()
+        all.try_remove(0)
+    }
+}

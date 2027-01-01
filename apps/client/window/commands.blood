@@ -4,12 +4,15 @@ namespace client.window
 struct Commands {
     keymap: kit.commands.Keymap
     strokes: kit.commands.KeySequenceState = kit.commands.KeySequenceState.new()
-    palette: kit.CommandPalette = kit.CommandPalette.new()
-    /// What the palette lists since it opened.
-    items: Vec<kit.CommandPaletteItem> = []
+    palette: Palette = Palette {}
     /// What the menu bar says, to give it to the system only when that changes.
     menu_bar: str = ""
     simulator: Option<client.simulator.Commands> = .None
+}
+struct Palette {
+    shown: kit.CommandPalette = kit.CommandPalette.new()
+    /// What it lists since it opened.
+    items: Vec<kit.CommandPaletteItem> = []
 }
 fn Commands.new() -> Commands {
     Commands { keymap: kit.commands.Keymap.new([c.for_kit() for c in Command.values()]) }
@@ -24,7 +27,7 @@ fn Commands.new() -> Commands {
     SplitRight, SplitDown, NextPane, PreviousPane, NextTab, PreviousTab, NextWorkspace, PreviousWorkspace
     FindChat, FindNext, FindPrevious, AddToChat
     Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
-    ShowWindow, Settings, Shortcuts, Quit
+    ShowWindow, Settings, Updates, Shortcuts, Quit
 }
 fn Command.for_kit(c: Command) -> kit.commands.Command { c.for_kit_with(ui.key_style()) }
 fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command {
@@ -55,6 +58,7 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
         .Next => ("review.next", "Next Change"), .Viewed => ("review.viewed", "Toggle Viewed")
         .Comment => ("review.comment", "Line Comment")
         .ShowWindow => ("window.show", "Open Codevisor"), .Shortcuts => ("shortcuts", "Keyboard Shortcuts")
+        .Updates => ("updates", "Check for Updates…")
         .Settings => ("settings", "Settings…"), .Quit => ("quit", "Quit Codevisor")
     }
     let (usual, in_shell) = if style is .Mac { c.mac_keys() } else { c.pc_keys() }
@@ -81,7 +85,7 @@ priv fn Command.mac_keys(c: Command) -> (str, str) {
         .Save => "cmd+s", .ShowFind => "cmd+f", .Jump => "ctrl+g", .Undo => "cmd+z", .Redo => "shift+cmd+z"
         .Scope => "shift+cmd+m", .Files => "shift+cmd+f", .Switch => "shift+cmd+u"
         .Previous => "ctrl+up", .Next => "ctrl+down", .Viewed => "shift+cmd+v", .Comment => "shift+cmd+l"
-        .SplitLeft | .SplitUp | .ShowWindow | .Shortcuts => ""
+        .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts => ""
         .Settings => "cmd+,", .Quit => "cmd+q"
     }
     (usual, if c is .ShowFind { "cmd+f" } else { "" })
@@ -113,7 +117,7 @@ priv fn Command.pc_keys(c: Command) -> (str, str) {
         .Scope => ("shift+cmd+m", ""), .Files => ("shift+cmd+f", ""), .Switch => ("shift+cmd+u", "")
         .Previous => ("cmd+up", ""), .Next => ("cmd+down", ""), .Viewed => ("shift+cmd+v", "")
         .Comment => ("shift+cmd+l", "")
-        .SplitLeft | .SplitUp | .ShowWindow | .Shortcuts => ("", "")
+        .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts => ("", "")
         .Settings => ("cmd+,", "cmd+,"), .Quit => ("cmd+q", "shift+cmd+q")
     }
 }
@@ -129,13 +133,13 @@ fn Command.place(c: Command) -> str {
         | .Bots | .Code | .Feed | .NewChat | .NewTab | .Close | .CloseWindow | .ShowCommands | .ToggleSidebar
         | .ToggleInspector | .SplitRight
         | .SplitDown | .NextPane | .PreviousPane | .NextTab | .PreviousTab | .NextWorkspace | .PreviousWorkspace
-        | .SplitLeft | .SplitUp | .ShowWindow | .Settings | .Shortcuts | .Quit => ""
+        | .SplitLeft | .SplitUp | .ShowWindow | .Settings | .Updates | .Shortcuts | .Quit => ""
     }
 }
 /// The commands by the menu they are in, for the page of shortcuts.
 fn command_groups() -> Vec<(str, Vec<Command>)> {
     [
-        ("Codevisor", [Command.Settings, .Shortcuts, .ShowWindow, .Quit])
+        ("Codevisor", [Command.Updates, .Settings, .Shortcuts, .ShowWindow, .Quit])
         ("Bots", [Command.NewBot, .ArchiveBot])
         ("Chats and Tabs", [Command.NewChat, .NewTab, .Close, .CloseWindow, .NextTab, .PreviousTab])
         ("Find in Chat", [Command.FindChat, .FindNext, .FindPrevious])
@@ -174,13 +178,13 @@ priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
         .NextTab => .Some(.NextTab), .PreviousTab => .Some(.PreviousTab)
         .Back | .Forward | .NextRow | .PreviousRow | .NewProject | .NewBot | .ArchiveBot | .ArchiveWorkspace
         | .Bots | .Code | .Feed | .NewChat | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector
-        | .NextWorkspace | .PreviousWorkspace | .ShowWindow | .Settings | .Shortcuts | .Quit => .None
+        | .NextWorkspace | .PreviousWorkspace | .ShowWindow | .Settings | .Updates | .Shortcuts | .Quit => .None
     }
 }
 /// Whether what it does shows in the window, so that the settings over it have to go first.
 priv fn Command.closes_settings(c: Command) -> bool {
     match c {
-        .ShowWindow | .Settings | .Shortcuts | .Quit | .CloseWindow | .ShowCommands => false
+        .ShowWindow | .Settings | .Updates | .Shortcuts | .Quit | .CloseWindow | .ShowCommands => false
         // They are for what is behind the settings, so they don't run at all.
         .AddToChat | .FindChat | .FindNext | .FindPrevious | .Save | .ShowFind | .Jump | .Undo | .Redo
         | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => false
@@ -192,7 +196,8 @@ priv fn Command.closes_settings(c: Command) -> bool {
 }
 /// Whether it works while the window is closed. What shows in the window opens it.
 priv fn Command.runs_without_window(c: Command) -> bool {
-    c is .Bots | .Code | .NewBot | .NewProject | .NewChat | .ShowCommands | .ShowWindow | .Settings | .Shortcuts | .Quit
+    c is .Bots | .Code | .NewBot | .NewProject | .NewChat | .ShowCommands | .ShowWindow | .Settings | .Updates
+        | .Shortcuts | .Quit
 }
 /// Whether it can be done now.
 fn State.can_run(s: State, c: Command) -> bool {
@@ -308,8 +313,8 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         .NewChat => { s.side = .Code; s.show(.NewChat, now); s.draft.focus(mut cmds) }
         .ShowCommands => {
             let all = [s.command_now(c) for c in Command.values() if c != .ShowCommands]
-            s.commands.items = kit.commands.palette_items(all, s.commands.keymap, s.places())
-            s.commands.palette.open("")
+            s.commands.palette.items = kit.commands.palette_items(all, s.commands.keymap, s.places())
+            s.commands.palette.shown.open("")
         }
         .ToggleSidebar => {
             let before = s.panes.prefers_sidebar()
@@ -332,6 +337,10 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         .ShowWindow => s.show_window()
         .Quit => s.ask_to_quit(mut cmds)
         .Settings => s.open_settings(.None, mut cmds)
+        .Updates => {
+            s.chosen.updates.ask(.Check)
+            s.open_settings(.Some(client.settings.places.Link { place: .Updates }), mut cmds)
+        }
         .Shortcuts => s.open_settings(.Some(client.settings.places.Link.to(.Shortcuts, "")), mut cmds)
         .AddToChat | .FindChat | .FindNext | .FindPrevious | .Save | .ShowFind | .Jump | .Undo | .Redo
         | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => {}

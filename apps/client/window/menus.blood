@@ -28,7 +28,7 @@ fn State.menu_bar(s: State) -> ui.Menu<Msg> {
     m.menu("Codevisor") { mut a =>
         a.standard(.About)
         a.line()
-        s.add_items(mut a, [Command.Settings])
+        s.add_items(mut a, [Command.Settings, .Updates])
         kit.add_app_menu_items(mut a) { mut a => s.add_items(mut a, [Command.Quit]) }
     }
     m.menu("File") { mut f =>

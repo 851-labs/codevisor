@@ -1,0 +1,145 @@
+/// What the tasks of the worker know together.
+namespace client.updates.live
+
+struct Hub {
+    hosts: Vec<Host> = []
+    /// Where updates of servers come from: "stable" or "alpha".
+    channel: str = "stable"
+    check: client.updates.Check = .First
+    round: Round = .Rest
+    all: client.updates.UpdateAll = .Idle
+    /// What the window has heard last.
+    told: client.updates.Overview = client.updates.Overview {}
+    orders: Vec<(u64, Order)> = []
+    last_ticket: u64 = 0
+}
+/// What a task of the worker has to do. It finds it by its ticket.
+enum Order {
+    LookAround
+    LookAt(client.workspaces.MachineId)
+    Server { machine: client.workspaces.MachineId, start: Start }
+    Harness { machine: client.workspaces.MachineId, id: str }
+    Cancel(client.workspaces.MachineId)
+    All(Vec<Plan>)
+}
+/// A look at all machines. What the person asks for is a new look, and the others take what the machines know.
+enum Round { Rest, Known, New, KnownThenNew }
+
+fn Hub.index(h: Hub, machine: client.workspaces.MachineId) -> Option<u64> {
+    h.hosts.find_index({ one => one.machine.id == machine })
+}
+fn Hub.change(mut h: Hub, machine: client.workspaces.MachineId, change: (mut Host) -> ()) {
+    if h.index(machine) is .Some(i) { change(mut h.hosts[i]) }
+}
+/// Gives those that are there now and weren't before.
+fn Hub.follow(mut h: Hub, machines: Vec<client.workspaces.Machine>) -> Vec<client.workspaces.MachineId> {
+    let (old, back): (Vec<Host>, Vec<client.workspaces.MachineId>) = (std.mem.take(mut h.hosts), [])
+    for m in machines {
+        // Sandboxes come with their providers, in a list of their own.
+        if m.kind is .Sandbox { continue }
+        let known: Option<Host> = .None
+        if old.find_index({ one => one.machine.id == m.id }) is .Some(i) { known = old.try_remove(i) }
+        let host = move known ?? Host { machine: client.workspaces.Machine { reach: .Connecting, ..m.clone() } }
+        let was_there = host.is_online()
+        host.machine = m.clone()
+        if host.is_online() && !was_there { back.push(m.id.clone()) }
+        h.hosts.push(move host)
+    }
+    back
+}
+fn Hub.overview(h: Hub) -> client.updates.Overview {
+    client.updates.Overview {
+        check: h.check, all: h.all, machines: [host.overview() for host in h.hosts if host.knows_something()]
+    }
+}
+priv fn Host.knows_something(h: Host) -> bool { h.info is .Some(_) || !h.trouble.is_empty() || !h.harnesses.is_empty() }
+
+fn Hub.issue(mut h: Hub, move order: Order) -> u64 {
+    h.last_ticket += 1
+    h.orders.push((h.last_ticket, move order))
+    h.last_ticket
+}
+fn Hub.take_order(mut h: Hub, ticket: u64) -> Option<Order> {
+    let i = h.orders.find_index({ one => one.0 == ticket }) ?? return .None
+    let (_, order) = move h.orders.try_remove(i)?
+    .Some(move order)
+}
+/// What has to be done for a job. What the person asked for shows at once.
+fn Hub.begin(mut h: Hub, move job: Job) -> Vec<Order> {
+    match move job {
+        .Follow { machines, channel } => {
+            let is_other = std.mem.replace(mut h.channel, channel.clone()) != channel
+            let back = h.follow(machines)
+            if h.check is .First || is_other {
+                if h.hosts.any({ one => one.is_online() }) && h.begin_round(is_other) { return [.LookAround] }
+            }
+            [Order.LookAt(move one) for one in move back]
+        }
+        .LookAt(machine) => [.LookAt(machine)]
+        .LookAround { is_new } => if h.begin_round(is_new) { [.LookAround] } else { [] }
+        .Do(.Check) => if h.begin_round(true) { [.LookAround] } else { [] }
+        .Resume { machine, version, build } => h.begin_server(machine, .Resume(Goal { version, build }))
+        .Do(.Update(client.updates.Target { machine, subject })) => match subject {
+            .Codevisor => h.begin_server(machine, .Ask([]))
+            .Harness(id) => {
+                h.change(machine) { mut host => host.begin(id, .Some(.Waiting)) }
+                [.Harness { machine, id }]
+            }
+        }
+        .Do(.Cancel(target)) => [.Cancel(target.machine.clone())]
+        .Do(.UpdateAll) => h.begin_all()
+        .Flush(_) => []
+    }
+}
+priv fn Hub.begin_server(mut h: Hub, move machine: client.workspaces.MachineId, move start: Start) -> Vec<Order> {
+    let i = h.index(machine) ?? return []
+    if h.hosts[i].server is .Updating(_) { return [] }
+    h.hosts[i].server = .Updating(work("Updating…"))
+    [.Server { machine, start }]
+}
+priv fn Hub.begin_all(mut h: Hub) -> Vec<Order> {
+    if h.overview().is_busy() { return [] }
+    let plans: Vec<Plan> = []
+    for host in mut h.hosts {
+        if host.plan() is .Some(p) {
+            if p.server is .Updates { host.server = .Updating(work("Updating…")) }
+            plans.push(move p)
+        }
+    }
+    if plans.is_empty() { return [] }
+    h.all = .Running
+    [.All(move plans)]
+}
+
+/// Whether this round may begin now. Otherwise the one that runs covers it, or begins it afterwards.
+priv fn Hub.begin_round(mut h: Hub, is_new: bool) -> bool {
+    let (next, begins): (Round, bool) = match h.round {
+        .Rest => (if is_new { .New } else { .Known }, true)
+        .Known => (if is_new { .KnownThenNew } else { .Known }, false)
+        .New => (.New, false)
+        .KnownThenNew => (.KnownThenNew, false)
+    }
+    h.round = next
+    if begins { h.show_round() }
+    begins
+}
+priv fn Hub.show_round(mut h: Hub) {
+    if h.round is .New { for host in mut h.hosts { host.dismiss_failures() } }
+    if h.check is .Done { at_ms } { h.check = .Again { last_ms: at_ms } }
+}
+/// Whether another one follows at once.
+fn Hub.end_round(mut h: Hub, now_ms: i64) -> bool {
+    h.check = .Done { at_ms: now_ms }
+    if !(h.round is .KnownThenNew) { h.round = .Rest; return false }
+    h.round = .New
+    h.show_round()
+    true
+}
+
+/// The window hears of it, if anything is different.
+fn publish(mut l: worker.SharedState<Hub, client.updates.Overview>) needs { worker.Wake } {
+    let now = l.state.overview()
+    if now == l.state.told { return }
+    l.state.told = now.clone()
+    l.post_merged(move now, { _, mut _ => true })
+}

@@ -1,0 +1,132 @@
+/// The worker with a server that says what the test wants.
+namespace client.updates.live
+
+priv layer OnlyStudio: client.calls.Addresses {
+    fn address(machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
+        if machine.text != "studio" { return .Err(.Unreachable { reason: "It’s asleep" }) }
+        .Ok(api.Address { url: "http://studio" })
+    }
+}
+priv fn studio(reach: client.workspaces.Reach) -> client.workspaces.Machine {
+    client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "studio" }, name: "Mac Studio", kind: .MacStudio, reach: reach.clone()
+    }
+}
+priv fn target(subject: client.updates.Subject) -> client.updates.Target {
+    client.updates.Target { machine: client.workspaces.MachineId { text: "studio" }, subject: subject.clone() }
+}
+priv fn update_json(version: str, more: str) -> str {
+    let is_offered = version != "1.1"
+    "{\"currentVersion\":\"$version\",\"latestVersion\":\"1.1\",\"updateAvailable\":$is_offered,\"channel\":\"stable\",\"migrationState\":\"idle\"$more}"
+}
+priv fn health_json(version: str) -> str { "{\"ok\":true,\"version\":\"$version\",\"database\":\"ready\",\"bootId\":\"$version\"}" }
+priv fn harnesses_json(more: str) -> str {
+    let info = r#"{"installedVersion":"0.40.0","latestVersion":"0.41.0","updateAvailable":true}"#
+    "[{\"id\":\"codex\",\"name\":\"Codex\",\"symbolName\":\"\",\"source\":\"registry\",\"launchKind\":\"executable\",\"enabled\":true,\"readiness\":{\"state\":\"ready\"},\"updateInfo\":$info$more}]"
+}
+priv const AT_REST: str = r#"{"state":"idle","harnessIds":[],"pausing":0,"startedAt":""}"#
+
+/// One line for all that the page would say.
+priv fn line(o: client.updates.Overview) -> str {
+    let out: Vec<str> = [o.title()]
+    for m in o.machines { for c in m.each() { out.push("${m.name}: ${c.name} ${c.detail()}") } }
+    std.text.join(out, " | ")
+}
+/// Waits until the page says this, and gives what it says at last.
+priv fn wait_for(expected: str) -> str needs { client.updates.Updates, std.sys.Clock } {
+    let (now, until) = ("", worker.now_ms() + 10_000)
+    while worker.now_ms() < until && now != expected {
+        if client.updates.Updates.take_overview() is .Some(o) { now = line(o) }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    now
+}
+
+@tag("live") test "it finds what is newer, updates a server and a harness, and says why one didn't work" {
+    let (client_end, worker_end) = worker.open<Job, client.updates.Overview>()
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, OnlyStudio, api.testing.FakeServer
+        LiveUpdates(client_end)
+    } {
+        api.testing.Server.answer(.Get, "/v1/update", update_json("1.0", ""))
+        api.testing.Server.answer(.Get, "/v1/health", health_json("1.0"))
+        api.testing.Server.answer(.Get, "/v1/harnesses", harnesses_json(""))
+        api.testing.Server.answer(.Get, "/v1/updates/run", AT_REST)
+        api.testing.Server.answer(.Post, "/v1/update/apply", r#"{"accepted":true,"targetVersion":"1.1"}"#)
+        api.testing.Server.answer(.Post, "/v1/harnesses/codex/update", "{}")
+        scope {
+            let work = fork { run_worker(worker_end) }
+            client.updates.Updates.follow([studio(.Online)], "stable")
+            let found = wait_for("2 updates available | Mac Studio: Codevisor 1.0 → 1.1 | Mac Studio: Codex 0.40.0 → 0.41.0")
+
+            client.updates.Updates.run(.Update(target(.Codevisor)))
+            let begun = wait_for("2 updates available | Mac Studio: Codevisor Updating… | Mac Studio: Codex 0.40.0 → 0.41.0")
+            let report = r#","lastApply":{"state":"installing","message":"Downloading…","progress":0.5,"at":"x"}"#
+            api.testing.Server.answer(.Get, "/v1/update", update_json("1.0", report))
+            let midway = wait_for(
+                "2 updates available | Mac Studio: Codevisor Downloading… 50% | Mac Studio: Codex 0.40.0 → 0.41.0"
+            )
+            api.testing.Server.answer(.Get, "/v1/update", update_json("1.1", ""))
+            api.testing.Server.answer(.Get, "/v1/health", health_json("1.1"))
+            let done = wait_for("1 update available | Mac Studio: Codevisor 1.1 | Mac Studio: Codex 0.40.0 → 0.41.0")
+
+            let failed = r#","lifecycle":{"phase":"failed","failedPhase":"updating","error":"No space left"}"#
+            api.testing.Server.answer(.Get, "/v1/harnesses", harnesses_json(failed))
+            client.updates.Updates.run(.Update(target(.Harness("codex"))))
+            let refused = wait_for(
+                "1 update available | Mac Studio: Codevisor 1.1 | Mac Studio: Codex Update failed: No space left"
+            )
+            // Looking again offers it again.
+            api.testing.Server.answer(.Post, "/v1/harnesses/check-updates", harnesses_json(failed))
+            client.updates.Updates.run(.Check)
+            let again = wait_for("1 update available | Mac Studio: Codevisor 1.1 | Mac Studio: Codex 0.40.0 → 0.41.0")
+            std.tasks.Task.cancel(move work)
+
+            assert found == "2 updates available | Mac Studio: Codevisor 1.0 → 1.1 | Mac Studio: Codex 0.40.0 → 0.41.0"
+            assert begun == "2 updates available | Mac Studio: Codevisor Updating… | Mac Studio: Codex 0.40.0 → 0.41.0"
+            assert midway
+                == "2 updates available | Mac Studio: Codevisor Downloading… 50% | Mac Studio: Codex 0.40.0 → 0.41.0"
+            assert done == "1 update available | Mac Studio: Codevisor 1.1 | Mac Studio: Codex 0.40.0 → 0.41.0"
+            assert refused
+                == "1 update available | Mac Studio: Codevisor 1.1 | Mac Studio: Codex Update failed: No space left"
+            assert again == "1 update available | Mac Studio: Codevisor 1.1 | Mac Studio: Codex 0.40.0 → 0.41.0"
+            let asked = api.testing.Server.asked()
+            assert asked.contains("GET /v1/update?refresh=1&channel=stable") && asked.contains("GET /v1/update?channel=stable")
+        }
+    }
+    client_end.close(move worker_end)
+}
+@tag("live") test "Update All sends a machine one request, and one that is away keeps what it had" {
+    let (client_end, worker_end) = worker.open<Job, client.updates.Overview>()
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, OnlyStudio, api.testing.FakeServer
+        LiveUpdates(client_end)
+    } {
+        api.testing.Server.answer(.Get, "/v1/update", update_json("1.0", ""))
+        api.testing.Server.answer(.Get, "/v1/health", health_json("1.0"))
+        api.testing.Server.answer(.Get, "/v1/harnesses", harnesses_json(""))
+        api.testing.Server.answer(.Get, "/v1/updates/run", AT_REST)
+        api.testing.Server.answer(.Post, "/v1/updates/run",
+            "{\"run\":$AT_REST,\"server\":{\"accepted\":true,\"targetVersion\":\"1.1\"}}")
+        scope {
+            let work = fork { run_worker(worker_end) }
+            client.updates.Updates.follow([studio(.Online)], "stable")
+            let _ = wait_for("2 updates available | Mac Studio: Codevisor 1.0 → 1.1 | Mac Studio: Codex 0.40.0 → 0.41.0")
+            client.updates.Updates.run(.UpdateAll)
+            let begun = wait_for("Updating… | Mac Studio: Codevisor Updating… | Mac Studio: Codex 0.40.0 → 0.41.0")
+            api.testing.Server.answer(.Get, "/v1/update", update_json("1.1", ""))
+            api.testing.Server.answer(.Get, "/v1/health", health_json("1.1"))
+            api.testing.Server.answer(.Get, "/v1/harnesses", "[]")
+            let done = wait_for("Everything is up to date | Mac Studio: Codevisor 1.1")
+            client.updates.Updates.follow([studio(.Offline { reason: "It’s asleep" })], "stable")
+            client.updates.Updates.run(.Check)
+            let away = wait_for("Everything is up to date | Mac Studio: Codevisor 1.1")
+            std.tasks.Task.cancel(move work)
+            assert begun == "Updating… | Mac Studio: Codevisor Updating… | Mac Studio: Codex 0.40.0 → 0.41.0"
+            assert done == "Everything is up to date | Mac Studio: Codevisor 1.1" && away == done
+            let posts = [one.clone() for one in api.testing.Server.asked() if one.starts_with("POST")]
+            assert posts == ["POST /v1/updates/run"]
+        }
+    }
+    client_end.close(move worker_end)
+}

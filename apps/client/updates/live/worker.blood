@@ -1,0 +1,55 @@
+/// The work beside the window.
+namespace client.updates.live
+
+priv const LOOK_AROUND_EVERY_MS: i64 = 5 * 60_000
+
+/// Looks, updates and follows, until this task is cancelled.
+pub fn run_worker(
+    worker_end: std.sync.Channel<worker.WorkerEnd<Job, client.updates.Overview>>
+) needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock } {
+    let (jobs, state) = worker.WorkerEnd.split(worker_end.recv() ?? return, Hub {})
+    let own_jobs = jobs.job_sender()
+    scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = [fork { remind(own_jobs) }]
+        while jobs.next() is .Some(job) {
+            tasks = without_finished(move tasks)
+            let tickets = worker.shared_lock(state).with { mut l =>
+                if job is .Flush(id) { l.mark_flushed(id) }
+                let begun = [l.state.issue(move one) for one in move l.state.begin(move job)]
+                publish(mut l)
+                begun
+            }
+            for ticket in tickets { tasks.push(fork { carry_out(ticket, state, own_jobs) }) }
+        }
+        for one in move tasks { std.tasks.Task.cancel(move one) }
+    }
+    std.sync.Sink.release(move own_jobs)
+    worker.release_state(move state)
+    worker.JobReceiver.release(move jobs)
+}
+priv fn carry_out(
+    ticket: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, own_jobs: std.sync.Sink<Job>
+) needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock } {
+    let order = worker.shared_lock(state).with({ mut l => l.state.take_order(ticket) }) ?? return
+    match move order {
+        .LookAround => look_around(state, own_jobs)
+        .LookAt(machine) => look_at(state, own_jobs, machine)
+        .Server { machine, start } => update_server(state, own_jobs, machine, move start)
+        .Harness { machine, id } => update_harness(state, own_jobs, machine, id)
+        .Cancel(machine) => cancel(state, own_jobs, machine)
+        .All(plans) => update_all(state, own_jobs, plans)
+    }
+}
+priv fn without_finished(
+    move all: Vec<std.tasks.Task<(), std.tasks.NoError>>
+) -> Vec<std.tasks.Task<(), std.tasks.NoError>> needs { std.tasks.Tasks } {
+    let out: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+    for one in move all { if one.is_finished() { std.tasks.Task.join_ok(move one) } else { out.push(move one) } }
+    out
+}
+priv fn remind(own_jobs: std.sync.Sink<Job>) needs { std.tasks.Tasks } {
+    loop {
+        std.tasks.sleep(std.time.millis(LOOK_AROUND_EVERY_MS)) ?? return
+        if own_jobs.send(.LookAround { is_new: false }) is .Err(_) { return }
+    }
+}

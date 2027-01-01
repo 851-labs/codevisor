@@ -1,0 +1,49 @@
+/// What a window knows about updates, and what it asks next. Everything else happens in the service.
+namespace client.updates
+
+pub struct Watch {
+    priv overview: Overview = Overview {}
+    priv clock: client.local_time.WallClock = client.local_time.WallClock {}
+    priv acts: Vec<Act> = []
+    /// Where something about updates is different.
+    priv changed: Vec<client.workspaces.MachineId> = []
+    /// What the service follows, to tell it only when that changes.
+    priv machines: Vec<client.workspaces.Machine> = []
+    priv channel: str = ""
+}
+/// How things are now, and the clock to say the time of it with.
+pub struct News { pub overview: Overview, pub clock: client.local_time.WallClock }
+
+pub fn Watch.new() -> Watch { Watch {} }
+pub fn Watch.overview(w: Watch) -> view Overview { w.overview }
+pub fn Watch.clock(w: Watch) -> view client.local_time.WallClock { w.clock }
+pub fn Watch.learn(mut w: Watch, move news: News) {
+    let News { overview, clock } = move news
+    w.overview = move overview
+    w.clock = move clock
+}
+/// It is asked with the next turn.
+pub fn Watch.ask(mut w: Watch, move act: Act) { w.acts.push(move act) }
+pub fn Watch.hear(mut w: Watch, update: client.workspaces.MachineUpdate) {
+    let machine = match update {
+        .Event { machine, event } => if event.kind is .UpdateChanged | .UpdateRunUpdated | .RestartDrainUpdated
+            | .HarnessLifecycleUpdated { machine.clone() } else { return }
+        .Missed { machine } => machine.clone()
+        .Machines(_) | .Workspaces { .. } | .BotSessions { .. } | .Sessions { .. } => return
+    }
+    if !w.changed.contains(machine) { w.changed.push(machine) }
+}
+/// Once a turn: passes on what is new here, and takes what the service found.
+pub fn Watch.go_on(
+    mut w: Watch, machines: Vec<client.workspaces.Machine>, channel: str
+) -> Option<News> needs { Updates, client.local_time.LocalTime } {
+    if w.machines != machines || w.channel != channel {
+        Updates.follow(machines, channel)
+        w.machines = machines.clone()
+        w.channel = channel.clone()
+    }
+    for machine in std.mem.take(mut w.changed) { Updates.look_at(machine) }
+    for act in std.mem.take(mut w.acts) { Updates.run(act) }
+    let overview = Updates.take_overview()?
+    .Some(News { overview, clock: client.local_time.LocalTime.clock() })
+}

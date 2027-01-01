@@ -1,0 +1,10 @@
+/// Adapter: looks for updates on the machines, runs them, and follows each until it is done.
+Package {
+    name: "client.updates.live"
+    caps: [.Clock, .Scheduler]
+    deps: [
+        Dep { name: "api" }, Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "client.updates" }
+        Dep { name: "client.workspaces" }, Dep { name: "worker", caps: [.Clock] }
+    ]
+    test_deps: [Dep { name: "api.testing" }]
+}

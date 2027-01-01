@@ -1,0 +1,154 @@
+/// What can be updated on each machine. A worker looks, updates and says how things are now, always as a whole. So
+/// nothing here has to be worked out by the window, and a picture of any moment needs only an `Overview`.
+namespace client.updates
+
+@derive(Eq, Show) pub struct Overview {
+    pub check: Check = .First
+    pub all: UpdateAll = .Idle
+    pub machines: Vec<OnMachine> = []
+}
+/// Times are in milliseconds since 1970.
+@derive(Copy, Eq, Show) pub enum Check {
+    /// Nobody knows anything yet.
+    First
+    Done { at_ms: i64 }
+    Again { last_ms: i64 }
+}
+@derive(Copy, Eq, Show) pub enum UpdateAll { Idle, Running }
+@derive(Eq, Show) pub struct OnMachine {
+    pub id: client.workspaces.MachineId, pub name: str
+    pub codevisor: Option<Component> = .None
+    /// Those that have something to say.
+    pub harnesses: Vec<Component> = []
+}
+@derive(Eq, Show) pub enum Subject { Codevisor, Harness(str) }
+@derive(Eq, Show) pub struct Component {
+    pub subject: Subject, pub name: str
+    /// Empty while nobody knows.
+    pub installed: str = ""
+    /// What a person has to know before its update. Update All leaves such a one out.
+    pub warning: str = ""
+    pub state: State = .Current
+}
+@derive(Eq, Show) pub enum State {
+    Current
+    Available { version: str }
+    /// Its version couldn't be read.
+    Unchecked { reason: str }
+    Working(Work)
+    Failed { reason: str }
+}
+/// Independent: how far it is, if anybody knows, and whether it can still be cancelled.
+@derive(Eq, Show) pub struct Work { pub words: str, pub share: Option<f32> = .None, pub can_cancel: bool = false }
+
+/// One thing on one machine.
+@derive(Eq, Show) pub struct Target { pub machine: client.workspaces.MachineId, pub subject: Subject }
+@derive(Eq, Show) pub enum Act {
+    Check
+    /// Also once more, after it failed.
+    Update(Target)
+    Cancel(Target)
+    UpdateAll
+}
+
+pub service Updates {
+    /// These are the machines now, and updates of their servers come from this channel.
+    fn follow(machines: Vec<client.workspaces.Machine>, channel: str)
+    /// Something about updates is different there.
+    fn look_at(machine: client.workspaces.MachineId)
+    fn run(act: Act)
+    /// How things are, if that changed since the last call.
+    fn take_overview() -> Option<Overview>
+}
+
+pub fn Component.is_offered(c: Component) -> bool { c.state is .Available { .. } }
+/// Also while it is updated, and after that failed.
+pub fn Component.is_behind(c: Component) -> bool { c.state is .Available { .. } | .Working(_) | .Failed { .. } }
+pub fn Component.is_working(c: Component) -> bool { c.state is .Working(_) }
+pub fn OnMachine.each(m: OnMachine) -> Vec<Component> {
+    let out: Vec<Component> = []
+    if m.codevisor is .Some(c) { out.push(c.clone()) }
+    out.append_cloned(m.harnesses)
+    out
+}
+pub fn Overview.count(o: Overview) -> u64 {
+    let n = 0u64
+    for m in o.machines { for c in m.each() { if c.is_behind() { n += 1 } } }
+    n
+}
+/// Whether something is being updated, so that nothing else may begin.
+pub fn Overview.is_busy(o: Overview) -> bool {
+    o.all is .Running || o.machines.any({ m => m.each().any({ c => c.is_working() }) })
+}
+pub fn Overview.find(o: Overview, target: Target) -> Option<Component> {
+    for m in o.machines {
+        if m.id != target.machine { continue }
+        for c in m.each() { if c.subject == target.subject { return .Some(c.clone()) } }
+    }
+    .None
+}
+
+pub fn Overview.title(o: Overview) -> str {
+    if o.all is .Running { return "Updating…" }
+    if o.check is .First { return "Checking for updates…" }
+    match o.count() {
+        0 => if o.machines.any({ m => m.codevisor is .Some(c) && c.state is .Unchecked { .. } }) { "No updates found" }
+            else { "Everything is up to date" }
+        1 => "1 update available"
+        n => "$n updates available"
+    }
+}
+/// What stands under its name.
+pub fn Component.detail(c: Component) -> str {
+    match c.state {
+        .Current => if c.installed.is_empty() { "Up to date" } else { c.installed.clone() }
+        .Available { version } => if c.installed.is_empty() { "$version available" } else { "${c.installed} → $version" }
+        .Unchecked { reason } => reason.clone()
+        .Working(Work { words, share, .. }) => match share {
+            .Some(part) => "$words ${percent(part)}%"
+            .None => words.clone()
+        }
+        .Failed { reason } => {
+            let first = first_line(reason)
+            if first.is_empty() { "Update failed" } else { "Update failed: $first" }
+        }
+    }
+}
+priv fn first_line(text: str) -> str {
+    for line in std.text.split(text, "\n") { if !std.text.trim(line).is_empty() { return std.text.trim(line) } }
+    ""
+}
+priv fn percent(part: f32) -> u64 { (std.num.clamp(part, 0.0, 1.0) * 100.0 + 0.5).to_u64() }
+
+priv fn harness(move state: State) -> Component {
+    Component { subject: .Harness("codex"), name: "Codex", installed: "1", state }
+}
+test "the title counts what can be updated" {
+    let m = OnMachine { id: client.workspaces.MachineId { text: "a" }, name: "A" }
+    let o = Overview {}
+    assert o.title() == "Checking for updates…"
+    o.check = .Done { at_ms: 1 }
+    o.machines = [OnMachine { harnesses: [harness(.Current)], ..m.clone() }]
+    assert o.title() == "Everything is up to date"
+    o.machines[0].codevisor = .Some(Component {
+        subject: .Codevisor, name: "Codevisor", state: .Unchecked { reason: "It’s asleep" }
+    })
+    assert o.title() == "No updates found" && o.count() == 0
+    o.machines[0].harnesses = [harness(.Available { version: "2" })]
+    assert o.title() == "1 update available"
+    let work = Work { words: "Updating…" }
+    o.machines.push(OnMachine { harnesses: [Component { warning: "Hm", ..harness(.Working(work)) }], ..m })
+    assert o.title() == "2 updates available" && o.is_busy()
+    o.machines[1].harnesses = [harness(.Failed { reason: "No space left" })]
+    assert o.title() == "2 updates available" && !o.is_busy()
+    o.all = .Running
+    assert o.title() == "Updating…" && o.is_busy()
+}
+test "a row says what is under way, and of a long failure only the first line" {
+    assert harness(.Available { version: "2" }).detail() == "1 → 2"
+    assert Component { installed: "", ..harness(.Available { version: "2" }) }.detail() == "2 available"
+    assert harness(.Working(Work { words: "Downloading…", share: .Some(0.456) })).detail() == "Downloading… 46%"
+    let long = harness(.Failed { reason: "\nNo space left\nnpm ERR! 1" })
+    assert long.detail() == "Update failed: No space left"
+    assert harness(.Failed { reason: "" }).detail() == "Update failed"
+}

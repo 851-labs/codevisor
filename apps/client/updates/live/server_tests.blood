@@ -1,0 +1,110 @@
+/// A server on its way through an update, as each look finds it.
+namespace client.updates.live
+
+priv const FAILED_AT: str = "2027-01-01T00:00:00.000Z"
+priv fn report(move state: api.UpdateApplyStateState, message: str) -> api.UpdateApplyState {
+    api.UpdateApplyState { state, message: .Some(message.clone()), at: "2027-01-01T00:01:00.000Z" }
+}
+priv fn info(version: str, is_offered: bool, move last_apply: Option<api.UpdateApplyState>) -> api.UpdateInfo {
+    api.UpdateInfo {
+        current_version: version.clone(), latest_version: "1.1", update_available: is_offered, channel: "stable"
+        migration_state: .Idle, last_apply
+    }
+}
+priv fn health(version: str, build: i64, boot_id: str) -> api.HealthResponse {
+    api.HealthResponse {
+        ok: true, version: version.clone(), database: .Ready
+        build_number: .Some(build), boot_id: .Some(boot_id.clone())
+    }
+}
+priv fn following(build: Option<i64>) -> Following {
+    let before = Before { version: "1.0", build: .Some(10), boot_id: "a", failed_at: FAILED_AT.clone() }
+    Following.new(move before, Goal { version: "1.1", build }, 0)
+}
+priv fn at(seconds: u64, move update: Option<api.UpdateInfo>, move health: Option<api.HealthResponse>) -> Look {
+    Look { now_ms: seconds * 1000, update, health }
+}
+/// Takes one look and says how it stands then.
+priv fn then(mut f: Following, look: Look) -> str {
+    match f.take(look) {
+        .Some(.Updated) => "updated"
+        .Some(.Failed(reason)) => "failed: $reason"
+        .None => client.updates.Component { subject: .Codevisor, name: "", state: .Working(f.work.clone()) }.detail()
+    }
+}
+
+test "chats pause, it installs, its data changes, and the newer build answers" {
+    let f = following(.Some(11))
+    let old = health("1.0", 10, "a")
+    assert then(mut f, at(2, .Some(info("1.0", true, .Some(report(.Draining, "Pausing 2 chats for the update")))), .Some(old.clone())))
+        == "Pausing 2 chats for the update"
+    let download = report(.Installing, "Downloading…")
+    download.progress = .Some(0.5)
+    assert then(mut f, at(4, .Some(info("1.0", true, .Some(download))), .Some(old))) == "Downloading… 50%"
+    assert then(mut f, at(6, .None, .None)) == "Restarting…"
+    let changing = health("1.1", 11, "b")
+    changing.database = .Migrating
+    changing.migration = .Some(api.HealthResponseMigration { id: "m", name: "Updating chats", completed: 1, total: 4 })
+    assert then(mut f, at(8, .None, .Some(changing))) == "Updating chats 25%"
+    assert then(mut f, at(10, .None, .Some(health("1.1", 11, "b")))) == "updated"
+}
+test "a machine can come to a newer build than the one that was asked for" {
+    let f = following(.Some(11))
+    let newer = report(.Installing, "Downloading…")
+    newer.target_build_number = .Some(12)
+    let _ = f.take(at(2, .Some(info("1.0", true, .Some(newer))), .Some(health("1.0", 10, "a"))))
+    assert then(mut f, at(4, .None, .Some(health("1.1", 11, "b")))) != "updated"
+    assert then(mut f, at(6, .None, .Some(health("1.1", 12, "b")))) == "updated"
+}
+test "an older server without a build number is done with the version, or when nothing is newer after a restart" {
+    let f = following(.None)
+    let same = health("1.0", 10, "a")
+    assert then(mut f, at(2, .Some(info("1.0", false, .None)), .Some(same))) == "Updating…"
+    assert then(mut f, at(4, .None, .Some(health("1.1", 10, "a")))) == "updated"
+    assert then(mut f, at(4, .Some(info("1.0.9", false, .None)), .Some(health("1.0.9", 10, "b")))) == "updated"
+}
+test "its own failure counts, and the one from before doesn't" {
+    let f = following(.Some(11))
+    let old = report(.Failed, "No space left")
+    old.at = FAILED_AT.clone()
+    assert then(mut f, at(2, .Some(info("1.0", true, .Some(old))), .Some(health("1.0", 10, "a")))) == "Updating…"
+    let other = report(.Failed, "No space left")
+    other.target_version = .Some("0.9")
+    assert then(mut f, at(4, .Some(info("1.0", true, .Some(other))), .Some(health("1.0", 10, "a")))) == "Updating…"
+    let own = report(.Failed, "No space left")
+    assert then(mut f, at(6, .Some(info("1.0", true, .Some(own))), .Some(health("1.0", 10, "a"))))
+        == "failed: No space left"
+}
+test "data that can't be changed is a failure with its reason" {
+    let f = following(.Some(11))
+    let broken = health("1.1", 11, "b")
+    broken.database = .Failed
+    broken.migration = .Some(api.HealthResponseMigration {
+        id: "m", name: "Updating chats", completed: 1, total: 4, error: .Some("The disk is full")
+    })
+    assert then(mut f, at(2, .None, .Some(broken))) == "failed: The disk is full"
+}
+test "it waits as long as something happens, and then says what it found" {
+    let silent = following(.Some(11))
+    assert then(mut silent, at(100, .None, .None)) == "Restarting…"
+    assert then(mut silent, at(279, .None, .None)) == "Restarting…"
+    assert then(mut silent, at(281, .None, .None))
+        == "failed: The server did not come back after updating. Check it on the machine directly."
+
+    let same = following(.Some(11))
+    assert then(mut same, at(181, .Some(info("1.0", true, .None)), .Some(health("1.0", 10, "a"))))
+        == "failed: The server is still running the previous version and never restarted. Check it on the machine directly."
+
+    let back = following(.Some(11))
+    assert then(mut back, at(181, .Some(info("1.0", true, .None)), .Some(health("1.0", 10, "b"))))
+        == "failed: The server restarted into 1.0, but 1.1 is still available. Try updating again."
+
+    // A long wait for a chat isn't a failure, and a report that never changes ends at some time.
+    let busy = following(.Some(11))
+    let pausing = info("1.0", true, .Some(report(.Draining, "Pausing 1 chat for the update")))
+    for minute in 1..18 {
+        assert then(mut busy, at(minute * 60, .Some(pausing.clone()), .Some(health("1.0", 10, "a"))))
+            == "Pausing 1 chat for the update"
+    }
+    assert then(mut busy, at(22 * 60, .Some(pausing), .Some(health("1.0", 10, "a")))).starts_with("failed: ")
+}

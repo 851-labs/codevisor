@@ -65,6 +65,7 @@ pub struct Row<M> {
     pub title: str
     /// What it does, where the title can't say that. One sentence.
     pub detail: str = ""
+    pub tone: kit.FormRowTone = .Usual
     /// More words that find it, such as “dark” for “Appearance”.
     pub words: str = ""
     /// An icon of ours, or the logo of what the row is about.
@@ -130,9 +131,15 @@ pub fn Choice.new(id: str, title: str) -> Choice { Choice { id: id.clone(), titl
     Done(str)
     Warning(str)
     Busy(str)
+    /// A bar, or a spinner while nobody knows how far it is. The row says the words, so only a screen reader hears them
+    /// here.
+    Progress { words: str, share: Option<f32> }
 }
 pub fn Status.words(s: Status) -> str {
-    match s { .Quiet => "", .Words(text) | .Done(text) | .Warning(text) | .Busy(text) => text.clone() }
+    match s {
+        .Quiet => ""
+        .Words(text) | .Done(text) | .Warning(text) | .Busy(text) | .Progress { words: text, .. } => text.clone()
+    }
 }
 @derive(Copy, Eq, Show) pub enum ButtonKind { Plain, Primary, Destructive, Removal }
 /// Independent: how it is drawn, and whether it does something now.

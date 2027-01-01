@@ -166,7 +166,7 @@ priv fn State.draw_layers(s: State, size: ui.Size, p: kit.Palette, mut v: ui.Vie
     }
     let look = kit.CommandPaletteStyle { prompt: "Search commands" }
     kit.command_palette(
-        mut v, "palette", s.commands.palette, s.commands.items, look, size, p
+        mut v, "palette", s.commands.palette.shown, s.commands.palette.items, look, size, p
     ) { move m => .Palette(move m) }
     kit.native_layer(mut v, s.overlays.natives, p) { move m => .Native(move m) }
     s.project_notice(p, mut v)

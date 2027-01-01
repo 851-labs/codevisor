@@ -138,6 +138,13 @@ fn State.draw_button<M: std.Clone + std.Storable>(
 priv fn draw_status<Msg>(status: client.settings.rows.Status, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let (words, icon, color): (str, Option<client.icons.Icon>, ui.Color) = match status {
         .Quiet => return
+        .Progress { words, share } => {
+            match share {
+                .Some(_) => kit.progress(mut v, "progress", words, share, kit.Progress { w: PROGRESS_WIDTH }, p)
+                .None => kit.spinner(mut v, "progress", words, STATUS_SIDE, p)
+            }
+            return
+        }
         .Words(words) | .Busy(words) => (words.clone(), Option.None, p.secondary)
         .Done(words) => (words.clone(), .Some(.Done), p.green)
         .Warning(words) => (words.clone(), .Some(.Warning), p.orange)
@@ -153,3 +160,4 @@ priv fn draw_status<Msg>(status: client.settings.rows.Status, w: f32, p: kit.Pal
     if short != words { v.describe_name(words) }
 }
 priv const STATUS_SIDE: f32 = 14.0
+priv const PROGRESS_WIDTH: f32 = 96.0

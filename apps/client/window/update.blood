@@ -191,7 +191,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if ran is .Some(r) && command_named(r.command) is .Some(c) { s.run(c, mut cmds) }
         }
         .Palette(m) => {
-            let ran = s.commands.palette.on(move m, s.commands.items, mut cmds) { move m => .Palette(move m) }
+            let ran = s.commands.palette.shown.on(move m, s.commands.palette.items, mut cmds) { move m =>
+                .Palette(move m)
+            }
             if ran is .Some(id) && command_named(id) is .Some(c) { s.run(c, mut cmds) }
         }
         .Sidebar(m) => {

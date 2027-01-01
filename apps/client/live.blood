@@ -89,6 +89,8 @@ struct Workers {
     priv files_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.FileQuestion>, workspaces.FileEvent>>
     machines: worker.ClientEnd<connection.Job, workspaces.MachineUpdate>
     priv machines_end: std.sync.Channel<worker.WorkerEnd<connection.Job, workspaces.MachineUpdate>>
+    updates: worker.ClientEnd<updates.live.Job, updates.Overview>
+    priv updates_end: std.sync.Channel<worker.WorkerEnd<updates.live.Job, updates.Overview>>
     chats: worker.ClientEnd<chats.live.Job, chats.ChatEvent>
     priv chats_end: std.sync.Channel<worker.WorkerEnd<chats.live.Job, chats.ChatEvent>>
 }
@@ -135,20 +137,15 @@ fn Workers.open() -> Workers {
     let (screens, desktop_end) = worker.open<desktops.Request, desktops.Event>()
     let (terminals, terminal_end) = worker.open<console.Job, workspaces.TerminalEvent>()
     let (chats, chats_end) = chats.live.open()
+    let (updates, updates_end) = worker.open<updates.live.Job, updates.Overview>()
     Workers {
-        search: move search, search_end: move search_end
-        browser: move browser, browser_end: move browser_end
-        audio: move audio, audio_end: move audio_end
-        reports: move reports, reports_end: move reports_end
-        local: move local, local_end: move local_end
-        storage: move storage, storage_end: move storage_end
+        search: move search, search_end: move search_end, browser: move browser, browser_end: move browser_end
+        audio: move audio, audio_end: move audio_end, reports: move reports, reports_end: move reports_end
+        local: move local, local_end: move local_end, storage: move storage, storage_end: move storage_end
         downloads: move downloads, downloads_end: move downloads_end
-        records: move records, records_end: move records_end
-        saves: move saves, saves_end: move saves_end
-        shots: move shots, shots_end: move shots_end
-        previews: move previews, preview_end: move preview_end
-        control_line: move control_line, control_end: move control_end
-        mac: move mac, mac_end: move mac_end
+        records: move records, records_end: move records_end, saves: move saves, saves_end: move saves_end
+        shots: move shots, shots_end: move shots_end, previews: move previews, preview_end: move preview_end
+        control_line: move control_line, control_end: move control_end, mac: move mac, mac_end: move mac_end
         viewer_starts: std.sync.Channel.new<desktops.live.Start>(16), viewer_links: std.sync.Mutex.new([])
         desktops: move screens, desktop_end: move desktop_end
         terminals: move terminals, terminal_end: move terminal_end
@@ -178,7 +175,7 @@ fn Workers.open() -> Workers {
         transfers: move transfers, transfers_end: move transfers_end
         machines: move machines, machines_end: move machines_end
         files: std.sync.Mutex.new(move files), files_end: move files_end
-        chats: move chats, chats_end: move chats_end
+        chats: move chats, chats_end: move chats_end, updates: move updates, updates_end: move updates_end
     }
 }
 /// Runs them while `body` runs, which is the loop of the window. `own` starts the server of an installed app.
@@ -304,6 +301,8 @@ fn Workers.run_while(
         defer std.tasks.Task.cancel(move streaming)
         let talking = fork { chats.live.run_worker(k.chats_end) }
         defer std.tasks.Task.cancel(move talking)
+        let updating = fork { updates.live.run_worker(k.updates_end) }
+        defer std.tasks.Task.cancel(move updating)
         body()
         let deadline = worker.now_ms() + QUIT_TIMEOUT_MS
         let _ = k.chats.flush(deadline, { id => .Flush(id) })
@@ -346,7 +345,7 @@ fn Workers.close(move k: Workers) {
         mac, mac_end,
         sound, sound_end, phone, phone_end,
         desktops: screens, desktop_end, viewer_starts, viewer_links,
-        machines, chats, chats_end
+        machines, chats, chats_end, updates, updates_end
         documents, docs_end,
         filing, filing_end, startup, startup_end, layouts, layouts_end,
         bots, bots_end, setup, setup_end, bodies, bodies_end, agents, agents_end,
@@ -397,4 +396,5 @@ fn Workers.close(move k: Workers) {
     calls.Line.close(std.sync.Mutex.into_inner(move files), move files_end)
     machines.close(move machines_end)
     chats.close(move chats_end)
+    updates.close(move updates_end)
 }
