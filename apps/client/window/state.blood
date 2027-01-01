@@ -15,6 +15,7 @@ pub enum Msg {
     Sidebar(client.sidebar.Msg), Inspector(client.inspector.Msg), Panes(client.panes.Msg)
     /// For the page of a workspace, which may not show any more.
     Page(client.workspaces.WorkspaceId, client.pages.Msg)
+    Preview(client.preview.Msg)
     Tooltip(kit.TooltipMsg)
     Native(kit.NativeMsg)
     /// How wide the window is drawn.
@@ -46,6 +47,7 @@ pub struct State {
     priv bots: client.bots.State = client.bots.State.new()
     priv sidebar: client.sidebar.State = client.sidebar.State.new()
     priv inspector: client.inspector.State = client.inspector.State.new()
+    priv preview: client.preview.State = client.preview.State.new()
     priv commands: Commands = Commands.new()
     priv tooltips: kit.TooltipState = kit.TooltipState.new()
     priv natives: kit.NativeState = kit.NativeState.new()
@@ -106,5 +108,15 @@ pub fn State.update_desktop(mut s: State) needs { client.workspaces.Desktop } {
     if s.desktop_event is .Some(event) {
         s.desktop_event = .None
         client.workspaces.Desktop.publish(event)
+    }
+}
+
+/// Show a group in this window. Closing returns the keyboard to the tile that asked.
+pub fn Msg.preview(move items: Vec<client.media.Source>, at: i64, from: ui.Id) -> Msg {
+    .Preview(.Open(move items, at, from))
+}
+fn State.on_preview(mut s: State, move m: client.preview.Msg, mut cmds: ui.Cmds<Msg>) {
+    cmds.scope({ (move part: client.preview.Msg) -> Msg => .Preview(move part) }) { mut c =>
+        s.preview.on(move m, mut c)
     }
 }

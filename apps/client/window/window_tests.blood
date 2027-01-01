@@ -427,3 +427,18 @@ test "a keyboard move changes which bot comes next" {
         assert d.shows("Scout")
     }
 }
+
+test "the owning window shows one preview and closes it before the tab" {
+    let d = open_window(920.0, client.samples.snapshot())
+    let item = client.media.Source { origin: .Local("logo.png"), kind: .Picture, name: "logo.png" }
+    d.send_msg(Msg.preview([item], 0, ui.Id.none()))
+    provide { client.samples.Everything } {
+        for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    }
+    rest(mut d)
+    assert d.shows("Mark Up")
+    d.click("Mark Up")
+    assert d.shows("Arrow")
+    d.send_msg(.Run("pane.close"))
+    assert !d.page.state.preview.is_open()
+}

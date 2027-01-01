@@ -9,6 +9,7 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let now = cmds.now()
     match move m {
         .Start => {}
+        .Preview(m) => s.on_preview(move m, mut cmds)
         .Machines(updates) => s.hear_machines(move updates, now)
         .Run(id) => if command_named(id) is .Some(c) { s.run(c, mut cmds) }
         .Keys(m) => {
@@ -41,7 +42,10 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.inspector.on(move m, mut c)
             }
             if out is .Some(.Open(path, permanent)) && s.page_index() is .Some(i) {
-                s.pages[i].open_file(path, permanent)
+                if s.known.workspace(s.pages[i].id()) is .Some(w)
+                    && move s.inspector.preview(w, path) is .Some((items, at, from)) {
+                    s.on_preview(.Open(move items, at, from), mut cmds)
+                } else { s.pages[i].open_file(path, permanent) }
             }
         }
         .Panes(m) => s.panes.on(m, now)

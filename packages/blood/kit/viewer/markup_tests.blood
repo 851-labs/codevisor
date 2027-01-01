@@ -1,0 +1,32 @@
+namespace kit.viewer
+
+priv fn drag_at(kind: ui.DragKind, x: f32, y: f32) -> ui.DragEvent {
+    ui.DragEvent {
+        kind, x, y, rect: ui.Rect.new(10.0, 20.0, 200.0, 100.0)
+        start_x: 60.0, start_y: 70.0, dx: x - 60.0, dy: y - 70.0
+    }
+}
+test "all four tools use image coordinates and clip at its edges" {
+    for tool in [Tool.Arrow, .Pen, .Rectangle, .Oval] {
+        let m = Markup {}
+        m.drag(tool, .Red, drag_at(.Start, 60.0, 70.0))
+        m.drag(tool, .Blue, drag_at(.End, 410.0, 150.0))
+        assert m.strokes().len == 1 && m.strokes()[0].ink == .Red
+        for p in m.strokes()[0].points { assert p.x >= 0.249 && p.x <= 1.0 && p.y >= 0.499 && p.y <= 1.0 }
+    }
+}
+test "cancelling a stroke preserves redo while finishing one replaces it" {
+    let m = Markup {}
+    m.drag(.Pen, .Amber, drag_at(.Start, 60.0, 70.0))
+    m.drag(.Pen, .Amber, drag_at(.End, 60.0, 90.0))
+    m.undo()
+    m.drag(.Oval, .Red, drag_at(.Start, 60.0, 70.0))
+    m.drag(.Oval, .Red, drag_at(.Cancel, 10.0, 20.0))
+    m.redo()
+    assert m.strokes().len == 1 && m.strokes()[0].ink == .Amber
+    m.undo()
+    m.drag(.Arrow, .Blue, drag_at(.Start, 60.0, 70.0))
+    m.drag(.Arrow, .Blue, drag_at(.End, 40.0, 50.0))
+    m.redo()
+    assert m.strokes().len == 1 && m.strokes()[0].ink == .Blue
+}

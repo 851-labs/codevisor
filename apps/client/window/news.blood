@@ -6,7 +6,7 @@ pub fn State.remember_bots(mut s: State) needs { client.workspaces.MachineServic
 pub bundle News = {
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
     client.workspaces.Bots, client.workspaces.Terminals, client.workspaces.Skills
-    client.chats.Chats, client.preferences.Store, client.device.Host
+    client.chats.Chats, client.media.Library, client.preferences.Store, client.device.Host
 }
 /// An immediate echo may be ready after its request ID reaches the pane. Take it before submitting the next frame.
 pub fn State.echo(s: State) -> Vec<Msg> needs { client.workspaces.Terminals } {
@@ -41,6 +41,8 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
         if move s.inspector.ask(space) is .Some(m) { out.push(.Inspector(move m)) }
         for m in move s.pages[i].ask(space) { out.push(.Page(space.id.clone(), move m)) }
     }
+    for e in move client.media.Library.take_events() { out.push(.Preview(.Event(move e))) }
+    for m in move s.preview.ask() { out.push(.Preview(move m)) }
     out.append_move(s.learned())
     out
 }

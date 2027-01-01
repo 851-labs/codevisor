@@ -18,3 +18,15 @@ Ask `client.media.Library.load(source, .Small)` for a tile, or use `.Full` for t
 | Failed | The reason, Retry and a way to save the original where available. |
 
 The adapter owns temporary files, retries and streaming to disk. A completed download or annotated copy is independent of that cache. Never write changes into the local original or the cache entry.
+
+## Open in the owning window
+
+From a window message handler, send one message. The index is zero based. Keep `from` as the focus ID of the tile that opened the group.
+
+```blood
+window.Msg.preview(move items, at, from)
+```
+
+A part such as the feed returns the three arguments in its `Out`. Its parent maps that outcome to the window message. This keeps the part independent of the window. Pass the whole group, including mixed media. The viewer requests only the selected original. It cancels an unfinished request on changing items and restores focus on close. A new selection gets its own zoom, undo history and marks.
+
+Left and Right move through a group. A horizontal swipe moves one item when the picture fits. Pinch, drag, double-click or use the zoom bar to inspect it. Choose Mark Up for freehand strokes, arrows, rectangles and ovals. Undo and redo apply only to the current drawing. Copy Original always takes the unchanged picture. Escape or the Close command returns to the tile.

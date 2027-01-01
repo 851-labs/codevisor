@@ -156,6 +156,7 @@ priv fn Command.closes_settings(c: Command) -> bool {
 }
 /// Whether the window can do it now.
 priv fn State.can_run(s: State, c: Command) -> bool {
+    if s.preview.is_open() { return c is .Close | .CloseWindow | .Quit | .Undo | .Redo }
     if s.side is .Bots && (c is .NextTab | .PreviousTab) { return true }
     if c is .ArchiveBot { return s.side is .Bots && s.bots.can_archive() }
     if c is .Close { return true }
@@ -170,6 +171,11 @@ priv fn State.can_run(s: State, c: Command) -> bool {
 }
 fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     if !s.can_run(c) { return }
+    if s.preview.is_open() {
+        if c is .Close { return s.on_preview(.Close, mut cmds) }
+        if c is .Undo { return s.on_preview(.Undo, mut cmds) }
+        if c is .Redo { return s.on_preview(.Redo, mut cmds) }
+    }
     if c is .NextWorkspace | .PreviousWorkspace { s.side = .Code }
     let now = cmds.now()
     if s.settings is .Some(_) && c.closes_settings() {

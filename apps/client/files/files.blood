@@ -43,7 +43,7 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> ne
     }
     .None
 }
-priv fn State.visible(s: State) -> view kit.tree.State {
+fn State.visible(s: State) -> view kit.tree.State {
     if s.query.is_empty() { s.tree } else { s.matches }
 }
 fn State.listed(

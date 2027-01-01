@@ -4,6 +4,7 @@ Package {
     caps: []
     deps: [
         Dep { name: "client.bots", allow_ffi: true }
+        Dep { name: "client.media" }, Dep { name: "client.preview", allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
         Dep { name: "dev_tools", allow_ffi: true }, Dep { name: "client.icons", allow_ffi: true }
         Dep { name: "client.chats" }, Dep { name: "client.contents", allow_ffi: true }

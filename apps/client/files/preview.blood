@@ -1,0 +1,23 @@
+namespace client.files
+
+/// Keep text files in the editor. A gallery is the pictures and recordings in this folder or search.
+priv fn opens(kind: client.media.Kind) -> bool { kind is .Picture | .Video | .Audio }
+pub fn State.preview(s: State, w: client.workspaces.Workspace, path: str)
+    -> Option<(Vec<client.media.Source>, i64, ui.Id)> {
+    if !opens(client.media.kind(path, "")) { return .None }
+    let root = w.root ?? return .None
+    let tree = s.visible()
+    let parent = tree.parent_of(path)
+    let items: Vec<client.media.Source> = []
+    let at: Option<i64> = .None
+    let separator = if root.ends_with("/") || root.ends_with("\\") { "" } else { "/" }
+    for id in move tree.ids() {
+        if tree.is_folder(id) || tree.parent_of(id) != parent { continue }
+        let kind = client.media.kind(id, "")
+        if !opens(kind) { continue }
+        if id == path { at = .Some(items.len().to_i64()) }
+        let origin = client.media.Origin.Workspace { machine: w.machine.text.clone(), path: "$root$separator$id" }
+        items.push(client.media.Source { origin, kind, name: tree.name_of(id) ?? id.clone() })
+    }
+    if at is .Some(i) { .Some((move items, i, tree.focus_id())) } else { .None }
+}
