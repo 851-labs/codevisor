@@ -63,7 +63,7 @@ test(
     const asked = Date.now()
     await ask("/v1/update/apply?channel=stable", {})
     await answersAs(8)
-    await becomes((state) => state === "healthy")
+    await becomes(8, (state) => state === "healthy")
     console.log(`Healthy after ${Date.now() - asked} ms`)
     assert.equal(await hasProject(), true)
     assert.equal(buildIn(installed), 8)
