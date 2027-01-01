@@ -41,7 +41,7 @@ test "sends a saved record with its journal" {
 test "sends saved events in order and holds answers until their events went out" {
     let state = State.new(0, 0, 0)
     let answer = server.wire.frame_of { mut e => e.null() }
-    state.is_sending = true
+    state.delivery.start()
     for record in records(1, 2) { assert state.append(record.clone()) }
     assert state.next(10) is .Nothing
     assert state.fence(answer) is .None
@@ -58,7 +58,7 @@ test "sends saved events in order and holds answers until their events went out"
 
 test "stops sending when too many events wait for confirmation" {
     let state = State.new(0, 0, 0)
-    state.is_sending = true
+    state.delivery.start()
     for record in records(1, 1030) { state.remember(record) }
     state.sent = 1024
     assert state.next(10) is .Nothing
@@ -147,4 +147,23 @@ test "keeps its identity and its confirmed mark" {
         assert write_confirmed(folder, 12)
         assert confirmed_in(folder) == 12
     }
+}
+
+test "the keeper may finish sending on close only after the greeting" {
+    let state = State.new(0, 1, 0)
+    assert state.delivery.is_open()
+    assert state.next(1) is .Nothing
+    state.delivery.start()
+    assert state.delivery.is_open()
+    assert state.next(1) is .FromFiles { .. }
+    state.delivery.close()
+    state.delivery.close()
+    assert !state.delivery.is_open()
+    assert state.next(1) is .FromFiles { .. }
+
+    let quiet = State.new(0, 1, 0)
+    quiet.delivery.close()
+    quiet.delivery.start()
+    assert !quiet.delivery.is_open()
+    assert quiet.next(1) is .Nothing
 }

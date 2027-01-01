@@ -20,8 +20,37 @@ pub struct State {
     recent_bytes: u64,
     stored_bytes: u64,
     fenced: std.VecDeque<Fenced>,
-    is_open: bool,
-    is_sending: bool,
+    delivery: Delivery,
+}
+
+enum Delivery { AwaitingGreeting, Sending, Draining, Closed }
+
+fn Delivery.start(mut delivery: Delivery) {
+    match delivery {
+        .AwaitingGreeting => delivery = .Sending,
+        .Sending | .Draining | .Closed => {},
+    }
+}
+
+fn Delivery.close(mut delivery: Delivery) {
+    delivery = match delivery {
+        .AwaitingGreeting | .Closed => .Closed,
+        .Sending | .Draining => .Draining,
+    }
+}
+
+fn Delivery.is_open(delivery: Delivery) -> bool {
+    match delivery {
+        .AwaitingGreeting | .Sending => true,
+        .Draining | .Closed => false,
+    }
+}
+
+priv fn Delivery.can_send(delivery: Delivery) -> bool {
+    match delivery {
+        .AwaitingGreeting | .Closed => false,
+        .Sending | .Draining => true,
+    }
 }
 
 pub struct Fenced { through: u64, frame: server.wire.Frame }
@@ -37,8 +66,7 @@ pub fn State.new(confirmed: u64, last: u64, stored_bytes: u64) -> State {
         recent_bytes: 0,
         stored_bytes,
         fenced: std.VecDeque.new<Fenced>(),
-        is_open: true,
-        is_sending: false,
+        delivery: .AwaitingGreeting,
     }
 }
 
@@ -90,7 +118,7 @@ pub fn State.passed_fences(mut state: State) -> Vec<server.wire.Frame> {
 
 pub fn State.next(state: State, limit: u64) -> Next {
     let room = std.num.min(WINDOW_EVENTS.saturating_sub(state.sent - state.confirmed), limit)
-    if !state.is_sending || room == 0 || state.sent >= state.durable { return .Nothing }
+    if !state.delivery.can_send() || room == 0 || state.sent >= state.durable { return .Nothing }
 
     let is_in_memory = state.recent.front() is .Some(oldest) && oldest.seq <= state.sent + 1
     if !is_in_memory { return .FromFiles { after: state.sent, limit: room } }
