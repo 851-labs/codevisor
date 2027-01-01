@@ -1,5 +1,33 @@
 # Apple simulator panes
 
+## Left
+
+A check stays open until it works on a real Mac and the matching view has been compared with Swift. Live iPhone video and switching to Dark have worked on a Mac. The workspace and split pictures so far use sample devices.
+
+- [ ] (M) Offer Simulator in a new tab or split only when the workspace’s Mac supports it.
+- [ ] (M) Find a device by name, model or OS in the same family order as Swift, see which are running and switch from the current device’s menu without losing my selection.
+- [ ] (S) Reopen a workspace on the same device, or return to the picker if it was removed. Keep my previous choice if the server refuses a switch. waits for client-mac
+- [ ] (M) Tap, drag, swipe from an edge, pinch with Option and type with the US keyboard on the selected iPhone or iPad. Check that the picture keeps up. waits for client-mac
+- [ ] (M) Rotate either way with the buttons or ⌘← and ⌘→. Check that taps and edge swipes still land where I point, even when the picture was still. waits for client-mac
+- [ ] (S) Use ⇧⌘H for Home and ⌘K for the software keyboard only while a running simulator has focus. Get my editor, command palette and Save shortcuts back when I leave. waits for client-mac
+- [ ] (S) Save the selected device’s picture as a PNG with the camera or ⌘S, or cancel the save panel without creating a file. waits for client-mac
+- [ ] (M) Start, shut down or restart a device, see progress and get a fresh picture when it is ready. Notice power changes made elsewhere. waits for client-mac
+- [ ] (M) See the same live device in two panes. Hiding or closing one should release held keys and touches without stopping the other. Switching to a stopped device should clear the old picture. waits for client-mac
+- [ ] (M) Recover when the Mac goes offline or a running device cannot be shown. Release held input, keep unavailable actions disabled and let me try again.
+- [ ] (L) See the actual device bezel, screen cutouts and corners at any pane size. Press and hold the side buttons in their correct positions.
+- [ ] (M) Open Manage Simulators from the picker and add, rename or delete another device without leaving the one I am using.
+- [ ] (M) On a Mac with no devices, add the first simulator with a name, model and compatible OS. See progress and a useful error if creation or renaming fails. waits for client-mac
+- [ ] (S) Switch between Light and Dark, adjust Liquid Glass and see the saved values when I reopen Device Settings. waits for client-mac
+- [ ] (S) Choose a fixed location, simulate a run, bike ride or freeway drive, then stop simulated travel. waits for client-mac
+- [ ] (S) Adjust text size, try each color vision filter and grayscale, then turn the filter off. waits for client-mac
+- [ ] (S) Change Reduce Motion, Reduce Transparency, Increase Contrast, Show Borders and VoiceOver and see the changes on the device. waits for client-mac
+- [ ] (M) Set volume and choose audio input and output, including the system default. Recognize a disconnected audio device in the list.
+- [ ] (S) See only supported settings. After a refused change, see the Mac’s current value and retry without losing other edits. waits for client-mac
+- [ ] (S) Cancel deletion safely or confirm that deleting a disposable simulator removes its apps and data, then see the updated list. waits for client-mac
+- [ ] (S) Drive Apple TV with Back, TV, ⇧⌘H and Play/Pause, without phone keyboard or rotation commands. waits for client-mac
+- [ ] (S) Scroll the Apple Watch Digital Crown with a mouse wheel or trackpad. waits for client-mac
+- [ ] (L) Change posture on a folding device, see the cover and inner screens fold into place and interact with the active face.
+
 ## Manage and drive
 
 - Open Simulator on a capable Mac. Choose device, display its state, show no devices with Add, unavailable with Try Again or a temporarily unshowable device. New Simulator requires name, device type and OS version. Rename, Start, Shut Down, Restart or Delete. Show pending state and confirm removal of apps and data.
