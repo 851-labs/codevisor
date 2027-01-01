@@ -17,3 +17,6 @@ anyhow = "1"
 hex = "0.4"
 ed25519-dalek = "3"
 serde_json = "1"
+
+cpal = "0.15"
+opus = "0.3"

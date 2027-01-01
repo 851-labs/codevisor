@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 case "${1:-build}" in
-    test) exec cargo test --locked ;;
+    test) shift; exec cargo test --locked "$@" ;;
     build) cargo build --locked ;;
     *) exit 2 ;;
 esac
