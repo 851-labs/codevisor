@@ -34,9 +34,17 @@ pub fn update_folder(data: str, is_app_owned: bool) -> str {
 
 /// The version before this one goes when its time is over or the disk is almost full. The guard knows when.
 pub fn tidy_update(settings: server.app.Settings) needs { server.app.AppHost } {
-    let folder = update_folder(settings.data, settings.is_app_owned)
+    tidy_in(update_folder(settings.data, settings.is_app_owned))
+}
+/// Waits for the guard. Nobody else would, and each hour would leave a dead process behind.
+priv fn tidy_in(folder: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let record = server.files.join(folder, RECORD)
-    if read_state(record) is .Some(_) { ask_guard(folder, "tidy", record) }
+    if read_state(record) is .None { return }
+    let launch = server.processes.Launch { program: guard_in(folder), args: ["tidy", record] }
+    if (try launch.output()) is .Err(thrown) { std.sys.Stdio.eprintln("The guard of the last update could not tidy up: ${thrown.message}") }
+}
+priv fn guard_in(folder: str) -> str {
+    server.files.join(folder, if std.os.target() == .Windows { "codevisor-update.exe" } else { "codevisor-update" })
 }
 
 /// After Sparkle replaced the app, the guard copies the data once more, and until then nobody may open it. Without a guard
@@ -62,8 +70,7 @@ priv fn is_over(change: server.values.Value) -> bool {
 
 /// `resume` brings the guard back after a power cut, when nobody else does. One that is still at work stays the only one.
 priv fn ask_guard(folder: str, what: str, record: str) needs { server.app.AppHost } {
-    let name = if std.os.target() == .Windows { "codevisor-update.exe" } else { "codevisor-update" }
-    let command = std.sys.command(server.files.join(folder, name))
+    let command = std.sys.command(guard_in(folder))
     command.args = [what.clone(), record.clone()]
     if (try server.processes.leave_running(command, .Null)) is .Err(thrown) {
         std.sys.Stdio.eprintln("The guard of the last update could not be started: ${thrown.message}")

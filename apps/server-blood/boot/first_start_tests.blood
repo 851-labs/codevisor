@@ -9,3 +9,20 @@ test "only a version that Sparkle put in place waits for the last copy" {
     assert !is_waiting("{\"starting\":{\"starts\":1}}")
     assert !is_waiting("\"healthy\"")
 }
+
+test "the hourly look waits for the guard, so that no dead process stays" {
+    if std.os.target() == .Windows { return }
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, server.files.Access } {
+        let folder = server.files.make_temporary_folder("codevisor-tidy-")?
+        defer server.files.remove_tree_quietly(folder)
+        let (guard, said) = (guard_in(folder), server.files.join(folder, "said"))
+        server.files.write_text(guard, "#!/bin/sh\nsleep 0.1\necho \"$$1 $$2\" > $said\n")?
+        server.files.set_mode(guard, 0o755)
+        tidy_in(folder)
+        assert (try server.files.text_of(said)) is .Err(_)
+        let record = server.files.join(folder, RECORD)
+        server.files.write_text(record, "{\"state\":\"healthy\"}")?
+        tidy_in(folder)
+        assert server.files.text_of(said)? == "tidy $record\n"
+    }
+}
