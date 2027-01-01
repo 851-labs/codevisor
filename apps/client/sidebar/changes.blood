@@ -179,3 +179,17 @@ test "a row names its buttons and ignores a stale action after pinning" {
     s.press_control(id, "Archive Notes", known)
     assert s.saving.len() == 1
 }
+
+/// Transfer the archive to the owner of the rented machine before the filing service can see it.
+pub fn State.take_sandbox_archive(mut s: State, known: client.workspaces.Snapshot) -> Option<str> {
+    for i in 0..s.saving.len() {
+        let .Pending(change) = s.saving[i] else { continue }
+        if !(change.edit is .Archive) { continue }
+        let .Some(machine) = known.machine(change.machine) else { continue }
+        if machine.kind is .Sandbox && machine.sandbox is .Some(origin) && origin.provider == "Orchard" {
+            let _ = s.saving.remove(i) ?? return .None
+            return .Some(machine.id.text.clone())
+        }
+    }
+    .None
+}

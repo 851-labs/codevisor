@@ -67,6 +67,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Disk(m) => cmds.scope({ (move action: client.welcome.DiskMsg) -> Msg => .Disk(move action) }) { mut c =>
             s.launch.disk.on(m, mut s.chosen.device, mut c)
         }
+        .SandboxArchive(m) => s.chosen.archive.on(m, mut cmds)
         .LaunchSheet(m) => if move s.launch.answer(m, mut cmds) is .Some(answer) {
             s.handle(.Launch(move answer), mut cmds)
         }
@@ -219,6 +220,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let out = cmds.scope({ (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut c =>
                 s.sidebar.on(move m, s.known, s.shown, mut c, visible)
             }
+            s.review_archive(now)
             if out is .Some(.Disclosures) { s.remember_groups(); return }
             let old = s.destination()
             let .Some(target) = move out else { return }
@@ -390,9 +392,8 @@ priv fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Ou
         .None => {}
     }
 }
-
 fn State.setup_blocks_commands(s: State) -> bool {
-    if s.launch.covered() || s.launch.disk.is_open() { return true }
+    if !(s.chosen.archive is .Idle) || s.launch.covered() || s.launch.disk.is_open() { return true }
     let target = s.computer_target()
     s.launch.chrome.showing(target) || s.computer_setup.showing(target)
 }

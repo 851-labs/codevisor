@@ -6,6 +6,7 @@ struct Chosen {
     voice: client.voice.line.State = client.voice.line.State.new()
     project_disk: ProjectDisk = .Saved(0)
     projects: client.settings.pages.Projects = client.settings.pages.Projects.new()
+    archive: SandboxArchive = .Idle
     sandboxes: client.settings.pages.Sandboxes = client.settings.pages.Sandboxes.new()
     plugins: client.settings.pages.Plugins = client.settings.pages.Plugins.new()
     skills: client.settings.pages.Skills = client.settings.pages.Skills.new()
@@ -185,7 +186,12 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
         }
         .Sandbox(update) => {
             if update is .Answer(a) && a.reply is .Snapshot(_) { s.draft.reload_sandboxes() }
-            s.chosen.sandboxes.learn(move update)
+            if update is .Answer(a) && s.chosen.archive.receive(a) {
+                if a.reply is .Snapshot(_) {
+                    s.chosen.sandboxes.published()
+                    s.chosen.sandboxes.show_backups()
+                }
+            } else { s.chosen.sandboxes.learn(move update) }
         }
         .Skill(update) => s.chosen.skills.learn(move update)
         .ClearTest(id) => s.chosen.device.clear_test(id)

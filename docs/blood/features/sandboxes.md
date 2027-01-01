@@ -4,9 +4,9 @@
 
 Orchard is a simulation. These items stay open until the connected app works and its light and dark pictures match Swift.
 
-- [ ] (M) Pick a saved size in New Chat, see when it is full, unavailable or has no eligible host, and keep my draft and attachments when I switch. Orchard checks before Send. Live availability waits for provider access.
+- [ ] (M) See current availability for my saved provider sizes in New Chat. Live capacity waits for provider access.
 - [ ] (L) Prepare a machine while I write and reuse it only for the same host, project and release channel. Release it when I switch. The Orchard tests cover interrupted preparation and changes of host, project or channel. Verification waits for provider access.
-- [ ] (L) Follow startup through creation, bootstrap, sync and cloning, pick a harness, join my account, verify the device and open the right workspace. The temporary sidebar row waits for client-sidebar, the chat title waits for client-layout and the pending composer waits for client-composer. Verification waits for provider access.
+- [ ] (M) Keep writing in the composer while the chat connects. Live harness selection and joining my account wait for provider access.
 - [ ] (M) Read the last 2,000 setup log lines and see where a failed clone, missing folder or failed device link stopped. Verification waits for provider access.
 - [ ] (M) Retry interrupted setup on the original machine. After a rejected start, send from New Chat to start fresh. Verification waits for provider access.
 - [ ] (M) Check a lost reply, unknown machine, timeout or missing connection without renting twice or sending my first message twice. Verification waits for Swift pictures and provider access.
@@ -24,7 +24,7 @@ Orchard is a simulation. These items stay open until the connected app works and
 - [ ] (M) Confirm revocation, keep unrelated sign-ins and explain refused integration changes.
 - [ ] (M) Pick a saved profile for a bot and keep my edits if its machine cannot start.
 - [ ] (M) Check each machine’s version, see partial or missing reports, review update details, apply an update and check again after a failure.
-- [ ] (L) Check my backup before archiving, see which changes I will lose and keep the saved chat on authorized devices.
+- [ ] (M) Retrieve an archived chat from a second authorized device. Verification waits for provider access.
 - [ ] (L) Restore a saved chat on a new machine, reconnect its workspace and catch up on messages.
 - [ ] (M) Open an older backup and share a checkpoint with another account device. Tell me which device must open it first.
 - [ ] (M) See affected workspaces before deleting a provider and its profiles, archive them together and block removal of a size still in use.
@@ -64,6 +64,19 @@ Related Swift tests include [SandboxFailedSend](../../../packages/swift/Codeviso
 - `packages/swift/CodevisorClient/Sources/CodevisorClient` — [RoutedSandboxClient.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/RoutedSandboxClient.swift), [CloudSandboxClient.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CloudSandboxClient.swift), [CodevisorServerClient+Sandboxes.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Sandboxes.swift)
 
 [All areas](README.md)
+
+## Starting and archiving a sample chat
+
+Choose ledger and Linux in New Chat, then pick Haiku and send. For a longer start,
+use Linux · Setup timeout. The title and temporary sidebar row follow the prompt
+and the selected project. After 30 seconds, Check Status opens the original machine.
+The temporary row disappears when its workspace arrives.
+
+Use Archive Workspace from the menu, sidebar or keyboard. Orchard asks where the backup
+can be saved before offering to end the machine. Cancel keeps the chat open. Confirming
+removes the machine and keeps the backup in Settings → Sandboxes. A local workspace
+continues to use the ordinary archive. The extra confirmation explains which work is lost
+without asking someone to leave their chat or guess whether the provider will be removed.
 
 ## Trying setup in Blood
 

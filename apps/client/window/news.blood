@@ -216,6 +216,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     for m in move s.preview.ask() { out.push(.Preview(move m)) }
     out.append_move(s.learned())
     let boxes = s.settings is .Some(page) && page.place().in_list() is .Sandboxes
+    s.chosen.archive.poll()
     for u in move s.chosen.sandboxes.news(boxes) { out.push(.Learned(.Sandbox(move u))) }
     out
 }
