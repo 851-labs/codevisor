@@ -91,7 +91,6 @@ switches apps/server-blood/tasks/task.blood Task
 switches apps/server-blood/terminals/saving.blood Saving
 switches apps/server-blood/terminals/shell.blood Shell
 switches apps/server-blood/terminals/shell_launch.blood ShellLaunch
-switches apps/server-blood/terminals/terminal.blood Terminal
 switches apps/server-blood/tunnel/gate.blood GateState
 switches apps/server-blood/updates/checking.blood Remembered
 switches apps/server-blood/upstream/site.blood Hearing

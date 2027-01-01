@@ -1,0 +1,22 @@
+namespace server.terminals
+
+test "an external exit does not settle a pending stop request" {
+    let owner = Owner { stop: .Request, fixes_newlines: false }
+    let life: Life = .External { owner, state: .Open }
+    life.on(.Close)
+    assert life.closing() && !life.closed()
+    life.on(.Exit { mark: ExitMark { code: .Some(7) } })
+    assert life.closed() && life.closing()
+    assert life.exit() is .Some(mark) && mark.code == .Some(7)
+}
+
+test "a failed shell stop preserves the shell and its resume file for another close" {
+    let local = Local { launch: Launch { folder: "project", shell: .None, args: .None }, resume_file: .Some("command") }
+    let life: Life = .Shell { local, key: 12 }
+    life.on(.Close)
+    life.on(.StopFailed)
+    assert !life.closed() && !life.closing()
+    assert life.file() == .Some("command")
+    life.on(.Close)
+    assert life is .Stopping { key, .. } && key == 12
+}

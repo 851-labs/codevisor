@@ -47,8 +47,6 @@ pub fn SavedTerminal.size(saved: SavedTerminal) -> Size {
     Size { cols: saved.cols ?? UNKNOWN_SIZE.cols, rows: saved.rows ?? UNKNOWN_SIZE.rows }
 }
 
-pub fn SavedTerminal.can_restart(saved: SavedTerminal) -> bool { !saved.closed && !saved.external && saved.launch is .Some(_) }
-
 pub fn SavedTerminals.can_show(saved: SavedTerminals, terminal: SavedTerminal) -> bool {
     !terminal.external || saved.version >= FIRST_REOPENABLE_EXTERNALS
 }

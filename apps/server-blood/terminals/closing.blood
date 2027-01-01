@@ -12,7 +12,7 @@ pub fn Terminals.close(mut terminals: Terminals, request: u64, operation: str, i
 pub fn Terminals.close_session(mut terminals: Terminals, request: u64, session: str) needs { TerminalHost } {
     let .Some(id) = terminals.terminal_for(session) else { return terminals.effects.push(.Flag { request, value: false }) }
     let .Some(at) = terminals.wanted(request, "closeTerminalForSession", id) else { return }
-    let was_open = !terminals.list[at].is_closed
+    let was_open = !terminals.list[at].life.closed()
     terminals.close_all(request, "closeTerminalForSession", .Flag { value: was_open }, [id])
 }
 
@@ -49,19 +49,16 @@ pub fn Terminals.retire_if_over(mut terminals: Terminals, at: u64) needs { Termi
 
 pub fn Terminals.end_shell(mut terminals: Terminals, at: u64, code: Option<i64>) needs { TerminalHost } {
     terminals.discard_resume_file(at)
-    terminals.list[at].host = .Nothing
-    terminals.list[at].restoring = .None
+    let closing = terminals.list[at].life.closing()
     terminals.push_exit(at, code)
-    if terminals.list[at].is_closing { return terminals.finish_closing(at) }
+    if closing { return terminals.finish_closing(at) }
 
-    terminals.list[at].is_closed = true
     terminals.forget_session(at)
     terminals.drop_if_unwatched(at)
 }
 
 pub fn Terminals.finish_closing(mut terminals: Terminals, at: u64) needs { TerminalHost } {
     let id = terminals.list[at].id.clone()
-    terminals.list[at].is_closed = true
     terminals.forget_session(at)
     terminals.drop(at)
     terminals.settle(id, .None)
@@ -69,7 +66,7 @@ pub fn Terminals.finish_closing(mut terminals: Terminals, at: u64) needs { Termi
 
 pub fn Terminals.drop_if_unwatched(mut terminals: Terminals, at: u64) needs { TerminalHost } {
     let terminal = terminals.list[at]
-    if terminal.is_closed && !terminal.is_external && terminal.viewers.len() == 0 { terminals.drop(at) }
+    if terminal.life.closed() && !terminal.life.external() && terminal.viewers.len() == 0 { terminals.drop(at) }
 }
 
 pub fn Terminals.drop(mut terminals: Terminals, at: u64) needs { TerminalHost } {
@@ -106,15 +103,15 @@ priv fn Terminals.close_all(mut terminals: Terminals, request: u64, operation: s
 }
 
 priv fn Terminals.begin_closing(mut terminals: Terminals, at: u64) needs { TerminalHost } {
-    if terminals.list[at].is_closing { return }
-    terminals.list[at].is_closing = true
-    match terminals.list[at].host.clone() {
-        .Shell { key } => {
+    if terminals.list[at].life.closing() { return }
+    terminals.list[at].life.on(.Close)
+    match terminals.list[at].life.clone() {
+        .Stopping { key, .. } | .Shell { key, .. } => {
             let .Some(shell) = terminals.shell_position(key) else { return terminals.finish_closing(at) }
             terminals.shells[shell].begin_stopping(terminals.trees, terminals.events)
         },
-        .Elsewhere { can_stop } => terminals.close_external(at, can_stop),
-        .Nothing | .Queued { .. } => terminals.finish_closing(at),
+        .External { owner, .. } => terminals.close_external(at, owner.stop is .Request),
+        .Closed { .. } | .Archived { .. } | .Queued { .. } => terminals.finish_closing(at),
     }
 }
 
@@ -124,12 +121,12 @@ priv fn Terminals.close_external(mut terminals: Terminals, at: u64, can_stop: bo
         let _ = terminals.call(.Stop { terminal: id.clone() }, .Some(.Stop { terminal: id }))
         return
     }
-    if !terminals.list[at].is_closed { let _ = terminals.call(.Kill { terminal: id }, .None) }
+    if !terminals.list[at].life.closed() { let _ = terminals.call(.Kill { terminal: id }, .None) }
     terminals.finish_closing(at)
 }
 
 priv fn Terminals.fail_closing(mut terminals: Terminals, at: u64, message: str) {
-    terminals.list[at].is_closing = false
+    terminals.list[at].life.on(.StopFailed)
     terminals.settle(terminals.list[at].id.clone(), .Some(message.clone()))
 }
 

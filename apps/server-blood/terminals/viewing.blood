@@ -25,8 +25,8 @@ pub fn Terminals.disconnect(mut terminals: Terminals, connection: u64) needs { T
 pub fn Terminals.take_client_frame(mut terminals: Terminals, request: u64, id: str, frame: ClientFrame) needs { TerminalHost } {
     let operation = "handleClientFrame"
     let .Some(at) = terminals.wanted(request, operation, id) else { return }
-    if terminals.list[at].is_closed {
-        if terminals.list[at].is_external { return terminals.done(request) }
+    if terminals.list[at].life.closed() {
+        if terminals.list[at].life.external() { return terminals.done(request) }
         return terminals.refuse(request, operation, "Terminal already closed: $id")
     }
     if terminals.list[at].has_seen(frame.client, frame.seq) { return terminals.done(request) }
@@ -49,7 +49,7 @@ pub fn Terminals.take_client_frame(mut terminals: Terminals, request: u64, id: s
 
 pub fn Terminals.release_client(mut terminals: Terminals, id: str, client: str) needs { TerminalHost } {
     let .Some(at) = terminals.position(id) else { return }
-    if terminals.list[at].is_closed { return }
+    if terminals.list[at].life.closed() { return }
     terminals.apply_size(at, terminals.list[at].sizes.hide(client))
 }
 
@@ -60,12 +60,12 @@ pub fn Terminals.read_screen(mut terminals: Terminals, request: u64, id: str, as
 }
 
 pub fn Terminals.resize_host(mut terminals: Terminals, at: u64, size: Size) needs { server.conpty.Host, PtyDevice } {
-    match terminals.list[at].host.clone() {
-        .Shell { key } => { if terminals.shell_position(key) is .Some(shell) { terminals.shells[shell].resize(size) } },
-        .Elsewhere { .. } => {
+    match terminals.list[at].life.clone() {
+        .Shell { key, .. } | .Stopping { key, .. } => { if terminals.shell_position(key) is .Some(shell) { terminals.shells[shell].resize(size) } },
+        .External { .. } => {
             let _ = terminals.call(.Resize { terminal: terminals.list[at].id.clone(), size }, .None)
         },
-        .Nothing | .Queued { .. } => {},
+        .Closed { .. } | .Archived { .. } | .Queued { .. } => {},
     }
 }
 

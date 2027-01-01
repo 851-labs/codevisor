@@ -15,7 +15,7 @@ pub fn Terminals.restore(mut terminals: Terminals, saved: [SavedTerminal]) needs
 pub fn Terminals.wait_for_desktop(mut terminals: Terminals) { let _ = terminals.call(.DesktopResumed, .Some(.Desktop)) }
 
 pub fn Terminals.restart_restored(mut terminals: Terminals) needs { TerminalHost } {
-    let ids: Vec<str> = [terminal.id.clone() for terminal in terminals.list if terminal.host is .Queued { .. }]
+    let ids: Vec<str> = [terminal.id.clone() for terminal in terminals.list if terminal.life is .Queued { .. }]
     for id in ids {
         let .Some(at) = terminals.position(id) else { continue }
         let launch = terminals.restart_launch(at)
@@ -25,21 +25,14 @@ pub fn Terminals.restart_restored(mut terminals: Terminals) needs { TerminalHost
 }
 
 pub fn Terminals.discard_resume_file(mut terminals: Terminals, at: u64) needs { std.sys.Fs } {
-    if terminals.list[at].resume_file is .Some(file) { server.files.remove_tree_quietly(server.files.folder_of(file)) }
-    terminals.list[at].resume_file = .None
+    if terminals.list[at].life.file() is .Some(file) { server.files.remove_tree_quietly(server.files.folder_of(file)) }
+    terminals.list[at].life.on(.DiscardFile)
 }
 
 priv fn Terminals.restore_one(mut terminals: Terminals, entry: SavedTerminal) needs { TerminalHost } {
-    let can_restart = entry.can_restart()
-    let host: Host = if can_restart { .Queued { typed: "" } } else { .Nothing }
-    let terminal = Terminal.new(entry.terminal_id, entry.session_id, entry.size(), host)
-    terminal.is_external = entry.external
-    terminal.is_closed = !can_restart
+    let terminal = Terminal.new(entry.terminal_id, entry.session_id, entry.size(), entry.life())
     terminal.next_seq = entry.next_output_seq
-    if !can_restart { terminal.sizes = Sizes.of(UNKNOWN_SIZE) }
-    if entry.launch is .Some(launch) {
-        terminal.launch = .Some(Launch { folder: launch.cwd.clone(), shell: launch.shell.clone(), args: launch.args.clone() })
-    }
+    if terminal.life.closed() { terminal.sizes = Sizes.of(UNKNOWN_SIZE) }
     terminal.show_saved(entry)
     terminals.list.push_linear(move terminal)
     terminals.resume_or_end(terminals.list.len() - 1, entry)
@@ -47,7 +40,6 @@ priv fn Terminals.restore_one(mut terminals: Terminals, entry: SavedTerminal) ne
 
 priv fn Terminal.show_saved(mut terminal: Terminal, entry: SavedTerminal) needs { ScreenEngine } {
     if entry.screen is .Some(screen) { terminal.screen.write(screen) }
-    if entry.closed { terminal.exit = .Some(ExitMark { code: entry.exit_code }) }
     for frame in entry.frames ?? [] {
         if frame.kind == "output" {
             let data = frame.data.clone() ?? ""
@@ -55,7 +47,7 @@ priv fn Terminal.show_saved(mut terminal: Terminal, entry: SavedTerminal) needs 
             terminal.replay.push(.Output { seq: frame.seq, data, is_reset: false })
         }
         if frame.kind == "exit" {
-            terminal.exit = .Some(ExitMark { code: frame.exit_code })
+            if terminal.life.closed() { terminal.life.on(.Exit { mark: ExitMark { code: frame.exit_code } }) }
             terminal.replay.push(.Exit { seq: frame.seq, code: frame.exit_code })
         }
     }
@@ -63,8 +55,7 @@ priv fn Terminal.show_saved(mut terminal: Terminal, entry: SavedTerminal) needs 
 }
 
 priv fn Terminals.resume_or_end(mut terminals: Terminals, at: u64, entry: SavedTerminal) needs { TerminalHost } {
-    if entry.can_restart() {
-        terminals.list[at].restoring = entry.resume.clone()
+    if terminals.list[at].life is .Queued { .. } {
         terminals.sessions.insert(entry.session_id.clone(), entry.terminal_id.clone())
         return terminals.push_output(at, restart_preamble(terminals.list[at].screen))
     }
@@ -85,11 +76,11 @@ priv fn Terminals.restart_launch(mut terminals: Terminals, at: u64) -> ShellLaun
 }
 
 priv fn Terminals.program_launch(mut terminals: Terminals, at: u64) -> Option<ShellLaunch> needs { TerminalHost } {
-    let saved = terminals.list[at].restoring.clone()?
+    let saved = terminals.list[at].life.resume()?
     if saved.uid != terminals.launcher.user { return .None }
     let folder = terminals.program_folder(at, saved)?
     let .Ok(file) = try write_resume_file(folder, saved.argv) else { return .None }
-    terminals.list[at].resume_file = .Some(file.clone())
+    terminals.list[at].life.on(.Prepared { file: file.clone() })
     let launch = terminals.launcher.prepare(terminals.restart_request(at, folder, .Some(file)))
     if launch.resumes_program { return .Some(launch) }
     terminals.discard_resume_file(at)
@@ -97,7 +88,7 @@ priv fn Terminals.program_launch(mut terminals: Terminals, at: u64) -> Option<Sh
 }
 
 priv fn Terminals.restart_request(terminals: Terminals, at: u64, folder: str, resume_file: Option<str>) -> ShellRequest needs { ScreenEngine } {
-    let known = terminals.list[at].launch.clone() ?? Launch { folder: folder.clone(), shell: .None, args: .None }
+    let known = terminals.list[at].life.launch() ?? Launch { folder: folder.clone(), shell: .None, args: .None }
     ShellRequest {
         launch: Launch { folder: folder.clone(), shell: known.shell, args: known.args },
         size: terminals.list[at].screen.size(),
@@ -113,7 +104,7 @@ priv fn Terminals.program_folder(terminals: Terminals, at: u64, saved: SavedResu
 
 priv fn Terminals.last_folder(terminals: Terminals, at: u64) -> str needs { TerminalHost } {
     if shell_directory(terminals.list[at].screen.folder()) is .Some(folder) { if server.files.exists(folder) { return folder } }
-    if terminals.list[at].launch is .Some(launch) { if server.files.exists(launch.folder) { return launch.folder.clone() } }
+    if terminals.list[at].life.launch() is .Some(launch) { if server.files.exists(launch.folder) { return launch.folder.clone() } }
     terminals.launcher.home()
 }
 
@@ -123,4 +114,17 @@ priv fn write_resume_file(folder: str, argv: Vec<str>) -> str needs { std.sys.Fs
     lines.append_cloned(argv)
     write_private(file, std.text.join(["$line\n" for line in lines], ""))?
     file
+}
+
+priv fn SavedTerminal.life(entry: SavedTerminal) -> Life {
+    let launch: Option<Launch> = match entry.launch {
+        .Some(saved) => .Some(Launch { folder: saved.cwd.clone(), shell: saved.shell.clone(), args: saved.args.clone() }),
+        .None => .None,
+    }
+    let exit = ExitMark { code: entry.exit_code }
+    if entry.external { return .Archived { exit, launch } }
+    if !entry.closed && launch is .Some(known) {
+        return .Queued { local: Local { launch: known.clone() }, typed: "", resume: entry.resume.clone() }
+    }
+    .Closed { exit }
 }
