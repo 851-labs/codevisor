@@ -105,7 +105,8 @@ fn State.draw_control<M: std.Clone + std.Storable>(
             }
             let _ = kit.shortcut_list(mut v, key, r.id, keys, s.shortcuts, look, p) { m => .Shortcut(r.id.clone(), m) }
         }
-        .Pictures { .. } | .LongField { .. } => ()
+        .Pictures { .. } => ()
+        .LongField { .. } => if r.editor_layout is .Inline(_) { s.draw_area(r, widest, state, p, mut v) }
     }
 }
 priv const CHEVRON_SIDE: f32 = 12.0
@@ -127,16 +128,9 @@ fn State.draw_wide_control<M: std.Clone + std.Storable>(
                 }
             }
         }
-        .LongField { prompt, .. } => {
-            let .Some(i) = s.editors.find_index({ e => e.0 == r.id }) else { return }
-            let look = kit.TextArea {
-                w: place.w - WIDE_INSET * 2.0, h: r.document_height ?? 76.0
-                max_height: r.document_height ?? MAX_TEXT_AREA_HEIGHT
-                prompt: prompt.clone(), error: problem_of(r), state
-            }
-            v.scope("control", { (move m: ui.AreaMsg) -> Msg<M> => .TypeLines(r.id.clone(), move m) }) { mut v =>
-                kit.text_area(mut v, "area", r.title, s.editors[i].1, look, p)
-            }
+        .LongField { .. } => {
+            if r.editor_layout is .Inline(_) { return }
+            s.draw_area(r, place.w - WIDE_INSET * 2.0, state, p, mut v)
             v.spacer("under", .Fill, .Fixed(kit.SPACE_M))
         }
         .Switch { .. } | .Choice { .. } | .Buttons { .. } | .Open { .. } | .Copyable { .. } | .Field { .. }
@@ -188,3 +182,23 @@ priv fn draw_status<Msg>(status: client.settings.rows.Status, w: f32, p: kit.Pal
 }
 priv const STATUS_SIDE: f32 = 14.0
 priv const PROGRESS_WIDTH: f32 = 96.0
+
+priv fn State.draw_area<M: std.Clone + std.Storable>(
+    s: State, r: client.settings.rows.Row<M>, w: f32, state: kit.ControlState, p: kit.Palette, mut v: ui.View<Msg<M>>
+) {
+    let .LongField { prompt, .. } = r.control else { return }
+    let .Some(i) = s.editors.find_index({ e => e.0 == r.id }) else { return }
+    let look = kit.TextArea { w, prompt: prompt.clone(), error: problem_of(r), state }
+    match r.editor_layout {
+        .Below => { look.h = 76.0; look.max_height = MAX_TEXT_AREA_HEIGHT }
+        .Document(h) => { look.font = .Mono; look.h = h; look.is_borderless = true }
+        .Inline(lines) => {
+            look.is_borderless = true
+            look.h = kit.text_area_height(1, p)
+            look.max_height = kit.text_area_height(lines, p)
+        }
+    }
+    v.scope("control", { (move m: ui.AreaMsg) -> Msg<M> => .TypeLines(r.id.clone(), move m) }) { mut v =>
+        kit.text_area(mut v, "area", r.title, s.editors[i].1, look, p)
+    }
+}

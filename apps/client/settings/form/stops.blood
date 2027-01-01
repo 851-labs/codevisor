@@ -103,9 +103,10 @@ priv fn State.add_row_stops<M>(
                 }
                 if s.has_secret(r.id) { out.push(Stop { id: kit.hit_id(beside), line }) }
             }
-            .LongField { .. } => out.push(Stop {
-                id: kit.text_area_id(under.child("control").child("area")), line, takes: .AllKeys(r.id.clone())
-            })
+            .LongField { .. } => {
+                let area = if r.editor_layout is .Inline(_) { end } else { under.child("control") }
+                out.push(Stop { id: kit.text_area_id(area.child("area")), line, takes: .AllKeys(r.id.clone()) })
+            }
             .Keys { keys, .. } => for id in s.shortcuts.field_ids(end, r.id, keys.len()) {
                 line += 1
                 out.push(Stop { id, line, takes: if s.shortcuts.is_recording() { .AllKeys("") } else { .Press } })

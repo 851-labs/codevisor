@@ -95,7 +95,8 @@ enum SkillLayer {
 fn State.update_skill(mut s: State, skills: pages.Skills) {
     if !(s.place is .Skills) { s.skill = .Closed; return }
     let .Some(kind) = skills.dialog() else { s.skill = .Closed; return }
-    if move s.skill is .Sheet(_, dialog, background, form) {
+    if move s.skill is .Sheet(previous, dialog, background, form) {
+        if (previous is .Selection(_) | .Working(_)) && kind is .Source(_) { dialog.refocus() }
         s.skill = .Sheet(move kind, dialog, move background, move form)
         return
     }
@@ -131,7 +132,7 @@ fn SkillLayer.draw_sheet(
 ) {
     let .Sheet(kind, dialog, _, _) = layer else { return }
     let typing = form.unsaved(page)
-    let opts = kit.Dialog { title: "", w: 480.0 }
+    let opts = kit.Dialog { title: "", header: .Form, w: 480.0 }
     let field = ""
     match kind {
         .New(name) => {
@@ -143,6 +144,7 @@ fn SkillLayer.draw_sheet(
             opts.can_confirm = !std.text.trim(value).is_empty()
         }
         .Edit(original, current) => {
+            opts.header = .Document
             opts.title = "Edit Skill"
             opts.w = 560.0
             opts.confirm_title = "Save"

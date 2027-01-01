@@ -3,7 +3,7 @@
 ///
 /// ```blood
 /// v.scope("notes", Msg.Notes) { mut v =>
-///     kit.text_area(mut v, "field", "Notes", s.notes, kit.TextArea { max_height: 200.0 }, p)
+///     kit.text_area(mut v, "field", "Notes", s.notes, kit.TextArea { max_height: 200.0, font: .Mono }, p)
 /// }
 /// // and in `on`, which says whether the text changed
 /// .Notes(m) => { let _ = cmds.scope(Msg.Notes) { mut c => kit.text_area_on(mut s.notes, move m, mut c) } }
@@ -11,6 +11,8 @@
 namespace kit
 
 pub struct TextArea {
+    pub font: TextStyle = .Body
+    pub is_borderless: bool = false
     pub w: f32 = 320.0
     pub h: f32 = 72.0
     /// With more than `h` it grows with its text up to this. Then it scrolls.
@@ -26,13 +28,17 @@ priv const TEXT_AREA_PADDING: f32 = 5.0
 /// The editor is this much wider than its lines, for the caret at the end of one.
 priv const TEXT_AREA_CARET_WIDTH: f32 = 2.0
 
+pub fn text_area_height(lines: u64, p: Palette) -> f32 {
+    p.line_height(.Body) * lines.to_f32() + TEXT_AREA_PADDING * 2.0
+}
+
 /// Where the text of a `text_area` takes the keyboard. `at` is the control itself.
 pub fn text_area_id(at: ui.Id) -> ui.Id { at.child("place").child("at").child("text") }
 
 /// Return starts a new line, and Tab goes on to the next field.
 pub fn text_area(mut v: ui.View<ui.AreaMsg>, key: str, label: str, text: ui.TextArea, o: TextArea, p: Palette) {
     let look = ui.AreaLook {
-        font: p.font(.Body), line_h: p.line_height(.Body), color: p.control_label(
+        font: p.font(o.font), line_h: p.line_height(o.font), color: p.control_label(
             o.state.is_enabled
         ), caret: p.accent, bar: p.ink(0.4)
         selection: p.text_selection, behind: p.text_selection_inactive, front: p.is_key, tabs_on: true
@@ -48,11 +54,11 @@ pub fn text_area(mut v: ui.View<ui.AreaMsg>, key: str, label: str, text: ui.Text
     }
     let box = v.style(ui.Style { radius: p.metrics.radii.field, focus_for: id })
     v.stack(key, ui.Box { w: .Fixed(o.w), h: .Fixed(h), style: box }) { mut v =>
-        field_background(mut v, f, o.w, h, p)
+        if !o.is_borderless { field_background(mut v, f, o.w, h, p) }
         field_error_border(mut v, o.error, o.w, h, p)
         let inside = ui.Rect.new(TEXT_AREA_PADDING, TEXT_AREA_PADDING, o.w - TEXT_AREA_PADDING * 2.0, h - around)
         if text.shown().is_empty() {
-            place_decorative_text(mut v, "prompt", o.prompt, inside, p.font(.Body), p.secondary)
+            place_decorative_text(mut v, "prompt", o.prompt, inside, p.font(o.font), p.secondary)
         }
         place_styled(mut v, "place", inside, ui.Style { clip_children: true }) { mut v =>
             if o.state.is_enabled {

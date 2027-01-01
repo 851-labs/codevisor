@@ -125,3 +125,22 @@ test "a setup that waits says so" {
     let d = opened(kit.Dialog { header: .Setup, title: "Sign In", status: "Waiting for sign-in…", can_confirm: false })
     assert d.shows("Waiting for sign-in…")
 }
+
+test "form sheets keep the actions together and documents go straight to the editor" {
+    let form = opened(kit.Dialog { header: .Form, title: "New Skill", confirm_title: "Create" })
+    assert form.shows("New Skill") && form.rect_of("Cancel").right() < form.rect_of("Create").x
+    let doc = opened(kit.Dialog { header: .Document, title: "Edit Skill", confirm_title: "Save" })
+    assert doc.shows("Save")
+    doc.key(.Escape)
+    assert doc.page.log == [kit.DialogResult.Cancel]
+}
+
+test "going back to a field in a sheet preserves the original focus on close" {
+    let d = opened(kit.Dialog { title: "Import", header: .Form })
+    d.page.look.focus = ["name", "field"]
+    d.page.ask.refocus()
+    d.draw_frames(3)
+    assert d.focused_name().starts_with("Name")
+    d.key(.Escape)
+    assert d.focused_name().starts_with("Open")
+}

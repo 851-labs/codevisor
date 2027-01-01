@@ -266,23 +266,29 @@ pub fn Skills.overview(s: Skills) -> client.settings.rows.Page<Msg> {
 
 priv fn content(id: str, text: str, height: f32) -> client.settings.rows.Row<Msg> {
     let body = row(id, "Skill content", .LongField { value: text.clone(), prompt: "", msg: .Skill(.Content) })
-    body.document_height = .Some(height)
+    body.editor_layout = .Document(height)
     body
+}
+
+priv fn description_editor(text: str) -> client.settings.rows.Row<Msg> {
+    let summary = row("description", "Description", .LongField {
+        value: text.clone(), prompt: "When to use this skill and what it does", msg: .Skill(.Description)
+    })
+    summary.editor_layout = .Inline(3)
+    summary
 }
 
 priv fn skill_name(s: Skills, dir: str) -> str {
     if s.items.find({ item => item.directory_name == dir }) is .Some(item) { item.name.clone() } else { dir.clone() }
 }
 
-priv fn skill_page(s: Skills) -> client.settings.rows.Page<Msg> {
+fn skill_page(s: Skills) -> client.settings.rows.Page<Msg> {
     match s.editor {
         .Closed => s.overview()
         .New(d) => page_of([
             section("", [
                 row("name", "Name", .Field { value: d.name.clone(), prompt: "Deploy checklist", msg: .Skill(.Name) })
-                row("description", "Description", .Field {
-                    value: d.description.clone(), prompt: "When to use this skill and what it does", msg: .Skill(.Description)
-                })
+                description_editor(d.description)
             ])
             section("Content", [content("instructions", d.content ?? "", 140.0)])
         ])

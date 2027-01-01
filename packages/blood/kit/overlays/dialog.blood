@@ -24,7 +24,7 @@ pub enum DialogMsg {
     Close(DialogResult)
 }
 
-@derive(Copy, Eq) priv enum DialogStage { Closed, Opening, Shown { back: ui.Id } }
+@derive(Copy, Eq) priv enum DialogStage { Closed, Opening, Refocusing(ui.Id), Shown { back: ui.Id } }
 
 /// Whether a dialog is open, and who had the keyboard before.
 @derive(Copy, Eq) pub struct DialogState { priv stage: DialogStage = .Closed }
@@ -34,9 +34,14 @@ pub fn DialogState.is_open(s: DialogState) -> bool { !(s.stage is .Closed) }
 /// Shows it from the next draw on. The keyboard goes to it by itself.
 pub fn DialogState.open(mut s: DialogState) { if !s.is_open() { s.stage = .Opening } }
 
+/// Focus the next page of the same sheet without losing the control that opened it.
+pub fn DialogState.refocus(mut s: DialogState) {
+    if s.stage is .Shown { back } { s.stage = .Refocusing(back) }
+}
+
 /// Closes it and gives the keyboard back.
 pub fn DialogState.close<Msg>(mut s: DialogState, mut c: ui.Cmds<Msg>) {
-    if s.stage is .Shown { back } && !back.is_none() { c.focus_back(back) }
+    if (s.stage is .Shown { back } | .Refocusing(back)) && !back.is_none() { c.focus_back(back) }
     s.stage = .Closed
 }
 
@@ -46,6 +51,9 @@ pub fn DialogState.on<Msg>(mut s: DialogState, m: DialogMsg, mut c: ui.Cmds<Msg>
         .Shown { back, focus } => {
             if s.stage is .Opening {
                 s.stage = .Shown { back }
+                c.focus(focus)
+            } else if s.stage is .Refocusing(original) {
+                s.stage = .Shown { back: original }
                 c.focus(focus)
             }
             .None
@@ -70,7 +78,7 @@ pub fn DialogState.on<Msg>(mut s: DialogState, m: DialogMsg, mut c: ui.Cmds<Msg>
 ///     confirm_title: "Continue", can_confirm: false
 /// }
 /// ```
-@derive(Copy, Eq) pub enum DialogHeader { Leading, Setup, SetupTile }
+@derive(Copy, Eq) pub enum DialogHeader { Leading, Form, Document, Setup, SetupTile }
 
 pub struct Dialog {
     pub header: DialogHeader = .Leading
@@ -131,7 +139,7 @@ pub fn dialog<Msg: std.Clone>(
     let g = open_dialog(mut v, key, o, p, 0.0, { mut _v, _ => })
     body(mut v, g.w)
     close_dialog(mut v, move g, o, p, says)
-    if s.stage is .Opening { v.tell(says[4].clone()) }
+    if s.stage is .Opening | .Refocusing(_) { v.tell(says[4].clone()) }
 }
 
 /// A setup whose header has its own interactive icon, such as an editable portrait.
@@ -149,7 +157,7 @@ pub fn dialog_with_icon<Msg: std.Clone>(
     let g = open_dialog(mut v, key, o, p, side, icon)
     body(mut v, g.w)
     close_dialog(mut v, move g, o, p, says)
-    if s.stage is .Opening { v.tell(says[4].clone()) }
+    if s.stage is .Opening | .Refocusing(_) { v.tell(says[4].clone()) }
 }
 
 struct OpenDialog {
@@ -173,7 +181,7 @@ priv fn open_dialog<Msg>(
     let at = dialog_frame(mut v, o)
     let veil = dialog_scrim(mut v, key, o, at, p)
     let panel = v.open_stack("panel", ui.Box { w: .Fixed(at.w), h: .Hug, style: v.style(dialog_motion(o, p)) })
-    if o.is_setup() { setup_surface(mut v, p) } else {
+    if !(o.header is .Leading) { setup_surface(mut v, p) } else {
         // Glass, as a system alert is. Reduce Transparency makes it solid.
         v.glass("glass", ui.GlassLook { lift: 1.0, ..p.glass(p.clamped_radius(DIALOG_RADIUS)) }, .Fill, .Fill)
     }
@@ -250,10 +258,16 @@ priv fn dialog_motion(o: Dialog, p: Palette) -> ui.Style {
 
 /// The title with its symbol, in as many lines as it needs. Returns how tall that is.
 priv fn dialog_title<Msg>(mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette) -> f32 {
-    let font = p.font_with_face(.Large, ui.FACE_SEMIBOLD)
+    // The document itself carries the heading. The dialog still announces its title.
+    if o.header is .Document {
+        v.spacer("head", .Fill, .Fixed(DIALOG_PADDING))
+        return DIALOG_PADDING
+    }
+    let size: TextStyle = if o.header is .Form { .Body } else { .Large }
+    let font = p.font_with_face(size, ui.FACE_SEMIBOLD)
     let lead: f32 = if o.symbol.is_none() { 0.0 } else { DIALOG_SYMBOL_SIZE + SPACE_S }
     let lines = v.wrap_rich(o.title, [ui.RichSpan { end: o.title.len().to_u32(), font }], w - lead).lines.len()
-    let h = DIALOG_PADDING + std.num.max(lines, 1).to_f32() * p.line_height(.Large) + SPACE_S
+    let h = DIALOG_PADDING + std.num.max(lines, 1).to_f32() * p.line_height(size) + SPACE_S
     let pad = ui.Insets { left: DIALOG_PADDING, top: DIALOG_PADDING, right: DIALOG_PADDING, bottom: 0.0 }
     v.row("head", ui.Box { h: .Fixed(h), gap: SPACE_S, pad }) { mut v =>
         if !o.symbol.is_none() {
