@@ -6,7 +6,6 @@ minus apps/server-blood/webp/prefix_codes.blood LEAF
 minus apps/server-blood/webpages/icon_choice.blood largest_side
 opposites apps/server-blood/vault/credentials.blood Refusal
 opposites apps/server-blood/vnc/displays.blood Display
-switches apps/server-blood/terminals/shell_launch.blood ShellLaunch
 switches apps/server-blood/tunnel/gate.blood GateState
 switches apps/server-blood/updates/checking.blood Remembered
 switches apps/server-blood/upstream/site.blood Hearing

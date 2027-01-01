@@ -82,7 +82,7 @@ priv fn Terminals.program_launch(mut terminals: Terminals, at: u64) -> Option<Sh
     let .Ok(file) = try write_resume_file(folder, saved.argv) else { return .None }
     terminals.list[at].life.on(.Prepared { file: file.clone() })
     let launch = terminals.launcher.prepare(terminals.restart_request(at, folder, .Some(file)))
-    if launch.resumes_program { return .Some(launch) }
+    if launch.integration is .Resuming { .. } { return .Some(launch) }
     terminals.discard_resume_file(at)
     .None
 }
