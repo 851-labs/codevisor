@@ -164,3 +164,28 @@ uint32_t codevisor_disk_replace_through(const WCHAR *from, size_t source, const 
   if (!source || !target || from[source - 1] || to[target - 1]) return ERROR_INVALID_PARAMETER;
   return MoveFileExW(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ? 0 : GetLastError();
 }
+
+HANDLE codevisor_private_pipe(const WCHAR *name) {
+  Privacy privacy = {0};
+  HANDLE pipe = INVALID_HANDLE_VALUE;
+  if (owner_only(&privacy, FALSE)) {
+    pipe = CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                            PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                            1, 16384, 16384, 5000, &privacy.attributes);
+  }
+  release_privacy(&privacy);
+  return pipe;
+}
+
+HANDLE codevisor_connect_private_pipe(const WCHAR *name) {
+  TOKEN_USER *user = codevisor_current_user();
+  if (!user) return INVALID_HANDLE_VALUE;
+  HANDLE pipe = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                            SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS, NULL);
+  if (pipe != INVALID_HANDLE_VALUE && !protected_item(pipe, user->User.Sid)) {
+    CloseHandle(pipe);
+    pipe = INVALID_HANDLE_VALUE;
+  }
+  free(user);
+  return pipe;
+}

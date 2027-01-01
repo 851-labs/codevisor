@@ -1,0 +1,45 @@
+namespace server.managed
+
+pub const GIT_COMMAND: str = "windows-git-helper"
+priv const WAIT_NS: u64 = 50_000_000
+
+priv fn pipe_path(id: str) -> str { "\\\\.\\pipe\\codevisor-git-$id" }
+
+fn windows_helper(folder: str, url: str, repository: str) -> GitHelper needs { server.app.AppHost } fails { Trouble } {
+    let program = std.sys.Process.self_path() ?? fail trouble(0, "Git sign-in needs the server program")
+    let id = server.db.new_id()
+    let path = std.text.replace(program, "\\", "/")
+    let quoted = std.text.replace(path, "'", "'\\''")
+    let command = "!f() { if test \"$$1\" = get; then '$quoted' $GIT_COMMAND $id || echo quit=true; fi; }; f"
+    let pipe = server.wire.SocketControl.open_pipe(std.sys.to_win32_wide_path(pipe_path(id)))
+    if pipe == 0 { fail trouble(0, "The Git sign-in helper couldn't listen") }
+    errdefer server.wire.SocketControl.close_pipe(pipe)
+    let config = write_config(folder, url, command)?
+    GitHelper { listener: .Windows { pipe }, repository: repository.clone(), config }
+}
+
+fn serve_pipe(pipe: u64, repository: str, keeps_on: () -> bool, token: () -> Option<str>) needs { server.http.Wire } {
+    let message: Vec<u8> = Vec.filled(MOST_REQUEST_BYTES, 0)
+    while keeps_on() {
+        let count = server.wire.SocketControl.next_message(pipe, mut message)
+        if count == 0 {
+            std.sys.Clock.sleep(std.time.nanos(WAIT_NS))
+            continue
+        }
+        let response = git_answer(repository, std.text.from_utf8_lossy(message[..count]), token)
+        server.wire.SocketControl.reply_to_pipe(pipe, std.bytes.of_str(response))
+    }
+}
+
+pub fn ask_git_helper(id: str) -> u8 needs { server.wire.SocketControl, std.sys.Stdio } {
+    if !server.text.is_uuid(id) { return 1 }
+    let request = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut request) ?? 0) > 0 {
+        if request.len() > MOST_REQUEST_BYTES { return 1 }
+    }
+    let response: Vec<u8> = Vec.filled(MOST_REQUEST_BYTES, 0)
+    let count = server.wire.SocketControl.call_pipe(std.sys.to_win32_wide_path(pipe_path(id)), request.view_of(), mut response)
+    if count == 0 { return 1 }
+    if (try std.sys.Stdio.write_out(response[..count])) is .Err(_) { return 1 }
+    0
+}

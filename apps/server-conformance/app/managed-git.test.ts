@@ -1,17 +1,28 @@
 import { execFileSync, spawn } from "node:child_process"
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs"
 import { join } from "node:path"
 
 import { expect, it, vi } from "vitest"
 
 import { done } from "../runner/codex-scripts.mjs"
+import { expectPrivateFile } from "./private-file.js"
 import { greeting, makeSandbox, PATIENCE, startSandbox } from "./stand-in-sandbox.js"
+import { windowsEnvironment } from "./windows-stand-ins.js"
 
 const REPOSITORY = "https://github.com/team/shop"
 const codex = greeting({ "": [done()] })
 
 const environment = (home: string) => ({
-  PATH: "/usr/bin:/bin",
+  ...(process.platform === "win32"
+    ? windowsEnvironment(home, join(home, "bin"))
+    : { PATH: "/usr/bin:/bin" }),
   HOME: home,
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_TERMINAL_PROMPT: "0",
@@ -81,7 +92,7 @@ it("signs Git in to the project's repository only, and never saves the token", a
     return answer
   }, PATIENCE)
   expect(first.text).toContain("username=x-access-token\npassword=first-secret")
-  expect(statSync(join(data, "git")).mode & 0o777).toBe(0o700)
+  expectPrivateFile(join(data, "git"))
   expect((await credential(home, folder, REPOSITORY, "approve", first.text)).isOk).toBe(true)
   expect(existsSync(join(home, ".git-credentials"))).toBe(false)
   expect((await credential(home, folder, "https://github.com/team/other")).isOk).toBe(false)
@@ -139,12 +150,20 @@ it("leaves a checkout that belongs to something else untouched", async () => {
   const outside = join(home, "outside")
   mkdirSync(outside)
   const local = join(folder, ".git/config")
-  writeFileSync(join(outside, "config"), readFileSync(local))
-  execFileSync("/bin/ln", ["-sf", join(outside, "config"), local])
+  if (process.platform === "win32") {
+    const moved = join(outside, "git")
+    renameSync(join(folder, ".git"), moved)
+    symlinkSync(moved, join(folder, ".git"), "junction")
+  } else {
+    writeFileSync(join(outside, "config"), readFileSync(local))
+    execFileSync("/bin/ln", ["-sf", join(outside, "config"), local])
+  }
   const machine = await sandbox.start()
   await vi.waitFor(
     () => expect(machine.output()).toContain("Could not configure GitHub authentication"),
     PATIENCE
   )
-  expect(readFileSync(join(outside, "config"), "utf8")).not.toContain("github.config")
+  expect(
+    readFileSync(process.platform === "win32" ? local : join(outside, "config"), "utf8")
+  ).not.toContain("github.config")
 })
