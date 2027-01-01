@@ -45,7 +45,7 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
             archive_title(workspace.title, x, w - right - kit.SPACE_L - x, p, mut v)
         }
         if s.shown is .NewChat {
-            kit.toolbar_title(mut v, "title", "New chat", x, w - right - kit.SPACE_L - x, p, .None)
+            kit.toolbar_title(mut v, "title", s.draft.pending_title(), x, w - right - kit.SPACE_L - x, p, .None)
         }
         return
     }

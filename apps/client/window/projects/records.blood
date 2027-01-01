@@ -81,6 +81,7 @@ fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<M
         s.draft.on(move m, s.known, copies, mut c)
     }
     if plan || pending != s.draft.has_first() { s.chosen.project_disk.changed() }
+    if s.sidebar.pending_setup(s.draft.pending_row()) { s.sidebar.show(s.known, s.shown, cmds.now()) }
     if picker && (previous != s.last_target() || worktree != s.draft.using_worktree()) {
         s.chosen.project_disk.changed()
     }

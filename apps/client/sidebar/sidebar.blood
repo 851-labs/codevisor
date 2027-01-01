@@ -36,6 +36,7 @@ pub struct State {
     priv clock: Clock = .Idle(0)
     priv git: Git = Git {}
     priv reader: Option<Reader> = .None
+    priv pending_sandbox: Option<(str, str)> = .None
     priv archive: Archive = .Closed
     priv filed_archives: Vec<client.workspaces.WorkspaceId> = []
     priv saving: Vec<Saving> = []
@@ -78,6 +79,7 @@ priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection:
         selected = strip.selected(key)
     }
     let rows = s.rows(known, selection)
+    if selection is .NewChat && rows.any({ row => row.id == SETUP_ROW }) { selected = SETUP_ROW.clone() }
     if selection is .Workspace(key) && !s.folded.is_empty() && !rows.any({ r => r.id == selected }) {
         s.keep_selected(mut rows, key, selected, known)
     }
@@ -90,7 +92,7 @@ pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: 
     let left_archive = s.reader.is_some() && s.archive is .Closed
     s.reader = .None
     if left_archive { s.show(known, selection, now) }
-    let id = selection.row_id()
+    let id = s.selected_row(selection)
     if s.family.revealed is .Some(old) && selection != .Workspace(old.clone()) {
         s.show(known, selection, now)
     }

@@ -1,0 +1,92 @@
+namespace client.window
+
+/// The normal Archive command must not file a sandbox workspace as an ordinary local folder.
+/// Hold the machine id through confirmation, even when the selection changes.
+enum SandboxArchive {
+    Idle
+    Check(str)
+    Checking(str, core.RequestId)
+    Review(str, client.sandboxes.Backup, kit.DialogState)
+    Save(str, client.sandboxes.Backup)
+    Saving(str, client.sandboxes.Backup, core.RequestId)
+    Failed(str, str, kit.DialogState)
+}
+fn SandboxArchive.begin(mut a: SandboxArchive, machine: str) {
+    if a is .Idle { a = .Check(machine.clone()) }
+}
+fn SandboxArchive.poll(mut a: SandboxArchive) needs { client.sandboxes.SandboxSettings } {
+    if a is .Check(box) {
+        a = .Checking(box.clone(), client.sandboxes.SandboxSettings.request(.ArchiveCheck(box.clone())))
+    } else if a is .Save(box, backup) {
+        a = .Saving(box.clone(), backup.clone(), client.sandboxes.SandboxSettings.request(.Archive(box.clone())))
+    }
+}
+fn SandboxArchive.receive(mut a: SandboxArchive, answer: client.sandboxes.Answer) -> bool {
+    let box = match a {
+        .Checking(box, id) | .Saving(box, _, id) => {
+            if answer.id != id { return false }
+            box.clone()
+        }
+        .Idle | .Check(_) | .Review(_, _, _) | .Save(_, _) | .Failed(_, _, _) => return false
+    }
+    let sheet = kit.DialogState.new()
+    sheet.open()
+    if answer.reply is .Failed(reason) {
+        a = .Failed(move box, reason.clone(), sheet)
+    } else if a is .Checking(_, _) && answer.reply is .Checked(backup) {
+        if backup.recipients.is_empty() {
+            a = .Failed(move box, "Authorize a device to receive this chat backup first.", sheet)
+        } else { a = .Review(move box, backup.clone(), sheet) }
+    } else if a is .Saving(_, backup, _) && answer.reply is .Snapshot(account)
+        && account.backups.any({ saved => saved.id == backup.id })
+        && !account.instances.any({ m => m.id == box }) {
+        a = .Idle
+    } else {
+        a = .Failed(move box, "Could not verify the saved chat. Check Chat Backups before trying again.", sheet)
+    }
+    true
+}
+fn SandboxArchive.on(mut a: SandboxArchive, m: kit.DialogMsg, mut c: ui.Cmds<Msg>) {
+    if a is .Review(box, backup, dialog) {
+        let next = dialog
+        let result = next.on(m, mut c)
+        if result is .Some(.Confirm) { a = .Save(box.clone(), backup.clone()) }
+        else if result is .Some(_) { a = .Idle }
+        else { a = .Review(box.clone(), backup.clone(), next) }
+    } else if a is .Failed(box, reason, dialog) {
+        let next = dialog
+        let result = next.on(m, mut c)
+        if result is .Some(.Confirm) { a = .Check(box.clone()) }
+        else if result is .Some(_) { a = .Idle }
+        else { a = .Failed(box.clone(), reason.clone(), next) }
+    }
+}
+fn SandboxArchive.draw(a: SandboxArchive, p: kit.Palette, mut v: ui.View<kit.DialogMsg>) {
+    if a is .Review(_, backup, dialog) {
+        let opts = kit.Dialog {
+            title: "Archive “${backup.workspace}”?", confirm_title: "Archive Sandbox", is_destructive: true
+            symbol: client.icons.Icon.Archive.symbol()
+            text: "Save the chat and remove this machine. Unpushed changes will be lost. The profile stays."
+        }
+        kit.dialog(mut v, "archive", dialog, opts, p, { m => m }) { mut v, w => }
+    } else if a is .Failed(_, reason, dialog) {
+        let opts = kit.Dialog {
+            title: "Couldn’t verify the backup", text: reason.clone(), confirm_title: "Check Again"
+            symbol: client.icons.Icon.Warning.symbol()
+        }
+        kit.dialog(mut v, "failure", dialog, opts, p, { m => m }) { mut v, w => }
+    } else if !(a is .Idle) {
+        let status = if a is .Check(_) | .Checking(_, _) { "Checking backup…" } else { "Saving chat backup…" }
+        v.row("status", ui.Box { align: .Center, gap: kit.SPACE_S, h: .Hug, w: .Hug }) { mut v =>
+            kit.spinner(mut v, "busy", status, 14.0, p)
+            v.text("step", status, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
+        }
+    }
+}
+
+fn State.review_archive(mut s: State, now: u64) {
+    if move s.sidebar.take_sandbox_archive(s.known) is .Some(machine) {
+        s.sidebar.show(s.known, s.shown, now)
+        s.chosen.archive.begin(machine)
+    }
+}

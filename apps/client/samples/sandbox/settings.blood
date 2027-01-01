@@ -77,7 +77,11 @@ fn Orchard.change(mut s: Orchard, op: client.sandboxes.Operation) -> client.sand
                 id: "backup-$id", workspace: s.account.instances[i].workspace.clone(), recipients: ["laptop"]
             }
             if op is .ArchiveCheck(_) { return .Checked(move backup) }
-            if op is .Archive(_) { s.account.backups.push(move backup) }
+            if op is .Archive(_) {
+                let recent: Vec<client.sandboxes.Backup> = [move backup]
+                recent.append_move(std.mem.take(mut s.account.backups))
+                s.account.backups = move recent
+            }
             s.account.instances.retain { box => box.id != id }
         }
         .Restore(id, profile) => {
