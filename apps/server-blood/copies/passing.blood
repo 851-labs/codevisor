@@ -13,27 +13,18 @@ fn repo_of(app: server.app.App, record: Record) -> server.mirrors.SnapshotRepo {
 
 fn snapshot_folder(app: server.app.App, record: Record) -> str { server.files.join(server.files.join(app.settings.data, SNAPSHOTS), record.mirror) }
 
-fn make_pass(app: server.app.App, key: str) needs { server.app.AppHost } {
+fn make_pass(app: server.app.App, key: str, mirror: str) needs { server.app.AppHost } {
     let copy = app.copies.get(key) ?? return
-    if copy.is_stopped { return }
-    let problem: Option<str> = match try sync_once(app, key, copy) {
-        .Ok(_) => .None,
-        .Err(thrown) => .Some(thrown.message.clone()),
+    if copy.pass.stopped() || copy.record.mirror != mirror { return }
+    if (try sync_once(app, key, copy)) is .Err(thrown) {
+        app.copies.change(key, mirror, { mut changed => changed.state.on(.Failed { message: thrown.message.clone() }) })
     }
-    app.copies.change(key, { mut copy =>
-        copy.state = if problem is .None { .Synced } else { .Failed }
-        copy.problem = problem.clone()
-        if problem is .Some(_) {
-            copy.target_commit = .None
-            copy.target_head = .None
-        }
-    })
 }
 
 fn has_pending_changes(app: server.app.App, key: str) -> bool needs { server.app.AppHost } {
     let copy = app.copies.get(key) ?? return true
-    let tree = copy.tree ?? return true
-    if copy.is_passing() { return true }
+    let .Applied { tree, .. } = copy.state.history() else { return true }
+    if copy.pass.running() { return true }
     let taken: Option<server.mirrors.Snapshot> = app.in_lane(lane_of(copy.record), { => try server.mirrors.take_snapshot(app.git, repo_of(app, copy.record)) })
     if taken is .Some(snapshot) { snapshot.tree != tree } else { true }
 }
@@ -44,52 +35,48 @@ priv fn sync_once(app: server.app.App, key: str, known: Copy) needs { server.app
     let checkout = server.mirrors.source_checkout(app.git, known.record.root)?
     if checkout is .Some(source) { server.mirrors.share_source_objects(repo, source.objects)? }
     let snapshot = server.mirrors.take_snapshot(app.git, repo)?
-    app.copies.change(key, { mut copy => copy.skipped = snapshot.skipped.clone() })
+    app.copies.change(key, known.record.mirror, { mut copy => copy.skipped = snapshot.skipped.clone() })
 
-    let copy = if known.target_commit is .None { prepared_copy(app, key, known)? } else { known.clone() }
     let head: Option<server.mirrors.SourceHead> = if checkout is .Some(source) { .Some(source.head.clone()) } else { .None }
-    let is_unchanged = copy.tree == .Some(snapshot.tree.clone()) && copy.head == head_key(head)
-    if is_unchanged && copy.target_commit is .Some(_) { return }
-    app.copies.change(key, { mut changed => changed.state = .Syncing })
-    push(app, key, copy, snapshot.tree, head)?
+    let target: Prepared = match known.state {
+        .Synced { snapshot: delivered } => {
+            if delivered.tree == snapshot.tree && same_head(delivered.head, head) { return }
+            let previous: Option<str> = if delivered.head is .Some(source) { .Some(source.commit.clone()) } else { .None }
+            Prepared { path: delivered.path.clone(), commit: .Some(delivered.commit.clone()), head: previous }
+        },
+        .Initial | .Failed { .. } | .Syncing { .. } | .Retrying { .. } => {
+            let prepared = ask_to_prepare(app, known.record)?
+            app.copies.change(key, known.record.mirror, { mut copy => copy.state.on(.Prepared { path: prepared.path.clone() }) })
+            prepared
+        },
+    }
+    app.copies.change(key, known.record.mirror, { mut copy => copy.state.on(.Push) })
+    push(app, key, known, target, snapshot.tree, head)?
 }
 
-priv fn prepared_copy(app: server.app.App, key: str, known: Copy) -> Copy needs { server.app.AppHost } fails { server.thrown.Thrown } {
-    let prepared = ask_to_prepare(app, known.record)?
-    let copy = known.clone()
-    note_prepared(mut copy, prepared)
-    app.copies.change(key, { mut changed => note_prepared(mut changed, prepared) })
-    copy
+priv fn same_head(previous: Option<server.mirrors.SourceHead>, current: Option<server.mirrors.SourceHead>) -> bool {
+    let .Some(before) = previous else { return current is .None }
+    let .Some(after) = current else { return false }
+    before.commit == after.commit && (before.branch ?? "") == (after.branch ?? "")
 }
 
-priv fn note_prepared(mut copy: Copy, prepared: Prepared) {
-    copy.path = .Some(prepared.path.clone())
-    copy.target_commit = prepared.commit.clone()
-    copy.target_head = prepared.head.clone()
-    copy.tree = .None
-}
-
-priv fn push(app: server.app.App, key: str, known: Copy, tree: str, head: Option<server.mirrors.SourceHead>) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+priv fn push(app: server.app.App, key: str, known: Copy, target: Prepared, tree: str, head: Option<server.mirrors.SourceHead>) needs { server.app.AppHost } fails { server.thrown.Thrown } {
     let began = std.sys.Clock.now()
     let repo = repo_of(app, known.record)
-    let base = usable(app, repo, known.target_commit)
+    let base = usable(app, repo, target.commit)
     let commit = server.mirrors.commit_snapshot(app.git, repo, tree, base)?
     let source: Option<str> = if head is .Some(given) { .Some(given.commit.clone()) } else { .None }
-    let range = server.mirrors.PackRange { commit: commit.clone(), base: base.clone(), head: source.clone(), base_head: usable(app, repo, known.target_head) }
+    let range = server.mirrors.PackRange { commit: commit.clone(), base: base.clone(), head: source.clone(), base_head: usable(app, repo, target.head) }
     let bytes = upload(app, known.record, move server.mirrors.start_pack(app.git, repo, range)?)?
     let applied = ask_to_apply(app, known.record, commit, head)?
     let files = server.mirrors.changed_file_count(app.git, repo, base, commit)?
     let sync = server.values.object().with_number("files", files).with_number("bytes", bytes).with_number("ms", (std.sys.Clock.now() - began) / NS_PER_MS)
     let now = server.db.now()
-    app.copies.change(key, { mut copy =>
-        copy.path = .Some(applied.path.clone())
-        copy.target_commit = .Some(commit.clone())
-        copy.target_head = source.clone()
-        copy.tree = .Some(tree.clone())
-        copy.head = head_key(head)
-        copy.synced_at = .Some(now.clone())
-        copy.last_sync = .Some(sync.clone())
-    })
+    let snapshot = Delivered {
+        path: applied.path.clone(), commit, head: head.clone(), tree: tree.clone(),
+        report: Report { at: now, sync },
+    }
+    app.copies.change(key, known.record.mirror, { mut copy => copy.state.on(.Delivered { snapshot: snapshot.clone() }) })
 }
 
 priv fn upload(app: server.app.App, record: Record, move pack: std.sys.IoChild) -> u64 needs { server.app.AppHost } fails { server.thrown.Thrown } {
@@ -122,5 +109,3 @@ priv fn usable(app: server.app.App, repo: server.mirrors.SnapshotRepo, commit: O
     let known = commit?
     if server.mirrors.has_commit(app.git, repo, known) { .Some(known.clone()) } else { .None }
 }
-
-priv fn head_key(head: Option<server.mirrors.SourceHead>) -> str { if head is .Some(source) { "${source.commit} ${source.branch ?? ""}" } else { "" } }

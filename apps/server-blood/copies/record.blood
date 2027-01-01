@@ -1,7 +1,5 @@
 namespace server.copies
 
-@derive(Eq) pub enum State { Syncing, Synced, Failed }
-
 pub struct Record {
     pub workspace: str,
     pub workspace_name: str,
@@ -13,39 +11,30 @@ pub struct Record {
 
 pub struct Copy {
     pub record: Record,
-    pub state: State = .Syncing,
-    pub path: Option<str> = .None,
-    pub target_commit: Option<str> = .None,
-    pub target_head: Option<str> = .None,
-    pub tree: Option<str> = .None,
-    pub head: str = "",
-    pub synced_at: Option<str> = .None,
-    pub last_sync: Option<server.values.Value> = .None,
-    pub skipped: Vec<str> = [],
-    pub problem: Option<str> = .None,
-    pub begun: u64 = 0,
-    pub finished: u64 = 0,
-    pub wanted: u64 = 0,
-    pub is_stopped: bool = false,
+    state: State = .Initial,
+    pass: Pass = .Idle { finished: 0 },
+    skipped: Vec<str> = [],
 }
 
 pub fn Record.key(record: Record) -> str { key_of(record.workspace, record.machine) }
 
 pub fn key_of(workspace: str, machine: str) -> str { "${std.text.lower(workspace)}|$machine" }
 
-pub fn Copy.is_passing(copy: Copy) -> bool { copy.begun > copy.finished }
-
 pub fn Copy.shown(copy: Copy, has_changes: bool) -> server.values.Value {
+    let history = copy.state.history()
+    let report = history.report()
+    let synced_at: Option<str> = if report is .Some(done) { .Some(done.at.clone()) } else { .None }
+    let last_sync: Option<server.values.Value> = if report is .Some(done) { .Some(done.sync.clone()) } else { .None }
     server.values.object()
         .with_text("workspaceId", copy.record.workspace)
         .with("machine", server.values.object().with_text("machineId", copy.record.machine).with_text("name", copy.record.machine_name))
-        .with_some_text("path", copy.path)
+        .with_some_text("path", history.path())
         .with_text("state", copy.state.name())
         .with_flag("pendingChanges", has_changes)
-        .with_some_text("lastSyncedAt", copy.synced_at)
-        .with_some("lastSync", copy.last_sync.clone())
+        .with_some_text("lastSyncedAt", synced_at)
+        .with_some("lastSync", last_sync)
         .with("skipped", server.values.texts(copy.skipped))
-        .with_some_text("error", copy.problem)
+        .with_some_text("error", copy.state.failure())
 }
 
 fn Record.saved(record: Record) -> server.values.Value {
@@ -67,12 +56,4 @@ fn record_in(saved: server.values.Value) -> Option<Record> {
         machine_name: saved.owned("machineName")?,
         mirror: saved.owned("mirrorId")?,
     })
-}
-
-priv fn State.name(state: State) -> str {
-    match state {
-        .Syncing => "syncing",
-        .Synced => "synced",
-        .Failed => "failed",
-    }
 }
