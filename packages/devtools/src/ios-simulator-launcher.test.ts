@@ -76,6 +76,19 @@ it("refuses to reuse a running simulator of another device", async () => {
   expect(output.join("")).toContain("already running as iPhone 17 Pro (iOS 27.0)")
 })
 
+it("asks for a new start when the running simulator has no Xcode window", async () => {
+  const repoRoot = await worktree()
+  await runningSimulator(repoRoot, { xcode: undefined })
+  const plain = harness(repoRoot)
+  const withXcode = harness(repoRoot)
+
+  expect(await startIOSSimulator(repoRoot, parseSimulatorArguments([]), plain.dependencies)).toBe(0)
+  expect(plain.output.join("")).toContain("  Xcode: not opened;")
+  const options = parseSimulatorArguments(["--xcode"])
+  expect(await startIOSSimulator(repoRoot, options, withXcode.dependencies)).toBe(1)
+  expect(withXcode.output.join("")).toContain("already running without Xcode")
+})
+
 it("stops the owner and confirms its device is gone", async () => {
   const repoRoot = await worktree()
   await runningSimulator(repoRoot)

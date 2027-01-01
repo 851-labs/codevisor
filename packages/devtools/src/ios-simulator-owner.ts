@@ -6,7 +6,11 @@ import { promisify } from "node:util"
 
 import { claimDevelopmentRunner, releaseDevelopmentRunner } from "./dev-runtime.ts"
 import { pathExists } from "./files.ts"
-import { simulatorReadyBlock, xcodeWindowStillOpening } from "./ios-simulator-ready.ts"
+import {
+  simulatorReadyBlock,
+  xcodeNotOpened,
+  xcodeWindowStillOpening
+} from "./ios-simulator-ready.ts"
 import {
   deleteOwnedSimulator,
   type IdentityLookup,
@@ -79,8 +83,9 @@ export async function runIOSSimulatorOwner(
       simctl(["list", "devicetypes", "--json"]),
       simctl(["list", "runtimes", "--json"])
     ])
+    const options = parseSimulatorArguments(args)
     const config = selectSimulatorConfiguration(
-      parseSimulatorArguments(args),
+      options,
       listed<SimulatorDeviceType>(types, "devicetypes"),
       listed<SimulatorRuntime>(runtimes, "runtimes")
     )
@@ -105,10 +110,11 @@ export async function runIOSSimulatorOwner(
     console.log(`Starting ${name}: ${udid} (${config.runtime})`)
     const developer = (await exec("xcode-select", ["-p"])).stdout.trim()
     await ensureXcodeDerivedDataSettings(repoRoot)
-    xcodeWindow = openXcodeWindow(
-      join(repoRoot, iosProject),
-      await realpath(join(developer, "../.."))
-    )
+    if (options.xcode)
+      xcodeWindow = openXcodeWindow(
+        join(repoRoot, iosProject),
+        await realpath(join(developer, "../.."))
+      )
     const saveManifest = serialWriter(manifestPath)
     const recordXcodeWindow = async (xcode: string): Promise<void> => {
       if (!manifest?.ready || stopping) return
@@ -183,10 +189,12 @@ function serialWriter(path: string): (manifest: SimulatorManifest) => Promise<vo
 }
 
 function reportXcodeWindow(
-  window: XcodeWindow,
+  window: XcodeWindow | undefined,
   isStopping: () => boolean,
   didChange: (summary: string) => void
 ): () => string {
+  if (window === undefined) return () => xcodeNotOpened
+
   let summary = xcodeWindowStillOpening
   void window.opened.then(
     ({ owned }) => {
