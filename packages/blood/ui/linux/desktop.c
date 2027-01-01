@@ -45,14 +45,18 @@ static void take_end_signal(void) {
     (void)sigemptyset(&take.sa_mask);
     (void)sigaction(SIGTERM, &take, NULL);
 }
+void desktop_joins(Window *w) {
+    if (shared_wake < 0 && (shared_wake = eventfd(0u, EFD_CLOEXEC | EFD_NONBLOCK)) >= 0) take_end_signal();
+    w->wake = shared_wake;
+    w->sleeps = SLEEPS_WITH_DESKTOP;
+}
 bool desktop_open(Window *w, UiSurface *surface) {
     w->desktop = connect_any();
     if (!w->desktop) {
         (void)fputs("No screen to open a window on: neither Wayland nor X11 answers. --headless works without one.\n", stderr);
         return false;
     }
-    if (shared_wake < 0 && (shared_wake = eventfd(0u, EFD_CLOEXEC | EFD_NONBLOCK)) >= 0) take_end_signal();
-    w->wake = shared_wake;
+    desktop_joins(w);
     w->shape = UINT32_MAX;
     w->free_w_16 = w->w_16;
     w->free_h_16 = w->h_16;
@@ -67,7 +71,6 @@ void desktop_close(Window *w) {
     a11y_closes(w);
     if (w->native) w->desktop->close(w);
     free(w->title);
-    w->wake = -1; // It belongs to all of them.
 }
 
 // The windows hear it, and so does the app itself, which has no canvas and decides what comes of it.
@@ -218,7 +221,7 @@ void desktop_sleep(uint64_t ms) {
         const uint64_t left = ends || r.due <= r.now ? 0u : r.due - r.now;
         struct pollfd on[2 + BUS_COUNT] = { { .fd = shared_wake, .events = POLLIN }, { .fd = -1 } };
         bus_sleeps(on + 2);
-        if (connection == CONNECTION_GOOD) on[1] = shared->sleeps();
+        if (shared && connection == CONNECTION_GOOD) on[1] = shared->sleeps();
         // Reading may have told a window something already, and that wrote to `shared_wake`.
         const struct timespec nap = { (time_t)(left / 1000000000uLL), (long)(left % 1000000000uLL) };
         const int n = ppoll(on, 2u + BUS_COUNT, &nap, NULL);

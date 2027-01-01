@@ -10,6 +10,7 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 - [x] GNOME: start from the app menu, a second start that brings the window forward, dark mode, tiling, full screen, 150 % scaling and the file dialog.
 - [x] KDE Plasma 5.27 on Wayland: window frame, shadow, dark mode, maximize, tiling, 125 % and 150 %, KDE's file dialog, Korean with Fcitx5, and a notification with our name and icon whose click comes back.
 - [x] Typing with dead keys, and Korean and Chinese with ibus and Fcitx5. Return confirms marked text and doesn't send the message.
+- [x] Background mode: the app goes on without a window, with an icon and its menu in the tray of KDE, and of GNOME with the extension that Ubuntu brings. Without a tray another start brings the window. It takes 7 MB then and never wakes up.
 - [x] Window buttons on the left or the right, as GNOME's setting says.
 - [x] One install brings app and server. The first window connects to its server, and the server goes on when the window closes. A server that the person had before is used instead. Removing the package ends ours and leaves the data.
 - [x] The app updates itself: it fetches a newer version, ends, and is back with everything in its place, or with the old version when the new one crashes. App and server change together, and a server that the person installed stays as it is. Tried with a made-up feed, as a release doesn't bring the key yet.
@@ -21,7 +22,6 @@ What people see every day comes first.
 - [ ] (S) Ask for an update of the app on this computer from another device. The app does it, but its server still says that it has none. waits for the signed feed in the Blood server
 - [ ] (S) KDE Plasma 6. Only 5.27 was tried.
 - [ ] (M) A real screen with 120 Hz, and one with 240. A frame takes about 2 ms with an NVIDIA card and 20 to 35 without one, but nobody has seen it on such a screen.
-- [ ] (M) An icon in the tray (StatusNotifierItem) for menu bar mode. GNOME needs an extension for any tray.
 - [ ] (M) Hebrew and Arabic, and both directions in one line. HarfBuzz shapes each run, but runs aren't ordered by direction.
 - [ ] (M) Smooth scrolling with a touchpad on X11. There it goes by the steps of a wheel. Wayland has it.
 - [ ] (M) Present on Wayland with NVIDIA's driver. The trial machine's driver couldn't, so there the client used software. X11 works with it.

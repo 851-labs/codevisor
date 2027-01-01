@@ -6,9 +6,11 @@
 #include "drag.h"
 #include "portal.h"
 #include "../mac/host_numbers_mac.h"
+#include "../mac/ui_outlines.h"
 #include <assert.h>
 #include <fcntl.h>
 #include <spawn.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -27,6 +29,7 @@ static struct {
     bool up;
     enum { CHOOSES_TWO, CHOOSES_NOTHING, REFUSES } person;
     char heard[4096]; // The last call, as text.
+    uint32_t items; // How often the tray heard of one.
 } desk = { .mu = PTHREAD_MUTEX_INITIALIZER, .ready = PTHREAD_COND_INITIALIZER };
 
 static void write_down(DBusMessageIter *at, char *out, size_t cap) {
@@ -142,6 +145,7 @@ static DBusHandlerResult serve(DBusConnection *bus, DBusMessage *call, void *con
     if (dbus_message_iter_init(call, &at)) write_down(&at, desk.heard, sizeof desk.heard);
     if (!strcmp(member, "ReadAll")) { send_settings(call); send_change(); }
     else if (!strcmp(member, "Notify")) send_click(call);
+    else if (!strcmp(member, "RegisterStatusNotifierItem")) desk.items++;
     else if (!strcmp(member, "CloseNotification")) {
         uint32_t number, reason = 3;
         assert(dbus_message_get_args(call, NULL, DBUS_TYPE_UINT32, &number, DBUS_TYPE_INVALID));
@@ -166,6 +170,7 @@ static void *other_side(void *context) {
     (void)dbus_connection_add_filter(bus, serve, NULL, NULL);
     assert(dbus_bus_request_name(bus, PORTAL, 0u, NULL) == DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER);
     assert(dbus_bus_request_name(bus, "org.freedesktop.Notifications", 0u, NULL) == DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER);
+    assert(dbus_bus_request_name(bus, "org.kde.StatusNotifierWatcher", DBUS_NAME_FLAG_ALLOW_REPLACEMENT, NULL) == DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER);
     pthread_mutex_lock(&desk.mu);
     desk.bus = bus;
     desk.up = true;
@@ -445,6 +450,147 @@ static void test_lending(uint64_t host) {
     bytes_free(&wire);
 }
 
+// The tray, which asks on a line of its own while this side answers.
+#define TRAY_WATCHER "org.kde.StatusNotifierWatcher"
+static const float square_at[] = { 0, 0, 10, 0, 10, 10, 0, 10 };
+static const uint8_t square_layers[] = { 100 };
+static const UiOutline square[] = { { .name = "test.square", .view_box = { -5, -5, 20, 20 }, .commands = "MLLLZ", .at = square_at, .layers = square_layers } };
+UI_OUTLINES(square);
+static uint32_t items_met(void) {
+    pthread_mutex_lock(&desk.mu);
+    const uint32_t items = desk.items;
+    pthread_mutex_unlock(&desk.mu);
+    return items;
+}
+static bool met_once(void) { return items_met() == 1u; }
+static bool met_again(void) { return items_met() > 1u; }
+static DBusMessage *tray_asks(DBusConnection *tray, const char *path, const char *interface, const char *member, int type, ...) {
+    char name[64];
+    DBusPendingCall *waits;
+    (void)snprintf(name, sizeof name, "org.kde.StatusNotifierItem-%d-1", (int)getpid());
+    DBusMessage *call = dbus_message_new_method_call(name, path, interface, member);
+    va_list words;
+    va_start(words, type);
+    assert(call && dbus_message_append_args_valist(call, type, words));
+    va_end(words);
+    assert(dbus_connection_send_with_reply(tray, call, &waits, 5000) && waits);
+    while (!dbus_pending_call_get_completed(waits)) {
+        (void)dbus_connection_read_write_dispatch(tray, 5);
+        bus_read();
+    }
+    DBusMessage *answer = dbus_pending_call_steal_reply(waits);
+    dbus_pending_call_unref(waits);
+    dbus_message_unref(call);
+    return answer;
+}
+static void tray_reads(DBusMessage *answer, char *out, size_t cap) {
+    DBusMessageIter at;
+    *out = 0;
+    if (dbus_message_iter_init(answer, &at)) write_down(&at, out, cap);
+    dbus_message_unref(answer);
+}
+static size_t put_item(uint8_t *out, const char *label) {
+    static const uint8_t menu[] = {
+        2, 1, 1, 1, 0, 0, 0, 9, 0, 'S', 'h', 'o', 'w', ' ', 'm', '_', 'e', '!', 2, // An item, and a line.
+        3, 4, 0, 'M', 'o', 'r', 'e', 0, 0, 1, 2, 2, 0, 0, 0, 3, 0, 'O', 'f', 'f', 4, // One that is checked and can't be chosen, in another menu.
+        6, 10, 1, 5, 3, 0, 0, 0, 4, 0, 'Q', 'u', 'i', 't', 'q', 0, 0, 0, 4, 0, // One with a key, after one of the window's.
+    };
+    size_t n = 0;
+    put(out, &n, "test.square");
+    put(out, &n, label);
+    memcpy(out + n, menu, sizeof menu);
+    return n + sizeof menu;
+}
+static void test_tray(uint64_t host) {
+    const char *item = "org.kde.StatusNotifierItem", *path = "/StatusNotifierItem", *menu = "com.canonical.dbusmenu", *rows = "/StatusNotifierItem/Menu", *token = "token-of-the-tray";
+    const char *clicked = "clicked", *hovered = "hovered", *none = "", *const *names = &none;
+    const dbus_int32_t root = 0, all = -1, here = 0, *no_rows = &root;
+    uint8_t wire[256];
+    static char said[65536]; // The pictures are in it too.
+    BORROW(w, host);
+    w->shown = WINDOW_SHOWN;
+    w->role = WINDOW_STANDARD;
+    DBusConnection *tray = dbus_bus_get_private(DBUS_BUS_SESSION, NULL);
+    dbus_connection_set_exit_on_disconnect(tray, FALSE);
+    const uint64_t app = blood_ui_app_open(0u);
+    assert(!blood_ui_app_set_item(app, 7u, wire, 3u));
+    assert(blood_ui_app_set_item(app, 7u, wire, put_item(wire, "Test")));
+    bus_wait(bus_session(), met_once, blood_ui_probe_clock() + WAIT_NS);
+    assert(met_once() && heard("RegisterStatusNotifierItem|org.kde.StatusNotifierItem-"));
+
+    DBusMessage *is = tray_asks(tray, path, DBUS_INTERFACE_PROPERTIES, "Get", DBUS_TYPE_STRING, &item, DBUS_TYPE_STRING, &(const char *){ "IconPixmap" }, DBUS_TYPE_INVALID);
+    DBusMessageIter at, one, bytes;
+    dbus_int32_t side;
+    const uint8_t *pixels;
+    int count;
+    assert(dbus_message_iter_init(is, &at) && bus_enter(&at));
+    dbus_message_iter_recurse(&at, &one);
+    dbus_message_iter_recurse(&one, &bytes);
+    assert(bus_takes(&bytes, DBUS_TYPE_INT32, &side) && side == 22 && bus_takes(&bytes, DBUS_TYPE_INT32, &side) && side == 22);
+    dbus_message_iter_recurse(&bytes, &at);
+    dbus_message_iter_get_fixed_array(&at, &pixels, &count);
+    // A white square in the middle of it, on nothing.
+    assert(count == 22 * 22 * 4 && !memcmp(pixels + (11 * 22 + 11) * 4, "\xff\xff\xff\xff", 4u) && !pixels[0] && !pixels[(11 * 22 + 3) * 4]);
+    dbus_message_unref(is);
+    tray_reads(tray_asks(tray, path, DBUS_INTERFACE_PROPERTIES, "GetAll", DBUS_TYPE_STRING, &item, DBUS_TYPE_INVALID), said, sizeof said);
+    assert(strstr(said, "Title|Test|") && strstr(said, "ItemIsMenu|0|Menu|/StatusNotifierItem/Menu|"));
+
+    tray_reads(tray_asks(tray, rows, menu, "GetLayout", DBUS_TYPE_INT32, &root, DBUS_TYPE_INT32, &all, DBUS_TYPE_ARRAY, DBUS_TYPE_STRING, &names, 0, DBUS_TYPE_INVALID), said, sizeof said);
+    assert(strstr(said, "|1|label|Show m__e!|enabled|1|visible|1|") && strstr(said, "type|separator|") && strstr(said, "label|More|enabled|1|visible|1|children-display|submenu|2|label|Off|enabled|0|visible|1|toggle-type|checkmark|toggle-state|1|3|label|Quit|"));
+    assert(!strstr(said, "10|"));
+    tray_reads(tray_asks(tray, rows, menu, "GetLayout", DBUS_TYPE_INT32, &root, DBUS_TYPE_INT32, &(dbus_int32_t){ 1 }, DBUS_TYPE_ARRAY, DBUS_TYPE_STRING, &names, 0, DBUS_TYPE_INVALID), said, sizeof said);
+    assert(strstr(said, "label|More|") && !strstr(said, "label|Off|"));
+    is = tray_asks(tray, rows, menu, "GetLayout", DBUS_TYPE_INT32, &(dbus_int32_t){ 99 }, DBUS_TYPE_INT32, &all, DBUS_TYPE_ARRAY, DBUS_TYPE_STRING, &names, 0, DBUS_TYPE_INVALID);
+    assert(dbus_message_get_type(is) == DBUS_MESSAGE_TYPE_ERROR);
+    dbus_message_unref(is);
+    tray_reads(tray_asks(tray, rows, menu, "GetGroupProperties", DBUS_TYPE_ARRAY, DBUS_TYPE_INT32, &no_rows, 0, DBUS_TYPE_ARRAY, DBUS_TYPE_STRING, &names, 0, DBUS_TYPE_INVALID), said, sizeof said);
+    assert(strstr(said, "label|Show m__e!|") && strstr(said, "label|Quit|"));
+
+    (void)last_of(app, UI_INBOX_EV_MENU);
+    dbus_message_unref(tray_asks(tray, rows, menu, "Event", DBUS_TYPE_INT32, &(dbus_int32_t){ 3 }, DBUS_TYPE_STRING, &hovered, DBUS_TYPE_INVALID));
+    dbus_message_unref(tray_asks(tray, rows, menu, "Event", DBUS_TYPE_INT32, &(dbus_int32_t){ 2 }, DBUS_TYPE_STRING, &clicked, DBUS_TYPE_INVALID));
+    assert(!last_of(app, UI_INBOX_EV_MENU).kind);
+    dbus_message_unref(tray_asks(tray, rows, menu, "Event", DBUS_TYPE_INT32, &(dbus_int32_t){ 3 }, DBUS_TYPE_STRING, &clicked, DBUS_TYPE_INVALID));
+    const HostEvent chosen = last_of(app, UI_INBOX_EV_MENU);
+    assert(chosen.mods == 5u && chosen.a == 3 && chosen.b == 7);
+
+    raised[0] = 0;
+    dbus_message_unref(tray_asks(tray, path, item, "ProvideXdgActivationToken", DBUS_TYPE_STRING, &token, DBUS_TYPE_INVALID));
+    dbus_message_unref(tray_asks(tray, path, item, "Activate", DBUS_TYPE_INT32, &here, DBUS_TYPE_INT32, &here, DBUS_TYPE_INVALID));
+    assert(!strcmp(raised, token) && last_of(app, UI_EV_REOPEN).a == 1);
+
+    // The app waits by itself while it has no window, and hears the click then too.
+    char name[64];
+    HostEvent first = { 0 };
+    (void)snprintf(name, sizeof name, "org.kde.StatusNotifierItem-%d-1", (int)getpid());
+    DBusMessage *click = dbus_message_new_method_call(name, path, item, "Activate");
+    while (blood_ui_poll(app, 0u, &first, 1u)) {}
+    first = (HostEvent){ 0 };
+    assert(dbus_connection_send(tray, click, NULL));
+    dbus_connection_flush(tray);
+    dbus_message_unref(click);
+    const uint64_t asked_at = blood_ui_probe_clock();
+    while (!first.kind && blood_ui_probe_clock() < asked_at + WAIT_NS) (void)blood_ui_poll(app, 500u, &first, 1u);
+    assert(first.kind == UI_EV_REOPEN);
+
+    // Another panel takes the place of this one.
+    assert(dbus_bus_request_name(tray, TRAY_WATCHER, DBUS_NAME_FLAG_REPLACE_EXISTING, NULL) == DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER);
+    assert(dbus_bus_release_name(tray, TRAY_WATCHER, NULL) == DBUS_RELEASE_NAME_REPLY_RELEASED);
+    bus_wait(bus_session(), met_again, blood_ui_probe_clock() + WAIT_NS);
+    assert(met_again());
+
+    assert(blood_ui_app_set_item(app, 8u, wire, put_item(wire, "Other")));
+    tray_reads(tray_asks(tray, path, DBUS_INTERFACE_PROPERTIES, "Get", DBUS_TYPE_STRING, &item, DBUS_TYPE_STRING, &(const char *){ "Title" }, DBUS_TYPE_INVALID), said, sizeof said);
+    assert(!strcmp(said, "Other|"));
+    assert(blood_ui_app_set_item(app, 0u, NULL, 0u));
+    is = tray_asks(tray, path, item, "Activate", DBUS_TYPE_INT32, &here, DBUS_TYPE_INT32, &here, DBUS_TYPE_INVALID);
+    assert(dbus_message_get_type(is) == DBUS_MESSAGE_TYPE_ERROR);
+    dbus_message_unref(is);
+    (void)blood_ui_close(app);
+    dbus_connection_close(tray);
+    dbus_connection_unref(tray);
+}
+
 // A second copy of the app is another process, which comes back here as `main COPY FILE WAIT_MS`.
 extern char **environ;
 static pid_t start_copy(const char *file, const char *wait_ms) {
@@ -482,6 +628,16 @@ static void test_copies(uint64_t host) {
     assert(!strcmp(raised, "token-of-the-start") && claim_of(copy) == UI_CLAIM_TAKEN);
     const HostEvent asked = last_of(app, UI_EV_REOPEN);
     assert(asked.kind && asked.a == 1);
+    // Without a window to bring forward it is the app that hears it, also while it waits by itself.
+    {
+        BORROW(w, host);
+        w->shown = WINDOW_HIDDEN;
+    }
+    copy = start_copy(file, "10000");
+    HostEvent alone = { 0 };
+    const uint64_t started = blood_ui_probe_clock();
+    while (alone.kind != UI_EV_REOPEN && blood_ui_probe_clock() < started + WAIT_NS) (void)blood_ui_poll(app, 500u, &alone, 1u);
+    assert(alone.kind == UI_EV_REOPEN && alone.a == 0 && claim_of(copy) == UI_CLAIM_TAKEN);
     // Now this one hangs.
     copy = start_copy(file, "200");
     assert(claim_of(copy) == UI_CLAIM_TAKEN);
@@ -517,6 +673,7 @@ int main(int count, char **words) {
     test_selected(host);
     test_drops(host);
     test_lending(host);
+    test_tray(host);
     test_copies(host);
     {
         BORROW(w, host);

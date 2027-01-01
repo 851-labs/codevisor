@@ -291,7 +291,8 @@ priv fn chosen(setting: client.preferences.Setting, given: client.settings.rows.
 
 priv fn Question.ask(q: Question, mut cmds: ui.Cmds<Msg>) {
     let system = client.device.this_system()
-    let (computer, place) = (system.computer(), system.icon_place() ?? "menu bar")
+    let (computer, place, mode) = (system.computer(), system.icon_place(), system.background_mode())
+    let without = if system is .Linux { " If your desktop has no tray, open Codevisor again to see it." } else { "" }
     let (title, text, button): (str, str, str) = match q {
         .DeleteAppData => (
             "Delete Codevisor's app data on $computer?",
@@ -302,12 +303,12 @@ priv fn Question.ask(q: Question, mut cmds: ui.Cmds<Msg>) {
             "Give all commands their usual shortcuts?", "The shortcuts that you chose are forgotten.", "Reset All"
         )
         .MenuBarMode(true) => (
-            "Turn on $place mode?",
-            "Codevisor stays in the $place and stops sending notifications on $computer. Your chats keep running.",
+            "Turn on $mode?",
+            "Codevisor stays in the $place and stops sending notifications on $computer. Your chats keep running.$without",
             "Turn On"
         )
         .MenuBarMode(false) => (
-            "Turn off $place mode?", "Codevisor becomes a regular app again. Your chats keep running.", "Turn Off"
+            "Turn off $mode?", "Codevisor becomes a regular app again. Your chats keep running.", "Turn Off"
         )
     }
     let alert = ui.Alert.new<Msg>(title, text)

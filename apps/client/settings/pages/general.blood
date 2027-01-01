@@ -9,13 +9,11 @@ fn general(k: Known) -> client.settings.rows.Page<Msg> {
                 .found_by("start launch boot").in_state(k.task_state(.OpenAtLogin(!on)))
         )
     }
-    if k.device.facts.system.icon_place() is .Some(place) {
-        let is_on = k.preferences.is_on(.MenuBarMode)
-        rows.push(
-            row("menu-bar-mode", menu_bar_mode(place), .Switch { is_on, msg: .Ask(.MenuBarMode(!is_on)) })
-                .found_by("background headless hide icon tray notifications").in_state(k.save_state(.MenuBarMode))
-        )
-    }
+    let is_on = k.preferences.is_on(.MenuBarMode)
+    rows.push(
+        row("menu-bar-mode", background_mode(k), .Switch { is_on, msg: .Ask(.MenuBarMode(!is_on)) })
+            .found_by("background headless hide icon tray notifications").in_state(k.save_state(.MenuBarMode))
+    )
     rows.push(
         k.switch("ask-before-quitting", "Ask before quitting", .AskBeforeQuitting).found_by("confirm exit close")
     )
@@ -37,8 +35,11 @@ fn general(k: Known) -> client.settings.rows.Page<Msg> {
     sections.push(app_data(k.device.facts.system.computer()))
     page_of(move sections)
 }
-/// "Menu bar mode", or what it is called where the icon is in another place.
-fn menu_bar_mode(place: str) -> str { "${std.text.upper(place[..1])}${place[1..]} mode" }
+/// "Menu bar mode", or what it is called on another system.
+fn background_mode(k: Known) -> str {
+    let name = k.device.facts.system.background_mode()
+    "${std.text.upper(name[..1])}${name[1..]}"
+}
 priv fn archive(k: Known) -> client.settings.rows.Section<Msg> {
     let times: Vec<client.settings.rows.Choice> = [
         .new(client.preferences.SEVEN_DAYS, "After 7 days"), .new(client.preferences.THIRTY_DAYS, "After 30 days"),

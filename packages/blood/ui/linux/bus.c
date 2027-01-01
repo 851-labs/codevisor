@@ -13,17 +13,32 @@ typedef struct Hearer {
     BusNews news;
 } Hearer;
 
+enum { SERVES_MOST = 2 }; // The copies of the app, and its item in the tray.
+
 static struct {
     enum { LINE_UNTRIED, LINE_GOOD, LINE_NONE } state;
     DBusConnection *to; // LINE_GOOD
     Hearer *hearers;
-    BusServes serve; // Or NULL when nobody asks us anything there.
+    BusServes serves[SERVES_MOST]; // The first ones, and NULL after them.
 } lines[BUS_COUNT];
 
+static void add_serve(BusName name, BusServes serve) {
+    for (uint32_t i = 0; i < SERVES_MOST; i++) {
+        BusServes *at = &lines[name].serves[i];
+        if (*at && *at != serve) continue;
+        *at = serve;
+        return;
+    }
+}
+static DBusMessage *serve(const BusServes *serves, DBusMessage *call) {
+    DBusMessage *answer = NULL;
+    for (uint32_t i = 0; i < SERVES_MOST && serves[i] && !answer; i++) answer = serves[i](call);
+    return answer;
+}
+
 static DBusHandlerResult heard(DBusConnection *from, DBusMessage *message, void *line) {
-    const BusServes serve = ((typeof(&lines[0]))line)->serve;
-    if (dbus_message_get_type(message) == DBUS_MESSAGE_TYPE_METHOD_CALL && serve) {
-        DBusMessage *answer = serve(message);
+    if (dbus_message_get_type(message) == DBUS_MESSAGE_TYPE_METHOD_CALL) {
+        DBusMessage *answer = serve(((typeof(&lines[0]))line)->serves, message);
         if (answer && !dbus_message_get_no_reply(message)) (void)dbus_connection_send(from, answer, NULL);
         if (answer) dbus_message_unref(answer);
         return answer ? DBUS_HANDLER_RESULT_HANDLED : DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
@@ -67,13 +82,14 @@ DBusConnection *bus_session(void) {
 
 void bus_answer_as(const char *name, BusServes serve) {
     DBusConnection *to = bus_session();
-    lines[BUS_SESSION].serve = serve;
+    add_serve(BUS_SESSION, serve);
     if (to) (void)dbus_bus_request_name(to, name, DBUS_NAME_FLAG_DO_NOT_QUEUE, NULL);
 }
+void bus_forget_name(const char *name) { if (bus_line(BUS_SESSION)) (void)dbus_bus_release_name(bus_line(BUS_SESSION), name, NULL); }
 DBusConnection *bus_line(BusName name) { return lines[name].state == LINE_GOOD ? lines[name].to : NULL; }
 DBusConnection *bus_readers(const char *address, BusServes serve) {
     if (lines[BUS_READERS].state == LINE_GOOD) return lines[BUS_READERS].to;
-    lines[BUS_READERS].serve = serve;
+    add_serve(BUS_READERS, serve);
     return connect_to(BUS_READERS, address);
 }
 
@@ -191,6 +207,42 @@ bool bus_fraction(DBusMessageIter at, double *out) {
     if (!bus_enter(&at) || dbus_message_iter_get_arg_type(&at) != DBUS_TYPE_DOUBLE) return false;
     dbus_message_iter_get_basic(&at, out);
     return true;
+}
+
+static void put_property(const BusProperty *property, DBusMessageIter *to) {
+    DBusMessageIter box;
+    (void)dbus_message_iter_open_container(to, DBUS_TYPE_VARIANT, property->type, &box);
+    property->put(&box);
+    (void)dbus_message_iter_close_container(to, &box);
+}
+DBusMessage *bus_properties(DBusMessage *call, const char *interface, const BusProperty *all, size_t count) {
+    const char *of, *name;
+    DBusMessageIter in, out, pairs, pair;
+    if (!dbus_message_has_interface(call, DBUS_INTERFACE_PROPERTIES) || !dbus_message_iter_init(call, &in)) return NULL;
+    if (!bus_takes(&in, DBUS_TYPE_STRING, &of) || strcmp(of, interface)) return NULL;
+    if (dbus_message_has_member(call, "Get")) {
+        if (!bus_takes(&in, DBUS_TYPE_STRING, &name)) return NULL;
+        for (size_t i = 0; i < count; i++) {
+            if (strcmp(all[i].name, name)) continue;
+            DBusMessage *answer = dbus_message_new_method_return(call);
+            dbus_message_iter_init_append(answer, &out);
+            put_property(&all[i], &out);
+            return answer;
+        }
+        return dbus_message_new_error(call, DBUS_ERROR_UNKNOWN_PROPERTY, name);
+    }
+    if (!dbus_message_has_member(call, "GetAll")) return NULL;
+    DBusMessage *answer = dbus_message_new_method_return(call);
+    dbus_message_iter_init_append(answer, &out);
+    (void)dbus_message_iter_open_container(&out, DBUS_TYPE_ARRAY, "{sv}", &pairs);
+    for (size_t i = 0; i < count; i++) {
+        (void)dbus_message_iter_open_container(&pairs, DBUS_TYPE_DICT_ENTRY, NULL, &pair);
+        bus_puts(&pair, all[i].name);
+        put_property(&all[i], &pair);
+        (void)dbus_message_iter_close_container(&pairs, &pair);
+    }
+    (void)dbus_message_iter_close_container(&out, &pairs);
+    return answer;
 }
 
 void bus_puts(DBusMessageIter *to, const char *text) { (void)dbus_message_iter_append_basic(to, DBUS_TYPE_STRING, &text); }

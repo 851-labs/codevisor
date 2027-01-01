@@ -86,6 +86,8 @@ void desktop_close(Window *w);
 typedef enum { TURN_SHOWN, TURN_OFFSCREEN, TURN_NONE } WindowTurn;
 WindowTurn desktop_frame(Window *w, uint64_t flags);
 void desktop_framed(Window *w, bool drawn);
+// The app's host sleeps with the windows from now on, and hears the desktop also while there is none.
+void desktop_joins(Window *w);
 // Until a window has news for the app, or for `ms`.
 void desktop_sleep(uint64_t ms);
 bool desktop_withholds(const Window *w); // It waits for its frame, so nothing could be shown.

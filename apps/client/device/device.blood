@@ -32,10 +32,14 @@ pub fn System.settings(s: System) -> str {
 pub fn System.computer(s: System) -> str { if s is .Mac { "this Mac" } else { "this computer" } }
 /// The command that shows a file in its folder.
 pub fn System.show_in_folder(s: System) -> str { if s is .Mac { "Show in Finder" } else { "Show in Folder" } }
-/// Where the icon of an app without windows is. Nothing where there may be no such place, as then nobody could reach
-/// the app any more.
-pub fn System.icon_place(s: System) -> Option<str> {
-    match s { .Mac => .Some("menu bar"), .Windows => .Some("notification area"), .Linux => .None }
+/// Where the icon of an app without windows is. Not every desktop on Linux has a tray, and another start of the app
+/// brings its window there.
+pub fn System.icon_place(s: System) -> str {
+    match s { .Mac => "menu bar", .Windows => "notification area", .Linux => "tray" }
+}
+/// What it is called in a sentence that the app goes on without windows.
+pub fn System.background_mode(s: System) -> str {
+    if s is .Linux { "background mode" } else { "${s.icon_place()} mode" }
 }
 
 /// What is known of this computer. When something is different, the host gives all of it again with a higher number.
