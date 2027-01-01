@@ -16,7 +16,7 @@ Owned by client-errors. The switch is **Settings → General → Send crash and 
 - [ ] (M) On Linux, show where the released app crashed, including on machines without optional debugging libraries.
 - [ ] (L) On Windows, show where the app crashed without needing a copy of my computer’s memory.
 - [ ] (M) If I was offline at restart, retry the report when I reconnect without losing a later crash.
-- [ ] (M) If the app stops responding for five seconds, show support where it got stuck. Leave an idle window alone.
+- [ ] (M) On Mac and Windows, show support where a window stopped responding for five seconds. Leave an idle window alone. (waits for client-mac and Windows testing)
 - [ ] (M) Keep the trace readable if I install an update before reopening the app.
 - [ ] (S) Report a failure to relaunch after an update. (waits for updater)
 - [ ] (S) After a crash in the installed app, let support see the right version and readable functions in Sentry. (waits for the release owner)
@@ -41,7 +41,7 @@ Swift’s `PrivacySettingsSync.swift` gives an inherited on choice the oldest ti
 
 ## Checking it
 
-Run `./b test apps/client/errors/live apps/client/profile --live`. The socket test uses a made-up build, a temporary pending file and a local listener. A failed send leaves the file for the next launch. Success removes it. Opt-out removes it without contacting the listener.
+Run `./b test apps/client/errors/live apps/client/profile --live`. The socket test uses a made-up build, a temporary pending file and a local listener. A failed send leaves the file for a retry. Success removes it. Opt-out removes it without contacting the listener.
 
 The server builds its release as `codevisor-server@<version>` in `apps/server-blood/telemetry/events.blood`. Its trap reader takes the function and source location from the log. The client must never forward those log lines, even for a trap.
 
@@ -89,6 +89,8 @@ Use an isolated test profile and a scratch server. Build with `BLOOD_FLAGS=--sym
 
 All metadata here is synthetic. Trial events use the development environment. The trial does not discover release information or contact a production project. It posts an envelope to the local listener at `/api/1/envelope/`. Start with a saved true switch in the scratch profile. After a fault check that `trial-report` contains only numbers under the expected keys. Restart the same binary and verify that the listener sees readable functions. Repeat with the switch saved false and verify that the record disappears without a request.
 
-The profile update opens the gate. A worker resolves symbols and retries the previous report before the window arms capture. The window times drawing, input and turns separately so its ordinary idle wait does not count as a hang. Turning the switch off removes the record. Replay checks that the same record is still present before posting. A request that already left the process cannot be recalled.
+The profile update opens the gate. Before opening a connection, the worker moves the previous crash to a retry file and tells the window it can arm capture again. It keeps the two newest completed records in `trial-report.retry` and `trial-report.older`. A third completed record replaces the oldest on restart. The current launch has its own reservation. Failed sends retry after five seconds, doubling the delay up to 160 seconds. The window times drawing, input and turns separately so its ordinary idle wait does not count as a hang. Turning the switch off cancels the retry wait and purges the current file and both queued files. Replay checks that the same record is still present before posting. A request that already left the process cannot be recalled.
+
+For a Linux hang check, give a headless client a full stdout pipe and a short `--bench` script. Keep the read end open. Let the client block writing its result, wait for a completed record, then drain the pipe. A scratch run reported `WindowHang` on restart with `client.App.run_turn`, `std.write_stdio` and `std.write_posix_all`. The control run waited ten seconds with no stalled work and left no report.
 
 Optimized Linux x86-64 packages can omit frame pointers. The native recorder resolves the local signal-context functions from libunwind.so.8 before arming. Without that library it falls back to frame pointers, which can yield an empty trace. The Debian package trial used the library. Keep symbols in the executable used for replay.

@@ -112,7 +112,13 @@ pub fn pending_report(folder: str) -> str { "$folder/trial-report" }
 
 /// An absent report needs no cleanup. A failed preference write must not undo the deletion.
 priv fn purge_reports(folder: str) needs { std.sys.Fs } {
-    let _ = try std.sys.Fs.remove(pending_report(folder))
+    let path = pending_report(folder)
+    // No pending file is the normal case.
+    let _ = try std.sys.Fs.remove(path)
+    for old in client.errors.waiting(path) {
+        // Already absent reports need no cleanup.
+        let _ = try std.sys.Fs.remove(old)
+    }
 }
 
 fn load(folder: str) -> Option<Settings> needs { Database, std.sys.Fs } {
