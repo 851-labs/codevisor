@@ -234,7 +234,10 @@ priv fn question_row(turn: str, a: client.chats.Interaction) -> transcript.Row {
             if !entry.note.is_empty() { body.push("\n"); body.push(entry.note) }
         }
     }
-    transcript.Row.card(transcript.Card {
-        symbol: client.icons.Icon.NeedsAnswer.symbol(), title: title.clone(), detail: body, accept_title: ""
-    }).with_id(row_id(turn, "question ${a.request.id}"))
+    let id = row_id(turn, "question ${a.request.id}")
+    let step = transcript.WorkStep {
+        id: .Some(id), symbol: client.icons.Icon.NeedsAnswer.symbol(), title: title.clone(), detail: move body
+        has_leading_arrow: true
+    }
+    transcript.Row.work(step).with_id(id)
 }

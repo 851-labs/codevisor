@@ -32,7 +32,9 @@ fn Record.words(r: Record, outgoing: Vec<Outgoing>) -> client.chats.Chat {
         request: r.request(), goal: r.goal.clone()
     }
 }
-fn items_of(page: api.TranscriptPage) -> Vec<client.chats.Item> { [item_of(i) for i in page.items] }
+fn items_of(page: api.TranscriptPage) -> Vec<client.chats.Item> {
+    [item_of(i, page.pending_question) for i in page.items]
+}
 fn files_of(refs: Option<Vec<api.AttachmentRef>>) -> Vec<client.chats.Attachment> {
     let attachments: Vec<client.chats.Attachment> = []
     if refs is .Some(files) {
@@ -45,7 +47,7 @@ fn files_of(refs: Option<Vec<api.AttachmentRef>>) -> Vec<client.chats.Attachment
     }
     attachments
 }
-priv fn item_of(i: api.TranscriptItem) -> client.chats.Item {
+priv fn item_of(i: api.TranscriptItem, pending: Option<api.QuestionPayload>) -> client.chats.Item {
     let attachments = files_of(i.attachments)
     let more = remaining_text(i.text, i.text_resource)
     if i.role is .User {
@@ -54,7 +56,7 @@ priv fn item_of(i: api.TranscriptItem) -> client.chats.Item {
         })
     }
     let parts: Vec<client.chats.Part> = []
-    history_questions(i, mut parts)
+    history_questions(i, pending, mut parts)
     if !i.text.is_empty() || !attachments.is_empty() {
         parts.push(.Said(client.chats.Message {
             id: message_id(i), text: i.text.clone(), attachments, more

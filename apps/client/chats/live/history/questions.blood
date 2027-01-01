@@ -61,13 +61,15 @@ fn Record.load_requests(mut r: Record, page: api.TranscriptPage) {
     }
 }
 
-fn history_questions(i: api.TranscriptItem, mut parts: Vec<client.chats.Part>) {
+fn history_questions(
+    i: api.TranscriptItem, pending: Option<api.QuestionPayload>, mut parts: Vec<client.chats.Part>
+) {
     let .Some(all) = i.interactions else { return }
     for q in all {
         let request = question_request(q.id, q.payload.message, q.payload.questions)
         let outcome: client.chats.Outcome = match q.answer {
             .Some(a) => resolved(request, a.outcome, a.answers)
-            .None => if i.is_generating { .Waiting } else { .Advanced }
+            .None => if pending is .Some(current) && current.question_id == q.id { .Waiting } else { .Advanced }
         }
         parts.push(.Asked(client.chats.Interaction { request, outcome }))
     }

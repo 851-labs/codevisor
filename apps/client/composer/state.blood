@@ -92,3 +92,7 @@ priv fn State.submit(s: State, availability: Availability) -> Option<Out> {
 }
 /// The host has taken ownership of the prompt. Never clear on a later network acknowledgement.
 pub fn State.accepted(mut s: State) { s.recall = .Writing; s.editor.reset(""); s.files.clear(); s.quotes = Quotes {} }
+
+pub fn State.allows_answer_keys(s: State) -> bool {
+    !s.composing() && (!s.editor.focused || (s.editor.text.is_empty() && s.files.is_empty()))
+}

@@ -19,6 +19,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     let h = v.spring("composer height", c.height(), p.scaled_motion(kit.PANEL_RESIZE), column)
     let y = size.h - h - COMPOSER_BOTTOM
     let ask = s.questions.height()
+    let owns_keys = v.focused_id().is_none() || v.is_focused(s.composer.surface_id())
+        || v.focus_within(v.scope_id().child("chat"))
     let above = if ask > 0.0 { ask + 8.0 } else { 0.0 }
     // The transcript counts from the left edge of the same column.
     let text = c.text_rect(c.height())
@@ -48,7 +50,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         if ask > 0.0 {
             kit.place(mut v, "questions", ui.Rect.new(x, y - above, column, ask)) { mut v =>
                 v.scope("request", { (move m: client.questions.Msg) -> Msg => .Questions(move m) }) { mut v =>
-                    s.questions.draw(column, p, mut v)
+                    let permits = owns_keys && s.composer.allows_answer_keys() && s.search is .Closed
+                    s.questions.draw(column, p, permits, mut v)
                 }
             }
         }

@@ -4,6 +4,7 @@ test "number keys choose on each page, Other takes text and Return sends one ans
     provide { client.samples.Chats, client.samples.Answers } {
         let d = open_chat("fix-search-for-flag-emoji-chat")
         assert d.shows("What should flag search match?")
+        d.click("Message")
         d.key(.Char('3'))
         d.advance_ms(300)
         assert d.shows("Where should the change apply?")
