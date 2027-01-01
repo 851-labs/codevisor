@@ -120,6 +120,7 @@ static NSString *utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
 - (BOOL)opens;
 - (NSString *)spokenLabel;
 - (id)spokenValue;
+- (id)ownValue;
 - (NSString *)spokenHelp;
 - (BOOL)isPlainGroup;
 - (void)addExposedTo:(NSMutableArray<UiA11yElement *> *)out;
@@ -379,11 +380,14 @@ static NSString *utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
     if (st) [st emitAction:UI_A11Y_ACT_FOCUS nodeId:self.nodeId];
 }
 
+// VoiceOver takes the index of a row as its place in `accessibilityRows`, which has the drawn rows alone.
 - (NSInteger)accessibilityIndex {
+    if (self.isRow) return (NSInteger)[self.store.byId[@(self.parentId)].rowElements indexOfObjectIdenticalTo:self.rowElement];
     return self.posInSet > 0u ? (NSInteger)(self.posInSet - 1u) : 0;
 }
 
 - (NSInteger)accessibilityRowCount {
+    if (self.isTable) return (NSInteger)self.rowElements.count;
     if (self.roleRaw == UI_A11Y_ROLE_LIST && self.childList.count > 0) {
         for (UiA11yElement *child in self.childList) {
             if (child.setSize > 0u) return (NSInteger)child.setSize;
@@ -631,6 +635,13 @@ void ui_mac_a11y_set_ui_scale(UiMacA11y *a, float ui_scale) {
     st.uiScale = ui_scale;
 }
 
+static bool announce(NSView *view, NSString *words, NSAccessibilityPriorityLevel priority) {
+    if (!view.window || words.length == 0) return false;
+    NSDictionary *info = @{ NSAccessibilityAnnouncementKey: words, NSAccessibilityPriorityKey: @(priority) };
+    NSAccessibilityPostNotificationWithUserInfo(view.window, NSAccessibilityAnnouncementRequestedNotification, info);
+    return true;
+}
+
 bool ui_mac_a11y_update(
     UiMacA11y *a,
     const UiA11yNode *nodes, uint64_t node_count,
@@ -858,11 +869,13 @@ bool ui_mac_a11y_update(
             for (UiA11yElement *oel in opened_els) {
                 NSAccessibilityPostNotification(oel, opened_notification(oel));
             }
-            // The arrow keys of a search move the selection of a list that doesn't have the focus.
+            // The arrow keys of a search move the selection of a list that doesn't have the focus. VoiceOver keeps
+            // quiet about that, so it is told the words.
             for (UiA11yElement *sel in selected_els) {
                 NSAccessibilityNotificationName changed = NSAccessibilitySelectedChildrenChangedNotification;
                 if (sel.isRow) changed = NSAccessibilitySelectedRowsChangedNotification;
                 NSAccessibilityPostNotification(sel.accessibilityParent, changed);
+                if (next_focus_el.isText && sel.hasPlace) announce(view, sel.placedWords, NSAccessibilityPriorityMedium);
             }
             if (did_focus_change && !st.away) {
                 id target = next_focus_el ?: st.container ?: view;
@@ -876,29 +889,11 @@ bool ui_mac_a11y_update(
 bool ui_mac_a11y_announce(UiMacA11y *a, const uint8_t *text, uint64_t text_len, bool polite) {
     UiA11yStore *st = store_of(a);
     if (!st || !text || text_len == 0u) return false;
-    bool posted = false;
     @autoreleasepool {
         uint32_t clamped = text_len > UINT32_MAX ? UINT32_MAX : (uint32_t)text_len;
-        NSString *msg = utf8_slice(text, text_len, 0u, clamped);
-        if (msg.length == 0) return false;
-        NSView *view = st.hostView;
-        if (view && view.window) {
-            NSAccessibilityPriorityLevel prio = polite
-                ? NSAccessibilityPriorityMedium
-                : NSAccessibilityPriorityHigh;
-            NSDictionary *info = @{
-                NSAccessibilityAnnouncementKey: msg,
-                NSAccessibilityPriorityKey: @(prio),
-            };
-            NSAccessibilityPostNotificationWithUserInfo(
-                view.window,
-                NSAccessibilityAnnouncementRequestedNotification,
-                info
-            );
-            posted = true;
-        }
+        NSString *words = utf8_slice(text, text_len, 0u, clamped);
+        return announce(st.hostView, words, polite ? NSAccessibilityPriorityMedium : NSAccessibilityPriorityHigh);
     }
-    return posted;
 }
 
 void *ui_mac_a11y_root_children(UiMacA11y *a) {

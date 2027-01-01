@@ -1,8 +1,9 @@
 // What a11y_mac.m and its a11y_*_mac.inc files, which are ours, use of each other.
 #pragma once
 
-// What a table has around the node of a row, as in NSTableView: a cell in each row, and one column.
-typedef enum { UI_A11Y_PART_ROW, UI_A11Y_PART_CELL, UI_A11Y_PART_COLUMN } UiA11yPartKind;
+// What a table has around the node of a row, as in NSTableView: a cell in each row with its words as a text, and one
+// column. VoiceOver reads what is in a cell, and never the name of the cell itself.
+typedef enum { UI_A11Y_PART_ROW, UI_A11Y_PART_CELL, UI_A11Y_PART_WORDS, UI_A11Y_PART_COLUMN } UiA11yPartKind;
 @interface UiA11yPart : NSAccessibilityElement
 @property (nonatomic, weak) UiA11yElement *owner;
 @property (nonatomic, assign) UiA11yPartKind kind;
@@ -13,6 +14,8 @@ typedef enum { UI_A11Y_PART_ROW, UI_A11Y_PART_CELL, UI_A11Y_PART_COLUMN } UiA11y
 - (BOOL)isTable;
 - (BOOL)isRow;
 - (BOOL)isItemRow;
+- (NSString *)rowWords;
+- (NSString *)placedWords;  // For a row that is chosen while the keyboard is elsewhere.
 - (id)rowElement;
 - (NSArray *)rowElements;
 @end
