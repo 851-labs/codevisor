@@ -22,7 +22,9 @@ priv fn start(flags: Flags) -> u8 needs { server.app.AppHost, std.sys.Env, std.s
     let places = places_in(flags, env)
     let boot_id = flags.get("boot-id") ?? server.db.new_id()
     let folder = server.processes.own_folder() ?? "/"
-    let startup = Startup.new(server.files.resolved(folder, flags.get("startup-status") ?? server.files.join(places.data, "server-startup.json")), boot_id, move first_start(places, find_runtime(flags, env).build, is_app_owned(flags)))
+    let build = find_runtime(flags, env).build
+    let status_path = server.files.resolved(folder, flags.get("startup-status") ?? server.files.join(places.data, "server-startup.json"))
+    let startup = Startup.new(status_path, boot_id, build, move first_start(places, build, is_app_owned(flags)))
     startup.reach(.LoadingRuntime)
     startup.reach(.AcquiringDatabase)
     let status = server.files.resolved(folder, flags.get("upgrade-status") ?? server.files.join(places.data, "data-upgrade.json"))
