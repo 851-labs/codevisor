@@ -22,6 +22,7 @@ The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Disp
 - [x] A morning on a scratch server with the made-up agent (`./b server --fake-agent`): chats, a split with PowerShell, editing and saving a file, a review, a bot, a feed post with a picture, settings, Ctrl+K, and a stretch with the keyboard alone. After a restart the tabs, the split, the appearance and the switches were as before. A repository without a pull request says so.
 - [x] The tab of a terminal says PowerShell or Command Prompt instead of the path of the program, also for a terminal that another computer opened.
 - [x] In New Chat, Alt+1 to Alt+3 open the machine, the project and the location. Bots and Code moved to Alt+Shift+1 and Alt+Shift+2. Ctrl+Tab leaves an editor instead of typing a tab.
+- [x] The taskbar, the notifications, the launcher and setup show the Codevisor icon, and Windows calls the program Codevisor.
 
 ## Left
 

@@ -14,6 +14,8 @@ $tools = 'packages/blood/scripts/windows-client'
 & "$tools/rehearse.ps1" build/trial
 ```
 
+The client, the launcher, setup and the uninstaller share `apps/client/installed/windows/Codevisor.ico`. `node packages/blood/scripts/windows-client/icon.mjs` draws it again from the artwork of the Mac app.
+
 Use a fresh output directory. Use `-Arch arm64` in the native ARM64 tools environment with a matching payload. Setup checks the architecture of every executable and DLL before packaging.
 
 The trial requires the drive tool at build/tools/drive.exe. It uses a private shortcut, a disposable registry subtree and synthetic profiles. With only Windows on PATH, expect the Git setup screen. The trial checks the local server snapshot behind it. It also opens a sample window and sends a workspace link from a second launch to that same window.
