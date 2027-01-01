@@ -229,6 +229,29 @@ static void test_images(UiRenderer *r) {
     ui_renderer_upload(r, key, px, 4, 4, 16, PixelOrder_Rgba8);
     draw(r, &frame, NULL);
     EXPECT(30, 60, 200, 40, 10, 1);
+    // Between four corners, each with x above y in steps of 1/32512: a quarter to the right, so the left is at the top.
+    const uint32_t turned[4] = { 32512u << 16, 32512u << 16 | 32512u, 32512u, 0u };
+    memcpy(&images[0].uv, turned, sizeof turned);
+    images[0].tint = half(0, 0, 0, 1);
+    images[0].flags = 64u;
+    draw(r, &frame, NULL);
+    EXPECT(60, 30, 200, 40, 10, 1);
+    EXPECT(60, 90, 10, 40, 200, 1);
+    // The right side at half its height and twice as far away: the middle of the image is at two thirds of the way, and
+    // both colors mix from 64 to 82.
+    const uint32_t tilted[4] = { 0u, 32512u << 16 | 8128u, 32512u << 16 | 24384u, 32512u };
+    memcpy(&images[0].uv, tilted, sizeof tilted);
+    draw(r, &frame, NULL);
+    EXPECT(61, 60, 200, 40, 10, 1);
+    EXPECT(84, 60, 10, 40, 200, 1);
+    EXPECT(96, 25, 255, 255, 255, 0);
+    // Over the whole rect with round corners: the tint starts with how much of each side they take.
+    const uint32_t whole[4] = { 0u, 32512u << 16, 32512u << 16 | 32512u, 32512u };
+    memcpy(&images[0].uv, whole, sizeof whole);
+    images[0].tint = half(0.5f, 0.25f, 0, 1);
+    draw(r, &frame, NULL);
+    EXPECT(22, 60, 200, 40, 10, 1);
+    EXPECT(22, 22, 255, 255, 255, 0);
 }
 
 // A text engine whose letters are boxes: 'a' is one of 8 by 8 pixels, and 'c' has colors of its own.

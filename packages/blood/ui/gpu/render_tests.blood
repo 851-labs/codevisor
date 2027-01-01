@@ -220,3 +220,57 @@ test "dropped frames settle at once, so more than FLIGHTS of them neither exhaus
         assert (try sh.core.gpu.submit()) is .Err(.StaleTexture)
     }
 }
+
+/// The green of a square of 64 points at a place in it, when only this image is drawn.
+priv fn green_at(mut sh: ui.Window, image: ui.ImageId, corners: ui.Corners, places: [(u64, u64)]) -> Vec<u8>
+    needs { ui.WindowHost } {
+    let all = ui.Rect.new(0.0, 0.0, 64.0, 64.0)
+    sh.core.fb.images.clear()
+    sh.core.fb.images.push(ui.engine.image_inst(all, all, image, 0, 1.0).with_corners(corners))
+    sh.core.plan_frame()
+    let _ = sh.flush_offscreen(b"", .Paint, false)
+    let size = sh.pixel_size()
+    let pixels = Vec.filled<u8>(size.byte_len(), 0)
+    assert sh.read_pixels(mut pixels) == size.byte_len()
+    let scale = size.w.to_u64() / 64
+    [pixels[(y * scale * size.w.to_u64() + x * scale) * 4 + 1] for (x, y) in places]
+}
+priv fn spot(x: f32, y: f32) -> ui.Spot { ui.Spot { x, y } }
+
+@tag("live") test "an image between four corners is turned, and its far side is smaller in perspective" {
+    provide { ui.WindowHost } {
+        if ui.host_capabilities().is_empty() { return }
+        let sh = ui.Window.open(64.0, 64.0, "corners", .Dark, .Headless {})
+        defer sh.close()
+        assert sh.is_open()
+        // The left half is green, and the right half is red.
+        let texels: Vec<u8> = []
+        for _ in 0..16 {
+            for x in 0..16 { texels.append_copy(if x < 8 { [0u8, 255u8, 0u8, 255u8] } else { [255u8, 0u8, 0u8, 255u8] }) }
+        }
+        let image = sh.upload_image(texels, 16, 16)
+        // A quarter to the right: what was at the left is at the top.
+        let turned = ui.Corners {
+            top_left: spot(1.0, 0.0), top_right: spot(1.0, 1.0), bottom_right: spot(0.0, 1.0), bottom_left: spot(0.0, 0.0)
+        }
+        let quarter = green_at(mut sh, image, turned, [(10, 10), (54, 10), (10, 54), (54, 54)])
+        assert quarter[0] > 240 && quarter[1] > 240 && quarter[2] < 60 && quarter[3] < 60
+        // The right side is twice as far away, so the middle of the image is at two thirds of the way there.
+        let tilted = ui.Corners {
+            top_left: spot(0.0, 0.0), top_right: spot(1.0, 0.25), bottom_right: spot(1.0, 0.75), bottom_left: spot(0.0, 1.0)
+        }
+        let far = green_at(mut sh, image, tilted, [(38, 32), (48, 32), (60, 4), (60, 32)])
+        assert far[0] > 240 && far[1] < 60
+        // Nothing is drawn beside the shorter side.
+        assert far[2] < 60 && far[3] < 60
+        // Round corners: the middle of a side still shows, and its end doesn't.
+        let round = ui.Corners {
+            top_left: spot(0.0, 0.0), top_right: spot(1.0, 0.0), bottom_right: spot(1.0, 1.0), bottom_left: spot(0.0, 1.0)
+            round: spot(0.5, 0.25)
+        }
+        let soft = green_at(mut sh, image, round, [(1, 32), (1, 1), (28, 1), (20, 32)])
+        assert soft[0] > 240 && soft[1] < 60 && soft[2] > 240 && soft[3] > 240
+        sh.release_image(image)
+        assert sh.core.gpu.error is .None
+    }
+}

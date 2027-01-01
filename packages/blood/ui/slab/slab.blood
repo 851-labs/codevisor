@@ -287,9 +287,9 @@ pub struct Decl {
     owner_gen: Vec<u64>
 }
 
-/// Node `node` shows uploaded image `image`, stretched over its rect.
+/// Node `node` shows uploaded image `image`, stretched over its rect, or between `corners` inside of it.
 @derive(Eq, Copy)
-pub struct ImageAt { node: u32, image: ui.ImageId }
+pub struct ImageAt { node: u32, image: ui.ImageId, corners: Option<ui.Corners> = .None }
 
 /// Node `node` carries shared tag `tag`: the node that takes the tag next grows out of its rect.
 @derive(Eq, Copy)

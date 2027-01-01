@@ -695,14 +695,49 @@ struct ImageVOut {
     @location(1) @interpolate(flat) iid: u32,
 }
 
+// Where a point of the unit square lands when the square is laid between four corners: the homography that takes it
+// there, with its weight as z. The weight is 1 everywhere unless the picture is tilted.
+fn between_corners(o: vec2f, c0: vec2f, c1: vec2f, c2: vec2f, c3: vec2f) -> vec3f {
+    let a = c1 - c2;
+    let b = c3 - c2;
+    let s = c0 - c1 + c2 - c3;
+    let det = a.x * b.y - b.x * a.y;
+    var gh = vec2f(0.0);
+    if (abs(det) > 1e-6) { gh = vec2f(s.x * b.y - b.x * s.y, a.x * s.y - s.x * a.y) / det; }
+    let w = 1.0 + gh.x * o.x + gh.y * o.y;
+    let p = (c1 - c0 + gh.x * c1) * o.x + (c3 - c0 + gh.y * c3) * o.y + c0;
+    return vec3f(p / w, w);
+}
+// Two fractions of 32512 steps in the bits of a float, x above y.
+fn corner_of_bits(bits: f32) -> vec2f {
+    let n = bitcast<u32>(bits);
+    return vec2f(f32(n >> 16u), f32(n & 0xFFFFu)) / 32512.0;
+}
+
+// Bit 6 of the flags lays the image between four corners of its rect.
 @vertex fn image_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> ImageVOut {
     let m = images[iid];
     let o = corner_of(vid);
-    return ImageVOut(vec4f(to_ndc_pt(m.rect.xy + o * m.rect.zw, u.viewport_pt), 0.0, 1.0), mix(m.uv.xy, m.uv.zw, o), iid);
+    var at = vec3f(o, 1.0);
+    var uv = mix(m.uv.xy, m.uv.zw, o);
+    if ((m.flags & 64u) != 0u) {
+        at = between_corners(o, corner_of_bits(m.uv.x), corner_of_bits(m.uv.y), corner_of_bits(m.uv.z), corner_of_bits(m.uv.w));
+        uv = o;
+    }
+    return ImageVOut(vec4f(to_ndc_pt(m.rect.xy + at.xy * m.rect.zw, u.viewport_pt) * at.z, 0.0, at.z), uv, iid);
 }
 
 @fragment fn image_fs(in: ImageVOut) -> @location(0) vec4f {
     let m = images[in.iid];
+    var tint = half4(m.tint);
+    // Between corners, the first two numbers are how round the image is. An ellipse keeps them round in perspective.
+    let laid = (m.flags & 64u) != 0u;
+    let rounding = select(vec2f(0.0), tint.xy, laid);
+    let beyond = max(abs(in.uv - 0.5) - (0.5 - rounding), vec2f(0.0)) / max(rounding, vec2f(1e-4));
+    let rim = length(beyond) - 1.0;
+    let rim_width = max(fwidth(rim), 1e-5);
+    let rim_cov = select(1.0, saturate(0.5 - rim / rim_width), rounding.x > 0.0 && rounding.y > 0.0);
+    if (laid) { tint = vec4f(tint.w); }
     let pt = frag_pt(in.pos);
     var clip_cov = 1.0;
     if ((m.flags & 32u) != 0u) {
@@ -714,7 +749,7 @@ struct ImageVOut {
         discard;
     }
     let c = textureSampleLevel(tex, linear_s, in.uv, 0.0);
-    let out_col = to_target(vec4f(c.rgb * c.a, c.a) * half4(m.tint)) * clip_cov;
+    let out_col = to_target(vec4f(c.rgb * c.a, c.a) * tint) * clip_cov * rim_cov;
     if (out_col.a <= 0.0005) { discard; }
     return out_col;
 }

@@ -144,6 +144,7 @@ With `col_rev` and `row_rev`, change `rev` whenever anything inside changes, inc
 | `v.text_field(key, label, field, spec, send)` | a text field that keeps a `ui.TextField` with undo and selection. `send` gets a `ui.FieldChange`. |
 | `v.editor(key, label, doc, owner)` | a multi-line editor over a `ui.SharedDocument` |
 | `v.image(key, size, image)`, `v.icon(key, name, size, spec)` | an image or an icon |
+| `v.image_between(key, size, image, corners)` | an image that is turned or tilted |
 | `v.canvas(key, size, paint)` | vector strokes and shapes from a paint function |
 | `v.rect(key, box)` | an empty styled box |
 | `v.space()`, `v.spacer(key, w, h)` | empty space |

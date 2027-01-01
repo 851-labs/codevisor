@@ -3020,7 +3020,9 @@ fn route_input_after_prefix<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<
                             move k
                         }
                         w.input_stashed = .Some(clone_input(ev))
-                        return start_probe(mut d, mut w, tgt.owner.key, .Key, key_ev(move kind, rect, mods, meta))
+                        let event = key_ev(move kind, rect, mods, meta)
+                        event.text_source = if meta.repeat { .HeldKey } else { .Key }
+                        return start_probe(mut d, mut w, tgt.owner.key, .Key, move event)
                     }
                 }
             }
@@ -3047,12 +3049,14 @@ fn route_input_after_prefix<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<
             let plan = ui.input_begin(mut w, ev, d.input_serial)
             return apply_input_plan(mut d, mut w, move plan)
         }
-        ui.Input.Commit { text, .. } => {
+        ui.Input.Commit { text, composed } => {
             if !text.is_empty() && focused_input_target(w) is .Some((tgt, rect))
                 && member_wants_input(w.members, tgt.owner, ui.InputMask.of(.Text)) {
                 w.input_stashed = .Some(clone_input(ev))
                 let meta = d.input_meta
-                return start_probe(mut d, mut w, tgt.owner.key, .CommitText { key: tgt.owner.key }, make_focus_ev(.Text { text: text.clone() }, rect, meta.mods, meta.time_ns))
+                let event = make_focus_ev(.Text { text: text.clone() }, rect, meta.mods, meta.time_ns)
+                event.text_source = if composed { .Composition } else if meta.repeat { .HeldKey } else { .Key }
+                return start_probe(mut d, mut w, tgt.owner.key, .CommitText { key: tgt.owner.key }, move event)
             }
             let plan = ui.input_begin(mut w, ev, d.input_serial)
             return apply_input_plan(mut d, mut w, move plan)

@@ -962,7 +962,24 @@ fragment float4 stroke_fs(
     return out_col;
 }
 
-// One image instance is its rect as two triangles, its texture coordinates spread across it.
+// Where a point of the unit square lands when the square is laid between four corners: the homography that takes it
+// there, with its weight as z. The weight is 1 everywhere unless the picture is tilted.
+static inline float3 between_corners(float2 o, float2 c0, float2 c1, float2 c2, float2 c3) {
+    float2 a = c1 - c2, b = c3 - c2, s = c0 - c1 + c2 - c3;
+    float det = a.x * b.y - b.x * a.y;
+    float2 gh = abs(det) > 1e-6f ? float2(s.x * b.y - b.x * s.y, a.x * s.y - s.x * a.y) / det : float2(0.0f);
+    float w = 1.0f + gh.x * o.x + gh.y * o.y;
+    float2 p = (c1 - c0 + gh.x * c1) * o.x + (c3 - c0 + gh.y * c3) * o.y + c0;
+    return float3(p / w, w);
+}
+// Two fractions of 32512 steps in the bits of a float, x above y.
+static inline float2 corner_of_bits(float bits) {
+    uint n = as_type<uint>(bits);
+    return float2(float(n >> 16u), float(n & 0xFFFFu)) / 32512.0f;
+}
+
+// One image instance is its rect as two triangles, its texture coordinates spread across it. Bit 6 of the flags lays
+// it between four corners of that rect.
 vertex ImageVOut image_vs(
     uint vid [[vertex_id]],
     uint iid [[instance_id]],
@@ -975,12 +992,16 @@ vertex ImageVOut image_vs(
         float2(1.0f, 0.0f), float2(1.0f, 1.0f), float2(0.0f, 1.0f)
     };
     float2 o = offs[vid];
-    float2 pt = m.rect.xy + o * m.rect.zw;
+    bool is_laid = (m.flags & 64u) != 0u;
+    float3 at = is_laid
+        ? between_corners(o, corner_of_bits(m.uv.x), corner_of_bits(m.uv.y), corner_of_bits(m.uv.z), corner_of_bits(m.uv.w))
+        : float3(o, 1.0f);
+    float2 pt = m.rect.xy + at.xy * m.rect.zw;
     float2 ndc = to_ndc_pt(pt, u.viewport_pt);
     ImageVOut out;
-    out.pos = float4(ndc, 0.0f, 1.0f);
+    out.pos = float4(ndc * at.z, 0.0f, at.z);
     out.pt = pt;
-    out.uv = mix(m.uv.xy, m.uv.zw, o);
+    out.uv = is_laid ? o : mix(m.uv.xy, m.uv.zw, o);
     out.iid = iid;
     return out;
 }
@@ -999,6 +1020,13 @@ fragment float4 image_fs(
     texture2d<float> tex           [[texture(0)]]
 ) {
     device const ImageInst &m = images[in.iid];
+    float4 tint = float4(m.tint);
+    // Between corners, the first two numbers are how round the image is. An ellipse keeps them round in perspective.
+    float2 round = (m.flags & 64u) != 0u ? tint.xy : float2(0.0f);
+    float2 beyond = max(abs(in.uv - 0.5f) - (0.5f - round), 0.0f) / max(round, 1e-4f);
+    float rim = length(beyond) - 1.0f;
+    float rim_cov = round.x > 0.0f && round.y > 0.0f ? saturate(0.5f - rim / max(fwidth(rim), 1e-5f)) : 1.0f;
+    if ((m.flags & 64u) != 0u) tint = float4(tint.a);
     float clip_cov = 1.0f;
     float2 pt = frag_pt(in.pos, u.viewport_pt, target_px, u.scale);
     if ((m.flags & 32u) != 0u) {
@@ -1016,12 +1044,12 @@ fragment float4 image_fs(
     if ((texels & 4u) != 0u) {
         // Another process made them, and one that is no number would stay in everything that blends with it.
         out_col = select(clamp(c, float4(-1.0f, -1.0f, -1.0f, 0.0f), float4(2.0f, 2.0f, 2.0f, 1.0f)), float4(0.0f), isnan(c))
-                  * float(m.tint.a);
+                  * tint.a;
     } else {
-        pm *= float4(m.tint);
+        pm *= tint;
         out_col = (texels & 2u) != 0u ? p3_to_target(pm) : to_target(pm);
     }
-    out_col *= clip_cov;
+    out_col *= clip_cov * rim_cov;
     if (out_col.a <= 0.0005f) discard_fragment();
     return out_col;
 }

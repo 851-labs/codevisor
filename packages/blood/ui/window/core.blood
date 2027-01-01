@@ -91,6 +91,8 @@ priv fn input_meta_from_host(ev: HostEvent, now_ns: u64) -> InputMeta {
     } else if ev.kind == EV_TEXT {
         let scalar: u32 = if ev.b > 0 { ev.b.to_u32() } else { 0u32 }
         InputMeta { mods: mac_mods(ev.mods), time_ns, text_scalar: scalar, repeat: (ev.mods & MOD_REPEAT) != 0u32, from_text: true }
+    } else if ev.kind == EV_COMMIT {
+        InputMeta { time_ns, repeat: (ev.mods & MOD_REPEAT) != 0u32 }
     } else {
         // Note: EV_PREEDIT, EV_COMMIT, and EV_A11Y_ACTION repurpose `ev.mods` (not modifier keys).
         InputMeta { time_ns }

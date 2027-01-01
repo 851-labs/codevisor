@@ -38,7 +38,7 @@ test "chords and names" {
         kind: ui.engine.EV_KEY, mods: 3, a: 112, b: 0
     }
     assert steps("0 press Two words")[0].action == dev_tools.script.Action.PressLabel { label: "Two words", down: true }
-    assert steps("0 type hé").len() == 2
+    assert steps("0 type hé").len() == 4
     assert steps("1 mark open a chat")[0].action == dev_tools.script.Action.Mark { name: "open a chat" }
     assert wrong_line("0 mark") == 1 && wrong_line("0 side mark a") == 1
 }
@@ -124,9 +124,20 @@ test "a line without a time starts now, with the same verbs" {
         return
     }
     assert all == steps("0 press Save")
-    assert parse_line("type hello") is .Some(typed) && typed.len() == 5 && typed[4].at_ms < 5
+    assert parse_line("type hello") is .Some(typed) && typed.len() == 10 && typed[9].at_ms < 5
     assert parse_line("choose /Projects/my lamp") is .Some(all) && all[0].action == Action.ChooseFile {
         path: "/Projects/my lamp"
     }
     assert parse_line("0.5 press Save") is .None && parse_line("") is .None
+}
+
+priv fn is_release(s: Step, key: i32) -> bool {
+    s.action is .Event { kind, a, .. } && kind == ui.engine.EV_KEY_UP && a == key
+}
+test "a key comes up again after it was pressed, except with Command, as macOS says nothing of that" {
+    let typed = steps("1 type hi")
+    assert typed.len() == 4 && is_release(typed[1], 104) && is_release(typed[3], 105)
+    let enter = steps("1 key enter")
+    assert enter.len() == 2 && is_release(enter[1], ui.engine.HOST_KEY_ENTER)
+    assert steps("1 key cmd+s").len() == 1
 }

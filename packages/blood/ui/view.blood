@@ -1205,6 +1205,7 @@ priv fn clone_input_event(ev: ui.InputEvent) -> ui.InputEvent {
         mods: ev.mods
         time_ns: ev.time_ns
         physical: ev.physical
+        text_source: ev.text_source
     }
 }
 
@@ -1876,6 +1877,15 @@ pub enum InputKind {
 @derive(Copy, Eq, Show)
 pub struct PhysicalKey { pub code: u32 = 0, pub caps_lock: bool = false, pub function: bool = false }
 
+/// What made the text of an `InputKind.Text`. Only that of a key has a `KeyUp` later.
+@derive(Copy, Eq, Show) pub enum TextSource {
+    Key
+    /// The key is still down since it typed this before.
+    HeldKey
+    /// An input method, or a program.
+    Composition
+}
+
 /// Snapshot of one input event delivered to `View.on_input`.
 /// `x` and `y` are in logical points relative to `rect` (the node's unclipped presented rect);
 /// non-positional events report `(0.0, 0.0)`.
@@ -1892,6 +1902,7 @@ pub struct InputEvent {
     pub is_swipe_locked: bool = false
     /// For `Key`, `KeyUp` and `Mods`.
     pub physical: ui.PhysicalKey = ui.PhysicalKey {}
+    pub text_source: ui.TextSource = .Key
 }
 
 /// One `ui.InputKind` event flag selectable in `ui.InputMask`.
@@ -3343,6 +3354,14 @@ pub fn View.image<Msg>(mut v: ui.View<Msg>, key: str, size: ui.Size, image: ui.I
 pub fn View.image_styled<Msg>(mut v: ui.View<Msg>, key: str, size: ui.Size, image: ui.ImageId, style: ui.StyleId) {
     let node = put_styled(mut v, key, ui.engine.Kind.Spacer, ui.Sizing.Fixed { pt: size.w }, ui.Sizing.Fixed { pt: size.h }, 0.0, Option<u32>.None, "", style)
     v.decl.images.push(ui.engine.ImageAt { node, image })
+}
+
+/// The image between four corners instead of stretched over the box: turned, or tilted in perspective. They are
+/// fractions of the box, which should be the smallest one around them, because what is outside isn't drawn.
+pub fn View.image_between<Msg>(mut v: ui.View<Msg>, key: str, size: ui.Size, image: ui.ImageId, corners: ui.Corners) {
+    v.image(key, size, image)
+    let last = v.decl.images.len() - 1
+    v.decl.images[last].corners = .Some(corners)
 }
 
 /// A native subview placeholder slot (`WKWebView`, `NSView`, etc.) sized like a leaf. Phase 3
