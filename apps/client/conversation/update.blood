@@ -137,7 +137,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
             .Item(item) => { let _ = ids.insert(item.id().to_owned()) }
             .Failed { reason } => s.stage = .Failed { reason: reason.clone() }
             .Closed => s.stage = .Closed
-            .Waiting(_) => {}
+            .Waiting(_) | .Request(_) | .Goal(_) => {}
         }
     }
     let changed: Changed = if event.changes.any({ c => c is .Whole(_) }) { .All } else { .Items(move ids) }

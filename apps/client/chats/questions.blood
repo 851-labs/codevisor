@@ -1,0 +1,36 @@
+/// A request retains its identity when its turn folds or the agent moves on.
+namespace client.chats
+
+// Independent: a secret reply can have one or many choices, with or without a free text option.
+@derive(Eq, Show) pub struct Question {
+    pub id: str
+    pub title: str
+    pub options: Vec<AnswerOption>
+    pub multiple: bool = false
+    pub other: bool = false
+    pub secret: bool = false
+    pub kind: QuestionKind = .Choose
+}
+@derive(Eq, Show) pub struct AnswerOption { pub label: str, pub detail: str = "" }
+@derive(Eq, Show) pub enum QuestionKind { Choose, Approval, Setup(api.QuestionPresentation) }
+@derive(Eq, Show) pub struct Questionnaire {
+    pub id: str
+    pub questions: Vec<Question>
+    pub message: str = ""
+}
+@derive(Eq, Show) pub enum Request { Question(Questionnaire), PlanApproval(str) }
+
+@derive(Eq, Show) pub struct Interaction {
+    pub request: Questionnaire
+    pub outcome: Outcome
+    pub position: i64 = 0
+}
+@derive(Eq, Show) pub enum Outcome { Waiting, Answered(Vec<Answer>), Dismissed, Advanced }
+@derive(Eq, Show) pub struct Answer { pub title: str, pub choices: Vec<str>, pub note: str }
+
+@derive(Eq, Show) pub struct Goal {
+    pub objective: str
+    pub status: api.GoalStatus
+    pub budget: Option<i64>
+    pub used: i64
+}

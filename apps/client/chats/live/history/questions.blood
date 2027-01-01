@@ -1,0 +1,132 @@
+namespace client.chats.live
+
+priv fn question_request(id: str, message: Option<str>, specs: Vec<api.QuestionSpec>) -> client.chats.Questionnaire {
+    let questions: Vec<client.chats.Question> = []
+    for q in specs {
+        let options = [client.chats.AnswerOption {
+            label: o.label.clone(), detail: (o.description ?? "").clone()
+        } for o in q.options]
+        let kind: client.chats.QuestionKind = if q.presentation is .Some(p) { .Setup(p.clone()) }
+            else if q.is_approval == .Some(true) { .Approval } else { .Choose }
+        questions.push(client.chats.Question {
+            id: q.id.clone(), title: q.question.clone(), options: move options, kind
+            multiple: q.multi_select == .Some(true), other: q.allows_other, secret: q.is_secret == .Some(true)
+        })
+    }
+    client.chats.Questionnaire { id: id.clone(), message: (message ?? "").clone(), questions: move questions }
+}
+
+fn resolved(request: client.chats.Questionnaire, outcome: api.QuestionOutcome,
+    answers: Option<Map<str, api.QuestionAnswerEntry>>) -> client.chats.Outcome {
+    match outcome {
+        .Cancelled => .Dismissed
+        .AutoResolved | .Unrecognized(_) => .Advanced
+        .Answered | .Replied => {
+            let entries: Vec<client.chats.Answer> = []
+            if answers is .Some(all) {
+                for q in request.questions {
+                    let entry = all.get(q.id) ?? continue
+                    if q.secret { continue }
+                    entries.push(client.chats.Answer {
+                        title: q.title.clone(), choices: entry.answers.clone(), note: (entry.note ?? "").clone()
+                    })
+                }
+            }
+            .Answered(move entries)
+        }
+    }
+}
+
+fn goal(g: api.SessionGoal) -> client.chats.Goal {
+    client.chats.Goal {
+        objective: g.objective.clone(), status: g.status.clone(), budget: g.token_budget, used: g.tokens_used
+    }
+}
+
+fn Record.request(r: Record) -> Option<client.chats.Request> {
+    if r.question is .Some(q) { return .Some(.Question(q.clone())) }
+    if r.plan is .Some(text) { return .Some(.PlanApproval(text.clone())) }
+    .None
+}
+
+fn Record.load_requests(mut r: Record, page: api.TranscriptPage) {
+    if page.goal is .Some(g) { r.goal = .Some(goal(g)) }
+    if page.pending_question is .Some(q) && !q.questions.is_empty() {
+        r.question = .Some(question_request(q.question_id, q.message, q.questions))
+    }
+    if page.pending_plan_approval == .Some(true) {
+        let plan = ""
+        for item in page.items { if item.plan_document is .Some(text) { plan = text.clone() } }
+        r.plan = .Some(move plan)
+    }
+}
+
+fn history_questions(i: api.TranscriptItem, mut parts: Vec<client.chats.Part>) {
+    let .Some(all) = i.interactions else { return }
+    for q in all {
+        let request = question_request(q.id, q.payload.message, q.payload.questions)
+        let outcome: client.chats.Outcome = match q.answer {
+            .Some(a) => resolved(request, a.outcome, a.answers)
+            .None => if i.is_generating { .Waiting } else { .Advanced }
+        }
+        parts.push(.Asked(client.chats.Interaction { request, outcome }))
+    }
+}
+
+fn Record.receive_question(mut r: Record, event: api.EventEnvelope, said: Said,
+    mut changes: Vec<client.chats.Change>) {
+    let update = said.session_update ?? ""
+    if update != "question" && update != "question_resolved" { return }
+    let old = r.request()
+    let interaction: client.chats.Interaction = if update == "question" {
+        let q = event.payload.read<api.QuestionPayload>() ?? return
+        if q.questions.is_empty() || r.resolved.contains(q.question_id) { return }
+        let request = question_request(q.question_id, q.message, q.questions)
+        r.question = .Some(request.clone())
+        client.chats.Interaction { request, outcome: .Waiting }
+    } else {
+        let q = event.payload.read<api.QuestionResolvedPayload>() ?? return
+        let _ = r.resolved.insert(q.question_id.clone())
+        let request = question_request(q.question_id, .None, q.questions)
+        if r.question is .Some(current) && current.id == q.question_id {
+            request = current.clone()
+            r.question = .None
+        }
+        let outcome = resolved(request, q.outcome, q.answers)
+        client.chats.Interaction { request, outcome }
+    }
+    if old != r.request() { changes.push(.Request(r.request())) }
+    let i = r.turn_index(said) ?? return
+    let .Turn(turn) = r.items[i] else { return }
+    let next = turn.clone()
+    let at = next.parts.find_index({ p => p is .Asked(a) && a.request.id == interaction.request.id })
+    if at is .Some(index) { next.parts[index] = .Asked(move interaction) }
+    else { next.parts.push(.Asked(move interaction)) }
+    r.items[i] = .Turn(move next)
+    changes.push(.Item(r.items[i].clone()))
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct StatusUpdate {
+    goal_cleared: bool = false
+    pending_plan_approval: Option<bool> = .None
+    plan_document: Option<str> = .None
+    goal: Option<api.SessionGoal> = .None
+    pending_question: Option<api.QuestionPayload> = .None
+}
+fn Record.receive_status(mut r: Record, payload: api.Json, mut changes: Vec<client.chats.Change>) {
+    let update = payload.read<StatusUpdate>() ?? return
+    let before = r.request()
+    if update.pending_plan_approval is .Some(pending) {
+        if !pending { r.plan = .None }
+        else { r.plan = .Some((update.plan_document ?? r.plan ?? "").clone()) }
+    }
+    if update.pending_question is .Some(q) && !q.questions.is_empty() && !r.resolved.contains(q.question_id) {
+        r.question = .Some(question_request(q.question_id, q.message, q.questions))
+    }
+    if before != r.request() { changes.push(.Request(r.request())) }
+    if update.goal_cleared { r.goal = .None; changes.push(.Goal(.None)) }
+    else if update.goal is .Some(g) {
+        r.goal = .Some(goal(g))
+        changes.push(.Goal(r.goal.clone()))
+    }
+}

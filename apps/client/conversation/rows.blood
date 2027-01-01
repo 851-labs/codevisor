@@ -69,6 +69,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
                 message_row_id(t.id, m.id)
             }
             .Did(step) => row_id(t.id, "tool ${step.id}")
+            .Asked(a) => row_id(t.id, "question ${a.request.id}")
         }
         out.push(.Unchanged(id))
     }
@@ -103,6 +104,7 @@ priv fn turn_rows(t: client.chats.Turn, bodies: Vec<Reading>) -> Vec<transcript.
     }
     let is_writing = t.progress is .Running(.Writing)
     for i in 0..n {
+        if t.parts[i] is .Asked(a) { out.push(question_row(t.id, a)); continue }
         if t.parts[i] is .Did(step) {
             let work = tool_step(t.id, step, bodies)
             out.push(transcript.Row.work(work).with_id(row_id(t.id, "tool ${step.id}")))
@@ -213,4 +215,22 @@ test "reusing a turn preserves every row id and its order" {
     for i in 0..fresh.len() {
         assert fresh[i] is .Changed(row) && kept[i] is .Unchanged(id) && row.id == id
     }
+}
+
+priv fn question_row(turn: str, a: client.chats.Interaction) -> transcript.Row {
+    let title = match a.outcome {
+        .Waiting => "Waiting for an answer", .Dismissed => "Dismissed"
+        .Answered(_) => "Answered", .Advanced => "The agent moved on without an answer"
+    }
+    let body = std.text.join([q.title.clone() for q in a.request.questions], "\n")
+    if a.outcome is .Answered(entries) {
+        for entry in entries {
+            body.push("\n")
+            body.push(std.text.join(entry.choices, ", "))
+            if !entry.note.is_empty() { body.push("\n"); body.push(entry.note) }
+        }
+    }
+    transcript.Row.card(transcript.Card {
+        symbol: client.icons.Icon.NeedsAnswer.symbol(), title: title.clone(), detail: body, accept_title: ""
+    }).with_id(row_id(turn, "question ${a.request.id}"))
 }

@@ -3,6 +3,10 @@ namespace client.chats.live
 
 /// What is known of a chat: all up to `cursor`, from its first item here on.
 struct Record {
+    question: Option<client.chats.Questionnaire> = .None
+    resolved: Set<str> = Set.new()
+    plan: Option<str> = .None
+    goal: Option<client.chats.Goal> = .None
     items: Vec<client.chats.Item> = []
     /// Where the items before the first are, if there are any.
     before: Option<str> = .None
@@ -14,6 +18,7 @@ struct Record {
 }
 fn Record.of(page: api.TranscriptPage) -> Record {
     let r = Record { items: items_of(page), before: page.next_before.clone(), cursor: page.event_cursor }
+    r.load_requests(page)
     for i in page.items {
         if !i.is_generating { continue }
         r.began = milliseconds(i.started_at ?? i.created_at)
@@ -22,7 +27,10 @@ fn Record.of(page: api.TranscriptPage) -> Record {
     r
 }
 fn Record.words(r: Record, outgoing: Vec<Outgoing>) -> client.chats.Chat {
-    client.chats.Chat { items: r.items.clone(), waiting: words_of(outgoing), has_earlier: r.before is .Some(_) }
+    client.chats.Chat {
+        items: r.items.clone(), waiting: words_of(outgoing), has_earlier: r.before is .Some(_)
+        request: r.request(), goal: r.goal.clone()
+    }
 }
 fn items_of(page: api.TranscriptPage) -> Vec<client.chats.Item> { [item_of(i) for i in page.items] }
 fn files_of(refs: Option<Vec<api.AttachmentRef>>) -> Vec<client.chats.Attachment> {
@@ -52,6 +60,7 @@ priv fn item_of(i: api.TranscriptItem) -> client.chats.Item {
             revision: i.text_revision ?? 0, position: i.text_position ?? 0
         }))
     }
+    history_questions(i, mut parts)
     let seconds = match (i.started_at, i.ended_at) {
         (.Some(from), .Some(to)) => seconds_between(milliseconds(from), milliseconds(to)), _ => 0
     }
@@ -124,6 +133,10 @@ fn Record.take(
     r.cursor = event.id
     // One that can't be read is of a newer server, about something that doesn't show here.
     let said = event.payload.read<Said>() ?? return
+    if event.kind is .SessionOutput && said.parent_tool_call_id is .None {
+        r.receive_question(event, said, mut changes)
+    }
+    if event.kind is .SessionUpdated | .SessionAttentionUpdated { r.receive_status(event.payload, mut changes) }
     match event.kind {
         .SessionOutput if said.role is .Some("user") => r.take_prompt(said, mut outgoing, mut changes)
         .SessionOutput => r.take_output(said, mut changes)
