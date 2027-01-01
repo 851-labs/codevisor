@@ -37,3 +37,21 @@ priv fn walk(mut s: Stream, t: Threads, jobs: std.sync.Receiver<Ask>) -> Vec<str
 priv layer NoServer: api.Transport {
     fn send(_at: api.Address, _request: api.Request) -> api.Reply { .Failed(.Unreachable { reason: "No server" }) }
 }
+
+/// Whatever a stream waits for, looking once must move the next time on. Otherwise its worker never sleeps.
+@tag("live") test "a stream without a picture looks once a second and not all the time" {
+    provide { std.sys.Host, std.tasks.PoolTasks, screen_media.channel.Native, screen_media.decode.Native, NoServer } {
+        let now = worker.now_ms()
+        let media = Media {
+            handle: 0, heart: .Resting(now + 8000), answered: now, first_frame: now + 15000
+            connection: .Connecting { stage: .WaitingForVideo, since_ms: now }
+        }
+        media.meter.since = now - 5000
+        let owner = Owner { id: "a", at: api.Address { url: "" }, display: "" }
+        let stream = Stream.Connected { owner: move owner, media: move media }
+        assert stream.due() <= now
+        let _ = stream.attend { mut s, t => s.take(.None, t) }
+        assert stream.due() > now + 500
+        Stream.close(move stream)
+    }
+}

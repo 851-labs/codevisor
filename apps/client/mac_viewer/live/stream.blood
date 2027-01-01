@@ -173,8 +173,9 @@ priv fn Media.fail(mut m: Media, why: client.desktops.Failure) {
 
 priv fn Media.look(mut m: Media, now: u64, t: Threads) needs { screen_media.channel.Native } {
     m.tick(now)
-    if m.number > 0 && now >= m.meter.since + 1000 {
-        if m.displays.choices.is_empty() { m.meter.since = now } else { m.report(now) }
+    if now >= m.meter.since + 1000 {
+        // Before the first picture, and for a simulator, there is nothing to say. The next look is a second away too.
+        if m.number == 0 || m.displays.choices.is_empty() { m.meter.since = now } else { m.report(now) }
     }
     if m.heart is .Resting(at) && now >= at {
         t.beat(m.displays.next(now))
