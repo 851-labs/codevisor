@@ -38,7 +38,7 @@ test "a key opens the settings with the keyboard in the search, and Escape close
     let d = open_settings()
     assert title(d) == "General" && d.focused_name().starts_with("Search settings")
     d.key(.Escape)
-    assert title(d) == "closed" && d.shows("What should we work on?")
+    assert title(d) == "closed" && d.shows("What should we build?")
 }
 test "what is typed shows its row, and Return gives that the keyboard" {
     let d = open_settings()
@@ -108,5 +108,5 @@ test "a command closes the settings and then does its work" {
     assert title(d) == "closed"
     d.key(.Char(','), CMD)
     d.key(.Char('n'), CMD)
-    assert title(d) == "closed" && d.shows("What should we work on?")
+    assert title(d) == "closed" && d.shows("What should we build?")
 }

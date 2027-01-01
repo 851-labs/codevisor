@@ -1,0 +1,159 @@
+namespace client.new_chat
+
+pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mut c: ui.Cmds<Msg>)
+    -> Option<Out> {
+    let refresh = m is .Asked(_, _) | .Event(_) | .Retry
+    match move m {
+        .Typed(at) => s.typed = .Some(at)
+        .Transcript(m) => {
+            let _ = c.scope({ (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut cmds =>
+                s.landing.on(move m, mut cmds)
+            }
+        }
+        .Profiles(id) => s.profiles = .Loading(id)
+        .Setup => if s.target is .Missing(source) && s.machine is .Some(machine) {
+            return .Some(.Setup(machine.clone(), source.clone()))
+        }
+        .Saving(i, id) => if s.choices[i].save is .Changed(before, to) {
+            s.choices[i].save = .Saving(id, before, to)
+        }
+        .Compose(m) => if s.progress is .Editing
+            || s.progress is .Preparing(_) && m is .Model(_) | .DraftStarted(_, _) {
+            if m is .DraftStarted(_, _) { s.lookup = .Pending }
+            if m is .Model(e) && s.accepts(e) { s.lookup = .Answered }
+            if m is .Mounted { field } { c.focus(field) }
+            let available = s.availability(known)
+            let text = c.scope({ (move m: client.composer.Msg) -> Msg => .Compose(move m) }) { mut cmds =>
+                s.composer.on(move m, available, mut cmds)
+            }
+            if move text is .Some(.Submit(words, attachments)) {
+                s.landing = transcript.State.new()
+                let row = transcript.Row.prompt(words).with_id(transcript.RowId.from_key(1))
+                for file in attachments {
+                    row.attachments.push(transcript.RowAttachment { name: file.name.clone() })
+                }
+                s.landing.sync([.Changed(move row)], c.now())
+                if s.typed is .Some(from) { s.landing.animate_send(words, from, c.now()) }
+                let prompt = Prompt { text: move words, attachments: move attachments }
+                s.progress = if s.place is .Sandbox(_) && !prompt.attachments.is_empty() {
+                    .NeedsHost(move prompt)
+                } else { .Preparing(move prompt) }
+                s.refresh(c.now())
+            }
+        }
+        .Machine(m) => {
+            let menu = s.machine_menu(known)
+            if s.machines.on(move m, menu, mut c) is .Some(pick) && pick.id != menu.selected {
+                s.pick_host(pick.id, known)
+            }
+        }
+        .Project(m) => {
+            let menu = s.project_menu()
+            if s.projects.on(move m, menu, mut c) is .Some(pick) && pick.id != menu.selected {
+                s.choose(pick.id)
+            }
+        }
+        .Location(m) => {
+            let menu = s.location_menu()
+            if s.locations.on(move m, menu, mut c) is .Some(pick) {
+                let location: Location = if pick.id == "tree" { .Worktree } else { .Directory }
+                s.pick(location)
+            }
+        }
+        .Loading(machine, id) => { s.machine = .Some(move machine); s.catalog = .Loading(id) }
+        .Reload => s.catalog = .Initial
+        .Event(e) => s.hear(move e)
+        .Asked(step, id) => if s.progress is .Preparing(text) | .Next(text, _) | .Checkout(text, _, _) {
+            s.progress = .Waiting(text.clone(), move step, id)
+        }
+        .Retry => if s.progress is .Failed(text, step, _) { s.progress = .Next(text.clone(), step.clone()) }
+        .Failed(reason) => { s.progress = .Editing; s.catalog = .Failed(move reason) }
+        .Edit => { s.progress = .Editing; s.focus(mut c) }
+        .Sent(id) => {
+            s.progress = .Editing
+            s.landing = transcript.State.new()
+            s.lookup = .Pending
+            s.composer = client.composer.State.new()
+            return .Some(.Open(move id))
+        }
+    }
+    if refresh { s.refresh(c.now()) }
+    .None
+}
+
+fn State.hear(mut s: State, move e: client.projects.Event) {
+    if s.profiles is .Loading(request) && request == e.id && e.answer is .Profiles(result) {
+        s.profiles = match result {
+            .Ok(page) => .Ready(page.profiles.clone())
+            .Err(why) => .Failed(why.message())
+        }
+        return
+    }
+    if e.answer is .Saved(result) { s.saved(e.id, result); return }
+    if s.catalog is .Loading(id) && id == e.id {
+        match move e.answer {
+            .Listed(.Ok(all)) => {
+                all.retain { p => !(p.is_bot ?? false) && !(p.is_scratch ?? false) }
+                let first = s.resolve(all)
+                s.catalog = .Ready(move all)
+                if first is .Some(id) { s.choose(id) }
+                else { s.progress = .Editing }
+            }
+            .Listed(.Err(why)) => { s.catalog = .Failed(why.message()); s.progress = .Editing }
+            _ => {}
+        }
+        return
+    }
+    let .Waiting(text, step, id) = s.progress else { return }
+    if e.id != id { return }
+    s.progress = match move e.answer {
+        .Sandbox(.Ok(box)) => received(text, box)
+        .Sandbox(.Err(why)) => .Failed(text.clone(), step.clone(), why.message())
+        .Profiles(_) => return
+        .Scratch(.Ok(p)) => .Checkout(text.clone(), move p.id, .None)
+        .Worktree(.Ok(w)) => .Checkout(text.clone(), move w.project_id, .Some(move w.name))
+        .Started(.Ok(_)) => {
+            if step is .Start(session) && session.mode is .Some(mode) {
+                .Next(text.clone(), .Mode(session.clone(), mode.clone()))
+            } else if step is .Start(session) | .Mode(session, _) {
+                .Joining(text.clone(), session.clone())
+            } else { return }
+        }
+        .Scratch(.Err(why)) | .Worktree(.Err(why)) | .Started(.Err(why)) => {
+            .Failed(text.clone(), step.clone(), why.message())
+        }
+        .Saved(_) | .Git(_) | .Listed(_) | .Recent(_) | .Folder(_) | .Created(_) | .Added(_) => return
+    }
+}
+
+pub fn State.added(mut s: State, move machine: client.workspaces.MachineId, move project: api.Project) {
+    if !(s.progress is .Editing) { return }
+    let id = project.id.clone()
+    let old = std.mem.replace(mut s.catalog, .Initial)
+    let all: Vec<api.Project> = []
+    if s.machine == .Some(machine.clone()) && move old is .Ready(items) { all = move items }
+    all.retain { p => p.id != id }
+    all.push(move project)
+    s.machine = .Some(move machine)
+    s.catalog = .Ready(move all)
+    s.choose(id)
+}
+
+/// Only an ID or a shared repository can identify a copy. Folder names can collide.
+fn State.resolve(s: State, all: Vec<api.Project>) -> Option<str> {
+    match s.target {
+        .Default => .Some(if all.is_empty() { "" } else { all[0].id.clone() })
+        .Remembered(id) => if all.any({ p => p.id == id }) { .Some(id.clone()) } else { .None }
+        .Scratch => .Some("")
+        .Project { id, .. } => .Some(id.clone())
+        .Missing(source) => {
+            for p in all {
+                if p.id == source.project.id { return .Some(p.id.clone()) }
+            }
+            let key = source.project.repo_key.clone()?
+            if key.is_empty() { return .None }
+            let matches = [p.id.clone() for p in all if p.repo_key is .Some(k) && k == key]
+            if matches.len() == 1 { .Some(matches[0].clone()) } else { .None }
+        }
+    }
+}

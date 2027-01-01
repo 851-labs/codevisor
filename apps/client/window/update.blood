@@ -13,6 +13,29 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let now = cmds.now()
     match move m {
         .Start => {}
+        .AddProject(m) => {
+            let added = cmds.scope({ (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut c =>
+                s.adding.on(move m, mut c)
+            }
+            if move added is .Some(a) {
+                s.draft.added(move a.machine, move a.project)
+                s.run(.NewChat, mut cmds)
+            }
+        }
+        .Draft(m) => {
+            let out = cmds.scope({ (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut c =>
+                s.draft.on(move m, s.known, mut c)
+            }
+            if s.side is .Code && s.shown is .NewChat {
+                match move out {
+                    .Some(.Open(space)) => s.open(space, now)
+                    .Some(.Setup(machine, source)) => {
+                        s.adding.setup(move machine, move source.machine, move source.project)
+                    }
+                    .None => {}
+                }
+            }
+        }
         .Preview(m) => s.on_preview(move m, mut cmds)
         .Machines(updates) => s.hear_machines(move updates, now)
         .Run(id) => if command_named(id) is .Some(c) { s.run(c, mut cmds) }
@@ -41,6 +64,7 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.handle(.Page(move id, .Tab(.Select(move tab))), mut cmds)
             }
             if browse { cmds.focus(s.sidebar.focus_id()) }
+            else if s.shown is .NewChat { s.draft.focus(mut cmds) }
             s.record(old)
             // What was chosen in a drawer shows under it.
             if s.panes.placement(.Sidebar) is .Drawer { s.panes.close_drawer() }

@@ -1,0 +1,55 @@
+namespace client.add_project
+
+enum Source {
+    New
+    Inspect(client.workspaces.MachineId, api.Project)
+    Copy(client.workspaces.MachineId, api.Project, api.ProjectSetupSource, Vec<str>)
+}
+pub fn State.setup(mut s: State, move target: client.workspaces.MachineId,
+    move from: client.workspaces.MachineId, move p: api.Project) {
+    let read = client.projects.Git.Source(p.id.clone())
+    let repo = Repository { url: p.repo_url.clone() ?? "", name: p.name.clone(), source: .Inspect(move from, move p) }
+    s = .Open(move target, .Git(.Queued(move repo, read)))
+}
+fn Repository.host_for(r: Repository, target: client.workspaces.MachineId, request: client.projects.Git)
+    -> client.workspaces.MachineId {
+    if request is .Source(_) | .Read(_, _) | .Publish(_, _) {
+        if r.source is .Inspect(machine, _) | .Copy(machine, _, _, _) { return machine.clone() }
+    }
+    target.clone()
+}
+fn Repository.review(r: Repository, source: api.ProjectSetupSource) -> Clone {
+    let .Inspect(machine, p) = r.source else { return .Editing(r.clone()) }
+    let repo = r.clone()
+    repo.source = .Copy(machine.clone(), p.clone(), source.clone(), [])
+    .Editing(move repo)
+}
+fn Repository.toggle(r: Repository, path: str) -> Clone {
+    let repo = r.clone()
+    if r.source is .Copy(host, p, source, paths) && source.env_files.any({ file => file.path == path }) {
+        let copy = paths.clone()
+        kit.toggle_id(mut copy, path)
+        repo.source = .Copy(host.clone(), p.clone(), source.clone(), move copy)
+    }
+    .Editing(move repo)
+}
+fn Repository.publish(r: Repository) -> Clone {
+    let .Copy(_, p, source, _) = r.source else { return .Editing(r.clone()) }
+    if host(r.url) is .None { return .Failed(r.clone(), "Enter the URL of an empty remote repository.") }
+    let body = api.PublishProjectRemoteRequest {
+        url: std.text.trim(r.url).clone(), initialize: .Some(source.needs_initial_commit)
+    }
+    .Queued(r.clone(), .Publish(p.id.clone(), body))
+}
+fn Repository.published(r: Repository, project: api.Project) -> Clone {
+    let .Copy(machine, _, source, paths) = r.source else { return .Editing(r.clone()) }
+    let repo = r.clone()
+    repo.source = .Copy(machine.clone(), project.clone(), source.clone(), paths.clone())
+    repo.begin()
+}
+fn Repository.clone_request(r: Repository) -> Clone {
+    if r.source is .Copy(_, p, _, paths) && !paths.is_empty() {
+        return .Queued(r.clone(), .Read(p.id.clone(), paths.clone()))
+    }
+    r.with_files([])
+}

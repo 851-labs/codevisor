@@ -1,0 +1,41 @@
+namespace client.projects
+
+pub struct Start {
+    pub workspace: client.workspaces.WorkspaceId
+    pub chat: client.workspaces.ChatId
+    pub body: api.CreateSessionRequest
+    pub mode: Option<str>
+}
+pub enum Request {
+    Profiles, Sandbox(api.CreateSandboxRequest), Wait(str), Retry(str)
+    Default(str, api.ProjectRunLocation)
+    Git(Git)
+    List, Scratch, Worktree(str), Start(Start), Mode(str, str)
+    Recent, ListFolder(str, bool), NewFolder(str), Add(str)
+}
+pub enum Answer {
+    Profiles(Result<api.SandboxProfilesResponse, api.Failure>)
+    Sandbox(Result<api.Sandbox, api.Failure>)
+    Saved(Result<(), api.Failure>)
+    Git(GitAnswer)
+    Recent(Result<Vec<api.ProjectRecommendation>, api.Failure>)
+    Folder(Result<api.FsListResponse, api.Failure>)
+    Created(Result<api.FsMkdirResponse, api.Failure>)
+    Added(Result<api.Project, api.Failure>)
+    Listed(Result<Vec<api.Project>, api.Failure>)
+    Scratch(Result<api.Project, api.Failure>)
+    Worktree(Result<api.Worktree, api.Failure>)
+    Started(Result<(), api.Failure>)
+}
+pub struct Event { pub id: core.RequestId, pub answer: Answer }
+pub service Projects {
+    fn identity() -> Option<str>
+    fn ask(machine: client.workspaces.MachineId, request: Request) -> core.RequestId
+    fn take_events() -> Vec<Event>
+}
+
+/// Only identifiers go to disk. The server supplies the folder and the shared checkout preference.
+@derive(Eq, std.Json) pub struct LastTarget {
+    pub machine: str
+    pub project: Option<str>
+}

@@ -4,6 +4,7 @@ namespace client.window
 pub fn State.remember_bots(mut s: State) needs { client.workspaces.MachineService } { s.bots.remember() }
 /// The services that the window hears from.
 pub bundle News = {
+    client.projects.Projects
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
     client.workspaces.Filing
     client.workspaces.Bots, client.workspaces.Terminals, client.workspaces.Skills, client.workspaces.Plugins
@@ -30,10 +31,25 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
     // Register no new request against a pane that is about to discard its previous read.
     if updates.any({ u => u is .Missed { .. } }) { return [Msg.Machines(move updates)] }
     if !updates.is_empty() { out.push(.Machines(move updates)) }
+    for e in move client.projects.Projects.take_events() {
+        if e.answer is .Git(_) | .Recent(_) | .Folder(_) | .Created(_) | .Added(_) {
+            out.push(.AddProject(.Event(move e)))
+        }
+        else { out.push(.Draft(.Event(move e))) }
+    }
+    if move s.adding.ask() is .Some(m) { out.push(.AddProject(move m)) }
+    if move s.draft.save() is .Some(m) { out.push(.Draft(move m)) }
     let events: Vec<client.contents.PaneEvent> = []
     for e in move client.find.Search.take_events() { events.push(.Found(move e)) }
     for e in move client.links.Browser.take_events() { events.push(.Browser(e)) }
-    for e in move client.models.Models.take_events() { events.push(.Model(move e)) }
+    for e in move client.models.Models.take_events() {
+        if s.draft.accepts(e) { out.push(.Draft(.Compose(.Model(move e)))) }
+        else { events.push(.Model(move e)) }
+    }
+    let visible = s.side is .Code && s.shown is .NewChat
+    if move s.draft.models(s.known, visible) is .Some(m) { out.push(.Draft(move m)) }
+    else if move s.draft.ask(s.known, visible) is .Some(m) { out.push(.Draft(move m)) }
+    if visible && move s.draft.profiles(s.known) is .Some(m) { out.push(.Draft(move m)) }
     for e in move client.chats.Chats.take_events() {
         for m in move s.bots.chat_events(e) { out.push(.Bots(move m)) }
         events.push(.Chat(move e))
@@ -68,6 +84,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
     let rows = updates.any({ u => u is .Machines(_) | .Workspaces { .. } })
     let changed = updates.any({ u => u is .Machines(_) | .BotSessions { .. } | .Missed { .. } })
     for update in move updates {
+        s.adding.observe(update)
         s.sidebar.hear(update)
         s.chosen.skills.observe(update)
         s.chosen.plugins.observe(update)

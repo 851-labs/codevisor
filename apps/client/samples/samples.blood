@@ -3,7 +3,7 @@ namespace client.samples
 
 /// The layers of every service that the window hears from. A new service comes in here and in `client.window.News`.
 pub bundle Everything = {
-    Search, Browser, SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review, Terminals, Chats,
+    Search, Browser, Projects, SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review, Terminals, Chats,
     Models
     Plugins, Skills, Preferences, Computer
 }
@@ -94,6 +94,128 @@ pub layer SampleMachines: client.workspaces.MachineService, SampleWorld {
     fn say(update: client.workspaces.MachineUpdate) { updates.with { mut all => all.push(update.clone()) } }
     fn remember_bots(layout: client.workspaces.BotLayout, records: Option<Vec<client.workspaces.BotDirectory>>) {}
     fn take_updates() -> Vec<client.workspaces.MachineUpdate> { updates.with { mut all => std.mem.take(mut all) } }
+}
+
+priv struct Starts {
+    serial: u64 = 0
+    events: Vec<client.projects.Event> = []
+    spaces: Vec<client.workspaces.Workspace> = []
+}
+priv fn project(name: str, machine: str) -> api.Project {
+    api.Project {
+        id: name.clone(), name: name.clone(), created_at: "", origin: .Codevisor
+        locations: [api.ProjectLocation {
+            id: "$machine-$name", project_id: name.clone(), server_id: machine.clone(), folder_path: "/sample/$name"
+            created_at: "", is_git_repository: .Some(true)
+        }]
+    }
+}
+pub layer Projects: client.projects.Projects needs { SampleWorld } {
+    let queue: std.sync.Mutex<Starts> = std.sync.Mutex.new(Starts {})
+    fn identity() -> Option<str> {
+        queue.with { mut q => q.serial += 1; .Some("draft-${q.serial}") }
+    }
+    fn ask(machine: client.workspaces.MachineId, request: client.projects.Request) -> core.RequestId {
+        let update: Option<client.workspaces.MachineUpdate> = .None
+        let result = queue.with { mut q =>
+            q.serial += 1
+            let id = core.RequestId.new(q.serial)
+            let answer: client.projects.Answer = match request {
+                .Profiles => .Profiles(.Ok(api.SandboxProfilesResponse { profiles: [api.SandboxProfile {
+                    id: "linux", name: "Linux", provider: .AppleContainer, values: Map.new(), created_at: ""
+                }] }))
+                .Sandbox(body) => .Sandbox(.Ok(api.Sandbox {
+                    id: "sandbox", name: "Linux", provider: .AppleContainer, project_id: body.project_id.clone()
+                    state: .Creating, created_at: ""
+                }))
+                .Wait(id) | .Retry(id) => .Sandbox(.Ok(api.Sandbox {
+                    id: id.clone(), name: "Linux", provider: .AppleContainer, project_id: "ledger"
+                    state: .Failed, created_at: "", error: .Some("No room on the sample machine.")
+                }))
+                .Default(_, _) => .Saved(.Ok(()))
+                .Git(g) => .Git(sample_git(g, machine.text))
+                .Recent => .Recent(.Ok([api.ProjectRecommendation {
+                    name: "orchard", path: "/sample/orchard", session_count: 2
+                }]))
+                .ListFolder(path, hidden) => {
+                    let root = if path == "~" { "/sample" } else { path.clone() }
+                    let parent: Option<str> = if root == "/sample" { .None } else { .Some("/sample") }
+                    let entries: Vec<api.FsEntry> = []
+                    if root == "/sample" {
+                        for name in ["orchard", "atlas", ".hidden"] {
+                            if name.starts_with(".") && !hidden { continue }
+                            entries.push(api.FsEntry { name: name.clone(), path: "$root/$name", is_git_repo: true })
+                        }
+                    }
+                    .Folder(.Ok(api.FsListResponse { path: root, parent, entries }))
+                }
+                .NewFolder(path) => .Created(.Ok(api.FsMkdirResponse { path: path.clone() }))
+                .Add(path) => {
+                    let parts = path.split("/")
+                    .Added(.Ok(project(parts[parts.len() - 1], machine.text)))
+                }
+                .List => {
+                    let names: Vec<str> = if machine.text == "laptop" { ["ledger", "emojis"] }
+                        else if machine.text == "studio" { ["website", "menu-bar"] } else { ["api"] }
+                    .Listed(.Ok([project(n, machine.text) for n in names]))
+                }
+                .Scratch => .Scratch(.Ok(project("scratch", machine.text)))
+                .Worktree(p) => .Worktree(.Ok(api.Worktree {
+                    id: "tree-${q.serial}", project_id: p.clone(), server_id: machine.text.clone(), created_at: ""
+                    name: "branch-${q.serial}", branch: "branch-${q.serial}", path: "/sample/worktree"
+                }))
+                .Mode(_, _) => .Started(.Ok(()))
+                .Start(s) => {
+                    let title = s.body.title.clone() ?? "New Chat"
+                    let w = workspace(machine.text, s.body.project_id, title, .None)
+                    w.id = s.workspace.clone()
+                    w.tabs = [chat(s.chat.text, title, .None)]
+                    q.spaces.push(move w)
+                    let spaces = [one.clone() for one in q.spaces if one.machine == machine]
+                    for one in snapshot().workspaces { if one.machine == machine { spaces.push(one.clone()) } }
+                    update = .Some(.Workspaces { machine: machine.clone(), workspaces: move spaces, archived: [] })
+                    .Started(.Ok(()))
+                }
+            }
+            q.events.push(client.projects.Event { id, answer })
+            id
+        }
+        if update is .Some(u) { SampleWorld.say(u) }
+        result
+    }
+    fn take_events() -> Vec<client.projects.Event> { queue.with { mut q => std.mem.take(mut q.events) } }
+}
+
+priv fn sample_git(g: client.projects.Git, machine: str) -> client.projects.GitAnswer {
+    match g {
+        .Source(id) => .Source(.Ok(api.ProjectSetupSource {
+            project_id: id.clone(), folder_path: "/sample/$id", env_files: [api.ProjectEnvFile { path: ".env", size: 2 }]
+            needs_initial_commit: false
+        }))
+        .Publish(id, body) => {
+            let p = project(id, machine)
+            p.repo_url = .Some(body.url.clone())
+            .Published(.Ok(move p))
+        }
+        .Read(_, _) => .Files(.Ok(api.ReadProjectEnvFilesResponse { files: [] }))
+        .Access(url) => {
+            let private_repo = url.contains("private")
+            .Access(.Ok(api.ProjectCloneAccess {
+                ok: !private_repo, code: if private_repo { .Some(.AuthFailed) } else { .None }
+            }))
+        }
+        .Status(host) => .Status(.Ok(api.GitHostAuthStatus {
+            host: host.clone(), cli_installed: true, supported: true, signed_in: false
+        }))
+        .Login(host) => .Login(.Ok(api.GitAuthFlow {
+            id: "sample", host: host.clone(), provider: .Github, state: .Waiting, user_code: .Some("DEMO-CODE")
+        }))
+        .Attempt(id) => .Login(.Ok(api.GitAuthFlow {
+            id: id.clone(), host: "example.com", provider: .Github, state: .Complete
+        }))
+        .Clone(body) => .Clone(.Ok(.Running(body.id.clone() ?? "sample", .None)))
+        .Check(_) => .Clone(.Ok(.Done(project("garden", machine))))
+    }
 }
 
 priv struct FilingQueue {

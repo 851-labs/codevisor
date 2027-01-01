@@ -1,0 +1,71 @@
+namespace client.add_project
+
+fn Clone.draw(s: Clone, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    match s {
+        .Editing(r) => {
+            if r.source is .Copy(_, project, source, paths) {
+                note(mut v, "Set up ${project.name} from ${source.folder_path}", p)
+                for file in source.env_files {
+                    let checked: kit.CheckState = if paths.contains(file.path) { .On } else { .Off }
+                    kit.checkbox(mut v, file.path, "Copy ${file.path}", checked, kit.CheckboxStyle {}, p,
+                        .Git(.Toggle(file.path.clone())))
+                }
+                if project.repo_url is .None {
+                    note(mut v, "Paste the link to an empty repository to publish this project first.", p)
+                    r.url_field(w, p, mut v)
+                    let label = if source.needs_initial_commit { "Create Initial Commit and Publish" } else { "Publish" }
+                    primary(mut v, label, !r.url.is_empty(), p, .Git(.Publish))
+                    return
+                }
+                note(mut v, "Remote · ${host(r.url) ?? "Unsupported host"}", p)
+            } else {
+                r.url_field(w, p, mut v)
+                let name = kit.TextField { w, prompt: "Folder name (optional)" }
+                kit.text_field(mut v, "name", "Folder name", r.name, name, p) { move t => .Git(.Name(move t)) }
+            }
+            v.key(.Enter, ui.Mods {}, .Git(.Start))
+            primary(mut v, "Clone", !r.url.is_empty(), p, .Git(.Start))
+        }
+        .Queued(_, task) | .Waiting(_, task, _) => {
+            let status = match task {
+                .Source(_) => "Checking the source project…", .Publish(_, _) => "Publishing the project…"
+                .Read(_, _) => "Reading environment files…"
+                .Access(_) => "Checking repository access…", .Status(_) => "Checking Git sign-in…"
+                .Login(_) | .Attempt(_) => "Waiting for sign-in…", .Clone(_) | .Check(_) => "Cloning repository…"
+            }
+            note(mut v, status, p)
+        }
+        .SignIn(_, host) => {
+            note(mut v, "Sign in to $host to continue.", p)
+            primary(mut v, "Sign In", true, p, .Git(.Login))
+            kit.button(mut v, "edit", "Edit", kit.Button {}, p, .Git(.Edit))
+        }
+        .Authorizing(_, flow) => {
+            note(mut v, "Waiting for sign-in…", p)
+            if flow.verification_url is .Some(url) { note(mut v, url, p) }
+            if flow.user_code is .Some(code) {
+                note(mut v, code, p)
+                kit.button(mut v, "copy", "Copy Code", kit.Button {}, p, .Git(.Copy))
+            }
+        }
+        .Copying(_, _, progress) => {
+            if progress is .Some(current) {
+                let percent = if current.percent is .Some(n) { " $n%" } else { "" }
+                note(mut v, "Cloning · ${current.stage.text()}$percent", p)
+            } else { note(mut v, "Cloning repository…", p) }
+        }
+        .Failed(_, reason) => {
+            note(mut v, reason, p)
+            primary(mut v, "Try Again", true, p, .Git(.Start))
+            kit.button(mut v, "edit", "Edit", kit.Button {}, p, .Git(.Edit))
+            kit.button(mut v, "existing", "Choose Existing Folder…", kit.Button {}, p, .Browse)
+        }
+    }
+}
+
+priv fn Repository.url_field(r: Repository, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let field = kit.field_id(v.scope_id().child("url"))
+    if v.place_of(field) is .None { v.tell_first(.Focus(field)) }
+    let url = kit.TextField { w, prompt: "Repository URL" }
+    kit.text_field(mut v, "url", "Repository URL", r.url, url, p) { move t => .Git(.Url(move t)) }
+}
