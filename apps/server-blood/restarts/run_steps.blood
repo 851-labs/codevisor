@@ -1,10 +1,38 @@
 namespace server.restarts
 
+/// The server is fetched first, because chats only pause for what can be done at once.
 pub fn run_updates(app: server.app.App) needs { server.app.AppHost } {
-    if !begin(app, run_of(app).scope()) { return abandon(app) }
-    advance(app, { mut run => { run.start() } })
-    update_harnesses(app)
-    finish_run(app)
+    loop {
+        while run_of(app).is_fetching() && !app.is_closing() { fetch_server(app) }
+        if app.is_closing() { return abandon(app) }
+        if run_of(app) is .Pausing { .. } {
+            if !begin(app, run_of(app).scope()) { return abandon(app) }
+            advance(app, { mut run => { run.start() } })
+        }
+        update_harnesses(app)
+        if !needs_server(app) { return finish_run(app) }
+        release_harnesses(app)
+    }
+}
+
+priv fn fetch_server(app: server.app.App) needs { server.app.AppHost } {
+    let .RestartServer { update } = run_of(app).ending() else { return }
+    let _: Option<()> = try announce_update(app, update.info)
+    let next: Replacement = match try server.updates.fetch(app, update.info.said("channel")) {
+        .Ok(release) => .Fetched { release: release.clone() },
+        .Err(thrown) => .NotFetched { reason: thrown.message.clone() },
+    }
+    advance(app, { mut run => { run.fetched(update.channel, next) } })
+}
+
+priv fn needs_server(app: server.app.App) -> bool needs { server.app.AppHost } {
+    let id = server.db.new_id()
+    app.restarts.with({ mut state => state.run.reopen(id) })
+}
+
+/// Nobody waits for a download. A pause of all chats isn't ours, for example when the app is about to restart.
+priv fn release_harnesses(app: server.app.App) needs { server.app.AppHost } {
+    if !(app.restarts.scope() is .All) { cancel(app) }
 }
 
 priv fn update_harnesses(app: server.app.App) needs { server.app.AppHost } {
@@ -26,10 +54,7 @@ priv fn finish_run(app: server.app.App) needs { server.app.AppHost } {
     let run = run_of(app)
     match run.ending() {
         .Continue => continue_chats(app),
-        .RestartServer { channel, info } => {
-            if !pause_all_chats(app, run.scope()) { return abandon(app) }
-            restart_server(app, channel, info)
-        },
+        .RestartServer { update } => replace_server(app, run.scope(), update),
         .HoldForApp => {
             if !pause_all_chats(app, run.scope()) { return abandon(app) }
             hold_for_app(app)
@@ -45,13 +70,39 @@ priv fn pause_all_chats(app: server.app.App, scope: Scope) -> bool needs { serve
     begin(app, all_chats())
 }
 
-priv fn restart_server(app: server.app.App, channel: str, info: server.values.Value) needs { server.app.AppHost } {
-    advance(app, { mut run => { run.restart(channel, info) } })
-    let _: Option<()> = try announce_update(app, info)
-    if (try server.updates.apply(app, channel)) is .Err(thrown) {
-        log("Server update failed: ${thrown.message}")
-        continue_chats(app)
+priv fn replace_server(app: server.app.App, scope: Scope, update: Update) needs { server.app.AppHost } {
+    match update.next {
+        .ByApp => leave_to_app(app, update),
+        .Fetched { release } => {
+            if !pause_all_chats(app, scope) { return abandon(app) }
+            restart_server(app, update, release)
+        },
+        .NotFetched { reason } => give_up_server(app, update, reason),
+        .Missing => {},
     }
+}
+
+priv fn restart_server(app: server.app.App, update: Update, release: server.updates.Release) needs { server.app.AppHost } {
+    advance(app, { mut run => { run.restart(update) } })
+    let _: Option<()> = try announce_update(app, update.info)
+    if (try server.updates.install(app, release)) is .Err(thrown) { give_up_server(app, update, thrown.message) }
+}
+
+/// Returns when the app gave up. When it goes through with it, this server ends before.
+priv fn leave_to_app(app: server.app.App, update: Update) needs { server.app.AppHost } {
+    advance(app, { mut run => { run.leave_to_app(update) } })
+    release_harnesses(app)
+    let _: Option<()> = try announce_update(app, update.info)
+    if (try server.updates.leave_to_app(app, update.info.said("latestVersion"))) is .Err(thrown) { give_up_server(app, update, thrown.message) }
+}
+
+/// The chats go on with the server as it is. One that is ending leaves them to the next start.
+priv fn give_up_server(app: server.app.App, update: Update, reason: str) needs { server.app.AppHost } {
+    if app.is_closing() { return }
+    log("Server update failed: $reason")
+    server.updates.note_failure(app, reason)
+    continue_chats(app)
+    let _: Option<()> = try { announce_update(app, server.updates.check(app, update.channel, false)?)? }
 }
 
 priv fn hold_for_app(app: server.app.App) needs { server.app.AppHost } {

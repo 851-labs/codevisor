@@ -4,9 +4,12 @@ import { jsonRequest, makeServices, startWithApp } from "@codevisor/server/src/t
 import { expect, test, vi } from "vitest"
 
 import { shaped } from "./reading.js"
+import { setForTest } from "./stand-in-server.js"
 import { PATIENCE } from "./tool-machine.js"
 
 const LONG_AGO = "2000-01-01T00:00:00.000Z"
+
+const soon = () => new Date(Date.now() + 1_000).toISOString()
 
 const appThatReports = () => {
   const said: { lastApply?: UpdateApplyState } = {}
@@ -27,7 +30,8 @@ const appThatReports = () => {
   return { said, updater }
 }
 
-test("shows how far the app is with an update, and ignores an old report", async () => {
+test("shows how far the app is with an update, and goes on when that fails", async () => {
+  setForTest("BLOOD_SERVER_IS_BESIDE_APP", "1")
   const { services } = await makeServices("server-progress")
   const { said, updater } = appThatReports()
   const server = await startWithApp(services, undefined, { updater })
@@ -50,16 +54,25 @@ test("shows how far the app is with an update, and ignores an old report", async
     run: original,
     server: { accepted: true, targetVersion: "0.2.0", targetBuildNumber: 200 }
   })
-  const at = new Date(Date.now() + 1_000).toISOString()
+  const at = soon()
   for (const progress of [0.42, 0.75]) {
     said.lastApply = { state: "installing", message: "Downloading…", progress, at }
     await vi.waitFor(async () => expect(await shownProgress()).toEqual(said.lastApply), PATIENCE)
   }
 
+  expect((await jsonRequest(server, "/v1/restart/drain")).body).toMatchObject({ state: "idle" })
+
   said.lastApply = { state: "installing", message: "Downloading…", progress: 0.9, at: LONG_AGO }
   await vi.waitFor(
-    async () => expect((await shownProgress())?.message).toBe("Preparing the server update…"),
+    async () => expect(await shownProgress()).not.toHaveProperty("progress"),
     PATIENCE
   )
-  expect((await shownProgress())?.progress).toBeUndefined()
+
+  said.lastApply = { state: "failed", message: "There isn't enough room.", at: soon() }
+  await vi.waitFor(async () => expect(await shownProgress()).toEqual(said.lastApply), PATIENCE)
+  await vi.waitFor(
+    async () =>
+      expect((await jsonRequest(server, "/v1/updates/run")).body).toMatchObject({ state: "idle" }),
+    PATIENCE
+  )
 })

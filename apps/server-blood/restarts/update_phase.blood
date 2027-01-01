@@ -5,25 +5,41 @@ struct Queue { id: str, batch: Batch, pending: Vec<str>, scope: Scope, ending: E
 
 enum Run {
     Idle { since: str },
+    /// The new server is on its way, and the chats go on meanwhile.
+    Fetching { queue: Queue },
     Pausing { queue: Queue },
     Updating { queue: Queue, current: Option<str> },
     Finishing { batch: Batch, scope: Scope, ending: Ending },
     PausingForApp { batch: Batch },
-    PausingForServer { batch: Batch, channel: str, info: server.values.Value },
+    PausingForServer { batch: Batch, update: Update },
     Holding { batch: Batch },
-    Restarting { batch: Batch, channel: str, info: server.values.Value },
+    Restarting { batch: Batch, update: Update },
+    /// The app fetches the new version and pauses the chats itself.
+    WithApp { batch: Batch, update: Update },
     Continuing { batch: Batch },
 }
 
-enum Ending { Continue, HoldForApp, RestartServer { channel: str, info: server.values.Value } }
+enum Ending { Continue, HoldForApp, RestartServer { update: Update } }
+
+/// The server's own update, and how far it is.
+struct Update { channel: str, info: server.values.Value, next: Replacement }
+
+enum Replacement {
+    /// The app that brought this server replaces both.
+    ByApp,
+    Missing,
+    Fetched { release: server.updates.Release },
+    /// The agents are updated all the same.
+    NotFetched { reason: str },
+}
 
 fn Run.idle(now: str) -> Run { .Idle { since: now.clone() } }
 
 fn Run.batch(run: Run) -> Batch {
     match run {
         .Idle { since } => Batch { harnesses: [], started_at: since.clone() },
-        .Pausing { queue } | .Updating { queue, .. } => queue.batch.clone(),
-        .Finishing { batch, .. } | .PausingForApp { batch } | .PausingForServer { batch, .. } | .Holding { batch } | .Restarting { batch, .. } | .Continuing { batch } => batch.clone(),
+        .Fetching { queue } | .Pausing { queue } | .Updating { queue, .. } => queue.batch.clone(),
+        .Finishing { batch, .. } | .PausingForApp { batch } | .PausingForServer { batch, .. } | .Holding { batch } | .Restarting { batch, .. } | .WithApp { batch, .. } | .Continuing { batch } => batch.clone(),
     }
 }
 
@@ -31,7 +47,7 @@ fn Run.name(run: Run) -> str {
     match run {
         .Idle { .. } => "idle",
         .Pausing { .. } | .PausingForApp { .. } | .PausingForServer { .. } => "pausing",
-        .Updating { .. } | .Finishing { .. } => "updating",
+        .Fetching { .. } | .Updating { .. } | .Finishing { .. } | .WithApp { .. } => "updating",
         .Holding { .. } => "holding",
         .Restarting { .. } => "restarting",
         .Continuing { .. } => "continuing",
@@ -40,9 +56,9 @@ fn Run.name(run: Run) -> str {
 
 fn Run.scope(run: Run) -> Scope {
     match run {
-        .Pausing { queue } | .Updating { queue, .. } => queue.scope.clone(),
+        .Fetching { queue } | .Pausing { queue } | .Updating { queue, .. } => queue.scope.clone(),
         .Finishing { scope, .. } => scope.clone(),
-        .Idle { .. } | .PausingForApp { .. } | .PausingForServer { .. } | .Holding { .. } | .Restarting { .. } | .Continuing { .. } => all_chats(),
+        .Idle { .. } | .PausingForApp { .. } | .PausingForServer { .. } | .Holding { .. } | .Restarting { .. } | .WithApp { .. } | .Continuing { .. } => all_chats(),
     }
 }
 
@@ -53,10 +69,10 @@ fn Run.current(run: Run) -> Option<str> {
 fn Run.ending(run: Run) -> Ending {
     match run {
         .Idle { .. } | .Continuing { .. } => .Continue,
-        .Pausing { queue } | .Updating { queue, .. } => queue.ending.clone(),
+        .Fetching { queue } | .Pausing { queue } | .Updating { queue, .. } => queue.ending.clone(),
         .Finishing { ending, .. } => ending.clone(),
         .Holding { .. } | .PausingForApp { .. } => .HoldForApp,
-        .Restarting { channel, info, .. } | .PausingForServer { channel, info, .. } => .RestartServer { channel: channel.clone(), info: info.clone() },
+        .PausingForServer { update, .. } | .Restarting { update, .. } | .WithApp { update, .. } => .RestartServer { update: update.clone() },
     }
 }
 
@@ -64,31 +80,72 @@ fn Run.is_busy(run: Run) -> bool { !(run is .Idle { .. } | .Continuing { .. }) }
 fn Run.is_pausing(run: Run) -> bool { run is .Pausing { .. } | .PausingForApp { .. } | .PausingForServer { .. } }
 fn Run.awaits_restart(run: Run) -> bool { run is .Holding { .. } | .Restarting { .. } }
 fn Run.restarts_server(run: Run) -> bool { run.ending() is .RestartServer { .. } }
+fn Run.is_fetching(run: Run) -> bool { run is .Fetching { .. } }
+fn Run.is_with_app(run: Run) -> bool { run is .WithApp { .. } }
+
+fn Run.fetched_release(run: Run) -> Option<server.updates.Release> { if run.ending() is .RestartServer { update } && update.next is .Fetched { release } { .Some(release.clone()) } else { .None } }
+
+/// Where a run begins, and where it goes on once its server was fetched.
+fn Run.of(queue: Queue) -> Run {
+    if queue.ending.is_missing() { return .Fetching { queue: queue.clone() } }
+    if queue.pending.len() == 0 { return queue.finished() }
+    .Pausing { queue: queue.clone() }
+}
+
+priv fn Queue.finished(queue: Queue) -> Run { .Finishing { batch: queue.batch.clone(), scope: queue.scope.clone(), ending: queue.ending.clone() } }
+
+fn Ending.is_missing(ending: Ending) -> bool { ending is .RestartServer { update } && update.next is .Missing }
 
 fn Run.accepting(run: Run) -> Option<str> {
     match run {
-        .Pausing { queue } | .Updating { queue, .. } => .Some(queue.id.clone()),
-        .Idle { .. } | .Finishing { .. } | .PausingForApp { .. } | .PausingForServer { .. } | .Holding { .. } | .Restarting { .. } | .Continuing { .. } => .None,
+        .Fetching { queue } | .Pausing { queue } | .Updating { queue, .. } => .Some(queue.id.clone()),
+        .Idle { .. } | .Finishing { .. } | .PausingForApp { .. } | .PausingForServer { .. } | .Holding { .. } | .Restarting { .. } | .WithApp { .. } | .Continuing { .. } => .None,
     }
 }
 
 fn Run.join(mut run: Run, id: str, harnesses: Vec<str>, ending: Ending) -> bool {
     if run.accepting() != .Some(id.clone()) { return false }
     match run {
+        .Fetching { queue } => run = .Fetching { queue: queue.adding(harnesses, ending) },
         .Pausing { queue } => run = .Pausing { queue: queue.adding(harnesses, ending) },
         .Updating { queue, current } => run = .Updating { queue: queue.adding(harnesses, ending), current: current.clone() },
-        .Idle { .. } | .Finishing { .. } | .PausingForApp { .. } | .PausingForServer { .. } | .Holding { .. } | .Restarting { .. } | .Continuing { .. } => return false,
+        .Idle { .. } | .Finishing { .. } | .PausingForApp { .. } | .PausingForServer { .. } | .Holding { .. } | .Restarting { .. } | .WithApp { .. } | .Continuing { .. } => return false,
     }
     true
 }
 
 priv fn Queue.adding(queue: Queue, harnesses: Vec<str>, ending: Ending) -> Queue {
     let next = queue.clone()
-    if ending is .RestartServer { .. } || next.ending is .Continue { next.ending = ending.clone() }
+    next.ending = queue.ending.joined_by(ending)
     next.pending.append_cloned(harnesses)
     next.batch.harnesses.append_cloned(harnesses)
     next.scope = next.scope.widened(harness_chats(harnesses))
     next
+}
+
+/// What was fetched stays, unless something else is wanted now.
+priv fn Ending.joined_by(ending: Ending, other: Ending) -> Ending {
+    let .RestartServer { update: wanted } = other else { return if ending is .Continue { other.clone() } else { ending.clone() } }
+    if ending is .RestartServer { update } && update.next is .Fetched { release } && update.channel == wanted.channel && wanted.info.number_of("latestBuildNumber") == .Some(release.build.to_f64()) { return ending.clone() }
+    other.clone()
+}
+
+/// How the download for this channel ended. Somebody can have asked for another channel since it began.
+fn Run.fetched(mut run: Run, channel: str, next: Replacement) {
+    let .Fetching { queue } = run else { return }
+    let .RestartServer { update } = queue.ending else { return }
+    if update.channel != channel { return }
+    let coming = queue.clone()
+    coming.ending = .RestartServer { update: Update { next: next.clone(), ..update.clone() } }
+    run = Run.of(coming)
+}
+
+/// Whether the server still has to be fetched, because it was asked for while the agents were updated.
+fn Run.reopen(mut run: Run, id: str) -> bool {
+    let .Finishing { batch, ending, .. } = run else { return false }
+    if !ending.is_missing() { return false }
+    run = .Fetching { queue: Queue { id: id.clone(), batch: batch.clone(), pending: [], scope: harness_chats([]), ending: ending.clone() } }
+    true
 }
 
 fn Run.start(mut run: Run) {
@@ -98,7 +155,7 @@ fn Run.start(mut run: Run) {
 fn Run.next(mut run: Run) -> Option<str> {
     let .Updating { queue, current } = run else { return .None }
     if queue.pending.len() == 0 {
-        run = .Finishing { batch: queue.batch.clone(), scope: queue.scope.clone(), ending: queue.ending.clone() }
+        run = queue.finished()
         return .None
     }
     let next = queue.pending[0].clone()
@@ -113,29 +170,27 @@ fn Run.select(mut run: Run, harness: str) {
 }
 
 fn Run.close_queue(mut run: Run) {
-    if run is .Updating { queue, .. } {
-        run = .Finishing { batch: queue.batch.clone(), scope: queue.scope.clone(), ending: queue.ending.clone() }
-    }
+    if run is .Updating { queue, .. } { run = queue.finished() }
 }
 
 fn Run.remaining(run: Run) -> Vec<str> {
     match run {
-        .Pausing { queue } | .Updating { queue, .. } => queue.pending.clone(),
-        .Idle { .. } | .Finishing { .. } | .PausingForApp { .. } | .PausingForServer { .. } | .Holding { .. } | .Restarting { .. } | .Continuing { .. } => [],
+        .Fetching { queue } | .Pausing { queue } | .Updating { queue, .. } => queue.pending.clone(),
+        .Idle { .. } | .Finishing { .. } | .PausingForApp { .. } | .PausingForServer { .. } | .Holding { .. } | .Restarting { .. } | .WithApp { .. } | .Continuing { .. } => [],
     }
 }
 
 fn Run.pause_all(mut run: Run) {
     match run.ending() {
         .HoldForApp => run = .PausingForApp { batch: run.batch() },
-        .RestartServer { channel, info } => run = .PausingForServer { batch: run.batch(), channel: channel.clone(), info: info.clone() },
+        .RestartServer { update } => run = .PausingForServer { batch: run.batch(), update: update.clone() },
         .Continue => {},
     }
 }
 
-fn Run.restart(mut run: Run, channel: str, info: server.values.Value) {
-    run = .Restarting { batch: run.batch(), channel: channel.clone(), info: info.clone() }
-}
+fn Run.restart(mut run: Run, update: Update) { run = .Restarting { batch: run.batch(), update: update.clone() } }
+
+fn Run.leave_to_app(mut run: Run, update: Update) { run = .WithApp { batch: run.batch(), update: update.clone() } }
 
 fn Run.hold(mut run: Run) { run = .Holding { batch: run.batch() } }
 

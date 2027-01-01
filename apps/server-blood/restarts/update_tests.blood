@@ -19,7 +19,7 @@ test "a join cannot append work after closure or into another update" {
 
 test "a join during an update widens the queue and keeps server restart priority" {
     let run = example_run("first")
-    assert run.join("first", [], .RestartServer { channel: "stable", info: server.values.object() })
+    assert run.join("first", [], server_ending("stable", .Missing))
     run.start()
     assert run.next() == .Some("one")
     run.select("one")
@@ -30,4 +30,77 @@ test "a join during an update widens the queue and keeps server restart priority
     assert run.next() is .None
     assert run.restarts_server()
     assert run.accepting() is .None
+}
+
+priv fn server_ending(channel: str, next: Replacement) -> Ending {
+    .RestartServer { update: Update { channel: channel.clone(), info: server.values.object().with_number("latestBuildNumber", 7), next: next.clone() } }
+}
+
+priv fn server_run(pending: Vec<str>, next: Replacement) -> Run {
+    let batch = Batch { harnesses: pending.clone(), started_at: "now" }
+    Run.of(Queue { id: "first", batch, pending: pending.clone(), scope: harness_chats(pending), ending: server_ending("stable", next) })
+}
+
+priv fn seventh() -> Replacement { .Fetched { release: server.updates.Release { version: "1.7", build: 7, folder: "/new" } } }
+
+test "a server is fetched before a chat pauses" {
+    let run = server_run([], .Missing)
+    assert run.is_fetching()
+    assert run.name() == "updating"
+    run.fetched("stable", seventh())
+    assert run is .Finishing { .. }
+    assert run.fetched_release() is .Some(release) && release.build == 7
+    run.pause_all()
+    assert run.name() == "pausing"
+}
+
+test "agents are updated although their server could not be fetched" {
+    let run = server_run(["one"], .Missing)
+    run.fetched("stable", .NotFetched { reason: "no room" })
+    assert run is .Pausing { .. }
+    assert run.remaining() == ["one"]
+    run.start()
+    assert run.next() == .Some("one")
+    assert run.next() is .None
+    assert !run.reopen("second")
+    assert run.ending() is .RestartServer { update } && update.next is .NotFetched { .. }
+}
+
+test "a server that is asked for while agents update is fetched after them" {
+    let run = example_run("first")
+    run.start()
+    assert run.join("first", [], server_ending("stable", .Missing))
+    assert run.next() == .Some("one")
+    assert run.next() is .None
+    assert run.reopen("second")
+    assert run.is_fetching()
+    assert run.accepting() == .Some("second")
+    assert !run.scope().covers(.Some("one"))
+    run.fetched("stable", seventh())
+    assert !run.reopen("third")
+}
+
+test "a download for another channel than the wanted one doesn't count" {
+    let run = server_run([], .Missing)
+    assert run.join("first", [], server_ending("alpha", .Missing))
+    run.fetched("stable", seventh())
+    assert run.is_fetching()
+    run.fetched("alpha", seventh())
+    assert !run.is_fetching()
+}
+
+test "what was fetched stays when the same is asked for again" {
+    let run = server_run(["one"], .Missing)
+    run.fetched("stable", seventh())
+    assert run.join("first", ["two"], server_ending("stable", .Missing))
+    assert run.fetched_release() is .Some(_)
+    assert run.join("first", [], server_ending("alpha", .Missing))
+    assert run.fetched_release() is .None
+}
+
+test "an app that replaces its server is asked at once" {
+    let run = server_run([], .ByApp)
+    assert run is .Finishing { .. }
+    assert !run.reopen("second")
+    assert server_run(["one"], .ByApp) is .Pausing { .. }
 }

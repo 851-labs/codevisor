@@ -13,9 +13,12 @@ priv const LONGEST_KEEPING_NS: u64 = 15 * 60 * SECOND_NS
 priv const SOURCE: str = "server-source.json"
 priv const PLAN: str = "server-plan.json"
 const RECORD: str = "update.json"
+/// What the updater says while it fetches, and what has arrived so far.
+priv const FETCHING: str = "fetch.json"
+priv const ARCHIVE: str = "archive.part"
 
 /// A newer version. Once it was fetched, it waits in `folder`.
-struct Release { version: str, build: u64, folder: str = "" }
+pub struct Release { version: str, build: u64, folder: str = "" }
 
 /// The updater, and what it has to know about this installation.
 struct Updater {
@@ -58,6 +61,16 @@ fn Updater.fetch(updater: Updater, channel: str) -> Release needs { server.app.A
     let fetching = server.values.parse_json_text(output.stderr) ?? server.values.object()
     if fetching.is_text("state", "ready") && offered(fetching) is .Some(release) { return release.clone() }
     fail server.thrown.Thrown.plain(reason_of(fetching, updater.fetched) ?? server.processes.Launch { program: updater.program.clone(), args: ["fetch"] }.complaint(output))
+}
+
+/// How much of the newer version has arrived, while it downloads.
+pub fn share_fetched(app: server.app.App) -> Option<f64> needs { std.sys.Fs } {
+    let updater = updater_of(app)?
+    let fetching = server.boot.read_state(server.files.join(updater.fetched, FETCHING))?
+    if !fetching.is_text("state", "downloading") { return .None }
+    let bytes = fetching.record("offer").record("package").number_of("bytes")?
+    let arrived = (try std.sys.Fs.stat(server.files.join(updater.fetched, ARCHIVE))).ok()?.len
+    if bytes > 0.0 { .Some(std.num.min(arrived.to_f64() / bytes, 1.0)) } else { .None }
 }
 
 /// Keeps what is needed to go back and leaves a guard behind, which waits for this server to end. When it fails, nothing
