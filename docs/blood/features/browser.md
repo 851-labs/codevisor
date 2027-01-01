@@ -72,6 +72,20 @@ One arm64 run with Chromium 152.0.7977.54 on a static 960 × 600 local page gave
 
 The embedded Frameworks directory added 320.2 MiB and Resources added 18.9 MiB by apparent size. The probe executable including the test harness measured 1.1 MiB. The whole probe zipped to 138.2 MiB. Measure the signed release delta again when packaging the client. These readings exclude the Blood window, separate GPU accounting and real site workloads. A hidden tab retains its renderer. Avoid preloading tabs.
 
+### Covering the native page
+
+Use `kit.web.surface` for a page in a pane. Keep a snapshot underneath it before an overlay appears. The Mac host places or hides the native child in the same transaction as the covering frame. Leave half a point for the pane dividers. Otherwise the inspector's line covers the page even at rest.
+
+A snapshot has the size in points that the page had when captured and the page background. Keep that size while dragging. Clip what no longer fits and fill new space with the background until the resized page paints. This keeps text stationary. The first capture should be ready before revealing the child to avoid Chromium's white startup frame.
+
+In an instrumented Blood sample window on macOS 26.6.2, the native host loaded a local static page and passed a PNG snapshot to a Metal texture through a pixel buffer. ScreenCaptureKit recorded the window while the palette and Add Project sheet opened and closed, and during a split and divider drag. In each of the light and dark recordings, a fixed patch of the page remained visible in every captured frame after the first paint. The recording was variable rate. This does not establish 120 Hz behavior or freshness on scrolling pages, video or animations.
+
+| Light                                                                              | Dark                                                                             |
+| ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| ![Light page and overlays](../../../packages/blood/scripts/browser/light-page.png) | ![Dark page and overlays](../../../packages/blood/scripts/browser/dark-page.png) |
+
+The same ad hoc signed Blood test executable in a minimal bundle measured 13.5 MiB alone and 353.8 MiB with Chromium, its helpers, resources and the test bridge. The added apparent size was 340.3 MiB, or 138.0 MiB after zipping both bundles with the same settings. The recording adapter was only in the disposable test app. The normal client still needs the shared service and packaging.
+
 ### Shared page contract
 
 The window owns `client.web.Pages`. Open a browser profile or a plugin instance with a server-issued grant. Return a stable page ID immediately. Place that ID as hidden or visible with window, rectangle and scale. Focus, navigate and close by ID. Route events once per window turn by ID and navigation generation. Closing is terminal. A late callback cannot target another pane. Keep proxy sessions, downloads and profile grants in services. A plugin cannot choose the browser profile.
