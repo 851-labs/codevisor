@@ -1,0 +1,151 @@
+/// The threads of a viewer. One waits for the network, one asks the server, and each strip of the picture has one that
+/// decodes it. What they have goes to `arrivals`, where the worker waits for it together with what the person does.
+namespace client.mac_viewer.live
+
+/// As many as a Mac cuts a large picture into. A stream always has the same one, because each picture of it builds on
+/// the one before.
+priv const DECODERS: u64 = 4
+
+enum Arrival { Packet(Vec<u8>), Strip(Strip), Beat(Option<Host>) }
+/// `image` is 0 when it could not be decoded.
+struct Strip { frame: screen_media.Frame, stream: u8, image: u64, token: Option<u64>, decode_us: u64 }
+enum Work {
+    Decode { frame: screen_media.Frame, stream: u8, is_key: bool, token: Option<u64>, data: Vec<u8> }
+    /// The stream begins again with a whole picture.
+    Restart(u8)
+}
+enum Wanted<Job: std.Storable> { Arrived(Arrival), Asked(Job), Timer, Closed }
+
+struct Threads {
+    arrivals: view std.sync.Channel<Arrival>
+    work: view Vec<std.sync.Channel<Work>>
+    beats: view std.sync.Channel<Option<str>>
+}
+
+/// False when that thread has more to do than it can keep.
+fn Threads.decode(t: Threads, stream: u8, move work: Work) -> bool {
+    t.work[stream.to_u64() % DECODERS].try_send(move work) is .Ok(_)
+}
+fn Threads.beat(t: Threads, wanted: Option<str>) { let _ = t.beats.try_send(wanted.clone()) }
+
+/// What the person does comes first. Without either it returns at `due_ms`.
+fn Threads.wait<Job: std.Storable + std.Portable>(t: Threads, jobs: std.sync.Receiver<Job>, due_ms: u64)
+    -> Wanted<Job> needs { std.sys.Poll, std.sys.Clock } {
+    if move jobs.try_recv() is .Ok(job) { return .Asked(move job) }
+    if move t.arrivals.try_recv() is .Ok(item) { return .Arrived(move item) }
+    let now = worker.now_ms()
+    if due_ms <= now { return .Timer }
+    let slot = std.sync.IoSlot.new()
+    // Both watches are gone before it closes.
+    defer { let _ = try std.sync.IoSlot.close(move slot) }
+    let arrivals = t.arrivals.with_receiver { r => r.share() }
+    defer std.sync.Receiver.release(move arrivals)
+    let a = slot.chan(jobs)
+    let b = slot.chan(arrivals)
+    let until = std.sync.wait_clock_ns() + (due_ms - now) * 1000000
+    let chosen: Option<Option<u32>> = try std.sync.wait_any(mut slot, [a.source(), b.source()], .Some(until))
+    let job = slot.remove_chan(move a)
+    let item = slot.remove_chan(move b)
+    if move item is .Some(late) { let _ = t.arrivals.try_send(move late) }
+    if move job is .Some(asked) { return .Asked(move asked) }
+    if chosen is .None | .Some(.Some(0)) {
+        if move jobs.try_recv() is .Ok(asked) { return .Asked(move asked) }
+        return .Closed
+    }
+    if move t.arrivals.try_recv() is .Ok(next) { return .Arrived(move next) }
+    .Timer
+}
+
+/// Starts the threads of a stream, and ends them after `body`.
+fn Stream.attend<Out: std.Storable>(mut s: Stream, body: (mut Stream, Threads) -> Out) -> Out needs {
+    std.tasks.Tasks, std.sys.Clock, api.Transport, screen_media.channel.Native, screen_media.decode.Native
+} {
+    let arrivals = std.sync.Channel.new<Arrival>(64)
+    let beats = std.sync.Channel.new<Option<str>>(1)
+    let work = [std.sync.Channel.new<Work>(32) for _ in 0..DECODERS]
+    let (feed, codec, owner) = s.sources()
+    let out = scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        tasks.push(fork { receive(feed, arrivals) })
+        tasks.push(fork { ask_server(owner, beats, arrivals) })
+        for i in 0..DECODERS { tasks.push(fork { decode(codec, work[i], arrivals) }) }
+        let out = body(mut s, Threads { arrivals, work, beats })
+        // The feed ends with its connection, and the others when nothing more can come.
+        s.disconnect()
+        std.sync.Channel.close(beats)
+        for queue in work { std.sync.Channel.close(queue) }
+        std.sync.Channel.close(arrivals)
+        for task in move tasks { std.tasks.Task.join_ok(move task) }
+        move out
+    }
+    std.sync.Channel.close_drain(move arrivals) { move item =>
+        if item is .Strip(strip) && strip.image != 0 { screen_media.decode.Native.release(strip.image) }
+    }
+    std.sync.Channel.release(move beats)
+    for queue in move work { std.sync.Channel.release(move queue) }
+    move out
+}
+
+priv fn receive(feed: u64, arrivals: std.sync.Channel<Arrival>) needs { screen_media.channel.Native } {
+    if feed == 0 { return }
+    defer screen_media.channel.close(feed)
+    loop {
+        let packet = move (screen_media.channel.call(feed, 4, []) ?? return)
+        let ends = packet.is_empty() || packet[0] == 0
+        if (arrivals.send(.Packet(move packet))) is .Err(_) || ends { return }
+    }
+}
+
+priv fn ask_server(owner: Option<Owner>, beats: std.sync.Channel<Option<str>>, arrivals: std.sync.Channel<Arrival>)
+    needs { api.Transport } {
+    let .Some(o) = owner else { return }
+    while move (try beats.recv()) is .Ok(display) {
+        if (arrivals.send(.Beat(o.beat(display)))) is .Err(_) { return }
+    }
+}
+
+priv enum Decoder { AwaitingKeyframe, Running(u64) }
+
+priv fn decode(codec: screen_media.Codec, work: std.sync.Channel<Work>, arrivals: std.sync.Channel<Arrival>)
+    needs { screen_media.decode.Native, std.sys.Clock } {
+    let decoders = [Decoder.AwaitingKeyframe for _ in 0..8]
+    while move (try work.recv()) is .Ok(next) {
+        match move next {
+            .Restart(stream) => decoders[stream.to_u64() % 8].stop()
+            .Decode { frame, stream, is_key, token, data } => {
+                let start = std.sys.Clock.now()
+                let image = decoders[stream.to_u64() % 8].image(codec, frame, stream, is_key, move data)
+                let decode_us = (std.sys.Clock.now() - start) / 1000
+                let strip = Strip { frame, stream, image, token, decode_us }
+                if (arrivals.send(.Strip(move strip))) is .Err(_) && image != 0 {
+                    screen_media.decode.Native.release(image)
+                }
+            }
+        }
+    }
+    for decoder in mut decoders { decoder.stop() }
+}
+
+priv fn Decoder.stop(mut d: Decoder) needs { screen_media.decode.Native } {
+    if d is .Running(handle) { screen_media.decode.Native.close(handle) }
+    d = .AwaitingKeyframe
+}
+
+priv fn Decoder.image(
+    mut d: Decoder, codec: screen_media.Codec, f: screen_media.Frame, stream: u8, is_key: bool, move data: Vec<u8>
+) -> u64 needs { screen_media.decode.Native } {
+    let layout = f.layout() ?? return 0
+    if d is .AwaitingKeyframe {
+        if !is_key { return 0 }
+        let opened = screen_media.decode.Native.open(codec is .H264)
+        if opened == 0 { return 0 }
+        d = .Running(opened)
+    }
+    let .Running(handle) = d else { return 0 }
+    let format: screen_media.Format = if screen_media.decode.Native.byte_stream() { .AnnexB } else { .LengthPrefixed }
+    let _ = screen_media.prepare_video(mut data, format, codec) ?? return 0
+    let image = screen_media.decode.Native.decode(handle, data, layout.width, layout.rows(stream))
+    // What follows builds on this one. Only a whole picture helps now.
+    if image == 0 { d.stop() }
+    image
+}

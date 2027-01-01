@@ -96,7 +96,7 @@ priv fn respond(mut q: Vec<client.desktops.Event>, request: client.desktops.Requ
     match request {
         .Open(_) => {
             q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
-            q.push(.Picture { frame: test_card(), number: 1 })
+            q.push(.Picture { frame: .Pixels(test_card()), number: 1 })
         }
         .Close => q.push(.Connection(.Off))
         .Control => q.push(.Connection(.Live { control: .Granted, tries: 0, since_ms: 0 }))
@@ -154,7 +154,7 @@ pub layer MacViewer: client.mac_viewer.MacViewer {
         }
         events.with { mut q =>
             q.push(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 }))
-            q.push(.Picture { frame: test_card(), number: 1 })
+            q.push(.Picture { frame: .Pixels(test_card()), number: 1 })
         }
     }
     fn choose(display: str) {
@@ -220,7 +220,7 @@ pub layer Preview: client.computer.Preview {
                 && target.chat.text == "check-the-palette-chat" {
                 queue.push(client.computer.Event { generation, update: .Starting("Color Meter") })
                 let frame = test_card()
-                let update = client.computer.Update.Desktop(.Picture { frame: move frame, number: 1 })
+                let update = client.computer.Update.Desktop(.Picture { frame: .Pixels(move frame), number: 1 })
                 queue.push(client.computer.Event { generation, update: move update })
                 let pixels: Vec<u8> = []
                 for y in 0..10 {

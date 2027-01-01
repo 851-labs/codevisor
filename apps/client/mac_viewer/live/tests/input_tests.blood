@@ -2,7 +2,7 @@ namespace client.mac_viewer.live
 
 test "Only the matching grant enables input and a stale revocation cannot end it" {
     let m = Media {
-        handle: 0, heartbeat: 8000, first_frame: 0
+        handle: 0, heart: .Resting(8000), answered: 0, first_frame: 0
         connection: .Live { since_ms: 0, control: .ViewOnly, tries: 0 }
     }
     m.control(.Requesting { id: "ab", until: 3000 }, 0)
@@ -31,7 +31,7 @@ test "The shared pane's button bits, shortcuts and Unicode map to Swift input ev
 
 test "A grant at the deadline cannot revive an expired request" {
     let m = Media {
-        handle: 0, heartbeat: 8000, first_frame: 0
+        handle: 0, heart: .Resting(8000), answered: 0, first_frame: 0
         connection: .Live { since_ms: 0, control: .ViewOnly, tries: 0 }
     }
     m.control(.Requesting { id: "ab", until: 3000 }, 0)

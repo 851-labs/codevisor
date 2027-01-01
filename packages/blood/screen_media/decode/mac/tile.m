@@ -1,5 +1,7 @@
 #import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
 #import <VideoToolbox/VideoToolbox.h>
+#include "../mailbox.h"
 
 typedef struct {
     bool avc;
@@ -66,7 +68,11 @@ static bool configure(Tile *t, const uint8_t **bytes, size_t *length) {
         return true;
     }
     reset(t);
-    NSDictionary *attrs = @{(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)};
+    NSDictionary *attrs = @{
+        (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+        (__bridge NSString *)kCVPixelBufferMetalCompatibilityKey: @YES,
+        (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{},
+    };
     t->format = format;
     if (VTDecompressionSessionCreate(NULL, format, NULL, (__bridge CFDictionaryRef)attrs, NULL, &t->session)) {
         reset(t);
@@ -76,43 +82,134 @@ static bool configure(Tile *t, const uint8_t **bytes, size_t *length) {
     return true;
 }
 
-static bool copy_pixels(CVPixelBufferRef image, uint64_t w, uint64_t h, uint8_t *out) {
-    if (!image || CVPixelBufferGetWidth(image) != w || CVPixelBufferGetHeight(image) != h ||
-        CVPixelBufferGetPixelFormatType(image) != kCVPixelFormatType_32BGRA ||
-        CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly)) return false;
-    const uint8_t *base = CVPixelBufferGetBaseAddress(image);
-    size_t stride = CVPixelBufferGetBytesPerRow(image);
-    for (size_t y = 0; y < h; ++y) {
+uint64_t cv_tile_decode(uint64_t handle, const uint8_t *bytes, uint64_t n, uint64_t w, uint64_t h) {
+    @autoreleasepool {
+        Tile *t = (Tile *)(uintptr_t)handle;
+        size_t size = n;
+        if (!t || !w || !h || w > 16384 || h > 16384 || !configure(t, &bytes, &size) || !size) return 0;
+        CMBlockBufferRef block = NULL;
+        CMSampleBufferRef sample = NULL;
+        if (CMBlockBufferCreateWithMemoryBlock(NULL, NULL, size, NULL, NULL, 0, size, 0, &block)) return 0;
+        OSStatus status = CMBlockBufferReplaceDataBytes(bytes, block, 0, size);
+        if (!status) status = CMSampleBufferCreateReady(NULL, block, t->format, 1, 0, NULL, 1, &size, &sample);
+        CFRelease(block);
+        if (status) return 0;
+        __block CVPixelBufferRef picture = NULL;
+        // The output handler runs before this returns, because no flag asks for anything else.
+        status = VTDecompressionSessionDecodeFrameWithOutputHandler(t->session, sample, 0, NULL,
+            ^(OSStatus result, VTDecodeInfoFlags flags, CVImageBufferRef image, CMTime pts, CMTime duration) {
+                if (!result && image && !picture && CVPixelBufferGetWidth(image) == w &&
+                    CVPixelBufferGetHeight(image) == h) picture = CVPixelBufferRetain(image);
+            });
+        CFRelease(sample);
+        if (status && picture) { CVPixelBufferRelease(picture); picture = NULL; }
+        return (uintptr_t)picture;
+    }
+}
+
+// An image is a CVPixelBuffer in BGRA over an IOSurface, so that the window draws it without a copy.
+
+void cv_image_release(uint64_t image) { CVPixelBufferRelease((CVPixelBufferRef)(uintptr_t)image); }
+
+uint64_t cv_image_size(uint64_t image) {
+    CVPixelBufferRef b = (CVPixelBufferRef)(uintptr_t)image;
+    return b ? (uint64_t)CVPixelBufferGetWidth(b) << 32 | CVPixelBufferGetHeight(b) : 0;
+}
+
+bool cv_image_pixels(uint64_t image, uint8_t *out, uint64_t length) {
+    CVPixelBufferRef b = (CVPixelBufferRef)(uintptr_t)image;
+    if (!b || CVPixelBufferLockBaseAddress(b, kCVPixelBufferLock_ReadOnly)) return false;
+    size_t w = CVPixelBufferGetWidth(b), h = CVPixelBufferGetHeight(b), stride = CVPixelBufferGetBytesPerRow(b);
+    const uint8_t *base = CVPixelBufferGetBaseAddress(b);
+    bool fits = length == w * h * 4;
+    for (size_t y = 0; fits && y < h; ++y) {
         const uint8_t *in = base + y * stride;
         for (size_t x = 0; x < w; ++x, in += 4, out += 4) {
             out[0] = in[2]; out[1] = in[1]; out[2] = in[0]; out[3] = 255;
         }
     }
-    CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
-    return true;
+    CVPixelBufferUnlockBaseAddress(b, kCVPixelBufferLock_ReadOnly);
+    return fits;
 }
 
-bool cv_tile_decode(uint64_t handle, const uint8_t *bytes, uint64_t n, uint64_t w, uint64_t h,
-                    uint8_t *out, uint64_t length) {
+// What joins strips. All viewers share the queue. Each size has a pool, and only the last one is kept.
+typedef struct {
+    size_t width, height;
+    CVPixelBufferPoolRef pool;
+} Pool;
+
+static id<MTLCommandQueue> queue(void) {
+    static id<MTLCommandQueue> shared;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ shared = [MTLCreateSystemDefaultDevice() newCommandQueue]; });
+    return shared;
+}
+
+static CVPixelBufferRef blank(size_t w, size_t h) {
+    static Pool last;
+    static NSObject *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSObject new]; });
+    @synchronized(lock) {
+        if (last.width != w || last.height != h) {
+            CVPixelBufferPoolRelease(last.pool);
+            last = (Pool){w, h, NULL};
+            NSDictionary *attrs = @{
+                (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+                (__bridge NSString *)kCVPixelBufferWidthKey: @(w), (__bridge NSString *)kCVPixelBufferHeightKey: @(h),
+                (__bridge NSString *)kCVPixelBufferMetalCompatibilityKey: @YES,
+                (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{},
+            };
+            CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &last.pool);
+        }
+        CVPixelBufferRef out = NULL;
+        if (last.pool) CVPixelBufferPoolCreatePixelBuffer(NULL, last.pool, &out);
+        return out;
+    }
+}
+
+static id<MTLTexture> texture(CVPixelBufferRef b, MTLTextureUsage usage) {
+    IOSurfaceRef surface = CVPixelBufferGetIOSurface(b);
+    if (!surface || !queue()) return nil;
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+        width:CVPixelBufferGetWidth(b) height:CVPixelBufferGetHeight(b) mipmapped:NO];
+    d.usage = usage;
+    return [queue().device newTextureWithDescriptor:d iosurface:surface plane:0];
+}
+
+// One below the other. The strips stay with the caller. A single one is the picture already.
+uint64_t cv_image_join(const uint64_t *strips, uint64_t count) {
     @autoreleasepool {
-        Tile *t = (Tile *)(uintptr_t)handle;
-        size_t size = n;
-        if (!t || !w || !h || w > 16384 || h > 16384 || length != w * h * 4 ||
-            !configure(t, &bytes, &size) || !size) return false;
-        CMBlockBufferRef block = NULL;
-        CMSampleBufferRef sample = NULL;
-        if (CMBlockBufferCreateWithMemoryBlock(NULL, NULL, size, NULL, NULL, 0, size, 0, &block)) return false;
-        OSStatus status = CMBlockBufferReplaceDataBytes(bytes, block, 0, size);
-        if (!status) status = CMSampleBufferCreateReady(NULL, block, t->format, 1, 0, NULL, 1, &size, &sample);
-        CFRelease(block);
-        if (status) return false;
-        __block bool copied = false;
-        // Synchronous mode keeps the output buffer borrowed only during this call.
-        status = VTDecompressionSessionDecodeFrameWithOutputHandler(t->session, sample, 0, NULL,
-            ^(OSStatus result, VTDecodeInfoFlags flags, CVImageBufferRef image, CMTime pts, CMTime duration) {
-                if (!result) copied = copy_pixels(image, w, h, out);
-            });
-        CFRelease(sample);
-        return !status && copied;
+        size_t width = 0, height = 0;
+        for (uint64_t n = 0; n < count; ++n) {
+            CVPixelBufferRef b = (CVPixelBufferRef)(uintptr_t)strips[n];
+            if (!b || (width && CVPixelBufferGetWidth(b) != width)) return 0;
+            width = CVPixelBufferGetWidth(b);
+            height += CVPixelBufferGetHeight(b);
+        }
+        if (!count) return 0;
+        if (count == 1) return (uintptr_t)CVPixelBufferRetain((CVPixelBufferRef)(uintptr_t)strips[0]);
+        CVPixelBufferRef whole = blank(width, height);
+        if (!whole) return 0;
+        id<MTLTexture> to = texture(whole, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget);
+        id<MTLCommandBuffer> work = [queue() commandBuffer];
+        id<MTLBlitCommandEncoder> blit = [work blitCommandEncoder];
+        bool ok = to && blit;
+        size_t y = 0;
+        for (uint64_t n = 0; n < count; ++n) {
+            id<MTLTexture> from = texture((CVPixelBufferRef)(uintptr_t)strips[n], MTLTextureUsageShaderRead);
+            ok = ok && from;
+            if (ok) [blit copyFromTexture:from sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                sourceSize:MTLSizeMake(from.width, from.height, 1) toTexture:to destinationSlice:0 destinationLevel:0
+                destinationOrigin:MTLOriginMake(0, y, 0)];
+            y += from.height;
+        }
+        [blit endEncoding];
+        [work commit];
+        // The window reads the surface from a queue of its own, which doesn't wait for this one.
+        [work waitUntilCompleted];
+        if (ok && work.status == MTLCommandBufferStatusCompleted) return (uintptr_t)whole;
+        CVPixelBufferRelease(whole);
+        return 0;
     }
 }

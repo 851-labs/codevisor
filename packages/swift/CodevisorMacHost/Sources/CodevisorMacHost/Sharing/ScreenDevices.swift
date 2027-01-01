@@ -15,6 +15,7 @@ final class ScreenDevices {
     let display: ServerScreenSharingDisplay
     let viewer: ServerScreenSharingApp
     let codec: String
+    let chroma: String?
   }
 
   func receive(_ op: UInt64, _ ticket: UInt64, _ data: Data) {

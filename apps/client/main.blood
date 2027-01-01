@@ -272,7 +272,7 @@ priv fn App.run_turn(
     mut a: App, id: window.WindowId, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
 ) -> (bool, u64)
     needs {
-        playback.Native, control.native.Native, ui.MacUnsafeHost, ui.MacPanelHost
+        playback.Native, control.native.Native, screen_media.decode.Native, ui.MacUnsafeHost, ui.MacPanelHost
         mac_viewer.MacViewer
         errors.Reports, errors.live.Native, window.News, notifications.Desktop
         webview.Pages, web.Routes, ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket

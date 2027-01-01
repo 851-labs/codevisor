@@ -13,9 +13,15 @@ pub enum Request {
     System(SystemKey)
     Pointer(u8, u16, u16), Key(u32, bool), Clipboard(str), Resize(u16, u16)
 }
+/// Where the pixels of a picture are.
+pub enum Frame {
+    Pixels(rfb.Bitmap)
+    /// With the decoder, which keeps the newest one of this viewer for the window.
+    Shared { viewer: u64, width: u64, height: u64 }
+}
 pub enum Event {
     Connection(Connection)
-    Picture { frame: rfb.Bitmap, number: u64 }
+    Picture { frame: Frame, number: u64 }
     Cursor { shape: rfb.Bitmap, x: u16, y: u16 }
     Clipboard(str), SharedCopy(str), CopiesUnavailable
     Notice(str)

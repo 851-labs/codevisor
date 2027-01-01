@@ -1,27 +1,48 @@
 namespace client.mac_viewer.live
 
-/// The preview can only read. In particular there is no transition to desktop control.
-pub struct Preview { priv stream: Stream }
+pub enum PreviewTurn {
+    /// The name of what it shows, once at the start.
+    Titled(str)
+    Event(client.desktops.Event)
+    /// `step_ms` went by.
+    Tick
+}
 
-pub fn Preview.open(machine: client.workspaces.MachineId, chat: str) -> Preview needs {
-    client.calls.Addresses, api.Transport, std.sys.Random, std.sys.Clock
+/// A preview can only be watched. In particular there is no transition to desktop control. It ends with the next job,
+/// which comes back, when `turn` says so, or when nobody asks any more.
+pub fn watch_preview<Job: std.Storable + std.Portable>(
+    machine: client.workspaces.MachineId, chat: str, jobs: std.sync.Receiver<Job>, step_ms: u64
+    turn: (move PreviewTurn) -> bool
+) -> worker.NextJob<Job> needs {
+    client.calls.Addresses, api.Transport, std.tasks.Tasks, std.sys.Random, std.sys.Clock, std.sys.Poll
     screen_media.channel.Native, screen_media.decode.Native
 } {
-    Preview { stream: Stream.open(machine, "computer-use:$chat") }
-}
-
-pub fn Preview.title(v: Preview) -> str {
-    if v.stream is .Connected { owner, .. } && !owner.title.is_empty() { return owner.title.clone() }
-    "Live View"
-}
-
-pub fn Preview.next(mut v: Preview) -> Option<client.desktops.Event> needs {
-    screen_media.channel.Native, screen_media.decode.Native, api.Transport, std.sys.Clock
-} {
-    let .Some(.Desktop(event)) = move v.stream.next() else { return .None }
-    .Some(move event)
-}
-
-pub fn Preview.close(move v: Preview) needs { screen_media.channel.Native, screen_media.decode.Native, api.Transport } {
-    Stream.close(move v.stream)
+    let stream = Stream.open(machine, "computer-use:$chat")
+    defer Stream.close(move stream)
+    let title = if stream is .Connected { owner, .. } && !owner.title.is_empty() { owner.title.clone() }
+        else { "Live View" }
+    if !turn(.Titled(move title)) { return .TimedOut }
+    stream.attend { mut s, t =>
+        loop {
+            while move s.event() is .Some(next) {
+                let .Desktop(event) = move next else { continue }
+                let event: client.desktops.Event = match move event {
+                    .Picture { frame, number } => {
+                        let bitmap = move (bitmap_of(move frame) ?? continue)
+                        .Picture { frame: .Pixels(move bitmap), number }
+                    }
+                    other => move other
+                }
+                if !turn(.Event(move event)) { return .TimedOut }
+            }
+            let item: Option<Arrival> = .None
+            match move t.wait(jobs, std.num.min(s.due(), worker.now_ms() + step_ms)) {
+                .Closed => return .Closed
+                .Asked(job) => return .Job(move job)
+                .Timer => if !turn(.Tick) { return .TimedOut }
+                .Arrived(next) => item = .Some(move next)
+            }
+            s.take(move item, t)
+        }
+    }
 }

@@ -45,6 +45,8 @@ fn start(endpoint: &NetEndpoint, args: &Value) -> Result<Value> {
     let display = field(args, "displayId")?;
     let intent = args["intent"].as_str().unwrap_or("open");
     ensure!(matches!(intent, "open" | "attach"));
+    let chroma = args["chroma"].as_str().unwrap_or("420");
+    ensure!(matches!(chroma, "420" | "444"));
     ensure!([host, nonce].iter().all(|s| s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())));
@@ -67,7 +69,7 @@ fn start(endpoint: &NetEndpoint, args: &Value) -> Result<Value> {
     let signature = hex::encode(signer().sign(message.as_bytes()).to_bytes());
     let addr = endpoint.addr();
     let mut body = json!({"version":1,"operation":"start","workspaceId":viewer,"paneId":viewer,"viewerId":viewer,
-        "app":app,"engine":"v2","chroma":"420","intent":intent,"proof":{"nonce":nonce,"signature":signature},
+        "app":app,"engine":"v2","chroma":chroma,"intent":intent,"proof":{"nonce":nonce,"signature":signature},
         "media":{"endpointId":addr.endpoint_id,"directAddrs":addr.direct_addrs,"relayUrl":addr.relay_url}});
     if let Some(decoders) = args.get("videoDecoders") {
         body["videoDecoders"] = decoders.clone();
@@ -86,7 +88,8 @@ struct Session {
     connection: NetConnection,
     streams: Vec<Arc<MessageStream>>,
     media: Arc<MediaSession>,
-    inbox: mpsc::Receiver<Vec<u8>>,
+    /// What came in, until a feed takes it to wait for it on a thread of its own.
+    inbox: Option<mpsc::Receiver<Vec<u8>>>,
     readers: tokio::task::JoinSet<()>,
     audio: audio::Player,
 }
@@ -206,7 +209,7 @@ async fn connect(endpoint: &NetEndpoint, host: &str, grant: &Value) -> Result<Se
         connection,
         streams,
         media,
-        inbox,
+        inbox: Some(inbox),
         readers,
         audio,
     };
@@ -247,7 +250,7 @@ mod tests {
             ensure!(offer.get("videoDecoders").is_none());
             let decoders=json!({"hardware":[],"software":["h264"]});
             let negotiated=start(&viewer,&json!({"hostKey":addr.endpoint_id,"nonce":"a".repeat(64),
-                "viewerId":"12345678-1234-1234-1234-123456789abc","displayId":"","intent":"attach","videoDecoders":decoders}))?;
+                "viewerId":"12345678-1234-1234-1234-123456789abc","displayId":"","intent":"attach","chroma":"444","videoDecoders":decoders}))?;
             ensure!(negotiated["videoDecoders"]==decoders && negotiated["intent"]=="attach");
             ensure!(offer["media"]["endpointId"]==offer["app"]["key"]);
             ensure!(offer["media"].get("relayUrl").is_none());
@@ -270,7 +273,9 @@ mod tests {
                 Ok::<_,anyhow::Error>((peer,channels))
             };
             let (_host,mut session)=tokio::try_join!(receive,connect(&viewer,&addr.endpoint_id,&grant))?;
-            let mut messages=vec![session.inbox.recv().await.unwrap(),session.inbox.recv().await.unwrap()];
+            ensure!(offer["chroma"]=="420" && negotiated["chroma"]=="444");
+            let mut inbox=session.inbox.take().context("inbox")?;
+            let mut messages=vec![inbox.recv().await.unwrap(),inbox.recv().await.unwrap()];
             messages.sort();
             ensure!(messages[0]==b"\x04ready" && messages[1][0]==8 && messages[1][1..]==[42;4096]);
             ensure!(session.send(8,&[1;4097]).await.is_err());

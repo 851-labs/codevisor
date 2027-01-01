@@ -38,23 +38,29 @@ pub layer Live(line: view worker.ClientEnd<Job, Output>): client.mac_viewer.MacV
 }
 
 pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, Output>>) needs {
-    client.calls.Addresses, api.Transport, worker.Wake, std.sys.Random, std.sys.Clock
+    client.calls.Addresses, api.Transport, worker.Wake, std.tasks.Tasks
+    std.sys.Random, std.sys.Clock, std.sys.Poll
     screen_media.channel.Native, screen_media.decode.Native
 } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
+    let jobs = line.receiver()
+    defer std.sync.Receiver.release(move jobs)
     let job = line.next()
     while move job is .Some(request) {
         match move request {
-            .Open(machine, display) => job = follow(line, machine, display)
+            .Open(machine, display) => job = follow(line, jobs, machine, display)
             _ => job = line.next()
         }
     }
 }
 
-priv fn follow(line: worker.WorkerEnd<Job, Output>, machine: client.workspaces.MachineId, display: str)
-    -> Option<Job> needs {
-    client.calls.Addresses, api.Transport, worker.Wake, std.sys.Random, std.sys.Clock
+priv fn follow(
+    line: worker.WorkerEnd<Job, Output>, jobs: std.sync.Receiver<Job>, machine: client.workspaces.MachineId
+    display: str
+) -> Option<Job> needs {
+    client.calls.Addresses, api.Transport, worker.Wake, std.tasks.Tasks
+    std.sys.Random, std.sys.Clock, std.sys.Poll
     screen_media.channel.Native, screen_media.decode.Native
 } {
     let .Ok(uuid) = try std.Uuid.v4() else {
@@ -72,7 +78,7 @@ priv fn follow(line: worker.WorkerEnd<Job, Output>, machine: client.workspaces.M
                 line.post(.Desktop(.Connection(move progress)))
             }
         }
-        let exit = active.watch(line, move stream)
+        let exit = active.watch(line, jobs, move stream)
         if move exit is .Leave(next) { return move next }
         let .Reconnecting { retry_at_ms, .. } = active.connection else { return .Some(.Send(.Close)) }
         loop {
@@ -94,21 +100,33 @@ pub enum StreamEvent { Desktop(client.desktops.Event), Simulator(Vec<u8>) }
 pub fn run_simulator(
     end: std.sync.Channel<worker.WorkerEnd<SimulatorJob, StreamEvent>>, machine: client.workspaces.MachineId, udid: str
 ) needs {
-    client.calls.Addresses, api.Transport, worker.Wake, std.sys.Random, std.sys.Clock
+    client.calls.Addresses, api.Transport, worker.Wake, std.tasks.Tasks
+    std.sys.Random, std.sys.Clock, std.sys.Poll
     screen_media.channel.Native, screen_media.decode.Native
 } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
+    let jobs = line.receiver()
+    defer std.sync.Receiver.release(move jobs)
     let stream = Stream.open(machine, "simulator:$udid")
     defer Stream.close(move stream)
+    stream.attend { mut s, t => show_simulator(line, jobs, mut s, t) }
+}
+
+priv fn show_simulator(
+    line: worker.WorkerEnd<SimulatorJob, StreamEvent>, jobs: std.sync.Receiver<SimulatorJob>, mut stream: Stream
+    t: Threads
+) needs {
+    worker.Wake, std.sys.Clock, std.sys.Poll, screen_media.channel.Native, screen_media.decode.Native
+} {
     let turns: u64 = 0
     let latest: Option<(rfb.Bitmap, u64)> = .None
     loop {
-        if move stream.next() is .Some(event) {
+        while move stream.event() is .Some(event) {
             let redraw = false
             match move event {
                 .Desktop(.Picture { frame, number }) => {
-                    latest = .Some((move frame, number))
+                    latest = .Some((move (bitmap_of(move frame) ?? continue), number))
                     redraw = true
                 }
                 .Simulator(bytes) => {
@@ -127,16 +145,33 @@ pub fn run_simulator(
             }
             // A stationary screen may not produce another video frame after a rotation.
             if redraw && latest is .Some((source, number)) {
-                let frame = client.simulators.present(source, turns)
+                let frame = client.desktops.Frame.Pixels(client.simulators.present(source, turns))
                 line.post_latest(.Desktop(.Picture { frame, number }), { e => e is .Desktop(.Picture { .. }) })
             }
         }
-        match move line.next_within(1) {
-            .Closed | .Job(.Close) => return
-            .TimedOut => {}
-            .Job(.Input(bytes)) => {
+        let item: Option<Arrival> = .None
+        match move t.wait(jobs, stream.due()) {
+            .Closed | .Asked(.Close) => return
+            .Timer => {}
+            .Arrived(next) => item = .Some(move next)
+            .Asked(.Input(bytes)) => {
                 if !stream.simulator(bytes) { line.post(.Desktop(.Notice("Simulator input was not delivered."))) }
             }
+        }
+        stream.take(move item, t)
+    }
+}
+
+/// The pixels, for somebody who changes them. A newer picture may have taken its place.
+fn bitmap_of(move f: client.desktops.Frame) -> Option<rfb.Bitmap> needs { screen_media.decode.Native } {
+    match move f {
+        .Pixels(bitmap) => .Some(move bitmap)
+        .Shared { viewer, .. } => {
+            let image = screen_media.decode.Native.take(viewer)
+            if image == 0 { return .None }
+            defer screen_media.decode.Native.release(image)
+            let (width, height, rgba) = move (screen_media.decode.read_pixels(image) ?? return .None)
+            .Some(rfb.Bitmap { width: width.to_u16(), height: height.to_u16(), rgba: move rgba })
         }
     }
 }

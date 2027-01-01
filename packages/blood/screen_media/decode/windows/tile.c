@@ -6,6 +6,7 @@
 #include <mfidl.h>
 #include <mftransform.h>
 #include <mferror.h>
+#include "../pixels.h"
 
 typedef struct {
     IMFTransform *decoder;
@@ -137,11 +138,7 @@ static bool pixels(Tile *t, IMFSample *s, uint8_t *out) {
     return ok;
 }
 
-bool cv_tile_decode(uint64_t handle, const uint8_t *bytes, uint64_t n, uint64_t w, uint64_t h,
-                    uint8_t *out, uint64_t length) {
-    Tile *t = (Tile *)(uintptr_t)handle;
-    if (!t || !n || n > 33554432 || !w || !h || (w | h) & 1 || w > 16384 || h > 16384 ||
-        w * h * 4 != length) return false;
+static bool decode(Tile *t, const uint8_t *bytes, uint64_t n, uint64_t w, uint64_t h, uint8_t *out) {
     if (!t->width && !configure(t, (DWORD)w, (DWORD)h)) return false;
     if (t->width != w || t->height != h) return false;
     IMFSample *in = sample((DWORD)n, 0, bytes);
@@ -176,4 +173,12 @@ bool cv_tile_decode(uint64_t handle, const uint8_t *bytes, uint64_t n, uint64_t 
         if (hr != MF_E_TRANSFORM_STREAM_CHANGE || !output_type(t)) return ok;
     }
     return false;
+}
+
+uint64_t cv_tile_decode(uint64_t handle, const uint8_t *bytes, uint64_t n, uint64_t w, uint64_t h) {
+    Tile *t = (Tile *)(uintptr_t)handle;
+    if (!t || !n || n > 33554432 || !w || !h || (w | h) & 1 || w > 16384 || h > 16384) return 0;
+    Image *image = image_new(w, h);
+    if (image && !decode(t, bytes, n, w, h, image->rgba)) { free(image); image = NULL; }
+    return (uintptr_t)image;
 }

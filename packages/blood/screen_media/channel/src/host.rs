@@ -314,7 +314,7 @@ mod tests {
             let header = [0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 42];
             ensure!(send(8, 99, &[], &[]) == 0);
             ensure!(send(7, 2, &header, &[123; 2048]) != 0);
-            let packet = watching.inbox.recv().await.context("picture")?;
+            let packet = watching.inbox.as_mut().context("inbox")?.recv().await.context("picture")?;
             ensure!(packet[..5] == [9, 0, 1, 1, 1]);
             ensure!(packet[14] == 42 && packet[15..] == [123; 2048]);
             Ok::<_, anyhow::Error>(())

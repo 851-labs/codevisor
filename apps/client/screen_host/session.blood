@@ -6,6 +6,8 @@ namespace client.screen_host
     version: u64, operation: str, viewer_id: str
     app: Option<App> = .None, display_id: Option<str> = .None
     session: Option<str> = .None, intent: Option<str> = .None
+    /// "444" from a viewer that decodes the full color of each pixel, which keeps colored text sharp.
+    chroma: Option<str> = .None
 }
 @derive(std.Json) struct Envelope { request: Request }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Reply {
@@ -27,7 +29,10 @@ namespace client.screen_host
     challenge: Option<api.Json> = .None, media: Option<api.Json> = .None
     token: Option<str> = .None, codec: Option<str> = .None
 }
-@derive(std.Json) struct Start { display: Display, viewer: App, codec: str }
+@derive(std.Json) struct Start {
+    display: Display, viewer: App, codec: str
+    @std.Json(omit_empty: true) chroma: Option<str> = .None
+}
 
 struct Viewer {
     ticket: u64, id: str, app: App, display: Display, displays: Vec<Display>

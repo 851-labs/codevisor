@@ -1,11 +1,24 @@
 namespace screen_media.decode
 
+/// A picture stays where the system decoded it, and is known by a number until somebody releases it. On a Mac that is a
+/// CVPixelBuffer, which a window draws without a copy. Elsewhere it is in ordinary memory.
 pub shareable extern service Native {
     fn byte_stream() -> bool = "cv_tile_byte_stream"
     fn open(avc: bool) -> u64 = "cv_tile_open"
     fn hardware(handle: u64) -> bool = "cv_tile_hardware"
     fn close(handle: u64) = "cv_tile_close"
-    fn decode(handle: u64, bytes: [u8], width: u64, height: u64, mut rgba: [u8]) -> bool = "cv_tile_decode"
+    /// The image, or 0. It waits for the decoder, so every strip has a thread of its own.
+    fn decode(handle: u64, bytes: [u8], width: u64, height: u64) -> u64 = "cv_tile_decode"
+    /// Strips of the same width, one below the other. They stay with the caller.
+    fn join(strips: [u64]) -> u64 = "cv_image_join"
+    /// The width in the upper half and the height in the lower one.
+    fn size(image: u64) -> u64 = "cv_image_size"
+    fn pixels(image: u64, mut rgba: [u8]) -> bool = "cv_image_pixels"
+    fn release(image: u64) = "cv_image_release"
+    /// A number for somebody who shows pictures. The newest one waits under it, and an older one that nobody took goes.
+    fn viewer() -> u64 = "cv_image_viewer"
+    fn show(viewer: u64, image: u64) = "cv_image_show"
+    fn take(viewer: u64) -> u64 = "cv_image_take"
 }
 
 pub enum Failure { Unsupported, Malformed, LostSession }
@@ -21,20 +34,40 @@ pub fn Tile.for_codec(codec: screen_media.Codec) -> Tile needs { Native } fails 
     Tile { handle, codec }
 }
 
-fn Tile.hardware(t: Tile) -> bool needs { Native } { Native.hardware(t.handle) }
+pub fn Tile.hardware(t: Tile) -> bool needs { Native } { Native.hardware(t.handle) }
 
 pub fn Tile.close(move t: Tile) needs { Native } {
     let Tile { handle, .. } = move t
     Native.close(handle)
 }
 
-pub fn Tile.picture(mut t: Tile, move access_unit: Vec<u8>, width: u64, height: u64, mut rgba: Vec<u8>)
+/// The number of an image, which the caller releases.
+pub fn Tile.image(mut t: Tile, move access_unit: Vec<u8>, width: u64, height: u64) -> u64
     needs { Native } fails { Failure } {
     if width == 0 || height == 0 || width > 16384 || height > 16384 || width * height > 33554432 {
         fail Failure.Malformed
     }
     let format: screen_media.Format = if Native.byte_stream() { .AnnexB } else { .LengthPrefixed }
     let _ = screen_media.prepare_video(mut access_unit, format, t.codec) ?? fail Failure.Malformed
-    rgba.resize_u8(width * height * 4, 0)
-    if !Native.decode(t.handle, access_unit, width, height, mut rgba) { fail Failure.LostSession }
+    let image = Native.decode(t.handle, access_unit, width, height)
+    if image == 0 { fail Failure.LostSession }
+    image
+}
+
+/// Four bytes for each pixel, for a system whose window doesn't take the image itself.
+pub fn read_pixels(image: u64) -> Option<(u64, u64, Vec<u8>)> needs { Native } {
+    let size = Native.size(image)
+    let (width, height) = (size >> 32, size & 0xffffffff)
+    if width == 0 || height == 0 || width * height > 33554432 { return .None }
+    let rgba = Vec.filled(width * height * 4, 0u8)
+    if !Native.pixels(image, mut rgba) { return .None }
+    .Some((width, height, move rgba))
+}
+
+pub fn Tile.picture(mut t: Tile, move access_unit: Vec<u8>, width: u64, height: u64, mut rgba: Vec<u8>)
+    needs { Native } fails { Failure } {
+    let image = t.image(move access_unit, width, height)?
+    defer Native.release(image)
+    let (_, _, data) = move (read_pixels(image) ?? fail Failure.LostSession)
+    rgba = move data
 }

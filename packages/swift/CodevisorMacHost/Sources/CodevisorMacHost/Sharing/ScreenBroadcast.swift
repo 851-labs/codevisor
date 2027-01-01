@@ -32,9 +32,13 @@ final class ScreenBroadcast {
     let configuration = try ScreenSharingV2Profile.captureConfiguration(
       width: start.display.width, height: start.display.height)
     peer = ScreenSharingV2HostLink(configuration: configuration, metrics: ScreenSharingMetrics()) { config, metrics in
-      try ScreenSharingVideoToolboxTileEncoder(
-        configuration: config, layout: ScreenSharingV2Profile.tileLayout(for: config),
-        metrics: metrics, longTermReferences: start.codec == "hevc", codec: start.codec == "h264" ? .h264 : .hevc)
+      guard start.codec != "h264" else {
+        return try ScreenSharingVideoToolboxTileEncoder(
+          configuration: config, layout: ScreenSharingV2Profile.tileLayout(for: config),
+          metrics: metrics, longTermReferences: false, codec: .h264)
+      }
+      return try await ScreenSharingV2Encoders.make(
+        .forViewer(chroma: start.chroma), configuration: config, metrics: metrics)
     }
     connection = ScreenConnection(id: ticket, viewer: start.viewer.key) { [token] data in
       guard let address = try? JSONDecoder().decode(ServerScreenSharingMediaAddress.self, from: data) else { return }

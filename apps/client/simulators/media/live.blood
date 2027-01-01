@@ -18,7 +18,8 @@ pub fn close(move starts: std.sync.Channel<Start>, move current: std.sync.Mutex<
     std.sync.Channel.close_drain(move starts) { move item => release(move item) }
 }
 pub fn run(starts: std.sync.Channel<Start>) needs {
-    client.calls.Addresses, api.Transport, worker.Wake, std.sys.Random, std.sys.Clock
+    client.calls.Addresses, api.Transport, worker.Wake, std.tasks.Tasks
+    std.sys.Random, std.sys.Clock, std.sys.Poll
     screen_media.channel.Native, screen_media.decode.Native
 } {
     while move (try starts.recv()) is .Ok(start) {
@@ -82,7 +83,7 @@ pub layer Live(
             if links[i].link is .Connected(line) {
                 for event in move line.take_events() {
                     match move event {
-                        .Desktop(.Picture { frame, .. }) => out.push(.Picture(move frame))
+                        .Desktop(.Picture { frame, .. }) => if move frame is .Pixels(pixels) { out.push(.Picture(move pixels)) }
                         .Simulator(bytes) => {
                             let text = std.bytes.to_str(bytes) ?? continue
                             if move client.simulators.device_state(text) is .Some(g) { out.push(.Geometry(move g)) }

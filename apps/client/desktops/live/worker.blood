@@ -133,7 +133,7 @@ priv fn Viewer.follow(
                     .Ok(.Picture) => {
                         number += 1
                         if number == 1 { line.post(.Connection(v.connection.clone())) }
-                        let picture = client.desktops.Event.Picture { frame: v.decoder.picture.clone(), number }
+                        let picture = client.desktops.Event.Picture { frame: .Pixels(v.decoder.picture.clone()), number }
                         line.post_latest(move picture, { old => old is .Picture { .. } })
                     }
                     .Ok(.Cursor(x, y, shape)) => {

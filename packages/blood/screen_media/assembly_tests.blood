@@ -11,57 +11,69 @@ priv fn header(update: u32, tiles: u8) -> Frame {
 test "A short last strip, wraparound and a late tile cannot tear the picture" {
     let f = header(0xffffffff, 3)
     let a = Assembly.new(f) ?? return assert false
-    assert a.receive(f, 1, [9,10,11,12]) is .Waiting
+    assert a.receive(f, 1, 11) is .Waiting
     assert a.picture() is .None
-    assert a.receive(f, 0, [1,2,3,4,5,6,7,8]) is .Picture
-    assert a.receive(header(0, 2), 1, [13,14,15,16]) is .Picture
-    assert a.receive(f, 1, [0,0,0,0]) is .Stale
-    assert a.picture() == .Some([1,2,3,4,5,6,7,8,13,14,15,16])
+    assert a.receive(f, 0, 10) is .Picture
+    assert a.receive(header(0, 2), 1, 12) is .Picture
+    assert a.receive(f, 1, 13) is .Stale
+    assert a.picture() is .Some(strips) && strips.to_vec() == [10, 12]
+    assert a.take_done() == [11] && a.take_done().is_empty()
     assert a.released == 2 && a.missing == 0
 }
 
 test "A later strip or an explicit loss releases stalled updates without blanking known rows" {
     let f = header(1, 3)
     let a = Assembly.new(f) ?? return assert false
-    assert a.receive(f, 0, [1,2,3,4,5,6,7,8]) is .Waiting
-    assert a.receive(header(2, 2), 1, [9,10,11,12]) is .Picture
-    assert a.receive(header(3, 3), 1, [0,0,0,0]) is .Waiting
+    assert a.receive(f, 0, 10) is .Waiting
+    assert a.receive(header(2, 2), 1, 11) is .Picture
+    assert a.receive(header(3, 3), 1, 12) is .Waiting
     assert a.skipped(0) is .Picture
     assert a.missing == 2
-    assert a.picture() == .Some([1,2,3,4,5,6,7,8,0,0,0,0])
+    assert a.picture() is .Some(strips) && strips.to_vec() == [10, 12]
     let switched = header(4, 2)
     switched.encoder = .Some(2)
-    assert a.receive(switched, 1, [0,0,0,0]) is .Invalid
-    assert a.receive(header(4, 2), 1, [1]) is .Invalid
+    assert a.receive(switched, 1, 13) is .Invalid
+    assert a.receive(header(4, 2), 1, 0) is .Invalid
 }
 
 test "A blocked stream cannot retain more than eight updates" {
     let a = Assembly.new(header(1, 3)) ?? return assert false
-    for i in 1..11 {
-        assert a.receive(header(i.to_u32(), 3), 1, [1,2,3,4]) is .Waiting
-    }
+    for i in 1..11 { assert a.receive(header(i.to_u32(), 3), 1, i) is .Waiting }
     assert a.pending.len() == 8 && a.pending_bytes == 32 && a.missing == 2
-    assert a.receive(header(11, 1), 0, [0,0,0,0,0,0,0,0]) is .Picture
+    assert a.receive(header(11, 1), 0, 20) is .Picture
     assert a.pending.is_empty() && a.pending_bytes == 0 && a.missing == 10
+    // Each that was shown for a moment, or not at all, is given back once.
+    assert a.take_done() == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    assert Assembly.into_images(move a) == [20, 10]
 }
 
 test "An older group discovered late cannot wait for an already superseded strip" {
     let a = Assembly.new(header(1, 3)) ?? return assert false
-    assert a.receive(header(2, 3), 1, [1,2,3,4]) is .Waiting
-    assert a.receive(header(1, 3), 0, [0,0,0,0,0,0,0,0]) is .Waiting
+    assert a.receive(header(2, 3), 1, 11) is .Waiting
+    assert a.receive(header(1, 3), 0, 10) is .Waiting
     assert a.pending.len() == 1 && a.missing == 1
-    assert a.receive(header(2, 3), 0, [2,2,2,2,2,2,2,2]) is .Picture
-    assert a.picture() == .Some([2,2,2,2,2,2,2,2,1,2,3,4])
+    assert a.receive(header(2, 3), 0, 12) is .Picture
+    assert a.picture() is .Some(strips) && strips.to_vec() == [12, 11]
 }
 
-test "Refreshes count as received groups but only pixel changes advance the picture" {
+test "What a viewer still holds when it closes is given back, with what waits" {
+    let a = Assembly.new(header(1, 3)) ?? return assert false
+    assert a.receive(header(1, 3), 0, 10) is .Waiting
+    assert a.receive(header(1, 3), 1, 11) is .Picture
+    assert a.receive(header(2, 3), 0, 12) is .Waiting
+    assert Assembly.into_images(move a) == [10, 11, 12]
+}
+
+test "A sharper copy of the same moment is a new picture, but nothing new to see" {
     let f = header(1, 3)
     let a = Assembly.new(f) ?? return assert false
-    assert a.receive(f, 0, [0,0,0,0,0,0,0,0]) is .Waiting
-    assert a.receive(f, 1, [0,0,0,0]) is .Picture
+    assert a.receive(f, 0, 10) is .Waiting
+    assert a.receive(f, 1, 11) is .Picture
     assert a.changes == 1
-    assert a.receive(header(2, 2), 1, [0,0,0,0]) is .Picture
+    assert a.receive(header(2, 2), 1, 12) is .Picture
     assert a.changes == 1 && a.released == 2
-    assert a.receive(header(3, 2), 1, [0,0,0,1]) is .Picture
+    let later = header(3, 2)
+    later.source_ns = 1
+    assert a.receive(later, 1, 13) is .Picture
     assert a.changes == 2 && a.released == 3
 }

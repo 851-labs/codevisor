@@ -1,112 +1,107 @@
 namespace client.mac_viewer.live
 
-enum Decoder { Keyframe, Running(u64) }
-struct Video {
-    codec: screen_media.Codec
-    canvas: screen_media.Assembly
-    layout: screen_media.Layout
-    decoders: Vec<Decoder>
-}
+struct Video { canvas: screen_media.Assembly, layout: screen_media.Layout }
 
-fn Video.new(f: screen_media.Frame, codec: screen_media.Codec) -> Option<Video> {
-    let layout = f.layout() ?? return .None
-    let canvas = screen_media.Assembly.new(f) ?? return .None
-    let decoders: Vec<Decoder> = []
-    for _ in 0..layout.count.to_u64() { decoders.push(.Keyframe) }
-    .Some(Video { codec, canvas: move canvas, layout, decoders: move decoders })
-}
-fn Video.reset(mut v: Video, i: u64) needs { screen_media.decode.Native } {
-    if v.decoders[i] is .Running(handle) { screen_media.decode.Native.close(handle) }
-    v.decoders[i] = .Keyframe
-}
 fn Video.close(move v: Video) needs { screen_media.decode.Native } {
-    for d in move v.decoders { if d is .Running(handle) { screen_media.decode.Native.close(handle) } }
+    for image in screen_media.Assembly.into_images(move v.canvas) { screen_media.decode.Native.release(image) }
 }
 
-fn Video.decode(mut v: Video, f: screen_media.Frame, stream: u8, key: bool, move data: Vec<u8>)
-    -> screen_media.Outcome needs { screen_media.decode.Native } {
-    let i = stream.to_u64()
-    if i >= v.decoders.len() { return .Invalid }
-    let handle = match v.decoders[i] {
-        .Keyframe => {
-            if !key { return .Invalid }
-            let opened = screen_media.decode.Native.open(v.codec is .H264)
-            if opened == 0 { return .Invalid }
-            v.decoders[i] = .Running(opened)
-            opened
-        }
-        .Running(h) => h
-    }
-    let format: screen_media.Format = if screen_media.decode.Native.byte_stream() { .AnnexB } else { .LengthPrefixed }
-    let _ = screen_media.prepare_video(mut data, format, v.codec) ?? return .Invalid
-    let w = v.layout.width
-    let h = v.layout.rows(stream)
-    let pixels = Vec.filled(w * h * 4, 0u8)
-    if !screen_media.decode.Native.decode(handle, data, w, h, mut pixels) { return .Invalid }
-    v.canvas.receive(f, stream, move pixels)
+priv fn Media.refresh(m: Media, stream: u8) needs { screen_media.channel.Native } {
+    let _ = screen_media.channel.call(m.handle, 6, [stream])
 }
 
-fn Media.frame(mut m: Media, packet: Vec<u8>) needs {
+/// A strip as it came from the network. Its decoder gets it, and `strip` hears what came of it.
+fn Media.frame(mut m: Media, move packet: Vec<u8>, t: Threads) needs {
     screen_media.channel.Native, screen_media.decode.Native, std.sys.Clock
 } {
     if packet.len() < 2 || packet[1] >= 8 { return }
     let stream = packet[1]
-    let i = stream.to_u64()
-    let result = screen_media.Outcome.Waiting
-    let before = 0u64
     if packet[0] == 10 {
-        if move std.mem.take(mut m.video) is .Some(v) {
-            if i < v.decoders.len() {
-                v.reset(i)
-                before = v.canvas.changes
-                result = v.canvas.skipped(stream)
-                let _ = screen_media.channel.call(m.handle, 6, [stream])
-            }
-            m.video = .Some(move v)
-        }
-    } else {
-        if packet.len() < 14 { return }
-        let end = 14 + packet[4].to_u64()
-        if end >= packet.len() { return }
-        let f = screen_media.metadata(packet[14..end]) ?? return
-        let layout = f.layout() ?? return
-        if stream >= layout.count { return }
-        if m.video is .Some(previous) && previous.layout != layout {
-            if packet[2] == 0 { return }
-            if move std.mem.take(mut m.video) is .Some(old) { Video.close(move old) }
-        }
-        let v = std.mem.take(mut m.video) ?? Video.new(f, m.codec) ?? return
-        before = v.canvas.changes
-        let start = std.sys.Clock.now()
-        result = v.decode(f, stream, packet[2] == 1, packet[end..].to_vec())
-        if !(result is .Invalid) {
-            m.meter.decode.record((std.sys.Clock.now() - start) / 1000)
-            m.meter.capture.record(f.capture_us.to_u64())
-            m.meter.encode.record(f.encode_us.to_u64())
-        }
-        if result is .Invalid {
-            v.reset(i)
-            let _ = screen_media.channel.call(m.handle, 6, [stream])
-        } else if packet[5] == 1 {
-            let ack = Vec.filled(9, 0u8)
-            ack[0] = stream
-            for j in 0..8 { ack[j + 1] = packet[j + 6] }
-            let _ = screen_media.channel.call(m.handle, 5, ack)
-        }
-        m.video = .Some(move v)
+        let _ = t.decode(stream, .Restart(stream))
+        m.lose(stream)
+        return
     }
-    if result is .Picture && m.video is .Some(video) {
-        if video.canvas.changes == before { return }
-        let rgba = video.canvas.picture() ?? return
-        let frame = rfb.Bitmap {
-            width: video.layout.width.to_u16(), height: video.layout.height.to_u16(), rgba: move rgba
-        }
-        if m.number == 0 {
-            m.meter.connect_ms = .Some(worker.now_ms() - m.meter.started)
-            let _ = m.connection.on(.FirstFrame(.ViewOnly), worker.now_ms())
-            m.events.push(.Desktop(.Connection(m.connection.clone())))
-        }
-        m.number += video.canvas.changes - before
-        m.events.push(.Desktop(.Picture { frame: move frame, number: m.number }))
+    if packet.len() < 14 { return }
+    let end = 14 + packet[4].to_u64()
+    if end >= packet.len() { return }
+    let f = screen_media.metadata(packet[14..end]) ?? return
+    let layout = f.layout() ?? return
+    if stream >= layout.count { return }
+    let is_key = packet[2] == 1
+    if m.video is .Some(previous) && previous.layout != layout {
+        // Another display or size. What was on its way for the old one is released when it arrives.
+        if !is_key { return }
+        if move std.mem.take(mut m.video) is .Some(old) { Video.close(move old) }
+        for i in 0..8 { let _ = t.decode(i.to_u8(), .Restart(i.to_u8())) }
     }
+    if m.video is .None {
+        m.video = .Some(Video { canvas: screen_media.Assembly.new(f) ?? return, layout })
+        m.earlier = m.number
+    }
+    let token: Option<u64> = .None
+    if packet[5] == 1 {
+        let number = 0u64
+        for i in 6..14 { number = number * 256 + packet[i].to_u64() }
+        token = .Some(number)
+    }
+    let work = Work.Decode { frame: f, stream, is_key, token, data: packet[end..].to_vec() }
+    if !t.decode(stream, move work) { m.lose(stream) }
+}
+
+/// Nothing comes for this one. The others don't wait for it, and the host sends it anew.
+priv fn Media.lose(mut m: Media, stream: u8) needs {
+    screen_media.channel.Native, screen_media.decode.Native, std.sys.Clock
+} {
+    m.refresh(stream)
+    let .Some(v) = move std.mem.take(mut m.video) else { return }
+    let result = v.canvas.skipped(stream)
+    m.video = .Some(move v)
+    m.show(result)
+}
+
+/// A decoded strip. The picture shows once all strips of its update are there.
+fn Media.strip(mut m: Media, s: Strip) needs {
+    screen_media.channel.Native, screen_media.decode.Native, std.sys.Clock
+} {
+    let .Some(v) = move std.mem.take(mut m.video) else {
+        if s.image != 0 { screen_media.decode.Native.release(s.image) }
+        return
+    }
+    let is_current = s.frame.layout() == .Some(v.layout)
+    let result = if is_current && s.image != 0 { v.canvas.receive(s.frame, s.stream, s.image) }
+        else { screen_media.Outcome.Invalid }
+    m.video = .Some(move v)
+    if s.image != 0 && result is .Invalid | .Stale { screen_media.decode.Native.release(s.image) }
+    if !is_current { return }
+    if s.image == 0 { m.lose(s.stream); return }
+    m.meter.decode.record(s.decode_us)
+    m.meter.capture.record(s.frame.capture_us.to_u64())
+    m.meter.encode.record(s.frame.encode_us.to_u64())
+    if s.token is .Some(token) {
+        let ack: Vec<u8> = [s.stream]
+        for i in 0..8 { ack.push(((token >> ((7 - i) * 8)) & 255).to_u8()) }
+        let _ = screen_media.channel.call(m.handle, 5, ack)
+    }
+    m.show(result)
+}
+
+priv fn Media.show(mut m: Media, result: screen_media.Outcome) needs { screen_media.decode.Native, std.sys.Clock } {
+    let .Some(v) = move std.mem.take(mut m.video) else { return }
+    let image = 0u64
+    if result is .Picture && v.canvas.picture() is .Some(strips) { image = screen_media.decode.Native.join(strips) }
+    for old in v.canvas.take_done() { screen_media.decode.Native.release(old) }
+    let (width, height) = (v.layout.width, v.layout.height)
+    // A sharper copy of what is there shows too, but it isn't another frame.
+    let number = m.earlier + v.canvas.changes
+    m.video = .Some(move v)
+    if image == 0 { return }
+    if m.number == 0 {
+        m.meter.connect_ms = .Some(worker.now_ms() - m.meter.started)
+        let _ = m.connection.on(.FirstFrame(.ViewOnly), worker.now_ms())
+        m.events.push(.Desktop(.Connection(m.connection.clone())))
+    }
+    m.number = std.num.max(m.number, number)
+    screen_media.decode.Native.show(m.viewer, image)
+    let frame = client.desktops.Frame.Shared { viewer: m.viewer, width, height }
+    m.events.push(.Desktop(.Picture { frame, number: m.number }))
 }

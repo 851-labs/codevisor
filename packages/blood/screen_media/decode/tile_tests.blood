@@ -25,12 +25,19 @@ namespace screen_media.decode
             0,0,0,1, 0,0,0,2, 0,0,0,3, 0,0,0,4
         ]) ?? return assert false
         let canvas = screen_media.Assembly.new(frame) ?? return assert false
-        assert canvas.receive(frame, 1, move pixels) is .Waiting
-        let top: Vec<u8> = []
-        t.picture(data.clone(), 64, 64, mut top)?
-        assert canvas.receive(frame, 0, move top) is .Picture
-        let picture = canvas.picture() ?? return assert false
-        assert picture.len() == 32768 && picture[0] > 230 && picture[32764] > 230
+        assert canvas.receive(frame, 1, t.image(data.clone(), 64, 64)?) is .Waiting
+        assert canvas.receive(frame, 0, t.image(data.clone(), 64, 64)?) is .Picture
+        let strips = canvas.picture() ?? return assert false
+        let whole = Native.join(strips)
+        for image in screen_media.Assembly.into_images(move canvas) { Native.release(image) }
+        // The newest one waits for the window. Showing another releases it.
+        let viewer = Native.viewer()
+        Native.show(viewer, whole)
+        let taken = Native.take(viewer)
+        assert taken == whole && Native.take(viewer) == 0
+        let (width, height, picture) = move (read_pixels(taken) ?? return assert false)
+        Native.release(taken)
+        assert width == 64 && height == 128 && picture[0] > 230 && picture[32764] > 230
         let wrong: Vec<u8> = []
         assert (try t.picture(move data, 32, 64, mut wrong)) is .Err(.LostSession)
     }
