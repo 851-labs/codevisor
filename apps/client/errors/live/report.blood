@@ -125,7 +125,7 @@ fn readable(symbol: str) -> Option<str> {
     if !["client.", "ui.", "kit.", "std.", "blood_", "cv_"].any({ prefix => symbol.starts_with(prefix) }) {
         return .None
     }
-    if symbol.starts_with("cv_report_") || symbol.len() > 256 { return .None }
+    if symbol.starts_with("cv_report_") || symbol == "blood_restore_abnormal_exit" || symbol.len() > 256 { return .None }
     for b in std.bytes.of_str(symbol) {
         if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '.') {
             return .None

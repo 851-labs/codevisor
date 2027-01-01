@@ -60,10 +60,11 @@ build_app() (
         mkdir -p "$folder"
         trap 'rm -rf "$folder"' EXIT
         MSYS2_ARG_CONV_EXCL='*' rc.exe -nologo "-fo$folder/app.res" apps/client/installed/windows/app.rc >&2
-        export LINK="\"$(cygpath -am "$folder/app.res")\" ${LINK:-}"
+        export LINK="\"$(cygpath -am "$folder/app.res")\" -map:\"$(cygpath -am "$folder/client.map")\" ${LINK:-}"
         queue "$blood" build client.main -o "$next" "$@" ${BLOOD_FLAGS:-} >&2
         MSYS2_ARG_CONV_EXCL='*' mt.exe -nologo "-inputresource:$next;#1" -manifest packages/blood/ui/windows/controls.manifest "-outputresource:$next;#1" >&2
         node "$scripts/publish-windows-build.mjs" "$next"
+        mv "$folder/client.map" build/client.map
         ;;
     *) queue "$blood" build client.main -o build/client "$@" ${BLOOD_FLAGS:-} >&2 ;;
     esac

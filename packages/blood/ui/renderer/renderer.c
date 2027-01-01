@@ -153,7 +153,7 @@ struct UiRenderer {
 
 static Gpu *the_gpu;
 
-#ifdef __linux__
+#if defined(__linux__) || defined(_WIN32)
 uint32_t ui_renderer_vendor(void) {
     if (!the_gpu) return 0;
     return the_gpu->info.kind == UI_GPU_SOFTWARE ? UINT32_MAX : the_gpu->vendor;

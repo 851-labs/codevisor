@@ -5,6 +5,7 @@ import { parseArgs } from "node:util"
 import { clientLibraries } from "../../../scripts/release/blood-app/bundle.mjs"
 import { embedBrowser, releaseApp } from "../../../scripts/release/blood-app/release-app.mjs"
 import { signApp } from "../../../scripts/release/blood-app/sign.mjs"
+import { writeNames } from "./windows-names.mjs"
 import { stageRuntime } from "./windows-runtime.mjs"
 
 const PACKAGE_IDENTIFIER = "dev.codevisor.Codevisor"
@@ -33,6 +34,7 @@ if (mac) {
 } else {
   copyFileSync("build/client.exe", join(bin, "Codevisor.exe"))
   copyFileSync("build/screen_channel.dll", join(bin, "screen_channel.dll"))
+  writeNames("build/client.map", "build/client.exe", join(bin, "Codevisor.names"))
   writeFileSync(join(bin, "report-build.json"), JSON.stringify({ version: values.version.split(/[+-]/)[0], number: values.build, system: "Windows" }))
   stageRuntime(bin, process.env.VCToolsRedistDir)
   execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
