@@ -11,5 +11,7 @@ pub service Uploads {
     /// Where a pasted picture can be saved. It stays there for as long as a draft names it.
     fn paste_path() -> Option<str>
     fn start(machine: client.workspaces.MachineId, path: str, name: str) -> core.RequestId
+    /// Nobody wants it there any more. Those behind it go on, and nothing more is heard of it.
+    fn stop(id: core.RequestId)
     fn take_events() -> Vec<Event>
 }

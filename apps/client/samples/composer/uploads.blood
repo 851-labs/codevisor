@@ -1,7 +1,9 @@
 namespace client.samples
 
-priv struct UploadDesk { serial: u64 = 0, events: Vec<client.uploads.Event> = [] }
-pub layer Uploads: client.uploads.Uploads {
+priv struct UploadDesk { serial: u64 = 0, events: Vec<client.uploads.Event> = [], stopped: Vec<core.RequestId> = [] }
+/// What was taken out again on its way, since the last call.
+pub service SampleUploads { fn take_stopped() -> Vec<core.RequestId> }
+pub layer Uploads: client.uploads.Uploads, SampleUploads {
     let desk: std.sync.Mutex<UploadDesk> = std.sync.Mutex.new(UploadDesk {})
     fn paste_path() -> Option<str> { .None }
     fn start(_machine: client.workspaces.MachineId, _path: str, name: str) -> core.RequestId {
@@ -27,5 +29,12 @@ pub layer Uploads: client.uploads.Uploads {
             id
         }
     }
+    fn stop(id: core.RequestId) {
+        desk.with { mut d =>
+            d.events.retain { e => e.id != id }
+            d.stopped.push(id)
+        }
+    }
+    fn take_stopped() -> Vec<core.RequestId> { desk.with { mut d => std.mem.take(mut d.stopped) } }
     fn take_events() -> Vec<client.uploads.Event> { desk.with { mut d => std.mem.take(mut d.events) } }
 }

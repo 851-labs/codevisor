@@ -26,6 +26,7 @@ priv layer Busy: client.uploads.Uploads {
     fn start(_machine: client.workspaces.MachineId, _path: str, _name: str) -> core.RequestId {
         core.RequestId.new(count.with { mut n => n += 1; n })
     }
+    fn stop(_id: core.RequestId) {}
     fn take_events() -> Vec<client.uploads.Event> { [] }
 }
 
@@ -142,6 +143,29 @@ test "a large file says how much of it has gone up, in the sheet and under the p
         d.key(.Enter, ui.Mods {})
         rest(mut d)
         assert d.says("Sending, 42%")
+    }
+}
+test "a file that is taken out on its way doesn't hold up the others" {
+    provide { Samples } {
+        let d = open_feed()
+        begin(mut d)
+        drop(mut d, [picture("${client.samples.UNANSWERED}.png")])
+        hear(mut d)
+        d.advance_ms(600)
+        assert client.samples.SampleUploads.take_stopped().is_empty()
+        d.click("Remove ${client.samples.UNANSWERED}.png")
+        hear(mut d)
+        assert client.samples.SampleUploads.take_stopped().len() == 1
+        // One that goes into a post is still wanted, until the post is deleted.
+        drop(mut d, [picture("${client.samples.UNANSWERED}.png")])
+        hear(mut d)
+        d.key(.Enter, ui.Mods {})
+        rest(mut d)
+        hear(mut d)
+        assert client.samples.SampleUploads.take_stopped().is_empty()
+        d.click("Delete")
+        hear(mut d)
+        assert client.samples.SampleUploads.take_stopped().len() == 1 && d.page.state.outbox.all().is_empty()
     }
 }
 test "pictures are still there after the next start, in a draft and in a post that no machine has" {

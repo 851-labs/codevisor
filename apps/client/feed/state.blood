@@ -24,7 +24,7 @@ pub enum Msg {
     News(Vec<posts.FeedEvent>), Asked(Vec<timeline.Asked>), Sent(Vec<(outbox.Errand, core.RequestId)>)
     Handed(Vec<(str, core.RequestId)>), NewId(str)
     /// The files of posts on their way, and what became of one.
-    FilesSent(Vec<attached.Start>), Uploaded(client.uploads.Event)
+    FilesSent(Vec<attached.Start>), FilesStopped, Uploaded(client.uploads.Event)
     /// Files that were dropped on the posts. They go into a new one.
     Dropped(Vec<ui.Parcel>)
     /// A post may have been on its way for long enough to say so.
@@ -79,6 +79,12 @@ struct Page { place: Place, list: List }
 /// What the other devices and this one have told each other of what was read, as of these changes of both.
 @derive(Copy, Eq) enum SharedRead { NotYet, At(u64, u64) }
 
+/// The files of posts on their way to a machine.
+priv struct Traffic {
+    wanted: Vec<core.RequestId> = []
+    /// Taken out, sent elsewhere or there. Of one that is there nobody has to hear, and it does no harm.
+    unwanted: Vec<core.RequestId> = []
+}
 pub struct State {
     // Independent: words stay selected while the pointer is on a link of another post.
     priv timeline: timeline.Timeline = timeline.Timeline.new()
@@ -102,6 +108,7 @@ pub struct State {
     priv people_state: PeopleState = .Wanted
     priv compose: compose.State = compose.State.new()
     priv outbox: outbox.Outbox = outbox.Outbox.new()
+    priv traffic: Traffic = Traffic {}
     /// How large a file can be for each machine that says so, in bytes.
     priv upload_limits: Vec<(client.workspaces.MachineId, u64)> = []
     /// For the next post. There is none until the first turn, and for the moment after a post.
@@ -302,6 +309,10 @@ pub fn State.ask(s: State) -> Vec<Msg> needs {
     for m in move s.compose.ask(s.timeline.online(), taker) { out.push(.Compose(move m)) }
     let files = s.outbox.ask_files({ post => s.machine_for(post.answers) })
     if !files.is_empty() { out.push(.FilesSent(move files)) }
+    if !s.traffic.unwanted.is_empty() {
+        for id in s.traffic.unwanted { client.uploads.Uploads.stop(id) }
+        out.push(.FilesStopped)
+    }
     let handed = s.outbox.ask({ post => s.machine_for(post.answers) })
     if !handed.is_empty() { out.push(.Handed(move handed)) }
     if s.web_page is .Wanted(address) { out.push(.PageAsked(client.links.Browser.open(address))) }

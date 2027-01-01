@@ -55,6 +55,12 @@ pub fn begin(mut all: Vec<File>, starts: Vec<Start>, now: u64) {
         }
     }
 }
+/// What is on its way, for `Uploads.stop` once nobody wants it any more.
+pub fn requests(all: Vec<File>) -> Vec<core.RequestId> {
+    let out: Vec<core.RequestId> = []
+    for f in all { if f.upload is .Sending { request, .. } { out.push(request) } }
+    out
+}
 pub fn expects(all: Vec<File>, e: client.uploads.Event) -> bool {
     all.any { f => f.upload is .Sending { request, .. } && request == e.id }
 }

@@ -26,6 +26,14 @@ const LATE_MS: u64 = 500
 pub fn State.files(s: State) -> Vec<client.feed.attached.File> {
     if s.sheet is .Some(sheet) { sheet.draft.files.clone() } else { [] }
 }
+pub fn State.requests(s: State) -> Vec<core.RequestId> {
+    let out: Vec<core.RequestId> = []
+    if s.sheet is .Some(sheet) { out.append_move(client.feed.attached.requests(sheet.draft.files)) }
+    for place in s.drafts.keys_cloned() {
+        if s.drafts.get_view(place) is .Some(d) { out.append_move(client.feed.attached.requests(d.files)) }
+    }
+    out
+}
 pub fn State.expects_file(s: State, e: client.uploads.Event) -> bool {
     if s.sheet is .Some(sheet) && client.feed.attached.expects(sheet.draft.files, e) { return true }
     s.drafts.keys_cloned().any { place =>
