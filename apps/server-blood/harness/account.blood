@@ -3,11 +3,9 @@ namespace server.harness
 pub struct Account {
     pub ref: u64,
     pub id: str,
-    pub is_managed: bool,
+    pub mode: AccountMode,
     pub env: server.environment.Environment,
     pub unset_env: Vec<str>,
-    pub has_turn_hook: bool,
-    pub has_oauth: bool,
 }
 
 pub struct ToolGateway { pub name: str, pub url: str, pub token: str }
@@ -18,11 +16,9 @@ pub fn account_from(value: Option<server.values.Value>) -> Option<Account> {
     .Some(Account {
         ref: (given.number_of("ref") ?? 0.0).to_u64(),
         id: (given.text_of("id") ?? "").to_owned(),
-        is_managed: given.is_text("profileKind", "managed"),
+        mode: AccountMode.of(given),
         env: environment_from(field_of(given, "env") ?? server.values.object()),
         unset_env: given.texts_of("unsetEnv"),
-        has_turn_hook: given.is_on("beforeTurn"),
-        has_oauth: given.is_on("oauth"),
     })
 }
 

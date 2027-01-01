@@ -111,3 +111,20 @@ A contradictory runner input could cause both a warning that data was left out a
 | Either                     | Closed channel or cancellation | Forget the pending ID and return no reply             |
 | Within                     | Deadline reached               | Forget the pending ID and return no reply             |
 | Either                     | Poll interval expires          | Check cancellation and any deadline again             |
+
+## Runner account callbacks
+
+| From                    | Input                                             | To and effect                                                       |
+| ----------------------- | ------------------------------------------------- | ------------------------------------------------------------------- |
+| Stored account          | Profile kind                                      | Direct with Default or Managed profile, retaining existing fallback |
+| Environment-only launch | Assemble variables                                | Direct with the original profile                                    |
+| Direct                  | Enable OpenCode pre-turn check                    | BeforeTurn with the same profile                                    |
+| Managed Codex           | OAuth selected                                    | OAuth with Managed profile                                          |
+| Runner input            | Neither flag, beforeTurn only, oauth only or both | Direct, BeforeTurn, OAuth or Both respectively                      |
+| Any                     | Encode                                            | Preserve profileKind, beforeTurn and oauth on the wire              |
+| BeforeTurn or Both      | Start turn                                        | Invoke existing pre-turn check                                      |
+| OAuth or Both           | Codex launch                                      | Use the existing OAuth callback path                                |
+| Any Managed profile     | Claude launch                                     | Retain managed environment filtering                                |
+| Any                     | Release                                           | Discard the launch configuration                                    |
+
+The profile is preserved through every callback choice. Existing harness_accounts.profile_kind values and all schema and wire fields stay unchanged. Both is accepted for compatibility with external producers.

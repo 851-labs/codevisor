@@ -24,7 +24,7 @@ pub enum Begins { Fresh, Resumed, Copied { source: str } }
 pub struct Boot { pub begins: Begins, pub choices: StartChoices, pub mode: str, pub interrupted: Option<server.harness.InterruptedTurn> = .None }
 
 pub fn account_env(opening: server.harness.Opening, move env: server.environment.Environment) -> server.environment.Environment {
-    if opening.account is .Some(account) && account.is_managed { for name in SIGN_IN_NAMES { env.remove(name) } }
+    if opening.account is .Some(account) && account.mode.profile() == .Managed { for name in SIGN_IN_NAMES { env.remove(name) } }
     opening.launch_env(move env)
 }
 

@@ -13,11 +13,9 @@ pub enum Heard {
 pub struct Account {
     pub id: str,
     pub harness_id: str,
-    pub is_managed: bool,
+    pub mode: server.harness.AccountMode,
     pub env: Option<server.values.Value> = .None,
     pub unset: Vec<str> = [],
-    pub checks_turns: bool = false,
-    pub signs_in: bool = false,
     pub purpose: str = "",
 }
 
@@ -47,13 +45,10 @@ linear struct Pending {
 fn Range.holds(range: Range, ref: u64) -> bool { ref >= range.from && ref < range.from + range.count }
 
 fn Account.wire(account: Account, ref: u64) -> server.values.Value {
-    let wire = server.values.object()
+    let identity = server.values.object()
         .with_number("ref", ref)
         .with_text("id", account.id)
-        .with_text("profileKind", if account.is_managed { "managed" } else { "default" })
-        .with_some("env", account.env.clone())
-        .with_flag("beforeTurn", account.checks_turns)
-        .with_flag("oauth", account.signs_in)
+    let wire = account.mode.fields(move identity, account.env)
     if account.unset.len() == 0 { return wire }
     wire.with("unsetEnv", server.values.texts(account.unset))
 }

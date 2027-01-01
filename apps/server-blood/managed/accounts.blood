@@ -74,14 +74,14 @@ priv fn codex_account(app: server.app.App, folder: str, account: str, purpose: s
     let path = server.files.join(app.settings.data, folder)
     checked(try server.files.create_private_folder(path))?
     let env = server.values.object().with_text("CODEX_HOME", path)
-    let link = server.link.Account { id: account.clone(), harness_id: CODEX.clone(), is_managed: true, purpose: purpose.clone() }
+    let link = server.link.Account { id: account.clone(), harness_id: CODEX.clone(), mode: .Direct { profile: .Managed }, purpose: purpose.clone() }
     if first.is_text("authMethod", "apiKey") {
         link.env = .Some(env.with_copy_as("OPENAI_API_KEY", first, "accessToken"))
         return link
     }
     app.managed.facts.put("first token:$purpose", codex_answer(first)?)
     link.env = .Some(env)
-    link.signs_in = true
+    link.mode = .OAuth { profile: .Managed }
     link
 }
 

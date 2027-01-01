@@ -5,7 +5,7 @@ priv const ACCOUNT_CHANGED: str = "ChatGPT account changed; reconnect this chat"
 
 pub fn Session.uses_shared_sign_in(session: Session) -> bool {
     match session.account {
-        .Some(account) => account.has_oauth,
+        .Some(account) => account.mode.uses_oauth(),
         .None => false,
     }
 }
