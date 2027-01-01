@@ -125,3 +125,18 @@ test "small scrolling tabs fit more titles at the same height and reveal keyboar
         assert NAMES[d.page.at] == name && clear(d, name)
     }
 }
+
+test "compact arrows sit sixteen points from each pane edge and page without selecting" {
+    let d = page(200.0)
+    d.page.row = kit.ScrollingTabs.sized(.Small)
+    d.redraw()
+    d.advance_ms(800)
+    let right = chevron(d, "after") ?? ui.Rect.zero()
+    assert right.x + right.w / 2.0 == LEFT + 200.0 + 10.0 - 16.0
+    press(mut d, "after")
+    let left = chevron(d, "before") ?? ui.Rect.zero()
+    assert left.x + left.w / 2.0 == LEFT - 10.0 + 16.0
+    assert clear(d, "Terminal") && d.page.at == 0
+    press(mut d, "before")
+    assert clear(d, "Changes") && d.page.at == 0
+}

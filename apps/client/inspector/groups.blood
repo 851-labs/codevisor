@@ -17,7 +17,7 @@ fn State.heading(s: State, c: Card, w: f32, p: kit.Palette, mut v: ui.View<Msg>)
         kit.hit_area(mut v, title, kit.ControlState {}, .Fold(c))
         v.describe_role(.Disclosure)
         v.describe(if open { ui.EXPANDED } else { ui.COLLAPSED }, "")
-        let pad = ui.Insets { left: 10.0, right: 7.5 }
+        let pad = ui.Insets { left: 10.0, right: 7.5, bottom: 2.0 }
         v.row("label", ui.Box { w: .Fill, h: .Fill, pad, align: .Center }) { mut v =>
             let font = p.font_with_face(.Subheadline, ui.FACE_SEMIBOLD)
             let color = if v.is_pressed(id) || v.is_hovered(id) { p.label } else { p.secondary }

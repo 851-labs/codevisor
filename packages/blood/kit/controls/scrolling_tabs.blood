@@ -28,6 +28,7 @@ pub fn ScrollingTabs.sized(size: Size) -> ScrollingTabs { ScrollingTabs { size }
     AllVisible
     /// A chevron was pressed.
     ScrollTo(ui.Id)
+    Page(ui.Id, f32)
 }
 
 /// Answers which tab the person chose.
@@ -44,6 +45,7 @@ pub fn ScrollingTabs.on<Msg>(mut s: ScrollingTabs, m: ScrollingTabsMsg, mut cmds
         }
         .AllVisible => s.revealed_tab = .None
         .ScrollTo(at) => cmds.scroll(at, .Reveal, true)
+        .Page(view, x) => cmds.scroll(view, .To { y: 0.0, x }, true)
     }
     .None
 }
@@ -55,6 +57,8 @@ priv const HELD_GLASS_MARGIN: f32 = SPACE_S
 /// The end where tabs go on: they fade out, and the chevron is in the last part of it.
 priv const OVERFLOW_FADE_WIDTH: f32 = 44.0
 priv const OVERFLOW_CHEVRON_WIDTH: f32 = 26.0
+priv const COMPACT_FADE: f32 = 40.0
+priv const COMPACT_BUTTON: f32 = 32.0
 
 /// Draws them `w` wide at most and as tall as `TAB_ROW_HEIGHT`. What is `SPACE_M` before and after the row is its own
 /// too.
@@ -78,12 +82,14 @@ pub fn ScrollingTabs.draw<Msg: std.Clone>(
     }
     // What is wider than its room and centered sticks out on both sides.
     let room = v.open_col("room", ui.Box { h: .Fill, align: .Center, justify: .Center })
-    let (wide, high) = (w + END_SCROLL_PADDING * 2.0, TAB_ROW_HEIGHT + HELD_GLASS_MARGIN * 2.0)
+    let compact = s.size is .Small
+    let inset: f32 = if compact { 10.0 } else { END_SCROLL_PADDING }
+    let (wide, high) = (w + inset * 2.0, TAB_ROW_HEIGHT + HELD_GLASS_MARGIN * 2.0)
     let field = v.open_stack("field", ui.Box { w: .Fixed(wide), h: .Fixed(high) })
     let view = kit.scroll.content_id(v.scope_id().child("scroll"))
     let line = view.child("line")
-    let long = all + END_SCROLL_PADDING * 2.0
-    let reveal_rects = [reveal_rect(rects, i, long) for i in 0..rects.len()]
+    let long = all + inset * 2.0
+    let reveal_rects = [reveal_rect(rects, i, long, wide, inset, compact) for i in 0..rects.len()]
     match s.revealed_tab {
         .Some(tab) => if tab != selected_index {
             v.tell(send(.Revealed { tab: selected_index, at: line.child("aim-$selected_index").child("at") }))
@@ -102,7 +108,7 @@ pub fn ScrollingTabs.draw<Msg: std.Clone>(
                 let style = ui.Style { blocks_input: false, stays_in_sight: i == selected_index }
                 decoration(mut v, "aim-$i", reveal_rects[i], style) { mut _v => }
             }
-            place(mut v, "all", ui.Rect.new(END_SCROLL_PADDING, HELD_GLASS_MARGIN, all, TAB_ROW_HEIGHT)) { mut v =>
+            place(mut v, "all", ui.Rect.new(inset, HELD_GLASS_MARGIN, all, TAB_ROW_HEIGHT)) { mut v =>
                 tabs(mut v, "tabs", label, items, selected, look, p) { i => send(.Choose(i)) }
             }
         }
@@ -115,20 +121,26 @@ pub fn ScrollingTabs.draw<Msg: std.Clone>(
             scroll_x = reveal_offset(reveal_rects[selected_index], scroll_x, wide, long)
         }
     } else { scroll_x = reveal_offset(reveal_rects[selected_index], 0.0, wide, long) }
-    // The nearest tab that isn't whole on each side.
+    // The compact strip pages by its unobscured width. The regular row advances one tab.
+    let fade: f32 = if compact { COMPACT_FADE } else { OVERFLOW_FADE_WIDTH }
+    let step = std.num.max(1.0, wide - 2.0 * fade)
     if scroll_x > 0.5 {
         let to: u64 = 0
         for i in 0..rects.len() { if rects[i].x + END_SCROLL_PADDING < scroll_x + OVERFLOW_CHEVRON_WIDTH { to = i } }
-        let at = ui.Rect.new(0.0, HELD_GLASS_MARGIN, OVERFLOW_FADE_WIDTH, TAB_ROW_HEIGHT)
-        overflow_chevron(mut v, "before", at, true, p, send(.ScrollTo(line.child("aim-$to").child("at"))))
+        let at = ui.Rect.new(0.0, HELD_GLASS_MARGIN, fade, TAB_ROW_HEIGHT)
+        let action: ScrollingTabsMsg = if compact { .Page(view, std.num.max(0.0, scroll_x - step)) }
+            else { .ScrollTo(line.child("aim-$to").child("at")) }
+        overflow_chevron(mut v, "before", at, true, compact, p, send(action))
     }
     if scroll_x + wide < long - 0.5 {
         let to = rects.len() - 1
         for i in 0..rects.len() {
             if rects[i].right() + END_SCROLL_PADDING > scroll_x + wide - OVERFLOW_CHEVRON_WIDTH { to = i; break }
         }
-        let at = ui.Rect.new(wide - OVERFLOW_FADE_WIDTH, HELD_GLASS_MARGIN, OVERFLOW_FADE_WIDTH, TAB_ROW_HEIGHT)
-        overflow_chevron(mut v, "after", at, false, p, send(.ScrollTo(line.child("aim-$to").child("at"))))
+        let at = ui.Rect.new(wide - fade, HELD_GLASS_MARGIN, fade, TAB_ROW_HEIGHT)
+        let action: ScrollingTabsMsg = if compact { .Page(view, std.num.min(long - wide, scroll_x + step)) }
+            else { .ScrollTo(line.child("aim-$to").child("at")) }
+        overflow_chevron(mut v, "after", at, false, compact, p, send(action))
     }
     v.end(move field)
     v.end(move room)
@@ -137,9 +149,20 @@ pub fn ScrollingTabs.draw<Msg: std.Clone>(
 
 /// Where tab `i` shows clear of the chevrons, in a row `long` points long.
 @budget(max_heap_allocs: 0)
-priv fn reveal_rect(rects: [ui.Rect], i: u64, long: f32) -> ui.Rect {
-    let from = if i == 0 { 0.0 } else { std.num.max(rects[i].x + END_SCROLL_PADDING - OVERFLOW_CHEVRON_WIDTH, 0.0) }
-    let to = if i + 1 == rects.len() { long } else { rects[i].right() + END_SCROLL_PADDING + OVERFLOW_CHEVRON_WIDTH }
+priv fn reveal_rect(rects: [ui.Rect], i: u64, long: f32, wide: f32, inset: f32, compact: bool) -> ui.Rect {
+    let edge: f32 = if compact { COMPACT_FADE } else { OVERFLOW_CHEVRON_WIDTH }
+    let from = if i == 0 { 0.0 } else { std.num.max(rects[i].x + inset - edge, 0.0) }
+    let to = if i + 1 == rects.len() { long } else { rects[i].right() + inset + edge }
+    // If revealing the whole fade would scroll only a few points, keep the strip flush with that end.
+    if compact {
+        let snap = std.num.min(edge, (long - wide) / 2.0)
+        if from < snap { from = 0.0 }
+        if to > long - snap { to = long }
+        if to > wide && to - wide < snap && rects[i].right() + inset <= wide - OVERFLOW_CHEVRON_WIDTH { to = wide }
+        if from < long - wide && long - wide - from < snap && rects[i].x + inset >= long - wide + OVERFLOW_CHEVRON_WIDTH {
+            from = long - wide
+        }
+    }
     ui.Rect.new(from, HELD_GLASS_MARGIN, to - from, TAB_ROW_HEIGHT)
 }
 
@@ -151,26 +174,29 @@ priv fn reveal_offset(rect: ui.Rect, x: f32, wide: f32, long: f32) -> f32 {
 
 /// An end where tabs go on. VoiceOver and the keyboard go through the tabs themselves.
 priv fn overflow_chevron<Msg: std.Clone>(
-    mut v: ui.View<Msg>, key: str, r: ui.Rect, before: bool, p: Palette, move msg: Msg
+    mut v: ui.View<Msg>, key: str, r: ui.Rect, before: bool, compact: bool, p: Palette, move msg: Msg
 ) {
     let (under, clear) = (p.background, p.background.with_alpha(0.0))
     place_styled(mut v, key, r, ui.Style { blocks_input: false }) { mut v =>
-        let body = r.w - OVERFLOW_CHEVRON_WIDTH
+        let button_width: f32 = if compact { COMPACT_BUTTON } else { OVERFLOW_CHEVRON_WIDTH }
+        let body = r.w - button_width
         let fade = ui.Gradient { from: if before { under } else { clear }, to: if before { clear } else { under } }
         let through = ui.Style { blocks_input: false }
-        let (soft, full): (f32, f32) = if before { (OVERFLOW_CHEVRON_WIDTH, 0.0) } else { (0.0, body) }
+        let (soft, full): (f32, f32) = if before { (button_width, 0.0) } else { (0.0, body) }
         decoration(
             mut v, "fade", ui.Rect.new(soft, 0.0, body, r.h), ui.Style { gradient: .Some(fade), ..through }
         ) { mut _v => }
-        let button = ui.Rect.new(full, 0.0, OVERFLOW_CHEVRON_WIDTH, r.h)
+        let button = ui.Rect.new(full, 0.0, button_width, r.h)
         decoration(mut v, "full", button, ui.Style { bg: .Some(under), ..through }) { mut _v => }
         place(mut v, "go", button) { mut v =>
             let id = hit_id(v.scope_id())
             let f = interaction(mut v, id, ControlState { is_tab_stop: false }, p)
-            let color = if f.is_pressed || f.is_hovered { p.label } else { p.secondary }
+            let color = if compact {
+                if f.is_pressed { p.secondary } else if f.is_hovered { p.accent } else { p.label.with_alpha(1.0) }
+            } else if f.is_pressed || f.is_hovered { p.label } else { p.secondary }
             let symbol: Symbol = if before { .ChevronBackward } else { .ChevronForward }
             draw_symbol(
-                mut v, "symbol", symbol, OVERFLOW_CHEVRON_WIDTH / 2.0, TAB_ICON_SIZE, ui.SYMBOL_SEMIBOLD, color
+                mut v, "symbol", symbol, button_width / 2.0, if compact { 11.0 } else { TAB_ICON_SIZE }, ui.SYMBOL_SEMIBOLD, color
             )
             hit_area(
                 mut v, if before { "Previous Tabs" } else { "More Tabs" }, ControlState { is_tab_stop: false }, move msg
