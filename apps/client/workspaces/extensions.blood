@@ -20,12 +20,16 @@ pub service Skills {
     Servers, Status(str), Catalog, Details(str), SignInOptions(str)
     Install(str, Authentication), Remove(str), Enable(str, bool), Tools(str)
     Accounts(str), RemoveAccount(str, str), Disconnect(str), Subscriptions, Unsubscribe(str)
-    SignIn(str, Login), Detect(str), Create(ServerDraft)
+    SignIn(str, Login), Detect(str), Create(ServerDraft), Update(str, api.UpdateMcpServerRequest)
 }
 @derive(Eq) pub struct ServerDraft {
+    pub origin: ServerOrigin = .New
+    pub scopes: str = ""
+    pub client_id: str = ""
     pub name: str = ""
     pub target: McpTarget = .Http("", .Automatic)
 }
+@derive(Eq) pub enum ServerOrigin { New, Existing(api.McpServer, Vec<str>) }
 @derive(Eq) pub enum McpTarget { Http(str, Authentication), Local(str, str) }
 @derive(Copy, Eq) pub enum Authentication { Automatic, OAuth, None }
 @derive(Eq) pub enum Login { Server, Add(Vec<str>), Again(str, str) }
