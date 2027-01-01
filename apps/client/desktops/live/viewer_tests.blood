@@ -47,3 +47,16 @@ namespace client.desktops.live
         assert (try v.input(rfb.key(98, true))) is .Err(.Refused)
     }
 }
+
+@tag("live") test "A read-only scratch viewer receives pixels before becoming live" {
+    provide { std.sys.Host } {
+        let port = std.sys.Env.var("SCRATCH_VIEW_PORT") ?? return
+        let v = Viewer.open(api.Address { url: "http://127.0.0.1:$port" })?
+        defer Viewer.close(move v)
+        while !(v.next(5000)? is .Picture) {
+            assert v.connection is .Connecting { .. }
+        }
+        assert v.connection is .Live { control: .ViewOnly, .. }
+        assert v.decoder.picture.rgba.contains(255u8)
+    }
+}
