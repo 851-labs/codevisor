@@ -10,7 +10,7 @@ The keyboard is always in one **region**, and a window never loses it. In `clien
 
 | Region      | What is in it                                                          | Where the keyboard goes first                                  |
 | ----------- | ---------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `Tabs`      | The tabs in the toolbar, and its buttons                               | The selected tab                                               |
+| `Tabs`      | Nested sidebar rows and split headers                                  | The selected tab or focused pane                               |
 | `Sidebar`   | The list of workspaces                                                 | The row of what is open                                        |
 | `Page`      | The panes of the selected tab. Each split is a small region of its own | The main control of the pane: the composer, the text, the rows |
 | `Inspector` | Its sections, and what the selected one shows                          | The list of the section                                        |
@@ -41,12 +41,20 @@ In the page there is no further out. There Escape belongs to the pane, for insta
 
 ## Between regions
 
-| What                                                                                                          | Mac             | Windows and Linux          |
-| ------------------------------------------------------------------------------------------------------------- | --------------- | -------------------------- |
-| Next and previous region, in the order of the table above. Works everywhere, also in an editor and a terminal | F6, ⇧F6         | F6, Shift+F6               |
-| The split or the region on that side                                                                          | ⌃⌘← ⌃⌘→ ⌃⌘↑ ⌃⌘↓ | Alt+← → ↑ ↓                |
-| The split after and before                                                                                    | ⌥⌘] ⌥⌘[         | Alt+Page Down, Alt+Page Up |
-| The tab after and before                                                                                      | ⌃⇥ ⌃⇧⇥          | Ctrl+Tab, Ctrl+Shift+Tab   |
+| What                                                                                                          | Mac             | Windows and Linux                   |
+| ------------------------------------------------------------------------------------------------------------- | --------------- | ----------------------------------- |
+| Next and previous region, in the order of the table above. Works everywhere, also in an editor and a terminal | F6, ⇧F6         | F6, Shift+F6                        |
+| Focus Split Left, Right, Above or Below                                                                       | ⌃⌘← ⌃⌘→ ⌃⌘↑ ⌃⌘↓ | Command palette                     |
+| The split after and before                                                                                    | ⌥⌘] ⌥⌘[         | Alt+Page Down, Alt+Page Up          |
+| The tab after and before                                                                                      | ⌃⇥ ⌃⇧⇥          | Ctrl+Tab, Ctrl+Shift+Tab            |
+| Select Tab 1–9 in this workspace. Nine selects the last tab.                                                  | ⌘1–9            | Ctrl+1–9, Ctrl+Shift+1–9 in a shell |
+| New Tab                                                                                                       | ⌘T              | Ctrl+T, Ctrl+Shift+T in a shell     |
+| Close the focused split or its tab                                                                            | ⌘W              | Ctrl+W, Ctrl+Shift+W in a shell     |
+| Close Tab including its splits                                                                                | Command palette | Command palette                     |
+| Reopen Closed Pane                                                                                            | ⇧⌘T             | Ctrl+Shift+R                        |
+| Split Right                                                                                                   | ⌘D              | Ctrl+D, Ctrl+Shift+E in a shell     |
+| Split Down                                                                                                    | ⇧⌘D             | Ctrl+Shift+D                        |
+| Split Left or Split Up                                                                                        | Command palette | Command palette                     |
 
 A command that shows something also moves there: a new tab, a split, a file from the palette, Find. Toggle Sidebar and Toggle Inspector only show and hide, except that a drawer is a layer and takes the keyboard.
 

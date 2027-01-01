@@ -35,7 +35,7 @@ fn State.menu_bar(s: State) -> ui.Menu<Msg> {
     m.menu("File") { mut f =>
         s.add_items(mut f, [Command.NewChat, .NewTab, .NewBot, .NewProject])
         f.line()
-        s.add_items(mut f, [Command.Close, .CloseWindow])
+        s.add_items(mut f, [Command.Close, .CloseTab, .CloseWindow, .Reopen])
         f.line()
         s.add_items(mut f, [Command.Save])
         f.line()
@@ -64,6 +64,7 @@ fn State.menu_bar(s: State) -> ui.Menu<Msg> {
             s.add_items(mut p, [Command.SplitLeft, .SplitRight, .SplitUp, .SplitDown])
             p.line()
             s.add_items(mut p, [Command.NextPane, .PreviousPane])
+            s.add_items(mut p, [Command.FocusLeft, .FocusRight, .FocusUp, .FocusDown])
         }
         w.menu("Appearance") { mut a => kit.add_appearance_items(mut a, s.appearance) { look => .SetAppearance(look) } }
         w.line()
@@ -89,6 +90,9 @@ fn State.menu_bar(s: State) -> ui.Menu<Msg> {
         w.standard(.Zoom)
         w.line()
         s.add_items(mut w, [Command.NextTab, .PreviousTab])
+        w.menu("Select Tab") { mut tabs =>
+            s.add_items(mut tabs, [Command.Tab1, .Tab2, .Tab3, .Tab4, .Tab5, .Tab6, .Tab7, .Tab8, .Tab9])
+        }
         w.line()
         s.add_items(mut w, [Command.ShowWindow])
         w.standard(.BringAllToFront)
@@ -106,4 +110,39 @@ fn State.life(s: State) -> ui.app.Life<Msg> {
     m.line()
     s.add_items(mut m, [Command.Quit])
     .MenuBar { item: ui.BarItem { icon: client.icons.MARK, label: "Codevisor" }, menu: m }
+}
+
+/// The commands by the menu they are in, for the page of shortcuts.
+fn command_groups() -> Vec<(str, Vec<Command>)> {
+    [
+        ("Codevisor", [Command.Updates, .Settings, .Shortcuts, .ShowWindow, .Quit])
+        ("Bots", [Command.NewBot, .ArchiveBot])
+        ("Chats and Tabs", [
+            Command.NewChat, .NewTab, .Close, .CloseTab, .CloseWindow, .Reopen, .NextTab, .PreviousTab
+        ])
+        ("Select Tab", [Command.Tab1, .Tab2, .Tab3, .Tab4, .Tab5, .Tab6, .Tab7, .Tab8, .Tab9])
+        ("Focus Split", [Command.FocusLeft, .FocusRight, .FocusUp, .FocusDown])
+        ("Find in Chat", [Command.FindChat, .FindNext, .FindPrevious])
+        ("Selection", [Command.AddToChat])
+        ("Files", [Command.NewProject, .Save, .ShowFind, .Jump, .Undo, .Redo])
+        ("Changes", [Command.Scope, .Files, .Switch, .Previous, .Next, .Viewed, .Comment])
+        ("View", [Command.ShowCommands, .Bots, .Code, .Feed, .ToggleSidebar, .ToggleInspector])
+        ("Splits", [Command.SplitLeft, .SplitRight, .SplitUp, .SplitDown, .NextPane, .PreviousPane])
+        ("Workspaces", [
+            Command.ArchiveWorkspace, .Back, .Forward, .NextRow, .PreviousRow, .NextWorkspace, .PreviousWorkspace
+        ])
+    ]
+}
+/// Resolve the slot at invocation time. The ninth shortcut always means the last tab.
+fn Command.tab_slot(c: Command) -> Option<u64> {
+    if c is .Tab1 { return .Some(0) }
+    if c is .Tab2 { return .Some(1) }
+    if c is .Tab3 { return .Some(2) }
+    if c is .Tab4 { return .Some(3) }
+    if c is .Tab5 { return .Some(4) }
+    if c is .Tab6 { return .Some(5) }
+    if c is .Tab7 { return .Some(6) }
+    if c is .Tab8 { return .Some(7) }
+    if c is .Tab9 { return .Some(8) }
+    .None
 }

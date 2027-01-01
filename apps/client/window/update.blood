@@ -294,7 +294,10 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 if s.known.workspace(s.pages[i].id()) is .Some(w)
                     && move s.inspector.preview(w, path) is .Some((items, at, from)) {
                     s.on_preview(.Open(move items, at, from), mut cmds)
-                } else { s.pages[i].open_file(path, permanent) }
+                } else {
+                    s.pages[i].open_file(path, permanent)
+                    if permanent { s.pages[i].focus_current(mut cmds) }
+                }
             }
         }
         .Panes(m) => s.panes.on(m, now)
@@ -392,7 +395,6 @@ priv fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Ou
         .None => {}
     }
 }
-
 fn State.setup_blocks_commands(s: State) -> bool {
     if s.launch.covered() || s.launch.disk.is_open() { return true }
     let target = s.computer_target()

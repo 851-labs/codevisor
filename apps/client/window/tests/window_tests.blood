@@ -241,11 +241,14 @@ test "on every system a key does one thing in each place, and leaves alone what 
                 let name = "$style $place $c"
                 let label = keymap.label_in(c.id(), now)
                 // Only in the menus and the palette.
-                if c is .NewBot | .NewProject | .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts {
+                let focus = c is .FocusLeft | .FocusRight | .FocusUp | .FocusDown
+                if c is .NewBot | .NewProject | .SplitLeft | .SplitUp | .ShowWindow | .Updates | .Shortcuts | .CloseTab
+                    || focus && !(style is .Mac) {
                     assert label.is_empty()
                     continue
                 }
-                let counts = c.place().is_empty() || now.contains(c.place()) || c is .ShowFind && place == "shell"
+                let counts = c.place().is_empty() || now.contains(c.place())
+                    || place == "shell" && (c is .ShowFind || c.tab_slot().is_some() && !(style is .Mac))
                 assert (name.clone(), !label.is_empty()) == (name.clone(), counts)
                 assert (name.clone(), label.is_empty() || taken.insert(label)) == (name, true)
             }
@@ -789,6 +792,7 @@ test "chat links reach the browser service and the workspace editor" {
         for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         rest(mut d)
         assert tabs(d) == ["Chart token spend per model", "README.md"]
+        assert d.focused_name().starts_with("README.md")
     }
 }
 

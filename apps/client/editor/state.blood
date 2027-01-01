@@ -36,6 +36,10 @@ pub fn State.surface_id(s: State) -> ui.Id { s.source }
 pub fn State.path(s: State) -> view str { s.path }
 /// A closed tab no longer receives events. Never replay an unconfirmed write when reopening it.
 pub fn State.close(mut s: State) {
+    // Undo belongs to the document. The keyboard targets belong to the old pane.
+    s.source = ui.Id.none()
+    s.query = ui.Id.none()
+    s.line_field = ui.Id.none()
     if s.sync is .Reading(_) { s.sync = .Opening }
     if s.sync is .Checking(reason, _) { s.sync = .CheckDisk(reason) }
     if s.sync is .Writing(_, _) { s.sync = .Failed("Save unconfirmed · check disk before retrying") }

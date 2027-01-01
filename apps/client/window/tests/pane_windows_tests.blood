@@ -111,8 +111,8 @@ test "reopening a side chat keeps the unsent draft and takes the next keystroke"
     d.type_text("Keep this idea")
     press(mut d, .Close)
     rest(mut d)
-    let id = d.page.state.pages[d.page.state.page_index() ?? return assert false].id().to_owned()
-    d.send_msg(.Page(id, .Reopen))
+    assert d.page.state.can_run(.Reopen)
+    press(mut d, .Reopen)
     rest(mut d)
     assert d.focused_name().starts_with("Message")
     d.type_text(" for later")
@@ -151,4 +151,49 @@ test "the first snapshot and first open see the same saved split and stale save 
     assert mounted.pane_id == snapshot.pane_id && mounted.tabs[0].splits.len() == 2
     let (_, unchanged) = after.pending_layouts()
     assert unchanged.is_empty()
+}
+
+test "numbered tabs follow the current order with the sidebar folded and nine always means last" {
+    let d = open_window(1500.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .ToggleSidebar)
+    press(mut d, .NewTab)
+    rest(mut d)
+    d.click("Terminal")
+    rest(mut d)
+    assert d.focused_name().starts_with("Terminal")
+    assert !d.page.state.can_run(.Tab3)
+    press(mut d, .Tab1)
+    rest(mut d)
+    assert d.focused_name().starts_with("Message")
+    press(mut d, .Tab9)
+    rest(mut d)
+    assert d.focused_name().starts_with("Terminal")
+    press(mut d, .NewTab)
+    rest(mut d)
+    press(mut d, .Tab2)
+    rest(mut d)
+    assert d.focused_name().starts_with("Terminal")
+    press(mut d, .Tab9)
+    rest(mut d)
+    assert d.focused_name().starts_with("Search new tab options")
+    d.send_msg(.Run(Command.CloseTab.id()))
+    rest(mut d)
+    assert d.focused_name().starts_with("Terminal")
+}
+
+test "all four split and focus commands follow the title and restore typing to the original chat" {
+    for (split, back) in [
+        (Command.SplitLeft, Command.FocusRight), (.SplitUp, .FocusDown)
+        (.SplitRight, .FocusLeft), (.SplitDown, .FocusUp)
+    ] {
+        let d = open_window(1540.0, client.samples.snapshot())
+        open_workspace(mut d, "Chart token spend per model")
+        d.send_msg(.Run(split.id()))
+        rest(mut d)
+        assert d.page.state.title() == "New Tab" && d.focused_name().starts_with("Search new tab options")
+        d.send_msg(.Run(back.id()))
+        rest(mut d)
+        assert d.page.state.title() == "Chart token spend per model" && d.focused_name().starts_with("Message")
+    }
 }

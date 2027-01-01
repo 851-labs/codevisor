@@ -129,7 +129,9 @@ pub fn State.cancel_entry(mut s: State) { s.entry = .Idle }
 pub fn State.await_entry(mut s: State) {
     let t = s.tabs[s.selected]
     let leaf = t.leaves[t.focused_leaf()]
-    if leaf.content is .Chat(_) | .Side(_) { s.entry = .AwaitingSurface(t.id.text.clone(), leaf.pane) }
+    if leaf.content is .Chat(_) | .Side(_) | .Editor(_) | .Review(_) {
+        s.entry = .AwaitingSurface(t.id.text.clone(), leaf.pane)
+    }
 }
 
 pub fn State.focus_current<M>(mut s: State, mut cmds: ui.Cmds<M>) {
@@ -163,7 +165,7 @@ priv fn State.on_content(
         if s.window_of(tab, pane).is_some() { cmds.focus(id) }
         else if s.selected != i || s.tabs[i].panes.focused() != pane { m = .NewTab(.MountedQuietly(id)) }
     }
-    let mounted = m is .Side(.Compose(.Mounted { .. }))
+    let mounted = m is .Side(.Compose(.Mounted { .. })) | .Review(.Rows(.Sized { .. }))
     let before = s.tabs[i].leaves[j].content.has_edits()
     let out = cmds.scope({ (move msg: client.contents.Msg) -> Msg => .Content {
         tab: tab.clone(), pane, msg
@@ -172,7 +174,7 @@ priv fn State.on_content(
     }
     let part = s.tabs[i].leaves[j].content
     if s.entry is .AwaitingSurface(key, target) && key == tab && target == pane
-        && (mounted || !(part is .Side(_))) && part.surface() is .Some(id) {
+        && (mounted || part is .Chat(_) | .Editor(_)) && part.surface() is .Some(id) {
         s.entry = .Idle
         if s.selected == i && s.tabs[i].panes.focused() == pane { cmds.focus(id) }
     }
@@ -185,14 +187,17 @@ priv fn State.on_content(
         .Some(.Reserve(key)) => s.tabs[i].leaves[j].origin = .Shared(key.clone())
         .Some(.Becomes { title, content }) => {
             if s.selected == i && s.tabs[i].panes.focused() == pane
-                && (content is .NewChat || s.tabs[i].leaves[j].descriptor is .NewChat) {
+                && (content is .NewChat | .File { .. } | .Changes || s.tabs[i].leaves[j].descriptor is .NewChat) {
                 s.entry = .AwaitingSurface(tab.clone(), pane)
             }
             s.tabs[i].lifetime = .Permanent
             if !s.change_content(i, j, title, content, before != edited) { return .None }
         }
         .Some(.Preview(files, at, me)) => return .Some(.Preview(move files, at, me))
-        .Some(.OpenFile(path)) => s.open_file(path, false)
+        .Some(.OpenFile(path)) => {
+            s.open_file(path, false)
+            s.enter(mut cmds)
+        }
         .None => if before == edited { return .None }
     }
     s.refresh_strip()
@@ -312,7 +317,9 @@ pub fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>) -> Ve
 pub fn State.open_file(mut s: State, path: str, permanent: bool) {
     for i in 0..s.tabs.len() {
         let t = s.tabs[i]
-        if t.leaves[t.focused_leaf()].content.file() is .Some(name) && name == path {
+        if t.leaves.find_index({ l => l.content.file() is .Some(name) && name == path }) is .Some(j) {
+            let pane = t.leaves[j].pane
+            let _ = s.tabs[i].panes.tree.focus_on(pane)
             if permanent { s.tabs[i].lifetime = .Permanent }
             let _ = s.select(i)
             return
