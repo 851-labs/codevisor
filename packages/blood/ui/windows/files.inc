@@ -21,10 +21,10 @@ uint64_t blood_ui_answers(uint64_t host, uint64_t token, uint8_t *out, uint64_t 
     BORROW_SHELL(s, host);
     // Desktop activation has a reserved token beyond the 32-bit dialog ids.
     if (s && token == 0x100000000ULL) {
-        size_t n = strlen(s->activation);
+        size_t n = strlen(app_link);
         if (n && out && cap >= n) {
-            memcpy(out, s->activation, n);
-            *s->activation = 0;
+            memcpy(out, app_link, n);
+            *app_link = 0;
         }
         return n;
     }

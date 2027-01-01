@@ -195,6 +195,8 @@ uint64_t blood_ui_popup_menu(uint64_t host, uint64_t token, uint64_t style, floa
 }
 
 #include "alert.inc"
+// The workspace of the link that the app was opened with, until the main window asks for it.
+static char app_link[129];
 #include "files.inc"
 #include "tray.inc"
 #include "toast.inc"

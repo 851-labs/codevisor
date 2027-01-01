@@ -1,11 +1,11 @@
 // The app itself, beside its windows (host/app.blood): a shell without a surface, whose inbox works like that of a
 // window. It has a window that nobody sees, for what Windows tells an app and no window of ours: clicks on its icon in
-// the notification area, that it came to the front, and that the session ends.
-//
-// Still open here: one copy at a time (blood_ui_app_claim), which answers 0 until then.
+// the notification area, that it came to the front, that the session ends, and that a second copy of the app started.
 enum { ANSWER_ITEM = 5 };
 // Windows waits 5 s for an answer and then ends the process all the same.
 enum { LONGEST_SESSION_END_MS = 4500 };
+enum { SHOW_APP = 0x43564c31, LOOK_EVERY_MS = 50, LONGEST_ANSWER_MS = 2000 };
+#define APP_WINDOW L"BloodUiApp"
 // The icon in the notification area is there as long as it has a menu.
 static struct { HWND hwnd; HMENU menu; uint32_t token; UINT taskbar_made; WCHAR label[128]; } app_item;
 
@@ -36,12 +36,33 @@ static void drop_app_item(void) {
     DestroyMenu(app_item.menu);
     app_item.menu = NULL;
 }
-static BOOL CALLBACK raise_window(HWND hwnd, LPARAM raised) {
+// The lock that this copy of the app holds. Its name is the title of the app's window, where the next copy finds it.
+static struct { HANDLE lock; WCHAR name[24]; } app_copy;
+static bool keep_link(const WCHAR *id, size_t n) {
+    if (n >= ARRAYSIZE(app_link)) return false;
+    for (size_t i = 0; i < n; i++)
+        if (!(id[i] < 128 && (isalnum(id[i]) || id[i] == L'-' || id[i] == L'_'))) return false;
+    for (size_t i = 0; i < n; i++) app_link[i] = (char)id[i];
+    if (n) app_link[n] = 0;
+    return true;
+}
+struct Raised { HWND hwnd; bool is_in_front; };
+static BOOL CALLBACK raise_window(HWND hwnd, LPARAM found) {
+    struct Raised *raised = (struct Raised *)found;
     WCHAR name[32];
     if (!IsWindowVisible(hwnd) || !GetClassNameW(hwnd, name, ARRAYSIZE(name)) || wcscmp(name, g_wndclass_name)) return TRUE;
     if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
-    *(bool *)raised = SetForegroundWindow(hwnd);
+    *raised = (struct Raised){hwnd, SetForegroundWindow(hwnd)};
     return FALSE;
+}
+// The app decides what to open when it has no window.
+static void show_app(void) {
+    struct Raised raised = {0};
+    EnumThreadWindows(GetCurrentThreadId(), raise_window, (LPARAM)&raised);
+    UiHostBorrow window __attribute__((cleanup(ui_host_borrow_end))) = {&g_shells, 0, NULL};
+    if (raised.hwnd) window.ptr = borrow_shell_for_hwnd(raised.hwnd, &window.handle);
+    if (window.ptr) (void)push_event_shell(window.ptr, (HostEvent){.kind = EV_TICK, .t_ns = mono_ns()});
+    push_to_app((HostEvent){.kind = UI_EV_REOPEN, .mods = raised.is_in_front, .a = raised.is_in_front});
 }
 static void choose_app_item(int x, int y) {
     // Without a window in front the menu would stay when somebody clicks beside it.
@@ -55,12 +76,15 @@ static LRESULT CALLBACK app_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_TRAY && app_item.menu) {
         const UINT what = LOWORD(lp);
         if (what == WM_CONTEXTMENU) choose_app_item((short)LOWORD(wp), (short)HIWORD(wp));
-        if (what == NIN_SELECT || what == NIN_KEYSELECT) {
-            bool raised = false;
-            EnumThreadWindows(GetCurrentThreadId(), raise_window, (LPARAM)&raised);
-            push_to_app((HostEvent){.kind = UI_EV_REOPEN, .mods = raised, .a = raised});
-        }
+        if (what == NIN_SELECT || what == NIN_KEYSELECT) show_app();
         return 0;
+    }
+    if (msg == WM_COPYDATA) {
+        const COPYDATASTRUCT *asked = (const COPYDATASTRUCT *)lp;
+        if (!asked || asked->dwData != SHOW_APP || (asked->cbData && !asked->lpData)) return FALSE;
+        if (!keep_link(asked->lpData, asked->cbData / sizeof(WCHAR))) return FALSE;
+        show_app();
+        return TRUE;
     }
     if (msg == WM_ACTIVATEAPP) push_to_app((HostEvent){.kind = UI_EV_ACTIVE, .a = wp != 0});
     if (msg == WM_ENDSESSION && wp) push_to_app((HostEvent){.kind = EV_QUIT, .mods = UI_QUIT_APP});
@@ -74,21 +98,21 @@ static LRESULT CALLBACK session_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
     if (msg == WM_ENDSESSION && wp) Sleep(LONGEST_SESSION_END_MS);
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
-static HWND unseen_window(const WCHAR *name, WNDPROC proc) {
+static HWND unseen_window(const WCHAR *name, const WCHAR *title, WNDPROC proc) {
     const WNDCLASSW kind = {.lpfnWndProc = proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = name};
     RegisterClassW(&kind);
-    return CreateWindowExW(0, name, L"", 0, 0, 0, 0, 0, NULL, NULL, kind.hInstance, NULL);
+    return CreateWindowExW(0, name, title, 0, 0, 0, 0, 0, NULL, NULL, kind.hInstance, NULL);
 }
 static DWORD WINAPI hold_session_end(void *unused) {
     (void)unused;
     MSG msg;
-    if (unseen_window(L"BloodUiSessionEnd", session_proc))
+    if (unseen_window(L"BloodUiSessionEnd", L"", session_proc))
         while (GetMessageW(&msg, NULL, 0, 0) > 0) DispatchMessageW(&msg);
     return 0;
 }
 static void open_app_window(void) {
     app_item.taskbar_made = RegisterWindowMessageW(L"TaskbarCreated");
-    app_item.hwnd = unseen_window(L"BloodUiApp", app_proc);
+    app_item.hwnd = unseen_window(APP_WINDOW, app_copy.name, app_proc);
     const HANDLE holder = CreateThread(NULL, 0, hold_session_end, NULL, 0, NULL);
     if (holder) CloseHandle(holder);
 }
@@ -150,4 +174,43 @@ uint64_t blood_ui_app_set_item(uint64_t app, uint64_t token, const uint8_t *byte
     drop_app_item();
     return 0;
 }
-uint64_t blood_ui_app_claim(const uint8_t *path_ptr, uint64_t path_len, uint64_t wait_ms) { return 0; }
+
+// ---- One copy at a time. The lock keeps the second one out, however the first one ends.
+
+static bool call_other(const WCHAR *link, DWORD length) {
+    const HWND other = FindWindowExW(NULL, NULL, APP_WINDOW, app_copy.name);
+    if (!other) return false;
+    DWORD process;
+    DWORD_PTR shows = 0;
+    COPYDATASTRUCT ask = {SHOW_APP, length * (DWORD)sizeof *link, (void *)link};
+    GetWindowThreadProcessId(other, &process);
+    // Only the copy that the person just started may let another one come to the front.
+    AllowSetForegroundWindow(process);
+    return SendMessageTimeoutW(other, WM_COPYDATA, 0, (LPARAM)&ask, SMTO_ABORTIFHUNG, LONGEST_ANSWER_MS, &shows) && shows;
+}
+uint64_t blood_ui_app_claim(const uint8_t *path, uint64_t len, uint64_t wait_ms) {
+    WCHAR file[2048], link[ARRAYSIZE(app_link)];
+    const int n = path && len && len < ARRAYSIZE(file) && !memchr(path, 0, len)
+        ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path, (int)len, file, ARRAYSIZE(file) - 1) : 0;
+    if (!n) return 0;
+    file[n] = 0;
+    uint64_t hash = 14695981039346656037uLL;
+    for (uint64_t i = 0; i < len; i++) hash = (hash ^ path[i]) * 1099511628211uLL;
+    swprintf_s(app_copy.name, ARRAYSIZE(app_copy.name), L"At%016llx", hash);
+    // The starter in apps/client/installed/windows leaves it there. What this app starts has nothing to do with the link.
+    DWORD length = GetEnvironmentVariableW(L"CODEVISOR_OPEN", link, ARRAYSIZE(link));
+    if (length >= ARRAYSIZE(link)) length = 0;
+    SetEnvironmentVariableW(L"CODEVISOR_OPEN", NULL);
+    const uint64_t until = GetTickCount64() + wait_ms;
+    HANDLE held;
+    while ((held = CreateFileW(file, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL)) == INVALID_HANDLE_VALUE) {
+        if (GetLastError() != ERROR_SHARING_VIOLATION) return 0;
+        // A copy that is about to end has no window any more, and then this one goes on in its place.
+        if (call_other(link, length) || GetTickCount64() >= until) return UI_CLAIM_TAKEN;
+        Sleep(LOOK_EVERY_MS);
+    }
+    if (app_copy.lock) CloseHandle(app_copy.lock);
+    app_copy.lock = held;
+    keep_link(link, length);
+    return UI_CLAIM_ALONE;
+}

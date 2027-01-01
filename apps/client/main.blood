@@ -36,7 +36,7 @@ pub fn main() -> u8 {
         let app = if args.is_empty() { installed.App.find() } else { Option<installed.App>.None }
         if app is .Some(one) {
             if !one.claim() { return 0 }
-            args = ["--server-data", one.data(), "--cache", one.cache()]
+            args = ["--server-data", one.data(), "--cache", one.cache(), "--client-data", one.own()]
         }
         webview.Native.prepare()
         let is_installed = app is .Some(_)
@@ -81,7 +81,7 @@ pub fn main() -> u8 {
                 a.window.restore_projects(move record)
                 import_composers(folders.profile)
                 a.window.restore_drafts(profile.drafts(folders.profile))
-                let testing = trial(args)
+                let testing = if is_installed { Option<Trial>.None } else { trial(args) }
                 defer { if testing is .Some(_) { errors.live.Native.stop() } }
                 let workers = Workers.open()
                 let (account_line, account_end) = worker.open<cloud.live.Job, cloud.live.Event>()

@@ -26,7 +26,7 @@ pub layer System: LoginItem needs { Native } {
     fn set(on: bool) -> Status { status_of(Native.set(on)) }
     fn show_settings() { Native.show_settings() }
 }
-/// As mac/login_item.m and linux/login_item.c number them.
+/// As the file of each system numbers them.
 priv fn status_of(number: u64) -> Status {
     match number { 1 => .Off, 2 => .On, 3 => .NeedsApproval, _ => .Unavailable }
 }

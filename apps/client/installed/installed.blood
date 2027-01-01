@@ -22,7 +22,7 @@ pub shareable service Computer {
     /// lock a moment longer, so then this waits for it.
     fn claim(lock: str) -> bool
     /// Whether the person runs a server of their own on this computer. Then the app starts none. On a Mac a setting
-    /// says so. On Linux it is the server that uses this data and that they installed or started themselves.
+    /// says so. Elsewhere it is the server that uses this data and that they installed or started themselves.
     fn has_own_server(data: str) -> bool
     /// What the app says about itself under this name, or nothing. The signature of the app covers it.
     fn info(name: str) -> str
@@ -31,7 +31,8 @@ pub shareable service Computer {
     /// Whether this process is a program inside this version of the app.
     fn is_own(process: i64) -> bool
     /// Has the system start the server, in place of one that it runs already. That one has to end first, which can take
-    /// long or never happen. So nobody waits: `agent_answer` says how it went.
+    /// long or never happen. So nobody waits: `agent_answer` says how it went. Windows has nobody for that. There the
+    /// app starts it, `name` is the folder of its data, and it goes on when the app ends.
     fn start_agent(name: str)
     fn agent_answer() -> AgentAnswer
     /// Whether the system runs the server of this app in this service of the person. Only for Linux. Waits for systemd.
@@ -101,6 +102,11 @@ priv const IDENTITY: str = "com.851labs.HerdMan"
 struct Places { data: str = "", own: str = "", cache: str = "", runtime: str = "" }
 /// Where this system wants them.
 fn Places.of(home: str) -> Places needs { std.sys.Env } {
+    if std.os.target() == .Windows {
+        let own = "${windows_folder("LOCALAPPDATA") ?? "$home/AppData/Local"}/Codevisor"
+        let data = windows_folder("CODEVISOR_DATA_DIR") ?? "$home/.codevisor/data"
+        return Places { data: move data, cache: "$own/Cache", runtime: "$own/Runtime", own: "$own/App" }
+    }
     if std.os.target_os() == MAC_OS {
         let own = "$home/Library/Application Support/Codevisor"
         let cache = "$home/Library/Caches/Codevisor/Client"
@@ -112,13 +118,24 @@ fn Places.of(home: str) -> Places needs { std.sys.Env } {
     Places { own: "$data/client", data: move data, runtime: cache.clone(), cache: move cache }
 }
 
+/// Windows takes both slashes, and nearly everything here only knows this one.
+priv fn windows_folder(name: str) -> Option<str> needs { std.sys.Env } {
+    .Some(std.sys.Env.var_non_empty(name)?.replace("\\", "/"))
+}
+/// A server looks for its data and its logs in the same order.
+priv fn home_folder() -> Option<str> needs { std.sys.Env } {
+    if std.os.target() != .Windows { return std.sys.Env.var("HOME") }
+    let home = windows_folder("HOME")
+    if home is .Some(_) { home } else { windows_folder("USERPROFILE") }
+}
+
 pub struct App { pub build: u64, priv home: str, priv places: Places }
 
 /// Only the released app uses what a person has. One that a developer builds has another name for macOS, and no number
-/// beside it on Linux.
+/// beside it elsewhere.
 pub fn App.find() -> Option<App> needs { Computer, std.sys.Env } {
     let build = Computer.build()?
-    let home = std.sys.Env.var("HOME")?
+    let home = home_folder()?
     .Some(App { build, places: Places.of(home), home: move home })
 }
 
@@ -131,6 +148,8 @@ pub fn version() -> str needs { Computer } {
 /// Where its server keeps everything.
 pub fn App.data(a: App) -> str { a.places.data.clone() }
 pub fn App.cache(a: App) -> str { a.places.cache.clone() }
+/// The folder of what the app itself keeps.
+pub fn App.own(a: App) -> str { a.places.own.clone() }
 /// What the app itself keeps: settings, tabs and drafts.
 fn App.own_data(a: App) -> str { "${a.places.own}/client.sqlite" }
 /// What of the app is on this computer, to delete it. The server's data isn't the app's.

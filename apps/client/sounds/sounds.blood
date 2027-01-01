@@ -74,7 +74,10 @@ priv fn open_at_login(on: bool) -> client.device.Answer needs { login_item.Login
     match login_item.LoginItem.set(on) {
         .NeedsApproval => if on {
             login_item.LoginItem.show_settings()
-            return .Failed("Allow Codevisor in System Settings, under Login Items.")
+            let place = if std.os.target() == .Windows { "Windows Settings, under Apps > Startup" } else {
+                "System Settings, under Login Items"
+            }
+            return .Failed("Allow Codevisor in $place.")
         } else { .Done }
         .On => if on { .Done } else { .Failed("Couldn’t change what opens at login.") }
         .Off | .Unavailable => if on { .Failed("Couldn’t change what opens at login.") } else { .Done }

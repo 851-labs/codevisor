@@ -440,7 +440,52 @@ static void test_app(uint64_t app, const uint8_t *menu, size_t size) {
     assert(!next_of(app, UI_EV_REOPEN).kind);
 }
 
-int main(void) {
+// Starts this program again as the second copy of an app, with the workspace of a link. It ends with what it was told.
+static HANDLE start_copy(const char *lock, const WCHAR *link) {
+    WCHAR program[MAX_PATH], words[1024];
+    assert(GetModuleFileNameW(NULL, program, MAX_PATH) && swprintf_s(words, 1024, L"test COPY \"%S\"", lock) > 0);
+    STARTUPINFOW how = {.cb = sizeof how};
+    PROCESS_INFORMATION copy;
+    SetEnvironmentVariableW(L"CODEVISOR_OPEN", link);
+    assert(CreateProcessW(program, words, NULL, NULL, FALSE, 0, NULL, NULL, &how, &copy));
+    SetEnvironmentVariableW(L"CODEVISOR_OPEN", NULL);
+    CloseHandle(copy.hThread);
+    return copy.hProcess;
+}
+static uint64_t claim(const char *lock, uint64_t wait_ms) { return blood_ui_app_claim((const uint8_t *)lock, strlen(lock), wait_ms); }
+static uint64_t claim_of(HANDLE copy, uint64_t app) {
+    DWORD told = STILL_ACTIVE;
+    const ULONGLONG until = GetTickCount64() + 10000;
+    while (WaitForSingleObject(copy, 5) == WAIT_TIMEOUT && GetTickCount64() < until) blood_ui_poll(app, 1, NULL, 0);
+    assert(GetExitCodeProcess(copy, &told));
+    CloseHandle(copy);
+    return told;
+}
+static void assert_link(uint64_t host, const char *link) {
+    char text[129];
+    const uint64_t n = blood_ui_answers(host, 0x100000000ULL, (uint8_t *)text, sizeof text);
+    assert(n == strlen(link) && !memcmp(text, link, n) && !blood_ui_answers(host, 0x100000000ULL, NULL, 0));
+}
+static void test_copies(uint64_t host) {
+    char folder[MAX_PATH], lock[MAX_PATH + 16];
+    assert(GetTempPathA(MAX_PATH, folder) && sprintf_s(lock, sizeof lock, "%shost-test.lock", folder) > 0);
+    assert(!claim("", 0) && !claim("Z:/nowhere/app.lock", 0));
+    SetEnvironmentVariableW(L"CODEVISOR_OPEN", L"chat-7");
+    assert(claim(lock, 0) == UI_CLAIM_ALONE);
+    assert(!GetEnvironmentVariableW(L"CODEVISOR_OPEN", NULL, 0));
+    assert_link(host, "chat-7");
+    const uint64_t app = blood_ui_app_open(0);
+    assert(claim_of(start_copy(lock, L"chat_8"), app) == UI_CLAIM_TAKEN);
+    assert_link(host, "chat_8");
+    assert(claim_of(start_copy(lock, NULL), app) == UI_CLAIM_TAKEN);
+    assert_link(host, "");
+    blood_ui_close(app);
+    // Nobody answers for a copy that is about to end, and it still has the lock.
+    assert(claim_of(start_copy(lock, NULL), host) == UI_CLAIM_TAKEN);
+}
+
+int main(int count, char **words) {
+    if (count == 3 && !strcmp(words[1], "COPY")) return (int)claim(words[2], 200);
     test_caret();
     test_touch();
     uint64_t host = blood_ui_open(640, 400, (void *)"Window", 6, UI_WINDOW_HEADLESS_DAEMON | UI_WINDOW_SCALE_1X);
@@ -562,23 +607,8 @@ int main(void) {
     }
 
     test_alert(host, hwnd);
-    WCHAR id[] = L"chat-7";
-    COPYDATASTRUCT data = {0x43564c31, sizeof(id)-sizeof(WCHAR), id};
-    assert(!SendMessageW(hwnd, WM_COPYDATA, 0, (LPARAM)&data));
-    assert(SetPropW(hwnd, L"BloodDesktopActivation", (HANDLE)1));
-    id[0] = L'/';
-    assert(!SendMessageW(hwnd, WM_COPYDATA, 0, (LPARAM)&data));
-    id[0] = L'c';
-    assert(SendMessageW(hwnd, WM_COPYDATA, 0, (LPARAM)&data));
-    assert(!SendMessageW(hwnd, WM_COPYDATA, 0, (LPARAM)&data));
-    const uint64_t token = 0x100000000ULL;
-    assert(blood_ui_answers(host, token, NULL, 0) == 6);
-    assert(blood_ui_answers(host, token, copy, sizeof(copy)) == 6);
-    assert(!memcmp(copy, "chat-7", 6));
-    assert(!blood_ui_answers(host, token, NULL, 0));
-    RemovePropW(hwnd, L"BloodDesktopActivation");
-
     test_places();
+    test_copies(host);
 
     // The app goes on without a window, and what is posted to it wakes it.
     uint64_t app = blood_ui_app_open(0);

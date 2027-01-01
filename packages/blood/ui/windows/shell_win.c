@@ -35,6 +35,9 @@
 #include "../ui_clips.h"
 #include "ui_win.h"
 
+// The taskbar and the notifications know the app by this. Its shortcut has the same (apps/client/installed/windows).
+#define APP_ID L"dev.codevisor.Codevisor"
+
 // -----------------------------------------------------------------------------
 // Constants & fallback SDK definitions
 // -----------------------------------------------------------------------------
@@ -559,7 +562,6 @@ typedef struct WinShell {
     DWORD             owner_tid;
     HWND              hwnd;
     WCHAR             tray_title[64];
-    char              activation[129];
     UINT              taskbar_created;
     HMENU             bar;
     uint32_t          bar_token;
@@ -2026,32 +2028,6 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         return 0;
     }
     switch (msg) {
-        case WM_COPYDATA: {
-            const COPYDATASTRUCT *data = (const COPYDATASTRUCT *)lp;
-            if (!data || data->dwData != 0x43564c31 || !GetPropW(hwnd, L"BloodDesktopActivation") ||
-                *s->activation || (data->cbData && !data->lpData) ||
-                data->cbData > 256 || data->cbData % sizeof(WCHAR)) return FALSE;
-            const WCHAR *id = data->lpData;
-            size_t n = data->cbData / sizeof(WCHAR);
-            for (size_t i = 0; i < n; ++i) {
-                WCHAR c = id[i];
-                if (!((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
-                      (c >= L'0' && c <= L'9') || c == L'-' || c == L'_')) return FALSE;
-            }
-            if (n) {
-                for (size_t i = 0; i < n; ++i) s->activation[i] = (char)id[i];
-                s->activation[n] = 0;
-                if (!push_event_shell(s, (HostEvent){ .kind = EV_TICK, .t_ns = mono_ns() })) {
-                    *s->activation = 0;
-                    return FALSE;
-                }
-            }
-            if (IsWindowVisible(hwnd)) {
-                if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
-                SetForegroundWindow(hwnd);
-            }
-            return TRUE;
-        }
         case WM_TRAY:
             tray_event(s, wp, lp);
             return 0;
@@ -3265,10 +3241,7 @@ static bool init_windowed_surface(WinShell *s) {
         }
     }
 
-    WCHAR desktop_id[129];
-    DWORD id_length = GetEnvironmentVariableW(L"CODEVISOR_DESKTOP_ID", desktop_id, ARRAYSIZE(desktop_id));
-    if (id_length && id_length < ARRAYSIZE(desktop_id))
-        SetCurrentProcessExplicitAppUserModelID(desktop_id);
+    SetCurrentProcessExplicitAppUserModelID(APP_ID);
 
     // Try DirectComposition first for tear-free SwapChainForComposition + vibrancy.
     do {
@@ -3296,8 +3269,6 @@ static bool init_windowed_surface(WinShell *s) {
         if (s->ignores_mouse) {
             (void)SetLayeredWindowAttributes(hwnd, 0u, 255u, LWA_ALPHA);
         }
-        if (id_length && id_length < ARRAYSIZE(desktop_id) && !s->is_overlay && !s->is_panel)
-            SetPropW(hwnd, L"BloodDesktopActivation", (HANDLE)1);
         // Keep IME disabled until blood_ui_set_ime_cursor activates a text input field.
         (void)ImmAssociateContextEx(hwnd, NULL, 0u);
         s->hwnd = hwnd;
