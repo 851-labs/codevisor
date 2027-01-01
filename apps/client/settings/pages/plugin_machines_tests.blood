@@ -33,3 +33,34 @@ test "the same server on two machines can have different IDs and independent swi
     p.learn(.Answer(client.workspaces.PluginEvent { id: retry, answer: .Ok(.Enabled(old)) }))
     assert p.peers[0].state is .Known(value) && !value.enabled && p.servers[0].enabled
 }
+
+test "Computer Use requires both permissions and turns off only after a confirmed revocation" {
+    let device = client.device.Device.new()
+    assert computer_access(device) == .Checking
+    let local = client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "here" }, kind: .Laptop, name: "Local", reach: .Online
+    }
+    let p = Plugins.new()
+    let server = custom_server()
+    server.kind = .ComputerUse
+    p.servers = [server.clone()]
+    p.screen = .Server(server.id.clone())
+    p.task = .Ready
+    let denied = client.device.Facts { access: [
+        (client.device.Permission.Accessibility, client.device.Access.Denied), (.ScreenRecording, .Granted)
+    ] }
+    p.check_permissions(device, denied, [local.clone()])
+    assert p.task is .Ready
+    device.on(.Facts(client.device.Facts { access: [
+        (client.device.Permission.Accessibility, client.device.Access.Granted), (.ScreenRecording, .Granted)
+    ] }))
+    assert computer_access(device) == .Allowed
+    p.check_permissions(device, client.device.Facts {}, [local.clone()])
+    assert p.task is .Ready
+    p.check_permissions(device, denied, [local.clone()])
+    assert p.task is .Queued(.Enable(id, on)) && id == server.id && !on
+    device.on(.Facts(denied.clone()))
+    let item = client.settings.rows.Row.switch("on", "Local", false, Msg.Plugin(.Toggle(server.id.clone())))
+    gate(computer_access(device), mut item)
+    assert item.state is .Off { .. }
+}

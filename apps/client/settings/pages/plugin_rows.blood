@@ -14,7 +14,7 @@ fn plugins(k: Known) -> client.settings.rows.Page<Msg> {
         client.settings.rows.EmptyPage { icon: .Plugins, title: "No machine connected",
             button: .Some(plug_button("Back to Plugins", .Home)) }
     ) }
-    let page = plugin_body(p, machine, k.machines)
+    let page = plugin_body(p, machine, k)
     if !(machine.reach is .Online) {
         page.notices.push(client.settings.rows.Notice {
             id: "offline", kind: .Warning, title: "${machine.name} is offline"
@@ -50,7 +50,7 @@ fn plugins(k: Known) -> client.settings.rows.Page<Msg> {
     page
 }
 priv fn plugin_body(
-    p: Plugins, machine: client.workspaces.Machine, machines: Vec<client.workspaces.Machine>
+    p: Plugins, machine: client.workspaces.Machine, k: Known
 ) -> client.settings.rows.Page<Msg> {
     match p.screen {
         .SignIn(id, login, progress, resume) => {
@@ -81,9 +81,9 @@ priv fn plugin_body(
             }
             page_of([group])
         }
-        .Installed => installed(p, machine, machines)
+        .Installed => installed(p, machine, k.machines)
         .Server(id) | .Chrome(id, _) => {
-            for s in p.servers { if s.id == id { return server_page(p, s, machine, machines) } }
+            for s in p.servers { if s.id == id { return server_page(p, s, machine, k) } }
             page_of([plug_section("Plugin no longer installed", [])])
         }
         .Catalog(query, items) => catalog(p, query, items)
@@ -180,7 +180,7 @@ priv fn status(s: api.McpServer) -> client.settings.rows.Status {
     }
 }
 priv fn server_page(
-    p: Plugins, s: api.McpServer, m: client.workspaces.Machine, machines: Vec<client.workspaces.Machine>
+    p: Plugins, s: api.McpServer, m: client.workspaces.Machine, k: Known
 ) -> client.settings.rows.Page<Msg> {
     let id = s.id
     let enabled = client.settings.rows.Row.switch("enabled", m.name, s.enabled, Msg.Plugin(.Toggle(id.clone())))
@@ -208,11 +208,24 @@ priv fn server_page(
         group.buttons.push(plug_button("Sign In", .Ask(.SignIn(id.clone(), .Server))))
     }
     if s.can_remove { group.buttons.push(plug_button("Remove Plugin…", .Confirm(.Remove(id.clone())))) }
+    let local = k.machines[0].id
+    let access = computer_access(k.device)
+    if m.id == local && s.kind is .ComputerUse { gate(access, mut enabled) }
     let available = section("Machines", [enabled])
-    for other in machines {
-        if other.id != m.id { available.rows.push(p.peer_row(other, s.name)) }
+    for other in k.machines {
+        if other.id == m.id { continue }
+        let item = p.peer_row(other, s.name)
+        if other.id == local && s.kind is .ComputerUse { gate(access, mut item) }
+        available.rows.push(move item)
     }
     let sections: Vec<client.settings.rows.Section<Msg>> = [group, available]
+    if s.kind is .ComputerUse {
+        let rows: Vec<client.settings.rows.Row<Msg>> = []
+        for one in [client.device.Permission.Accessibility, client.device.Permission.ScreenRecording] {
+            if !(k.device.access(one) is .NotNeeded) { rows.push(permission(k, one)) }
+        }
+        if !rows.is_empty() { sections.push(section("Permissions", move rows).counts_for(.ThisComputer)) }
+    }
     if s.capabilities is .Some(caps) { contributions(caps, mut sections) }
     page_of(move sections)
 }
