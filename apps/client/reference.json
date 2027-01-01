@@ -5,5 +5,21 @@
   "chat-media": ["press Show fan speed in the menu bar, working", "move 620 110"],
   "sidebar-machines": ["rightclick 90 104", "press Group by Machine", "move 620 110"],
   "sidebar-projects": ["rightclick 90 104", "press Group by Project", "move 620 110"],
-  "sidebar-offline": ["rightclick 90 104", "press Group by Machine", "move 620 110"]
+  "sidebar-offline": [],
+  "inspector-info": ["press Add skin tones to the picker, unread", "move 620 110"],
+  "inspector-harness": [
+    "press Add skin tones to the picker, unread",
+    "press Harness",
+    "move 620 110"
+  ],
+  "inspector-machine": [
+    "press Add skin tones to the picker, unread",
+    "press Machine",
+    "move 620 110"
+  ],
+  "inspector-media": ["press Add skin tones to the picker, unread", "press Media", "move 620 110"],
+  "inspector-links": ["press Add skin tones to the picker, unread", "press Links", "move 620 110"],
+  "inspector-files": ["press Add skin tones to the picker, unread", "press Files", "move 620 110"],
+  "chat-question": ["press Fix search for flag emoji, waits for your answer", "move 620 110"],
+  "chat-failed": ["press Add an RSS feed to the blog, failed: The build broke", "move 620 110"]
 }

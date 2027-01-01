@@ -1,10 +1,10 @@
-import { spawn } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
-import { parseArgs } from "node:util"
+import { parseArgs, promisify } from "node:util"
 
 import { delay, waitForExit } from "../../packages/devtools/src/child-processes.ts"
 import { developmentLayout } from "../../packages/devtools/src/dev-layout.ts"
@@ -13,9 +13,12 @@ import { serveMachine } from "./server.mjs"
 import { openStage } from "./stage.mjs"
 import { appVersion, latestAppVersion, machines } from "./world.mjs"
 
+const bundleId = "com.851labs.Codevisor.Reference"
+const run = promisify(execFile)
 const readyTimeoutSeconds = 90
 const settleMilliseconds = 2500
-const stepMilliseconds = 2000
+const stepMilliseconds = 3000
+const lostMilliseconds = 12_000
 
 const { values: options, positionals: wanted } = parseArgs({
   allowPositionals: true,
@@ -69,15 +72,16 @@ async function takeTour(name, appearance) {
   if (last < 0) return
 
   const scratch = await mkdtemp(join(tmpdir(), "codevisor-reference-"))
+  const bundle = await ownCopy(join(scratch, "Codevisor.app"))
   const missing = join(scratch, "missing.log")
   const world = machines.map((machine) => ({ ...machine, ...tour.machines?.[machine.deviceId] }))
   const servers = world.map((machine) => serveMachine(machine, missing))
-  const app = await launch(tour, appearance, world, servers, scratch)
+  const app = await launch(bundle, tour, appearance, world, servers, scratch)
   try {
     await waitUntilReady(join(scratch, "ready"), app)
     await delay(settleMilliseconds)
     for (const [shot, steps] of shots.slice(0, last + 1)) {
-      await take(app, tour, steps)
+      await take(app, servers, world, steps)
       if (isWanted(name, shot)) await picture(app, tour, `${shot}-${appearance}`)
     }
     await reportMissing(missing)
@@ -86,14 +90,21 @@ async function takeTour(name, appearance) {
     await waitForExit(app)
     for (const server of servers) server.stop(true)
     await rm(scratch, { recursive: true, force: true })
+    await forgetPreferences()
   }
 }
 
-async function take(app, tour, steps) {
+async function take(app, servers, world, steps) {
   for (const step of steps) {
-    await stage.run(app.pid, step)
+    if (step[0] === "cut") await cutOff(step[1], servers, world)
+    else await stage.run(app.pid, step)
     await delay(stepMilliseconds)
   }
+}
+
+async function cutOff(deviceId, servers, world) {
+  await servers[world.findIndex((machine) => machine.deviceId === deviceId)].stop(true)
+  await delay(lostMilliseconds)
 }
 
 async function picture(app, tour, name) {
@@ -103,7 +114,7 @@ async function picture(app, tour, name) {
   if (options.tree) await writeFile(join(output, `${name}.txt`), await stage.tree(app.pid))
 }
 
-async function launch(tour, appearance, world, servers, scratch) {
+async function launch(bundle, tour, appearance, world, servers, scratch) {
   const configuration = join(scratch, "run.json")
   const home = join(scratch, "home")
   await mkdir(home)
@@ -130,15 +141,13 @@ async function launch(tour, appearance, world, servers, scratch) {
     })
   )
   return spawn(
-    join(builtApp(), "Contents/MacOS/Codevisor"),
+    join(bundle, "Contents/MacOS/Codevisor"),
     [
       "-AppleLanguages",
       "(en)",
       "-AppleLocale",
       "en_US@hours=h23",
       "-ApplePersistenceIgnoreState",
-      "YES",
-      "-AppleReduceDesktopTinting",
       "YES",
       "--use-mock-keychain"
     ],
@@ -152,6 +161,17 @@ async function launch(tour, appearance, world, servers, scratch) {
       stdio: ["ignore", "ignore", "inherit"]
     }
   )
+}
+
+async function ownCopy(bundle) {
+  await run("/bin/cp", ["-Rc", builtApp(), bundle])
+  const information = join(bundle, "Contents/Info.plist")
+  await run("/usr/bin/plutil", ["-replace", "CFBundleIdentifier", "-string", bundleId, information])
+  return bundle
+}
+
+async function forgetPreferences() {
+  await run("/usr/bin/defaults", ["delete", bundleId]).catch(() => undefined)
 }
 
 function builtApp() {

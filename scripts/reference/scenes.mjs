@@ -1,4 +1,4 @@
-import { chatNamed, machines } from "./world.mjs"
+import { chatNamed } from "./world.mjs"
 
 const machineOf = (chat) => `cloud:${chat.project.machine}`
 const open = (title) => {
@@ -6,13 +6,13 @@ const open = (title) => {
   return ["say", `chat ${machineOf(chat)} ${chat.id}`]
 }
 const prefer = (key, value) => ["say", `prefer ${key} ${JSON.stringify(value)}`]
-const inspector = (tab) => prefer("workspace.inspectorTab", tab)
+const inspector = (tab) => prefer("workspace.inspectorTab", storedTab[tab] ?? tab)
 const settings = (tab) => ["say", `settings ${tab}`]
 
 const doneChat = "Add skin tones to the picker"
-const offlineMachine = { [machines.at(-1).deviceId]: { online: false } }
 
 const inspectorTabs = ["info", "harness", "machine", "media", "links", "files"]
+const storedTab = { media: "photos" }
 const settingsTabs = [
   "account",
   "machines",
@@ -47,12 +47,13 @@ export const tours = {
       "new-chat": [],
       "sidebar-machines": [prefer("sidebar.grouping", "machine")],
       "sidebar-projects": [prefer("sidebar.grouping", "project")],
-      bots: [prefer("sidebar.grouping", "flat"), prefer("sidebar.mode", "bots")]
+      "sidebar-offline": [
+        prefer("sidebar.grouping", "flat"),
+        ["cut", "vps"],
+        ["say", "disconnect vps"]
+      ],
+      bots: [prefer("sidebar.grouping", "flat"), prefer("sidebar.mode", "chat")]
     }
-  },
-  offline: {
-    machines: offlineMachine,
-    shots: { "sidebar-offline": [prefer("sidebar.grouping", "machine")] }
   },
   settings: {
     window: "second",

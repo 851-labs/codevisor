@@ -40,7 +40,7 @@
         .task {
           ReferenceWindows.placeMainWindow()
           await ReferenceEnvironment.connect(environment)
-          commands = ReferenceCommands(openSettings: { openSettings() })
+          commands = ReferenceCommands(environment: environment, openSettings: { openSettings() })
           ReferenceWindows.announce()
         }
     }
