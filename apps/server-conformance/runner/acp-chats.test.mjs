@@ -224,6 +224,7 @@ for (const [name, response] of Object.entries({
     await side.untilEvent("the work", hasText("Working"))
     const steered = await side.ask(side.agents.steer("session-1", { text: "faster" }))
     await side.ask(side.agents.cancel("session-1"))
+    await side.untilAsked("session/cancel")
     await side.ask(side.agents.closeAgentSession("session-1"))
     return [idle, steered, await said]
   })
