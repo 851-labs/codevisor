@@ -204,11 +204,16 @@ test "capture offers a retry and only the selected paused movie gets the marked 
     s.on(.Started(core.RequestId.new(1)), mut c)
     s.on(reply(1, .Ready(client.media.CopyOnDisk { path: "film" })), mut c)
     s.on(.Mark, mut c)
-    assert s.shown is .Some(a) && a.stage is .Movie(_, _, .Requested)
+    assert s.shown is .Some(a) && a.stage is .Movie(_, _, .Requested(_))
+    s.on(.CaptureTimeout(c.now() + 1), mut c)
+    assert s.shown is .Some(waiting) && waiting.stage is .Movie(_, _, .Requested(_))
+    s.on(.CaptureTimeout(c.now()), mut c)
+    assert s.shown is .Some(slow) && slow.stage is .Movie(_, _, .Failed(_))
+    s.on(.Mark, mut c)
     for n in 2..4 {
         let id = core.RequestId.new(n)
         let .Some(g) = std.mem.take(mut s.shown) else { return assert false }
-        let .Movie(v, p, .Requested) = std.mem.replace(mut g.stage, .Request) else { return assert false }
+        let .Movie(v, p, .Requested(_)) = std.mem.replace(mut g.stage, .Request) else { return assert false }
         g.stage = .Movie(move v, move p, .Saving(id, 640, 360))
         s.shown = .Some(move g)
         if n == 2 {
@@ -218,6 +223,7 @@ test "capture offers a retry and only the selected paused movie gets the marked 
         } else {
             s.on(.Saved(client.media.Saved { id, result: .Saved("Frame.png") }), mut c)
             assert s.shown is .Some(d) && d.stage is .Image(i, _, .Mark(_, _, _), .Frame(_, _)) && i.width == 640
+            assert s.shown is .Some(frame) && frame.marked_name() == "Frame.png"
             s.on(.Next, mut c)
             s.on(.Cancel, mut c)
             assert s.shown is .Some(e) && e.at == 0 && e.stage is .Movie(_, _, .Idle)

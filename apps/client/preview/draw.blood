@@ -127,7 +127,8 @@ priv fn Gallery.bar(g: Gallery, w: f32, compact: bool, p: kit.Palette, mut v: ui
             }
             let font = p.font(.Headline)
             let used = if g.stage is .Image(_, _, .Mark(_, _, _), _) { 700.0 } else { 412.0 }
-            let name = kit.truncate(mut v, item.name, font, std.num.max(40.0, w - used), .Middle)
+            let title = if g.stage is .Image(_, _, .Mark(_, _, _), _) { g.marked_name() } else { item.name.clone() }
+            let name = kit.truncate(mut v, title, font, std.num.max(40.0, w - used), .Middle)
             v.text("name", name, v.style(ui.Style { font, color: .Some(p.label) }))
             space(mut v)
         }

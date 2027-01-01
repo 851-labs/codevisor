@@ -1,20 +1,21 @@
 namespace client.preview
 
 enum Capture {
-    Idle, Requested, Ready(client.media.Frame), Saving(core.RequestId, u64, u64), Failed(str)
+    Idle, Requested(u64), Ready(client.media.Frame), Saving(core.RequestId, u64, u64), Failed(str)
 }
 
-fn Gallery.capture(mut g: Gallery) {
+fn Gallery.capture(mut g: Gallery, mut c: ui.Cmds<Msg>) {
     if !(g.items[g.at].kind is .Video) { return }
     let .Movie(_, _, state) = g.stage else { return }
-    if state is .Requested | .Ready(_) | .Saving(_, _, _) { return }
+    if state is .Requested(_) | .Ready(_) | .Saving(_, _, _) { return }
     let .Movie(video, player, _) = std.mem.replace(mut g.stage, .Request) else { return }
-    g.stage = .Movie(move video, move player, .Requested)
+    g.stage = .Movie(move video, move player, .Requested(c.now()))
+    c.after(std.time.millis(10000), .CaptureTimeout(c.now()))
 }
 
 fn Capture.advance(mut stage: Capture, output: playback.Output, player: kit.video.Player, path: str)
     -> bool needs { playback.Native } {
-    if !(stage is .Requested) || player.is_busy() { return false }
+    if !(stage is .Requested(_)) || player.is_busy() { return false }
     if player.has_frame() && move output.snapshot(path) is .Some((width, height, pixels)) {
         stage = .Ready(client.media.Frame { width, height, pixels })
     } else { stage = .Failed("No frame available") }
@@ -58,7 +59,7 @@ fn Gallery.frame_tools(g: Gallery, capture: Capture, p: kit.Palette, mut v: ui.V
             g.button("mark", "Mark Up Frame", .Markup, "⌘⇧M", .Mark, p, mut v)
             v.key_first(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .Mark)
         }
-        .Requested | .Ready(_) | .Saving(_, _, _) => {
+        .Requested(_) | .Ready(_) | .Saving(_, _, _) => {
             kit.progress(mut v, "progress", "Capturing frame", .None, kit.Progress { w: 80.0 }, p)
             kit.button(mut v, "stop", "Cancel", small, p, .Cancel)
         }

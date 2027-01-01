@@ -28,7 +28,7 @@ fn State.save_as(mut s: State, mut c: ui.Cmds<Msg>) {
     if s.save.busy() { return }
     let .Some(g) = s.shown else { return }
     let .Some((source, content)) = g.copy_request() else { return }
-    let name = if content is .Marked(_) { "Marked.png" } else { g.items[g.at].name.clone() }
+    let name = g.export_name(content)
     s.save = .Choosing(move source, move content)
     c.save_file(ui.FilePanel { name }, .Chosen)
 }
@@ -76,7 +76,7 @@ fn State.status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
 fn State.export_action(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     if m is .Download | .Panel(_) | .Attach && !s.save.busy() && s.shown is .Some(g) {
         let .Some((source, content)) = g.copy_request() else { return }
-        let name = if content is .Marked(_) { "Marked.png" } else { g.items[g.at].name.clone() }
+        let name = g.export_name(content)
         let to: client.media.Destination = if m is .Panel(panel) { .Panel(panel, name.clone()) }
             else if m is .Attach {
                 if g.receiver is .None { return }
@@ -94,4 +94,16 @@ fn State.export_action(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             c.save_file(ui.FilePanel {}, .Chosen)
         } else { s.save = .Submit(move r) }
     }
+}
+
+fn Gallery.marked_name(g: Gallery) -> str {
+    if g.stage is .Image(_, _, .Mark(marks, _, _), source) {
+        let clean = marks.strokes().is_empty()
+        if source is .Frame(_, _) { return if clean { "Frame.png" } else { "Marked Frame.png" } }
+        if source is .Pdf(_, at, _) { return if clean { "Page $at.png" } else { "Marked Page $at.png" } }
+    }
+    "Marked.png"
+}
+priv fn Gallery.export_name(g: Gallery, content: client.media.Representation) -> str {
+    if content is .Marked(_) { g.marked_name() } else { g.items[g.at].name.clone() }
 }

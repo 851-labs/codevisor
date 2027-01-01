@@ -36,7 +36,7 @@ pub enum Msg {
     CheckCopy(core.RequestId), Started(core.RequestId), Event(client.media.Event), Cancelled(u64)
     Opening(core.RequestId), Answer(client.links.Answer)
     Page(u64), Source, Rendered(kit.markdown.Msg)
-    Video(kit.video.VideoMsg)
+    Video(kit.video.VideoMsg), CaptureTimeout(u64)
     Zoom(kit.viewer.ZoomMsg), Swipe(ui.ScrollPhase, f32, f32)
     Mark, Tool(kit.viewer.Tool), Ink(kit.viewer.Ink), Draw(ui.DragEvent), Undo, Redo, Cancel
     Attach, Panel(client.media.Panel), Download, Reveal, CopyPath, RetrySave, SaveAs, Chosen
@@ -216,7 +216,13 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>, host: Host = .Ma
                 g.stage = .Movie(move video, move player, .Idle)
             }
         }
-        .Mark => if g.stage is .Movie(_, _, _) { g.capture() } else { g.picture(.Mark, mut c) }
+        .Mark => if g.stage is .Movie(_, _, _) { g.capture(mut c) } else { g.picture(.Mark, mut c) }
+        .CaptureTimeout(at) => if g.stage is .Movie(_, _, .Requested(start)) && start == at {
+            let old = std.mem.replace(mut g.stage, .Request)
+            if move old is .Movie(video, player, _) {
+                g.stage = .Movie(move video, move player, .Failed("No frame available"))
+            }
+        }
         .Tool(t) => g.picture(.Tool(t), mut c)
         .Ink(ink) => g.picture(.Ink(ink), mut c)
         .Draw(e) => g.picture(.Draw(e), mut c)
@@ -234,7 +240,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>, host: Host = .Ma
                     menu.item("Share…", .Panel(.Share))
                     menu.item("Open in Quick Look", .Panel(.QuickLook))
                 }
-                if g.receiver is .Some(_) { menu.item("Add to Chat", .Attach) }
+                if g.receiver is .Some(_) { menu.item("Add Original to Chat", .Attach) }
                 menu.item("Download", .Download)
                 menu.item("Save As…", .SaveAs)
             }
@@ -282,7 +288,7 @@ pub fn State.advance(
     }
     let .Some(g) = std.mem.take(mut s.shown) else { return (false, false) }
     let .Movie(video, player, capture) = std.mem.replace(mut g.stage, .Request) else { return (false, false) }
-    if capture is .Requested { player.pause_for_capture() }
+    if capture is .Requested(_) { player.pause_for_capture() }
     let changed = output.update(mut player, mut w, silent)
     let captured = capture.advance(output, player, video.path)
     let busy = player.is_busy()
