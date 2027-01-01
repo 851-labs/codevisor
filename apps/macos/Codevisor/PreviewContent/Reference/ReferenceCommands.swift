@@ -44,6 +44,16 @@
         guard let model = visibleView(VirtualizedTranscriptScrollView.self)?.find.model else { return }
         model.present()
         model.updateQuery(value)
+      case "draft":
+        guard let composer = visibleView(SubmittingTextView.self) else { return }
+        composer.replaceAsUndoableEdit(NSRange(location: 0, length: composer.string.utf16.count), with: value)
+      case "split": ReferenceSplits.prepare(value, in: environment)
+      case "computeruse": ReferenceSheetState.shared.computerUse = true
+      case "boteditor":
+        if let bot = environment.bots.bots.first(where: { $0.name == value }) {
+          ReferenceSheetState.shared.botEditor = .edit(bot)
+        }
+      case "newproject": ReferenceSheetState.shared.showNewProject = true
       case "check": ReferenceWindows.checkWindows()
       case "sheet": ReferenceSheetState.shared.selection = ReferenceSheet(rawValue: value)
       case "catalog": SettingsRouter.shared.panePath = [.pluginCatalog]

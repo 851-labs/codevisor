@@ -39,7 +39,7 @@ const drive = (...words) =>
 if (options.help) {
   console.log(`Puts the new client beside the Swift app, on the same made-up data.
 
-  ./b compare [NAME ...] [--light | --dark]   draws the client without a window. Without names: all
+  ./b compare [NAME ...] [--light | --dark]   draws the client without a window. Without names: all with published pictures
   ./b compare NAME --light --picture FILE     takes a picture of yours instead, such as one of a real window
   ./b compare --list                          the pictures of the Swift app that there are
 
@@ -67,7 +67,8 @@ if (options.list) {
 }
 
 const looks = ["light", "dark"].filter((look) => options[look] || options.light === options.dark)
-const names = positionals.length > 0 ? positionals : Object.keys(steps)
+const hasPictures = (name) => looks.every((look) => references.includes(name + "-" + look))
+const names = positionals.length > 0 ? positionals : Object.keys(steps).filter(hasPictures)
 if (options.picture && (names.length !== 1 || looks.length !== 1)) {
   throw new Error("--picture is for one name and one look, such as chat-done --light")
 }
@@ -79,7 +80,7 @@ for (const look of looks) await compareAll(look)
 
 function refuseUnknown(name) {
   const isDrawn = options.picture || steps[name]
-  if (isDrawn && looks.every((look) => references.includes(`${name}-${look}`))) return
+  if (isDrawn && hasPictures(name)) return
   throw new Error(
     `"${name}" needs a picture in ${branch} and its steps in apps/client/reference.json`
   )

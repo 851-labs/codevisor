@@ -10,6 +10,10 @@ const prefer = (key, value) => ["say", `prefer ${key} ${JSON.stringify(value)}`]
 const inspector = (tab) => prefer("workspace.inspectorTab", storedTab[tab] ?? tab)
 const settings = (tab) => ["say", `settings ${tab}`]
 
+const longDraft = Array.from(
+  { length: 20 },
+  (_, i) => "Draft line " + String(i + 1).padStart(2, "0")
+).join("\n")
 const doneChat = "Add skin tones to the picker"
 const feedPreferences = { "featureFlags.feed": true, "feed.lastSeen": readUntil }
 
@@ -56,6 +60,34 @@ const sheetTours = Object.fromEntries(
     }
   ])
 )
+
+const sandboxTour = (name, mode, profile, steps = []) => ({
+  machines: Object.fromEntries(machines.map(({ deviceId }) => [deviceId, { sandbox: mode }])),
+  shots: {
+    [name]: [
+      ["press", "Project"],
+      ["press", "ledger"],
+      ["press", "Machine"],
+      ["await", "GPU · At capacity"],
+      ["press", profile],
+      ...steps
+    ]
+  }
+})
+const startSandbox = [
+  ["say", "draft Cache prompt prefixes between runs."],
+  ["await", "Cache prompt prefixes between runs."],
+  ["press", "Send"]
+]
+const worktreeTour = (mode) => ({
+  machines: { "this-mac": { worktree: mode } },
+  shots: {
+    ["new-worktree-" + mode]: [
+      open("Cache prompt prefixes between runs"),
+      ["await", mode === "failed" ? "Could not set up worktree" : "Setting up worktree"]
+    ]
+  }
+})
 
 export const tours = {
   chats: {
@@ -120,6 +152,30 @@ export const tours = {
       "chat-find": [open(doneChat), ["say", "find tone"]]
     }
   },
+  "chat-draft": {
+    preferences: { "workspace.inspectorPresented": true },
+    shots: {
+      "chat-draft": [
+        open(doneChat),
+        ["await", "Does search find the variants too?"],
+        ["say", "draft " + longDraft],
+        ["await", "Draft line 01"]
+      ]
+    }
+  },
+  "chat-drafts": {
+    preferences: { "workspace.inspectorPresented": true },
+    shots: {
+      "chat-slash": [
+        open(doneChat),
+        open("Cache prompt prefixes between runs"),
+        ["await", "Ran 2 commands"],
+        ["say", "draft /"],
+        ["await", "Review the current changes"]
+      ],
+      "chat-mentions": [["say", "draft @"]]
+    }
+  },
   "chat-research": {
     preferences: { "workspace.inspectorPresented": true },
     machines: Object.fromEntries(machines.map(({ deviceId }) => [deviceId, { examples: true }])),
@@ -164,6 +220,156 @@ export const tours = {
     preferences: { "workspace.inspectorPresented": true },
     shots: { "chat-plan": [open("Add rate limiting to the API")] }
   },
+  "new-location": {
+    shots: {
+      "new-project-menu": [["press", "Project"]],
+      "new-location-menu": [
+        ["press", "emojis"],
+        ["press", "Run location"]
+      ]
+    }
+  },
+  "new-branch": {
+    window: "second",
+    shots: {
+      "new-branch-menu": [
+        settings("projects"),
+        ["press", "emojis"],
+        ["press", "Base branch"],
+        ["await", "Reload Branches"]
+      ]
+    }
+  },
+  "new-machine": {
+    shots: {
+      "new-machine-menu": [
+        ["press", "Machine"],
+        ["await", "GPU · At capacity"]
+      ]
+    }
+  },
+  "new-sandbox-full": sandboxTour("new-sandbox-full", "full", "GPU · At capacity", [
+    ["await", "No GPU capacity"]
+  ]),
+  "new-sandbox-linux": sandboxTour("new-sandbox-linux", "prepared", "Linux"),
+  "new-sandbox-progress": sandboxTour("new-sandbox-progress", "progress", "Linux", [
+    ...startSandbox,
+    ["await", "Starting sandbox"]
+  ]),
+  "new-sandbox-log": sandboxTour("new-sandbox-log", "progress", "Linux", [
+    ...startSandbox,
+    ["await", "Starting sandbox"],
+    ["press", "Starting sandbox"]
+  ]),
+  "new-sandbox-failed": sandboxTour("new-sandbox-failed", "failed", "Linux · Private repository", [
+    ...startSandbox,
+    ["await", "Could not clone"]
+  ]),
+  "new-worktree-running": worktreeTour("running"),
+  "new-worktree-failed": worktreeTour("failed"),
+  "new-project": {
+    shots: {
+      "new-project": [
+        ["say", "newproject"],
+        ["await", "orchard"]
+      ],
+      "new-clone": [["press", "Clone Repository…"]]
+    }
+  },
+  "new-folder": {
+    shots: {
+      "new-folder": [
+        ["say", "newproject"],
+        ["await", "orchard"],
+        ["press", "Choose Folder…"]
+      ]
+    }
+  },
+  sharing: { device: "viewer", shots: { "sharing-viewer": [] } },
+  "sharing-details": {
+    device: "viewer-details",
+    shots: { "sharing-details": [["await", "Route"]] }
+  },
+  simulator: {
+    device: "simulator",
+    shots: {
+      "simulator-device": [["await", "Simulator, iPhone 17"]],
+      "simulator-picker": [
+        ["press", "Simulator, iPhone 17"],
+        ["await", "iPad Air"]
+      ]
+    }
+  },
+  "computer-use": {
+    previewPermissions: true,
+    shots: {
+      "computer-use": [open(doneChat), ["say", "computeruse"], ["await", "Allow Computer Use"]]
+    }
+  },
+  panes: {
+    preferences: { "workspace.inspectorPresented": true },
+    machines: { "this-mac": { panes: true } },
+    independent: true,
+    shots: {
+      "pane-terminal": [open(doneChat), ["press", "Terminal"]],
+      "pane-browser": [open(doneChat), ["press", "127.0.0.1"]],
+      "pane-editor": [open("Redesign the pricing page"), ["press", "picker.ts"]],
+      "pane-tree": [open(doneChat), inspector("files"), ["press", "src"]],
+      "pane-changes": [
+        open("Fix search for flag emoji"),
+        ["press", "Changes"],
+        ["await", "picker.ts"]
+      ],
+      "pane-image": [open(doneChat), ["press", "logo.png"]],
+      "pane-video": [open(doneChat), ["press", "Northern.mp4"]]
+    }
+  },
+  "pane-splits": {
+    size: [1560, 940],
+    preferences: { "workspace.inspectorPresented": false },
+    shots: {
+      "pane-two": [["say", "split two"], open(doneChat)],
+      "pane-three": [open("Chart token spend per model"), ["say", "split three"], open(doneChat)]
+    }
+  },
+  "bot-split": {
+    preferences: { "sidebar.mode": "chat" },
+    machines: Object.fromEntries(machines.map(({ deviceId }) => [deviceId, { bots: true }])),
+    shots: {
+      "bots-split": [
+        ["await", "Pixel"],
+        ["say", "split bot"],
+        ["press", "Pixel"]
+      ]
+    }
+  },
+  "bot-list": {
+    preferences: { "sidebar.mode": "chat" },
+    machines: Object.fromEntries(machines.map(({ deviceId }) => [deviceId, { bots: true }])),
+    shots: {
+      bots: [["await", "Pixel"]],
+      "bots-conversation": [
+        ["press", "Pixel"],
+        ["await", "How is the sidebar review going?"]
+      ],
+      "bots-edit": [
+        ["say", "boteditor Pixel"],
+        ["await", "Edit Mascot"]
+      ],
+      "bots-mascot": [["press", "Edit Mascot"]]
+    }
+  },
+  "bot-create": {
+    preferences: { "sidebar.mode": "chat" },
+    machines: Object.fromEntries(machines.map(({ deviceId }) => [deviceId, { bots: true }])),
+    shots: {
+      "bots-new": [
+        ["await", "Pixel"],
+        ["press", "New Bot"],
+        ["await", "Edit Mascot"]
+      ]
+    }
+  },
   sidebar: {
     shots: {
       "new-chat": [],
@@ -173,8 +379,7 @@ export const tours = {
         prefer("sidebar.grouping", "flat"),
         ["cut", "vps"],
         ["say", "disconnect vps"]
-      ],
-      bots: [prefer("sidebar.grouping", "flat"), prefer("sidebar.mode", "chat")]
+      ]
     }
   },
   feed: {

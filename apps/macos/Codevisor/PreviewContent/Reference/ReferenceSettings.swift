@@ -13,6 +13,9 @@
   final class ReferenceSheetState {
     static let shared = ReferenceSheetState()
     var selection: ReferenceSheet?
+    var showNewProject = false
+    var computerUse = false
+    var botEditor: BotEditorTarget?
   }
 
   struct ReferenceSettings: View {
