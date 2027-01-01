@@ -1,0 +1,75 @@
+namespace relay_link
+
+/// Only account-verified keys enter this list. Presence may withdraw a target but cannot add trust.
+@derive(Eq) pub struct Target { pub id: str, pub key: str }
+@derive(Eq) pub struct Login { pub origin: str, pub device: str, pub secret: str, pub token: str }
+pub struct Plan { pub login: Login, pub trusted: Vec<Target> }
+pub enum Job { Connect(Plan), Disconnect, Wake }
+pub enum Notice { Refresh, Routes(Vec<Route>), Expired }
+@derive(Eq) pub struct Route { pub id: str, pub url: str }
+pub bundle Host = {
+    std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio
+    relay_channel.Locks, https.Native, https.Client
+}
+linear struct Link {
+    plan: Plan
+    resume: Option<Resume> = .None
+    doors: Vec<Door>
+    pipes: Vec<Pipe>
+    machines: Vec<Presence> = []
+}
+struct Resume { id: str, token: str }
+linear struct Door { target: Target, socket: std.os.Fd, ticket: http_client.Ticket, url: str }
+fn Link.new(move plan: Plan) -> Link {
+    Link { plan: move plan, doors: Vec.new_linear<Door>(), pipes: Vec.new_linear<Pipe>() }
+}
+fn Door.close(move d: Door) needs { std.sys.Net } {
+    let Door { socket, .. } = move d
+    std.sys.Net.close_quiet(move socket)
+}
+fn Link.close(move link: Link) needs { std.sys.Net } {
+    let Link { doors, pipes, .. } = move link
+    std.Vec.drain_with(move doors, { move d => d.close() })
+    std.Vec.drain_with(move pipes, { move p => p.close() })
+}
+fn Link.drop_pipes(mut l: Link, machine: Option<str>) needs { std.sys.Net } {
+    let i: u64 = 0
+    while i < l.pipes.len() {
+        if machine is .Some(id) && l.pipes[i].machine != id { i += 1; continue }
+        let p = l.pipes.swap_remove(i) ?? return
+        p.close()
+    }
+}
+fn Link.sync(mut l: Link, notices: std.sync.Channel<Notice>) needs { std.sys.Net, std.sys.Random } {
+    let changed = false
+    let i: u64 = 0
+    while i < l.doors.len() {
+        let t = l.doors[i].target.clone()
+        if l.plan.trusted.contains(t) && l.has(t) { i += 1; continue }
+        l.drop_pipes(.Some(t.id.clone()))
+        let d = l.doors.swap_remove(i) ?? return
+        d.close()
+        changed = true
+    }
+    for t in l.plan.trusted {
+        if !l.has(t) || l.doors.any({ d => d.target == t }) { continue }
+        let ticket = http_client.Ticket.new() ?? continue
+        // A failed listener stays out of the roster of usable routes until the next refresh.
+        let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) ?? continue
+        let .Ok(port) = try std.sys.Net.local_port(socket) else { std.sys.Net.close_quiet(move socket); continue }
+        let url = ticket.url(port)
+        l.doors.push_linear(Door { target: t.clone(), socket: move socket, ticket, url })
+        changed = true
+    }
+    if changed {
+        let routes = [Route { id: d.target.id.clone(), url: d.url.clone() } for d in l.doors]
+        let _ = notices.try_send(.Routes(move routes))
+    }
+}
+priv fn Link.has(l: Link, t: Target) -> bool {
+    l.machines.any({ m => m.device_id == t.id && m.online && m.public_key == t.key })
+}
+
+fn note(text: str) needs { std.sys.Stdio, std.sys.Clock } {
+    std.sys.Stdio.eprintln("[${std.sys.Clock.wall().ns / 1000000}] Cloud: $text")
+}

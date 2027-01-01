@@ -128,3 +128,10 @@ priv fn send_messages(socket: std.os.Fd, question: str, all: Vec<str>) -> bool n
     }
     true
 }
+
+/// Accept one WebSocket for tests whose server needs to read what the client sends.
+pub fn upgrade(socket: std.os.Fd) -> bool needs { std.sys.Net } {
+    let received = std.bytes.Bytes.new()
+    let (request, _) = read_question(socket, mut received) ?? return false
+    send_messages(socket, request, [])
+}

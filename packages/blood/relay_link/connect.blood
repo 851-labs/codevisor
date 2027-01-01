@@ -1,0 +1,22 @@
+namespace relay_link
+
+@derive(std.Json) priv struct Discovery { endpoints: Endpoints }
+@derive(std.Json) priv struct Endpoints { realtime: str }
+fn endpoint(origin: str) -> str needs { https.Client } {
+    if !origin.starts_with("https://") { return origin.clone() }
+    let reply = https.Client.send(https.Request { url: "$origin/.well-known/codevisor" }) ?? return origin.clone()
+    if reply.status != 200 { return origin.clone() }
+    // Without discovery, the cloud origin itself serves /connect.
+    let info = std.json.decode<Discovery>(reply.body) ?? return origin.clone()
+    if !info.endpoints.realtime.starts_with("https://") { return origin.clone() }
+    info.endpoints.realtime
+}
+
+fn connect(origin: str, token: str) -> http_client.WebSocket needs { Host } fails { http_client.HttpFailure } {
+    if token.is_empty() || std.bytes.of_str(token).any({ c => c <= 32 || c == 127 }) {
+        fail http_client.HttpFailure.Malformed
+    }
+    let host = origin.strip_prefix("https://") ?? (origin.strip_prefix("http://") ?? fail http_client.HttpFailure.Malformed)
+    let fd = https.dial(origin, 10000) ?? fail http_client.HttpFailure.Unreachable
+    http_client.WebSocket.over(move fd, host, "/connect", [("Authorization", "Bearer $token")], 10000)?
+}
