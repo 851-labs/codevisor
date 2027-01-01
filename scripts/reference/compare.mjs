@@ -109,6 +109,7 @@ function drawn(name, look, { width, height }) {
   const client = `compare-${process.pid}`
   const file = join(output, `${name}-${look}-client.png`)
   const pane = name.startsWith("simulator-") ? ["--simulator"] : []
+  if (["settings-machines", "settings-machine-edit"].includes(name)) pane.push("--all-online")
   if (["sidebar-feed", "feed", "feed-thread"].includes(name))
     pane.push("--open", "feed", "--all-online")
   drive(

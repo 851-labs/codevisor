@@ -1,0 +1,123 @@
+/// The account of the person, and what the controls of its pages do.
+namespace client.account.settings
+
+@derive(Eq) pub enum Msg {
+    Act(client.account.Act)
+    /// What was typed comes with these. A password stays in its field until the window sends it.
+    Email, Code, Password
+    /// Offers these ways to sign in.
+    ChooseWay(Vec<client.account.Provider>)
+    OpenPage(str)
+    AskSignOut, AskDelete, AskDisconnect { id: str, name: str }
+    Show(Below)
+}
+/// A page below the one of the account.
+@derive(Copy, Eq, Show) pub enum Below { LinkedAccounts, Agents }
+@derive(Eq) pub enum Out { Act(client.account.Act), OpenPage(str), Show(Below) }
+pub struct Known {
+    pub account: view client.account.Account
+    /// Connected agents are an experiment that is switched on in Developer.
+    pub shows_agents: bool
+}
+
+pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    match move m {
+        .Act(act) => return .Some(.Act(move act)), .OpenPage(url) => return .Some(.OpenPage(move url))
+        .Show(below) => return .Some(.Show(below))
+        .Email => return .Some(.Act(.WriteEmail(given.text()))), .Code => return .Some(.Act(.WriteCode(given.text())))
+        .Password => {}
+        .ChooseWay(ways) => {
+            let menu = ui.Menu.new<Msg>()
+            for way in ways { menu.item("Sign in with ${way.title()}", .Act(.SignIn(way))) }
+            cmds.pull_down(move menu)
+        }
+        .AskSignOut => ask(
+            "Sign out of Codevisor?"
+            "${client.settings.rows.this_computer()} and your other machines don’t reach each other any more. Your chats and projects stay."
+            "Sign Out", .SignOut, mut cmds
+        )
+        .AskDelete => ask(
+            "Delete Cloud Account?"
+            "This permanently deletes your Cloud account and disconnects all your machines. This cannot be undone."
+            "Delete Cloud Account", .DeleteAccount, mut cmds
+        )
+        .AskDisconnect { id, name } => ask(
+            "Disconnect $name?"
+            "It stops working right away. To use it again, add Codevisor to it and allow it again."
+            "Disconnect", .DisconnectAgent(id), mut cmds
+        )
+    }
+    .None
+}
+priv fn ask(title: str, text: str, button: str, move deed: client.account.Deed, mut cmds: ui.Cmds<Msg>) {
+    let alert = ui.Alert.new<Msg>(title, text)
+    alert.button(button, .Destructive, .Act(.Begin(move deed)))
+    alert.cancel("Cancel")
+    cmds.alert(move alert)
+}
+fn offered(a: client.account.Account) -> Vec<client.account.Provider> {
+    if a.ways.value() is .Some(all) { return all.to_owned() }
+    []
+}
+
+pub fn page(k: Known) -> client.settings.rows.Page<Msg> {
+    let who = k.account.person() ?? return client.settings.rows.Page.new([.new("", [signing_in(k.account)])])
+    let is_going = k.account.progress(.DeleteAccount) is .Wanted | .Sent(_) | .Outdated(_)
+    let out_button = client.settings.rows.Button.new("Sign Out", Msg.AskSignOut)
+    out_button.is_enabled = !is_going
+    let me = me_row(who.email, .Quiet, [move out_button]).in_state(deed_state(k.account, .SignOut))
+    let below: Vec<client.settings.rows.Row<Msg>> = [below_row("linked-accounts", "Connected Accounts", "identity sign in github apple", .LinkedAccounts)]
+    if k.shows_agents { below.push(below_row("agents", "Connected Agents", "mcp claude chatgpt", .Agents)) }
+    let delete = client.settings.rows.Button.new(if is_going { "Deleting…" } else { "Delete…" }, Msg.AskDelete)
+    delete.is_enabled = !is_going
+    let last = client.settings.rows.Row.button("delete-account", "Delete cloud account", move delete)
+        .about("Permanently deletes your account and disconnects your machines.").found_by("remove erase")
+        .in_state(deed_state(k.account, .DeleteAccount))
+    client.settings.rows.Page.new([.new("", [move me]), .new("", move below), .new("", [move last])])
+}
+/// The one row while nobody is signed in.
+priv fn signing_in(a: client.account.Account) -> client.settings.rows.Row<Msg> {
+    let purpose = "Sign in to connect to your machines from anywhere."
+    if a.entry is .Browser { provider, page, ask } {
+        let cancel = client.settings.rows.Button.new("Cancel", Msg.Act(.Cancel))
+        if ask is .Failed(why) {
+            return me_row(why.message(), .Quiet, [move cancel, .new("Try Again", Msg.Act(.Again))]).problem()
+        }
+        let buttons: Vec<client.settings.rows.Button<Msg>> = [move cancel]
+        if !page.is_empty() { buttons.push(.new("Open Again", Msg.OpenPage(page.clone()))) }
+        return me_row("Go on with ${provider.title()} in your browser. This page follows by itself.", .Progress {
+            words: "Waiting for the browser", share: .None
+        }, move buttons)
+    }
+    let sign_in = client.settings.rows.Button.new("Sign In", Msg.ChooseWay(offered(a)))
+    sign_in.opens_menu = true
+    sign_in.is_enabled = !offered(a).is_empty()
+    match a.session() {
+        .Some(.Expired(who)) => return me_row("Your sign-in has expired. Sign in again as ${who.email}.", .Quiet, [move sign_in])
+        .Some(.SignedOut | .SignedIn(_)) => return me_row(purpose, .Quiet, [move sign_in])
+        .None => {}
+    }
+    match a.standing.problem() {
+        .None => me_row("Checking your sign-in…", .Progress { words: "Checking your sign-in", share: .None }, [])
+        .Some(.Offline(_)) => me_row("Codevisor Cloud can’t be reached.", .Quiet, [.new("Try Again", Msg.Act(.Look))])
+        .Some(.SignedOut) => me_row(purpose, .Quiet, [move sign_in])
+        .Some(.Other(reason)) => me_row(reason, .Quiet, [.new("Try Again", Msg.Act(.Look))]).problem()
+    }
+}
+priv fn me_row(
+    about: str, move status: client.settings.rows.Status, move buttons: Vec<client.settings.rows.Button<Msg>>
+) -> client.settings.rows.Row<Msg> {
+    client.settings.rows.Row.new("me", "Codevisor Account", .Buttons { status, buttons }).with_portrait(.Person)
+        .about(about).found_by("login log in sign out logout register user email github apple cloud")
+}
+priv fn client.settings.rows.Row.problem(move r: client.settings.rows.Row<Msg>) -> client.settings.rows.Row<Msg> {
+    client.settings.rows.Row { tone: .Problem, ..r }
+}
+priv fn below_row(id: str, title: str, words: str, below: Below) -> client.settings.rows.Row<Msg> {
+    client.settings.rows.Row.open(id, title, .Quiet, Msg.Show(below)).with_icon(
+        match below { .LinkedAccounts => .Person, .Agents => .Harness }
+    ).found_by(words)
+}
+fn deed_state(a: client.account.Account, deed: client.account.Deed) -> client.settings.rows.RowState<Msg> {
+    client.settings.waiting.row_state(a.progress(deed), "", Msg.Act(.Begin(deed.clone())))
+}

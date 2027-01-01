@@ -28,7 +28,7 @@ pub fn all_rows(known: pages.Known) -> Vec<Found> {
                 if r.control is .Open { .. } { continue }
                 out.push(Found {
                     link: places.Link.to(place, r.id), title: r.title.clone(), page: name.clone()
-                    symbol: if r.symbol.is_none() { symbol.clone() } else { r.symbol.clone() }
+                    symbol: if r.lead is .Symbol(icon) { icon.clone() } else { symbol.clone() }
                     more: "${r.shown_detail()} ${r.words} ${section.title}"
                 })
             }

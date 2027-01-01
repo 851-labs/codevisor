@@ -1,0 +1,92 @@
+/// A sign-in and what comes after it, without a cloud.
+namespace client.account
+
+priv fn id(n: u64) -> core.RequestId { core.RequestId.new(n) }
+priv fn known(session: Session) -> Account {
+    Account { standing: .Known(session.clone(), .Rest), ..Account.new() }
+}
+priv fn answer(mut a: Account, n: u64, what: Result<After, api.Failure>) -> Option<str> {
+    let _ = a.on(.Sent(.Step, id(n)))
+    a.on(.Event(.Stepped(id(n), what.clone())))
+}
+priv fn form(a: Account) -> Option<Form> { if a.entry is .Email(e) { .Some(e.form) } else { .None } }
+
+test "the browser opens once, and the person is there when it is done" {
+    let a = known(.SignedOut)
+    a.run(.SignIn(.GitHub))
+    assert answer(mut a, 1, .Ok(.Page("https://example.com"))) == .Some("https://example.com")
+    assert a.entry is .Browser { ask: .Rest, .. }
+    let _ = a.on(.Event(.Changed))
+    let _ = a.on(.Sent(.Standing, id(2)))
+    let _ = a.on(.Event(.Loaded(id(2), .Ok(.SignedIn(Person { email: "me@example.com" })))))
+    assert a.person() is .Some(_) && a.entry is .Rest
+}
+test "a forgotten password goes from the address over the code to another password" {
+    let a = known(.Expired(Person { email: "me@example.com" }))
+    a.run(.SignIn(.Email))
+    a.run(.Show(.Forgot))
+    a.run(.Send(.Form))
+    assert a.wanted_step("") == .Some(.SendResetCode("me@example.com"))
+    let _ = answer(mut a, 1, .Ok(.CodeSent))
+    a.run(.WriteCode("123 456"))
+    a.run(.Send(.Form))
+    assert a.wanted_step("new-secret") == .Some(.ResetPassword {
+        email: "me@example.com", code: "123456", password: "new-secret"
+    })
+    let _ = answer(mut a, 2, .Err(.Refused { status: 400, message: "This code is too old" }))
+    assert a.entry is .Email(e) && e.code == "123456" && e.ask() is .Failed(_)
+    a.run(.Send(.NewCode))
+    assert a.wanted_step("") == .Some(.SendResetCode("me@example.com"))
+    let _ = answer(mut a, 3, .Ok(.CodeSent))
+    assert form(a) == .Some(.Reset(.Another))
+    a.run(.WriteCode("654321"))
+    a.run(.Send(.Form))
+    let _ = answer(mut a, 4, .Ok(.PasswordSet))
+    assert form(a) == .Some(.PasswordSet)
+    a.run(.Send(.Form))
+    assert form(a) == .Some(.SignIn) && a.wanted_step("") is .None
+}
+test "a new account waits for the code, and Back goes to the sign-in" {
+    let a = known(.SignedOut)
+    a.run(.SignIn(.Email))
+    a.run(.Show(.Create))
+    a.run(.WriteEmail(" New@Example.com "))
+    a.run(.Send(.Form))
+    assert a.wanted_step("new-secret") == .Some(.Create { email: "new@example.com", password: "new-secret" })
+    let _ = answer(mut a, 1, .Ok(.CodeSent))
+    assert form(a) == .Some(.Verify(.First))
+    a.run(.Back)
+    assert form(a) == .Some(.SignIn) && a.entry is .Email(e) && e.email == "New@Example.com"
+}
+test "an answer that comes after the person went back is dropped" {
+    let a = known(.SignedOut)
+    a.run(.SignIn(.Email))
+    a.run(.WriteEmail("me@example.com"))
+    a.run(.Send(.Form))
+    let _ = a.on(.Sent(.Step, id(1)))
+    a.run(.Cancel)
+    let _ = a.on(.Event(.Stepped(id(1), .Ok(.SignedIn(Person { email: "me@example.com" })))))
+    assert a.person() is .None && a.entry is .Rest
+}
+test "whoever signs out is out at once" {
+    let a = known(.SignedIn(Person { email: "me@example.com" }))
+    a.run(.Begin(.SignOut))
+    let _ = a.on(.Sent(.Deed(.SignOut), id(1)))
+    assert a.progress(.SignOut) is .Sent(_) && a.person() is .Some(_)
+    let _ = a.on(.Event(.Done(id(1), .Ok(.Done))))
+    assert a.session() is .Some(.SignedOut)
+}
+test "an account that only a fresh sign-in may delete stays, and the row says so" {
+    let a = known(.SignedIn(Person { email: "me@example.com" }))
+    a.run(.Begin(.DeleteAccount))
+    let _ = a.on(.Sent(.Deed(.DeleteAccount), id(1)))
+    let _ = a.on(.Event(.Done(id(1), .Ok(.SignInAgain))))
+    assert a.person() is .Some(_) && a.progress(.DeleteAccount) is .Failed(_)
+}
+test "another way to sign in is connected in the browser" {
+    let a = known(.SignedIn(Person { email: "me@example.com" }))
+    a.run(.Begin(.Link(.Apple)))
+    let _ = a.on(.Sent(.Deed(.Link(.Apple)), id(1)))
+    assert a.on(.Event(.Done(id(1), .Ok(.Page("https://example.com"))))) == .Some("https://example.com")
+    assert a.progress(.Link(.Apple)) is .Rest
+}

@@ -1,0 +1,64 @@
+/// The pages below the account: the ways to sign in to it, and the agents that may use it.
+namespace client.account.settings
+
+pub fn linked_accounts(k: Known) -> client.settings.rows.Page<Msg> {
+    let .Some(who) = k.account.person() else { return signed_out() }
+    let sections: Vec<client.settings.rows.Section<Msg>> = []
+    let (linked, others): (Vec<client.settings.rows.Row<Msg>>, Vec<client.settings.rows.Row<Msg>>) = ([], [])
+    for way in client.account.Provider.values() {
+        if who.linked.contains(way) {
+            linked.push(.new(way.title(), way.title(), .Buttons { status: .Done("Connected"), buttons: [] }))
+        } else if !(way is .Email) && offered(k.account).contains(way) {
+            let deed = client.account.Deed.Link(way)
+            others.push(
+                client.settings.rows.Row.button(way.title(), way.title(), .new("Connect…", Msg.Act(.Begin(deed.clone()))))
+                    .in_state(deed_state(k.account, deed)).found_by("add identity")
+            )
+        }
+    }
+    if linked.is_empty() { linked.push(.sentence("none", "No connected accounts.")) }
+    sections.push(.new("Connected Accounts", move linked))
+    if !others.is_empty() {
+        sections.push(client.settings.rows.Section.new("Connect Accounts", move others)
+            .noted("Use a connected account to sign in to this same Codevisor account, ${who.email}."))
+    }
+    client.settings.rows.Page.new(move sections)
+}
+pub fn agents(k: Known) -> client.settings.rows.Page<Msg> {
+    if k.account.person() is .None { return signed_out() }
+    let sections: Vec<client.settings.rows.Section<Msg>> = []
+    let rows: Vec<client.settings.rows.Row<Msg>> = []
+    let load = k.account.agents
+    if load.value() is .Some(now) {
+        let address = client.settings.rows.Row.new<Msg>("mcp-url", "MCP URL", .Copyable {
+            display: now.address.clone(), value: now.address.clone(), label: "Copy MCP URL"
+        })
+        sections.push(client.settings.rows.Section.new("", [move address]).noted("Add it to Claude, ChatGPT, or any MCP client."))
+        for one in now.all {
+            let ask: Msg = .AskDisconnect { id: one.id.clone(), name: one.name.clone() }
+            let button = client.settings.rows.Button.new<Msg>("Disconnect…", move ask)
+            rows.push(
+                client.settings.rows.Row.button("agent ${one.id}", one.name, move button).about(
+                    if one.since.is_empty() { "" } else { "Connected on ${one.since}" }
+                ).in_state(deed_state(k.account, .DisconnectAgent(one.id.clone())))
+            )
+        }
+        if now.all.is_empty() { rows.push(.sentence("none", "No agents are connected.")) }
+    }
+    if load.ask() is .Failed(why) {
+        rows.push(client.settings.rows.Row.button<Msg>("again", "Couldn’t load connected agents", .new("Try Again", Msg.Act(.LookForAgents)))
+            .about_problem(why.message()))
+    } else if load.value() is .None {
+        rows.push(.new("loading", "Connected agents", .Buttons { status: .Progress { words: "Loading", share: .None }, buttons: [] }))
+    }
+    sections.push(client.settings.rows.Section.new("", move rows).noted(
+        "Agents you allowed to use your Codevisor account, like Claude. They can use your machines until you disconnect them."
+    ))
+    client.settings.rows.Page.new(move sections)
+}
+/// The person signed out, perhaps on another machine, while the page was open.
+priv fn signed_out() -> client.settings.rows.Page<Msg> {
+    client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
+        icon: .Person, title: "You are signed out", text: "Sign in to see what is connected to your account."
+    }) }
+}

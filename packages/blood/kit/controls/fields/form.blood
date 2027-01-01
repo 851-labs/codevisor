@@ -81,14 +81,23 @@ priv fn close_group<Msg>(mut v: ui.View<Msg>, move g: OpenGroup, footer: str, p:
     /// The detail says what went wrong: red.
     Problem
 }
+/// What stands before a row's title. In a group either all rows have one or none.
+@derive(Eq) pub enum FormLead {
+    None
+    Symbol(Symbol)
+    /// On a gray square, for a row that is about one thing as a whole, such as a permission. Its title is stronger.
+    Tile(Symbol)
+    /// On a large gray circle, for the one row that says who somebody is.
+    Portrait(Symbol)
+}
+
 /// A setting's name with what stands at the trailing edge.
 pub struct FormRow {
     pub title: str
     /// Smaller, under the title.
     pub detail: str = ""
     pub tone: FormRowTone = .Usual
-    /// Before the title. In a group either all rows have one or none.
-    pub symbol: Symbol = .None
+    pub lead: FormLead = .None
     /// All but the first draw a line above.
     pub is_first: bool = false
     /// The title is level with the first of several controls at the end, which are under each other.
@@ -104,6 +113,14 @@ priv const MAX_CONTROL_SHARE: f32 = 0.55
 priv const FORM_SYMBOL_SLOT: f32 = 20.0
 /// A laptop is 18 points wide at this size, as on the Mac.
 priv const FORM_SYMBOL_SIZE: f32 = 16.0
+priv const FORM_TILE_SIDE: f32 = 26.0
+priv const FORM_TILE_SYMBOL_SIZE: f32 = 14.0
+priv const FORM_TILE_ALPHA: f32 = 0.06
+/// The circle of a portrait, its slot, and how much room its row has over and under the words.
+priv const FORM_PORTRAIT_SIDE: f32 = 40.0
+priv const FORM_PORTRAIT_SLOT: f32 = 46.0
+priv const FORM_PORTRAIT_SYMBOL_SIZE: f32 = 26.0
+priv const FORM_PORTRAIT_ROW_HEIGHT: f32 = 74.0
 
 /// The widest that something at the end of a row gets in a group `w` wide.
 @budget(max_heap_allocs: 0)
@@ -119,7 +136,8 @@ pub fn form_row<Msg>(
     let pad = v.style(ui.Style { pad: ui.Insets.xy(FORM_INSET, 0.0) })
     // A row with a detail has as much room above and below as one without.
     let around = std.num.max(6.0, (p.metrics.form_row_height - p.line_height(.Body)) / 2.0)
-    let g = v.open_stack(key, ui.Box { h: .Hug, min_h: p.metrics.form_row_height })
+    let least = if r.lead is .Portrait(_) { FORM_PORTRAIT_ROW_HEIGHT } else { p.metrics.form_row_height }
+    let g = v.open_stack(key, ui.Box { h: .Hug, min_h: least })
     if !r.is_first { form_separator(mut v, p) }
     // What is at the end has this around it. With `is_top_aligned` that centers its first control in a row for one.
     let beside = if r.is_top_aligned {
@@ -132,18 +150,18 @@ pub fn form_row<Msg>(
     }
     if !r.detail.is_empty() { beside = std.f32.floor(beside) }
     let align: ui.Align = if r.is_top_aligned { .Start } else { .Center }
-    let line = v.open_row("line", ui.Box { h: .Hug, min_h: p.metrics.form_row_height, gap: SPACE_M, align, style: pad })
-    if !r.symbol.is_none() {
-        v.stack("symbol", ui.Box { w: .Fixed(FORM_SYMBOL_SLOT), h: .Fixed(p.line_height(.Body)) }) { mut v =>
-            draw_symbol(mut v, "image", r.symbol, FORM_SYMBOL_SLOT / 2.0, FORM_SYMBOL_SIZE, 0, p.label)
-        }
+    let line = v.open_row("line", ui.Box { h: .Hug, min_h: least, gap: SPACE_M, align, style: pad })
+    draw_lead(r.lead, p, mut v)
+    let title_font = match r.lead {
+        .None | .Symbol(_) => p.font(.Body), .Tile(_) => p.font_with_face(.Body, ui.FACE_MEDIUM)
+        .Portrait(_) => p.font(.Headline)
     }
     let words = v.open_col(
         "words"
         ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { pad: ui.Insets { top: above, bottom: below } }) }
     )
     let title_ink = if r.tone is .Sentence { p.secondary } else { p.label }
-    v.text_box("title", r.title, .Fill, .Hug, v.style(ui.Style { font: p.font(.Body), color: .Some(title_ink) }))
+    v.text_box("title", r.title, .Fill, .Hug, v.style(ui.Style { font: title_font, color: .Some(title_ink) }))
     glide_height(mut v, "about", r.detail.hash(), r.w, false, p) { mut v =>
         if !r.detail.is_empty() {
             let pad = ui.Insets { top: SPACE_XXS }
@@ -165,6 +183,33 @@ pub fn form_row<Msg>(
     v.end(move end)
     v.end(move line)
     v.end(move g)
+}
+
+priv fn draw_lead<Msg>(lead: FormLead, p: Palette, mut v: ui.View<Msg>) {
+    match lead {
+        .None => ()
+        .Symbol(symbol) => v.stack(
+            "symbol", ui.Box { w: .Fixed(FORM_SYMBOL_SLOT), h: .Fixed(p.line_height(.Body)) }
+        ) { mut v => draw_symbol(mut v, "image", symbol, FORM_SYMBOL_SLOT / 2.0, FORM_SYMBOL_SIZE, 0, p.label) }
+        .Tile(symbol) => {
+            let side = ui.Sizing.Fixed(FORM_TILE_SIDE)
+            let look = ui.Style { radius: 6.0, bg: .Some(p.ink(FORM_TILE_ALPHA)) }
+            v.stack("tile", ui.Box { w: side, h: side, style: v.style(look) }) { mut v =>
+                draw_symbol(mut v, "image", symbol, FORM_TILE_SIDE / 2.0, FORM_TILE_SYMBOL_SIZE, 0, p.label)
+            }
+        }
+        .Portrait(symbol) => v.row(
+            "portrait", ui.Box { w: .Fixed(FORM_PORTRAIT_SLOT), h: .Fixed(FORM_PORTRAIT_SIDE), justify: .Center }
+        ) { mut v =>
+            let side = ui.Sizing.Fixed(FORM_PORTRAIT_SIDE)
+            let circle = ui.Style { corners: .Circle, bg: .Some(p.secondary) }
+            v.stack("circle", ui.Box { w: side, h: side, style: v.style(circle) }) { mut v =>
+                let middle = FORM_PORTRAIT_SIDE / 2.0
+                draw_symbol(mut v, "image", symbol, middle, FORM_PORTRAIT_SYMBOL_SIZE, 0, p.content_background)
+            }
+            v.decorative()
+        }
+    }
 }
 
 /// A row that only says something: a project's name, a keyboard shortcut. A long value loses its middle,

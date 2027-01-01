@@ -1,0 +1,11 @@
+/// Part: the pages of the settings about the account: signing in, the ways to do that, and the agents that may use it.
+Package {
+    name: "client.account.settings"
+    caps: []
+    deps: [
+        Dep { name: "api" }, Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+        Dep { name: "client.account" }, Dep { name: "client.icons", allow_ffi: true }
+        Dep { name: "client.remote" }, Dep { name: "client.settings.rows", allow_ffi: true }
+        Dep { name: "client.settings.waiting", allow_ffi: true }
+    ]
+}

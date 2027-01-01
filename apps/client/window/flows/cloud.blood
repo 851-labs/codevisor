@@ -1,0 +1,36 @@
+/// The account and its machines, as the settings show them.
+namespace client.window
+
+/// The account of Codevisor, and the machines that are in it.
+struct Cloud {
+    refresh_pending: bool = false
+    account: client.account.Account = client.account.Account.new()
+    roster: client.machines.Machines = client.machines.Machines.new()
+}
+
+/// They are asked for while a page shows them.
+fn State.ask_cloud(mut s: State, mut out: Vec<Msg>) needs {
+    client.account.AccountService, client.machines.MachineSettingsService
+} {
+    let password = if s.chosen.cloud.account.wanted_step("") is .Some(_) && s.settings is .Some(page) {
+        page.sheet_secret(client.account.settings.PASSWORD)
+    } else { "" }
+    for u in move s.chosen.cloud.account.take_updates(password) { out.push(.Learned(.Account(move u))) }
+    for u in move s.chosen.cloud.roster.take_updates() { out.push(.Learned(.Roster(move u))) }
+}
+/// A page of the settings shows now that wasn't there before.
+fn State.entered_page(mut s: State, place: client.settings.places.Place) {
+    match place {
+        .Account | .LinkedAccounts => s.chosen.cloud.account.open()
+        .ConnectedAgents => {
+            s.chosen.cloud.account.open()
+            s.chosen.cloud.account.open_agents()
+        }
+        .Machines => {
+            s.chosen.cloud.account.open()
+            s.chosen.cloud.roster.open()
+        }
+        .Projects | .Sandboxes | .General | .Updates | .Notifications | .Shortcuts | .Appearance | .Harnesses | .Plugins
+        | .Skills | .Voice | .Developer | .Harness(_) | .SandboxProfile(_) | .Project(_) => {}
+    }
+}

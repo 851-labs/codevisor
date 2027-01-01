@@ -39,6 +39,8 @@ pub fn SecretState.take(mut s: SecretState) -> str {
     s.head = 0
     std.mem.replace(mut s.text, "")
 }
+/// The text, which stays in the field. For a form that can be refused and sent again.
+pub fn SecretState.copied(s: SecretState) -> str { s.text.clone() }
 
 /// How many characters there are.
 pub fn SecretState.count(s: SecretState) -> u64 {

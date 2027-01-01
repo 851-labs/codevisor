@@ -1,0 +1,11 @@
+/// Part: the page of the settings about machines, and the sheet that gives one another name and icon.
+Package {
+    name: "client.machines.settings"
+    caps: []
+    deps: [
+        Dep { name: "api" }, Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+        Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.machines" }, Dep { name: "client.remote" }
+        Dep { name: "client.settings.rows", allow_ffi: true }
+        Dep { name: "client.settings.waiting", allow_ffi: true }, Dep { name: "client.workspaces" }
+    ]
+}

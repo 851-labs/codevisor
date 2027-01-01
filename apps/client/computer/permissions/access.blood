@@ -19,6 +19,7 @@ pub fn perform(task: client.device.Task) -> Option<client.device.Answer> needs {
         .Ask(.ScreenRecording) => Privacy.access(2, 1)
         .OpenSystemSettings(.Accessibility) => Privacy.access(1, 2)
         .OpenSystemSettings(.ScreenRecording) => Privacy.access(2, 2)
+        .OpenNetworkSettings => Privacy.access(3, 2)
         .Restart => Privacy.access(0, 3)
         .CheckDisk | .CloseDiskGuide => return .None
         .Ask(_) | .OpenSystemSettings(_) | .OpenAtLogin(_) | .RestartInMenuBar(_) | .DeleteAppData
@@ -26,7 +27,7 @@ pub fn perform(task: client.device.Task) -> Option<client.device.Answer> needs {
         | .SendTestNotification => return .None
     }
     if task is .Restart && code != 6 { return .Some(.Failed("Quit and reopen Codevisor to finish setup.")) }
-    if code == 0 { return .Some(.Failed("Computer Use permissions require macOS.")) }
+    if code == 0 && !(task is .OpenNetworkSettings) { return .Some(.Failed("Computer Use permissions require macOS.")) }
     if code != 6 { return .Some(.Failed("Couldn’t open System Settings.")) }
     .Some(.Done)
 }

@@ -31,7 +31,7 @@ fn State.draw_row<M: std.Clone + std.Storable>(
             let line = kit.FormRow {
                 title: r.title.clone(), detail: r.shown_detail(), is_first: place.is_first, w: place.w
                 tone: r.tone
-                symbol: r.symbol.clone()
+                lead: r.lead.clone()
                 is_top_aligned: is_level_with_title(r)
             }
             kit.form_row(mut v, "row", line, p) { mut v =>

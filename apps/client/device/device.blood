@@ -51,6 +51,8 @@ pub fn Facts.new() -> Facts { Facts {} }
 /// What the settings ask for.
 @derive(Eq, Show) pub enum Task {
     Ask(Permission), OpenSystemSettings(Permission)
+    /// Where the system allows programs to reach the local network.
+    OpenNetworkSettings
     CheckDisk, CloseDiskGuide
     OpenAtLogin(bool)
     /// In the browser that the person uses.

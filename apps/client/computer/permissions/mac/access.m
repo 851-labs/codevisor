@@ -2,7 +2,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <CoreGraphics/CoreGraphics.h>
 
-typedef enum { Accessibility = 1, Recording = 2 } Permission;
+typedef enum { Accessibility = 1, Recording = 2, LocalNetwork = 3 } Permission;
 typedef enum { Read, Request, Settings, Restart } Action;
 typedef enum { Unknown, NotAsked, Denied, Granted, AfterRestart, Unavailable, Requested } Decision;
 
@@ -11,9 +11,11 @@ static bool allowed(Permission permission) {
 }
 
 static bool openPane(Permission permission) {
-    NSString *pane = permission == Accessibility ? @"Accessibility" : @"ScreenCapture";
+    NSDictionary *panes = @{
+        @(Accessibility): @"Accessibility", @(Recording): @"ScreenCapture", @(LocalNetwork): @"LocalNetwork"
+    };
     NSString *prefix = @"x-apple.systempreferences:com.apple.preference.security?Privacy_";
-    NSURL *url = [NSURL URLWithString:[prefix stringByAppendingString:pane]];
+    NSURL *url = [NSURL URLWithString:[prefix stringByAppendingString:panes[@(permission)]]];
     return [[NSWorkspace sharedWorkspace] openURL:url];
 }
 
@@ -37,6 +39,7 @@ static bool relaunch(void) {
 uint64_t cv_computer_permission(uint64_t permission, uint64_t action) {
     @autoreleasepool {
         if (action == Restart) return relaunch() ? Requested : Unavailable;
+        if (permission == LocalNetwork && action == Settings) return openPane(permission) ? Requested : Unavailable;
         if (permission != Accessibility && permission != Recording) return Unavailable;
         static Decision decisions[3];
         @synchronized ([NSWorkspace class]) {

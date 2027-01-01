@@ -28,7 +28,8 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
     PreviousItem, NextItem, Markup, UndoMark, RedoMark, CopyOriginal, Download
     TaskList, Done, Warning, Again, Remove, Add, PlaySound, Key, SkillBook, SkillActions
     /// The pages of the settings.
-    General, Appearance, Notifications, Shortcuts, Plugins, Skills, Voice, Developer
+    Account, Machines, General, Appearance, Notifications, Shortcuts, Plugins, Skills, Voice, Developer
+    MachineActions
     /// The feed.
     Feed, Like, Liked, Reply, Copy, OpenChat, Person, Play, Back
 }
@@ -97,6 +98,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .CopyOriginal => .Copy, .Download => .Download
         .Done => .Complete, .Warning => .Alert, .Again => .Reload, .Remove => .Delete, .Add => .Add, .PlaySound => .Play
         .Key => .Key, .SkillBook => .Book, .SkillActions => .More
+        .Account => .Person, .Machines => .Desktop, .MachineActions => .More
         .General => .Settings, .Appearance => .Appearance, .Notifications => .Notifications, .Shortcuts => .Keyboard
         .Plugins => .Plugin, .Skills => .Skills, .Voice => .Voice, .Developer => .Build
         .Feed => .Feed, .Like | .Liked => .Like, .Reply => .Chat, .Copy => .Copy, .OpenChat => .GoTo
@@ -127,6 +129,7 @@ pub fn for_place(place: client.settings.places.Place) -> Icon {
         .General => .General, .Updates => .Updates, .Appearance => .Appearance, .Notifications => .Notifications
         .Shortcuts => .Shortcuts, .Projects | .Project(_) => .Project, .Sandboxes | .SandboxProfile(_) => .Sandbox
         .Harnesses | .Harness(_) => .Harness
+        .Account | .LinkedAccounts | .ConnectedAgents => .Account, .Machines => .Machines
         .Plugins => .Plugins, .Skills => .Skills, .Voice => .Voice, .Developer => .Developer
     }
 }
@@ -137,6 +140,7 @@ pub fn tile_for_place(place: client.settings.places.Place) -> (kit.Symbol, kit.T
         .General | .Shortcuts => .Gray, .Notifications => .Red, .Appearance => .Indigo
         .Harnesses | .Harness(_) => .Pink, .Plugins => .Purple, .Skills => .Brown, .Voice => .Teal
         .Developer => .Graphite, .Updates => .Green
+        .Account | .LinkedAccounts | .ConnectedAgents => .Blue, .Machines => .Indigo
     }
     (for_place(place).solid(), color)
 }

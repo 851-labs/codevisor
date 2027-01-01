@@ -1,0 +1,89 @@
+/// Signing in with email, one step at a time in the same sheet.
+namespace client.account.settings
+
+priv const EMAIL: str = "email"
+priv const CODE: str = "code"
+/// The window takes what is typed there when it is sent.
+pub const PASSWORD: str = "password"
+
+/// While somebody signs in with email.
+pub fn sheet(
+    a: client.account.Account, typed: client.settings.rows.Typed
+) -> Option<client.settings.rows.Sheet<Msg>> {
+    let .Email(e) = a.entry else { return .None }
+    let (email, code) = (typed.text(EMAIL, e.email), typed.text(CODE, e.code))
+    let (title, subtitle, confirm) = e.form.words(e.email)
+    let look = kit.Dialog {
+        header: .Setup, title, subtitle, w: kit.SETUP_WIDTH, confirm_title: confirm
+        can_confirm: !e.is_busy() && e.form.is_complete(email, code, typed.length(PASSWORD))
+    }
+    if e.is_busy() { look.status = "One moment…" }
+    let back: Option<Msg> = .None
+    if e.form.before() is .Some(_) {
+        look.back_title = "Back"
+        back = .Some(.Act(.Back))
+    }
+    .Some(client.settings.rows.Sheet {
+        id: e.form.id(), look, page: client.settings.rows.Page.new([fields(e, code)])
+        confirm: Msg.Act(.Send(.Form)), cancel: Msg.Act(.Cancel), back
+    })
+}
+/// The title, what is under it, and the button that goes on.
+priv fn client.account.Form.words(f: client.account.Form, email: str) -> (str, str, str) {
+    match f {
+        .SignIn => ("Sign In", "", "Sign In"), .Create => ("Create Account", "", "Create")
+        .Verify(_) => ("Verify Email", "Enter the code sent to $email.", "Verify")
+        .Forgot => ("Reset Password", "We’ll email you a code to reset your password.", "Send")
+        .Reset(_) => ("Reset Password", "If an account exists for $email, we’ve sent a code.", "Reset")
+        .PasswordSet => ("Password Updated", "Sign in with your new password.", "Sign In")
+    }
+}
+/// The same for the first code and another one, so that the fields stay as they are.
+priv fn client.account.Form.id(f: client.account.Form) -> str {
+    match f {
+        .SignIn => "sign-in", .Create => "create", .Verify(_) => "verify", .Forgot => "forgot", .Reset(_) => "reset"
+        .PasswordSet => "password-set"
+    }
+}
+priv fn fields(e: client.account.EmailEntry, code: str) -> client.settings.rows.Section<Msg> {
+    let address = client.settings.rows.Row.new(EMAIL, "Email", .Field {
+        value: e.email.clone(), prompt: "you@example.com", msg: Msg.Email
+    })
+    let digits = client.settings.rows.Row.new(CODE, "Verification code", .Field {
+        value: code.clone(), prompt: "6-digit code", msg: Msg.Code
+    })
+    let at_least = "At least ${client.account.MIN_PASSWORD} characters"
+    let (rows, links): (Vec<client.settings.rows.Row<Msg>>, Vec<client.settings.rows.Button<Msg>>) = match e.form {
+        .SignIn => ([move address, secret("Password", "Password")], [
+            .new("Forgot password?", Msg.Act(.Show(.Forgot))), .new("Create an account", Msg.Act(.Show(.Create)))
+        ])
+        .Create => ([move address, secret("Password", at_least)], [])
+        .Verify(_) => ([move digits], [another_code()])
+        .Forgot => ([move address], [])
+        .Reset(_) => ([move digits, secret("New password", at_least)], [another_code()])
+        .PasswordSet => ([], [])
+    }
+    if e.is_busy() { for one in mut links { one.is_enabled = false } }
+    // What went wrong is under what was typed last.
+    let last = rows.len().saturating_sub(1)
+    let out: Vec<client.settings.rows.Row<Msg>> = []
+    let i: u64 = 0
+    for row in move rows {
+        out.push(if i == last && e.ask() is .Failed(why) {
+            row.in_state(.Failed { reason: why.message(), again: .None })
+        } else { move row })
+        i += 1
+    }
+    let note = match e.form {
+        .Verify(.Another) | .Reset(.Another) => "A new code is on its way."
+        .Create => "By creating an account, you agree to our Terms of Service and acknowledge our Privacy Policy. Both are on codevisor.dev."
+        .SignIn | .Verify(.First) | .Forgot | .Reset(.First) | .PasswordSet => ""
+    }
+    client.settings.rows.Section.new("", move out).with_links(move links).noted(note)
+}
+priv fn another_code() -> client.settings.rows.Button<Msg> { .new("Resend code", Msg.Act(.Send(.NewCode))) }
+priv fn secret(title: str, prompt: str) -> client.settings.rows.Row<Msg> {
+    client.settings.rows.Row.new(PASSWORD, title, .Secret {
+        status: .Quiet, prompt: prompt.clone(), done: "", msg: Msg.Password
+    })
+}

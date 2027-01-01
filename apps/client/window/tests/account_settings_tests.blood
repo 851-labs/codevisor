@@ -1,0 +1,101 @@
+/// The pages of the account and of its machines as somebody uses them, on a made-up cloud.
+namespace client.window
+
+/// Turns of the cloud, which answers in the one after the question.
+priv fn cloud_turns(mut d: kit.testing.TestWindow<Page, Msg>, count: u64) needs {
+    client.account.AccountService, client.machines.MachineSettingsService
+} {
+    for _ in 0..count {
+        let out: Vec<Msg> = []
+        d.page.state.ask_cloud(mut out)
+        for m in move out { d.send_msg(m) }
+        d.advance_ms(50)
+    }
+    d.advance_ms(300)
+}
+priv fn press_row(move m: client.settings.pages.Msg) -> Msg { .Settings(.Form(.Send(move m, .Press))) }
+
+test "somebody signs in with email: a wrong password is said there, and the right one shows who they are" {
+    let d = open_page(.Account)
+    provide { client.samples.AccountService, client.samples.MachineSettingsService } {
+        assert d.shows("Checking your sign-in…")
+        cloud_turns(mut d, 2)
+        assert d.shows("Sign in to connect to your machines from anywhere.") && d.shows("Sign In")
+        d.send_msg(press_row(.Account(.Act(.SignIn(.Email)))))
+        d.advance_ms(300)
+        assert d.focused_name().starts_with("Email")
+        d.type_text("me@example.invalid")
+        assert d.tab_to("Password")
+        d.type_text(client.samples.WRONG_PASSWORD)
+        d.key(.Enter)
+        cloud_turns(mut d, 2)
+        assert d.shows("The email or the password isn’t right.")
+        d.type_text("-but-not-now")
+        d.key(.Enter)
+        cloud_turns(mut d, 2)
+        assert d.shows("me@example.invalid") && d.shows("Sign Out") && !d.shows("Password")
+    }
+}
+test "a new account needs a whole password and the code from the mail" {
+    let d = open_page(.Account)
+    provide { client.samples.AccountService, client.samples.MachineSettingsService } {
+        cloud_turns(mut d, 2)
+        d.send_msg(press_row(.Account(.Act(.SignIn(.Email)))))
+        d.advance_ms(300)
+        d.click("Create an account")
+        d.advance_ms(300)
+        assert d.focused_name().starts_with("Email")
+        d.type_text("new@example.invalid")
+        assert d.tab_to("Password")
+        d.type_text("short")
+        d.key(.Enter)
+        cloud_turns(mut d, 2)
+        assert d.shows("Create Account")
+        d.type_text("-no-more")
+        d.key(.Enter)
+        cloud_turns(mut d, 2)
+        assert d.shows("Enter the code sent to new@example.invalid.") && d.focused_name().starts_with("Verification code")
+        d.click("Resend code")
+        cloud_turns(mut d, 2)
+        assert d.shows("A new code is on its way.")
+        // Escape is Cancel, and the page behind it is as it was.
+        d.key(.Escape)
+        cloud_turns(mut d, 1)
+        assert !d.shows("Verification code") && d.shows("Sign In")
+    }
+}
+test "the browser has the sign-in until it is done, and it can be given up" {
+    let d = open_page(.Account)
+    provide { client.samples.AccountService, client.samples.MachineSettingsService } {
+        cloud_turns(mut d, 2)
+        d.send_msg(press_row(.Account(.Act(.SignIn(.GitHub)))))
+        cloud_turns(mut d, 2)
+        assert d.says("Go on with GitHub in your browser.") && d.shows("Open Again")
+        d.click("Cancel")
+        cloud_turns(mut d, 250)
+        assert d.shows("Sign In") && !d.shows("Sign Out")
+        d.send_msg(press_row(.Account(.Act(.SignIn(.GitHub)))))
+        cloud_turns(mut d, 250)
+        assert d.shows("Sign Out")
+    }
+}
+test "a machine gets another name in its sheet, and one that leaves is asked about first" {
+    let d = open_page(.Machines)
+    provide { client.samples.AccountService, client.samples.MachineSettingsService } {
+        cloud_turns(mut d, 2)
+        assert d.shows("Mac Studio") && d.shows("Connected") && d.shows("It hasn’t answered for 5 minutes")
+        let id = client.workspaces.MachineId { text: "studio" }
+        d.send_msg(press_row(.Machines(.Act(.Edit { id: id.clone(), name: "Mac Studio", icon: .MacStudio }))))
+        d.advance_ms(300)
+        assert d.focused_name().starts_with("Name") && d.shows("Save")
+        d.type_text("Workshop")
+        d.click("Disconnect…")
+        assert d.alert() is .Some(_)
+        d.answer_alert("Cancel")
+        d.click("Save")
+        assert d.page.state.chosen.cloud.roster.deed_on(id) is .Some((.Edit { .. }, _))
+        cloud_turns(mut d, 2)
+        assert !d.shows("Save") && d.shows("Workshop")
+        assert d.page.state.chosen.cloud.roster.deed_on(id) is .None
+    }
+}

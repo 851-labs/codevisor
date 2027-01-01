@@ -1,12 +1,24 @@
-/// An account for Settings that never launches a browser or contacts a provider.
+/// An account for Settings that never launches a browser or contacts a provider. Nobody is signed in at first, as in
+/// the pictures of the Swift app.
 namespace client.samples
 
 priv struct AccountWorld {
     serial: u64 = 0
-    session: client.account.Session
-    agents: Vec<client.account.ConnectedAgent> = []
+    session: client.account.Session = .SignedOut
+    agents: client.account.ConnectedAgents = connected_agents()
     events: Vec<client.account.Event> = []
-    pending: Option<core.RequestId> = .None
+    browser: SignInPage = .Closed
+}
+/// The page of a sign-in, which is done after so many looks at the news.
+priv enum SignInPage { Closed, Open { question: core.RequestId, left: u64 } }
+priv const BROWSER_LOOKS: u64 = 240
+/// It is refused, so that one can see what is said then.
+pub const WRONG_PASSWORD: str = "wrong"
+pub fn connected_agents() -> client.account.ConnectedAgents {
+    client.account.ConnectedAgents { address: "https://example.invalid/mcp", all: [
+        client.account.ConnectedAgent { id: "claude", name: "Claude", since: "December 20" }
+        client.account.ConnectedAgent { id: "chatgpt", name: "ChatGPT" }
+    ] }
 }
 pub fn person() -> client.account.Person {
     client.account.Person { email: "sample@example.invalid", linked: [.GitHub, .Email] }
@@ -15,24 +27,38 @@ priv fn AccountWorld.next(mut w: AccountWorld) -> core.RequestId {
     w.serial += 1
     core.RequestId.new(w.serial)
 }
-priv fn AccountWorld.step(mut w: AccountWorld, step: client.account.Step, id: core.RequestId) -> client.account.After {
+priv fn AccountWorld.step(
+    mut w: AccountWorld, step: client.account.Step, id: core.RequestId
+) -> Result<client.account.After, api.Failure> {
     match step {
-        .WithBrowser(_) => { w.pending = .Some(id); .Page("about:blank") }
+        .WithBrowser(_) => {
+            w.browser = .Open { question: id, left: BROWSER_LOOKS }
+            .Ok(.Page("about:blank"))
+        }
+        .WithPassword { password, .. } if password == WRONG_PASSWORD =>
+            .Err(.Refused { status: 401, message: "The email or the password isn’t right." })
         .WithPassword { email, .. } | .Verify { email, .. } => {
             let who = client.account.Person { email: email.clone(), linked: [.Email] }
             w.session = .SignedIn(who.clone())
-            .SignedIn(move who)
+            .Ok(.SignedIn(move who))
         }
-        .SendResetCode(_) | .SendAgain(_) | .Create { .. } => .CodeSent
-        .ResetPassword { .. } => .PasswordSet
+        .SendResetCode(_) | .SendAgain(_) | .Create { .. } => .Ok(.CodeSent)
+        .ResetPassword { .. } => .Ok(.PasswordSet)
     }
 }
+/// Somebody is done in the browser after a while.
+priv fn AccountWorld.look_at_browser(mut w: AccountWorld) {
+    let .Open { question, left } = w.browser else { return }
+    if left > 0 { w.browser = .Open { question, left: left - 1 }; return }
+    w.browser = .Closed
+    w.session = .SignedIn(person())
+    w.events.push(.Changed)
+}
 priv fn sample_providers() -> Vec<client.account.Provider> { [p for p in client.account.Provider.values()] }
-pub layer AccountService: client.account.AccountService {
-    let state: std.sync.Mutex<AccountWorld> = std.sync.Mutex.new(AccountWorld {
-        session: .SignedIn(person())
-        agents: [client.account.ConnectedAgent { id: "tool", name: "Assistant" }]
-    })
+pub service SampleAccount { fn signed_in() }
+pub layer AccountService: client.account.AccountService, SampleAccount {
+    let state: std.sync.Mutex<AccountWorld> = std.sync.Mutex.new(AccountWorld {})
+    fn signed_in() { state.with { mut w => w.session = .SignedIn(person()) } }
     fn load() -> core.RequestId {
         state.with { mut w =>
             let id = w.next()
@@ -50,8 +76,7 @@ pub layer AccountService: client.account.AccountService {
     fn agents() -> core.RequestId {
         state.with { mut w =>
             let id = w.next()
-            let agents = client.account.ConnectedAgents { address: "example.invalid/mcp", all: w.agents.clone() }
-            w.events.push(.Agents(id, .Ok(move agents)))
+            w.events.push(.Agents(id, .Ok(w.agents.clone())))
             id
         }
     }
@@ -59,14 +84,16 @@ pub layer AccountService: client.account.AccountService {
         state.with { mut w =>
             let id = w.next()
             let after = w.step(step, id)
-            w.events.push(.Stepped(id, .Ok(move after)))
+            w.events.push(.Stepped(id, move after))
             id
         }
     }
     fn cancel() {
         state.with { mut w =>
-            if w.pending is .Some(id) { w.events.retain { e => !(e is .Stepped(old, _) && old == id) } }
-            w.pending = .None
+            if w.browser is .Open { question, .. } {
+                w.events.retain { e => !(e is .Stepped(old, _) && old == question) }
+            }
+            w.browser = .Closed
         }
     }
     fn act(deed: client.account.Deed) -> core.RequestId {
@@ -75,7 +102,7 @@ pub layer AccountService: client.account.AccountService {
             let result: client.account.Outcome = .Done
             match deed {
                 .SignOut | .DeleteAccount => w.session = .SignedOut
-                .DisconnectAgent(key) => w.agents.retain { a => a.id != key }
+                .DisconnectAgent(key) => w.agents.all.retain { a => a.id != key }
                 .Link(_) => result = .Page("about:blank")
             }
             w.events.push(.Done(id, .Ok(move result)))
@@ -84,7 +111,10 @@ pub layer AccountService: client.account.AccountService {
         }
     }
     fn take_events() -> Vec<client.account.Event> {
-        state.with { mut w => move std.mem.replace(mut w.events, []) }
+        state.with { mut w =>
+            w.look_at_browser()
+            move std.mem.replace(mut w.events, [])
+        }
     }
 }
 
@@ -92,7 +122,7 @@ test "cancelling drops the browser reply and signing out changes the next load" 
     provide { AccountService } {
         let _ = client.account.AccountService.sign_in(.WithBrowser(.Apple))
         client.account.AccountService.cancel()
-        assert client.account.AccountService.take_events().is_empty()
+        for _ in 0..BROWSER_LOOKS + 2 { assert client.account.AccountService.take_events().is_empty() }
         let _ = client.account.AccountService.act(.SignOut)
         let id = client.account.AccountService.load()
         let events = client.account.AccountService.take_events()

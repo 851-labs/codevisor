@@ -113,7 +113,7 @@ priv fn perform(folder: str, task: client.device.Task) -> client.device.Answer
         .OpenSystemSettings(.Notifications) => {
             if Audio.permission(2) == 2 { .Done } else { .Failed("Couldn’t open System Settings.") }
         }
-        .Ask(_) | .OpenSystemSettings(_) | .Restart | .RestartInMenuBar(_) | .DeleteAppData
+        .Ask(_) | .OpenSystemSettings(_) | .OpenNetworkSettings | .Restart | .RestartInMenuBar(_) | .DeleteAppData
         | .OpenWebPage(_) | .PlaySound(_) => .Failed("This action isn’t available here.")
     }
 }

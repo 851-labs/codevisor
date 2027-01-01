@@ -1,0 +1,159 @@
+/// What is known of the machines, and what the person is changing about them.
+namespace client.machines
+
+pub struct Machines {
+    pub roster: client.remote.Load<Roster> = .First(.Rest)
+    pub editing: Editing = .Nobody
+    priv deeds: client.remote.Deeds<Target> = client.remote.no_deeds()
+}
+/// A name and a kind that aren't saved yet.
+@derive(Eq) pub enum Editing {
+    Nobody
+    Machine { id: client.workspaces.MachineId, name: str, icon: client.workspaces.MachineKind }
+}
+@derive(Eq) pub enum Target {
+    Machine(client.workspaces.MachineId, Deed)
+    Lan(bool)
+}
+@derive(Eq) pub enum Act {
+    Begin(Target)
+    Edit { id: client.workspaces.MachineId, name: str, icon: client.workspaces.MachineKind }
+    WriteName(str), ChooseIcon(client.workspaces.MachineKind)
+    Save, CancelEdit
+    Look
+}
+pub enum Update { Sent(Question, core.RequestId), Event(Event) }
+pub enum Question { Roster, Deed(Target) }
+
+pub fn Machines.new() -> Machines { Machines {} }
+pub fn Machines.of(s: Machines, id: client.workspaces.MachineId) -> Option<view Details> {
+    let now = s.roster.value() ?? return .None
+    for one in now.all { if one.machine.id == id { return .Some(one) } }
+    .None
+}
+/// The page shows. What others changed meanwhile is asked for too.
+pub fn Machines.open(mut s: Machines) { s.roster.want() }
+/// What is being done with a machine, or failed, with how far it is.
+pub fn Machines.deed_on(s: Machines, id: client.workspaces.MachineId) -> Option<(Deed, client.remote.Ask)> {
+    let (target, ask) = s.deeds.find({ t => t is .Machine(other, _) && other == id })?
+    if target is .Machine(_, deed) { .Some((deed.clone(), ask)) } else { .None }
+}
+pub fn Machines.lan_progress(s: Machines) -> client.remote.Ask { s.deeds.progress({ t => t is .Lan(_) }) }
+/// The switch as the person left it, also while that is on its way.
+pub fn Machines.lan(s: Machines) -> Lan {
+    let now: Lan = if s.roster.value() is .Some(now) { now.lan.clone() } else { .Off }
+    if s.deeds.find({ t => t is .Lan(_) }) is .Some((.Lan(on), ask)) && !(ask is .Failed(_)) {
+        return if on { .On } else { .Off }
+    }
+    now
+}
+
+pub fn Machines.run(mut s: Machines, move act: Act) {
+    match move act {
+        .Begin(target) => s.begin(move target)
+        .Edit { id, name, icon } => s.editing = .Machine { id, name, icon }
+        .WriteName(name) => if s.editing is .Machine { id, icon, .. } {
+            s.editing = .Machine { id: id.clone(), name: std.text.trim(name).clone(), icon }
+        }
+        .ChooseIcon(icon) => if s.editing is .Machine { id, name, .. } {
+            s.editing = .Machine { id: id.clone(), name: name.clone(), icon }
+        }
+        .Save => if move std.mem.replace(mut s.editing, .Nobody) is .Machine { id, name, icon } {
+            if !name.is_empty() { s.begin(.Machine(id, .Edit { name, icon })) }
+        }
+        .CancelEdit => s.editing = .Nobody
+        .Look => s.roster.want()
+    }
+}
+/// Of one machine one thing is done at a time, and the last choice counts.
+priv fn Machines.begin(mut s: Machines, move target: Target) {
+    match target {
+        .Machine(id, deed) => {
+            s.deeds.drop_where({ t => t is .Machine(other, _) && other == id })
+            // It is asked for in the sheet that changes the machine, too.
+            if deed is .Disconnect { s.editing = .Nobody }
+        }
+        .Lan(_) => s.deeds.drop_where({ t => t is .Lan(_) })
+    }
+    s.deeds.begin(target)
+}
+/// Sends what is wanted, and brings what came in. The window calls it once a turn.
+pub fn Machines.take_updates(s: Machines) -> Vec<Update> needs { MachineSettingsService } {
+    let out: Vec<Update> = []
+    if s.roster.is_wanted() { out.push(.Sent(.Roster, MachineSettingsService.refresh())) }
+    for t in s.deeds.wanted() {
+        let id = match t {
+            .Machine(machine, deed) => MachineSettingsService.act(machine, deed)
+            .Lan(on) => MachineSettingsService.set_lan(on)
+        }
+        out.push(.Sent(.Deed(t.clone()), id))
+    }
+    for e in move MachineSettingsService.take_events() { out.push(.Event(move e)) }
+    out
+}
+pub fn Machines.on(mut s: Machines, move u: Update) {
+    match move u {
+        .Sent(.Roster, id) => s.roster.sent(id)
+        .Sent(.Deed(target), id) => s.deeds.sent(target, id)
+        .Event(.Loaded(id, answer)) => s.roster.take(id, move answer)
+        .Event(.Done(id, answer)) => if s.deeds.take(id, answer) is .Some(target) {
+            s.roster.change { mut now => now.apply(target) }
+            s.roster.want()
+        }
+        .Event(.Changed) => s.roster.want()
+    }
+}
+/// It counts here at once.
+priv fn Roster.apply(mut r: Roster, target: Target) {
+    match target {
+        .Lan(on) => r.lan = if on { .On } else { .Off }
+        .Machine(id, .Disconnect) => r.all.retain { one => one.machine.id != id }
+        .Machine(id, .TrustKey) => for one in mut r.all {
+            if one.machine.id == id { one.machine.reach = .Connecting }
+        }
+        .Machine(id, .Edit { name, icon }) => for one in mut r.all {
+            if one.machine.id == id { one.machine.name = name.clone(); one.machine.kind = icon }
+        }
+    }
+}
+
+priv fn done(mut s: Machines, n: u64, target: Target) {
+    s.run(.Begin(target.clone()))
+    s.on(.Sent(.Deed(target.clone()), core.RequestId.new(n)))
+    s.on(.Event(.Done(core.RequestId.new(n), .Ok(()))))
+}
+priv fn studio(reach: client.workspaces.Reach) -> Details {
+    let id = client.workspaces.MachineId { text: "a" }
+    let machine = client.workspaces.Machine { id, name: "Studio", kind: .MacStudio, reach: reach.clone() }
+    Details { machine, origin: .Account }
+}
+test "a machine that is trusted again connects, and one that leaves is gone" {
+    let id = client.workspaces.MachineId { text: "a" }
+    let s = Machines.new()
+    s.roster = .Known(Roster { all: [studio(.KeyChanged)], lan: .Off }, .Rest)
+    done(mut s, 1, .Machine(id.clone(), .TrustKey))
+    assert s.of(id) is .Some(one) && one.machine.reach is .Connecting
+    done(mut s, 2, .Machine(id.clone(), .Disconnect))
+    assert s.of(id) is .None
+}
+test "a name and an icon are saved together, and not at all after Cancel" {
+    let id = client.workspaces.MachineId { text: "a" }
+    let s = Machines.new()
+    s.run(.Edit { id: id.clone(), name: "Studio", icon: .MacStudio })
+    s.run(.WriteName("  Attic "))
+    s.run(.CancelEdit)
+    assert s.editing is .Nobody && s.deed_on(id) is .None
+    s.run(.Edit { id: id.clone(), name: "Studio", icon: .MacStudio })
+    s.run(.WriteName("  Attic "))
+    s.run(.ChooseIcon(.Home))
+    s.run(.Save)
+    assert s.editing is .Nobody && s.deed_on(id) is .Some((.Edit { name, icon: .Home }, .Wanted)) && name == "Attic"
+}
+test "the switch for the local network stays where it was put" {
+    let s = Machines.new()
+    s.run(.Begin(.Lan(true)))
+    assert s.lan() is .On && s.lan_progress() is .Wanted
+    s.on(.Sent(.Deed(.Lan(true)), core.RequestId.new(1)))
+    s.on(.Event(.Done(core.RequestId.new(1), .Err(.Unreachable { reason: "It’s off" }))))
+    assert s.lan() is .Off && s.lan_progress() is .Failed(_)
+}

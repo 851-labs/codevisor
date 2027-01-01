@@ -50,7 +50,7 @@ fn State.tell_saved(mut s: State, what: Unsaved, mut cmds: ui.Cmds<Msg>) {
 priv fn State.save_again(mut s: State) {
     for what in move std.mem.take(mut s.overlays.cards.unsaved) {
         match what {
-            .Projects => s.chosen.project_disk.changed()
+            .Projects => s.chosen.records.disk.changed()
             .Setting(one) => {
                 s.chosen.preferences.retry(one)
                 s.apply_preference(one)

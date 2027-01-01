@@ -40,6 +40,8 @@ pub fn State.on(
                 if move done is .Some(.Sent(msg, given)) { return s.run(move msg, given, mut cmds) }
             }
         }
+        .Sheet(m) => return s.on_sheet_button(m, mut cmds)
+        .SheetForm(m) => return s.on_sheet_form(move m, known, mut cmds)
         .AccountSheet(m) => return s.on_account_sheet(m, mut cmds)
         .SkillSheet(m) => return s.on_skill_sheet(m, mut cmds)
         .CopyDockerfile => if s.sandbox is .Image(dialog, _) {
@@ -113,7 +115,7 @@ pub fn State.on(
 }
 priv fn State.here(s: State) -> Visit { Visit { place: s.place.clone(), offset: s.offset } }
 /// A control was used.
-priv fn State.run(
+fn State.run(
     mut s: State, move m: pages.Msg, given: rows.Given, mut cmds: ui.Cmds<Msg>
 ) -> Vec<Out> {
     if m is .Sandbox(.InstallImage) {

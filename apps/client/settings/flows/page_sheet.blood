@@ -1,0 +1,93 @@
+/// The sheet that a page has open, as `pages.sheet` says. Its rows have a form of their own, so that the page behind it
+/// keeps what it had.
+namespace client.settings
+
+enum SheetLayer {
+    Closed
+    Open { sheet: rows.Sheet<pages.Msg>, dialog: kit.DialogState, form: form.State }
+}
+fn SheetLayer.typed(layer: SheetLayer) -> rows.Typed {
+    if layer is .Open { form, .. } { form.typed() } else { rows.Typed {} }
+}
+/// Whether the page has one now, or another step of it.
+fn State.update_sheet(mut s: State, known: pages.Known) {
+    let now = pages.sheet(s.place, known, s.sheet.typed())
+    s.sheet = match (move now, move std.mem.replace(mut s.sheet, .Closed)) {
+        (.None, .Closed) => .Closed
+        (.None, .Open { .. }) => {
+            // What opened it can be gone by now, as the button to sign in is.
+            s.keyboard = .List
+            .Closed
+        }
+        (.Some(sheet), .Closed) => {
+            let dialog = kit.DialogState.new()
+            dialog.open()
+            .Open { sheet: move sheet, dialog, form: form.State.new() }
+        }
+        (.Some(sheet), .Open { sheet: old, dialog, form: fields }) => {
+            if sheet.id != old.id {
+                fields = form.State.new()
+                fields.enter()
+            }
+            fields.follow(sheet.page)
+            .Open { sheet: move sheet, dialog, form: move fields }
+        }
+    }
+}
+fn State.on_sheet_button(mut s: State, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
+    let .Open { sheet, dialog, form } = move std.mem.replace(mut s.sheet, .Closed) else { return [] }
+    let out: Vec<Out> = []
+    match m {
+        .Shown { .. } => {
+            let _ = dialog.on(m, mut cmds)
+            form.enter()
+        }
+        .Close(.Cancel) => {
+            dialog.close(mut cmds)
+            return s.run(sheet.cancel.clone(), .Press, mut cmds)
+        }
+        .Close(.Confirm) => {
+            // A click on the button comes before the field says that the keyboard left it.
+            if form.unsaved(sheet.page) is .Some(.Sent(typed, given)) { out = s.run(typed.clone(), given, mut cmds) }
+            out.append_move(s.run(sheet.confirm.clone(), .Press, mut cmds))
+        }
+        .Close(.Alternate) => if sheet.alternate is .Some(next) { out = s.run(next.clone(), .Press, mut cmds) }
+        .Close(.Back) => if sheet.back is .Some(next) { out = s.run(next.clone(), .Press, mut cmds) }
+    }
+    s.sheet = .Open { sheet: move sheet, dialog, form: move form }
+    out
+}
+fn State.on_sheet_form(
+    mut s: State, move m: form.Msg<pages.Msg>, known: pages.Known, mut cmds: ui.Cmds<Msg>
+) -> Vec<Out> {
+    let .Open { sheet, dialog, form } = move std.mem.replace(mut s.sheet, .Closed) else { return [] }
+    // Secrets stay in their fields until they are sent, and Return in one sends the form.
+    let is_done = if m is .TypeSecret(id, input) { form.hold(id, input.clone(), sheet.page) } else { false }
+    let out: Option<form.Out<pages.Msg>> = if m is .TypeSecret(_, _) { .None } else {
+        cmds.scope({ (move m: form.Msg<pages.Msg>) -> Msg => .SheetForm(move m) }) { mut c =>
+            form.on(move m, sheet.page, mut c)
+        }
+    }
+    s.sheet = .Open { sheet: move sheet, dialog, form: move form }
+    s.update_sheet(known)
+    if is_done {
+        return if s.sheet is .Open { sheet, .. } && sheet.look.can_confirm {
+            s.on_sheet_button(.Close(.Confirm), mut cmds)
+        } else { [] }
+    }
+    // Left of the first control is nowhere else to go.
+    if move out is .Some(.Sent(m, given)) { s.run(move m, given, mut cmds) } else { [] }
+}
+/// What was typed in a field whose text nobody else may hear. It stays there.
+pub fn State.sheet_secret(s: State, row: str) -> str {
+    if s.sheet is .Open { form, .. } { form.copy_secret(row) } else { "" }
+}
+fn SheetLayer.draw(layer: SheetLayer, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Open { sheet, dialog, form } = layer else { return }
+    kit.dialog(mut v, "sheet", dialog, sheet.look, p, { m => .Sheet(m) }) { mut v, w =>
+        v.scope("fields", { (move m: form.Msg<pages.Msg>) -> Msg => .SheetForm(move m) }) { mut v =>
+            v.spacer("over", .Fill, .Fixed(2.0))
+            form.draw(sheet.page, ui.Size { w, h: 0.0 }, p, mut v)
+        }
+    }
+}

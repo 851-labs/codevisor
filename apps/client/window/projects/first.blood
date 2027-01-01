@@ -7,8 +7,8 @@ fn Delivery.message(d: Delivery) -> view client.projects.FirstMessage {
 }
 
 fn State.resume_sends(mut s: State) needs { client.chats.Chats } {
-    for i in 0..s.chosen.sending.len() {
-        let .Restoring(saved) = s.chosen.sending[i] else { continue }
+    for i in 0..s.chosen.records.sending.len() {
+        let .Restoring(saved) = s.chosen.records.sending[i] else { continue }
         let .Some(id) = saved.body.id else { continue }
         let .Some(space) = saved.body.workspace_id else { continue }
         let machine = client.workspaces.MachineId { text: saved.target.machine.clone() }
@@ -18,7 +18,7 @@ fn State.resume_sends(mut s: State) needs { client.chats.Chats } {
         client.chats.Chats.open(machine, chat)
         client.chats.Chats.send_first(chat, saved.text, saved.attachments)
         let sent = saved.clone()
-        s.chosen.sending[i] = .Following(move sent)
+        s.chosen.records.sending[i] = .Following(move sent)
     }
 }
 
@@ -34,11 +34,11 @@ fn confirmed(e: client.chats.ChatEvent) -> bool {
     false
 }
 fn State.confirm_first(mut s: State, e: client.chats.ChatEvent) {
-    if !s.draft.has_first() && s.chosen.sending.is_empty() { return }
+    if !s.draft.has_first() && s.chosen.records.sending.is_empty() { return }
     if !confirmed(e) { return }
-    let count = s.chosen.sending.len()
-    s.chosen.sending.retain { d => d.message().body.id != .Some(e.chat.text.clone()) }
-    if s.draft.confirm_first(e.chat) || count != s.chosen.sending.len() { s.chosen.project_disk.changed() }
+    let count = s.chosen.records.sending.len()
+    s.chosen.records.sending.retain { d => d.message().body.id != .Some(e.chat.text.clone()) }
+    if s.draft.confirm_first(e.chat) || count != s.chosen.records.sending.len() { s.chosen.records.disk.changed() }
 }
 
 test "only a matching server prompt confirms the first message" {
