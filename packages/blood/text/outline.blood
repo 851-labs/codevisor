@@ -90,10 +90,17 @@ pub fn declared_in(language: Language, text: str, spans: [LineSpan]) -> Option<D
             if declares && end > named { .Some(Declaration { kind: .Function, start: named, end }) } else { .None }
         }
         .Headings => {
-            if spans[0].role != .Heading { return .None }
-            let start = skip_blank(s, spans[0].start + count_of(s, spans[0].start, '#', 7))
-            let end = s.len()
-            while end > start && (is_blank(s[end - 1]) || s[end - 1] == '#') { end -= 1 }
+            // The lexer colors the opening hashes separately. A quoted heading belongs to the quote.
+            if spans.len() < 2 || spans[1].role != .Heading || byte_at(s, spans[0].start) != '#' { return .None }
+            let start = spans[1].start
+            let end = spans[1].end
+            while end > start && is_blank(s[end - 1]) { end -= 1 }
+            let marks = end
+            while marks > start && s[marks - 1] == '#' { marks -= 1 }
+            if marks == start || is_blank(s[marks - 1]) {
+                end = marks
+                while end > start && is_blank(s[end - 1]) { end -= 1 }
+            }
             section(start, end)
         }
         .Tables => {

@@ -61,6 +61,12 @@ class A {
 import type { B } from 'b'
 """) == ["0 Function f", "0 Function h", "0 Class A", "1 Function m"]
 }
+test "Markdown keeps hashes in a title and skips quoted and empty headings" {
+    let source = "  ##  C#  ##  \n> # Quoted\n># Also quoted\n###\n### ###\nbody"
+    assert symbols("md", source) == ["0 Section C#"]
+    let colors = LineColors.start("md")
+    assert colors.nearby_symbol(Buffer.of(source), 5) == .Some("C#")
+}
 test "headings, rules, targets and tables" {
     assert symbols("md", "# A\n## B ##\n```sh\n# no\n```\n# C") == ["0 Section A", "1 Section B", "0 Section C"]
     assert symbols("css", "a, .b {\n  color: red;\n}\n@media x {\n  c {") == ["0 Section a, .b", "0 Section @media x", "1 Section c"]
