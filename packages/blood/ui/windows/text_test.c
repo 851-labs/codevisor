@@ -37,6 +37,14 @@ int main(void) {
     for (int step = 4; step <= 8; step++) {
         float scale = step / 4.f;
         ui_text_set_scale(text, scale);
+        float metrics[4];
+        assert(ui_text_font_metrics(text, 13, 0, metrics));
+        assert(metrics[0] == 13 && metrics[1] == 3 && metrics[2] == 0);
+        float ones = ui_text_measure(text, scale, (const uint8_t *)"1111", 4, 16, UI_FACE_TABULAR_MONO, NULL, 0);
+        float zeros = ui_text_measure(text, scale, (const uint8_t *)"0000", 4, 16, UI_FACE_TABULAR_MONO, NULL, 0);
+        assert(ones > 0 && fabsf(ones - zeros) < 0.01f);
+        float mono = ui_text_measure(text, scale, (const uint8_t *)"Wiii", 4, 16, UI_FACE_MONO, NULL, 0);
+        assert(fabsf(mono - 4 * 16 * 0.618f) < 0.1f);
         float width = ui_text_measure(text, scale, sample, sizeof(sample) - 1, 16, 0, NULL, 0);
         if (step == 4) initial = width;
         assert(width > 0 && fabsf(width - initial) < 0.1f);

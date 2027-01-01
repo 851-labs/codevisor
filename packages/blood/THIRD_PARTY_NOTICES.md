@@ -158,7 +158,7 @@ SOFTWARE.
 
 ## Inter
 
-The programs for Linux have the font Inter 4.1 in them, https://github.com/rsms/inter.
+The programs for Linux and Windows have the font Inter 4.1 in them, https://github.com/rsms/inter.
 
 Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
 
@@ -255,7 +255,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## JetBrains Mono
 
-The programs for Linux have the font JetBrains Mono 2.304 in them, https://github.com/JetBrains/JetBrainsMono.
+The programs for Linux and Windows have the font JetBrains Mono 2.304 in them, https://github.com/JetBrains/JetBrainsMono.
 
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
 

@@ -72,6 +72,9 @@ uint64_t blood_ui_look(uint64_t host, float *out, uint64_t count) {
     uint64_t flags = LOOK_READ | LOOK_STANDARD_COLORS | LOOK_NAV | LOOK_OVERLAY;
     if (!s->theme_light)
         flags |= LOOK_DARK;
+    // No native caption is drawn into an offscreen frame.
+    if (s->headless)
+        flags |= LOOK_NO_BUTTONS;
     if (s->headless || s->hidden)
         return flags | LOOK_ACTIVE | LOOK_KEY | (500ull << 32);
     if (s->win_active)

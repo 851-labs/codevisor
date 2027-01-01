@@ -14,6 +14,7 @@ static const uint8_t mono[] = {
 
 const uint8_t *ui_own_face(UiOwnFace face, size_t *len) {
     switch (face) {
+    case UI_OWN_NONE: break;
     case UI_OWN_SANS: *len = sizeof sans; return sans;
     case UI_OWN_ITALIC: *len = sizeof italic; return italic;
     case UI_OWN_MONO: *len = sizeof mono; return mono;

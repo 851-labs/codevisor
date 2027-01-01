@@ -212,6 +212,7 @@ int main(void) {
     float colors[128];
     assert(blood_ui_set_appearance(host, 1));
     assert(!(blood_ui_look(host, colors, 128) & 1));
+    assert(blood_ui_look(host, colors, 128) & 1024);
     assert(blood_ui_set_appearance(host, 2));
     assert(blood_ui_look(host, colors, 128) & 1);
     assert(!blood_ui_set_appearance(host, 3));
