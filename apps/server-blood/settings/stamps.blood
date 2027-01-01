@@ -1,12 +1,35 @@
 namespace server.settings
 
+priv enum Latest { Empty, Seen { entry: server.values.Value } }
+
+priv fn Latest.observe(mut latest: Latest, candidate: server.values.Value) {
+    if latest is .Seen { entry } && !is_newer(candidate, entry) { return }
+    latest = .Seen { entry: candidate.clone() }
+}
+
 pub fn next_stamp(device: str, entries: Vec<server.values.Value>, now: f64) -> server.values.Value {
-    let latest: Option<server.values.Value> = .None
-    for entry in entries { if latest is .None || is_newer(entry, latest ?? server.values.object()) { latest = .Some(entry.clone()) } }
-    let after = (latest ?? server.values.object()).record("timestamp")
-    let wall = after.number_of("wallMs") ?? -1.0
-    if now > wall { return stamp(now, 0.0, device) }
-    stamp(wall, (after.number_of("counter") ?? 0.0) + 1.0, device)
+    let latest = Latest.Empty
+    for entry in entries { latest.observe(entry) }
+    match latest {
+        .Empty => stamp(now, 0.0, device),
+        .Seen { entry } => {
+            let after = entry.record("timestamp")
+            let wall = after.number_of("wallMs") ?? return stamp(now, 0.0, device)
+            if now > wall { return stamp(now, 0.0, device) }
+            stamp(wall, (after.number_of("counter") ?? 0.0) + 1.0, device)
+        },
+    }
+}
+
+test "the sync clock starts at zero and advances past ties and future entries" {
+    let first = next_stamp("here", [], 0.0)
+    assert first.same_as(stamp(0.0, 0.0, "here"))
+    let newest = synced_entry("a", server.values.null(), stamp(20.0, 4.0, "other"))
+    let older = synced_entry("b", server.values.null(), stamp(20.0, 3.0, "there"))
+    let entries: Vec<server.values.Value> = [newest, older]
+    assert next_stamp("here", entries, 20.0).same_as(stamp(20.0, 5.0, "here"))
+    assert next_stamp("here", entries, 19.0).same_as(stamp(20.0, 5.0, "here"))
+    assert next_stamp("here", entries, 21.0).same_as(stamp(21.0, 0.0, "here"))
 }
 
 pub fn synced_entry(key: str, value: server.values.Value, timestamp: server.values.Value) -> server.values.Value { server.values.object().with_text("key", key).with("value", value.clone()).with("timestamp", timestamp.clone()) }
