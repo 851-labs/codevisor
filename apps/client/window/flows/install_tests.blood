@@ -23,9 +23,11 @@ test "install from a missing turn uses the agent and machine of the chat" {
         d.send_msg(Msg.open(id.clone()))
         for _ in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         let turn = client.chats.Turn { id: "last", progress: .NotInstalled("OpenCode isn't installed on this machine.") }
-        let e = client.chats.ChatEvent { chat: chat.clone(), changes: [.Whole(client.chats.Chat { items: [.Turn(turn)] })] }
-        let i = d.page.state.page_index()?
-        let msg = d.page.state.pages[i].chat_message(chat, .Chat(.Event(move e)))?
+        let whole = client.chats.Chat { items: [.Turn(turn)] }
+        let e = client.chats.ChatEvent { chat: chat.clone(), changes: [.Whole(move whole)] }
+        let .Some(i) = d.page.state.page_index() else { assert false; return }
+        let next = d.page.state.pages[i].chat_message(chat, .Chat(.Event(move e)))
+        let .Some(msg) = move next else { assert false; return }
         d.send_msg(.Page(id, move msg))
         for _ in 0..10 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         d.advance_ms(300)
