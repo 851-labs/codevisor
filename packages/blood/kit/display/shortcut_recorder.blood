@@ -73,7 +73,16 @@ pub struct ShortcutRecorder {
     pub state: ControlState = ControlState {}
     /// Whether `RecorderMsg.Menu` comes for a right click, and for the same from the keyboard and VoiceOver.
     pub has_context_menu: bool = false
+    /// For a list of many: until somebody is there it is only its keys on a small cap, and nothing without keys.
+    pub rest: RecorderRest = .Field
 }
+/// What a recorder looks like while nobody uses it.
+@derive(Copy, Eq) pub enum RecorderRest {
+    Field
+    /// True while the pointer is over what the recorder belongs to, such as its row.
+    Cap(bool)
+}
+priv const CAP_INSET: f32 = 6.0
 
 /// Click it or press Space, then press the shortcut. Escape leaves it as it was, and Delete takes it away.
 pub fn shortcut_recorder<Msg: std.Clone>(
@@ -91,13 +100,42 @@ pub fn shortcut_recorder<Msg: std.Clone>(
     let now = match keys { .Some(k) => k.label(), .None => "" }
     let box = v.style(ui.Style { radius: p.metrics.radii.control, focus_for: id })
     v.stack(key, ui.Box { w: .Fixed(o.w), h: .Fixed(h), style: box }) { mut v =>
-        let r = ui.Rect.new(0.0, 0.0, o.w, h)
+        let held = mods_label(s.held_modifiers)
+        let (words, ink) = if !listens {
+            if has { (now.clone(), p.control_label(o.state.is_enabled)) } else {
+                ("Record Shortcut", empty_color(o.state.is_enabled, p))
+            }
+        } else if s.was_rejected {
+            (match std.os.target() { .Windows => "Add Ctrl or Win", .Linux => "Add Ctrl or Super", _ => "Add ⌘ or ⌃" }, p.secondary)
+        } else if held.is_empty() {
+            ("Type Shortcut", p.secondary)
+        } else { (held, p.label) }
+        let kind: TextStyle = if o.rest is .Field && (has || listens) { .Body } else { .Callout }
+        let font = p.centered(kind)
+        // How far it is a field. Otherwise it is a cap, at the same right edge.
+        let open = match o.rest {
+            .Field => 1.0
+            .Cap(is_near) => ui.clamp01(v.spring(
+                "open", bool_to_f32(is_near || near || listens || !o.error.is_empty()), p.scaled_motion(motion.SNAP)
+            ))
+        }
+        let cap = if has { std.f32.ceil(v.measure_text(now, font)) + CAP_INSET * 2.0 } else { o.w }
+        let (left, over) = (std.num.max(o.w - cap, 0.0), (h - p.line_height(.Callout) - 4.0) / 2.0)
+        let r = ui.Rect.new(left * (1.0 - open), over * (1.0 - open), 0.0, 0.0)
+        r.w = o.w - r.x
+        r.h = h - r.y * 2.0
+        // Without keys there is nothing to see at rest.
+        let seen = if has { 1.0 } else { open }
         let press = ui.clamp01(v.spring("press", bool_to_f32(f.is_pressed), PRESS))
         let on = ui.clamp01(v.spring("on", bool_to_f32(listens), p.scaled_motion(motion.SNAP)))
         let fill = if o.state.is_enabled {
             p.shade_between(CONTROL_FILL, CONTROL_FILL_PRESSED, press)
         } else { p.shade(CONTROL_FILL_DISABLED) }
-        fill_rounded(mut v, r, p.metrics.radii.control, fill)
+        fill_rounded(mut v, r, p.metrics.radii.control, fill.scale_alpha(open))
+        if open < 1.0 && has {
+            fill_rounded(mut v, r, p.metrics.radii.control, p.ink(0.06).scale_alpha(1.0 - open))
+            stroke(mut v, r, p.metrics.radii.control, 0.5, p.ink(0.12).scale_alpha(1.0 - open))
+        }
         if on > 0.0 { stroke(mut v, r, p.metrics.radii.control, 1.5, p.accent.scale_alpha(on)) }
         if !o.error.is_empty() && !listens { stroke(mut v, r, p.metrics.radii.control, 1.0, p.red) }
         preview_focus_ring(mut v, f, r, p.metrics.radii.control, p)
@@ -117,22 +155,10 @@ pub fn shortcut_recorder<Msg: std.Clone>(
         let menu = o.has_context_menu && !listens && o.state.is_enabled
         if menu { v.on_menu(send(.Menu(v.is_focused(id)))) }
 
-        let held = mods_label(s.held_modifiers)
-        let (words, ink) = if !listens {
-            if has { (now, p.control_label(o.state.is_enabled)) } else {
-                ("Record Shortcut", empty_color(o.state.is_enabled, p))
-            }
-        } else if s.was_rejected {
-            (match std.os.target() { .Windows => "Add Ctrl or Win", .Linux => "Add Ctrl or Super", _ => "Add ⌘ or ⌃" }, p.secondary)
-        } else if held.is_empty() {
-            ("Type Shortcut", p.secondary)
-        } else { (held, p.label) }
-        let side: f32 = if has && !listens { 20.0 } else { SPACE_XS }
-        let kind: TextStyle = if has || listens { .Body } else { .Callout }
-        let font = p.centered(kind)
-        let room = ui.Rect.new(side, (h - p.line_height(kind)) / 2.0, o.w - side * 2.0, p.line_height(kind))
+        let side: f32 = if has && !listens { CAP_INSET + (20.0 - CAP_INSET) * open } else { SPACE_XS }
+        let room = ui.Rect.new(r.x + side, (h - p.line_height(kind)) / 2.0, r.w - side * 2.0, p.line_height(kind))
         let fits = truncate(mut v, words, font, room.w, .Tail)
-        place_decorative_text(mut v, "words", fits, room, font, ink)
+        place_decorative_text(mut v, "words", fits, room, font, ink.scale_alpha(seen))
         // It shows for whoever is there. VoiceOver always finds it.
         let shown = ui.clamp01(v.spring("clear", bool_to_f32(clears && near), p.scaled_motion(motion.SNAP)))
         if clears {

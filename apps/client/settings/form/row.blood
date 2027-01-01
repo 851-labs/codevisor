@@ -2,7 +2,7 @@
 namespace client.settings.form
 
 /// Independent: the first row is off like any other.
-struct RowPlace { is_first: bool, is_enabled: bool, w: f32 }
+struct RowPlace { is_first: bool, is_enabled: bool, w: f32, is_pointed: bool = false }
 
 priv const ROW_INSET: f32 = 10.0
 /// How strong the light is on the row that a link leads to.
@@ -23,7 +23,7 @@ fn State.draw_row<M: std.Clone + std.Storable>(
     v.stack(r.id, ui.Box { h: .Hug, style: v.style(look) }) { mut v =>
         v.col("all", ui.Box { pad: ui.Insets { left: r.indent } }) { mut v =>
             if r.editor_layout is .Document(_) {
-                let inset = ui.Insets { top: kit.SPACE_M, left: ROW_INSET, right: ROW_INSET }
+                let inset = ui.Insets { top: kit.SPACE_XS, left: ROW_INSET, right: ROW_INSET }
                 v.col("under", ui.Box { pad: inset }) { mut v =>
                     s.draw_wide_control(r, place, p, mut v)
                     draw_problems(r, place.w - ROW_INSET * 2.0, p, mut v)
@@ -45,7 +45,7 @@ fn State.draw_row<M: std.Clone + std.Storable>(
                 let end = ui.Box { w, h: .Hug, min_h: p.height(.Regular), align: .Center, gap: kit.SPACE_S, pad }
                 v.row("end", end) { mut v =>
                     draw_saving(r, p, mut v)
-                    s.draw_control(r, place, p, mut v)
+                    s.draw_control(r, RowPlace { is_pointed: v.hover_within(at), ..place }, p, mut v)
                     if r.accessory is .Some(b) { s.draw_button("accessory", b, place.is_enabled, p, mut v) }
                 }
             }

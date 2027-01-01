@@ -20,7 +20,7 @@ fn capability_links(caps: api.PluginCapabilities) -> client.settings.rows.Sectio
         if count == 0 { continue }
         let name = page.title()
         group.rows.push(client.settings.rows.Row.open(
-            "list-$name", name, .Words("$count"), Msg.Plugin(.Preview(page))
+            "list-$name", name, .Value("$count"), Msg.Plugin(.Preview(page))
         ))
     }
     group
@@ -65,7 +65,7 @@ test "capability counts keep the Swift order and omit empty lists" {
     }
     let group = capability_links(caps)
     assert group.rows.len() == 3
-    assert group.rows[0].control is .Open { status: .Words("2"), msg: .Plugin(.Preview(.Tools)) }
+    assert group.rows[0].control is .Open { status: .Value("2"), msg: .Plugin(.Preview(.Tools)) }
     assert group.rows[1].title == "Events"
     assert group.rows[2].title == "Panes"
 }

@@ -150,6 +150,9 @@ pub fn Choice.new(id: str, title: str) -> Choice { Choice { id: id.clone(), titl
 @derive(Eq, Show) pub enum Status {
     /// There is nothing to say.
     Quiet
+    /// What was chosen, or how many there are to open. As dark as the title.
+    Value(str)
+    /// Anything else, in gray.
     Words(str)
     /// A green or a gray dot and quiet words: whether something can be reached.
     Online(str), Offline(str)
@@ -163,7 +166,7 @@ pub fn Choice.new(id: str, title: str) -> Choice { Choice { id: id.clone(), titl
 pub fn Status.words(s: Status) -> str {
     match s {
         .Quiet => ""
-        .Words(text) | .Online(text) | .Offline(text) | .Done(text) | .Warning(text) | .Busy(text)
+        .Value(text) | .Words(text) | .Online(text) | .Offline(text) | .Done(text) | .Warning(text) | .Busy(text)
         | .Progress { words: text, .. } => text.clone()
     }
 }
