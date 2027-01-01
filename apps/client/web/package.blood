@@ -1,0 +1,5 @@
+/// Words: addresses of independent browser pages.
+Package {
+    name: "client.web"
+    caps: []
+}
