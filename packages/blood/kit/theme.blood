@@ -142,13 +142,13 @@ pub struct Radii {
     pub checkbox: f32 = 4.75
     /// Text fields and tips.
     pub field: f32 = RADIUS_FIELD
-    /// Segments and pop-up buttons.
+    /// Push buttons, pop-up buttons and segments of the regular size. See `Palette.control_radius`.
     pub control: f32 = RADIUS_CONTROL
     pub row: f32 = RADIUS_ROW
     /// The panel around a group of rows.
     pub group: f32 = RADIUS_GROUP
     pub panel: f32 = RADIUS_PANEL
-    /// The most that a capsule is rounded: push buttons, switches, badges, search fields. See `Palette.capsule_radius`.
+    /// The most that a capsule is rounded: large buttons, switches, search fields. See `Palette.capsule_radius`.
     pub max_capsule: f32 = 1000.0
 }
 

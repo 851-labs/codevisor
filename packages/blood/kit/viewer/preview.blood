@@ -27,7 +27,7 @@ priv fn preview<Msg: std.Clone>(
             )
         }
         v.row("done place", ui.Box { justify: .End, pad: ui.Insets { top: kit.SPACE_M, right: 14.0 } }) { mut v =>
-            kit.button(mut v, "done", "Done", kit.Button { role: .Primary, w: 76.0, h: 28.0 }, p, move done)
+            kit.button(mut v, "done", "Done", kit.Button { role: .Primary, size: .Large, w: 76.0 }, p, move done)
         }
         let pad = ui.Insets {
             left: SHEET_PADDING, top: SHEET_HEADER_HEIGHT, right: SHEET_PADDING, bottom: SHEET_PADDING
