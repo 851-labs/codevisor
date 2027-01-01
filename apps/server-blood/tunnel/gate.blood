@@ -7,8 +7,7 @@ priv linear struct GateState {
     trusted: Vec<str>,
     addresses: Vec<str>,
     pins: Option<server.relay.Pins>,
-    policy: str,
-    is_forced: bool,
+    policy: PathPolicy,
     relays: Option<Vec<server.values.Value>>,
     vouched: Vec<server.values.Value>,
     endpoint: Option<Endpoint>,
@@ -19,13 +18,46 @@ priv linear struct GateState {
 
 struct Wanted { plan: Plan, binding: str }
 
-const AUTOMATIC: str = "auto"
-const RELAY_ONLY: str = "relay-only"
-priv const POLICIES: [str; 3] = ["auto", "relay-only", "direct-only"]
+@derive(Copy, Eq) pub enum PathPolicy { Automatic, RelayOnly, FixedAutomatic, FixedRelayOnly, FixedDirectOnly }
+
+priv fn path_policy(forced: str, managed: bool) -> PathPolicy {
+    match forced {
+        "auto" => .FixedAutomatic,
+        "relay-only" => .FixedRelayOnly,
+        "direct-only" => .FixedDirectOnly,
+        _ => if managed { .RelayOnly } else { .Automatic },
+    }
+}
+
+fn PathPolicy.name(policy: PathPolicy) -> str {
+    match policy {
+        .Automatic | .FixedAutomatic => "auto",
+        .RelayOnly | .FixedRelayOnly => "relay-only",
+        .FixedDirectOnly => "direct-only",
+    }
+}
+
+priv fn PathPolicy.allow_direct(policy: PathPolicy, allowed: bool) -> PathPolicy {
+    match policy {
+        .Automatic | .RelayOnly => if allowed { .Automatic } else { .RelayOnly },
+        .FixedAutomatic | .FixedRelayOnly | .FixedDirectOnly => policy,
+    }
+}
+
+test "only unforced tunnel policies follow changes in direct connectivity" {
+    assert path_policy("", true).allow_direct(true) == .Automatic
+    assert path_policy("other", false).allow_direct(false) == .RelayOnly
+    for name in ["auto", "relay-only", "direct-only"] {
+        let policy = path_policy(name, true)
+        assert policy.allow_direct(true).allow_direct(false) == policy
+        assert policy.name() == name
+    }
+}
+
 priv const SECRET_BYTES: u64 = 32
 
 pub fn Gate.new() -> Gate {
-    Gate { state: std.sync.Shared.new_mutex(GateState { secret: [], trusted: [], addresses: [], pins: .None, policy: AUTOMATIC, is_forced: false, relays: .None, vouched: [], endpoint: .None, binding: "", address: .None, home_relay: "" }) }
+    Gate { state: std.sync.Shared.new_mutex(GateState { secret: [], trusted: [], addresses: [], pins: .None, policy: .Automatic, relays: .None, vouched: [], endpoint: .None, binding: "", address: .None, home_relay: "" }) }
 }
 
 pub fn Gate.share(gate: Gate) -> Gate { Gate { state: gate.state.share() } }
@@ -33,7 +65,7 @@ pub fn Gate.share(gate: Gate) -> Gate { Gate { state: gate.state.share() } }
 pub fn Gate.release(move gate: Gate) needs { Tunnels } {
     let Gate { state } = move gate
     std.sync.Shared.release_mutex_with(move state, { move last =>
-        let GateState { secret, trusted, addresses, pins, policy, is_forced, relays, vouched, endpoint, binding, address, home_relay } = move last
+        let GateState { secret, trusted, addresses, pins, policy, relays, vouched, endpoint, binding, address, home_relay } = move last
         if move pins is .Some(known) { server.relay.Pins.release(move known) }
         if move endpoint is .Some(open) { Endpoint.release(move open) }
     })
@@ -45,14 +77,12 @@ pub fn Gate.prepare(gate: Gate, key_path: str, pins_path: str, is_managed_by_app
     let trusted = trusted_in(env)
     let addresses = [std.text.trim(address) for address in std.text.split(env.get("CODEVISOR_NET_BIND") ?? "", ",") if !std.text.trim(address).is_empty()]
     let forced = env.get("CODEVISOR_NET_PATH_POLICY") ?? ""
-    let is_forced = POLICIES.to_vec().contains(forced)
-    let policy = if is_forced { forced.clone() } else if is_managed_by_app { RELAY_ONLY.clone() } else { AUTOMATIC.clone() }
+    let policy = path_policy(forced, is_managed_by_app)
     let pins = std.sync.Shared.new_mutex(Option<server.relay.Pins>.Some(server.relay.open_pins(pins_path)))
     gate.state.with_mutex({ mut state =>
         state.secret = secret.clone()
         state.trusted = trusted.clone()
         state.addresses = addresses.clone()
-        state.is_forced = is_forced
         state.policy = policy.clone()
         state.relays = .None
         state.vouched = []
@@ -74,8 +104,8 @@ pub fn Gate.vouch(gate: Gate, devices: Vec<server.values.Value>) { gate.state.wi
 
 pub fn Gate.allow_direct(gate: Gate, is_allowed: bool) -> str {
     gate.state.with_mutex({ mut state =>
-        if !state.is_forced { state.policy = if is_allowed { AUTOMATIC.clone() } else { RELAY_ONLY.clone() } }
-        state.policy.clone()
+        state.policy = state.policy.allow_direct(is_allowed)
+        state.policy.name()
     })
 }
 
@@ -113,7 +143,7 @@ fn Gate.wanted(gate: Gate) -> Option<Wanted> {
         let named = server.values.list([server.values.object().with_copy("url", relay).with_copy("quicPort", relay) for relay in relays])
         .Some(Wanted {
             plan: Plan { secret: state.secret.clone(), policy: state.policy.clone(), relays, trusted: state.trusted.clone(), addresses: state.addresses.clone() },
-            binding: "${state.policy} ${named.to_json()}",
+            binding: "${state.policy.name()} ${named.to_json()}",
         })
     })
 }

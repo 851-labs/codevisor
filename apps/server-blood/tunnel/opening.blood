@@ -20,7 +20,7 @@ priv fn settle(app: server.app.App) needs { server.app.AppHost } {
     let endpoint = wanted.plan.bind() catch { unbound => return report("Tunnel: failed to start: ${unbound.message}") }
     gate.adopt(endpoint, wanted.binding)
     if app.is_closing() || app.cloud.member() is .None { gate.shut() }
-    report("Tunnel: listening as ${gate.endpoint_id() ?? ""} (${wanted.plan.policy})")
+    report("Tunnel: listening as ${gate.endpoint_id() ?? ""} (${wanted.plan.policy.name()})")
     welcome_callers(Post.about(app, endpoint))
     follow_addresses(Post.about(app, endpoint))
     look_for_a_relay(Post.about(app, endpoint))
