@@ -24,7 +24,7 @@ fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transc
     let output = preview(step, "rawOutput", step.output)
     if !step.summary.is_empty() { detail.push("Input\n$summary\n\n") }
     if !step.output.is_empty() { detail.push("Output\n$output\n\n") }
-    else if step.bodies.is_empty() && step.stage is .Done { .. } | .Failed { .. } {
+    else if step.patch.is_none() && step.bodies.is_empty() && step.stage is .Done { .. } | .Failed { .. } {
         detail.push("No output\n\n")
     }
     detail.push(status)
@@ -40,12 +40,12 @@ fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transc
     let children: Vec<transcript.WorkStep> = []
     for source in step.bodies {
         let start = match source.field { "rawInput" => summary, "rawOutput" => output, _ => "" }
-        children.push(body_step(source, bodies, start))
+        children.push(body_step(source, bodies, start, step.kind))
     }
     for child in step.children { children.push(tool_step(turn, child, bodies)) }
     transcript.WorkStep {
         id: .Some(row_id(turn, "tool ${step.id}")), symbol: icon.symbol(), title, detail, file
-        children: move children
+        patch: step.patch.clone(), children: move children
     }
 }
 

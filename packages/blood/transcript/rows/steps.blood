@@ -14,6 +14,7 @@ pub struct WorkStep {
     /// `title` that says the same, for a screen reader.
     pub file: str = ""
     pub detail: str = ""
+    pub patch: Option<str> = .None
     pub note: str = ""
     /// Images it looked at, in a strip.
     pub images: Vec<kit.images.Image> = []
@@ -133,6 +134,15 @@ priv fn add_step(
                 has_leading_arrow: leads
             }
         )
+    }
+    if step.patch is .Some(patch) {
+        let first = doc.blocks.len()
+        let code = kit.markdown.Doc.code_file("changes.diff", patch)
+        code.blocks[0].kind = .ToolOutput
+        doc.add(move code)
+        lines.push(Line {
+            title: "", children_end: lines.len() + 1, is_in_group: child, first_block: first, blocks_end: first + 1
+        })
     }
     if !step.images.is_empty() {
         let id: Option<RowId> = match step.id { .Some(id) => .Some(id.image_strip_id()), .None => .None }

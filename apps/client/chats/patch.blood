@@ -1,0 +1,40 @@
+/// The two sides of an edit are in the content of a tool, including when that field came in pages.
+namespace client.chats
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Content {
+    type: str = "", path: str = "", old_text: Option<str> = .None, new_text: Option<str> = .None
+}
+
+/// Format only actual edits. Some tools also carry text, resource links or other blocks.
+pub fn patch_text(content: api.Json) -> Option<str> {
+    let blocks = content.read<Vec<Content>>() ?? return .None
+    let out = ""
+    for block in blocks {
+        if block.type != "diff" || block.path.is_empty() { continue }
+        let after = block.new_text ?? continue
+        let before = block.old_text ?? ""
+        if !out.is_empty() { out.push("\n") }
+        out.push(block.path)
+        for h in move client.workspaces.hunks(before, after) {
+            match h.body {
+                .Context(lines) => { for line in lines { out.push("\n $line") } }
+                .Replace { removed, added } => {
+                    for line in removed { out.push("\n-$line") }
+                    for line in added { out.push("\n+$line") }
+                }
+            }
+        }
+    }
+    if out.is_empty() { .None } else { .Some(move out) }
+}
+
+test "diffs preserve context, additions, deletions and order across files" {
+    let a = r#"{"type":"diff","path":"a","oldText":"x\ny\n","newText":"x\nz\n"}"#
+    let b = r#"{"type":"diff","path":"b","oldText":null,"newText":"created\n"}"#
+    let c = r#"{"type":"diff","path":"c","oldText":"deleted\n","newText":""}"#
+    let result = patch_text(api.Json { text: "[$a,$b,$c]" })
+    assert result == .Some("a\n x\n-y\n+z\nb\n+created\nc\n-deleted")
+}
+
+/// Only once all pages of the JSON field are present.
+pub fn patch_body(source: str) -> Option<str> { patch_text(api.Json { text: source.clone() }) }

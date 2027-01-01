@@ -86,6 +86,18 @@ const conversations = {
             status: "failed"
           }
         ),
+        {
+          title: "Edited cache.ts",
+          kind: "edit",
+          content: [
+            {
+              type: "diff",
+              path: "src/cache.ts",
+              oldText: "const key = prompt\n",
+              newText: "const key = prefix + prompt\n"
+            }
+          ]
+        },
         text("I fixed the cache key. I’ll run the tests again."),
         command("Running tests", "bun test", "", { status: "in_progress" })
       ]

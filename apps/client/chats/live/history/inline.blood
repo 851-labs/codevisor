@@ -29,7 +29,29 @@ fn Said.inline_fields(
             })
         }
     }
+    if bodies.any({ b => b.field == "content" }) {
+        step.patch = .None
+    } else if s.content is .Some(content) {
+        step.patch = client.chats.patch_text(content)
+        if step.patch is .Some(text) && text.len() > PREVIEW_BYTES {
+            step.patch = .None
+            bodies.push(patch_locator(step, item, content.text.len().to_i64()))
+        }
+    } else {
+        for old in previous {
+            if old.field == "content" && old.location is .Details {
+                bodies.push(patch_locator(step, item, old.bytes))
+            }
+        }
+    }
     step.bodies = move bodies
+}
+
+priv fn patch_locator(step: client.chats.Step, item: str, bytes: i64) -> client.chats.Body {
+    client.chats.Body {
+        item: item.clone(), key: "tool:${step.id}", field: "content", bytes
+        revision: step.revision, location: .Details
+    }
 }
 
 fn BodyQuestion.detail_page(q: BodyQuestion, reply: api.Reply, after: Option<str>)
@@ -43,6 +65,9 @@ fn BodyQuestion.detail_page(q: BodyQuestion, reply: api.Reply, after: Option<str
         if entry.key != q.body.key { continue }
         if entry.revision != q.body.revision { return .Err(.Changed) }
         let said = entry.payload.read<Said>() ?? return .Err(.Changed)
+        if q.body.field == "content" && said.content is .Some(content) {
+            return .Ok(client.chats.BodyPage { text: content.text.clone(), next: .None })
+        }
         let field = if q.body.field == "rawInput" { said.raw_input } else { said.tool_output() }
         if field is .Some(value) {
             return .Ok(client.chats.BodyPage { text: field_text(value), next: .None })
@@ -51,4 +76,21 @@ fn BodyQuestion.detail_page(q: BodyQuestion, reply: api.Reply, after: Option<str
     if page.next_after == after && after is .Some(_) { return .Err(.OutOfOrder) }
     let next = page.next_after ?? return .Err(.Changed)
     .Ok(client.chats.BodyPage { text: "", next: .Some(.Details(.Some(next.clone()))) })
+}
+
+test "long diffs travel by locator and short edits keep a preview" {
+    let turn = client.chats.Turn { id: "t", progress: .Running(.Thinking) }
+    let block = r#"{"type":"diff","path":"a","oldText":"x\n","newText":"y\n"}"#
+    let s = Said {
+        tool_call_id: .Some("edit"), kind: .Some("edit")
+        content: .Some(api.Json { text: "[$block]" })
+    }
+    assert s.apply_tool(mut turn)
+    assert turn.parts[0] is .Did(step) && step.patch == .Some("a\n-x\n+y")
+    let blocks = std.text.repeat("$block,", 80)
+    s.content = .Some(api.Json { text: "[$blocks$block]" })
+    assert s.apply_tool(mut turn)
+    let .Did(step) = turn.parts[0] else { assert false; return }
+    assert step.patch.is_none() && step.bodies.len() == 1
+    assert step.bodies[0].field == "content" && step.bodies[0].location is .Details
 }
