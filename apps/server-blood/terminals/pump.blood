@@ -2,7 +2,6 @@ namespace server.terminals
 
 const CHUNK_BYTES: u64 = 65536
 priv const MOST_UNREAD_CHUNKS: u64 = 4
-priv const FOREVER: i32 = -1
 priv const WAKE: u64 = 0
 priv const DEVICE: u64 = 1
 
@@ -55,9 +54,9 @@ priv fn Pump.move_bytes(mut pump: Pump) -> bool needs { std.os.Libc, server.conp
 priv fn Pump.wait(pump: Pump) -> std.os.PollBatch needs { std.os.Libc } {
     let watched = std.os.poll_batch(pump.line.wake_fd(), std.os.POLLIN)
     let interest = pump.interest()
-    let device = if interest == 0 { -1 } else { pump.line.raw() }
-    watched.items[DEVICE] = std.os.PollFd { fd: device, events: interest, revents: 0 }
-    let _ = try std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(2), FOREVER)
+    let count: u64 = if interest == 0 { 1 } else { 2 }
+    if interest != 0 { watched.items[DEVICE] = std.os.PollFd { fd: pump.line.raw(), events: interest, revents: 0 } }
+    let _ = try std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(count), server.wire.Patience.Indefinite.poll_ms())
     watched
 }
 
