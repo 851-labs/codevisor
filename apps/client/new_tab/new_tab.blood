@@ -20,7 +20,7 @@ fn Choice.content(c: Choice, path: str) -> client.workspaces.TabContent {
     }
 }
 
-pub enum Msg { Mounted(ui.Id), Search(str), Step(bool), Choose(Choice), Back, Open }
+pub enum Msg { Mounted(ui.Id), MountedQuietly(ui.Id), Search(str), Step(bool), Choose(Choice), Back, Open }
 @derive(Eq, Show) pub enum Out { Chosen { title: str, content: client.workspaces.TabContent } }
 enum Page { Options { query: str, selected: u64 }, File(str) }
 pub struct State {
@@ -38,6 +38,7 @@ priv fn matches(query: str) -> Vec<Choice> {
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
+        .MountedQuietly(id) => s.field = id
         .Mounted(id) => {
             if s.field.is_none() { cmds.focus(id) }
             s.field = id

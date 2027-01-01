@@ -30,6 +30,8 @@ pub enum Msg {
 
 /// What is in one pane.
 struct Leaf {
+    // A terminal stream and delayed commands retain their original address across transfers.
+    address: Option<(str, kit.dock.PaneId)> = .None
     wire_id: str
     origin: Origin = .Local
     pane: kit.dock.PaneId, title: str, content: client.contents.State

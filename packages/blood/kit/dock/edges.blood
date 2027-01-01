@@ -66,3 +66,35 @@ pub fn State.drop_at_edge<M>(
     }
     s.drop_pane(mut drag, to, mut cmds)
 }
+
+/// Check a proposed change against the same minimum sizes as a pointer drop.
+pub fn State.accepts_tree(s: State, trial: Tree) -> bool {
+    s.area.rect.w <= 0.0 || s.area.rect.h <= 0.0 || trial.fits(s.area)
+}
+pub fn Tree.move_beside(mut t: Tree, own: PaneId, target: PaneId, side: Side) -> bool {
+    if own == target || t.is_hidden(own) || t.is_hidden(target) { return false }
+    t.move_to(own, .Beside(target, side))
+}
+
+pub fn Tree.set_shares(mut t: Tree, path: Vec<i64>, shares: Vec<f64>) -> bool {
+    let total: f64 = 0.0
+    for value in shares {
+        if !(value > 0.0 && value <= 1.0) || value.to_f32() <= 0.0 { return false }
+        total += value
+    }
+    if (total - 1.0).abs() >= 0.000001 { return false }
+    if !t.root.set_shares(path, 0, shares) { return false }
+    t.refresh_projection()
+    true
+}
+
+priv fn Node.set_shares(mut n: Node, path: Vec<i64>, depth: u64, shares: Vec<f64>) -> bool {
+    if depth < path.len() {
+        let i = path[depth]
+        if i < 0 || i.to_u64() >= n.parts.len() { return false }
+        return n.parts[i.to_u64()].set_shares(path, depth + 1, shares)
+    }
+    if n.parts.len() != shares.len() || n.parts.any({ child => !child.size.is_share() }) { return false }
+    for i in 0..shares.len() { n.parts[i].size = .Share(shares[i].to_f32()) }
+    true
+}
