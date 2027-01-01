@@ -83,11 +83,11 @@ These observations cover both light and dark at 1280 × 820, or 600 × 820 for t
 - Ink edges differ, most visibly on small light text in dark mode. Windows now fills partially
   covered pixels before spreading ink outside a stroke, using the same four ink amounts as Linux.
   Metal and wgpu also round antialiased edges differently on status dots, thin borders and shadows.
-- At this review the clients still requested system symbols. Windows uses MDL2 on both the desktop and the Server 2022 runner. The wider pane toggles, pencil,
-  machine and connection marks, ellipses and the symbols below are temporary differences.
-  The clients now ask for Codevisor's own icons, and `ui/windows/own_icons.inc` still draws them with those glyphs.
-  Recheck all pictures when Windows draws the outlines themselves. Native caption buttons
-  belong to the live window and keep their Windows arrangement.
+- The first review below predates Codevisor's icons. Windows now links the same outline tables as
+  Linux and macOS. Linux and Windows share the path geometry, weights and pixel alignment.
+  Windows fills each monochrome path at eight samples per axis and caches the coverage in the
+  text atlas. The native caption buttons keep their Windows arrangement.
+  The DirectWrite test links a small table of its own and checks the ink and hole at five scales.
 
 | Scene | Findings in light and dark |
 | --- | --- |

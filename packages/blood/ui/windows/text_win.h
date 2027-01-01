@@ -18,6 +18,7 @@ extern "C" {
 #define UI_FACE_TABULAR_MONO 6u
 #define UI_FACE_ITALIC       7u
 #define UI_FACE_BOLD_ITALIC  8u
+#define UI_FACE_OUTLINE      10u // Internal span starts with the weight byte, then the symbol name.
 #define UI_FACE_ICON         9u
 #define UI_FACE_USER         16u
 #define UI_FACE_SLOTS        256u
@@ -188,6 +189,8 @@ uint64_t       ui_text_field_offsets(
 bool           ui_text_font_metrics(UiText *t, float size_pt, uint32_t face, float out[4]);
 // Returns cumulative shaped-glyph cache hits and misses (reshapes).
 void           ui_text_shape_stats(const UiText *t, uint64_t *hits, uint64_t *misses);
+
+bool ui_text_has_outline(const uint8_t *name, size_t len);
 
 #ifdef __cplusplus
 }

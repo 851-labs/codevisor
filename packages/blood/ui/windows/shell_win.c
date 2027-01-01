@@ -4790,14 +4790,7 @@ static uint32_t win_decode_pua_utf8(const char *s) {
     return ((uint32_t)(b[0] & 0x0Fu) << 12) | ((uint32_t)(b[1] & 0x3Fu) << 6) | (uint32_t)(b[2] & 0x3Fu);
 }
 
-#include "own_icons.inc"
-
 static const char *win_lookup_symbol(const uint8_t *name, uint32_t len, const UiText *txt, bool has_icon_face, uint8_t *out_face) {
-    const char *symbol = win_symbol_for_own_icon(name, len);
-    if (symbol) {
-        name = (const uint8_t *)symbol;
-        len = (uint32_t)strlen(symbol);
-    }
     size_t n = sizeof(k_win_icon_map) / sizeof(k_win_icon_map[0]);
     for (size_t i = 0u; i < n; i++) {
         size_t kl = strlen(k_win_icon_map[i].name);
@@ -5032,7 +5025,10 @@ static void win_lower_icons(
         uint8_t face = 0u;
         bool passthrough = (base_kind == UI_ICON_EMOJI)
                         || (base_kind == UI_ICON_SYMBOL && ((name[0] & 0x80u) != 0u || win_is_ascii_keycap(name, ic->byte_len)));
-        if (passthrough) {
+        bool outline = base_kind == UI_ICON_SYMBOL && ui_text_has_outline(name, ic->byte_len);
+        if (outline) {
+            face = UI_FACE_OUTLINE;
+        } else if (passthrough) {
             if (!win_utf8_valid(name, ic->byte_len)) continue;
             tr.byte_off = ic->byte_off;
             tr.byte_len = ic->byte_len;
@@ -5069,9 +5065,9 @@ static void win_lower_icons(
             float adv = ui_text_measure(ui_gpu_text(s->gpu), 0.0f, gb, gl_m, fit_pt, 0u, NULL, 0u);
             if (isfinite(adv) && adv > side) pt = fit_pt * (side * 0.96f) / adv;
         }
-        tr.size_milli = win_pack_size_milli(pt);
+        tr.size_milli = outline && ic->size_milli ? ic->size_milli : win_pack_size_milli(pt);
 
-        size_t gl = glyph ? strlen(glyph) : 0u;
+        size_t gl = outline ? (size_t)ic->byte_len + 1u : glyph ? strlen(glyph) : 0u;
         if (ic_out == UINT32_MAX || (gl > 0u && out_tlen > (size_t)UINT32_MAX - gl)) break;
 
         TextRun *nr = (TextRun *)win_ensure_buf(s->icon_runs, &s->icon_runs_cap, (size_t)ic_out + 1u, sizeof(TextRun));
@@ -5104,7 +5100,10 @@ static void win_lower_icons(
                 if (text_bytes && text_len > 0uLL) memcpy(s->icon_text, text_bytes, (size_t)text_len);
                 copied_text = true;
             }
-            memcpy(s->icon_text + out_tlen, glyph, gl);
+            if (outline) {
+                s->icon_text[out_tlen] = ic->weight;
+                memcpy(s->icon_text + out_tlen + 1u, name, ic->byte_len);
+            } else memcpy(s->icon_text + out_tlen, glyph, gl);
             tr.byte_off = (uint32_t)out_tlen;
             tr.byte_len = (uint32_t)gl;
             out_tlen += gl;

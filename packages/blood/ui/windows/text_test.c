@@ -1,4 +1,5 @@
 #include "text_win.h"
+#include "../mac/ui_outlines.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -67,6 +68,34 @@ static void descenders(UiText *text, float scale) {
     }
 }
 
+// A square with a hole distinguishes an offered outline from a fallback font glyph.
+static const UiOutline symbols[] = {{
+    .name = "test.frame", .view_box = { 0, 0, 100, 100 }, .even_odd = true,
+    .commands = "MLLLZMLLLZ",
+    .at = (const float[]){ 0,0, 100,0, 100,100, 0,100, 25,25, 75,25, 75,75, 25,75 }
+}};
+UI_OUTLINES(symbols);
+
+static void outline(UiText *text, float scale) {
+    const uint8_t name[] = "\0test.frame";
+    assert(ui_text_has_outline(name + 1, sizeof(name) - 2));
+    TextRun run = {
+        .rect = { 0, 0, 20, 20 }, .rgba = { 255, 255, 255, 255 }, .face = UI_FACE_OUTLINE,
+        .size_milli = 12 * 64, .byte_len = sizeof(name) - 1
+    };
+    GlyphInst g;
+    ClipRect clip;
+    uint32_t count = 0;
+    ui_text_begin_frame(text);
+    assert(ui_text_shape(text, &run, 1, name, sizeof(name)-1, false, &g, 0, 1, &clip, &count, 1, 0) == 1);
+    uint16_t pos[2];
+    memcpy(pos, &g.uv_pos, sizeof(pos));
+    int x = ui_f16_bits_to_f32(pos[0]) * UI_ATLAS_DIM;
+    int y = ui_f16_bits_to_f32(pos[1]) * UI_ATLAS_DIM;
+    const uint8_t *row = ui_text_atlas(text) + (y + (int)(10 * scale)) * UI_ATLAS_DIM + x;
+    assert(row[0] == 0 && row[(int)(5 * scale)] == 255 && row[(int)(10 * scale)] == 0);
+}
+
 int main(void) {
     UiText *text = ui_text_create(1);
     assert(text);
@@ -74,6 +103,7 @@ int main(void) {
     for (int step = 4; step <= 8; step++) {
         float scale = step / 4.f;
         ui_text_set_scale(text, scale);
+        outline(text, scale);
         descenders(text, scale);
         float metrics[4];
         assert(ui_text_font_metrics(text, 13, 0, metrics));
