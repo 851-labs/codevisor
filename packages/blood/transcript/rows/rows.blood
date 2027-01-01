@@ -112,6 +112,12 @@ fn Row.prepare(mut row: Row, assets: kit.markdown.Assets) {
     if row.doc is .None { row.doc = .Some(row.parse_doc(assets)) }
 }
 
+/// A visible row can lie outside the prepared range during a jump or while new rows animate.
+/// Read the same text and links as layout, without retaining a distant document.
+fn Row.with_document<R>(row: Row, assets: kit.markdown.Assets, read: (kit.markdown.Doc) -> R) -> R {
+    if row.doc is .Some(doc) { read(doc) } else { read(row.parse_doc(assets)) }
+}
+
 /// How tall the row probably is, for the scroll bar.
 fn Row.estimate_height(row: Row) -> f32 {
     match row.shape {

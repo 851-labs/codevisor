@@ -111,7 +111,12 @@ fn live_selection(plan: FrameLayout, mut v: ui.View<Msg>, s: State, h: f32) -> O
     let now = chosen
     if s.drag is .Some((x, y)) && s.has_dragged {
         if plan.hit(mut v, s, x, std.num.clamp(y, 0.0, h)) is .Some(hit) {
-            now = chosen.extended_to(s.row_text(hit.pos.text_index), hit.pos)
+            for shown in plan.rows {
+                if shown.row == hit.pos.text_index {
+                    now = chosen.extended_to(shown.doc(s).text, hit.pos)
+                    break
+                }
+            }
         }
     }
     if now.is_empty() { .None } else { .Some(now) }
@@ -229,7 +234,9 @@ priv fn accessibility_text(row: Row, doc: kit.markdown.Doc) -> view str {
 pub fn State.last_answer(s: State) -> str {
     for i in 0..s.rows.len() {
         let row: view Row = s.rows[s.rows.len() - 1 - i]
-        if row.shape is .Reply && row.doc is .Some(doc) { return accessibility_excerpt(doc.text).to_owned() }
+        if row.shape is .Reply {
+            return row.with_document(s.assets) { doc => accessibility_excerpt(doc.text).to_owned() }
+        }
     }
     ""
 }

@@ -43,7 +43,7 @@ priv fn fault(s: State, owner_rows: Vec<OwnerRow>) -> str {
         for p in [chosen.from, chosen.to, chosen.head] {
             if p.text_index >= owner_rows.len() { return "selected row" }
             if p.is_end() { continue }
-            let words = s.row_text(p.text_index)
+            let words = s.rows[p.text_index].with_document(s.assets) { doc => doc.text.clone() }
             if p.byte.to_u64() > words.len() || !words.is_char_boundary(p.byte.to_u64()) { return "selected letter" }
         }
     }

@@ -146,6 +146,8 @@ priv fn State.reconcile(mut s: State, move next: Vec<RowUpdate>, header: Option<
     s.hover = .Nothing
     s.update_row_offsets()
     s.height_change.shift(old_height - s.row_offsets[s.row_offsets.len() - 1], .Spring(ROW_MOTION.enter), now)
+    // A prepend or reorder can move any previously prepared row to a new index.
+    s.prepared = PreparedRows { after: s.rows.len() }
     s.prepare_nearby_rows()
 }
 

@@ -1,17 +1,15 @@
 /// What is selected in the rows, and what of it is copied.
 namespace transcript
 
-/// The text of a row, while the row is ready.
-fn State.row_text(s: State, row: u64) -> view str { if s.rows[row].doc is .Some(doc) { doc.text } else { "" } }
-
 fn State.begin_selection(mut s: State, pos: kit.markdown.Pos, clicks: u32, extend: bool) {
     s.has_dragged = false
     s.focused = true
-    s.selection = .Some(if extend && s.selection is .Some(chosen) {
-        chosen.extended_to(s.row_text(pos.text_index), pos)
-    } else {
-        kit.markdown.Selection.from_click(s.row_text(pos.text_index), pos, clicks)
-    })
+    let previous = s.selection
+    let selected = s.rows[pos.text_index].with_document(s.assets) { doc =>
+        if extend && previous is .Some(chosen) { chosen.extended_to(doc.text, pos) }
+        else { kit.markdown.Selection.from_click(doc.text, pos, clicks) }
+    }
+    s.selection = .Some(selected)
 }
 fn State.select_all(mut s: State) {
     let n = s.rows.len()
@@ -31,11 +29,7 @@ fn State.copy_selection(s: State, kind: kit.markdown.CopyKind) -> str {
         if !row.shape.is_text() { continue }
         let from = if i == a.text_index { a.byte.to_u64() } else { 0 }
         let to = if i == b.text_index { b.byte.to_u64() } else { std.u64.MAX }
-        let part = if row.doc is .Some(doc) {
-            row.copy_range(doc, from, to, kind)
-        } else {
-            row.copy_range(row.parse_doc(s.assets), from, to, kind)
-        }
+        let part = row.with_document(s.assets) { doc => row.copy_range(doc, from, to, kind) }
         if part.is_empty() { continue }
         if !out.is_empty() { out.push("\n\n") }
         out.push(part)

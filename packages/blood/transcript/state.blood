@@ -41,6 +41,7 @@ pub struct State {
     priv next_id: u64 = 1
     /// The guessed height above each row.
     priv row_offsets: Vec<f32> = [0.0]
+    priv prepared: PreparedRows = PreparedRows {}
     priv anchor: Anchor = .End
     priv end_hold: EndHold = .Free
     /// The line measured at this scroll position. A different position invalidates it.
@@ -91,6 +92,7 @@ pub struct State {
 
 /// Rows this near the window have their documents ready.
 priv const PREPARED_ROWS: u64 = 14
+struct PreparedRows { first: u64 = 0, after: u64 = 0 }
 
 /// An empty one that stands at its end.
 pub fn State.new() -> State { State {} }
@@ -136,9 +138,8 @@ pub fn State.scroll_to_end(mut s: State, now: u64) {
     if s.end_hold is .Disclosure(_) { s.end_hold = .Free }
     if !(s.anchor is .End) {
         s.animate_from(motion.Pose { x: s.window_height, v: 0.0 }, motion.REFLOW.enter, now)
-        s.prepare_nearby_rows()
+        s.prepare_at_end()
     }
-    s.anchor = .End
     s.overscroll = 0.0
 }
 
@@ -155,7 +156,20 @@ fn State.prepare_nearby_rows(mut s: State) {
     let n = s.rows.len()
     let middle = match s.anchor { .End => n, .Row { row, .. } => std.num.min(row, n) }
     let from = middle.saturating_sub(PREPARED_ROWS)
-    for i in from..std.num.min(n, middle + PREPARED_ROWS + PREPARED_ROWS) { s.rows[i].prepare(s.assets) }
+    let after = std.num.min(n, middle + PREPARED_ROWS + PREPARED_ROWS)
+    // Only the rows leaving the window. A thumb jump can skip thousands in between.
+    let old = s.prepared
+    for i in old.first..std.num.min(from, old.after) { s.rows[i].release_document() }
+    for i in std.num.max(after, old.first)..old.after { s.rows[i].release_document() }
+    for i in from..after { s.rows[i].prepare(s.assets) }
+    s.prepared = PreparedRows { first: from, after }
+}
+
+/// Keep the source, the row identity and all offsets. Work, quotes and file pages carry their own
+/// formatting, and streaming replies need the previous document to remap the next edit.
+priv fn Row.release_document(mut row: Row) {
+    if row.is_unfinished || !row.quotes.is_empty() { return }
+    if row.shape is .Prompt | .Reply | .Code { row.doc = .None }
 }
 
 /// The answer has been read, or something else stopped it.

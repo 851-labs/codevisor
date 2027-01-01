@@ -14,6 +14,8 @@
 
 ## Storage and service
 
+Keep the source of each loaded message. Prepare Markdown near the reader and release it as the message leaves that range. Copy, selection and links can still read a distant row on demand. A live answer needs its previous document to carry the selection through edits. Quotes and work rows keep the formatting they came with.
+
 Server history plus local client transcript and attachment caches survive restart. Disclosure flags live per presentation, search and selection are transient. GET `/v1/sessions/{id}/transcript?before=…&limit=…`, item `/{item}/details` and `/{item}/body` for large content. Session `events/socket` supplies `session.output`, `session.updated`, errors and attention. GET `/v1/files/{id}`, `/v1/tool-icons/site`, `/v1/tool-icons/app` and `/v1/tool-icons/mcp/{id}`.
 
 **Opening work during a reply.** Hold the reading position at the click, even when the answer is still growing. The first frame can show a short loading line and leave the reader at the end. Ignore an end notification while that disclosure is open so the arriving output cannot push the button away. Scrolling, going to the end or folding the work releases the hold.
@@ -31,7 +33,6 @@ Server history plus local client transcript and attachment caches survive restar
 - [ ] (S) Keep my place when an older page repeats part of a live answer, with no duplicated lines or lost edits after reopening the chat.
 - [ ] (M) Scroll quickly through thousands of messages while an answer streams without stuttering or using more memory as I read back.
 - [ ] (M) Stay on the same line when I resize the window, a picture loads or I fold output, and follow new words only when I return to the bottom.
-- [ ] (S) Return to the same place after switching workspaces, including a chat that kept receiving text while I was away.
 - [ ] (S) Move through a long answer with arrows, Home, End and Page Up or Down, and jump back to the latest message.
 - [ ] (M) See when the agent is thinking and expand its earlier reasoning separately from the work it did.
 - [ ] (M) See why an answer stopped, including after reopening the chat, without an empty button or a cut-off explanation.
@@ -68,6 +69,8 @@ Server history plus local client transcript and attachment caches survive restar
 - [ ] (L) With iOS Distribution enabled, see a build’s title and version on Mac, hand it to my iPhone and request another after expiry.
 
 ## Parity check
+
+In a chat with 5,000 items, scroll up to read an earlier message, start streaming, visit another workspace and come back. Compare the reading column before, during and after the stream. The same lines should occupy exactly the same pixels. Scroll to the bottom to see the new words.
 
 Search ignores case and skips assistant worked narration while including final answer code. Start near the viewport, wrap both ways and preserve current match during streaming. Locate quotes across rows and whitespace changes. Restore above-bottom reading position after resizing with new messages.
 
