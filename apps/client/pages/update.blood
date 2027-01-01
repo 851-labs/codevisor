@@ -89,7 +89,10 @@ priv fn State.on_panes(mut s: State, m: kit.dock.Msg, mut cmds: ui.Cmds<Msg>) ->
     match s.tabs[i].panes.on(m, mut cmds) {
         .Some(.Opened(pane)) => {
             s.tabs[i].lifetime = .Permanent
-            let leaf = Leaf { pane, title: NEW_TAB_TITLE.clone(), content: client.contents.State.new(.Empty) }
+            let leaf = Leaf {
+                wire_id: leaf_key(s.tabs[i].id.text, pane), pane
+                title: NEW_TAB_TITLE.clone(), content: client.contents.State.new(.Empty)
+            }
             s.tabs[i].leaves.push(move leaf)
         }
         // Close is handled above, before changing the tree.

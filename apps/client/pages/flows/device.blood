@@ -7,6 +7,7 @@ namespace client.pages
     tabs: Vec<SavedTab>, cards: Vec<SavedCard>
 }
 @derive(std.Json) struct SavedTab {
+    identities: Option<Vec<Link>> = .None
     id: str, name: Option<str>, tree: kit.dock.StoredTree, shared: Vec<Link>, drafts: Vec<u64>
 }
 @derive(std.Json) struct Link { pane: u64, id: str }
@@ -35,7 +36,10 @@ pub fn State.device_layout(s: State) -> Option<str> {
             }
         }
         let tree = tab.panes.tree.store_shares()?
-        tabs.push(SavedTab { id: tab.id.text.clone(), name: tab.name.clone(), tree, shared, drafts })
+        let identities = [Link { pane: l.pane.n, id: l.wire_id.clone() } for l in tab.leaves]
+        tabs.push(SavedTab {
+            id: tab.id.text.clone(), name: tab.name.clone(), tree, shared, drafts, identities: .Some(identities)
+        })
     }
     let size = s.tabs[s.selected].panes.dimensions()
     let record = SavedPage {
@@ -49,7 +53,11 @@ priv fn SavedTab.restore(saved: SavedTab, w: client.workspaces.Workspace, mut se
     let tree = saved.tree.restore(ui.Size { w: 320.0, h: 280.0 })?
     let leaves: Vec<Leaf> = []
     for p in tree.panes() {
-        let leaf = Leaf { pane: p, title: NEW_TAB_TITLE.clone(), content: client.contents.State.new(.Empty) }
+        let wire_id = leaf_key(saved.id, p)
+        if saved.identities is .Some(ids) && ids.find_index({ one => one.pane == p.n }) is .Some(at) {
+            wire_id = ids[at].id.clone()
+        }
+        let leaf = Leaf { wire_id, pane: p, title: NEW_TAB_TITLE.clone(), content: client.contents.State.new(.Empty) }
         if saved.shared.find_index({ l => l.pane == p.n }) is .Some(i) {
             let key = saved.shared[i].id
             if !seen.insert(key.clone()) { return .None }

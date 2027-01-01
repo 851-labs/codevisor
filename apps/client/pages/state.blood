@@ -30,6 +30,7 @@ pub enum Msg {
 
 /// What is in one pane.
 struct Leaf {
+    wire_id: str
     origin: Origin = .Local
     pane: kit.dock.PaneId, title: str, content: client.contents.State
     descriptor: client.workspaces.TabContent = .Empty
@@ -68,6 +69,7 @@ pub struct State {
 fn Tab.new(id: client.workspaces.TabId, title: str, content: client.workspaces.TabContent) -> Tab {
     let panes = kit.dock.State.new(kit.dock.Tree.new(ui.Size { w: 320.0, h: 280.0 }))
     let first = Leaf {
+        wire_id: leaf_key(id.text, panes.focused())
         pane: panes.focused(), title: title.clone(), descriptor: content.clone()
         content: client.contents.State.new(content)
     }
