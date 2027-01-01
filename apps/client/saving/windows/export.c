@@ -109,3 +109,7 @@ uint64_t cv_markup_frame(uint64_t w, uint64_t h, const uint8_t *bgra, uint64_t l
     d->h = (unsigned)h;
     return (uintptr_t)d;
 }
+
+uint64_t cv_markup_pdf(const uint8_t *path, uint64_t len, uint64_t page, const uint8_t *out, uint64_t size) {
+    return 0;
+}

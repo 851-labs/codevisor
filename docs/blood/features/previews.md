@@ -6,7 +6,7 @@
 - [ ] (S) Check the Mac save panel and Show in Finder on Mac.
 - [ ] (M) Check sharing a remote file on Mac and report failures after choosing a share destination.
 - [ ] (L) Render HTML and open linked resources from the original workspace folder for Markdown and HTML.
-- [ ] (M) Check Quick Look for native documents on Mac and read PDFs without installing extra tools.
+- [ ] (M) Check Quick Look for native documents on Mac and read PDFs on Linux and Windows without installing Poppler.
 - [ ] (L) Load a 3D model with its linked resources and motion, move it, capture the chosen view and mark it up. Retry if loading or capture fails.
 
 ## Inspect and annotate
@@ -24,7 +24,7 @@ Use Space for playback, Option and the arrow keys to skip five seconds, or comma
 
 Download chooses an unused name and leaves existing files alone. Save As is also in More and on ⌘S. The worker keeps the selected source and representation through a save or retry even if the viewer changes pages. Copy Path copies the full saved location. Save As stages a complete copy in the chosen folder before replacing a destination confirmed in the native chooser. The original itself is protected. If a folder refuses a save, Try Again keeps the folder and proposed filename so the person can change either without starting over.
 
-The document viewer uses Page Up and Page Down within a PDF so the arrow keys keep changing attachments. On systems with Poppler, the worker renders one page at a time with `pdfinfo` and `pdftoppm`. Download and Save As keep the original PDF. Copy Page and Mark Up use the selected page. If rendering fails you can still save the file. On Mac, More offers Quick Look and Share after preparing a named local copy.
+The document viewer uses Page Up and Page Down within a PDF so the arrow keys keep changing attachments. On Mac, Core Graphics renders the selected page from the PDF, including its crop and rotation. On Linux and Windows, the worker uses `pdfinfo` and `pdftoppm` from Poppler. Each bitmap is at most 2048 pixels on its longest side. Download and Save As keep the original PDF. Copy Page and Mark Up use the selected page. If rendering fails you can still save the file. On Mac, More offers Quick Look and Share after preparing a named local copy.
 
 Show Source and Show Preview switch between Markdown and the reader. A Markdown attachment can link to another attachment by name. Images on their own line show a thumbnail that opens the original. The viewer only resolves unique names in the same selection, so a link cannot read unrelated files on the machine. HTML currently opens in source view. Text previews are limited to 1 MiB. Larger files are available to download.
 

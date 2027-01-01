@@ -8,9 +8,7 @@ fn document(path: str, kind: client.media.Kind, size: client.media.Size, folder:
         copy.document = .Unavailable("Can’t display this PDF.")
         let .Some(dir) = folder else { return copy }
         let index = if size is .Page(i) { i } else { 1u64 }
-        let total = pages(path) ?? return copy
-        if index < 1 || index > total { return copy }
-        let image = render(path, dir, index) ?? return copy
+        let (image, total) = render(path, dir, index) ?? return copy
         let handle = client.saving.Image.open(std.bytes.of_str(image))
         if handle == 0 { return copy }
         defer client.saving.Image.close(handle)
@@ -46,12 +44,23 @@ priv fn pages(path: str) -> Option<u64> needs { std.sys.Process } {
 }
 
 /// No shell. One bounded bitmap on the worker, even for a long document.
-priv fn render(path: str, dir: str, index: u64) -> Option<str> needs { std.sys.Process, std.sys.Random } {
+priv fn render(path: str, dir: str, index: u64) -> Option<(str, u64)> needs {
+    client.saving.Image, std.sys.Process, std.sys.Random
+} {
+    if index == 0 { return .None }
     let id = std.Uuid.v4() ?? return .None
     let base = "$dir/${std.Uuid.text(id)}"
+    let png = "$base.png"
+    if std.os.target_os() == 1 {
+        let total = client.saving.Image.pdf(std.bytes.of_str(path), index, std.bytes.of_str(png))
+        if total < index { return .None }
+        return .Some((png, total))
+    }
+    let total = pages(path) ?? return .None
+    if index > total { return .None }
     let cmd = std.sys.command("pdftoppm")
     cmd.timeout_ns = 15000000000
     cmd.args = ["-f", "$index", "-l", "$index", "-scale-to", "2048", "-singlefile", "-png", path.clone(), base.clone()]
-    if (try std.sys.Process.run_status(cmd)) is .Ok(o) && o.status is .Code(0) { return .Some("$base.png") }
+    if (try std.sys.Process.run_status(cmd)) is .Ok(o) && o.status is .Code(0) { return .Some((png, total)) }
     .None
 }

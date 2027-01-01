@@ -89,3 +89,41 @@ uint64_t cv_markup_frame(uint64_t w, uint64_t h, const uint8_t *bgra, uint64_t l
     if (ctx) memcpy(CGBitmapContextGetData(ctx), bgra, len);
     return (uintptr_t)ctx;
 }
+
+static CGContextRef render_page(CGPDFPageRef page) {
+    CGRect crop = CGPDFPageGetBoxRect(page, kCGPDFCropBox);
+    if (!isfinite(crop.size.width) || !isfinite(crop.size.height) || CGRectIsEmpty(crop)) return NULL;
+    int angle = CGPDFPageGetRotationAngle(page);
+    double width = angle % 180 ? crop.size.height : crop.size.width;
+    double height = angle % 180 ? crop.size.width : crop.size.height;
+    double longest = MAX(width, height);
+    size_t w = MAX(1, round(2048 * (width / longest)));
+    size_t h = MAX(1, round(2048 * (height / longest)));
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (!space) return NULL;
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, 0, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (!ctx) return NULL;
+    CGRect bounds = CGRectMake(0, 0, w, h);
+    CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
+    CGContextFillRect(ctx, bounds);
+    CGContextConcatCTM(ctx, CGPDFPageGetDrawingTransform(page, kCGPDFCropBox, bounds, 0, true));
+    CGContextDrawPDFPage(ctx, page);
+    return ctx;
+}
+
+uint64_t cv_markup_pdf(const uint8_t *path, uint64_t len, uint64_t index, const uint8_t *out, uint64_t size) {
+    @autoreleasepool {
+        NSURL *url = file_url(path, len);
+        CGPDFDocumentRef pdf = url ? CGPDFDocumentCreateWithURL((__bridge CFURLRef)url) : NULL;
+        if (!pdf) return 0;
+        size_t pages = CGPDFDocumentIsUnlocked(pdf) ? CGPDFDocumentGetNumberOfPages(pdf) : 0;
+        CGPDFPageRef page = index && index <= pages ? CGPDFDocumentGetPage(pdf, index) : NULL;
+        CGContextRef image = page ? render_page(page) : NULL;
+        CGPDFDocumentRelease(pdf);
+        if (!image) return 0;
+        uint64_t saved = cv_markup_save((uintptr_t)image, out, size);
+        CGContextRelease(image);
+        return saved ? pages : 0;
+    }
+}
