@@ -1,6 +1,6 @@
 namespace server.files
 
-pub struct Ownership { pub uid: u32, pub mode: u32, pub is_file: bool, pub is_folder: bool, pub is_socket: bool }
+pub struct Ownership { pub uid: u32, pub mode: u32, pub kind: ItemKind }
 
 pub enum Ownerlook { Owned { by: Ownership }, Denied, Absent }
 
@@ -11,14 +11,16 @@ priv const FACTS: u64 = 3
 priv const FILE: u32 = 32768
 priv const FOLDER: u32 = 16384
 priv const SOCKET: u32 = 49152
-priv const NOT_ASKED: i32 = -1
+
+pub enum ItemKind { File, Folder, Socket, Other }
 
 pub fn owner_of(path: str) -> Ownerlook needs { Access } {
-    let found: Vec<u32> = Vec.filled(FACTS, 0)
-    let problem = look_up(path, mut found)
-    if problem == std.os.EACCES || problem == std.os.EPERM { return .Denied }
-    if problem != 0 { return .Absent }
-    .Owned(Ownership { uid: found[UID], mode: found[MODE], is_file: found[KIND] == FILE, is_folder: found[KIND] == FOLDER, is_socket: found[KIND] == SOCKET })
+    provide { std.mem.Arena } {
+        match try std.ffi.CStr.from_str(path) {
+            .Ok(name) => look_up(name),
+            .Err(_) => .Absent,
+        }
+    }
 }
 
 pub fn octal(mode: u32) -> str {
@@ -26,11 +28,16 @@ pub fn octal(mode: u32) -> str {
     "${octal(mode / 8)}${mode % 8}"
 }
 
-priv fn look_up(path: str, mut found: Vec<u32>) -> i32 needs { Access } {
-    provide { std.mem.Arena } {
-        match try std.ffi.CStr.from_str(path) {
-            .Ok(name) => Access.item_access(name, mut found),
-            .Err(_) => NOT_ASKED,
-        }
+priv fn look_up(name: std.ffi.CStr) -> Ownerlook needs { Access } {
+    let found: Vec<u32> = Vec.filled(FACTS, 0)
+    let problem = Access.item_access(name, mut found)
+    if problem == std.os.EACCES || problem == std.os.EPERM { return .Denied }
+    if problem != 0 { return .Absent }
+    let kind: ItemKind = match found[KIND] {
+        FILE => .File,
+        FOLDER => .Folder,
+        SOCKET => .Socket,
+        _ => .Other,
     }
+    .Owned(Ownership { uid: found[UID], mode: found[MODE], kind })
 }

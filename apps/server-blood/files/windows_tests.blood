@@ -9,7 +9,7 @@ test "Windows private files keep their owner permissions across replacements" {
         let private = join(folder, "private folder")
         create_private_folder(private)?
         let .Owned { by } = owner_of(private) else { assert false; return }
-        assert by.is_folder && by.mode == 0o700
+        assert by.kind is .Folder && by.mode == 0o700
         let path = join(private, "state")
         write_privately(path, "first")?
         let held = open_file(path)?
@@ -17,7 +17,7 @@ test "Windows private files keep their owner permissions across replacements" {
         write_privately(path, "second")?
         assert text_of(path)? == "second"
         let .Owned { by: file } = owner_of(path) else { assert false; return }
-        assert file.is_file && file.mode == 0o600 && file.uid == by.uid
+        assert file.kind is .File && file.mode == 0o600 && file.uid == by.uid
     }
 }
 

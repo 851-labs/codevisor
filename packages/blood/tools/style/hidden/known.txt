@@ -1,6 +1,5 @@
 # The finds from before the rule `hidden`, as: sign, file, name. Take out the line of what you correct.
 combination apps/server-blood/harness/prompt.blood Attachment
-minus apps/server-blood/files/ownership.blood NOT_ASKED
 minus apps/server-blood/hands/filling.blood holds_text
 minus apps/server-blood/http/tunnel.blood FOREVER
 minus apps/server-blood/managed/activation.blood NO_LIMIT
