@@ -21,6 +21,7 @@ import {
   simctl,
   type SimulatorManifest
 } from "./ios-simulator-state.ts"
+import { markBuildUsed } from "./unused-builds.ts"
 
 export interface ProcessEntry {
   readonly pid: number
@@ -127,6 +128,7 @@ export async function runDevelopmentOwner(
       } catch (error) {
         failures.push(error)
       }
+      await markBuildUsed(repoRoot)
       await releaseDevelopmentRunner(claimPath, claim)
       for (const error of failures) console.error(`Development cleanup failed: ${messageOf(error)}`)
       if (failures.length > 0) process.exitCode = 1
