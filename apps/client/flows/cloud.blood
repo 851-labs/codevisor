@@ -14,6 +14,7 @@ fn run_cloud(
 ) needs {
     api.Transport, calls.Addresses, https.Client, cloud.vault.Native, sqlite.Native
     std.sys.Clock, std.sys.Fs, std.sys.Random, worker.Wake
+    std.sys.Net, std.sys.Stdio, std.sys.Poll, std.tasks.Tasks, https.Native, connection.Path
 } {
     match mode {
         .Installed => provide { cloud.vault.Keychain } { cloud.live.run(end, mode, folder) }

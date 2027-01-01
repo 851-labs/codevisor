@@ -19,8 +19,9 @@ fn State.edit(
     let .Ok(token) = s.token() else { return .Err(locked()) }
     let path = "/api/machines/${api.segment(id)}"
     let result = match deed {
-        .TrustKey => {
+        .TrustKey(reviewed) => {
             let key = s.account.machines[i].changed_key.clone() ?? return .Err(denied(409))
+            if key != reviewed { return .Err(denied(409)) }
             s.update(.Some((id.clone(), key)))
             if s.account.session is .SignedIn(_)
                 && s.account.machines.any({ m => m.device == id && !(m.reach is .KeyChanged) }) { return .Ok(()) }

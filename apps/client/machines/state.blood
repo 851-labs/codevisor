@@ -108,8 +108,11 @@ priv fn Roster.apply(mut r: Roster, target: Target) {
     match target {
         .Lan(on) => r.lan = if on { .On } else { .Off }
         .Machine(id, .Disconnect) => r.all.retain { one => one.machine.id != id }
-        .Machine(id, .TrustKey) => for one in mut r.all {
-            if one.machine.id == id { one.machine.reach = .Connecting }
+        .Machine(id, .TrustKey(reviewed)) => for one in mut r.all {
+            if one.machine.id == id && one.changed_key == .Some(reviewed.clone()) {
+                one.changed_key = .None
+                one.machine.reach = .Connecting
+            }
         }
         .Machine(id, .Edit { name, icon }) => for one in mut r.all {
             if one.machine.id == id { one.machine.name = name.clone(); one.machine.kind = icon }
@@ -125,13 +128,15 @@ priv fn done(mut s: Machines, n: u64, target: Target) {
 priv fn studio(reach: client.workspaces.Reach) -> Details {
     let id = client.workspaces.MachineId { text: "a" }
     let machine = client.workspaces.Machine { id, name: "Studio", kind: .MacStudio, reach: reach.clone() }
-    Details { machine, origin: .Account }
+    Details { machine, origin: .Account, changed_key: if reach is .KeyChanged { .Some("new") } else { .None } }
 }
 test "a machine that is trusted again connects, and one that leaves is gone" {
     let id = client.workspaces.MachineId { text: "a" }
     let s = Machines.new()
     s.roster = .Known(Roster { all: [studio(.KeyChanged)], lan: .Off }, .Rest)
-    done(mut s, 1, .Machine(id.clone(), .TrustKey))
+    done(mut s, 0, .Machine(id.clone(), .TrustKey("previous")))
+    assert s.of(id) is .Some(one) && one.machine.reach is .KeyChanged
+    done(mut s, 1, .Machine(id.clone(), .TrustKey("new")))
     assert s.of(id) is .Some(one) && one.machine.reach is .Connecting
     done(mut s, 2, .Machine(id.clone(), .Disconnect))
     assert s.of(id) is .None

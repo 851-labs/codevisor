@@ -102,3 +102,22 @@ pub layer KnownAddresses: client.calls.Addresses, AddressBook {
         }
     }
 }
+
+/// Monotone for this process. A change wakes every machine, even if they started waiting at different times.
+pub shareable service Path { fn generation() -> u64 }
+
+/// The button interrupts the wait directly. Only disconnected machines sample the system counter.
+fn wait_for_path(again: std.sync.Channel<()>, start: u64, delay: u64) -> bool needs { Path, std.tasks.Tasks } {
+    let left = delay
+    while left > 0 {
+        if (try std.tasks.sleep(std.time.millis(0))) is .Err(_) { return false }
+        if Path.generation() != start { return true }
+        let step = std.num.min(left, 200)
+        match again.recv_timeout(step * 1_000_000) {
+            .Ok(_) => return true
+            .Err(e) => if e is .Closed { return false }
+        }
+        left -= step
+    }
+    true
+}

@@ -21,6 +21,7 @@ fn Door.accept(
 ) -> Option<Pipe> needs { Host } {
     let .Ok(socket) = move try std.sys.Net.accept(d.socket) else { return .None }
     if !d.ticket.accepts(socket) || (try std.sys.Net.set_nonblocking(socket, true)) is .Err(_) {
+        note("relay stream failed local setup")
         std.sys.Net.close_quiet(move socket)
         return .None
     }

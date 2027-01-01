@@ -36,7 +36,7 @@ priv fn MachineWorld.change(
             }
             w.roster.all.retain { row => row.machine.id != machine }
         }
-        .TrustKey => w.roster.all[index].machine.reach = .Connecting
+        .TrustKey(_) => w.roster.all[index].machine.reach = .Connecting
     }
     .Ok(())
 }

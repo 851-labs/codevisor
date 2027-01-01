@@ -7,6 +7,8 @@ struct State {
     folder: str
     account: client.cloud.Account = client.cloud.Account {}
     device: Option<str> = .None
+    routes: Vec<relay_link.Route> = []
+    revision: u64 = 1
     fresh_until_ms: u64 = 0
 }
 pub bundle Host = {
@@ -40,6 +42,7 @@ priv fn State.session(s: State) -> Result<client.account.Session, api.Failure> n
 }
 
 fn State.update(mut s: State, decision: Option<(str, str)>) needs { Web, Host } {
+    s.revision += 1
     let result = try reload(s.store, s.origin, decision)
     s.fresh_until_ms = worker.now_ms() + 1000
     match move result {
@@ -69,7 +72,7 @@ priv fn State.roster(mut s: State) -> client.machines.Roster needs { Host } {
     list
 }
 
-priv fn State.handle(mut s: State, end: worker.WorkerEnd<Job, Event>, job: Job) needs { Web, Host } {
+fn State.handle(mut s: State, end: worker.WorkerEnd<Job, Event>, job: Job) needs { Web, Host } {
     match job {
         .Load(id) => {
             if s.account.session is .Offline(_) | .Locked && worker.now_ms() >= s.fresh_until_ms { s.update(.None) }
@@ -96,6 +99,7 @@ priv fn State.handle(mut s: State, end: worker.WorkerEnd<Job, Event>, job: Job) 
             let result = act(s.store, s.origin, deed)
             if result is .Ok(.Done) && deed is .SignOut | .DeleteAccount {
                 s.account = client.cloud.Account { session: .SignedOut }
+                s.revision += 1
                 if disconnect(s.origin) is .Err(why) { result = .Err(why.clone()) }
             }
             end.post(.Account(.Done(id, move result)))
@@ -120,14 +124,14 @@ priv fn State.handle(mut s: State, end: worker.WorkerEnd<Job, Event>, job: Job) 
     }
 }
 
-priv fn changed(end: worker.WorkerEnd<Job, Event>) needs { worker.Wake } {
+fn changed(end: worker.WorkerEnd<Job, Event>) needs { worker.Wake } {
     end.post_latest(.Account(.Changed), { e => e is .Cached(_) | .Account(.Changed) })
     end.post(.Machine(.Changed))
 }
 
 pub fn run(
     channel: std.sync.Channel<worker.WorkerEnd<Job, Event>>, mode: Mode, folder: str
-) needs { Host } {
+) needs { Host, std.sys.Net, std.sys.Stdio, std.sys.Poll, std.tasks.Tasks, https.Native, client.connection.Path } {
     let end = channel.recv() ?? return
     defer worker.WorkerEnd.release(move end)
     let s: State = match mode {
@@ -154,6 +158,6 @@ pub fn run(
             s.update(.None)
             changed(end)
         }
-        while move end.next() is .Some(job) { s.handle(end, job) }
+        s.listen(end)
     }
 }

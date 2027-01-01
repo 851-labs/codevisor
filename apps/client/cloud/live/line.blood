@@ -12,7 +12,10 @@ pub enum Job {
     SetLan(core.RequestId, bool)
     Change(core.RequestId, client.workspaces.MachineId, client.machines.Deed)
 }
-pub enum Event { Account(client.account.Event), Machine(client.machines.Event), Cached(client.account.Person) }
+pub enum Event {
+    Account(client.account.Event), Machine(client.machines.Event), Cached(client.account.Person)
+    Peers(Vec<client.connection.Remote>)
+}
 
 priv fn next(serial: std.sync.Mutex<u64>) -> core.RequestId {
     serial.with { mut n => n += 1; core.RequestId.new(n) }

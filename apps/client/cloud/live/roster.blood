@@ -76,7 +76,9 @@ fn reconcile(
             let _ = pins.insert(e.device_id.clone(), e.public_key.clone())
             changed = true
         }
-        rows.push(e.machine(if e.online { .Connecting } else { e.away("Offline") }))
+        let row = e.machine(if e.online { .Connecting } else { e.away("Offline") })
+        if e.online { row.trusted_key = .Some(e.public_key.clone()) }
+        rows.push(move row)
     }
     if changed { scope.write(.Pins, .Some(std.json.encode(pins)))? }
     move rows
