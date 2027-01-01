@@ -81,14 +81,17 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
             let menu = s.project_menu(true)
             if s.projects.on(move m, menu, mut c) is .Some(pick) && pick.id != menu.selected {
                 if pick.id == ":add" { return .Some(.AddProject) }
-                if pick.id == ":projects" { return .Some(.ManageProjects) }
+                if pick.id == ":projects" { return .Some(.ManageProjects(.None)) }
                 s.choose(pick.id)
             }
         }
         .Location(m) => {
             let menu = s.location_menu()
             if s.locations.on(move m, menu, mut c) is .Some(pick) {
-                if pick.id == ":projects" { return .Some(.ManageProjects) }
+                if pick.id == ":project" {
+                    let p = s.project() ?? return .None
+                    return .Some(.ManageProjects(.Some(client.projects.group(p))))
+                }
                 let location: Location = if pick.id == "tree" { .Worktree } else { .Directory }
                 s.pick(location)
             }

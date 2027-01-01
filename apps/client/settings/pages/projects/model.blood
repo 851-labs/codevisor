@@ -58,10 +58,7 @@ fn ProjectHost.items(h: ProjectHost) -> view Vec<api.Project> from { h } {
         .Initial(all) => all
     }
 }
-fn project_group(p: api.Project) -> str {
-    if p.repo_key is .Some(key) && !key.is_empty() { return "repo-$key" }
-    "project-${p.id}"
-}
+fn project_group(p: api.Project) -> str { client.projects.group(p) }
 fn project_git(p: api.Project) -> bool { p.locations.any({ l => l.is_git_repository ?? false }) }
 fn project_online(all: Vec<client.workspaces.Machine>, id: client.workspaces.MachineId) -> bool {
     all.any({ m => m.id == id && m.reach is .Online })

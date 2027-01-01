@@ -53,7 +53,7 @@ pub struct State {
 }
 pub fn State.new() -> State { State { lines: kit.list.State.new("Sandbox setup log") } }
 pub enum Out {
-    AddProject, ManageProjects, ManageSandboxes
+    AddProject, ManageProjects(Option<str>), ManageSandboxes
     Open(client.workspaces.WorkspaceId, client.workspaces.ChatId, Option<client.models.Selection>)
     Setup(client.workspaces.MachineId, Source)
 }
