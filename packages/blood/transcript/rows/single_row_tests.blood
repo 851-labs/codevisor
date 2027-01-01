@@ -95,3 +95,11 @@ test "a card makes room for its buttons in every theme" {
         assert h == tall(mut d) + t.metrics.heights.large - 28.0
     }
 }
+
+test "a notice has no empty action to click or focus" {
+    let row = Row.card(Card { symbol: .CheckmarkShield, title: "Declined", detail: "No thanks", accept_title: "" })
+    assert row.accessibility_name() == "Notice"
+    let d = one_row(move row)
+    assert tall(mut d) == 80.0
+    assert d.page.view.card_focus_id(ui.Id.none()) is .None
+}

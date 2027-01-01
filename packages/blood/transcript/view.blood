@@ -148,7 +148,7 @@ fn draw_row(mut v: ui.View<Msg>, g: DrawContext, shown: RowLayout) {
         visible_bottom: low + g.plan.page_size.h
     }
     let group = v.open_stack(row.id.view_key(), ui.Box { w: .Fill, h: .Fixed(shown.h), style })
-    v.describe_name(row.shape.accessibility_name())
+    v.describe_name(row.accessibility_name())
     if row.shape is .Prompt | .Reply { v.describe_stop() }
     v.describe(if row.shape is .Actions { 0 } else { ui.READ_ONLY }, accessibility_text(row, r.doc))
     if row.is_hidden { v.decorative() }
@@ -201,8 +201,9 @@ priv fn draw_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
 }
 
 /// What a screen reader calls a row, before what it says.
-fn RowKind.accessibility_name(s: RowKind) -> str {
-    match s {
+fn Row.accessibility_name(r: Row) -> str {
+    if r.card is .Some(c) && !c.has_actions() { return "Notice" }
+    match r.shape {
         .Prompt => "You", .Reply => "Answer", .Work => "Work", .Actions => "Answer actions", .Status => "Status"
         .Generation(_) => "Image generation"
         .Note => "Note", .Code => "File", .Card => "Needs an answer"
