@@ -47,3 +47,25 @@ test "a transition checks after one second and a list failure keeps the last goo
         assert next_check(mut panes, 1000) == 1000
     }
 }
+
+test "an offline host drops actions and stale replies and rechecks the selected device on return" {
+    let machine = client.workspaces.MachineId { text: "studio" }
+    let panes: Vec<Mount> = [Mount { location: .Window, visible: true, state: State.workspace(machine, .Some("one")) }]
+    provide { client.samples.simulators.Host, client.samples.simulators.Screenshots } {
+        assert poll(mut panes, 0)
+        panes[0].state.pending.push(.Shutdown)
+        panes[0].state.host(.Some(.Offline))
+        assert poll(mut panes, 1)
+        assert panes[0].state.manager.catalog is .Unavailable(.Offline)
+        assert panes[0].state.visible_target() is .None
+        panes[0].state.host(.Some(.Offline))
+        assert !poll(mut panes, 2)
+        assert next_check(mut panes, 2) == 0
+        panes[0].state.host(.Some(.Unsupported))
+        assert poll(mut panes, 3)
+        assert panes[0].state.manager.catalog is .Unavailable(.Unsupported)
+        panes[0].state.host(.None)
+        assert poll(mut panes, 4)
+        assert panes[0].state.manager.running() is .Some(d) && d.udid == "one"
+    }
+}

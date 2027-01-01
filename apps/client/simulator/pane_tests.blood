@@ -63,6 +63,11 @@ test "Search and Return choose a stopped simulator, Escape cancels removal" {
             let _ = sh.present_offscreen(mut scene, settings, true)
             let path = if dark { "build/device-settings-dark.png" } else { "build/device-settings-light.png" }
             assert sh.screenshot(path)
+            ui.dispatch(mut scene, mut page, .Device(.Block(.Offline)))
+            let offline = scene.show(mut page, mut sh, ui.OutlineText {})
+            let _ = sh.present_offscreen(mut scene, offline, true)
+            let shot = if dark { "build/simulator-offline-dark.png" } else { "build/simulator-offline-light.png" }
+            assert sh.screenshot(shot)
         }
     }
 }

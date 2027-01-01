@@ -10,7 +10,9 @@ pub fn power(device: api.SimulatorDevice) -> Power {
     }
 }
 
+@derive(Copy, Eq) pub enum Unavailable { Offline, Unsupported }
 pub enum Catalog {
+    Unavailable(Unavailable)
     Closed
     Loading(core.RequestId)
     Failed(str)
@@ -23,7 +25,7 @@ pub enum Operation {
     Failed(str)
 }
 pub enum Msg {
-    Show, Hide, Reload, Choose(Option<str>)
+    Show, Hide, Block(Unavailable), Reload, Choose(Option<str>)
     Rename(str), Create(api.SimulatorCreateDevice)
     Start, Shutdown, Restart, Delete, ConfirmDelete, Cancel
     Answer(Event)
@@ -105,7 +107,9 @@ pub fn Manager.on(mut s: Manager, move msg: Msg) needs { Simulators } {
 priv fn Manager.act(mut s: Manager, msg: Msg) needs { Simulators } {
     match msg {
         .Hide => { s.catalog = .Closed; s.operation = .Idle }
-        .Show => if s.catalog is .Closed { s.refresh() }
+        .Block(reason) => { s.catalog = .Unavailable(reason); s.operation = .Idle }
+        .Show => if s.catalog is .Closed | .Unavailable(_) { s.refresh() }
+        _ if s.catalog is .Unavailable(_) => {}
         .Answer(_) => {}
         _ if s.catalog is .Closed || s.operation is .Saving { .. } => {}
         .Cancel => s.operation = .Idle

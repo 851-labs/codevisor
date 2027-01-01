@@ -99,6 +99,16 @@ pub fn State.take_simulators(mut s: State) -> Vec<client.simulator.Mount> {
         out.push(client.simulator.Mount { location: .Window, visible: true, state: move part })
     }
     for i in 0..s.pages.len() { s.pages[i].take_simulators(selected == .Some(i), mut out) }
+    for mount in mut out {
+        if mount.location is .Window { continue }
+        let reason: Option<client.simulators.Unavailable> = match s.known.machine(mount.state.manager.machine) {
+            .Some(host) if host.reach is .Online => {
+                if host.simulators is .Available { .None } else { .Some(.Unsupported) }
+            }
+            _ => .Some(.Offline)
+        }
+        mount.state.host(reason)
+    }
     move out
 }
 
