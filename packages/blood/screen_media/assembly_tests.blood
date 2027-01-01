@@ -1,0 +1,55 @@
+namespace screen_media
+
+priv fn header(update: u32, tiles: u8) -> Frame {
+    Frame {
+        update, tiles, count: 2, width: 1, height: 3, tile_height: 2, encoder: .Some(1)
+        refresh: false, refinement: false, source_ns: 0, clock: 0
+        capture_us: 0, admission_us: 0, encode_us: 0, hand_off_us: 0
+    }
+}
+
+test "A short last strip, wraparound and a late tile cannot tear the picture" {
+    let f = header(0xffffffff, 3)
+    let a = Assembly.new(f) ?? return assert false
+    assert a.receive(f, 1, [9,10,11,12]) is .Waiting
+    assert a.picture() is .None
+    assert a.receive(f, 0, [1,2,3,4,5,6,7,8]) is .Picture
+    assert a.receive(header(0, 2), 1, [13,14,15,16]) is .Picture
+    assert a.receive(f, 1, [0,0,0,0]) is .Stale
+    assert a.picture() == .Some([1,2,3,4,5,6,7,8,13,14,15,16])
+    assert a.released == 2 && a.missing == 0
+}
+
+test "A later strip or an explicit loss releases stalled updates without blanking known rows" {
+    let f = header(1, 3)
+    let a = Assembly.new(f) ?? return assert false
+    assert a.receive(f, 0, [1,2,3,4,5,6,7,8]) is .Waiting
+    assert a.receive(header(2, 2), 1, [9,10,11,12]) is .Picture
+    assert a.receive(header(3, 3), 1, [0,0,0,0]) is .Waiting
+    assert a.skipped(0) is .Picture
+    assert a.missing == 2
+    assert a.picture() == .Some([1,2,3,4,5,6,7,8,0,0,0,0])
+    let switched = header(4, 2)
+    switched.encoder = .Some(2)
+    assert a.receive(switched, 1, [0,0,0,0]) is .Invalid
+    assert a.receive(header(4, 2), 1, [1]) is .Invalid
+}
+
+test "A blocked stream cannot retain more than eight updates" {
+    let a = Assembly.new(header(1, 3)) ?? return assert false
+    for i in 1..11 {
+        assert a.receive(header(i.to_u32(), 3), 1, [1,2,3,4]) is .Waiting
+    }
+    assert a.pending.len() == 8 && a.pending_bytes == 32 && a.missing == 2
+    assert a.receive(header(11, 1), 0, [0,0,0,0,0,0,0,0]) is .Picture
+    assert a.pending.is_empty() && a.pending_bytes == 0 && a.missing == 10
+}
+
+test "An older group discovered late cannot wait for an already superseded strip" {
+    let a = Assembly.new(header(1, 3)) ?? return assert false
+    assert a.receive(header(2, 3), 1, [1,2,3,4]) is .Waiting
+    assert a.receive(header(1, 3), 0, [0,0,0,0,0,0,0,0]) is .Waiting
+    assert a.pending.len() == 1 && a.missing == 1
+    assert a.receive(header(2, 3), 0, [2,2,2,2,2,2,2,2]) is .Picture
+    assert a.picture() == .Some([2,2,2,2,2,2,2,2,1,2,3,4])
+}

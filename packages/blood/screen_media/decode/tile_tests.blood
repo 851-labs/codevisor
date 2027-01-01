@@ -26,6 +26,19 @@ namespace screen_media.decode
             let at = i * 4
             assert pixels[at] > 230 && pixels[at + 1] < 20 && pixels[at + 2] < 20 && pixels[at + 3] == 255
         }
-        assert (try t.picture(move data, 32, 64, mut pixels)) is .Err(.LostSession)
+        let frame = screen_media.metadata([
+            2,1, 0,0,0,1, 3,2, 0,64, 0,128, 0,64,
+            0,0,0,0,0,0,0,5, 0,0,0,0,0,0,0,9,
+            0,0,0,1, 0,0,0,2, 0,0,0,3, 0,0,0,4
+        ]) ?? return assert false
+        let canvas = screen_media.Assembly.new(frame) ?? return assert false
+        assert canvas.receive(frame, 1, move pixels) is .Waiting
+        let top: Vec<u8> = []
+        t.picture(data.clone(), 64, 64, mut top)?
+        assert canvas.receive(frame, 0, move top) is .Picture
+        let picture = canvas.picture() ?? return assert false
+        assert picture.len() == 32768 && picture[0] > 230 && picture[32764] > 230
+        let wrong: Vec<u8> = []
+        assert (try t.picture(move data, 32, 64, mut wrong)) is .Err(.LostSession)
     }
 }
