@@ -78,7 +78,11 @@ pub fn DialogState.on<Msg>(mut s: DialogState, m: DialogMsg, mut c: ui.Cmds<Msg>
 ///     confirm_title: "Continue", can_confirm: false
 /// }
 /// ```
-@derive(Copy, Eq) pub enum DialogHeader { Leading, Form, Document, Setup, SetupTile }
+@derive(Copy, Eq) pub enum DialogHeader {
+    Leading, Form, Document, Setup, SetupTile
+    /// A bar with a small title over a page that scrolls, for the details of one thing.
+    Bar
+}
 
 pub struct Dialog {
     pub header: DialogHeader = .Leading
@@ -263,6 +267,7 @@ priv fn dialog_title<Msg>(mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette) ->
         v.spacer("head", .Fill, .Fixed(DIALOG_PADDING))
         return DIALOG_PADDING
     }
+    if o.header is .Bar { return title_bar(mut v, o.title, p) }
     let size: TextStyle = if o.header is .Form { .Body } else { .Large }
     let font = p.font_with_face(size, ui.FACE_SEMIBOLD)
     let lead: f32 = if o.symbol.is_none() { 0.0 } else { DIALOG_SYMBOL_SIZE + SPACE_S }
@@ -280,6 +285,33 @@ priv fn dialog_title<Msg>(mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette) ->
     }
     h
 }
+
+/// As tall as the bar of a `NavigationStack` in a sheet, with the title where it is beside a button to go back.
+priv fn title_bar<Msg>(mut v: ui.View<Msg>, title: str, p: Palette) -> f32 {
+    let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
+    v.stack("head", ui.Box { h: .Fixed(SHEET_BAR_HEIGHT + SPACE_M) }) { mut v =>
+        let radius = p.clamped_radius(SHEET_RADIUS)
+        let bar = ui.Style {
+            radii: .Some(ui.CornerRadii.new(radius, radius, 0.0, 0.0)), bg: .Some(p.ink(if p.dark { 0.025 } else { 0.0 }))
+        }
+        v.rect("bar", ui.Box { h: .Fixed(SHEET_BAR_HEIGHT), style: v.style(bar) })
+        // In dark the bar is lighter than the page, which is enough.
+        if !p.dark || p.has_increased_contrast {
+            v.col("edge", ui.Box { h: .Fixed(SHEET_BAR_HEIGHT), justify: .End }) { mut v =>
+                v.rect("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(p.separator) }) })
+                v.decorative()
+            }
+        }
+        let ink = ui.Style { font, color: .Some(toolbar_title_color(p, .ScrollingPage)) }
+        let pad = ui.Insets { left: SHEET_BAR_HEIGHT, top: (SHEET_BAR_HEIGHT - p.line_height(.Body)) / 2.0, right: SPACE_L }
+        v.row("line", ui.Box { pad }) { mut v =>
+            v.text_box("title", title, .Fill, .Hug, v.style(ink))
+            v.describe_heading(1)
+        }
+    }
+    SHEET_BAR_HEIGHT + SPACE_M
+}
+priv const SHEET_BAR_HEIGHT: f32 = 48.0
 
 priv fn dialog_buttons<Msg: std.Clone>(
     mut v: ui.View<Msg>, o: Dialog, p: Palette, says: [Msg]

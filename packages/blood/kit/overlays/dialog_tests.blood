@@ -157,3 +157,24 @@ test "light falls on the top edge of a setup" {
     }
     assert tops.len() == 2 && tops[1] == tops[0] + 1.0
 }
+
+test "the title of a bar is beside where a button to go back would be, and the page begins under it" {
+    let d = opened(kit.Dialog { header: .Bar, title: "Codex", confirm_title: "Done", cancel_title: "", w: 400.0 })
+    let (title, name) = (d.rect_of("Codex, heading 1"), d.rect_of("Name"))
+    assert title.h <= 48.0 && name.y > title.bottom()
+}
+
+test "the buttons of a sheet are as wide as their titles, and those of an alert have a least width" {
+    let sheet = opened(kit.Dialog { header: .Form, title: "Import", confirm_title: "OK" })
+    let alert = opened(kit.Dialog { title: "Delete?", confirm_title: "OK" })
+    assert sheet.rect_of("OK").w < 60.0 && alert.rect_of("OK").w >= 70.0
+}
+
+test "a sheet that opens after a click shows no ring, and after a key it does" {
+    let d = opened(kit.Dialog { title: "Delete?" })
+    assert d.scene.focus_visible()
+    d.key(.Escape)
+    d.click("Open")
+    d.advance_ms(600)
+    assert d.page.ask.is_open() && !d.scene.focus_visible()
+}

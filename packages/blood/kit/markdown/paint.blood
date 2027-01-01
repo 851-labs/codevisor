@@ -96,14 +96,15 @@ pub fn paint_body<Msg>(mut v: ui.View<Msg>, a: DocPainter, b: LaidText, x: f32, 
         while i < a.matches.len() && a.matches[i].0 <= piece.start + line.end {
             let range = a.matches[i]
             if a.match_bytes != .Some(range) && selected_in_piece(.Some(range), piece) is .Some(on) {
-                paint_range(mut v, t, x, top, on, a.p.find_highlight.scale_alpha(0.55))
+                paint_match(mut v, t, top, on, a.p.yellow.scale_alpha(if a.p.dark { 0.35 } else { 0.5 }))
             }
             if range.1 > piece.start + line.end { break }
             i += 1
         }
         if found is .Some(on) {
-            let ink = if a.matches.is_empty() { a.p.find_highlight } else { a.p.orange }
-            paint_range(mut v, t, x, top, on, ink.scale_alpha(0.72))
+            if a.matches.is_empty() {
+                paint_range(mut v, t, x, top, on, a.p.find_highlight.scale_alpha(0.72))
+            } else { paint_match(mut v, t, top, on, a.p.orange.scale_alpha(if a.p.dark { 0.75 } else { 0.85 })) }
         }
         for i in line.first.to_u64()..line.last.to_u64() {
             let run = b.text.runs[i]
@@ -116,6 +117,18 @@ pub fn paint_body<Msg>(mut v: ui.View<Msg>, a: DocPainter, b: LaidText, x: f32, 
 }
 
 /// The selected part of a line. `edge` is where the text starts.
+/// What a search found: a point wider on both sides, with round corners.
+priv fn paint_match<Msg>(mut v: ui.View<Msg>, t: LinePainter, top: f32, bytes: (u32, u32), ink: ui.Color) {
+    let (start, end) = bytes
+    let line = t.line
+    if end <= line.start || start > line.end || start == end { return }
+    let from = if start <= line.start { t.left } else { t.x_of(mut v, start) }
+    let to = if end >= line.end { t.left + line.w } else { t.x_of(mut v, end) }
+    if to <= from { return }
+    let at = ui.Rect.new(from - 1.0, top, to - from + 2.0, t.text.line_height_at(t.line_index))
+    kit.fill_rect(mut v, at, ink.scale_alpha(t.text.opacity), MATCH_RADIUS)
+}
+priv const MATCH_RADIUS: f32 = 3.0
 priv fn paint_range<Msg>(
     mut v: ui.View<Msg>, t: LinePainter, edge: f32, top: f32, bytes: (u32, u32), ink: ui.Color
 ) {
