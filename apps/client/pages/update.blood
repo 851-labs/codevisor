@@ -166,3 +166,9 @@ priv fn State.send(mut s: State, move msg: client.contents.Msg, mut cmds: ui.Cmd
     let tab = t.id.text.clone()
     s.on(.Content { tab, pane, msg }, mut cmds)
 }
+
+pub fn State.reconnect(mut s: State) {
+    for tab in mut s.tabs {
+        for leaf in mut tab.leaves { leaf.content.reconnect() }
+    }
+}

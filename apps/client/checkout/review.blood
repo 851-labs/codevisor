@@ -1,0 +1,60 @@
+namespace client.checkout
+
+pub struct ReviewQuestion { priv root: str, priv mode: client.workspaces.Compare }
+impl client.calls.Question<client.workspaces.ReviewEvent> for ReviewQuestion {
+    fn request(q: Self) -> api.Request {
+        let mode: api.GitDiffMode = match q.mode {
+            .Branch => .Branch, .Staged => .Staged, .Unstaged => .Unstaged
+            .Uncommitted => .Uncommitted, .LastTurn => .LastTurn
+        }
+        api.get_fs_git_diff(q.root, mode.text(), api.GetFsGitDiffQuery {})
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.ReviewEvent {
+        .Loaded(id, changes(reply))
+    }
+}
+
+priv fn patch(f: api.GitDiffFile) -> client.workspaces.Patch {
+    if f.omitted is .Some(.Binary) { return .Binary }
+    if f.omitted is .Some(_) { return .TooLarge }
+    let old = f.old_text ?? ""
+    let new = f.new_text ?? ""
+    if old == new {
+        if f.old_path is .Some(path) { return .Renamed(path.clone()) }
+        if f.status is .Deleted { return .DeletedEmpty }
+        if f.status is .Added { return .CreatedEmpty }
+    }
+    .Text(hunks(old, new))
+}
+priv fn changes(reply: api.Reply) -> Result<client.workspaces.Diff, api.Failure> {
+    let result = match move reply.read<api.GitDiff>() { .Ok(v) => move v, .Err(e) => return .Err(move e) }
+    let files: Vec<client.workspaces.Change> = []
+    for file in result.files {
+        files.push(client.workspaces.Change {
+            path: file.path.clone(), fingerprint: file.fingerprint.clone()
+            language: text.Language.of_file(file.path).name(), patch: patch(file)
+        })
+    }
+    if result.truncated { return .Ok(.Partial(move files)) }
+    .Ok(.Files(move files))
+}
+
+pub layer LiveReview(
+    line: view std.sync.Mutex<client.calls.Line<ReviewQuestion, client.workspaces.ReviewEvent>>
+): client.workspaces.Review {
+    let missing: std.sync.Mutex<Vec<client.workspaces.ReviewEvent>> = std.sync.Mutex.new([])
+    fn diff(machine: client.workspaces.MachineId, root: Option<str>,
+        mode: client.workspaces.Compare) -> core.RequestId {
+        if root is .Some(path) {
+            return line.with { mut l => l.ask(machine, ReviewQuestion { root: path.clone(), mode }) }
+        }
+        let id = line.with { mut l => l.next_id() }
+        missing.with { mut events => events.push(.Loaded(id, .Ok(.NoRepository))) }
+        id
+    }
+    fn take_events() -> Vec<client.workspaces.ReviewEvent> {
+        let out = line.with { mut l => l.take_events() }
+        out.append_move(missing.with { mut events => std.mem.take(mut events) })
+        move out
+    }
+}

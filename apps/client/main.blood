@@ -43,7 +43,8 @@ pub fn main() -> u8 {
                 provide {
                     std.tasks.PoolTasks, window_wake.Native, window_wake.WindowWake, api.live.HttpTransport
                     connection.KnownAddresses, connection.LiveMachines(workers.machines)
-                    checkout.LiveFiles(workers.files, workers.transfers), NoDocuments, NoReview, NoTerminals
+                    checkout.LiveReview(workers.review)
+                    checkout.LiveFiles(workers.files, workers.transfers), NoDocuments, NoTerminals
                 } {
                     workers.run_while(folders) {
                         while r.next(mut a, windows, draw_window, on, {

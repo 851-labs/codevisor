@@ -45,7 +45,8 @@ pub fn State.draw(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Pal
                 kit.button(mut v, "cancel", "Cancel", button, p, .Cancel)
             } else {
                 let look = kit.PopUpButton { size: .Small, is_borderless: true }
-                kit.pop_up_button(mut v, "scope", "Comparison", title(s.mode), look, p, .Scope)
+                let label = if s.load is .Ready(_, .Limited) { "${title(s.mode)} · partial" } else { title(s.mode) }
+                kit.pop_up_button(mut v, "scope", "Comparison", label, look, p, .Scope)
                 let hint = keys.tooltip("review.scope", "Comparison")
                 kit.tooltip(mut v, "scope", s.tips, hint) { move t => .Tip(move t) }
                 if size.w >= 320.0 { counts(s.total, p, mut v) }
@@ -74,7 +75,7 @@ pub fn State.draw(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Pal
                 kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Compare(s.mode))
                 empty(reason, p, mut v)
             }
-            .Ready(files) => if files.is_empty() { empty("No changes · ${title(s.mode)}", p, mut v) } else {
+            .Ready(files, _) => if files.is_empty() { empty("No changes · ${title(s.mode)}", p, mut v) } else {
                 let look = kit.list.RowsView {
                     w: size.w, h: std.num.max(1.0, size.h - BAR_HEIGHT)
                     name: "Changed files", has_hover: true, scrolls_sideways: true, keys: .Horizontal
