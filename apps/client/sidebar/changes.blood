@@ -65,7 +65,10 @@ fn State.changed(
         return .Some(.Saved(move change))
     }
     if result is .Err(why) {
-        s.saving.push(.Refused(move change, why.message()))
+        let reason = if why is .Refused { status: 404, .. } {
+            "Workspace no longer available"
+        } else { why.message() }
+        s.saving.push(.Refused(move change, move reason))
         return .None
     }
     if change.edit is .Archive { s.filed_archives.push(change.workspace.clone()) }
@@ -80,7 +83,7 @@ fn State.notices(s: State, known: client.workspaces.Snapshot, mut rows: Vec<kit.
                 else if archived(known, c.workspace) is .Some(w) { w.title.clone() }
                 else { "workspace" }
             let title = match c.edit {
-                .Rename(t) => "Retry renaming to $t"
+                .Rename(t) => "Retry rename to $t"
                 .Archive => "Retry archiving $name"
                 .Restore => "Retry restoring $name"
                 .Order { .. } => "Retry moving $name"
@@ -89,7 +92,7 @@ fn State.notices(s: State, known: client.workspaces.Snapshot, mut rows: Vec<kit.
             let item = kit.navigation.Item.new("retry:${c.workspace.text}", title, client.icons.Icon.Again.symbol())
             item.is_fixed = true
             item.subtitle = reason.clone()
-            item.tooltip = reason.clone()
+            item.tooltip = "$title. $reason"
             item.accessibility_label = "${item.title}. $reason"
             item.height = 44.0
             rows.push(move item)
@@ -182,7 +185,7 @@ fn State.controls(
     s: State, mut row: kit.navigation.Item, w: client.workspaces.Workspace, known: client.workspaces.Snapshot
 ) {
     if row.is_fixed || s.busy(w.id) { return }
-    if s.groups.sync is .Ready | .Cached && s.preferences.transfer is .Ready | .Cached | .Writing(_, _) {
+    if s.groups.editable() && s.preferences.transfer is .Ready | .Cached | .Writing(_, _) {
         if s.groups.parent(w.id.text) == .Some("section:${client.filing.PINNED}") {
             row.actions.push(kit.navigation.Action {
                 symbol: client.icons.Icon.Unpin.symbol(), label: "Unpin ${row.title}"

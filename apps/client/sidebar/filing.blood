@@ -111,7 +111,7 @@ fn State.open_menu(s: State, key: Option<str>, known: client.workspaces.Snapshot
     cmds.context_menu_at(s.list.menu_id(key), move menu)
 }
 priv fn State.filing_menu(s: State, key: Option<str>, mut menu: ui.Menu<Msg>) {
-    if !(s.groups.sync is .Ready | .Cached) { return }
+    if !s.groups.editable() { return }
     let pinned = client.filing.PINNED
     if key is .Some(row) && Selection.of_row(row) is .Some(.Workspace(id)) {
         if s.family.quiet.contains(id) { return }
@@ -148,7 +148,7 @@ priv fn State.filing_menu(s: State, key: Option<str>, mut menu: ui.Menu<Msg>) {
 fn State.draw_prompt(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) -> bool {
     let .Name { draft, target } = s.groups.prompt else { return false }
     let action = if target is .Create(_) { "Create Section" } else { "Rename Section" }
-    let ready = !std.text.trim(draft).is_empty() && s.groups.sync is .Ready | .Cached
+    let ready = !std.text.trim(draft).is_empty() && s.groups.editable()
     if ready { v.key(.Enter, ui.Mods {}, .Arrange(.Confirm)) }
     v.key(.Escape, ui.Mods {}, .Arrange(.Cancel))
     let width = std.num.max(0.0, w - kit.SPACE_M * 2.0)
@@ -174,7 +174,7 @@ fn State.drop(
         s.move_heading(id, before)
         return
     }
-    if !(s.groups.sync is .Ready | .Cached) { return }
+    if !s.groups.editable() { return }
     if group_for(id, known, s.groups) is .Some(.Section(section)) {
         let target: Option<str> = .None
         if before is .Some(key) && group_for(key, known, s.groups) is .Some(.Section(next)) {
