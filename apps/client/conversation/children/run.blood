@@ -88,16 +88,17 @@ pub fn State.follow_run(mut s: State, move previous: Run, tool: str, now: u64) -
         for part in turn.parts {
             let .Did(step) = part else { continue }
             if step.child_chat.is_some() { continue }
-            let related = step.thread is .Spawn(task) | .Resume(task) && thread == .Some(task.clone())
+            let related = step.thread is .Spawn(task) | .Resume(task) | .Message(task)
+                && thread == .Some(task.clone())
             if step.id != tool && !related { continue }
             let key = "${turn.id}:${step.id}"
             let args = std.json.Cursor.new(step.summary)
             let prompt = args.str_or("message", "") ?? ""
-            if prompt.is_empty() { prompt = args.str_or("prompt", "") ?? "" }
+            if prompt.is_empty() && step.kind is .Agent { prompt = args.str_or("prompt", "") ?? "" }
             if !prompt.is_empty() {
                 items.push(.Prompt(client.chats.Prompt { id: "request:$key", text: prompt.clone() }))
             }
-            items.push(run_turn(step, key))
+            if step.kind is .Agent { items.push(run_turn(step, key)) }
         }
     }
     if !items.is_empty() {
@@ -182,12 +183,19 @@ test "a resumed thread keeps the first result when the parent replaces its page"
     step.id = "second"
     step.thread = .Resume("labels")
     step.output = "Second result"
-    owner.known.items = [.Turn(client.chats.Turn { id: "b", progress: .Ended { seconds: 1 }, parts: [.Did(step)] })]
+    let sent = client.chats.Step {
+        id: "sent", title: "Send", kind: .Other("send"), stage: .Done { exit: .None }
+        thread: .Message("labels"), summary: r#"{"message":"Check the shorter labels too."}"#
+    }
+    owner.known.items = [.Turn(client.chats.Turn {
+        id: "b", progress: .Ended { seconds: 1 }, parts: [.Did(sent), .Did(step)]
+    })]
     let again = owner.follow_run(move first, "first", 2)
     let .Reading(reader, _) = again else { return assert false }
-    assert reader.known.items.len() == 2
+    assert reader.known.items.len() == 3
     assert reader.known.items[0].id() == "a:first"
-    assert reader.known.items[1].id() == "b:second"
+    assert reader.known.items[1] is .Prompt(p) && p.text == "Check the shorter labels too."
+    assert reader.known.items[2].id() == "b:second"
 }
 
 fn State.agent_action(mut s: State, out: Option<transcript.Out>, mut cmds: ui.Cmds<Msg>) -> bool {

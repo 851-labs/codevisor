@@ -72,6 +72,10 @@ pub fn snapshot() -> client.workspaces.Snapshot {
     for w in mut out.workspaces {
         if w.attention() is .Working { w.tabs[0].working_since_ms = .Some(-108_000) }
         if w.id.text == "chart-token-spend-per-model" {
+            w.tabs[0].children = [client.workspaces.ChildChat {
+                id: client.workspaces.ChatId { text: "compare-token-prices-chat" }, title: "Compare token prices"
+                project: "ledger", harness: "claude-code", attention: .None
+            }]
             w.tabs[0].parent = .Fork {
                 machine: w.machine.clone(), chat: client.workspaces.ChatId { text: "cache-prompt-prefixes-between-runs-chat" }
             }

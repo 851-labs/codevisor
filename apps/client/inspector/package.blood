@@ -6,6 +6,7 @@ Package {
         Dep { name: "client.local_time" }
         Dep { name: "client.desktop_setup" }, Dep { name: "client.desktop_setup.flow" }
         Dep { name: "client.desktop_setup.pane", allow_ffi: true }, Dep { name: "client.desktop", allow_ffi: true }
+        Dep { name: "client.conversation", allow_ffi: true }
         Dep { name: "client.chats" }, Dep { name: "client.inspector.history", allow_ffi: true }
         Dep { name: "client.icons", allow_ffi: true }
         Dep { name: "charts", allow_ffi: true }

@@ -28,7 +28,7 @@ namespace client.chats
     pub location: BodyLocation = .Pages
 }
 @derive(Eq, Show) pub enum BodyLocation { Pages, Details }
-@derive(Eq, Show) pub enum AgentThread { Standalone, Spawn(str), Resume(str) }
+@derive(Eq, Show) pub enum AgentThread { Standalone, Spawn(str), Resume(str), Message(str) }
 @derive(Eq, Show) pub struct AgentMessage { pub generation: i64, pub message: Message }
 @derive(Eq, Show) pub struct Step {
     pub thread: AgentThread = .Standalone

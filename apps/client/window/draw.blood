@@ -252,6 +252,10 @@ fn State.draw_inspector(s: State, size: ui.Size, bar: f32, p: kit.Palette, mut v
             let of = client.inspector.Subject {
                 workspace, machine: s.known.machine(workspace.machine), can_preview, known: .Some(s.known), bar
             }
+            if s.page_index() is .Some(i) { of.conversation = s.pages[i].focused_conversation() }
+            if s.history.child_archive is .Requested(child) | .Sending(_, child) && child.machine == workspace.machine {
+                of.archiving = .Some(child.chat.clone())
+            }
             if s.inspector.parent_workspace(of) is .Some(parent) && parent.attention() is .Working {
                 of.parent_status = s.sidebar.working_status(parent)
             }

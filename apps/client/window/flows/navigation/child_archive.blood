@@ -1,0 +1,92 @@
+namespace client.window
+
+/// An archive stays with the child even when its parent is no longer the active tab.
+enum ChildArchive {
+    Idle
+    Requested(client.conversation.Child)
+    Sending(core.RequestId, client.conversation.Child)
+}
+
+priv fn State.can_archive_child(s: State, child: client.conversation.Child) -> bool {
+    if s.known.sessions.any({ bot =>
+        bot.machine == child.machine
+            && (bot.id == child.chat.text || bot.agents.any({ a => a.session == child.chat.text }))
+    }) { return false }
+    return s.known.workspaces.any({ w =>
+        w.machine == child.machine && w.tabs.any({ t =>
+            t.children.any({ c => c.id == child.chat })
+                || t.content is .Chat { id, .. } && id == child.chat && t.parent is .Created { .. }
+        })
+    })
+}
+
+fn State.confirm_archive(s: State, child: client.conversation.Child, mut cmds: ui.Cmds<Msg>) {
+    if !s.can_archive_child(child) { return }
+    let alert = ui.Alert.new<Msg>("Archive this child agent?", child.title.clone())
+    alert.button("Archive", .Destructive, .ArchiveChild(child.clone()))
+    alert.cancel("Cancel")
+    cmds.alert(move alert)
+}
+
+fn State.request_archive(mut s: State, move child: client.conversation.Child, mut cmds: ui.Cmds<Msg>) {
+    if !s.can_archive_child(child) { return }
+    if !(s.history.child_archive is .Idle) {
+        let alert = ui.Alert.new<Msg>("An archive is in progress", "Try again when it finishes.")
+        alert.cancel("OK")
+        cmds.alert(move alert)
+        return
+    }
+    for page in mut s.pages { page.hide_child(child.machine, child.chat) }
+    s.history.child_archive = .Requested(move child)
+}
+
+fn State.send_archive(mut s: State) needs { client.inspections.Inspections } {
+    if s.history.child_archive is .Requested(child) {
+        let id = client.inspections.Inspections.ask(child.machine, .Change(.Archive(child.chat.text.clone())))
+        s.history.child_archive = .Sending(id, child.clone())
+    }
+}
+
+fn State.archive_answer(mut s: State, e: client.inspections.Event, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Sending(id, child) = s.history.child_archive else { return false }
+    if e.id != id { return false }
+    let .Changed(result) = e.answer else { return false }
+    if result is .Err(reason) {
+        for page in mut s.pages { page.observe_children(s.known.workspaces) }
+        let why = if reason is .Unreadable { .. } { "Try again." } else { reason.message() }
+        let alert = ui.Alert.new<Msg>("Couldn’t archive agent", "${child.title} couldn’t be archived. $why")
+        alert.cancel("OK")
+        cmds.alert(move alert)
+    }
+    s.history.child_archive = .Idle
+    true
+}
+
+test "archiving a child verifies the machine and rolls back only its own failed request" {
+    let source = client.samples.with_agents()
+    let w = source.workspaces.find_index({ space => space.id.text == "fix-search-for-flag-emoji" }) ?? return assert false
+    let workspace = source.workspaces[w]
+    let .Chat { id, .. } = workspace.tabs[0].content else { return assert false }
+    let child = client.conversation.Child {
+        machine: workspace.machine.clone(), chat: id.clone(), title: "Check flags"
+        harness: "example", attention: .None
+    }
+    let state = State.new(move source)
+    let other = child.clone()
+    other.machine = client.workspaces.MachineId { text: "elsewhere" }
+    assert !state.can_archive_child(other)
+    assert state.can_archive_child(child)
+    let cmds = ui.Cmds.new<Msg>()
+    state.request_archive(child.clone(), mut cmds)
+    assert state.history.child_archive is .Requested(_)
+    let request = core.RequestId.new(10)
+    state.history.child_archive = .Sending(request, move child)
+    let event = client.inspections.Event {
+        id: core.RequestId.new(11), answer: .Changed(.Err(.Refused { status: 409, message: "Already moving" }))
+    }
+    assert !state.archive_answer(event, mut cmds)
+    assert state.history.child_archive is .Sending(_, _)
+    event.id = request
+    assert state.archive_answer(event, mut cmds)
+    assert state.history.child_archive is .Idle
+}

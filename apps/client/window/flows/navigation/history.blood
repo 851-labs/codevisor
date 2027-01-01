@@ -10,6 +10,7 @@ struct History {
     visits: client.web.History = client.web.History.new()
     kept: Kept = Kept {}
     alert_link: AlertLink = .Idle
+    child_archive: ChildArchive = .Idle
     restore: Restore = .Idle
     fork: Option<ForkTarget> = .None
     trail: kit.Trail<Destination> = kit.Trail.new()

@@ -26,6 +26,7 @@ pub enum Msg {
     Gallery(GalleryMsg)
     SlowHarness(core.RequestId), UpdateUsage(core.RequestId)
     Wall(client.local_time.WallClock), CheckClock(i64)
+    RemoteMenu(client.conversation.Child), ArchiveRemote(client.conversation.Child)
     Work(Intent)
     Tabs(kit.ScrollingTabsMsg), Fold(Card)
     Started(Query, core.RequestId), Answer(client.inspections.Event), Retry(Retry), Resample(core.RequestId)
@@ -83,6 +84,12 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .History(action) => cmds.scope({ (move x: history.Msg) -> Msg => .History(move x) }) { mut c =>
             s.reader.on(move action, mut c)
         }
+        .RemoteMenu(child) => {
+            let menu = ui.Menu.new<Msg>()
+            menu.item("Archive Agent", .ArchiveRemote(move child))
+            cmds.context_menu(move menu)
+        }
+        .ArchiveRemote(_) => {}
         .Work(intent) => return s.readings.activity.on(move intent, mut cmds)
         .Gallery(m) => return s.readings.gallery.on(move m, mut cmds)
         .Show(section) => s.select(section)
@@ -179,6 +186,8 @@ pub fn State.change_workspace(mut s: State) {
 /// The workspace in the window and the machine it is on, which can be gone from the list.
 // Independent: the viewer can be busy on a different machine regardless of this workspace’s machine.
 pub struct Subject {
+    pub conversation: Option<view client.conversation.State> = .None
+    pub archiving: Option<client.workspaces.ChatId> = .None
     pub can_preview: bool = true
     pub parent_status: str = ""
     pub known: Option<view client.workspaces.Snapshot> = .None
