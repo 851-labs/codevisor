@@ -1,5 +1,6 @@
 namespace client.window
 
+pub fn State.can_host_browser(s: State) -> bool { s.is_open() && s.controls_workspace() && !s.launch.covered() }
 pub fn State.browser_machines(s: State) -> view client.workspaces.Snapshot { s.known }
 pub fn State.browser_showing(s: State, focused: bool) -> Option<client.browser_control.Showing> {
     let t = s.visible_chat() ?? return .None
@@ -13,39 +14,41 @@ enum BrowserConsent {
 }
 
 pub fn State.browser_decision(mut s: State) -> Option<client.browser_control.Decision> {
-    if s.browser_consent is .Answered(choice) {
+    if s.overlays.browser_consent is .Answered(choice) {
         let answer = choice.clone()
-        s.browser_consent = .Idle
+        s.overlays.browser_consent = .Idle
         return .Some(move answer)
     }
     .None
 }
 
 pub fn State.browser_prompt(mut s: State, key: Option<client.browser_control.Scope>) -> bool {
-    if s.browser_consent is .Asking(current, _) && key is .Some(next) && current == next { return false }
+    if s.overlays.browser_consent is .Asking(current, _) && key is .Some(next) && current == next { return false }
     if key is .Some(next) {
         let sheet = kit.DialogState.new()
         sheet.open()
-        s.browser_consent = .Asking(next.clone(), sheet)
+        s.overlays.browser_consent = .Asking(next.clone(), sheet)
         return true
     }
-    if s.browser_consent is .Idle { return false }
-    s.browser_consent = .Idle
+    if s.overlays.browser_consent is .Idle { return false }
+    s.overlays.browser_consent = .Idle
     true
 }
 
 fn State.answer_browser(mut s: State, serial: u64, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>) {
-    if s.browser_consent is .Asking(key, state) && key.serial == serial {
+    if s.overlays.browser_consent is .Asking(key, state) && key.serial == serial {
         let dialog = state
         let scope = key.clone()
         if dialog.on(m, mut cmds) is .Some(choice) {
-            s.browser_consent = .Answered(if choice == .Confirm { .Allow(move scope) } else { .Deny(move scope) })
-        } else { s.browser_consent = .Asking(move scope, dialog) }
+            let answer: client.browser_control.Decision = if choice == .Confirm { .Allow(move scope) }
+                else { .Deny(move scope) }
+            s.overlays.browser_consent = .Answered(move answer)
+        } else { s.overlays.browser_consent = .Asking(move scope, dialog) }
     }
 }
 
 fn State.draw_browser_prompt(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
-    let .Asking(key, dialog) = s.browser_consent else { return }
+    let .Asking(key, dialog) = s.overlays.browser_consent else { return }
     let host = s.known.machine(key.machine) ?? return
     let name = s.browser_chat_name(key)
     let serial = key.serial
@@ -59,17 +62,11 @@ fn State.draw_browser_prompt(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
 }
 
 priv fn State.browser_chat_name(s: State, key: client.browser_control.Scope) -> str {
-    for w in s.known.workspaces {
-        if w.machine != key.machine { continue }
+    if key.workspace(s.known) is .Some(w) {
         for tab in w.tabs {
-            if tab.content is .Chat { id, .. } && std.text.lower(id.text) == key.chat.text { return tab.title.clone() }
-            for child in tab.children { if std.text.lower(child.id.text) == key.chat.text { return child.title.clone() } }
+            if tab.content is .Chat { id, .. } && id == key.chat { return tab.title.clone() }
         }
-        if w.main_chat is .Some(chat) && std.text.lower(chat.text) == key.chat.text { return w.title.clone() }
-    }
-    for bot in s.known.sessions {
-        if bot.machine != key.machine { continue }
-        for agent in bot.agents { if std.text.lower(agent.session) == key.chat.text { return agent.title.clone() } }
+        return w.title.clone()
     }
     "Chat ${key.chat.text}"
 }

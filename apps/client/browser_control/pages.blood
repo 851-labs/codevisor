@@ -13,26 +13,11 @@ namespace client.browser_control
     pub scope: Scope, pub ticket: u64, pub method: str, pub params: api.Json, pub session: Option<str> = .None
 }
 
-@derive(Eq, Show) pub enum Command { Run(Call), Disconnect(Scope) }
+@derive(Eq, Show) pub enum Command { Authorize(Scope), Run(Call), Disconnect(Scope) }
 /// Result contains the protocol result alone. Event contains the complete notification without a request ID.
 @derive(Eq, Show) pub enum Reply {
     Result(Scope, u64, api.Json)
     Error(Scope, u64, str)
     Event(Scope, api.Json)
     Close(Scope)
-}
-
-/// The page owner checks target and attachment membership within the scope before acting.
-/// Disconnect cancels outstanding work and releases all attachments owned by that scope.
-pub service Pages {
-    fn available() -> bool
-    fn send(move command: Command)
-    fn take() -> Vec<Reply>
-}
-
-/// Platforms without a page adapter must not advertise a browser host.
-pub layer Unavailable: Pages {
-    fn available() -> bool { false }
-    fn send(move command: Command) { let _ = move command }
-    fn take() -> Vec<Reply> { [] }
 }

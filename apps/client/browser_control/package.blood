@@ -2,5 +2,5 @@
 Package {
     name: "client.browser_control"
     caps: []
-    deps: [Dep { name: "api" }, Dep { name: "client.workspaces" }]
+    deps: [Dep { name: "api" }, Dep { name: "client.web" }, Dep { name: "client.workspaces" }]
 }

@@ -60,11 +60,11 @@ After quitting and reopening the Linux client in light and dark, the agent saw t
 
 ### Browser host
 
-The app advertises `browser-host-v1` only with an available page adapter. Each online machine with this server feature has a socket at `/v1/browser-use/host/socket`. The open frame binds a channel to a chat. `Codevisor.connect` must name that chat. The reply reports whether the chat is available, showing or focused. A workspace chat, its child, or a bot conversation must still exist on the connected machine when the page command runs and when a reply returns.
+The Mac workspace window connects to `/v1/browser-use/host/socket` on machines advertising `browser-host-v1`. Opening a channel binds it to a chat. A matching `Codevisor.connect` reports availability, visibility and focus without interrupting the person. The first page request asks for permission, showing the chat and machine. Escape denies the request. The decision lasts only for that connection to that channel.
 
-The adapter implements [Pages](../../../apps/client/browser_control/pages.blood). Keep the entire scope with every target, attachment and pending callback. A new serial distinguishes channels reopened with the same name. Return the result object or error text with the original scope and ticket. An event contains the complete notification. Disconnect must cancel work and detach that scope's pages. The host refuses app quit, discards late answers and keeps the original protocol ID separate from the page ticket.
+The [router](../../../apps/client/browser_control/router.blood) and [window](../../../apps/client/window/flows/control/browser_pages.blood) look up the same online workspace chat. An approval issues `authorize_browser` before passing typed actions to `browser_control`. The [page owner](../../../apps/client/web/control.blood) includes the machine, chat, connection serial and channel. Closing the window or channel, losing the socket or removing the chat revokes access through `disconnect_browser`. Reusing the channel name creates a new serial. A late decision or reply cannot grant access or deliver results to its replacement.
 
-The socket and permission checks were exercised on loopback with a test adapter. The Mac page implementation must replace the unavailable layer in the live app before it registers with a server.
+The adapter handles target listing, creation, selection, attachment, detachment, closing, navigation and device metrics. Unsupported page operations return errors. Browser commands cannot quit the app. The Linux tests use a loopback socket and sample workspaces. Native browsing still needs a Mac check.
 
 ## Left
 

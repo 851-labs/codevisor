@@ -1,0 +1,24 @@
+namespace client
+
+fn App.drive_browser(
+    mut a: App, line: worker.ClientEnd<browser_control.live.Job, browser_control.Incoming>
+    mut w: ui.Scene<window.Msg>, active: bool, resumed: bool, activity: bool
+) needs { std.sys.Clock } {
+    if !a.window.can_host_browser() { a.pause_browser(line); return }
+    let decision = a.window.browser_decision()
+    let commands = a.browser_host.turn(line, a.window.browser_machines(), a.window.browser_showing(active),
+        active && activity, resumed, decision)
+    for command in move commands { a.send(.Main, mut w, .BrowserCommand(move command)) }
+    a.browser_host.answer(line, a.window.take_browser_replies())
+    if a.window.browser_prompt(a.browser_host.question()) { w.invalidate() }
+}
+
+fn App.pause_browser(mut a: App, line: worker.ClientEnd<browser_control.live.Job, browser_control.Incoming>)
+    needs { std.sys.Clock } {
+    let _ = a.window.browser_prompt(.None)
+    let empty = workspaces.Snapshot {}
+    for command in move a.browser_host.turn(line, empty, .None, false, false, .None) {
+        if command is .Disconnect(key) { a.window.disconnect_browser(key) }
+    }
+    a.browser_host.answer(line, [])
+}

@@ -16,30 +16,27 @@ pub struct Router {
 
 pub fn Router.new() -> Router { Router {} }
 
-priv fn Scope.permitted(s: Scope, known: client.workspaces.Snapshot) -> bool {
-    let host = known.machine(s.machine) ?? return false
-    if !(host.reach is .Online(_)) || s.chat.text.is_empty() { return false }
+pub fn Scope.workspace(s: Scope, known: client.workspaces.Snapshot) -> Option<view client.workspaces.Workspace> {
+    let host = known.machine(s.machine) ?? return .None
+    if !(host.reach is .Online(_)) || s.chat.text.is_empty() { return .None }
     for w in known.workspaces {
         if w.machine != s.machine { continue }
-        if w.main_chat is .Some(chat) && std.text.lower(chat.text) == s.chat.text { return true }
+        if w.main_chat is .Some(chat) && chat == s.chat { return .Some(w) }
         for tab in w.tabs {
-            if tab.content is .Chat { id, .. } && std.text.lower(id.text) == s.chat.text { return true }
-            if tab.children.any({ child => std.text.lower(child.id.text) == s.chat.text }) { return true }
+            if tab.content is .Chat { id, .. } && id == s.chat { return .Some(w) }
         }
     }
-    for bot in known.sessions {
-        if bot.machine != s.machine { continue }
-        if std.text.lower(bot.id) == s.chat.text { return true }
-        for agent in bot.agents { if std.text.lower(agent.session) == s.chat.text { return true } }
-    }
-    false
+    .None
 }
 
 fn Router.drop(mut r: Router, index: u64, notify: bool) {
     let c = r.channels.remove(index) ?? return
     if notify { r.out.push(Outgoing { link: c.link.clone(), text: c.scope.header("close") }) }
     if c.stage is .Connected(_) {
-        r.commands.retain { command => !(command is .Run(call) && call.scope == c.scope) }
+        r.commands.retain { command =>
+            if command is .Authorize(key) { return key != c.scope }
+            !(command is .Run(call) && call.scope == c.scope)
+        }
         r.commands.push(.Disconnect(c.scope.clone()))
     }
 }
@@ -76,29 +73,31 @@ fn Router.index(r: Router, link: Link, name: str) -> Option<u64> {
 pub fn Router.turn(
     mut r: Router, known: client.workspaces.Snapshot, showing: Option<Showing>, move packets: Vec<Incoming>
     decision: Option<Decision> = .None
-) -> Vec<Outgoing> needs { Pages } {
+) -> Vec<Command> {
     let i = r.channels.len()
     while i > 0 {
         i -= 1
         let c = r.channels[i]
-        if !(c.stage is .Opening) && !c.scope.permitted(known) { r.drop(i, true) }
+        if !(c.stage is .Opening) && c.scope.workspace(known) is .None { r.drop(i, true) }
     }
     for p in move packets { r.hear(move p, known, showing) }
     if decision is .Some(choice) { r.decide(choice) }
-    for command in move std.mem.take(mut r.commands) { Pages.send(move command) }
-    for reply in move Pages.take() { r.reply(move reply) }
-    for command in move std.mem.take(mut r.commands) { Pages.send(move command) }
+    std.mem.take(mut r.commands)
+}
+
+pub fn Router.answers(mut r: Router, move replies: Vec<Reply>) -> Vec<Outgoing> {
+    for reply in move replies { r.reply(move reply) }
     std.mem.take(mut r.out)
 }
 
-pub fn Router.stop(mut r: Router) needs { Pages } {
+pub fn Router.stop(mut r: Router) -> Vec<Command> {
     while !r.channels.is_empty() { r.drop(r.channels.len() - 1, false) }
-    for command in move std.mem.take(mut r.commands) { Pages.send(move command) }
     r.out.clear()
+    std.mem.take(mut r.commands)
 }
 
 fn Scope.presence(s: Scope, known: client.workspaces.Snapshot, showing: Option<Showing>) -> Presence {
-    if !s.permitted(known) { return .Unavailable }
+    if s.workspace(known) is .None { return .Unavailable }
     if showing is .Some(target) && target.machine == s.machine && std.text.lower(target.chat.text) == s.chat.text {
         if target.focused { return .Focused }
         return .Showing

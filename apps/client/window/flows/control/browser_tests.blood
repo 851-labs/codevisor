@@ -1,0 +1,67 @@
+namespace client.window
+
+priv fn browser_key(serial: u64) -> client.browser_control.Scope {
+    client.browser_control.Scope {
+        machine: client.workspaces.MachineId { text: "laptop" }
+        chat: client.workspaces.ChatId { text: "${client.samples.WITH_TABS}-chat" }
+        channel: "tab", serial
+    }
+}
+
+priv fn request_browser(mut d: kit.testing.TestWindow<Page, Msg>, serial: u64) {
+    let _ = d.page.state.browser_prompt(.Some(browser_key(serial)))
+    d.send_msg(.BrowserChanged)
+    rest(mut d)
+}
+
+test "browser permission belongs to the displayed channel and Escape denies access" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    provide { client.samples.Everything } {
+        d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }))
+        request_browser(mut d, 1)
+        assert d.shows("Allow browser access?") && d.shows("Don’t Allow")
+        let hide = client.control.Request {
+            ticket: client.control.Ticket { machine: browser_key(1).machine, connection: 1, id: "request" }
+            command: .Window(.Sidebar(false))
+        }
+        assert (try d.page.state.direct(hide)) is .Err(reason) && reason.message.contains("browser permission")
+        d.send_msg(.BrowserConsent(2, .Close(.Confirm)))
+        assert d.page.state.browser_decision() is .None
+        d.key(.Escape, ui.Mods {})
+        rest(mut d)
+        assert d.page.state.browser_decision() == .Some(.Deny(browser_key(1)))
+        request_browser(mut d, 2)
+        d.click("Allow")
+        rest(mut d)
+        assert d.page.state.browser_decision() == .Some(.Allow(browser_key(2)))
+        assert d.page.state.browser_decision() is .None
+    }
+}
+
+priv fn page_call(mut d: kit.testing.TestWindow<Page, Msg>, serial: u64, method: str, params: str)
+    -> Vec<client.browser_control.Reply> {
+    let call = client.browser_control.Call {
+        scope: browser_key(serial), ticket: 8, method: method.clone(), params: api.Json { text: params.clone() }
+    }
+    d.send_msg(.BrowserCommand(.Run(move call)))
+    d.page.state.take_browser_replies()
+}
+
+test "the page controller receives the authorized scope and loses it on disconnect" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    provide { client.samples.Everything } {
+        d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }))
+        rest(mut d)
+        let create = r#"{"url":"https://example.test/"}"#
+        assert page_call(mut d, 7, "Target.createTarget", create)[0] is .Error(_, _, _)
+        d.send_msg(.BrowserCommand(.Authorize(browser_key(7))))
+        let reply = page_call(mut d, 7, "Target.createTarget", create)
+        assert reply[0] is .Result(key, ticket, value) && key == browser_key(7) && ticket == 8
+            && value.text.contains("targetId")
+        assert page_call(mut d, 8, "Target.getTargets", "{}")[0] is .Error(_, _, _)
+        let list = page_call(mut d, 7, "Target.getTargets", "{}")
+        assert list[0] is .Result(_, _, value) && value.text.contains("target-")
+        d.send_msg(.BrowserCommand(.Disconnect(browser_key(7))))
+        assert page_call(mut d, 7, "Target.getTargets", "{}")[0] is .Error(_, _, _)
+    }
+}

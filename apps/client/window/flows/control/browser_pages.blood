@@ -1,0 +1,41 @@
+namespace client.window
+
+/// Only the router can issue Authorize after the person has allowed the exact incarnation of a channel.
+fn State.browser_command(mut s: State, move command: client.browser_control.Command, mut cmds: ui.Cmds<Msg>) {
+    match move command {
+        .Disconnect(scope) => s.disconnect_browser(scope)
+        .Authorize(scope) => {
+            let w = scope.workspace(s.known) ?? return
+            let id = w.id.clone()
+            let old = s.pages.find_index({ page => page.id() == id })
+            if old is .None { s.pages.push(s.workspace_page(w)) }
+            let i = old ?? (s.pages.len() - 1)
+            if !s.pages[i].authorize_browser(scope.owner()) && old is .None { s.pages.retain { p => p.id() != id } }
+        }
+        .Run(call) => {
+            let answer = s.control_browser(call, mut cmds)
+            s.shell.browser_replies.push(call.response(move answer))
+        }
+    }
+}
+
+priv fn State.control_browser(mut s: State, call: client.browser_control.Call, mut cmds: ui.Cmds<Msg>)
+    -> client.web.Answer {
+    let w = call.scope.workspace(s.known) ?? return .Refused("Chat is unavailable")
+    let id = w.id.clone()
+    let i = s.pages.find_index({ page => page.id() == id }) ?? return .Refused("Browser workspace closed")
+    let action = call.action() ?? return .Refused("This browser command is unavailable or invalid")
+    cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
+        s.pages[i].browser_control(call.scope.owner(), action, mut c)
+    }
+}
+
+pub fn State.disconnect_browser(mut s: State, key: client.browser_control.Scope) {
+    let owner = key.owner()
+    for page in mut s.pages { page.disconnect_browser(owner) }
+    s.bots.docks { w, mut page => page.disconnect_browser(owner) }
+}
+
+pub fn State.take_browser_replies(mut s: State) -> Vec<client.browser_control.Reply> {
+    std.mem.take(mut s.shell.browser_replies)
+}

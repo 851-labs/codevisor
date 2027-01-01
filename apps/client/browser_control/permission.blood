@@ -41,6 +41,7 @@ fn Router.decide(mut r: Router, choice: Decision) {
         for w in waiting { r.channels[i].refuse(mut r.out, w.id, DENIED) }
         return
     }
+    r.commands.push(.Authorize(key.clone()))
     let pending: Vec<Pending> = []
     for w in move waiting {
         pending.push(Pending { ticket: w.call.ticket, id: w.id.clone() })

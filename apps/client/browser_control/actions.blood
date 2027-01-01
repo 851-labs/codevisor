@@ -1,0 +1,65 @@
+namespace client.browser_control
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Target { target_id: str }
+@derive(std.Json) priv struct Url { url: str = "about:blank" }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Metrics {
+    width: u64, height: u64, device_scale_factor: f64, mobile: bool
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Info {
+    target_id: str, @std.Json(rename: "type") kind: str = "page"
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Targets { target_infos: Vec<Info> }
+
+pub fn Scope.owner(s: Scope) -> client.web.Channel {
+    client.web.Channel {
+        machine: s.machine.clone(), chat: s.chat.clone(), connection: s.serial, channel: s.channel.clone()
+    }
+}
+
+/// No protocol parameter can supply the owner. Only operations with a scoped page implementation reach the UI.
+pub fn Call.action(q: Call) -> Option<client.web.Action> {
+    match q.method {
+        "Target.getTargets" | "Target.setDiscoverTargets" => .Some(.List)
+        "Target.createTarget" => {
+            let uri = q.params.read<Url>() ?? return .None
+            .Some(.Open(uri.url.clone()))
+        }
+        "Target.activateTarget" | "Target.closeTarget" | "Target.attachToTarget" => {
+            let target = q.params.read<Target>() ?? return .None
+            if q.method == "Target.activateTarget" { return .Some(.Activate(target.target_id.clone())) }
+            if q.method == "Target.closeTarget" { return .Some(.Close(target.target_id.clone())) }
+            .Some(.Attach(target.target_id.clone()))
+        }
+        "Target.detachFromTarget" => {
+            let attachment = q.params.read<Connect>() ?? return .None
+            .Some(.Detach(attachment.session_id.clone()))
+        }
+        "Page.navigate" => {
+            let uri = q.params.read<Url>() ?? return .None
+            .Some(.Navigate(q.session.clone() ?? return .None, uri.url.clone()))
+        }
+        "Emulation.setDeviceMetricsOverride" => {
+            let size = q.params.read<Metrics>() ?? return .None
+            .Some(.Resize(q.session.clone() ?? return .None, client.web.Size {
+                width: size.width, height: size.height, ratio: size.device_scale_factor
+                mobile: size.mobile, touch: size.mobile
+            }))
+        }
+        "Emulation.clearDeviceMetricsOverride" => .Some(.Reset(q.session.clone() ?? return .None))
+        _ => .None
+    }
+}
+
+pub fn Call.response(q: Call, move answer: client.web.Answer) -> Reply {
+    let empty = api.Json { text: "{}" }
+    let body = match move answer {
+        .Done => if q.method == "Target.closeTarget" { api.Json { text: r#"{"success":true}"# } } else { empty.clone() }
+        .Refused(reason) => return .Error(q.scope.clone(), q.ticket, move reason)
+        .Created(id) => api.Json.of(Target { target_id: move id })
+        .Attached(id) => api.Json.of(Connect { session_id: move id })
+        .Targets(ids) => if q.method == "Target.setDiscoverTargets" { empty.clone() }
+            else { api.Json.of(Targets { target_infos: [Info { target_id: id.clone() } for id in ids] }) }
+        .Downloads(_) => return .Error(q.scope.clone(), q.ticket, "Unexpected browser download response")
+    }
+    .Result(q.scope.clone(), q.ticket, move body)
+}
