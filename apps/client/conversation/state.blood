@@ -46,6 +46,7 @@ enum Ask {
 }
 
 pub enum Msg {
+    ShowTool(str)
     Questions(client.questions.Msg)
     AddToChat
     Locating(core.RequestId), LoadSource, DismissSource, SourceTimeout(u64), ClearOriginal(u64)

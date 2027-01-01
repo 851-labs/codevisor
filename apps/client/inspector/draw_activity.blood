@@ -12,7 +12,12 @@ priv fn Activity.show_tasks(
             let item: client.inspections.Task = .Local(chat.text.clone(), t.id.clone())
             if a.operation.pending(.Stop(item.clone())) { continue }
             let title = "${t.description} · ${t.status}"
-            task_row(mut v, "main-${t.id}", title, item, t.can_stop == .Some(true), enabled, w, p)
+            let output = t.has_output != .Some(false)
+            task_row(mut v, title, item, output, t.can_stop == .Some(true), enabled, w, p)
+            if !output && t.tool_use_id is .Some(tool) && !tool.is_empty() {
+                let go = Intent.Tool(space.machine.clone(), chat.clone(), tool.clone())
+                work_button(mut v, "go-${t.id}", "Show in Chat", true, p, move go)
+            }
         }
     }
     if a.remote.data() is .Some(tasks) {
@@ -20,15 +25,26 @@ priv fn Activity.show_tasks(
             let item: client.inspections.Task = .Remote(space.id.text.clone(), t.task_id.clone())
             if a.operation.pending(.Stop(item.clone())) { continue }
             let title = "${t.description} · ${t.machine.name}"
-            task_row(mut v, "remote-${t.task_id}", title, item, true, enabled, w, p)
+            task_row(mut v, title, item, true, true, enabled, w, p)
         }
     }
     if a.detail is .Output(task, _, data) {
         let status_text = a.task_status(task)
         let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
         v.text_box("task-status", status_text, .Fill, .Hug, ink)
-        if space.main_chat is .Some(chat) {
-            work_button(mut v, "chat", "Show in Chat", true, p, .Visit(space.machine.clone(), chat.clone()))
+        if task is .Local(session, id) && space.main_chat is .Some(chat) && session == chat.text
+            && a.local.data() is .Some(tasks) {
+            for t in tasks.background_tasks {
+                if t.id != id { continue }
+                if t.command is .Some(command) && !command.is_empty() {
+                    v.text_box("command", command, .Fill, .Hug, ink)
+                }
+                if t.tool_use_id is .Some(tool) && !tool.is_empty() {
+                    let go = Intent.Tool(space.machine.clone(), chat.clone(), tool.clone())
+                    work_button(mut v, "chat", "Show in Chat", true, p, move go)
+                    break
+                }
+            }
         }
         work_button(mut v, "close-output", "Close Output", true, p, .Close)
         let text = v.style(ui.Style { font: p.font(.Mono), color: .Some(p.label) })
@@ -49,15 +65,19 @@ priv fn Activity.show_tasks(
     }
 }
 priv fn task_row(
-    mut v: ui.View<Msg>, key: str, title: str, item: client.inspections.Task, can_stop: bool,
+    mut v: ui.View<Msg>, title: str, item: client.inspections.Task,
+    has_output: bool, can_stop: bool,
     enabled: bool, w: f32, p: kit.Palette
 ) {
+    let key = match item { .Local(_, id) => "main-$id", .Remote(_, id) => "remote-$id" }
     let output = v.scope_id().child("output")
     v.col(key, ui.Box { w: .Fixed(w), gap: kit.SPACE_XS }) { mut v =>
         let text = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
         v.text_box("title", title, .Fill, .Hug, text)
         v.row("buttons", ui.Box { gap: kit.SPACE_S }) { mut v =>
-            work_button(mut v, "show", "Show Output", enabled, p, .Inspect(item.clone(), output))
+            if has_output {
+                work_button(mut v, "show", "Show Output", enabled, p, .Inspect(item.clone(), output))
+            }
             if can_stop { work_button(mut v, "stop", "Stop Task", enabled, p, .Propose(.Stop(item.clone()))) }
         }
     }
@@ -175,8 +195,9 @@ fn State.draw_activity(
             }
         }
     }
-    let local = space.main_chat.is_some() && !(a.local is .Ready(_, x) && x.background_tasks.is_empty())
-    let remote = !(a.remote is .Ready(_, x) && x.items.is_empty())
+    let local = space.main_chat.is_some() && (!a.local.status(online).is_empty()
+        || a.local.data() is .Some(x) && !x.background_tasks.is_empty())
+    let remote = !a.remote.status(online).is_empty() || a.remote.data() is .Some(x) && !x.items.is_empty()
     if (local || remote || a.detail is .Output(_, _, _)) && s.heading(.Tasks, w, p, mut v) {
         let status = if local && !a.local.status(online).is_empty() { a.local.status(online) }
             else { a.remote.status(online) }

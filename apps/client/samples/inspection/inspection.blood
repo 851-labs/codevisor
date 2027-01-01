@@ -44,7 +44,7 @@ pub layer Inspections: client.inspections.Inspections {
                     background_tasks: if d.job is .Running && chat == "cache-prompt-prefixes-between-runs-chat" {
                         [api.BackgroundTask {
                             id: "index", description: "Rebuild index", task_type: "shell"
-                            status: "running", can_stop: .Some(true)
+                            status: "running", can_stop: .Some(true), tool_use_id: .Some("retry")
                         }]
                     } else { [] }
                 }))
