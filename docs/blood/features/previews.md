@@ -2,10 +2,9 @@
 
 ## Left
 
-- [ ] (L) Open a picture or recording from a remote checkout and seek without first fetching the whole file. Retry when the machine returns. waits for client-feed
-- [ ] (M) Open pending and sent attachments, generated files, inspector media and feed posts in the viewer over the window I clicked. Keep the right item, zoom and pan, move through mixed sets and return focus with Escape or ⌘W.
-- [ ] (M) See which copies are still on another machine and have them appear when ready. waits for client-feed
-- [ ] (S) Wait for image dimensions without a blank page. Open extensionless files by their declared type and offer a download for unsupported or oversized items, with a clear reason if missing or offline.
+- [ ] (L) Seek in a recording on another machine without first fetching the entire recording.
+- [ ] (S) Check a pending attachment, a generated result and a feed post in the live viewer, including a copy arriving from another machine.
+- [ ] (S) Download an unsupported or oversized picture even when the viewer cannot read its dimensions.
 - [ ] (M) Download or Save As for more than pictures. Show progress, the completed location, Show in Finder, copy, retry and useful errors.
 - [ ] (M) Share a local copy of a remote item through the system share menu and see when sharing fails.
 - [ ] (L) Switch between Markdown or HTML source and the rendered page, including linked images and other files relative to the original.
@@ -21,6 +20,8 @@
 - Switch source and rendered Markdown or HTML. Resolve relative resources and byte ranges against the source location. Support native documents, PDF page selection, images, video loading/playback/scrubbing and frame stepping, interactive 3D model loading and motion. Offer download when no preview exists, too large, missing, offline or unsupported. Report unavailable PDF, video, frame, model and retryable capture errors.
 - Mark Up an image, selected PDF page, video frame or model view. Wait for a rendered source. Draw freehand, arrow, rectangle or oval, choose color, move model, undo ⌘Z, redo ⌘⇧Z, cancel or Add to Chat. Attach a rendered copy and leave the original unchanged. Preserve pending/failed capture feedback.
 - More actions include Share, Download, Save As, Show in Finder, Add to Chat and copy where available. Show progress, completed Downloads location, and unable-to-save/share errors. Remote files require materialization before native share.
+
+The window opens the selected item in a mixed set. Pending files use local paths until upload finishes. Sent files use attachment IDs, and workspace files take a fresh snapshot because their paths can be reused. A feed post tries the original machine and other holders. While waiting it checks again, and paging away invalidates that check. Horizontal swipes pan a magnified picture before paging the gallery.
 
 ## Storage and wire
 
