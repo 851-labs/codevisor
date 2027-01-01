@@ -30,7 +30,7 @@ Related Swift tests include [ClientControl](../../../packages/swift/CodevisorCor
 
 ## Blood client
 
-The socket worker handles one request at a time. It discards expired work and keeps each answer with its connection and request ID. The window applies pending navigation updates before reading commands, rejects changes under a sheet and reads the page again after the action.
+The window registers the same client ID and local host with each configured server. Each socket reconnects independently. Reads wait briefly for the current native query to finish. A competing edit gets a refusal so it cannot run against a later layout. The worker matches each reply by machine, connection and request ID. It discards expired work. The window applies pending navigation updates before reading commands, rejects changes under a sheet and reads the page again after the action.
 
 The server requires GUIDs for navigation. Shared GUIDs pass through. Local tab, pane and leaf keys get workspace-scoped GUIDs and resolve against the current page snapshot. A resize must still match the path and every ordered group of leaves when the page applies it. The wire format carries no orientation or revision, so a change of orientation alone with identical ordered children is indistinguishable from the original branch.
 
@@ -40,14 +40,16 @@ The window thread issues each native action once. It keeps servicing ordinary in
 
 On X11 the requested frame must fit the current display’s work area. Headless and Wayland windows only advertise sidebar visibility because they cannot supply the global frame this protocol requires.
 
+### Two-machine check
+
+Use two isolated servers and pass the second data folder to `--also-server`. Each server should list one window with the same client and host IDs. Select a workspace through each server in turn. Only its server should see the active workspace. Check the selected chat, tab and split against the window. Read both contexts at once, toggle the shared sidebar from either machine, then restart with the same client profile. The last visibility choice should survive.
+
 ## Left
 
-- [ ] (M) Ask what I am looking at on each connected machine. Check the active chat, tab, splits, sidebar and window against what I see, including a second machine with a different selection.
-- [ ] (M) Open a workspace, tab or pane and return to the selected chat, or to the main chat if it disappeared. Check the result after reopening the app.
+- [ ] (M) Open a workspace, tab or pane and return to the selected chat, or to the main chat if it disappeared. Restoring the selected pane waits for client-layout and client-settings.
 - [ ] (M) Open New Chat in a project, go home, open a Settings section and dismiss it. Check that unavailable projects, sandbox machines and closed destinations leave my selection alone.
-- [ ] (M) Split, resize, move and detach panes and reorder tabs while I also close or move a tab. Check focus, sizes and saved layout after reopening.
+- [ ] (M) Split, resize, move and detach panes and reorder tabs while I also close or move a tab. The scratch window kept focus and size until restart, then lost the split. Restoring it waits for client-layout and client-settings.
 - [ ] (M) Focus, minimize, restore, move, resize and enter or leave full screen on Mac and Windows. Check the returned frame on a second display and after a refused or slow transition.
-- [ ] (S) Hide and show the sidebar from an agent and check the reported state against the window after relaunch.
 - [ ] (M) Keep my window unchanged during startup, setup, an open sheet or a lost connection. Check that reconnecting never repeats a command.
 - [ ] (M) Recognize Feed as the page I am looking at instead of reporting the last workspace. This waits for client-feed.
 - [ ] (M) Report my archived workspace and selected chat while keeping its layout read-only.

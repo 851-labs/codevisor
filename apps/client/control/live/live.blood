@@ -12,55 +12,120 @@ pub layer Live(line: view worker.ClientEnd<Answer, Pending>): client.control.Con
         out
     }
     fn answer(ticket: client.control.Ticket, result: Result<api.ClientContext, client.control.Refusal>) {
-        // The socket allows only one outstanding request. Older connections never need their answer again.
-        line.send_latest(Answer { ticket: ticket.clone(), result: result.clone() }, { _ => true })
+        let answer = Answer { ticket: ticket.clone(), result: result.clone() }
+        line.send_latest(move answer, { old => old.ticket.machine == ticket.machine })
     }
 }
 
-pub fn run(end: std.sync.Channel<worker.WorkerEnd<Answer, Pending>>, machine: client.workspaces.MachineId) needs {
+/// Each socket has one outstanding request. Keep its replies separate even when two servers reuse a request ID.
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Answer, Pending>>, machines: Vec<client.workspaces.MachineId>) needs {
     api.Transport, client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
+    std.tasks.Tasks
 } {
-    let line = end.recv() ?? return
-    defer worker.WorkerEnd.release(move line)
-    // Without a unique client id this window cannot register safely. Keep the rest of the app available.
+    // Without a unique client ID this window cannot register safely. Keep the rest of the app available.
     let id = std.enc.hex_str(std.sys.Random.bytes(16) ?? return)
+    let (jobs, state) = worker.WorkerEnd.split(end.recv() ?? return, ())
+    let turn = std.sync.Channel.new<()>(1)
+    let _ = turn.try_send(())
+    let replies = std.sync.Channel.new<Answer>(2)
+    scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        for i in 0..machines.len() {
+            tasks.push(fork { follow(machines[i], machines[0], id, state, turn, replies) })
+        }
+        while move jobs.next() is .Some(answer) {
+            let _ = replies.try_send(move answer)
+        }
+        for task in move tasks { std.tasks.Task.cancel(move task) }
+    }
+    std.sync.Channel.release(move replies)
+    std.sync.Channel.release(move turn)
+    worker.release_state(move state)
+    worker.JobReceiver.release(move jobs)
+}
+
+priv struct Route { machine: client.workspaces.MachineId, local: client.workspaces.MachineId, id: str }
+
+priv fn follow(
+    machine: client.workspaces.MachineId, local: client.workspaces.MachineId, id: str
+    state: std.sync.Mutex<worker.SharedState<(), Pending>>
+    turn: std.sync.Channel<()>, replies: std.sync.Channel<Answer>
+) needs {
+    api.Transport, client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
+    std.tasks.Tasks
+} {
+    let route = Route { machine: machine.clone(), local: local.clone(), id: id.clone() }
     let generation: u64 = 0
-    let delay: u64 = 250
+    let delay: i64 = 250
     loop {
         generation += 1
-        // The machine worker reports disconnection. Wait here until it supplies the new address.
         if client.calls.Addresses.address(machine) is .Ok(to) {
-            if connect(line, machine, to, id, generation) { delay = 250 }
+            if connect(state, turn, replies, route, to, generation) { delay = 250 }
         }
-        if line.next_within(delay) is .Closed { return }
+        std.tasks.sleep(std.time.millis(delay)) ?? return
         delay = std.num.min(delay * 2, 5000)
     }
 }
 
 priv fn connect(
-    line: worker.WorkerEnd<Answer, Pending>, machine: client.workspaces.MachineId,
-    to: api.Address, id: str, generation: u64
-) -> bool needs { api.Transport, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
-    let .Ok(info) = move api.Transport.send(to, api.get_info()).read<api.ServerInfo>() else { return false }
+    state: std.sync.Mutex<worker.SharedState<(), Pending>>
+    turn: std.sync.Channel<()>, replies: std.sync.Channel<Answer>
+    route: Route, to: api.Address, generation: u64
+) -> bool needs {
+    api.Transport, client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
+} {
+    let .Ok(home) = client.calls.Addresses.address(route.local) else { return false }
+    let .Ok(info) = move api.Transport.send(home, api.get_info()).read<api.ServerInfo>() else { return false }
     let host = api.ClientHostMachine { machine_id: info.machine_id.clone() ?? info.id.clone(), name: info.name.clone() }
     // The existing protocol calls its desktop client macos and its mobile client ios.
     let hello = api.ClientControlFrameHello { name: info.name.clone(), platform: .Macos, runs_on: .Some(host) }
-    let path = "/v1/clients/$id/socket"
+    let path = "/v1/clients/${route.id}/socket"
     let socket = http_client.WebSocket.open(to.url, path, api.live.headers(to), 5000) ?? return false
     defer socket.close()
     if (try socket.send_text(std.json.encode(hello))) is .Err(_) { return false }
     loop {
         let .Ok(.Text(text)) = move (try socket.next(90000)) else { return true }
-        let request = client.control.read(machine, generation, text) ?? return true
-        let key = request.ticket.id.clone()
-        let until = worker.now_ms() + 4000
-        line.post(Pending { request: move request, until })
-        loop {
-            let .Job(answer) = move line.next_within(until.saturating_sub(worker.now_ms())) else { return true }
-            if answer.ticket.connection != generation || answer.ticket.id != key { continue }
-            let reply = client.control.response(key, answer.result)
-            if (try socket.send_text(reply)) is .Err(_) { return true }
-            break
-        }
+        let request = client.control.read(route.machine, generation, text) ?? return true
+        let reply = perform(state, turn, replies, move request) ?? return true
+        if (try socket.send_text(reply)) is .Err(_) { return true }
     }
+}
+
+/// Reads may share a window but the native query has one owner. Never queue a change behind a different layout.
+priv fn perform(
+    state: std.sync.Mutex<worker.SharedState<(), Pending>>
+    turn: std.sync.Channel<()>, replies: std.sync.Channel<Answer>, move request: client.control.Request
+) -> Option<str> needs { worker.Wake, std.sys.Clock } {
+    let ticket = request.ticket.clone()
+    let until = worker.now_ms() + 4000
+    if request.command is .Context {
+        if turn.recv_timeout(3_000_000_000) is .Err(_) { return .None }
+    } else if turn.try_recv() is .Err(_) {
+        let why = client.control.Refusal { message: "Window is changing" }
+        return .Some(client.control.response(ticket.id, .Err(why)))
+    }
+    defer { let _ = turn.try_send(()) }
+    worker.shared_lock(state).with { mut line => line.post(Pending { request: move request, until }) }
+    loop {
+        let remaining = until.saturating_sub(worker.now_ms())
+        let .Ok(answer) = move replies.recv_timeout(remaining * 1_000_000) else { return .None }
+        if !matches(answer.ticket, ticket.machine, ticket.connection, ticket.id) { continue }
+        return .Some(client.control.response(ticket.id, answer.result))
+    }
+}
+
+priv fn matches(
+    ticket: client.control.Ticket, machine: client.workspaces.MachineId, generation: u64, key: str
+) -> bool {
+    ticket.machine == machine && ticket.connection == generation && ticket.id == key
+}
+
+test "a repeated request ID belongs to one machine and one connection" {
+    let here = client.workspaces.MachineId { text: "local" }
+    let other = client.workspaces.MachineId { text: "second" }
+    let ticket = client.control.Ticket { machine: here.clone(), connection: 3, id: "read" }
+    assert matches(ticket, here, 3, "read")
+    assert !matches(ticket, other, 3, "read")
+    assert !matches(ticket, here, 4, "read")
+    assert !matches(ticket, here, 3, "edit")
 }
