@@ -95,6 +95,8 @@ After a failed checkout the client waits for a decision, even after restart. Unl
 
 With two local servers and a test agent, sending to a missing checkout kept the first message in the transcript throughout setup and opened one chat on the destination. On Linux, correcting an invalid link and retrying after Git access was restored both worked. Closing an interrupted clone keeps the job in the background. Dropping the connection during a real Git transfer and restoring it produced one clone request, nine status checks and one checkout.
 
+On Linux, two disposable servers showed both machine names and the source sign-in instructions for an unsupported Git host in light and dark. For a project with no remote, paste the empty repository link and confirm publication. Git sign-in and device-code polling belong to the source during publication and to the destination during cloning. A trial with two scratch servers created the first commit and checked out the same commit and files on the destination. When a bare remote pointed its default branch at a different branch from the one published, Git downloaded the commit but left the working directory empty.
+
 ## Left
 
 - [ ] (S) Match the folder and branch icons in the three menus to Swift. waits for client-look
@@ -102,10 +104,11 @@ With two local servers and a test agent, sending to a missing checkout kept the 
 - [ ] (S) Open Manage Machines from the machine picker. waits for client-settings
 - [ ] (L) Start a side chat in the selected pane and keep the draft there if sending fails. waits for client-layout
 - [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
-- [ ] (M) Check a private clone through Git sign-in, copying the code, waiting, expiry and retry on the chosen machine.
+- [ ] (M) Check a private clone through Git sign-in, copying the code, waiting, expiry and retry on the chosen machine. waits for a Git test account
 - [ ] (S) Check that I can retry a clone after freeing disk space.
-- [ ] (M) Check setup from another machine with Git already signed in, with a sign-in retry and with an unsupported host.
-- [ ] (L) Check publishing a local project to an empty repository before cloning it, including a first commit, pasted link and separate sign-in on each machine.
+- [ ] (M) Set up from another machine with Git already signed in and after a sign-in retry. waits for a Git test account
+- [ ] (L) Publish and clone with separate Git sign-ins on the two machines. waits for a Git test account
+- [ ] (M) Open the files I published when the empty remote expected a different default branch. waits for server checkout support
 - [ ] (S) Compare the linked folder list and both deletion choices in light and dark. waits for Pictures of the Swift app to compare with
 - [ ] (M) Check moving storage between disks, cancelling during copy, disconnecting a disk and retrying a failed move. waits for a second scratch disk
 - [ ] (S) Match the remaining Projects sidebar, toolbar, symbols and disk labels to the Swift pictures. waits for client-settings

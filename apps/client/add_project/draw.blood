@@ -85,7 +85,11 @@ priv fn State.contents(s: State, known: client.workspaces.Snapshot, title: str, 
             }
             .Open(id, page) => {
                 if !s.cloning() && known.machine(id) is .Some(m) {
-                    kit.button(mut v, "change", m.name, kit.Button { role: .Ghost }, p, .Open)
+                    let name = if page is .Git(.Editing(r) | .SignIn(r, _) | .Failed(r, _) | .Authorizing(r, _))
+                        && r.source is .Copy(from, _, _, _) && known.machine(from) is .Some(source) {
+                        "From ${source.name} to ${m.name}"
+                    } else { m.name.clone() }
+                    kit.button(mut v, "change", name, kit.Button { role: .Ghost }, p, .Open)
                 }
                 page.draw(width, p, mut v)
             }
