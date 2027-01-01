@@ -13,7 +13,7 @@ Owned by client-errors. The switch is **Settings → General → Send crash and 
 - [ ] (M) Tell support whether my saved data was damaged, its folder was unavailable or a change could not be saved.
 - [ ] (S) Report when a terminal cannot open. (waits for client-files)
 - [ ] (L) If the app crashes on my Mac, send a readable trace the next time I start it, including crashes in native code.
-- [ ] (M) On Linux, show where the released app crashed, including on machines without optional debugging libraries.
+- [ ] (M) On Linux ARM64, show where the installed app crashed. (waits for Linux ARM64 testing)
 - [ ] (L) On Windows, show where the app crashed without needing a copy of my computer’s memory.
 - [ ] (M) On Mac and Windows, show support where a window stopped responding for five seconds. Leave an idle window alone. (waits for client-mac and Windows testing)
 - [ ] (M) Keep the trace readable if I install an update before reopening the app.
@@ -62,7 +62,7 @@ Keep the line local. Omit identifiers, wall time, paths, arguments, free text an
 
 The live adapter provides `client.errors.Reports`. Use `note` for named actions and `report` for an unexpected handled failure. Samples provide a silent layer. Native handlers reserve a single private pending file. The first fault wins until the next start. Use `disable` to disarm and remove even a completed record. Normal shutdown discards an empty reservation and leaves a completed report for the next launch.
 
-Linux packages keep symbols by default. For a development executable, use `BLOOD_FLAGS=--symbols ./b client`. Replay reads function names from the running executable for the build that crashed. It filters out its own frames and strips compiler suffixes. The Linux trap observer watches the runtime's diagnostic stream in memory because a Blood trap exits directly with status 101. Only offsets within the executable enter the record. A five-second one-shot timer samples the window thread while it is marked busy. Leave it disarmed during waits for input.
+Linux packages keep the ELF function table by default. The packager strips DWARF debug information. A Linux x86-64 trial using the extracted Debian executable verified native crash and hang replay without a debugger. Linux ARM64 still needs a runtime check. For a development executable, use `BLOOD_FLAGS=--symbols ./b client`. Replay reads function names from the running executable for the build that crashed. It filters out its own frames and strips compiler suffixes. The Linux trap observer watches the runtime's diagnostic stream in memory because a Blood trap exits directly with status 101. Only offsets within the executable enter the record. A five-second one-shot timer samples the window thread while it is marked busy. Leave it disarmed during waits for input.
 
 The adapter is not yet enabled in distributed builds. The first Linux trials used temporary startup hooks for a handled failure, a Blood assertion, a native abort and a deliberate stall. A later test of the extracted Debian package caught a native abort, resolved its frames on restart and removed a pending record on opt-out. It used a scratch profile, synthetic metadata and a loopback listener. A release must supply verified consent, the actual release metadata, symbols that survive an upgrade and a transport outside the window thread. The trial receiver does not establish that a real Sentry project accepts the event.
 
