@@ -114,7 +114,7 @@ priv fn caller_in(app: server.app.App, request: server.values.Value, verified: O
     }
     let .Some(chat) = server.sessions.session_of(app, id)? else { fail server.http.refused(422, "Unknown caller: $id") }
     let runtime = app.with_store({ mut store => server.workspaces.runtime_state(mut store.db, chat.said("id"))? })?
-    let picks = server.sessions.with_running_thought_level(chat.record("configSelections"), runtime)
+    let picks = server.sessions.with_running_thought_level(server.harness.without_mode_choices(chat.record("configSelections")), runtime)
     Caller {
         chat: .Some(chat.clone()),
         creator: .Some(server.chats.AgentRef { agent: chat.said("id"), machine: app.settings.id.clone() }),
@@ -126,9 +126,14 @@ priv fn caller_in(app: server.app.App, request: server.values.Value, verified: O
 priv fn Caller.project(caller: Caller) -> Option<str> { if caller.chat is .Some(chat) { chat.owned("projectId") } else { .None } }
 
 priv fn picks_for(request: server.values.Value, harness: str, caller: Caller) -> Option<server.values.Value> {
-    let inherited: Option<server.values.Value> = if caller.harness == .Some(harness.clone()) { caller.picks.clone() } else { .None }
+    let inherited: Option<server.values.Value> = if caller.harness == .Some(harness.clone()) { caller.picks.clone() } else { caller.mode_only() }
     if request.owned("model") is .Some(model) { return .Some((inherited ?? server.values.object()).with_text("model", model)) }
     if caller.chat is .None { inherited } else { .None }
+}
+
+priv fn Caller.mode_only(caller: Caller) -> Option<server.values.Value> {
+    let mode = server.harness.mode_choices(caller.picks ?? server.values.object())
+    if mode.names().len > 0 { .Some(mode) } else { .None }
 }
 
 priv fn placed(app: server.app.App, request: server.values.Value, project: str, caller: Caller, mut undos: Vec<Undo>) -> Placement needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {

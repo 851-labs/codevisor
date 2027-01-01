@@ -2,7 +2,8 @@ namespace server.agents
 
 pub fn Agents.create(agents: Agents, params: server.values.Value, is_cancelled: () -> bool) -> str needs { server.harness.HarnessHost } fails { server.harness.Failure } {
     let opening = agents.opening_in(params)?
-    let metadata = server.harness.passed_step(try agents.open(opening, params, is_cancelled), "createSession")?
+    let chosen = opening.options.chosen_mode()
+    let metadata = server.harness.passed_step(try agents.open(opening, params, chosen, is_cancelled), "createSession")?
     (metadata.text_of("sessionId") ?? "").to_owned()
 }
 
@@ -14,8 +15,13 @@ pub fn Agents.load(agents: Agents, params: server.values.Value, is_cancelled: ()
     defer server.harness.Place.leave(move place)
     place.wait()
     if agents.reuse(id, opening, params) is .Some(metadata) { return metadata }
-    if agents.sessions.take(id) is .Some(earlier) { Entry.close(move earlier) }
-    agents.open(opening, params, is_cancelled)?
+    let chosen = opening.options.chosen_mode()
+    if agents.sessions.take(id) is .Some(earlier) {
+        if chosen is .None && earlier.harness == opening.definition.id { chosen = earlier.emitter.metadata().record("modes").owned("currentModeId") }
+        Entry.close(move earlier)
+    }
+    opening.options = opening.options.with_turn_in_mode()?
+    agents.open(opening, params, chosen, is_cancelled)?
 }
 
 priv fn Agents.reuse(agents: Agents, id: str, opening: server.harness.Opening, params: server.values.Value) -> Option<server.values.Value> needs { server.harness.Leaving } {
@@ -28,7 +34,7 @@ priv fn Agents.reuse(agents: Agents, id: str, opening: server.harness.Opening, p
     .Some(entry.emitter.metadata())
 }
 
-priv fn Agents.open(agents: Agents, opening: server.harness.Opening, params: server.values.Value, is_cancelled: () -> bool) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+priv fn Agents.open(agents: Agents, opening: server.harness.Opening, params: server.values.Value, chosen: Option<str>, is_cancelled: () -> bool) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
     let emitter = server.harness.Emitter.new(agents.host.journal)
     defer server.harness.Emitter.release(move emitter)
     errdefer emitter.abandon()
@@ -48,11 +54,17 @@ priv fn Agents.open(agents: Agents, opening: server.harness.Opening, params: ser
         close_later(agents.host, move entry)
         fail server.harness.failed("The request was cancelled")
     }
-    agents.adopt(move entry, opening.options.is_bot, (params.text_of("events") ?? "").to_owned())
+    match try entry.started_in(chosen) {
+        .Ok(metadata) => agents.adopt(move entry, metadata, opening.options.is_bot, (params.text_of("events") ?? "").to_owned()),
+        .Err(failure) => {
+            Entry.close(move entry)
+            fail failure
+        },
+    }
 }
 
-priv fn Agents.adopt(agents: Agents, move entry: Entry, is_bot: bool, route: str) -> server.values.Value needs { server.harness.HarnessHost } {
-    let metadata = described(entry.handle)
+priv fn Agents.adopt(agents: Agents, move entry: Entry, started: server.values.Value, is_bot: bool, route: str) -> server.values.Value needs { server.harness.HarnessHost } {
+    let metadata = started.clone()
     let adoption = server.harness.Adoption.of(route, entry.id, entry.account)
     if is_bot {
         let guard = server.harness.BotGuard.of(metadata)

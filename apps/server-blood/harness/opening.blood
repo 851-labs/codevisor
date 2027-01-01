@@ -37,6 +37,17 @@ pub fn options_from(value: Option<server.values.Value>) -> OpeningOptions {
     }
 }
 
+pub fn OpeningOptions.chosen_mode(options: OpeningOptions) -> Option<str> { chosen_mode(options.selections ?? server.values.object()) }
+
+pub fn OpeningOptions.with_turn_in_mode(options: OpeningOptions) -> OpeningOptions fails { Failure } {
+    let changed = options.clone()
+    let .Some(chosen) = options.chosen_mode() else { return changed }
+    let .Some(turn) = options.interrupted else { return changed }
+    if !is_named_mode(chosen) { fail mode_refused(server.values.object(), chosen, .None) }
+    changed.interrupted = .Some(InterruptedTurn { mode: chosen, notice: turn.notice.clone(), stopped_tasks: turn.stopped_tasks.clone() })
+    changed
+}
+
 pub fn Opening.launch_env(opening: Opening, move env: server.environment.Environment) -> server.environment.Environment {
     if opening.account is .Some(account) {
         for name in account.unset_env { env.remove(name) }

@@ -65,8 +65,8 @@ pub fn replacement_of(binding: server.values.Value) -> server.values.Value { bin
 
 priv fn connected_agent(app: server.app.App, chat: str, binding: server.values.Value, resumes: bool) -> str needs { server.app.AppHost } fails { Trouble } {
     let account = account_when_ready(app, chat, binding, resumes)?
-    let options = server.values.object().with_copy("configSelections", binding)
-    if resumes { options.put("resumeInterruptedTurn", interrupted_turn(binding)) }
+    let options = server.values.object().with_some("configSelections", start_choices(binding))
+    if resumes { options.put("resumeInterruptedTurn", interrupted_turn()) }
     let params = server.values.object().with_copy("harnessId", binding).with_copy("cwd", binding).with_text("events", chat).with("toolGateway", tool_gateway(app, chat))
     if options.names().len > 0 { params.put("sessionOptions", options) }
     let .Some(agent) = binding.filled("agentSessionId") else {
@@ -76,12 +76,14 @@ priv fn connected_agent(app: server.app.App, chat: str, binding: server.values.V
     metadata.filled("sessionId") ?? agent
 }
 
-priv fn interrupted_turn(binding: server.values.Value) -> server.values.Value {
-    server.values.object().with("stoppedTasks", server.values.list([])).with_text("notice", "").with_some_text("modeId", binding.filled("modeId"))
+pub fn start_choices(binding: server.values.Value) -> Option<server.values.Value> {
+    let .Some(mode) = binding.filled("modeId") else { return binding.part("configSelections") }
+    .Some(binding.record("configSelections").with_text(server.harness.CHOSEN_MODE, mode))
 }
 
+priv fn interrupted_turn() -> server.values.Value { server.values.object().with("stoppedTasks", server.values.list([])).with_text("notice", "") }
+
 pub fn restore_settings(app: server.app.App, binding: server.values.Value, agent: str, clears_goal: bool) needs { server.app.AppHost } fails { Trouble } {
-    if binding.filled("modeId") is .Some(mode) { let _ = ask_agent(app, "setMode", agent, server.values.object().with_text("modeId", mode))? }
     let goal = binding.record("goal")
     if clears_goal || goal.filled("status") is .None || goal.is_text("status", "complete") { return }
     if binding.is_text("harnessId", CLAUDE) { return restore_claude_goal(app, agent, goal)? }

@@ -1,17 +1,19 @@
 namespace server.sessions
 
-pub enum Start { Normal, Fork { from_agent: str }, Interrupted { turn: server.values.Value } }
+pub enum Start { Normal, InMode { mode: str }, Fork { from_agent: str }, Interrupted { turn: server.values.Value } }
 
 priv fn Start.fork_source(start: Start) -> Option<str> {
     match start {
-        .Normal | .Interrupted { .. } => .None,
+        .Normal | .InMode { .. } | .Interrupted { .. } => .None,
         .Fork { from_agent } => .Some(from_agent.clone()),
     }
 }
 
+fn Start.wanted_mode(start: Start) -> Option<str> { if start is .InMode { mode } { .Some(mode.clone()) } else { .None } }
+
 priv fn Start.resume_options(start: Start, options: server.values.Value) -> server.values.Value {
     match start {
-        .Normal | .Fork { .. } => options.clone(),
+        .Normal | .InMode { .. } | .Fork { .. } => options.clone(),
         .Interrupted { turn } => options.clone().with("resumeInterruptedTurn", turn.clone()),
     }
 }
@@ -40,7 +42,13 @@ pub fn new_agent(app: server.app.App, request: server.values.Value, project: ser
         options: start_options(app, project, request.part("configSelections")),
         start: .Normal,
     }
-    create_agent(app, boot, boot.options)?
+    match try create_agent(app, boot, boot.options) {
+        .Ok(agent) => agent.clone(),
+        .Err(failure) => {
+            if failure.refused_mode is .Some(_) { fail server.http.refused(409, failure.message) }
+            fail failure
+        },
+    }
 }
 
 pub fn load_agent(app: server.app.App, chat: str, start: Start) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
@@ -53,7 +61,7 @@ pub fn load_agent(app: server.app.App, chat: str, start: Start) -> server.values
         harness: session.said("harnessId"),
         folder: session_folder(app, project, session.owned("worktreeName"))?,
         account: loaded_chat_account(app, session)?,
-        options: start_options(app, project, .Some(session.record("configSelections"))),
+        options: start_options(app, project, .Some(session.record("configSelections").with_some_text(server.harness.CHOSEN_MODE, start.wanted_mode()))),
         start: start.clone(),
     }
     let started = if has_nothing_to_resume(app, session)? { fresh_agent(app, boot)? } else { resumed_agent(app, boot, session)? }
@@ -61,6 +69,7 @@ pub fn load_agent(app: server.app.App, chat: str, start: Start) -> server.values
         server.archives.close_agent(app, started.agent)?
         fail server.http.refused(409, "Workspace was archived while starting its agent")
     }
+    settle_inherited_mode(app, chat, session.record("configSelections"), started.metadata.record("modes"))?
     publish_skills(app, chat, started.metadata)?
     restored_selections(app, chat, started.metadata)?
 }
@@ -76,8 +85,9 @@ pub fn ask_agent(app: server.app.App, method: str, agent: str, details: server.v
 }
 
 priv fn start_options(app: server.app.App, project: server.values.Value, selections: Option<server.values.Value>) -> server.values.Value {
-    let options = server.values.object().with_some("configSelections", selections.clone())
-    if server.projects.is_of_bot(app, project) { options.with_flag("bot", true) } else { options }
+    if !server.projects.is_of_bot(app, project) { return server.values.object().with_some("configSelections", selections.clone()) }
+    let usable: Option<server.values.Value> = if selections is .Some(known) { .Some(server.harness.without_plan_choice(known)) } else { .None }
+    server.values.object().with_some("configSelections", usable).with_flag("bot", true)
 }
 
 priv fn Boot.params(boot: Boot, options: server.values.Value) -> server.values.Value {
@@ -108,14 +118,24 @@ priv fn load_from(app: server.app.App, boot: Boot, agent: str) -> server.values.
 
 priv fn fresh_agent(app: server.app.App, boot: Boot) -> Started needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     let fork = boot.start.fork_source()
-    let agent = create_agent(app, boot, boot.options.clone().with_some_text("forkFrom", fork))?
+    let agent = in_mode(app, boot, try create_agent(app, boot, boot.options.clone().with_some_text("forkFrom", fork)))?
     let updated = app.with_store({ mut store =>
         let session = server.workspaces.update_session(mut store.db, boot.chat, server.values.object().with_text("agentSessionId", agent))?
         if fork is .None { server.chats.mark_agent_fresh(mut store.db, boot.chat, agent)? }
         session
     })?
     let _ = app.say("session.updated", updated.said("id"), updated)?
-    Started { agent, metadata: load_from(app, boot, agent)? }
+    Started { agent, metadata: in_mode(app, boot, try load_from(app, boot, agent))? }
+}
+
+priv fn in_mode<T>(app: server.app.App, boot: Boot, move outcome: Result<T, server.link.Failure>) -> T needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(failure) => {
+            if failure.refused_mode is .Some(refused) { fail mode_refusal(app, boot.chat, boot.harness, boot.start, refused.offered)? }
+            fail failure
+        },
+    }
 }
 
 priv fn resumed_agent(app: server.app.App, boot: Boot, session: server.values.Value) -> Started needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
@@ -123,6 +143,7 @@ priv fn resumed_agent(app: server.app.App, boot: Boot, session: server.values.Va
     match try load_from(app, boot, agent) {
         .Ok(metadata) => return Started { agent, metadata },
         .Err(failure) => {
+            if failure.refused_mode is .Some(refused) { fail mode_refusal(app, boot.chat, boot.harness, boot.start, refused.offered)? }
             if failure.conversation_missing || session.record("labels").is_text(RESTORED_AGENT, agent) {
                 remember_recap(app, boot.chat)?
                 return fresh_agent(app, boot)?

@@ -90,7 +90,12 @@ priv fn keep_pick(app: server.app.App, chat: str, written: server.values.Value, 
             selections.remove(name)
             unavailable.remove(name)
         }
-        server.workspaces.set_config_selections(mut store.db, chat, selections.with_all(written), .Some(unavailable))?
+        let picked = selections.with_all(written)
+        if written.owned(server.harness.CHOSEN_MODE) is .Some(mode) {
+            let earlier = picked.with_all(server.harness.mode_choices(session.record("configSelections")))
+            picked = server.harness.with_chosen_mode(earlier, server.values.object(), mode)
+        }
+        server.workspaces.set_config_selections(mut store.db, chat, picked, .Some(unavailable))?
     })?
     publish_session(app, chat)?
 }

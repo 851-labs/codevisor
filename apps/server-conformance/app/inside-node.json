@@ -1,26 +1,6 @@
 {
   "areas": [
     {
-      "name": "Permission modes",
-      "reason": "The Blood server doesn't keep the chosen mode yet",
-      "coveredBy": [],
-      "tests": {
-        "chat-modes": [
-          "the mode of a 'codex' chat > is kept when the server restarts between two messages",
-          "the mode of a 'codex' chat > holds a message back when the agent can't work in it, until another one is chosen",
-          "the mode of a 'claude-code' chat > is kept when the server restarts between two messages",
-          "the mode of a 'claude-code' chat > holds a message back when the agent can't work in it, until another one is chosen"
-        ],
-        "routes/bot-fork": ["forking a bot > gives the fork no more rights than the bot has"],
-        "routes/parked-questions": [
-          "questions parked by an update restart > goes back to the mode the chat had before the approved plan"
-        ],
-        "routes/session-start-picks": [
-          "a new chat's starting picks > gives a fork its source's mode, and a child no more rights than its parent"
-        ]
-      }
-    },
-    {
       "name": "Chats and turns",
       "reason": "Hold a turn, a job or a retry inside the process, or watch calls to a fake agent runtime",
       "coveredBy": ["chat-agents", "chat-accounts", "gateway", "usage-limits", "remote-work"],

@@ -235,12 +235,21 @@ describe("@codevisor/db", () => {
     await Effect.runPromise(reopened.close)
   })
 
-  it("persists Codex plan approval as a server-owned action", async () => {
+  it.each([
+    { how: "its agent announced", chosen: undefined, announced: { modeId: "plan" } },
+    { how: "it was created in", chosen: { mode: "plan" }, announced: {} }
+  ])("asks to approve a Codex plan in the Plan mode $how", async ({ chosen, announced }) => {
     const db = await run(makeDatabase({ filename: tempDatabase(), serverId: "local" }))
     const project = await run(db.createProject({ folderPath: "/tmp/plan-attention" }))
-    const session = await run(db.createSession({ projectId: project.id, harnessId: "codex" }))
+    const session = await run(
+      db.createSession({
+        projectId: project.id,
+        harnessId: "codex",
+        ...(chosen && { configSelections: chosen })
+      })
+    )
 
-    await run(db.appendEvent("session.updated", session.id, { modeId: "plan" }))
+    await run(db.appendEvent("session.updated", session.id, announced))
     await run(
       db.appendEvent("session.updated", session.id, {
         initiatedBy: "user",

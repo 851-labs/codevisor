@@ -52,7 +52,7 @@ priv fn open_in_time(host: server.harness.Host, opening: server.harness.Opening,
 priv fn too_slow(steps: server.harness.Steps) -> server.harness.Failure needs { std.sys.Clock } {
     let progress = steps.progress()
     let detail = if progress is .Some(text) { " ($text)" } else { "" }
-    server.harness.Failure { operation: "inspectHarness", message: "Harness inspection timed out after ${PATIENCE_MS}ms$detail", timed_out: true }
+    server.harness.Failure { operation: "inspectHarness", message: "Harness inspection timed out after ${PATIENCE_MS}ms$detail", reason: .TimedOut }
 }
 
 priv fn Inspection.run(inspection: Inspection) needs { server.harness.HarnessHost } {
@@ -95,6 +95,7 @@ priv fn Handle.with_selections(handle: Handle, opening: server.harness.Opening, 
     let options = server.harness.field_of(metadata, "configOptions") ?? server.values.list([])
     let unapplied = server.values.object()
     for selection in ordered(selections) {
+        if server.harness.is_mode_choice(selection.option) && option_named(options, selection.option) is .None { continue }
         let .Some(target) = target_for(opening.definition.id, options, selection) else {
             unapplied.put(selection.option, server.values.text(selection.value))
             continue

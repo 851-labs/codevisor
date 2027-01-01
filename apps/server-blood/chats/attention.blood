@@ -15,7 +15,11 @@ pub const SETTLE_GRACE_MS: f64 = 12000.0
     last_turn_failure: Option<str>,
 }
 
-priv const ENSURE_ATTENTION: str = "insert into session_attention (session_id) values (?) on conflict do nothing"
+priv const ENSURE_ATTENTION: str = """
+    insert into session_attention (session_id, current_mode_id)
+      select id, json_extract(config_selections, '$$.mode') from sessions where id = ?
+      on conflict do nothing
+    """
 priv const READ_ATTENTION: str = "select * from session_attention where session_id = ?"
 priv const WRITE_ATTENTION: str = """
     update session_attention set attention_revision = ?, turn_active = ?, runtime_state = ?,

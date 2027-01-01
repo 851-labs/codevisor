@@ -22,6 +22,11 @@ pub fn Trouble.lost_conversation(trouble: Trouble) -> bool {
     failure.conversation_missing
 }
 
+pub fn Trouble.refused_mode(trouble: Trouble) -> bool {
+    let .Some(failure) = trouble.agent else { return false }
+    failure.refused_mode is .Some(_)
+}
+
 pub fn Trouble.refusal(trouble: Trouble) -> server.http.Refused {
     if trouble.agent is .Some(failure) { return server.app.runner_refusal(failure) }
     server.http.Refused { status: if trouble.status == 0 { 500 } else { trouble.status }, message: trouble.message.clone(), code: trouble.code.clone(), details: trouble.details.clone() }

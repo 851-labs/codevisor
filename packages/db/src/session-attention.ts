@@ -212,7 +212,9 @@ export const projectSessionAttention = (
 }
 
 const attentionSql = {
-  ensure: "insert into session_attention (session_id) values (?) on conflict do nothing",
+  ensure: `insert into session_attention (session_id, current_mode_id)
+    select id, json_extract(config_selections, '$.mode') from sessions where id = ?
+    on conflict do nothing`,
   bySession: "select * from session_attention where session_id = ?",
   write: `update session_attention set attention_revision = ?, turn_active = ?, runtime_state = ?,
     has_runtime_state = ?, current_mode_id = ?, pending_plan_approval = ?, errored = ?,

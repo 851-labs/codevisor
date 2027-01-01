@@ -91,7 +91,8 @@ it("forks into the assigned workspace with independent history and a fresh promp
   const nested = await fork(client)
   expect(nested.session).toMatchObject({
     title: "Private chat (fork)",
-    forkedFromAgentId: session.id
+    forkedFromAgentId: session.id,
+    configSelections: { mode: "read-only" }
   })
   await client.call("prompt", { text: "Continue" })
   expect(await nextCommand(machine)).toMatchObject({

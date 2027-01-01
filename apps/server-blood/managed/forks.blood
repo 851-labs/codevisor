@@ -46,7 +46,7 @@ priv fn forked_thread(app: server.app.App, chat: str, binding: server.values.Val
         .with_copy("cwd", binding)
         .with_text("events", chat)
         .with("toolGateway", tool_gateway(app, chat))
-        .with("sessionOptions", server.values.object().with_text("forkFrom", thread).with_copy("configSelections", binding))
+        .with("sessionOptions", server.values.object().with_text("forkFrom", thread).with_some("configSelections", start_choices(binding)))
     let account = account_for(app, chat, binding)?
     let answer = ask_runner(app, server.link.Request { method: "createAgentSession", params, account: .Some(account) })?
     let agent = (answer.as_text() ?? "").to_owned()

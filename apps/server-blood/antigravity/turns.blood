@@ -35,7 +35,7 @@ pub fn Session.cancel(session: Session) -> server.harness.Stopped needs { server
 pub fn Session.set_option(session: Session, id: str, value: str) -> server.values.Value fails { server.harness.Failure } {
     let changed = session.change { mut state =>
         let changed = try state.choices.pick(id, value)
-        if changed == .Ok(true) { state.process.on(.Reconfigure) }
+        if changed is .Ok(true) { state.process.on(.Reconfigure) }
         changed
     }
     let _ = server.harness.passed(changed)?

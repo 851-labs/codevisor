@@ -13,20 +13,28 @@ pub fn create_if_missing(app: server.app.App, wanted: server.values.Value, is_an
 }
 
 pub fn start_picks(app: server.app.App, wanted: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
-    if wanted.has("configSelections") { return wanted.clone() }
     let .Some(source) = server.text.either(wanted.owned("createdByAgentId"), wanted.owned("forkedFromAgentId")) else { return wanted.clone() }
     let .Ok(parent) = try summary_of(app, source) else { return wanted.clone() }
-    if parent.said("harnessId") != wanted.said("harnessId") { return wanted.clone() }
+    let picks = wanted.part("configSelections") ?? inherited_picks(app, wanted, parent)?
+    let continues = !wanted.has("createdByAgentId") && parent.said("harnessId") == wanted.said("harnessId")
+    if !continues { return wanted.clone().with_some("configSelections", with_names(in_mode_of(app, parent, wanted.said("harnessId"), .Some(picks))?)) }
+    wanted.clone().with_some("configSelections", with_names(.Some(server.harness.mode_choices(parent.record("configSelections")).with_all(picks))))
+}
+
+priv fn with_names(picks: Option<server.values.Value>) -> Option<server.values.Value> { if picks is .Some(known) && known.names().len > 0 { .Some(known.clone()) } else { .None } }
+
+priv fn inherited_picks(app: server.app.App, wanted: server.values.Value, parent: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    if parent.said("harnessId") != wanted.said("harnessId") { return server.values.object() }
 
     let runtime = app.with_store({ mut store => server.workspaces.runtime_state(mut store.db, parent.said("id"))? })?
     let picks = with_running_thought_level(server.values.object(), runtime)
     let unavailable = parent.record("unavailableConfigSelections")
-    let selections = parent.record("configSelections")
+    let selections = server.harness.without_mode_choices(parent.record("configSelections"))
     for name in selections.names() {
         let value = selections.said(name)
         if unavailable.owned(name) != .Some(value.clone()) { picks.put(name, server.values.text(value)) }
     }
-    if picks.names().len == 0 { wanted.clone() } else { wanted.clone().with("configSelections", picks) }
+    picks
 }
 
 pub fn with_running_thought_level(selections: server.values.Value, runtime: server.values.Value) -> server.values.Value {

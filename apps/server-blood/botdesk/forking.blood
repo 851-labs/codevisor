@@ -15,7 +15,8 @@ priv fn forkable(app: server.app.App, id: str) -> server.values.Value needs { se
     source
 }
 
-fn fork_spec(source: server.values.Value, payload: server.values.Value) -> Spec needs { std.sys.Random } {
+fn fork_spec(app: server.app.App, source: server.values.Value, payload: server.values.Value) -> Spec needs { server.app.AppHost } fails { server.db.Failure } {
+    let chat = server.sessions.summary_of(app, source.said("sessionId"))?
     Spec {
         id: std.text.lower(payload.owned("id") ?? server.db.new_id()),
         name: payload.owned("name") ?? "${source.said("name")}$FORK_SUFFIX",
@@ -23,14 +24,14 @@ fn fork_spec(source: server.values.Value, payload: server.values.Value) -> Spec 
         symbol: source.said("symbolName"),
         mascot: server.bots.patched_mascot(source.record("mascot"), payload.record("mascot")),
         harness: payload.said("harnessId"),
-        selections: picks_in(payload),
+        selections: server.sessions.in_mode_of(app, chat, payload.said("harnessId"), picks_in(payload))?,
         projects: [checkout.said("projectId") for checkout in source.items_of("projects")],
         files_from: .Some(source.clone()),
     }
 }
 
 priv fn fork_here(app: server.app.App, source: server.values.Value, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
-    let forked = build_bot(app, fork_spec(source, payload))?
+    let forked = build_bot(app, fork_spec(app, source, payload)?)?
     let problem = try { carry_over(app, source, forked)?
         Option<str>.None
     } catch {

@@ -13,7 +13,9 @@ priv fn Run.caller_defaults(run: Run, args: server.values.Value) -> Option<serve
     if run.door.client is .Some(_) { return run.project_defaults(args)? }
     let chat = server.sessions.summary_of(run.app, run.door.chat)?
     let runtime = run.app.with_store({ mut store => server.workspaces.runtime_state(mut store.db, chat.said("id"))? })?
-    let picks = server.sessions.with_running_thought_level(chat.record("configSelections"), runtime)
+    let mode = server.sessions.mode_for_agent_of(run.app, chat, args.owned("harness") ?? chat.said("harnessId"))?
+    let choices = server.harness.without_mode_choices(chat.record("configSelections")).with_some_text(server.harness.CHOSEN_MODE, mode)
+    let picks = server.sessions.with_running_thought_level(choices, runtime)
     .Some(server.values.object()
         .with_copy_as("harness", chat, "harnessId")
         .with_some("configSelections", if picks.names().len > 0 { .Some(picks) } else { .None })

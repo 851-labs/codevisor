@@ -22,6 +22,7 @@ import { CLOUD_CREATOR } from "../sandboxes/manager-deps.js"
 import { parseStoredSandbox } from "../sandboxes/records.js"
 import { pinnedRunnerHarness, type RunnerHarness } from "../sandboxes/runner-setup.js"
 import { attentionSummary } from "./chat-attention.js"
+import { startAttention } from "./chat-mode.js"
 import { chatPage } from "./chat-read-routes.js"
 import type { ChatValues } from "./chat-unit.js"
 import { followSandbox } from "./follow-sandbox.js"
@@ -147,7 +148,8 @@ export const insertSession = async (
       harnessId: summary.harnessId,
       workspaceId,
       updatedAt: now,
-      sealedValues
+      sealedValues,
+      ...startAttention(summary.configSelections)
     })
     .onConflictDoNothing()
     .returning()

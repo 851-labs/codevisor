@@ -1,0 +1,93 @@
+namespace server.harness
+
+pub const CHOSEN_MODE: str = "mode"
+priv const BEFORE_PLAN: str = "modeBeforePlan"
+priv const ACCESS: str = "access:"
+priv const ASKING: str = "access:ask"
+priv const EDITING: str = "access:autoEdit"
+priv const WITHIN_ASKING: [str; 2] = ["readOnly", "ask"]
+priv const WITHIN_EDITING: [str; 3] = ["autoEdit", "ask", "readOnly"]
+
+pub fn chosen_mode(choices: server.values.Value) -> Option<str> { choices.owned(CHOSEN_MODE) }
+
+pub fn is_mode_choice(name: str) -> bool { name == CHOSEN_MODE || name == BEFORE_PLAN }
+
+pub fn is_named_mode(chosen: str) -> bool { !chosen.starts_with(ACCESS) }
+
+pub fn mode_choices(choices: server.values.Value) -> server.values.Value { server.values.object().with_copy(CHOSEN_MODE, choices).with_copy(BEFORE_PLAN, choices) }
+
+pub fn without_mode_choices(choices: server.values.Value) -> server.values.Value { choices.clone().without(CHOSEN_MODE).without(BEFORE_PLAN) }
+
+pub fn without_plan_choice(choices: server.values.Value) -> server.values.Value {
+    let .Some(chosen) = chosen_mode(choices) else { return choices.clone() }
+    if !is_plan_mode_id(chosen) { return choices.clone() }
+    without_mode_choices(choices).with_some_text(CHOSEN_MODE, choices.owned(BEFORE_PLAN))
+}
+
+pub fn with_chosen_mode(choices: server.values.Value, modes: server.values.Value, mode: str) -> server.values.Value {
+    let before = if is_plan_in(modes, mode) { working_mode(choices, modes) } else { Option<str>.None }
+    without_mode_choices(choices).with_text(CHOSEN_MODE, mode).with_some_text(BEFORE_PLAN, before)
+}
+
+pub fn mode_after_plan(choices: server.values.Value, modes: server.values.Value) -> Option<str> {
+    let current = mode_named(modes, modes.said("currentModeId"))?
+    if !is_plan(current) { return .None }
+    server.text.either(choices.owned(BEFORE_PLAN), unrestricted_mode(modes))
+}
+
+pub fn following_agent(choices: server.values.Value, modes: server.values.Value, announced: str) -> Option<server.values.Value> {
+    let chosen = chosen_mode(choices)?
+    let is_planning = is_plan_in(modes, announced)
+    if is_plan_in(modes, chosen) == is_planning { return .None }
+    let mode = if is_planning { announced.clone() } else { choices.owned(BEFORE_PLAN) ?? announced.clone() }
+    .Some(with_chosen_mode(choices, modes, mode))
+}
+
+pub fn mode_for_started(choices: server.values.Value, modes: server.values.Value, is_same_harness: bool) -> Option<str> {
+    let chosen = chosen_mode(choices)?
+    if !is_named_mode(chosen) { return .Some(chosen) }
+    let is_planning = is_plan_in(modes, chosen)
+    if is_same_harness && !is_planning { return .Some(chosen) }
+    let access = if mode_named(modes, chosen) is .Some(mode) { mode.said("canonicalId") } else { "" }
+    if access == "fullAccess" && !is_planning { return .None }
+    .Some(if access == "autoEdit" && !is_planning { EDITING.clone() } else { ASKING.clone() })
+}
+
+pub fn offered_mode(modes: server.values.Value, chosen: str) -> Option<str> {
+    if is_named_mode(chosen) { return mode_named(modes, chosen)?.owned("id") }
+    let fitting = if chosen == EDITING { WITHIN_EDITING.to_vec() } else if chosen == ASKING { WITHIN_ASKING.to_vec() } else { return .None }
+    for access in fitting {
+        for mode in modes.items_of("availableModes") { if mode.is_text("canonicalId", access) { return mode.owned("id") } }
+    }
+    .None
+}
+
+pub fn mode_name(modes: server.values.Value, chosen: str) -> str {
+    if mode_named(modes, chosen) is .Some(mode) { return mode.owned("name") ?? chosen.clone() }
+    if chosen == ASKING { return "Ask first" }
+    if chosen == EDITING { return "Accept edits" }
+    chosen.clone()
+}
+
+priv fn mode_named(modes: server.values.Value, id: str) -> Option<server.values.Value> {
+    for mode in modes.items_of("availableModes") { if mode.is_text("id", id) { return .Some(mode.clone()) } }
+    .None
+}
+
+priv fn is_plan(mode: server.values.Value) -> bool { mode.is_text("canonicalId", "plan") || is_plan_mode_id(mode.said("id")) }
+
+priv fn is_plan_in(modes: server.values.Value, id: str) -> bool { if mode_named(modes, id) is .Some(mode) { is_plan(mode) } else { is_plan_mode_id(id) } }
+
+priv fn working_mode(choices: server.values.Value, modes: server.values.Value) -> Option<str> {
+    for known in [chosen_mode(choices), choices.owned(BEFORE_PLAN), modes.owned("currentModeId")] {
+        if known is .Some(mode) && !is_plan_in(modes, mode) { return .Some(mode.clone()) }
+    }
+    .None
+}
+
+priv fn unrestricted_mode(modes: server.values.Value) -> Option<str> {
+    let available = modes.items_of("availableModes")
+    for mode in available { if mode.is_text("canonicalId", "fullAccess") { return mode.owned("id") } }
+    for mode in available { if !is_plan(mode) { return mode.owned("id") } }
+    .None
+}

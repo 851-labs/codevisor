@@ -1,0 +1,53 @@
+namespace server.harness
+
+test "leaving Plan returns to the mode before it, also after choosing Plan twice" {
+    let chosen = server.values.object().with_text("mode", "look")
+    let planned = with_chosen_mode(chosen, offered("look"), "plan")
+    assert mode_after_plan(planned, offered("plan")) == .Some("look")
+    assert mode_after_plan(with_chosen_mode(planned, offered("plan"), "plan"), offered("plan")) == .Some("look")
+    assert mode_after_plan(with_chosen_mode(server.values.object(), offered("careful"), "plan"), offered("plan")) == .Some("careful")
+}
+
+test "leaving Plan gives full access only when nothing was chosen before" {
+    assert mode_after_plan(server.values.object(), offered("plan")) == .Some("full")
+    assert mode_after_plan(server.values.object().with_text("mode", "look"), offered("look")) is .None
+}
+
+test "an agent is followed into Plan and back, and can't choose another mode" {
+    let chosen = server.values.object().with_text("mode", "look")
+    let planning = following_agent(chosen, offered("look"), "plan") ?? server.values.object()
+    assert planning.said("mode") == "plan"
+    let working = following_agent(planning, offered("plan"), "full") ?? server.values.object()
+    assert working.said("mode") == "look" && !working.has("modeBeforePlan")
+    assert following_agent(chosen, offered("look"), "full") is .None
+    assert following_agent(server.values.object().with_text("model", "a"), offered("full"), "plan") is .None
+}
+
+test "an agent started on the same harness gets the same mode, and asks first under a plan" {
+    assert mode_for_started(server.values.object().with_text("mode", "careful"), offered("full"), true) == .Some("careful")
+    assert mode_for_started(server.values.object(), offered("full"), true) is .None
+    let under_plan = mode_for_started(server.values.object().with_text("mode", "plan"), offered("plan"), true) ?? ""
+    assert offered_mode(offered("full"), under_plan) == .Some("look")
+}
+
+test "an agent started on another harness gets no more rights" {
+    assert started_elsewhere("careful", ["readOnly", "ask", "fullAccess"]) == .Some("readOnly")
+    assert started_elsewhere("look", ["ask", "fullAccess"]) == .Some("ask")
+    assert started_elsewhere("look", ["autoEdit", "fullAccess"]) is .None
+    assert started_elsewhere("edits", ["readOnly", "ask", "fullAccess"]) == .Some("ask")
+    assert started_elsewhere("edits", ["ask", "autoEdit", "fullAccess"]) == .Some("autoEdit")
+    assert started_elsewhere("unknown", ["ask", "fullAccess"]) == .Some("ask")
+    assert mode_for_started(server.values.object().with_text("mode", "full"), offered("full"), false) is .None
+}
+
+priv fn started_elsewhere(chosen: str, theirs: Vec<str>) -> Option<str> {
+    let mode = mode_for_started(server.values.object().with_text("mode", chosen), offered("full"), false)?
+    let modes = [server.values.object().with_text("id", access).with_text("name", access).with_text("canonicalId", access) for access in theirs]
+    offered_mode(server.values.object().with_text("currentModeId", "fullAccess").with("availableModes", server.values.list(modes)), mode)
+}
+
+priv fn offered(current: str) -> server.values.Value {
+    let ids = [("plan", "plan"), ("look", "readOnly"), ("careful", "ask"), ("edits", "autoEdit"), ("full", "fullAccess")]
+    let modes = [server.values.object().with_text("id", id).with_text("name", id).with_text("canonicalId", access) for (id, access) in ids]
+    server.values.object().with_text("currentModeId", current).with("availableModes", server.values.list(modes))
+}
