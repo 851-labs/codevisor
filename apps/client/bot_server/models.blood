@@ -1,0 +1,33 @@
+namespace client.bot_server
+
+fn models(reply: api.Reply) -> Result<Vec<client.workspaces.BotModel>, api.Failure> {
+    let all = match move reply.read<api.ServerCapabilities>() {
+        .Ok(catalog) => move catalog, .Err(why) => return .Err(move why)
+    }
+    let out: Vec<client.workspaces.BotModel> = []
+    for cap in all.harnesses {
+        let h = cap.harness
+        if !h.enabled || !(h.readiness.state is .Ready) { continue }
+        if h.auth is .Some(auth) {
+            match auth.state {
+                .Authenticated | .NotRequired => {}
+                .Checking | .Unauthenticated | .Expired | .Unavailable | .Error | .Unrecognized(_) => continue
+            }
+        }
+        for config in cap.config_options {
+            if (config.category ?? "") != "model" { continue }
+            let options = config.options.read<Vec<api.SessionConfigSelectOption>>() ?? []
+            if options.is_empty() {
+                let groups = config.options.read<Vec<api.SessionConfigSelectGroup>>() ?? []
+                for g in move groups { options.append_move(move g.options) }
+            }
+            for option in options {
+                out.push(client.workspaces.BotModel {
+                    harness: h.id.clone(), option: config.id.clone(), value: option.value.clone()
+                    title: "${h.name} · ${option.name}"
+                })
+            }
+        }
+    }
+    .Ok(move out)
+}

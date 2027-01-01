@@ -4,6 +4,7 @@ namespace client.workspaces
 pub service MachineService {
     /// What is new since the last call, oldest first. A window starts with what was seen last, and this brings it up to
     /// date.
+    fn remember_bots(layout: BotLayout, records: Option<Vec<BotDirectory>>)
     fn take_updates() -> Vec<MachineUpdate>
 }
 /// A recovered connection can retry interrupted reads. A gap also invalidates successful reads.

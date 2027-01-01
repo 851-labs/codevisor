@@ -1,6 +1,6 @@
 namespace client.bots
 
-priv fn bot_key(machine: client.workspaces.MachineId, bot: api.Bot) -> str { "bot:${machine.text}:${bot.id}" }
+fn bot_key(machine: client.workspaces.MachineId, bot: api.Bot) -> str { "bot:${machine.text}:${bot.id}" }
 
 fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
     let rows: Vec<kit.navigation.Item> = []
@@ -34,7 +34,8 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
             }
         }
         for j in 0..d.records.len() {
-            let b = d.records[j]
+            let pending = s.editor.preview(d.machine, d.records[j])
+            let b: view api.Bot = match pending { .Some(item) => item, .None => d.records[j] }
             let _ = s.index.insert(bot_key(d.machine, b), (i, j))
             if !b.is_archived && closed { continue }
             let item = bot_row(d.machine, b, known)

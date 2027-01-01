@@ -7,11 +7,15 @@ struct Directory {
     records: Vec<api.Bot> = []
 }
 pub enum Msg {
+    Editor(Edit), Sent(Purpose, core.RequestId)
     List(kit.navigation.Msg)
     Asked(client.workspaces.MachineId, core.RequestId)
-    Answer(client.workspaces.BotEvent)
+    Answers(Vec<client.workspaces.BotEvent>)
 }
+enum Cache { Clean, Selection, Records }
 pub struct State {
+    priv cache: Cache = .Clean
+    priv editor: Editor = .Closed
     priv directories: Vec<Directory> = []
     priv index: Map<str, (u64, u64)> = Map.new<str, (u64, u64)>()
     priv selected: Option<str> = .None
@@ -25,6 +29,7 @@ pub fn State.new() -> State {
 
 pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Vec<Msg> needs { client.workspaces.Bots } {
     let out: Vec<Msg> = []
+    s.ask_editor(mut out)
     for d in s.directories {
         if d.load is .Needed && known.machine(d.machine) is .Some(m) && m.reach is .Online {
             out.push(.Asked(d.machine.clone(), client.workspaces.Bots.ask(d.machine, .List)))
@@ -53,22 +58,18 @@ pub fn State.show(mut s: State, known: client.workspaces.Snapshot, now: u64) {
 }
 pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) -> bool {
     match move msg {
+        .Editor(e) => {
+            s.edit(move e, mut cmds)
+            if s.editor is .Queued(_) { s.rebuild(known, cmds.now()) }
+            return false
+        }
+        .Sent(why, id) => { s.sent(why, id); return false }
         .Asked(machine, id) => {
             for d in mut s.directories { if d.machine == machine { d.load = .Waiting(id) } }
             return false
         }
-        .Answer(e) => {
-            let .Listed(result) = move e.answer else { return false }
-            let .Some(i) = s.directories.find_index({ d => d.load is .Waiting(id) && id == e.id }) else {
-                return false
-            }
-            match move result {
-                .Ok(records) => {
-                    s.directories[i].records = move records
-                    s.directories[i].load = .Ready
-                }
-                .Err(why) => s.directories[i].load = .Failed(why.message())
-            }
+        .Answers(events) => {
+            for e in move events { s.receive(move e) }
         }
         .List(m) => {
             let action = cmds.scope({ (move one: kit.navigation.Msg) -> Msg => .List(move one) }) { mut c =>
@@ -76,10 +77,16 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
             }
             match move action {
                 .Some(.Selected { id, .. }) => {
-                    if s.index.contains(id) { s.selected = .Some(move id); return true }
+                    if s.index.contains(id) {
+                        s.changed()
+                        s.selected = .Some(move id)
+                        s.edit(.Cancel, mut cmds)
+                        return true
+                    }
                     for d in mut s.directories { if id == "retry:${d.machine.text}" { d.load = .Needed } }
                 }
                 .Some(.Toggled(id)) => {
+                    s.changed()
                     if s.folded.contains(id) { s.folded.retain { one => one != id } } else { s.folded.push(move id) }
                 }
                 _ => return false
@@ -99,4 +106,19 @@ pub fn State.step(mut s: State, back: bool, now: u64) {
     let id = s.order[next].clone()
     s.selected = .Some(id.clone())
     s.list.select(id, now)
+    s.changed()
+}
+
+priv fn State.receive(mut s: State, move e: client.workspaces.BotEvent) {
+    if !(e.answer is .Listed(_)) { s.answer(move e); return }
+    let .Listed(result) = move e.answer else { return }
+    let .Some(i) = s.directories.find_index({ d => d.load is .Waiting(id) && id == e.id }) else { return }
+    match move result {
+        .Ok(records) => {
+            s.cache = .Records
+            s.directories[i].records = move records
+            s.directories[i].load = .Ready
+        }
+        .Err(why) => s.directories[i].load = .Failed(why.message())
+    }
 }

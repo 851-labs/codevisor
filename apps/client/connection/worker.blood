@@ -38,9 +38,20 @@ pub fn run_worker(
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         for i in 0..servers.len() { tasks.push(fork { stay_connected(i, servers[i], state, changed) }) }
         tasks.push(fork { save_changes(state, changed, folder) })
-        while jobs.next() is .Some(.Flush(id)) {
-            save(state, folder)
-            jobs.mark_flushed(id)
+        let lists = last_bots(folder)
+        while move jobs.next() is .Some(job) {
+            match move job {
+                .Bots(all) => lists.directories = move all
+                .Layout(layout) => {
+                    lists.layout = move layout
+                    save_bots(folder, lists)
+                }
+                .Flush(id) => {
+                    save(state, folder)
+                    jobs.mark_flushed(id)
+                    break
+                }
+            }
         }
         for one in move tasks { std.tasks.Task.cancel(move one) }
     }

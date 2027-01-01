@@ -96,6 +96,7 @@ priv fn App.run_turn(
     provide { LiveDesktop(sh.host_handle()) } { a.window.update_desktop() }
     let first = std.mem.take(mut a.first)
     for m in move first { a.send(mut w, move m) }
+    a.window.remember_bots()
     let news = a.window.take_news()
     let sent = news.any({ m => m.starts_terminal_request() })
     for m in move news {

@@ -1,0 +1,27 @@
+namespace client.bots
+
+fn State.changed(mut s: State) {
+    if s.cache is .Clean { s.cache = .Selection }
+}
+pub fn State.remember(mut s: State) needs { client.workspaces.MachineService } {
+    if s.cache is .Clean { return }
+    let layout = client.workspaces.BotLayout { folded: s.folded.clone(), selected: s.selected.clone() }
+    let records: Option<Vec<client.workspaces.BotDirectory>> = if s.cache is .Records {
+        .Some([client.workspaces.BotDirectory {
+            machine: d.machine.text.clone(), records: d.records.clone()
+        } for d in s.directories])
+    } else { .None }
+    client.workspaces.MachineService.remember_bots(layout, records)
+    s.cache = .Clean
+}
+pub fn State.restore(mut s: State, move lists: client.workspaces.BotLists, known: client.workspaces.Snapshot) {
+    s.folded = move lists.layout.folded
+    s.selected = move lists.layout.selected
+    for d in move lists.directories {
+        let machine = client.workspaces.MachineId { text: move d.machine }
+        if known.machine(machine) is .Some(_) {
+            s.directories.push(Directory { machine, records: move d.records })
+        }
+    }
+    s.rebuild(known, 0)
+}

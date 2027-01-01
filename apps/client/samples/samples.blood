@@ -85,5 +85,6 @@ pub service SampleWorld { fn say(update: client.workspaces.MachineUpdate) }
 pub layer SampleMachines: client.workspaces.MachineService, SampleWorld {
     let updates: std.sync.Mutex<Vec<client.workspaces.MachineUpdate>> = std.sync.Mutex.new([])
     fn say(update: client.workspaces.MachineUpdate) { updates.with { mut all => all.push(update.clone()) } }
+    fn remember_bots(layout: client.workspaces.BotLayout, records: Option<Vec<client.workspaces.BotDirectory>>) {}
     fn take_updates() -> Vec<client.workspaces.MachineUpdate> { updates.with { mut all => std.mem.take(mut all) } }
 }

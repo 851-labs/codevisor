@@ -3,7 +3,9 @@ namespace client.workspaces
 @derive(Eq, Show) pub struct BotSession {
     pub machine: MachineId, pub id: str, pub attention: Attention, pub preview: str
 }
+pub struct BotModel { pub harness: str, pub option: str, pub value: str, pub title: str }
 pub enum BotRequest {
+    Models
     List
     Create(api.CreateBotRequest)
     Update(str, api.UpdateBotRequest)
@@ -14,12 +16,22 @@ pub enum BotRequest {
     Detach(str, str)
 }
 pub enum BotAnswer {
+    Models(Result<Vec<BotModel>, api.Failure>)
     Listed(Result<Vec<api.Bot>, api.Failure>)
     Saved(Result<api.Bot, api.Failure>)
     Deleted(Result<(), api.Failure>)
     Options(Result<api.BotMascotOptions, api.Failure>)
 }
 pub struct BotEvent { pub id: core.RequestId, pub answer: BotAnswer }
+@derive(std.Json) pub struct BotDirectory { pub machine: str, pub records: Vec<api.Bot> }
+@derive(std.Json) pub struct BotLayout {
+    pub selected: Option<str> = .None
+    pub folded: Vec<str> = ["archive"]
+}
+@derive(std.Json) pub struct BotLists {
+    pub layout: BotLayout = BotLayout {}
+    pub directories: Vec<BotDirectory> = []
+}
 pub service Bots {
     fn ask(machine: MachineId, question: BotRequest) -> core.RequestId
     fn take_events() -> Vec<BotEvent>

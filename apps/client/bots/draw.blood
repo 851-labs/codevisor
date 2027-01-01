@@ -12,11 +12,24 @@ pub fn State.sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Ms
         }
     }
 }
-pub fn State.page(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+pub fn State.page(s: State, known: client.workspaces.Snapshot, p: kit.Palette, mut v: ui.View<Msg>) {
+    if !(s.editor is .Closed) { s.draw_editor(known, p, mut v); return }
     let empty = kit.EmptyState { title: "Choose a bot", text: "Select a bot in the sidebar to get started." }
     if s.selected is .Some(key) && s.find(key) is .Some(b) {
         empty.title = b.name.clone()
         empty.text = (b.about ?? b.harness_id).clone()
     }
+    if s.selected is .None {
+        empty.action = "New Bot"
+        kit.empty_state(mut v, "bot", empty, p, .Some(.Editor(.Begin(.New))), .None)
+        return
+    }
     kit.empty_state(mut v, "bot", empty, p, .None, .None)
+    if s.selected is .Some(key) && s.find(key) is .Some(b) {
+        v.row("actions", ui.Box { h: .Hug, justify: .Center, gap: kit.SPACE_S }) { mut v =>
+            for action in [Action.Edit, .Fork, if b.is_archived { Action.Restore } else { Action.Archive }, .Delete] {
+                kit.button(mut v, action.title(), action.title(), kit.Button {}, p, .Editor(.Begin(action)))
+            }
+        }
+    }
 }

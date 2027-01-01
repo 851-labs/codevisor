@@ -60,6 +60,9 @@ pub fn State.new(move known: client.workspaces.Snapshot) -> State {
     s
 }
 
+pub fn State.restore_bots(mut s: State, move lists: client.workspaces.BotLists) {
+    s.bots.restore(move lists, s.known)
+}
 /// The page that shows, when a workspace is open.
 fn State.page_index(s: State) -> Option<u64> {
     if s.side is .Bots { return .None }

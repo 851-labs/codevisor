@@ -113,6 +113,9 @@ priv fn wait_for(
                 let again = wait_for(mut known, { s =>
                     s.workspaces.len() == 1 && s.workspaces[0].title == "Second" && s.machines[0].reach is .Online
                 })
+                client.workspaces.MachineService.remember_bots(
+                    client.workspaces.BotLayout { selected: .Some("bot:m:a"), folded: ["archive"] }, .Some([])
+                )
                 let saved = client_end.flush(worker.now_ms() + 5000, { id => .Flush(id) })
                 std.tasks.Task.cancel(move work)
                 std.tasks.Task.cancel(move serving)
@@ -120,6 +123,7 @@ priv fn wait_for(
             }
         }
         assert script.with({ s => s.asked.len() }) == 7
+        assert last_bots(cache).layout.selected == .Some("bot:m:a")
         let next = last_seen(cache, servers)
         assert next.machines[0].name == "Studio" && next.machines[0].reach is .Connecting
         assert next.workspaces == known.workspaces

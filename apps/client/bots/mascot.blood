@@ -51,7 +51,8 @@ priv fn Pose.face(a: Pose, mut c: ui.canvas.Ctx, b: api.BotMascot, ink: ui.Color
     }
 }
 priv fn Pose.hat(a: Pose, mut c: ui.canvas.Ctx, b: api.BotMascot, ink: ui.Color) {
-    let fabric = swatch(b.hat_color ?? "", ui.Color.from_rgb(0x5865ce, 1.0))
+    let auto = swatch(b.color, ui.Color.from_rgb(0x4A6FA8, 1.0))
+    let fabric = swatch(b.hat_color ?? "", auto)
     let gold = ui.Color.from_rgb(0xffbd28, 1.0)
     let red = ui.Color.from_rgb(0xf34a58, 1.0)
     match b.hat {
@@ -67,20 +68,57 @@ priv fn Pose.hat(a: Pose, mut c: ui.canvas.Ctx, b: api.BotMascot, ink: ui.Color)
             a.line(mut c, 50.0, 27.0, 51.0, 27.0, 7.0, red)
         }
         "party" | "wizard" | "conical" => {
-            c.tri_solid(a.at(26.0, 33.0), a.at(50.0, 4.0), a.at(74.0, 33.0), fabric, 0)
-            a.line(mut c, 50.0, 9.0, 51.0, 9.0, 10.0, gold)
+            let shade = if b.hat == "conical" { gold } else { fabric }
+            let edge: f32 = if b.hat == "conical" { 9.0 } else { 27.0 }
+            for i in 0..12 {
+                let x = (50.0 - edge) * i.to_f32() / 12.0
+                let y = 9.0 + i.to_f32() * 2.0
+                a.line(mut c, 50.0 - x, y, 50.5 + x, y, 6.0, shade)
+            }
+            if b.hat == "party" { a.line(mut c, 39.0, 24.0, 56.0, 18.0, 4.0, red) }
+            if b.hat == "wizard" { a.line(mut c, 16.0, 33.0, 84.0, 33.0, 7.0, fabric) }
+            if b.hat != "conical" { a.line(mut c, 50.0, 9.0, 51.0, 9.0, 10.0, gold) }
         }
-        "beanie" | "hardhat" | "propeller" | "beret" | "bucket" | "chef" | "sailor" | "tophat"
-        | "cowboy" | "straw" | "floppy" | "pumpkin" | "duck" => {
+        "duck" => {
+            a.line(mut c, 39.0, 26.0, 62.0, 26.0, 20.0, gold)
+            a.line(mut c, 60.0, 15.0, 61.0, 15.0, 22.0, gold)
+            a.line(mut c, 68.0, 17.0, 76.0, 17.0, 6.0, red)
+            a.line(mut c, 61.0, 13.0, 62.0, 13.0, 4.0, ink)
+        }
+        "tophat" | "bucket" | "cowboy" | "straw" | "floppy" => {
             let color = match b.hat {
-                "hardhat" | "duck" | "straw" => gold, "chef" | "sailor" => ui.Color.from_rgb(0xffffff, 1.0)
-                "pumpkin" => ui.Color.from_rgb(0xff8125, 1.0), "cowboy" => ui.Color.from_rgb(0x995233, 1.0)
-                _ => fabric
+                "cowboy" => ui.Color.from_rgb(0x995233, 1.0), "straw" => gold, _ => fabric
+            }
+            let y: f32 = if b.hat == "tophat" { 10.0 } else { 20.0 }
+            for x in [37.0f32, 50.0, 63.0] { a.line(mut c, x, y, x, 31.0, 15.0, color) }
+            a.line(mut c, 33.0, 26.0, 67.0, 26.0, 7.0, ink)
+            let edge: f32 = if b.hat == "floppy" { 10.0 } else if b.hat == "bucket" { 25.0 } else { 18.0 }
+            a.line(mut c, edge, 34.0, 100.0 - edge, 34.0, 9.0, color)
+            if b.hat == "cowboy" {
+                a.line(mut c, 16.0, 24.0, 23.0, 34.0, 9.0, color)
+                a.line(mut c, 84.0, 24.0, 77.0, 34.0, 9.0, color)
+            }
+        }
+        "beanie" | "hardhat" | "propeller" | "beret" | "chef" | "sailor" | "pumpkin" => {
+            let color = match b.hat {
+                "hardhat" => gold, "chef" | "sailor" => ui.Color.from_rgb(0xffffff, 1.0)
+                "pumpkin" => ui.Color.from_rgb(0xff8125, 1.0), _ => fabric
             }
             a.line(mut c, 40.0, 24.0, 60.0, 24.0, 28.0, color)
             a.line(mut c, 24.0, 34.0, 76.0, 34.0, 10.0, ui.Color.mix_srgb(color, ink, 0.3))
-            if b.hat == "beanie" { a.line(mut c, 50.0, 10.0, 51.0, 10.0, 13.0, fabric) }
-            if b.hat == "propeller" { a.line(mut c, 32.0, 7.0, 68.0, 7.0, 5.0, red) }
+            match b.hat {
+                "beanie" => a.line(mut c, 50.0, 10.0, 51.0, 10.0, 13.0, fabric)
+                "propeller" => a.line(mut c, 32.0, 7.0, 68.0, 7.0, 5.0, red)
+                "hardhat" => a.line(mut c, 50.0, 12.0, 50.0, 27.0, 8.0, ui.Color.from_rgb(0xffdf86, 1.0))
+                "beret" => a.line(mut c, 24.0, 22.0, 60.0, 16.0, 21.0, fabric)
+                "chef" => for x in [31.0f32, 50.0, 69.0] { a.line(mut c, x, 16.0, x, 19.0, 23.0, color) }
+                "sailor" => a.line(mut c, 24.0, 33.0, 76.0, 33.0, 6.0, ui.Color.from_rgb(0x2b3a67, 1.0))
+                "pumpkin" => {
+                    a.line(mut c, 50.0, 12.0, 55.0, 6.0, 6.0, ui.Color.from_rgb(0x2d5e45, 1.0))
+                    for x in [41.0f32, 59.0] { a.line(mut c, x, 21.0, x, 22.0, 6.0, ink) }
+                }
+                _ => {}
+            }
         }
         _ => {}
     }
