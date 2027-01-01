@@ -31,7 +31,7 @@ fn Displays.read(mut d: Displays, host: Host) {
     d.updates.push(.Displays { choices: d.choices.clone(), current: d.current.clone() })
 }
 
-fn Displays.refuse(mut d: Displays, message: str) {
+priv fn Displays.refuse(mut d: Displays, message: str) {
     if d.change is .Requested(id, _) | .Waiting(id, _) {
         d.updates.push(.Refused { display: id.clone(), reason: message.clone() })
         d.change = .Idle

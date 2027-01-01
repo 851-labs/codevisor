@@ -3,6 +3,7 @@ namespace client.mac_viewer.live
 test "A missing preferred display never opens another screen" {
     let q = query("viewer", "capabilities", .None, "", .None)
     assert q.body.contains(r#""viewerId":"viewer""#)
+    assert !q.body.contains("null")
     let h = Host {
         version: 1, status: "available", displays: [Display { id: "wide", name: "Wide", width: 1200, height: 800 }]
         engines: .Some(["v2"]), abilities: .Some(["app-sessions", "display-switch"])
@@ -23,6 +24,7 @@ test "A simulator is targeted by UDID even on a host without a desktop" {
     let target = "simulator:01234567-89ab-cdef-0123-456789abcdef"
     let q = query("viewer", "capabilities", .None, target, .None)
     assert q.body.contains(target)
+    assert !q.body.contains("null")
     let h = Host {
         version: 1, status: "available", displays: []
         engines: .Some(["v2"]), abilities: .Some(["app-sessions"])
@@ -31,4 +33,9 @@ test "A simulator is targeted by UDID even on a host without a desktop" {
     }
     assert h.refusal(target) is .None
     assert h.refusal("") is .Some(.UpdateNeeded)
+}
+
+test "A VNC host answers a native probe without becoming a network error" {
+    let host = std.json.decode<Host>(r#"{"version":1,"status":"available","provider":"vnc","displays":[]}"#)?
+    assert host.refusal("") is .Some(.UnsupportedOnThisDevice)
 }

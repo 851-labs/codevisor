@@ -6,12 +6,14 @@ namespace client.mac_viewer.live
     endpoint_id: str, relay_url: Option<str>, direct_addrs: Vec<str>, token: str
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Host {
+    provider: Option<str> = .None
     version: u64, status: str, reason: Option<str>, message: Option<str>, holder_name: Option<str>
     displays: Vec<Display>, display: Option<Display>, challenge: Option<Challenge>
     engines: Option<Vec<str>>, abilities: Option<Vec<str>>, media: Option<Grant>, session: Option<str>
 }
 
 fn Host.refusal(h: Host, display: str) -> Option<client.desktops.Failure> {
+    if h.provider == .Some("vnc") { return .Some(.UnsupportedOnThisDevice) }
     if h.version != 1 { return .Some(.UpdateNeeded) }
     if h.status != "available" && h.status != "busy" { return .Some(h.failure()) }
     let abilities = h.abilities ?? return .Some(.UpdateNeeded)
@@ -47,7 +49,9 @@ fn Host.failure(h: Host) -> client.desktops.Failure {
 
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Query {
     version: u64 = 1, operation: str, workspace_id: str, pane_id: str, viewer_id: str
-    app: Option<api.Json>, display_id: Option<str>, session: Option<str>
+    @std.Json(omit_empty: true) app: Option<api.Json>
+    @std.Json(omit_empty: true) display_id: Option<str>
+    @std.Json(omit_empty: true) session: Option<str>
 }
 fn query(id: str, operation: str, app: Option<api.Json>, display: str, session: Option<str>) -> api.Request {
     let q = Query {
