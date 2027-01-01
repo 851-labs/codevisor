@@ -180,7 +180,7 @@ priv fn File.draw_stage(f: File, p: kit.Palette, mut v: ui.View<Msg>) {
         .Sending { sent, of, .. } => (false, client.uploads.marks.share(sent, of))
         .Failed(_, _) | .Elsewhere(_, _) | .Unreadable(_) => (true, .None)
     }
-    let veil = v.style(ui.Style { bg: .Some(kit.black(if is_wrong { 0.35 } else { 0.25 })) })
+    let veil = v.style(ui.Style { bg: .Some(kit.black(if is_wrong { 0.5 } else { 0.25 })) })
     v.col("veil", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 2.0, style: veil }) { mut v =>
         if !is_wrong {
             let ground = v.style(ui.Style { corners: .Circle, bg: .Some(kit.black(0.5)) })
