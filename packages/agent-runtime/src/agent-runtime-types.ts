@@ -8,6 +8,7 @@ import type {
 import { Effect } from "effect"
 
 import type { AgentSessionListOptions, AgentSessionSummary } from "./agent-sessions.js"
+import type { HarnessFingerprint } from "./harness-fingerprint.js"
 import { AgentRuntimeError } from "./types.js"
 import type {
   AgentProvider,
@@ -84,6 +85,11 @@ export interface AgentRuntimeService {
     account?: HarnessAccountContext,
     configSelections?: Readonly<Record<string, string>>
   ) => Effect.Effect<AgentSessionMetadata, AgentRuntimeError>
+  readonly readHarnessFingerprint: (
+    harnessId: string,
+    cwd: string,
+    account?: HarnessAccountContext
+  ) => Effect.Effect<HarnessFingerprint, AgentRuntimeError>
   readonly loadAgentSession: (
     harnessId: string,
     agentSessionId: string,

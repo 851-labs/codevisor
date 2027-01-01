@@ -3,7 +3,7 @@ namespace server.runner
 priv const EARLIER_PATIENCE_NS: u64 = 2000000000
 priv const RECORD: str = "recordEvent"
 priv const SETTLE: str = "settleEvents"
-priv const AGENT_METHODS: [str; 31] = [
+priv const AGENT_METHODS: [str; 32] = [
     RECORD,
     SETTLE,
     "discoverHarnesses",
@@ -15,6 +15,7 @@ priv const AGENT_METHODS: [str; 31] = [
     "createAgentSession",
     "loadAgentSession",
     "inspectHarness",
+    "readHarnessFingerprint",
     "prompt",
     "steer",
     "cancel",

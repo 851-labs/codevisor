@@ -20,6 +20,7 @@ pub fn Agents.inspect(agents: Agents, params: server.values.Value) -> server.val
     let opening = agents.opening_in(params)?
     let selections = server.harness.field_of(params, "configSelections")
     opening.options = server.harness.OpeningOptions {
+        is_check: true,
         models_within_ms: .Some(MODELS_WITHIN_MS),
         skills_within_ms: .Some(SKILLS_WITHIN_MS),
         selections: selections.clone(),

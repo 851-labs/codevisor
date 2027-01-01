@@ -4,15 +4,22 @@ import type { AgentSessionMetadata } from "@codevisor/agent-runtime"
 import type { Harness, HarnessCapability } from "@codevisor/api"
 
 import { decorateHarnessSettings } from "../infra/harness-preferences.js"
-import type { CodevisorServerServices } from "../server-context.js"
+import type { CodevisorServerServices, EventFanout } from "../server-context.js"
 import { existingDirectoryIn, run } from "../server-http.js"
 import {
-  inspectionTimedOut,
+  InspectionFailure,
   makeCapabilityMemory,
-  type CapabilityMemory,
-  type CapabilityRequest
+  type CapabilityFreshness,
+  type CapabilityMemory
 } from "./harness-capability-memory.js"
 import { conflictFrom } from "./harness-errors.js"
+
+interface CapabilityQuery {
+  readonly cwd: string
+  readonly requestedHarnessId: string | undefined
+  readonly requestedConfigSelections: Readonly<Record<string, string>>
+  readonly freshness: CapabilityFreshness
+}
 
 export const discoverCapabilities = async (
   services: CodevisorServerServices,
@@ -21,7 +28,12 @@ export const discoverCapabilities = async (
   const cwd =
     (await existingDirectoryIn(services.checkouts, url.searchParams.get("cwd"))) ?? tmpdir()
   const requestedHarnessId = url.searchParams.get("harnessId")?.trim() || undefined
-  const requestedConfigSelections = capabilityConfigSelections(url)
+  const query = {
+    cwd,
+    requestedHarnessId,
+    requestedConfigSelections: capabilityConfigSelections(url),
+    freshness: capabilityFreshness(url)
+  }
   const harnesses = await discoverHarnesses(services, false, requestedHarnessId)
   const readyHarnesses = harnesses.filter(
     (harness) => harness.enabled && harness.readiness.state === "ready"
@@ -29,17 +41,14 @@ export const discoverCapabilities = async (
   const pendingCapabilities = pendingSignInCapabilities(harnesses)
   return {
     harnesses: await Promise.all(
-      readyHarnesses.map((harness) =>
-        inspectHarnessCapability(
-          services,
-          harness,
-          cwd,
-          requestedHarnessId,
-          requestedConfigSelections
-        )
-      )
+      readyHarnesses.map((harness) => inspectHarnessCapability(services, harness, query))
     ).then((inspected) => [...inspected, ...pendingCapabilities])
   }
+}
+
+const capabilityFreshness = (url: URL): CapabilityFreshness => {
+  const check = url.searchParams.get("check")
+  return check === "known" || check === "now" ? check : "recent"
 }
 
 const capabilityConfigSelections = (url: URL): Record<string, string> => {
@@ -96,65 +105,63 @@ const capabilityMemory = (services: CodevisorServerServices): CapabilityMemory =
   return memory
 }
 
-const failedHarnessCapability = (harness: Harness, cause: unknown): HarnessCapability => {
-  console.error(
-    `[harnesses] inspecting ${harness.id} failed; it will be missing from the model picker: ${conflictFrom(cause).message}`
-  )
-  return {
-    harness,
-    configOptions: [],
-    inspectionFailed: true
-  }
-}
-
-const rememberedHarnessCapability = (
-  harness: Harness,
-  cause: unknown,
-  remembered: HarnessCapability
-): HarnessCapability => {
-  console.error(
-    `[harnesses] inspecting ${harness.id} failed; showing its last known models: ${conflictFrom(cause).message}`
-  )
-  return { ...remembered, harness, inspectionFailed: true }
-}
+export const forgetCapabilitiesAfterSignIn = (
+  services: CodevisorServerServices,
+  fanout: EventFanout
+): (() => void) =>
+  fanout.subscribe(({ kind, subjectId }) => {
+    if (kind === "harness.auth.updated") capabilityMemory(services).forget(subjectId)
+  })
 
 const inspectHarnessCapability = async (
   services: CodevisorServerServices,
   harness: Harness,
-  cwd: string,
-  requestedHarnessId: string | undefined,
-  requestedConfigSelections: Readonly<Record<string, string>>
+  { cwd, requestedHarnessId, requestedConfigSelections, freshness }: CapabilityQuery
 ): Promise<HarnessCapability> => {
   const configSelections = requestedHarnessId === harness.id ? requestedConfigSelections : undefined
-  let request: CapabilityRequest | undefined
   try {
     const account = await services.auth?.activeAccountContext(harness.id)
-    const checked = { harnessId: harness.id, accountId: account?.id, cwd, configSelections }
-    request = checked
-    const memory = capabilityMemory(services)
-    const capability = await memory.share(checked, async () => {
-      const metadata = await run(
-        services.agents.inspectHarness(harness.id, cwd, account, configSelections)
-      )
-      const inspected = capabilityFromMetadata(harness, metadata)
-      memory.remember(checked, inspected)
-      return inspected
+    const fingerprint = () =>
+      run(services.agents.readHarnessFingerprint(harness.id, cwd, account)).catch(() => ({
+        program: "",
+        project: cwd
+      }))
+    const { program, project } = await fingerprint()
+    const capability = await capabilityMemory(services).check({
+      request: { harnessId: harness.id, accountId: account?.id, project, configSelections },
+      program,
+      freshness,
+      fingerprint,
+      inspect: async () => {
+        const metadata = await run(
+          services.agents.inspectHarness(harness.id, cwd, account, configSelections)
+        )
+        return capabilityFromMetadata(harness, metadata)
+      }
     })
     return { ...capability, harness }
   } catch (cause) {
-    const remembered = rememberedAfterTimeout(services, request, cause)
-    if (remembered === undefined) return failedHarnessCapability(harness, cause)
-    return rememberedHarnessCapability(harness, cause, remembered)
+    return failedHarnessCapability(harness, cause)
   }
 }
 
-const rememberedAfterTimeout = (
-  services: CodevisorServerServices,
-  request: CapabilityRequest | undefined,
-  cause: unknown
-): HarnessCapability | undefined => {
-  if (request === undefined || !inspectionTimedOut(cause)) return undefined
-  return capabilityMemory(services).recall(request)
+const failedHarnessCapability = (harness: Harness, cause: unknown): HarnessCapability => {
+  if (!(cause instanceof InspectionFailure)) {
+    logFailure(harness, "it will be missing from the model picker", cause)
+    return { harness, configOptions: [], inspectionFailed: true }
+  }
+  if (cause.lastKnown === undefined) {
+    logFailure(harness, "it will be missing from the model picker", cause.cause)
+    return { harness, configOptions: [], inspectionFailed: true }
+  }
+  logFailure(harness, "showing its last known models", cause.cause)
+  return { ...cause.lastKnown, harness, inspectionFailed: true }
+}
+
+const logFailure = (harness: Harness, outcome: string, cause: unknown): void => {
+  console.error(
+    `[harnesses] inspecting ${harness.id} failed; ${outcome}: ${conflictFrom(cause).message}`
+  )
 }
 
 const discoverHarnessesWithAuthMode = async (

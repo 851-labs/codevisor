@@ -5,12 +5,15 @@ pub service Models {
     fn take_events() -> Vec<Event>
 }
 pub enum GoalAction { Set(str), Status(api.GoalStatus), Clear }
+/// `Known` never starts a program whose models the server remembers. `Recent` checks those again after a few
+/// minutes, and `Now` always.
+@derive(Copy, Eq) pub enum Check { Known, Recent, Now }
 pub enum Request {
     Fork(client.workspaces.MachineId, client.workspaces.ChatId)
     Goal(str, GoalAction)
     Skills(Option<str>)
     Session(str)
-    Catalog { harness: Option<str>, cwd: Option<str> }
+    Catalog { harness: Option<str>, cwd: Option<str>, check: Check }
     Choose { chat: str, option: OptionId, value: str }
 }
 pub struct Event { pub id: core.RequestId, pub answer: Answer }
@@ -54,3 +57,7 @@ pub struct Choice { pub group: str = "", pub value: str, pub title: str }
     pub mode_id: Option<str>
 }
 pub struct Account { pub id: str, pub name: str, pub available: bool }
+
+pub fn Check.word(c: Check) -> str {
+    match c { .Known => "known", .Recent => "recent", .Now => "now" }
+}

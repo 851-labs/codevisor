@@ -22,7 +22,7 @@ describe("session catalog routes", () => {
     await jsonRequest(server, capabilitiesPath)
     agents.timingOutInspections.add(agents.inspections.at(-1)![1])
 
-    const timedOut = await jsonRequest(server, capabilitiesPath)
+    const timedOut = await jsonRequest(server, `${capabilitiesPath}&check=now`)
 
     expect(timedOut.body).toMatchObject({
       harnesses: [
@@ -115,7 +115,7 @@ describe("session catalog routes", () => {
       (
         await jsonRequest(
           server,
-          `/v1/capabilities?cwd=${encodeURIComponent(workspaceFolder)}&harnessId=codex`
+          `/v1/capabilities?cwd=${encodeURIComponent(workspaceFolder)}&harnessId=codex&check=now`
         )
       ).body
     ).toMatchObject({ harnesses: [{ harness: { id: "codex" } }] })

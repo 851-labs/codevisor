@@ -131,7 +131,7 @@ extension SessionController {
     let serverId = project.serverId
     let requested = pendingConfiguration.values(for: target.harnessId) ?? [:]
     guard
-      let response = try? await client.capabilities(
+      let response = try? await client.lastKnownCapabilities(
         cwd: capabilityCwd,
         harnessId: target.harnessId,
         configSelections: requested
@@ -210,7 +210,8 @@ extension SessionController {
         cwd: sessionCwdPath,
         harnessId: harnessId,
         configSelections: [modelConfigId(forHarness: harnessId): modelValue],
-        sessionId: serverSession?.id
+        sessionId: serverSession?.id,
+        check: .known
       ),
       let capability = response.harnesses.first(where: { $0.harness.id == harnessId }),
       Self.modelOption(in: capability.configOptions)?.currentValue == modelValue

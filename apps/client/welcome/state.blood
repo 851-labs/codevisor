@@ -199,7 +199,7 @@ pub fn State.poll(mut s: State) needs { client.launch.Local, client.launch.Setup
         .Saving => { s.gate = .Writing; client.launch.Local.send(.Finish) }
         .Setup(p, _) => if p.models is .Running(_) && s.catalog is .Idle {
             let machine = client.workspaces.MachineId { text: "local" }
-            let id = client.models.Models.ask(machine, .Catalog { harness: .None, cwd: .None })
+            let id = client.models.Models.ask(machine, .Catalog { harness: .None, cwd: .None, check: .Recent })
             s.catalog = .Waiting(id)
         }
         .Ready | .Reading | .Updating(_) | .Server(_, _) | .Checking | .Asking(_) | .Writing | .Problem(_) => {}

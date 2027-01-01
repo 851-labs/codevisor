@@ -28,6 +28,9 @@ pub struct State {
     priv usage: Usage = .Idle(.None)
     priv handoff: Handoff = .Awaiting
     priv picker: Picker = .Initial
+    priv recheck: Recheck = .Resting
+    priv draft_check: client.models.Check = .Known
+    priv models_cwd: Option<str> = .None
     /// Formatted once per configuration change, including while a reply streams.
     priv picker_title: str = ""
     priv field: ui.Id = ui.Id.none()
@@ -50,6 +53,7 @@ pub enum Msg {
     Suggest(SuggestionMsg), AskedSkills(core.RequestId)
     DraftStarted(Target, core.RequestId), DraftPick(DraftPick), DraftAction(DraftAction)
     Asked(core.RequestId), Model(client.models.Event), OpenPicker, OpenControl(Control)
+    Rechecking(core.RequestId)
     Pick(client.models.OptionId, str)
     File(FileMsg), Uploaded(client.uploads.Event)
     Reveal(u64), AddQuote(Quote), Edit(ui.AreaMsg), Mounted { field: ui.Id }, SendPressed, QueuePressed, StopPressed
@@ -95,7 +99,8 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
             s.start_draft(move target, id)
             s.picker_title = s.picker.title()
         }
-        .DraftAction(.Refresh) => s.refresh_draft()
+        .DraftAction(.Refresh) => { s.draft_check = .Now; s.refresh_draft() }
+        .Rechecking(id) => s.recheck = .Asking(id)
         .DraftAction(.Manage) | .DraftAction(.SignIn(_)) => {}
         .DraftPick(pick) => { s.pick_draft(move pick); s.picker_title = s.picker.title() }
         .Asked(id) => { s.asked(id); s.picker_title = s.picker.title() }

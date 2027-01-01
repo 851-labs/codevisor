@@ -364,6 +364,7 @@ export const idleRuntime = (): AgentRuntimeService => ({
   readHarnessUsageLimits: () => Effect.die("unused"),
   createAgentSession: () => Effect.die("unused"),
   inspectHarness: () => Effect.die("unused"),
+  readHarnessFingerprint: () => Effect.die("unused"),
   loadAgentSession: () => Effect.die("unused"),
   prompt: () => Effect.die("unused"),
   cancel: () => Effect.die("unused"),

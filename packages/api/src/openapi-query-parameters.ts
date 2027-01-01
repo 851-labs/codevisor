@@ -17,7 +17,11 @@ const queryParameterBuilders: Partial<Record<Endpoint, QueryParameterBuilder>> =
       schema: { type: "string", enum: ["1"] }
     }
   ],
-  "GET /v1/capabilities": () => [stringQuery("cwd"), stringQuery("harnessId")],
+  "GET /v1/capabilities": () => [
+    stringQuery("cwd"),
+    stringQuery("harnessId"),
+    stringQuery("check")
+  ],
   "GET /v1/plugins/search": () => [stringQuery("query")],
   "GET /v1/plugins/events/types": () => [stringQuery("query")],
   "GET /v1/plugins/events/subscriptions": () => [stringQuery("sessionId")],

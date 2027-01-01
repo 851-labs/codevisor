@@ -11,7 +11,7 @@ pub fn abilities(app: server.app.App, request: server.http.Request) -> server.va
 
     let ready = [harness.clone() for harness in harnesses if harness.is_on("enabled") && is_installed(harness)]
     let named = wanted.clone()
-    let looks: Vec<Look> = [Look { harness: harness.clone(), folder: folder.clone(), selections: if harness.said("id") == named { .Some(selections_in(request)) } else { .None } } for harness in ready]
+    let looks: Vec<Look> = [Look { harness: harness.clone(), folder: folder.clone(), selections: if harness.said("id") == named { .Some(selections_in(request)) } else { .None }, freshness: freshness_of(request) } for harness in ready]
     let shown = inspect_all(app, looks)
     for harness in harnesses {
         let is_waiting = !harness.is_on("enabled") && harness.is_on("desiredEnabled") && is_installed(harness)
@@ -20,7 +20,7 @@ pub fn abilities(app: server.app.App, request: server.http.Request) -> server.va
     server.values.object().with("harnesses", server.values.list(shown))
 }
 
-priv struct Look { harness: server.values.Value, folder: str, selections: Option<server.values.Value> }
+priv struct Look { harness: server.values.Value, folder: str, selections: Option<server.values.Value>, freshness: Freshness }
 
 priv linear struct Inquiry { app: server.app.App, look: Look, at: u64, answers: std.sync.Sink<(u64, server.values.Value)> }
 
@@ -62,30 +62,69 @@ priv fn inspected(app: server.app.App, look: Look) -> server.values.Value needs 
     }
     if problem is .Some(message) { return failed_look_for(look.harness, message) }
 
-    let key = key_of(look, account)
-    let settled = app.abilities.settled(key)
-    app.in_lane("abilities:$key", { =>
-        let answer = app.abilities.answer_since(key, settled, std.sys.Clock.now()) ?? checked(app, look, account, key)
-        answer.with("harness", look.harness.clone())
-    })
+    shown_answer(look.harness, checked(app, look, account))
 }
 
-priv fn checked(app: server.app.App, look: Look, account: Option<server.link.Account>, key: str) -> server.values.Value needs { server.app.AppHost } {
-    let id = look.harness.said("id")
-    let params = server.values.object().with_text("harnessId", id).with_text("cwd", look.folder).with_some("configSelections", look.selections.clone())
-    let (answer, outcome) = match try app.runner.ask(server.link.Request { method: "inspectHarness", params, account: account.clone() }) {
-        .Ok(seen) => (shown_abilities(look.harness, seen), Outcome.Seen),
-        .Err(failure) => (last_known(app, look, key, failure), if failure.timed_out { Outcome.TimedOut } else { Outcome.Failed }),
+priv fn checked(app: server.app.App, look: Look, account: Option<server.link.Account>) -> Answer needs { server.app.AppHost } {
+    let asked = server.text.now_ms()
+    let check = check_of(app, look, account)
+    if app.abilities.known(check, asked) is .Some(known) { return known }
+    let place = app.abilities.line_up(check)
+    defer server.harness.Place.leave(move place)
+    place.wait()
+    if app.abilities.found_since(check, asked) is .Some(shared) { return shared }
+
+    let forgotten = app.abilities.times_forgotten()
+    let params = server.values.object().with_text("harnessId", check.harness).with_text("cwd", look.folder).with_some("configSelections", look.selections.clone())
+    match try app.runner.ask(server.link.Request { method: "inspectHarness", params, account: account.clone() }) {
+        .Ok(seen) => {
+            let answer = Answer.Seen { value: shown_abilities(look.harness, seen) }
+            app.abilities.keep(check, check_of(app, look, account).program, answer, server.text.now_ms(), forgotten)
+            answer
+        },
+        .Err(failure) => {
+            let last: Option<server.values.Value> = if failure.timed_out { app.abilities.last_seen(check) } else { .None }
+            let answer = Answer.Failed { failure: failure.clone(), last }
+            app.abilities.keep(check, check.program, answer, server.text.now_ms(), forgotten)
+            answer
+        },
     }
-    app.abilities.settle(key, answer, outcome, std.sys.Clock.now())
-    answer
 }
 
-priv fn last_known(app: server.app.App, look: Look, key: str, failure: server.link.Failure) -> server.values.Value needs { std.sys.Stdio } {
-    let kept: Option<server.values.Value> = if failure.timed_out { app.abilities.known(key) } else { .None }
-    let .Some(remembered) = kept else { return failed_look_for(look.harness, failure.message) }
-    std.sys.Stdio.eprintln("[harnesses] inspecting ${look.harness.said("id")} failed; showing its last known models: ${failure.message}")
-    remembered.with_flag("inspectionFailed", true)
+priv fn check_of(app: server.app.App, look: Look, account: Option<server.link.Account>) -> Check needs { server.app.AppHost } {
+    let harness = look.harness.said("id")
+    let params = server.values.object().with_text("harnessId", harness).with_text("cwd", look.folder)
+    let marks = match try app.runner.ask(server.link.Request { method: "readHarnessFingerprint", params, account: account.clone() }) {
+        .Ok(marks) => marks.clone(),
+        .Err(_) => server.values.object().with_text("program", "").with_text("project", look.folder),
+    }
+    Check {
+        harness,
+        account: if account is .Some(known) { known.id.clone() } else { "" },
+        project: marks.said("project"),
+        program: marks.said("program"),
+        selections: look.selections.clone(),
+        freshness: look.freshness,
+    }
+}
+
+priv fn shown_answer(harness: server.values.Value, answer: Answer) -> server.values.Value needs { std.sys.Stdio } {
+    match answer {
+        .Seen { value } => value.clone().with("harness", harness.clone()),
+        .Failed { failure, last } => {
+            let .Some(remembered) = last else { return failed_look_for(harness, failure.message) }
+            std.sys.Stdio.eprintln("[harnesses] inspecting ${harness.said("id")} failed; showing its last known models: ${failure.message}")
+            remembered.clone().with("harness", harness.clone()).with_flag("inspectionFailed", true)
+        },
+    }
+}
+
+priv fn freshness_of(request: server.http.Request) -> Freshness {
+    match request.said("check") {
+        "known" => .Known,
+        "now" => .Now,
+        _ => .Recent,
+    }
 }
 
 fn active_account(app: server.app.App, harness: str) -> Option<server.link.Account> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } { if app.settings.has_sign_ins { server.signins.active_link(app, harness)? } else { .None } }
@@ -103,17 +142,6 @@ priv fn failed_look_for(harness: server.values.Value, problem: str) -> server.va
 }
 
 priv fn failed_look(harness: server.values.Value) -> server.values.Value { server.values.object().with("harness", harness.clone()).with("configOptions", server.values.list([])).with_flag("inspectionFailed", true) }
-
-priv fn key_of(look: Look, account: Option<server.link.Account>) -> str {
-    let id: str = if account is .Some(known) { known.id.clone() } else { "" }
-    let chosen: Vec<server.values.Value> = []
-    if look.selections is .Some(selections) {
-        let names = [name.clone() for name in selections.names()]
-        names.sort()
-        for name in names { chosen.push(server.values.texts([name.clone(), selections.said(name)])) }
-    }
-    server.values.list([server.values.text(look.harness.said("id")), server.values.text(id), server.values.text(look.folder), server.values.list(chosen)]).to_json()
-}
 
 priv fn selections_in(request: server.http.Request) -> server.values.Value {
     let selections = server.values.object()

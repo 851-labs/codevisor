@@ -1,0 +1,56 @@
+namespace client.composer
+
+test "opening the menu asks for newer models once and keeps what is chosen" {
+    let s = State.new()
+    let id = core.RequestId.new(1)
+    s.start_draft(Target { machine: client.workspaces.MachineId { text: "laptop" } }, id)
+    s.recheck_models()
+    assert s.recheck is .Resting
+    s.hear(client.models.Event { id, answer: .Catalog(.Ok([example("left"), example("right")])) })
+    s.pick_draft(.Account("left", "second"))
+    s.pick_draft(.Parameter(.Config("model"), "b"))
+    s.pick_draft(.Harness("right"))
+    s.pick_draft(.Parameter(.Config("model"), "b"))
+    s.recheck_models()
+    assert s.recheck is .Due
+
+    let next = core.RequestId.new(2)
+    s.recheck = .Asking(next)
+    s.recheck_models()
+    assert s.recheck is .Asking(_) && s.selection() is .Some(_)
+    s.hear(client.models.Event { id: next, answer: .Catalog(.Ok([example("new"), example("left"), example("right")])) })
+    let .Some(choice) = s.selection() else { assert false; return }
+    assert choice.harness_id == "right" && choice.config_selections.get("model")? == "b"
+    assert s.recheck is .Resting
+    s.pick_draft(.Harness("left"))
+    let .Some(other) = s.selection() else { assert false; return }
+    assert other.harness_account_id == .Some("second") && other.config_selections.get("model")? == "b"
+}
+
+test "a check that fails behind the menu leaves the known models" {
+    let s = State.new()
+    let id = core.RequestId.new(1)
+    s.start_draft(Target { machine: client.workspaces.MachineId { text: "laptop" } }, id)
+    s.hear(client.models.Event { id, answer: .Catalog(.Ok([example("left")])) })
+    let next = core.RequestId.new(2)
+    s.recheck = .Asking(next)
+    s.hear(client.models.Event { id: next, answer: .Catalog(.Err(.Unreachable { reason: "offline" })) })
+    assert s.recheck is .Resting && s.selection() is .Some(choice) && choice.harness_id == "left"
+}
+
+test "a chat under way gets new models but keeps its own choice" {
+    let s = State.new()
+    s.picker = .Ready(example("left"))
+    let newer = example("left")
+    for opt in mut newer.options {
+        opt.current = "c"
+        opt.choices.push(client.models.Choice { value: "c", title: "C" })
+    }
+    s.recheck = .Asking(core.RequestId.new(1))
+    s.hear(client.models.Event { id: core.RequestId.new(1), answer: .Catalog(.Ok([move newer])) })
+    let .Ready(h) = s.picker else { assert false; return }
+    for opt in h.options {
+        if !(opt.id is .Config("model")) { continue }
+        assert opt.current != "c" && opt.choices.any({ choice => choice.value == "c" })
+    }
+}

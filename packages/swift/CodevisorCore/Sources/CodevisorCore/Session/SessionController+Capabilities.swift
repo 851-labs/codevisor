@@ -20,23 +20,7 @@ extension SessionController {
       await resolveAutomaticSelectionIfNeeded()
       await resolveDraftModelAvailabilityIfNeeded()
       await resolveDraftModelSettingsIfNeeded()
-      guard
-        configCache.needsCapabilityRevalidation(
-          forServer: target.serverId,
-          cwd: target.cwd
-        )
-      else { return }
-      let requestRevision = beginHarnessCapabilityRefresh()
-      Task {
-        _ = await self.prepareFromServerCapabilities(
-          serverClient,
-          target: target,
-          requestRevision: requestRevision
-        )
-        await self.resolveAutomaticSelectionIfNeeded()
-        await self.resolveDraftModelAvailabilityIfNeeded()
-        await self.resolveDraftModelSettingsIfNeeded()
-      }
+      Task { await self.loadChosenHarness(serverClient, target: target) }
       return
     }
     preparationState =
@@ -52,7 +36,29 @@ extension SessionController {
     await resolveDraftModelSettingsIfNeeded()
   }
 
+  private func loadChosenHarness(
+    _ serverClient: any CodevisorServerClienting, target: CapabilityFetchTarget
+  ) async {
+    guard let harnessId = selectedHarnessId else { return }
+    let response = try? await serverClient.capabilities(
+      cwd: target.cwd, harnessId: harnessId, configSelections: [:], sessionId: nil, check: .known)
+    guard let capability = response?.harnesses.first(where: { $0.harness.id == harnessId }),
+      capability.inspectionFailed != true, !capability.configOptions.isEmpty,
+      project.serverId == target.serverId, capabilityCwd == target.cwd, selectedHarnessId == harnessId
+    else { return }
+    configCache.store(capability, forServer: target.serverId)
+    configCache.storeSkills(from: [capability], forServer: target.serverId, cwd: target.cwd)
+    applyHarnessCapabilities(configCache.capabilities(forServer: target.serverId))
+    await resolveAutomaticSelectionIfNeeded()
+    await resolveDraftModelAvailabilityIfNeeded()
+    await resolveDraftModelSettingsIfNeeded()
+  }
+
   public func prepareExistingSessionCapabilities() async {
+    await loadExistingSessionCapabilities(check: .known)
+  }
+
+  private func loadExistingSessionCapabilities(check: CapabilityCheck) async {
     let harnessId = serverSession?.harnessId ?? selectedHarnessId ?? ""
     guard hasExistingAgentSession, let serverClient, !harnessId.isEmpty else { return }
     let startedAt = ProcessInfo.processInfo.systemUptime
@@ -63,7 +69,8 @@ extension SessionController {
         cwd: target.cwd,
         harnessId: harnessId,
         configSelections: savedSelections,
-        sessionId: serverSession?.id
+        sessionId: serverSession?.id,
+        check: check
       )
       guard let capability = response.harnesses.first(where: { $0.harness.id == harnessId }) else {
         existingConfigurationError = "The chat's harness is unavailable."
@@ -77,7 +84,9 @@ extension SessionController {
       }
       configCache.storeSkills(from: [capability], forServer: target.serverId, cwd: target.cwd)
       applyHarnessCapabilities([capability])
-      Task { await revalidateMachineModelsIfStale(serverClient) }
+      if !configCache.hasCatalog(forServer: target.serverId) {
+        Task { await revalidateMachineModelsIfStale(serverClient) }
+      }
       didLoadExistingHarnessCapabilities = true
       existingConfigurationError = nil
       updateConfigurationValidationState()
@@ -89,7 +98,7 @@ extension SessionController {
       await waitUntilServerReady()
       try? await Task.sleep(for: Self.capabilitiesRetryDelay)
       guard !Task.isCancelled else { return }
-      await prepareExistingSessionCapabilities()
+      await loadExistingSessionCapabilities(check: check)
     } catch {
       existingConfigurationError = serverErrorMessage(error)
       updateConfigurationValidationState()
@@ -103,7 +112,7 @@ extension SessionController {
     didLoadExistingHarnessCapabilities = false
     existingConfigurationError = nil
     updateConfigurationValidationState()
-    await prepareExistingSessionCapabilities()
+    await loadExistingSessionCapabilities(check: .recent)
   }
 
   public func refreshHarnessCapabilities() async {
