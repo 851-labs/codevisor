@@ -2,10 +2,10 @@ namespace server.pi
 
 pub struct Shown { pub is_output: bool, pub payload: server.values.Value }
 
-pub struct Outcome { pub reason: str, pub error: Option<str> }
+pub enum Outcome { Pending, Completed, Failed { detail: str } }
 
 pub struct Mapper {
-    pub outcome: Option<Outcome> = .None,
+    pub outcome: Outcome = .Pending,
     priv message: str = "",
     priv messages: u64 = 0,
     priv compactions: u64 = 0,
@@ -17,7 +17,7 @@ priv struct Tool { id: str, name: str, input: server.values.Value }
 
 priv struct Totals { input: f64 = 0.0, cached: f64 = 0.0, output: f64 = 0.0, reasoning: f64 = 0.0, total: f64 = 0.0 }
 
-pub fn Mapper.start_run(mut mapper: Mapper) { mapper.outcome = .None }
+pub fn Mapper.start_run(mut mapper: Mapper) { mapper.outcome = .Pending }
 
 pub fn Mapper.take(mut mapper: Mapper, kind: str, event: server.values.Value, context_window: Option<f64>) -> Vec<Shown> {
     match kind {
@@ -166,7 +166,7 @@ priv fn text_blocks(text: str) -> Vec<server.values.Value> {
 
 priv fn Mapper.finish_message(mut mapper: Mapper, message: server.values.Value, context_window: Option<f64>) -> Vec<Shown> {
     if !message.is_text("role", "assistant") { return [] }
-    mapper.outcome = .Some(Outcome { reason: message.owned("stopReason") ?? "stop", error: message.filled("errorMessage") })
+    mapper.outcome = outcome_of(message)
     let usage = message.record("usage")
     mapper.totals.add(usage)
     let totals = mapper.totals
