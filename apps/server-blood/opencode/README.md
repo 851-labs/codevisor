@@ -28,3 +28,14 @@
 | Delivered        | POST returns                                        | Remove the receipt and report acceptance                                              |
 
 A terminal event carries the input ID observed when it arrived. Ignore it if that turn has since been replaced. Each turn owns its pending messages, including their bodies.
+
+## OpenCode stream lifetime
+
+| State           | Stream ends                                                   | Session closes                                                | New prompt                   |
+| --------------- | ------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------- |
+| Open            | Lost with the diagnostic. Cancel questions and break the turn | Closed. Release the session once                              | Apply the normal turn checks |
+| Lost            | Retain the latest diagnostic                                  | ClosedAfterLoss with the diagnostic. Release the session once | Report the failure           |
+| Closed          | Ignore                                                        | Ignore                                                        | Report closure               |
+| ClosedAfterLoss | Ignore                                                        | Ignore                                                        | Report the failure           |
+
+Only Lost and ClosedAfterLoss count as an unexpected exit.

@@ -12,8 +12,7 @@ pub linear struct State {
     pub turn: Option<Turn>,
     receipts: std.Map<str, Receipt>,
     pub questions: Vec<HeldQuestion>,
-    pub failure: Option<str>,
-    pub is_closed: bool,
+    life: Life,
 }
 
 pub struct ChildSession { pub id: str, pub parent: str, pub depth: u64, pub title: Option<str> }
@@ -54,13 +53,12 @@ pub fn State.new(id: str, folder: str, emitter: server.harness.Emitter, move cat
         turn: .None,
         receipts: std.Map.new<str, Receipt>(),
         questions: [],
-        failure: .None,
-        is_closed: false,
+        life: .Open,
     }
 }
 
 pub fn State.release(move state: State) {
-    let State { id, folder, emitter, catalog, choice, subagents, tools, children, turn, receipts, questions, failure, is_closed } = move state
+    let State { id, folder, emitter, catalog, choice, subagents, tools, children, turn, receipts, questions, life } = move state
     server.harness.Emitter.release(move emitter)
     release_turn(move turn)
 }
