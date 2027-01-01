@@ -27,7 +27,9 @@ test "what the search found follows what becomes known" {
     d.advance_ms(100)
     d.send_msg(.Settings(.Search("sound")))
     d.advance_ms(100)
-    assert d.shows("No custom sounds")
+    // The empty-list message belongs in the page, never among the search results.
+    let field = d.rect_of("Search settings")
+    assert d.rect_of("No custom sounds").x > field.x + field.w
     let facts = client.samples.computer(.Linux)
     facts.sounds.push(client.device.Sound { path: "/samples/Bell.caf", name: "Bell", is_own: true })
     d.send_msg(.Learned(.Device(.Facts(move facts))))

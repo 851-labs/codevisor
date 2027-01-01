@@ -60,7 +60,7 @@ priv fn provider_rows(page: client.harnesses.ProviderPage) -> Vec<client.setting
             rows.push(.new("waiting", "Providers", .Buttons { status: .Busy(status), buttons: [] }))
         }
         .List(all, query) => {
-            if all.is_empty() { return [.value("empty", "No providers available", "")] }
+            if all.is_empty() { return [.sentence("empty", "No providers available")] }
             rows.push(.field("find provider", "Search providers", query, Msg.SearchProviders))
             let term = std.text.lower(std.text.trim(query))
             for p in all {
@@ -70,7 +70,7 @@ priv fn provider_rows(page: client.harnesses.ProviderPage) -> Vec<client.setting
                 }
                 rows.push(.open("provider ${p.id}", p.name, status, action(.Choose(p.id.clone()))))
             }
-            if rows.len() == 1 { rows.push(.value("no matches", "No matching providers", "")) }
+            if rows.len() == 1 { rows.push(.sentence("no matches", "No matching providers")) }
         }
         .Choose(p) => {
             for i in 0..p.methods.len() {
@@ -79,7 +79,7 @@ priv fn provider_rows(page: client.harnesses.ProviderPage) -> Vec<client.setting
                 }
                 rows.push(.open("method $i", "${p.name} · $title", .Quiet, action(.Method(i))))
             }
-            if p.methods.is_empty() { rows.push(.value("missing", "No sign-in methods available", "")) }
+            if p.methods.is_empty() { rows.push(.sentence("missing", "No sign-in methods available")) }
             if p.credential is .Saved(label) {
                 rows.push(.button("remove provider", label, .destructive("Remove…", .AskProvider(p.id.clone(), p.name.clone()))))
             }
