@@ -1,0 +1,34 @@
+namespace client.window
+
+struct OutsidePage { state: State, key: ui.Id }
+impl ui.App<Msg> for OutsidePage {
+    fn draw(page: OutsidePage, mut v: ui.View<Msg>) { draw_window(.Pane(page.key), page.state, mut v) }
+    fn on(mut page: OutsidePage, m: Msg, mut cmds: ui.Cmds<Msg>) { on(mut page.state, m.clone(), mut cmds) }
+}
+
+test "a new window draws only the moved controller and closes back into the workspace" {
+    let d = open_window(1540.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    press(mut d, .SplitRight)
+    rest(mut d)
+    let i = d.page.state.page_index() ?? return assert false
+    let page = d.page.state.pages[i]
+    let id = page.id().to_owned()
+    let tab = page.selected_id().to_owned()
+    d.send_msg(.Page(id, .Card(tab, kit.dock.PaneId { n: 2 }, .Window)))
+    rest(mut d)
+    assert d.shows("Message") && !d.shows("Search new tab options")
+    let key = d.page.state.pages[i].windows()[0].key
+    let part = OutsidePage { state: move d.page.state, key }
+    let other = kit.testing.TestWindow.open(820.0, 680.0, move part)
+    other.advance_ms(400)
+    assert other.shows("Search new tab options") && !other.shows("Message")
+    assert other.shows("Close Pane") && other.shows("Return to Workspace")
+    let (_, controls) = other.scene.slab.v.look.caption_insets()
+    assert other.rect_of("Close Pane").right() <= 820.0 - controls
+    assert other.focused_name().starts_with("Search new tab options")
+    other.click("Return to Workspace")
+    assert other.page.state.pages[i].windows().is_empty()
+    let home = other.page.state.pages[i].layout_snapshot()
+    assert home.tabs[0].panes.len() == 2 && home.tabs[0].splits.len() == 1
+}

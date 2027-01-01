@@ -5,21 +5,24 @@ namespace client.pages
 @derive(std.Json) struct SavedPage {
     version: u64, machine: str, workspace: str, opened: u64, selected: str
     tabs: Vec<SavedTab>, cards: Vec<SavedCard>
+    windows: Option<Vec<SavedWindow>> = .None
 }
 @derive(std.Json) struct SavedTab {
     identities: Option<Vec<Link>> = .None
     id: str, name: Option<str>, tree: kit.dock.StoredTree, shared: Vec<Link>, drafts: Vec<u64>
 }
 @derive(std.Json) struct Link { pane: u64, id: str }
+@derive(std.Json) struct SavedWindow { tab: str, pane: u64 }
 @derive(std.Json) struct SavedCard { tab: str, pane: u64, x: f32, y: f32, w: f32, h: f32 }
 
 /// Only settled frames belong on disk. A pointer gesture can still be cancelled.
-priv fn Card.saved(c: Card, size: ui.Size) -> SavedCard {
+priv fn Card.saved(c: Card, size: ui.Size) -> Option<SavedCard> {
     let r = match c.frame {
+        .Window(_, _) => return .None
         .Initial(i) => first_frame(i, size)
         .Rest(r) | .Drag { start: r, .. } => r
     }
-    SavedCard { tab: c.tab.clone(), pane: c.pane.n, x: r.x, y: r.y, w: r.w, h: r.h }
+    .Some(SavedCard { tab: c.tab.clone(), pane: c.pane.n, x: r.x, y: r.y, w: r.w, h: r.h })
 }
 
 pub fn State.device_layout(s: State) -> Option<str> {
@@ -42,9 +45,15 @@ pub fn State.device_layout(s: State) -> Option<str> {
         })
     }
     let size = s.tabs[s.selected].panes.dimensions()
+    let cards: Vec<SavedCard> = []
+    let windows: Vec<SavedWindow> = []
+    for c in s.cards {
+        if c.saved(size) is .Some(card) { cards.push(card) }
+        else { windows.push(SavedWindow { tab: c.tab.clone(), pane: c.pane.n }) }
+    }
     let record = SavedPage {
         version: 1, machine: s.machine.text.clone(), workspace: s.id.text.clone()
-        opened: s.opened, selected: s.selected_id().to_owned(), tabs, cards: [c.saved(size) for c in s.cards]
+        opened: s.opened, selected: s.selected_id().to_owned(), tabs, cards, windows: .Some(windows)
     }
     .Some(std.json.encode(record))
 }
@@ -121,6 +130,16 @@ pub fn State.from_layout(w: client.workspaces.Workspace, text: str) -> State {
     if s.tabs.is_empty() { s.placeholder() }
     s.sort_shared()
     s.selected = s.index_of(record.selected) ?? 0
+    if record.windows is .Some(windows) {
+        for outside in windows {
+            let i = s.index_of(outside.tab) ?? continue
+            let pane = kit.dock.PaneId { n: outside.pane }
+            let key = s.window_key(i, pane) ?? continue
+            if s.window_of(outside.tab, pane).is_none() {
+                s.cards.push(Card { tab: outside.tab.clone(), pane, frame: .Window(key, 1) })
+            }
+        }
+    }
     s.restore_cards(record.cards)
     s.refresh_strip()
     s

@@ -157,6 +157,7 @@ priv fn App.run_turn(
         window.News, notifications.Desktop, ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
         std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
+    if id is .Pane(_) { return (true, 0) }
     if id is .Viewer(_) {
         if a.window.screen_window() == id { a.update_screen(mut sh, mut w, t) }
         return (true, 0)

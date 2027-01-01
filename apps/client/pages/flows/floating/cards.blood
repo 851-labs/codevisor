@@ -3,7 +3,7 @@ namespace client.pages
 
 struct Card { tab: str, pane: kit.dock.PaneId, frame: Frame }
 pub enum CardAction {
-    Float, Return, Raise
+    Float, Window, Return, Raise
     Drag(Handle, ui.Size, ui.DragEvent)
     Step(Handle, ui.Size, f32, f32)
 }
@@ -22,16 +22,25 @@ fn State.card(
 ) {
     let i = s.index_of(id) ?? return
     let at = s.cards.find_index({ c => c.tab == id && c.pane == pane })
-    if a is .Float {
+    if a is .Float | .Window {
         if s.tabs[i].leaves.any({ l => l.pane == pane && l.is_main(s.main_chat) }) { return }
         let tree = s.tabs[i].panes.tree
         if at is .Some(_) || tree.docked_count() <= 1 || !tree.panes().contains(pane) { return }
         let size = s.tabs[i].panes.dimensions()
         if size.w > 0.0 && (size.w < 304.0 || size.h < 204.0) { return }
         let frame = Frame.Initial(s.cards.len())
+        if a is .Window {
+            if s.tabs[i].hosted() { return }
+            let key = s.window_key(i, pane) ?? return
+            frame = .Window(key, 1)
+        }
         s.cards.push(Card { tab: id.clone(), pane, frame })
     } else {
         let j = at ?? return
+        if s.cards[j].frame is .Window(key, n) && !(a is .Return) {
+            if a is .Raise { s.cards[j].frame = .Window(key, n + 1) }
+            return
+        }
         if a is .Drag(handle, size, event) {
             s.cards[j].frame.drag(handle, size, event)
             if event.kind != .Start { return }
@@ -43,13 +52,19 @@ fn State.card(
         let c = s.cards.remove(j) catch { std.NotFound => return }
         if a is .Return { s.selected = i } else { s.cards.push(move c) }
     }
-    if a is .Return | .Float {
+    if a is .Return | .Float | .Window {
         let hidden = [c.pane for c in s.cards if c.tab == id]
         s.tabs[i].panes.change(cmds.now()) { mut tree =>
             tree.hide(hidden)
-            let _ = tree.focus_on(pane)
+            if a is .Window {
+                if tree.focused() == pane {
+                    for id in tree.panes() {
+                        if !tree.is_hidden(id) { let _ = tree.focus_on(id); break }
+                    }
+                }
+            } else { let _ = tree.focus_on(pane) }
         }
-        s.enter(mut cmds)
+        if !(a is .Window) { s.enter(mut cmds) }
     } else {
         let _ = s.tabs[i].panes.tree.focus_on(pane)
     }
@@ -57,11 +72,14 @@ fn State.card(
 }
 
 priv const MARGIN: f32 = 12.0
-enum Frame { Initial(u64), Rest(ui.Rect), Drag { start: ui.Rect, current: ui.Rect } }
+enum Frame { Window(ui.Id, u64), Initial(u64), Rest(ui.Rect), Drag { start: ui.Rect, current: ui.Rect } }
 @derive(Copy, Eq) pub enum Handle { Move, Resize(i32, i32) }
 
 fn Frame.rect(f: Frame, size: ui.Size) -> ui.Rect {
-    match f { .Initial(i) => first_frame(i, size), .Rest(r) => r, .Drag { current, .. } => current }
+    match f {
+        .Initial(i) => first_frame(i, size), .Rest(r) => r, .Drag { current, .. } => current
+        .Window(_, _) => ui.Rect.new(0.0, 0.0, size.w, size.h)
+    }
 }
 
 fn first_frame(index: u64, size: ui.Size) -> ui.Rect {
@@ -117,6 +135,7 @@ fn Frame.drag(mut f: Frame, handle: Handle, size: ui.Size, event: ui.DragEvent) 
 
 fn State.draw_cards(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     for c in s.cards {
+        if c.frame is .Window(_, _) { continue }
         let i = s.index_of(c.tab) ?? continue
         let tab = s.tabs[i]
         let leaf = tab.leaves[tab.leaves.find_index({ l => l.pane == c.pane }) ?? continue]

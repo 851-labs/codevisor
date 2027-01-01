@@ -1,0 +1,88 @@
+namespace client.pages
+
+pub struct PaneWindow {
+    pub key: ui.Id, pub title: str, pub raised: u64
+}
+
+fn Tab.hosted(t: Tab) -> bool { t.leaves.any({ l => l.content is .Placeholder(.Chat { .. }) }) }
+
+fn State.window_key(s: State, i: u64, pane: kit.dock.PaneId) -> Option<ui.Id> {
+    let tab = s.tabs[i]
+    let j = tab.leaves.find_index({ leaf => leaf.pane == pane }) ?? return .None
+    let leaf = tab.leaves[j]
+    if leaf.is_main(s.main_chat) { return .None }
+    .Some(ui.Id.root().child(s.machine.text).child(s.id.text).child(leaf.wire_id))
+}
+
+/// Resolve the host of a pane when presenting a reply such as an attachment preview.
+pub fn State.window_of(s: State, tab: str, pane: kit.dock.PaneId) -> Option<ui.Id> {
+    for c in s.cards {
+        if c.tab != tab || c.pane != pane { continue }
+        if c.frame is .Window(key, _) { return .Some(key) }
+    }
+    .None
+}
+
+pub fn State.windows(s: State) -> Vec<PaneWindow> {
+    let out: Vec<PaneWindow> = []
+    for c in s.cards {
+        let .Window(key, raised) = c.frame else { continue }
+        let i = s.index_of(c.tab) ?? continue
+        out.push(PaneWindow { key, title: s.tabs[i].title_of(c.pane), raised })
+    }
+    out
+}
+
+pub fn State.owns_window(s: State, key: ui.Id) -> bool { s.outside(key).is_some() }
+
+priv fn State.outside(s: State, key: ui.Id) -> Option<u64> {
+    s.cards.find_index({ c => c.frame is .Window(id, _) && key == id })
+}
+
+/// A native close sends the pane home. Close Pane still asks before stopping a working chat.
+fn State.return_window(mut s: State, key: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    let i = s.outside(key) ?? return
+    let tab = s.cards[i].tab.clone()
+    let pane = s.cards[i].pane
+    s.card(tab, pane, .Return, mut cmds)
+}
+
+pub fn State.draw_window(
+    s: State, key: ui.Id, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let c = s.cards[s.outside(key) ?? return]
+    let tab = s.tabs[s.index_of(c.tab) ?? return]
+    let leaf = tab.leaves[tab.leaves.find_index({ l => l.pane == c.pane }) ?? return]
+    let style = v.style(ui.Style { bg: .Some(p.window_background) })
+    v.col("pane", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style }) { mut v =>
+        let h = kit.TOOLBAR_HEIGHT
+        v.row("bar", ui.Box { w: .Fill, h: .Fixed(h), align: .Center, gap: kit.SPACE_S }) { mut v =>
+            let (left, right) = v.look().caption_insets()
+            let inset = std.num.max(kit.SPACE_S, left)
+            v.rect("controls", ui.Box { w: .Fixed(inset) })
+            let font = p.font_with_face(.Title3, ui.FACE_SEMIBOLD)
+            let title = kit.truncate(mut v, leaf.title, font, std.num.max(0.0, size.w - inset - right - 96.0), .Tail)
+            let ink = if p.dark || !p.is_active || p.has_increased_contrast { p.label } else { p.ink(0.70) }
+            v.text_box("title", title, .Fill, .Hug, v.style(ui.Style { font, color: .Some(ink) }))
+            v.describe_heading(1)
+            let button = kit.IconButton { side: 24.0, symbol_size: 13.0, role: .Ghost }
+            kit.icon_button(
+                mut v, "dock", "Return to Workspace", client.icons.Icon.ReturnPane.symbol(), button, p, .ReturnWindow(key)
+            )
+            kit.icon_button(
+                mut v, "close", "Close Pane", client.icons.Icon.Dismiss.symbol(), button, p,
+                .ClosePane(c.tab.clone(), c.pane)
+            )
+            v.rect("end", ui.Box { w: .Fixed(right + kit.SPACE_S) })
+        }
+        let room = ui.Size { w: size.w, h: std.num.max(1.0, size.h - h) }
+        v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.scope("part", { (move m: client.contents.Msg) -> Msg => .Content {
+                tab: c.tab.clone(), pane: c.pane, msg: move m
+            } }) { mut v =>
+                leaf.content.draw(leaf.title, keys, room, p, mut v)
+                leaf.content.draw_tips(p, mut v)
+            }
+        }
+    }
+}
