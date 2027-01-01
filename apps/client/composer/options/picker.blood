@@ -14,9 +14,23 @@ enum Picker {
 }
 struct Pick { option: client.models.OptionId, previous: str, value: str }
 
-pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) -> Option<Msg> needs {
+pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId,
+    main: Option<client.workspaces.ChatId>, a: Availability
+) -> Option<Msg> needs {
     client.models.Models
 } {
+    let side = main is .Some(id) && id != chat
+    let place: Location = if !side && a == .Ready { .IdleMain } else { .Other }
+    if place != s.location { return .Some(.Located(place)) }
+    // A brand new chat can acquire its agent session after the initial model read.
+    if s.session is .Sent && place == .IdleMain && s.suggestions is .Open(t, _, _)
+        && t.trigger is .Slash && "fork".starts_with(t.query) && s.picker is .Ready(h)
+        && h.skills is .Some(native) && native.commands is .Some(commands) && commands.contains("fork") {
+        return .Some(.CheckSession(client.models.Models.ask(machine, .Session(chat.text.clone()))))
+    }
+    if s.fork is .Pending {
+        return .Some(.ForkStarted(client.models.Models.ask(machine, .Fork(machine.clone(), chat.clone()))))
+    }
     if s.goal is .Pending(change) {
         let request = client.models.Request.Goal(chat.text.clone(), change.action.clone())
         return .Some(.AskedGoal(client.models.Models.ask(machine, request)))
@@ -36,6 +50,8 @@ pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.wo
     .Some(.Asked(client.models.Models.ask(machine, request)))
 }
 pub fn State.accepts(s: State, e: client.models.Event) -> bool {
+    if s.session is .Checking(id) && e.id == id { return true }
+    if s.fork is .Waiting(id) && id == e.id { return true }
     if s.goal is .Saving(id, _) && e.id == id { return true }
     if s.skills is .Fetching(id) && e.id == id { return true }
     match s.picker {
@@ -57,6 +73,13 @@ fn State.asked(mut s: State, id: core.RequestId) {
 }
 fn State.hear(mut s: State, move e: client.models.Event) {
     if !s.accepts(e) { return }
+    if s.session is .Checking(id) && e.id == id {
+        s.session = .Missing
+        if e.answer is .Session(.Ok(session)) && session.agent_session_id is .Some(agent) && !agent.is_empty() {
+            s.session = .Existing
+        }
+        return
+    }
     if e.answer is .Goal(result) { s.goal_result(e.id, result); return }
     if s.skills is .Fetching(id) && e.id == id {
         if move e.answer is .Skills(result) {
@@ -78,6 +101,9 @@ fn State.hear(mut s: State, move e: client.models.Event) {
         return
     }
     match move e.answer {
+        .Forked(_, _, reply) => s.fork = match move reply {
+            .Ok(_) => .Idle, .Err(why) => .Failed(why.message())
+        }
         .Goal(_) | .Skills(_) => {}
         .Session(.Ok(session)) => {
             if session.agent_session_id is .Some(id) && !id.is_empty() { s.session = .Existing }

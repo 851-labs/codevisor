@@ -99,10 +99,17 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         else { events.push(.Answered(move e)) }
     }
     for e in move client.models.Models.take_events() {
+        if e.answer is .Forked(machine, chat, .Ok(child)) {
+            s.history.fork = .Some(ForkTarget {
+                source: client.notifications.Target { machine: machine.clone(), chat: chat.clone() }
+                destination: client.notifications.Target { machine: machine.clone(), chat: child.clone() }
+            })
+        }
         if move s.launch.models(e) is .Some(m) { out.push(.Launch(move m)); continue }
         if s.draft.accepts(e) { out.push(.Draft(.Compose(.Model(move e)))) }
         else { events.push(.Model(move e)) }
     }
+    if move s.ready_fork() is .Some(m) { out.push(move m) }
     for event in move client.chats.Chats.take_events() {
         let e = move event
         s.launch.chrome.receive(mut e)
@@ -321,4 +328,19 @@ pub fn State.notifications(
 fn State.shows_code_sidebar(s: State) -> bool {
     s.side is .Code && !(s.panes.placement(.Sidebar) is .Hidden) && s.settings.is_none()
         && !s.launch.covered() && s.controls_workspace()
+}
+
+/// The reply and the new workspace can arrive in either order. Never pull someone back after switching chats.
+fn State.ready_fork(mut s: State) -> Option<Msg> {
+    let .Some(target) = s.history.fork else { return .None }
+    if s.visible_chat() != .Some(target.source.clone()) { s.history.fork = .None; return .None }
+    for w in s.known.workspaces {
+        if w.machine != target.destination.machine { continue }
+        if w.tabs.any({ t => t.content is .Chat { id, .. } && id == target.destination.chat }) {
+            let open = Msg.OpenAlert(target.destination.clone())
+            s.history.fork = .None
+            return .Some(move open)
+        }
+    }
+    .None
 }

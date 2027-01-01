@@ -1,0 +1,21 @@
+namespace client.window
+
+test "a fork waits for its workspace and cannot pull someone back after switching" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    rest(mut d)
+    let .Some(source) = d.page.state.visible_chat() else { return assert false }
+    let destination = client.notifications.Target {
+        machine: source.machine.clone(), chat: client.workspaces.ChatId { text: "waiting" }
+    }
+    d.page.state.history.fork = .Some(ForkTarget { source: source.clone(), destination: destination.clone() })
+    assert d.page.state.ready_fork() is .None && d.page.state.history.fork is .Some(_)
+    destination.chat.text = "chart-token-spend-per-model-chat"
+    d.page.state.history.fork = .Some(ForkTarget { source: source.clone(), destination: destination.clone() })
+    assert d.page.state.ready_fork() is .Some(.OpenAlert(target)) && target == destination
+    assert d.page.state.ready_fork() is .None
+    open_workspace(mut d, "Chart token spend per model")
+    rest(mut d)
+    d.page.state.history.fork = .Some(ForkTarget { source, destination })
+    assert d.page.state.ready_fork() is .None && d.page.state.history.fork is .None
+}

@@ -6,6 +6,7 @@ pub service Models {
 }
 pub enum GoalAction { Set(str), Status(api.GoalStatus), Clear }
 pub enum Request {
+    Fork(client.workspaces.MachineId, client.workspaces.ChatId)
     Goal(str, GoalAction)
     Skills(Option<str>)
     Session(str)
@@ -14,6 +15,7 @@ pub enum Request {
 }
 pub struct Event { pub id: core.RequestId, pub answer: Answer }
 pub enum Answer {
+    Forked(client.workspaces.MachineId, client.workspaces.ChatId, Result<client.workspaces.ChatId, api.Failure>)
     Goal(Result<(), api.Failure>)
     Skills(Result<api.ComposerSkills, api.Failure>)
     Session(Result<Session, api.Failure>)

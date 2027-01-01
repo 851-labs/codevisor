@@ -5,9 +5,11 @@ pub struct Question { priv action: client.models.Request }
     session: client.models.Session
     state_updates: Vec<api.Json> = []
 }
+@derive(std.Json) struct Created { id: str }
 impl client.calls.Question<client.models.Event> for Question {
     fn request(q: Self) -> api.Request {
         match q.action {
+            .Fork(_, chat) => api.post_session_fork_(chat.text)
             .Goal(chat, .Clear) => api.delete_session_goal(chat)
             .Goal(chat, .Set(text)) => api.post_session_goal(chat, api.SetGoalRequest {
                 objective: .Some(text.clone()), status: .Some(.Active)
@@ -34,6 +36,10 @@ impl client.calls.Question<client.models.Event> for Question {
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.models.Event {
         let answer: client.models.Answer = match q.action {
+            .Fork(machine, chat) => .Forked(machine.clone(), chat.clone(), match move reply.read<Created>() {
+                .Ok(fork) => .Ok(client.workspaces.ChatId { text: move fork.id })
+                .Err(why) => .Err(move why)
+            })
             .Goal(_, _) => .Goal(reply.done())
             .Skills(_) => .Skills(reply.read<api.ComposerSkills>())
             .Session(_) => .Session(match move reply.read<Detail>() {
