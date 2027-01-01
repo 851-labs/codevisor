@@ -24,3 +24,8 @@ esac
 # shellcheck disable=SC2086
 "$clang" -std=c23 -O1 -g -Wall -Wextra -Werror ${CFLAGS:-} "-I$wgpu/include" "$here/renderer.c" "$here/renderer_test.c" -o "$folder/test.exe" $libraries
 "$folder/test.exe" "$@"
+
+# The Windows client check runs this script after fetching wgpu. Exercise the whole window on WARP too.
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ "$#" = 0 ]; then
+    case "$system" in windows-*) (cd "$root" && sh ./b pictures) ;; esac
+fi

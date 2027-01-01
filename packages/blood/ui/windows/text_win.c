@@ -1197,6 +1197,15 @@ static bool ensure_ct_atlas(UiText *t) {
     return true;
 }
 
+// A coverage step locates part of an outline between two pixels. Split the
+// extra ink between those pixels in proportion to how much of the edge is
+// still inside each one. A partial pixel next to empty space fills first.
+static float edge_share(int a, int b) {
+    int step = abs(a - b);
+    if (step == 255) return (float)b;
+    return (float)(step * (a < b ? a : 255 - a)) / (255 - step);
+}
+
 static const GlyphEntry *raster_glyph(
     UiText *t, IDWriteFontFace *face, uint16_t face_id,
     uint32_t em_q4, uint16_t gid, uint32_t subbin, bool is_icon, uint32_t ink
@@ -1364,11 +1373,11 @@ static const GlyphEntry *raster_glyph(
             }
             const float radius = inks[ink].more_px * 0.5f;
             for (uint32_t x = 0; x < gw; ++x) {
-                int a = src[x], extra = 0;
-                if (x && src[x-1] > a) extra += src[x-1] - a;
-                if (x+1 < gw && src[x+1] > a) extra += src[x+1] - a;
-                if (y && *(src + x - gw) > a) extra += *(src + x - gw) - a;
-                if (y+1 < gh && src[x+gw] > a) extra += src[x+gw] - a;
+                int a = src[x];
+                float extra = edge_share(a, x ? src[x-1] : 0)
+                            + edge_share(a, x+1 < gw ? src[x+1] : 0)
+                            + edge_share(a, y ? *(src + x - gw) : 0)
+                            + edge_share(a, y+1 < gh ? src[x+gw] : 0);
                 dst_g[dx_g+x] = (uint8_t)fminf(255, a + radius * extra + 0.5f);
             }
         }
