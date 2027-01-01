@@ -98,6 +98,16 @@
       window.setFrame(NSRect(origin: origin, size: size), display: true)
     }
 
+    static func alignSettings() {
+      guard
+        let window = NSApp.windows.first(where: {
+          $0.isVisible && $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window"
+        }),
+        let screen = window.screen
+      else { return }
+      window.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - window.frame.width, y: window.frame.minY))
+    }
+
     static func resize(to size: NSSize) {
       guard let window = mainWindow else { return }
       let top = window.frame.maxY

@@ -37,9 +37,9 @@ export const chatScenes = {
     size: [1120, 640],
     ...recovery("older", [
       ...loadedChat,
-      ["say", "older"],
+      ["say", "older " + chatNamed(doneChat).id],
       ["await", "Loading older messages"],
-      ["say", "older"]
+      ["say", "older " + chatNamed(doneChat).id]
     ])
   },
   "chat-empty": recovery("empty", [open("Cache prompt prefixes between runs"), open(doneChat)]),
