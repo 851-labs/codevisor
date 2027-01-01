@@ -6,6 +6,8 @@ Package {
         Dep { name: "api" }
         Dep { name: "client.control" }
         Dep { name: "client.simulator", allow_ffi: true }, Dep { name: "client.simulators" }
+        Dep { name: "client.desktop_setup.flow" }
+        Dep { name: "client.desktop_setup" }, Dep { name: "client.desktop_setup.pane", allow_ffi: true }
         Dep { name: "client.desktops" }
         Dep { name: "client.desktop", allow_ffi: true }
         Dep { name: "client.find", allow_ffi: true }

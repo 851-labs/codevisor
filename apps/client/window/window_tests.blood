@@ -945,3 +945,20 @@ test "a banner reopens the exact chat tab and a different machine cannot claim i
     d.send_msg(.OpenAlert(target.clone()))
     assert d.page.state.visible_chat() == .Some(target)
 }
+
+test "disconnect opens Linux setup, cancel keeps the desktop, and Open reconnects in view only" {
+    provide { client.samples.Everything } {
+        let d = open_window(960.0, client.samples.snapshot())
+        d.page.state.desktop = .Some(.Viewing(client.desktop.State.new()))
+        d.send_msg(.Desktop(.Stop))
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Open Desktop")
+        d.click("Remove Desktop…")
+        for m in move d.page.state.take_news() { d.send_msg(m) }
+        assert d.shows("Cancel")
+        d.key(.Escape, ui.Mods {})
+        for m in move d.page.state.take_news() { d.send_msg(m) }
+        d.click("Open Desktop")
+        assert d.page.state.desktop is .Some(.Viewing(s)) && s.transport is .Vnc
+    }
+}

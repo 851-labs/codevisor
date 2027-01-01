@@ -7,11 +7,12 @@ priv const CURSOR_SLOT: u32 = 42
 fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn) needs {
     desktops.Desktops, mac_viewer.MacViewer, ui.WindowHost
 } {
-    let .Some(s) = move std.mem.take(mut a.window.desktop) else { return }
+    if !(a.window.desktop is .Some(.Viewing(_))) { return }
+    let .Some(.Viewing(s)) = move std.mem.take(mut a.window.desktop) else { return }
     let submitted = s.needs_receipt() && t.rebuilt
     let target = s.transport.clone()
     let requests = s.take_requests()
-    a.window.desktop = .Some(move s)
+    a.window.desktop = .Some(.Viewing(move s))
     if submitted { a.send(mut w, .Desktop(.Submitted(ui.WindowHost.now_ns()))) }
     for request in move requests {
         let job = if request is .SendClipboard {

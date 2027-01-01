@@ -1,11 +1,11 @@
-namespace client.desktop_setup
+namespace client.desktop_setup.flow
 
 /// A setup attempt moves forward only. Rechecking a busy host must never repeat a mutation.
 @derive(Copy, Eq) pub enum Step { Inspect, Prepare, RemovedOld, Installed, Finish }
 @derive(Copy, Eq) pub enum Confirmation { ReplaceOld, ReplaceUnmanaged, Remove, StopSharing }
 pub enum Phase {
     Checking
-    Pending(core.RequestId, Operation, Step)
+    Pending(core.RequestId, client.desktop_setup.Operation, Step)
     Waiting(Step)
     NoDesktop(api.DesktopStatus)
     Ready(api.DesktopStatus)
@@ -15,15 +15,15 @@ pub enum Phase {
     Unavailable
     Failed(str)
 }
-pub enum Msg { Check, SetUp, Remove, Confirm, Cancel, Answer(Event) }
+pub enum Msg { Check, SetUp, Remove, Confirm, Cancel, Answer(client.desktop_setup.Event) }
 
 pub struct State {
     pub machine: client.workspaces.MachineId
     pub phase: Phase = .Checking
 }
 
-priv fn State.ask(mut s: State, op: Operation, after: Step) needs { Setup } {
-    s.phase = .Pending(Setup.ask(s.machine, op), op, after)
+priv fn State.ask(mut s: State, op: client.desktop_setup.Operation, after: Step) needs { client.desktop_setup.Setup } {
+    s.phase = .Pending(client.desktop_setup.Setup.ask(s.machine, op), op, after)
 }
 
 priv fn resting(move status: api.DesktopStatus) -> Phase {
@@ -39,7 +39,7 @@ priv fn admin(status: api.DesktopStatus, action: str) -> Phase {
     .NeedsAdministrator("$action needs an administrator.", status.setup_command.clone() ?? "codevisor desktop setup")
 }
 
-fn State.advance(mut s: State, move status: api.DesktopStatus, step: Step) needs { Setup } {
+fn State.advance(mut s: State, move status: api.DesktopStatus, step: Step) needs { client.desktop_setup.Setup } {
     if status.busy is .Some(_) { s.phase = .Waiting(step); return }
     if step is .Inspect | .Finish { s.phase = resting(move status); return }
     if step is .Installed && status.failure is .Some(reason) { s.phase = .Failed(reason.clone()); return }
@@ -62,7 +62,7 @@ fn State.advance(mut s: State, move status: api.DesktopStatus, step: Step) needs
     } else { s.ask(.Start, .Finish) }
 }
 
-pub fn State.on(mut s: State, move msg: Msg) needs { Setup } {
+pub fn State.on(mut s: State, move msg: Msg) needs { client.desktop_setup.Setup } {
     match move msg {
         .Check => match s.phase {
             .Asking(_, _) | .Pending(_, _, _) => {}

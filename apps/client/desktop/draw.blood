@@ -39,6 +39,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                         .Unclassified(message) => message.clone() ?? "Couldn’t connect to the desktop."
                     }
                     v.text("reason", why, label)
+                    if s.transport is .Vnc { kit.button(mut v, "manage", "Desktop Setup", button, p, .Stop) }
                     kit.button(mut v, "retry", if takeover { "View Here" } else { "Retry" }, button, p, .Connect)
                 }
                 .Live { control, .. } => {

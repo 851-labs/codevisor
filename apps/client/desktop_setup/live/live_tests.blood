@@ -35,7 +35,7 @@ priv layer Host: client.calls.Addresses {
         api.testing.Server.answer(.Get, "/v1/desktop", reply)
         api.testing.Server.fail_with(.Delete, "/v1/desktop", .Refused { status: 409, message: "Desktop changed" })
         let machine = client.workspaces.MachineId { text: "scratch" }
-        let state = client.desktop_setup.State { machine }
+        let state = client.desktop_setup.flow.State { machine }
         scope {
             let work = fork { client.calls.run_worker<Question, client.desktop_setup.Event>(end) }
             state.on(.Check)

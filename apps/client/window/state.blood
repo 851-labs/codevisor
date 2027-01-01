@@ -4,11 +4,16 @@ namespace client.window
 @derive(Copy, Eq) pub enum WindowId { Main }
 
 @derive(Copy, Eq) enum Side { Code, Bots }
+pub enum Desktop {
+    Viewing(client.desktop.State)
+    Managing(client.desktop_setup.flow.State, Vec<client.desktop_setup.flow.Msg>)
+}
 pub enum Msg {
     Arrange(str, client.workspaces.WorkspaceId, client.pages.LayoutAction, bool)
     Destination(client.workspaces.WorkspaceId, api.ClientNavigationRequestDestination)
     Target(client.workspaces.MachineId, Option<str>)
     Simulator(client.simulator.Msg)
+    Setup(client.desktop_setup.pane.Msg), SetupChanged, PollSetup
     Desktop(client.desktop.Msg)
     AddProject(client.add_project.Msg)
     Import(client.add_project.ImportMsg)
@@ -44,7 +49,7 @@ pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg { .Sidebar(client.side
 pub struct State {
     priv receipt: Receipt = .None
     pub simulator: Option<client.simulator.State> = .None
-    pub desktop: Option<client.desktop.State> = .None
+    pub desktop: Option<Desktop> = .None
     priv adding: client.add_project.State = .Closed
     priv imports: client.add_project.Imports = client.add_project.Imports.new()
     priv draft: client.new_chat.State = client.new_chat.State.new()

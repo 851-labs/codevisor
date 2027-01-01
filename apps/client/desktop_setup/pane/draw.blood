@@ -1,7 +1,7 @@
 namespace client.desktop_setup.pane
 
 @derive(Copy) pub enum Size { Pane, Card }
-pub enum Msg { Setup(client.desktop_setup.Msg), OpenTerminal(str) }
+pub enum Msg { Setup(client.desktop_setup.flow.Msg), Open, CopyCommand(str) }
 
 priv fn progress(op: client.desktop_setup.Operation, machine: str) -> str {
     match op {
@@ -14,7 +14,7 @@ priv fn progress(op: client.desktop_setup.Operation, machine: str) -> str {
     }
 }
 
-priv fn question(q: client.desktop_setup.Confirmation, machine: str) -> (str, str, str, kit.ButtonRole) {
+priv fn question(q: client.desktop_setup.flow.Confirmation, machine: str) -> (str, str, str, kit.ButtonRole) {
     match q {
         .Remove => ("Remove the desktop on $machine?", "This closes everything open in it.", "Remove Desktop", .Destructive)
         .StopSharing => ("Stop sharing the desktop on $machine?", "The desktop keeps running. Codevisor only forgets it.",
@@ -26,7 +26,7 @@ priv fn question(q: client.desktop_setup.Confirmation, machine: str) -> (str, st
     }
 }
 
-pub fn draw(phase: client.desktop_setup.Phase, machine: str, size: Size, p: kit.Palette, mut v: ui.View<Msg>) {
+pub fn draw(phase: client.desktop_setup.flow.Phase, machine: str, size: Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let pane = size is .Pane
     let gap = if pane { 12.0f32 } else { 8.0f32 }
     let pad = if pane { 24.0f32 } else { 16.0f32 }
@@ -54,20 +54,28 @@ pub fn draw(phase: client.desktop_setup.Phase, machine: str, size: Size, p: kit.
             let busy = match phase {
                 .Checking => progress(.Status, machine)
                 .Pending(_, op, _) => progress(op, machine)
-                .Waiting(_) => progress(.Install, machine)
-                .Ready(_) => progress(.Start, machine)
-                .NoDesktop(_) | .Stopped(_) | .NeedsAdministrator(_, _) | .Unavailable | .Failed(_) | .Asking(_, _) => ""
+                .Waiting(_) => "Waiting for setup on $machine…"
+                .Ready(_) => ""
+                .NoDesktop(_) | .Stopped(_) | .NeedsAdministrator(_, _) | .Unavailable
+                | .Failed(_) | .Asking(_, _) => ""
             }
             if !busy.is_empty() {
                 kit.spinner(mut v, "progress", busy, 16.0, p)
                 v.text("caption", busy, label)
                 return
             }
-            let icon = if phase is .Failed(_) | .Stopped(_) { client.icons.Icon.Warning } else { client.icons.Icon.Desktop }
+            let icon = if phase is .Failed(_) | .Stopped(_) { client.icons.Icon.Warning }
+                else { client.icons.Icon.Desktop }
             let side = if pane { 26.0f32 } else { 17.0f32 }
             v.system_symbol("icon", icon.symbol().name(), side, side, ui.SYMBOL_REGULAR, .Color { color: p.secondary })
             v.decorative()
             match phase {
+                .Ready(status) => {
+                    v.text("message", "The desktop on $machine is running.", label)
+                    kit.button(mut v, "open", "Open Desktop", button, p, .Open)
+                    let action = if status.unmanaged == .Some(true) { "Stop Sharing…" } else { "Remove Desktop…" }
+                    kit.button(mut v, "remove", action, button, p, .Setup(.Remove))
+                }
                 .NoDesktop(status) => {
                     let old = status.state is .Outdated
                     let message = if old { "This desktop was set up for an older version of Codevisor." }
@@ -86,10 +94,12 @@ pub fn draw(phase: client.desktop_setup.Phase, machine: str, size: Size, p: kit.
                 }
                 .NeedsAdministrator(reason, command) => {
                     v.text("message", reason, quiet)
-                    kit.button(mut v, "terminal", "Open Terminal", button, p, .OpenTerminal(command.clone()))
+                    v.text("command", command, label)
+                    kit.button(mut v, "copy", "Copy Command", button, p, .CopyCommand(command.clone()))
+                    kit.button(mut v, "check", "Check Again", button, p, .Setup(.Check))
                 }
                 .Unavailable => v.text("message", "Desktop setup isn’t available on $machine.", quiet)
-                .Checking | .Pending(_, _, _) | .Waiting(_) | .Ready(_) | .Asking(_, _) => {}
+                .Checking | .Pending(_, _, _) | .Waiting(_) | .Asking(_, _) => {}
             }
         }
     }

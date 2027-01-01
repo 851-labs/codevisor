@@ -1,0 +1,8 @@
+/// Model: setup and removal of a Linux desktop.
+Package {
+    name: "client.desktop_setup.flow"
+    caps: []
+    deps: [
+        Dep { name: "client.desktop_setup" }, Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.workspaces" }
+    ]
+}
