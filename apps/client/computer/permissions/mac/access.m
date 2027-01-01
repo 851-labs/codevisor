@@ -19,26 +19,38 @@ static bool openPane(Permission permission) {
     return [[NSWorkspace sharedWorkspace] openURL:url];
 }
 
-static bool relaunch(void) {
+static bool startAgain(void) {
     NSProcessInfo *info = NSProcessInfo.processInfo;
-    NSURL *executable = NSBundle.mainBundle.executableURL;
-    if (!executable || !info.arguments.count) return false;
+    NSBundle *bundle = NSBundle.mainBundle;
+    if (!bundle.executablePath || !info.arguments.count) return false;
+    NSArray *given = [info.arguments subarrayWithRange:NSMakeRange(1, info.arguments.count - 1)];
+    NSMutableArray *command = [NSMutableArray new];
+    if ([bundle.bundlePath.pathExtension isEqual:@"app"]) {
+        [command addObject:@"/usr/bin/open"];
+        [info.environment enumerateKeysAndObjectsUsingBlock:^(NSString *name, NSString *value, BOOL *stop) {
+            (void)stop;
+            if (![name hasPrefix:@"CODEVISOR_"]) return;
+            [command addObjectsFromArray:@[@"--env", [NSString stringWithFormat:@"%@=%@", name, value]]];
+        }];
+        [command addObject:bundle.bundlePath];
+        if (given.count) [command addObject:@"--args"];
+    } else {
+        [command addObject:bundle.executablePath];
+    }
+    [command addObjectsFromArray:given];
     NSTask *helper = [NSTask new];
     helper.executableURL = [NSURL fileURLWithPath:@"/bin/sh"];
-    NSMutableArray *arguments = [@[
+    NSArray *wait = @[
         @"-c", @"owner=$1; shift; while /bin/kill -0 \"$owner\" 2>/dev/null; do /bin/sleep 0.1; done; exec \"$@\"",
-        @"relaunch", @(info.processIdentifier).stringValue, executable.path
-    ] mutableCopy];
-    [arguments addObjectsFromArray:[info.arguments subarrayWithRange:NSMakeRange(1, info.arguments.count - 1)]];
-    helper.arguments = arguments;
-    if (![helper launchAndReturnError:nil]) return false;
-    dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
-    return true;
+        @"start-again", @(info.processIdentifier).stringValue
+    ];
+    helper.arguments = [wait arrayByAddingObjectsFromArray:command];
+    return [helper launchAndReturnError:nil];
 }
 
 uint64_t cv_computer_permission(uint64_t permission, uint64_t action) {
     @autoreleasepool {
-        if (action == Restart) return relaunch() ? Requested : Unavailable;
+        if (action == Restart) return startAgain() ? Requested : Unavailable;
         if (permission == LocalNetwork && action == Settings) return openPane(permission) ? Requested : Unavailable;
         if (permission != Accessibility && permission != Recording) return Unavailable;
         static Decision decisions[3];
