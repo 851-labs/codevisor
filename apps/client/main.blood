@@ -41,6 +41,7 @@ pub fn main() -> u8 {
                 }
             }
             .Machines(folders) => {
+                if move projects.live.last(folders.cache) is .Some(choice) { a.window.restore_target(move choice) }
                 let workers = Workers.open()
                 provide {
                     std.tasks.PoolTasks, window_wake.Native, window_wake.WindowWake, api.live.HttpTransport
@@ -71,6 +72,7 @@ pub fn main() -> u8 {
                     }
                 }
                 workers.close()
+                projects.live.remember(folders.cache, a.window.last_target())
             }
         }
         r.close()

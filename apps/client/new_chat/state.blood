@@ -7,7 +7,7 @@ enum Catalog {
     Ready(Vec<api.Project>)
 }
 @derive(Copy, Eq) enum Location { Directory, Worktree }
-enum Target { Default, Scratch, Project { id: str, location: Location }, Missing(Source) }
+enum Target { Default, Remembered(str), Scratch, Project { id: str, location: Location }, Missing(Source) }
 pub struct Source { pub machine: client.workspaces.MachineId, pub project: api.Project }
 pub enum Step {
     Scratch, Worktree(str), Start(client.projects.Start)
@@ -23,6 +23,8 @@ enum Progress {
     Failed(str, Step, str)
 }
 pub struct State {
+    priv landing: transcript.State = transcript.State.new()
+    priv typed: Option<transcript.TypedPosition> = .None
     priv composer: client.composer.State = client.composer.State.new()
     priv machine: Option<client.workspaces.MachineId> = .None
     priv catalog: Catalog = .Initial
@@ -38,6 +40,7 @@ pub struct State {
 pub fn State.new() -> State { State {} }
 pub enum Out { Open(client.workspaces.WorkspaceId), Setup(client.workspaces.MachineId, Source) }
 pub enum Msg {
+    Transcript(transcript.Msg), Typed(transcript.TypedPosition)
     Profiles(core.RequestId)
     Setup
     Saving(u64, core.RequestId)
@@ -105,7 +108,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
         .Preparing(text) => {
             if !(s.catalog is .Ready(_)) { return .None }
             match s.target {
-                .Default | .Missing(_) => return .None
+                .Default | .Remembered(_) | .Missing(_) => return .None
                 .Scratch => .Scratch
                 .Project { id, .. } => {
                     if s.place is .Sandbox(profile) {
@@ -146,5 +149,6 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
 fn State.availability(s: State, known: client.workspaces.Snapshot) -> client.composer.Availability {
     if s.catalog is .Failed(_) { return .Unavailable }
     if s.target is .Missing(_) { return .Unavailable }
+    if s.target is .Remembered(_) && s.catalog is .Ready(_) { return .Unavailable }
     if s.host(known) is .Some(m) && m.reach is .Online { .Ready } else { .Unavailable }
 }

@@ -57,3 +57,17 @@ fn State.saved(mut s: State, id: core.RequestId, result: Result<(), api.Failure>
         } else { s.choices[i].save = .Saved(to) }
     }
 }
+
+pub fn State.remembered(s: State) -> Option<client.projects.LastTarget> {
+    let machine = s.machine?
+    let project: Option<str> = match s.target {
+        .Scratch => .None
+        .Project { id, .. } | .Remembered(id) => .Some(id.clone())
+        .Default | .Missing(_) => return .None
+    }
+    .Some(client.projects.LastTarget { machine: machine.text.clone(), project })
+}
+pub fn State.restore(mut s: State, move choice: client.projects.LastTarget) {
+    s.machine = .Some(client.workspaces.MachineId { text: move choice.machine })
+    s.target = if move choice.project is .Some(id) { .Remembered(move id) } else { .Scratch }
+}

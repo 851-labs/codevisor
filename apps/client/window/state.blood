@@ -119,3 +119,6 @@ fn State.on_preview(mut s: State, move m: client.preview.Msg, mut cmds: ui.Cmds<
         s.preview.on(move m, mut c)
     }
 }
+
+pub fn State.last_target(s: State) -> Option<client.projects.LastTarget> { s.draft.remembered() }
+pub fn State.restore_target(mut s: State, move choice: client.projects.LastTarget) { s.draft.restore(move choice) }

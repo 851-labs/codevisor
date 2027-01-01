@@ -34,3 +34,9 @@ pub service Projects {
     fn ask(machine: client.workspaces.MachineId, request: Request) -> core.RequestId
     fn take_events() -> Vec<Event>
 }
+
+/// Only identifiers go to disk. The server supplies the folder and the shared checkout preference.
+@derive(Eq, std.Json) pub struct LastTarget {
+    pub machine: str
+    pub project: Option<str>
+}

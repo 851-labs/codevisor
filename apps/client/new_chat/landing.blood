@@ -1,0 +1,33 @@
+namespace client.new_chat
+
+/// A slow checkout and a failed send stay beside the prompt they belong to.
+fn State.refresh(mut s: State, now: u64) {
+    let words = match s.progress {
+        .Editing => return
+        .Preparing(_) => "Preparing chat…"
+        .Next(_, .Worktree(_)) | .Waiting(_, .Worktree(_), _) => "Creating worktree…"
+        .Next(_, .Wait(_) | .Retry(_) | .Sandbox(_)) | .Waiting(_, .Wait(_) | .Retry(_) | .Sandbox(_), _) =>
+            "Starting sandbox…"
+        .Next(_, _) | .Waiting(_, _, _) | .Checkout(_, _, _) => "Starting chat…"
+        .Remote(_, _, _) => "Connecting to the sandbox…"
+        .Joining(_, _) => "Opening chat…"
+        .Failed(_, _, _) => { s.landing.set_status(.None, now); return }
+    }
+    let status = transcript.Row.status(words).with_id(transcript.RowId.from_key(2))
+    s.landing.set_status(.Some(move status), now)
+}
+fn State.status(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let h = std.num.max(40.0, size.h - 108.0)
+    v.col("starting chat", ui.Box { h: .Fill, align: .Center, gap: kit.SPACE_M }) { mut v =>
+        v.scope("prompt", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
+            s.landing.draw(p, mut v, size.w, h)
+        }
+        if s.progress is .Failed(_, _, why) {
+            v.text("notice", why, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
+            v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: kit.SPACE_S }) { mut v =>
+                kit.button(mut v, "retry", "Try Again", kit.Button { role: .Primary }, p, .Retry)
+                kit.button(mut v, "edit", "Edit Message", kit.Button {}, p, .Edit)
+            }
+        }
+    }
+}

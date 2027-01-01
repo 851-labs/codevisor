@@ -72,3 +72,17 @@ test "a sandbox starts its own agent and a failure retries the same sandbox" {
     box.agent_id = .Some("chat")
     assert received("Hello", box) is .Remote(_, w, c) && w.text == "space" && c.text == "chat"
 }
+
+test "the remembered project is never replaced by the first one if it was removed" {
+    let choice = client.projects.LastTarget { machine: "laptop", project: .Some("gone") }
+    let s = State.new()
+    s.restore(choice.clone())
+    assert s.remembered() == .Some(choice.clone())
+    s.catalog = .Loading(core.RequestId.new(1))
+    s.progress = .Preparing("Start here")
+    let replacement = api.Project { id: "other", name: "ledger", origin: .Codevisor, created_at: "", locations: [] }
+    s.hear(client.projects.Event { id: core.RequestId.new(1), answer: .Listed(.Ok([replacement])) })
+    assert s.progress is .Editing
+    assert s.availability(client.samples.snapshot()) == .Unavailable
+    assert s.remembered() == .Some(choice)
+}
