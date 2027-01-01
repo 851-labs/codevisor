@@ -83,7 +83,7 @@ fn Folder.navigate(mut f: Folder, move state: Child, move m: Msg, mut c: ui.Cmds
             menu.item("Home", .Home)
             menu.item("Parent", .Parent)
             menu.enabled(f.parent is .Some(_))
-            c.pop_up(move menu)
+            c.pull_down(move menu)
         }
         .Context(i) => if i <= n {
             let menu = ui.Menu.new<Msg>()

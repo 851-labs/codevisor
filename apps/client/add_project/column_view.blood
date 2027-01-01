@@ -20,7 +20,8 @@ fn Folder.columns(f: Folder, child: Child, w: f32, p: kit.Palette, mut v: ui.Vie
             v.text("title", "Choose Folder", v.style(ui.Style { font, color: .Some(p.label) }))
             v.describe_heading(1)
             v.rect("space", ui.Box { w: .Fill })
-            kit.icon_button(mut v, "options", "Browsing options", .Ellipsis, kit.IconButton {}, p, .Options)
+            let options = kit.IconButton { opens_menu: true }
+            kit.icon_button(mut v, "options", "Browsing options", .Ellipsis, options, p, .Options)
         }
         kit.divider(mut v, "above", p)
         let style = v.style(ui.Style { clip_children: true })
@@ -68,7 +69,7 @@ priv fn column(i: u64, menu: kit.ComboMenu, focus: bool, p: kit.Palette, mut v: 
             }
         }
     }
-    v.on_right_click(.Context(i))
+    v.on_menu(.Context(i))
     v.rect("separator$i", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(p.separator) }) })
 }
 
@@ -93,7 +94,7 @@ priv fn entry_row(entry: kit.ComboOption, i: u64, selected: bool, focus: bool, p
         }
         kit.draw_symbol(mut v, "next", .ChevronRight, 204.0, 9.0, ui.SYMBOL_SEMIBOLD, if lit { ink } else { p.tertiary })
         kit.hit_area(mut v, entry.title, kit.ControlState { takes_focus: true }, .Select(i, entry.id.clone()))
-        v.on_right_click(.Context(i))
+        v.on_menu(.Context(i))
         if selected { v.describe(ui.CHECKED, entry.id) }
     }
 }
