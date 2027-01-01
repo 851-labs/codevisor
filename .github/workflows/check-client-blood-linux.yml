@@ -13,14 +13,6 @@ on:
       - package.lock
       - b
       - .github/workflows/check-client-blood-linux.yml
-  pull_request:
-    paths:
-      - apps/client/linux/**
-      - packages/blood/scripts/linux/**
-      - packages/blood/ui/linux/**
-      - packages/blood/ui/renderer/**
-      - packages/devtools/src/blood-linux*.ts
-      - .github/workflows/check-client-blood-linux.yml
 
 permissions:
   actions: read
@@ -28,7 +20,7 @@ permissions:
 
 concurrency:
   group: check-client-blood-linux-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
   check:
