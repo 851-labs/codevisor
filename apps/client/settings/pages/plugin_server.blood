@@ -280,3 +280,39 @@ fn Plugins.peer_row(
     }
     item
 }
+
+@derive(Copy, Eq) enum ComputerAccess { Checking, Blocked, Allowed }
+fn computer_access(device: client.device.Device) -> ComputerAccess {
+    let result = ComputerAccess.Allowed
+    for permission in [client.device.Permission.Accessibility, client.device.Permission.ScreenRecording] {
+        match device.access(permission) {
+            .Granted | .NotNeeded => {}
+            .Unknown => result = .Checking
+            .NotAsked | .Denied | .AfterRestart => return .Blocked
+        }
+    }
+    result
+}
+fn gate(access: ComputerAccess, mut item: client.settings.rows.Row<Msg>) {
+    if !(item.control is .Switch { is_on: false, .. }) || !(item.state is .Ready) { return }
+    match access {
+        .Allowed => {}
+        .Checking => item.state = .Off { reason: "Waiting for this computer’s permissions." }
+        .Blocked => item.state = .Off { reason: "Allow Accessibility and Screen Recording on this computer first." }
+    }
+}
+/// As in the Mac app, losing a previously granted permission turns Computer Use off on this computer only.
+pub fn Plugins.check_permissions(
+    mut p: Plugins, before: client.device.Device, now: client.device.Facts, machines: Vec<client.workspaces.Machine>
+) {
+    if computer_access(before) != .Allowed || machines.is_empty() { return }
+    let next = client.device.Device.new()
+    next.on(.Facts(now.clone()))
+    if computer_access(next) != .Blocked || !(machines[0].reach is .Online) { return }
+    let .Server(id) = p.screen else { return }
+    if !p.servers.any({ s => s.id == id && s.kind is .ComputerUse }) { return }
+    let current = p.machine(machines) ?? return
+    if current.id == machines[0].id {
+        if p.servers.any({ s => s.id == id && s.enabled }) { p.on(.Ask(.Enable(id.clone(), false))) }
+    } else { p.change_peer(machines[0].id, false) }
+}

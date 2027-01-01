@@ -72,7 +72,7 @@ priv fn permissions(k: Known) -> client.settings.rows.Section<Msg> {
     }
     section("Permissions", move rows).counts_for(.ThisComputer)
 }
-priv fn permission(k: Known, p: client.device.Permission) -> client.settings.rows.Row<Msg> {
+fn permission(k: Known, p: client.device.Permission) -> client.settings.rows.Row<Msg> {
     let (id, title, detail) = match p {
         .FullDiskAccess => ("full-disk-access", "Full Disk Access", "Agents can reach all your files.")
         .ScreenRecording => (

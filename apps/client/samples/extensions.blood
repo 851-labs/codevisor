@@ -91,14 +91,16 @@ priv fn catalog_item(id: str, title: str, detail: str) -> api.PluginCatalogEntry
     }
     entry
 }
+priv fn initially_disabled() -> Vec<(str, str)> { [("laptop", "computer")] }
 priv struct PluginQueue {
-    disabled: Vec<(str, str)> = []
+    disabled: Vec<(str, str)> = initially_disabled()
     chrome: client.workspaces.Chrome = .Install(.Store)
     serial: u64 = 0
     pending: Vec<client.workspaces.PluginEvent> = []
     accounts: Vec<api.PluginAccount> = []
     items: Vec<api.McpServer> = [
-        server("browser", "Browser Use", .BrowserUse), server("notes", "Notebook", .Managed)
+        server("browser", "Browser Use", .BrowserUse), server("computer", "Computer Use", .ComputerUse)
+        server("notes", "Notebook", .Managed)
     ]
     entries: Vec<api.PluginCatalogEntry> = [
         catalog_item("notes", "Notebook", "Find project notes and meeting summaries.")

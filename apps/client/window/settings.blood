@@ -119,6 +119,9 @@ fn State.learn(mut s: State, move what: Learned, now: u64) {
                     if s.chosen.preferences.text(setting) == path { s.choose(setting, setting.default_value()) }
                 }
             }
+            if u is .Facts(new) && s.settings is .Some(settings) && settings.place() is .Plugins {
+                s.chosen.plugins.check_permissions(s.chosen.device, new, s.known.machines)
+            }
             s.chosen.device.on(move u)
         }
         .Preference(u) => {
