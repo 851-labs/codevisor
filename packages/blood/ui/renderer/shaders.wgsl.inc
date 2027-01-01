@@ -943,7 +943,7 @@ fn glass_piece(pt: vec2f, ix: u32, aa: f32) -> GlassAt {
     let p = pt - (rect.xy + half_size);
     let e = glass_edge(p, half_size, quad_corner_radius(p, half4(quads[ix].radii)));
     let half_min = max(min(half_size.x, half_size.y), 1.0);
-    let card = smoothstep(26.0, 80.0, half_min);
+    let card = sat((half_min - 32.0) / 48.0);
     let oval = vec2f(p.x, p.y * half_size.x / max(half_size.y, 1.0));
     let oval_len = length(oval);
     var away = e.away;
@@ -1053,7 +1053,10 @@ fn glass_fall(x: f32) -> f32 {
     return ((((0.00295448 * t2 - 0.0344543) * t2 + 0.168213) * t2 - 0.560546) * t) + 0.5;
 }
 
-fn glass_drop(lift: f32) -> f32 { return clamp(2.0 * lift, 0.01, 1.0); }
+fn glass_shadow(d: f32, lift: f32, dark: bool) -> f32 {
+    let large = sat(2.0 * lift);
+    return mix(0.0125, select(0.12, 0.179, dark), large) * max(2.0 * lift, 1.0) * glass_fall(d / mix(4.2426, 24.0, large));
+}
 
 fn glass_lit(facing: f32, spread: f32) -> f32 { return sat((facing - spread) / (1.0 - spread)); }
 
@@ -1115,7 +1118,7 @@ fn glass_unblurred(pt: vec2f, a: GlassAt, dark: bool) -> vec3f {
     return glass_tone(at_sharp(at), 1.0, glass_press(a.half_min), dark, true);
 }
 
-fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec3f, a: GlassAt, shadows: vec2f, lanes: vec4f, clear: bool) -> QuadFOut {
+fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec3f, a: GlassAt, fallen: f32, lanes: vec4f, clear: bool) -> QuadFOut {
     let tone = u32(lanes.y);
     let solid = (tone & 2u) != 0u;
     let contrast = (tone & 4u) != 0u;
@@ -1134,7 +1137,7 @@ fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec3f, a: GlassAt, shado
     if (!solid && cov > 0.0) {
         if (clear) { face = glass_unblurred(pt, a, dark); } else { face = glass_body(pt + a.slope * 40.0, a, frost, dark, plain); }
         face = sat3(face - a.slope.y * 0.5);
-        let ring = shadows.y / 5.0;
+        let ring = fallen / 5.0;
         if (!clear) { face *= 1.0 - 0.06 * frost * sat(glass_fall(ring * 0.7071) - glass_fall((ring + 0.8) * 0.7071)); }
     }
     if (cov > 0.0) {
@@ -1143,12 +1146,12 @@ fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec3f, a: GlassAt, shado
     }
 
     var line = 0.0;
-    if (cov < 1.0 && a.d < 0.5 + aa && !solid) {
-        let spread = select(-0.275637, 0.258819, dark);
-        let k = (1.0 - cov) * sat((0.5 - a.d) / px + 0.5);
+    if (cov < 1.0 && a.d < 1.0 + aa && !solid) {
+        let spread = select(mix(0.258819, -0.275637, frost), 0.258819, dark);
+        let k = (1.0 - cov) * sat((1.0 - a.d) / px + 0.5);
         let l = glass_lit(a.away.x, spread) * k;
         let r = glass_lit(-a.away.x, spread) * k;
-        line = (l / (1.5 - 0.5 * l) + r / (1.5 - 0.5 * r)) * 0.95 * min(shine, 1.0);
+        line = (l / (1.5 - 0.5 * l) + r / (1.5 - 0.5 * r)) * min(shine, 1.0);
     }
     var light = 0.0;
     if (!contrast && !solid) {
@@ -1165,21 +1168,22 @@ fn glass_draw(dark: bool, pos: vec4f, pt: vec2f, under: vec3f, a: GlassAt, shado
             + top / (12.3333 - 11.3333 * top) + bottom / (12.3333 - 11.3333 * bottom));
     }
 
+    var shadow = 0.0;
+    if (lift > 0.0 || clear) { shadow = sat(glass_shadow(fallen, lift, dark) * shade); }
+    let page = under * (1.0 - shadow);
     var c = face;
     var hidden = cov;
     if (cov < 1.0) {
-        let toned = min(glass_tone(under, frost, glass_press(a.half_min), dark, plain), under);
-        c = face * cov + mix(under, toned, line) * (1.0 - cov);
+        let toned = min(glass_tone(page, frost, glass_press(a.half_min), dark, plain), page);
+        c = face * cov + mix(page, toned, line) * (1.0 - cov);
         c = sat3(c * (1.0 - 0.25 * line * (3.0 - 2.0 * c)));
         hidden = cov + (1.0 - cov) * min(max(line, light), 1.0);
     }
-    c = sat3(c * (1.0 - light) + glass_shine(c, frost) * light) - under * (1.0 - hidden);
+    c = sat3(c * (1.0 - light) + glass_shine(c, frost) * light) - page * (1.0 - hidden);
     if (solid || contrast) {
         let edge = sat(1.0 + (a.d + aa) / max(px, 0.5)) * cov;
         c = mix(c, vec3f(select(0.0, hidden, dark)), edge * select(0.12, 0.7, contrast));
     }
-    var shadow = sat(select(0.24, 0.358, dark) * lift * glass_fall(shadows.x / (24.0 * glass_drop(lift))) * shade);
-    if (clear) { shadow = sat(0.0125 * glass_fall(shadows.y / 4.2426) * shade); }
     c = max(c + ign_dither(pos.xy) * hidden, vec3f(0.0));
 
     let k = a.clip * a.look.w;
@@ -1310,11 +1314,10 @@ fn glass_pulled(p: vec2f, half_size: vec2f, pull: vec2f) -> GlassEdge {
     if (a.clip * a.look.w <= 0.0005) { discard; }
     a.away /= max(length(a.away), 1e-3);
     a.away = normalize(a.away + vec2f(1e-5, 0.0));
-    var shadows = vec2f(1e3);
+    var fallen = 1e3;
     let lanes = half4(quads[ix].shadow);
-    if (a.d < 1.0) { shadows.y = glass_piece(pt - vec2f(0.0, 8.0), ix, aa).d; }
-    if (a.d > -1.0 && a.look.z > 0.0) { shadows.x = glass_piece(pt - vec2f(0.0, 8.0 * glass_drop(a.look.z)), ix, aa).d; }
-    return glass_draw(a.night > 0.5, in.pos, pt, under, a, shadows, lanes, false);
+    if (a.d < 1.0 || a.look.z > 0.0) { fallen = glass_piece(pt - vec2f(0.0, 8.0), ix, aa).d; }
+    return glass_draw(a.night > 0.5, in.pos, pt, under, a, fallen, lanes, false);
 }
 
 @fragment fn fs_glass(in: BoxOut) -> QuadFOut {
@@ -1325,10 +1328,10 @@ fn glass_pulled(p: vec2f, half_size: vec2f, pull: vec2f) -> GlassEdge {
     if (a.clip * a.look.w <= 0.0005) { discard; }
     a.slope = glass_ripples(pt);
     a.away = normalize(a.away + a.slope + vec2f(1e-5, 0.0));
-    var shadows = vec2f(1e3);
+    var fallen = 1e3;
     let lanes = half4(quads[piece_of(0u)].shadow);
     let lens = (u32(lanes.y) & 8u) != 0u;
-    if (a.d < 1.0 || lens) { shadows.y = glass_at(pt - vec2f(0.0, 8.0), aa).d; }
+    if (a.d < 1.0 || lens || a.look.z > 0.0) { fallen = glass_at(pt - vec2f(0.0, 8.0), aa).d; }
     let clear = lens && a.look.x >= 6.0;
     if (clear) {
         a.look.x = 1.0;
@@ -1340,13 +1343,12 @@ fn glass_pulled(p: vec2f, half_size: vec2f, pull: vec2f) -> GlassEdge {
         let e = glass_pulled(p, half_size, pull);
         a.d = e.d;
         a.away = e.away;
-        shadows.y = glass_pulled(p - vec2f(0.0, 8.0), half_size, pull).d;
+        fallen = glass_pulled(p - vec2f(0.0, 8.0), half_size, pull).d;
     }
-    if (lens && !clear) { return glass_lens(in.pos, pt, under, a, shadows.y, lanes); }
-    if (a.d > -1.0 && a.look.z > 0.0) { shadows.x = glass_at(pt - vec2f(0.0, 8.0 * glass_drop(a.look.z)), aa).d; }
-    if (a.night <= 0.0 || a.night >= 1.0) { return glass_draw(a.night > 0.5, in.pos, pt, under, a, shadows, lanes, clear); }
-    let day = glass_draw(false, in.pos, pt, under, a, shadows, lanes, clear);
-    let night = glass_draw(true, in.pos, pt, under, a, shadows, lanes, clear);
+    if (lens && !clear) { return glass_lens(in.pos, pt, under, a, fallen, lanes); }
+    if (a.night <= 0.0 || a.night >= 1.0) { return glass_draw(a.night > 0.5, in.pos, pt, under, a, fallen, lanes, clear); }
+    let day = glass_draw(false, in.pos, pt, under, a, fallen, lanes, clear);
+    let night = glass_draw(true, in.pos, pt, under, a, fallen, lanes, clear);
     return QuadFOut(mix(day.color, night.color, a.night), mix(day.mask, night.mask, a.night));
 }
 

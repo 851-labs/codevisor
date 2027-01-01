@@ -9,7 +9,7 @@
 #include "harness.h"
 #include "metal_mac.m"
 
-enum { W = 1000, H = 700, SCALE = 2, PW = W * SCALE, PH = H * SCALE, FIELDS = 27, PICTURES = 4 };
+enum { W = 1000, H = 700, SHARPEST = 2, FIELDS = 27, PICTURES = 5, EVEN = 4 };
 enum { BAR = 1000, GLASS = 2000 }; // Sorts below BAR are values of NSVisualEffectMaterial, those from GLASS on glass styles.
 
 typedef struct { const char *name; int sort; bool dark, active; QuadInst quad; } Case;
@@ -17,8 +17,15 @@ typedef struct { double most, sum, n; } Off;
 
 // How far around glass counts too, in points: its shadow lies there.
 #define AROUND 12.0f
-#define GLASS_MEAN 0.9
-#define GLASS_MOST 125.0
+// On a display with one pixel for each point, what bends under the rim looks a little different from AppKit's.
+#define GLASS_MEAN (g_scale == 1 ? 1.2 : 0.8)
+// The line along the rim, on an even ground. Elsewhere it bends letters, and a single pixel of one says nothing.
+#define GLASS_MOST 24.0
+
+// Pixels for each point. Glass is judged on both kinds of display, because the line along its rim is a point wide.
+static int g_scale = SHARPEST;
+#define PW (W * g_scale)
+#define PH (H * g_scale)
 
 static bool g_active;
 @interface QuietWindow : NSWindow
@@ -37,7 +44,8 @@ static bool g_active;
 - (BOOL)isFlipped { return YES; }
 @end
 
-static uint8_t picture[PW * PH * 4], native[PW * PH * 4], ours[PW * PH * 4];
+enum { MOST_BYTES = W * SHARPEST * H * SHARPEST * 4 };
+static uint8_t picture[MOST_BYTES], native[MOST_BYTES], ours[MOST_BYTES];
 
 static CGContextRef canvas(uint8_t *bytes) {
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -47,7 +55,7 @@ static CGContextRef canvas(uint8_t *bytes) {
     return c;
 }
 
-// Lines of text, a ramp through every color, hard edges, and single dots on an even ground.
+// Lines of text, a ramp through every color, hard edges, single dots on an even ground, and only that.
 static void paint(int which, bool dark) {
     uint8_t paper = dark ? 30 : 255, ink = dark ? 221 : 38;
     for (int y = 0; y < PH; y++) {
@@ -100,7 +108,7 @@ static void render_native(id<MTLDevice> gpu, CALayer *layer) {
     root.anchorPoint = root.position = CGPointZero;
     root.bounds = CGRectMake(0, 0, W, H);
     // CARenderer counts from the bottom.
-    root.affineTransform = CGAffineTransformMake(SCALE, 0, 0, -SCALE, 0, PH);
+    root.affineTransform = CGAffineTransformMake(g_scale, 0, 0, -g_scale, 0, PH);
     [layer removeFromSuperlayer];
     layer.anchorPoint = layer.position = CGPointZero;
     [root addSublayer:layer];
@@ -187,20 +195,20 @@ static void draw_ours(UiMetal *m, const Case *cases, int n) {
         quads[i] = cases[i].quad;
         quads[i].flags |= 1u << 8;
     }
-    CHECK(ui_metal_upload_image(m, 3u, picture, sizeof(picture), PW, PH));
+    CHECK(ui_metal_upload_image(m, 3u, picture, (size_t)PW * (size_t)PH * 4u, PW, PH));
     ImageInst image = { .rect = { 0, 0, W, H }, .uv = { 0, 0, 1, 1 }, .tint = { 1, 1, 1, 1 }, .image = 3u };
     for (int i = 0; i < 2; i++) {
         CHECK(ui_metal_render_frame(m, quads, (uint32_t)n, NULL, 0u, NULL, 0u, NULL, 0u, (const uint8_t *)"", 0u, NULL, 0u,
                                     &image, 1u, NULL, 0u, 0u) != 0u);
     }
-    CHECK(ui_metal_read_pixels(m, ours, sizeof(ours)) == sizeof(ours));
+    CHECK(ui_metal_read_pixels(m, ours, (size_t)PW * (size_t)PH * 4u) == (size_t)PW * (size_t)PH * 4u);
 }
 
 static Off compare(const QuadInst *q, float around) {
     Off off = { 0 };
-    int x0 = (int)((q->rect[0] - around) * SCALE), y0 = (int)((q->rect[1] - around) * SCALE);
-    for (int y = y0; y < y0 + (int)((q->rect[3] + 2.0f * around) * SCALE); y++) {
-        for (int x = x0; x < x0 + (int)((q->rect[2] + 2.0f * around) * SCALE); x++) {
+    int x0 = (int)((q->rect[0] - around) * g_scale), y0 = (int)((q->rect[1] - around) * g_scale);
+    for (int y = y0; y < y0 + (int)((q->rect[3] + 2.0f * around) * g_scale); y++) {
+        for (int x = x0; x < x0 + (int)((q->rect[2] + 2.0f * around) * g_scale); x++) {
             const uint8_t *a = native + (y * PW + x) * 4, *b = ours + (y * PW + x) * 4;
             // Our target is BGRA.
             for (int k = 0; k < 3; k++) {
@@ -221,8 +229,7 @@ int main(int argc, char **argv) {
         [NSApplication sharedApplication];
         NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
         id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
-        UiMetal *m = ui_metal_create(NULL, W, H, SCALE, true);
-        CHECK(gpu && m && argc > 1 && (argc - 1) % FIELDS == 0);
+        CHECK(gpu && argc > 1 && (argc - 1) % FIELDS == 0);
         int n = (argc - 1) / FIELDS;
         Case *cases = calloc((size_t)n, sizeof(Case));
         for (int i = 0; i < n; i++) {
@@ -241,38 +248,43 @@ int main(int argc, char **argv) {
             for (int k = 0; k < 4; k++) c->quad.shadow[k] = (_Float16)f[23 + k];
         }
         bool good = true;
-        for (int from = 0, to; from < n; from = to) {
-            // The cases of one window: the same look, and one sort of thing.
-            for (to = from + 1; to < n && cases[to].dark == cases[from].dark && cases[to].active == cases[from].active
-                 && cases[to].sort / BAR == cases[from].sort / BAR; to++) {}
-            Off all[32] = { 0 };
-            for (int which = 0; which < PICTURES; which++) {
-                @autoreleasepool {
-                    paint(which, cases[from].dark);
-                    draw_native(gpu, cases + from, to - from);
-                    draw_ours(m, cases + from, to - from);
+        for (g_scale = SHARPEST; g_scale > 0; g_scale--) {
+            UiMetal *m = ui_metal_create(NULL, W, H, (float)g_scale, true);
+            CHECK(m);
+            for (int from = 0, to; from < n; from = to) {
+                // The cases of one window: the same look, and one sort of thing.
+                for (to = from + 1; to < n && cases[to].dark == cases[from].dark && cases[to].active == cases[from].active
+                     && cases[to].sort / BAR == cases[from].sort / BAR; to++) {}
+                bool glass = cases[from].sort >= GLASS;
+                if (g_scale == 1 && !glass) continue;
+                Off all[32] = { 0 };
+                for (int which = 0; which < PICTURES; which++) {
+                    @autoreleasepool {
+                        paint(which, cases[from].dark);
+                        draw_native(gpu, cases + from, to - from);
+                        draw_ours(m, cases + from, to - from);
+                    }
+                    for (int i = from; i < to; i++) {
+                        Off one = compare(&cases[i].quad, cases[i].sort >= GLASS ? AROUND : 0.0f);
+                        if (!glass || which == EVEN) all[i - from].most = fmax(all[i - from].most, one.most);
+                        all[i - from].sum += one.sum;
+                        all[i - from].n += one.n;
+                    }
                 }
                 for (int i = from; i < to; i++) {
-                    Off one = compare(&cases[i].quad, cases[i].sort >= GLASS ? AROUND : 0.0f);
-                    all[i - from].most = fmax(all[i - from].most, one.most);
-                    all[i - from].sum += one.sum;
-                    all[i - from].n += one.n;
+                    double mean = all[i - from].sum / all[i - from].n, most = all[i - from].most;
+                    printf("%-22s %d× %-5s %-8s largest %3.0f  mean %.2f\n", cases[i].name, g_scale, cases[i].dark ? "dark" : "light",
+                           cases[i].active ? "active" : "inactive", most, mean);
+                    // Out of 255. AppKit's own noise is up to 2.
+                    if (mean > (glass ? GLASS_MEAN : 1.0) || most > (glass ? GLASS_MOST : 14.0)) {
+                        fprintf(stderr, "%s, %s, %s: %g at most and %g on average\n", cases[i].name, cases[i].dark ? "dark" : "light",
+                                cases[i].active ? "active" : "inactive", most, mean);
+                        good = false;
+                    }
                 }
             }
-            for (int i = from; i < to; i++) {
-                double mean = all[i - from].sum / all[i - from].n, most = all[i - from].most;
-                bool glass = cases[i].sort >= GLASS;
-                printf("%-22s %-5s %-8s largest %3.0f  mean %.2f\n", cases[i].name, cases[i].dark ? "dark" : "light",
-                       cases[i].active ? "active" : "inactive", most, mean);
-                // Out of 255. AppKit's own noise is up to 2. Along the rim of glass, a line of one pixel can differ a lot.
-                if (mean > (glass ? GLASS_MEAN : 1.0) || most > (glass ? GLASS_MOST : 14.0)) {
-                    fprintf(stderr, "%s, %s, %s: %g at most and %g on average\n", cases[i].name, cases[i].dark ? "dark" : "light",
-                            cases[i].active ? "active" : "inactive", most, mean);
-                    good = false;
-                }
-            }
+            ui_metal_destroy(m);
         }
-        ui_metal_destroy(m);
         if (good) puts("ok");
         return good ? 0 : 1;
     }
