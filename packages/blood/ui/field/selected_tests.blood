@@ -1,0 +1,143 @@
+/// Text that is pasted with the middle button because it was selected, in a window with each kind of editor.
+namespace ui.engine
+
+priv struct SelectedPage { area: ui.TextArea, name: str = "", program_has_mouse: bool = false, sent: str = "", table: str = "" }
+priv enum SelectedMsg { Area(ui.AreaMsg), Named(str), Sent(str), Filled(str), Read(str) }
+
+priv fn draw_selected(s: SelectedPage, mut v: ui.View<SelectedMsg>) {
+    let ink = ui.Color.srgb(0, 0, 0, 1.0)
+    let look = ui.AreaLook { color: ink, selection: ink, caret: ink, bar: ink, label: "Message" }
+    v.col("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.scope("editor", { (move m: ui.AreaMsg) -> SelectedMsg => .Area(move m) }) { mut v => s.area.draw("area", s.area.flow(look, 200.0, mut v), look, 50.0, 50.0, mut v) }
+        v.field("name", "Name", s.name, ui.FieldSpec { w: .Fixed(200.0), h: .Fixed(50.0) }) { move t => .Named(move t) }
+        v.col("terminal", ui.Box { w: .Fixed(200.0), h: .Fixed(50.0) }) { mut v => () }
+        let taken = s.program_has_mouse
+        v.on_input { move e => match move e.kind {
+            .Down { button: .Middle, .. } => if taken { .Take } else { .Pass }
+            .Paste { text } => .Send(.Sent(text.clone()))
+            _ => .Pass
+        } }
+        v.text_input(ui.Rect.zero(), 0, 0, "", 0)
+        v.text_terminal()
+        v.col("table", ui.Box { w: .Fixed(200.0), h: .Fixed(50.0) }) { mut v => () }
+        v.on_input { move e => if e.kind is .Paste { text } { .Send(.Filled(text.clone())) } else { .Pass } }
+        v.text_input(ui.Rect.zero(), 0, 0, "", 0)
+        v.text_cells()
+    }
+}
+priv fn on_selected(mut s: SelectedPage, move m: SelectedMsg, move c: ui.Cmds<SelectedMsg>) -> ui.Cmds<SelectedMsg> {
+    match move m {
+        .Area(m) => { let _ = c.scope({ move m => .Area(move m) }) { mut c => s.area.on(move m, mut c) } }
+        .Named(t) => s.name = t
+        .Sent(t) => s.sent.push(t)
+        .Filled(t) => s.table.push(t)
+        .Read(t) => { let _ = c.scope({ move t => .Read(move t) }) { mut c => c.select_text { => t.clone() } } }
+    }
+    c
+}
+
+priv struct SelectedRig { w: ui.Scene<SelectedMsg>, shell: ui.FakeShell, s: SelectedPage }
+priv fn selected_rig() -> SelectedRig {
+    let r = SelectedRig {
+        w: ui.Scene.open<SelectedMsg>(64, 200.0, 200.0), shell: ui.FakeShell {}
+        s: SelectedPage { area: ui.TextArea.of("one two") }
+    }
+    r.w.last_selected = .Known { focus: ui.Id.none(), text: "" }
+    r.frame()
+    move r
+}
+priv fn SelectedRig.frame(mut r: SelectedRig) { let _ = r.w.step_with(r.s, mut r.shell, ui.OutlineText {}, draw_selected) }
+priv fn SelectedRig.input(mut r: SelectedRig, ev: ui.Input) { r.w.input_with(mut r.s, ev, draw_selected, on_selected); r.frame() }
+/// The middle button at `x`, `y`, as `RunDriver` has it, while `text` is what was selected last.
+priv fn SelectedRig.middle(mut r: SelectedRig, x: i32, y: i32, text: str) {
+    let press: MiddlePress = .None
+    let ev = HostEvent { kind: EV_DOWN, mods: 2 << BUTTON_SHIFT, a: x * 16, b: y * 16, t_ns: r.w.now_ns + 1 }
+    press.begin(r.w, ev)
+    let _ = dispatch_host_event_with(ev, mut r.w, mut r.s, draw_selected, on_selected)
+    press.settle(mut r.w, { => !text.is_empty() })
+    while press.next() is .Some(part) {
+        if part.kind == EV_PASTE_SELECTED { r.input(.Paste { text: text.clone() }) } else {
+            let _ = dispatch_host_event_with(part, mut r.w, mut r.s, draw_selected, on_selected)
+            r.frame()
+        }
+    }
+    let up = HostEvent { kind: EV_UP, ..ev }
+    let _ = dispatch_host_event_with(up, mut r.w, mut r.s, draw_selected, on_selected)
+}
+
+test "the middle button puts the selected text where the pointer is" {
+    let r = selected_rig()
+    r.middle(2, 5, "zero ")
+    assert r.s.area.text == "zero one two"
+    // A second one at the same place is no double-click.
+    r.middle(2, 5, "and ")
+    assert r.s.area.text == "and zero one two"
+    r.middle(5, 75, "Ada\nL.")
+    assert r.s.name == "Ada L."
+}
+
+test "the middle button pastes into a terminal where its cursor is, unless the program wants the mouse" {
+    let r = selected_rig()
+    r.middle(20, 125, "ls")
+    assert r.s.sent == "ls" && r.w.eph.focus == ui.key("all").child("terminal")
+    r.s.program_has_mouse = true
+    r.frame()
+    r.middle(20, 125, "rm")
+    assert r.s.sent == "ls"
+}
+
+test "the middle button leaves everything alone where there is no text to put or no place for it" {
+    let r = selected_rig()
+    r.middle(2, 5, "")
+    r.middle(20, 175, "x")
+    assert r.s.area.text == "one two" && r.s.table == "" && r.w.eph.focus.is_none()
+}
+
+priv service SelectedHost.Seen { fn seen() -> Vec<str> }
+priv layer SelectedHost.Test: SelectedHost, SelectedHost.Seen {
+    let all: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    fn has_any() -> bool { true }
+    fn write(_host: u64, text: str) -> bool {
+        std.sync.Shared.with_mutex<Vec<str>, ()>(all) { mut all => all.push(text.clone()) }
+        true
+    }
+    fn seen() -> Vec<str> { std.sync.Shared.with_mutex<Vec<str>, Vec<str>>(all) { mut all => all.clone() } }
+}
+
+test "the system hears what was selected once the mouse is done, and only once" {
+    provide { SelectedHost.Test } {
+        let r = selected_rig()
+        r.w.last_selected = .Unasked
+        r.input(.Focus { id: ui.key("all").child("editor").child("area") })
+        tell_selected(mut r.w, 1)
+        r.input(.Down { x: 2.0, y: 5.0 })
+        r.input(.Move { x: 180.0, y: 5.0 })
+        tell_selected(mut r.w, 1)
+        assert SelectedHost.Seen.seen().is_empty()
+        r.input(.Up { x: 180.0, y: 5.0 })
+        tell_selected(mut r.w, 1)
+        tell_selected(mut r.w, 1)
+        assert SelectedHost.Seen.seen() == ["one two"]
+        r.input(.Key { key: .Left, mods: ui.Mods { shift: true } })
+        tell_selected(mut r.w, 1)
+        assert SelectedHost.Seen.seen() == ["one two", "one tw"]
+        // The keyboard comes back to what is still selected, which is nothing new.
+        r.input(.Focus { id: ui.key("all").child("name") })
+        tell_selected(mut r.w, 1)
+        r.input(.Focus { id: ui.key("all").child("editor").child("area") })
+        tell_selected(mut r.w, 1)
+        assert SelectedHost.Seen.seen().len() == 2
+    }
+}
+
+test "what selects text without an editor says it itself" {
+    provide { SelectedHost.Test } {
+        let r = selected_rig()
+        let c = ui.dispatch_prepare(mut r.w)
+        let c2 = on_selected(mut r.s, .Read("from a conversation"), move c)
+        ui.dispatch_enqueue(mut r.w, move c2)
+        tell_selected(mut r.w, 1)
+        tell_selected(mut r.w, 1)
+        assert SelectedHost.Seen.seen() == ["from a conversation"]
+    }
+}

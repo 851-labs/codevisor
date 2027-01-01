@@ -79,7 +79,8 @@ priv fn Shell.answer(mut s: Shell, request: client.workspaces.TerminalRequest)
         .Detach(_) | .Presence(_, _) | .Reply(_, _) => .Ok(.Ready)
         .Resize(_, grid) => { s.grid = grid; .Ok(.Ready) }
         .Clear(_) => { s.output = ""; .Ok(.Ready) }
-        .Write(id, number, data) => {
+        .Write(id, number, sent) => {
+            let data = pasted(sent)
             if id != s.session { return refused("Session changed") }
             if number <= s.acknowledged { return .Ok(.Ack(s.acknowledged)) }
             if number != s.acknowledged + 1 { return refused("Input gap") }
@@ -117,6 +118,11 @@ priv fn Shell.answer(mut s: Shell, request: client.workspaces.TerminalRequest)
             .Ok(.Output { sequence: s.sequence, data: echo, acknowledged: number })
         }
     }
+}
+/// A shell reads what is pasted as if it was typed, without the marks around it.
+priv fn pasted(data: str) -> view str from { data } {
+    let (from, to) = ("\u{1b}[200~", "\u{1b}[201~")
+    if data.starts_with(from) && data.ends_with(to) { data[from.len()..data.len() - to.len()] } else { data }
 }
 priv fn refused(reason: str) -> Result<client.workspaces.TerminalUpdate, api.Failure> {
     .Err(.Refused { status: 409, message: reason.clone() })

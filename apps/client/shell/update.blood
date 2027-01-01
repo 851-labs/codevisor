@@ -64,11 +64,14 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Marked(text) => s.marked = text
         .Key(k, mods, phase) => s.keystroke(k, mods, phase)
-        .Copy => if s.selected() is .Some(r) { cmds.copy_text(s.screen.text_between(r.from, r.to)) }
-        .All => s.selection = .Selected(
-            terminal.Place { line: s.screen.first(), col: 0 }
-            terminal.Place { line: s.screen.end() - 1, col: s.grid.cols }
-        )
+        .Copy => if s.selected() is .Some(_) { cmds.copy_text(s.selected_text()) }
+        .All => {
+            s.selection = .Selected(
+                terminal.Place { line: s.screen.first(), col: 0 }
+                terminal.Place { line: s.screen.end() - 1, col: s.grid.cols }
+            )
+            cmds.select_text { => s.selected_text() }
+        }
         .AskPaste => cmds.read_clipboard(.Pasted)
         .Pasted => s.paste(cmds.clipboard_text())
         .Paste(value) => s.paste(move value)
@@ -122,7 +125,10 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .Done => { s.search = .Closed; cmds.focus(s.surface) }
-        .Pointer(kind, at, mods) => s.pointer(kind, at, mods)
+        .Pointer(kind, at, mods) => {
+            s.pointer(kind, at, mods)
+            if kind is .Release(_) { cmds.select_text { => s.selected_text() } }
+        }
         .Wheel(delta, at, mods) => s.wheel(delta, at, mods)
     }
 }

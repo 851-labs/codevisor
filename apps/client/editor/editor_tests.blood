@@ -165,3 +165,24 @@ test "missed events replace an unchanged buffer only with the latest read" {
     s.on(.Event(.Read(core.RequestId.new(3), .Ok(.Open(move disk)))), mut c)
     assert s.sync is .Current && s.buffer.to_str() == "new"
 }
+
+priv struct Page { state: State }
+impl ui.App<Msg> for Page {
+    fn draw(page: Page, mut v: ui.View<Msg>) {
+        page.state.draw(ui.Size { w: v.width(), h: v.height() }, kit.palette_of(v.look()), mut v)
+    }
+    fn on(mut page: Page, m: Msg, mut cmds: ui.Cmds<Msg>) { page.state.on(m.clone(), mut cmds) }
+}
+test "the keys for copying and cutting reach the clipboard" {
+    let d = kit.testing.TestWindow.open(600.0, 400.0, Page { state: State.new("notes.md") })
+    d.send_msg(.Started(core.RequestId.new(1)))
+    d.send_msg(.Event(.Read(core.RequestId.new(1), .Ok(.Open(document("one two"))))))
+    d.click_at(300.0, 200.0)
+    d.send_msg(.SelectAll)
+    let command = ui.Mods { cmd: true }
+    d.key(.Char { ch: 'c' }, command)
+    assert d.scene.clipboard == "one two" && d.page.state.buffer.to_str() == "one two"
+    d.scene.clipboard = ""
+    d.key(.Char { ch: 'x' }, command)
+    assert d.scene.clipboard == "one two" && d.page.state.buffer.len() == 0
+}

@@ -101,6 +101,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<M
         .Release { link, root } => {
             let click = !s.is_dragging
             s.cancel_press()
+            cmds.select_text { => s.selected_text() }
             if click && link is .Some(i) && i.to_u64() < s.doc.links.len() {
                 let to = s.doc.links[i.to_u64()]
                 return s.open_link(to, note_id(root, s.doc.note_at(to)), mut cmds)
@@ -109,7 +110,10 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<M
         .CancelPress => s.cancel_press()
         .Hover(what) => { s.hover = what }
         .Focus(on) => { s.is_focused = on }
-        .Extend(selection) => { s.selection = .Some(selection) }
+        .Extend(selection) => {
+            s.selection = .Some(selection)
+            cmds.select_text { => s.selected_text() }
+        }
         .ScrollArea(wheel) => s.scroll_areas.on_wheel_of_area(wheel, cmds.now())
         .Action(.Wrap(code)) => {
             if !s.wrapped.remove(code) { let _ = s.wrapped.insert(code) }
@@ -133,7 +137,10 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<M
             let words = s.selected_as(kind)
             if !words.is_empty() { cmds.copy_text(move words) }
         }
-        .SelectAll => { s.selection = .Some(Selection.all(.end_of(0))) }
+        .SelectAll => {
+            s.selection = .Some(Selection.all(.end_of(0)))
+            cmds.select_text { => s.selected_text() }
+        }
         .Copied(button) => if s.copied_block == .Some(button) { s.copied_block = .None }
     }
     .None

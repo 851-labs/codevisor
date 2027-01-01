@@ -83,6 +83,8 @@ pub struct Cmds<Msg> {
     /// `Cmds.clipboard_text` answers.
     wanted: Vec<Msg> = []
     pasted: str = ""
+    /// Text that was selected. Internal: set it with `Cmds.select_text`.
+    selected: ui.CmdsSelected = .Unwanted
     /// When this turn runs. Internal: read it with `Cmds.now`.
     now_ns: u64 = 0u64
 }
@@ -186,8 +188,10 @@ pub fn Cmds.scope<Msg, Child, R>(mut c: ui.Cmds<Msg>, wrap: |move Child| -> Msg,
     child.looked = std.mem.replace(mut c.looked, [])
     child.now_ns = c.now_ns
     child.pasted = std.mem.replace(mut c.pasted, "")
+    child.selected = std.mem.replace(mut c.selected, .Unwanted)
     let out = body(mut child)
     c.pasted = std.mem.replace(mut child.pasted, "")
+    c.selected = std.mem.replace(mut child.selected, .Unwanted)
     c.answers = std.mem.replace(mut child.answers, [])
     c.looked = std.mem.replace(mut child.looked, [])
     if !child.copied.is_empty() {

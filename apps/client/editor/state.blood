@@ -181,16 +181,24 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.carets = change.carets
             s.changed(mut cmds)
         }
-        .SelectAll => s.carets = [text.Caret { anchor: 0, head: s.buffer.len() }]
+        .SelectAll => {
+            s.carets = [text.Caret { anchor: 0, head: s.buffer.len() }]
+            cmds.select_text { => s.selected_text() }
+        }
         .Copy | .Cut => {
-            let c = s.carets[0]
-            if !c.is_empty() {
-                cmds.copy_text(s.buffer.slice(c.lo(), c.hi()))
+            if !s.carets[0].is_empty() {
+                cmds.copy_text(s.selected_text())
                 if cut { s.replace("", .Other); s.changed(mut cmds) }
             }
         }
-        .Place(at, mods) => s.place(at, mods)
-        .Move(key, mods) => s.move_carets(key, mods)
+        .Place(at, mods) => {
+            s.place(at, mods)
+            cmds.select_text { => s.selected_text() }
+        }
+        .Move(key, mods) => {
+            s.move_carets(key, mods)
+            cmds.select_text { => s.selected_text() }
+        }
         .ShowFind => {
             s.find.start("", false)
             s.panel = .Find(s.buffer.find(s.find.to_query().query(), 0, 1001))

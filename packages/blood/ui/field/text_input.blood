@@ -2,8 +2,15 @@
 /// input method can put its candidates there, and what is selected, so Copy and Cut can take it.
 namespace ui.engine
 
-/// Whether the clipboard has the usual keys in an editor, or those of `ui.terminal_clipboard_key`.
-@derive(Copy, Eq) enum TextInputKind { Editor, Terminal }
+/// What an editor is to the clipboard.
+@derive(Copy, Eq)
+enum TextInputKind {
+    Editor
+    /// Its keys are those of `ui.terminal_clipboard_key`, and pasted text goes to its own cursor.
+    Terminal
+    /// It takes text, but a press on it isn't a place for it.
+    Cells
+}
 
 @derive(Copy) pub struct TextInputAt {
     node: u32
@@ -50,13 +57,17 @@ fn is_text_input<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> bool {
 @budget(max_heap_allocs: 0)
 fn text_input_stays<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> bool { focused_text_input(w) is .Some(_) && current_field(w, id) is .None }
 
-/// The text the focused editor says is selected.
-fn text_input_selection<Msg>(w: ui.Scene<Msg>) -> Option<str> {
-    let .Some(t) = focused_text_input(w) else { return .None }
-    if t.text_len == 0 { return .None }
-    let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
+/// Where the text that the focused editor says is selected is among the bytes of the frame.
+@budget(max_heap_allocs: 0)
+fn text_input_span<Msg>(w: ui.Scene<Msg>) -> Option<(u64, u64)> {
+    let t = focused_text_input(w)?
     let lo = t.text_at.to_u64()
-    .Some(std.text.from_utf8_lossy(bytes[lo..lo + t.text_len.to_u64()]))
+    if t.text_len == 0 { .None } else { .Some((lo, lo + t.text_len.to_u64())) }
+}
+fn text_input_selection<Msg>(w: ui.Scene<Msg>) -> Option<str> {
+    let (from, to) = text_input_span(w)?
+    let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
+    .Some(std.text.from_utf8_lossy(bytes[from..to]))
 }
 
 /// Whether the editor with the keyboard keeps its text as it is.
@@ -175,6 +186,14 @@ pub fn View.text_terminal<Msg>(mut v: ui.View<Msg>) {
     let n = v.decl.inputs.len()
     if n == 0 || v.decl.inputs[n - 1].node != v.last_closed { return }
     v.decl.inputs[n - 1].kind = .Terminal
+}
+
+/// The editor just given to `View.text_input` is a table. What is pasted goes to the cells that are selected, and not to
+/// where the pointer is.
+pub fn View.text_cells<Msg>(mut v: ui.View<Msg>) {
+    let n = v.decl.inputs.len()
+    if n == 0 || v.decl.inputs[n - 1].node != v.last_closed { return }
+    v.decl.inputs[n - 1].kind = .Cells
 }
 
 /// Adds a letter that is in sight to the editor just given to `View.text_input`, in the order of

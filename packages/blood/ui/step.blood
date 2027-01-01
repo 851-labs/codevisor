@@ -120,6 +120,8 @@ pub enum Input {
     Preedit { text: str, cursor_start: u32 = 0u32, cursor_end: u32 = 0u32 }
     /// Committed text for the focused field (`composed` is true when IME preedit preceded it).
     Commit { text: str, composed: bool = false }
+    /// Text from another place, to put where the caret is as Paste does.
+    Paste { text: str }
     /// An input method or a screen reader selects `lo..hi`, in UTF-16 units, in the focused editor.
     Select { lo: u32, hi: u32 }
     /// Drop pointer capture without committing a click (blur or pointer cancellation).
@@ -207,6 +209,7 @@ pub struct Scene<Msg> {
     wants_clipboard: Vec<Msg> = []
     read: str = ""
     host_clip: HostClip = .Local
+    last_selected: ui.engine.LastSelected = .Unasked
     /// True iff the most recent painted step changed any `View.surface` placement; cleared on `Idle`.
     surfaces_dirty: bool = false
     /// Set when wheel or pan changed a scroll offset so the next paint re-picks hover against post-scroll hits.
@@ -1783,6 +1786,7 @@ fn dispatch_prepare<Msg>(mut w: ui.Scene<Msg>) -> ui.Cmds<Msg> {
     sink.looked = std.mem.replace(mut w.menus.looked, [])
     sink.now_ns = w.now_ns
     sink.pasted = std.mem.replace(mut w.read, "")
+    sink.selected = if w.last_selected is .Unasked | .Unused { .Unwanted } else { .Nothing }
     sink
 }
 
@@ -1801,6 +1805,7 @@ pub fn dispatch_enqueue<Msg>(mut w: ui.Scene<Msg>, move sink: ui.Cmds<Msg>) {
         w.cut = move sink.taken
         sink.taken = []
     }
+    if std.mem.replace(mut sink.selected, .Unwanted) is .Text { text } { w.last_selected = .Waits { text: move text } }
     // Until the message that asked for it has come.
     w.read = std.mem.replace(mut sink.pasted, "")
     if !sink.wanted.is_empty() {
@@ -2296,6 +2301,7 @@ priv fn clone_input(ev: ui.Input) -> ui.Input {
         ui.Input.Key { key, mods } => ui.Input.Key { key, mods }
         ui.Input.Preedit { text, cursor_start, cursor_end } => ui.Input.Preedit { text: text.clone(), cursor_start, cursor_end }
         ui.Input.Commit { text, composed } => ui.Input.Commit { text: text.clone(), composed }
+        .Paste { text } => .Paste { text: text.clone() }
         ui.Input.Select { lo, hi } => ui.Input.Select { lo, hi }
         ui.Input.Cancel => ui.Input.Cancel
         ui.Input.Focus { id } => ui.Input.Focus { id }
@@ -2998,6 +3004,17 @@ fn route_input_after_prefix<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<
             let plan = ui.input_begin(mut w, ev, d.input_serial)
             return apply_input_plan(mut d, mut w, move plan)
         }
+        .Paste { text } => {
+            if text.is_empty() { return .Done }
+            if focused_input_target(w) is .Some((target, rect))
+                && member_wants_input(w.members, target.owner, ui.InputMask.of(.Key)) {
+                w.input_stashed = .Some(clone_input(ev))
+                let meta = d.input_meta
+                return start_probe(mut d, mut w, target.owner.key, .Key, make_focus_ev(.Paste { text: text.clone() }, rect, meta.mods, meta.time_ns))
+            }
+            let plan = ui.input_begin(mut w, ev, d.input_serial)
+            return apply_input_plan(mut d, mut w, move plan)
+        }
         ui.Input.Commit { text, .. } => {
             if !text.is_empty() && focused_input_target(w) is .Some((tgt, rect))
                 && member_wants_input(w.members, tgt.owner, ui.InputMask.of(.Text)) {
@@ -3432,7 +3449,7 @@ fn InputDriver.start_input<Msg: std.Clone>(mut w: ui.Scene<Msg>, ev: ui.Input, s
             w.input_stashed = .None
             return (move d, .Done)
         }
-        ui.Input.Key { .. } | ui.Input.Preedit { .. } | ui.Input.Commit { .. } | ui.Input.Select { .. } => {
+        ui.Input.Key { .. } | ui.Input.Preedit { .. } | ui.Input.Commit { .. } | .Paste { .. } | ui.Input.Select { .. } => {
             let is_hotkey = if ev is ui.Input.Key { key, .. } {
                 key is ui.KeyIn.Hotkey { .. }
             } else { false }
@@ -4760,6 +4777,13 @@ fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> Inp
                 .Some(p) => (ui.engine.FrameKind.Idle, .Commit { pending: move p, had: prep.had })
                 .None => (paint_if(prep.had), .Done)
             }
+        }
+        .Paste { text } => {
+            if needs_field_refresh(w) {
+                return .Ready { need: .Idle, action: .Refresh { event: ui.engine.clone_input(ev) } }
+            }
+            let .Some(f) = ui.engine.focused_single_field(w) else { return .Ready { need: .Idle, action: .Done } }
+            (.Idle, field_action(ui.engine.field_change(mut w, f.id, .Paste, ui.field_single_line(text))))
         }
         ui.Input.Focus { id } => {
             if id.is_none() {

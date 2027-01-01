@@ -1,0 +1,164 @@
+/// What a person selected last, which the middle button pastes on Linux without a copy before it
+/// (`CAP_SELECTED_TEXT`). An editor that tells its text with `View.text_input` and a field of one line take part in
+/// both on their own. What selects text in another way, such as a conversation, says so with `Cmds.select_text`.
+namespace ui.engine
+
+/// What the system knows of the selected text of this window.
+enum LastSelected {
+    /// Nobody asked yet whether the system wants it.
+    Unasked
+    /// It doesn't.
+    Unused
+    /// `text` is selected in `focus`. Nobody is told what was selected already when the keyboard came there.
+    Known { focus: ui.Id, text: str }
+    /// A mouse button is down in what has the keyboard, and the selection may still change.
+    Held
+    /// The app says that this was selected.
+    Waits { text: str }
+}
+
+/// What a press of the middle button over text is: a press with the left one, and then the text. Each part is an event
+/// of its own, with a new frame after it.
+@derive(Copy)
+enum MiddlePress {
+    None
+    /// It is on its way to what is under the pointer. What takes the middle button itself keeps it, such as a program
+    /// in a terminal.
+    Asks { ev: HostEvent }
+    Presses { ev: HostEvent }
+    LetsGo { ev: HostEvent }
+    /// A terminal has its own place for the text and only gets the keyboard.
+    Focuses { id: ui.Id }
+    Pastes
+}
+
+priv service SelectedHost {
+    fn has_any() -> bool
+    fn write(host: u64, text: str) -> bool
+}
+
+priv layer SelectedHost.Live: SelectedHost needs { ui.WindowHost } {
+    fn has_any() -> bool { ui.host_capabilities().has(ui.CAP_SELECTED_TEXT) }
+    fn write(host: u64, text: str) -> bool {
+        let bytes = std.bytes.of_str(text)
+        ui.WindowHost.selected_write(host, bytes.view_of()) == 1
+    }
+}
+
+// ---- Telling the system
+
+/// The selected text of what has the keyboard, as it is in the frame.
+@budget(max_heap_allocs: 0)
+priv fn selected_bytes<Msg>(w: ui.Scene<Msg>) -> [u8] from { w } {
+    let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
+    // An editor that copies itself says what is selected with `Cmds.select_text`.
+    let span = if focused_single_field(w) is .Some(f) { field_selection_span(w, f.id) }
+        else if text_input_copies(w) { Option<(u64, u64)>.None } else { text_input_span(w) }
+    if span is .Some((from, to)) { bytes[from..to] } else { bytes[0..0] }
+}
+
+/// Gives the system what was selected since the last turn, once the mouse is done with it.
+priv fn tell_selected<Msg>(mut w: ui.Scene<Msg>, host: u64) needs { SelectedHost } {
+    let focus = w.eph.focus
+    if w.last_selected is .Unasked {
+        w.last_selected = if SelectedHost.has_any() { .Known { focus, text: "" } } else { .Unused }
+    }
+    if w.last_selected is .Unused { return }
+    if w.last_selected is .Waits { text } {
+        let _ = SelectedHost.write(host, text)
+        w.last_selected = .Known { focus, text: std.text.from_utf8_lossy(selected_bytes(w)) }
+        return
+    }
+    if w.eph.field_view is .Some(v) && v.press is .Some(_) { w.last_selected = .Held; return }
+    if w.eph.input_grip is .Some(grip) {
+        if grip.owner.key == focus.bits { w.last_selected = .Held }
+        return
+    }
+    let was_there = true
+    if w.last_selected is .Known { focus: then, text } {
+        was_there = then == focus
+        if was_there && std.bytes.of_str(text).view_of() == selected_bytes(w) { return }
+    }
+    let text = std.text.from_utf8_lossy(selected_bytes(w))
+    if was_there && !text.is_empty() { let _ = SelectedHost.write(host, text) }
+    w.last_selected = .Known { focus, text: move text }
+}
+
+fn sync_selected_out<Msg>(mut w: ui.Scene<Msg>, host: u64) needs { ui.WindowHost } {
+    if host == 0 { return }
+    provide { SelectedHost.Live } { tell_selected(mut w, host) }
+}
+
+// ---- The middle button
+
+/// What the middle button does to the text at `x`, `y` with `ev`, or nothing where no text can be put.
+@budget(max_heap_allocs: 0)
+priv fn paste_at<Msg>(w: ui.Scene<Msg>, x: f32, y: f32, ev: HostEvent) -> MiddlePress {
+    let .Some(hit) = w.pick(.Control, x, y) else { return .None }
+    let id = ui.Id { bits: hit.target.owner.key }
+    if current_field(w, id) is .Some(f) { return if f.kind is .SingleLine && !f.read_only { .Presses { ev } } else { .None } }
+    let d: view ui.engine.Decl = w.slab.v.decl
+    for t in d.inputs {
+        if t.node.to_u64() >= d.len() || d.id[t.node.to_u64()] != id { continue }
+        if (t.active & ui.IME_READ_ONLY) != 0 { return .None }
+        return match t.kind { .Editor => .Presses { ev }, .Terminal => .Focuses { id }, .Cells => .None }
+    }
+    .None
+}
+
+/// `ev` goes to the window next.
+@budget(max_heap_allocs: 0)
+fn MiddlePress.begin<Msg>(mut p: MiddlePress, w: ui.Scene<Msg>, ev: HostEvent) {
+    if ev.kind != EV_DOWN || !(button_from_mods(ev.mods) is .Middle) { return }
+    p = if w.last_selected is .Unasked | .Unused { .None } else { .Asks { ev } }
+}
+
+/// The window has answered its event. `has_text` asks the system, only when it matters.
+fn MiddlePress.settle<Msg>(mut p: MiddlePress, mut w: ui.Scene<Msg>, has_text: || -> bool) {
+    let .Asks { ev } = p else { return }
+    p = if w.eph.input_grip is .Some(_) { .None } else { paste_at(w, ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0, ev) }
+    if p is .None { return }
+    if !has_text() { p = .None; return }
+    // Two of them paste twice, and select no word.
+    w.eph.input_clicks.reset()
+    w.eph.field_clicks.reset()
+}
+
+/// The next of its events, once the window has drawn the one before.
+@budget(max_heap_allocs: 0)
+fn MiddlePress.next(mut p: MiddlePress) -> Option<HostEvent> {
+    match p {
+        .None | .Asks { .. } => .None
+        .Presses { ev } => { p = .LetsGo { ev }; .Some(HostEvent { mods: 0, ..ev }) }
+        .LetsGo { ev } => { p = .Pastes; .Some(HostEvent { kind: EV_UP, mods: 0, ..ev }) }
+        .Focuses { id } => {
+            p = .Pastes
+            let (lo, hi) = (id.bits.to_u32(), (id.bits >> 32).to_u32())
+            .Some(HostEvent { kind: EV_A11Y_ACTION, mods: A11Y_ACT_FOCUS, a: lo.to_i32(), b: hi.to_i32(), t_ns: 0 })
+        }
+        .Pastes => { p = .None; .Some(HostEvent { kind: EV_PASTE_SELECTED, mods: 0, a: 0, b: 0, t_ns: 0 }) }
+    }
+}
+
+/// What the system has as selected, to put where the caret is now.
+fn read_selected(host: u64) -> Option<str> needs { ui.WindowHost } {
+    provide { ClipboardReadHost.Selected } { read_clipboard_text(host) }
+}
+
+namespace ui
+
+/// Tells the system that a person has selected the text that `text` makes, in something that isn't an editor with
+/// `View.text_input`. On Linux the middle button then pastes it in any app. Call it once the selection has settled.
+/// `text` runs only where a system wants it.
+pub fn Cmds.select_text<Msg>(mut c: ui.Cmds<Msg>, text: || -> str) {
+    if c.selected is .Unwanted { return }
+    let chosen = text()
+    if !chosen.is_empty() { c.selected = .Text { text: move chosen } }
+}
+
+/// What `Cmds.select_text` was told.
+enum CmdsSelected {
+    Unwanted
+    Nothing
+    Text { text: str }
+}

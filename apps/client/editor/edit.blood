@@ -12,6 +12,7 @@ priv fn State.normalize(mut s: State) {
     }
     s.carets = move result
 }
+fn State.selected_text(s: State) -> str { s.buffer.slice(s.carets[0].lo(), s.carets[0].hi()) }
 fn State.place(mut s: State, offset: u64, mods: ui.Mods) {
     let at = s.buffer.floor(offset)
     s.history.end_step()

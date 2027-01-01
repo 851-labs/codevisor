@@ -4145,6 +4145,10 @@ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t l
     }
 }
 
+// Only selecting text gives it to no one here.
+uint64_t blood_ui_selected_read(uint64_t host, uint8_t *out, uint64_t cap) { (void)host; (void)out; (void)cap; return 0; }
+uint64_t blood_ui_selected_write(uint64_t host, const uint8_t *text, uint64_t len) { (void)host; (void)text; (void)len; return 0; }
+
 float blood_ui_measure_text(
     uint64_t host,
     const uint8_t *text, uint64_t text_len,

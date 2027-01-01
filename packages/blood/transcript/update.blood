@@ -43,6 +43,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
         .ScrollTo(to) => s.scroll_to(to, now)
         .ExtendSelection { selection, go } => {
             s.selection = .Some(selection)
+            cmds.select_text { => s.selected_text() }
             if go is .Some(to) { s.scroll_to(to, now) }
         }
         .FootnoteLocated(go) => {
@@ -91,6 +92,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             s.has_dragged = false
             s.drag_overshoot = 0.0
             s.drag_timer_id += 1
+            cmds.select_text { => s.selected_text() }
             if click && link is .Some((row, link)) && s.rows[row].link_target(link) is .Some(to) {
                 if s.footnote_position(s.rows[row].id, to) is .Some(at) {
                     s.footnote_target = .Some(at)

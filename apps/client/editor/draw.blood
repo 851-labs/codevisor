@@ -136,6 +136,7 @@ priv fn State.draw_text(s: State, area: ui.Rect, p: kit.Palette, mut v: ui.View<
     let x = GUTTER + (c.head - s.buffer.line_start(line)).to_f32() * width - s.left
     let rect = ui.Rect.new(x, line.to_f32() * h - offset, 1.0, h)
     v.text_input(rect, s.buffer.units_at(c.lo()).to_u32(), s.buffer.units_at(c.hi()).to_u32(), "", s.epoch)
+    v.text_copies()
 }
 @derive(Copy) priv struct SourceRow { start: u64, y: f32, seen: kit.cells.Viewport, focused: bool }
 priv fn State.draw_line(

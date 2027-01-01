@@ -29,6 +29,8 @@ pub const EV_A11Y_ACTION: u32 = 17u32
 pub const EV_KEY_UP: u32 = 18u32
 /// Selects `a..b`, in UTF-16 units, in the text area that has the keyboard.
 pub const EV_SELECT: u32 = 1025u32
+/// What was selected last goes to where the caret is. The window says it to itself (`field/selected.blood`).
+const EV_PASTE_SELECTED: u32 = 1030
 /// Two fingers pinch on a trackpad: `a` = how much larger, in 65536ths.
 pub const EV_PINCH: u32 = 1027u32
 /// `EV_COMMIT` `mods` bit set when active marked/preedit text preceded the commit.
@@ -720,6 +722,8 @@ pub fn Window.event_input(sh: ui.Window, ev: ui.engine.HostEvent, pointer_x: f32
     if ev.kind == ui.engine.EV_PREEDIT || ev.kind == ui.engine.EV_COMMIT {
         let text = ui.field_ime_text(sh.core.host_handle(), ev)
         ev.ime_input(move text)
+    } else if ev.kind == ui.engine.EV_PASTE_SELECTED {
+        .Some(.Paste { text: ui.engine.read_selected(sh.core.host_handle())? })
     } else {
         ev.input(pointer_x, pointer_y)
     }

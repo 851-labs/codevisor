@@ -8,22 +8,24 @@
 // What is ours, until another app puts something else there.
 static Cargo *ours[BOARD_COUNT];
 // For tests: a board of the app alone, so that they never touch the person's clipboard.
-static struct { enum { BOARD_OF_SYSTEM, BOARD_PRIVATE } which; Cargo *cargo; } tests;
+static struct { enum { BOARD_OF_SYSTEM, BOARD_PRIVATE } which; Cargo *cargo, *selected; } tests;
 
+static Cargo **of_tests(Board board) { return board == BOARD_SELECTION ? &tests.selected : &tests.cargo; }
 Cargo *board_cargo(Board board) { return ours[board]; }
 void board_keep(Board board, Cargo *cargo) {
     if (ours[board] != cargo) cargo_free(ours[board]);
     ours[board] = cargo;
 }
 Source board_source(const Window *w, Board board) {
-    if (tests.which == BOARD_PRIVATE) return (Source){ .kind = SOURCE_CARGO, .cargo = tests.cargo };
+    if (tests.which == BOARD_PRIVATE) return (Source){ .kind = SOURCE_CARGO, .cargo = *of_tests(board) };
     if (ours[board]) return (Source){ .kind = SOURCE_CARGO, .cargo = ours[board] };
     return w->desktop ? (Source){ .kind = SOURCE_DESKTOP, .desktop = w->desktop, .board = board } : (Source){ 0 };
 }
 bool board_write(const Window *w, Board board, Cargo *cargo) {
     if (tests.which == BOARD_PRIVATE) {
-        cargo_free(tests.cargo);
-        tests.cargo = cargo;
+        Cargo **const kept = of_tests(board);
+        cargo_free(*kept);
+        *kept = cargo;
         return true;
     }
     if (!w->desktop || !w->desktop->write(board, cargo)) {
@@ -50,6 +52,7 @@ uint64_t blood_ui_private_board(const uint8_t *type, uint64_t type_len, const ui
     if ((type_len && !type) || (len && !bytes)) return 0;
     Cargo *cargo = more && tests.cargo ? tests.cargo : type_len ? cargo_create() : NULL;
     if (cargo != tests.cargo) cargo_free(tests.cargo);
+    cargo_free(tests.selected);
     tests = (typeof(tests)){ .which = type_len ? BOARD_PRIVATE : BOARD_OF_SYSTEM, .cargo = cargo };
     char *name = words_copy((Words){ (const char *)type, type_len });
     const bool good = !type_len || (name && cargo && cargo_add(cargo, type_of(name), bytes, len));
@@ -57,31 +60,38 @@ uint64_t blood_ui_private_board(const uint8_t *type, uint64_t type_len, const ui
     return good;
 }
 
-// ---- The clipboard
+// ---- The clipboard, and what was selected last
 
-uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) {
+static uint64_t read_text(uint64_t host, Board board, uint8_t *out, uint64_t cap) {
     static struct { uint8_t *text; size_t len; } read;
     BORROW(w, host);
     if (!w) return 0;
     // The app asks for the length first and then for the text, which is the same one.
     if (!(out && cap)) {
         free(read.text);
-        read.text = source_text(board_source(w, BOARD_CLIPBOARD), &read.len);
+        read.text = source_text(board_source(w, board), &read.len);
         return read.len;
     }
     if (read.len > cap) return 0;
     if (read.len) memcpy(out, read.text, read.len);
     return read.len;
 }
-uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t len) {
+static uint64_t write_text(uint64_t host, Board board, const uint8_t *text, uint64_t len) {
     BORROW(w, host);
     if (!w || (len && !text) || ui_utf8_clamp(text, len, len) != len) return 0;
     Cargo *cargo = cargo_create();
     if (!cargo) return 0;
-    if (cargo_add(cargo, TYPE_TEXT, text, len)) return board_write(w, BOARD_CLIPBOARD, cargo);
+    if (cargo_add(cargo, TYPE_TEXT, text, len)) return board_write(w, board, cargo);
     cargo_free(cargo);
     return 0;
 }
+uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) { return read_text(host, BOARD_CLIPBOARD, out, cap); }
+uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t len) { return write_text(host, BOARD_CLIPBOARD, text, len); }
+// A person can switch the pasting off. Others still get what is selected here, as from every app.
+uint64_t blood_ui_selected_read(uint64_t host, uint8_t *out, uint64_t cap) {
+    return settings()->middle_in_text == MIDDLE_PASTES ? read_text(host, BOARD_SELECTION, out, cap) : 0;
+}
+uint64_t blood_ui_selected_write(uint64_t host, const uint8_t *text, uint64_t len) { return write_text(host, BOARD_SELECTION, text, len); }
 
 uint64_t blood_ui_parcels(uint64_t host, uint64_t from, uint8_t *out, uint64_t cap) {
     static Bytes pasted;
