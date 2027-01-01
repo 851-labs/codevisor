@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
 import { decode, Project } from "@codevisor/api"
@@ -57,7 +58,7 @@ describe("project routes", () => {
     expect(response.body).toEqual([
       {
         path: folder,
-        name: folder.split("/").at(-1),
+        name: basename(folder),
         sessionCount: 2,
         lastActivity: "2026-08-27T13:00:00Z"
       }
@@ -130,7 +131,7 @@ describe("project routes", () => {
         originRepo
       )
 
-      const url = `file://${originRepo}`
+      const url = pathToFileURL(originRepo).href
       const created = await jsonRequest(server, "/v1/projects/from-git", {
         body: JSON.stringify({ id: "cloned-project", url }),
         method: "POST"
@@ -166,7 +167,10 @@ describe("project routes", () => {
       expect(field(unnameable.body, "error")).toContain("name")
 
       const missing = await jsonRequest(server, "/v1/projects/from-git", {
-        body: JSON.stringify({ id: "missing-project", url: `file://${origin}/gone.git` }),
+        body: JSON.stringify({
+          id: "missing-project",
+          url: pathToFileURL(join(origin, "gone.git")).href
+        }),
         method: "POST"
       })
       expect(missing.status).toBe(422)

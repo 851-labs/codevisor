@@ -25,7 +25,12 @@ pub fn Rules.access(rules: Rules, path: str) -> Access {
     }
 }
 
-pub fn is_inside(path: str, root: str) -> bool { path == root || path.starts_with("$root/") }
+pub fn is_inside(path: str, root: str) -> bool {
+    if std.os.target() != .Windows { return path == root || path.starts_with("$root/") }
+    let child = folder_key(path)
+    let parent = folder_key(root)
+    child == parent || child.starts_with(if parent.ends_with("/") { parent.clone() } else { "$parent/" })
+}
 
 fn begin_decisions(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } { if known_decisions(app)? is .None { save_decisions(app, server.values.object())? } }
 
