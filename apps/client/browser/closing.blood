@@ -1,12 +1,14 @@
 namespace client.browser
 
 /// The child stays attached until Chromium either closes it or returns control to the page.
-enum Exit { Idle, Requested(webview.Page), Accepted(webview.Page), SelfClosed }
+enum Exit { Idle, Releasing, Requested(webview.Page), Accepted(webview.Page), SelfClosed }
 
 pub fn State.request_close(mut s: State) -> Option<webview.Page> {
     if s.load is .Starting(_) | .Closed { return .None }
     let page = s.load.page() ?? return .None
-    if s.exit is .Idle {
+    if s.exit is .Releasing {
+        s.exit = .Requested(page)
+    } else if s.exit is .Idle {
         if s.load is .Frozen(_) { s.commands.push(.Thaw) }
         s.commands.push(.RequestClose)
         s.exit = .Requested(page)

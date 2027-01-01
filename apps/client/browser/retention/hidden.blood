@@ -51,6 +51,7 @@ priv fn State.check_activity(mut s: State, page: webview.Page, purpose: Purpose)
 
 fn State.inspect_hidden(mut s: State, page: webview.Page) {
     if s.protected_page() || !s.downloads.is_empty() || s.next.is_some() { return }
+    if client.web.shared(s.address).is_none() { return }
     if s.load is .Frozen(_) { s.commands.push(.Thaw) }
     if s.load is .Ready(_) | .Hidden(_, _) | .Frozen(_) { s.check_activity(page, .Release) }
 }
@@ -66,10 +67,9 @@ fn State.checked(mut s: State, page: webview.Page, a: webview.Activity) {
         s.load = .Frozen(page)
         s.commands.push(.Freeze)
     } else {
-        // Leaving the slot out of the next frame releases both the browser and its images.
-        let address = s.address.clone()
-        let title = s.title.clone()
-        s = State.new(address)
-        s.title = move title
+        // Editors can keep unsaved work outside form fields. Let Chromium run beforeunload first.
+        s.load = .Ready(page)
+        s.exit = .Releasing
+        s.commands.push(.RequestClose)
     }
 }

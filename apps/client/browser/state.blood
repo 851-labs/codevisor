@@ -293,7 +293,13 @@ fn State.receive(mut s: State, move e: webview.Event) {
         .Title(title) => s.title = move title
         .Link(link) => s.links.push(move link)
         .Download(row) => s.progress(move row)
-        .Question(q) => s.question = .Some(Question.new(move q))
+        .Question(q) => {
+            if s.exit is .Releasing && q.kind == 3 {
+                // Memory pressure must never choose Leave on the person's behalf.
+                s.commands.push(.Answer(webview.Reply { id: q.id, accept: false, text: "" }))
+                s.exit = .Idle
+            } else { s.question = .Some(Question.new(move q)) }
+        }
         .Dismissed(id) => if s.question is .Some(q) && q.request.id == id { s.question = .None }
         .Percent(n) => s.percent = n
         .Matches(n) => if s.find is .Open(old) {
@@ -323,6 +329,13 @@ fn State.receive(mut s: State, move e: webview.Event) {
         }
         .Failed(code) => if code != -3 { s.load = .Failed(e.page, code) }
         .Closed => {
+            if s.exit is .Releasing {
+                let restored = State.new(s.address)
+                restored.title = s.title.clone()
+                restored.next = std.mem.take(mut s.next)
+                s = move restored
+                return
+            }
             if s.exit is .Requested(page) { s.exit = .Accepted(page) } else { s.exit = .SelfClosed }
             s.load = .Closed
             s.snapshot = .Waiting
