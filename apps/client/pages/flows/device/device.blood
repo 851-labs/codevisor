@@ -111,6 +111,20 @@ priv fn State.restore_cards(mut s: State, cards: Vec<SavedCard>) {
 
 pub fn State.from_layout(w: client.workspaces.Workspace, text: str) -> State {
     let record = std.json.decode<SavedPage>(text) catch { std.json.Bad => return State.new(w) }
+    State.restore(w, record)
+}
+
+pub fn State.load(w: client.workspaces.Workspace, saved: Option<api.Json>, swift: Option<api.Json>) -> State {
+    if saved is .Some(value) { return State.from_layout(w, value.text) }
+    if swift is .Some(value) && import_swift(w, value) is .Some(record) { return State.restore(w, record) }
+    State.new(w)
+}
+
+pub fn State.save(s: State) -> Option<api.Json> {
+    .Some(api.Json { text: s.device_layout()? })
+}
+
+priv fn State.restore(w: client.workspaces.Workspace, record: SavedPage) -> State {
     if record.version != 1 || record.machine != w.machine.text || record.workspace != w.id.text
         || record.opened > 4294967295 { return State.new(w) }
     let s = State {

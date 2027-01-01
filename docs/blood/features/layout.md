@@ -21,6 +21,8 @@ Many tabs remain navigable from the sidebar. Inactive chat controllers are evict
 
 `device-layout-v1` in client SQLite saves selected tab, tabs, split trees and drafts. Shared pane descriptors and positions reconcile on `navigation.changed`. PUT/PATCH/DELETE `/v1/workspaces/{workspace}/panes/{pane}`, POST its `/close` and `/promote-chat`. Local visibility changes need no event. `settings` holds working-chat confirmation.
 
+**Import from Swift.** The page loader takes a workspace record and an optional read-only copy of Swift’s `device-layout-v1`. Only a missing workspace record permits import. A matching machine and workspace supply the saved tab, group identities, focus and split fractions. The selected pane of each group takes its current contents from navigation. Other shared panes remain available as tabs. Stale references create no server writes. The loader skips previews and does not migrate local draft contents.
+
 **Reopen in Blood.** The title menu names the next pane before opening it. Removing an unavailable chat from history can otherwise make Reopen bring back an unexpected older tab. Reopen Terminal keeps the screen, scroll position and session address. A session can end while the pane is closed. Missed output requires replay on return. A reopened chat keeps its unsent draft and asks for a current transcript. A pane disappearing from navigation acknowledges Close. It takes session news to establish that the chat or its owner is gone.
 
 ## Parity check

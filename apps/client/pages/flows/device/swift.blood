@@ -1,0 +1,90 @@
+/// Swift's JSONEncoder writes a dictionary with UUID keys as alternating keys and values.
+/// Keep the original value untouched. Once a workspace has its own record it takes precedence.
+namespace client.pages
+
+@derive(std.Json) priv struct LegacyLayouts { layouts: Vec<api.Json> }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct LegacyPage {
+    server_id: str, selected_tab_id: str, tabs: Vec<LegacyTab>
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct LegacyTab {
+    id: str, active_leaf_id: Option<str>, root: api.Json, is_preview: Option<bool>
+}
+@derive(std.Json) priv struct LegacyNode { group: Option<LegacyGroup>, split: Option<LegacySplit> }
+@derive(std.Json) priv struct LegacySplit { orientation: str, children: Vec<LegacyChild> }
+@derive(std.Json) priv struct LegacyChild { fraction: f32, node: api.Json }
+@derive(std.Json) priv struct LegacyGroup { id: str, state: LegacyPanes }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct LegacyPanes {
+    selected_pane_id: Option<str>, panes: Vec<LegacyPane>
+}
+@derive(std.Json) priv struct LegacyPane { id: str, kind: str }
+
+priv struct ImportTree {
+    nodes: Vec<kit.dock.StoredNode> = [], shared: Vec<Link> = [], ids: Vec<Link> = [], focus: u64 = 0
+}
+
+priv fn ImportTree.visit(
+    mut t: ImportTree, value: api.Json, active: str, share: f32, depth: u64, w: client.workspaces.Workspace
+) -> bool {
+    if depth > 64 || t.nodes.len() >= 4096 { return false }
+    let node = value.read<LegacyNode>() ?? return false
+    let id = t.nodes.len() + 1
+    if node.group is .Some(group) {
+        if node.split.is_some() || group.id.is_empty() { return false }
+        let key = std.text.lower(group.id)
+        if t.ids.any({ link => link.id == key }) { return false }
+        t.ids.push(Link { pane: id, id: key })
+        if t.focus == 0 || group.id == active { t.focus = id }
+        t.nodes.push(kit.dock.StoredNode { id, children: 0, row: true, share })
+        let panes = group.state.panes
+        if panes.is_empty() { return true }
+        let at = panes.find_index({ p => group.state.selected_pane_id == .Some(p.id.clone()) }) ?? 0
+        let pane = panes[at]
+        if pane.kind != "newTab" {
+            let item = w.tabs.find_index({ tab => std.text.lower(tab.id.text) == std.text.lower(pane.id) })
+            let shared = if item is .Some(i) { w.tabs[i].id.text.clone() } else { std.text.lower(pane.id) }
+            t.shared.push(Link { pane: id, id: shared })
+        }
+        return true
+    }
+    let split = node.split ?? return false
+    if split.orientation != "horizontal" && split.orientation != "vertical" { return false }
+    t.nodes.push(kit.dock.StoredNode { id, children: split.children.len(), row: split.orientation == "horizontal", share })
+    for child in split.children {
+        if !t.visit(child.node, active, child.fraction, depth + 1, w) { return false }
+    }
+    split.children.len() >= 2
+}
+
+priv fn LegacyPage.record(page: LegacyPage, w: client.workspaces.Workspace) -> Option<SavedPage> {
+    if page.server_id != w.machine.text { return .None }
+    let tabs: Vec<SavedTab> = []
+    for tab in page.tabs {
+        if tab.is_preview == .Some(true) { continue }
+        let t = ImportTree {}
+        if !t.visit(tab.root, tab.active_leaf_id ?? "", 1.0, 0, w) { return .None }
+        let tree = kit.dock.StoredTree { focus: t.focus, next: t.nodes.len() + 1, nodes: move t.nodes }
+        tabs.push(SavedTab {
+            id: std.text.lower(tab.id), name: .None, tree, shared: move t.shared, drafts: []
+            identities: .Some(move t.ids)
+        })
+    }
+    .Some(SavedPage {
+        version: 1, machine: w.machine.text.clone(), workspace: w.id.text.clone(), opened: 0
+        selected: std.text.lower(page.selected_tab_id), tabs, cards: []
+    })
+}
+
+priv fn import_swift(w: client.workspaces.Workspace, raw: api.Json) -> Option<SavedPage> {
+    let source = raw.read<LegacyLayouts>() ?? return .None
+    let pairs = source.layouts
+    let i = 0u64
+    while i + 1 < pairs.len() {
+        let id = pairs[i].read<str>() ?? return .None
+        if std.text.lower(id) == std.text.lower(w.id.text) {
+            let page = pairs[i + 1].read<LegacyPage>() ?? return .None
+            return page.record(w)
+        }
+        i += 2
+    }
+    .None
+}
