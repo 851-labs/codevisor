@@ -130,7 +130,7 @@ priv fn open_database(given: Given, startup: Startup) -> Opened needs { server.a
     let db = server.db.Database.open(home.database, id, server.db.Places { root: worktrees_root(given.places.home, given.env) })?
     errdefer server.db.Database.close(move db)
     db.configure()?
-    if startup.kept_copy(home.database) is .Some(kept) { check_data(mut db, kept, { done, total => startup.check(done, total) })? }
+    if startup.kept_copy(home.database) is .Some(kept) { check_data(home.database, kept, { done, total => startup.check(done, total) })? }
     let _ = server.migrations.migrate(mut db)?
     move_attachments(mut db, server.attachments.cabinet_in(given.places.data))?
     Opened { id, home, db: move db }

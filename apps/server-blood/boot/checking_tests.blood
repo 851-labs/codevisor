@@ -25,27 +25,24 @@ priv fn database_in(folder: str, name: str, damage: Damage) -> str needs { serve
 }
 
 /// What the first start finds in a database with this damage when its kept copy has that one.
-priv fn finding(damage: Damage, kept: Damage) -> str needs { server.db.Host, std.sys.Env } fails { server.db.Failure, std.sys.IoError } {
+priv fn finding(damage: Damage, kept: Damage) -> str needs { server.db.Host, std.sys.Threads, server.gauges.Machine, std.sys.Env } fails { server.db.Failure, std.sys.IoError } {
     let folder = std.r#test.TempDir.with_prefix("codevisor-check")?
     defer folder.close_quiet()
     let path = database_in(folder.path(), "server.sqlite", damage)?
     let copy = database_in(folder.path(), "server.sqlite.again", kept)?
-    let .Ok(db) = move try server.db.Database.open(path, "", server.db.Places { root: "" }) else { return "not opened" }
-    defer server.db.Database.close(move db)
-    if (try check_data(mut db, copy, { done, total => })) is .Err(failure) { failure.code.clone() } else { "goes on" }
+    if (try check_data(path, copy, { done, total => })) is .Err(failure) { failure.code.clone() } else { "goes on" }
 }
 
 test "the first start after an update finds damage anywhere in the database" {
-    provide { std.sys.Host, std.os.Libc, server.sqlite.Engine } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, server.sqlite.Engine, server.gauges.Machine } {
         assert finding(.None, .None)? == "goes on"
         assert finding(.InTheMiddle, .None)? == "SQLITE_CORRUPT"
-        let cut_off = finding(.CutOff, .None)?
-        assert cut_off == "SQLITE_CORRUPT" || cut_off == "not opened"
+        assert finding(.CutOff, .None)? == "SQLITE_CORRUPT"
     }
 }
 
 test "damage from before the update doesn't stop it" {
-    provide { std.sys.Host, std.os.Libc, server.sqlite.Engine } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, server.sqlite.Engine, server.gauges.Machine } {
         assert finding(.InTheMiddle, .InTheMiddle)? == "goes on"
     }
 }
