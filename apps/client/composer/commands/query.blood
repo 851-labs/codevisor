@@ -29,6 +29,7 @@ fn token(area: ui.TextArea) -> Option<Token> {
 }
 
 enum Action {
+    Goal
     Insert(str)
     Configure(client.models.OptionId, str)
     Persistent(str, client.models.OptionId, str, str)

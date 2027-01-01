@@ -137,6 +137,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
         match change {
             .Whole(all) => {
                 s.stage = .Open
+                s.composer.observe_goal(all.goal)
                 s.earlier = .Resting
                 for item in all.items {
                     if item is .Turn(t) && t.progress is .Running(_) && t.details is .OnServer {
@@ -152,7 +153,8 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
             .Item(item) => { let _ = ids.insert(item.id().to_owned()) }
             .Failed { reason } => s.stage = .Failed { reason: reason.clone() }
             .Closed => s.stage = .Closed
-            .Waiting(_) | .Request(_) | .Goal(_) => {}
+            .Goal(goal) => s.composer.observe_goal(goal)
+            .Waiting(_) | .Request(_) => {}
         }
     }
     let changed: Changed = if event.changes.any({ c => c is .Whole(_) }) { .All } else { .Items(move ids) }

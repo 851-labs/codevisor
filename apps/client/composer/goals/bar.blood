@@ -1,0 +1,59 @@
+namespace client.composer
+
+fn State.goal_height(s: State) -> f32 {
+    if !s.editing_goal() && s.goal is .Known(.None) { return 0.0 }
+    32.0
+}
+priv fn status_label(status: api.GoalStatus) -> str {
+    match status {
+        .Active => "Active", .Paused => "Paused", .Blocked => "Blocked", .Complete => "Complete"
+        .UsageLimited => "Usage limited", .BudgetLimited => "Budget limited", .Unrecognized(value) => value.clone()
+    }
+}
+priv fn goal_title(g: client.chats.Goal) -> str { "${status_label(g.status)} · ${g.objective}" }
+
+fn State.goal_bar(s: State, w: f32, a: Availability, p: kit.Palette, mut v: ui.View<Msg>) {
+    let title = ""
+    let actions: Vec<(str, GoalMsg)> = []
+    if s.editing_goal() {
+        title = "Editing goal"
+        actions.push(("Back", .Back))
+    } else {
+        match s.goal {
+            .Known(.None) => return
+            .Known(.Some(g)) => {
+                title = goal_title(g)
+                if g.status is .Active { actions.push(("Pause", .Pause)) }
+                else if !(g.status is .Complete) { actions.push(("Resume", .Resume)) }
+                actions.push(("Edit", .Edit))
+                actions.push(("Clear", .Clear))
+            }
+            .Pending(change) | .Saving(_, change) => {
+                title = if change.preview() is .Some(g) { "Saving · ${goal_title(g)}" } else { "Clearing goal…" }
+            }
+            .Failed(change, why) => {
+                title = why.clone()
+                actions.push(("Retry", .Retry))
+                if change.action is .Set(_) { actions.push(("Edit", .Edit)) }
+                actions.push(("Dismiss", .Cancel))
+            }
+            .Confirm(_) => {
+                title = "Clear this goal?"
+                actions.push(("Cancel", .Cancel))
+                actions.push(("Clear Goal", .Confirm))
+            }
+        }
+    }
+    let buttons = 0.0
+    for (name, _) in actions { buttons += v.measure_text(name, p.font(.Callout)) + 18.0 }
+    let text = kit.truncate(mut v, title, p.font(.Callout), std.num.max(0.0, w - buttons - 6.0), .Tail)
+    v.row("goal", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 2.0 }) { mut v =>
+        let style = v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Callout) })
+        v.text_box("objective", text, .Fill, .Fixed(16.0), style)
+        for (name, action) in actions {
+            let enabled = a != .Unavailable || action is .Cancel | .Back
+            let b = kit.Button { role: .Ghost, size: .Small, state: kit.ControlState { is_enabled: enabled } }
+            kit.button(mut v, name, name, b, p, .Goal(action.clone()))
+        }
+    }
+}

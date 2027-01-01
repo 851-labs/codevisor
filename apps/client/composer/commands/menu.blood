@@ -4,7 +4,7 @@ priv const MAX_ROWS: u64 = 5
 priv const ROW: f32 = 29.0
 
 fn State.find_suggestions(mut s: State) {
-    if !s.editor.focused || s.composing() { s.suggestions = .Closed; return }
+    if !s.editor.focused || s.composing() || s.editing_goal() { s.suggestions = .Closed; return }
     let .Some(t) = token(s.editor) else { s.suggestions = .Closed; return }
     if s.suggestions is .Dismissed(old) && old == t { return }
     let rows = match s.picker {
@@ -20,6 +20,12 @@ fn State.find_suggestions(mut s: State) {
             s.suggestions = .Closed
             return
         }
+    }
+    if s.picker is .Ready(h) && h.goals == .Supported && t.trigger is .Slash && "goal".starts_with(t.query)
+        && s.goal is .Known(_) | .Failed(_, _) {
+        let commands = [Suggestion { title: "/goal", detail: "Edit the chat goal", action: .Goal }]
+        commands.append_move(move rows)
+        rows = move commands
     }
     let index = 0u64
     if s.suggestions is .Open(old, _, at) && old == t && at < rows.len() { index = at }
@@ -40,6 +46,7 @@ fn State.suggest(mut s: State, move m: SuggestionMsg, mut cmds: ui.Cmds<Msg>) {
     if at >= rows.len() { return }
     let text = ""
     match rows[at].action {
+        .Goal => {}
         .Insert(value) => text = value.clone()
         .Persistent(id, option, current, other) => {
             if current == "persistent" {
@@ -65,6 +72,7 @@ fn State.suggest(mut s: State, move m: SuggestionMsg, mut cmds: ui.Cmds<Msg>) {
         s.editor.on(move edit, mut c)
     }
     s.recall = .Writing
+    if rows[at].action is .Goal { s.edit_goal() }
     cmds.focus(s.field)
 }
 fn State.menu_height(s: State) -> f32 {

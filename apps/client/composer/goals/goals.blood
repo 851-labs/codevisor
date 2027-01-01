@@ -1,0 +1,98 @@
+namespace client.composer
+
+/// The draft stays mounted logically even while its place on screen holds the objective.
+enum Purpose { Message, Goal(ui.TextArea, Quotes, Recall) }
+enum GoalState {
+    Known(Option<client.chats.Goal>)
+    Confirm(client.chats.Goal)
+    Pending(ChangeGoal)
+    Saving(core.RequestId, ChangeGoal)
+    Failed(ChangeGoal, str)
+}
+struct ChangeGoal {
+    original: Option<client.chats.Goal>
+    action: client.models.GoalAction
+}
+pub enum GoalMsg { Edit, Back, Pause, Resume, Clear, Confirm, Cancel, Retry }
+
+fn ChangeGoal.preview(c: ChangeGoal) -> Option<client.chats.Goal> {
+    match c.action {
+        .Set(objective) => .Some(client.chats.Goal {
+            objective: objective.clone(), status: .Active, budget: .None, used: 0
+        })
+        .Status(status) => {
+            let g = c.original.clone() ?? return .None
+            g.status = status.clone()
+            .Some(move g)
+        }
+        .Clear => .None
+    }
+}
+pub fn State.observe_goal(mut s: State, goal: Option<client.chats.Goal>) {
+    if s.goal is .Saving(_, change) | .Pending(change) && change.original == goal { return }
+    if s.goal is .Confirm(g) && goal == .Some(g.clone()) { return }
+    s.goal = .Known(goal.clone())
+}
+fn State.editing_goal(s: State) -> bool { s.purpose is .Goal(_, _, _) }
+fn State.edit_goal(mut s: State) {
+    if s.composing() || s.editing_goal() || s.goal is .Saving(_, _) | .Pending(_) | .Confirm(_) { return }
+    let text = ""
+    if s.goal is .Known(.Some(g)) { text = g.objective.clone() }
+    if s.goal is .Failed(change, _) && change.action is .Set(objective) { text = objective.clone() }
+    let input = ui.TextArea {}
+    input.reset(text)
+    input.focused = s.editor.focused
+    s.purpose = .Goal(std.mem.replace(mut s.editor, move input), std.mem.replace(mut s.quotes, Quotes {}),
+        std.mem.replace(mut s.recall, .Writing))
+    s.suggestions = .Closed
+}
+priv fn State.leave_goal(mut s: State) {
+    if s.composing() { return }
+    let .Goal(editor, quotes, recall) = std.mem.replace(mut s.purpose, .Message) else { return }
+    editor.focused = s.editor.focused
+    s.editor = move editor
+    s.quotes = move quotes
+    s.recall = move recall
+}
+fn State.goal_msg(mut s: State, m: GoalMsg, available: Availability, mut cmds: ui.Cmds<Msg>) {
+    if s.composing() { return }
+    if m is .Back { s.leave_goal(); cmds.focus(s.field); return }
+    if m is .Cancel {
+        if s.goal is .Confirm(g) { s.goal = .Known(.Some(g.clone())) }
+        else if s.goal is .Failed(change, _) { s.goal = .Known(change.original.clone()) }
+        return
+    }
+    if available == .Unavailable || s.editing_goal() { return }
+    if m is .Edit { s.edit_goal(); cmds.focus(s.field); return }
+    if m is .Retry && s.goal is .Failed(change, _) { s.goal = .Pending(change.clone()); return }
+    if m is .Confirm && s.goal is .Confirm(g) {
+        s.goal = .Pending(ChangeGoal { original: .Some(g.clone()), action: .Clear })
+        return
+    }
+    let .Known(.Some(g)) = s.goal else { return }
+    if m is .Clear { s.goal = .Confirm(g.clone()); return }
+    if m is .Pause | .Resume {
+        let status: api.GoalStatus = if m is .Pause { .Paused } else { .Active }
+        s.goal = .Pending(ChangeGoal { original: .Some(g.clone()), action: .Status(move status) })
+    }
+}
+fn State.save_goal(mut s: State, available: Availability) {
+    if available == .Unavailable || s.composing() || !s.editing_goal() { return }
+    let text = std.text.trim(s.editor.text)
+    if text.is_empty() { return }
+    let original = match s.goal {
+        .Known(value) => value.clone()
+        .Failed(change, _) => change.original.clone()
+        .Pending(_) | .Saving(_, _) | .Confirm(_) => return
+    }
+    s.goal = .Pending(ChangeGoal { original: move original, action: .Set(text.clone()) })
+    s.leave_goal()
+}
+fn State.goal_result(mut s: State, id: core.RequestId, result: Result<(), api.Failure>) {
+    if s.goal is .Saving(current, change) && current == id {
+        s.goal = match result {
+            .Ok(_) => .Known(change.preview())
+            .Err(e) => .Failed(change.clone(), e.message())
+        }
+    }
+}
