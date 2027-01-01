@@ -114,14 +114,22 @@ export const UNKNOWN = badge(LOW, { left: 10.2, top: 8.45 }, (pen) => [
   ...pen.dot(LOW.x, 14.8, 0.75)
 ])
 
-export const WARNED = badge(LOW, { left: 11.8, top: 9.2 }, (pen) => [
-  ...pen.line([at(LOW.x, 9.2), at(LOW.x, 12.5)], { width: 1.15 }),
-  ...pen.dot(LOW.x, 14.6, 0.8)
-])
-
 export const CHECKED = badge(LOW, { left: 9.5, top: 9.9 }, (pen) =>
   pen.line([at(9.9, 12.6), at(11.8, 14.5), at(15.2, 10.3)])
 )
+
+const DENIED = { x: 13.1, y: 13.1, reach: 2.1 }
+export const REFUSED: Mark = {
+  name: "badge",
+  grownFrom: DENIED,
+  draw: (pen) =>
+    [1, -1].flatMap((way) =>
+      pen.line([
+        at(DENIED.x - DENIED.reach, DENIED.y - DENIED.reach * way),
+        at(DENIED.x + DENIED.reach, DENIED.y + DENIED.reach * way)
+      ])
+    )
+}
 
 const FINE = { width: 0.88 }
 export const LOCKED = badge({ x: 12, y: 11.4 }, { left: 9.1, top: 7.4 }, (pen) => [

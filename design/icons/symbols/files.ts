@@ -141,14 +141,13 @@ export const attach = centered({
 
 const file = shape("file", "File", page)
 
-const NODES = [at(5, 6.6), at(5, 10.8), at(11, 6.6)]
-const THREAD = { width: 0.9 }
+const THREAD = { width: 0.8 }
+const NODES = [at(5.5, 5.5), at(5.5, 10.9), at(11, 6.9)]
 const branch = (pen: Pen): Shape[] => [
-  ...NODES.flatMap(({ x, y }) => pen.dot(x, y, 1.15)),
-  ...pen.line([at(5, 6.6), at(5, 10.8)], THREAD),
-  ...pen.line([at(11, 6.6), at(11, 8.9, 1), at(5, 8.9)], THREAD)
+  ...NODES.flatMap(({ x, y }) => pen.bead(x, y, 1.2)),
+  ...pen.line([at(5.5, 5.5), at(5.5, 10.9)], THREAD),
+  ...pen.line([at(11, 6.9), at(11, 8.7, 0.9), at(5.5, 8.7)], THREAD)
 ]
-
 const repository: Icon = {
   name: "repository",
   title: "Git repository",
@@ -192,17 +191,13 @@ const paste: Icon = {
 
 const grip = circle(4, 12.2, 2.05)
 const blade = [at(5.2, 10.5), at(11.5, 1.7)]
-const bladeBehind = [
-  [at(10.8, 10.5), at(8.85, 7.78)],
-  [at(7.1, 5.33), at(4.5, 1.7)]
-]
 
 const cutOut: Icon = {
   name: "cut",
   title: "Cut",
   outlined: (pen) => [
     primary("grips", pen.ring(grip), pen.ring(mirrored(grip))),
-    secondary("blades", pen.line(blade), ...bladeBehind.map((part) => pen.line(part)))
+    secondary("blades", pen.line(blade), pen.line(mirrored(blade)))
   ]
 }
 

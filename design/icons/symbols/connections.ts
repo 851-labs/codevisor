@@ -4,10 +4,9 @@ import type { Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
 import type { Corner } from "../source/polygon.ts"
 import { arc, body, circle, mirrored, rotated } from "../source/shapes.ts"
-import { shrink } from "../source/stroke.ts"
 import { privacy } from "./hands.ts"
 import { cloud } from "./machines.ts"
-import { exclamation } from "./shared.ts"
+import { exclamation, holding } from "./shared.ts"
 import { LOCKED, marked, slash } from "./states.ts"
 
 const wave = (r: number): Corner[] => arc(8, 13, r, 224, 316)
@@ -125,26 +124,9 @@ const crest: Corner[] = [
   at(2.4, 9.4, 4.6),
   at(2.4, 3.4, 1.05)
 ]
-const innerHalf = (): Corner[] => {
-  const inner = shrink(crest, 2.3)
-  const [peak, , , tip, low, high] = inner
-  return [
-    at(8, peak!.y + 0.1, 0.3),
-    at(8, tip!.y - 0.1, 0.3),
-    { ...low!, r: 2.6 },
-    { ...high!, r: 0.5 }
-  ]
-}
-
-const security: Icon = {
-  name: "security",
-  title: "Security",
-  outlined: (pen) => [
-    primary("shield", pen.ring(crest)),
-    secondary("half", pen.plain(innerHalf()))
-  ],
-  filled: (pen) => [primary("shield", pen.solid(crest), cut(pen.plain(mirrored(innerHalf()))))]
-}
+const security = holding("security", "Security", crest, (pen) =>
+  pen.line([at(5.5, 7.9), at(7.3, 9.8), at(10.7, 5.8)])
+)
 
 const securityAlert: Icon = {
   name: "security-alert",
@@ -183,10 +165,10 @@ const lockOpen = lockWith("lock-open", "Not locked", [
   at(11.2, 4.6)
 ])
 
-const bow = rotated(circle(3.6, 8, 3.2), -45)
+const bow = circle(4.6, 8, 3.5)
 const bit = (pen: Pen): Shape[] => [
-  ...pen.line(rotated([at(6.9, 8), at(15.9, 8)], -45)),
-  ...[11.3, 14.2].flatMap((x) => pen.line(rotated([at(x, 8.2), at(x, 11)], -45)))
+  ...pen.line([at(8.1, 8), at(14.5, 8), at(14.5, 11.4)]),
+  ...pen.line([at(11.5, 8), at(11.5, 10.8)])
 ]
 const key: Icon = {
   name: "key",
@@ -194,10 +176,10 @@ const key: Icon = {
   outlined: (pen) => [
     primary("bow", pen.ring(bow)),
     secondary("bit", bit(pen)),
-    primary("eye", pen.plain(rotated(circle(3.1, 8, 0.95), -45)))
+    primary("eye", pen.plain(circle(4, 8, 0.95)))
   ],
   filled: (pen) => [
-    primary("bow", pen.solid(bow), cut(pen.plain(rotated(circle(3.1, 8, 1.25), -45)))),
+    primary("bow", pen.solid(bow), cut(pen.plain(circle(4, 8, 1.25)))),
     secondary("bit", bit(pen))
   ]
 }

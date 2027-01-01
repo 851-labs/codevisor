@@ -3,10 +3,11 @@ import { cut, primary, secondary } from "../source/pen.ts"
 import type { Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
 import type { Corner } from "../source/polygon.ts"
-import { EASE, body } from "../source/shapes.ts"
+import { EASE, body, circle } from "../source/shapes.ts"
 import { DETAIL, crossed, turned, window } from "./shared.ts"
 
 const ROWS = [3, 8, 13]
+const BULLET = 1.3
 
 const row = (from: number, to: number, y: number): Corner[] => [at(from, y), at(to, y)]
 
@@ -14,8 +15,8 @@ const list: Icon = {
   name: "list",
   title: "List",
   outlined: (pen) => [
-    primary("lines", ...ROWS.map((y) => pen.line(row(5.6, 14, y)))),
-    secondary("dots", ...ROWS.map((y) => pen.bead(2.6, y, 1)))
+    primary("lines", ...ROWS.map((y) => pen.line(row(6.1, 14, y)))),
+    secondary("dots", ...ROWS.map((y) => pen.bead(2.8, y, BULLET)))
   ]
 }
 
@@ -23,8 +24,8 @@ const data: Icon = {
   name: "data",
   title: "Data",
   outlined: (pen) => [
-    primary("lines", ...ROWS.map((y, i) => pen.line(row(i === 0 ? 5 : 8.6, 14.2, y)))),
-    secondary("dots", ...ROWS.map((y, i) => pen.bead(i === 0 ? 2 : 5.6, y, 1)))
+    primary("lines", ...ROWS.map((y, i) => pen.line(row(i === 0 ? 5.6 : 9.4, 14.4, y)))),
+    secondary("dots", ...ROWS.map((y, i) => pen.bead(i === 0 ? 2.3 : 6.1, y, BULLET)))
   ]
 }
 
@@ -34,9 +35,9 @@ const filter: Icon = {
   outlined: (pen) => [
     primary(
       "lines",
-      pen.line(row(1.8, 14.2, 4)),
+      pen.line(row(1.8, 14.2, 3.5)),
       pen.line(row(4, 12, 8)),
-      pen.line(row(6.2, 9.8, 12))
+      pen.line(row(6.2, 9.8, 12.5))
     )
   ]
 }
@@ -47,11 +48,11 @@ const queue: Icon = {
   outlined: (pen) => [
     primary(
       "lines",
-      pen.line(row(2, 14, 3.4)),
-      pen.line(row(2, 14, 7.7)),
-      pen.line(row(2, 7.2, 12))
+      pen.line(row(2, 14, 3.5)),
+      pen.line(row(2, 14, 7.5)),
+      pen.line(row(2, 7.2, 11.5))
     ),
-    secondary("plus", crossed(pen, 11.6, 12, 2.5))
+    secondary("plus", crossed(pen, 11.5, 11.5, 2.5))
   ]
 }
 
@@ -96,18 +97,14 @@ const controls: Icon = {
   ]
 }
 
-const tick = (y: number): Corner[] => [at(1.6, y + 0.1), at(2.9, y + 1.4), at(5.2, y - 1.4)]
+const DONE = [at(1.6, 4.7), at(3.2, 6.3), at(6, 3)]
 
 const tasks: Icon = {
   name: "tasks",
   title: "Tasks",
   outlined: (pen) => [
-    primary("lines", ...ROWS.map((y) => pen.line(row(7.8, 14.2, y)))),
-    secondary(
-      "checks",
-      ...ROWS.slice(0, 2).map((y) => pen.line(tick(y))),
-      pen.dot(3.4, ROWS[2]!, 1)
-    )
+    primary("lines", pen.line(row(8.5, 14.5, 4.5)), pen.line(row(8.5, 14.5, 11.5))),
+    secondary("checks", pen.line(DONE), pen.ring(circle(3.8, 11.5, 1.9)))
   ]
 }
 

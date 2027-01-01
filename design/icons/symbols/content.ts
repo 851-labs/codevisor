@@ -4,14 +4,14 @@ import { cut, primary, secondary } from "../source/pen.ts"
 import type { Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
 import { EASE, arc, body, circle, flipped, mirrored, rotated } from "../source/shapes.ts"
-import { crossed, exclamation, headAt, holding, shape } from "./shared.ts"
+import { DETAIL, crossed, exclamation, headAt, holding, shape } from "./shared.ts"
 import { SLASH, off, slash } from "./states.ts"
 
 const picture = body({ left: 1.4, top: 2.6, right: 14.6, bottom: 13.4 }, 2.15, 1.45)
 const hill = [at(1.7, 11.6), at(5.4, 8.4, 0.5), at(7.9, 10.6), at(10.4, 7.8, 0.5), at(14.4, 11.4)]
-const scene = (pen: Pen): Shape[] => [...pen.dot(5, 5.9, 1.05), ...pen.line(hill)]
+const scene = (pen: Pen): Shape[] => [...pen.bead(5.1, 6, 1.3), ...pen.line(hill)]
 const inkedScene = (pen: Pen): Shape[] => [
-  ...pen.dot(5, 5.9, 1.15),
+  ...pen.bead(5.1, 6, 1.35),
   ...pen.line([at(3.4, 10.6), at(5.6, 8.5, 0.5), at(7.9, 10.7), at(10.4, 7.9, 0.5), at(12.7, 10.3)])
 ]
 const image: Icon = {
@@ -22,7 +22,7 @@ const image: Icon = {
 const frontPicture = body({ left: 1.4, top: 5.1, right: 11.6, bottom: 13.8 }, 1.8, 1.35)
 const pictureBehind = [at(5.2, 2.1), at(14.6, 2.1, 2.15, EASE), at(14.6, 10.4)]
 const smallScene = (pen: Pen): Shape[] => [
-  ...pen.dot(8.6, 8, 0.95),
+  ...pen.bead(8.7, 8.1, 1.15),
   ...pen.line([at(1.5, 11.6), at(4.7, 9, 0.5), at(9.7, 13.7)])
 ]
 const images: Icon = {
@@ -131,12 +131,12 @@ const skills: Icon = {
   ]
 }
 
-const letter = [at(1.9, 13.2), at(6, 1.2, 0.5), at(10.1, 13.2)]
+const letter = [at(1.5, 13.3), at(5.6, 2.6, 0.5), at(6.2, 2.6, 0.5), at(10.3, 13.3)]
 const textSize = (name: string, title: string, sign: (pen: Pen) => Shape[]): Icon => ({
   name,
   title,
   outlined: (pen) => [
-    primary("letter", pen.line(letter), pen.line([at(3.3, 9.6), at(8.7, 9.6)])),
+    primary("letter", pen.line(letter), pen.line([at(3.1, 9.6), at(8.7, 9.6)])),
     secondary("sign", sign(pen))
   ]
 })
@@ -256,8 +256,10 @@ export const content: ReadonlyArray<Icon> = [
   off(preview, "Hidden", { ...SLASH, closes: { layer: "sign", at: at(8, 8) } }),
   book,
   skills,
-  textSize("text-larger", "Larger text", (pen) => crossed(pen, 12.6, 5, 2.3)),
-  textSize("text-smaller", "Smaller text", (pen) => pen.line([at(10.3, 5), at(14.9, 5)])),
+  textSize("text-larger", "Larger text", (pen) => crossed(pen, 12.9, 4.5, 2.3, DETAIL)),
+  textSize("text-smaller", "Smaller text", (pen) =>
+    pen.line([at(10.6, 4.5), at(15.2, 4.5)], { width: DETAIL })
+  ),
   paint,
   color,
   shape(

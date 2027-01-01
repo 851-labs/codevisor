@@ -6,12 +6,11 @@ import { at } from "../source/polygon.ts"
 import type { Corner } from "../source/polygon.ts"
 import { arc, body, mirrored, moved, rotated } from "../source/shapes.ts"
 import { shape } from "./shared.ts"
-import { off, slash } from "./states.ts"
 
 const triangle = [at(4.2, 1.8, 1.2), at(14, 8, 1.05), at(9.1, 11.1, 0), at(4.2, 14.2, 1.2)]
 const play = shape("play", "Play", triangle)
 const stop: Icon = {
-  ...shape("stop", "Stop", body({ left: 3.4, top: 3.4, right: 12.6, bottom: 12.6 }, 1.5, 1.5)),
+  ...shape("stop", "Stop", body({ left: 3.75, top: 3.75, right: 12.25, bottom: 12.25 }, 1.5, 1.5)),
   turnsFrom: play
 }
 
@@ -111,6 +110,17 @@ const volumeHigh: Icon = {
   filled: (pen) => [primary("speaker", pen.solid(speaker)), secondary("waves", waves(pen))]
 }
 
+const silence = (pen: Pen): Shape[] => [
+  ...pen.line([at(10.6, 5.7), at(15.2, 10.3)]),
+  ...pen.line([at(15.2, 5.7), at(10.6, 10.3)])
+]
+const volumeOff: Icon = {
+  name: "volume-off",
+  title: "Sound off",
+  outlined: (pen) => [primary("speaker", pen.ring(speaker)), secondary("silence", silence(pen))],
+  filled: (pen) => [primary("speaker", pen.solid(speaker)), secondary("silence", silence(pen))]
+}
+
 export const media: ReadonlyArray<Icon> = [
   play,
   pause,
@@ -123,5 +133,5 @@ export const media: ReadonlyArray<Icon> = [
   voice,
   volumeLow,
   volumeHigh,
-  { ...off(volumeHigh, "Sound off", slash(at(1.8, 3), at(13, 14.2))), name: "volume-off" }
+  volumeOff
 ]

@@ -1,3 +1,4 @@
+import { centered } from "../source/center.ts"
 import { curve, loop, tip, via } from "../source/curve.ts"
 import type { Icon } from "../source/icon.ts"
 import { cut, primary, secondary } from "../source/pen.ts"
@@ -58,26 +59,24 @@ const wrench = rotated(
 )
 
 const hammerHead = [
-  at(3.1, 1.9, 0.55),
-  at(9.4, 1.9, 0.9),
-  at(13.6, 4.6, 0.55),
-  at(12.9, 5.9, 0.5),
-  at(3.1, 5.9, 0.55)
+  at(3.8, 1.9, 0.65),
+  at(12.2, 1.9, 0.65),
+  at(12.2, 5.9, 0.65),
+  at(3.8, 5.9, 0.65)
 ]
-const tilted = (points: ReadonlyArray<Corner>): Corner[] =>
-  moved(rotated(points, 45, { x: 8, y: 7 }), 0.6, 1.3)
-const build: Icon = {
+const tilted = (points: ReadonlyArray<Corner>): Corner[] => rotated(points, 45, { x: 8, y: 8 })
+const build = centered({
   name: "build",
   title: "Build and developer tools",
   outlined: (pen) => [
     primary("head", pen.ring(tilted(hammerHead))),
-    primary("handle", pen.line(tilted([at(7.6, 6), at(7.6, 16.3)])))
+    primary("handle", pen.line(tilted([at(8, 6), at(8, 16.4)])))
   ],
   filled: (pen) => [
     primary("head", pen.solid(tilted(hammerHead))),
-    primary("handle", pen.line(tilted([at(7.6, 7.6), at(7.6, 16.2)]), { width: 1.8 }))
+    primary("handle", pen.line(tilted([at(8, 7.6), at(8, 16.3)]), { width: 1.8 }))
   ]
-}
+})
 
 const THIN = { width: 0.9 }
 const shell = body({ left: 4.4, top: 5.5, right: 11.6, bottom: 14.3 }, 2.6, 3.5)
@@ -108,7 +107,7 @@ const bug: Icon = {
   ]
 }
 
-const abdomen = loop([via(8, 8.9, 0), via(10.35, 12, 90), via(8, 15, 180), via(5.65, 12, -90)])
+const abdomen = loop([via(8, 9, 0), via(9.5, 11.8, 90), via(8, 14.7, 180), via(6.5, 11.8, -90)])
 const antLegs = [
   curve([via(7.3, 2.6, -100), via(5.3, 0.9, -170)]),
   [at(7.4, 6.4), at(4.4, 5.3), at(3.2, 3)],
@@ -119,10 +118,10 @@ const ant: Icon = {
   name: "ant",
   title: "Ant",
   outlined: (pen) => [
-    primary("head", pen.dot(8, 3.7, 1.55)),
-    primary("middle", pen.dot(8, 7, 1.05)),
-    primary("tail", pen.ring(abdomen, { width: 0.88 })),
-    secondary("legs", ...antLegs.map((leg) => pen.line(leg, { width: 0.8 })))
+    primary("head", pen.dot(8, 3.7, 1.35)),
+    primary("middle", pen.dot(8, 7, 0.95)),
+    primary("tail", pen.mass(abdomen)),
+    secondary("legs", ...antLegs.map((leg) => pen.line(leg, { width: 0.76 })))
   ]
 }
 
@@ -274,12 +273,13 @@ const light: Icon = {
   filled: (pen) => [primary("sun", pen.solid(circle(8, 8, 3))), secondary("rays", rays(pen))]
 }
 
+const halfDark = 5.6
 const appearance: Icon = {
   name: "appearance",
   title: "Light and dark",
   outlined: (pen) => [
-    primary("frame", pen.ring(circle(8, 8, 6))),
-    secondary("half", pen.plain([...arc(8, 8, 3.4, 90, 270), at(8, 4.6)]))
+    primary("frame", pen.ring(circle(8, 8, halfDark))),
+    secondary("half", pen.plain(arc(8, 8, halfDark, 90, 270)))
   ]
 }
 

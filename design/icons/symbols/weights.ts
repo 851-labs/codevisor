@@ -83,7 +83,7 @@ export const WEIGHTS: Readonly<Record<string, number>> = {
   watch: 0.95,
   memory: 0.95,
   "in-progress": 0.95,
-  appearance: 0.95,
+  appearance: 0.93,
   connection: 0.93,
   camera: 0.93,
   "desktop-off": 0.93,
