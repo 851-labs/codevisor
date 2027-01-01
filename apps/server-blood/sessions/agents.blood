@@ -15,6 +15,7 @@ pub fn started_agent(app: server.app.App, chat: str, start: Start) -> server.val
 pub fn new_agent(app: server.app.App, request: server.values.Value, project: server.values.Value, folder: str, account: ChatAccount) -> str needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
     if request.is_on("deferAgentSession") { return "" }
     if request.owned("agentSessionId") is .Some(known) { return known }
+    if server.installs.is_missing(app, request) { return "" }
     let boot = Boot {
         chat: request.said("id"),
         project: request.owned("projectId"),

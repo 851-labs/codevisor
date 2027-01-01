@@ -104,6 +104,12 @@ Where the TypeScript server is wrong and Blood is right:
 - A TypeScript server started by any systemd service, such as cron, asks `systemctl` to restart
   `codevisor-server.service` after an update, and the update fails when there is no such unit. Blood
   asks only when it runs in that unit.
+- A chat's agent isn't installed, but the account's settings say it belongs on the machine, as right
+  after a sandbox is restored. Blood starts the install itself, and the message waits for it. When the
+  install fails, Blood gives the reason, and the next message tries again
+  (`app/harness-installs.test.ts`). The TypeScript server waits only for an install that has already
+  started. Both say plainly when the agent isn't installed (`routes/missing-harness`), and neither
+  reports it as an error.
 
 The kits import the server's and the packages' TypeScript by name, as `@codevisor/runner/src/…`.
 `package-sources.mjs` tells Vitest where those are, and `tsconfig.sources.json` tells TypeScript.

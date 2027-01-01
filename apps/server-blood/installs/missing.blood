@@ -1,0 +1,50 @@
+namespace server.installs
+
+pub const NOT_INSTALLED: str = "notInstalled"
+
+priv const INSTALLING: str = "installing"
+priv const NOT_FOUND: str = " not found on PATH"
+
+pub fn refuse_missing(app: server.app.App, session: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let harness = session.said("harnessId")
+    if !is_missing(app, session) { return }
+    fail server.http.coded(409, missing_words(app, harness), NOT_INSTALLED)
+}
+
+pub fn is_about_missing(problem: str) -> bool { problem.contains(NOT_FOUND) }
+
+pub fn is_missing(app: server.app.App, session: server.values.Value) -> bool needs { server.app.AppHost } {
+    if server.sessions.is_loaded(app, session.owned("agentSessionId")) { return false }
+    let .Ok(found) = try found_harness(app, session.said("harnessId")) else { return false }
+    let .Some(harness) = found else { return false }
+    harness.record("readiness").is_text("state", "unavailable")
+}
+
+fn is_being_installed(app: server.app.App, session: server.values.Value) -> bool needs { server.app.AppHost } {
+    if app.installs.let_down.drop(session.said("id")) || !is_missing(app, session) { return false }
+    let harness = session.said("harnessId")
+    if !belongs_here(app, harness) { return false }
+    let _: Option<str> = try begin_install(app, harness, .None)
+    app.installs.is_installing(harness)
+}
+
+fn has_failed_to_install(app: server.app.App, harness: str) -> bool { install_failure(app, harness) is .Some(_) }
+
+priv fn belongs_here(app: server.app.App, harness: str) -> bool needs { server.app.AppHost } {
+    if !app.settings.has_installs { return false }
+    let .Ok(preference) = try server.harnesses.stored_preference(app, harness) else { return false }
+    let .Some(known) = preference else { return false }
+    known.is_on("installed")
+}
+
+priv fn install_failure(app: server.app.App, harness: str) -> Option<str> {
+    let operation = app.installs.operations.get(harness)?
+    if !operation.is_text("phase", "failed") || !operation.is_text("failedPhase", INSTALLING) { return .None }
+    operation.owned("error")
+}
+
+pub fn missing_words(app: server.app.App, harness: str) -> str {
+    let name = server.catalog.name_of(harness)
+    let .Some(problem) = install_failure(app, harness) else { return "$name isn't installed on this machine. Install it in Settings, then send your message again." }
+    "$name couldn't be installed on this machine. Send your message again to try once more.\n\n${std.text.trim(problem)}"
+}

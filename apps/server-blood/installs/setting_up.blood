@@ -24,7 +24,7 @@ priv fn set_up(app: server.app.App, on_pending: () -> ()) -> Option<str> needs {
     let _ = app.installs.setting_up.add(OPENCODE)
     let problem = migrate_everything(app, on_pending)
     let _ = app.installs.setting_up.drop(OPENCODE)
-    release_gate(app, OPENCODE)
+    if !app.installs.is_installing(OPENCODE) { release_gate(app, OPENCODE) }
     problem
 }
 

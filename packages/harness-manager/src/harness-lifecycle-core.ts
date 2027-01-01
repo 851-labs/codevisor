@@ -55,7 +55,12 @@ export const makeHarnessLifecycleCore = (config: HarnessLifecycleManagerConfig) 
   const startingOperations = new Set<string>()
   const settingUp = new Set<string>()
 
+  const releaseGate = (harnessId: string): void => {
+    for (const listener of gateListeners) listener(harnessId)
+  }
+
   const setOperation = (harnessId: string, state: HarnessLifecycleState | undefined): void => {
+    const endsInstall = operations.get(harnessId)?.phase === "installing"
     if (state === undefined) operations.delete(harnessId)
     else operations.set(harnessId, state)
     const updateInfo = checkState.states?.get(harnessId)
@@ -68,6 +73,7 @@ export const makeHarnessLifecycleCore = (config: HarnessLifecycleManagerConfig) 
       },
       subjectId: harnessId
     })
+    if (endsInstall) releaseGate(harnessId)
   }
 
   const definitionOrThrow = (harnessId: string): HarnessDefinition => {
@@ -102,7 +108,7 @@ export const makeHarnessLifecycleCore = (config: HarnessLifecycleManagerConfig) 
       await pending.finish()
     } finally {
       settingUp.delete(harnessId)
-      for (const listener of gateListeners) listener(harnessId)
+      if (operations.get(harnessId)?.phase !== "installing") releaseGate(harnessId)
     }
   }
 

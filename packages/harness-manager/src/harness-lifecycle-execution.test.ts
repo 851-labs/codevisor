@@ -100,9 +100,12 @@ describe("harness lifecycle install/update execution", () => {
       terminal
     })
     lifecycle.subscribe((event) => events.push(event))
+    const released: Array<string> = []
+    lifecycle.onGateReleased((harnessId) => released.push(harnessId))
 
     const { terminalId } = await lifecycle.beginInstall("fake-cli")
     expect(terminalId).toBe("terminal-1")
+    expect(lifecycle.isGated("fake-cli")).toBe(true)
     expect(spawns[0]?.command).toBe("brew install fake-cli")
     expect(events.at(-1)?.payload.lifecycle?.phase).toBe("installing")
 
@@ -115,6 +118,8 @@ describe("harness lifecycle install/update execution", () => {
     expect(outputs.join("")).toContain("downloading…")
     expect(refreshes.length).toBeGreaterThan(0)
     expect(events.at(-1)?.payload.lifecycle?.phase).toBe("idle")
+    expect(lifecycle.isGated("fake-cli")).toBe(false)
+    expect(released).toEqual(["fake-cli"])
   })
 
   it("marks a failed install with the output tail and allows retry", async () => {

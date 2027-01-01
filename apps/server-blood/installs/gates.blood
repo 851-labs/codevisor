@@ -2,11 +2,14 @@ namespace server.installs
 
 priv const UPDATE_GATE: str = "session.updateGate.updated"
 
-pub fn hold_if_gated(app: server.app.App, chat: str, harness: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
-    if !app.installs.is_gated(harness) { return false }
+pub fn hold_if_gated(app: server.app.App, session: server.values.Value) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let chat = session.said("id")
+    let harness = session.said("harnessId")
+    if !app.installs.is_gated(harness) && !is_being_installed(app, session) { return false }
     let is_first = app.installs.held_chats.claim(chat, server.values.object().with_text("harness", harness))
     let _ = server.prompts.publish_queue(app, chat)?
     if is_first { tell_gate(app, chat, harness, "waiting") }
+    if !app.installs.is_gated(harness) { release_gate(app, harness) }
     true
 }
 
@@ -17,19 +20,24 @@ pub fn is_waiting_for_agent(app: server.app.App, chat: str) -> bool needs { serv
 
 pub fn gate_of(app: server.app.App, chat: str) -> Option<server.values.Value> {
     let held = app.installs.held_chats.get(chat)?
-    .Some(gate(held.said("harness")))
+    .Some(gate(app, held.said("harness")))
 }
 
 fn release_gate(app: server.app.App, harness: str) needs { server.app.AppHost } {
+    let has_failed = has_failed_to_install(app, harness)
     for chat in app.installs.held_chats.names() {
         let is_ours = if app.installs.held_chats.get(chat) is .Some(held) { held.said("harness") == harness } else { false }
         if !is_ours { continue }
+        if has_failed { let _ = app.installs.let_down.add(chat) }
         app.installs.held_chats.drop(chat)
         tell_gate(app, chat, harness, "released")
         server.prompts.drain_later(app, chat)
     }
 }
 
-priv fn tell_gate(app: server.app.App, chat: str, harness: str, state: str) needs { server.app.AppHost } { let _: Option<server.values.Value> = try app.say(UPDATE_GATE, chat, gate(harness).with_text("state", state)) }
+priv fn tell_gate(app: server.app.App, chat: str, harness: str, state: str) needs { server.app.AppHost } { let _: Option<server.values.Value> = try app.say(UPDATE_GATE, chat, gate(app, harness).with_text("state", state)) }
 
-priv fn gate(harness: str) -> server.values.Value { server.values.object().with_text("harnessId", harness).with_text("harnessName", server.catalog.name_of(harness)) }
+priv fn gate(app: server.app.App, harness: str) -> server.values.Value {
+    let reason = if app.installs.is_installing(harness) { "installing" } else { "updating" }
+    server.values.object().with_text("harnessId", harness).with_text("harnessName", server.catalog.name_of(harness)).with_text("reason", reason)
+}

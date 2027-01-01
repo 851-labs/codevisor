@@ -48,6 +48,8 @@ priv fn with_preference(harness: server.values.Value, entries: Vec<server.values
         .with_flag("enabled", is_wanted && harness.record("readiness").said("state") == "ready")
 }
 
+pub fn stored_preference(app: server.app.App, harness: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { preference_for(harness, app.with_store({ mut store => server.settings.synced_entries(mut store.db, PREFERENCES)? })?) }
+
 priv fn preference_for(id: str, entries: Vec<server.values.Value>) -> Option<server.values.Value> {
     let known: Option<server.values.Value> = .None
     for entry in entries { if entry.said("key") == id && !entry.is_on("deleted") { known = preference_in(entry.record("value")) } }

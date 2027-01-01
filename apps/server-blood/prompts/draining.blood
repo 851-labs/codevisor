@@ -107,7 +107,7 @@ priv fn dispatch_next(app: server.app.App, chat: str) needs { server.app.AppHost
         let _ = publish_queue(app, chat)?
         return
     }
-    if server.installs.hold_if_gated(app, chat, session.said("harnessId"))? { return }
+    if server.installs.hold_if_gated(app, session)? { return }
     if server.sessions.is_archived(app, session)? { return }
     if server.restarts.is_harness_paused(app, session.said("harnessId")) { return server.restarts.hold_chat(app, chat)? }
     if is_held(app, chat)? {

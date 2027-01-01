@@ -32,6 +32,7 @@ pub fn finish_operation(app: server.app.App, packed: server.values.Value) needs 
     let operation = unpacked(packed)
     let _ = carry_out(app, operation, packed.said("terminalId"))
     if operation.phase == "uninstalling" { release_uninstall(app, operation.harness) }
+    if operation.phase == "installing" { release_gate(app, operation.harness) }
 }
 
 pub fn stop_operation(app: server.app.App, terminal: str) needs { server.app.AppHost } {

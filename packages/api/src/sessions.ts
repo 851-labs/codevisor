@@ -292,7 +292,8 @@ export type TranscriptItem = typeof TranscriptItem.Type
 
 export const SessionUpdateGate = Schema.Struct({
   harnessId: Schema.String,
-  harnessName: Schema.String
+  harnessName: Schema.String,
+  reason: Schema.optional(Schema.Literals(["installing", "updating"]))
 })
 export type SessionUpdateGate = typeof SessionUpdateGate.Type
 
