@@ -137,6 +137,7 @@ test "what the machines say shows at once, and a workspace that is gone closes" 
     left.retain { w => w.title != "Chart token spend per model" }
     provide {
         client.samples.SampleMachines, client.samples.Documents, client.samples.Files, client.samples.Review
+        client.samples.Terminals
     } {
         client.samples.SampleWorld.say(.Workspaces { machine: laptop, workspaces: move left })
         for m in move d.page.state.take_news() { d.send_msg(m) }
@@ -154,6 +155,7 @@ test "the document, file browser and changes draw with the window behind another
     d.send_msg(Msg.files())
     provide {
         client.samples.SampleMachines, client.samples.Documents, client.samples.Files, client.samples.Review
+        client.samples.Terminals
     } {
         for i in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
     }
@@ -166,6 +168,7 @@ test "the document, file browser and changes draw with the window behind another
     d.send_msg(.Run("tab.next"))
     provide {
         client.samples.SampleMachines, client.samples.Documents, client.samples.Files, client.samples.Review
+        client.samples.Terminals
     } {
         for i in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
     }

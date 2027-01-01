@@ -1,0 +1,91 @@
+namespace client.shell
+
+priv fn key(k: ui.KeyIn) -> Option<terminal.Key> {
+    match k {
+        .Char { ch } => .Some(.Letter(ch)), .F { n } => .Some(.F(n))
+        .Enter => .Some(.Enter), .Escape => .Some(.Escape), .Space => .Some(.Space), .Tab => .Some(.Tab)
+        .Backspace => .Some(.Backspace), .Delete => .Some(.Delete), .Insert => .Some(.Insert)
+        .Left => .Some(.Left), .Right => .Some(.Right), .Up => .Some(.Up), .Down => .Some(.Down)
+        .PageUp => .Some(.PageUp), .PageDown => .Some(.PageDown), .Home => .Some(.Home), .End => .Some(.End)
+        .Command { .. } | .Hotkey { .. } => .None
+    }
+}
+priv fn modifiers(m: ui.Mods) -> terminal.KeyMods {
+    terminal.KeyMods { shift: m.shift, ctrl: m.ctrl, alt: m.opt }
+}
+fn State.keystroke(mut s: State, k: ui.KeyIn, mods: ui.Mods, phase: terminal.KeyPhase) {
+    if mods.cmd { return }
+    let a = key(k) ?? return
+    if mods.shift && k is .PageUp | .PageDown | .Home | .End {
+        if phase is .Release { return }
+        let row = s.first()
+        if k is .Home { row = s.screen.first() }
+        if k is .End { row = s.screen.top() }
+        if k is .PageUp { row = row.saturating_sub(s.grid.rows) }
+        if k is .PageDown { row += s.grid.rows }
+        s.scroll(row)
+        return
+    }
+    if mods.shift && k is .Left | .Right | .Up | .Down && !s.screen.is_alternate() {
+        if phase is .Release { return }
+        let (anchor, head) = match s.selection {
+            .None => (s.screen.cursor().at, s.screen.cursor().at)
+            .Drag(a, b) | .Selected(a, b) => (a, b)
+        }
+        if k is .Left { head.col = head.col.saturating_sub(1) }
+        if k is .Right { head.col = std.num.min(s.grid.cols, head.col + 1) }
+        if k is .Up { head.line = std.num.max(s.screen.first(), head.line.saturating_sub(1)) }
+        if k is .Down { head.line = std.num.min(s.screen.end() - 1, head.line + 1) }
+        s.selection = .Selected(anchor, head)
+        s.reveal(head.line)
+        return
+    }
+    let data = s.screen.key_event(a, modifiers(mods), phase, "")
+    if !data.is_empty() { s.send(move data) }
+}
+fn State.scroll(mut s: State, row: u64) {
+    s.position = if row >= s.screen.top() { .Bottom } else { .At(std.num.max(row, s.screen.first())) }
+    s.refresh()
+}
+fn State.reveal(mut s: State, row: u64) {
+    if row < s.first() || row >= s.first() + s.grid.rows { s.scroll(row.saturating_sub(s.grid.rows / 2)) }
+}
+fn State.selected(s: State) -> Option<terminal.Range> {
+    let (a, b) = match s.selection {
+        .None => return .None, .Selected(a, b) | .Drag(a, b) => (a, b)
+    }
+    if a == b { return .None }
+    if a.before(b) { .Some(terminal.Range { from: a, to: b }) } else { .Some(terminal.Range { from: b, to: a }) }
+}
+fn State.pointer(mut s: State, kind: terminal.MouseKind, at: terminal.Place, mods: ui.Mods) {
+    if !mods.shift && !(s.screen.modes().mouse is .None) {
+        let data = s.screen.mouse(kind, at.col, at.line.saturating_sub(s.screen.top()), modifiers(mods))
+        if !data.is_empty() { s.send(move data) }
+        return
+    }
+    match kind {
+        .Press(.Left) => {
+            if mods.cmd && s.screen.link_at(at) is .Some((_, url)) {
+                if url.starts_with("https://") || url.starts_with("http://") { s.prompt = .Link(url.clone()) }
+                return
+            }
+            s.selection = .Drag(at, at)
+        }
+        .Move(_) => if s.selection is .Drag(a, _) { s.selection = .Drag(a, at) }
+        .Release(.Left) => if s.selection is .Drag(a, _) { s.selection = .Selected(a, at) }
+        _ => {}
+    }
+}
+fn State.wheel(mut s: State, dy: f32, at: terminal.Place, mods: ui.Mods) {
+    if dy == 0.0 { return }
+    let n = std.num.clamp((dy.abs() / kit.cells.CODE_LINE_HEIGHT).to_u64(), 1, 100)
+    if !mods.shift && !(s.screen.modes().mouse is .None) {
+        for _ in 0..n { s.pointer(if dy < 0.0 { .WheelUp } else { .WheelDown }, at, mods) }
+    } else if s.screen.is_alternate() && s.screen.modes().wheel_keys {
+        let arrow = s.screen.key(if dy < 0.0 { .Up } else { .Down }, terminal.KeyMods {})
+        for _ in 0..n { s.send(arrow.clone()) }
+    } else {
+        let first = s.first()
+        s.scroll(if dy < 0.0 { first.saturating_sub(n) } else { first + n })
+    }
+}

@@ -83,7 +83,8 @@ pub fn State.allows(s: State, a: Action) -> bool {
     let t = s.tabs[s.selected]
     let part = t.leaves[t.focused_leaf()].content
     match a {
-        .Save | .ShowFind | .Jump | .Undo | .Redo => part is .Editor(_)
+        .ShowFind => part is .Shell(_) | .Editor(_)
+        .Save | .Jump | .Undo | .Redo => part is .Editor(_)
         .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => part is .Review(_)
         .NewTab | .Close | .NextTab | .PreviousTab | .NextPane | .PreviousPane | .SplitRight | .SplitDown => true
     }

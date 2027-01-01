@@ -4,11 +4,13 @@ namespace client.contents
 
 /// One case for each kind, with the state of its part.
 pub enum State {
+    Shell(client.shell.State)
     Editor(client.editor.State), Review(client.review.State), NewTab(client.new_tab.State)
     /// A kind that has no part of its own yet.
     Placeholder(client.workspaces.TabContent)
 }
-pub enum Msg { Editor(client.editor.Msg), Review(client.review.Msg), NewTab(client.new_tab.Msg) }
+pub enum Msg {
+    Shell(client.shell.Msg), Editor(client.editor.Msg), Review(client.review.Msg), NewTab(client.new_tab.Msg) }
 pub enum Out {
     /// The pane shows something else from now on.
     Becomes { title: str, content: client.workspaces.TabContent }
@@ -19,12 +21,13 @@ pub fn State.new(content: client.workspaces.TabContent) -> State {
         .File { path } => .Editor(client.editor.State.new(path))
         .Changes => .Review(client.review.State.new())
         .Empty => .NewTab(client.new_tab.State {})
-        .Chat { .. } | .Terminal | .Browser { .. } => .Placeholder(content.clone())
+        .Terminal => .Shell(client.shell.State.new())
+        .Chat { .. } | .Browser { .. } => .Placeholder(content.clone())
     }
 }
 pub fn State.symbol(s: State) -> kit.Symbol {
     let icon = match s {
-        .Editor(_) => client.icons.Icon.File
+        .Shell(_) => client.icons.Icon.Terminal, .Editor(_) => client.icons.Icon.File
         .Review(_) => client.icons.Icon.Changes, .NewTab(_) => client.icons.Icon.EmptyTab,
         .Placeholder(content) => client.icons.for_tab(content)
     }
@@ -38,6 +41,12 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             let .Chosen { title, content } = part.on(m)
             s = State.new(content)
             .Some(.Becomes { title, content })
+        }
+        (.Shell(part), .Shell(m)) => {
+            cmds.scope({ (move m: client.shell.Msg) -> Msg => .Shell(move m) }) { mut c => part.on(move m, mut c) }
+            let title = part.title()
+            s = .Shell(move part)
+            .Some(.Becomes { title, content: .Terminal })
         }
         (.Editor(part), .Editor(m)) => {
             cmds.scope({ (move m: client.editor.Msg) -> Msg => .Editor(move m) }) { mut c => part.on(move m, mut c) }
@@ -55,20 +64,31 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
 
 pub fn State.accepts(s: State, event: client.workspaces.PaneEvent) -> bool {
     match event {
+        .Terminal(e) => s is .Shell(part) && part.accepts(e)
         .Document(e) => s is .Editor(part) && part.accepts(e.id())
         .Review(e) => s is .Review(part) && part.accepts(e.id())
     }
 }
 pub fn Msg.event(move event: client.workspaces.PaneEvent) -> Msg {
-    match move event { .Document(e) => .Editor(.Event(move e)), .Review(e) => .Review(.Event(move e)) }
+    match move event {
+        .Terminal(e) => .Shell(.Event(move e))
+        .Document(e) => .Editor(.Event(move e)), .Review(e) => .Review(.Event(move e))
+    }
 }
 
 pub fn State.file(s: State) -> Option<str> {
     if s is .Editor(e) { .Some(e.path().to_owned()) } else { .None }
 }
 
-pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg>
-    needs { client.workspaces.Documents, client.workspaces.Review } {
+pub fn State.ask(s: State, space: client.workspaces.Workspace, tab: str, pane: u64) -> Option<Msg>
+    needs { client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals } {
+    if s is .Shell(shell) {
+        let target = client.workspaces.Target {
+            machine: space.machine.clone(), workspace: space.id.clone(), tab: tab.clone(), pane
+        }
+        let m = shell.ask(target) ?? return .None
+        return .Some(.Shell(move m))
+    }
     if s is .Editor(e) {
         let m = e.ask(space) ?? return .None
         return .Some(.Editor(move m))
@@ -88,7 +108,9 @@ pub fn State.close_file(mut s: State) {
 pub fn State.has_edits(s: State) -> bool { if s is .Editor(e) { e.has_edits() } else { false } }
 
 pub fn Msg.save() -> Msg { .Editor(.Save) }
-pub fn Msg.showfind() -> Msg { .Editor(.ShowFind) }
+pub fn State.showfind(s: State) -> Msg {
+    if s is .Shell(_) { .Shell(.Find) } else { .Editor(.ShowFind) }
+}
 pub fn Msg.jump() -> Msg { .Editor(.Jump) }
 pub fn Msg.undo() -> Msg { .Editor(.Undo) }
 pub fn Msg.redo() -> Msg { .Editor(.Redo) }

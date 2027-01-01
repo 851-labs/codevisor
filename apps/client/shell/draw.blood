@@ -1,0 +1,111 @@
+namespace client.shell
+
+priv const PAD: f32 = 12.0
+pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.col("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let width = kit.cells.CodeFont {}.char_width(mut v)
+        let h = kit.cells.CODE_LINE_HEIGHT
+        let cols = (std.num.max(2.0, (size.w - PAD * 2.0) / width)).to_u64()
+        let rows = std.num.max(1.0, (size.h - PAD * 2.0) / h).to_u64()
+        let grid = client.workspaces.Grid { cols, rows }
+        let surface = v.scope_id().child("surface")
+        let field = kit.field_id(v.scope_id().child("find").child("query"))
+        if s.surface != surface || s.grid != grid { v.tell_first(.Mount(surface, field, grid)) }
+        let focused = v.is_focused(surface) && p.is_active
+        let style = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
+        let small = kit.Button { size: .Small }
+        match s.connection {
+            .Attaching(.Visible(_), _) | .Restoring(.Visible(_), _) => {
+                kit.spinner(mut v, "progress", "Connecting to terminal", 16.0, p)
+            }
+            .Opening(_) | .Attaching(.Quiet(_), _) | .Restoring(.Quiet(_), _) | .Resuming(_) | .Live(_) => {}
+            .Disconnected(_) | .Offline(_) => {
+                kit.button(mut v, "resume", "Offline · Reconnect", small, p, .Retry)
+            }
+            .Failed(reason) => {
+                v.text("error", reason, style)
+                kit.button(mut v, "retry", "Try Again", small, p, .Retry)
+            }
+            .Ended(_, code) => kit.button(mut v, "restart", "Exited $code · Restart", small, p, .Restart)
+            .Archived => v.text("archive", "Archived terminal", style)
+        }
+        if s.access is .ReadOnly { kit.button(mut v, "access", "Read-only · Enable Input", small, p, .ReadOnly) }
+        if s.search is .Open(query, hits, index) {
+            v.row("find", ui.Box { gap: kit.SPACE_S, align: .Center }) { mut v =>
+                let look = kit.SearchField { prompt: "Find in terminal", w: std.num.clamp(size.w - 160.0, 60.0, 300.0) }
+                kit.search_field(mut v, "query", query, look, p, { move t => .Query(move t) })
+                let n = hits.len()
+                v.text("count", if n == 0 { "No matches" } else { "${index + 1} of $n" }, style)
+                kit.button(mut v, "done", "Done", small, p, .Done)
+                v.key_first(.Enter, ui.Mods {}, .Step(false))
+                v.key_first(.Enter, ui.Mods { shift: true }, .Step(true))
+                v.key_first(.Escape, ui.Mods {}, .Done)
+            }
+        }
+        if !(s.prompt is .None) {
+            v.row("prompt", ui.Box { gap: kit.SPACE_S, align: .Center }) { mut v =>
+                let action = match s.prompt {
+                    .Paste(_) => "Paste multiple lines", .Clipboard(_) => "Allow Clipboard Write"
+                    .Link(_) => "Copy Link", .Error(_) | .None => ""
+                }
+                if s.prompt is .Error(reason) { v.text("message", reason, style) }
+                if !action.is_empty() { kit.button(mut v, "accept", action, small, p, .Allow) }
+                kit.button(mut v, "dismiss", "Dismiss", small, p, .Cancel)
+                v.key_first(.Escape, ui.Mods {}, .Cancel)
+            }
+        }
+        let clip = v.style(ui.Style { clip_children: true })
+        let group = v.open_stack("surface", ui.Box { w: .Fill, h: .Fill, style: clip })
+        let first = s.first()
+        for i in 0..s.visible.len() { s.paint_line(i, first, width, p, mut v) }
+        let caret = ui.Rect.new(PAD, PAD, width, h)
+        if s.cursor is .Some(c) && c.shown && c.at.line >= first && c.at.line < first + rows {
+            let x = PAD + c.at.col.to_f32() * width
+            let y = PAD + (c.at.line - first).to_f32() * h
+            let w = c.cols.to_f32() * width
+            caret = match c.shape {
+                .Block => ui.Rect.new(x, y, w, h), .Bar => ui.Rect.new(x, y, 1.5, h)
+                .Underline => ui.Rect.new(x, y + h - 2.0, w, 2.0)
+            }
+            let fill = p.accent.scale_alpha(if !focused { 0.18 } else if c.shape is .Block { 0.46 } else { 1.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: caret, fill })
+            if !s.marked.is_empty() {
+                let at = ui.Rect.new(x, y, size.w - x, h)
+                let _ = v.paint_text(s.marked, ui.PaintText { at, color: p.label, font: kit.cells.font() })
+            }
+        }
+        v.end(move group)
+        v.describe_name("Terminal")
+        v.describe_role(.TextArea)
+        v.on_input { move e => s.input(move e, width) }
+        v.text_input(caret, 0, 0, s.marked, s.epoch.to_u32())
+    }
+}
+priv fn State.input(s: State, move e: ui.InputEvent, width: f32) -> ui.Reply<Msg> {
+    let mods = e.mods
+    let col = std.num.min(s.grid.cols, (std.num.max(0.0, e.x - PAD) / width).to_u64())
+    let row = (std.num.max(0.0, e.y - PAD) / kit.cells.CODE_LINE_HEIGHT).to_u64()
+    let at = terminal.Place { line: std.num.min(s.screen.end() - 1, s.first() + row), col }
+    match move e.kind {
+        .Text { text } => .Send(.Input(text.clone()))
+        .Paste { text } => .Send(.Paste(text.clone()))
+        .Composing { text, .. } => .Send(.Marked(text.clone()))
+        .Focus => .Send(.Presence(.Focused)), .Blur => .Send(.Presence(.Visible))
+        .Key { key, repeat } => {
+            if mods.cmd {
+                if key is .Char { ch: 'c' } { return .Send(.Copy) }
+                if key is .Char { ch: 'a' } { return .Send(.All) }
+                if key is .Char { ch: 'k' } { return .Send(.Clear) }
+                return .Pass
+            }
+            .Send(.Key(key, mods, if repeat { .Repeat } else { .Press }))
+        }
+        .KeyUp { key } => .Send(.Key(key, mods, .Release))
+        .Down { button: .Right, .. } => .Menu(.Menu)
+        .Down { button: .Left, .. } => .Send(.Pointer(.Press(.Left), at, mods))
+        .Up { button: .Left } => .Send(.Pointer(.Release(.Left), at, mods))
+        .Move => if s.selection is .Drag(_, _) { .Send(.Pointer(.Move(.Some(.Left)), at, mods)) } else { .Pass }
+        .Wheel { dy, .. } => .Send(.Wheel(dy, at, mods))
+        _ => .Pass
+    }
+}

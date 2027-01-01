@@ -1,0 +1,11 @@
+/// Part: a terminal attached to a shell on a workspace machine.
+Package {
+    name: "client.shell"
+    caps: []
+    deps: [
+        Dep { name: "core" }, Dep { name: "api" }
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+        Dep { name: "terminal" }, Dep { name: "client.workspaces" }
+        Dep { name: "client.icons", allow_ffi: true }
+    ]
+}

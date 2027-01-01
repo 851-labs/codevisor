@@ -5,6 +5,9 @@ pub fn State.draw(
     s: State, title: str, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
 ) {
     match s {
+        .Shell(part) => v.scope("terminal", { (move m: client.shell.Msg) -> Msg => .Shell(move m) }) { mut v =>
+            part.draw(size, p, mut v)
+        }
         .Editor(part) => v.scope("editor", { (move m: client.editor.Msg) -> Msg => .Editor(move m) }) { mut v =>
             part.draw(size, p, mut v)
         }
