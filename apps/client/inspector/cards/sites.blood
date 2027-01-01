@@ -1,0 +1,79 @@
+namespace client.inspector
+
+struct SiteCard { url: str, stage: SiteStage }
+enum SiteStage { Wanted, Loading(core.RequestId), Missing, Ready(client.inspections.Site, SitePicture) }
+enum SitePicture { None, Wanted, Loading(core.RequestId), Ready(kit.images.Image), Failed }
+
+fn Gallery.site(g: Gallery, url: str) -> Option<view SiteCard> {
+    for card in g.sites { if card.url == url { return .Some(card) } }
+    .None
+}
+
+fn Gallery.ask_sites(g: Gallery, space: client.workspaces.Workspace, mut out: Vec<Msg>)
+    needs { client.inspections.Inspections } {
+    let active: u64 = 0
+    for card in g.sites { if card.stage is .Loading(_) { active += 1 } }
+    for card in g.sites {
+        if active >= 3 { break }
+        if card.stage is .Wanted {
+            let id = client.inspections.Inspections.ask(space.machine, .Site(card.url.clone()))
+            out.push(.Gallery(.ReadingSite(card.url.clone(), id)))
+            active += 1
+        }
+    }
+}
+
+fn Gallery.site_reply(mut g: Gallery, id: core.RequestId, move result: Result<client.inspections.Site, api.Failure>) {
+    for card in mut g.sites {
+        if card.stage is .Loading(wanted) && wanted == id {
+            card.stage = match move result {
+                .Err(_) => .Missing
+                .Ok(site) => {
+                    let picture: SitePicture = if site.image.is_some() { .Wanted } else { .None }
+                    .Ready(move site, picture)
+                }
+            }
+            return
+        }
+    }
+}
+
+fn Gallery.site_images(g: Gallery, machine: client.workspaces.MachineId) -> Vec<Msg> needs { client.media.Library } {
+    let out: Vec<Msg> = []
+    let active: u64 = 0
+    for card in g.sites { if card.stage is .Ready(_, .Loading(_)) { active += 1 } }
+    for card in g.sites {
+        if active >= 3 { break }
+        if card.stage is .Ready(_, .Wanted) {
+            let asset = client.media.Source {
+                origin: .LinkPreview { machine: machine.text.clone(), url: card.url.clone() }
+                name: "Site preview", kind: .Picture
+            }
+            let id = client.media.Library.load(asset, .Small)
+            out.push(.Gallery(.ReadingImage(card.url.clone(), id)))
+            active += 1
+        }
+    }
+    out
+}
+
+fn Gallery.awaiting_site_image(g: Gallery, id: core.RequestId) -> bool {
+    g.sites.any({ card => card.stage is .Ready(_, .Loading(wanted)) && wanted == id })
+}
+
+fn Gallery.accept_site_image(mut g: Gallery, move event: client.media.Event) {
+    for card in mut g.sites {
+        if card.stage is .Ready(_, .Loading(wanted)) && wanted == event.id {
+            let picture: SitePicture = match move event.state {
+                .Waiting | .Loading { .. } => return
+                .Failed(_) => .Failed
+                .Ready(copy) => .Ready(kit.images.Image {
+                    name: "Site preview", source: "file:${copy.path}", width: copy.width, height: copy.height
+                })
+            }
+            let .Ready(site, _) = std.mem.replace(mut card.stage, .Missing) else { return }
+            card.stage = .Ready(move site, move picture)
+            return
+        }
+    }
+}

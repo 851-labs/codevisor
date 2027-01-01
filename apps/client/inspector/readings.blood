@@ -78,6 +78,7 @@ fn Readings.receive(mut r: Readings, move event: client.inspections.Event) {
         .Output(result) => r.activity.detail.finish(event.id, move result)
         .Media(result) => r.gallery.media_reply(event.id, move result)
         .Photos(result) => r.gallery.photos_reply(event.id, move result)
+        .Site(result) => r.gallery.site_reply(event.id, move result)
         .Links(result) => r.gallery.links_reply(event.id, move result)
         .Limits(result) => r.limits.finish(event.id, move result)
         .Context(result) => r.context.finish(event.id, move result)

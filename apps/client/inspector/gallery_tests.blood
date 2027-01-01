@@ -59,3 +59,53 @@ test "the link subtitle shows the actual host, without a path or user info" {
     assert site_name("https://other.invalid@example.org:8080?query") == "example.org:8080"
     assert site_name("http://[::1]#part") == "[::1]"
 }
+
+test "refreshing a second page keeps the last item in place through a failure and retry" {
+    let a = core.RequestId.new(5)
+    let b = core.RequestId.new(6)
+    let page: Page<i64> = .Ready([1, 2, 3], .None)
+    page.refresh()
+    page.start(a)
+    page.finish(a, .Ok(([0, 1], .Some("next"))))
+    assert page.request() == .Some(.Some("next"))
+    assert page.items() is .Some(shown) && shown[2] == 3
+    page.start(b)
+    page.finish(b, .Err(.Unreachable { reason: "Away" }))
+    assert page is .Stale(items, .None, _) && items == [1, 2, 3]
+    page.advance()
+    page.start(a)
+    page.finish(a, .Ok(([0, 1], .Some("next"))))
+    page.start(b)
+    page.finish(b, .Ok(([2, 3], .None)))
+    assert page is .Ready(all, .None) && all == [0, 1, 2, 3]
+}
+
+test "preview metadata survives a failed image and ignores a late reply from another chat" {
+    let g = Gallery {}
+    let id = core.RequestId.new(10)
+    let other = core.RequestId.new(11)
+    let url = "https://example.org/colors"
+    g.sites.push(SiteCard { url: url.clone(), stage: .Loading(id) })
+    g.site_reply(other, .Err(.Unreachable { reason: "Away" }))
+    assert g.site(url) is .Some(card) && card.stage is .Loading(_)
+    let site = client.inspections.Site { title: .Some("Colors") }
+    g.site_reply(id, .Ok(move site))
+    assert g.site(url) is .Some(c) && c.stage is .Ready(_, .None)
+    g.sites[0].stage = .Ready(client.inspections.Site { title: .Some("Colors") }, .Loading(other))
+    assert g.awaiting_site_image(other)
+    g.accept_site_image(client.media.Event { id: other, state: .Failed("Unavailable") })
+    assert !g.awaiting_site_image(other)
+    assert g.sites[0].stage is .Ready(meta, .Failed) && meta.title == .Some("Colors")
+}
+
+test "switching workspaces cancels a preview download" {
+    let s = State.new()
+    let id = core.RequestId.new(17)
+    s.readings.gallery.sites.push(SiteCard {
+        url: "https://example.org/colors", stage: .Ready(client.inspections.Site {}, .Loading(id))
+    })
+    assert s.expects_image(id)
+    s.change_workspace()
+    assert s.cancel == [id]
+    assert !s.expects_image(id)
+}

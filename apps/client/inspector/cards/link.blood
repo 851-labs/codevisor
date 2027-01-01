@@ -12,14 +12,23 @@ fn site_name(url: str) -> str {
     if parts.is_empty() || parts[parts.len() - 1].is_empty() { return url.clone() }
     parts[parts.len() - 1].clone()
 }
-fn destination(mut v: ui.View<Msg>, item: api.WorkspaceLink, enabled: bool, w: f32, p: kit.Palette) {
-    let title = item.title ?? item.url
+fn destination(
+    mut v: ui.View<Msg>, item: api.WorkspaceLink, card: Option<view SiteCard>, enabled: bool, w: f32, p: kit.Palette
+) {
     let site = site_name(item.url)
+    let title = item.title ?? site.clone()
+    let description: Option<str> = .None
+    if card is .Some(c) && c.stage is .Ready(meta, _) {
+        if meta.title is .Some(text) { title = text.clone() }
+        if meta.site_name is .Some(name) { site = name.clone() }
+        description = meta.description.clone()
+    }
+    let height: f32 = if description.is_some() { 61.0 } else { 31.0 }
     let id = kit.hit_id(v.scope_id().child("open"))
     let color = if !enabled { p.disabled } else if v.is_pressed(id) { p.secondary }
         else if v.is_hovered(id) { p.link } else { p.label }
     let style = v.style(ui.Style { focus_for: id, radius: p.metrics.radii.small })
-    v.stack("open", ui.Box { w: .Fixed(w), h: .Fixed(31.0), style }) { mut v =>
+    v.stack("open", ui.Box { w: .Fixed(w), h: .Fixed(height), style }) { mut v =>
         let state = kit.ControlState { is_enabled: enabled }
         kit.hit_area(mut v, "Open in Default Browser", state, .Gallery(.Open(item.url.clone())))
         v.describe_help("Open in Default Browser", "$title · ${item.url}")
@@ -27,6 +36,10 @@ fn destination(mut v: ui.View<Msg>, item: api.WorkspaceLink, enabled: bool, w: f
             let font = p.font_with_face(.Subheadline, ui.FACE_SEMIBOLD)
             let short = kit.truncate_if_needed(mut v, title, font, w, .Tail)
             v.text_box("title", short ?? title.clone(), .Fill, .Hug, v.style(ui.Style { font, color: .Some(color) }))
+            if description is .Some(text) {
+                let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary), clip_children: true })
+                v.text_box("description", text.clone(), .Fill, .Fixed(25.0), ink)
+            }
             v.row("origin", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
                 v.stack("icon", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0) }) { mut v =>
                     kit.draw_symbol(mut v, "symbol", .Globe, 6.0, 12.0, ui.SYMBOL_REGULAR, p.secondary)

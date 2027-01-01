@@ -19,10 +19,10 @@ Items checked only with sample data stay here until they work against a real ser
 - [ ] (M) Follow long task output as it arrives and copy all of it, including lines above the visible area. waits for a scratch harness with task output
 - [ ] (M) Jump from a task to the exact tool in the chat or to its terminal, even when the turn is folded or the chat is not open.
 - [ ] (M) Stop a local or remote task, see that the stop is pending and confirm the task is gone after success. waits for a scratch harness with stoppable tasks
-- [ ] (M) See images and timed videos from messages and tools, load past 60 items and open previews, including photos from an older server.
-- [ ] (M) Browse past 100 links, see site details and previews, copy a destination and open it in my default browser.
+- [ ] (S) Browse photos from a server that predates video support. waits for an older scratch server
+- [ ] (S) See the site icon next to the name and verify a link opens in my default browser.
 - [ ] (M) Open a link inside the current workspace and come back to the chat. waits for client-files
-- [ ] (S) Keep existing media and links marked as stale offline, retry a failed page and distinguish a failed load from an empty list.
+- [ ] (S) Retry a failed page without losing the items above it. waits for a scratch server that rejects a page
 - [ ] (M) Open or preview the right desktop from Machine without starting a second viewer. waits for client-desktops
 - [ ] (M) See new tasks, child agents and automations as the chat produces output or the workspace changes, without switching tabs.
 - [ ] (M) See why a paused automation stopped waking the chat. waits for a paused scratch automation
@@ -38,6 +38,7 @@ Items checked only with sample data stay here until they work against a real ser
 
 ## Inspect the active workspace
 
+- Media and Links fetch another page when the end comes into view. Keep the previous pages on screen during refresh so switching tabs does not drop the last rows. Pin “Offline · Last known” above the scroll area so it stays visible even on long lists. Link previews come from the workspace machine. A missing preview leaves the original link usable.
 - Compact tab arrows sit 16 points inside the pane. An arrow pages by the width between the fades without changing the selection. The Machine tab stays at the leading end when it fits.
 - The compact strip clips text to the moving selection and draws each icon once so it stays sharp even when the selection reverses. Reduce Motion moves the selection immediately.
 - When the server checks a branch and finds no pull request, Info says “No pull request”. A skipped lookup leaves the row out. This distinguishes a completed check from missing data without showing a decoder error.
