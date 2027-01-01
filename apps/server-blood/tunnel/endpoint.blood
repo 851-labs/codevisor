@@ -29,7 +29,18 @@ priv const SERVICE: str = "codevisor/channels/1"
 priv const LONGEST_ID: u64 = 128
 priv const LONGEST_PROBLEM: u64 = 512
 priv const LONGEST_ADDRESS: u64 = 16384
-priv const OVER: i64 = -1
+enum Acceptance { Connected { descriptor: i64 }, Closed, Failed }
+
+fn acceptance(raw: i64) -> Acceptance {
+    if raw >= 0 { return .Connected { descriptor: raw } }
+    if raw == -1 { .Closed } else { .Failed }
+}
+
+test "native tunnel acceptance keeps descriptor zero distinct from closure and refusal" {
+    assert acceptance(0) is .Connected { descriptor: 0 }
+    assert acceptance(-1) is .Closed
+    assert acceptance(-2) is .Failed
+}
 
 pub fn endpoint_id_of(secret: Vec<u8>) -> str needs { Tunnels } {
     let out: Vec<u8> = Vec.filled(LONGEST_ID, 0)
@@ -74,9 +85,12 @@ pub fn Endpoint.next_address(endpoint: Endpoint) -> Option<Address> needs { Tunn
 pub fn Endpoint.next_caller(endpoint: Endpoint) -> Caller needs { Tunnels, std.os.Libc } {
     let remote: Vec<u8> = Vec.filled(LONGEST_ID, 0)
     let problem: Vec<u8> = Vec.filled(LONGEST_PROBLEM, 0)
-    let raw = if std.os.target() == .Windows { accept_windows(endpoint.handle, mut remote, mut problem) } else { Tunnels.accept(endpoint.handle, 0, mut remote, mut problem) }
-    if raw >= 0 { return .Arrived { fd: std.os.from_raw(raw.to_i32()), endpoint: ended_text(remote) } }
-    if raw == OVER { .Over } else { .Refused { message: ended_text(problem) } }
+    let accepted = if std.os.target() == .Windows { accept_windows(endpoint.handle, mut remote, mut problem) } else { acceptance(Tunnels.accept(endpoint.handle, 0, mut remote, mut problem)) }
+    match accepted {
+        .Connected { descriptor } => .Arrived { fd: std.os.from_raw(descriptor.to_i32()), endpoint: ended_text(remote) },
+        .Closed => .Over,
+        .Failed => .Refused { message: ended_text(problem) },
+    }
 }
 
 pub fn Address.shown(address: Address) -> server.values.Value {
