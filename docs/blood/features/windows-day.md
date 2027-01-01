@@ -31,6 +31,7 @@ The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Disp
 - [x] The app updates itself from a signed feed, goes back from a version that crashes, can be installed over, and leaves only the person's data when it is removed (`packages/blood/scripts/windows-client/try-app.mjs`). No console window shows up in all of that.
 - [x] A test notification arrives with our icon, and clicking it leaves the view alone. With notifications turned off for Codevisor in Windows, the settings say so and lead to the right page, and after allowing them there the hint goes away.
 - [x] With "System" as the appearance each window opens in the theme of Windows, and follows when it changes.
+- [x] Web pages open in tabs, splits and windows of their own, and move between them with what was typed. Links, popups with a form, questions, downloads, choosing a file, find, zoom, developer tools and the app's shortcuts work from inside a page. When Chromium ends by itself the page says so, and Try Again or Ctrl+R brings it back.
 
 ## Left
 

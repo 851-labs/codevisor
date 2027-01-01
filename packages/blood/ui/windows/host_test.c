@@ -8,6 +8,7 @@
 #include "ui_win.h"
 extern uint64_t blood_ui_private_board(const uint8_t *, uint64_t, const uint8_t *, uint64_t, uint64_t);
 extern void blood_windows_wake(void);
+extern uint64_t blood_win_surface_view(uint64_t host, uint64_t slot, uint64_t window);
 
 #include "files_win.h"
 #include "caret_win.h"
@@ -427,6 +428,56 @@ static void test_pictures(uint64_t host) {
     assert(blood_ui_image_release(host, first) && blood_ui_image_release(host, second));
 }
 
+// A window of somebody else in the place of a surface, as a web page is.
+static void test_surfaces(void) {
+    const uint64_t host = blood_ui_open(640, 400, (void *)"Surfaces", 8, UI_WINDOW_STANDARD);
+    const HWND window = ui_win_hwnd_for_host(host);
+    const HWND page = CreateWindowExW(0, L"Static", L"", WS_CHILD | WS_VISIBLE, 0, 0, 5, 5, window, NULL, NULL, NULL);
+    const float scale = GetDpiForWindow(window) / 96.f;
+    float place[13] = {10, 20, 200, 100, 10, 20, 200, 60, 0, 0, 0, 0, 1};
+    const uint32_t slot = 7;
+    assert(window && page && !blood_win_surface_view(host, 0, (uintptr_t)page));
+    ShowWindow(window, SW_SHOWNA);
+    assert(blood_win_surface_view(host, slot, (uintptr_t)page) && !IsWindowVisible(page));
+    assert(!blood_ui_place_surfaces(host, &slot, 1, place, 12));
+    assert(blood_ui_place_surfaces(host, &slot, 1, place, 13) && IsWindowVisible(page));
+    RECT r, box;
+    GetClientRect(page, &r);
+    GetWindowRect(GetParent(page), &box);
+    MapWindowPoints(NULL, window, (POINT *)&box, 2);
+    assert(r.right == lroundf(200 * scale) && r.bottom == lroundf(100 * scale));
+    assert(box.left == lroundf(10 * scale) && box.top == lroundf(20 * scale) && box.bottom == lroundf(80 * scale));
+    // Something of the app is over it, or its surface isn't in the frame any more.
+    place[12] = 0;
+    assert(blood_ui_place_surfaces(host, &slot, 1, place, 13) && !IsWindowVisible(page));
+    place[12] = 1;
+    assert(blood_ui_place_surfaces(host, &slot, 1, place, 13) && IsWindowVisible(page));
+    assert(blood_ui_place_surfaces(host, NULL, 0, NULL, 0) && !IsWindowVisible(page));
+    // Whoever gave it still needs it afterwards.
+    assert(blood_win_surface_view(host, slot, 0) && IsWindow(page));
+    // A page that comes from another window after the frame that has its surface.
+    assert(blood_ui_place_surfaces(host, &slot, 1, place, 13) && blood_win_surface_view(host, slot, (uintptr_t)page) && IsWindowVisible(page));
+    // A key of its page comes with the modifiers that it had, also when nobody holds them down any more.
+    HostEvent events[32];
+    (void)blood_ui_drain(host, events, ARRAYSIZE(events));
+    SendMessageW(window, RegisterWindowMessageW(L"BloodUiSurfaceKey"), 'L' | WM_KEYDOWN << 16 | 2ull << 32, 0x00260001);
+    bool is_chord = false;
+    const int heard = blood_ui_drain(host, events, ARRAYSIZE(events));
+    for (int i = 0; i < heard; i++) is_chord |= events[i].kind == UI_INBOX_EV_KEY && events[i].a == 'l' && events[i].mods == UI_MOD_CMD;
+    assert(is_chord && events[heard - 1].kind == UI_EV_MODS && !events[heard - 1].mods);
+    // The same place in points has other pixels on a display with another scale.
+    GetWindowRect(window, &box);
+    SendMessageW(window, WM_DPICHANGED, MAKEWPARAM(192, 192), (LPARAM)&box);
+    GetClientRect(page, &r);
+    assert(r.right == 400 && r.bottom == 200);
+    blood_ui_set_ui_scale(host, 1500);
+    GetClientRect(page, &r);
+    assert(r.right == 600 && r.bottom == 300);
+    blood_ui_close(host);
+    assert(!IsWindow(window) && IsWindow(page));
+    DestroyWindow(page);
+}
+
 static BOOL CALLBACK find_app_window(HWND hwnd, LPARAM found) {
     WCHAR name[32];
     if (!GetClassNameW(hwnd, name, 32) || wcscmp(name, L"BloodUiApp")) return TRUE;
@@ -633,6 +684,7 @@ int main(int count, char **words) {
 
     test_alert(host, hwnd);
     test_places();
+    test_surfaces();
     test_pictures(host);
     test_copies(host);
 
