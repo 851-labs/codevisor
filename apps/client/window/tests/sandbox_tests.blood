@@ -333,7 +333,7 @@ test "archive from an open sandbox checks the backup, cancels and then saves the
         settle_setup(mut d)
         d.click("Restore")
         settle_setup(mut d)
-        assert d.page.state.settings is .None
+        assert d.page.state.front() == .Main
         assert d.page.state.title() == "Compare invoices"
         assert d.says("Haiku")
     }

@@ -13,6 +13,10 @@ pub struct State {
 }
 pub fn State.new() -> State { State {} }
 pub fn State.covered(s: State) -> bool { !(s.gate is .Ready) }
+/// Whether what the app keeps on this computer, such as the settings, can't be read yet.
+pub fn State.waits_for_data(s: State) -> bool {
+    s.gate is .Opening | .Reading | .Updating(_) | .Problem(.LocalData(_) | .Upgrade(_))
+}
 pub fn State.question(s: State) -> Option<client.launch.Question> {
     if s.gate is .Health(_, _, .Due) { return .Some(.Health) }
     if s.gate is .Checking { return .Some(.Status) }

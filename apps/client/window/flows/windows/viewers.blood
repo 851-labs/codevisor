@@ -96,6 +96,7 @@ fn State.viewer_windows(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
         spec.least = ui.Size { w: 640.0, h: 400.0 }
         spec.faces = kit.theme_fonts()
         sh.window(.Viewer(v.id), "${v.title} – Desktop", move spec, .Viewer(v.id, .Close))
+        sh.on_key(.Keyed(.Viewer(v.id)))
         sh.raised(v.raised)
     }
 }
@@ -117,7 +118,7 @@ fn State.draw_viewer(s: State, id: u64, mut v: ui.View<Msg>) {
 
 pub fn State.take_simulators(mut s: State) -> Vec<client.simulator.Mount> {
     let out: Vec<client.simulator.Mount> = []
-    let selected: Option<u64> = if s.controls_workspace() && !s.launch.covered() && s.settings is .None {
+    let selected: Option<u64> = if s.controls_workspace() && !s.launch.covered() {
         s.page_index()
     } else { .None }
     if move std.mem.take(mut s.simulator) is .Some(part) {

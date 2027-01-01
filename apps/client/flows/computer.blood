@@ -51,7 +51,7 @@ fn App.preview_turn(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) 
                 }))
             }
         }
-        a.send(mut w, .Computer(move m))
+        a.send(.Main, mut w, .Computer(move m))
     }
     if had_picture && !a.window.computer.has_picture() {
         w.invalidate()

@@ -22,15 +22,16 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     }
     s.follow_computer()
     s.settle_feed(cmds.now())
-    s.draft.workspace_draft(s.known, mut s.history.unsent)
+    s.settle_cards(mut cmds)
+    s.draft.workspace_draft(s.known, mut s.history.kept.unsent)
     if s.page_index() is .Some(i) {
-        s.pages[i].chat_drafts(mut s.history.unsent, s.chosen.preferences)
+        s.pages[i].chat_drafts(mut s.history.kept.unsent, s.chosen.preferences)
         let page = s.pages[i]
         s.inspector.follow(page.focused_chat())
         s.sidebar.follow(s.known, s.shown, page.id(), page.strip(), page.selected_id().to_owned(), cmds.now())
     }
-    if side != s.side || before != s.shown { s.history.unsent.finish() }
-    if s.history.unsent.delay() is .Some(revision) { cmds.after(std.time.millis(200), .SaveDrafts(revision)) }
+    if side != s.side || before != s.shown { s.history.kept.unsent.finish() }
+    if s.history.kept.unsent.delay() is .Some(revision) { cmds.after(std.time.millis(200), .SaveDrafts(revision)) }
     s.leave_hidden_region(mut cmds)
     s.refresh_menu_bar(mut cmds)
 }
@@ -48,7 +49,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             alert.cancel("Keep Open")
             cmds.alert(move alert)
         }
-        .RetryChoices => s.history.choices.current.retry()
+        .RetryChoices => s.history.kept.choices.current.retry()
         .LayoutFailed(reason) => {
             let alert = ui.Alert.new<Msg>("Could not save your workspace layout", reason)
             alert.button("Try Again", .Normal, .RetryLayouts)
@@ -56,9 +57,14 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.alert(move alert)
         }
         .RetryLayouts => for page in mut s.pages { page.retry_layout() }
-        .SaveDrafts(revision) => s.history.unsent.elapsed(revision)
-        .Recorded(receipt) => s.chosen.project_disk.receive(receipt)
-        .RetryProjectSave => s.chosen.project_disk.changed()
+        .SaveDrafts(revision) => s.history.kept.unsent.elapsed(revision)
+        .Recorded(receipt) => {
+            s.chosen.project_disk.receive(receipt)
+            match s.chosen.project_disk {
+                .Failed(_) => s.tell_unsaved(.Projects, mut cmds), .Saved(_) => s.tell_saved(.Projects, mut cmds)
+                .Changed(_) | .Writing(_) => {}
+            }
+        }
         .Computer(m) => s.computer.on(move m)
         .ChromeSetup(m) => {
             let target = s.computer_target()
@@ -145,12 +151,12 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .AddProject(m) => s.on_add_project(move m, now, mut cmds)
         .Draft(.Compose(.DraftAction(.Manage))) => {
             if s.side is .Code && s.shown is .NewChat {
-                s.open_settings(.Some(client.settings.places.Link { place: .Harnesses }), mut cmds)
+                s.open_settings(.Some(client.settings.places.Link { place: .Harnesses }), now)
             }
         }
         .Draft(.Compose(.DraftAction(.SignIn(id)))) => {
             if s.side is .Code && s.shown is .NewChat {
-                s.open_settings(.Some(client.settings.pages.sign_in_row(id)), mut cmds)
+                s.open_settings(.Some(client.settings.pages.sign_in_row(id)), now)
             }
         }
         .Draft(m) => {
@@ -172,7 +178,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                     .Some(.AddProject) => s.run(.NewProject, mut cmds)
                     .Some(.ManageProjects(group)) => s.manage_projects(move group, mut cmds)
                     .Some(.ManageSandboxes) =>
-                        s.open_settings(.Some(client.settings.places.Link { place: .Sandboxes }), mut cmds)
+                        s.open_settings(.Some(client.settings.places.Link { place: .Sandboxes }), now)
                     .Some(.Setup(machine, source)) => {
                         if !(s.adding.state is .Closed) {
                             s.draft.cancel_setup()
@@ -189,7 +195,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Preview(m) => s.on_preview(move m, mut cmds)
         .Machines(updates) => s.hear_machines(move updates, now)
         .Run(id) => if command_named(id) is .Some(c) { s.run(c, mut cmds) }
-        .Keys(m) => if !s.setup_blocks_commands() {
+        .Keys(m) => if s.front() is .Settings || !s.setup_blocks_commands() {
             let places = s.places()
             let ran = s.commands.strokes.on(m, s.commands.keymap, places, mut cmds) { move m => .Keys(m) }
             if ran is .Some(r) && command_named(r.command) is .Some(c) { s.run(c, mut cmds) }
@@ -292,8 +298,8 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let out = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
                 s.pages[i].on(move m, mut c)
             }
-            if s.page_index() != .Some(i) { s.pages[i].chat_drafts(mut s.history.unsent, s.chosen.preferences) }
-            if s.pages[i].strip().len() < count { s.history.unsent.finish() }
+            if s.page_index() != .Some(i) { s.pages[i].chat_drafts(mut s.history.kept.unsent, s.chosen.preferences) }
+            if s.pages[i].strip().len() < count { s.history.kept.unsent.finish() }
             if background {
                 let page = s.pages[i]
                 s.sidebar.follow(s.known, s.shown, page.id(), page.strip(), page.selected_id().to_owned(), now)
@@ -303,13 +309,15 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Native(m) => s.overlays.natives.on(move m, mut cmds) { move m => .Native(move m) }
         .Tooltip(m) => s.overlays.tooltips.on(move m, mut cmds) { move m => .Tooltip(move m) }
+        .Card(m) => s.on_card(m, mut cmds)
         .Resized(w) => s.panes.resize(w)
         .Went(r) => s.commands.keyboard = r
         .Leave => s.go_to(.Page, mut cmds)
         .SetAppearance(look) => s.choose(.Appearance, .Text(kit.appearance_id(look)))
         .ToggleHud => s.tools.toggle_hud()
         .Settings(m) => s.on_settings(move m, mut cmds)
-        .OpenSettings(link) => s.open_settings(.Some(link), mut cmds)
+        .OpenSettings(link) => s.open_settings(.Some(link), now)
+        .Keyed(id) => s.windows.give_keys(id)
         .Learned(what) => {
             if what is .Plugin(.Answer(event)) && event.answer is .Ok(.Browser) {
                 cmds.after(std.time.millis(900_000), .Learned(.Plugin(.Timeout(event.id))))
@@ -330,65 +338,8 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Quitting(m) => s.on_quitting(m, mut cmds)
     }
 }
-fn State.run_in_page(mut s: State, i: u64, action: client.pages.Action, mut cmds: ui.Cmds<Msg>) {
-    let id = s.pages[i].id().to_owned()
-    let out = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
-        s.pages[i].run(action, mut c)
-    }
-    s.on_page_out(i, move out, mut cmds)
-}
-priv fn State.preview_files(mut s: State, machine: str, files: Vec<client.chats.Attachment>, at: i64,
-    me: ui.Id, mut cmds: ui.Cmds<Msg>
-) {
-    let items = [client.media.Source {
-        origin: .Attachment { machines: [machine.clone()], file: file.file_id.clone() }
-        name: file.name.clone(), bytes: file.size_bytes, kind: client.media.kind(file.name, file.mime_type)
-    } for file in files]
-    s.on_preview(.Open(move items, at, me), mut cmds)
-}
-priv fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Out>, mut cmds: ui.Cmds<Msg>) {
-    match move out {
-        .Some(.Progress(chat, panel)) => {
-            let saved = s.pages[i].save_progress(s.chosen.preferences, chat, panel)
-            s.choose(.OpenProgress, .Text(move saved))
-        }
-        .Some(.AccountSettings(chat, issue)) => {
-            let space = s.known.workspace(s.pages[i].id()) ?? return
-            let link = match agent_of(space, chat) {
-                .Some(id) if issue is .SignIn => client.settings.pages.sign_in_row(id)
-                .Some(id) => client.settings.places.Link { place: .Harness(id) }
-                .None => client.settings.places.Link { place: .Harnesses }
-            }
-            s.open_settings(.Some(move link), mut cmds)
-        }
-        .Some(.Preview(files, at, me)) => {
-            let space = s.known.workspace(s.pages[i].id()) ?? return
-            s.preview_files(space.machine.text, files, at, me, mut cmds)
-        }
-        .Some(.Attention(change)) => s.handle(.Sidebar(.Edit(move change)), mut cmds)
-        .Some(.ClosedLast) => {
-            let alert = ui.Alert.new<Msg>("Close this window?", "Are you sure you want to close this window?")
-            alert.button("Close", .Normal, .Run(Command.CloseWindow.id()))
-            alert.cancel("Cancel")
-            cmds.alert(move alert)
-        }
-        .Some(.Working(target)) => {
-            let yes = Msg.Page(s.pages[i].id().to_owned(), .Confirm(move target))
-            if !s.chosen.preferences.is_on(.AskBeforeClosing) { return s.handle(move yes, mut cmds) }
-            let alert = ui.Alert.new<Msg>(
-                "Are you sure you want to close this chat?", "The agent is still working. Closing this chat will stop it."
-            )
-            alert.button("Close", .Destructive, move yes)
-            alert.cancel("Cancel")
-            alert.box("Do not ask me again", .SkipWorkingWarning)
-            cmds.alert(move alert)
-        }
-        .Some(.WentIn) => s.go_to(.Page, mut cmds)
-        .None => {}
-    }
-}
 fn State.setup_blocks_commands(s: State) -> bool {
-    if !(s.chosen.archive is .Idle) || s.launch.covered() || s.launch.disk.is_open() { return true }
+    if !(s.chosen.archive is .Idle) || s.launch.covered() { return true }
     let target = s.computer_target()
     s.launch.chrome.showing(target) || s.computer_setup.showing(target)
 }

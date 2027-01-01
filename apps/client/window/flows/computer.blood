@@ -1,7 +1,7 @@
 namespace client.window
 
 fn State.computer_target(s: State) -> Option<client.computer.Target> {
-    if s.launch.covered() || !s.controls_workspace() || s.settings is .Some(_) { return .None }
+    if s.launch.covered() || !s.controls_workspace() { return .None }
     if s.side is .Bots && !s.bots.sheet_open() && s.bots.visible_chat() is .Some((machine, chat)) {
         return .Some(client.computer.Target { machine: machine.clone(), chat: chat.clone() })
     }

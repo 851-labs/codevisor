@@ -16,7 +16,11 @@ pub enum Msg {
     Go(places.Link)
     /// Back with -1, Forward with 1.
     GoInHistory(i32)
-    FocusSearch, Escape, Close
+    /// Where it was in them, after a dialog that isn't theirs.
+    TakeKeyboard
+    FocusSearch, Escape
+    /// Their window closes.
+    Close
     /// These are on screen now.
     Drawn(Ids)
     /// How far the page is scrolled down now.
@@ -45,6 +49,8 @@ pub struct State {
     priv update_count: u64 = 0
     /// The search gets the keyboard once it is on screen.
     priv awaits_search: bool = false
+    /// How often their window was asked to come to the front.
+    priv raised: u64 = 0
 }
 /// Where the last frame had the search and what scrolls. Nothing here knows which window that is in.
 @derive(Copy, Eq) pub struct Ids { priv search: ui.Id = ui.NO_KEY, priv view: ui.Id = ui.NO_KEY }
@@ -99,6 +105,8 @@ priv fn State.find_again(mut s: State, known: pages.Known) {
 }
 pub fn State.is_at(s: State, place: places.Place) -> bool { s.search is .Idle && s.place == place }
 pub fn State.title(s: State) -> str { s.title.clone() }
+pub fn State.raise(mut s: State) { s.raised += 1 }
+pub fn State.raised(s: State) -> u64 { s.raised }
 
 /// The rows of the list, and which of them shows.
 fn State.apply_list(mut s: State, known: pages.Known, now: u64) {

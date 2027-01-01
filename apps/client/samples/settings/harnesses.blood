@@ -216,3 +216,13 @@ priv fn HarnessWorld.run_turn(mut w: HarnessWorld) -> Vec<client.harnesses.Event
     }
     out
 }
+
+/// What a machine says once, after the sign-in of a harness moved to all machines.
+pub fn harness_notice() -> client.workspaces.MachineUpdate {
+    .Event { machine: client.workspaces.MachineId { text: "laptop" }, event: api.EventEnvelope {
+        id: 1, server_id: "laptop", kind: .HarnessNotice, subject_id: "claude-code", created_at: ""
+        payload: api.Json { text: std.json.encode(api.HarnessNotice {
+            id: "sample-takeover", message: "Claude is now signed in through Codevisor on all your machines. Claude Code on this Mac was signed out."
+        }) }
+    } }
+}

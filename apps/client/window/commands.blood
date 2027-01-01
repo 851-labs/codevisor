@@ -115,35 +115,20 @@ priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
         | .FocusDown | .ShowWindow | .Settings | .Updates | .Shortcuts | .Quit => .None
     }
 }
-/// Whether what it does shows in the window, so that the settings over it have to go first.
-priv fn Command.closes_settings(c: Command) -> bool {
-    match c {
-        .ShowWindow | .Settings | .Updates | .Shortcuts | .Quit | .CloseWindow | .ShowCommands => false
-        // They are for what is behind the settings, so they don't run at all.
-        .NextRegion | .PreviousRegion | .FocusLeft | .FocusRight | .FocusUp | .FocusDown | .AddToChat
-        | .FindChat | .FindNext | .FindPrevious | .Save | .ShowFind | .Jump | .Undo | .Redo
-        | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => false
-        .Tab1 | .Tab2 | .Tab3 | .Tab4 | .Tab5 | .Tab6 | .Tab7 | .Tab8 | .Tab9
-        | .CloseTab | .Reopen => true
-        .Back | .Forward | .NextRow | .PreviousRow | .NewProject | .NewBot | .ArchiveBot | .ArchiveWorkspace
-        | .Bots | .Code | .Feed | .NewChat | .NewTab | .Close | .ToggleSidebar | .ToggleInspector | .SplitRight
-        | .SplitDown | .NextPane
-        | .SplitLeft | .SplitUp | .PreviousPane | .NextTab | .PreviousTab | .NextWorkspace | .PreviousWorkspace => true
-    }
-}
-/// Whether it works while the window is closed. What shows in the window opens it.
-priv fn Command.runs_without_window(c: Command) -> bool {
-    c is .Bots | .Code | .NewBot | .NewProject | .NewChat | .ShowCommands | .ShowWindow | .Settings | .Updates
-        | .Shortcuts | .Quit
+/// Whether it works while the main window is closed or behind the settings. It brings that to the front then.
+priv fn Command.shows_in_main(c: Command) -> bool {
+    c is .Bots | .Code | .Feed | .NewBot | .NewProject | .NewChat | .ShowCommands
 }
 /// Whether it can be done now.
 fn State.can_run(s: State, c: Command) -> bool {
-    if s.setup_blocks_commands() { return c is .ShowWindow | .Quit || c is .CloseWindow && s.windows.main is .Open(_) }
-    if s.windows.main is .Closed { return c.runs_without_window() || c is .Feed && s.has_feed() }
+    if c is .ShowWindow | .Quit { return true }
+    if c is .Settings | .Updates | .Shortcuts { return s.controls_workspace() }
+    if s.front() is .Settings && c is .Close | .CloseWindow { return true }
+    if s.setup_blocks_commands() { return c is .CloseWindow && s.is_open() }
+    if !(s.windows.main is .Front(_)) { return c.shows_in_main() && (!(c is .Feed) || s.has_feed()) }
     if c is .ShowCommands && s.simulator_commands() is .Some(items) && items.keyboard { return false }
-    if s.preview.is_open() { return c is .Close | .CloseWindow | .ShowWindow | .Quit | .Undo | .Redo }
-    if s.adding.state.modal() { return c is .Close | .CloseWindow | .NewChat | .ShowWindow | .Quit }
-    if s.settings.is_some() && (c is .Back | .Forward) { return false }
+    if s.preview.is_open() { return c is .Close | .CloseWindow | .Undo | .Redo }
+    if s.adds_in(.Main) { return c is .Close | .CloseWindow | .NewChat }
     if c is .Feed { return s.has_feed() }
     if c is .Back && s.shows_feed() && s.feed.shows_thread() { return true }
     if c is .Back { return s.history.trail.can_go(true, { d => s.can_visit(d) }) }
@@ -155,7 +140,6 @@ fn State.can_run(s: State, c: Command) -> bool {
     if c is .ArchiveWorkspace { return s.side is .Code && s.shown is .Workspace(_) }
     if c is .ArchiveBot { return s.side is .Bots && s.bots.can_archive() }
     if c is .Close { return true }
-    if s.settings is .Some(_) && (!c.place().is_empty() || c.moves_keyboard()) { return false }
     if c.tab_slot() is .Some(slot) {
         if !(s.side is .Code) { return false }
         let i = s.page_index() ?? return false
@@ -195,15 +179,18 @@ fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
 }
 priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     if !s.can_run(c) { return }
-    if s.windows.main is .Closed && !(c is .Quit) {
+    if s.front() is .Settings && c is .Close && s.adds_in(.Settings) { return s.handle(.AddProject(.Cancel), mut cmds) }
+    if s.front() is .Settings && c is .Close | .CloseWindow { return s.on_settings(.Close, mut cmds) }
+    if !(s.windows.main is .Front(_)) && c.shows_in_main() {
         s.show_window()
         // What it shows would be under what was open there.
-        if !(c is .ShowWindow) {
-            if s.preview.is_open() { s.on_preview(.Close, mut cmds) }
-            if s.adding.state.modal() { s.handle(.AddProject(.Cancel), mut cmds) }
-        }
+        if s.preview.is_open() { s.on_preview(.Close, mut cmds) }
+        if s.adds_in(.Main) { s.handle(.AddProject(.Cancel), mut cmds) }
+        // It gives the keyboard to something in there.
+        s.windows.between.later.push((.Main, .Run(c.id())))
+        return
     }
-    if s.adding.state.modal() {
+    if s.adds_in(.Main) {
         if c is .Close { s.handle(.AddProject(.Cancel), mut cmds); return }
         if c is .CloseWindow | .NewChat { s.handle(.AddProject(.Cancel), mut cmds) }
     }
@@ -214,11 +201,6 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     }
 
     let now = cmds.now()
-    if s.settings is .Some(_) && c.closes_settings() {
-        // Close closes only them.
-        s.on_settings(.Close, mut cmds)
-        if c is .Close { return }
-    }
     // A thread was opened from the posts, so the way back leads to them first.
     if c is .Back && s.shows_feed() && s.feed.shows_thread() { return s.on_feed(.Back, mut cmds) }
     if c is .Back | .Forward { return s.travel(c is .Back, now) }
@@ -260,6 +242,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         .Feed => { s.show_feed(now); s.go_to(.Page, mut cmds) }
         .NewProject => {
             s.adding.show(s.known)
+            s.windows.between.adds_in = .Main
             if s.adding.state.modal() { cmds.focus_in(client.add_project.region_id()) }
         }
         .NewChat => {
@@ -294,15 +277,18 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         .FocusLeft => s.go_toward(.Left, mut cmds), .FocusRight => s.go_toward(.Right, mut cmds)
         .FocusUp => s.go_toward(.Top, mut cmds), .FocusDown => s.go_toward(.Bottom, mut cmds)
         // Without a page there is only the window to close.
-        .Close | .CloseWindow => s.windows.main = .Closed
+        .Close | .CloseWindow => {
+            s.windows.main = .Closed
+            s.overlays.cards.shown.hold()
+        }
         .ShowWindow => s.show_window()
         .Quit => s.ask_to_quit(mut cmds)
-        .Settings => s.open_settings(.None, mut cmds)
+        .Settings => s.open_settings(.None, now)
         .Updates => {
             s.chosen.updates.ask(.Check)
-            s.open_settings(.Some(client.settings.places.Link { place: .Updates }), mut cmds)
+            s.open_settings(.Some(client.settings.places.Link { place: .Updates }), now)
         }
-        .Shortcuts => s.open_settings(.Some(client.settings.places.Link.to(.Shortcuts, "")), mut cmds)
+        .Shortcuts => s.open_settings(.Some(client.settings.places.Link.to(.Shortcuts, "")), now)
         .AddToChat | .FindChat | .FindNext | .FindPrevious | .Save | .ShowFind | .Jump | .Undo | .Redo
         | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => {}
         .NewTab | .SplitLeft | .SplitRight | .SplitUp | .SplitDown | .NextPane | .PreviousPane => {}
@@ -314,7 +300,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
 
 /// Where the keyboard is, in the words of `Command.place`.
 fn State.places(s: State) -> Vec<str> {
-    if s.settings is .Some(_) { return [] }
+    if s.front() is .Settings { return [] }
     if s.side is .Bots { return ["navigation", "bots"] }
     let i = s.page_index() ?? return ["navigation"]
     match s.pages[i].place() {

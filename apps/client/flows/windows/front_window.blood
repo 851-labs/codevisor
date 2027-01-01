@@ -1,0 +1,17 @@
+/// Which of the two windows of the app the tools work in: the main one or the settings.
+namespace client
+
+/// Scripts and pictures are about the window in front. They know the other one as the one beside it.
+fn App.run_tools(
+    mut a: App, id: window.WindowId, sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
+) -> (bool, u64)
+    needs {
+        ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
+        std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
+    } {
+    if a.window.front() != id { return (false, a.window.tools.run_side_window(sh, mut w)) }
+    let after = dev_tools.tools.run_after_turn(mut a.window.tools, sh, mut w, t)
+    // The other one is seen anew before the next turn of this one, if it is still open.
+    a.window.tools.side_window = .None
+    after
+}

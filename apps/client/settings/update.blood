@@ -67,19 +67,20 @@ pub fn State.on(
                 s.show(to, known, mut cmds)
             }
         }
+        .TakeKeyboard => cmds.focus_in(region_id())
         .FocusSearch => if s.ids.search.is_none() { s.awaits_search = true } else { cmds.focus(s.ids.search) }
         .Drawn(ids) => {
             s.ids = ids
             if s.awaits_search { cmds.focus(ids.search) }
             s.awaits_search = false
         }
-        // One step at a time: out of the search, up to the page that this one lies below, and then away.
+        // One step at a time: out of the search, and then up to the page that this one lies below.
         .Escape => if s.search is .Found { .. } {
             s.search = .Idle
             s.apply_list(known, now)
         } else if s.place.parent() is .Some(parent) {
             out = s.show_link(places.Link { place: parent }, false, false, known, mut cmds)
-        } else { return s.close(mut cmds) }
+        }
         .Close => return s.close(mut cmds)
         .Scrolled(y) => s.offset = y
         .Tooltip(m) => s.tooltips.on(move m, mut cmds) { move m => .Tooltip(move m) }

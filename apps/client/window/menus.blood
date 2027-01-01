@@ -5,7 +5,7 @@ namespace client.window
 struct MenuBar { says: str = "", simulator: Option<client.simulator.Commands> = .None }
 
 fn State.simulator_commands(s: State) -> Option<client.simulator.Commands> {
-    if s.preview.is_open() || s.settings.is_some() { return .None }
+    if s.preview.is_open() || !(s.windows.main is .Front(_)) { return .None }
     if s.simulator is .Some(part) { return part.commands() }
     let i = s.page_index() ?? return .None
     s.pages[i].simulator_commands()

@@ -6,7 +6,7 @@ Owned by client-errors. The switch is **Settings → General → Send crash and 
 
 - [ ] (S) Explain in General that the two privacy choices apply to every computer on my account. (waits for client-settings and client-foundation)
 - [ ] (L) Keep my choice on all my machines. An older copy of my settings must never switch reporting back on. (waits for client-settings and client-foundation)
-- [ ] (M) When I see the same error repeatedly, send it once. Keep ordinary notices, cancelled actions, refusals and connection drops out of reports. (waits for app-life)
+- [ ] (M) When I see the same error repeatedly, send it once. Keep ordinary notices, cancelled actions, refusals and connection drops out of reports. What a person is told goes through `State.tell` in the window.
 - [ ] (L) When I allow reports, tell Codevisor about unexpected errors while I work, without sending my chats, names, paths, addresses or credentials. (waits for the release owner for production delivery)
 - [ ] (M) Include the update channel, system version and graphics hardware I was using. Keep test builds out of customer reports. (waits for the release owner and client-look)
 - [ ] (M) Tell support whether my saved data was damaged or its folder was unavailable. (waits for client-settings to verify consent when the store cannot open)

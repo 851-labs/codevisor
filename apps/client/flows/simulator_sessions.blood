@@ -120,6 +120,6 @@ fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Ms
     }
     let delay = simulator.next_check(mut mounts, now)
     a.window.put_simulators(move mounts)
-    if changed { w.invalidate(); a.send(mut w, .Start) }
+    if changed { w.invalidate(); a.send(.Main, mut w, .Start) }
     delay
 }

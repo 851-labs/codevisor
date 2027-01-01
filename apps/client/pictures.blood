@@ -7,12 +7,12 @@ namespace client
     Bots, BotCall, BotEditor, BotMascot, BotProjects, SandboxBot
     ComputerUse, ComputerSetup, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
-    History, Find, Quote, Ordered, Feed, FeedEmpty
+    History, Find, Quote, Ordered, Feed, FeedEmpty, Cards
     Photos, URLs, Activity, OfflineInspector, Harness, Machine, Files, Editor, Review
     Settings, Updates, UpdatesUnderWay, ProjectSettings, Appearance, Notifications, Shortcuts, Plugins
     SandboxSettings, SandboxProfile, SandboxInUse, SandboxEmpty, SandboxEdit, SandboxNew, SandboxVendor
     Skills, Developer
-    SettingsSearch, NarrowSettings
+    SettingsSearch
     HarnessList, HarnessesLoading, HarnessesOffline, HarnessPage, HarnessSignIn
 }
 priv fn Picture.name(p: Picture) -> str {
@@ -27,7 +27,7 @@ priv fn Picture.name(p: Picture) -> str {
         .SandboxBot => "sandbox-bot"
         .BotProjects => "bot-projects", .BotEditor => "bot-editor", .Bots => "bots"
         .Agents => "child-agents"
-        .Ordered => "workspace-order", .Feed => "feed", .FeedEmpty => "feed-empty"
+        .Ordered => "workspace-order", .Feed => "feed", .FeedEmpty => "feed-empty", .Cards => "cards"
         .Archived => "archived"
         .Tools => "chat-tools", .History => "chat-history"
         .Quote => "chat-quote", .Find => "chat-find"
@@ -47,7 +47,7 @@ priv fn Picture.name(p: Picture) -> str {
         .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
         .Shortcuts => "settings-shortcuts", .Plugins => "settings-plugins"
         .Skills => "settings-skills", .Developer => "settings-developer"
-        .SettingsSearch => "settings-search", .NarrowSettings => "settings-narrow"
+        .SettingsSearch => "settings-search"
         .HarnessList => "settings-harnesses", .HarnessesLoading => "settings-harnesses-loading"
         .HarnessesOffline => "settings-harnesses-offline"
         .HarnessPage => "settings-harness", .HarnessSignIn => "settings-harness-sign-in"
@@ -96,7 +96,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Editor => [
             window.Msg.open(workspaces.WorkspaceId { text: "redesign-the-pricing-page" }), .Run("tab.next")
         ]
-        .Settings | .NarrowSettings => [.Run("settings")]
+        .Settings => [.Run("settings")]
         .Appearance => [settings_page(.Appearance)], .Notifications => [settings_page(.Notifications)]
         .Shortcuts => [settings_page(.Shortcuts)], .Plugins => [settings_page(.Plugins)]
         .ProjectSettings => [settings_page(.Projects)]
@@ -148,6 +148,8 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         }
         .SettingsSearch => [.Run("settings"), .Settings(.Search("sound"))]
         .Feed | .FeedEmpty => show_feed()
+        // Two things that the page in front knows nothing about.
+        .Cards => [open, .Machines([samples.harness_notice()]), .Feed(.ChatIsGone)]
         .History => [window.Msg.open(workspaces.WorkspaceId { text: "earlier-work-0" })]
         .Find => [open, .Run("chat.find")]
         .Photos => [open, window.Msg.gallery_media()], .URLs => [open, window.Msg.gallery_links()]
@@ -207,9 +209,9 @@ priv fn settings_page(place: settings.places.Place) -> window.Msg {
 priv const MAC_OS: u8 = 1
 /// On a Mac the question before closing is a dialog of the system, which no picture catches.
 priv fn Picture.can_be_taken(p: Picture) -> bool { !(p is .CloseWindow) || std.os.target_os() != MAC_OS }
-/// The others are of a window as it opens at first.
+/// How wide the main window is. The others are of a window as it opens at first.
 priv fn Picture.width(p: Picture) -> f32 {
-    if p is .Drawer | .NarrowSettings { 600.0 } else { window.DEFAULT_SIZE.w }
+    if p is .Drawer { 600.0 } else { window.DEFAULT_SIZE.w }
 }
 
 fn App.start_pictures(mut a: App, names: Vec<str>, approve: bool) fails { ArgumentError } {
@@ -262,10 +264,11 @@ fn App.next_picture(
         a.window.restore_target(samples.orchard_choice(profile))
     }
     a.window.tools = move tools
-    let size = if picture is .SandboxSettings | .SandboxEmpty | .SandboxEdit | .SandboxNew | .SandboxVendor {
-        ui.Size { w: 900.0, h: 872.0 }
-    } else { ui.Size { w: picture.width(), h: window.DEFAULT_SIZE.h } }
-    dev_tools.tools.resize_window(sh, size)
+    // Their window opens with the steps.
+    if picture is .SandboxSettings | .SandboxEmpty | .SandboxEdit | .SandboxNew | .SandboxVendor {
+        a.window.tools.headless.size = .Some(ui.Size { w: 900.0, h: 872.0 })
+    } else { a.window.tools.headless.size = .None }
+    dev_tools.tools.resize_window(sh, ui.Size { w: picture.width(), h: window.DEFAULT_SIZE.h })
     // They come with the next turn, when the window has its size.
     a.first = [.SetAppearance(look)]
     for m in move picture.steps() { a.first.push(move m) }

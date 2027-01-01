@@ -104,7 +104,7 @@ The app has its normal state, but no window, no Dock icon and no menu bar, and n
 The tree has a line for each control: its number, role, name, value, states, and its place and size in points. `press #11` or `press src` clicks its middle. A number stays with its control while that is there.
 
 ```
-window main 1280x820
+window front 1280x820
 #7 group "Sidebar" 0,0 270x820
   #10 list "Workspaces" 0,52 270x768
 ```
@@ -114,6 +114,8 @@ window main 1280x820
 On Windows, `ctrl`, `alt` and `win` mean the physical keys, including with `hold` and `with`. The same script can say `cmd` and `opt` everywhere for the primary shortcut key and Option or Alt.
 
 `do behind` shows how the window looks while another app is in front, and `do front` takes that back.
+
+With several windows, all of this is for the one in front, as for a person. The tree shows the other one as `beside`, and `do 'side press Back'` acts in it. So `do 'key cmd+,' 'shot settings.png'` takes the settings.
 
 An app can go on without a window, in the Dock or in the menu bar. The tree says so, with the alert that then stands alone. `do dock` clicks it in the Dock, `do 'menu View > Zoom In'` chooses in the menu bar, and `do 'item Quit Codevisor'` in the menu of its own item. `./b drive menus` prints both menus with their keys.
 

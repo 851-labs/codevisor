@@ -1,0 +1,83 @@
+/// The cards at the top right of the main window. They say what went wrong, or what changed, where the page in front
+/// has no place for it. All of them go through `State.tell`.
+namespace client.window
+
+struct Cards {
+    shown: kit.ToastState = kit.ToastState.new()
+    /// What couldn't be saved since it last could.
+    unsaved: Vec<Unsaved> = []
+}
+@derive(Copy, Eq) enum Unsaved { Projects, Setting(client.preferences.Setting) }
+
+/// The name of the card about everything that couldn't be saved.
+priv const UNSAVED: str = "unsaved"
+
+fn State.tell(mut s: State, move card: kit.Toast, mut cmds: ui.Cmds<Msg>) {
+    s.overlays.cards.shown.show(move card, mut cmds) { m => .Card(m) }
+}
+fn State.on_card(mut s: State, m: kit.ToastMsg, mut cmds: ui.Cmds<Msg>) {
+    let pressed = s.overlays.cards.shown.on(m, mut cmds) { m => .Card(m) }
+    if pressed == .Some(UNSAVED.clone()) { s.save_again() }
+}
+/// Under the toolbar, over the page and its drawers.
+fn State.draw_cards(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let room = ui.Box {
+        h: .Fill, pad: ui.Insets { top: kit.TOOLBAR_HEIGHT }
+        style: v.style(ui.Style { overlay: true, blocks_input: false })
+    }
+    v.stack("cards", room) { mut v =>
+        let under = ui.Size { w: size.w, h: std.num.max(size.h - kit.TOOLBAR_HEIGHT, 1.0) }
+        kit.toast_layer_in(mut v, "toasts", s.overlays.cards.shown, under, p) { m => .Card(m) }
+    }
+}
+
+/// Once, until it can be saved again: with a full disk every click would bring it back.
+fn State.tell_unsaved(mut s: State, what: Unsaved, mut cmds: ui.Cmds<Msg>) {
+    if s.overlays.cards.unsaved.contains(what) { return }
+    s.overlays.cards.unsaved.push(what)
+    s.tell(kit.Toast {
+        id: UNSAVED, kind: .Error, is_persistent: true, text: "Couldn’t Save Your Data", action: "Try Again"
+        detail: "Recent changes may be lost. Check that your disk isn’t full."
+    }, mut cmds)
+}
+fn State.tell_saved(mut s: State, what: Unsaved, mut cmds: ui.Cmds<Msg>) {
+    if !s.overlays.cards.unsaved.contains(what) { return }
+    s.overlays.cards.unsaved.retain { one => one != what }
+    if s.overlays.cards.unsaved.is_empty() {
+        s.overlays.cards.shown.dismiss(UNSAVED, mut cmds) { m => .Card(m) }
+    }
+}
+priv fn State.save_again(mut s: State) {
+    for what in move std.mem.take(mut s.overlays.cards.unsaved) {
+        match what {
+            .Projects => s.chosen.project_disk.changed()
+            .Setting(one) => {
+                s.chosen.preferences.retry(one)
+                s.apply_preference(one)
+            }
+        }
+    }
+}
+/// The settings say it in the row of the setting, when they are open and have one.
+fn State.follow_save(mut s: State, setting: client.preferences.Setting, is_saved: bool, mut cmds: ui.Cmds<Msg>) {
+    if is_saved { return s.tell_saved(.Setting(setting), mut cmds) }
+    let is_told = setting is .DesktopChoices || s.settings is .Some(_) && !setting.is_remembered()
+    if !is_told { s.tell_unsaved(.Setting(setting), mut cmds) }
+}
+
+/// After every message: what a harness has to say is on a card once, and not again after the next start. It waits for
+/// the cover of the start to go.
+fn State.settle_cards(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.launch.covered() { return }
+    let notices = s.chosen.harnesses.take_notices()
+    if notices.is_empty() { return }
+    // A list that can't be read says as much as none: at worst a card shows once more.
+    let told = std.json.decode<Vec<str>>(s.chosen.preferences.text(.HarnessNotices)) ?? []
+    let before = told.len()
+    for notice in move notices {
+        if told.contains(notice.id) { continue }
+        told.push(notice.id.clone())
+        s.tell(kit.Toast { id: move notice.id, text: move notice.message, is_persistent: true }, mut cmds)
+    }
+    if told.len() > before { s.chosen.preferences.choose(.HarnessNotices, .Text(std.json.encode(told))) }
+}

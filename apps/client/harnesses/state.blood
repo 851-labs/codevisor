@@ -7,6 +7,8 @@ pub struct Harnesses {
     priv sign_ins: Vec<SignInRun> = []
     /// Sign-ins that the person gave up, for the machine to forget too.
     priv cancelled: Vec<(client.workspaces.MachineId, str, Flow)> = []
+    /// What they have to say, for the window to show.
+    priv notices: Vec<Notice> = []
 }
 @derive(Eq) pub enum Target {
     /// On all machines.
@@ -128,7 +130,10 @@ pub fn Harnesses.on(mut h: Harnesses, move u: Update) -> Option<Turn> {
         .Sent(.Deed(target), id) => h.deeds.sent(target, id)
         .Sent(.SignIn(machine, harness), id) => h.set_sign_in_ask(machine, harness, .Sent(id))
         .Cancelled => h.cancelled.clear()
-        .Event(.Listed(id, answer)) => if h.machines.take(id, move answer) { h.end_finished_sign_ins() }
+        .Event(.Listed(id, answer)) => {
+            if answer is .Ok(all) { for one in all { if one.notice is .Some(said) { h.say(said.clone()) } } }
+            if h.machines.take(id, move answer) { h.end_finished_sign_ins() }
+        }
         .Event(.Done(id, answer)) => match h.deeds.take(id, answer) {
             .Some(.Want { harness, wanted, .. }) => h.apply_choice(harness, wanted)
             .Some(.Do { machine, .. }) => h.machines.want(.Some(machine))
@@ -139,6 +144,8 @@ pub fn Harnesses.on(mut h: Harnesses, move u: Update) -> Option<Turn> {
     }
     .None
 }
+pub fn Harnesses.say(mut h: Harnesses, move notice: Notice) { h.notices.push(move notice) }
+pub fn Harnesses.take_notices(mut h: Harnesses) -> Vec<Notice> { std.mem.take(mut h.notices) }
 /// It counts here at once, and the machines say later how far they are with it.
 priv fn Harnesses.apply_choice(mut h: Harnesses, id: str, wanted: Wanted) {
     h.machines.change { mut all => for one in mut all { if one.id == id { one.wanted = wanted } } }

@@ -33,9 +33,9 @@ fn State.go_to(mut s: State, r: Region, mut cmds: ui.Cmds<Msg>) {
     if drawer is .Some(open) && open != r { s.panes.close_drawer() }
     cmds.focus_in(r.id())
 }
-/// After a dialog: back to the settings when they are open, or else to the region that had it.
-fn State.return_keyboard(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.settings is .Some(_) { return cmds.focus_in(client.settings.region_id()) }
+/// After a dialog in the window `id`. Its answer may come in the turn of another one.
+fn State.return_keyboard(mut s: State, id: WindowId, mut cmds: ui.Cmds<Msg>) {
+    if id is .Settings { return s.tell_settings(.TakeKeyboard) }
     s.go_to(s.commands.keyboard, mut cmds)
 }
 fn State.step_region(mut s: State, back: bool, mut cmds: ui.Cmds<Msg>) {
@@ -66,7 +66,8 @@ fn State.go_toward(mut s: State, side: kit.dock.Side, mut cmds: ui.Cmds<Msg>) {
     }
     if s.has(to) { s.go_to(to, mut cmds) }
 }
-/// After every message: a region that is gone gives the keyboard to the page.
+/// After every message: a region that is gone gives the keyboard to the page. With the settings in front, it waits
+/// until the main window is again.
 fn State.leave_hidden_region(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if !s.has(s.commands.keyboard) { s.go_to(.Page, mut cmds) }
+    if s.front() is .Main && !s.has(s.commands.keyboard) { s.go_to(.Page, mut cmds) }
 }

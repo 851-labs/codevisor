@@ -42,6 +42,9 @@ fn State.go_in(mut s: State, mut cmds: ui.Cmds<Msg>) {
 }
 fn State.on_feed(mut s: State, move m: client.feed.Msg, mut cmds: ui.Cmds<Msg>) {
     let out = cmds.scope({ (move m: client.feed.Msg) -> Msg => .Feed(move m) }) { mut c => s.feed.on(move m, mut c) }
+    for c in move s.feed.take_complaints() {
+        s.tell(kit.Toast { kind: .Error, text: move c.what, detail: move c.why }, mut cmds)
+    }
     let .Some(.OpenChat { machine, chat }) = move out else { return }
     let old = s.destination()
     let chat = client.workspaces.ChatId { text: move chat }

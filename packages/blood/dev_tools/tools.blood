@@ -56,8 +56,8 @@ pub struct DevTools {
     priv pointer: Option<(f32, f32)> = .None
     priv last_change_ns: u64 = 0
     priv settle_start_ns: u64 = 0
-    /// The window beside the main one, for the steps that name it. The owner calls `run_side_window` before every
-    /// `run_after_turn`.
+    /// The window beside the one in front, for the steps that name it. The owner calls `run_side_window` before every
+    /// `run_after_turn`, which is for the window in front.
     pub side_window: Option<SideWindow> = .None
 
     /// The page being measured, or empty.
@@ -115,15 +115,21 @@ pub fn DevTools.look<WindowId: std.Eq, Msg>(mut k: DevTools, r: ui.app.Runner<Wi
     if k.headless.is_on || k.is_running { r.look(mut k.app) }
 }
 
-/// Takes part in the turn of a window beside the main one. The first of them is the one that scripts know.
-pub fn DevTools.run_side_window<Msg>(mut k: DevTools, sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost } {
+/// Takes part in the turn of a window that isn't in front, and says how long that may sleep. The first of them is the
+/// one that scripts know.
+pub fn DevTools.run_side_window<Msg>(
+    mut k: DevTools, sh: ui.Window, mut w: ui.Scene<Msg>
+) -> u64 needs { ui.WindowHost, ui.ProbeHost } {
     let host = sh.host_handle()
     if k.headless.is_on {
         w.keep_natives()
         k.headless.request_side_frame(host, w)
         if k.drive_request is .Some(.Tree(form)) { k.describe("beside", w, form) }
     }
-    if k.side_window is .Some(_) { return }
+    // The clock of a run with pictures only goes on with the window in front. This one has to see that it did.
+    if k.pictures.is_on { k.pictures.refresh(host) }
+    let sleep = if k.pictures.is_on { 0 } else { SLEEP_MS }
+    if k.side_window is .Some(_) { return sleep }
     if move std.mem.replace(mut k.side_answer, .None) is .Some((choice, paths)) {
         w.answer_native(host, choice, move paths)
     }
@@ -136,6 +142,7 @@ pub fn DevTools.run_side_window<Msg>(mut k: DevTools, sh: ui.Window, mut w: ui.S
         at = .Some(k.locate(w, label))
     }
     k.side_window = .Some(SideWindow { host, is_moving: w.wants_frame_now(), native: w.native(), target: move at })
+    sleep
 }
 
 /// Where `press` finds what somebody calls `label`.
@@ -688,7 +695,7 @@ priv fn DevTools.answer_requests<Msg>(mut k: DevTools, host: u64, w: ui.Scene<Ms
         .Menus => { dev_tools.drive.send_text(dev_tools.tree.menus_text(k.app)); return }
         .Tree(form) => {
             k.trees.clear()
-            if host != k.app.host { k.describe("main", w, form) }
+            if host != k.app.host { k.describe("front", w, form) }
             k.drive_request = .Some(move asked)
             return
         }

@@ -5,9 +5,7 @@ namespace client.window
 enum AlertLink { Idle, Directory(client.notifications.Target, Destination) }
 struct ForkTarget { source: client.notifications.Target, destination: client.notifications.Target }
 struct History {
-    choices: client.composer.ChoiceWrites = client.composer.ChoiceWrites.new()
-    unsent: client.composer.DraftBook = client.composer.DraftBook.new([])
-    layouts: client.pages.Layouts = client.pages.Layouts.read([], .None)
+    kept: Kept = Kept {}
     alert_link: AlertLink = .Idle
     restore: Restore = .Idle
     fork: Option<ForkTarget> = .None
@@ -59,14 +57,12 @@ fn State.open_alert(mut s: State, target: client.notifications.Target, mut cmds:
     if move s.inspector.transcript() is .Some((machine, chat)) {
         if machine == target.machine && chat == target.chat {
             s.history.alert_link = .Idle
-            s.settings = .None
             s.show_window()
             return
         }
     }
     if s.open_chat(target, mut cmds) { return }
     if s.alerts.owned(target) {
-        s.settings = .None
         s.show_window()
         s.handle(.Inspector(client.inspector.Msg.read(target.machine, target.chat, "Transcript")), mut cmds)
         return
@@ -77,7 +73,7 @@ fn State.open_alert(mut s: State, target: client.notifications.Target, mut cmds:
     }) { return }
     s.bots.ensure_directory(target.machine)
     if s.bots.loading_directory(target.machine) {
-        s.settings = .None
+        s.show_window()
         s.history.alert_link = .Directory(target.clone(), s.destination())
     }
 }
@@ -85,8 +81,8 @@ fn State.open_alert(mut s: State, target: client.notifications.Target, mut cmds:
 fn State.open_chat(mut s: State, target: client.notifications.Target, mut cmds: ui.Cmds<Msg>) -> bool {
     s.history.alert_link = .Idle
     if move s.bots.session_page(target.machine, target.chat) is .Some((key, page)) {
-        s.settings = .None
         if s.inspector.reading() { s.handle(.Inspector(.History(.Close)), mut cmds) }
+        s.show_window()
         s.side = .Bots
         s.panes.show_page(false)
         s.bots.show(s.known, cmds.now())
@@ -101,7 +97,6 @@ fn State.open_chat(mut s: State, target: client.notifications.Target, mut cmds: 
             if s.pages[index].locate_chat(target.chat) is .None { continue }
         } else if !w.tabs.any({ t => t.content is .Chat { id, .. } && id == target.chat }) { continue }
         let workspace = w.id.clone()
-        s.settings = .None
         if s.inspector.reading() { s.handle(.Inspector(.History(.Close)), mut cmds) }
         s.show_window()
         s.open(workspace, cmds.now())
@@ -127,13 +122,35 @@ fn State.visit_child(mut s: State, target: client.notifications.Target, mut cmds
     s.record(move old)
 }
 
+fn State.visible_chat(s: State) -> Option<client.notifications.Target> {
+    if s.launch.covered() || !s.is_open() || !s.controls_workspace() { return .None }
+    if s.side is .Bots {
+        if s.bots.sheet_open() { return .None }
+        let (machine, chat) = s.bots.visible_chat() ?? return .None
+        return .Some(client.notifications.Target {
+            machine, chat: client.workspaces.ChatId { text: std.text.lower(chat.text) }
+        })
+    }
+    let i = s.page_index() ?? return .None
+    let (machine, chat) = s.pages[i].visible_chat() ?? return .None
+    .Some(client.notifications.Target { machine, chat })
+}
+/// The reader covers the workspace without changing the selected tab.
+fn State.attention_chat(s: State) -> Option<client.notifications.Target> {
+    if move s.inspector.transcript() is .Some((machine, chat)) {
+        if s.launch.covered() || !s.is_open() || !s.controls_workspace() { return .None }
+        return .Some(client.notifications.Target { machine, chat })
+    }
+    s.visible_chat()
+}
+
 /// Tells the machines which chats the person has in front of them. Who types into another window is not here.
 pub fn State.tell_what_is_read(s: State, has_keyboard: bool) needs { client.workspaces.MachineService } {
     client.workspaces.MachineService.look_at(if has_keyboard { s.chats_in_front() } else { [] })
 }
-/// None while something is over the chats.
+/// None while something is over the chats, or another window is in front of them.
 fn State.chats_in_front(s: State) -> Vec<client.workspaces.ChatPlace> {
-    if s.launch.covered() || s.settings is .Some(_) || !s.controls_workspace() { return [] }
+    if s.launch.covered() || !(s.windows.main is .Front(_)) || !s.controls_workspace() { return [] }
     if s.inspector.reading() {
         let child = s.inspector.readable_transcript() ?? return []
         return [move child]

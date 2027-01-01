@@ -1,7 +1,7 @@
 /// The window: what is known, what shows, and the parts around it.
 namespace client.window
 
-@derive(Copy, Eq) pub enum WindowId { Main, Viewer(u64), Pane(ui.Id) }
+@derive(Copy, Eq) pub enum WindowId { Main, Settings, Viewer(u64), Pane(ui.Id) }
 
 @derive(Copy, Eq) enum Side { Code, Bots }
 pub enum Desktop {
@@ -9,20 +9,30 @@ pub enum Desktop {
     Viewing(client.desktop.State)
     Managing(client.desktop_setup.flow.State, Vec<client.desktop_setup.flow.Msg>)
 }
-/// The app goes on without its window. What was open in it is there again when it opens.
+/// The app goes on without its window. What was open in it is there again when it opens. The numbers count how often it
+/// was asked to come to the front.
 @derive(Copy, Eq) enum MainWindow {
-    /// Counts how often it was asked to come to the front.
-    Open(u64)
+    Front(u64)
+    /// The settings are in front of it, and commands are for them.
+    Behind(u64)
     Closed
 }
 struct Windows {
-    main: MainWindow = .Open(0)
+    main: MainWindow = .Front(0)
     viewers: Vec<ViewerWindow> = []
+    between: Between = Between {}
+}
+/// What the main window and the settings have to do with each other.
+struct Between {
+    /// What was said in one window and has to happen in another.
+    later: Vec<(WindowId, Msg)> = []
+    /// The one with the sheet that adds a project, or that would have it.
+    adds_in: WindowId = .Main
 }
 pub enum Msg {
     SaveDrafts(u64)
     LayoutReadFailed(str), LayoutFailed(str), RetryLayouts, ChoicesFailed(str), RetryChoices
-    Recorded(client.projects.Receipt), RetryProjectSave
+    Recorded(client.projects.Receipt)
     Launch(client.launch.Msg)
     LaunchSheet(kit.DialogMsg)
     SandboxArchive(kit.DialogMsg)
@@ -56,6 +66,7 @@ pub enum Msg {
     Page(client.workspaces.WorkspaceId, client.pages.Msg)
     Preview(client.preview.Msg)
     Tooltip(kit.TooltipMsg)
+    Card(kit.ToastMsg)
     Native(kit.NativeMsg)
     /// How wide the window is drawn.
     Resized(f32)
@@ -69,6 +80,8 @@ pub enum Msg {
     OpenSettings(client.settings.places.Link)
     /// The store of the settings or this computer has something to say.
     Learned(Learned)
+    /// This window has the keyboard now.
+    Keyed(WindowId)
     Quitting(QuitMsg)
     /// The box beside the question about a working chat was ticked.
     SkipWorkingWarning
@@ -80,6 +93,7 @@ pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg { .Sidebar(client.side
 struct Overlays {
     tooltips: kit.TooltipState = kit.TooltipState.new()
     natives: kit.NativeState = kit.NativeState.new()
+    cards: Cards = Cards {}
 }
 /// Registration can still be pending when a link arrives at launch.
 struct DesktopShell {
@@ -119,7 +133,7 @@ pub struct State {
     priv commands: Commands = Commands.new()
     priv overlays: Overlays = Overlays {}
     priv chosen: Chosen = Chosen.new()
-    /// They are open over everything else until a window of their own can have them.
+    /// They have a window of their own as long as they are open.
     priv settings: Option<client.settings.State> = .None
     priv quitting: Quitting = .No
 }
@@ -142,9 +156,9 @@ fn State.page_index(s: State) -> Option<u64> {
 }
 /// Opens the window, or brings it to the front.
 fn State.show_window(mut s: State) {
-    s.windows.main = .Open(if s.windows.main is .Open(raised) { raised + 1 } else { 0 })
+    s.windows.main = .Front(if s.windows.main is .Front(raised) | .Behind(raised) { raised + 1 } else { 0 })
 }
-pub fn State.is_open(s: State) -> bool { s.windows.main is .Open(_) }
+pub fn State.is_open(s: State) -> bool { !(s.windows.main is .Closed) }
 pub fn Msg.show_window() -> Msg { .Run(Command.ShowWindow.id()) }
 /// What the window is called.
 pub fn State.title(s: State) -> str {
@@ -161,7 +175,7 @@ pub fn State.open(mut s: State, id: client.workspaces.WorkspaceId, now: u64) {
 }
 /// Both navigation and control use the same starting tree, even before a page mounts.
 pub fn State.workspace_page(s: State, w: client.workspaces.Workspace) -> client.pages.State {
-    s.history.layouts.open(w)
+    s.history.kept.layouts.open(w)
 }
 
 /// Sidebar actions can edit a tab without navigating away from the visible workspace.
@@ -312,7 +326,7 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
             s.handle(.Page(tab.workspace.clone(), .Tab(.Select(tab.id.clone()))), mut cmds)
         }
         .Disclosures => s.remember_groups()
-        .Updates => s.open_settings(.Some(client.settings.places.Link.to(.Developer, "update-channel")), mut cmds)
+        .Updates => s.open_settings(.Some(client.settings.places.Link.to(.Developer, "update-channel")), now)
         .NewChatIn { machine, project } => s.handle(.Target(move machine, move project), mut cmds)
         .NewTab(id) => {
             s.open(id, now)

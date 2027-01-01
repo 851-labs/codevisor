@@ -218,6 +218,20 @@ fn click(r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost } {
         r.close()
     }
 }
+@tag("live") test "A quit that only one window hears of is asked about once, whichever window is in front" {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+        for heard in [ONE, TWO] {
+            let s = App.with([ONE, TWO])
+            s.asks = true
+            s.slow = true
+            let r = ui.app.Runner.headless<WinId, Msg>()
+            assert turns(mut r, mut s, 4)
+            post(r, heard, ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+            assert turns(mut r, mut s, 3) && s.asked == 1 && s.leaving
+            r.close()
+        }
+    }
+}
 @tag("live") test "An app with nothing to decide quits in the same turn" {
     provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
         let s = App.with([ONE, TWO])
@@ -280,6 +294,33 @@ fn click(r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost } {
         let (before, _) = s.drawn.get()
         click(r, .Settings)
         assert turns(mut r, mut s, 3) && s.drawn.get().0 > before
+        r.close()
+    }
+}
+@tag("live") test "What an app does between its frames shows in every window" {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+        let s = App.with([ONE, TWO])
+        let r = ui.app.Runner.headless<WinId, Msg>()
+        assert turns(mut r, mut s, 6)
+        let (_, before) = s.drawn.get()
+        assert r.next(mut s, windows, draw, on, { (mut s, id, mut _sh, mut w, move _t) -> (bool, u64) =>
+            if id == ONE { ui.dispatch_with(mut w, mut s, .Waited, { s, mut v => draw(ONE, s, mut v) }, on) }
+            (false, 1000)
+        }, alone)
+        assert turns(mut r, mut s, 2) && s.waited == 1 && s.drawn.get().1 > before
+        r.close()
+    }
+}
+@tag("live") test "Without a screen, the window that came last has the keyboard, and the one before when it closes" {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+        let s = App.with([ONE])
+        let r = ui.app.Runner.headless<WinId, Msg>()
+        assert turns(mut r, mut s, 4)
+        s.open.push(.Settings)
+        assert turns(mut r, mut s, 4) && s.keyed == [ONE, .Settings]
+        assert r.scene(ONE) is .Some(one) && !one.slab.v.look.key
+        post(r, .Settings, ui.engine.EV_QUIT, 0, 0, 0)
+        assert turns(mut r, mut s, 3) && s.keyed == [ONE, .Settings, ONE]
         r.close()
     }
 }

@@ -27,16 +27,6 @@ pub fn State.record_projects(mut s: State) needs { client.projects.ProjectStore 
     s.chosen.project_disk = .Writing(serial)
 }
 
-fn State.project_notice(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
-    if !(s.chosen.project_disk is .Failed(_)) { return }
-    let box = ui.Box {
-        h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 20.0 }
-        style: v.style(ui.Style { overlay: true, blocks_input: false })
-    }
-    v.col("project storage", box) { mut v =>
-        kit.button(mut v, "retry", "Project preferences weren’t saved. Try Again", kit.Button {}, p, .RetryProjectSave)
-    }
-}
 test "only a receipt for the latest edit releases project writes" {
     let d = ProjectDisk.Writing(2)
     d.changed()
@@ -64,7 +54,7 @@ fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<M
     let plan = m is .Plan(_)
     let pending = s.draft.delivery()
     if m is .Sent(space, chat) && s.known.workspace(space) is .Some(w) {
-        s.draft.save_reply(w.machine, chat, mut s.history.unsent)
+        s.draft.save_reply(w.machine, chat, mut s.history.kept.unsent)
     }
     if m is .Sent(_, _) && move s.draft.first_message() is .Some(saved) {
         s.chosen.sending.push(.Following(move saved))
@@ -90,8 +80,8 @@ fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<M
     }
     if s.sidebar.pending_setup(s.draft.pending_row()) { s.sidebar.show(s.known, s.shown, cmds.now()) }
     if plan || pending != s.draft.delivery() { s.chosen.project_disk.changed() }
-    if starting { s.draft.use_defaults(s.history.choices.current, switching) }
-    if picked { s.draft.store_choice(mut s.history.choices.current) }
+    if starting { s.draft.use_defaults(s.history.kept.choices.current, switching) }
+    if picked { s.draft.store_choice(mut s.history.kept.choices.current) }
     if picker && (previous != s.last_target() || worktree != s.draft.using_worktree()) {
         s.chosen.project_disk.changed()
     }
@@ -112,9 +102,9 @@ fn State.project_news(mut s: State, mut out: Vec<Msg>)
 
 fn State.manage_projects(mut s: State, move group: Option<str>, mut cmds: ui.Cmds<Msg>) {
     s.chosen.projects.follow(.Projects)
-    s.open_settings(.Some(client.settings.places.Link { place: .Projects }), mut cmds)
+    s.open_settings(.Some(client.settings.places.Link { place: .Projects }), cmds.now())
     if move group is .Some(id) {
-        s.on_settings(.Go(client.settings.places.Link { place: .Project(move id) }), mut cmds)
+        s.tell_settings(.Go(client.settings.places.Link { place: .Project(move id) }))
     }
 }
 
@@ -122,6 +112,7 @@ fn State.on_add_project(mut s: State, move m: client.add_project.Msg, now: u64, 
     let (dismissed, was_open) = (m is .Cancel, s.adding.state.modal())
     let refresh = m is .Host(_) | .Recent || m is .Event(event) && event.answer is .Recent(_)
     let previous = s.adding.last_machine.clone()
+    let opened_in = s.windows.between.adds_in
     // A manually selected folder has no link to the pending prompt.
     if m is .Browse | .Host(_) | .Open { s.draft.cancel_setup() }
     let added = cmds.scope({ (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut c =>
@@ -133,6 +124,7 @@ fn State.on_add_project(mut s: State, move m: client.add_project.Msg, now: u64, 
         if dismissed { s.draft.cancel_setup() }
         else if s.adding.state.automatic() is .Some(stage) { s.draft.stage(stage, now) }
     }
+    if !s.adding.state.modal() { s.windows.between.adds_in = .Main }
     if move added is .Some(a) {
         s.chosen.projects.refresh()
         if s.known.machine(a.machine) is .Some(host) { s.chosen.projects.added(host, a.project) }
@@ -142,14 +134,14 @@ fn State.on_add_project(mut s: State, move m: client.add_project.Msg, now: u64, 
             return
         }
         s.imports.discover(a)
-        if s.settings is .Some(settings) && settings.place() is .Projects {
+        if opened_in is .Settings {
             let link = client.settings.places.Link { place: .Project(client.projects.group(a.project)) }
-            s.on_settings(.Go(move link), mut cmds)
+            s.tell_settings(.Go(move link))
         } else {
             s.draft.added(move a.machine, move a.project)
             s.run(.NewChat, mut cmds)
         }
-    } else if was_open && !s.adding.state.modal() { s.return_keyboard(mut cmds) }
+    } else if was_open && !s.adding.state.modal() { s.return_keyboard(opened_in, mut cmds) }
 }
 
 fn State.project_headings(mut s: State, now: u64) {

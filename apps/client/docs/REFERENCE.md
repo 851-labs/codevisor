@@ -41,15 +41,18 @@ Only what is listed here may look different. Add a line with the reason when you
 
 On Windows and Linux, use the same Swift pictures to check layout, sizes and order in both themes. If a picture is missing, read sizes and colors from the view too.
 
-| Where             | Difference                                                       | Reason                                                             |
-| ----------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Without a window  | no traffic lights and no round corners of the window             | macOS draws them                                                   |
-| Windows fonts     | Letter shapes and ink can differ. Keep line heights and spacing. | DirectWrite draws Inter and JetBrains Mono.                        |
-| Windows title bar | Minimize, maximize or restore, and close sit at the top right.   | Windows users expect them there and use maximize for Snap Layouts. |
-| Windows glass     | Blur and tint can differ within the same bounds.                 | Windows and macOS blend the backdrop differently.                  |
-| Linux fonts       | Letter shapes and ink can differ. Keep line heights and spacing. | FreeType draws Inter and JetBrains Mono.                           |
-| Linux emoji       | The drawings differ. Keep their size.                            | The desktop's own font draws them, mostly Noto.                    |
-| Linux title bar   | The buttons are where the desktop has them, mostly at the right. | People choose their side and number for all apps at once.          |
+| Where             | Difference                                                                                                | Reason                                                             |
+| ----------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Without a window  | no traffic lights and no round corners of the window                                                      | macOS draws them                                                   |
+| Windows fonts     | Letter shapes and ink can differ. Keep line heights and spacing.                                          | DirectWrite draws Inter and JetBrains Mono.                        |
+| Windows title bar | Minimize, maximize or restore, and close sit at the top right.                                            | Windows users expect them there and use maximize for Snap Layouts. |
+| Windows glass     | Blur and tint can differ within the same bounds.                                                          | Windows and macOS blend the backdrop differently.                  |
+| Linux fonts       | Letter shapes and ink can differ. Keep line heights and spacing.                                          | FreeType draws Inter and JetBrains Mono.                           |
+| Linux emoji       | The drawings differ. Keep their size.                                                                     | The desktop's own font draws them, mostly Noto.                    |
+| Linux title bar   | The buttons are where the desktop has them, mostly at the right.                                          | People choose their side and number for all apps at once.          |
+| Cards             | The reason is gray. The newest card is on top, and more than three wait for room.                         | Pale red on pink is hard to read, and no message is lost.          |
+| Cards             | The ten seconds run only while the window is in front. “Couldn’t Save Your Data” stays and has Try Again. | Nobody misses what went wrong while they were in another app.      |
+| Menu bar mode     | The switch counts at once, without a question about restarting.                                           | The app doesn’t have to start anew for it.                         |
 
 A message whose machine is away says "Waiting to send" and goes out when the machine is back. The Swift app gives up after 30 seconds with "Not Delivered", and the person has to send it again.
 

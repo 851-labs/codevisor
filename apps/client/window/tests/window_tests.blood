@@ -1,11 +1,17 @@
 /// The window as somebody uses it: by the names that a screen reader says.
 namespace client.window
 
+/// The window in front, whichever that is.
 struct Page { state: State }
 
 impl ui.App<Msg> for Page {
-    fn draw(page: Page, mut v: ui.View<Msg>) { draw_window(.Main, page.state, mut v) }
-    fn on(mut page: Page, m: Msg, mut cmds: ui.Cmds<Msg>) { on(mut page.state, m.clone(), mut cmds) }
+    fn draw(page: Page, mut v: ui.View<Msg>) { draw_window(page.state.front(), page.state, mut v) }
+    fn on(mut page: Page, m: Msg, mut cmds: ui.Cmds<Msg>) {
+        on(mut page.state, m.clone(), mut cmds)
+        for id in [WindowId.Main, .Settings] {
+            for m in move page.state.take_later(id) { cmds.send(move m) }
+        }
+    }
 }
 fn open_window(w: f32, known: client.workspaces.Snapshot) -> kit.testing.TestWindow<Page, Msg> {
     let d = kit.testing.TestWindow.open(w, 820.0, Page {
@@ -132,7 +138,7 @@ test "who goes to a chat with keys types a message" {
     assert d.shows("Send")
 }
 
-test "a chat is in front of the person only while nothing is over it" {
+test "a chat is in front of the person only while nothing is over it or before it" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Chart token spend per model")
     rest(mut d)
@@ -144,12 +150,11 @@ test "a chat is in front of the person only while nothing is over it" {
     let page = d.page.state.pages[0].id().to_owned()
     for m in move d.page.state.pages[0].deliver(mut events) { d.send_msg(.Page(page.clone(), move m)) }
     assert [one.chat.clone() for one in d.page.state.chats_in_front()] == [chat]
-    for (over, back) in [(Command.NewTab, Command.PreviousTab), (.Settings, .Settings)] {
+    for (over, back) in [(Command.NewTab, Command.PreviousTab), (.Settings, .Close)] {
         press(mut d, over)
         rest(mut d)
         assert ("$over", d.page.state.chats_in_front().len()) == ("$over", 0)
         press(mut d, back)
-        if over is .Settings { d.click("Close Settings") }
         rest(mut d)
         assert ("$back", d.page.state.chats_in_front().len()) == ("$back", 1)
     }
@@ -178,7 +183,7 @@ test "in a narrow window the sidebar is a drawer, and what is chosen there close
     open_workspace(mut d, "Fix search for flag emoji")
     rest(mut d)
     assert d.page.state.title() == "Fix search for flag emoji" && !d.shows("Chart token spend per model")
-    // The drawer has its own button, which closes it as Escape does.
+    // The button in the toolbar closes it as Escape does.
     for closes in ["button", "escape"] {
         d.click("Toggle Sidebar")
         rest(mut d)
@@ -195,8 +200,7 @@ test "nothing lies under the buttons of the window, whichever side they are on" 
         d.scene.set_look(ui.Look { buttons_left: 1, buttons_right: 2, ..ui.Look.standard(false) })
         let (left, right) = d.scene.slab.v.look.caption_insets()
         open_workspace_by_id(mut d)
-        for name in ["Toggle Sidebar", "Toggle Inspector", "Close Settings"] {
-            if name == "Close Settings" { d.send_msg(.Run("settings")) }
+        for name in ["Toggle Sidebar", "Toggle Inspector"] {
             if name == "Toggle Inspector" && w == 600.0 { d.send_msg(.Run("inspector")) }
             rest(mut d)
             let at = d.rect_of(name)

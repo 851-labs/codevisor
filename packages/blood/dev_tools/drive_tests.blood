@@ -127,7 +127,7 @@ fn hear(raw: i32, mut got: str) -> bool needs { std.os.Libc } {
 /// Each request with a part of its answer.
 const SESSION: [(str, str); 30] = [
     ("wait", "{\"ok\": true, \"text\": \"\"}\n")
-    ("tree", "window main 300x300\\n#1 button \\\"Save\\\"")
+    ("tree", "window front 300x300\\n#1 button \\\"Save\\\"")
     ("do type ab", "nothing has the keyboard")
     // Of two with one name, a number says which one.
     ("do press Save", "\"text\": \"pressed #1, the first \\\"Save\\\"; the others are #2\"")
@@ -278,7 +278,7 @@ const WINDOWLESS: [(str, str); 24] = [
                 dev_tools.tools.run_after_turn(mut s.tools, sh, mut w, t)
             }, { (mut _s, _app, mut _w) -> u64 => 0 })
         }
-        assert first.contains("window main") && second.contains("64 KB at most") && third.contains("\"ok\": true")
+        assert first.contains("window front") && second.contains("64 KB at most") && third.contains("\"ok\": true")
         r.close()
     }
 }

@@ -220,7 +220,8 @@ test "a drawer, the palette and the settings give the keyboard back" {
     for one in [Scenery.Drawer, Scenery.Palette, Scenery.Settings] {
         let d = open_scenery(one)
         let inside = d.scene.focused()
-        d.key(.Escape)
+        // They have a window of their own, which closes like any other.
+        if one is .Settings { press(mut d, .Close) } else { d.key(.Escape) }
         rest(mut d)
         assert keyboard(d) == .Page && !d.scene.focused().is_none() && d.scene.focused() != inside
     }

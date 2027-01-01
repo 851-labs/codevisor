@@ -13,7 +13,10 @@ namespace client.harnesses
     pub accounts_count_for: Scope = .ThisMachine
     /// How one can sign in, and so get one more account.
     pub methods: Vec<Method> = []
+    pub notice: Option<Notice> = .None
 }
+/// What a person has to know once, such as that they are signed in on all their machines now.
+@derive(Eq) pub struct Notice { pub id: str, pub message: str }
 /// What the person wants. Every machine then does it.
 @derive(Copy, Eq) pub enum Wanted {
     /// It isn't installed by Codevisor, and is taken away where it was.

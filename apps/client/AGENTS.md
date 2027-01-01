@@ -37,6 +37,7 @@ An area is done when `./b compare` shows that it matches its picture of the Swif
 | `window`                                     | The window: joins the parts, the toolbar, the commands with their keys and menus      |
 | `window/quitting.blood`                      | How the app ends: who is asked, and what is saved before                              |
 | `window/menus.blood`                         | The menu bar, and what keeps the app going without its window                         |
+| `window/flows/windows`                       | The windows beside the main one, and the cards at the top right of that one           |
 | `pages`                                      | An open workspace: its tabs, and the panes of each                                    |
 | `contents`                                   | What can be in a pane. One case for each kind of tab                                  |
 | `conversation`, `chats`                      | An open chat, and the service for what is said in it. The example to copy             |

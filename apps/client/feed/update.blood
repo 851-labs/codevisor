@@ -46,20 +46,19 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Optio
         }
         .Retry => s.timeline.retry()
         .AskToDelete(key) => s.ask_to_delete(key, mut cmds)
-        .Delete(id) => if s.holder_of(id, mut cmds) is .Some(machine) { s.errands.delete(id, machine) }
-        .News(events) => for e in events { s.take_answer(e, mut cmds) }
+        .Delete(id) => if s.holder_of(id) is .Some(machine) { s.errands.delete(id, machine) }
+        .News(events) => for e in events { s.take_answer(e, now) }
         .Asked(all) => s.timeline.take_asked(all)
         .Sent(all) => s.errands.sent(all)
         .PageAsked(id) => if s.web_page is .Wanted(address) { s.web_page = .Opening(id, address.clone()) }
         .PageAnswered(answer) => if s.web_page is .Opening(id, page) && id == answer.id() {
             let address = page.clone()
             s.web_page = .None
-            if answer is .Failed(_) { s.complain("The link couldn’t be opened", address, mut cmds) }
+            if answer is .Failed(_) { s.complain("The link couldn’t be opened", address) }
         }
-        .ChatIsGone => s.complain("The chat isn’t there any more", "It was deleted on its machine.", mut cmds)
+        .ChatIsGone => s.complain("The chat isn’t there any more", "It was deleted on its machine.")
         .Clock(wall) => s.set_clock(move wall, mut cmds)
         .Tick(serial) => if s.clock_state == .Running(serial) && s.is_open() { s.clock_state = .Wanted }
-        .Toast(m) => { let _ = s.toasts.on(m, mut cmds) { m => .Toast(m) } }
         .Tip(m) => s.tips.on(move m, mut cmds) { move m => .Tip(move m) }
     }
     .None
@@ -70,7 +69,7 @@ fn State.on_post(mut s: State, key: u64, move action: post.Action, mut cmds: ui.
     let post = (s.post_with_key(key) ?? return .None).to_owned()
     match move action {
         .OpenAuthor => return chat_of(post.author)
-        .Like => if s.holder_of(post.id, mut cmds) is .Some(machine) {
+        .Like => if s.holder_of(post.id) is .Some(machine) {
             let is_liked = !post.is_liked_by_you()
             s.timeline.like(post.id, is_liked, s.now_ms(cmds.now()))
             s.errands.like(post.id, machine, is_liked)
@@ -86,18 +85,19 @@ fn State.on_post(mut s: State, key: u64, move action: post.Action, mut cmds: ui.
     .None
 }
 /// A machine that has the post. Without one, somebody has to know why nothing happens.
-priv fn State.holder_of(mut s: State, id: str, mut cmds: ui.Cmds<Msg>) -> Option<client.workspaces.MachineId> {
+priv fn State.holder_of(mut s: State, id: str) -> Option<client.workspaces.MachineId> {
     let first = (s.timeline.post(id) ?? return .None).machine.clone()
     let found = s.timeline.holder(id, first)
     if found is .None {
-        s.complain("No machine with this post is connected", "Try again when one is back.", mut cmds)
+        s.complain("No machine with this post is connected", "Try again when one is back.")
     }
     found
 }
-priv fn State.complain(mut s: State, what: str, why: str, mut cmds: ui.Cmds<Msg>) {
-    let toast = kit.Toast { text: what.clone(), detail: why.clone(), kind: .Error }
-    s.toasts.show(move toast, mut cmds) { m => .Toast(m) }
+priv fn State.complain(mut s: State, what: str, why: str) {
+    s.complaints.push(Complaint { what: what.clone(), why: why.clone() })
 }
+/// What didn't work since the last call.
+pub fn State.take_complaints(mut s: State) -> Vec<Complaint> { std.mem.take(mut s.complaints) }
 
 fn State.open_thread(mut s: State, key: u64, from: Source, mut cmds: ui.Cmds<Msg>) {
     if s.shows_thread() { return }
@@ -142,7 +142,7 @@ priv fn State.load_ahead(mut s: State) {
     if !s.shows_thread() && s.list().column.left_below() < LOAD_AHEAD { s.timeline.want_older() }
 }
 
-priv fn State.take_answer(mut s: State, e: posts.FeedEvent, mut cmds: ui.Cmds<Msg>) {
+priv fn State.take_answer(mut s: State, e: posts.FeedEvent, now: u64) {
     match e {
         .Loaded(id, answer) => s.timeline.take_page(id, answer)
         .LoadedThread(id, answer) => s.timeline.take_thread(id, answer)
@@ -150,19 +150,19 @@ priv fn State.take_answer(mut s: State, e: posts.FeedEvent, mut cmds: ui.Cmds<Ms
             let .Some(.Like { post, is_liked, .. }) = s.errands.take(id) else { return }
             let .Err(failure) = answer else { return }
             // Somebody who changed their mind since doesn't want the old state back.
-            if !s.errands.wants_like(post) { s.timeline.like(post, !is_liked, s.now_ms(cmds.now())) }
+            if !s.errands.wants_like(post) { s.timeline.like(post, !is_liked, s.now_ms(now)) }
             let what = if is_liked { "The post couldn’t be liked" } else { "The like couldn’t be taken back" }
-            s.complain(what, failure.message(), mut cmds)
+            s.complain(what, failure.message())
         }
         .Deleted(id, answer) => {
             let .Some(errand) = s.errands.take(id) else { return }
             match answer {
                 .Ok(_) => s.timeline.delete(errand.post().to_owned())
-                .Err(failure) => s.complain("The post couldn’t be deleted", failure.message(), mut cmds)
+                .Err(failure) => s.complain("The post couldn’t be deleted", failure.message())
             }
         }
     }
-    s.arrange(cmds.now())
+    s.arrange(now)
     s.load_ahead()
 }
 
