@@ -1,5 +1,5 @@
 import type { AgentRuntimeService, RuntimeEventSink } from "@codevisor/agent-runtime"
-import { isRecord, RunnerChatStartCommand, SessionGoal } from "@codevisor/api"
+import { CHOSEN_MODE, isRecord, RunnerChatStartCommand, SessionGoal } from "@codevisor/api"
 import { HttpFailure } from "@codevisor/machine-routes"
 import { Effect, Schema } from "effect"
 
@@ -7,6 +7,7 @@ import type { ChatBinding, ChatBindings } from "./chat-bindings.js"
 import type { ChatCommandsOptions } from "./chat-commands.js"
 
 type Start = typeof RunnerChatStartCommand.Type
+type SessionStart = Pick<Start, "configSelections">
 
 export const bindingFor = (start: Start): ChatBinding => ({
   assignmentId: start.commandId,
@@ -14,6 +15,11 @@ export const bindingFor = (start: Start): ChatBinding => ({
   cwd: start.cwd,
   ...(start.configSelections === undefined ? {} : { configSelections: start.configSelections })
 })
+
+export const startChoices = ({ configSelections, modeId }: ChatBinding): SessionStart =>
+  modeId === undefined
+    ? { ...(configSelections && { configSelections }) }
+    : { configSelections: { ...configSelections, [CHOSEN_MODE]: modeId } }
 
 export const assignedChat =
   (bindings: ChatBindings, request: ChatCommandsOptions["sessionRequest"]) =>
@@ -57,7 +63,6 @@ export const restoreSettings = async (
   id: string,
   clearingGoal: boolean
 ) => {
-  if (binding.modeId) await Effect.runPromise(runtime.setMode(id, binding.modeId))
   const goal = binding.goal
   if (clearingGoal || !goal || goal.status === "complete") return
   if (binding.harnessId === "claude-code") return restoreClaudeGoal(runtime, id, goal)

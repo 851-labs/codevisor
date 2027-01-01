@@ -22,6 +22,7 @@ import { captureAssistantTexts, prepareTextRewrites } from "./assistant-artifact
 import { ExecutionAnnotator } from "./execution-annotator.js"
 import { persistGeneratedImage } from "./generated-images.js"
 import { macChatStore } from "./mac-chat-store.js"
+import { followAgentModeChange } from "./session-mode-choices.js"
 import { persistToolImages, toolImageCandidates } from "./tool-images.js"
 import { reportTurnFailure, turnFailureOf } from "./turn-failure-reports.js"
 
@@ -122,7 +123,7 @@ export const saveSessionEvent = (
     chatEventContext(context),
     event,
     saveReceipt === undefined ? undefined : Effect.sync(saveReceipt)
-  )
+  ).then(() => followAgentModeChange(context.services, context.fanout, context.sessionId, event))
 
 export const materializeRuntimeEvent = (
   db: CodevisorDatabaseService,

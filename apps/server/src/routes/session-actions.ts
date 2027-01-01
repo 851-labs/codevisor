@@ -35,7 +35,6 @@ import {
   refusePlanModeForBot
 } from "./bot-session-modes.js"
 import {
-  buildModeId,
   leavesPlanMode,
   parkedAnswerPrompt,
   pendingAgentQuestion,
@@ -49,6 +48,7 @@ import { routeParam } from "./route-params.js"
 import { writeIdempotentAction } from "./session-action-results.js"
 import { applySessionConfigPick } from "./session-config.js"
 import { forkSession } from "./session-fork.js"
+import { chooseSessionMode, leavePlanMode } from "./session-mode.js"
 import { openSessionAction } from "./session-open-action.js"
 import { sendPrompt } from "./session-prompt-route.js"
 import { routeQueuedPrompt, routeSessionQueue } from "./session-queue-routes.js"
@@ -181,8 +181,8 @@ const applyMode = async (
   sessionId: string,
   payload: SetModeRequestBody
 ): Promise<ModeResult> => {
-  const agentSession = await agentSessionFor(route, sessionId)
-  await run(route.services.agents.setMode(agentSession.sessionId, payload.modeId))
+  const { services, fanout, config } = route
+  await chooseSessionMode(services, fanout, config.id, sessionId, payload.modeId)
   return { modeId: payload.modeId }
 }
 
@@ -278,17 +278,11 @@ const answeredParkedQuestion = async (
   const question = await pendingAgentQuestion(services, sessionId)
   if (question?.questionId !== questionId) return false
 
-  if (leavesPlanMode(question, answer)) await leavePlanMode(route, sessionId)
+  if (leavesPlanMode(question, answer)) await leavePlanMode(services, fanout, config.id, sessionId)
   await resolveParkedQuestion(services, fanout, config.id, sessionId, question, answer)
   await queueSystemPromptFirst(services, sessionId, parkedAnswerPrompt(question, answer))
   void drainPromptQueue(services, fanout, routeState, config.id, sessionId).catch(swallowError)
   return true
-}
-
-const leavePlanMode = async (route: RouteContext, sessionId: string): Promise<void> => {
-  const agentSession = await agentSessionFor(route, sessionId)
-  const modeId = buildModeId(agentSession.modes)
-  if (modeId !== undefined) await run(route.services.agents.setMode(agentSession.sessionId, modeId))
 }
 
 interface CancelResult {

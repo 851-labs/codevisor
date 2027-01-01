@@ -12,12 +12,13 @@ import type {
   SetGoalUpdate,
   ToolGatewayConfig
 } from "@codevisor/agent-runtime"
-import type {
-  Harness,
-  HarnessUsageLimits,
-  SessionConfigOption,
-  SessionContext,
-  SessionGoal
+import {
+  SessionModeState,
+  type Harness,
+  type HarnessUsageLimits,
+  type SessionConfigOption,
+  type SessionContext,
+  type SessionGoal
 } from "@codevisor/api"
 import { Schema } from "effect"
 
@@ -260,6 +261,8 @@ const RuntimeErrorFields = Schema.Struct({
   authRequired: Schema.optionalKey(Schema.Boolean),
   conversationMissing: Schema.optionalKey(Schema.Boolean),
   timedOut: Schema.optionalKey(Schema.Boolean),
+  modeUnavailable: Schema.optionalKey(Schema.Boolean),
+  modes: Schema.optionalKey(SessionModeState),
   thrown: Schema.optionalKey(ThrownError)
 })
 export type RuntimeErrorFields = typeof RuntimeErrorFields.Type

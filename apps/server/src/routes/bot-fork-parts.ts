@@ -17,6 +17,7 @@ import {
 } from "../server-context.js"
 import { moveBotAgents, type AgentsMove } from "./bot-agents-move.js"
 import type { BotSpec } from "./bot-create.js"
+import { withModeOf } from "./session-mode-choices.js"
 
 export interface BotFork {
   readonly services: CodevisorServerServices
@@ -25,14 +26,23 @@ export interface BotFork {
   readonly routeState: RouteState
 }
 
-export const forkSpec = (source: Bot, payload: ForkBotRequest): BotSpec => ({
+export const forkSpec = async (
+  services: CodevisorServerServices,
+  source: Bot,
+  payload: ForkBotRequest
+): Promise<BotSpec> => ({
   id: (payload.id ?? randomUUID()).toLowerCase(),
   name: payload.name ?? `${source.name}${forkSuffix}`,
   about: source.about,
   symbolName: source.symbolName,
   mascot: applyBotMascotPatch(source.mascot, payload.mascot),
   harnessId: payload.harnessId,
-  configSelections: payload.configSelections,
+  configSelections: await withModeOf(
+    services,
+    await run(services.db.getSessionSummary(source.sessionId)),
+    payload.harnessId,
+    payload.configSelections
+  ),
   projectIds: source.projects.map((project) => project.projectId)
 })
 

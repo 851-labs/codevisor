@@ -5,7 +5,7 @@ import type {
   SessionMode,
   SessionModeState
 } from "@codevisor/api"
-import { isRecord } from "@codevisor/api"
+import { isPlanModeId, isRecord } from "@codevisor/api"
 import { Effect } from "effect"
 
 import {
@@ -31,8 +31,6 @@ export interface SessionGuard {
   readonly emit: (emit: RuntimeEmit) => RuntimeEmit
   readonly adopt: (session: GuardedSession) => GuardedSession
 }
-
-export const isPlanModeId = (modeId: string): boolean => planPattern.test(modeId)
 
 export const sessionGuardFor = (options: CreateSessionOptions | undefined): SessionGuard => {
   if (options?.bot !== true) return unguarded
@@ -149,7 +147,13 @@ const botHandle = (handle: AgentSessionHandle, state: BotGuardState): AgentSessi
   ...(handle.steer === undefined ? {} : { steer: botSteer(handle.steer) }),
   setMode: (modeId) => {
     if (isPlanModeOf(state, modeId)) return refusal("setMode", BOT_PLAN_MODE_REFUSAL)
-    return handle.setMode(modeId)
+    return handle.setMode(modeId).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          state.workingModeId = modeId
+        })
+      )
+    )
   },
   setConfigOption: (configId, value) => {
     if (isPlanPick(state, configId, value)) {

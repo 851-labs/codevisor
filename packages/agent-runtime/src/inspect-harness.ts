@@ -1,3 +1,4 @@
+import { isModeChoice } from "@codevisor/api"
 import { Cause, Effect } from "effect"
 
 import { withSteeringSupport } from "./agent-runtime-core.js"
@@ -88,6 +89,7 @@ const describeSession = (
     const unapplied: Record<string, string> = {}
     for (const [configId, value] of orderedSelections(configSelections)) {
       const option = configOptions.find((candidate) => candidate.id === configId)
+      if (option === undefined && isModeChoice(configId)) continue
       const target =
         option === undefined
           ? undefined

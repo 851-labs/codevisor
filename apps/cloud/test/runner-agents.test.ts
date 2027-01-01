@@ -9,6 +9,25 @@ import {
 } from "./chat-command-test-support.js"
 import { agent, setupRunnerAgents, start } from "./runner-agent-test-support.js"
 
+it("starts a child with no more rights than the mode its parent works in", async () => {
+  const { parent, machine, signIn } = await setupRunnerAgents()
+  await signIn()
+  const childIn = async (modeId: string, harness: string) => {
+    const chosen = { seq: 1, kind: "session.updated", payload: { modeId } }
+    await uploadEvents(machine, parent.id, `${modeId}-${harness}`, [chosen])
+    const { agentId } = agent.parse(await parent.call("agents", { ...start, harness }))
+    const child = sessionClient(machine, agentId.toUpperCase())
+    const session = { ...parent.session, id: child.id, harnessId: harness }
+    return child.call("open", { session, project: parent.project })
+  }
+
+  expect(await childIn("read-only", "claude-code")).toMatchObject({
+    session: { configSelections: { mode: "access:ask" } }
+  })
+  const unlimited = await childIn("agent-full-access", "claude-code")
+  expect(unlimited).not.toHaveProperty("session.configSelections")
+})
+
 it("starts a Claude child on the same runner and routes follow-ups to only that child", async () => {
   const { parent, machine, signIn, workspaceId, token } = await setupRunnerAgents()
   expect((await parent.request("agents", start)).status).toBe(409)

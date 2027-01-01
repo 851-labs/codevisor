@@ -106,7 +106,9 @@ const runtimeErrorFields = (error: AgentRuntimeError): RuntimeErrorFields => ({
   ...(error.conversationMissing === undefined
     ? {}
     : { conversationMissing: error.conversationMissing }),
-  ...(error.timedOut === undefined ? {} : { timedOut: error.timedOut })
+  ...(error.timedOut === undefined ? {} : { timedOut: error.timedOut }),
+  ...(error.modeUnavailable === undefined ? {} : { modeUnavailable: error.modeUnavailable }),
+  ...(error.modes === undefined ? {} : { modes: error.modes })
 })
 
 const messageOf = (cause: unknown): string =>

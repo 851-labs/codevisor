@@ -1,4 +1,9 @@
-import type { AgentRuntimeService, RuntimeEvent } from "@codevisor/agent-runtime"
+import type {
+  AgentRuntimeService,
+  CreateSessionOptions,
+  RuntimeEvent
+} from "@codevisor/agent-runtime"
+import { chosenMode } from "@codevisor/api"
 import { Effect } from "effect"
 
 import { idleRuntime } from "../test-support.js"
@@ -11,15 +16,15 @@ export const recordingRuntime = () => {
   const turns: Array<() => void> = []
   const runtime: AgentRuntimeService = {
     ...idleRuntime(),
-    createAgentSession: (harnessId, cwd) =>
+    createAgentSession: (harnessId, cwd, _sink, _account, _gateway, options) =>
       Effect.sync(() => {
-        calls.push(`create ${harnessId} ${cwd}`)
+        calls.push(`create ${harnessId} ${cwd}${inMode(options)}`)
         loaded.add("agent-1")
         return "agent-1"
       }),
-    loadAgentSession: (_harnessId, agentSessionId) =>
+    loadAgentSession: (_harnessId, agentSessionId, _cwd, _sink, _account, _gateway, options) =>
       Effect.sync(() => {
-        calls.push(`load ${agentSessionId}`)
+        calls.push(`load ${agentSessionId}${inMode(options)}`)
         loaded.add(agentSessionId)
         return { sessionId: agentSessionId, configOptions: [] }
       }),
@@ -63,6 +68,11 @@ export const recordingRuntime = () => {
       })
   }
   return { runtime, calls, finishTurn: () => turns.shift()?.() }
+}
+
+const inMode = (options: CreateSessionOptions | undefined): string => {
+  const mode = chosenMode(options?.configSelections)
+  return mode === undefined ? "" : ` in ${mode}`
 }
 
 export const commandsFor = (

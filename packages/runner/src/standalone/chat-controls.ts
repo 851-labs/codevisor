@@ -101,7 +101,7 @@ export const applyChatMode = async (
   const result = previousResult(binding, "modeId", clientActionId)
   if (result && "modeId" in result) return { modeId: result.modeId }
 
-  const sessionId = await host.open(id, binding)
+  const sessionId = await host.open(id, { ...binding, modeId })
   await Effect.runPromise(host.runtime.setMode(sessionId, modeId))
   await remember(host, id, { modeId }, clientActionId)
   return { modeId }

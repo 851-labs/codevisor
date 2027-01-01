@@ -1,10 +1,15 @@
 import {
   BOT_GOAL_REFUSAL,
   BOT_PLAN_MODE_REFUSAL,
-  isPlanModeId,
   type CreateSessionOptions
 } from "@codevisor/agent-runtime"
-import type { Project, SessionConfigOption, SetConfigRequest } from "@codevisor/api"
+import {
+  isPlanModeId,
+  withoutPlanChoice,
+  type Project,
+  type SessionConfigOption,
+  type SetConfigRequest
+} from "@codevisor/api"
 
 import {
   getProjectOrFail,
@@ -20,7 +25,8 @@ export const withBotSessionOption = (
   options: CreateSessionOptions | undefined
 ): CreateSessionOptions | undefined => {
   if (!isBotProject(project)) return options
-  return { ...options, bot: true }
+  const configSelections = withoutPlanChoice(options?.configSelections)
+  return { ...options, ...(configSelections && { configSelections }), bot: true }
 }
 
 export const refuseGoalForBot = async (

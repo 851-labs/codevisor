@@ -1,5 +1,6 @@
 import {
   AgentRuntimeError,
+  isModeUnavailable,
   type AgentRuntimeService,
   type PromptAttachmentInput,
   type HarnessAccountContext,
@@ -16,7 +17,12 @@ import { HttpFailure } from "@codevisor/machine-routes"
 import { Effect } from "effect"
 
 import type { ChatBinding, ChatBindings } from "./chat-bindings.js"
-import { assignedChat, observeControls, restoreSettings } from "./chat-control-state.js"
+import {
+  assignedChat,
+  observeControls,
+  restoreSettings,
+  startChoices
+} from "./chat-control-state.js"
 import { applyChatMode, chatControls, type ChatControls } from "./chat-controls.js"
 import { chatHandoff, resumeLookup } from "./chat-handoff.js"
 import { liveDelivery, type LiveDelivery } from "./live-delivery.js"
@@ -105,10 +111,7 @@ export const makeChatCommands = ({
   }
 
   const connect = async (chatId: string, binding: ChatBinding, resume: boolean) => {
-    const options =
-      binding.configSelections === undefined
-        ? undefined
-        : { configSelections: binding.configSelections }
+    const options = startChoices(binding)
     const context = await resumeLookup(resume, async () => account?.(binding, chatId))
     const gateway = tools?.(chatId)
     const emit = handoff.sink(chatId)
@@ -126,16 +129,7 @@ export const makeChatCommands = ({
         emit,
         context,
         gateway,
-        resume
-          ? {
-              ...options,
-              resumeInterruptedTurn: {
-                stoppedTasks: [],
-                notice: "",
-                ...(binding.modeId && { modeId: binding.modeId })
-              }
-            }
-          : options
+        resume ? { ...options, resumeInterruptedTurn: { stoppedTasks: [], notice: "" } } : options
       )
     )
     return metadata.sessionId
@@ -248,10 +242,7 @@ export const makeChatCommands = ({
           kind: "session.error",
           subjectId: chatId,
           payload: {
-            message:
-              cause instanceof HttpFailure
-                ? cause.message
-                : "Couldn't open the agent session. Check the sandbox and try again."
+            message: openingFailure(cause)
           }
         })
         return undefined
@@ -413,6 +404,13 @@ export const makeChatCommands = ({
       await Promise.all(turns)
     }
   }
+}
+
+const openingFailure = (cause: unknown): string => {
+  if (cause instanceof HttpFailure) return cause.message
+  if (isModeUnavailable(cause))
+    return `${cause.message} Nothing was sent. Choose a mode for this chat, then send your message again.`
+  return "Couldn't open the agent session. Check the sandbox and try again."
 }
 
 const conversationMissing = (cause: unknown) =>

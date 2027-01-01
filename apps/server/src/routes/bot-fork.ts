@@ -44,7 +44,8 @@ export const forkBot = async (
   }
 
   const source = await forkableBot(services, sourceId)
-  writeJson(response, 201, await forkHere(fork, source, forkSpec(source, payload), payload))
+  const spec = await forkSpec(services, source, payload)
+  writeJson(response, 201, await forkHere(fork, source, spec, payload))
   return true
 }
 

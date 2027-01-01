@@ -5,6 +5,7 @@ import { Effect } from "effect"
 
 import type { CloudEnv } from "../env.js"
 import { SandboxFailure } from "../sandboxes/errors.js"
+import { withCurrentMode } from "./chat-mode.js"
 import { renderTouchedItems } from "./chat-render.js"
 import { afterCommit } from "./chat-routes.js"
 import {
@@ -80,7 +81,7 @@ const forkSummary = (
   harnessId: session.harnessId,
   harnessAccountId: session.harnessAccountId,
   worktreeName: session.worktreeName,
-  configSelections: runnerStart.configSelections,
+  configSelections: withCurrentMode(chat.attention, runnerStart.configSelections),
   title: session.title.endsWith(suffix) ? session.title : session.title + suffix,
   origin: "codevisor",
   createdAt: new Date().toISOString(),

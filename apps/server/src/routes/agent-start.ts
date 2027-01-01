@@ -3,10 +3,12 @@ import { randomUUID } from "node:crypto"
 import { withRunningThoughtLevel } from "@codevisor/agent-runtime"
 import {
   DEFAULT_SUBSCRIPTION_EVENTS,
+  modeChoices,
   StartAgentRequest,
   type AgentRef,
   type SessionSummary,
-  type StartedAgent
+  type StartedAgent,
+  withoutModeChoices
 } from "@codevisor/api"
 
 import { startStep as measureStart } from "../infra/agent-start-timing.js"
@@ -242,7 +244,10 @@ const localCaller = (
   isOwned: session.createdByAgentId !== undefined && session.isDetached !== true,
   worktreeName: session.worktreeName,
   harnessId: session.harnessId,
-  configSelections: withRunningThoughtLevel(session.configSelections, runtime)
+  configSelections: withRunningThoughtLevel(
+    withoutModeChoices(session.configSelections ?? {}),
+    runtime
+  )
 })
 
 const harnessFor = (request: StartAgentRequest, caller: AgentCaller): string => {
@@ -312,7 +317,8 @@ const configSelectionsFor = (
   harnessId: string,
   caller: AgentCaller
 ): Readonly<Record<string, string>> | undefined => {
-  const inherited = caller.harnessId === harnessId ? caller.configSelections : undefined
+  const inherited =
+    caller.harnessId === harnessId ? caller.configSelections : modeChoices(caller.configSelections)
   if (model !== undefined) return { ...inherited, model }
   if (caller.sessionId === undefined) return inherited
   return undefined

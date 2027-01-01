@@ -11,8 +11,8 @@ import type { HarnessDefinition } from "./harness-definition-types.js"
 import { readHarnessFingerprint } from "./harness-fingerprint.js"
 import { inspectHarnessSession } from "./inspect-harness.js"
 import { placeConfigValue } from "./model-selection.js"
+import { startInChosenMode, withTurnInChosenMode } from "./start-in-mode.js"
 import { adapterPromise, runtimeEffect, withoutEnv } from "./types.js"
-import type { AgentSessionHandle, AgentSessionMetadata } from "./types.js"
 import { unavailableUsageLimits } from "./usage-limits.js"
 
 export * from "./types.js"
@@ -35,7 +35,7 @@ export * from "./usage-limit-stops.js"
 export * from "./harness-failure-stops.js"
 export * from "./failure-text.js"
 export { makeFlagSupport, TRUSTED_LAUNCH, trustArgs } from "./trusted-launch.js"
-export { BOT_GOAL_REFUSAL, BOT_PLAN_MODE_REFUSAL, isPlanModeId } from "./bot-session-guard.js"
+export { announcedModeId, BOT_GOAL_REFUSAL, BOT_PLAN_MODE_REFUSAL } from "./bot-session-guard.js"
 export * from "./agent-runtime-types.js"
 export { harnessCatalog, OPENCODE_INSTALL_PATH } from "./harness-catalog.js"
 export type { HarnessFingerprint } from "./harness-fingerprint.js"
@@ -185,8 +185,11 @@ export const makeAgentRuntime = (config: AgentRuntimeConfig = {}): AgentRuntimeS
           toolGateway,
           sessionOptions
         )
-        const { metadata, handle } = guard.adopt(created)
-        manageSession(harnessId, metadata, cwd, handle, events.eventSource, sink, account)
+        const session = guard.adopt(created)
+        const metadata = yield* adapterPromise("createAgentSession", () =>
+          startInChosenMode(session, sessionOptions, undefined)
+        )
+        manageSession(harnessId, metadata, cwd, session.handle, events.eventSource, sink, account)
         return metadata.sessionId
       }),
     inspectHarness: (harnessId, cwd, account, configSelections) =>
@@ -205,7 +208,8 @@ export const makeAgentRuntime = (config: AgentRuntimeConfig = {}): AgentRuntimeS
         )
       ),
     loadedAgentMetadata: (id) => sessions.get(id)?.metadata,
-    loadedAgentSessionIds: () => [...sessions.keys()],
+    loadedAgentSessionIds: () =>
+      [...sessions].flatMap(([id, { handle }]) => (handle.exited?.() === true ? [] : [id])),
     loadedAgentSessions: () =>
       [...sessions].map(([sessionId, session]) => ({
         sessionId,
@@ -257,37 +261,28 @@ export const makeAgentRuntime = (config: AgentRuntimeConfig = {}): AgentRuntimeS
               guard.emit(events.emit),
               account,
               toolGateway,
-              sessionOptions
+              withTurnInChosenMode(sessionOptions)
             )
           )
-          const adopted = guard.adopt({
+          const session = guard.adopt({
             metadata: loaded.metadata ?? { configOptions: [], sessionId: loaded.sessionId },
             handle: loaded.handle
           })
-          const { handle } = adopted
-          const metadata = await keepChosenMode(
-            adopted.metadata,
-            handle,
-            existing?.harnessId === harnessId ? existing.metadata : undefined
+          const replaced = existing?.harnessId === harnessId ? existing.metadata : undefined
+          const metadata = await startInChosenMode(session, sessionOptions, replaced)
+          return manageSession(
+            harnessId,
+            metadata,
+            cwd,
+            session.handle,
+            events.eventSource,
+            sink,
+            account
           )
-          return manageSession(harnessId, metadata, cwd, handle, events.eventSource, sink, account)
         })
       ),
     ...makeAgentSessionOperations(core)
   }
-}
-
-const keepChosenMode = async (
-  loaded: AgentSessionMetadata,
-  handle: AgentSessionHandle,
-  replaced: AgentSessionMetadata | undefined
-): Promise<AgentSessionMetadata> => {
-  const chosen = replaced?.modes?.currentModeId
-  const modes = loaded.modes
-  if (chosen === undefined || modes === undefined || modes.currentModeId === chosen) return loaded
-
-  await Effect.runPromise(handle.setMode(chosen))
-  return { ...loaded, modes: { ...modes, currentModeId: chosen } }
 }
 
 const noUsageLimitsDetail = "This harness does not expose account usage limits."

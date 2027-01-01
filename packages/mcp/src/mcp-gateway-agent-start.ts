@@ -1,5 +1,14 @@
 import { withRunningThoughtLevel } from "@codevisor/agent-runtime"
-import type { AgentCallerDefaults, AgentProjectSource, SessionSummary } from "@codevisor/api"
+import {
+  CHOSEN_MODE,
+  modeForStartedAgent,
+  modesIn,
+  withoutModeChoices,
+  type AgentCallerDefaults,
+  type AgentProjectSource,
+  type ModeChoices,
+  type SessionSummary
+} from "@codevisor/api"
 import type { CodevisorDatabaseService } from "@codevisor/db"
 
 import type { ExternalClient } from "./mcp-gateway-catalog.js"
@@ -26,7 +35,8 @@ export const withCallerDefaults = async (
   const session = await run(db.getSessionSummary(caller.sessionId)).catch(() => undefined)
   if (session === undefined) return args
 
-  return { ...args, callerDefaults: await callerDefaults(db, session, args["project"]) }
+  const defaults = await callerDefaults(db, session, args["project"], args["harness"])
+  return { ...args, callerDefaults: defaults }
 }
 
 const withExternalDefaults = async (
@@ -45,16 +55,31 @@ const withExternalDefaults = async (
 const callerDefaults = async (
   db: CodevisorDatabaseService,
   caller: SessionSummary,
-  wantedProject: unknown
+  wantedProject: unknown,
+  wantedHarness: unknown
 ): Promise<AgentCallerDefaults> => {
   const runtime = await run(db.getSessionRuntimeState(caller.id))
-  const configSelections = withRunningThoughtLevel(caller.configSelections, runtime)
+  const configSelections = withRunningThoughtLevel(
+    startedAgentChoices(caller, runtime, wantedHarness ?? caller.harnessId),
+    runtime
+  )
   const project = await projectSource(db, projectKey(caller, wantedProject))
   return {
     harness: caller.harnessId,
     ...(configSelections === undefined ? {} : { configSelections }),
     ...(project === undefined ? {} : { project })
   }
+}
+
+const startedAgentChoices = (
+  { configSelections, harnessId }: SessionSummary,
+  runtime: unknown,
+  wantedHarness: unknown
+): ModeChoices | undefined => {
+  const mode = modeForStartedAgent(configSelections, modesIn(runtime), wantedHarness === harnessId)
+  if (configSelections === undefined) return undefined
+  const others = withoutModeChoices(configSelections)
+  return mode === undefined ? others : { ...others, [CHOSEN_MODE]: mode }
 }
 
 const projectKey = (caller: SessionSummary, wantedProject: unknown): string =>

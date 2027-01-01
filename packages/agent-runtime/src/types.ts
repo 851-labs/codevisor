@@ -7,10 +7,9 @@ import type {
   SessionConfigOption,
   SessionContext,
   SessionGoal,
-  SessionModeState,
   SessionSkills
 } from "@codevisor/api"
-import { isRecord } from "@codevisor/api"
+import { isRecord, SessionModeState } from "@codevisor/api"
 import { Effect, Schema } from "effect"
 
 import type { HarnessDefinition, ProviderId } from "./harness-definition-types.js"
@@ -23,7 +22,9 @@ export class AgentRuntimeError extends Schema.TaggedErrorClass<AgentRuntimeError
     message: Schema.String,
     authRequired: Schema.optional(Schema.Boolean),
     conversationMissing: Schema.optional(Schema.Boolean),
-    timedOut: Schema.optional(Schema.Boolean)
+    timedOut: Schema.optional(Schema.Boolean),
+    modeUnavailable: Schema.optional(Schema.Boolean),
+    modes: Schema.optional(SessionModeState)
   }
 ) {}
 
@@ -329,11 +330,17 @@ const requiresSignIn = (cause: unknown): boolean =>
     cause.reason === "reauthenticate" ||
     cause.reason === "revoked")
 
-export const runtimeError = (operation: string, cause: unknown): AgentRuntimeError =>
-  new AgentRuntimeError({
+export const runtimeError = (operation: string, cause: unknown): AgentRuntimeError => {
+  if (isModeUnavailable(cause)) return cause
+
+  return new AgentRuntimeError({
     operation,
     /* v8 ignore next */
     message: cause instanceof Error ? cause.message : String(cause),
     ...(requiresSignIn(cause) ? { authRequired: true } : {}),
     ...(isRecord(cause) && cause.conversationMissing === true ? { conversationMissing: true } : {})
   })
+}
+
+export const isModeUnavailable = (cause: unknown): cause is AgentRuntimeError =>
+  cause instanceof AgentRuntimeError && cause.modeUnavailable === true

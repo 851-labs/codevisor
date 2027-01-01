@@ -5,6 +5,24 @@ import { materializeNavigationDelta } from "./navigation-delta.js"
 import { createServiceContext } from "./service-context.js"
 import { memoryDatabase, navigationDelta, run } from "./test-support.js"
 
+it("shows the chosen mode of a chat over the one its agent last announced", async () => {
+  const { db, session } = await memoryDatabase()
+  const availableModes = [
+    { id: "look", name: "Read-only" },
+    { id: "full", name: "Full access" }
+  ]
+  await run(
+    db.saveSessionRuntimeState(session.id, { modes: { availableModes, currentModeId: "full" } })
+  )
+  const shown = async (mode: string) => {
+    await run(db.replaceSessionConfigSelections(session.id, { mode }))
+    return run(db.getSessionRuntimeState(session.id))
+  }
+
+  expect(await shown("look")).toMatchObject({ modes: { currentModeId: "look" } })
+  expect(await shown("retired")).toMatchObject({ modes: { currentModeId: "retired" } })
+})
+
 it("hydrates persisted runtime configuration and selects only durable work for resume", async () => {
   const { db, sqlite, session } = await memoryDatabase()
   expect(await run(db.getSessionRuntimeState(session.id))).toEqual({

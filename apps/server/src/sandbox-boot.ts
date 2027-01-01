@@ -40,6 +40,7 @@ import { makeSavedGitSignIns } from "./infra/git-sign-ins.js"
 import type { MachineEnrollment } from "./infra/machine-enrollment.js"
 import type { MachineLink } from "./infra/machine-link.js"
 import { machineReleaseChannel } from "./infra/release-channel.js"
+import { inStartersMode } from "./infra/sandbox-agent-mode.js"
 import { FIRST_AGENT_WAIT, pushRemainingAgents } from "./infra/sandbox-agents.js"
 import { importSandboxArchives } from "./infra/sandbox-archive-import.js"
 import { storeSandboxArchive } from "./infra/sandbox-archive.js"
@@ -136,11 +137,16 @@ export const startSandboxes = (
   const remoteTools: SandboxDeps["remoteTools"] = {
     call: async (machineId, tool, args, sessionId) =>
       toolJson(
-        await options.link.invoke(machineId, tool, args, {
-          machineId: options.serverId,
-          machineName: options.machineName(),
-          ...(sessionId === undefined ? {} : { sessionId })
-        })
+        await options.link.invoke(
+          machineId,
+          tool,
+          await inStartersMode(options.db, tool, args, sessionId),
+          {
+            machineId: options.serverId,
+            machineName: options.machineName(),
+            ...(sessionId === undefined ? {} : { sessionId })
+          }
+        )
       )
   }
   const releaseChannel = machineReleaseChannel(options.dataDir, options.db, options.env)

@@ -8,6 +8,7 @@ import type { CloudEnv } from "../env.js"
 import { SandboxFailure } from "../sandboxes/errors.js"
 import { sandboxServices } from "../sandboxes/services.js"
 import { requireConsent } from "../sandboxes/settings-routes.js"
+import { childChoices } from "./chat-mode.js"
 import { sendChatPrompt } from "./chat-prompt-routes.js"
 import { afterCommit } from "./chat-routes.js"
 import { cloudAgentHost } from "./cloud-agent-host.js"
@@ -174,6 +175,8 @@ const startChild = async (
 ) => {
   const id = crypto.randomUUID().toUpperCase()
   const checkout = agentCheckout(parent.checkout, id, input.checkout)
+  const sameHarness = input.harness === parent.harnessId
+  const configSelections = childChoices(parent.chat.attention, input.model, sameHarness)
   const session: SessionSummary = {
     id,
     serverId: access.deviceId,
@@ -189,7 +192,7 @@ const startChild = async (
     createdByAgentMachineId: access.deviceId,
     worktreeName: checkout.worktreeName,
     labels: input.labels,
-    ...(input.model && { configSelections: { model: input.model } })
+    ...(configSelections && { configSelections })
   }
   const child = { ...access, chatId: id }
   const inserted = await insertSession(tx, child, session, checkout.cwd, parent.workspaceId)

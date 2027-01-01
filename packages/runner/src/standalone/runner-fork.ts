@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 
 import type { ChatBinding } from "./chat-bindings.js"
 import type { ChatCommandsOptions } from "./chat-commands.js"
-import { bindingFor, restoreSettings } from "./chat-control-state.js"
+import { bindingFor, restoreSettings, startChoices } from "./chat-control-state.js"
 
 export type RunnerFork = (chatId: string) => Promise<SessionSummary>
 
@@ -97,7 +97,7 @@ const forkThread = async (host: ForkHost, id: string, binding: ChatBinding, fork
       host.sink(id),
       account,
       host.tools?.(id),
-      { forkFrom, ...(binding.configSelections && { configSelections: binding.configSelections }) }
+      { forkFrom, ...startChoices(binding) }
     )
   )
 }
