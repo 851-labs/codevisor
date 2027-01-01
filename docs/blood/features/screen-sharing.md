@@ -72,3 +72,7 @@ Add `--samples` to check the toolbar and aspect fit against a test card without 
 Disconnect ends the VNC session. It leaves the desktop running and returns to a status check. Open Desktop starts a fresh view-only session. This window deliberately waits for Open Desktop instead of showing the Swift starting spinner for a ready desktop. Automatically opening it here would immediately undo Disconnect.
 
 The setup view uses the Swift pane’s 24-point inset, 12-point spacing and 380-point text width. With no workspace terminal in a dedicated window, show the administrator command and offer Copy Command and Check Again. The client never runs the administrator command on its own. Stop Sharing forgets an unmanaged desktop. Remove Desktop closes a managed one. Both actions require confirmation.
+
+## Desktop toolbar
+
+The native display picker and volume controls move to their own row in a narrow window. At the smallest widths a separate row keeps Fit Display and clipboard actions reachable. The pointer conversion uses the remaining picture area. A refused switch leaves the last confirmed display selected. Control–Option–Escape releases the keyboard and any drag without leaving Control mode. Switching to View Only also returns the control lease.
