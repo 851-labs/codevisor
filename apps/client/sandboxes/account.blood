@@ -41,7 +41,9 @@ pub fn Size.cost(size: Size) -> str {
     pub git: Credential = .Missing
     pub plugins: Vec<Integration> = []
 }
+@derive(Eq) pub enum BackupCheck { Unchecked, Failed(str) }
 @derive(Eq) pub struct Instance {
+    pub backup_check: BackupCheck = .Unchecked
     pub id: str
     pub workspace: str
     pub provider: str
@@ -54,6 +56,7 @@ pub fn Size.cost(size: Size) -> str {
     pub eligible_hosts: Vec<str> = []
     pub access: Access = .Disabled
     pub providers: Vec<Provider> = []
+    pub other_profiles: Vec<Profile> = []
     pub instances: Vec<Instance> = []
     pub backups: Vec<Backup> = []
     pub environment: Environment = Environment {}

@@ -132,7 +132,7 @@ test "an enabled empty account offers a vendor and then the available hosts" {
     s.on(.Hosts)
     assert s.dialog() is .None && s.screen is .Hosts
     s.on(.Vendor(.Cloud))
-    assert s.screen is .Provider(_) && s.account.providers.is_empty()
+    assert s.dialog() is .Some(.Login) && s.account.providers.is_empty()
     s.on(.Cancel)
     assert s.screen is .Overview && s.account.providers.is_empty()
 }
@@ -152,4 +152,38 @@ test "wake immediately waits for reconnect and a refused wake returns to paused"
     assert s.change is .Waiting(_, .Wake(_), _)
     s.learn(.Answer(client.sandboxes.Answer { id, reply: .Failed("Offline") }))
     assert s.account == original && s.change is .Failed(.Wake(_), _)
+}
+
+test "a detached size can be recovered and rolls back if the account refuses" {
+    let s = loaded()
+    let orphan = client.sandboxes.Profile { id: "lost", name: "Build", size: .Small, image: "Linux 24" }
+    s.account.other_profiles.push(orphan.clone())
+    let overview = s.overview()
+    assert overview.row("profile-lost") is .Some(_)
+    let detail = s.profile_page("lost")
+    assert detail.row("attach-sample") is .Some(_)
+    let before = s.account.clone()
+    s.on(.Attach("lost", "sample"))
+    assert s.account.other_profiles.is_empty()
+    assert s.account.providers[0].profiles[1] == orphan
+    let id = core.RequestId.new(5)
+    s.learn(.Started(id, .Save(s.account.clone()), before.clone()))
+    s.learn(.Answer(client.sandboxes.Answer { id, reply: .Failed("Offline") }))
+    assert s.account == before
+}
+
+test "a failed backup check keeps the machine and offers another check on the provider list" {
+    let s = loaded()
+    s.account.instances.push(client.sandboxes.Instance {
+        id: "box", workspace: "Review search", provider: "sample", profile: "small"
+        version: .Current("1"), power: .Running
+    })
+    let id = core.RequestId.new(8)
+    s.learn(.Started(id, .ArchiveCheck("box"), s.account.clone()))
+    s.learn(.Answer(client.sandboxes.Answer { id, reply: .Failed("No backup yet") }))
+    let overview = s.overview()
+    assert overview.row("retry-box") is .Some(_)
+    assert s.account.instances[0].power is .Running
+    s.on(.Archive("box"))
+    assert s.change is .Queued(.ArchiveCheck(box), _) && box == "box"
 }

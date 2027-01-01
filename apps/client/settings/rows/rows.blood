@@ -43,6 +43,7 @@ pub fn this_computer() -> str { if std.os.macos() { "This Mac" } else { "This co
 
 pub struct Section<M> {
     pub title: str
+    pub symbol: kit.Symbol = .None
     pub rows: Vec<Row<M>>
     pub scope: Option<Scope> = .None
     /// Under the rows.

@@ -106,11 +106,12 @@
   ],
   "settings-harness-detail": ["key cmd+,", "press Harnesses", "press Claude Code", "move 600 22"],
   "settings-harness-accounts": ["key cmd+,", "press Harnesses", "press Codex", "move 600 22"],
-  "settings-sandbox-profile": ["key cmd+,", "press Sandboxes", "click 765 269", "move 600 22"],
+  "settings-sandbox-profile": ["key cmd+,", "press Sandboxes", "press Linux", "move 600 22"],
   "settings-sandbox-login": [
     "key cmd+,",
     "press Sandboxes",
     "press Add Provider…",
+    "press Orchard",
     "press Choose",
     "move 600 22"
   ],

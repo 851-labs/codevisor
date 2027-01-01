@@ -185,3 +185,36 @@ test "an uploaded attachment survives an unsupported sandbox send and a switch b
         }) })
     }
 }
+
+test "Orchard accepts a nonblank sample token and forgets it on Back" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    provide { client.samples.Everything } {
+        settle_setup(mut d)
+        d.send_msg(.OpenSettings(client.settings.places.Link { place: .Sandboxes }))
+        settle_setup(mut d)
+        d.click("Add Provider…")
+        settle_setup(mut d)
+        d.click("Orchard")
+        settle_setup(mut d)
+        d.click("Choose")
+        settle_setup(mut d)
+        assert d.shows("Set Up Orchard")
+        assert d.focused_name().starts_with("Access token")
+        d.type_text("sample-only")
+        assert !d.says("sample-only")
+        d.click("Back")
+        settle_setup(mut d)
+        d.click("Choose")
+        settle_setup(mut d)
+        assert d.focused_name().starts_with("Access token")
+        d.type_text("   ")
+        d.key(.Enter)
+        settle_setup(mut d)
+        assert d.shows("Set Up Orchard")
+        d.type_text("sample-only")
+        d.click("Add Provider")
+        settle_setup(mut d)
+        assert !d.shows("Access token")
+        assert d.says("No profiles yet")
+    }
+}
