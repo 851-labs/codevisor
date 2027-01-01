@@ -161,7 +161,10 @@ priv fn draw_invitation(p: kit.Palette, mut v: ui.View<Msg>) {
         v.text("text", text, v.style(quiet))
     }
     v.col("write", ui.Box { w: .Hug, pad: ui.Insets { top: 24.0 } }) { mut v =>
-        kit.button(mut v, "button", "New Post", kit.Button { role: .Primary, size: .Large }, p, .Write)
+        let look = kit.Button {
+            role: .Primary, w: 108.0, h: 28.0, font: .Some(p.font_with_face(.Body, ui.FACE_SEMIBOLD))
+        }
+        kit.button(mut v, "button", "New Post", look, p, .Write)
     }
 }
 /// Where posts are about to be. They come after a moment, since most answers are faster than that.

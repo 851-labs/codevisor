@@ -19,7 +19,9 @@ pub fn State.draw(s: State, size: ui.Size, bar: f32, p: kit.Palette, mut v: ui.V
         }
         kit.place(mut v, "gone", under) { mut v => kit.empty_state(mut v, "page", gone, p, .Some(.Back), .None) }
     } else if !s.shows_thread() && s.timeline.emptiness() is .Some(why) {
-        kit.place(mut v, "empty", under) { mut v => s.draw_empty(why, ui.Size { w: under.w, h: under.h }, p, mut v) }
+        // The invitation is in the middle of the window, as in the Swift app, and a little room stays under it.
+        let at = if why is .NoPosts { ui.Rect.new(0.0, 0.0, size.w, size.h - 8.0) } else { under }
+        kit.place(mut v, "empty", at) { mut v => s.draw_empty(why, ui.Size { w: at.w, h: at.h }, p, mut v) }
     }
     if !s.list().rows.is_empty() {
         s.draw_column(s.list(), size, bar, p, mut v)

@@ -179,7 +179,10 @@ priv fn PostLayout.draw_header<M: std.Clone>(
 /// What stands for somebody.
 pub fn draw_avatar<M>(mut v: ui.View<M>, at: ui.Rect, face: client.feed.posts.Face, p: kit.Palette) {
     if face is .Mascot(look) {
-        kit.place(mut v, "avatar", at) { mut v => client.mascot.draw(mut v, look, at.w) }
+        kit.place_styled(mut v, "avatar", at, client.mascot.portrait_style(at.w)) { mut v =>
+            client.mascot.draw(mut v, look, at.w, .Idle, .Portrait)
+        }
+        v.decorative()
         return
     }
     let (symbol, side, ground, ink) = match face {
@@ -198,9 +201,11 @@ priv fn PostLayout.draw_text<M: std.Clone>(
     let (selected, has_keyboard): (Option<(u32, u32)>, bool) = match look.selected {
         .Some(one) => (.Some((one.from, one.to)), one.has_keyboard), .None => (.None, false)
     }
+    // A chat has its words in the full color. Here they are as strong as the names over them.
+    let inked = kit.Palette { foreground: p.mixed_ink(p.label.alpha()), ..p }
     let a = kit.markdown.DocPainter {
-        doc: s.text.doc, layout: l.text, x: 0.0, y: 0.0, visible_top: -1.0e9, visible_bottom: 1.0e9, w: l.text_w, p
-        now: v.now_ns, is_animated: false, selected_bytes: selected
+        doc: s.text.doc, layout: l.text, x: 0.0, y: 0.0, visible_top: -1.0e9, visible_bottom: 1.0e9, w: l.text_w
+        p: inked, now: v.now_ns, is_animated: false, selected_bytes: selected
         selection_color: p.selected_text_background(has_keyboard), hovered_link: look.hovered_link
         matches: [], reveals: []
         scroll_areas: tools.areas, tooltips: tips
