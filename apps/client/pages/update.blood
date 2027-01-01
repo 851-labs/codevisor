@@ -286,7 +286,7 @@ pub fn State.run(mut s: State, a: Action, mut cmds: ui.Cmds<Msg>) -> Option<Out>
 priv fn State.command(mut s: State, c: kit.dock.PaneCommand, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     s.on(.Panes(.Command(c)), mut cmds)
 }
-priv fn State.select(mut s: State, i: u64) -> Option<Out> {
+fn State.select(mut s: State, i: u64) -> Option<Out> {
     s.selected = i
     s.refresh_strip()
     .None
@@ -329,31 +329,6 @@ pub fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>) -> Ve
     out
 }
 
-/// Only an untouched single pane can be reused for the next preview.
-pub fn State.open_file(mut s: State, path: str, permanent: bool) {
-    for i in 0..s.tabs.len() {
-        let t = s.tabs[i]
-        if t.leaves.find_index({ l => l.content.file() is .Some(name) && name == path }) is .Some(j) {
-            let pane = t.leaves[j].pane
-            let _ = s.tabs[i].panes.tree.focus_on(pane)
-            if permanent { s.tabs[i].lifetime = .Permanent }
-            let _ = s.select(i)
-            return
-        }
-    }
-    let preview = s.tabs.find_index({ t => t.lifetime is .Preview && t.leaves.len() == 1 })
-    if !permanent && preview is .Some(i) { s.selected = i } else { s.open_tab() }
-    let i = s.selected
-    let tab = Tab.new(s.tabs[i].id, path, .File { path: path.clone() })
-    s.recent.retain { entry => !(entry.descriptor is .File { path: file } && file == path) }
-    if s.closed.find_index({ e => e.file() is .Some(name) && name == path }) is .Some(j) {
-        tab.leaves[0].content = s.closed.remove(j) catch { std.NotFound => return }
-    }
-    if !permanent && !tab.leaves[0].content.has_edits() { tab.lifetime = .Preview }
-    s.tabs[i] = move tab
-    s.refresh_strip()
-}
-
 fn State.remember(mut s: State, move content: client.contents.State) {
     if content.file() is .None { return }
     content.close_file()
@@ -363,7 +338,7 @@ fn State.remember(mut s: State, move content: client.contents.State) {
     }
 }
 
-priv fn State.send(mut s: State, move msg: client.contents.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+fn State.send(mut s: State, move msg: client.contents.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let t = s.tabs[s.selected]
     let pane = t.leaves[t.focused_leaf()].pane
     let tab = t.id.text.clone()
@@ -402,20 +377,4 @@ priv fn State.side_request(s: State, id: core.RequestId) -> Option<(str, kit.doc
         }
     }
     .None
-}
-
-/// Interpret fragments only on links. A file picked in the tree can literally end in "#L2".
-fn State.open_link(mut s: State, link: str, mut cmds: ui.Cmds<Msg>) {
-    let at = std.text.rfind(link, "#L") ?? 0
-    if at > 0 {
-        let suffix = link[at + 2..link.len()]
-        let end = std.text.rfind(suffix, "-L") ?? suffix.len()
-        let line = std.text.parse_u64(suffix[0..end]) ?? 0
-        if line > 0 {
-            s.open_file(link[0..at], false)
-            let _ = s.send(.Editor(.Destination(line)), mut cmds)
-            return
-        }
-    }
-    s.open_file(link, false)
 }

@@ -13,7 +13,7 @@ priv fn State.status(s: State) -> str {
         .Checking(_, .Visible(_)) => "Comparing with disk…"
         .Writing(_, .Visible(_)) => "Saving…"
         .Current | .Draft | .Saving(_) => "", .Offline => "Offline · local draft"
-        .Failed(reason) => reason.clone(), .Conflict(_) => "Changed on disk"
+        .Failed(reason) => reason.clone(), .Conflict(_) => "Changed on disk", .Inspecting(_, _) => "On the machine"
     }
 }
 pub fn State.draw(
@@ -32,7 +32,7 @@ pub fn State.draw(
                 kit.empty_state(mut v, "error", kit.EmptyState { title: reason.clone() }, p, .None, .None)
             }
             .Current | .Draft | .Saving(_) | .Writing(_, _) | .Failed(_) | .Offline | .Conflict(_)
-            | .ReadOnly | .CheckDisk(_) | .Checking(_, _) => {
+            | .ReadOnly | .Inspecting(_, _) | .CheckDisk(_) | .Checking(_, _) => {
                 s.draw_document(size, placement, p, mut v)
             }
         }
@@ -60,9 +60,11 @@ priv fn State.draw_document(
                 let field = kit.TextField { w: 90.0 }
                 kit.text_field(mut v, "line", "Line number", n, field, p, { move t => .Number(move t) })
                 kit.button(mut v, "go", "Go", button, p, .Go)
-            } else if s.sync is .Conflict(_) {
-                if size.w > 420.0 { v.text("state", s.status(), v.style(look)) }
-                kit.button(mut v, "keep", "Keep My Edits", button, p, .Keep)
+            } else if s.sync is .Conflict(doc) | .Inspecting(doc, _) {
+                if size.w > 520.0 { v.text("state", s.status(), v.style(look)) }
+                let label = if s.sync is .Conflict(_) { "View Machine Version" } else { "View My Edits" }
+                kit.button(mut v, "inspect", label, button, p, .Inspect)
+                if doc.writable { kit.button(mut v, "keep", "Keep My Edits", button, p, .Keep) }
                 kit.button(mut v, "use", "Use Machine Version", button, p, .Adopt)
             } else {
                 let icon = v.open_stack("icon", ui.Box { w: .Fixed(18.0), h: .Fixed(BAR_HEIGHT) })
@@ -88,10 +90,10 @@ priv fn State.draw_document(
         draw_preview(page, size.w, p, mut v)
         return
     }
-    if s.sync is .Conflict(doc) {
-        let look = ui.Style { font: kit.cells.font(), color: .Some(p.secondary) }
-        v.text_box("machine", "On the machine   ${doc.content}", .Fill, .Fixed(BAR_HEIGHT), v.style(look))
-        height -= BAR_HEIGHT
+    if s.sync is .Inspecting(_, page) {
+        v.key(.Escape, ui.Mods {}, .Inspect)
+        draw_preview(page, size.w, p, mut v)
+        return
     }
     if s.panel is .Find(items) {
         let c = s.carets[0]

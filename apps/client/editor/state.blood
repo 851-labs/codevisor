@@ -5,6 +5,7 @@ enum Panel { Closed, Preview(kit.markdown.State), Find(Vec<text.Match>), Line(st
 enum Sync {
     Opening, Reading(client.workspaces.Wait), Unavailable(str), OpenOffline(str)
     ReadOnly, Current, Draft, Saving(u64), Writing(u64, client.workspaces.Wait), Failed(str), Offline
+    Inspecting(client.workspaces.Document, kit.markdown.State)
     CheckDisk(Check), Checking(Check, client.workspaces.Wait), Conflict(client.workspaces.Document)
 }
 pub struct State {
@@ -29,7 +30,7 @@ pub struct State {
 pub enum Msg {
     Started(core.RequestId), Slow(core.RequestId), Event(client.workspaces.DocumentEvent)
     OpenFile, NewTab, TogglePreview, Rendered(kit.markdown.Msg), Opening(core.RequestId), Browser(client.links.Answer)
-    Retry, Save, Keep, Adopt, Reload, Actions, Destination(u64)
+    Inspect, Retry, Save, Keep, Adopt, Reload, Actions, Destination(u64)
     Insert(str), Backspace, Undo, Redo, SelectAll, Copy, Cut, AutoSave(u32), ShowFind, Find(kit.FindMsg)
     Mounted(ui.Id, ui.Id, ui.Id), CancelJump, Jump, Number(str), Go
     Place(u64, ui.Mods), Move(ui.KeyIn, ui.Mods), Scroll(kit.scroll.ScrollMsg), Pan(f32)
@@ -81,7 +82,7 @@ priv fn State.save(mut s: State) {
 priv fn State.changed(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.epoch += 1
     if s.sync is .Saving(_) { s.sync = .Saving(s.history.version()) }
-    if s.sync is .Current | .Draft | .Failed(_) | .Offline && !s.history.is_changed() { s.sync = .Current }
+    if s.sync is .Failed(_) | .Offline && !s.history.is_changed() { s.sync = .Current }
     if s.sync is .Current | .Draft {
         s.sync = if s.history.is_changed() { .Draft } else { .Current }
         if s.sync is .Draft { cmds.after(std.time.millis(800), .AutoSave(s.epoch)) }
@@ -110,6 +111,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     if s.sync is .Opening | .Reading(_) | .OpenOffline(_) | .Unavailable(_) {
         if m is .Started(_) | .Slow(_) | .Event(_) | .Retry {} else { return }
     }
+    if s.sync is .Inspecting(_, _) {
+        if m is .Inspect | .Keep | .Adopt | .Rendered(_) | .Actions | .Browser(_) | .Opening(_) {} else { return }
+    }
     if s.sync is .ReadOnly {
         if m is .Insert(_) | .Backspace | .Cut | .Undo | .Redo | .Find(.Replace) | .Find(.ReplaceAll) { return }
     }
@@ -117,6 +121,19 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     match move m {
         .Destination(_) => {}
         .Actions => s.menu(mut cmds)
+        .Inspect => if s.sync is .Conflict(_) | .Inspecting(_, _) {
+            s.panel = .Closed
+            let previous = std.mem.replace(mut s.sync, .Current)
+            s.sync = match move previous {
+                .Conflict(doc) => {
+                    let page = kit.markdown.State.code(doc.content, doc.language)
+                    .Inspecting(move doc, move page)
+                }
+                .Inspecting(doc, _) => { cmds.focus(s.source); .Conflict(move doc) }
+                other => move other
+            }
+            return
+        }
         .OpenFile | .NewTab => {}
         .TogglePreview => if s.panel is .Preview(_) {
             s.panel = .Closed
@@ -187,12 +204,13 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Retry => if s.sync is .Unavailable(_) | .OpenOffline(_) { s.sync = .Opening }
         .Save => s.save()
         .AutoSave(epoch) => if epoch == s.epoch && s.sync is .Draft { s.save() }
-        .Keep => if s.sync is .Conflict(doc) {
+        .Keep => if s.sync is .Conflict(doc) | .Inspecting(doc, _) && doc.writable {
+            s.panel = .Closed
             s.version = doc.version.clone()
             s.sync = .Draft
             s.save()
         }
-        .Adopt => if s.sync is .Conflict(doc) {
+        .Adopt => if s.sync is .Conflict(doc) | .Inspecting(doc, _) {
             let disk = doc.clone()
             s.adopt(disk)
         }
@@ -244,7 +262,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
 
 pub fn State.has_edits(s: State) -> bool {
     if s.sync is .CheckDisk(.Missed | .Reload) | .Checking(.Missed | .Reload, _) { return s.history.is_changed() }
-    s.sync is .Draft | .Saving(_) | .Writing(_, _) | .Failed(_) | .Offline | .Conflict(_)
+    s.sync is .Draft | .Saving(_) | .Writing(_, _) | .Failed(_) | .Offline | .Conflict(_) | .Inspecting(_, _)
         | .CheckDisk(_) | .Checking(_, _)
 }
 
@@ -253,6 +271,8 @@ pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
     if why is .Missed {
         if s.sync is .Unavailable(_) | .Reading(_) | .ReadOnly { s.sync = .Opening }
         if s.sync is .Checking(reason, _) { s.sync = .CheckDisk(reason) }
-        if s.sync is .Current | .Draft | .Conflict(_) | .Offline { s.sync = .CheckDisk(.Missed) }
+        if s.sync is .Current | .Draft | .Conflict(_) | .Inspecting(_, _) | .Offline {
+            s.sync = .CheckDisk(.Missed)
+        }
     }
 }

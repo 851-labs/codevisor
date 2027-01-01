@@ -2,6 +2,7 @@ namespace client.editor
 
 enum Link { Idle, Requested(str), Opening(core.RequestId), Failed }
 fn State.can_preview(s: State) -> bool {
+    if s.sync is .Conflict(_) | .Inspecting(_, _) { return false }
     let path = std.text.lower(s.path)
     path.ends_with(".md") || path.ends_with(".markdown")
 }
@@ -26,6 +27,9 @@ fn State.menu(s: State, mut cmds: ui.Cmds<Msg>) {
         menu.item(if s.panel is .Preview(_) { "Show Editor" } else { "Show Preview" }, .TogglePreview)
     }
     menu.line()
+    if s.sync is .Conflict(_) | .Inspecting(_, _) {
+        menu.item(if s.sync is .Conflict(_) { "View Machine Version" } else { "View My Edits" }, .Inspect)
+    }
     menu.item("Find…", .ShowFind)
     menu.item("Go to Line…", .Jump)
     menu.line()
@@ -42,6 +46,15 @@ pub fn State.opening(s: State, id: core.RequestId) -> bool {
     s.link is .Opening(sent) && id == sent
 }
 fn State.preview(mut s: State, move msg: kit.markdown.Msg, mut cmds: ui.Cmds<Msg>) {
+    if s.sync is .Inspecting(_, _) {
+        let old = std.mem.replace(mut s.sync, .Current)
+        let .Inspecting(doc, page) = move old else { return }
+        let _ = cmds.scope({ (move m: kit.markdown.Msg) -> Msg => .Rendered(move m) }) { mut c =>
+            page.on(move msg, mut c)
+        }
+        s.sync = .Inspecting(move doc, move page)
+        return
+    }
     if !(s.panel is .Preview(_)) { return }
     let old = std.mem.replace(mut s.panel, .Closed)
     let .Preview(page) = move old else { return }

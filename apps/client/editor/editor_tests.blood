@@ -238,6 +238,11 @@ test "a queued save captures typing before dispatch and reload offers a choice o
     s.on(.Started(id), mut c)
     s.on(.Event(.Read(id, .Ok(.Open(document("different"))))), mut c)
     assert s.sync is .Conflict(_) && s.buffer.to_str() == "ABCbase"
+    s.on(.Inspect, mut c)
+    assert s.sync is .Inspecting(disk, _) && disk.content == "different"
+    s.on(.Insert("wrong"), mut c)
+    s.on(.Inspect, mut c)
+    assert s.sync is .Conflict(_) && s.buffer.to_str() == "ABCbase"
     s.on(.Adopt, mut c)
     assert !s.has_edits() && s.buffer.to_str() == "different"
 }
