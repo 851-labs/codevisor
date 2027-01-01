@@ -11,16 +11,6 @@ priv fn Answers.add<Event: std.Storable>(mut a: Answers<Event>, event: core.Requ
     id
 }
 
-layer NoDocuments: workspaces.Documents {
-    let answers: std.sync.Mutex<Answers<workspaces.DocumentEvent>> = std.sync.Mutex.new(.{})
-    fn read(_machine: workspaces.MachineId, _id: workspaces.WorkspaceId, _path: str) -> core.RequestId {
-        answers.with { mut a => a.add({ id => .Read(id, .Err(not_yet())) }) }
-    }
-    fn write(
-        _machine: workspaces.MachineId, _id: workspaces.WorkspaceId, _path: str, _version: str, _content: str
-    ) -> core.RequestId { answers.with { mut a => a.add({ id => .Written(id, .Err(not_yet())) }) } }
-    fn take_events() -> Vec<workspaces.DocumentEvent> { answers.with { mut a => std.mem.take(mut a.events) } }
-}
 layer NoTerminals: workspaces.Terminals {
     let answers: std.sync.Mutex<Answers<workspaces.TerminalEvent>> = std.sync.Mutex.new(.{})
     fn ask(_target: workspaces.Target, _request: workspaces.TerminalRequest) -> core.RequestId {

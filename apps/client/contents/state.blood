@@ -123,6 +123,11 @@ pub fn Msg.viewed() -> Msg { .Review(.Viewed) }
 pub fn Msg.comment() -> Msg { .Review(.Comment) }
 
 pub fn State.reconnect(mut s: State) {
+    if s is .Editor(_) {
+        let .Editor(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State {})) else { return }
+        part.reconnect()
+        s = .Editor(move part)
+    }
     if s is .Review(_) {
         let .Review(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State {})) else { return }
         part.reconnect()

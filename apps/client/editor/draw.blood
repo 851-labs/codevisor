@@ -6,6 +6,9 @@ priv const GUTTER: f32 = 58.0
 priv fn State.status(s: State) -> str {
     match s.sync {
         .Opening | .Reading(_) | .Unavailable(_) | .OpenOffline(_) | .Writing(_, .Quiet(_)) => ""
+        .ReadOnly => "Read-only"
+        .CheckDisk | .Checking(.Quiet(_)) => ""
+        .Checking(.Visible(_)) => "Comparing with disk…"
         .Writing(_, .Visible(_)) => "Saving…"
         .Current | .Draft | .Saving(_) => "", .Offline => "Offline · local draft"
         .Failed(reason) => reason.clone(), .Conflict(_) => "Changed on disk"
@@ -24,7 +27,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                 kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry)
                 kit.empty_state(mut v, "error", kit.EmptyState { title: reason.clone() }, p, .None, .None)
             }
-            .Current | .Draft | .Saving(_) | .Writing(_, _) | .Failed(_) | .Offline | .Conflict(_) => {
+            .Current | .Draft | .Saving(_) | .Writing(_, _) | .Failed(_) | .Offline | .Conflict(_)
+            | .ReadOnly | .CheckDisk | .Checking(_) => {
                 s.draw_document(size, p, mut v)
             }
         }

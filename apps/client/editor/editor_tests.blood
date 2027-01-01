@@ -110,3 +110,20 @@ test "reopening a still loading file asks again and ignores the old answer" {
     s.on(.Retry, mut c)
     assert s.sync is .Opening
 }
+
+test "a stale save reads the competing version without replacing the local draft" {
+    let s = State.new("test")
+    let cmds = ui.Cmds.new<Msg>()
+    s.on(.Started(core.RequestId.new(3)), mut cmds)
+    s.on(.Event(.Read(core.RequestId.new(3), .Ok(.Open(document("base"))))), mut cmds)
+    s.on(.Insert("local "), mut cmds)
+    s.on(.Save, mut cmds)
+    let id = core.RequestId.new(1)
+    s.on(.Started(id), mut cmds)
+    s.on(.Event(.Written(id, .Ok(.Changed))), mut cmds)
+    assert s.sync is .CheckDisk
+    let disk = core.RequestId.new(2)
+    s.on(.Started(disk), mut cmds)
+    s.on(.Event(.Read(disk, .Ok(.Open(document("other"))))), mut cmds)
+    assert s.sync is .Conflict(d) && d.content == "other" && s.buffer.to_str() == "local base"
+}
