@@ -24,7 +24,7 @@ Client preferences in `client.sqlite` retain `sidebar.mode` (legacy `chat` means
 
 GET `/v1/navigation` and `navigation.changed` on `/v1/events/socket` drive membership. PATCH `/v1/workspaces/{id}` for name/custom flag, archive or position with expected revision. Session read/unread goes to `/v1/sessions/{id}/read` or `/unread`. PUT `/v1/sync/{namespace}` and `sync.changed` carry preferences and sections.
 
-**Reconsider** Silent archive success on HTTP 404/405 can leave an item visible again after refresh. Distinguish unsupported actions from an already removed item.
+**Archive failures** The Blood client rolls back a refused archive, including HTTP 404 and 405, and shows the reason with a retry action. Treating either status as success can make work disappear and then return on refresh. If a newer navigation snapshot has already removed the workspace, its late HTTP reply cannot put the row back.
 
 ## Parity check
 
