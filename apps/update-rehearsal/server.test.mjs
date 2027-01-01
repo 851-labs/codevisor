@@ -58,7 +58,7 @@ test(
   "the TypeScript server becomes the Blood server, with everything in it",
   { skip },
   async () => {
-    publish("2.0.0", 8, NEW_SERVER)
+    publish(NEW_SERVER)
     const asked = Date.now()
     await ask("/v1/update/apply?channel=stable", {})
     await answersAs("2.0.0")
@@ -73,7 +73,8 @@ test(
 test("somebody goes back, and keeps what the Blood server wrote", { skip }, async () => {
   await ask("/v1/projects", { name: "Orchard", folderPath: data })
   const asked = Date.now()
-  execFileSync(join(update, "codevisor-update"), ["restore", record], { stdio: "ignore" })
+  const env = { ...process.env, ...serverEnvironment() }
+  execFileSync(join(update, "codevisor-update"), ["restore", record], { env, stdio: "ignore" })
   await answersAs("1.0.0")
   console.log(`Back after ${Date.now() - asked} ms`)
   assert.equal(await hasProject("Orchard"), true)
@@ -81,7 +82,7 @@ test("somebody goes back, and keeps what the Blood server wrote", { skip }, asyn
 })
 
 test("a version that doesn't start gives its place back", { skip }, async () => {
-  publish("3.0.0", 9, brokenServer())
+  publish(brokenServer())
   const asked = Date.now()
   await ask("/v1/update/apply?channel=stable", {})
   await becomes((state) => state.restored?.why === "crashed")
@@ -95,19 +96,44 @@ test("a version that doesn't start gives its place back", { skip }, async () => 
   assert.ok(!existsSync(join(update, "codevisor-server.sqlite")), "The copy is still there")
 })
 
-function publish(version, build, folder) {
+test("the next version still gets in, and the old one goes after a week", { skip }, async () => {
+  publish(serverLike("4.0.0", 10))
+  await ask("/v1/update/apply?channel=stable", {})
+  await answersAs("4.0.0")
+  await becomes((state) => state === "healthy")
+  assert.equal(await hasProject("Orchard"), true)
+  assert.equal(buildIn(`${installed}.previous`), 7)
+
+  const weekAgo = { ...JSON.parse(recordText()), since_ms: Date.now() - 7 * 86_400_000 }
+  writeFileSync(record, JSON.stringify(weekAgo))
+  for (let left = 900; left > 0 && existsSync(record); left--) await wait(100)
+  assert.ok(!existsSync(record), "The record is still there")
+  assert.ok(!existsSync(`${installed}.previous`), "The old version is still there")
+  assert.ok(!existsSync(join(update, "codevisor-server.sqlite")), "The copy is still there")
+  assert.equal((await health()).version, "4.0.0")
+})
+
+function publish(folder) {
+  const { version, buildNumber: build } = JSON.parse(
+    readFileSync(join(folder, "BUILD.json"), "utf8")
+  )
   const name = `codevisor-server-${build}.tar.gz`
   const archive = join(FEED_FOLDER, name)
-  writeFileSync(join(folder, "BUILD.json"), JSON.stringify({ version, buildNumber: build }))
   execFileSync("tar", ["-C", folder, "-czf", archive, "."])
   const archiveURL = `https://updates.codevisor.dev/rehearsal/${name}`
   const manifest = { version, buildNumber: build, targets: { [target]: { archiveURL } } }
   writeFileSync(join(FEED_FOLDER, "server.json"), JSON.stringify(manifest))
 }
 
-function brokenServer() {
-  const folder = join(root, "broken")
+function serverLike(version, buildNumber) {
+  const folder = join(root, version)
   cpSync(NEW_SERVER, folder, { recursive: true, verbatimSymlinks: true })
+  writeFileSync(join(folder, "BUILD.json"), JSON.stringify({ version, buildNumber }))
+  return folder
+}
+
+function brokenServer() {
+  const folder = serverLike("3.0.0", 9)
   const program = join(folder, "bin/codevisor-server")
   rmSync(program)
   writeFileSync(program, "#!/bin/sh\nexit 1\n")

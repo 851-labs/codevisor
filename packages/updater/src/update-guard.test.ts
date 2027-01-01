@@ -97,6 +97,7 @@ describe("guardIn", () => {
 describe("readGuardedOutcome", () => {
   it.each([
     [{ restored: { why: "crashed" } }, "cameBack"],
+    [{ restored: { why: "asked" } }, "wentBack"],
     [{ restore_failed: { why: "silent" } }, "cameBack"],
     [{ not_installed: { why: "still_running" } }, "neverInstalled"]
   ])("knows that %j ended as %s", (state, kind) => {

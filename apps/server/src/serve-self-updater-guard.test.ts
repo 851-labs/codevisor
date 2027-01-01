@@ -92,14 +92,24 @@ describe.skipIf(process.platform === "win32")("an update that brings a guard", (
     expect((await server.check()).lastApply).toMatchObject({ state: "failed" })
   })
 
-  it("isn't offered again after it had to give its place back", async () => {
+  const comeBack = (why: string): void => {
     mkdirSync(dirname(recordFile()))
-    const record = { new_build: 8, since_ms: Date.now(), state: { restored: { why: "crashed" } } }
+    const record = { new_build: 8, since_ms: Date.now(), state: { restored: { why } } }
     writeFileSync(recordFile(), JSON.stringify(record))
+  }
 
+  it("isn't offered again after it had to give its place back", async () => {
+    comeBack("crashed")
     const info = await updater().check({ channel: "stable" })
     expect(info.updateAvailable).toBe(false)
     expect(info.lastApply?.message).toMatch(/did not work on this machine/)
+  })
+
+  it("isn't offered again or called a failure after somebody went back", async () => {
+    comeBack("asked")
+    const info = await updater().check({ channel: "stable" })
+    expect(info.updateAvailable).toBe(false)
+    expect(info.lastApply).toBeUndefined()
   })
 })
 

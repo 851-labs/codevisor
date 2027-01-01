@@ -21,6 +21,7 @@ export interface GuardedUpdate {
 
 export type GuardedOutcome =
   | { readonly kind: "cameBack"; readonly build: number; readonly at: string }
+  | { readonly kind: "wentBack"; readonly build: number; readonly at: string }
   | { readonly kind: "neverInstalled"; readonly build: number; readonly at: string }
 
 export const guardIn = (runtime: string): string | undefined => {
@@ -97,7 +98,9 @@ const readRecord = (path: string): unknown => {
 }
 
 const outcomeOf = (state: unknown): GuardedOutcome["kind"] | undefined => {
-  if (jsonField(state, "restored") !== undefined) return "cameBack"
+  const restored = jsonField(state, "restored")
+  if (jsonField(restored, "why") === "asked") return "wentBack"
+  if (restored !== undefined) return "cameBack"
   if (jsonField(state, "restore_failed") !== undefined) return "cameBack"
   return jsonField(state, "not_installed") === undefined ? undefined : "neverInstalled"
 }

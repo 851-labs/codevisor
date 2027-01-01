@@ -10,19 +10,26 @@ pub struct FirstStart { priv report: str, priv build: f64 }
 
 /// Nothing, when no update waits for a report of this version. A Mac app reports for its server.
 pub fn first_start(places: Places, build: server.values.Value, is_app_owned: bool) -> Option<FirstStart> needs { server.app.AppHost } {
-    let folder = update_folder(places, is_app_owned)
+    let folder = update_folder(places.data, is_app_owned)
     let record = server.files.join(folder, RECORD)
     let change = read_state(record)?
     let own = build.number_of("buildNumber")?
     if change.number_of("new_build") != .Some(own) || is_over(change) { return .None }
-    bring_guard(folder, record)
+    ask_guard(folder, "resume", record)
     if is_app_owned { return .None }
     .Some(FirstStart { report: change.filled("report")?, build: own })
 }
 
 /// A server of the Mac app shares the folder that the app updates in. Another one may have a disk only for its data.
-priv fn update_folder(places: Places, is_app_owned: bool) -> str {
-    server.files.join(if is_app_owned { server.files.folder_of(places.data) } else { places.data.clone() }, "update")
+priv fn update_folder(data: str, is_app_owned: bool) -> str {
+    server.files.join(if is_app_owned { server.files.folder_of(data) } else { data.clone() }, "update")
+}
+
+/// The version before this one goes when its time is over or the disk is almost full. The guard knows when.
+pub fn tidy_update(settings: server.app.Settings) needs { server.app.AppHost } {
+    let folder = update_folder(settings.data, settings.is_app_owned)
+    let record = server.files.join(folder, RECORD)
+    if read_state(record) is .Some(_) { ask_guard(folder, "tidy", record) }
 }
 
 priv fn is_over(change: server.values.Value) -> bool {
@@ -30,13 +37,13 @@ priv fn is_over(change: server.values.Value) -> bool {
     change.is_text("state", "healthy") || state.has("restored") || state.has("restore_failed") || state.has("not_installed")
 }
 
-/// After a power cut nobody else does. A guard that is still at work stays the only one.
-priv fn bring_guard(folder: str, record: str) needs { server.app.AppHost } {
+/// `resume` brings the guard back after a power cut, when nobody else does. One that is still at work stays the only one.
+priv fn ask_guard(folder: str, what: str, record: str) needs { server.app.AppHost } {
     let name = if std.os.target() == .Windows { "codevisor-update.exe" } else { "codevisor-update" }
     let command = std.sys.command(server.files.join(folder, name))
-    command.args = ["resume", record.clone()]
+    command.args = [what.clone(), record.clone()]
     if (try server.processes.leave_running(command, .Null)) is .Err(thrown) {
-        std.sys.Stdio.eprintln("The guard of this update could not be started: ${thrown.message}")
+        std.sys.Stdio.eprintln("The guard of the last update could not be started: ${thrown.message}")
     }
 }
 
