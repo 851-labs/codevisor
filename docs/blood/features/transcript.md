@@ -53,9 +53,9 @@ Server history plus local client transcript and attachment caches survive restar
 - [ ] (S) See the same subtly rounded Reset Tab button when a chat disappears. This waits for client-look to support the standard button shape.
 - [ ] (M) See why an unavailable agent cannot reply. This waits for client-foundation.
 - [ ] (S) Expand work in one view without changing another and reopen the tab without the old selection. The two-view check waits for a Swift reference.
-- [ ] (M) See who sent each message, its attachments and quoted text, and whether a queued message is still waiting or needs attention. This waits for client-foundation.
-- [ ] (M) Read headings, tables and highlighted code, scroll wide examples and copy code without extra text.
-- [ ] (M) Open file references and inline media and tell whether a preview is loading, offline or missing.
+- [ ] (M) See who sent a message, the full attachment preview and quoted text, and whether a queued message is waiting on a tool. Queue actions wait for client-foundation.
+- [ ] (S) Scroll a wide code example sideways with Shift and the mouse wheel, as well as a horizontal wheel.
+- [ ] (M) Open file references, see large pictures and film posters inline and tell an offline preview from a missing file.
 - [ ] (M) Expand a turn, earlier steps, implementation, groups and individual calls independently and see how long the work took.
 - [ ] (L) Inspect nested calls, full input and output, exit status, pending diffs and running, blocked, failed or cancelled steps without losing my place.
 - [ ] (M) See image generation progress, cancel a request, understand a failure and open the resulting image.
