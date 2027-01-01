@@ -1,4 +1,5 @@
-// A list with numbered rows, as the table that NSTableView shows VoiceOver. Included by a11y_mac.m.
+// A list with numbered rows, as the table that NSTableView shows VoiceOver, and a list to read, as its texts and
+// buttons. Included by a11y_mac.m.
 
 @implementation UiA11yPart
 
@@ -28,7 +29,7 @@
 - (void)setAccessibilityFocused:(BOOL)focused { if (self.speaks) self.owner.accessibilityFocused = focused; }
 - (id)accessibilityParent {
     if (self.kind == UI_A11Y_PART_CELL) return self.owner.rowElement;
-    if (self.isWords) return [self.owner part:UI_A11Y_PART_CELL];
+    if (self.isWords) return self.owner.isItemRow ? [self.owner part:UI_A11Y_PART_CELL] : self.owner.accessibilityParent;
     return self.kind == UI_A11Y_PART_ROW ? self.owner.exposedParent : self.owner;
 }
 - (NSArray *)accessibilityChildren {
@@ -36,10 +37,27 @@
     if (!owner || self.kind == UI_A11Y_PART_COLUMN || self.isWords) return @[];
     if (self.kind == UI_A11Y_PART_ROW) return @[[owner part:UI_A11Y_PART_CELL]];
     if (!owner.isItemRow) return @[owner];
-    if (owner.rowWords.length == 0) return owner.exposedChildren;
-    return [@[[owner part:UI_A11Y_PART_WORDS]] arrayByAddingObjectsFromArray:owner.exposedChildren];
+    NSMutableArray *out = [NSMutableArray array];
+    if (owner.rowWords.length > 0) [out addObject:[owner part:UI_A11Y_PART_WORDS]];
+    for (UiA11yElement *child in owner.exposedChildren) {
+        // Its buttons are the actions of the row. VoiceOver would say each of them with every row.
+        bool action = child.roleRaw == UI_A11Y_ROLE_BUTTON && child.labelText.length > 0 && child.isAccessibilityEnabled;
+        if (!action || child.isAccessibilityFocused) [out addObject:child];
+    }
+    return out;
 }
 - (NSArray *)accessibilityVisibleChildren { return self.kind == UI_A11Y_PART_ROW ? self.accessibilityChildren : nil; }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#pragma clang diagnostic ignored "-Wdeprecated-implementations"
+- (NSArray<NSAccessibilityActionName> *)accessibilityActionNames {
+    return [[super accessibilityActionNames] arrayByAddingObject:SCROLL_TO_VISIBLE];
+}
+- (void)accessibilityPerformAction:(NSAccessibilityActionName)action {
+    if ([action isEqualToString:SCROLL_TO_VISIBLE]) [self.owner accessibilityPerformAction:action];
+    else [super accessibilityPerformAction:action];
+}
+#pragma clang diagnostic pop
 - (NSArray *)accessibilityRows {
     if (self.kind != UI_A11Y_PART_COLUMN) return nil;
     NSMutableArray *cells = [NSMutableArray array];
@@ -96,11 +114,30 @@
     return part;
 }
 
-// A list with numbered rows is a table, which is where VoiceOver reads a row's place from.
+// A list with numbered rows to choose from is a table, which is where VoiceOver reads a row's place from.
 - (BOOL)isTable {
     if (self.roleRaw != UI_A11Y_ROLE_LIST) return NO;
     for (UiA11yElement *child in self.childList) {
-        if (child.roleRaw == UI_A11Y_ROLE_LIST_ITEM && child.hasPlace) return YES;
+        bool chosen = child.canPress || child.isAccessibilitySelected;
+        if (child.roleRaw == UI_A11Y_ROLE_LIST_ITEM && child.hasPlace && chosen) return YES;
+    }
+    return NO;
+}
+// A list whose rows are there to be read, such as a chat. VoiceOver gets its texts and buttons one after another.
+- (BOOL)isTextList {
+    if (self.roleRaw != UI_A11Y_ROLE_LIST || self.isTable) return NO;
+    for (UiA11yElement *child in self.childList) if (child.roleRaw == UI_A11Y_ROLE_LIST_ITEM) return YES;
+    return NO;
+}
+- (BOOL)isTextRow {
+    return self.roleRaw == UI_A11Y_ROLE_LIST_ITEM && self.store.byId[@(self.parentId)].isTextList;
+}
+// Whether the row has something that says the same, such as the button that opens it.
+- (BOOL)isSaidByChild {
+    for (id child in self.exposedChildren) {
+        if (![child isKindOfClass:UiA11yElement.class]) continue;
+        NSString *said = [(UiA11yElement *)child labelText];
+        if ([said isEqualToString:self.valueText] || [said isEqualToString:self.labelText]) return YES;
     }
     return NO;
 }
@@ -122,6 +159,7 @@
 }
 // VoiceOver counts the rows that it gets. A list with more rows than are drawn says the place by itself.
 - (NSString *)rowWords {
+    if (self.isTextRow) return self.isSaidByChild ? nil : self.words;
     bool whole = self.store.byId[@(self.parentId)].rowElements.count == self.setSize;
     return self.words.length == 0 || whole ? self.words : self.placedWords;
 }

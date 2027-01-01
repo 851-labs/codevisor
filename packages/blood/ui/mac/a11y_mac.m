@@ -123,7 +123,9 @@ static NSString *utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
 - (id)ownValue;
 - (NSString *)spokenHelp;
 - (BOOL)isPlainGroup;
-- (void)addExposedTo:(NSMutableArray<UiA11yElement *> *)out;
+- (BOOL)isLeftOut;
+- (UiA11yElement *)dialog;
+- (void)addExposedTo:(NSMutableArray *)out;
 @end
 
 @interface UiA11yStore : NSObject
@@ -135,6 +137,7 @@ static NSString *utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
 @property (nonatomic, weak) id container;        // What holds the roots, when it isn't the view.
 @property (nonatomic, assign) BOOL away;         // The keyboard is with another tree of the same window.
 @property (nonatomic, assign) uint64_t focusId;
+@property (nonatomic, assign) uint64_t dialogId; // What the keyboard is in.
 @property (nonatomic, assign) uint64_t updateSeq;
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, UiA11yElement *> *byId;
 @property (nonatomic, strong) NSMutableArray<UiA11yElement *> *order;
@@ -191,17 +194,29 @@ static NSString *utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
         && (self.flagsRaw & (UI_A11Y_FLAG_HAS_MENU | UI_A11Y_FLAG_MENU_BUTTON)) == 0u && !self.isAccessibilityFocused;
 }
 
-- (void)addExposedTo:(NSMutableArray<UiA11yElement *> *)out {
-    if (!self.isPlainGroup) { [out addObject:self]; return; }
+- (void)addExposedTo:(NSMutableArray *)out {
+    if (!self.isLeftOut) { [out addObject:self]; return; }
+    if (self.isTextRow && self.rowWords.length > 0) [out addObject:[self part:UI_A11Y_PART_WORDS]];
     for (UiA11yElement *child in self.childList) [child addExposedTo:out];
 }
 
-- (BOOL)isAccessibilityElement {
-    return !self.isPlainGroup;
+- (BOOL)isLeftOut { return self.isPlainGroup || self.isTextRow; }
+
+- (BOOL)isAccessibilityElement { return !self.isLeftOut; }
+
+// What it is in. AppKit announces a window or a sheet, and a dialog in our window is neither.
+- (UiA11yElement *)dialog {
+    UiA11yElement *el = self;
+    for (uint32_t depth = 0u; el && depth < A11Y_MAX_PARENT_DEPTH; depth++) {
+        if (el.roleRaw == UI_A11Y_ROLE_DIALOG) return el;
+        el = el.parentId != 0uLL ? self.store.byId[@(el.parentId)] : nil;
+    }
+    return nil;
 }
 
 - (NSAccessibilityRole)accessibilityRole {
     if (self.isTable) return NSAccessibilityTableRole;
+    if (self.isTextList) return NSAccessibilityGroupRole;
     if (self.isPopUpButton) return NSAccessibilityPopUpButtonRole;
     if (self.roleRaw == UI_A11Y_ROLE_BUTTON && (self.flagsRaw & UI_A11Y_FLAG_MENU_BUTTON) != 0u) return NSAccessibilityMenuButtonRole;
     return ns_role_for(self.roleRaw);
@@ -419,7 +434,7 @@ static NSString *utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
     for (uint32_t depth = 0u; el.parentId != 0uLL && depth < A11Y_MAX_PARENT_DEPTH; depth++) {
         UiA11yElement *p = st.byId[@(el.parentId)];
         if (!p || p == el) break;
-        if (!p.isPlainGroup) return p;
+        if (!p.isLeftOut) return p;
         el = p;
     }
     return nil;
@@ -437,7 +452,7 @@ static NSString *utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
 - (NSArray *)accessibilityVisibleChildren { return self.isItemRow ? self.accessibilityChildren : nil; }
 
 - (NSArray *)exposedChildren {
-    NSMutableArray<UiA11yElement *> *out = [NSMutableArray arrayWithCapacity:self.childList.count];
+    NSMutableArray *out = [NSMutableArray arrayWithCapacity:self.childList.count];
     for (UiA11yElement *child in self.childList) [child addExposedTo:out];
     return out;
 }
@@ -462,7 +477,9 @@ static NSString *utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
         id hit = [child accessibilityHitTest:point];
         if (hit) return hit;
     }
-    if (self.isPlainGroup || !NSPointInRect(point, [self accessibilityFrame])) return nil;
+    if (!NSPointInRect(point, [self accessibilityFrame])) return nil;
+    if (self.isTextRow && self.rowWords.length > 0) return [self part:UI_A11Y_PART_WORDS];
+    if (self.isLeftOut) return nil;
     return self.isItemRow ? [self part:UI_A11Y_PART_CELL] : self;
 }
 
@@ -863,7 +880,7 @@ bool ui_mac_a11y_update(
                 NSAccessibilityPostNotification(tel, NSAccessibilityTitleChangedNotification);
             }
             for (UiA11yElement *vel in value_changed_els) {
-                id teller = vel.isItemRow ? (id)[vel part:UI_A11Y_PART_CELL] : (id)vel;
+                id teller = vel.isItemRow || vel.isTextRow ? (id)[vel part:UI_A11Y_PART_WORDS] : (id)vel;
                 NSAccessibilityPostNotification(teller, NSAccessibilityValueChangedNotification);
             }
             for (UiA11yElement *oel in opened_els) {
@@ -878,6 +895,11 @@ bool ui_mac_a11y_update(
                 if (next_focus_el.isText && sel.hasPlace) announce(view, sel.placedWords, NSAccessibilityPriorityMedium);
             }
             if (did_focus_change && !st.away) {
+                UiA11yElement *dialog = next_focus_el.dialog;
+                if (dialog && dialog.nodeId != st.dialogId && dialog.labelText.length > 0) {
+                    announce(view, [dialog.labelText stringByAppendingString:@", dialog"], NSAccessibilityPriorityHigh);
+                }
+                st.dialogId = dialog.nodeId;
                 id target = next_focus_el ?: st.container ?: view;
                 NSAccessibilityPostNotification(target, NSAccessibilityFocusedUIElementChangedNotification);
             }
@@ -900,7 +922,7 @@ void *ui_mac_a11y_root_children(UiMacA11y *a) {
     UiA11yStore *st = store_of(a);
     if (!st) return NULL;
     // The tree is built once per question, and lives as long as the answer to it.
-    NSMutableArray<UiA11yElement *> *out = [NSMutableArray arrayWithCapacity:st.roots.count];
+    NSMutableArray *out = [NSMutableArray arrayWithCapacity:st.roots.count];
     for (UiA11yElement *el in st.roots) [el addExposedTo:out];
     return (void *)CFAutorelease(CFBridgingRetain(out));
 }

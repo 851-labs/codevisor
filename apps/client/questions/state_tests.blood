@@ -24,6 +24,15 @@ test "selection order follows the agent, Other comes last and deselecting it for
     assert f.pages[1].entry() is .None
 }
 
+test "a listener hears the question, and each choice that the arrows get to" {
+    let f = Form.of(example("one"))
+    assert f.said() == "Question with 2 choices: Pick a colour"
+    assert f.pages[0].said(1) == "Gold, 2 of 2"
+    f.page = 1
+    f.pages[1].choose(2)
+    assert f.said() == "Question with 3 choices: Add colours" && f.pages[1].said(2) == "Other, selected, 3 of 3"
+}
+
 test "a rejected answer restores both pages and a different request ignores an old timer or reply" {
     let s = State {}
     let c = ui.Cmds.new<Msg>()

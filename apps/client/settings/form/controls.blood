@@ -81,7 +81,7 @@ fn State.draw_control<M: std.Clone + std.Storable>(
                 if is_small && status is .Done(words) { draw_done(words, p, mut v) }
                 else if !is_after { draw_status(status, widest, p, mut v) }
                 for k in 0..buttons.len() {
-                    s.draw_button("button $k", buttons[k], place.is_enabled, p, mut v, is_small)
+                    s.draw_button("button $k", buttons[k], place.is_enabled, p, mut v, is_small, r.title)
                 }
                 if r.is_led_by_control { v.spacer("between", .Fill, .Fixed(1.0)) }
                 if is_after { draw_status(status, widest, p, mut v) }
@@ -154,7 +154,7 @@ priv const WIDE_INSET: f32 = 10.0
 
 fn State.draw_button<M: std.Clone + std.Storable>(
     s: State, key: str, b: client.settings.rows.Button<M>, is_enabled: bool, p: kit.Palette, mut v: ui.View<Msg<M>>
-    is_small: bool = false
+    is_small: bool = false, about: str = ""
 ) {
     let state = kit.ControlState { is_enabled: is_enabled && b.is_enabled }
     let role: kit.ButtonRole = match b.kind {
@@ -173,7 +173,7 @@ fn State.draw_button<M: std.Clone + std.Storable>(
     }
     let .Some(icon) = b.icon else {
         let size: kit.Size = if is_small { .Small } else { .Regular }
-        kit.button(mut v, key, b.title, kit.Button { role, size, state }, p, move send)
+        kit.button(mut v, key, b.title, kit.Button { role, size, state, help: about.clone() }, p, move send)
         return
     }
     // A circle with a triangle in it needs more room than a sign.

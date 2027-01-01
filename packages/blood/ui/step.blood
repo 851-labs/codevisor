@@ -135,7 +135,7 @@ pub enum Input {
     /// Focus or activate an enabled control in the last presented frame by stable identity.
     Focus { id: ui.Id }
     Activate { id: ui.Id }
-    /// The VoiceOver cursor moved to `id`.
+    /// The VoiceOver cursor moved to `id`, which scrolls into view.
     Voice { id: ui.Id }
     Resize { width: f32, height: f32 }
     /// Monotonic clock tick; timestamps earlier than `Scene.now_ns` are ignored.
@@ -4832,7 +4832,11 @@ fn input_begin<Msg: std.Clone>(mut w: Scene<Msg>, ev: Input, serial: u64) -> Inp
             } else { (ui.engine.FrameKind.Idle, .Done) }
         }
         ui.Input.Select { lo, hi } => (paint_if(ui.engine.select_units(mut w, lo, hi)), .Done)
-        ui.Input.Voice { id } => (paint_if(w.eph.voice_to(id)), .Done)
+        ui.Input.Voice { id } => {
+            let kept = w.eph.voice_to(id)
+            let moved = ui.engine.scroll_to(mut w, id, .Reveal, false)
+            (paint_if(kept || moved), .Done)
+        }
         ui.Input.Resize { width, height } => {
             w.slab.v.vw = ui.nonneg_f32(width)
             w.slab.v.vh = ui.nonneg_f32(height)

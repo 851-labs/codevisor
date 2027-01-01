@@ -63,6 +63,11 @@ static UiA11yNode pressed(UiA11yNode n) {
     return n;
 }
 
+static UiA11yNode tall(UiA11yNode n) {
+    n.h = 100.0f;
+    return n;
+}
+
 static UiA11yNode leveled(UiA11yNode n, uint16_t level) {
     n.level = level;
     return n;
@@ -100,6 +105,9 @@ static void print_element(NSAccessibilityElement *el) {
         say(line, @"at", NSStringFromRange(el.accessibilityRowIndexRange));
     }
     bool row = [el.accessibilityRole isEqualToString:NSAccessibilityRowRole];
+    if ([el isAccessibilitySelectorAllowed:@selector(accessibilityOrientation)]) {
+        [line appendString:el.accessibilityOrientation == NSAccessibilityOrientationVertical ? @" upright" : @" lying"];
+    }
     if (row && [el isAccessibilitySelectorAllowed:@selector(isAccessibilityEnabled)]) [line appendString:@" enabled"];
     say(line, @"holds", ids_of(el.accessibilityChildren));
     if ([el isAccessibilitySelectorAllowed:@selector(accessibilityRows)]) {
@@ -137,13 +145,19 @@ int main(void) {
             node(14, 0, UI_A11Y_ROLE_TEXT_FIELD, "Name", "Name", 0),
             node(15, 0, UI_A11Y_ROLE_LABEL, "Plain words", "", 0),
             pressed(node(16, 0, UI_A11Y_ROLE_SLIDER, "Volume", "60", 0)),
-            node(17, 0, UI_A11Y_ROLE_SPLITTER, "Resize sidebar", "254", 0),
+            tall(node(17, 0, UI_A11Y_ROLE_SPLITTER, "Resize sidebar", "254", 0)),
             placed(node(20, 1, UI_A11Y_ROLE_LIST_ITEM, "Answer", "Done.", UI_A11Y_FLAG_READ_ONLY), 5, 10),
             pressed(node(21, 0, UI_A11Y_ROLE_BUTTON, "New Thread", "", 0)),
             node(22, 21, UI_A11Y_ROLE_GROUP, "", "", 0),
             node(23, 22, UI_A11Y_ROLE_LABEL, "New Thread", "", 0),
             node(24, 22, UI_A11Y_ROLE_LABEL, "3 drafts", "", 0),
+            pressed(node(26, 2, UI_A11Y_ROLE_BUTTON, "Pin Fix the map", "", 0)),
+            node(30, 0, UI_A11Y_ROLE_LIST, "Messages", "", 0),
+            placed(node(31, 30, UI_A11Y_ROLE_LIST_ITEM, "You", "Why?", UI_A11Y_FLAG_READ_ONLY), 1, 2),
+            placed(node(32, 30, UI_A11Y_ROLE_LIST_ITEM, "Work", "Worked for 9s", UI_A11Y_FLAG_READ_ONLY), 2, 2),
+            pressed(node(33, 32, UI_A11Y_ROLE_BUTTON, "Worked for 9s", "", 0)),
             node(18, 0, UI_A11Y_ROLE_DIALOG, "Preview", "", 0),
+            pressed(node(27, 18, UI_A11Y_ROLE_BUTTON, "Open", "", 0)),
             pressed(node(19, 0, UI_A11Y_ROLE_LINK, "Notes", "", 0)),
         };
         const uint64_t count = sizeof(nodes) / sizeof(nodes[0]);
@@ -161,6 +175,7 @@ int main(void) {
         // An arrow key in the search chooses another row.
         for (uint64_t i = 0; i < count; i++) if (nodes[i].id == 5) nodes[i].flags |= UI_A11Y_FLAG_SELECTED;
         if (!ui_mac_a11y_update(a, nodes, count, NULL, 0, words, used, 12, true)) return 1;
+        if (!ui_mac_a11y_update(a, nodes, count, NULL, 0, words, used, 27, true)) return 1;
         ui_mac_a11y_destroy(a);
     }
     return 0;

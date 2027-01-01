@@ -9,11 +9,15 @@ typedef enum { UI_A11Y_PART_ROW, UI_A11Y_PART_CELL, UI_A11Y_PART_WORDS, UI_A11Y_
 @property (nonatomic, assign) UiA11yPartKind kind;
 @end
 
+static NSAccessibilityActionName const SCROLL_TO_VISIBLE = @"AXScrollToVisible";
+
 @interface UiA11yElement (Table)
 - (UiA11yPart *)part:(UiA11yPartKind)kind;
 - (BOOL)isTable;
+- (BOOL)isTextList;
 - (BOOL)isRow;
 - (BOOL)isItemRow;
+- (BOOL)isTextRow;
 - (NSString *)rowWords;
 - (NSString *)placedWords;  // For a row that is chosen while the keyboard is elsewhere.
 - (id)rowElement;

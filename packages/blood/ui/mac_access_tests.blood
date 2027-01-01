@@ -61,6 +61,32 @@ priv fn heard(bin: str, define: str) -> str needs { std.sys.Process } fails { st
     }
 }
 
+/// The rows of a chat are there to be read, not to be chosen from. VoiceOver walks texts and buttons one by one.
+@tag("live") test "a chat is its texts and buttons, and a row's own buttons are its actions" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let td = std.r#test.TempDir.with_prefix("ui_mac_access_chat")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let out = heard(td.join("probe")?, "-DUI_A11Y_TEST")?
+        assert out.contains("30: AXGroup kind=group label=Messages rows=2 holds=31.words,33\n")
+        assert out.contains("31.words: AXStaticText kind=text value=You, Why?\n")
+        assert out.contains("33: AXButton kind=button title=Worked for 9s press\n")
+        // "Pin" is an action of the row, so it isn't said with every row.
+        assert out.contains("2.cell: AXCell kind=cell press at={1, 1} holds=2.words\n")
+        assert !out.contains("has another parent")
+    }
+}
+
+@tag("live") test "a dialog says its title when the keyboard gets into it" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let td = std.r#test.TempDir.with_prefix("ui_mac_access_dialog")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let out = heard(td.join("probe")?, "-DUI_A11Y_TEST")?
+        assert out.contains("said Preview, dialog\n27 heard AXFocusedUIElementChanged\n")
+    }
+}
+
 @tag("live") test "a heading has its own kind and its level on every macOS" {
     if std.os.target_os() != 1u8 { return }
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
@@ -109,7 +135,7 @@ priv fn heard(bin: str, define: str) -> str needs { std.sys.Process } fails { st
         let out = heard(td.join("probe")?, "-DUI_A11Y_TEST")?
         assert out.contains("15: AXStaticText kind=text value=Plain words\n")
         assert out.contains("16: AXSlider kind=slider label=Volume value=60 step\n")
-        assert out.contains("17: AXSplitter kind=splitter label=Resize sidebar value=254 step\n")
+        assert out.contains("17: AXSplitter kind=splitter label=Resize sidebar value=254 step upright\n")
         assert out.contains("18: AXGroup sub=AXDialog kind=dialog label=Preview modal=1\n")
         assert out.contains("19: AXLink kind=link label=Notes press\n")
         // It has its own words once, and the others.
