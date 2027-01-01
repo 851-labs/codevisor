@@ -11,13 +11,15 @@
 
 - [x] See the whole window of the packaged app beside the Swift one, light and dark. The traffic lights, the bars and the three parts of the window are in the same places. That Mac always shows scroll bars, and macOS 26 rounds the corners more than the newer macOS of the Swift picture.
 
+- [x] Find the window where the Swift app had it, also on a second screen, and there again at the next start. Without that screen it comes to the main one. The window of the Swift app was a stand-in that macOS treats the same, and the second screen was a virtual one. After full screen both apps open as a window, because macOS doesn’t bring back full screen either.
+
 ![The Swift app at the left, this client at the right, light](screens/window-light.png)
 
 ![The Swift app at the left, this client at the right, dark](screens/window-dark.png)
 
 ## Left
 
-- [ ] (S) Find the window in full screen or on a second screen when the Swift app had it there. Its place came across in a real update. These two are tried with tests only.
+Nothing that I know of. Somebody who switches misses nothing here.
 
 ## State and service
 
