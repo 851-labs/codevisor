@@ -18,7 +18,7 @@ pub struct State {
     priv list: kit.navigation.State
     priv choice: Grouping = .Automatic
     priv footer: Footer = .Hidden
-    priv folded: Vec<str> = []
+    priv folded: Vec<Group> = []
 }
 pub fn State.new() -> State {
     let options = kit.navigation.Options { top: kit.TOOLBAR_HEIGHT, focuses_headings: true }
@@ -35,8 +35,10 @@ pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: 
     let id = selection.row_id()
     if s.list.item(id).is_some() { s.list.select(id, now); return }
     if selection is .Workspace(key) && known.workspace(key) is .Some(w) {
-        let group = if s.grouping(known) == .Machine { machine_key(w) } else { project_key(w) }
-        let heading = if s.grouping(known) == .Machine { "Machines" } else { "Projects" }
+        let group = if s.grouping(known) == .Machine { Group.Machine(w.machine.clone()) } else {
+            Group.project(w)
+        }
+        let heading = if s.grouping(known) == .Machine { Group.Machines } else { Group.Projects }
         s.folded.retain { one => one != group && one != heading }
     }
     s.show(known, selection, now)
@@ -61,12 +63,13 @@ pub fn State.on(
             .NewChat => Out.NewChat, .Workspace(id) => Out.Open(id)
         } })
         .Some(.Toggled(id)) => {
-            if s.folded.contains(id) { s.folded.retain { one => one != id } } else { s.folded.push(id.clone()) }
+            let group = group_for(id, known) ?? return .None
+            if s.folded.contains(group) { s.folded.retain { one => one != group } } else { s.folded.push(group) }
             s.show(known, selection, cmds.now())
         }
         .Some(.ActionPressed { id, action: "New Chat" }) => {
             for w in known.workspaces {
-                if project_key(w) == id {
+                if Group.project(w).id() == id {
                     return .Some(.NewChatIn { machine: w.machine.clone(), project: w.project_id.clone() })
                 }
             }

@@ -1,7 +1,6 @@
 /// The rows of the list, made from what is known.
 namespace client.sidebar
 
-priv const MACHINE_PREFIX: str = "machine:"
 priv const WORKSPACE_PREFIX: str = "workspace:"
 priv const NEW_CHAT_ROW: str = "new-chat"
 /// A row with the name of the project under its title.
@@ -33,35 +32,37 @@ fn State.rows(s: State, known: client.workspaces.Snapshot) -> Vec<kit.navigation
     let loose: Vec<u64> = []
     if mode == .Machine {
         for m in known.machines {
-            headings.push(machine_row(m, s.folded.contains("$MACHINE_PREFIX${m.id.text}")))
+            headings.push(machine_row(m, s.folded.contains(.Machine(m.id.clone()))))
         }
     }
     for i in 0..known.workspaces.len() {
         let w = known.workspaces[i]
         if mode == .Machine {
-            children.push_entry(machine_key(w), i)
+            children.push_entry(Group.Machine(w.machine.clone()).id(), i)
         } else if mode == .Project && !w.project.is_empty() {
-            let key = project_key(w)
+            let group = Group.project(w)
+            let key = group.id()
             if !children.contains(key) {
                 let row = kit.navigation.Item.new(key, w.project, client.icons.Icon.Project.symbol())
                 row.actions = [kit.navigation.Action { symbol: client.icons.Icon.NewChat.symbol(), label: "New Chat" }]
                 row.role = .Group
-                row.is_expanded = .Some(!s.folded.contains(key))
+                row.is_expanded = .Some(!s.folded.contains(group))
                 headings.push(move row)
             }
             children.push_entry(key, i)
         } else { loose.push(i) }
     }
     if !headings.is_empty() {
-        let title = if mode == .Machine { "Machines" } else { "Projects" }
+        let all = if mode == .Machine { Group.Machines } else { Group.Projects }
+        let title = all.id()
         let heading = kit.navigation.Item.heading(title, title)
-        heading.is_expanded = .Some(!s.folded.contains(title))
+        heading.is_expanded = .Some(!s.folded.contains(all))
         out.push(move heading)
-        if !s.folded.contains(title) {
+        if !s.folded.contains(all) {
             for group in move headings {
                 let id = group.id.clone()
                 let members = children.lookup(id) ?? []
-                let closed = s.folded.contains(id)
+                let closed = group.is_expanded == .Some(false)
                 if closed { group.detail = "${members.len()}" }
                 out.push(move group)
                 if closed { continue }
@@ -74,14 +75,30 @@ fn State.rows(s: State, known: client.workspaces.Snapshot) -> Vec<kit.navigation
     for i in loose { out.push(workspace_row(known.workspaces[i], known, mode, .None)) }
     out
 }
-fn machine_key(w: client.workspaces.Workspace) -> str { "$MACHINE_PREFIX${w.machine.text}" }
-fn project_key(w: client.workspaces.Workspace) -> str {
-    if w.repository is .Some(repo) && !repo.is_empty() { return "repository:$repo" }
-    "project:${w.machine.text}:${w.project_id}"
+@derive(Eq) enum Group {
+    Machines, Projects, Machine(client.workspaces.MachineId), Repository(str)
+    Project(client.workspaces.MachineId, str)
+}
+fn Group.project(w: client.workspaces.Workspace) -> Group {
+    if w.repository is .Some(repo) && !repo.is_empty() { return .Repository(repo.clone()) }
+    .Project(w.machine.clone(), w.project_id.clone())
+}
+fn Group.id(g: Group) -> str {
+    match g {
+        .Machines => "Machines", .Projects => "Projects"
+        .Machine(m) => "machine:${m.text}", .Repository(repo) => "repository:$repo"
+        .Project(m, project) => "project:${m.text}:$project"
+    }
+}
+fn group_for(id: str, known: client.workspaces.Snapshot) -> Option<Group> {
+    for g in [Group.Machines, .Projects] { if g.id() == id { return .Some(g.clone()) } }
+    for m in known.machines { if Group.Machine(m.id.clone()).id() == id { return .Some(.Machine(m.id.clone())) } }
+    for w in known.workspaces { if Group.project(w).id() == id { return .Some(Group.project(w)) } }
+    .None
 }
 priv fn machine_row(m: client.workspaces.Machine, is_folded: bool) -> kit.navigation.Item {
     let row = kit.navigation.Item.new(
-        "$MACHINE_PREFIX${m.id.text}", m.name, client.icons.for_machine(m.kind).symbol()
+        Group.Machine(m.id.clone()).id(), m.name, client.icons.for_machine(m.kind).symbol()
     )
     row.role = .Group
     row.is_expanded = .Some(!is_folded)
@@ -151,7 +168,7 @@ test "folded machines keep their row and hide their workspaces" {
     assert [r.id.clone() for r in s.rows(known)] == ["new-chat", "workspace:w"]
     s.choice = .Machine
     assert [r.id.clone() for r in s.rows(known)] == ["new-chat", "Machines", "machine:m", "workspace:w"]
-    s.folded.push("machine:m")
+    s.folded.push(.Machine(home))
     assert [r.id.clone() for r in s.rows(known)] == ["new-chat", "Machines", "machine:m"]
 }
 test "a row opens what it was made for" {
@@ -193,7 +210,7 @@ test "project groups use repository identity, leave loose work outside and revea
     }
     let s = State.new()
     s.choice = .Project
-    s.folded = ["repository:notes"]
+    s.folded = [.Repository("notes")]
     s.show(known, .NewChat, 0)
     assert s.list.item("workspace:first").is_none()
     assert s.list.item("workspace:different").is_some() && s.list.item("workspace:loose").is_some()
