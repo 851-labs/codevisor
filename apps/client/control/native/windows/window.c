@@ -1,4 +1,5 @@
 #define WIN32_LEAN_AND_MEAN
+#include <limits.h>
 #include <windows.h>
 #include "../mac/window.h"
 
