@@ -1,0 +1,153 @@
+/// What a person has read. What is new in a chat in front of them counts as read at once: here first, and then on its
+/// server.
+namespace client.connection
+
+/// A chat in front of the person.
+struct Watched {
+    chat: client.workspaces.ChatPlace
+    /// What came up to here was read. One that somebody marks as unread afterwards stays so, until more comes.
+    through: i64 = -1
+}
+/// It holds until the server says the same, also when something older comes from it in between.
+struct ReadMark { chat: str, through: i64, stage: MarkStage = .Unsent }
+@derive(Copy, Eq) enum MarkStage { Unsent, Sent }
+
+/// Other chats are in front of the person now. Those that stay were read up to where they were.
+fn Hub.watch(mut h: Hub, chats: Vec<client.workspaces.ChatPlace>) {
+    let before = std.mem.take(mut h.watched)
+    for chat in chats {
+        let through = if before.find_index({ w => w.chat == chat }) is .Some(i) { before[i].through } else { -1 }
+        h.watched.push(Watched { chat: chat.clone(), through })
+    }
+}
+/// Marks what is new in the chats in front of the person. Whether the server of the machine at `i` has to hear of it.
+fn Hub.read_watched(mut h: Hub, i: u64) -> bool {
+    let marks: Vec<ReadMark> = []
+    if h.machines[i].records is .Some(all) {
+        for w in mut h.watched {
+            if w.chat.machine != h.machines[i].machine.id { continue }
+            let at = all.sessions.find_index({ x => x.id == w.chat.chat.text }) ?? continue
+            let latest = all.sessions[at].latest_attention_sequence ?? 0
+            if latest <= w.through { continue }
+            w.through = latest
+            if has_unread(all.sessions[at]) { marks.push(ReadMark { chat: w.chat.chat.text.clone(), through: latest }) }
+        }
+    }
+    let is_news = !marks.is_empty()
+    for mark in move marks {
+        h.machines[i].marks.retain { old => old.chat != mark.chat }
+        h.machines[i].marks.push(move mark)
+    }
+    h.machines[i].keep_marks()
+    is_news
+}
+priv fn has_unread(x: api.SessionSummary) -> bool {
+    (x.unread_count ?? 0) > 0 || (x.has_unread_error ?? false)
+        || (x.last_seen_attention_sequence ?? 0) < (x.latest_attention_sequence ?? 0)
+}
+/// Puts the marks on what the server sent. One that the server has by now has done its work, and so has one of a chat
+/// that is gone.
+priv fn Known.keep_marks(mut k: Known) {
+    let .Some(all) = move std.mem.replace(mut k.records, .None) else { return }
+    for mark in move std.mem.take(mut k.marks) {
+        let at = all.sessions.find_index({ x => x.id == mark.chat }) ?? continue
+        if mark.stage is .Sent && (all.sessions[at].last_seen_attention_sequence ?? 0) >= mark.through { continue }
+        mark_read(mut all.sessions[at], mark.through)
+        k.marks.push(move mark)
+    }
+    k.records = .Some(move all)
+}
+/// As the server does it.
+priv fn mark_read(mut x: api.SessionSummary, through: i64) {
+    let latest = x.latest_attention_sequence ?? 0
+    let seen = std.num.max(x.last_seen_attention_sequence ?? 0, std.num.min(through, latest))
+    x.unread_count = .Some(latest - seen)
+    if seen < latest { return }
+    x.has_unread_error = .Some(false)
+    if x.sidebar_state is .Some(.Unread | .Errored) { x.sidebar_state = .Some(.Idle) }
+}
+
+/// Tells the server of a machine what was read, whenever `signal` says that there is something, until this task is
+/// cancelled. A machine that is away hears of it when it is back.
+fn send_marks(
+    i: u64, server: Server, state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
+    signal: std.sync.Channel<()>
+) needs { api.Transport, worker.Wake, std.tasks.Tasks, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    while (try signal.recv()) is .Ok(_) {
+        let retry = api.live.Retry.new()
+        while move next_mark(i, state) is .Some((chat, through)) {
+            retry.begin()
+            let answer: Result<(), api.Failure> = match server.place.address() {
+                .Ok(at) => api.Transport.send(
+                    at, api.post_session_read(chat, api.MarkSessionReadRequest { through_sequence: through })
+                ).done()
+                .Err(why) => .Err(why)
+            }
+            if answer is .Err(why) && why.is_for_later() {
+                if !retry.wait() { return }
+                continue
+            }
+            // A server that says no knows better, and its next event says what.
+            worker.shared_lock(state).with { mut l =>
+                for mark in mut l.state.machines[i].marks {
+                    if mark.chat == chat && mark.through == through { mark.stage = .Sent }
+                }
+            }
+        }
+    }
+}
+priv fn next_mark(
+    i: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
+) -> Option<(str, i64)> needs { worker.Wake } {
+    worker.shared_lock(state).with { mut l =>
+        for mark in l.state.machines[i].marks {
+            if mark.stage == .Unsent { return .Some((mark.chat.clone(), mark.through)) }
+        }
+        .None
+    }
+}
+
+priv fn place(chat: str) -> client.workspaces.ChatPlace {
+    client.workspaces.ChatPlace {
+        machine: client.workspaces.MachineId { text: "m" }, chat: client.workspaces.ChatId { text: chat.clone() }
+    }
+}
+/// A chat with `latest` things that asked for attention, of which the server knows `seen` to be read.
+priv fn summary(latest: i64, seen: i64) -> api.SessionSummary {
+    api.SessionSummary {
+        id: "a", project_id: "p", server_id: "s", harness_id: "codex", title: "a", origin: .Codevisor, created_at: ""
+        sidebar_state: .Some(if seen < latest { .Unread } else { .Idle }), unread_count: .Some(latest - seen)
+        latest_attention_sequence: .Some(latest), last_seen_attention_sequence: .Some(seen)
+    }
+}
+/// The server says how the chat is. Gives whether it has to hear something, and whether the chat shows as unread.
+priv fn hear_summary(mut h: Hub, latest: i64, seen: i64) -> (bool, bool) {
+    let project: Vec<api.Project> = []
+    h.machines[0].records = .Some(api.NavigationSnapshot {
+        event_cursor: 1, projects: move project, sessions: [summary(latest, seen)], workspaces: [], panes: []
+        checkouts: []
+    })
+    let tells = h.read_watched(0)
+    let .Some(all) = h.machines[0].records else { return (tells, false) }
+    (tells, all.sessions[0].sidebar_state is .Some(.Unread))
+}
+test "what is new in a chat in front of the person is read at once, and stays so" {
+    let machine = client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "m" }, name: "m", kind: .Laptop, reach: .Online
+    }
+    let h = Hub { machines: [Known { machine }], seen: [] }
+    assert hear_summary(mut h, 1, 0) == (false, true)
+    h.watch([place("a")])
+    assert hear_summary(mut h, 1, 0) == (true, false)
+    // It was on its way before the server heard.
+    assert hear_summary(mut h, 1, 0) == (false, false)
+    for mark in mut h.machines[0].marks { mark.stage = .Sent }
+    assert hear_summary(mut h, 1, 0) == (false, false) && hear_summary(mut h, 1, 1) == (false, false)
+    assert h.machines[0].marks.is_empty()
+    // Somebody marks it as unread, and looks at something else beside it.
+    h.watch([place("b"), place("a")])
+    assert hear_summary(mut h, 1, 0) == (false, true)
+    assert hear_summary(mut h, 2, 0) == (true, false)
+    h.watch([])
+    assert hear_summary(mut h, 3, 2) == (false, true)
+}

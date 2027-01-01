@@ -254,6 +254,7 @@ priv fn App.run_turn(
     }
     let open = provide { LiveDesktop(sh.host_handle()) } { a.window.desktop_link() }
     if move open is .Some(m) { a.send(mut w, move m) }
+    a.window.tell_what_is_read(w.slab.v.look.key)
     if a.window.tools.pictures.is_on && !a.next_picture(sh, mut w) { a.window.tools.end_run(sh.host_handle()) }
     let busy = a.window.advance_movie(mut a.output, mut sh, mut w)
     let (keep, wait) = dev_tools.tools.run_after_turn(mut a.window.tools, sh, mut w, t)

@@ -121,6 +121,36 @@ test "who goes to a chat with keys types a message" {
     d.type_text("And by day?")
     assert d.shows("Send")
 }
+test "a chat is in front of the person only while nothing is over it" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    rest(mut d)
+    assert d.page.state.chats_in_front().is_empty()
+    let chat = client.workspaces.ChatId { text: "chart-token-spend-per-model-chat" }
+    let events: Vec<client.contents.PaneEvent> = [.Chat(client.chats.ChatEvent {
+        chat: chat.clone(), changes: [.Whole(client.samples.sample_chat(chat.text))]
+    })]
+    let page = d.page.state.pages[0].id().to_owned()
+    for m in move d.page.state.pages[0].deliver(mut events) { d.send_msg(.Page(page.clone(), move m)) }
+    assert [one.chat.clone() for one in d.page.state.chats_in_front()] == [chat]
+    for (over, back) in [(Command.NewTab, Command.PreviousTab), (.Settings, .Settings)] {
+        press(mut d, over)
+        rest(mut d)
+        assert ("$over", d.page.state.chats_in_front().len()) == ("$over", 0)
+        press(mut d, back)
+        if over is .Settings { d.click("Close Settings") }
+        rest(mut d)
+        assert ("$back", d.page.state.chats_in_front().len()) == ("$back", 1)
+    }
+}
+test "the chat of a bot is in front of the person once its text is there" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    press(mut d, .Bots)
+    assert d.page.state.chats_in_front().is_empty()
+    provide { client.samples.Everything } { deliver_bots(mut d) }
+    let (machine, chat) = d.page.state.bots.visible_chat() ?? return assert "a bot" == "none"
+    assert d.page.state.chats_in_front() == [client.workspaces.ChatPlace { machine, chat }]
+}
 test "the keys and the buttons do the same to the panes" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Chart token spend per model")

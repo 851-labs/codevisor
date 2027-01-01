@@ -89,3 +89,16 @@ pub fn State.visible_chat(s: State) -> Option<(client.workspaces.MachineId, clie
     }
     .None
 }
+/// The chat of a bot that a person can read now.
+pub fn State.readable_chat(s: State) -> Option<client.workspaces.ChatPlace> {
+    for pane in s.panes {
+        if pane.page != s.page { continue }
+        return match pane.page {
+            .Conversation | .Agent(_) => .Some(client.workspaces.ChatPlace {
+                machine: s.machine.clone(), chat: pane.chat.readable_chat()?
+            })
+            .Thread(_) | .Full => .None
+        }
+    }
+    .None
+}

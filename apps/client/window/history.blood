@@ -123,3 +123,17 @@ fn State.visit_child(mut s: State, target: client.notifications.Target, mut cmds
     s.visit_chat(target.machine, target.chat, mut cmds)
     s.record(move old)
 }
+
+/// Tells the machines which chats the person has in front of them. Who types into another window is not here.
+pub fn State.tell_what_is_read(s: State, has_keyboard: bool) needs { client.workspaces.MachineService } {
+    client.workspaces.MachineService.look_at(if has_keyboard { s.chats_in_front() } else { [] })
+}
+/// None while something is over the chats.
+fn State.chats_in_front(s: State) -> Vec<client.workspaces.ChatPlace> {
+    if s.launch.covered() || s.settings is .Some(_) || !s.controls_workspace() { return [] }
+    if s.side is .Bots { return match move s.bots.readable_chat() { .Some(one) => [move one], .None => [] } }
+    let i = s.page_index() ?? return []
+    let space = s.known.workspace(s.pages[i].id()) ?? return []
+    let chats = s.pages[i].readable_chats()
+    [client.workspaces.ChatPlace { machine: space.machine.clone(), chat: chat.clone() } for chat in chats]
+}

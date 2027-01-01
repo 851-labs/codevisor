@@ -36,9 +36,10 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
         scroll_offset: c.offset(s.composer), visible_height: text.h
     }
     if s.typed != .Some(typed) { v.tell(.TypedAt(typed)) }
+    let running = s.availability(v.now_ns) == .Running
     if s.search is .Open(_) {
         if v.focus_within(v.scope_id()) { v.key(.Escape, ui.Mods {}, .Find(.Close)) }
-    } else if !s.children.panel.is_open() && !s.questions.showing() && s.known.is_running() && !s.composer.composing() {
+    } else if running && !s.children.panel.is_open() && !s.questions.showing() && !s.composer.composing() {
         v.key(.Escape, ui.Mods {}, .Composer(.StopPressed))
     }
 
@@ -98,7 +99,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
             })
             v.skip_tab()
             v.scope("card", { (move m: client.composer.Msg) -> Msg => .Composer(move m) }) { mut v =>
-                s.composer.draw(c, h, s.availability(), p, mut v)
+                s.composer.draw(c, h, s.availability(v.now_ns), p, mut v)
             }
             if refused is .Some(prompt) { draw_refused(prompt, column, p, mut v) }
         }

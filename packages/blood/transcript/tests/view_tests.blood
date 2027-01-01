@@ -54,6 +54,16 @@ fn paints(d: kit.testing.TestWindow<Talk, Msg>, words: str) -> bool {
     false
 }
 
+test "where a message is can be read under it" {
+    let s = State {}
+    s.push(Row.prompt("Hello"))
+    s.push(Row.delivery("Waiting to send", .Clock))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.draw_frames(30)
+    assert paints(d, "Waiting to send")
+}
+
 test "a message with files keeps its bubble" {
     let s = State {}
     let row = Row.prompt("Look at this")

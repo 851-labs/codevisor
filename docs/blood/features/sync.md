@@ -1,5 +1,19 @@
 # Navigation sync and client storage
 
+## Left
+
+The window opens with the workspaces that were seen last, and follows the server of this computer through lost connections. Tabs and splits are in [layout](layout.md), the switch from the Swift app is in [launch](launch.md).
+
+- [ ] (L) See the workspaces and chats of my other machines too, each with its own state. Waits for the connection in [machines](machines.md).
+- [ ] (L) Rename, archive, pin, move or close something while its machine is away, quit, and have it happen when the machine is back.
+- [ ] (M) See such a change at once in the sidebar, the page, the search and the inspector, also when older news from the machine arrives after it.
+- [ ] (M) Get told when a machine refused my change, at the place where I made it.
+- [ ] (M) Delete or close something twice, or on two computers at once, without an error and without it coming back.
+- [ ] (M) Use the same pins, groups and order on my other computers, and keep the newer choice when both changed it. Tried with one computer so far.
+- [ ] (S) Try again now instead of waiting up to a minute, when I know that the machine is back.
+- [ ] (S) Connect at once after this computer wakes up or changes its network.
+- [ ] (S) Scroll and search through a few hundred workspaces while they still catch up.
+
 ## Open, reconcile, recover
 
 - Open `client.sqlite` under the release app’s Application Support directory (Codevisor). Development uses an instance-specific Client directory. Keep this distinct from server data. Account for renamed directories, legacy files and defaults, pre-schema backup, migration ledger and retired direct pairings. Import once. Preserve client preferences, local layout, pending actions and transcript caches independently of server history. A fresh profile starts empty. A failed migration must leave a recovery path.

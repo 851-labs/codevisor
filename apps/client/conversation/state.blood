@@ -106,6 +106,10 @@ pub fn State.new(chat: client.workspaces.ChatId, access: Access = .Interactive) 
 }
 /// Where a person types.
 pub fn State.surface_id(s: State) -> ui.Id { s.composer.surface_id() }
+/// Its chat, once a person can read it here.
+pub fn State.readable_chat(s: State) -> Option<client.workspaces.ChatId> {
+    if s.stage is .Open { .Some(s.chat.clone()) } else { .None }
+}
 pub fn State.accepts(s: State, event: client.chats.ChatEvent) -> bool { event.chat == s.chat }
 
 /// Asks for one thing that is to be asked, and gives the message that says so. `shows` is whether a person sees the
@@ -136,10 +140,16 @@ pub fn State.ask(
     .Some(.Passed)
 }
 
-fn State.availability(s: State) -> client.composer.Availability {
+/// What the machine says about the agent.
+priv fn State.agent_availability(s: State) -> client.composer.Availability {
     if s.stage is .Closed | .Removed | .Failed { .. } { return .Unavailable }
     if s.known.gate is .Some(_) { return .Updating }
     if s.known.is_running() { .Running } else { .Ready }
+}
+/// What a person sees of it: the agent is at it also while the last words come up that it has written.
+fn State.availability(s: State, now: u64) -> client.composer.Availability {
+    let agent = s.agent_availability()
+    if agent == .Ready && s.transcript.is_writing(now) { .Running } else { agent }
 }
 /// The prompt that the machine refused. The buttons of its card are about it.
 fn State.refused_prompt(s: State) -> Option<str> {
@@ -151,7 +161,7 @@ pub fn State.ask_models(s: State, space: client.workspaces.Workspace, shows: boo
     client.models.Models
 } {
     if !shows || !(s.stage is .Open) { return .None }
-    let m = s.composer.ask(space.machine, s.chat, space.main_chat, s.availability()) ?? return .None
+    let m = s.composer.ask(space.machine, s.chat, space.main_chat, s.agent_availability()) ?? return .None
     .Some(.Composer(move m))
 }
 pub fn State.accepts_model(s: State, e: client.models.Event) -> bool { s.composer.accepts(e) }

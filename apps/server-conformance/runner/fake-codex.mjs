@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import * as fs from "node:fs"
 import { createInterface } from "node:readline"
 
@@ -20,8 +21,10 @@ const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const replies = new Map()
 let nextAsk = 100
+const suffix = script.uniqueIds ? `-${randomUUID()}` : ""
+const firstThread = `thread-1${suffix}`
 let turns = 0
-let thread = "thread-1"
+let thread = firstThread
 
 const fill = (value, turn) =>
   JSON.parse(JSON.stringify(value).replaceAll("$turn", turn).replaceAll("$thread", thread))
@@ -43,6 +46,8 @@ const steps = {
   }
 }
 
+const turnName = () => `turn-${turns}${suffix}`
+
 const play = async (moves, turn) => {
   for (const move of moves ?? []) {
     const kind = Object.keys(steps).find((name) => name in move)
@@ -50,7 +55,7 @@ const play = async (moves, turn) => {
   }
 }
 
-const threads = { "thread/start": "thread-1", "thread/fork": "thread-forked" }
+const threads = { "thread/start": firstThread, "thread/fork": `thread-forked${suffix}` }
 const nameOf = (params) => (params.input ?? []).find((item) => item.type === "text")?.text ?? ""
 
 const started = (method, params) => {
@@ -66,7 +71,7 @@ const usual = {
   "model/list": () => ({ data: script.models }),
   "skills/list": () => ({ data: [{ cwd: process.cwd(), skills: script.skills ?? [] }] }),
   "config/read": () => ({ config: { mcp_servers: { mine: {} } } }),
-  "thread/read": () => ({ thread: { id: "thread-1", name: script.threadName ?? null } })
+  "thread/read": () => ({ thread: { id: firstThread, name: script.threadName ?? null } })
 }
 
 const turnStarted = {
@@ -80,7 +85,7 @@ const startTurn = async (id, params) => {
     turns += 1
     thread = params.threadId
   }
-  const turn = isTitle ? "title-turn" : `turn-${turns}`
+  const turn = isTitle ? "title-turn" : turnName()
   const text = nameOf(params)
   const failure = script.turnFailures?.[text]
   if (failure !== undefined) {
@@ -105,7 +110,7 @@ const answer = async (id, method, params) => {
   const scripted = script.responses?.[method]
   if (scripted?.error !== undefined) send({ id, error: scripted.error })
   else send({ id, result: scripted?.result ?? usual[method]?.(params) ?? {} })
-  await play(scripted?.after, `turn-${turns}`)
+  await play(scripted?.after, turnName())
 }
 
 const handle = ({ id, method, params = {}, result, error }) => {

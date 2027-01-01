@@ -66,10 +66,14 @@ After a lost connection it goes on from its cursor, so only what changed is sent
 
 1. `Chats.send` gives the prompt an id. The row that shows now is the one that stays.
 2. The worker sends it. If the machine is away, or the connection ends before the answer, it sends it again with the same id. The server answers a repeated id with its first answer, so it's never there twice.
-3. It waits under the chat until the event with its id says that it is part of it. One that the machine keeps for later is marked as queued.
+3. It waits under the chat until the event with its id says that it is part of it. After three tries in vain it says "Waiting to send", and it goes on trying. One that the machine keeps for later says "Queued".
 4. A no from the machine stays with its reason, and the person can try again or discard it.
 
 When the program ends it waits for what is still to be sent, as long as quitting may take. A prompt that doesn't get there by then is lost.
+
+**What was read.** The window says which chats are in front of the person with `MachineService.look_at`: those on screen with their text, while the window has the keyboard and nothing is over it. What is new in them counts as read. The connection shows that at once, and `POST /v1/sessions/ID/read` tells the server up to where. A change that was on its way before the server heard doesn't bring the dot back. While the machine is away the mark waits, and only the newest of a chat is sent. A person who marks a chat as unread while looking at it is right until something new is said. A mark that waits is lost when the program ends, so the chat is unread again.
+
+**The stop button** stays until the last words are on screen, because the text is still being written there when the turn has ended. Pressing it then shows them at once, and asks the server nothing.
 
 ## What waits between threads
 

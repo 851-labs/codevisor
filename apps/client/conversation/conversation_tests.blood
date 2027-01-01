@@ -78,6 +78,45 @@ test "the button and Escape stop the agent" {
         }
     }
 }
+test "the button stays until the last words are on screen, and a press shows them at once" {
+    provide { client.samples.Chats } {
+        for presses in [false, true] {
+            let d = open_chat("chart-token-spend-per-model-chat")
+            let words = "${std.text.repeat("word ", 30)}end"
+            let turn = client.chats.Turn {
+                id: "t", parts: [.Said(client.chats.Message { id: "m", text: "One" })], progress: .Running(.Writing)
+            }
+            say(mut d, .Item(.Turn(turn.clone())))
+            d.advance_ms(800)
+            turn.parts = [.Said(client.chats.Message { id: "m", text: move words })]
+            say(mut d, .Item(.Turn(turn.clone())))
+            turn.progress = .Ended { seconds: 2 }
+            say(mut d, .Item(.Turn(turn)))
+            d.advance_ms(50)
+            assert !d.page.state.known.is_running() && d.shows("Stop")
+            if presses { d.click("Stop") } else { d.advance_ms(800) }
+            d.draw_frames(1)
+            assert ("$presses", d.shows("Stop")) == ("$presses", false)
+            assert d.page.state.asks.is_empty()
+        }
+    }
+}
+/// Whether a row with these words is there, as a screen reader tells it.
+priv fn says(d: kit.testing.TestWindow<Page, Msg>, words: str) -> bool {
+    [d.scene.a11y.speak(id) for id in d.scene.slab.v.decl.id].any({ said => said.contains(words) })
+}
+test "a message that waits for its machine says so" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let prompt = client.chats.Prompt { id: "late", text: "Hello" }
+        say(mut d, .Waiting([client.chats.WaitingPrompt { prompt: prompt.clone(), stage: .Sending }]))
+        d.advance_ms(600)
+        assert !says(d, "Waiting to send")
+        say(mut d, .Waiting([client.chats.WaitingPrompt { prompt: move prompt, stage: .Waiting }]))
+        d.advance_ms(600)
+        assert says(d, "Waiting to send")
+    }
+}
 test "a message that the machine refused can be sent again" {
     provide { client.samples.Chats } {
         let d = open_chat("chart-token-spend-per-model-chat")

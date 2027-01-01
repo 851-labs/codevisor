@@ -146,6 +146,53 @@ priv fn wait_for(
         let _ = std.sync.Mutex.into_inner(move script)
     }
 }
+@tag("live") test "the server hears what was read, also when it was away for a moment" {
+    provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport, KnownAddresses } {
+        let chat = pane("main", "chat", r#","resourceId":"a""#)
+        let unread = r#","sidebarState":"unread","unreadCount":2,"latestAttentionSequence":3,"lastSeenAttentionSequence":1"#
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/v1/info", .Json(INFO.clone()))
+            ("/v1/navigation", .Json(records(7, [workspace("w", "First", "")], [session("a", unread)], [chat], "")))
+            ("/v1/events/socket?since=7&", .Messages([message("keepalive", 7, 7, "{}")]))
+            ("/v1/sessions/a/read", .Silence), ("/v1/sessions/a/read", .Json(session("a", "")))
+        ]))
+        let machine = client.workspaces.MachineId { text: "m" }
+        let servers: Vec<Server> = [Server {
+            id: machine.clone(), name: "?", kind: .MacMini
+            place: .At(api.Address { url: http_client.testing.url(listener) })
+        }]
+        let (client_end, worker_end) = open()
+        let known = last_seen("", servers)
+        provide { LiveMachines(client_end) } {
+            scope {
+                let serving = fork { http_client.testing.serve(listener, script) }
+                let work = fork { run_worker(worker_end, servers, "") }
+                let is_unread = wait_for(mut known, { s =>
+                    // By then it follows the events, so what comes next is about reading.
+                    s.workspaces.len() == 1 && s.workspaces[0].attention() is .Unread && s.machines[0].reach is .Online
+                })
+                client.workspaces.MachineService.look_at([client.workspaces.ChatPlace {
+                    machine: machine.clone(), chat: client.workspaces.ChatId { text: "a" }
+                }])
+                let is_read = wait_for(mut known, { s => s.workspaces[0].attention() is .None })
+                let deadline = worker.now_ms() + 5000
+                while script.with({ s => s.asked.len() }) < 5 && worker.now_ms() < deadline {
+                    std.sys.Clock.sleep(std.time.millis(5))
+                }
+                std.tasks.Task.cancel(move work)
+                std.tasks.Task.cancel(move serving)
+                assert is_unread && is_read
+            }
+        }
+        let asked = script.with { s => std.text.join(s.asked[3..].to_vec(), "; ") }
+        let read = r#"/v1/sessions/a/read {"throughSequence":3}"#
+        assert asked == "$read; $read"
+        client_end.close(move worker_end)
+        let _ = std.sync.Mutex.into_inner(move script)
+    }
+}
 
 test "bot homes only appear on the bot side with their latest message and attention" {
     let chat = session("a", r#","sidebarState":"inProgress","actionRequired":true,"latestBotMessage":{"text":"Which branch?","attachmentNames":[]}"#)

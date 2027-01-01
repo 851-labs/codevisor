@@ -32,10 +32,12 @@ pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | 
     pub mode: TabMode = .Workspace, pub desktop: DesktopSupport = .Missing
     pub simulators: SimulatorSupport = .Unavailable
 }
+/// Who made a machine that goes away again. `owner` is the device that did, or the Cloud.
+@derive(Eq, Show) pub struct SandboxOrigin { pub provider: str, pub owner: str }
 @derive(Eq, Show) pub struct Machine {
     pub id: MachineId, pub name: str, pub kind: MachineKind, pub reach: Reach
     pub desktop: DesktopSupport = .Unsupported
-    pub sandbox: Option<api.SandboxOrigin> = .None
+    pub sandbox: Option<SandboxOrigin> = .None
     pub simulators: SimulatorSupport = .Unavailable
 }
 

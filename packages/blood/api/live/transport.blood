@@ -3,7 +3,7 @@ namespace api.live
 
 /// What a server on this machine needs to take a connection. One that isn't there says so at once.
 const CONNECT_TIMEOUT_MS: u64 = 10_000
-const NO_ANSWER: str = "It doesn’t answer"
+const NO_ANSWER: str = "This machine isn’t reachable right now"
 /// How long an answer may take. A server that works on something for longer says so in an event.
 priv const ANSWER_TIMEOUT_MS: u64 = 60_000
 /// So many quiet connections are kept, for all servers together. One more is closed.
