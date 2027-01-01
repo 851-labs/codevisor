@@ -56,11 +56,16 @@ Development builds come from Blood's `--dev` mode. They start faster and trap wi
 
 ### Trial servers
 
-A server on a sandbox or a machine of your own may run a build that isn't a release. Such a build
-never reports as production: its `BUILD.json` has the source revision `unknown`, so it's a `trial` and
-sends no crashes and no counts. Release builds set `CODEVISOR_SOURCE_REVISION`, so leave that and
-`GITHUB_SHA` unset for a trial build. To see a trial's crashes, start it with
-`CODEVISOR_ENABLE_DIAGNOSTICS=1`. They arrive in Sentry under the environment `trial`.
+Only the main release build stamps `reportingChannel` into `BUILD.json`. The stage comes from
+that stamp, the matching version, build number and source revision. A source revision alone,
+a release compiler flag or a version such as `9.9.9` cannot enable production reporting.
+Promoting an existing artifact preserves its build channel.
+
+Without a stamp the server uses `development` and sends no faults or counts. For a reporter
+trial set both `CODEVISOR_ENABLE_DIAGNOSTICS=1` and `CODEVISOR_SENTRY_DSN` to an explicit
+test destination, for example `http://test@127.0.0.1:38917/1`. The saved sharing choice still
+applies. `SENTRY_ENVIRONMENT` cannot override the build. Development trials never use the
+embedded destination.
 
 `node dev.mjs check .` checks the source without building native libraries. It first
 looks for states without a name (`./b style --server`): bools and optional values that only make sense
@@ -78,8 +83,7 @@ The Windows server build writes a `.frames` file beside the executable. It conta
 function names and address ranges from that build. Ship it with the executable and keep the
 PDB on the build machine. After a trap the server reports the precise source line and adds
 caller names when the stack matches the trap. Blood 0.0.28 has no caller line tables on Windows.
-Use `SENTRY_ENVIRONMENT=windows-trial` for trials. Versions containing `-trial` default to
-`blood-trial` even if the launcher sets the environment to production.
+Windows trials follow the same development rules as other trial servers.
 
 On Windows the server asks ICU for the machine's time zone. The native build bundles the
 IANA time zone files from the [tzdata wheel](https://pypi.org/project/tzdata/2026.6/).

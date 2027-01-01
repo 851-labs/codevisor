@@ -51,5 +51,7 @@ priv fn build_in(root: str) -> server.values.Value needs { std.sys.Fs } {
     let stored = read_state(server.files.join(root, "BUILD.json")) ?? server.values.object()
     server.values.object()
         .with_some_real("buildNumber", stored.number_of("buildNumber"))
+        .with_some_text("reportingVersion", stored.filled("version"))
+        .with_some_text("reportingChannel", stored.filled("reportingChannel"))
         .with_some_text("sourceRevision", stored.filled("sourceRevision"))
 }

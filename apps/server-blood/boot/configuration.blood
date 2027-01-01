@@ -58,7 +58,7 @@ pub fn Given.configuration(given: Given, id: str, plan: Plan, port: u16) -> serv
         .with_flag("webPages", true)
         .with_flag("cloud", true)
         .with_flag("stressesTranscripts", (given.env.get("TRANSCRIPT_STRESS") ?? "") == "1")
-        .with("reporting", server.telemetry.destinations_for(given.env, server.telemetry.stage_of(is_dev, given.runtime.build.said("sourceRevision"))))
+        .with("reporting", server.telemetry.destinations_for(given.env, server.telemetry.stage_of(is_dev, given.runtime.build, given.runtime.version)))
         .with_flag("keepsAwake", std.os.target() == .MacOs)
         .with("firstRunProjects", server.values.object())
         .with_some("updater", if given.runtime.version is .Some(_) { Option<server.values.Value>.Some(given.updater(id, plan)) } else { .None })

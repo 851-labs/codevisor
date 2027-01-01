@@ -18,6 +18,7 @@ import { writeLaunchers } from "./launchers.mjs"
 import { writeNotices } from "./notices.mjs"
 import { stagePageTool } from "./pages.mjs"
 import { stagePlugins } from "./plugins.mjs"
+import { reportingChannel } from "./reporting.mjs"
 import { smokeTest } from "./smoke.mjs"
 
 const PROGRAMS = { "codevisor-server": "bin", "codevisor-runner": "libexec" }
@@ -130,6 +131,7 @@ function writeBuild(root) {
     sourceRevision: process.env.CODEVISOR_SOURCE_REVISION ?? process.env.GITHUB_SHA ?? "unknown",
     target
   }
+  build.reportingChannel = reportingChannel(build, process.env)
   writeFileSync(join(root, "VERSION"), `${version}\n`)
   writeFileSync(join(root, "TARGET"), `${target}\n`)
   writeFileSync(join(root, "BUILD.json"), `${JSON.stringify(build)}\n`)
