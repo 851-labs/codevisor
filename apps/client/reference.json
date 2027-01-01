@@ -335,7 +335,14 @@
   "pane-changes": ["press Changes, nested tab", "move 620 110"],
   "bots": ["press Bots"],
   "bots-new": ["press Bots", "press New Bot"],
-  "bots-thread": ["press Bots", "press Pixel, Working…", "press Thread with Orbit", "move 620 110"],
+  "bots-thread": [
+    "press Bots",
+    "press Pixel, Working…",
+    "press Toggle Inspector",
+    "press Thread with Orbit",
+    "press Toggle Inspector",
+    "move 620 110"
+  ],
   "bots-split": [
     "press Bots",
     "press Pixel, Working…",
@@ -358,7 +365,7 @@
     "press Add project on Mac Studio",
     "press Clone Repository…"
   ],
-  "bots-edit": ["press Bots", "press Pixel, Working…", "press More", "press Edit Bot"],
+  "bots-edit": ["press Bots", "press Pixel, Working…", "rightclick 85 128", "press Edit Bot"],
   "pane-tree": [
     "press Add skin tones to the picker, unread",
     "move 1120 74",
@@ -370,7 +377,7 @@
   "bots-mascot": [
     "press Bots",
     "press Pixel, Working…",
-    "press More",
+    "rightclick 85 128",
     "press Edit Bot",
     "press Edit Mascot"
   ],

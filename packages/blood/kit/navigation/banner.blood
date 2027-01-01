@@ -1,0 +1,16 @@
+namespace kit.navigation
+
+/// A persistent label above a list, outside keyboard navigation and drag targets.
+pub fn banner<M>(mut v: ui.View<M>, key: str, title: str, icon: kit.Symbol, at: ui.Rect, p: kit.Palette) {
+    let style = ui.Style { bg: .Some(p.accent), radius: p.metrics.radii.row }
+    kit.place_styled(mut v, key, at, style) { mut v =>
+        kit.place(mut v, "leading", ui.Rect.new(10.0, (at.h - 18.0) / 2.0, 18.0, 18.0)) { mut v =>
+            kit.draw_symbol(mut v, "icon", icon, 9.0, 14.0, ui.SYMBOL_REGULAR, p.on_accent)
+        }
+        let font = p.font(.Body)
+        let h = p.line_height(.Body)
+        let box = ui.Rect.new(36.0, (at.h - h) / 2.0, std.num.max(1.0, at.w - 46.0), h)
+        let text = kit.truncate(mut v, title, font, box.w, .Middle)
+        kit.place_text(mut v, "label", text, box, font, p.on_accent)
+    }
+}

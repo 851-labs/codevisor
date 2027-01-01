@@ -11,6 +11,8 @@ test "a voice call belongs to the root bot, stays open on another page and ends 
         d.page.state.chosen.preferences.choose(.Voice, .On(true))
         settle_phone(mut d)
         assert d.shows("Call")
+        press(mut d, .ToggleInspector)
+        rest(mut d)
         assert d.shows("Thread with Orbit")
         d.click("Thread with Orbit")
         settle_phone(mut d)

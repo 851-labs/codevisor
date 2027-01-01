@@ -19,7 +19,8 @@ pub fn State.frame<Msg2>(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg2>)
 /// The same panes in a window of another width, before `resize` hears of it.
 priv fn State.clone_for_width(s: State, w: f32) -> State {
     let out = State {
-        wants_sidebar: s.wants_sidebar, wants_inspector: s.wants_inspector, page_has_inspector: s.page_has_inspector
+        wants_sidebar: s.wants_sidebar, wants_inspector: s.wants_inspector, inspector: s.inspector
+        bot_inspector: s.bot_inspector
         room: s.room, sidebar_width: s.sidebar_width, inspector_width: s.inspector_width
         slide: kit.panes.WidthTransition.new(), window_width: s.window_width
     }

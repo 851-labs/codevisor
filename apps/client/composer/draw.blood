@@ -11,35 +11,44 @@ priv const CHROME: f32 = TOP * 2.0 + GAP + SIDE
 priv const MAX_TEXT: f32 = 240.0 - INSET * 2.0
 priv const PROMPT: str = "Do something"
 
+priv const MESSAGE_HEIGHT: f32 = 36.0
+priv const ATTACH_WIDTH: f32 = MESSAGE_HEIGHT + 8.0
+
 pub struct Layout {
+    priv surface: Surface
     priv w: f32, priv menu: f32, priv controls: f32, priv extra: f32, priv notice: f32 = 0.0
     priv look: ui.AreaLook, priv flow: ui.TextFlow
 }
 pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Layout {
+    let bot = s.surface is .Bot
+    let width = if bot { std.num.max(1.0, w - ATTACH_WIDTH) } else { w }
     let caret = if s.editor.text.is_empty() && !s.composing() { p.accent.with_alpha(0.25) } else { p.accent }
     let look = ui.AreaLook {
         font: p.font(.Body), line_h: p.line_height(.Body), color: p.label, caret, bar: p.ink(0.4)
         selection: p.text_selection, behind: p.text_selection_inactive, front: p.is_key
         label: if s.editing_goal() { "Goal" } else { "Message" }
-        hint: if s.editing_goal() { "Describe the goal" } else { PROMPT.clone() }, tabs_on: true, confirm_return: true
+        hint: if s.editing_goal() { "Describe the goal" } else if bot { "Message" } else { PROMPT.clone() }
+        tabs_on: true, confirm_return: true
         takes_typing: true
         selection_text: s.copy_selection()
     }
-    let flow = s.editor.flow(look, w - PAD * 2.0, mut v)
+    let reserve = if bot { 2.0 * (SIDE + 4.0) } else { 0.0 }
+    let flow = s.editor.flow(look, std.num.max(1.0, width - PAD * 2.0 - reserve), mut v)
     let extra = if s.files.is_empty() || s.editing_goal() { 0.0 } else { s.bar_height() }
     let menu = s.menu_height(p, mut v)
     extra += menu + s.goal_height()
     if !s.quotes.shown.is_empty() { extra += 30.0 }
     // Reserve the busy row even before an answer starts. Typing the first letter
     // must not move the editor when Send appears alongside Stop.
-    let controls = if s.model_surface is .Inline && w < 320.0 && !(s.picker is .Initial) { SIDE + 4.0 } else { 0.0 }
-    let c = Layout { w, menu, controls, extra, look: move look, flow: move flow }
+    let controls = if s.surface is .Chat && w < 320.0 && !(s.picker is .Initial) { SIDE + 4.0 } else { 0.0 }
+    let c = Layout { w: width, surface: s.surface, menu, controls, extra, look: move look, flow: move flow }
     if s.model_notice() is .Some(_) { c.reserve_notice() }
     c
 }
 pub fn Layout.reserve_notice(mut c: Layout) { c.notice += 34.0; c.extra += 34.0 }
 pub fn Layout.height(c: Layout) -> f32 {
-    std.num.clamp(c.flow.height(), c.look.line_h, MAX_TEXT) + CHROME + c.extra + c.controls
+    let chrome = if c.surface is .Bot { std.num.max(0.0, MESSAGE_HEIGHT - c.look.line_h) } else { CHROME }
+    std.num.clamp(c.flow.height(), c.look.line_h, MAX_TEXT) + chrome + c.extra + c.controls
 }
 /// As the last line scrolls into view, use the space above the text up to the rim.
 priv fn Layout.bleed(c: Layout) -> f32 {
@@ -47,6 +56,16 @@ priv fn Layout.bleed(c: Layout) -> f32 {
     std.num.clamp(c.flow.height() - MAX_TEXT, 0.0, room)
 }
 pub fn Layout.text_rect(c: Layout, h: f32) -> ui.Rect {
+    let r = c.field_rect(h)
+    if c.surface is .Bot { r.x += ATTACH_WIDTH }
+    r
+}
+priv fn Layout.field_rect(c: Layout, h: f32) -> ui.Rect {
+    if c.surface is .Bot {
+        let inset = std.num.max(0.0, (MESSAGE_HEIGHT - c.look.line_h) / 2.0)
+        let w = std.num.max(1.0, c.w - PAD * 2.0 - 2.0 * (SIDE + 4.0))
+        return ui.Rect.new(PAD, inset + c.extra, w, std.num.max(c.look.line_h, h - c.extra - 2.0 * inset))
+    }
     let top = TOP + c.extra - c.bleed()
     ui.Rect.new(PAD, top, c.w - PAD * 2.0, std.num.max(c.look.line_h, h - top - TOP - GAP - SIDE - c.controls))
 }
@@ -62,12 +81,28 @@ pub fn State.draw(
     if s.editor.focused && !s.composing() {
         v.key(.Enter, ui.Mods { cmd: true }, .QueuePressed)
     }
+    if c.surface is .Bot {
+        kit.place(mut v, "attach", ui.Rect.new(0.0, h - MESSAGE_HEIGHT, MESSAGE_HEIGHT, MESSAGE_HEIGHT)) { mut v =>
+            let button = kit.GlassIconButton { side: MESSAGE_HEIGHT, size: 14.0, weight: ui.SYMBOL_MEDIUM }
+            button.state.is_enabled = s.host is .Connected(_) && !s.editing_goal()
+            kit.glass_icon_button(mut v, "add", "Attach", client.icons.Icon.Add.symbol(), button, p, .File(.Open))
+        }
+        kit.place(mut v, "message", ui.Rect.new(ATTACH_WIDTH, 0.0, c.w, h)) { mut v =>
+            s.card(c, h, availability, p, mut v)
+        }
+    } else { s.card(c, h, availability, p, mut v) }
+}
+priv fn State.card(
+    s: State, c: Layout, h: f32, availability: Availability, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let bot = c.surface is .Bot
+    let editing = s.purpose is .Queue(_)
     if s.suggestions is .Open(_, rows, _) {
         let card = v.scope_id().child("glass")
         if s.command_card != card { v.tell_first(.Suggest(.Anchor(card))) }
         command_keys(!rows.is_empty(), mut v)
     }
-    let glass = p.glass(p.clamped_radius(RADIUS))
+    let glass = p.glass(if bot { p.capsule_radius(MESSAGE_HEIGHT) } else { p.clamped_radius(RADIUS) })
     if v.drop_over(v.scope_id().child("glass")) { glass.tint = .Some(p.accent.scale_alpha(0.16)) }
     v.glass_box("glass", glass, ui.Box { w: .Fixed(c.w), h: .Fixed(h) }) { mut v =>
         v.stack("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -105,12 +140,13 @@ pub fn State.draw(
                 }
             }
             s.draw_editor(c, h, p, mut v)
-            let x = c.w - SIDE - PAD
-            let y = h - SIDE - PAD
+            let pad = if bot { (MESSAGE_HEIGHT - SIDE) / 2.0 } else { PAD }
+            let x = c.w - SIDE - pad
+            let y = h - SIDE - pad
             let words = (!s.editing_goal() && !s.files.is_empty()) || !std.text.trim(s.editor.text).is_empty()
-            let send = editing || !availability.is_working() || words
+            let send = editing || (!bot && !availability.is_working()) || words
             let room = x - PAD - 4.0 - if editing || availability.is_working() && send { SIDE + 4.0 } else { 0.0 }
-            if s.usage.current() is .Some(context) && room >= SIDE + 28.0 {
+            if !bot && s.usage.current() is .Some(context) && room >= SIDE + 28.0 {
                 room -= 24.0
                 kit.place(mut v, "context", ui.Rect.new(PAD + room, y + 5.0, 16.0, 16.0)) { mut v =>
                     let used = context.used
@@ -122,7 +158,7 @@ pub fn State.draw(
                 }
             }
             let left = PAD
-            if !s.editing_goal() && s.host is .Connected(_) {
+            if !bot && !s.editing_goal() && s.host is .Connected(_) {
                 let attach = kit.IconButton {
                     side: SIDE, role: .Ghost, opens_menu: true, symbol_size: 14.0, symbol_weight: ui.SYMBOL_MEDIUM
                 }
@@ -178,9 +214,9 @@ pub fn State.draw(
     }
 }
 priv fn State.draw_editor(s: State, c: Layout, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let text = c.text_rect(h)
+    let text = c.field_rect(h)
     if s.editor.text.is_empty() && !s.composing() {
-        let prompt = if s.editing_goal() { "Describe the goal" } else { PROMPT }
+        let prompt = c.look.hint
         let _ = v.paint_text(prompt, ui.PaintText { at: text, font: c.look.font, color: p.tertiary })
     }
     kit.place(mut v, "text", text) { mut v =>

@@ -91,5 +91,5 @@ fn State.resume_sidebar(mut s: State, answered: bool, now: u64) {
     let side = s.side
     let selected = choice.clone()
     if selected is .Workspace(id) { s.open(id, now) } else { s.show(move selected, now) }
-    if side is .Bots { s.side = .Bots; s.panes.show_page(false) }
+    if side is .Bots { s.side = .Bots; s.panes.show_bots() }
 }

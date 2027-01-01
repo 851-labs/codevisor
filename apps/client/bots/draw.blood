@@ -16,6 +16,11 @@ pub fn State.sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Ms
         }
         v.main_stop()
     }
+    if s.development is .Some(name) {
+        let at = ui.Rect.new(10.0, kit.TOOLBAR_HEIGHT + kit.SPACE_S, w - 20.0, 30.0)
+        kit.navigation.banner(mut v, "worktree", name, client.icons.Icon.DevelopmentWorktree.solid(), at, p)
+        v.describe_name("Development worktree: $name")
+    }
 }
 pub fn State.page(
     s: State, docked: bool, size: ui.Size, keys: kit.commands.Keymap, p: kit.Palette, mut v: ui.View<Msg>
@@ -79,6 +84,26 @@ priv fn shows_header(page: client.bot_pages.State, docked: bool) -> bool {
     page.thread() is .Some(_) || (!docked && page.home() && !page.split_open())
 }
 
+pub fn State.inspector(s: State, bar: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let key = s.selected.clone() ?? return
+    let bot = s.find(key) ?? return
+    let page = s.pages.current(key) ?? return
+    v.col("details", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_M, align: .Center }) { mut v =>
+        v.rect("bar", ui.Box { h: .Fixed(bar) })
+        v.text("name", bot.name, v.style(ui.Style { font: p.font(.Headline), color: .Some(p.label) }))
+        if page.home() && page.jump() is .Some((label, jump)) {
+            kit.button(mut v, "topics", label, kit.Button {}, p, .Talk(key.clone(), jump.clone()))
+        }
+        kit.button(mut v, "more", "More", kit.Button {}, p, .More)
+    }
+}
+
+pub fn State.shows_back(s: State) -> bool {
+    let key = s.selected ?? return false
+    let page = s.pages.current(key) ?? return false
+    !page.home()
+}
+
 /// Swift leaves the identity in the docked list. Only a hidden sidebar or a thread needs a centered header.
 pub fn State.toolbar(
     s: State, at: ui.Rect, left: f32, width: f32, callable: bool, p: kit.Palette, mut v: ui.View<Msg>
@@ -87,39 +112,20 @@ pub fn State.toolbar(
     let key = s.selected.clone() ?? return
     let b = s.find(key) ?? return
     let page = s.pages.current(key) ?? return
-    let actions: Vec<kit.ToolbarAction> = []
-    let commands: Vec<Msg> = []
     let start = at.x
-    if page.jump() is .Some((label, jump)) {
-        let icon = if page.home() { client.icons.Icon.BotThreads } else { client.icons.Icon.ConversationBack }
-        let action = kit.ToolbarAction {
-            symbol: icon.symbol(), label: label.clone(), opens_menu: jump is .Pick, hides_menu_arrow: true
+    let x = at.right()
+    if !page.home() && at.w >= at.h {
+        kit.place(mut v, "return", ui.Rect.new(start, at.y, at.h, at.h)) { mut v =>
+            kit.toolbar_button(mut v, "back", "Back to Conversation", client.icons.Icon.ConversationBack.symbol(),
+                kit.ControlState {}, p, .Talk(key.clone(), .Conversation))
         }
-        if page.home() || at.w < 120.0 {
-            actions.push(move action)
-            commands.push(.Talk(key.clone(), jump.clone()))
-        } else {
-            let back = kit.toolbar_group_width([action.symbol.clone()])
-            kit.place(mut v, "return", ui.Rect.new(at.x, at.y, back, at.h)) { mut v =>
-                kit.toolbar_group(mut v, "back", "Navigation", [action.clone()], kit.ToolbarGroup {}, p) { i =>
-                    Msg.Talk(key.clone(), jump.clone())
-                }
-            }
-            start = at.x + back + kit.SPACE_S
+        start += at.h + kit.SPACE_S
+    }
+    if callable && x - start >= at.h {
+        x -= at.h
+        kit.place(mut v, "call", ui.Rect.new(x, at.y, at.h, at.h)) { mut v =>
+            kit.toolbar_button(mut v, "phone", "Call", client.icons.Icon.BotCall.symbol(), kit.ControlState {}, p, .Call)
         }
-    }
-    if callable && at.w >= 160.0 {
-        actions.push(kit.ToolbarAction { symbol: client.icons.Icon.BotCall.symbol(), label: "Call" })
-        commands.push(.Call)
-    }
-    actions.push(kit.ToolbarAction {
-        symbol: client.icons.Icon.BotActions.symbol(), label: "More", opens_menu: true, hides_menu_arrow: true
-    })
-    commands.push(.More)
-    let w = kit.toolbar_group_width([a.symbol.clone() for a in actions])
-    let x = at.x + at.w - w
-    kit.place(mut v, "actions", ui.Rect.new(x, at.y, w, at.h)) { mut v =>
-        kit.toolbar_group(mut v, "tools", "Bot actions", actions, kit.ToolbarGroup {}, p) { i => commands[i].clone() }
     }
     let center = left + width / 2.0
     let room = std.num.min(center - start, x - center) * 2.0 - kit.SPACE_M

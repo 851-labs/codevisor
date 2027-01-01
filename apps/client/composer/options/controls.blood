@@ -30,7 +30,7 @@ priv fn open_control_menu(h: client.models.Harness, control: Control, mut cmds: 
 }
 
 fn State.draw_picker(s: State, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    if s.model_surface is .Settings || room < 48.0 || s.picker is .Initial { return }
+    if s.surface is .Bot || room < 48.0 || s.picker is .Initial { return }
     match s.picker {
         .Ready(h) => draw_options(h, room, p, mut v)
         .Draft(d) => if d.catalog is .Ready { all, selected } {

@@ -139,10 +139,25 @@ priv fn State.identity(
                 kit.text_field(mut v, "value", "Bot name", f.name, field, p) { move t => .Editor(.Name(move t)) }
             }
             let row = kit.FormRow { title: "Machine", w }
+            let icon = if f.host is .Sandbox(_) { client.icons.Icon.Sandbox }
+                else if known.machine(f.machine) is .Some(host) { client.icons.for_machine(host.kind) }
+                else { client.icons.Icon.Machines }
             if f.action is .New {
                 kit.form_row(mut v, "machine", row, p) { mut v =>
-                    let look = picker(mut v, machine, w, p)
+                    let look = kit.PopUpButton { is_borderless: true, symbol: icon.symbol() }
+                    let width = kit.pop_up_button_width(mut v, machine, look, p.metrics)
+                    look.w = std.num.min(kit.max_form_control_width(w), width)
                     kit.pop_up_button(mut v, "pick", "Machine", machine, look, p, .Editor(.Machines))
+                }
+            } else if known.machine(f.machine) is .Some(_) {
+                kit.form_row(mut v, "machine", row, p) { mut v =>
+                    let width = kit.max_form_control_width(w) - 22.0
+                    let name = kit.truncate(mut v, machine, p.font(.Body), width, .Middle)
+                    v.row("host", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                        kit.draw_symbol(mut v, "machine", icon.symbol(), 16.0, 13.0, ui.SYMBOL_REGULAR, p.secondary)
+                        v.text("value", name, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
+                        if name != machine { v.describe_name(machine) }
+                    }
                 }
             } else { kit.form_value(mut v, "machine", row, machine, p) }
         }

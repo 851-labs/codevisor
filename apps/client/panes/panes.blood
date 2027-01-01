@@ -31,13 +31,16 @@ priv const MIN_PAGE_WIDTH: f32 = 380.0
 /// What there is of a pane in the window now.
 @derive(Copy, Eq, Show) pub enum Placement { Hidden, Beside, Drawer }
 
+@derive(Copy, Eq) enum Inspector { None, Workspace, Bot }
+
 /// Independent: what the person wants of each pane, and whether the page has something to inspect at all. New Chat
 /// hasn't. What there is of a pane follows from them and from `room`, in `placement`.
 pub struct State {
     /// What the person wants beside the page, as far as there is room.
     priv wants_sidebar: bool = true
     priv wants_inspector: bool = true
-    priv page_has_inspector: bool = true
+    priv inspector: Inspector = .Workspace
+    priv bot_inspector: Drawer = .Closed
     priv room: Room = .ForBoth
     priv sidebar_width: f32 = USUAL_SIDEBAR_WIDTH
     priv inspector_width: f32 = USUAL_INSPECTOR_WIDTH
@@ -88,20 +91,25 @@ pub fn State.restore_sidebar(mut s: State, presented: bool) {
 
 @budget(max_heap_allocs: 0)
 pub fn State.placement(s: State, pane: Pane) -> Placement {
-    if pane is .Inspector && !s.page_has_inspector { return .Hidden }
+    if pane is .Inspector && s.inspector is .None { return .Hidden }
     let (has_room, wants) = match pane {
         .Sidebar => (!(s.room is .ForNone { .. }), s.wants_sidebar)
-        .Inspector => (s.room is .ForBoth, s.wants_inspector)
+        .Inspector => (s.room is .ForBoth, match s.inspector {
+            .Bot => s.bot_inspector is .Open, _ => s.wants_inspector
+        })
     }
     if has_room { return if wants { .Beside } else { .Hidden } }
     if s.drawer() == .Some(pane) { .Drawer } else { .Hidden }
 }
 /// Shows a pane, or hides it: beside the page where there is room, and else as a drawer. The other drawer closes then.
 pub fn State.toggle(mut s: State, pane: Pane, now: u64) {
-    if pane is .Inspector && !s.page_has_inspector { return }
+    if pane is .Inspector && s.inspector is .None { return }
     let shows = !(s.placement(pane) is .Hidden)
     match (s.room, pane) {
-        (.ForBoth, .Inspector) => s.wants_inspector = !shows
+        (.ForBoth, .Inspector) => {
+            if s.inspector is .Bot { s.bot_inspector = if shows { .Closed } else { .Open } }
+            else { s.wants_inspector = !shows }
+        }
         (.ForBoth | .ForSidebar { .. }, .Sidebar) => s.wants_sidebar = !shows
         (.ForSidebar { .. }, .Inspector) => s.room = .ForSidebar { inspector: if shows { .Closed } else { .Open } }
         (.ForNone { .. }, one) => s.room = .ForNone { drawer: if shows { .None } else { .Some(one) } }
@@ -110,8 +118,15 @@ pub fn State.toggle(mut s: State, pane: Pane, now: u64) {
 }
 /// The window shows another page. Its panes are there at once: only what a person moves slides.
 pub fn State.show_page(mut s: State, has_inspector: bool) {
-    if s.page_has_inspector == has_inspector { return }
-    s.page_has_inspector = has_inspector
+    s.change_inspector(if has_inspector { .Workspace } else { .None })
+}
+/// The bot inspector opens on request and leaves the Code preference alone.
+pub fn State.show_bots(mut s: State) {
+    s.change_inspector(.Bot)
+}
+priv fn State.change_inspector(mut s: State, inspector: Inspector) {
+    if s.inspector == inspector { return }
+    s.inspector = inspector
     if s.drawer() == .Some(.Inspector) { s.close_drawer() }
     s.slide.jump_to(s.widths_beside())
 }

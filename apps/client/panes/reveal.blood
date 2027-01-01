@@ -2,7 +2,7 @@ namespace client.panes
 
 /// Sending turns the draft into its own chat. Make room for the inspector as the prompt moves into place.
 pub fn State.reveal_page(mut s: State, now: u64) {
-    if s.page_has_inspector { return }
-    s.page_has_inspector = true
+    if s.inspector is .Workspace { return }
+    s.inspector = .Workspace
     s.slide.animate_to(s.widths_beside(), now)
 }

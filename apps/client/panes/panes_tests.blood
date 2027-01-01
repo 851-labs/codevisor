@@ -65,3 +65,24 @@ test "the page keeps its room however far a pane is dragged" {
     s.on(.Divider(.Inspector, .Reset), 0)
     assert s.widths_beside().right == 260.0
 }
+
+test "bot details open separately from Code and become a drawer in a narrow window" {
+    let s = State.new(1280.0)
+    s.show_bots()
+    assert placements(s) == (.Beside, .Hidden)
+    s.toggle(.Inspector, 1)
+    assert placements(s) == (.Beside, .Beside)
+    s.resize(860.0)
+    assert placements(s) == (.Beside, .Hidden)
+    s.toggle(.Inspector, 2)
+    assert placements(s) == (.Beside, .Drawer)
+    s.show_page(true)
+    assert placements(s) == (.Beside, .Hidden)
+    s.resize(1280.0)
+    assert placements(s) == (.Beside, .Beside)
+    s.toggle(.Inspector, 3)
+    s.show_bots()
+    assert placements(s) == (.Beside, .Beside) && !s.prefers_inspector()
+    s.show_page(true)
+    assert placements(s) == (.Beside, .Hidden)
+}

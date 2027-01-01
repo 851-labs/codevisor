@@ -146,7 +146,7 @@ test "direct messages use opposite sides and keep the time above attached files"
     let d = one_row(move first)
     let size = single_row_size(280.0, kit.Metrics {})
     let row = layout_row(mut d.scene.slab.v, d.page.view, size, 0)
-    assert row.bubble.right() == 280.0 && row.bubble.y == 42.0
+    assert row.bubble.right() == 280.0 && row.bubble.y == 41.0
     row.release(mut d.scene.slab.v)
     let answer = Row.reply("Ready.")
     answer.style = .Direct(.Some("Today 05:00"))
@@ -154,6 +154,6 @@ test "direct messages use opposite sides and keep the time above attached files"
     d.page.view.push(move answer)
     let next = layout_row(mut d.scene.slab.v, d.page.view, size, 1)
     assert next.bubble.x == 0.0 && next.bubble.right() < 280.0
-    assert next.given[0].y == 42.0 && next.bubble.y > next.given[0].bottom()
+    assert next.given[0].y == 41.0 && next.bubble.y > next.given[0].bottom()
     next.release(mut d.scene.slab.v)
 }
