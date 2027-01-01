@@ -71,12 +71,13 @@ pub fn State.surface(s: State) -> Option<ui.Id> {
 }
 pub fn State.symbol(s: State) -> kit.Symbol {
     let icon = match s {
+        .Editor(part) => return client.icons.for_file(part.path())
+        .Placeholder(content) => return client.icons.for_tab(content)
         .Desktop(_) => client.icons.Icon.Desktop
         .Simulator(_) => client.icons.Icon.Simulator
         .Side(_) | .Chat(_) => client.icons.Icon.Chat, .Shell(_) => client.icons.Icon.Terminal
-        .Editor(_) | .Picker(_) => client.icons.Icon.File
-        .Review(_) => client.icons.Icon.Changes, .NewTab(_) => client.icons.Icon.EmptyTab,
-        .Placeholder(content) => client.icons.for_tab(content)
+        .Picker(_) => client.icons.Icon.File
+        .Review(_) => client.icons.Icon.Changes, .NewTab(_) => client.icons.Icon.EmptyTab
     }
     icon.symbol()
 }

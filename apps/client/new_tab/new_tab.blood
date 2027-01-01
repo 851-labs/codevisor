@@ -145,7 +145,7 @@ priv fn Choice.row(c: Choice, selected: bool, w: f32, p: kit.Palette, mut v: ui.
     let title = c.title()
     kit.ghost_button(mut v, title, w, h, colors) { mut v, style =>
         let content = kit.GhostLabel { icon_width: 20.0, metrics: p.metrics }
-        content.draw(mut v, client.icons.for_tab(c.content("")).symbol(), title, w, h, style)
+        content.draw(mut v, client.icons.for_tab(c.content("")), title, w, h, style)
     }
     kit.ghost_button_action(mut v, title, true, .Choose(c))
 }

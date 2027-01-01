@@ -223,8 +223,7 @@ priv fn leading(w: client.workspaces.Workspace) -> (kit.Symbol, kit.navigation.T
 /// The logo of the harness once there is a chat. Otherwise what its first tab shows.
 priv fn resting_symbol(w: client.workspaces.Workspace) -> kit.Symbol {
     for tab in w.tabs { if tab.content is .Chat { .. } { return client.icons.for_harness(w.harness) } }
-    let icon = if w.tabs.is_empty() { client.icons.Icon.Workspace } else { client.icons.for_tab(w.tabs[0].content) }
-    icon.symbol()
+    if w.tabs.is_empty() { client.icons.Icon.Workspace.symbol() } else { client.icons.for_tab(w.tabs[0].content) }
 }
 
 test "An offline workspace replaces its machine icon instead of shortening the title for a second icon" {

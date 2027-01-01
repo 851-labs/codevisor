@@ -106,7 +106,7 @@ fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
         }
     }
 
-    let spot = SymbolSpot { x: trailing_x, mid: k.mid, box: END_SYMBOL, size_pt: 12.0, color: quiet }
+    let spot = SymbolSpot { x: trailing_x, mid: k.mid, box: END_SYMBOL, size_pt: 12.0, color: quiet, dark: p.dark }
     if trails { spot.draw(mut v, "trailing", item.trailing_symbol) }
     if indicates && item.indicator is .Count(n) {
         let h = p.metrics.badge_height
@@ -131,6 +131,7 @@ fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
         let x = k.x + if s.is_compact { 1.0 } else { 0.0 }
         SymbolSpot {
             x, mid: k.mid, box: 18.0, size_pt: item.symbol_size, color: ink, room, plain: s.is_highlighted(p, l)
+            dark: p.dark
         }.draw(mut v, "icon", if item.role is .Group && l.folder_animation is .Some(way) {
             way(item.title, ui.clamp01(l.metrics.disclosure))
         } else { item.symbol })
@@ -182,13 +183,14 @@ priv fn chevron(mut v: ui.View<Msg>, turn: f32, ink: ui.Color) {
     x: f32, mid: f32, box: f32, size_pt: f32, color: ui.Color, room: f32 = 2.0
     /// All in `color`.
     plain: bool = false
+    dark: bool = false
 }
 priv fn SymbolSpot.draw(m: SymbolSpot, mut v: ui.View<Msg>, key: str, symbol: kit.Symbol) {
     // The host keeps a margin of 4 % on every side of a symbol, which must not make it smaller.
     let side = std.num.min(m.box + m.room, m.mid * 2.0)
     let r = ui.Rect.new(m.x + (m.box - side) / 2.0, m.mid - side / 2.0, side, side)
     kit.decoration(mut v, key, r, ui.Style {}) { mut v =>
-        v.system_symbol("image", symbol.name(), side, m.size_pt, 0, symbol.tint(m.color, m.plain))
+        v.system_symbol("image", symbol.name_on(m.dark), side, m.size_pt, 0, symbol.tint(m.color, m.plain))
     }
 }
 

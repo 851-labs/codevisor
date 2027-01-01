@@ -593,3 +593,31 @@ What is marked Apache-2.0 above is copyright of those who made it. Dirac: Copyri
       of your accepting any such warranty or additional liability.
 
    END OF TERMS AND CONDITIONS
+
+## Signs of file types
+
+`packages/blood/file_icons` has the signs of file types, and the list of which file has which. Both are from vscode-icons, https://github.com/vscode-icons/vscode-icons, at commit 2af0c17a7dc564a1324d69bf8e87e25b7c87292a.
+
+The artwork is licensed under the Creative Commons Attribution-ShareAlike 4.0 International License, https://creativecommons.org/licenses/by-sa/4.0/, and so are our versions of it in that folder and in `design/icons/logos/redrawn`. What we changed: each picture is a list of filled shapes on a square of 32 units, strokes became shapes, details that nobody can see at the size of a file's icon are gone, soft shadows and glows are left out or are a coarse blend of colors, and bazel_version, bazel_ignore, poetry, uiua, affectscript and wit are redrawn with plain shapes. Logos of languages, tools and companies stay the marks of their owners. The blue folder isn't from there: it is ours.
+
+The list of files is licensed under the MIT License:
+
+Copyright (c) 2016 Roberto Huertas
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -56,7 +56,7 @@ priv fn State.draw_document(s: State, size: ui.Size, p: kit.Palette, mut v: ui.V
             kit.button(mut v, "use", "Use Machine Version", button, p, .Adopt)
         } else {
             let icon = v.open_stack("icon", ui.Box { w: .Fixed(18.0), h: .Fixed(BAR_HEIGHT) })
-            let symbol = client.icons.Icon.Code.symbol()
+            let symbol = client.icons.for_file(s.path)
             kit.draw_icon(mut v, "kind", symbol, kit.IconStyle { x: 9.0, pt: 13.0, color: p.secondary }, p)
             v.end(move icon)
             let row = s.buffer.line_of(s.carets[0].head)

@@ -65,7 +65,7 @@ export const harnessTable = (logos: ReadonlyArray<Logo>): string =>
   tableOf(
     "harness_logos",
     "The logos of the harnesses",
-    logos.map(({ id, commands }) => ({ name: `harness.${id}`, side: GRID, commands })),
+    logos.map(({ id, commands }) => ({ name: `harness.${id}`, side: GRID, layers: [commands] })),
     TABLE_UNIT
   )
 

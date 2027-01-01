@@ -1,0 +1,53 @@
+namespace file_icons
+
+/// What `View.system_symbol` takes for a folder. It has colors of its own.
+pub const FOLDER: str = "file.folder"
+
+@derive(Eq, Show) pub struct Sign {
+    /// What `View.system_symbol` takes.
+    pub symbol_name: str
+    pub colors: Colors
+}
+@derive(Copy, Eq, Show) pub enum Colors {
+    /// Of its own, the same on every background.
+    Own
+    /// Of its own, and there is another drawing for a light background, "NAME.light".
+    OwnWithLight
+    /// None: it takes the color of the words beside it.
+    Text
+}
+
+/// The sign of a file, by its name: first by all of it, such as "package.json", then by what follows each dot, the
+/// longest first. None when its type has no sign.
+pub fn sign_of(path: str) -> Option<Sign> {
+    let name = std.text.lower(std.path.file_name_view_in(.Posix, path) ?? path)
+    if said_of(NAMES, name) is .Some(said) { return .Some(read_sign(said)) }
+    for i in 0..name.len() {
+        if name.byte(i) != '.' { continue }
+        if said_of(ENDINGS, name[i + 1..]) is .Some(said) { return .Some(read_sign(said)) }
+    }
+    .None
+}
+priv fn read_sign(said: str) -> Sign {
+    let (name, colors): (view str, Colors) = match try said.find("\t") {
+        .Ok(at) => (said[..at], if said[at + 1..] == "text" { .Text } else { .OwnWithLight })
+        .Err(_) => (said, .Own)
+    }
+    Sign { symbol_name: "file.$name", colors }
+}
+
+/// The rest of the line that begins with `key`. The lines are sorted by the bytes of what they begin with.
+priv fn said_of(lines: str, key: str) -> Option<view str> from { lines } {
+    let (low, high) = (0u64, lines.len())
+    while low < high {
+        let start = std.text.rskip_bytes(lines, (low + high) / 2, { c => c != '\n' })
+        let .Ok(tab) = try lines.find_from("\t", start) else { return .None }
+        let .Ok(end) = try lines.find_from("\n", start) else { return .None }
+        match lines[start..tab].cmp(key) {
+            .Equal => return .Some(lines[tab + 1..end])
+            .Less => low = end + 1
+            .Greater => high = start
+        }
+    }
+    .None
+}

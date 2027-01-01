@@ -1,26 +1,3 @@
 namespace client.files
 
-fn icons() -> kit.tree.IconProvider {
-    kit.tree.IconProvider {
-        size: 15.0, inset: -7.0
-        icon_for: { name, kind =>
-            if !(kind is .File) { client.icons.Icon.Project.symbol() } else {
-                match client.media.kind(name, "") {
-                    .Picture => client.icons.Icon.Image.symbol()
-                    .Video => client.icons.Icon.VideoFile.symbol()
-                    .Audio => client.icons.Icon.AudioFile.symbol()
-                    .Pdf | .Model | .Markdown | .Html | .Other => kit.tree.file_symbol(name)
-                }
-            }
-        }
-        tone_for: .Some({ name, kind =>
-            if !(kind is .File) { .Accent } else if name == "package.json" { .Error }
-            else {
-                match client.media.kind(name, "") {
-                    .Picture => .Success, .Video => .Error, .Audio => .Accent
-                    .Pdf | .Model | .Markdown | .Html | .Other => .Neutral
-                }
-            }
-        })
-    }
-}
+fn icons() -> kit.tree.IconProvider { kit.tree.IconProvider { inset: -7.0, ..client.icons.for_tree() } }

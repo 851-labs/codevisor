@@ -1,6 +1,7 @@
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
+import { fileCatalog, fileTable, readAssociations, readFileSigns } from "./logos/files.ts"
 import { harnessCatalog, harnessTable, readHarnesses } from "./logos/harnesses.ts"
 import { bloodCatalog, bloodTable } from "./source/exports/blood.ts"
 import { font } from "./source/exports/font.ts"
@@ -26,6 +27,10 @@ await writeFile(join(blood, "codevisor_icons/generated/catalog.blood"), bloodCat
 const logos = await readHarnesses()
 await writeFile(join(blood, "harness_logos/generated/harness_logos.c"), harnessTable(logos))
 await writeFile(join(blood, "harness_logos/generated/catalog.blood"), harnessCatalog(logos))
+
+const [signs, associations] = [await readFileSigns(), await readAssociations()]
+await writeFile(join(blood, "file_icons/generated/file_icons.c"), fileTable(signs))
+await writeFile(join(blood, "file_icons/generated/catalog.blood"), fileCatalog(signs, associations))
 
 const { file, codes } = font(icons)
 await write("CodevisorIcons.ttf", file)
