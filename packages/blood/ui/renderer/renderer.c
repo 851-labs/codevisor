@@ -48,6 +48,7 @@ typedef struct {
     WGPUTextureView     blank_view;
     uint32_t            max_size;
     UiGpuInfo           info;
+    uint32_t            vendor;
     // wgpu tells of an error while the call that made it still runs. What was recorded then can't be submitted.
     _Atomic bool        failed;
     _Atomic bool        lost;
@@ -151,6 +152,13 @@ struct UiRenderer {
 };
 
 static Gpu *the_gpu;
+
+#ifdef __linux__
+uint32_t ui_renderer_vendor(void) {
+    if (!the_gpu) return 0;
+    return the_gpu->info.kind == UI_GPU_SOFTWARE ? UINT32_MAX : the_gpu->vendor;
+}
+#endif
 
 static WGPUStringView text_of(const char *s) { return (WGPUStringView){ s, strlen(s) }; }
 static uint32_t max_u32(uint32_t a, uint32_t b) { return a > b ? a : b; }
@@ -299,6 +307,7 @@ static bool find_adapter(Gpu *g, WGPUInstanceBackend backend, int worst, const c
             if (g->adapter) wgpuAdapterRelease(g->adapter);
             g->adapter = found[i];
             g->info.kind = kind_of(info.adapterType);
+            g->vendor = info.vendorID;
             copy_text(g->info.name, sizeof(g->info.name), info.device);
             copy_text(g->info.backend, sizeof(g->info.backend), text_of(backend_name(info.backendType)));
         } else {
