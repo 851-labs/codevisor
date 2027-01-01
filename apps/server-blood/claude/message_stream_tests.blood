@@ -1,0 +1,26 @@
+namespace server.claude
+
+test "labels consume streamed text once and retain the reply ID" {
+    let stream: MessageStream = .Absent
+    stream.on(.Start { id: .Some("first") })
+    assert stream.take_label() is .None
+    stream.on(.Text)
+    stream.on(.Text)
+    assert stream.take_label() == .Some("first")
+    assert stream.take_label() is .None
+    assert stream.id() == .Some("first")
+    stream.on(.Text)
+    stream.on(.Start { id: .Some("next") })
+    assert stream.take_label() is .None
+}
+
+test "unknown and blank IDs serialize differently and never emit labels" {
+    let stream: MessageStream = .Absent
+    stream.on(.Text)
+    assert stream.id() is .None
+    assert stream.take_label() is .None
+    stream.on(.Start { id: .Some("") })
+    stream.on(.Text)
+    assert stream.id() == .Some("")
+    assert stream.take_label() is .None
+}
