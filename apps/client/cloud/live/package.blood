@@ -4,6 +4,7 @@ Package {
     caps: [.Clock, .Fs, .Random, .Scheduler, .Net, .Stdio]
     test_deps: [Dep { name: "http_client.testing", caps: [.Net, .Scheduler] }]
     deps: [
+        Dep { name: "client.cloud.paired", caps: [.Clock, .Fs, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "client.cloud.browser", caps: [.Random] }
         Dep { name: "screen_media.channel", allow_ffi: true }
         Dep { name: "local_network", allow_ffi: true }

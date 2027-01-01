@@ -1,0 +1,96 @@
+namespace client.cloud.paired
+
+priv const QUEUE: str = "machines.pendingCloudAdoption"
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Pair {
+    id: str, name: str, @std.Json(rename: "baseURL") address: str, legacy_token: Option<str> = .None
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Registration {
+    connected: bool, device_id: Option<str> = .None, server_url: Option<str> = .None
+}
+@derive(std.Json) priv struct Invite { code: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Join {
+    invite_code: str, managed_by: str = "external", machine_name: str
+}
+pub struct Plan {
+    pub local: api.Address
+    pub origin: str
+    pub device: str
+    pub members: Vec<str>
+    pub store: client.cloud.vault.Scope
+}
+enum ResultOfPairing { Present, Joined, Pending }
+
+/// Only a verified member of the current account may invite. The old server gets a single-use invite.
+fn pair(plan: Plan, old: Pair) -> ResultOfPairing needs {
+    api.Transport, https.Client, client.cloud.vault.Items
+} {
+    if old.id.is_empty() || !plan.members.contains(plan.device) { return .Pending }
+    let url = old.address.strip_suffix("/") ?? old.address.clone()
+    let host = url.strip_prefix("https://") ?? (url.strip_prefix("http://127.0.0.1:") ?? return .Pending)
+    if host.is_empty() || host.contains("/") || host.contains("?") || host.contains("#")
+        || host.contains("@") || host.contains("\\") { return .Pending }
+    let token = old.legacy_token ?? (plan.store.paired_token(old.id) ?? return .Pending) ?? return .Pending
+    if token.is_empty() { return .Pending }
+    let headers: Vec<str> = ["Authorization: Bearer $token", "Content-Type: application/json"]
+    let query = https.Request { url: "$url/v1/cloud", headers: headers.clone(), timeout_ms: 3000 }
+    let reply = https.Client.send(query) ?? return .Pending
+    if reply.status != 200 { return .Pending }
+    let remote = std.json.decode<Registration>(reply.body) ?? return .Pending
+    if remote.connected {
+        if remote.server_url == .Some(plan.origin.clone()) && remote.device_id is .Some(id)
+            && plan.members.contains(id) { return .Present }
+        return .Pending
+    }
+    let status = api.Transport.send(plan.local, api.Request.new(.Get, "/v1/cloud"))
+    let .Ok(here) = status.read<Registration>() else { return .Pending }
+    if !here.connected || here.device_id != .Some(plan.device.clone())
+        || here.server_url != .Some(plan.origin.clone()) { return .Pending }
+    let request = api.Request.new(.Post, "/v1/machines/invite")
+    let .Ok(invite) = api.Transport.send(plan.local, request).read<Invite>() else { return .Pending }
+    if invite.code.is_empty() { return .Pending }
+    let body = Join { invite_code: invite.code.clone(), machine_name: old.name.clone() }
+    let join = https.Request {
+        url: "$url/v1/cloud/connect", method: "POST", headers, body: std.json.encode(body), timeout_ms: 10000
+    }
+    let answer = https.Client.send(join) ?? return .Pending
+    if answer.status == 200 || answer.status == 201 { .Joined } else { .Pending }
+}
+
+priv fn saved(folder: str) -> Option<str> needs { sqlite.Native, std.sys.Fs } {
+    if folder.is_empty() { return .None }
+    let .Some(db) = move (client.storage.Database.open_existing(folder) ?? return .None) else { return .None }
+    defer client.storage.Database.close(move db)
+    db.value(.Values, QUEUE) ?? return .None
+}
+
+/// A timeout may mean the invite arrived. Only a confirmed roster match retires the old row.
+pub fn restore(folder: str, plan: Plan) -> bool needs {
+    sqlite.Native, std.sys.Fs, api.Transport, https.Client, client.cloud.vault.Items
+} {
+    let before = saved(folder) ?? return false
+    // Leave an unreadable queue intact for Swift.
+    let entries = std.json.decode<Vec<api.Json>>(before) ?? return false
+    let kept: Vec<api.Json> = []
+    let refresh = false
+    let seen = Set.new<str>()
+    for entry in entries {
+        if (try entry.read<Pair>()) is .Ok(old) && !seen.contains(old.id) {
+            let _ = seen.insert(old.id.clone())
+            match pair(plan, old) {
+                .Present => continue
+                .Joined => refresh = true
+                .Pending => {}
+            }
+        }
+        kept.push(entry.clone())
+    }
+    if kept.len() == entries.len() { return refresh }
+    let .Some(db) = move (client.storage.Database.open_existing(folder) ?? return refresh) else { return refresh }
+    defer client.storage.Database.close(move db)
+    if (db.value(.Values, QUEUE) ?? return refresh) != .Some(before.clone()) { return refresh }
+    let change: client.storage.Change = if kept.is_empty() { .Remove { table: .Values, key: QUEUE } }
+        else { .Put { table: .Values, key: QUEUE, json: std.json.encode(kept) } }
+    // If saving fails, the next run checks membership again before requesting an invite.
+    let _ = try db.apply([change])
+    refresh
+}
