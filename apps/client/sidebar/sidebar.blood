@@ -3,7 +3,7 @@ namespace client.sidebar
 
 pub enum Msg {
     ToggleProperty(Property), Viewed(f32, f32), Looking(client.workspaces.WorkspaceId, core.RequestId)
-    Clock(i64), Tick, RefreshGit, RepaintGit, Syncing(core.RequestId)
+    Animate, Frame, Clock(i64), Tick, RefreshGit, RepaintGit, Syncing(core.RequestId)
     ForgetArchived(client.workspaces.WorkspaceId)
     StartIn(str), Move(str, Option<str>)
     History(client.workspaces.WorkspaceId, client.conversation.Msg), Cycle(bool)
@@ -35,6 +35,7 @@ pub enum TabAction { Open, Close, Rename(str), Move(u64) }
 pub struct State {
     priv preferences: client.filing.Preferences = client.filing.Preferences.new()
     priv details: Vec<Property>
+    priv spinner: Spinner = .Idle(0)
     priv clock: Clock = .Idle(0)
     priv git: Git = Git {}
     priv reader: Option<Reader> = .None
@@ -134,6 +135,14 @@ pub fn State.on(
             }
             return .None
         }
+        .Animate => {
+            if s.spinner is .Idle(frame) {
+                s.spinner = .Scheduled(frame)
+                cmds.after(std.time.millis(125), .Frame)
+            }
+            return .None
+        }
+        .Frame => { s.spinner = .Idle((s.spinner.frame() + 1) % 10); return .None }
         .Clock(ms) => {
             let changed = s.clock.wall() != ms
             s.clock = .Waiting(ms)
@@ -369,24 +378,4 @@ pub fn State.on(
         _ => {}
     }
     .None
-}
-/// The pane, `w` by `h`.
-pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Msg>) {
-    let p = page.on_pane()
-    if s.draw_prompt(w, p, mut v) { return }
-    v.stack("all", ui.Box { h: .Fill }) { mut v =>
-        let bottom: f32 = if s.footer is .Hidden { 0.0 } else { 32.0 }
-        let height = std.num.max(0.0, h - bottom)
-        let offset = s.list.offset(v.now_ns)
-        if offset != s.git.offset || height != s.git.height { v.tell(.Viewed(offset, height)) }
-        v.scope("list", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
-            s.list.draw_with(p, mut v, w, height, .None) { mut v, row, h, motion =>
-                if s.family.working.contains(row.id) {
-                    working_dots(mut v, row.indentation + 6.0, h, motion, p)
-                }
-            }
-        }
-        s.footer.draw(w, height, p, mut v)
-        kit.scroll.pane_edge_effect(mut v, "edge", kit.TOOLBAR_HEIGHT, s.list.offset(v.now_ns), p, false)
-    }
 }
