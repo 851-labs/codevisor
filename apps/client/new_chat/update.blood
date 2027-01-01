@@ -16,20 +16,43 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             }
         }
         .Checked(id, answers) => s.checked(id, answers)
+        .ManageSizes => return .Some(.ManageSandboxes)
         .ReloadProfiles => s.profiles = .Initial
+        .Monitoring(request, box) => {
+            if s.setup.run is .Starting(id, .Connect) && request == id {
+                c.after(std.time.millis(30000), .SetupLimit(request, move box))
+            }
+            s.update_clock(mut c)
+            if s.disclosure is .Open { s.sync_log(c.now()) }
+        }
+        .SetupLimit(request, box) => {
+            if !(s.progress is .Sandbox(_, _)) { return .None }
+            if !(s.setup.run is .Starting(id, .Connect) && id == request) { return .None }
+            s.setup.expire(request, box)
+            s.timing = .Stopped
+            s.disclosure = .Open
+            s.sync_log(c.now())
+        }
+        .SetupTick(request) => if s.timing is .Running(id, start, _) && request == id {
+            let elapsed = (c.now() - start) / 1000000000
+            s.timing = .Running(request, start, elapsed)
+            c.after(std.time.millis(1000), .SetupTick(request))
+        }
         .SandboxChanged => {
-            if s.setup.run is .Interrupted(_, _, _) { s.disclosure = .Open }
-            if s.disclosure is .Open { s.sync_log() }
+            s.update_clock(mut c)
+            if s.progress is .Editing { s.disclosure = .Closed }
+            else if s.setup.run is .Interrupted(_, _, _) { s.disclosure = .Open }
+            if s.disclosure is .Open { s.sync_log(c.now()) }
         }
         .LogList(m) => {
-            let _ = c.scope({ (move m: kit.list.Msg) -> Msg => .LogList(move m) }) { mut cmds =>
+            let _ = c.scope({ (move m: kit.terminal.LogMsg) -> Msg => .LogList(move m) }) { mut cmds =>
                 s.lines.on(move m, mut cmds)
             }
         }
         .SandboxAction(action) => if s.progress is .Sandbox(text, .Follow) {
             s.progress = .Sandbox(text.clone(), action)
         }
-        .Logs => s.disclosure = if s.disclosure is .Closed { s.sync_log(); .Open } else { .Closed }
+        .Logs => s.disclosure = if s.disclosure is .Closed { s.sync_log(c.now()); .Open } else { .Closed }
         .ConnectionLimit(space, chat) => if s.progress is .Remote(text, w, id) && space == w && chat == id {
             s.progress = .Unlinked(text.clone(), move space, move chat)
         }
@@ -37,6 +60,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             s.progress = .Remote(text.clone(), space.clone(), chat.clone())
         }
         .Connected(space) => if s.progress is .Sandbox(text, _) {
+            s.timing = .Stopped
             s.progress = .Remote(text.clone(), client.workspaces.WorkspaceId { text: move space.workspace },
                 client.workspaces.ChatId { text: move space.chat })
         }
@@ -76,7 +100,8 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
         .Machine(m) => {
             let menu = s.machine_menu(known)
             if s.favorite_action(.Machine(known.machines.len()), m, menu, mut c) { return .None }
-            if s.machines.on(move m, menu, mut c) is .Some(pick) && pick.id != menu.selected {
+            if s.machines.on(move m, menu, mut c) is .Some(pick) {
+                if pick.id == menu.selected && !(s.capacity() is .Blocked(_)) { return .None }
                 if pick.id == ":sandboxes" { return .Some(.ManageSandboxes) }
                 s.pick_host(pick.id, known)
             }
@@ -147,6 +172,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             if s.progress is .Sandbox(_, _) | .Halted(_, _, _) | .OpeningBackups(_) {
                 s.place = .Host
                 s.setup = client.sandbox_setup.State.new()
+                s.timing = .Stopped
             }
             s.progress = .Editing
             s.focus(mut c)
@@ -160,6 +186,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             s.progress = .Editing
             s.landing = transcript.State.new()
             s.setup = client.sandbox_setup.State.new()
+            s.timing = .Stopped
             s.disclosure = .Closed
             s.lookup = .Pending
             s.composer = client.composer.State.new()

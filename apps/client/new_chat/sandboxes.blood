@@ -40,6 +40,7 @@ pub fn State.profiles(s: State, known: client.workspaces.Snapshot) -> Option<Msg
 }
 fn State.pick_host(mut s: State, id: str, known: client.workspaces.Snapshot) {
     if s.profiles is .Ready(all) && all.any({ item => item.id == id }) {
+        if s.place is .Sandbox(old) && old == id && s.capacity() is .Blocked(_) { s.profiles = .Initial }
         s.place = .Sandbox(id.clone())
         return
     }
@@ -130,10 +131,12 @@ pub fn State.sandbox_news(
     if s.progress is .OpeningBackups(_) { return .Some(.Backups) }
     let events = client.sandboxes.Sandboxes.take_events()
     if !events.is_empty() {
+        let news: Msg = .SandboxChanged
         for e in move events {
+            if e.change is .Progress(box, .Connect, _) { news = .Monitoring(e.id, box.clone()) }
             if move s.setup.on(.Event(move e)) is .Some(.Open(space)) { return .Some(.Connected(move space)) }
         }
-        return .Some(.SandboxChanged)
+        return .Some(move news)
     }
     if s.profiles is .Checking(id, profiles) {
         let answers: Vec<(str, client.sandboxes.Startup)> = []
@@ -180,21 +183,14 @@ fn State.profile_status(s: State, known: client.workspaces.Snapshot, p: kit.Pale
         kit.button(mut v, "reload profiles", "Retry Profiles", kit.Button {}, p, .ReloadProfiles)
         return
     }
-    if !s.can_choose_checkout(known) && s.project() is .Some(project)
+    if s.place is .Host && !s.can_choose_checkout(known) && s.project() is .Some(project)
         && project.locations.any({ l => l.is_git_repository ?? false }) {
         let hint = "A sandbox has its own checkout. Choose a regular machine to create a worktree."
         v.text("worktree hint", hint, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
     }
     if !(s.place is .Sandbox(_)) { return }
     if s.capacity() is .Checking { note(mut v, "Checking availability…", p); return }
-    if s.capacity() is .Blocked(problem) {
-        note(mut v, problem.message(), p)
-        kit.button(mut v, "refresh profiles", "Check Again", kit.Button {}, p, .ReloadProfiles)
-        return
-    }
-    if s.setup.run is .Interrupted(_, problem, .Stage(_)) { note(mut v, problem.message(), p) }
     if s.setup.run is .Preparing(_, _, stage) { note(mut v, stage.title(), p) }
-    if s.setup.run is .Staged(_, _) { note(mut v, "Sandbox prepared. Send to open the workspace.", p) }
 }
 
 pub fn State.reload_sandboxes(mut s: State) {

@@ -185,6 +185,8 @@ fn Orchard.allocate(mut s: Orchard, id: core.RequestId, target: client.sandboxes
         if why is .NoConnection | .Timeout | .UnknownMachine {
             s.emit(id, .Progress(box.clone(), .Connect, "Waiting for the machine to connect"))
         }
+        // Keep the reservation but never report a connection. The client must time out on its own.
+        if why is .Timeout && use is .Chat(_) { return }
         if why is .Destroying | .Archived { s.machines.retain { m => m.id != box } }
         s.emit(id, .Failed(box, why))
         return

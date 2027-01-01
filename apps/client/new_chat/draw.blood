@@ -69,7 +69,9 @@ fn State.location_menu(s: State) -> kit.ComboMenu {
 pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     if !(s.progress is .Editing) { s.status(size, p, mut v); return }
     let w = std.num.min(720.0, std.num.max(120.0, size.w - 32.0))
-    let top = std.num.max(0.0, (size.h - 170.0) * 0.4)
+    let extra = if s.capacity() is .Blocked(_) { 45.0 } else { 0.0 }
+    let top = std.num.max(0.0, (size.h - 170.0 - extra) * 0.4)
+    s.setup_failure(w, p, mut v)
     v.col("draft", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top } }) { mut v =>
         let block = ui.Box { w: .Fixed(w), h: .Hug, gap: kit.SPACE_S }
         v.col("card", block) { mut v =>
@@ -80,10 +82,11 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
                 v.text("title", "What should we build?", v.style(title))
                 v.describe_heading(1)
             }
+            s.capacity_notice(p, mut v)
             let layout = client.composer.Layout.new(s.composer, w, p, mut v)
             let rect = layout.text_rect(layout.height())
             let at = transcript.TypedPosition {
-                x: rect.x, y: top + p.line_height(.LargeTitle) + 22.0 + rect.y, width: rect.w
+                x: rect.x, y: top + extra + p.line_height(.LargeTitle) + 22.0 + rect.y, width: rect.w
                 line_height: layout.line_height(), scroll_offset: layout.offset(s.composer), visible_height: rect.h
             }
             if s.typed != .Some(at) { v.tell(.Typed(at)) }

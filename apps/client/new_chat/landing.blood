@@ -22,7 +22,7 @@ fn State.refresh(mut s: State, now: u64) {
     s.landing.set_status(.Some(move status), now)
 }
 fn State.status(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    let h = if s.progress is .Sandbox(_, _) { std.num.min(100.0, size.h * 0.22) }
+    let h = if s.progress is .Sandbox(_, _) { std.num.min(64.0, size.h * 0.22) }
         else { std.num.max(40.0, size.h - 108.0) }
     v.col("starting chat", ui.Box { h: .Fill, align: .Center, gap: kit.SPACE_M }) { mut v =>
         v.scope("prompt", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
@@ -61,7 +61,7 @@ fn State.status(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
 }
 
 priv fn State.setup_status(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    let w = std.num.min(720.0, std.num.max(120.0, size.w - 32.0))
+    let w = std.num.min(834.0, std.num.max(120.0, size.w - 32.0))
     v.col("setup", ui.Box { w: .Fixed(w), h: .Hug, gap: kit.SPACE_S, pad: ui.Insets { bottom: 24.0 } }) { mut v =>
         let text = match s.setup.run {
             .Idle | .Staged(_, _) | .Preparing(_, _, _) => "Starting sandbox…"
@@ -71,36 +71,114 @@ priv fn State.setup_status(s: State, size: ui.Size, p: kit.Palette, mut v: ui.Vi
             .Ready(_, _) => "Opening chat…"
         }
         let color = if s.setup.run is .Interrupted(_, _, _) { p.red } else { p.label }
-        v.text("status", text, v.style(ui.Style { font: p.font(.Body), color: .Some(color) }))
-        v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: kit.SPACE_S }) { mut v =>
-            let primary = kit.Button { role: .Primary }
-            if s.setup.run is .Interrupted(_, problem, _) {
-                let action = match problem.recovery() {
-                    .ChangeProfile => "Choose Profile", .RetrySetup => "Retry Setup", .CheckStatus => "Check Status"
-                    .Reconnect => "Reconnect", .Restore => "Restore Chat"
-                }
-                kit.button(mut v, "retry", action, primary, p, .SandboxAction(.Retry))
+        let running = s.timing is .Running(_, _, _) && s.setup.log.len() > 0
+        if running {
+            let arrow: kit.Symbol = if s.disclosure is .Open { .ChevronDown } else { .ChevronRight }
+            let label = if s.disclosure is .Open { "Hide Setup Log" } else { "Show Setup Log" }
+            let button = kit.Button {
+                role: .Ghost, symbol: move arrow, symbol_after: true, accessibility_label: label, help: text.clone()
             }
-            if s.setup.run is .Paused(_) { kit.button(mut v, "wake", "Wake", primary, p, .SandboxAction(.Wake)) }
-            if s.setup.log.len() > 0 {
-                let label = if s.disclosure is .Open { "Hide Setup Log" } else { "Show Setup Log" }
-                kit.button(mut v, "logs", label, kit.Button { role: .Ghost }, p, .Logs)
+            kit.button(mut v, "progress", s.timing.label(), button, p, .Logs)
+        } else {
+            v.text("status", text, v.style(ui.Style { font: p.font(.Body), color: .Some(color) }))
+        }
+        if !running {
+            v.row("actions", ui.Box { w: .Hug, h: .Hug, gap: kit.SPACE_S }) { mut v =>
+                let primary = kit.Button { role: .Primary }
+                if s.setup.run is .Interrupted(_, problem, _) {
+                    let action = match problem.recovery() {
+                        .ChangeProfile => "Choose Profile", .RetrySetup => "Retry Setup", .CheckStatus => "Check Status"
+                        .Reconnect => "Reconnect", .Restore => "Restore Chat"
+                    }
+                    kit.button(mut v, "retry", action, primary, p, .SandboxAction(.Retry))
+                }
+                if s.setup.run is .Paused(_) { kit.button(mut v, "wake", "Wake", primary, p, .SandboxAction(.Wake)) }
+                if s.setup.log.len() > 0 {
+                    let label = if s.disclosure is .Open { "Hide Setup Log" } else { "Show Setup Log" }
+                    kit.button(mut v, "logs", label, kit.Button { role: .Ghost }, p, .Logs)
+                }
             }
         }
         if s.disclosure is .Open && s.setup.log.len() > 0 {
-            let height = std.num.min(size.h * 0.36, 12.0 + s.setup.log.len().to_f32() * kit.LIST_ROW_HEIGHT)
+            let height = std.num.min(size.h * 0.36, 20.0 + s.setup.log.len().to_f32() * 18.0)
             let style = v.style(ui.Style { bg: .Some(p.ink(0.04)), radius: 8.0, clip_children: true })
-            v.stack("log", ui.Box { w: .Fixed(w), h: .Fixed(height), style }) { mut v =>
-                v.scope("lines", { (move m: kit.list.Msg) -> Msg => .LogList(move m) }) { mut v =>
-                    s.lines.draw(p, mut v, w, height)
+            v.col("log", ui.Box { w: .Fixed(w), h: .Hug, style }) { mut v =>
+                let title = ui.Style {
+                    font: p.font(.CaptionStrong), color: .Some(p.secondary)
+                    pad: ui.Insets { left: 12.0, top: 6.0, bottom: 6.0 }
+                }
+                v.text("title", "Logs", v.style(title))
+                v.scope("lines", { (move m: kit.terminal.LogMsg) -> Msg => .LogList(move m) }) { mut v =>
+                    s.lines.draw(p, mut v, "Sandbox setup log", w, height)
                 }
             }
         }
     }
 }
 
-fn State.sync_log(mut s: State) {
-    let items: Vec<kit.list.Item> = []
-    for i in 0..s.setup.log.len() { items.push(kit.list.Item.new("$i", s.setup.log.line(i).to_owned())) }
-    s.lines.set_items(move items)
+fn State.sync_log(mut s: State, now: u64) {
+    s.lines = kit.terminal.LogState.new()
+    let body = ""
+    for i in 0..s.setup.log.len() {
+        if i > 0 { body.push("\n") }
+        body.push(s.setup.log.line(i))
+    }
+    s.lines.append(std.bytes.of_str(body).view_of(), now)
+}
+
+enum SetupClock { Stopped, Running(core.RequestId, u64, u64) }
+
+fn State.update_clock(mut s: State, mut c: ui.Cmds<Msg>) {
+    if s.progress is .Sandbox(_, _) {
+        if s.setup.run is .Starting(id, _) | .Claiming(id, _, _) | .Resuming(id, _, _) {
+            if s.timing is .Running(old, _, _) && old == id { return }
+            s.timing = .Running(id, c.now(), 0)
+            c.after(std.time.millis(1000), .SetupTick(id))
+            return
+        }
+    }
+    s.timing = .Stopped
+}
+fn SetupClock.label(t: SetupClock) -> str {
+    let .Running(_, _, seconds) = t else { return "Starting sandbox…" }
+    let elapsed = if seconds < 60 { "${seconds}s" } else { "${seconds / 60}m ${seconds % 60}s" }
+    "Starting sandbox…  $elapsed"
+}
+
+fn State.capacity_notice(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Blocked(problem) = s.capacity() else { return }
+    let .Sandbox(id) = s.place else { return }
+    let .Ready(all) = s.profiles else { return }
+    let .Some(choice) = all.find({ item => item.id == id }) else { return }
+    let words = if problem is .Full { "${choice.name} is full. No GPU capacity available." }
+        else { problem.message() }
+    let style = v.style(ui.Style { bg: .Some(p.orange.with_alpha(0.08)), radius: p.clamped_radius(18.0) })
+    let pad = ui.Insets { left: 12.0, right: 6.0 }
+    v.row("capacity", ui.Box { style, pad, gap: 8.0, align: .Center, h: .Fixed(37.0) }) { mut v =>
+        v.system_symbol("capacity icon", client.icons.Icon.Warning.symbol().name(), 11.0, 10.0,
+            ui.SYMBOL_REGULAR, .Color { color: p.orange })
+        v.text("reason", words, v.style(ui.Style { font: p.font(.Caption), color: .Some(p.orange) }))
+        v.spacer("space", .Fill, .Fixed(1.0))
+        let look = p
+        look.secondary = p.orange
+        let action = kit.Button { role: .Ghost, size: .Small, font: .Some(p.font(.CaptionStrong)) }
+        kit.button(mut v, "manage", "Manage Sandboxes…", action, look, .ManageSizes)
+    }
+}
+
+/// Keep the editor at the same position if preparation fails while someone is typing.
+fn State.setup_failure(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Interrupted(_, problem, .Stage(target)) = s.setup.run else { return }
+    let .Sandbox(id) = s.place else { return }
+    if target.profile != id { return }
+    let words = if problem is .Clone { "Could not clone the private repository." } else { problem.message() }
+    let style = v.style(ui.Style { bg: .Some(p.ink(0.04)), radius: p.clamped_radius(8.0) })
+    v.col("setup failure", ui.Box { h: .Hug, align: .Center, pad: ui.Insets { top: 12.0 } }) { mut v =>
+        let pad = ui.Insets { left: 11.0, right: 11.0 }
+        v.row("banner", ui.Box { style, pad, gap: 10.0, align: .Center, w: .Fixed(w), h: .Fixed(34.0) }) { mut v =>
+            v.system_symbol("warning", client.icons.Icon.Warning.symbol().name(), 14.0, 12.0,
+                ui.SYMBOL_REGULAR, .Color { color: p.red })
+            v.text("reason", words, v.style(ui.Style { font: p.font(.Subheadline), color: .Some(p.label) }))
+        }
+    }
 }
