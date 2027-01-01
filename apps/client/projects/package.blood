@@ -1,0 +1,5 @@
+/// Words: the projects on all machines. The same repository on several of them is one project.
+Package {
+    name: "client.projects", caps: []
+    deps: [Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.remote" }, Dep { name: "client.workspaces" }]
+}

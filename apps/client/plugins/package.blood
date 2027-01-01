@@ -1,0 +1,8 @@
+/// Words: plugins and servers of your own, which give agents more tools, with their accounts on all machines.
+Package {
+    name: "client.plugins", caps: []
+    deps: [
+        Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.remote" }
+        Dep { name: "client.settings.asked", allow_ffi: true }, Dep { name: "client.workspaces" }
+    ]
+}

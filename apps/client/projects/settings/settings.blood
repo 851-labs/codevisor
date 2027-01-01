@@ -1,0 +1,159 @@
+/// The settings of a project count on every machine that has it, so there is one page for it and not one for each.
+namespace client.projects.settings
+
+@derive(Eq) pub enum Msg {
+    Act(client.projects.Act)
+    /// The branch comes with it.
+    StartFrom(str)
+    AskDelete { group: str, name: str, places: str }
+    Show(Option<str>)
+}
+@derive(Eq) pub enum Out { Act(client.projects.Act), Show(Option<str>) }
+pub struct Known { pub projects: view client.projects.Projects, pub machines: view Vec<client.workspaces.Machine> }
+
+pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    match move m {
+        .Act(act) => .Some(.Act(move act)), .Show(id) => .Some(.Show(move id))
+        .StartFrom(group) => {
+            let branch = client.projects.Branch.from_title(given.text())?
+            .Some(.Act(.Begin { group, deed: .StartFrom(branch) }))
+        }
+        .AskDelete { group, name, places } => {
+            let alert = ui.Alert.new<Msg>(
+                "Delete “$name”?"
+                "Its chats go away on $places. The files stay there unless you delete them too, which can’t be undone."
+            )
+            alert.button("Delete Project", .Normal, .Act(.Begin { group: group.clone(), deed: .Delete { files: false } }))
+            alert.button("Delete Project and Files", .Destructive, .Act(.Begin { group, deed: .Delete { files: true } }))
+            alert.cancel("Cancel")
+            cmds.alert(move alert)
+            .None
+        }
+    }
+}
+
+pub fn list(k: Known) -> client.settings.rows.Page<Msg> {
+    let about = client.settings.waiting.About {
+        icon: .Project, things: "projects", without_machines: "Projects are folders on your machines. There is no machine yet."
+    }
+    let again = Msg.Act(.Look(.None))
+    if client.settings.waiting.for_machines(
+        about, k.projects.machines.overview(), k.machines, again
+    ) is .Some(body) { return client.settings.rows.Page { body } }
+    let notices = client.settings.waiting.silent(
+        k.projects.machines, k.machines, "Its projects are as they were when it last answered.", again
+    )
+    let all = k.projects.all()
+    if all.is_empty() {
+        return client.settings.rows.Page {
+            notices, body: .Empty(client.settings.rows.EmptyPage {
+                icon: .Project, title: "No projects yet", text: "Start a chat in a folder, and it is here as a project."
+            })
+        }
+    }
+    let rows = [
+        client.settings.rows.Row.open(g.id, g.name, k.status(g), Msg.Show(.Some(g.id.clone())))
+            .with_icon(.Project).about(k.where_it_is(g)).found_by("repository folder git")
+        for g in all
+    ]
+    client.settings.rows.Page {
+        notices, ..client.settings.rows.Page.new([client.settings.rows.Section.new("Projects", move rows)])
+    }
+}
+fn Known.status(k: Known, g: client.projects.Group) -> client.settings.rows.Status {
+    match k.projects.progress(g.id, { d => d is .Delete { .. } }) {
+        .Failed(_) => .Warning("Not deleted"), .Wanted | .Sent(_) | .Outdated(_) => .Busy("Deleting…")
+        .Rest => if g.places.len() > 1 { .Words("${g.places.len()} machines") } else { .Quiet }
+    }
+}
+/// What tells it from another one with the same name.
+priv fn Known.where_it_is(k: Known, g: client.projects.Group) -> str {
+    let first = g.places[0]
+    if !first.project.key.is_empty() { return first.project.key.clone() }
+    if k.machines.len() > 1 { "${first.project.folder} on ${k.name_of(first.machine)}" } else { first.project.folder.clone() }
+}
+priv fn Known.name_of(k: Known, id: client.workspaces.MachineId) -> str {
+    for m in k.machines { if m.id == id { return m.name.clone() } }
+    "another machine"
+}
+
+pub fn one(id: str, k: Known) -> client.settings.rows.Page<Msg> {
+    let .Some(g) = k.projects.of(id) else {
+        return client.settings.rows.Page {
+            body: if k.projects.machines.overview() is .Looking { .Loading("Looking for this project…") } else {
+                .Empty(client.settings.rows.EmptyPage {
+                    icon: .Project, title: "This project isn’t there any more"
+                    button: .Some(.new("All Projects", Msg.Show(.None)))
+                })
+            }
+        }
+    }
+    let sections: Vec<client.settings.rows.Section<Msg>> = []
+    if g.repository() is .Some((url, base)) { sections.push(k.repository(g, url, base)) }
+    let folders = [
+        client.settings.rows.Row.value<Msg>("folder-${one.machine.text}", k.name_of(one.machine), one.project.folder)
+            .with_icon(k.icon_of(one.machine)).about(k.reason(one.machine))
+        for one in g.places
+    ]
+    sections.push(client.settings.rows.Section.new(if folders.len() > 1 { "Folders" } else { "Folder" }, move folders))
+    let places = std.text.join([k.name_of(one.machine) for one in g.places], ", ")
+    let ask = k.projects.progress(id, { d => d is .Delete { .. } })
+    sections.push(client.settings.rows.Section.new("", [
+        client.settings.rows.Row.button(
+            "delete", "Delete this project"
+            .destructive("Delete…", Msg.AskDelete { group: id.clone(), name: g.name.clone(), places })
+        ).about("You can keep its files.").found_by("remove forget").in_state(
+            client.settings.waiting.row_state(
+                ask, "It is still there on at least one machine.", Msg.Act(.Begin { group: id.clone(), deed: .Delete { files: false } })
+            )
+        )
+    ]))
+    client.settings.rows.Page.new(move sections)
+}
+priv fn Known.repository(
+    k: Known, g: client.projects.Group, url: str, base: client.projects.Branch
+) -> client.settings.rows.Section<Msg> {
+    let rows: Vec<client.settings.rows.Row<Msg>> = []
+    if !url.is_empty() { rows.push(.value("repository", "Repository", url)) }
+    let load = k.projects.branches_of(g.id)
+    // The one that counts is there also before the others are known, and when the remote doesn't have it any more.
+    let options: Vec<client.settings.rows.Choice> = []
+    let has_base = false
+    let problem: Option<client.remote.Problem> = .None
+    if load is .Some(load) {
+        problem = load.problem()
+        if load.value() is .Some(all) {
+            for one in all {
+                let choice = client.settings.rows.Choice.new(one.branch.title(), one.branch.title())
+                options.push(if one.is_default { choice.about("The default there") } else { move choice })
+                if one.branch == base { has_base = true }
+            }
+            if !has_base {
+                options.push(client.settings.rows.Choice.new(base.title(), base.title()).about("Not there any more"))
+            }
+        }
+    }
+    if options.is_empty() { options.push(client.settings.rows.Choice.new(base.title(), base.title())) }
+    let row = client.settings.rows.Row.choice("base", "New worktrees start from", move options, base.title(), Msg.StartFrom(g.id.clone()))
+        .about("They get the newest commit of this branch.").found_by("base branch main git")
+    let state = client.settings.waiting.row_state(
+        k.projects.progress(g.id, { d => d is .StartFrom(_) }), "At least one machine still starts from the old one."
+        Msg.Act(.Begin { group: g.id.clone(), deed: .StartFrom(base.clone()) })
+    )
+    if state is .Ready && problem is .Some(problem) {
+        state = .Failed {
+            reason: "The other branches aren’t known. ${client.settings.waiting.problem_words(problem, "The machine")}"
+            again: .Some(Msg.Act(.LookAtBranches(g.id.clone())))
+        }
+    }
+    rows.push(row.in_state(move state))
+    client.settings.rows.Section.new("Repository", move rows)
+}
+priv fn Known.icon_of(k: Known, id: client.workspaces.MachineId) -> client.icons.Icon {
+    for m in k.machines { if m.id == id { return client.icons.for_machine(m.kind) } }
+    .Disconnected
+}
+priv fn Known.reason(k: Known, id: client.workspaces.MachineId) -> str {
+    for m in k.machines { if m.id == id && m.reach is .Offline { reason } { return reason.clone() } }
+    ""
+}

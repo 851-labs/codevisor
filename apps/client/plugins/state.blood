@@ -1,0 +1,272 @@
+/// What is known of the plugins, and what the person is connecting.
+namespace client.plugins
+
+pub struct Plugins {
+    pub list: client.remote.Load<Vec<Plugin>> = .First(.Rest)
+    /// What the one whose page shows brings, by its id.
+    priv inside: Option<(str, client.remote.Load<Inside>)> = .None
+    /// One at a time.
+    pub setup: Option<Setup> = .None
+    pub draft: Draft = Draft {}
+    priv deeds: client.remote.Deeds<Deed> = client.remote.no_deeds()
+}
+/// Somebody connects a plugin or an account of it, at this step.
+pub struct Setup {
+    pub what: Connecting
+    pub step: u64 = 0
+    pub answers: client.settings.asked.Answers = client.settings.asked.no_answers()
+    pub stage: Stage = .Asking
+}
+pub enum Stage {
+    Asking
+    /// The answers are on their way, or were refused.
+    Sending(client.remote.Ask)
+    InBrowser(str)
+}
+/// A server of your own that isn't added yet.
+@derive(Eq) pub struct Draft {
+    pub name: str = ""
+    pub server: Server = Server { place: .Web("") }
+    /// The person wanted to add it, so what is missing is said.
+    pub is_checked: bool = false
+}
+pub fn Draft.is_ready(d: Draft) -> bool {
+    let (.Web(place) | .Command(place)) = d.server.place
+    !std.text.trim(d.name).is_empty() && !std.text.trim(place).is_empty()
+}
+
+@derive(Eq) pub enum Act {
+    Begin(Deed)
+    Connect(Connecting)
+    Answer { key: str, text: str }
+    /// To the next step, and after the last one the answers are sent.
+    Next, Back, CancelSetup
+    SetDraft(Draft), AddDraft
+    Look
+}
+pub enum Update { Sent(Question, core.RequestId), Event(Event) }
+pub enum Question { List, Inside, Deed(Deed), Connect }
+/// What the app does next.
+pub enum Turn {
+    OpenPage(str)
+    /// A plugin or a server was added, so its page is next.
+    ShowPlugin(str)
+    ShowList
+}
+
+pub fn Plugins.new() -> Plugins { Plugins {} }
+pub fn Plugins.of(p: Plugins, id: str) -> Option<view Plugin> {
+    let all = p.list.value() ?? return .None
+    for one in all { if one.id == id { return .Some(one) } }
+    .None
+}
+/// The page of this one shows, so what it brings is needed.
+pub fn Plugins.open(mut p: Plugins, id: str) {
+    if p.inside is .Some(i) && i.0 == id { return }
+    p.inside = .Some((id.clone(), .First(.Wanted)))
+}
+pub fn Plugins.inside_of(p: Plugins, id: str) -> Option<view client.remote.Load<Inside>> {
+    if p.inside is .Some(i) && i.0 == id { .Some(i.1) } else { .None }
+}
+pub fn Plugins.progress(p: Plugins, is_it: Deed -> bool) -> client.remote.Ask { p.deeds.progress(is_it) }
+/// The steps of what is being connected. There is at least one, which may ask for nothing.
+pub fn Plugins.steps(p: Plugins, s: Setup) -> Vec<Step> {
+    let (.Plugin(id) | .Account { plugin: id, .. }) = s.what
+    let steps: Vec<Step> = if p.of(id) is .Some(one) && one.accounts is .Some(a) { a.steps.clone() } else { [] }
+    if steps.is_empty() { [Step { title: "" }] } else { steps }
+}
+priv fn Plugins.is_last_step(p: Plugins, s: Setup) -> bool { s.step + 1 >= p.steps(s).len() }
+
+pub fn Plugins.run(mut p: Plugins, move act: Act) {
+    match move act {
+        .Begin(deed) => {
+            if deed is .Switch { plugin, machine, .. } {
+                p.deeds.drop_where({ d => d is .Switch { plugin: p2, machine: m2, .. } && p2 == plugin && m2 == machine })
+            }
+            p.deeds.begin(deed)
+        }
+        .Connect(what) => {
+            let setup = Setup { what }
+            // Without anything to fill in, a click is all it takes.
+            let is_simple = p.steps(setup).len() == 1 && p.steps(setup)[0] == Step { title: "" }
+            if is_simple { setup.stage = .Sending(.Wanted) }
+            p.setup = .Some(move setup)
+        }
+        .Answer { key, text } => if p.setup is .Some(_) { p.change_setup({ mut s => s.answers.set(key, text) }) }
+        .Next => p.go_on()
+        .Back => p.change_setup({ mut s =>
+            s.stage = .Asking
+            if s.step > 0 { s.step -= 1 }
+        })
+        .CancelSetup => p.setup = .None
+        .SetDraft(draft) => p.draft = draft
+        .AddDraft => if !p.draft.is_ready() { p.draft.is_checked = true } else {
+            let Draft { name, server, .. } = p.draft.clone()
+            p.deeds.begin(.SaveServer { plugin: .None, name: std.text.trim(name).clone(), server })
+        }
+        .Look => p.list.want()
+    }
+}
+priv fn Plugins.change_setup(mut p: Plugins, change: (mut Setup) -> ()) {
+    let .Some(s) = std.mem.take(mut p.setup) else { return }
+    change(mut s)
+    p.setup = .Some(move s)
+}
+priv fn Plugins.go_on(mut p: Plugins) {
+    let .Some(s) = std.mem.take(mut p.setup) else { return }
+    let steps = p.steps(s)
+    let is_last = s.step + 1 >= steps.len()
+    if s.answers.check(steps[s.step].fields) { if is_last { s.stage = .Sending(.Wanted) } else { s.step += 1 } }
+    p.setup = .Some(move s)
+}
+/// Sends what is wanted, and brings what came in. The window calls it once a turn.
+pub fn Plugins.take_updates(p: Plugins) -> Vec<Update> needs { PluginService } {
+    let out: Vec<Update> = []
+    if p.list.is_wanted() { out.push(.Sent(.List, PluginService.list())) }
+    if p.inside is .Some(i) && i.1.is_wanted() { out.push(.Sent(.Inside, PluginService.inside(i.0))) }
+    for deed in p.deeds.wanted() { out.push(.Sent(.Deed(deed.clone()), PluginService.act(deed))) }
+    if p.setup is .Some(s) && s.stage is .Sending(.Wanted) {
+        let given: Vec<(str, str)> = []
+        for step in p.steps(s) { given.append_move(s.answers.given(step.fields)) }
+        out.push(.Sent(.Connect, PluginService.connect(s.what, given)))
+    }
+    for e in move PluginService.take_events() { out.push(.Event(move e)) }
+    out
+}
+pub fn Plugins.on(mut p: Plugins, move u: Update) -> Option<Turn> {
+    match move u {
+        .Sent(.List, id) => p.list.sent(id)
+        .Sent(.Inside, id) => p.change_inside({ mut load => load.sent(id) })
+        .Sent(.Deed(deed), id) => p.deeds.sent(deed, id)
+        .Sent(.Connect, id) => p.change_setup({ mut s => s.stage = .Sending(.Sent(id)) })
+        .Event(.Listed(id, answer)) => p.list.take(id, move answer)
+        .Event(.Inside(id, answer)) => if p.inside is .Some(_) {
+            let .Some((of, load)) = std.mem.take(mut p.inside) else { return .None }
+            load.take(id, move answer)
+            p.inside = .Some((move of, move load))
+        }
+        .Event(.Done(id, answer)) => if p.deeds.take(id, answer) is .Some(deed) { return p.finish(deed) }
+        .Event(.Connection(id, answer)) => return p.take_connection(id, answer)
+        .Event(.Connected(plugin)) => {
+            p.list.want()
+            if p.setup is .Some(s) && (s.what is .Plugin(id) | .Account { plugin: id, .. }) && id == plugin {
+                p.setup = .None
+                return .Some(.ShowPlugin(plugin))
+            }
+        }
+        .Event(.Changed) => {
+            p.list.want()
+            p.change_inside({ mut load => load.want() })
+        }
+    }
+    .None
+}
+priv fn Plugins.change_inside(mut p: Plugins, change: (mut client.remote.Load<Inside>) -> ()) {
+    let .Some((of, load)) = std.mem.take(mut p.inside) else { return }
+    change(mut load)
+    p.inside = .Some((move of, move load))
+}
+priv fn Plugins.take_connection(
+    mut p: Plugins, id: core.RequestId, answer: Result<Connection, api.Failure>
+) -> Option<Turn> {
+    let .Some(s) = p.setup else { return .None }
+    if !(s.stage is .Sending(ask)) || !ask.awaits(id) { return .None }
+    let (.Plugin(plugin) | .Account { plugin, .. }) = s.what.clone()
+    match answer {
+        .Err(why) => {
+            p.change_setup({ mut s => s.stage = .Sending(.Failed(why.clone())) })
+            .None
+        }
+        .Ok(.InBrowser(url)) => {
+            p.change_setup({ mut s => s.stage = .InBrowser(url.clone()) })
+            .Some(.OpenPage(url.clone()))
+        }
+        .Ok(.Done) => {
+            p.setup = .None
+            p.list.want()
+            .Some(.ShowPlugin(plugin))
+        }
+    }
+}
+/// It counts here at once.
+priv fn Plugins.finish(mut p: Plugins, deed: Deed) -> Option<Turn> {
+    p.list.want()
+    match deed {
+        .Switch { plugin, machine, is_on } => p.list.change { mut all =>
+            for one in mut all {
+                if one.id != plugin { continue }
+                for m in mut one.machines { if m.id == machine { m.standing = if is_on { .Connecting } else { .Off } } }
+            }
+        }
+        .Remove(id) => {
+            // What is in the catalog stays there.
+            p.list.change { mut all =>
+                all.retain { one => one.id != id || one.origin is .Catalog }
+                for one in mut all { if one.id == id { one.machines = [] } }
+            }
+            return .Some(.ShowList)
+        }
+        .RemoveAccount { plugin, account } => p.list.change { mut all =>
+            for one in mut all {
+                if one.id != plugin { continue }
+                if one.accounts is .Some(a) {
+                    let next = a.clone()
+                    next.all.retain { x => x.id != account }
+                    one.accounts = .Some(next)
+                }
+            }
+        }
+        .StopAutomation { id, .. } => p.change_inside({ mut load =>
+            load.change { mut inside => inside.automations.retain { one => one.id != id } }
+        })
+        .SaveServer { plugin: .None, name, .. } => {
+            p.draft = Draft {}
+            return .Some(.ShowPlugin(name.clone()))
+        }
+        .SaveServer { .. } | .SetExtra { .. } | .SetToken { .. } => {}
+    }
+    .None
+}
+
+priv fn id(n: u64) -> core.RequestId { core.RequestId.new(n) }
+priv fn with_guide() -> Plugin {
+    let key = client.settings.asked.Field { key: "key", title: "Key", kind: .Secret { is_saved: false } }
+    Plugin {
+        id: "linear", name: "Linear", origin: .Catalog, accounts: .Some(Accounts {
+            steps: [Step { title: "Make a key" }, Step { title: "Put it in", fields: [key] }]
+        })
+    }
+}
+test "a plugin is connected step by step, and a key that is missing holds it up" {
+    let p = Plugins.new()
+    p.list = .Known([with_guide()], .Rest)
+    p.run(.Connect(.Plugin("linear")))
+    p.run(.Next)
+    p.run(.Next)
+    assert p.setup is .Some(s) && s.step == 1 && s.stage is .Asking
+    p.run(.Answer { key: "key", text: "k-1" })
+    p.run(.Next)
+    assert p.setup is .Some(s) && s.stage is .Sending(.Wanted)
+    let _ = p.on(.Sent(.Connect, id(1)))
+    assert p.on(.Event(.Connection(id(1), .Ok(.InBrowser("https://example.com"))))) is .Some(.OpenPage(_))
+    assert p.on(.Event(.Connected("linear"))) is .Some(.ShowPlugin(_)) && p.setup is .None
+}
+test "one that needs nothing is connected with one click, and a refusal can be tried again" {
+    let p = Plugins.new()
+    p.list = .Known([Plugin { id: "docs", name: "Docs", origin: .Catalog }], .Rest)
+    p.run(.Connect(.Plugin("docs")))
+    let _ = p.on(.Sent(.Connect, id(1)))
+    assert p.on(.Event(.Connection(id(1), .Err(.Unreachable { reason: "Off" })))) is .None
+    assert p.setup is .Some(s) && s.stage is .Sending(.Failed(_))
+    p.run(.Next)
+    assert p.setup is .Some(s) && s.stage is .Sending(.Wanted)
+}
+test "one from the catalog that is removed can be added again" {
+    let p = Plugins.new()
+    let there = Plugin { machines: [OnMachine { id: client.workspaces.MachineId { text: "a" }, standing: .Works }], ..with_guide() }
+    p.list = .Known([there], .Rest)
+    p.run(.Begin(.Remove("linear")))
+    let _ = p.on(.Sent(.Deed(.Remove("linear")), id(1)))
+    assert p.on(.Event(.Done(id(1), .Ok(())))) is .Some(.ShowList)
+    assert p.of("linear") is .Some(one) && !one.is_there()
+}

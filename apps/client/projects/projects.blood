@@ -1,0 +1,63 @@
+/// A folder on a machine that agents work in, and what makes the same one of several.
+namespace client.projects
+
+/// As one machine has it.
+@derive(Eq) pub struct Project {
+    pub id: str
+    pub name: str
+    pub folder: str
+    /// What is the same for it on all machines, such as "github.com/owner/name". Empty for a folder of this machine alone.
+    pub key: str = ""
+    pub git: Git = .None
+}
+@derive(Eq) pub enum Git {
+    None
+    /// New worktrees start from the newest commit of `base`. `url` is where it comes from, or empty.
+    Repository { url: str, base: Branch }
+}
+@derive(Eq) pub struct Branch { pub remote: str, pub name: str }
+pub fn Branch.title(b: Branch) -> str { "${b.remote}/${b.name}" }
+/// The one with this title. A remote has no slash in its name, and a branch may have one.
+pub fn Branch.from_title(title: str) -> Option<Branch> {
+    let at = std.text.find(title, "/") catch { _ => return .None }
+    .Some(Branch { remote: title[..at].to_owned(), name: title[at + 1..].to_owned() })
+}
+/// One that new worktrees can start from.
+@derive(Eq) pub struct RemoteBranch { pub branch: Branch, pub is_default: bool = false }
+
+/// One project, with every machine that has it.
+@derive(Eq) pub struct Group { pub id: str, pub name: str, pub places: Vec<Checkout> }
+@derive(Eq) pub struct Checkout { pub machine: client.workspaces.MachineId, pub project: Project }
+pub fn Group.repository(g: Group) -> Option<(str, Branch)> {
+    for one in g.places {
+        if one.project.git is .Repository { url, base } {
+            return .Some((if url.is_empty() { one.project.key.clone() } else { url.clone() }, base.clone()))
+        }
+    }
+    .None
+}
+
+@derive(Eq) pub enum Deed {
+    StartFrom(Branch)
+    /// From Codevisor, and with `files` from the disk as well.
+    Delete { files: bool }
+}
+pub service ProjectService {
+    fn list(machine: client.workspaces.MachineId) -> core.RequestId
+    /// The branches of its remotes, as they are there now.
+    fn branches(machine: client.workspaces.MachineId, project: str) -> core.RequestId
+    fn act(machine: client.workspaces.MachineId, project: str, deed: Deed) -> core.RequestId
+    fn take_events() -> Vec<Event>
+}
+pub enum Event {
+    Listed(core.RequestId, Result<Vec<Project>, api.Failure>)
+    Branches(core.RequestId, Result<Vec<RemoteBranch>, api.Failure>)
+    Done(core.RequestId, Result<(), api.Failure>)
+    Changed(client.workspaces.MachineId)
+}
+
+test "a branch keeps the slashes in its name" {
+    let b = Branch.from_title("origin/feature/one") ?? return assert false
+    assert b.remote == "origin" && b.name == "feature/one" && b.title() == "origin/feature/one"
+    assert Branch.from_title("main") is .None
+}

@@ -58,7 +58,7 @@ pub fn Skills.run(mut s: Skills, move act: Act) {
         .Begin(deed) => s.deeds.begin(deed)
         .Find(link) => s.search = if std.text.trim(link).is_empty() { .Idle } else { .Looking { link, ask: .Wanted } }
         .Choose(id, is_on) => if s.search is .Found { link, all, chosen } {
-            let next = [one.clone() for one in chosen if *one != id]
+            let next = [one.clone() for one in chosen if one != id]
             if is_on { next.push(id) }
             s.search = .Found { link: link.clone(), all: all.clone(), chosen: next }
         }

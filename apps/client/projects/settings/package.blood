@@ -1,0 +1,11 @@
+/// Part: the pages of the settings about projects: the list, and one project with its branch and its folders.
+Package {
+    name: "client.projects.settings"
+    caps: []
+    deps: [
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "client.icons", allow_ffi: true }
+        Dep { name: "client.projects" }, Dep { name: "client.remote" }
+        Dep { name: "client.settings.rows", allow_ffi: true }, Dep { name: "client.settings.waiting", allow_ffi: true }
+        Dep { name: "client.workspaces" }
+    ]
+}

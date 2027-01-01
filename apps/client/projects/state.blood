@@ -1,0 +1,167 @@
+/// What is known of the projects, and what the person is changing about them.
+namespace client.projects
+
+pub struct Projects {
+    pub machines: client.remote.OnMachines<Vec<Project>> = client.remote.no_machines()
+    /// The branches of the one whose page shows, by its id.
+    priv branches: Option<(str, client.remote.Load<Vec<RemoteBranch>>)> = .None
+    priv deeds: client.remote.Deeds<Target> = client.remote.no_deeds()
+}
+/// Something to do with a project, on each of these machines by its id there.
+@derive(Eq) pub struct Target { pub group: str, pub machine: client.workspaces.MachineId, pub project: str, pub deed: Deed }
+@derive(Eq) pub enum Act {
+    Begin { group: str, deed: Deed }
+    /// Asks this machine again, or all of them.
+    Look(Option<client.workspaces.MachineId>)
+    LookAtBranches(str)
+}
+pub enum Update { Sent(Question, core.RequestId), Event(Event) }
+pub enum Question { List(client.workspaces.MachineId), Branches, Deed(Target) }
+
+pub fn Projects.new() -> Projects { Projects {} }
+/// By name. Those with the same key are one, and take the name and the order from the first machine that has it.
+pub fn Projects.all(p: Projects) -> Vec<Group> {
+    let out: Vec<Group> = []
+    for one in p.machines.each() {
+        let .Some(all) = one.load.value() else { continue }
+        for project in all {
+            let id = if project.key.is_empty() { "${one.id.text}/${project.id}" } else { project.key.clone() }
+            let place = Checkout { machine: one.id.clone(), project: project.clone() }
+            match out.find_index({ g => g.id == id }) {
+                .Some(i) => out[i].places.push(place)
+                .None => out.push(Group { id, name: project.name.clone(), places: [place] })
+            }
+        }
+    }
+    out.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
+    out
+}
+pub fn Projects.of(p: Projects, id: str) -> Option<Group> { p.all().find({ g => g.id == id }) }
+/// The page of this one shows, so its branches are needed.
+pub fn Projects.open(mut p: Projects, id: str) {
+    if p.branches is .Some(b) && b.0 == id { return }
+    p.branches = .Some((id.clone(), .First(.Wanted)))
+}
+pub fn Projects.branches_of(p: Projects, id: str) -> Option<view client.remote.Load<Vec<RemoteBranch>>> {
+    if p.branches is .Some(b) && b.0 == id { .Some(b.1) } else { .None }
+}
+/// How far it is on all its machines. One that failed counts more than one on its way.
+pub fn Projects.progress(p: Projects, group: str, is_it: Deed -> bool) -> client.remote.Ask {
+    let on_way: client.remote.Ask = .Rest
+    for target in p.deeds.all() {
+        if target.group != group || !is_it(target.deed) { continue }
+        let ask = p.deeds.progress({ t => t == target })
+        if ask is .Failed(_) { return ask }
+        on_way = ask
+    }
+    on_way
+}
+pub fn Projects.run(mut p: Projects, move act: Act) {
+    match move act {
+        .Begin { group, deed } => {
+            let .Some(g) = p.of(group) else { return }
+            p.deeds.drop_where({ t => t.group == group })
+            for place in g.places {
+                p.deeds.begin(Target {
+                    group: group.clone(), machine: place.machine.clone(), project: place.project.id.clone(), deed: deed.clone()
+                })
+            }
+        }
+        .Look(machine) => p.machines.want(move machine)
+        .LookAtBranches(id) => p.branches = .Some((id, .First(.Wanted)))
+    }
+}
+/// Sends what is wanted, and brings what came in. The window calls it once a turn.
+pub fn Projects.take_updates(p: Projects) -> Vec<Update> needs { ProjectService } {
+    let out: Vec<Update> = []
+    for machine in p.machines.wanted() { out.push(.Sent(.List(machine.clone()), ProjectService.list(machine))) }
+    if p.branches is .Some(b) && b.1.is_wanted() && p.place_for_branches(b.0) is .Some(place) {
+        out.push(.Sent(.Branches, ProjectService.branches(place.machine, place.project.id)))
+    }
+    for t in p.deeds.wanted() { out.push(.Sent(.Deed(t.clone()), ProjectService.act(t.machine, t.project, t.deed))) }
+    for e in move ProjectService.take_events() { out.push(.Event(move e)) }
+    out
+}
+/// The branches are the same everywhere, so the first machine that answers is asked.
+priv fn Projects.place_for_branches(p: Projects, id: str) -> Option<Checkout> {
+    let g = p.of(id)?
+    for one in g.places {
+        let is_there = p.machines.load_of(one.machine) is .Some(load) && load.problem() is .None
+        if is_there && one.project.git is .Repository { .. } { return .Some(one.clone()) }
+    }
+    .None
+}
+pub fn Projects.on(mut p: Projects, move u: Update) {
+    match move u {
+        .Sent(.List(machine), id) => p.machines.sent(machine, id)
+        .Sent(.Branches, id) => p.change_branches({ mut load => load.sent(id) })
+        .Sent(.Deed(target), id) => p.deeds.sent(target, id)
+        .Event(.Listed(id, answer)) => { let _ = p.machines.take(id, move answer) }
+        .Event(.Branches(id, answer)) => if p.branches is .Some(_) {
+            let .Some((of, load)) = std.mem.take(mut p.branches) else { return }
+            load.take(id, move answer)
+            p.branches = .Some((move of, move load))
+        }
+        .Event(.Done(id, answer)) => if p.deeds.take(id, answer) is .Some(t) {
+            p.machines.change { mut all => apply(mut all, t) }
+            p.machines.want(.Some(t.machine))
+        }
+        .Event(.Changed(machine)) => p.machines.want(.Some(machine))
+    }
+}
+priv fn Projects.change_branches(mut p: Projects, change: (mut client.remote.Load<Vec<RemoteBranch>>) -> ()) {
+    let .Some((of, load)) = std.mem.take(mut p.branches) else { return }
+    change(mut load)
+    p.branches = .Some((move of, move load))
+}
+/// It counts here at once. Ids of projects are their own on each machine.
+priv fn apply(mut all: Vec<Project>, t: Target) {
+    match t.deed {
+        .Delete { .. } => all.retain { one => one.id != t.project }
+        .StartFrom(branch) => for one in mut all {
+            if one.id != t.project { continue }
+            if one.git is .Repository { url, .. } { one.git = .Repository { url: url.clone(), base: branch.clone() } }
+        }
+    }
+}
+
+priv fn machine(id: str) -> client.workspaces.Machine {
+    client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: id.clone() }, name: id.clone(), kind: .Laptop, reach: .Online
+    }
+}
+priv fn repository(id: str) -> Project {
+    Project {
+        id: id.clone(), name: "ledger", folder: "~/code/ledger", key: "example.com/robin/ledger"
+        git: .Repository { url: "", base: Branch { remote: "origin", name: "main" } }
+    }
+}
+priv fn two_machines() -> Projects {
+    let p = Projects.new()
+    p.machines.follow([machine("a"), machine("b")])
+    p.machines.want(.None)
+    for (id, number) in [("a", 1), ("b", 2)] {
+        let n = core.RequestId.new(number)
+        p.on(.Sent(.List(machine(id).id), n))
+        p.on(.Event(.Listed(n, .Ok([repository("in-$id"), Project { id: "notes", name: "Notes", folder: "~/notes" }]))))
+    }
+    p
+}
+test "a repository on two machines is one project, and folders are their own" {
+    let all = two_machines().all()
+    assert [g.name for g in all] == ["ledger", "Notes", "Notes"] && all[0].places.len() == 2
+    assert all[0].repository() is .Some((url, base)) && url == "example.com/robin/ledger" && base.title() == "origin/main"
+}
+test "another base branch counts on every machine, and one that failed says so" {
+    let p = two_machines()
+    let next = Branch { remote: "origin", name: "next" }
+    p.run(.Begin { group: "example.com/robin/ledger", deed: .StartFrom(next.clone()) })
+    let wanted = p.deeds.wanted()
+    assert wanted.len() == 2
+    p.on(.Sent(.Deed(wanted[0].clone()), core.RequestId.new(8)))
+    p.on(.Sent(.Deed(wanted[1].clone()), core.RequestId.new(9)))
+    p.on(.Event(.Done(core.RequestId.new(8), .Ok(()))))
+    p.on(.Event(.Done(core.RequestId.new(9), .Err(.Unreachable { reason: "It’s off" }))))
+    assert p.progress("example.com/robin/ledger", { d => d is .StartFrom(_) }) is .Failed(_)
+    assert p.all()[0].repository() is .Some((_, base)) && base == next
+}

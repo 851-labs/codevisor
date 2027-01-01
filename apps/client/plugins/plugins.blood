@@ -1,0 +1,106 @@
+/// A plugin gives agents tools, skills and events. It is the same one on all machines, and each can have it off.
+namespace client.plugins
+
+@derive(Eq) pub struct Plugin {
+    pub id: str
+    pub name: str
+    pub about: str = ""
+    pub publisher: str = ""
+    pub website: str = ""
+    pub origin: Origin
+    /// Whether it is there, and how it is on each machine. One from the catalog that nobody has is on none.
+    pub machines: Vec<OnMachine> = []
+    /// `None` when it works without.
+    pub accounts: Option<Accounts> = .None
+}
+@derive(Eq) pub enum Origin {
+    /// It comes with Codevisor and can't be removed.
+    BuiltIn
+    Catalog
+    Own(Server)
+}
+@derive(Eq) pub struct OnMachine { pub id: client.workspaces.MachineId, pub standing: Standing }
+@derive(Eq) pub enum Standing {
+    Off, Connecting, Works, NeedsSignIn
+    /// It can't work there before somebody does this.
+    Needs(str)
+    Failed(str)
+}
+pub fn Plugin.is_there(p: Plugin) -> bool { !p.machines.is_empty() }
+
+@derive(Eq) pub struct Accounts {
+    /// What one is called there, such as "Workspace".
+    pub noun: str = "Account"
+    pub all: Vec<Account> = []
+    /// How one is added, step by step. Without steps the browser does it all.
+    pub steps: Vec<Step> = []
+    /// After the steps, the person agrees in the browser.
+    pub ends_in_browser: bool = true
+}
+@derive(Eq) pub struct Account { pub id: str, pub name: str, pub detail: str = "", pub works: bool = true }
+@derive(Eq) pub struct Step {
+    pub title: str
+    pub about: str = ""
+    /// A page that this step needs, with what its button says.
+    pub page: Option<(str, str)> = .None
+    pub fields: Vec<client.settings.asked.Field> = []
+}
+
+/// One of your own that speaks MCP.
+@derive(Eq) pub struct Server {
+    pub place: ServerPlace
+    pub sign_in: SignIn = .Automatic
+    /// Names of the headers or variables that are saved. Their values are never shown.
+    pub extras: Vec<str> = []
+}
+@derive(Eq) pub enum ServerPlace { Web(str), Command(str) }
+@derive(Copy, Eq, std.Variants) pub enum SignIn { Automatic, Browser, Token, None }
+
+/// What a plugin brings, for its page.
+@derive(Eq) pub struct Inside { pub parts: Vec<Part> = [], pub automations: Vec<Automation> = [] }
+@derive(Eq) pub struct Part { pub kind: PartKind, pub name: str, pub about: str = "" }
+@derive(Copy, Eq, std.Variants) pub enum PartKind { Tool, Skill, Event, Pane }
+/// Something that an agent does by itself when this plugin tells of an event.
+@derive(Eq) pub struct Automation { pub id: str, pub title: str, pub about: str = "", pub paused: str = "" }
+
+@derive(Eq) pub enum Deed {
+    Switch { plugin: str, machine: client.workspaces.MachineId, is_on: bool }
+    /// From all machines.
+    Remove(str)
+    RemoveAccount { plugin: str, account: str }
+    StopAutomation { plugin: str, id: str }
+    /// Without an id it is a new one.
+    SaveServer { plugin: Option<str>, name: str, server: Server }
+    /// A header or a variable of an own server. Without a value it goes away.
+    SetExtra { plugin: str, name: str, value: Option<str> }
+    SetToken { plugin: str, token: str }
+}
+/// What is being connected.
+@derive(Eq) pub enum Connecting {
+    /// A plugin of the catalog comes to all machines, with its first account if it needs one.
+    Plugin(str)
+    Account { plugin: str, account: Option<str> }
+}
+@derive(Eq) pub enum Connection {
+    Done
+    /// The person agrees there. An event says when that is done.
+    InBrowser(str)
+}
+
+pub service PluginService {
+    /// Those that are there, and those in the catalog.
+    fn list() -> core.RequestId
+    fn inside(plugin: str) -> core.RequestId
+    fn act(deed: Deed) -> core.RequestId
+    fn connect(what: Connecting, given: Vec<(str, str)>) -> core.RequestId
+    fn take_events() -> Vec<Event>
+}
+pub enum Event {
+    Listed(core.RequestId, Result<Vec<Plugin>, api.Failure>)
+    Inside(core.RequestId, Result<Inside, api.Failure>)
+    Done(core.RequestId, Result<(), api.Failure>)
+    Connection(core.RequestId, Result<Connection, api.Failure>)
+    /// What was waiting for the browser is connected.
+    Connected(str)
+    Changed
+}
