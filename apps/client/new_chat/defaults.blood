@@ -104,7 +104,7 @@ pub fn State.target_problem(s: State, machine: client.workspaces.MachineId, proj
         .Ready(all) => if all.any({ item => item.id == id }) { .None }
             else { .Some("Project is unavailable on this machine") }
         .Failed(reason) => .Some(reason.clone())
-        .Initial | .Loading(_) => .Some("Projects are still loading on this machine")
+        .Initial | .Loading(_) | .Stale(_) | .Refreshing(_, _) => .Some("Projects are still loading on this machine")
     }
 }
 
@@ -136,7 +136,7 @@ pub fn State.reload_projects(mut s: State) {
 }
 
 pub fn State.listing(s: State, id: core.RequestId) -> Option<client.workspaces.MachineId> {
-    if s.catalog is .Loading(active) && active == id { s.machine.clone() } else { .None }
+    if s.catalog is .Loading(active) | .Refreshing(active, _) && active == id { s.machine.clone() } else { .None }
 }
 pub fn State.saving(s: State, id: core.RequestId) -> Option<client.projects.DefaultChange> {
     for one in s.choices {

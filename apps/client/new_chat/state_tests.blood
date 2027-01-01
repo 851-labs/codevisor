@@ -275,3 +275,27 @@ test "the picker prefers local repositories and keeps distinct projects with the
     let matches = [o.id.clone() for o in menu.options if o.id == other.key()]
     assert matches.len() == 1
 }
+
+test "reconnecting shows cached rows but cannot send to another checkout with the same name" {
+    let host = client.workspaces.MachineId { text: "laptop" }
+    let project = api.Project { id: "original", name: "ledger", locations: [], created_at: "", origin: .Codevisor }
+    let s = State.new()
+    s.added(host.clone(), project.clone())
+    s.observe(.Missed { machine: host.clone() })
+    assert s.catalog is .Stale(_)
+    assert s.project_menu(true, []).options.any({ o => o.id == "original" })
+    assert s.availability(client.samples.snapshot()) == .Unavailable
+    let first = core.RequestId.new(5)
+    s.loading(host.clone(), first)
+    s.observe(.Missed { machine: host.clone() })
+    s.hear(client.projects.Event { id: first, answer: .Listed(.Ok([project.clone()])) })
+    assert s.catalog is .Stale(_)
+    let second = core.RequestId.new(6)
+    s.loading(host.clone(), second)
+    let other = api.Project { id: "replacement", ..project }
+    s.hear(client.projects.Event { id: second, answer: .Listed(.Ok([other])) })
+    assert s.target is .Remembered(id) && id == "original"
+    assert s.availability(client.samples.snapshot()) == .Unavailable
+    s.choose("replacement")
+    assert s.availability(client.samples.snapshot()) == .Ready
+}

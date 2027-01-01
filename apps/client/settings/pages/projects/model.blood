@@ -108,20 +108,27 @@ pub fn Projects.news(s: Projects, open: bool, stored: bool,
     events
 }
 
-/// Only offer a setup source after this connection has confirmed its inventory.
+/// Prefer a live checkout, then show previously seen projects on machines that are still known.
 pub fn Projects.sources(s: Projects, picking: Option<client.workspaces.MachineId>,
     machines: Vec<client.workspaces.Machine>) -> Vec<client.projects.Candidate> {
     let .Some(target) = picking else { return [] }
     let copies: Vec<client.projects.Candidate> = []
+    let cached: Vec<client.projects.Candidate> = []
     for m in machines {
-        if m.id == target || m.kind is .Sandbox || !(m.reach is .Online) { continue }
+        if m.id == target || m.kind is .Sandbox { continue }
         let i = s.host(m.id) ?? continue
-        let .Ready(all) = s.hosts[i].catalog else { continue }
-        for p in all {
+        let h = s.hosts[i]
+        let live = m.reach is .Online && h.catalog is .Ready(_)
+        if !live && m.reach is .Online { continue }
+        for p in h.items() {
             if (p.is_bot ?? false) || (p.is_scratch ?? false) { continue }
-            copies.push(client.projects.Candidate { machine: m.id.clone(), name: m.name.clone(), project: p.clone() })
+            let copy = client.projects.Candidate {
+                machine: m.id.clone(), name: m.name.clone(), project: p.clone(), reach: m.reach.clone()
+            }
+            if live { copies.push(move copy) } else { cached.push(move copy) }
         }
     }
+    copies.append_move(move cached)
     move copies
 }
 

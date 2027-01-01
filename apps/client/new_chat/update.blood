@@ -40,7 +40,8 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
                 client.workspaces.ChatId { text: move space.chat })
         }
         .Profiles(id) => s.profiles = .Loading(id)
-        .Setup => if s.target is .Missing(source) && s.machine is .Some(machine) {
+        .Setup => if s.target is .Missing(source) && s.machine is .Some(machine)
+            && known.machine(source.machine) is .Some(m) && m.reach is .Online {
             return .Some(.Setup(machine.clone(), source.clone()))
         }
         .Saving(i, id) => if s.choices[i].save is .Changed(before, to) {
@@ -158,10 +159,13 @@ fn State.hear(mut s: State, move e: client.projects.Event) {
         return
     }
     if e.answer is .Saved(result) { s.saved(e.id, result); return }
-    if s.catalog is .Loading(id) && id == e.id {
+    if s.catalog is .Loading(id) | .Refreshing(id, _) && id == e.id {
         match move e.answer {
             .Listed(.Ok(all)) => {
                 all.retain { p => !(p.is_bot ?? false) && !(p.is_scratch ?? false) }
+                if s.target is .Project { id, .. } && !all.any({ p => p.id == id }) {
+                    s.target = .Remembered(id.clone())
+                }
                 let first = s.resolve(all)
                 s.catalog = .Ready(move all)
                 if first is .Some(id) { s.choose(id) }
@@ -208,7 +212,9 @@ pub fn State.added(mut s: State, move machine: client.workspaces.MachineId, move
     let id = project.id.clone()
     let old = std.mem.replace(mut s.catalog, .Initial)
     let all: Vec<api.Project> = []
-    if s.machine == .Some(machine.clone()) && move old is .Ready(items) { all = move items }
+    if s.machine == .Some(machine.clone()) && move old is .Ready(items) | .Stale(items) | .Refreshing(_, items) {
+        all = move items
+    }
     all.retain { p => p.id != id }
     all.push(move project)
     s.machine = .Some(move machine)
@@ -237,10 +243,11 @@ fn State.resolve(s: State, all: Vec<api.Project>) -> Option<str> {
 
 /// Add Project can select the new folder in the same turn that issued the initial list request.
 fn State.loading(mut s: State, move machine: client.workspaces.MachineId, id: core.RequestId) {
-    if !(s.catalog is .Initial) { return }
+    if !(s.catalog is .Initial) && !(s.catalog is .Stale(_)) { return }
     if s.machine is .Some(selected) && selected != machine { return }
     s.machine = .Some(move machine)
-    s.catalog = .Loading(id)
+    let prior = std.mem.replace(mut s.catalog, .Loading(id))
+    if move prior is .Stale(all) { s.catalog = .Refreshing(id, move all) }
 }
 
 fn State.sent_to_machine(mut s: State) {
