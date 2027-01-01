@@ -378,9 +378,14 @@ let package = Package(
     ),
 
     .target(
+      name: "ComputerUse", path: "ComputerUse/Sources/ComputerUse", swiftSettings: strictSwiftSettings),
+    .testTarget(
+      name: "ComputerUseTests", dependencies: ["ComputerUse", "CodevisorTestSupport"],
+      path: "ComputerUse/Tests/ComputerUseTests", swiftSettings: strictSwiftSettings),
+    .target(
       name: "CodevisorCoreMac",
       dependencies: [
-        "CodevisorCore", "ScreenSharing", "ScreenSharingV2", "ScreenSharingConnection", "CodevisorNet",
+        "CodevisorCore", "ComputerUse", "ScreenSharing", "ScreenSharingV2", "ScreenSharingConnection", "CodevisorNet",
         "CGVirtualDisplayPrivate", .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
         .product(name: "PostHog", package: "posthog-ios"), "Sentry",
       ],
@@ -469,15 +474,8 @@ let package = Package(
     .testTarget(
       name: "CodevisorCoreMacTests",
       dependencies: [
-        "CodevisorTestSupport",
-        "CodevisorCoreMac",
-        "CodevisorCore",
-        "ACPKit",
-        "ScreenSharing",
-        "ScreenSharingConnection",
-        "ScreenSharingConnectionTesting",
-        "ScreenSharingTesting",
-        "Sentry",
+        "CodevisorTestSupport", "CodevisorCoreMac", "CodevisorCore", "ComputerUse", "ACPKit", "ScreenSharing",
+        "ScreenSharingConnection", "ScreenSharingConnectionTesting", "ScreenSharingTesting", "Sentry",
       ],
       path: "CodevisorCoreMac/Tests/CodevisorCoreMacTests",
       swiftSettings: strictSwiftSettings,

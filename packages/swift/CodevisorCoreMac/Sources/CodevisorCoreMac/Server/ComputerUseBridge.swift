@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CodevisorCore
+import ComputerUse
 import Darwin
 import Foundation
 import ScreenCaptureKit
@@ -9,23 +10,6 @@ public final class ComputerUseBridge: @unchecked Sendable {
   public struct Configuration: Sendable {
     public let socketPath: String
     public let token: String
-  }
-
-  struct ElementRecord {
-    let element: AXUIElement
-    let frame: CGRect?
-    var identity: String = ""
-  }
-
-  struct SnapshotRecord {
-    let elements: [String: ElementRecord]
-    let pid: pid_t
-    let windowID: CGWindowID?
-    let windowFrame: CGRect?
-    let screenshotPixelSize: CGSize?
-    let createdAt: UInt64
-    let text: String
-    let view: String
   }
 
   private let listenerQueue = DispatchQueue(
@@ -40,15 +24,10 @@ public final class ComputerUseBridge: @unchecked Sendable {
   private let supportDirectory: URL
   let screenSharing = NativeScreenSharingBridge()
   let recordings: ComputerUseRecordings
-  let lock = NSLock()
+  private let hands = ComputerUseHands(watcher: ComputerUsePresentationWatcher())
+  private let lock = NSLock()
   private var listener: Int32 = -1
   private var configuration: Configuration?
-  var snapshots: [String: [String: SnapshotRecord]] = [:]
-  var latestSnapshotIDs: [String: String] = [:]
-  var windowIDBySession: [String: CGWindowID] = [:]
-  var nextElementIndices: [String: Int] = [:]
-  var flippedContentWindows: [CGWindowID: Bool] = [:]
-  var lastActionUptimes: [String: TimeInterval] = [:]
 
   public init(supportDirectory: URL = CodevisorAppVariant.serverDataDirectoryURL()) {
     self.supportDirectory = supportDirectory
@@ -103,7 +82,7 @@ public final class ComputerUseBridge: @unchecked Sendable {
     listener = descriptor
     let ready = Configuration(socketPath: socketPath, token: token)
     configuration = ready
-    ComputerUseForeground.shared.startMonitoring()
+    hands.startMonitoring()
     screenSharing.start()
     listenerQueue.async { [weak self] in self?.acceptLoop(descriptor, token: token) }
     return ready
@@ -115,11 +94,8 @@ public final class ComputerUseBridge: @unchecked Sendable {
     listener = -1
     let socketPath = configuration?.socketPath
     configuration = nil
-    snapshots.removeAll()
-    latestSnapshotIDs.removeAll()
-    windowIDBySession.removeAll()
-    nextElementIndices.removeAll()
     lock.unlock()
+    hands.forgetEverything()
     if descriptor >= 0 {
       shutdown(descriptor, SHUT_RDWR)
       Darwin.close(descriptor)
@@ -171,17 +147,16 @@ public final class ComputerUseBridge: @unchecked Sendable {
     return "/tmp/codevisor-cu-\(userID)-\(String(hash, radix: 16)).sock"
   }
 
+  private func release(sessionID: String) {
+    hands.finishTurn(sessionID: sessionID)
+    ComputerUsePresentation.end(sessionID: sessionID)
+    recordings.end(sessionID: sessionID)
+  }
+
   private func serve(_ descriptor: Int32, token: String) {
     var authenticated = false
     var activeSessionIDs = Set<String>()
-    defer {
-      for sessionID in activeSessionIDs {
-        ComputerUseSyntheticActivation.shared.release(sessionID: sessionID)
-        ComputerUseForeground.shared.cancel(sessionID: sessionID)
-        ComputerUsePresentation.end(sessionID: sessionID)
-        recordings.end(sessionID: sessionID)
-      }
-    }
+    defer { activeSessionIDs.forEach(release) }
     var pending = Data()
     var bytes = [UInt8](repeating: 0, count: 16_384)
     while true {
@@ -231,42 +206,71 @@ public final class ComputerUseBridge: @unchecked Sendable {
     }
   }
 
-  func activatePresentation(
-    sessionID: String,
-    agentLabel: String?,
-    app: NSRunningApplication,
-    window: AXUIElement,
-    windowID: CGWindowID?
-  ) {
-    guard let windowFrame = frame(of: window) else { return }
-    ComputerUsePresentation.activate(
-      sessionID: sessionID,
-      agentLabel: agentLabel,
-      appName: app.localizedName ?? app.bundleIdentifier ?? "App",
-      pid: app.processIdentifier,
-      windowID: windowID,
-      windowFrame: windowFrame
-    )
+  func handle(_ message: [String: Any], budget: ComputerUseReadBudget = .unlimited) throws -> [String: Any] {
+    let sessionID = message["sessionId"] as? String ?? ""
+    switch message["type"] as? String {
+    case "screenSharing": return try shareScreen(message)
+    case "primeLocalNetwork": return LocalNetworkPrimer.reply()
+    case "finishTurn":
+      hands.finishTurn(sessionID: sessionID)
+      ComputerUsePresentation.finishTurn(sessionID: sessionID)
+      return textResult("turn finished")
+    case "closeSession":
+      hands.close(sessionID: sessionID)
+      ComputerUsePresentation.end(sessionID: sessionID)
+      recordings.end(sessionID: sessionID)
+      return textResult("closed")
+    case "tool": return try use(message, sessionID: sessionID, budget: budget)
+    default: throw BridgeError("Unsupported helper request")
+    }
   }
 
-  func requireAccessibility() throws {
-    if AXIsProcessTrusted() { return }
-    throw BridgeError(
-      "Enable Codevisor in System Settings → Privacy & Security → Accessibility",
-      code: "accessibilityRequired"
-    )
+  private func shareScreen(_ message: [String: Any]) throws -> [String: Any] {
+    guard let request = message["request"] as? [String: Any] else {
+      throw BridgeError("Missing screen-sharing request.")
+    }
+    let data = try screenSharing.request(JSONSerialization.data(withJSONObject: request))
+    guard let response = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      throw BridgeError("Invalid screen-sharing response.")
+    }
+    return response
+  }
+
+  private func use(
+    _ message: [String: Any], sessionID: String, budget: ComputerUseReadBudget
+  ) throws -> [String: Any] {
+    guard let tool = message["tool"] as? String else { throw BridgeError("Unsupported helper request") }
+    let arguments = message["arguments"] as? [String: Any] ?? [:]
+    switch tool {
+    case "list_recording_targets": return textResult(try json(recordings.targets()))
+    case "start_recording":
+      return textResult(try json(recordings.start(sessionID: sessionID, arguments: arguments)))
+    case "recording_status":
+      return textResult(try json(recordings.status(sessionID: sessionID, id: arguments["recording_id"] as? String)))
+    case "stop_recording":
+      guard let id = arguments["recording_id"] as? String else { throw BridgeError("recording_id is required") }
+      return textResult(try json(recordings.stop(sessionID: sessionID, id: id)))
+    default:
+      return try hands.use(
+        tool, arguments: arguments, sessionID: sessionID, agentLabel: message["agentLabel"] as? String, budget: budget)
+    }
   }
 }
 
-struct BridgeError: LocalizedError, CustomStringConvertible {
-  let message: String
-  var code: String?
-  init(_ message: String, code: String? = nil) {
-    self.message = message
-    self.code = code
+private struct ComputerUsePresentationWatcher: ComputerUseWatcher {
+  func requireControlAllowed(sessionID: String, pid: pid_t, resuming: Bool) throws {
+    try ComputerUsePresentation.requireControlAllowed(sessionID: sessionID, pid: pid, resuming: resuming)
   }
-  var errorDescription: String? { message }
-  var description: String { message }
+
+  func activate(_ control: ComputerUseControl) {
+    ComputerUsePresentation.activate(
+      sessionID: control.sessionID, agentLabel: control.agentLabel, appName: control.appName, pid: control.pid,
+      windowID: control.windowID, windowFrame: control.windowFrame)
+  }
+
+  func moveCursor(sessionID: String, to point: CGPoint, pulse: Bool) {
+    ComputerUsePresentation.moveCursor(sessionID: sessionID, to: point, pulse: pulse)
+  }
 }
 
 private func writeAll(_ descriptor: Int32, _ data: Data) {
@@ -279,106 +283,5 @@ private func writeAll(_ descriptor: Int32, _ data: Data) {
       remaining -= count
       address = address.advanced(by: count)
     }
-  }
-}
-
-func textResult(_ text: String) -> [String: Any] {
-  ["content": [["type": "text", "text": text]]]
-}
-
-func json(_ value: Any) throws -> String {
-  String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
-}
-
-func int(_ value: Any?) -> Int? {
-  (value as? NSNumber)?.intValue ?? (value as? String).flatMap(Int.init)
-}
-
-func double(_ value: Any?) -> Double? {
-  (value as? NSNumber)?.doubleValue ?? (value as? String).flatMap(Double.init)
-}
-
-func computerUseAccessibilityReadRequiresMainThread(
-  targetPID: pid_t?,
-  currentPID: pid_t = ProcessInfo.processInfo.processIdentifier,
-  isMainThread: Bool = Thread.isMainThread
-) -> Bool {
-  !isMainThread && (targetPID == nil || targetPID == currentPID)
-}
-
-private final class ComputerUseAccessibilityReadBox<Value>: @unchecked Sendable {
-  let operation: () -> Value
-  var value: Value?
-
-  init(operation: @escaping () -> Value) {
-    self.operation = operation
-  }
-}
-
-func computerUsePerformAccessibilityRead<Value>(
-  targetPID: pid_t?,
-  _ operation: @escaping () -> Value
-) -> Value {
-  guard
-    computerUseAccessibilityReadRequiresMainThread(targetPID: targetPID)
-  else { return operation() }
-
-  let box = ComputerUseAccessibilityReadBox(operation: operation)
-  DispatchQueue.main.sync {
-    box.value = box.operation()
-  }
-  return box.value!
-}
-
-private func computerUseAccessibilityElementPID(_ element: AXUIElement) -> pid_t? {
-  var pid: pid_t = 0
-  return AXUIElementGetPid(element, &pid) == .success ? pid : nil
-}
-
-func copyAttribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-  let targetPID = computerUseAccessibilityElementPID(element)
-  return computerUsePerformAccessibilityRead(targetPID: targetPID) {
-    var value: CFTypeRef?
-    return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success
-      ? value
-      : nil
-  }
-}
-
-func stringAttribute(_ element: AXUIElement, _ name: String) -> String? {
-  copyAttribute(element, name) as? String
-}
-
-func elementAttribute(_ element: AXUIElement, _ name: String) -> AXUIElement? {
-  copyAttribute(element, name) as! AXUIElement?
-}
-
-func elementsAttribute(_ element: AXUIElement, _ name: String) -> [AXUIElement] {
-  copyAttribute(element, name) as? [AXUIElement] ?? []
-}
-
-func frame(of element: AXUIElement) -> CGRect? {
-  guard let positionValue = copyAttribute(element, kAXPositionAttribute),
-    let sizeValue = copyAttribute(element, kAXSizeAttribute),
-    CFGetTypeID(positionValue) == AXValueGetTypeID(),
-    CFGetTypeID(sizeValue) == AXValueGetTypeID()
-  else { return nil }
-  let position = positionValue as! AXValue
-  let size = sizeValue as! AXValue
-  var origin = CGPoint.zero
-  var dimensions = CGSize.zero
-  guard AXValueGetValue(position, .cgPoint, &origin), AXValueGetValue(size, .cgSize, &dimensions)
-  else { return nil }
-  return CGRect(origin: origin, size: dimensions)
-}
-
-func frameObject(_ frame: CGRect) -> [String: Double] {
-  ["x": frame.minX, "y": frame.minY, "width": frame.width, "height": frame.height]
-}
-
-extension NSLock {
-  func withLock<T>(_ operation: () throws -> T) rethrows -> T {
-    lock(); defer { unlock() }
-    return try operation()
   }
 }

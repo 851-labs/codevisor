@@ -1,5 +1,6 @@
-import Foundation
 import CodevisorCore
+import ComputerUse
+import Foundation
 import ScreenSharing
 
 final class NativeScreenSharingBridge: @unchecked Sendable {

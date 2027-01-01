@@ -1,4 +1,5 @@
 import CodevisorTestSupport
+import ComputerUse
 import CoreGraphics
 import Foundation
 import ScreenSharing

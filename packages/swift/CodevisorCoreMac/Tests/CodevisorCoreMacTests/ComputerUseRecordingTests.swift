@@ -1,4 +1,5 @@
 import AVFoundation
+import ComputerUse
 import Foundation
 import ScreenCaptureKit
 import Testing

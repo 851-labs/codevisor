@@ -979,7 +979,7 @@
     "violation": {
       "location": {
         "character": 3,
-        "file": "packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge+Accessibility.swift",
+        "file": "packages/swift/ComputerUse/Sources/ComputerUse/ComputerUseHands+Accessibility.swift",
         "line": 189
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 67 lines",
@@ -994,7 +994,7 @@
     "violation": {
       "location": {
         "character": 3,
-        "file": "packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge+Accessibility.swift",
+        "file": "packages/swift/ComputerUse/Sources/ComputerUse/ComputerUseHands+Accessibility.swift",
         "line": 270
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 57 lines",
@@ -1009,7 +1009,7 @@
     "violation": {
       "location": {
         "character": 3,
-        "file": "packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge+AccessibleRoutes.swift",
+        "file": "packages/swift/ComputerUse/Sources/ComputerUse/ComputerUseHands+AccessibleRoutes.swift",
         "line": 164
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 57 lines",
@@ -1024,7 +1024,7 @@
     "violation": {
       "location": {
         "character": 3,
-        "file": "packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge+AppState.swift",
+        "file": "packages/swift/ComputerUse/Sources/ComputerUse/ComputerUseHands+AppState.swift",
         "line": 6
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 257 lines",
@@ -1039,7 +1039,7 @@
     "violation": {
       "location": {
         "character": 3,
-        "file": "packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge+Applications.swift",
+        "file": "packages/swift/ComputerUse/Sources/ComputerUse/ComputerUseHands+Applications.swift",
         "line": 177
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 52 lines",
@@ -1054,7 +1054,7 @@
     "violation": {
       "location": {
         "character": 3,
-        "file": "packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge+Dispatch.swift",
+        "file": "packages/swift/ComputerUse/Sources/ComputerUse/ComputerUseHands+Dispatch.swift",
         "line": 21
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 128 lines",
@@ -1069,7 +1069,7 @@
     "violation": {
       "location": {
         "character": 3,
-        "file": "packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge+Find.swift",
+        "file": "packages/swift/ComputerUse/Sources/ComputerUse/ComputerUseHands+Find.swift",
         "line": 35
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 95 lines",
@@ -1084,7 +1084,7 @@
     "violation": {
       "location": {
         "character": 11,
-        "file": "packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge+Find.swift",
+        "file": "packages/swift/ComputerUse/Sources/ComputerUse/ComputerUseHands+Find.swift",
         "line": 141
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 67 lines",
@@ -1099,7 +1099,7 @@
     "violation": {
       "location": {
         "character": 3,
-        "file": "packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge+Mouse.swift",
+        "file": "packages/swift/ComputerUse/Sources/ComputerUse/ComputerUseHands+Mouse.swift",
         "line": 153
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 67 lines",
@@ -1114,7 +1114,7 @@
     "violation": {
       "location": {
         "character": 3,
-        "file": "packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge+Observation.swift",
+        "file": "packages/swift/ComputerUse/Sources/ComputerUse/ComputerUseHands+Observation.swift",
         "line": 138
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 137 lines",
@@ -1129,7 +1129,7 @@
     "violation": {
       "location": {
         "character": 3,
-        "file": "packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge+Screenshot.swift",
+        "file": "packages/swift/ComputerUse/Sources/ComputerUse/ComputerUseHands+Screenshot.swift",
         "line": 28
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 71 lines",
@@ -1144,7 +1144,7 @@
     "violation": {
       "location": {
         "character": 11,
-        "file": "packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Server/ComputerUseBridge+Tools.swift",
+        "file": "packages/swift/ComputerUse/Sources/ComputerUse/ComputerUseHands+Tools.swift",
         "line": 24
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 135 lines",

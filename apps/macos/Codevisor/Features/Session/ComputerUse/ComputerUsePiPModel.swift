@@ -98,7 +98,7 @@ final class ComputerUsePiPModel {
   var isLive: Bool {
     guard let viewer, viewer.phase == .live, viewer.frameSize != nil else { return false }
     if isRemote { return viewer.notice == nil }
-    return activity?.state == .active && activity?.windowVisibility == .visible
+    return activity?.state == .active && activity?.isWindowVisible == true
   }
 
   var cursor: CGPoint? {
