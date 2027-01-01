@@ -3,7 +3,24 @@ namespace server.opencode
 priv const HUNK_HEADER: str = "^@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@"
 priv const NO_NEWLINE: str = "\\"
 
-priv struct Hunk { start: u64, before: Vec<str>, after: Vec<str>, drops_newline: bool, adds_newline: bool }
+priv struct Hunk { start: u64, before: Vec<str>, after: Vec<str>, ending: LineBreaks }
+
+@derive(Copy) priv enum LineBreaks { Unmarked, BeforeBare, AfterBare, BothBare }
+@derive(Copy) priv enum PatchLine { Context, Removed, Added }
+
+priv fn LineBreaks.marked(ending: LineBreaks, line: PatchLine) -> LineBreaks {
+    match line {
+        .Context => ending,
+        .Removed => match ending {
+            .Unmarked | .BeforeBare => .BeforeBare,
+            .AfterBare | .BothBare => .BothBare,
+        },
+        .Added => match ending {
+            .Unmarked | .AfterBare => .AfterBare,
+            .BeforeBare | .BothBare => .BothBare,
+        },
+    }
+}
 
 pub fn with_file_diffs(update: server.values.Value, metadata: Option<server.values.Value>, folder: str) -> server.values.Value needs { std.sys.Fs } {
     let .Some(known) = metadata else { return update.clone() }
@@ -34,9 +51,17 @@ priv fn text_before(current: str, patch: str) -> Option<str> {
     let lines: Vec<str> = [line.clone() for line in current.split("\n")]
     let last = hunks[hunks.len() - 1]
     let ends_with_newline = lines[lines.len() - 1] == ""
-    if last.drops_newline || last.adds_newline {
-        if ends_with_newline == last.adds_newline { return .None }
-        if ends_with_newline { let _ = try lines.pop() } else if !last.drops_newline { lines.push("") }
+    match last.ending {
+        .Unmarked => {},
+        .BeforeBare => {
+            if !ends_with_newline { return .None }
+            let _ = try lines.pop()
+        },
+        .AfterBare => {
+            if ends_with_newline { return .None }
+            lines.push("")
+        },
+        .BothBare => if ends_with_newline { return .None },
     }
 
     let restored: Vec<str> = []
@@ -55,23 +80,29 @@ priv fn text_before(current: str, patch: str) -> Option<str> {
 
 priv fn hunks_in(patch: str) -> Vec<Hunk> {
     let hunks: Vec<Hunk> = []
-    let previous = ""
+    let previous: PatchLine = .Context
     let sizes: Vec<(u64, u64)> = []
     for line in patch.split("\n") {
         if server.text.first_match(line, HUNK_HEADER) is .Some(header) {
             sizes.push((stated_size(header, 2), stated_size(header, 4)))
-            hunks.push(Hunk { start: first_line(header), before: [], after: [], drops_newline: false, adds_newline: false })
+            hunks.push(Hunk { start: first_line(header), before: [], after: [], ending: .Unmarked })
             continue
         }
         if hunks.len() == 0 || line == "" { continue }
         let at = hunks.len() - 1
         if line.starts_with(NO_NEWLINE) {
-            if previous.starts_with("-") { hunks[at].drops_newline = true } else if previous.starts_with("+") { hunks[at].adds_newline = true }
+            hunks[at].ending = hunks[at].ending.marked(previous)
             continue
         }
-        if !line.starts_with("+") { hunks[at].before.push(line[1..].clone()) }
-        if !line.starts_with("-") { hunks[at].after.push(line[1..].clone()) }
-        previous = line.clone()
+        previous = if line.starts_with("+") { .Added } else if line.starts_with("-") { .Removed } else { .Context }
+        match previous {
+            .Added => hunks[at].after.push(line[1..].clone()),
+            .Removed => hunks[at].before.push(line[1..].clone()),
+            .Context => {
+                hunks[at].before.push(line[1..].clone())
+                hunks[at].after.push(line[1..].clone())
+            },
+        }
     }
     for at in 0..hunks.len() { if (hunks[at].before.len(), hunks[at].after.len()) != sizes[at] { return [] } }
     hunks
@@ -99,4 +130,15 @@ priv fn fits(hunk: Hunk, lines: Vec<str>, at: u64, earliest: u64, latest: u64) -
     if at < earliest || at > latest { return false }
     for offset in 0..hunk.after.len() { if lines[at + offset] != hunk.after[offset] { return false } }
     true
+}
+
+test "reverse edits restore each combination of final line breaks" {
+    let head = "@@ -1 +1 @@\n-old\n"
+    let mark = "\\ No newline at end of file\n"
+    assert text_before("new\n", "${head}+new\n") == .Some("old\n")
+    assert text_before("new\n", "${head}${mark}+new\n") == .Some("old")
+    assert text_before("new", "${head}+new\n$mark") == .Some("old\n")
+    assert text_before("new", "${head}${mark}+new\n$mark") == .Some("old")
+    assert text_before("new\n", "${head}+new\n$mark") is .None
+    assert text_before("new", "${head}${mark}+new\n") is .None
 }
