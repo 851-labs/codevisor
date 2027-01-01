@@ -54,7 +54,9 @@ Visual Studio developer shell with the Windows SDK, LLVM (clang, llvm-lib and ll
 the pinned Rust toolchain and installed workspace dependencies. Ghostty uses Zig's
 Windows MSVC target. The developer shell supplies the x64 redistributable through
 VCToolsRedistDir. With a standalone SDK, supply vcruntime140.dll in the build's
-bin folder before staging. The archive needs that DLL in both bin and libexec. The database conformance kit talks to the desk over standard
+bin folder before staging. The archive needs that DLL in both bin and libexec.
+The build and installer grant application packages read and execute access to
+the DLL in bin so the sandbox can load it. This grant covers only that file. The database conformance kit talks to the desk over standard
 input and output on Windows. Build the runner with `node dev.mjs programs codevisor-runner`.
 Build the server with `node dev.mjs programs codevisor-server`. This also compiles
 `bin/codevisor-desktop.exe` with the .NET Framework x64 compiler. Computer Use

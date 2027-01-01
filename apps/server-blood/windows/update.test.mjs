@@ -82,8 +82,8 @@ test(
       CODEVISOR_SENTRY_DSN: "",
       CODEVISOR_POSTHOG_HOST: ""
     }
-    const run = (program, args) =>
-      execFileSync(program, args, { cwd: home, env, timeout: 60000, encoding: "utf8" })
+    const run = (program, args, input) =>
+      execFileSync(program, args, { cwd: home, env, input, timeout: 60000, encoding: "utf8" })
     t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }))
     for (const dir of [root, join(stage, "runtime/node"), join(stage, "scripts")])
       mkdirSync(dir, { recursive: true })
@@ -96,7 +96,7 @@ test(
       JSON.stringify({ ...metadata, buildNumber: 42, version: "0.2.0" })
     )
     copyFileSync(process.execPath, join(stage, "runtime/node/node.exe"))
-    for (const file of ["setup-windows.ps1", "windows-links.mjs"])
+    for (const file of ["setup-windows.ps1", "windows-links.mjs", "windows-sandbox-runtime.mjs"])
       copyFileSync(join(repo, "scripts", file), join(stage, "scripts", file))
     mkdirSync(join(stage, "plugins"))
     for (const name of serverExternals) {
@@ -165,6 +165,16 @@ test(
         assert.deepEqual(readFileSync(join(root, dir, runtime)), readFileSync(join(bin, runtime)))
       }
       assert.equal(read(join(root, "bin/ffmpeg.exe")), "video stand-in")
+      const script = {
+        method: "run",
+        params: { kind: "execute", code: "async () => 6 * 7", budgetMs: 2000 }
+      }
+      const output = run(
+        join(root, "bin/codevisor-server.exe"),
+        ["run-code"],
+        JSON.stringify(script) + "\n"
+      )
+      assert.deepEqual(JSON.parse(output), { method: "done", params: { value: 42 } })
       assert.equal(read(selection), "42")
       assert.match(command("status"), new RegExp(String(port)))
       await ownedServer()

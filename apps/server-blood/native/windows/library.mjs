@@ -10,6 +10,7 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 
+import { allowSandboxRuntime } from "../../../../scripts/windows-sandbox-runtime.mjs"
 import { ghosttyLibrary } from "../ghostty.mjs"
 import { dropOthers } from "../keeping.mjs"
 import { kept, keyOf, sqliteSources } from "../library.mjs"
@@ -20,16 +21,21 @@ import { sandboxPrograms } from "../sandbox-programs.mjs"
 
 export function copyWindowsRuntime(bin) {
   const redist = process.env.VCToolsRedistDir
-  if (!redist) return
+  const name = "vcruntime140.dll"
+  const target = join(bin, name)
+  if (!redist) {
+    if (existsSync(target)) allowSandboxRuntime(target)
+    return
+  }
   const x64 = join(redist, "x64")
-  const crt = readdirSync(x64).find((name) => /^Microsoft\.VC\d+\.CRT$/i.test(name))
+  const crt = readdirSync(x64).find((folder) => /^Microsoft\.VC\d+\.CRT$/i.test(folder))
   if (!crt) throw new Error("Missing x64 Visual C++ redistributable")
   mkdirSync(bin, { recursive: true })
-  const name = "vcruntime140.dll"
   const source = join(x64, crt, name)
-  const target = join(bin, name)
-  if (existsSync(target) && readFileSync(target).equals(readFileSync(source))) return
-  copyFileSync(source, target)
+  if (!existsSync(target) || !readFileSync(target).equals(readFileSync(source))) {
+    copyFileSync(source, target)
+  }
+  allowSandboxRuntime(target)
 }
 
 export async function windowsEnvironment(repo, output, blooded) {

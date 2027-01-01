@@ -4,7 +4,8 @@ Everything not listed here should behave the same. If it doesn't, that's a bug.
 
 ## Missing
 
-- Windows. The x64 server and runner build. Windows release packaging, updates and the agent sandbox launcher still need work.
+- Windows x64. Local archives support the TypeScript launcher, numbered updates and the sandbox.
+  The published package still runs TypeScript. The switch needs a full release and rollback trial.
 - URL patterns with lookaheads in Browser Use.
 - Validation messages name the field and what was expected, in fewer words than Node's.
 

@@ -11,6 +11,8 @@ import {
 import { dirname, isAbsolute, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { allowSandboxRuntime } from "./windows-sandbox-runtime.mjs"
+
 const root = fileURLToPath(new URL("..", import.meta.url))
 const manifest = join(root, "scripts", "windows-links.json")
 
@@ -32,6 +34,9 @@ const collect = (directory, links) => {
 }
 
 const restore = () => {
+  if (existsSync(join(root, "bin/codevisor-sandbox.exe"))) {
+    allowSandboxRuntime(join(root, "bin/vcruntime140.dll"))
+  }
   for (const [name, destination] of JSON.parse(readFileSync(manifest, "utf8"))) {
     const path = join(root, name)
     const target = join(root, destination)
