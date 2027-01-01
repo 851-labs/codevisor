@@ -15,7 +15,8 @@ namespace kit
     priv revealed_tab: Option<u64> = .None
 }
 /// Small keeps the same height and uses subheadline titles with ten-point symbols.
-pub fn ScrollingTabs.new(size: Size = .Large) -> ScrollingTabs { ScrollingTabs { size } }
+pub fn ScrollingTabs.new() -> ScrollingTabs { ScrollingTabs {} }
+pub fn ScrollingTabs.sized(size: Size) -> ScrollingTabs { ScrollingTabs { size } }
 
 @derive(Copy, Eq) pub enum ScrollingTabsMsg {
     Choose(u64)

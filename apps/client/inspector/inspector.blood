@@ -41,7 +41,7 @@ pub struct State {
     priv focus: Focus = .Other
     priv readings: Readings = Readings {}
     priv section: Section = .Info
-    priv tabs: kit.ScrollingTabs = kit.ScrollingTabs.new(.Small)
+    priv tabs: kit.ScrollingTabs = kit.ScrollingTabs.sized(.Small)
     priv other_cards: Vec<str> = []
     priv folded: Vec<Card> = []
     priv files: client.files.State = client.files.State.new()

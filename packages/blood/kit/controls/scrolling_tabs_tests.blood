@@ -113,7 +113,7 @@ test "a row that begins to scroll leaves the page around it where it is" {
 test "small scrolling tabs fit more titles at the same height and reveal keyboard selections" {
     let d = page(200.0)
     let before = d.rect_of("Info").w
-    d.page.row = kit.ScrollingTabs.new(.Small)
+    d.page.row = kit.ScrollingTabs.sized(.Small)
     d.redraw()
     d.advance_ms(800)
     assert d.rect_of("Info").w < before && d.rect_of("Info").h == kit.TAB_ROW_HEIGHT
