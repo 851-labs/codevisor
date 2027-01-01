@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { copyFile, mkdir, readFile, readdir, rename, rm } from "node:fs/promises"
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -40,7 +41,8 @@ async function include(file) {
 async function build(into) {
   console.error(`Building the native screen channel for ${process.platform} ${arch} (${profile}).`)
   const work = join(into, "work")
-  const target = process.env.CARGO_TARGET_DIR || join(work, "target")
+  const own = await targetFolder(work)
+  const target = process.env.CARGO_TARGET_DIR || own
   const env = { ...process.env, CARGO_PROFILE_DEV_DEBUG: "0", CMAKE_POLICY_VERSION_MINIMUM: "3.5", OPUS_STATIC: "1", OPUS_NO_PKG: "1" }
   const args = ["rustc", "--lib", "--locked", "--target-dir", target, "--jobs", process.env.BLOOD_JOBS || "4"]
   if (profile === "release") args.push("--release")
@@ -64,7 +66,12 @@ async function build(into) {
   }
   execFileSync("cargo", args, { cwd: channel, env, stdio: "inherit" })
   await copyFile(join(target, triple, profile, library), join(into, library))
-  await rm(work, { recursive: true, force: true })
+  for (const folder of [work, own]) await rm(folder, { recursive: true, force: true })
+}
+
+async function targetFolder(work) {
+  if (process.platform !== "win32") return join(work, "target")
+  return mkdtemp(join(tmpdir(), "sc-"))
 }
 
 function windowsLinkers(tools) {
