@@ -39,8 +39,9 @@ cd "$work"
 export HOME="$work" XDG_RUNTIME_DIR="$work" UI_GPU=software
 Xvfb :57 -screen 0 1400x900x24 >/dev/null 2>&1 &
 screen=$!
+first=
 leave() {
-    kill $screen
+    kill $screen $first
     if [ -n "${TRY_KEEP:-}" ] && [ -d "$work/build" ]; then
         chmod -R a+rX "$work/build"
         cp -r "$work/build/." "$TRY_KEEP/"
@@ -60,6 +61,20 @@ VK_DRIVER_FILES=/nowhere.json timeout 60 codevisor-app --shot opengl
 for shot in vulkan opengl; do
     if [ ! -s "build/shots/$shot.png" ]; then echo "try-package: the window wasn't captured with $shot" >&2; exit 1; fi
 done
+
+# The installed app runs once: a second start ends by itself, and the first goes on.
+codevisor-app &
+first=$!
+tries=0
+until ls "$work"/.cache/codevisor/*.lock >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    if [ $tries = 100 ]; then echo "try-package: the installed app didn't start" >&2; exit 1; fi
+    sleep 0.1
+done
+if ! timeout 60 codevisor-app; then echo "try-package: a second copy of the app runs" >&2; exit 1; fi
+if ! kill $first; then echo "try-package: the first copy of the app ended" >&2; exit 1; fi
+wait $first || true
+first=
 
 ln -s "$repo/apps" apps
 . "$repo/packages/blood/scripts/linux/fonts.sh"

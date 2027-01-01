@@ -21,6 +21,7 @@ static const Desktop *shared;
 static enum { CONNECTION_GOOD, CONNECTION_LOST } connection;
 static int shared_wake = -1;
 static atomic_bool nudged; // A worker has something for the app.
+static uint64_t used_last; // The window that had the keyboard last.
 
 // ---- Opening
 
@@ -66,6 +67,20 @@ void desktop_lost(const Desktop *desktop) {
 
 // ---- What the system says
 
+static bool stands_open(void *window, void *handle) {
+    const Window *w = window;
+    if (!w->desktop || w->shown != WINDOW_SHOWN || w->role != WINDOW_STANDARD) return false;
+    *(uint64_t *)handle = w->handle;
+    return w->handle == used_last;
+}
+bool desktop_rises(const char *token) {
+    uint64_t handle = 0;
+    (void)ui_host_table_for_each(&g_windows, stands_open, &handle);
+    BORROW(w, handle);
+    if (w) w->desktop->raise(w, token);
+    return w;
+}
+
 void window_lies(Window *w, float width, float height, WindowFill fill) {
     const float zoom = window_zoom(w);
     const int32_t w_16 = (int32_t)lroundf(width * 16.0f / zoom), h_16 = (int32_t)lroundf(height * 16.0f / zoom);
@@ -90,6 +105,7 @@ void window_scales(Window *w, float scale) {
 void window_focus(Window *w, WindowFocus focus) {
     if (w->focus == focus) return;
     w->focus = focus;
+    if (focus == WINDOW_FOCUSED) used_last = w->handle;
     window_push(w, (HostEvent){ .kind = focus == WINDOW_FOCUSED ? UI_EV_FOCUS : UI_EV_BLUR, .t_ns = host_now() });
     window_push(w, (HostEvent){ .kind = UI_EV_LOOK, .t_ns = host_now() });
     a11y_focus(w);

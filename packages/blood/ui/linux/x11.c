@@ -54,6 +54,39 @@ static void tell_root(xcb_window_t window, xcb_atom_t type, uint32_t a, uint32_t
     xcb_send_event(x11.c, 0, x11.screen->root, XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT, (const char *)&m);
 }
 
+// What the desktop gave us for a start is used up, so it need not show any longer that the app starts.
+static void start_is_over(const char *token) {
+    char text[1024] = "remove: ID=\"";
+    size_t n = strlen(text);
+    for (; *token && n < sizeof text - 4u; token++) {
+        if (*token == '"' || *token == '\\') text[n++] = '\\';
+        text[n++] = *token;
+    }
+    text[n++] = '"';
+    text[n++] = 0;
+    for (size_t at = 0; at < n; at += sizeof(xcb_client_message_data_t)) {
+        xcb_client_message_event_t m = { .response_type = XCB_CLIENT_MESSAGE, .format = 8, .window = x11.helper, .type = at ? ATOM(_NET_STARTUP_INFO) : ATOM(_NET_STARTUP_INFO_BEGIN) };
+        memcpy(m.data.data8, text + at, n - at < sizeof m.data ? n - at : sizeof m.data);
+        xcb_send_event(x11.c, 0, x11.screen->root, XCB_EVENT_MASK_PROPERTY_CHANGE, (const char *)&m);
+    }
+}
+
+// The clock of the server as it is now, for what the person did in another window than ours.
+static uint32_t server_time(void) {
+    xcb_sync_list_system_counters_reply_t *all = xcb_sync_list_system_counters_reply(x11.c, xcb_sync_list_system_counters(x11.c), NULL);
+    uint32_t time = x11.time;
+    for (xcb_sync_systemcounter_iterator_t at = all ? xcb_sync_list_system_counters_counters_iterator(all) : (xcb_sync_systemcounter_iterator_t){ 0 }; at.rem; xcb_sync_systemcounter_next(&at)) {
+        static const char name[] = "SERVERTIME";
+        if (xcb_sync_systemcounter_name_length(at.data) != sizeof name - 1u || memcmp(xcb_sync_systemcounter_name(at.data), name, sizeof name - 1u)) continue;
+        xcb_sync_query_counter_reply_t *now = xcb_sync_query_counter_reply(x11.c, xcb_sync_query_counter(x11.c, at.data->counter), NULL);
+        if (now) time = now->counter_value.lo;
+        free(now);
+        break;
+    }
+    free(all);
+    return time;
+}
+
 // ---- Windows
 
 static int32_t margin_px(const Window *w) { return (int32_t)lroundf(frame_margin(w) * w->scale); }
@@ -174,9 +207,10 @@ static void x11_show(Window *w) {
     const char *token = getenv("DESKTOP_STARTUP_ID");
     if (token) {
         x11_set(n->id, ATOM(_NET_STARTUP_ID), ATOM(UTF8_STRING), 8, token, (uint32_t)strlen(token));
-        unsetenv("DESKTOP_STARTUP_ID");
     }
     xcb_map_window(x11.c, n->id);
+    if (token) start_is_over(token);
+    unsetenv("DESKTOP_STARTUP_ID");
     xcb_flush(x11.c);
 }
 
@@ -205,7 +239,8 @@ static void x11_raise(Window *w, const char *token) {
     Native *n = native_of(w);
     const char *when = strstr(token, "_TIME");
     if (*token) x11_set(n->id, ATOM(_NET_STARTUP_ID), ATOM(UTF8_STRING), 8, token, (uint32_t)strlen(token));
-    tell_root(n->id, ATOM(_NET_ACTIVE_WINDOW), 1u, when ? (uint32_t)strtoul(when + strlen("_TIME"), NULL, 10) : x11.time, 0u, 0u, 0u);
+    tell_root(n->id, ATOM(_NET_ACTIVE_WINDOW), 1u, when ? (uint32_t)strtoul(when + strlen("_TIME"), NULL, 10) : server_time(), 0u, 0u, 0u);
+    if (*token) start_is_over(token);
     xcb_flush(x11.c);
 }
 static const char *x11_foreign(Window *w) {

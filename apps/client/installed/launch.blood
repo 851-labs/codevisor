@@ -62,7 +62,7 @@ const LOOK_EVERY_MS: u64 = 50
 pub fn Launch.begin(
     move app: Option<App>
 ) -> Option<Launch> needs { Computer, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let app = move app ?? return .Some(Launch.new(App { build: 0, home: "" }, .Uninstalled))
+    let app = move app ?? return .Some(Launch.new(App { build: 0, home: "", places: Places {} }, .Uninstalled))
     let start = if Change.read(app).is_open_for(app.build) { Start.Watched } else { Start.Ordinary }
     let l = Launch.new(move app, start)
     if start != .Watched { return .Some(move l) }

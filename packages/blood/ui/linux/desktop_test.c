@@ -8,8 +8,10 @@
 #include "../mac/host_numbers_mac.h"
 #include <assert.h>
 #include <fcntl.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define PORTAL "org.freedesktop.portal.Desktop"
@@ -420,7 +422,57 @@ static void test_lending(uint64_t host) {
     bytes_free(&wire);
 }
 
-int main(void) {
+// A second copy of the app is another process, which comes back here as `main COPY FILE WAIT_MS`.
+extern char **environ;
+static pid_t start_copy(const char *file, const char *wait_ms) {
+    char self[4096] = { 0 };
+    assert(readlink("/proc/self/exe", self, sizeof self - 1u) > 0);
+    pid_t copy;
+    assert(setenv("XDG_ACTIVATION_TOKEN", "token-of-the-start", 1) == 0);
+    assert(posix_spawn(&copy, self, NULL, NULL, (char *[]){ self, "COPY", (char *)file, (char *)wait_ms, NULL }, environ) == 0);
+    assert(unsetenv("XDG_ACTIVATION_TOKEN") == 0);
+    return copy;
+}
+static uint64_t claim(const char *file, uint64_t wait_ms) { return blood_ui_app_claim((const uint8_t *)file, strlen(file), wait_ms); }
+static uint64_t claim_of(pid_t copy) {
+    int how;
+    assert(waitpid(copy, &how, 0) == copy && WIFEXITED(how));
+    return (uint64_t)WEXITSTATUS(how);
+}
+static void test_copies(uint64_t host) {
+    char file[512], another[512], link[512];
+    (void)snprintf(file, sizeof file, "%s/app.lock", getenv("HOME"));
+    (void)snprintf(another, sizeof another, "%s/another.lock", getenv("HOME"));
+    (void)snprintf(link, sizeof link, "%s/link.lock", getenv("HOME"));
+    const uint64_t app = blood_ui_app_open(0u);
+    {
+        BORROW(w, host);
+        w->shown = WINDOW_SHOWN;
+        w->role = WINDOW_STANDARD;
+    }
+    assert(!claim("", 0u) && !claim("/nowhere/app.lock", 0u) && !symlink(another, link) && !claim(link, 0u));
+    assert(claim(file, 0u) == UI_CLAIM_ALONE);
+    raised[0] = 0;
+    pid_t copy = start_copy(file, "10000");
+    bus_wait(bus_session(), was_raised, blood_ui_probe_clock() + WAIT_NS);
+    bus_read();
+    assert(!strcmp(raised, "token-of-the-start") && claim_of(copy) == UI_CLAIM_TAKEN);
+    const HostEvent asked = last_of(app, UI_EV_REOPEN);
+    assert(asked.kind && asked.a == 1);
+    // Now this one hangs.
+    copy = start_copy(file, "200");
+    assert(claim_of(copy) == UI_CLAIM_TAKEN);
+    (void)blood_ui_close(app);
+    // And then it ends, without its lock and its line to the bus. The other copy goes on in its place.
+    copy = start_copy(file, "10000");
+    (void)usleep(300000u);
+    assert(claim(another, 0u) == UI_CLAIM_ALONE);
+    dbus_connection_close(bus_session());
+    assert(claim_of(copy) == UI_CLAIM_ALONE);
+}
+
+int main(int count, char **words) {
+    if (count == 4) return (int)claim(words[2], strtoull(words[3], NULL, 10));
     pthread_t thread;
     (void)dbus_threads_init_default();
     assert(pthread_create(&thread, NULL, other_side, NULL) == 0);
@@ -442,6 +494,7 @@ int main(void) {
     test_selected(host);
     test_drops(host);
     test_lending(host);
+    test_copies(host);
     {
         BORROW(w, host);
         w->desktop = NULL;

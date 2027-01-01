@@ -65,6 +65,11 @@ DBusConnection *bus_session(void) {
     return NULL;
 }
 
+void bus_answer_as(const char *name, BusServes serve) {
+    DBusConnection *to = bus_session();
+    lines[BUS_SESSION].serve = serve;
+    if (to) (void)dbus_bus_request_name(to, name, DBUS_NAME_FLAG_DO_NOT_QUEUE, NULL);
+}
 DBusConnection *bus_line(BusName name) { return lines[name].state == LINE_GOOD ? lines[name].to : NULL; }
 DBusConnection *bus_readers(const char *address, BusServes serve) {
     if (lines[BUS_READERS].state == LINE_GOOD) return lines[BUS_READERS].to;

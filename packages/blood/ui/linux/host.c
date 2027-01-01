@@ -268,14 +268,17 @@ uint64_t blood_ui_app_open(uint64_t how) {
     return handle;
 }
 uint64_t blood_ui_app_show_in_dock(uint64_t app, uint64_t on) { (void)app; (void)on; return 0; }
-// An icon that the panel of the desktop shows is still open here (StatusNotifierItem), and so is one copy at a time.
-// Each answers 0 until then, and an app that nobody could reach any more ends with its last window.
+// An icon that the panel of the desktop shows is still open here (StatusNotifierItem). It answers 0 until then, and an
+// app that nobody could reach any more ends with its last window.
 uint64_t blood_ui_app_set_item(uint64_t app, uint64_t token, const uint8_t *wire, uint64_t len) {
     (void)token; (void)wire; (void)len;
     BORROW(w, app);
     return w && app != app_host;
 }
-uint64_t blood_ui_app_claim(const uint8_t *path, uint64_t len, uint64_t wait_ms) { (void)path; (void)len; (void)wait_ms; return 0; }
+void app_reopens(const char *token) {
+    const bool seen = desktop_rises(token);
+    (void)blood_ui_post_event(app_host, UI_EV_REOPEN, seen, seen, 0);
+}
 
 uint64_t blood_ui_close(uint64_t host) {
     {

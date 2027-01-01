@@ -1,4 +1,0 @@
-#!/bin/sh
-exec /usr/lib/codevisor/codevisor-app \
-    --server-data "${CODEVISOR_DATA_DIR:-$HOME/.codevisor/data}" \
-    --cache "${XDG_CACHE_HOME:-$HOME/.cache}/codevisor" "$@"

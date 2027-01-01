@@ -17,8 +17,9 @@ namespace client.installed
 pub shareable service Computer {
     /// The build number, or nothing for a program that isn't the released app.
     fn build() -> Option<u64>
-    /// Keeps a second copy of the app from running. If there is one, it comes to the front and this is false. After an
-    /// update, the program that swapped the app can hold the lock a moment longer, so then this waits for it.
+    /// Only for the Mac, as elsewhere `ui.claim_app` does it. Keeps a second copy of the app from running. If there
+    /// is one, it comes to the front and this is false. After an update, the program that swapped the app can hold the
+    /// lock a moment longer, so then this waits for it.
     fn claim(lock: str) -> bool
     fn is_on(preference: str) -> bool
     /// Whether this process is a program inside this app.
@@ -74,27 +75,52 @@ pub layer ThisComputer: Computer needs { Native } {
     fn quit_without_asking() { Native.quit_without_asking() }
 }
 
-pub struct App { pub build: u64, priv home: str }
+priv const MAC_OS: u8 = 1
 
-/// Only the released app uses what a person has. One that a developer builds has another name for macOS.
+/// The folders of an installed app: its server's data, its own, what can be made again, and what belongs to one run.
+struct Places { data: str = "", own: str = "", cache: str = "", runtime: str = "" }
+/// Where this system wants them.
+fn Places.of(home: str) -> Places needs { std.sys.Env } {
+    if std.os.target_os() == MAC_OS {
+        let own = "$home/Library/Application Support/Codevisor"
+        let cache = "$home/Library/Caches/Codevisor/Client"
+        return Places { data: "$home/.codevisor/data", cache, runtime: "$own/Runtime", own }
+    }
+    let cache = "${std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? "$home/.cache"}/codevisor"
+    // The server of this computer looks there too.
+    let data = std.sys.Env.var_non_empty("CODEVISOR_DATA_DIR") ?? "$home/.codevisor/data"
+    Places { own: "$data/client", data: move data, runtime: cache.clone(), cache: move cache }
+}
+
+pub struct App { pub build: u64, priv home: str, priv places: Places }
+
+/// Only the released app uses what a person has. One that a developer builds has another name for macOS, and no number
+/// beside it on Linux.
 pub fn App.find() -> Option<App> needs { Computer, std.sys.Env } {
-    .Some(App { build: Computer.build()?, home: std.sys.Env.var("HOME")? })
+    let build = Computer.build()?
+    let home = std.sys.Env.var("HOME")?
+    .Some(App { build, places: Places.of(home), home: move home })
 }
 
 /// Where its server keeps everything.
-pub fn App.data(a: App) -> str { "${a.home}/.codevisor/data" }
-pub fn App.cache(a: App) -> str { "${a.home}/Library/Caches/Codevisor/Client" }
+pub fn App.data(a: App) -> str { a.places.data.clone() }
+pub fn App.cache(a: App) -> str { a.places.cache.clone() }
 /// What the app itself keeps: settings, tabs and drafts.
-fn App.own_data(a: App) -> str { "${a.home}/Library/Application Support/Codevisor/client.sqlite" }
+fn App.own_data(a: App) -> str { "${a.places.own}/client.sqlite" }
 fn App.update(a: App, name: str) -> str { "${a.home}/.codevisor/update/$name" }
 
 /// The Swift app makes this name out of `com.851labs.HerdMan`, its name for macOS.
 priv const LOCK: str = "app-instance-21420c993e2ae1a3.lock"
 
+/// How long a copy that is about to end keeps the next one waiting. On the Mac `claim` knows that by itself.
+priv const LONGEST_HAND_OVER_MS: u64 = 5000
+
 /// Whether this is the only Codevisor that runs. The Swift app takes the same lock, and keeps it until the version that
 /// it updates to is in its place.
-pub fn App.claim(a: App) -> bool needs { Computer, std.sys.Fs } {
-    let folder = "${a.home}/Library/Application Support/Codevisor/Runtime"
-    if (try std.sys.Fs.make_dir_all(folder)) is .Err(_) { return false }
-    Computer.claim("$folder/$LOCK")
+pub fn App.claim(a: App) -> bool needs { Computer, std.sys.Fs, ui.AppHost } {
+    let has_folder = (try std.sys.Fs.make_dir_all(a.places.runtime)) is .Ok(_)
+    let lock = "${a.places.runtime}/$LOCK"
+    if std.os.target_os() == MAC_OS { return has_folder && Computer.claim(lock) }
+    // Without a folder nobody knows, and then it runs all the same.
+    ui.claim_app(lock, LONGEST_HAND_OVER_MS) != .Taken
 }
