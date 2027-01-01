@@ -1,6 +1,9 @@
 /// A field for one line of text, and what it shares with the secure one.
 namespace kit
 
+/// What AppKit leaves for the caret behind the last letter.
+priv const CARET_ROOM: f32 = 2.0
+
 pub struct TextField {
     pub w: f32 = 200.0
     /// 0 is as tall as the theme's regular controls.
@@ -11,6 +14,9 @@ pub struct TextField {
     pub error: str = ""
     /// From the edge to the text.
     pub padding: f32 = FIELD_PADDING
+    /// Without a box, and with the text at its end like any other value: the field of a `form_row`, as in Settings on
+    /// the Mac. The row says what is wrong with it.
+    pub is_plain: bool = false
     pub state: ControlState = ControlState {}
 }
 
@@ -64,16 +70,15 @@ pub fn text_field<Msg>(
     v.stack(
         key,
         ui.Box {
-            w: .Fixed(o.w), h: .Fixed(h), style: v.style(ui.Style { radius: p.metrics.radii.field, focus_for: id })
+            w: .Fixed(o.w), h: .Fixed(h), style: o.ring(mut v, id, p)
         }
     ) { mut v =>
-        field_background(mut v, f, o.w, h, p)
-        field_error_border(mut v, o.error, o.w, h, p)
+        o.box(mut v, f, h, p)
         let ink = p.shade(DISABLED_LABEL)
         let words: view str = if value.is_empty() { o.prompt } else { value }
         if o.state.is_enabled {
-            let st = field_text_style(mut v, value.is_empty(), o.insets(p), p)
-            v.field("field", o.prompt, value, ui.FieldSpec { w: .Fill, h: .Fill, style: st }, send)
+            let st = o.text_style(mut v, value.is_empty(), p)
+            v.field("field", o.prompt, value, ui.FieldSpec { w: o.reach(), h: .Fill, style: st }, send)
             v.describe_name(field_name(label, o.prompt))
             if !o.error.is_empty() { v.describe_help(field_name(label, o.prompt), o.error) }
         } else {
@@ -84,7 +89,8 @@ pub fn text_field<Msg>(
                 v.describe_name(field_name(label, o.prompt))
                 v.describe(ui.DISABLED, value)
                 v.text_box(
-                    "words", words, .Fill, .Fixed(p.line_height(.Body)), v.style(ui.Style { font, color: .Some(ink) })
+                    "words", words, .Fill, .Fixed(p.line_height(.Body))
+                    v.style(ui.Style { font, color: .Some(ink), text_align: o.alignment() })
                 )
                 v.decorative()
             }
@@ -104,12 +110,10 @@ pub fn text_field_with_state<Msg>(
     let id = field_id(v.scope_id().child(key))
     let f = interaction(mut v, id, o.state, p)
     let h = o.height(p)
-    let box = v.style(ui.Style { radius: p.metrics.radii.field, focus_for: id })
-    v.stack(key, ui.Box { w: .Fixed(o.w), h: .Fixed(h), style: box }) { mut v =>
-        field_background(mut v, f, o.w, h, p)
-        field_error_border(mut v, o.error, o.w, h, p)
-        let st = field_text_style(mut v, field.value.is_empty(), o.insets(p), p)
-        v.text_field("field", o.prompt, field, ui.FieldSpec { w: .Fill, h: .Fill, style: st }) { move c =>
+    v.stack(key, ui.Box { w: .Fixed(o.w), h: .Fixed(h), style: o.ring(mut v, id, p) }) { mut v =>
+        o.box(mut v, f, h, p)
+        let st = o.text_style(mut v, field.value.is_empty(), p)
+        v.text_field("field", o.prompt, field, ui.FieldSpec { w: o.reach(), h: .Fill, style: st }) { move c =>
             send(.Edit(move c))
         }
         v.on_key(.Enter, ui.Mods {}, send(.Enter))
@@ -128,12 +132,34 @@ fn Palette.field_insets(p: Palette, h: f32) -> ui.Insets {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn TextField.insets(o: TextField, p: Palette) -> ui.Insets {
-    ui.Insets { left: o.padding, right: o.padding, ..p.field_insets(o.height(p)) }
+fn TextField.insets(o: TextField, p: Palette) -> ui.Insets {
+    let side = if o.is_plain { 0.0 } else { o.padding }
+    ui.Insets { left: side, right: side, ..p.field_insets(o.height(p)) }
 }
+@budget(max_heap_allocs: 0)
+priv fn TextField.alignment(o: TextField) -> Option<ui.TextAlign> { if o.is_plain { .Some(.Right) } else { .None } }
 
-priv fn field_text_style<Msg>(mut v: ui.View<Msg>, empty: bool, pad: ui.Insets, p: Palette) -> ui.StyleId {
-    unstyled_field(mut v, if empty { p.secondary } else { p.label }, pad, p)
+/// The ring of the keyboard. A plain field shows its caret, and nothing around it.
+fn TextField.ring<Msg>(o: TextField, mut v: ui.View<Msg>, id: ui.Id, p: Palette) -> ui.StyleId {
+    if o.is_plain { return v.style(ui.Style {}) }
+    v.style(ui.Style { radius: p.metrics.radii.field, focus_for: id })
+}
+fn TextField.box<Msg>(o: TextField, mut v: ui.View<Msg>, f: Interaction, h: f32, p: Palette) {
+    if o.is_plain { return }
+    field_background(mut v, f, o.w, h, p)
+    field_error_border(mut v, o.error, o.w, h, p)
+}
+/// The text of a plain field ends where the field does, and its caret stands behind the last letter, outside.
+@budget(max_heap_allocs: 0)
+priv fn TextField.reach(o: TextField) -> ui.Sizing { if o.is_plain { .Fixed(o.w + CARET_ROOM) } else { .Fill } }
+priv fn TextField.text_style<Msg>(o: TextField, mut v: ui.View<Msg>, empty: bool, p: Palette) -> ui.StyleId {
+    let pad = o.insets(p)
+    if o.is_plain { pad.right = CARET_ROOM }
+    let clear: Option<ui.Color> = .Some(ui.Color.clear())
+    v.style(ui.Style {
+        bg: clear, hover_bg: clear, pressed_bg: clear, color: .Some(if empty { p.secondary } else { p.label })
+        caret_ink: .Some(p.accent), font: p.font(.Body), pad, text_align: o.alignment()
+    })
 }
 
 /// The name of a field with its placeholder, unless that says the same.

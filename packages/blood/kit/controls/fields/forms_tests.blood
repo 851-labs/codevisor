@@ -14,6 +14,8 @@ priv struct Page {
     place: i32 = 0
     menus: u64 = 0
     enabled: bool = true
+    /// The text and the secret are the values of rows.
+    is_plain: bool = false
 }
 
 impl ui.App<Msg> for Page {
@@ -55,14 +57,16 @@ impl ui.App<Msg> for Page {
                 }
             }
             v.row("3", ui.Box { h: .Fixed(40.0) }) { mut v =>
-                let look = kit.TextField { prompt: "openai/model-id", state: use }
+                let look = kit.TextField { prompt: "openai/model-id", is_plain: s.is_plain, state: use }
                 kit.text_field(mut v, "model", "Model", s.typed, look, p) { move t => .Typed(move t) }
             }
             v.row("4", ui.Box { h: .Fixed(40.0) }) { mut v =>
                 v.scope("scope", { (move m: kit.SecretMsg) -> Msg => .Secret(move m) }) { mut v =>
                     kit.secure_field(
                         mut v, "key", "OpenAI API key", s.secret,
-                        kit.TextField { w: 230.0, h: 30.0, prompt: "Enter your API key", state: use }, p
+                        kit.TextField {
+                            w: 230.0, h: 30.0, prompt: "Enter your API key", is_plain: s.is_plain, state: use
+                        }, p
                     )
                 }
             }
@@ -484,4 +488,27 @@ test "a long note opens and closes with what is under it, and turns around witho
     d.advance_ms(1000)
     assert d.rect_of("Below").y == tall && note_opacity(d) == 1.0 && red_edge_opacity(d) == 1.0
     assert !d.scene.wants_frame_now()
+}
+
+test "the caret of a plain field stands behind its last letter, which ends where the field does" {
+    let b = bench(Page { is_plain: true })
+    b.click_at(190.0, 135.0)
+    b.type_text("Linux 26")
+    b.draw_frames(1)
+    assert b.page.typed == "Linux 26"
+    let caret = b.scene.slab.shown.ime_cursor
+    assert caret.x >= 200.0 && caret.x < 200.6
+}
+
+test "the dots of a plain secret end where its field does, and a click lands between the right two" {
+    let b = bench(Page { is_plain: true })
+    b.click_at(100.0, 175.0)
+    b.send_input(.Commit { text: "1234567" })
+    b.draw_frames(1)
+    let dot: f32 = 8.125
+    for (x, n) in [(20.0f32, 0u64), (229.0, 7), (229.0 - dot * 4.0, 3)] {
+        b.click_at(x, 175.0)
+        b.draw_frames(60)
+        assert b.page.secret.head == n && b.page.secret.anchor == n
+    }
 }

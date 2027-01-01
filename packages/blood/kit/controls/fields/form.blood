@@ -125,6 +125,11 @@ pub fn form_row<Msg>(
         std.num.max(SPACE_XS, (p.metrics.form_row_height - p.height(.Regular)) / 2.0)
     } else { SPACE_XS }
     if r.is_top_aligned { around = std.num.max(around, beside + (p.height(.Regular) - p.line_height(.Body)) / 2.0) }
+    // Two lines are on whole points, as AppKit puts them. What is left over goes under them.
+    let (above, below) = if r.detail.is_empty() { (around, around) } else {
+        (std.f32.floor(around), std.f32.ceil(around))
+    }
+    if !r.detail.is_empty() { beside = std.f32.floor(beside) }
     let align: ui.Align = if r.is_top_aligned { .Start } else { .Center }
     let line = v.open_row("line", ui.Box { h: .Hug, min_h: p.metrics.form_row_height, gap: SPACE_M, align, style: pad })
     if !r.symbol.is_none() {
@@ -133,7 +138,8 @@ pub fn form_row<Msg>(
         }
     }
     let words = v.open_col(
-        "words", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { pad: ui.Insets.xy(0.0, around) }) }
+        "words"
+        ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { pad: ui.Insets { top: above, bottom: below } }) }
     )
     let title_ink = if r.tone is .Sentence { p.secondary } else { p.label }
     v.text_box("title", r.title, .Fill, .Hug, v.style(ui.Style { font: p.font(.Body), color: .Some(title_ink) }))
@@ -141,7 +147,7 @@ pub fn form_row<Msg>(
         if !r.detail.is_empty() {
             let pad = ui.Insets { top: SPACE_XXS }
             let color = if r.tone is .Problem { p.red } else { p.secondary }
-            let ink = ui.Style { font: p.font(.Subheadline), color: .Some(color), pad }
+            let ink = ui.Style { font: p.font(.Callout), color: .Some(color), pad }
             v.text_box("detail", r.detail, .Fill, .Hug, v.style(ink))
             let spoken = spoken_shortcuts(r.detail)
             if spoken != r.detail { v.describe_name(spoken) }

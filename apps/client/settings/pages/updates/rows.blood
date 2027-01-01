@@ -14,7 +14,7 @@ pub struct Updates { pub overview: view client.updates.Overview, pub clock: view
 }
 
 /// Of a row with one line. Those with a second line under their name are 58 high, as in the Swift app.
-priv const UPDATE_ROW_HEIGHT: f32 = 43.0
+priv const UPDATE_ROW_HEIGHT: f32 = 41.0
 
 fn updates(k: Known) -> client.settings.rows.Page<Msg> {
     let o = k.updates.overview

@@ -80,7 +80,7 @@ fn SandboxLayer.draw_sheet(
     kit.dialog(mut v, "sandbox", dialog, opts, p, { m => .SandboxSheet(m) }) { mut v, w =>
         v.scope("fields", { (move m: form.Msg<pages.Msg>) -> Msg => .Form(move m) }) { mut v =>
             let look = p
-            look.metrics.form_row_height = if kind is .Create { 37.0 } else { 40.0 }
+            if !(kind is .Create) { look.metrics.form_row_height = 40.0 }
             form.draw(page, ui.Size { w, h: 0.0 }, look, mut v)
         }
     }
@@ -180,9 +180,7 @@ fn SkillLayer.draw_sheet(
     }
     kit.dialog(mut v, "skill", dialog, opts, p, { m => .SkillSheet(m) }) { mut v, w =>
         v.scope("fields", { (move m: form.Msg<pages.Msg>) -> Msg => .Form(move m) }) { mut v =>
-            let look = p
-            look.metrics.form_row_height = 37.0
-            form.draw(page, ui.Size { w, h: 0.0 }, look, mut v)
+            form.draw(page, ui.Size { w, h: 0.0 }, p, mut v)
             if kind is .Source(_) { v.spacer("space", .Fill, .Fixed(60.0)) }
         }
     }
@@ -271,9 +269,7 @@ fn AccountLayer.draw_sheet(
     }
     kit.dialog(mut v, "account", dialog, opts, p, { m => .AccountSheet(m) }) { mut v, w =>
         v.scope("fields", { (move m: form.Msg<pages.Msg>) -> Msg => .Form(move m) }) { mut v =>
-            let look = p
-            look.metrics.form_row_height = 37.0
-            form.draw(page, ui.Size { w, h: 0.0 }, look, mut v)
+            form.draw(page, ui.Size { w, h: 0.0 }, p, mut v)
         }
     }
 }
