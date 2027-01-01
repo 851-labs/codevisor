@@ -1,0 +1,67 @@
+namespace server.installs
+
+enum ChatGate { Free, Held { harness: str }, SkipOnce, HeldAfterFailure { harness: str } }
+
+enum GateEvent { Hold { harness: str }, Release { harness: str }, Fail { harness: str }, Check }
+
+enum GateNotice { Waiting, Released }
+
+fn GateNotice.word(notice: GateNotice) -> str { match notice { .Waiting => "waiting", .Released => "released" } }
+
+fn ChatGate.holder(state: ChatGate) -> Option<str> {
+    match state {
+        .Free | .SkipOnce => .None,
+        .Held { harness } | .HeldAfterFailure { harness } => .Some(harness.clone()),
+    }
+}
+
+priv fn ChatGate.changed(state: ChatGate, event: GateEvent) -> Option<ChatGate> {
+    match event {
+        .Hold { harness } => match state {
+            .Free => .Some(.Held { harness: harness.clone() }),
+            .SkipOnce => .Some(.HeldAfterFailure { harness: harness.clone() }),
+            .Held { .. } | .HeldAfterFailure { .. } => .None,
+        },
+        .Check => match state {
+            .Free | .Held { .. } => .None,
+            .SkipOnce => .Some(.Free),
+            .HeldAfterFailure { harness } => .Some(.Held { harness: harness.clone() }),
+        },
+        .Release { harness } | .Fail { harness } => {
+            let .Some(owner) = state.holder() else { return .None }
+            if owner != harness { return .None }
+            if event is .Fail { .. } || state is .HeldAfterFailure { .. } { .Some(.SkipOnce) } else { .Some(.Free) }
+        },
+    }
+}
+
+fn Board.change_gate(board: Board, chat: str, event: GateEvent) -> bool {
+    board.gates.with_mutex({ mut all =>
+        let state = all.get_cloned(chat) ?? ChatGate.Free
+        let .Some(next) = state.changed(event) else { return false }
+        if next is .Free { let _ = all.remove(chat) } else { let _ = all.put(chat.clone(), next.clone()) }
+        true
+    })
+}
+
+test "only the first matching gate release schedules a drain" {
+    let board = Board.new()
+    defer Board.release(move board)
+    assert board.change_gate("chat", .Hold { harness: "a" })
+    assert !board.change_gate("chat", .Hold { harness: "b" })
+    assert !board.change_gate("chat", .Release { harness: "b" })
+    assert board.change_gate("chat", .Release { harness: "a" })
+    assert !board.change_gate("chat", .Release { harness: "a" })
+    assert !board.change_gate("chat", .Check)
+}
+
+test "a second hold preserves the one skipped automatic install after failure" {
+    let board = Board.new()
+    defer Board.release(move board)
+    assert board.change_gate("chat", .Hold { harness: "a" })
+    assert board.change_gate("chat", .Fail { harness: "a" })
+    assert board.change_gate("chat", .Hold { harness: "b" })
+    assert board.change_gate("chat", .Release { harness: "b" })
+    assert board.change_gate("chat", .Check)
+    assert !board.change_gate("chat", .Check)
+}
