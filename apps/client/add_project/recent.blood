@@ -11,6 +11,7 @@ priv fn suggestions(host: client.workspaces.MachineId, saved: Vec<Saved>) -> Sta
 }
 
 pub struct Dialog { pub state: State = .Closed, priv saved: Vec<Saved> = [] }
+pub fn Dialog.new() -> Dialog { Dialog {} }
 
 pub fn Dialog.on(
     mut d: Dialog, move m: Msg, known: client.workspaces.Snapshot, mut c: ui.Cmds<Msg>

@@ -89,7 +89,7 @@ pub struct State {
     pub computer: client.live_view.State = client.live_view.State.new()
     pub computer_setup: client.computer_setup.State = client.computer_setup.State.new()
     pub desktop: Option<Desktop> = .None
-    priv adding: client.add_project.Dialog = client.add_project.Dialog {}
+    priv adding: client.add_project.Dialog = client.add_project.Dialog.new()
     priv imports: client.add_project.Imports = client.add_project.Imports.new()
     priv draft: client.new_chat.State = client.new_chat.State.new()
     /// Follows the system unless told otherwise.
