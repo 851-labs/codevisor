@@ -1,18 +1,23 @@
 namespace client.pages
 
 pub fn State.take_simulators(mut s: State, shown: bool, mut out: Vec<client.simulator.Mount>) {
-    let selected = s.selected_id().to_owned()
+    let selected = s.selected
+    let index = 0u64
     for tab in mut s.tabs {
+        let current = index == selected
+        index += 1
         for leaf in mut tab.leaves {
-            let .Simulator { udid } = move leaf.descriptor.clone() else { continue }
-            let visible = shown && (tab.id.text == selected && !tab.panes.tree.is_hidden(leaf.pane)
+            let .Simulator { udid } = leaf.descriptor else { continue }
+            let visible = shown && (current && !tab.panes.tree.is_hidden(leaf.pane)
                 || s.cards.any({ c => c.tab == tab.id.text && c.pane == leaf.pane }))
-            if !visible && leaf.content is .Placeholder(_) { continue }
-            let content = std.mem.replace(mut leaf.content, .Placeholder(leaf.descriptor.clone()))
-            let state = match move content {
-                .Simulator(part) => move part
-                .Placeholder(_) => client.simulator.State.workspace(s.machine, udid)
-                other => { leaf.content = move other; continue }
+            let state = if leaf.content is .Placeholder(_) {
+                if !visible { continue }
+                client.simulator.State.workspace(s.machine, udid)
+            } else {
+                if !(leaf.content is .Simulator(_)) { continue }
+                let replacement = client.contents.State.Placeholder(leaf.descriptor.clone())
+                let .Simulator(part) = move std.mem.replace(mut leaf.content, move replacement) else { continue }
+                move part
             }
             out.push(client.simulator.Mount {
                 location: .Pane(s.id.clone(), tab.id.text.clone(), leaf.pane), visible, state: move state
