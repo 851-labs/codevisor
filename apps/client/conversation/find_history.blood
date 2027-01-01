@@ -14,7 +14,7 @@ fn State.go_earlier(mut s: State, move r: Results, index: u64, mut cmds: ui.Cmds
             let at = cmds.now()
             r.phase = .Paging(m.item.clone(), index - start, at)
             cmds.after(std.time.millis(30000), .FindTimeout(at))
-            s.asks.push(.LoadEarlier)
+            s.request_earlier()
             break
         }
     }
@@ -45,7 +45,7 @@ fn State.prepend_find(mut s: State) {
             r.aim = .Jump(s.transcript.rows[row].id, ordinal)
             r.phase = .Queued(0)
         } else {
-            if s.known.has_earlier { s.asks.push(.LoadEarlier) } else { r.phase = .Failed }
+            if s.known.has_earlier { s.request_earlier() } else { r.phase = .Failed }
             s.search = .Open(move r)
             return
         }
