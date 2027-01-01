@@ -161,7 +161,7 @@ priv fn shortcut(mut v: ui.View<Msg>, key: u32, name: str, send: (move kit.Combo
 priv fn picker_style(width: f32) -> kit.ComboMenuStyle {
     kit.ComboMenuStyle {
         prompt: "Search", rows: .Compact, min_w: width, max_w: width, max_rows: 15
-        placement: kit.Placement { alignment: .Center, gap: 14.0 }
+        placement: kit.Placement { alignment: .Center, gap: 13.0 }
     }
 }
 pub fn State.menus(s: State, known: client.workspaces.Snapshot, copies: Vec<client.projects.Candidate>,

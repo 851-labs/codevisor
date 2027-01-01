@@ -245,7 +245,7 @@ pub fn combo_menu<Msg: std.Clone>(
         )
     }
     let a = popover_frame(mut v, s.popover, pop) { room => fit_combo_panel(size, room, p.metrics) }
-    let g = open_popover(mut v, key, s.popover, a, pop, p)
+    let g = open_popover(mut v, key, s.popover, a, pop, p, o.rows)
     if a.rect is .Some(r) {
         combo_panel_content(mut v, s.list, menu, look, r.w, r.h, p) { move m => send(.List(move m)) }
     }

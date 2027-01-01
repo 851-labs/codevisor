@@ -156,8 +156,35 @@ fn popover_frame<Msg>(mut v: ui.View<Msg>, s: PopoverState, o: PopoverStyle, fit
     PopoverFrame { rect: .Some(ui.Rect.new(0.0, o.top_inset, size.w, size.h)) }
 }
 
+/// Keep the tip on the anchor, even when the window moves the menu to one side or above it.
+fn pointer_rect(panel: ui.Rect, anchor: ui.Rect) -> Option<ui.Rect> {
+    let up = panel.y >= anchor.y + anchor.h + 10.0
+    if !up && panel.y + panel.h + 10.0 > anchor.y { return .None }
+    let center = anchor.x + anchor.w * 0.5
+    if panel.w < 72.0 || center < panel.x || center > panel.x + panel.w { return .None }
+    let x = std.num.max(panel.x + 36.0, std.num.min(center, panel.x + panel.w - 36.0))
+    let y = if up { panel.y - 11.0 } else { panel.y + panel.h - 1.0 }
+    .Some(ui.Rect.new(x - 14.0, y, 28.0, 12.0))
+}
+
+priv fn menu_pointer<Msg>(mut v: ui.View<Msg>, panel: ui.Rect, anchor: ui.Rect, p: Palette) {
+    let r = pointer_rect(panel, anchor) ?? return
+    let up = panel.y > anchor.y
+    decoration(mut v, "pointer", r, ui.Style { blocks_input: false, overlay: true }) { mut v =>
+        v.canvas("tip", ui.Size { w: r.w, h: r.h }) { mut c, _ =>
+            let base: f32 = if up { 12.0 } else { 0.0 }
+            let a = ui.canvas.Pt.new(0.0, base)
+            let tip = ui.canvas.Pt.new(14.0, if up { 0.5 } else { 11.5 })
+            let b = ui.canvas.Pt.new(28.0, base)
+            c.tri_solid(a, tip, b, p.mixed_ink(if p.dark { 0.08 } else { 0.02 }), 0)
+            stroke_corner(mut c, a, tip, b, ui.canvas.StrokeStyle { width: 0.75, ink: p.ink(0.09) })
+        }
+    }
+}
+
 fn open_popover<Msg>(
-    mut v: ui.View<Msg>, key: str, s: PopoverState, a: PopoverFrame, o: PopoverStyle, p: Palette
+    mut v: ui.View<Msg>, key: str, s: PopoverState, a: PopoverFrame, o: PopoverStyle, p: Palette,
+    rows: ComboRows = .Standard
 ) -> PopoverGroups {
     // A panel whose control left the view goes at once.
     let lost = s.is_open() && a.rect is .None
@@ -167,6 +194,9 @@ fn open_popover<Msg>(
         key, ui.Box { h: .Fill, style: v.style(ui.Style { snap_children: lost || p.reduce_motion, ..under }) }
     )
     let .Some(r) = a.rect else { return PopoverGroups { holder: move holder, inner: .None } }
+    if rows is .Compact && a.place is .Some(anchor) {
+        menu_pointer(mut v, r, anchor.rect, p)
+    }
     let side = v.open_col(
         "side",
         ui.Box {

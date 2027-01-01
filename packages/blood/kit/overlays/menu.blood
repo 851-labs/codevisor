@@ -23,9 +23,12 @@ fn Palette.menu_radius(p: Palette) -> f32 {
 /// Draws the search field `w` wide and says how to declare it: `v.field("field", …)`, then `menu_key_bindings`.
 /// As AppKit does on glass, the field is a piece of glass itself.
 fn menu_search_field<Msg>(
-    mut v: ui.View<Msg>, query: str, w: f32, p: Palette, is_glass: bool = true
+    mut v: ui.View<Msg>, query: str, w: f32, p: Palette, is_glass: bool = true, rows: ComboRows = .Standard
 ) -> ui.FieldSpec {
-    let r = ui.Rect.new(MENU_INSET, MENU_INSET, w - 2.0 * MENU_INSET, MENU_FIELD_HEIGHT)
+    let compact = rows is .Compact
+    let edge: f32 = if compact { 5.0 } else { MENU_INSET }
+    let lead: f32 = if compact { 24.0 } else { 0.0 }
+    let r = ui.Rect.new(edge, edge, w - 2.0 * edge, MENU_FIELD_HEIGHT)
     if is_glass {
         let pad = ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 }
         let hold = v.open_col("well", ui.Box { h: .Fill, pad })
@@ -34,14 +37,17 @@ fn menu_search_field<Msg>(
     }
     decoration(
         mut v, "fill", r, ui.Style {
-            radius: p.capsule_radius(MENU_FIELD_HEIGHT), bg: .Some(p.ink(if p.dark { 0.112 } else { 0.031 }))
+            radius: p.capsule_radius(MENU_FIELD_HEIGHT), bg: .Some(p.ink(if p.dark { 0.112 } else if compact { 0.09 } else { 0.031 }))
         }
     ) { mut _v => }
-    decoration(mut v, "glass", ui.Rect.new(MENU_INSET + 7.0, MENU_INSET + 5.0, 18.0, 18.0), ui.Style {}) { mut v =>
+    let icon = ui.Rect.new(edge + lead + 7.0, edge + 5.0, 18.0, 18.0)
+    decoration(mut v, "glass", icon, ui.Style {}) { mut v =>
         v.system_symbol("image", Symbol.Magnifyingglass.name(), 18.0, 13.5, 0, .Color { color: p.on_glass().secondary })
     }
     let inset: f32 = 6.0
-    let pad = ui.Insets { left: MENU_INSET + 28.0, top: MENU_INSET + inset, right: MENU_ROW_INSET, bottom: inset }
+    let pad = ui.Insets {
+        left: edge + lead + 28.0, top: edge + inset, right: MENU_ROW_INSET, bottom: inset
+    }
     let style = unstyled_field(mut v, if query.is_empty() { p.on_glass().secondary } else { p.label }, pad, p)
     ui.FieldSpec { w: .Fill, h: .Fixed(MENU_HEADER_HEIGHT - MENU_INSET), style }
 }
@@ -174,11 +180,11 @@ priv fn menu_row_content<Msg>(mut v: ui.View<Msg>, r: MenuRow, w: f32, is_highli
     let mid = if r.is_last { r.h / 2.0 } else { (r.h - 1.0) / 2.0 }
     // As AppKit does, a symbol goes on whole points.
     let level = std.f32.round(mid)
-    let x = if r.rows is .Compact { 33.0 } else { MENU_ROW_INSET }
+    let x = if r.rows is .Compact { 35.0 } else { MENU_ROW_INSET }
     if !r.symbol.is_none() {
         decoration(mut v, "symbol", ui.Rect.new(x - 1.0, level - 10.0, 20.0, 20.0), ui.Style {}) { mut v =>
             let ink = if is_highlighted { mark } else {
-                r.symbol_color ?? if r.has_strong_symbol { p.label } else { mark }
+                r.symbol_color ?? if r.has_strong_symbol && r.rows is .Standard { p.label } else { mark }
             }
             if r.symbol.has_colors() {
                 draw_icon(mut v, "image", r.symbol, IconStyle { x: 10.0, color: ink, is_monochrome: is_highlighted }, p)
