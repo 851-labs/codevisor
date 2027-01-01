@@ -59,6 +59,7 @@ fn State.sections(s: State) -> Vec<Section> {
 }
 fn State.select(mut s: State, section: Section) {
     if section != s.section {
+        s.readings.activity.detail = .Closed
         if section is .Files { s.files.refresh_marks() }
         if s.section is .Media { s.stop_images() }
         s.readings.refresh()
@@ -130,7 +131,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 cmds.after(std.time.millis(120000), .UpdateUsage(id))
             }
             if output && s.readings.activity.detail is .Output(_, view_id, .Ready(current, _)) && current == id {
-                cmds.scroll(view_id, .End, false)
+                if !view_id.scroll.is_none() { cmds.scroll(view_id.scroll, .End, false) }
                 cmds.after(std.time.millis(1000), .Work(.Follow(id)))
             }
             // Measurements have a three-second cadence. Only the visible Machine page starts a new read.

@@ -1,0 +1,143 @@
+namespace client.inspector
+
+/// The anchor lives in the inspector scroll view. Its panel needs the whole window.
+pub fn State.draw_activity_panel(
+    s: State, space: client.workspaces.Workspace, online: bool, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let a = s.readings.activity
+    let style = kit.PopoverStyle {
+        placement: kit.Placement { side: .Before, alignment: .Center, gap: 3.0 }, radius: 16.0
+    }
+    let scroll = kit.popover_id(v, "work").child("body").child("output")
+    let size = ui.Size { w: 360.0, h: 0.0 }
+    kit.popover(mut v, "work", a.detail.panel(), size, style, p, { m => .Work(.Panel(m, scroll)) }) {
+        mut v, width, _height =>
+        let box = ui.Box { w: .Fixed(width), gap: 10.0, pad: ui.Insets.xy(14.0, 12.0) }
+        v.col("body", box) { mut v =>
+            let w = width - 28.0
+            let enabled = online && a.operation is .Idle
+            match a.detail {
+                .Closed => {}
+                .Output(task, _, _) | .Task(task, _) => a.task_panel(task, space, enabled, w, p, mut v)
+                .Mirror(id, _) => a.mirror_panel(id, space, enabled, w, p, mut v)
+                .Automation(id, _) => a.schedule_panel(id, s.readings.clock.snapshot(), enabled, w, p, mut v)
+            }
+        }
+    }
+}
+
+priv fn message(mut v: ui.View<Msg>, key: str, text: str, p: kit.Palette) {
+    let style = v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) })
+    v.text_box(key, text, .Fill, .Hug, style)
+}
+
+priv fn Activity.mirror_panel(
+    a: Activity, id: str, space: client.workspaces.Workspace, enabled: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    if a.mirrors.data() is .Some(mirrors) {
+        for m in mirrors.items {
+            if m.machine.machine_id != id { continue }
+            let rows: Vec<kit.Description> = [row(m.machine.name, mirror_status(m))]
+            if m.path is .Some(path) { rows.push(row("Location", path.clone())) }
+            facts(mut v, "Mirror", rows, w, p)
+            v.row("buttons", ui.Box { gap: kit.SPACE_S }) { mut v =>
+                if m.path is .Some(path) { work_button(mut v, "copy", "Copy Path", true, p, .Copy(path.clone())) }
+                let op: Intent = .Propose(.RemoveFiles(space.id.text.clone(), id.clone()))
+                work_button(mut v, "remove", "Remove Files", enabled, p, move op)
+            }
+            return
+        }
+    }
+    message(mut v, "gone", "Mirror no longer listed", p)
+}
+priv fn Activity.schedule_panel(
+    a: Activity, id: str, clock: client.local_time.WallClock, enabled: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    if a.subscriptions.data() is .Some(list) {
+        for sub in list.subscriptions {
+            if sub.id != id { continue }
+            let rows: Vec<kit.Description> = [
+                row("Trigger", sub.plugin_name.clone()), row("Event", (sub.event_title ?? sub.event).clone())
+            ]
+            if !sub.explained.is_empty() { rows.push(row("Schedule", sub.explained.clone())) }
+            if sub.note is .Some(note) { rows.push(row("Instructions", note.clone())) }
+            if sub.fires_at is .Some(at) && (try std.time.parse_rfc3339(at)) is .Ok(t) {
+                rows.push(row("Next", clock.written(t.ns / 1_000_000)))
+            }
+            if sub.paused_reason is .Some(reason) { rows.push(row("Paused", reason.clone())) }
+            facts(mut v, "Automation", rows, w, p)
+            work_button(mut v, "remove", "Remove Automation", enabled, p, .Propose(.RemoveSubscription(id.clone())))
+            return
+        }
+    }
+    message(mut v, "gone", "Automation no longer listed", p)
+}
+
+// Independent: the task may report a command or a source tool regardless of whether it accepts a stop.
+priv struct TaskInfo {
+    title: str = "Background Task", command: Option<str> = .None, tool: Option<str> = .None, can_stop: bool = false
+}
+priv fn Activity.task_info(a: Activity, task: client.inspections.Task) -> TaskInfo {
+    if task is .Local(_, id) && a.local.data() is .Some(list) {
+        for t in list.background_tasks {
+            if t.id == id {
+                return TaskInfo {
+                    title: t.description.clone(), command: t.command.clone(), tool: t.tool_use_id.clone()
+                    can_stop: t.can_stop == .Some(true)
+                }
+            }
+        }
+    }
+    if task is .Remote(_, id) && a.remote.data() is .Some(list) {
+        for t in list.items {
+            if t.task_id == id { return TaskInfo { title: "${t.description} · ${t.machine.name}", can_stop: true } }
+        }
+    }
+    TaskInfo {}
+}
+priv fn Activity.task_panel(
+    a: Activity, task: client.inspections.Task, space: client.workspaces.Workspace,
+    enabled: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let info = a.task_info(task)
+    v.row("head", ui.Box { w: .Fixed(w), gap: 8.0, align: .Center }) { mut v =>
+        v.stack("icon", ui.Box { w: .Fixed(18.0), h: .Fixed(16.0) }) { mut v =>
+            kit.draw_symbol(mut v, "shell", .Terminal, 9.0, 14.0, ui.SYMBOL_REGULAR, p.secondary)
+        }
+        let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
+        v.text_box("title", info.title, .Fill, .Hug, v.style(ui.Style { font, color: .Some(p.label) }))
+    }
+    let status = a.task_status(task)
+    message(mut v, "status", if status == "running" { "Running" } else { status.clone() }, p)
+    if info.command is .Some(command) && !command.is_empty() { message(mut v, "command", command, p) }
+    if a.detail is .Output(_, _, data) { output_area(data, enabled, w, p, mut v) }
+    v.row("buttons", ui.Box { w: .Fixed(w), gap: 6.0 }) { mut v =>
+        if info.tool is .Some(tool) && !tool.is_empty() && space.main_chat is .Some(chat) {
+            let go = Intent.Tool(space.machine.clone(), chat.clone(), tool.clone())
+            work_button(mut v, "chat", "Show in Chat", true, p, move go)
+        }
+        v.spacer("space", .Fill, .Fixed(1.0))
+        if info.can_stop { work_button(mut v, "stop", "Stop", enabled, p, .Propose(.Stop(task.clone()))) }
+    }
+}
+priv fn output_area(
+    data: Reading<api.BackgroundTaskOutput>, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    if data.data() is .Some(output) {
+        if output.lines.is_empty() { message(mut v, "empty", "No output yet", p) }
+        else {
+            let h = std.num.min(220.0, 16.0 + output.lines.len().to_f32() * 14.0)
+            let style = v.style(ui.Style { radius: 8.0, bg: .Some(p.label.with_alpha(0.05)) })
+            let box = ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets.all(8.0), style }
+            v.scroll("output", box) { mut v =>
+                let font = p.font_with_face(.Caption, ui.FACE_MONO)
+                let ink = v.style(ui.Style { font, color: .Some(p.label) })
+                let lines = std.text.join(output.lines, "\n")
+                v.text_box("lines", lines, .Fill, .Hug, ink)
+            }
+            v.on_menu(.Work(.OutputMenu))
+        }
+    }
+    let status = data.status(online)
+    if !status.is_empty() { message(mut v, "output-state", status, p) }
+}

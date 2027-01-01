@@ -95,6 +95,9 @@ pub fn State.measure(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
     let out: Vec<Msg> = []
     let r = s.readings
     r.gallery.ask(s.section, space, mut out)
+    if s.section is .Info && r.activity.detail is .Automation(_, _) && r.clock is .Wanted(_) {
+        out.push(.Wall(client.local_time.LocalTime.clock()))
+    }
     if s.section is .Harness && s.focus is .Chat(chat) | .Awaiting(chat, _) {
         if r.clock is .Wanted(_) { out.push(.Wall(client.local_time.LocalTime.clock())) }
         if r.limits is .Needed | .Due(_) {

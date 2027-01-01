@@ -14,9 +14,10 @@ test "only a matching acknowledgement may end a removal and errors retain its ta
 test "late lines from the previous task do not replace the selected output" {
     let old = core.RequestId.new(1)
     let current = core.RequestId.new(2)
-    let detail: Detail = .Output(.Local("chat", "one"), ui.Id.none(), .Needed)
+    let panel = Panel { state: .Opening { anchor: ui.Id.none() } }
+    let detail: Detail = .Output(.Local("chat", "one"), panel, .Needed)
     detail.start(old)
-    detail = .Output(.Remote("workspace", "two"), ui.Id.none(), .Needed)
+    detail = .Output(.Remote("workspace", "two"), panel, .Needed)
     detail.start(current)
     detail.finish(old, .Ok(api.BackgroundTaskOutput { lines: ["wrong"] }))
     assert detail is .Output(_, _, .Loading(id)) && id == current
@@ -97,4 +98,22 @@ test "the same chat id on another machine cannot supply the parent or a stale ch
     s.follow(.None)
     s.readings.activity.children.finish(id, .Ok(api.AgentList { items: [] }))
     assert s.readings.activity.children is .Needed
+}
+
+test "closing a task or opening a schedule ignores delayed task answers and timers" {
+    let a = Activity {}
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(5)
+    let anchor = ui.key("row")
+    let _ = a.on(.Inspect(.Local("main", "index"), anchor), mut c)
+    a.detail.start(id)
+    let _ = a.on(.Panel(.Dismiss { restore: true }, ui.Id.none()), mut c)
+    a.detail.finish(id, .Ok(api.BackgroundTaskOutput { lines: ["late"] }))
+    assert a.detail is .Closed
+    let _ = a.on(.Automation("digest", anchor), mut c)
+    a.detail.finish(id, .Err(.Unreachable { reason: "Late" }))
+    let _ = a.on(.Follow(id), mut c)
+    a.refresh()
+    assert a.detail is .Automation(name, _) && name == "digest"
+    assert a.detail.panel() is .Opening { anchor: target } && target == anchor
 }

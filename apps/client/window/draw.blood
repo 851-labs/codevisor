@@ -122,6 +122,12 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             s.draw_toolbar(f, w, p, mut v)
         }
         s.draw_drawer(f, ui.Size { w, h }, p, mut v)
+        if s.shown is .Workspace(id) && s.known.workspace(id) is .Some(space) {
+            v.scope("activity", { (move m: client.inspector.Msg) -> Msg => .Inspector(move m) }) { mut v =>
+                let online = s.known.machine(space.machine) is .Some(host) && host.reach is .Online
+                s.inspector.draw_activity_panel(space, online, p, mut v)
+            }
+        }
         if s.side is .Code {
             v.scope("moving", { (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut v =>
                 s.sidebar.draw_dragged(p, mut v)
