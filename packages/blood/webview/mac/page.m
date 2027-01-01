@@ -68,6 +68,7 @@ void web_stop(void) {
 #else
 #import <ImageIO/ImageIO.h>
 #include <stdatomic.h>
+#import <CommonCrypto/CommonDigest.h>
 #include "include/capi/cef_devtools_message_observer_capi.h"
 #include "include/capi/cef_app_capi.h"
 #include "include/capi/cef_client_capi.h"
@@ -113,6 +114,18 @@ static typeof(cef_browser_host_create_browser_sync) *create;
 static NSTimer *nextPump;
 static NSMutableDictionary<NSNumber *, NSValue *> *browsers;
 static NSString *temporaryRoot;
+static NSString *profileRoot;
+
+// Matches ChromiumBrowserConnection.makeView. A machine name never becomes a path component.
+static NSString *profilePath(NSString *machine) {
+    NSData *utf8 = [machine dataUsingEncoding:NSUTF8StringEncoding];
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(utf8.bytes, (CC_LONG)utf8.length, digest);
+    NSMutableString *profile = [NSMutableString stringWithCapacity:2 * sizeof digest];
+    for (size_t i = 0; i < sizeof digest; ++i) [profile appendFormat:@"%02x", digest[i]];
+    return [profileRoot stringByAppendingPathComponent:profile];
+}
+static BOOL needsPump(void);
 static void schedule(cef_browser_process_handler_t *self, int64_t delay) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!pump) return;
@@ -120,7 +133,7 @@ static void schedule(cef_browser_process_handler_t *self, int64_t delay) {
         [nextPump invalidate];
         nextPump = [NSTimer timerWithTimeInterval:MAX(0, delay) / 1000.0 repeats:NO block:^(NSTimer *timer) {
             nextPump = nil;
-            if (pump) { pump(); if (browsers.count && !nextPump) schedule(NULL, 33); }
+            if (pump) { pump(); if (needsPump() && !nextPump) schedule(NULL, 33); }
         }];
         [NSRunLoop.mainRunLoop addTimer:nextPump forMode:NSRunLoopCommonModes];
     });
@@ -151,7 +164,7 @@ static NSString *text(const cef_string_t *s) {
 static NSMutableDictionary<NSNumber *, NSNumber *> *slots;
 static NSMutableDictionary<NSNumber *, NSMutableDictionary *> *updates;
 
-// One in-memory request context per machine. Never navigate until both preferences succeed.
+// One request context per machine. Never navigate until both preferences succeed.
 @interface WebContext : NSObject
 @property(nonatomic) cef_request_context_t *context;
 @property(nonatomic, copy) NSString *server;
@@ -164,6 +177,12 @@ static NSMutableDictionary<NSNumber *, NSMutableDictionary *> *updates;
 @end
 static NSMutableDictionary<NSString *, WebContext *> *contexts;
 static NSMutableDictionary<NSNumber *, NSDictionary *> *sessions;
+// Profile startup can need more than one turn before CEF creates the first browser.
+static BOOL needsPump(void) {
+    if (browsers.count) return YES;
+    for (WebContext *route in contexts.allValues) if (route.pending.count) return YES;
+    return NO;
+}
 static typeof(cef_request_context_create_context) *makeContext;
 static typeof(cef_parse_json) *parseJSON;
 
@@ -248,8 +267,19 @@ int32_t web_start(void) {
                     "--disable-chrome-login-prompt", "--disable-quic", "--use-mock-keychain", NULL};
     cef_main_args_t args = {sizeof(argv) / sizeof(*argv) - 1, argv};
     temporaryRoot = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    profileRoot = [temporaryRoot stringByAppendingPathComponent:@"Chromium-v2"];
+#ifdef WEB_PROFILE_PROBE
+    NSString *home = NSHomeDirectory();
+    if (![home.stringByDeletingLastPathComponent.lastPathComponent hasPrefix:@"browser-fixture-"] ||
+        ![home.lastPathComponent isEqual:@"client"] ||
+        ![bundle.bundleIdentifier isEqual:@"org.codevisor.disposable.CEFProbe"]) return 0;
+    profileRoot = [home stringByAppendingPathComponent:@"Client/Chromium-v2"];
+#endif
+    if (![NSFileManager.defaultManager createDirectoryAtPath:profileRoot withIntermediateDirectories:YES
+                                                attributes:nil error:NULL]) return 0;
+    profileRoot = profileRoot.stringByResolvingSymlinksInPath;
     cef_settings_t settings = {.size = sizeof(settings), .external_message_pump = 1,
-        .root_cache_path = string(temporaryRoot), .browser_subprocess_path = string(exe), .log_severity = LOGSEVERITY_WARNING};
+        .root_cache_path = string(profileRoot), .browser_subprocess_path = string(exe), .log_severity = LOGSEVERITY_WARNING};
     int started = initialize(&args, &settings, &app, NULL);
     free(settings.browser_subprocess_path.str);
     free(settings.root_cache_path.str);
@@ -773,7 +803,13 @@ static BOOL startPage(WebContainer *view, NSString *value, const uint8_t *bytes,
         route.server = parts.string;
         route.pending = [NSMutableDictionary new];
         cef_request_context_settings_t settings = {.size = sizeof(settings)};
+        settings.persist_session_cookies = 1;
+        NSString *path = profilePath(machine);
+        if (![NSFileManager.defaultManager createDirectoryAtPath:path withIntermediateDirectories:YES
+                                                    attributes:nil error:NULL]) return NO;
+        settings.cache_path = string(path);
         route.context = makeContext(&settings, &contextHandler);
+        free(settings.cache_path.str);
         if (!route.context) return NO;
         contexts[machine] = route;
     }

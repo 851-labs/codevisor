@@ -7,7 +7,7 @@
 - [x] (M) Use ⌘L to edit an address or search Google. Keep focus and typed text and explain empty or invalid input.
 - [ ] (M) Suggest matches from my last 200 visits per profile and online search. Ignore stale results and keep typed addresses out of search suggestions.
 - [x] (M) See the page title, icon, address, startup and first paint. Go back or forward, stop loading, reload with ⌘R or bypass the cache with ⌘⇧R.
-- [ ] (M) Recover with Back or Try Again and tell a missing site, refused connection, proxy issue, secure connection failure, lost machine or redirect loop apart.
+- [x] (M) Recover with Back or Try Again and tell a missing site, refused connection, proxy issue, secure connection failure, lost machine or redirect loop apart.
 - [ ] (M) Restore navigation, icons and tabs after relaunch without reopening dismissed dialogs. Keep background tabs beside their opener without stealing focus or opening after the parent closes.
 - [ ] (M) Open links and popups with the same sign-in and independent navigation. Answer dialogs and choose whether to leave a page with unsaved work.
 - [x] (M) Find on the focused page with ⌘F and ⌘G or ⌘⇧G. Zoom in, out and reset without triggering chat shortcuts.
@@ -75,7 +75,9 @@ System WKWebView, WebView2 and WebKitGTK reduce bundled engine bytes where alrea
 
 On an Apple silicon Mac run `node scripts/heavy.mjs --short sh packages/blood/scripts/browser/run.sh`. The probe embeds the Swift app's pinned framework, helpers and storage library, with a disposable bundle identifier. Its AppKit container never goes on screen. Creating the application installs the event adapter. Attaching the first native child starts Chromium.
 
-The seed process calls the Swift app's `ChromiumBrowserConnection.makeView`. A loopback proxy serves one made-up site and sets two HttpOnly markers, one with an expiry and one for the session. After Chromium shuts down, the runner copies only that temporary client's data into a fresh home. A new process opens the same machine through `BloodBrowserPage`. Only a request carrying both markers gets the expected page title. The runner checks the two PNGs for exact equality and removes both homes. The images are in `build/cef/swift.png` and `build/cef/page.png`.
+The seed process calls the Swift app's `ChromiumBrowserConnection.makeView`. A loopback proxy serves one made-up site and sets two HttpOnly markers, one with an expiry and one for the session. After Chromium shuts down, the runner copies only that temporary client's data into a fresh home. A new process opens the same machine through `BloodBrowserPage`. Only a request carrying both markers gets the expected page title. The runner checks the two PNGs for exact equality. The images are in `build/cef/swift.png` and `build/cef/page.png`.
+
+The same bundle then runs the client’s C adapter on another fresh copy of the seed. Five pages alternate between the original proxy and a second proxy that requires authentication. The second machine must reach the same origin without either marker. Run the adapter again on that copy to check that session cookies survive its shutdown too. The runner removes the temporary homes on exit. The adapter’s first page is in `build/cef/child.png`.
 
 Keep the Swift bundle identity and signing identity on upgrade. The production root is Application Support under the bundle identifier, then `Chromium-v2`. Each machine uses the lowercase SHA-256 of its UTF-8 ID under that root. The storage library scopes Keychain queries by bundle identifier. The test overrides the root in both processes, uses a mock Keychain and runs ad hoc signed. It tests the directory mapping, session persistence and page rendering. A signed update over a disposable installation still has to verify Keychain access.
 

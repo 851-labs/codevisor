@@ -11,5 +11,13 @@ pub layer Pages: client.web.Routes {
             id
         }
     }
+    fn diagnose(machine: client.workspaces.MachineId, authority: str) -> core.RequestId {
+        queue.with { mut s =>
+            s.count += 1
+            let id = core.RequestId.new(s.count)
+            s.pending.push(client.web.Reply { id, route: .Diagnosis("") })
+            id
+        }
+    }
     fn take() -> Vec<client.web.Reply> { queue.with { mut s => std.mem.take(mut s.pending) } }
 }

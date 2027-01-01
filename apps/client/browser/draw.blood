@@ -8,7 +8,7 @@ pub fn State.draw(
         if controls { s.toolbar(size.w, p, mut v, active) }
         if s.field is .Invalid(_, reason) { kit.field_error(mut v, "problem", reason, size.w, p) }
         match s.load {
-            .Unavailable(code) | .Failed(_, code) => {
+            .Unavailable(code) | .Failed(_, code) | .Diagnosing(_, code, _) => {
                 let empty = kit.EmptyState {
                     symbol: client.icons.Icon.Failed.symbol(), title: failure(code), text: s.address.clone()
                     action: "Try Again", secondary_action: if s.back() { "Back" } else { "" }
