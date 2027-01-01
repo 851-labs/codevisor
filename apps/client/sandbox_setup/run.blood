@@ -26,7 +26,8 @@ pub fn State.new() -> State { State {} }
 pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> needs { client.sandboxes.Sandboxes } {
     match move msg {
         .Prepare(target) => {
-            if s.run is .Preparing(old, _, _) | .Staged(old, _) && old == target { return .None }
+            if s.run is .Preparing(old, _, _) | .Staged(old, _) | .Interrupted(_, _, .Stage(old))
+                && old == target { return .None }
             if !s.abandon() { return .None }
             let id = client.sandboxes.Sandboxes.ask(.Prepare(target.clone()))
             s.run = .Preparing(move target, id, .Availability)
@@ -43,6 +44,8 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> needs { client.sandb
                 s.run = .Starting(client.sandboxes.Sandboxes.ask(.Claim(box.clone(), move text)), .Claim)
             } else if s.run is .Preparing(old, request, stage) && old == target {
                 s.run = .Claiming(request, stage, move text)
+            } else if s.run is .Interrupted(box, problem, .Stage(old)) && old == target {
+                s.run = .Interrupted(box.clone(), problem, .Claim(move text))
             } else if s.abandon() {
                 s.run = .Starting(client.sandboxes.Sandboxes.ask(.Start(move target, move text)), .Availability)
             }
@@ -64,7 +67,9 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> needs { client.sandb
 priv fn State.abandon(mut s: State) -> bool needs { client.sandboxes.Sandboxes } {
     match s.run {
         .Preparing(_, id, _) => { let _ = client.sandboxes.Sandboxes.ask(.Cancel(id)) }
-        .Staged(_, box) => { let _ = client.sandboxes.Sandboxes.ask(.Abandon(box.clone())) }
+        .Staged(_, box) | .Interrupted(box, _, .Stage(_)) => {
+            let _ = client.sandboxes.Sandboxes.ask(.Abandon(box.clone()))
+        }
         .Idle => {}
         .Claiming(_, _, _) | .Starting(_, _) | .Interrupted(_, _, _) | .Ready(_, _) | .Paused(_)
         | .Resuming(_, _, _) => return false

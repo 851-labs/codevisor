@@ -1,7 +1,7 @@
 namespace client.window
 
 priv fn settle_setup(mut d: kit.testing.TestWindow<Page, Msg>) needs { News } {
-    for _ in 0..18 {
+    for _ in 0..32 {
         let messages = d.page.state.take_news()
         if messages.is_empty() { rest(mut d); d.redraw(); return }
         for m in move messages { d.send_msg(m) }
@@ -15,7 +15,8 @@ test "a sandbox clone failure retries in place and opens the original prompt onc
         d.click("Machine")
         rest(mut d)
         d.click("Linux · Private repository")
-        rest(mut d)
+        settle_setup(mut d)
+        assert d.says("couldn’t be cloned")
         d.click("Message")
         assert d.focused_name().starts_with("Message")
         d.type_text("Check emoji search")

@@ -59,7 +59,7 @@ pub enum Out {
 }
 pub enum Msg {
     Transcript(transcript.Msg), Typed(transcript.TypedPosition)
-    Profiles(core.RequestId), ReloadProfiles
+    Profiles(core.RequestId), ReloadProfiles, Checked(core.RequestId, Vec<(str, client.sandboxes.Startup)>)
     ConnectionLimit(client.workspaces.WorkspaceId, client.workspaces.ChatId), Reconnect
     Backups, SandboxChanged, SandboxAction(Action), Logs, LogList(kit.list.Msg), Connected(client.sandboxes.Workspace)
     Setup
