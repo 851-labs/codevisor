@@ -82,10 +82,10 @@ priv fn download(job: Job, folder: Option<str>) -> client.media.State needs {
             if existing is .Ready(_) { return move existing }
         }
         let at = match move client.calls.Addresses.address(client.workspaces.MachineId { text: machine.clone() }) {
-            .Ok(at) => move at, .Err(reason) => { why = reason.message(); continue }
+            .Ok(at) => move at, .Err(reason) => { why = failure_message(reason, job.size); continue }
         }
         let bytes = match move api.live.transfer(at, request(file, job.size), []) {
-            .Ok(data) => move data, .Err(reason) => { why = reason.message(); continue }
+            .Ok(data) => move data, .Err(reason) => { why = failure_message(reason, job.size); continue }
         }
         let id = std.Uuid.v4() ?? return .Failed("Couldn’t create a local copy.")
         let temp = "$dir/${std.Uuid.text(id)}.part"
@@ -115,4 +115,15 @@ priv fn ready(path: str, kind: client.media.Kind) -> client.media.State needs { 
         copy.height = client.saving.Image.height(handle)
     }
     .Ready(move copy)
+}
+
+/// A preview can fail separately from downloading the original.
+fn failure_message(reason: api.Failure, size: client.media.Size) -> str {
+    if size is .Full { return reason.message() }
+    match reason {
+        .Unreachable { .. } => "Machine offline"
+        .Interrupted { .. } => "Connection interrupted"
+        .Refused { status: 404, .. } => "File not found"
+        .Unreadable { .. } | .Refused { .. } => reason.message()
+    }
 }

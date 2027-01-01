@@ -368,7 +368,7 @@ test "the same words stay under the top edge when the column narrows and a pictu
         assert reading_line(mut d, byte) == before
     }
     let picture = kit.images.Image { source: "hill", name: "Hill", width: 200, height: 100 }
-    d.page.view.rows[20].attachments.push(RowAttachment { name: "Hill", image: .Some(picture) })
+    d.page.view.rows[20].attachments.push(RowAttachment { name: "Hill", face: .Picture(picture) })
     d.redraw()
     assert reading_line(mut d, byte) == before
 }
