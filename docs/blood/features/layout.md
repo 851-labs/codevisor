@@ -1,5 +1,37 @@
 # Tabs, splits, floating panes and focus
 
+## Left
+
+- [ ] (L) Quit, update or restart and find each workspace on the same tab, with the same splits, sizes, focus, drafts, floating panes and separate windows. Keep the last change even if I quit immediately. waits for client-settings
+- [ ] (M) Switch from Swift without losing my layout, floating pane positions or local drafts. Going back to Swift must leave its tabs untouched. waits for client-settings
+- [ ] (M) Open New Tab in a short split, search by keyboard, reach every result and see “No matching options” when nothing matches.
+- [ ] (M) Show Side Chat, Desktop and Simulator only where I can use them. waits for client-foundation
+- [ ] (L) Start a Side Chat in this pane, send the first message here and keep my draft if sending fails. waits for client-projects
+- [ ] (M) Open File at my workspace folder and browse to a file without typing its full path. Keep a preview open when I edit it. waits for client-files
+- [ ] (L) Open and navigate a Browser tab here and come back to the same address. waits for client-files
+- [ ] (M) Switch between chats, terminals, files and Changes and have the title, icon, activity, inspector and keyboard follow the active pane. Hidden panes must never take my typing or drops.
+- [ ] (M) Open, select, rename and reorder tabs from the sidebar, move a whole tab into a split and still reach every tab with the sidebar folded.
+- [ ] (M) Use ⌘1–9, ⌘⇧T, ⌘W and the tab and workspace shortcuts with the sidebar open or closed. Find Close Tab, left and up splits and all four focus directions in the command palette. waits for client-keyboard
+- [ ] (M) Split in all four directions with the same spring as Swift. Move focus by direction or cycle through the panes and see which one is active.
+- [ ] (M) Use the compact pane header and its menu on the pane I point at, even when another pane has focus. Let chat messages scroll under the header.
+- [ ] (L) Resize and drag at 120 Hz while a chat streams and a terminal prints. Follow the pointer without dropped frames and let hidden panes sleep. waits for client-files
+- [ ] (M) See exactly where a pane will land at each edge. Reject drops onto itself or into too little space, and close up the old gap.
+- [ ] (M) Close a background tab without moving my selection. Pick a neighbor when the active tab closes here or on another device. Protect the main chat and ask before closing the last window.
+- [ ] (M) Cancel closing a working chat without stopping it, or confirm and stop only that chat. Remember “Do not ask me again” after quitting.
+- [ ] (M) Reopen up to 20 recent panes near their old positions with chat drafts, file edits and undo intact. Skip blank tabs, unavailable chats and children whose parent is gone.
+- [ ] (M) Reopen a terminal at the same scroll position, including after missed output or a reconnect, and tell me if the old process ended. waits for client-files
+- [ ] (M) Keep my arrangement when a machine goes offline. Show an unavailable pane in place, fill the first empty tab when it returns and leave just one blank tab after the last remote pane closes.
+- [ ] (L) Keep changes made offline through a restart and sync them on reconnect without undoing newer changes from another device. waits for client-foundation
+- [ ] (M) If the server refuses a move, rename, open or close, explain why and restore the original split, focus and unsent work without duplicating a pane.
+- [ ] (M) Float, raise, move, resize, close and return a pane to the same slot. Leave one pane docked, prevent splitting a floating pane and bring stranded cards back on screen.
+- [ ] (M) Move a pane to its own window, type there while another workspace is open and return it without losing its contents. Keep previews and close prompts in the right window.
+- [ ] (M) Keep many chats open without slowing down. Release the oldest idle chats above twelve while keeping connecting, working, waiting and active-goal chats alive.
+- [ ] (M) Open a bot’s shared panes as splits and keep the draft, focus and sizes through Thread, Agent, Full and bot switches. Hide tab and reopen commands where there are no tabs.
+- [ ] (M) Open Desktop and Simulator in splits, switch away and back and reopen the same display or device. waits for client-desktops and client-simulators
+- [ ] (M) Find installed plugin panes as they load, open them and reopen them with their settings. waits for client-plugins
+- [ ] (S) Browse and cycle archived tabs without being able to change their layout.
+- [ ] (S) Hear a beep as well as an accessible explanation when I try to close a protected pane. waits for app-life
+
 ## Open and arrange
 
 The toolbar shows the active title. Workspace tabs are nested rows in the sidebar. Each split keeps its compact pane header. Moving a row into a split places the whole tab beside the focused pane, including any nested splits. For the active row, the title menu names the destination before moving. It uses the previously selected tab or a neighbor if that tab is gone. This keeps the action available with the sidebar hidden.
@@ -39,7 +71,7 @@ Related Swift tests include [WorkspaceClosing](../../../packages/swift/Codevisor
 | -------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Active tab and pane        | WorkspaceDeck, WorkspaceSplitView                      | Pages keep a tab per workspace, a focused leaf per tree and one controller per leaf. Check inspector changes for every kind of pane.                                                                                                                              |
 | Header and focus           | SplitLeafHeader, PaneMenuItems                         | The 28-point header uses an 18-point icon slot, a medium 11.5-point title and a Pane actions menu. The inactive content takes a 30% window tint. Keyboard focus stays visible on controls. Chat content still needs to scroll beneath the header.                 |
-| Open and search            | NewTabPageView                                         | Side Chat, Browser, Terminal, File and Changes are searchable. Desktop, Simulator, plugin discovery and capability filtering need their providers. Verify chat promotion and browser content with their owners.                                                   |
+| Open and search            | NewTabPageView                                         | The search includes Side Chat, Browser, Terminal, File, Changes, Desktop and Simulator. File takes a path. Side Chat and Browser open placeholders. Plugin discovery and capability filtering remain open.                                                        |
 | Empty and remote pages     | WorkspacePaneReconciler                                | The first remote pane replaces an initial blank. The last removal leaves a stable blank. Restoration currently drops missing descriptors and needs to distinguish unavailable content from a deletion.                                                            |
 | Tab management             | SidebarTabRow, SessionContainerView+WorkspaceTabs      | The sidebar owns selection, rename and order. Moving a tab brings its tree and floating cards. The title menu also works with the sidebar folded.                                                                                                                 |
 | Split, focus and size      | WorkspaceSplitLayoutSnapshot, SplitDividerGrip         | Four directions, spatial and cyclic focus, 13-point grips, 1-point lines and minimum sizes. A split uses the 0.22-second smooth spring. Measure latency independently of recorded film playback.                                                                  |
