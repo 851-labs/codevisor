@@ -224,30 +224,30 @@ test "on every system a key does one thing in each place, and leaves alone what 
 
 test "the first turn registers with the desktop once" {
     let s = State.new(client.samples.snapshot())
-    assert s.desktop_event is .Some(.Register)
+    assert s.shell.event is .Some(.Register)
     provide { client.samples.Desktop } { s.update_desktop() }
-    assert s.desktop_event is .None
+    assert s.shell.event is .None
     let asking = [w.clone() for w in s.known.workspaces if w.attention() is .Question]
     let machine = asking[0].machine.clone()
     let update = client.workspaces.MachineUpdate.Workspaces { machine, workspaces: asking, archived: [] }
     // It was known to wait before.
     s.hear_machines([update.clone()], 0)
-    assert s.desktop_event is .None
+    assert s.shell.event is .None
     for w in mut s.known.workspaces { w.tabs.clear() }
     let reached = s.known.machines.clone()
     // What a machine says first after the start is from before, too.
     for m in mut s.known.machines { m.reach = .Connecting }
     s.hear_machines([update.clone()], 0)
-    assert s.desktop_event is .None
+    assert s.shell.event is .None
     s.known.machines = move reached
     for w in mut s.known.workspaces { w.tabs.clear() }
     s.chosen.preferences.choose(.Notifications, .On(false))
     s.hear_machines([update.clone()], 0)
-    assert s.desktop_event is .None
+    assert s.shell.event is .None
     for w in mut s.known.workspaces { w.tabs.clear() }
     s.chosen.preferences.choose(.Notifications, .On(true))
     s.hear_machines([move update], 0)
-    assert s.desktop_event is .None
+    assert s.shell.event is .None
 }
 test "what the machines say shows at once, and a workspace that is gone closes" {
     let d = open_window(1280.0, client.samples.snapshot())

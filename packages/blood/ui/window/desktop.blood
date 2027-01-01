@@ -15,3 +15,16 @@ pub fn notify(host: u64, text: str) needs { ui.WindowHost } {
         let _ = ui.WindowHost.ask(host, ASK_NOTICE, 0, std.bytes.of_str(text).view_of())
     }
 }
+
+/// The identifier sent by a second launch of the installed desktop app.
+pub fn activation(host: u64) -> Option<str> needs { ui.WindowHost } {
+    if std.os.target() != .Windows { return .None }
+    let token: u64 = 0x1_0000_0000
+    let empty: buf<u8> = std.buf.filled<u8>(0, 0)
+    let size = ui.WindowHost.answers(host, token, mut std.buf.slice_mut<u8>(mut empty, 0, 0))
+    if size == 0 || size > 128 { return .None }
+    let bytes: buf<u8> = std.buf.filled<u8>(size, 0)
+    if ui.WindowHost.answers(host, token, mut std.buf.slice_mut<u8>(mut bytes, 0, size)) != size { return .None }
+    let id = std.text.from_utf8_slice(std.buf.slice<u8>(bytes, 0, size)) catch { std.Malformed { .. } => return .None }
+    .Some(move id)
+}
