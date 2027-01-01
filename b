@@ -42,6 +42,9 @@ build_app() (
     esac
     case "$platform" in
     win32-*)
+        # Put the Windows build of the pinned static library before Blood's
+        # archive. Other packages and cross builds keep the original archive.
+        . "$root/packages/blood/ui/windows/shaders/link.sh"
         next=build/client-next-$$.exe
         queue "$blood" build client.main -o "$next" "$@" ${BLOOD_FLAGS:-} >&2
         node "$scripts/publish-windows-build.mjs" "$next"
@@ -70,6 +73,12 @@ drive)
     ;;
 speed)
     shift
+    if [ "${1:-}" = --startup ]; then
+        shift
+        case "$platform" in win32-*) ;; *) echo "speed --startup needs a Windows desktop" >&2; exit 2 ;; esac
+        build_app
+        exec powershell.exe -NoProfile -File "$scripts/startup-windows.ps1" "$@"
+    fi
     case " $* " in *" --help "* | *" -h "*) ;; *)
         build_app
         tool drive help >/dev/null
