@@ -69,7 +69,7 @@ priv fn retain_history(old: Vec<client.chats.Item>, mut fresh: Vec<client.chats.
             }
             at = i + 1
         } else {
-            let _ = try fresh.insert(at, prior.clone())
+            kit.reorder.insert_item(mut fresh, at, prior.clone())
             at += 1
         }
     }
