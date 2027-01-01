@@ -8,7 +8,6 @@
 - [ ] (M) Retry a promotion or mode change the server refuses without starting another chat.
 - [ ] (L) Open and navigate a Browser tab here and come back to the same address. waits for client-files
 - [ ] (L) Resize and drag at 120 Hz while a chat streams and a terminal prints. Follow the pointer without dropped frames and let hidden panes sleep. waits for client-files
-- [ ] (L) Keep offline closes, renames and reorders through a restart without undoing newer changes from another device. waits for client-foundation
 - [ ] (M) If the server refuses a move, rename, open or close, explain why and restore the original split, focus and unsent work without duplicating a pane.
 - [ ] (M) Open a bot’s shared panes as splits and keep the draft, focus and sizes through Thread, Agent, Full and bot switches. Hide tab and reopen commands where there are no tabs.
 - [ ] (M) Open Desktop and Simulator in splits, switch away and back and reopen the same display or device. waits for client-desktops and client-simulators
@@ -16,6 +15,8 @@
 - [ ] (S) Hear a beep as well as an accessible explanation when I try to close a protected pane. waits for app-life
 
 ## Open and arrange
+
+Close, rename and reorder work while a machine is away. The navigation journal remembers the previous title or position alongside each change. When reconnecting, keep a newer value from another device for that field and replay the rest. On Linux, verified a rename, move and close through an offline restart against a scratch server, then a conflicting rename from a second profile.
 
 File pickers are local until a file is chosen. Sharing the root directory as a file made every picker claim the same resource and could close a different split. When reopening a picker shared by an older client, choosing a file updates that pane in place. The device keeps the chosen path until navigation confirms it.
 
