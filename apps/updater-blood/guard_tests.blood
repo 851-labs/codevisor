@@ -241,6 +241,16 @@ priv fn outcome(
     }
 }
 
+test "a version's folder is named after its system" {
+    let expected = match std.os.target() {
+        .Windows => "/versions/windows-7",
+        .Linux => "/versions/linux-7",
+        // A Mac exchanges the whole app and never uses it.
+        _ => version_folder("/versions", 7),
+    }
+    assert version_folder("/versions", 7) == expected
+}
+
 test "a numbered version stays when it is the way back and goes only after success" {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
         let dir = std.r#test.TempDir.with_prefix("updater-numbered")?

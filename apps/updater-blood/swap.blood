@@ -17,7 +17,10 @@ priv fn pointed_at(pointer: str, versions: str, installed: str) -> Option<str> n
     if Machine.build_in(folder) == .Some(build) { .Some(folder) } else { .None }
 }
 
-fn version_folder(versions: str, build: u64) -> str { "$versions/windows-$build" }
+fn version_folder(versions: str, build: u64) -> str {
+    let system = if std.os.target() == .Windows { "windows" } else { "linux" }
+    "$versions/$system-$build"
+}
 
 pub fn Attempt.current_build(attempt: Attempt) -> Option<u64> needs { Machine, std.sys.Fs } {
     Machine.build_in(attempt.place.current())

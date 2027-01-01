@@ -9,6 +9,9 @@ pub enum Runs {
     Unit { name: str, is_system: bool }
     /// A program inside the folder.
     Program { path: str, args: Vec<str> }
+    /// An app of a Linux desktop, which starts its server itself. `server_unit` is the person's service that the server
+    /// runs in, if it has one. Without the guard's word systemd would start the server again in the middle of a change.
+    Desktop { path: str, args: Vec<str>, server_unit: Option<str> }
 }
 
 /// How one version takes the place of another.
@@ -16,8 +19,9 @@ pub enum Runs {
 pub enum Place {
     /// The folder of the version. The new one is exchanged with it in one step.
     @std.Json(rename_all: "snake_case") Folder { path: str }
-    /// Windows can't replace a program that runs. Each version has a folder `windows-<build>` in `versions`, and the
-    /// file `path` has the build that starts. Without it `installed` starts. That one has the launcher and always stays.
+    /// Windows can't replace a program that runs, and on Linux a person can't replace what a package installed. Each
+    /// version has a folder `windows-<build>` or `linux-<build>` in `versions`, and the file `path` has the build that
+    /// starts. Without it `installed` starts. That one came with the launcher and always stays.
     Pointer { path: str, versions: str, installed: str }
 }
 

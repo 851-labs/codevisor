@@ -1,13 +1,15 @@
 /// Adapter: Codevisor as an installed app, which starts its server and tells the guard of an update whether it works.
-/// "First launch" in docs/blood/UPDATE-PATH.md says what that takes. The Mac's brings its server along. On Linux the
-/// server is installed by itself, and so far Windows has no installed app.
+/// "First launch" in docs/blood/UPDATE-PATH.md says what that takes. So far Windows has no installed app.
+///
+/// `linux/starter.c` is a program of its own, which the package has in /usr/lib/codevisor. It starts the newest version
+/// of the app, or of its server.
 Package {
     name: "client.installed"
     caps: [.Clock, .Env, .Fs, .Process, .Scheduler]
     deps: [Dep { name: "ui", allow_ffi: true }]
     ffi: Ffi {
         symbols: ["installed_*"]
-        linux: Link { c_sources: ["linux/app.c"], c_flags: ["-std=c23"] }
+        linux: Link { c_sources: ["linux/app.c", "linux/data.c", "linux/service.c"], c_flags: ["-std=c23"] }
         macos: Link {
             c_sources: ["mac/app.m", "mac/crashes.c", "mac/data.c", "mac/server_agent.m"]
             c_flags: ["-fobjc-arc", "-Wall", "-Werror"]

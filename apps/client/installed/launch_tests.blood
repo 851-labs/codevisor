@@ -11,7 +11,7 @@ priv struct Mac {
 priv layer FakeMac(mac: std.sync.Shared<std.sync.Mutex<Mac>>, data: str): Computer needs { std.sys.Fs } {
     fn build() -> Option<u64> { .Some(BUILD) }
     fn claim(_lock: str) -> bool { true }
-    fn is_on(_preference: str) -> bool { mac.with_mutex { m => m.has_own_server } }
+    fn has_own_server(_data: str) -> bool { mac.with_mutex { m => m.has_own_server } }
     fn is_own(process: i64) -> bool { process == OWN_PROCESS }
     fn start_agent(_name: str) { mac.with_mutex { mut m => m.calls.push("start") } }
     fn agent_answer() -> AgentAnswer {

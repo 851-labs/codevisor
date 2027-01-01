@@ -61,12 +61,15 @@ pub fn Given.configuration(given: Given, id: str, plan: Plan, port: u16) -> serv
         .with("reporting", server.telemetry.destinations_for(given.env, server.telemetry.stage_of(is_dev, given.runtime.build, given.runtime.version)))
         .with_flag("keepsAwake", std.os.target() == .MacOs)
         .with("firstRunProjects", server.values.object())
-        .with_some("updater", if given.runtime.version is .Some(_) { Option<server.values.Value>.Some(given.updater(id, plan)) } else { .None })
+        .with_some("updater", if given.can_update() { Option<server.values.Value>.Some(given.updater(id, plan)) } else { .None })
 }
 
 fn storage_journal(data: str) -> str { server.files.join(data, "storage-move.json") }
 
 fn logs_folder(env: server.environment.Environment, home: str) -> str { env.get("CODEVISOR_LOGS_DIR") ?? server.files.join(home, ".codevisor/logs") }
+
+/// The Linux package brings app and server together, so the server must not replace itself. The app can't do it yet either.
+priv fn Given.can_update(given: Given) -> bool { given.runtime.version is .Some(_) && !(std.os.target() == .Linux && given.is_named("APP_HOSTED")) }
 
 priv fn Given.updater(given: Given, id: str, plan: Plan) -> server.values.Value {
     server.values.object()

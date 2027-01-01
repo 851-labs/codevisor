@@ -1,6 +1,7 @@
 #!/bin/sh
 # Installs what `./b package` made on a fresh system and looks at it there: every library is found, a window opens, also
-# with OpenGL where there is no Vulkan driver, and the pictures are those that we approved. It is for a container that gives root and has nothing on it yet:
+# with OpenGL where there is no Vulkan driver, the pictures are those that we approved, and its server works and goes as
+# try-servers.sh says. It is for a container that gives root and has nothing on it yet:
 #
 #   docker run --rm -v "$PWD:/repo:ro" fedora:latest sh /repo/packages/blood/scripts/linux/try-package.sh
 #
@@ -13,31 +14,40 @@ echo "On $(. /etc/os-release && echo "$PRETTY_NAME")"
 if command -v apt-get >/dev/null; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get -qq update
-    apt-get -qq install -y --no-install-recommends "$packages"/*.deb libegl1 libegl-mesa0 mesa-vulkan-drivers xvfb >/dev/null
+    apt-get -qq install -y --no-install-recommends "$packages"/*.deb libegl1 libegl-mesa0 mesa-vulkan-drivers openssl xvfb >/dev/null
 elif command -v dnf >/dev/null; then
-    dnf -qy install --setopt=install_weak_deps=False "$packages"/*.rpm mesa-dri-drivers mesa-libEGL mesa-vulkan-drivers xorg-x11-server-Xvfb >/dev/null
+    dnf -qy install --setopt=install_weak_deps=False "$packages"/*.rpm mesa-dri-drivers mesa-libEGL mesa-vulkan-drivers openssl xorg-x11-server-Xvfb >/dev/null
 elif command -v zypper >/dev/null; then
     zypper -qn refresh >/dev/null
-    zypper -qn --no-gpg-checks install --no-recommends "$packages"/*.rpm libvulkan_lvp Mesa-dri Mesa-libEGL1 xorg-x11-server-Xvfb >/dev/null
+    zypper -qn --no-gpg-checks install --no-recommends "$packages"/*.rpm libvulkan_lvp Mesa-dri Mesa-libEGL1 openssl xorg-x11-server-Xvfb >/dev/null
 elif command -v pacman >/dev/null; then
     pacman -Syu --noconfirm --noprogressbar >/dev/null
     pacman -U --noconfirm --noprogressbar "$packages"/*.pkg.tar.zst >/dev/null
-    pacman -S --noconfirm --noprogressbar mesa vulkan-swrast xorg-server-xvfb >/dev/null
+    pacman -S --noconfirm --noprogressbar mesa openssl vulkan-swrast xorg-server-xvfb >/dev/null
 else
     echo "try-package: no package manager that we have a package for" >&2
     exit 2
 fi
-app=/usr/lib/codevisor/codevisor-app
-for binary in "$app" /usr/lib/codevisor/libscreen_channel.so; do
-    test -s "$binary"
-    libraries=$(ldd "$binary")
-    if echo "$libraries" | grep "not found"; then exit 1; fi
+app=/usr/lib/codevisor/app/bin/codevisor-app
+for binary in codevisor-app libscreen_channel.so codevisor-server codevisor-terminal-proxy node ffmpeg; do
+    test -s "/usr/lib/codevisor/app/bin/$binary"
+done
+# Scripts and programs without libraries have none to miss.
+find /usr/lib/codevisor -type f \( -perm -100 -o -name '*.so' -o -name '*.node' \) | while read -r binary; do
+    if ldd "$binary" 2>/dev/null | grep "not found"; then echo "try-package: $binary misses that" >&2; exit 1; fi
+done
+
+# The client opens some libraries only when it needs them, and ldd doesn't know those.
+known=$(PATH="$PATH:/sbin:/usr/sbin" ldconfig -p)
+for library in $(grep -rhoE 'dlopen\("lib[^"]*\.so[^"]*"' --include='*.c' --include='*.h' "$repo/apps/client" "$repo/packages/blood" | cut -d'"' -f2 | sort -u); do
+    case "$library" in libscreen_channel.so) continue ;; esac
+    if ! echo "$known" | grep -q "$library "; then echo "try-package: nothing brings $library" >&2; exit 1; fi
 done
 
 work=$(mktemp -d)
 cd "$work"
 export HOME="$work" XDG_RUNTIME_DIR="$work" UI_GPU=software
-Xvfb :57 -screen 0 1400x900x24 >/dev/null 2>&1 &
+Xvfb :57 -ac -screen 0 1400x900x24 >/dev/null 2>&1 &
 screen=$!
 first=
 leave() {
@@ -80,3 +90,4 @@ ln -s "$repo/apps" apps
 . "$repo/packages/blood/scripts/linux/fonts.sh"
 fonts_from "$packages/fonts"
 "$app" --pictures
+sh "$repo/packages/blood/scripts/linux/try-servers.sh"

@@ -39,7 +39,9 @@ const publishFixture = (t, { legacyArm = false, managed = false } = {}) => {
       .digest("hex")
     writeFileSync(path(name + ".sha256"), sum + "\n")
   }
-  writeFileSync(path("Codevisor-macOS-arm64.zip"), "test build")
+  for (const name of ["macOS-arm64.zip", "Linux-x64.tar.gz", "Linux-arm64.tar.gz"]) {
+    writeFileSync(path(`Codevisor-${name}`), "test build")
+  }
   writeFileSync(path("notes.md"), "Test notes")
   writeFileSync(
     path("aws"),
@@ -124,7 +126,9 @@ test("a Blood feed is published only for the systems that the release names", (t
   publish("stable", "1.2.3", false)
   assert.equal(existsSync(uploaded("blood")), false)
 
-  publish("stable", "1.2.3", false, { systems: "macos-arm64-app linux-x64-server" })
+  publish("stable", "1.2.3", false, {
+    systems: "macos-arm64-app linux-x64-app linux-arm64-app linux-x64-server"
+  })
   const { payload } = JSON.parse(readFileSync(uploaded("blood", "stable.json"), "utf8"))
   const { build, packages } = JSON.parse(Buffer.from(payload, "base64").toString())
   assert.equal(build, 42)
@@ -132,6 +136,8 @@ test("a Blood feed is published only for the systems that the release names", (t
     packages.map(({ system, url }) => [system, url.split("/").at(-1)]),
     [
       ["macos-arm64-app", "Codevisor-macOS-arm64.zip"],
+      ["linux-x64-app", "Codevisor-Linux-x64.tar.gz"],
+      ["linux-arm64-app", "Codevisor-Linux-arm64.tar.gz"],
       ["linux-x64-server", "codevisor-server-linux-x64.tar.gz"]
     ]
   )

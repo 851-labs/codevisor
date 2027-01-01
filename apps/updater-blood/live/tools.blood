@@ -41,8 +41,9 @@ pub fn launch(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
 
 /// When systemd stops a service, it ends everything that the service ever started. So the guard gets a service of its
 /// own.
-pub fn launch_outside(program: str, args: Vec<str>, is_system: bool) -> bool needs { std.sys.Process } {
+pub fn launch_outside(program: str, args: Vec<str>, is_system: bool, settings: Vec<str>) -> bool needs { std.sys.Process } {
     let words: Vec<str> = if is_system { [] } else { ["--user"] }
+    for setting in settings { words.push("--setenv=$setting") }
     words.append_cloned(["--quiet", "--collect", "--description=Codevisor update", "--", program.clone()])
     words.append_cloned(args)
     tool("systemd-run", words, SHORT_MS) is .Some(_)
