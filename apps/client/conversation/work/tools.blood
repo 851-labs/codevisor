@@ -21,17 +21,13 @@ fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transc
             if reason.is_empty() { text } else { "$text — $reason" }
         }
     }
-    let detail = ""
     let summary = preview(step, "rawInput", step.summary)
     let output = preview(step, "rawOutput", step.output)
-    if !step.summary.is_empty() { detail.push("Input\n$summary\n\n") }
-    if !step.output.is_empty() { detail.push("Output\n$output\n\n") }
-    else if step.patch.is_none() && step.bodies.is_empty() && step.stage is .Done { .. } | .Failed { .. } {
-        detail.push("No output\n\n")
-    }
-    detail.push(status)
+    let detail = if step.kind is .Command { shell_text(summary, output, step.stage) }
+        else { tool_text(step, summary, output, status) }
     let title = match step.stage {
         .Failed { .. } | .Blocked(_) | .Cancelled => "${step.title} · $status"
+        .Done { exit: .Some(_) } if step.kind is .Command => "${step.title} · $status"
         .Running | .Waiting | .Done { .. } | .Generated(_) => step.title.clone()
     }
     if !file.is_empty() {
@@ -45,8 +41,11 @@ fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transc
         children.push(body_step(source, bodies, start, step.kind))
     }
     for child in step.children { children.push(tool_step(turn, child, bodies)) }
+    let output_style: transcript.OutputStyle = if step.kind is .Command { .Terminal(summary.len().to_u32()) }
+        else if !file.is_empty() { .Source } else { .Plain }
     transcript.WorkStep {
         id: .Some(row_id(turn, "tool ${step.id}")), symbol: icon.symbol(), title, detail, file
+        output_style
         patch: step.patch.clone(), children: move children
     }
 }
@@ -60,4 +59,26 @@ priv fn preview(step: client.chats.Step, field: str, words: str) -> str {
         at += next + 1
     }
     words[..at - 1].clone()
+}
+
+/// Keep the text someone copies from the terminal free of labels and exit codes.
+priv fn shell_text(command: str, output: str, stage: client.chats.StepStage) -> str {
+    let end = output.len()
+    while end > 0 && (output.byte(end - 1) == 10 || output.byte(end - 1) == 13) { end -= 1 }
+    if end == 0 && command.is_empty() {
+        return match stage { .Running => "Running", .Waiting => "Waiting", _ => "No output" }
+    }
+    if end == 0 { return command.clone() }
+    if command.is_empty() { output[..end].clone() } else { "$command\n${output[..end]}" }
+}
+
+priv fn tool_text(step: client.chats.Step, summary: str, output: str, status: str) -> str {
+    let detail = ""
+    if !summary.is_empty() { detail.push("Input\n$summary\n\n") }
+    if !output.is_empty() { detail.push("Output\n$output\n\n") }
+    else if step.patch.is_none() && step.bodies.is_empty() && step.stage is .Done { .. } | .Failed { .. } {
+        detail.push("No output\n\n")
+    }
+    detail.push(status)
+    move detail
 }

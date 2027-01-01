@@ -55,6 +55,7 @@ priv fn layout_section<Msg>(
         let line = row.lines[i]
         if line.is_text() {
             if !(c.doc.blocks[line.first_block].kind is .ToolOutput) { y += line.gap_above(above) }
+            if !(line.output_style is .Plain) { y += 6.0 }
             y += layout_text(mut v, s, mut shown, c, i, y, top)
             above = .Line(if line.is_in_group { 1.0 } else { 0.0 })
         } else if line.is_strip() {
@@ -129,7 +130,8 @@ priv fn layout_text<Msg>(
     // What an activity printed sits closer to its title.
     let (lead, trim): (f32, f32) = if line.has_leading_arrow { (1.0, 3.0) } else { (0.0, 0.0) }
     let first = shown.text_layout.texts.len()
-    let place = kit.markdown.TextColumn { x, w: c.w - x, ..c }
+    let inset: f32 = if line.output_style is .Plain { 0.0 } else { 8.0 }
+    let place = kit.markdown.TextColumn { x: x + inset, w: c.w - x - 2.0 * inset, ..c }
     let set = kit.markdown.TextOptions { tables: .Shrink, ..s.text_options(s.rows[shown.row], v.now_ns) }
     let end = kit.markdown.layout_blocks(
         mut v, set, mut shown.text_layout, place, line.first_block, line.blocks_end, top + y + lead
