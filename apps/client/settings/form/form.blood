@@ -100,6 +100,9 @@ pub fn State.unsaved<M: std.Clone + std.Storable>(s: State, page: client.setting
 /// Call it after everything that may have changed the page. A text that was sent stays in its field while its row is
 /// `.Saving` or `.Failed`. Once the row is `.Ready`, the value of the page counts.
 pub fn State.follow<M>(mut s: State, page: client.settings.rows.Page<M>) {
+    if s.secret is .Some(typed) && !(page.row(typed.0) is .Some(row) && row.control is .Secret { .. }) {
+        s.secret = .None
+    }
     if s.picker is .Open(id, _) {
         if !(page.row(id) is .Some(row) && row.control is .Choice { picker: .Search(_), .. }) { s.picker = .Closed }
     }

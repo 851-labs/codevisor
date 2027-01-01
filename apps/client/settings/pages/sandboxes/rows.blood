@@ -18,7 +18,7 @@ fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
         .Manage(id) => s.manage(id)
         .Backups => {
             let groups: Vec<client.settings.rows.Section<Msg>> = []
-            s.activity(mut groups)
+            s.activity(.None, mut groups)
             let end = section("", [])
             if s.account.backups.is_empty() {
                 end.rows.push(client.settings.rows.Row.value("empty", "No chat backups yet", ""))
@@ -81,7 +81,7 @@ fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
             page_of([profile_fields(title, profile, .Create, mac)])
         }
         .Environment(env) => environment_form(env)
-        .Plugin(_, p) => plugin_form(p)
+        .Plugin(_, p, source) => plugin_form(p, source)
         .Details(id) => s.details(id)
         .Restore(id) => {
             let group = section("Restore into a new sandbox", [])
@@ -89,7 +89,7 @@ fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
                 for f in p.profiles {
                     group.rows.push(sandbox_row("restore-${f.id}", f.name, [
                         sandbox_button("Restore", .Into(id.clone(), f.id.clone()))
-                    ]).about(f.size.cost()))
+                    ]).about("${p.name} · ${f.size.cost()}"))
                 }
             }
             if group.rows.is_empty() { group.note = "Add a provider and profile before restoring a chat." }
@@ -193,7 +193,7 @@ pub fn Sandboxes.overview(s: Sandboxes) -> client.settings.rows.Page<Msg> {
         add.rows.push(client.settings.rows.Row.value("none", "No providers yet", ""))
         add.buttons.push(sandbox_button("Integrations…", .Integrations))
         groups.push(move add)
-        s.activity(mut groups)
+        s.activity(.None, mut groups)
     }
     page_of(move groups)
 }
@@ -215,12 +215,13 @@ priv fn Sandboxes.manage(s: Sandboxes, id: str) -> client.settings.rows.Page<Msg
         }
         if !options.rows.is_empty() { groups.push(move options) }
     }
-    s.activity(mut groups)
+    s.activity(.Some(id.clone()), mut groups)
     page_of(move groups)
 }
-fn Sandboxes.activity(s: Sandboxes, mut groups: Vec<client.settings.rows.Section<Msg>>) {
+fn Sandboxes.activity(s: Sandboxes, provider: Option<str>, mut groups: Vec<client.settings.rows.Section<Msg>>) {
     let running = section("Sandboxes", [])
     for box in s.account.instances {
+        if provider is .Some(id) && box.provider != id { continue }
         let buttons: Vec<client.settings.rows.Button<Msg>> = []
         let status = match box.power {
             .Running => {

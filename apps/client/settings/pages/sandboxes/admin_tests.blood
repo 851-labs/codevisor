@@ -209,3 +209,70 @@ test "the menu names the hourly price and offers GPUs only on the Cloud host" {
     assert cloud.len() == 3 && cloud[2].menu_detail.contains("1 GPU")
     for size in cloud { assert size.menu_detail.contains("/hour") }
 }
+
+test "editing a provider only lists its own machines and keeps account backups" {
+    let s = loaded()
+    for id in ["sample", "remote"] {
+        s.account.instances.push(client.sandboxes.Instance {
+            id: id.clone(), workspace: "Review $id", provider: id.clone(), profile: "small"
+            version: .Current("1"), power: .Running
+        })
+    }
+    s.account.backups.push(client.sandboxes.Backup { id: "saved", workspace: "Review", recipients: ["laptop"] })
+    let groups: Vec<client.settings.rows.Section<Msg>> = []
+    s.activity(.Some("sample"), mut groups)
+    let page = page_of(move groups)
+    assert page.row("instance-sample").is_some() && page.row("instance-remote").is_none()
+    assert page.row("backup-saved").is_some()
+}
+
+test "adding a plugin cannot replace a saved label and editing it keeps other sign-ins" {
+    let s = loaded()
+    s.account.environment = client.sandboxes.Environment {
+        access: .Enabled, git: .Saved, plugins: [
+            client.sandboxes.Integration { label: "Issues", account: "Original", plugin: .Bundled("Issues") }
+            client.sandboxes.Integration { label: "Docs", account: "Editor", plugin: .Https("https://docs.test", .Bearer(.Saved)) }
+        ]
+    }
+    let before = s.account.clone()
+    s.on(.Integrations)
+    s.on(.NewPlugin)
+    s.on(.Save)
+    assert s.change is .Invalid(_) && s.account == before
+    s.on(.Cancel)
+    s.on(.EditPlugin("Issues"))
+    s.on(.Input(.Label, "Docs"))
+    s.on(.Save)
+    assert s.change is .Invalid(_) && s.account == before
+    s.on(.Input(.Label, "Tickets"))
+    s.on(.Save)
+    assert s.account.environment.plugins.len() == 2 && s.account.environment.plugins[0].label == "Tickets"
+    assert s.account.environment.plugins[1] == before.environment.plugins[1] && s.account.environment.git is .Saved
+    let id = core.RequestId.new(5)
+    s.learn(.Started(id, .Save(s.account.clone()), before.clone()))
+    s.learn(.Answer(client.sandboxes.Answer { id, reply: .Failed("Offline") }))
+    assert s.account == before && s.change is .Failed(_, "Offline")
+}
+
+test "sample sign-ins do not follow a changed MCP server or OAuth client" {
+    let s = loaded()
+    s.on(.Integrations)
+    s.on(.Enable)
+    s.on(.Git)
+    s.on(.NewPlugin)
+    s.on(.Input(.Plugin, "https"))
+    s.on(.Input(.Address, "https://one.test"))
+    s.on(.Secret)
+    s.on(.Input(.Address, "https://two.test"))
+    assert s.screen is .Plugin(_, p, _) && p.plugin is .Https(_, .Bearer(.Missing))
+    s.on(.Input(.Auth, "oauth"))
+    s.on(.Input(.ClientId, "sample"))
+    s.on(.Secret)
+    s.on(.Input(.ClientId, "another"))
+    s.on(.Save)
+    assert s.change is .Invalid(_)
+    s.on(.Secret)
+    s.on(.Save)
+    assert s.account.environment.git is .Saved
+    assert s.account.environment.plugins[0].plugin is .Https(_, .OAuth("another", .Saved))
+}

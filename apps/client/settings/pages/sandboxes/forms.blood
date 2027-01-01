@@ -38,16 +38,20 @@ fn profile_form(provider: str, f: client.sandboxes.Profile, mac: bool) -> client
     finish_form(move group)
 }
 fn environment_form(env: client.sandboxes.Environment) -> client.settings.rows.Page<Msg> {
-    let git = if env.git is .Saved { "Replace Sample Token" } else { "Add Sample Token" }
+    let git = if env.git is .Saved { "Replace Token" } else { "Add Token" }
     let group = section("Integrations", [
         client.settings.rows.Row.switch("enabled", "Use integrations in sandboxes", env.access is .Enabled, Msg.Sandbox(.Enable))
     ])
     if env.access is .Enabled {
         group.rows.push(sandbox_field("project", "Project name", env.project, .Project))
         group.rows.push(sandbox_field("repo", "Repository URL", env.repository, .Repo))
-        group.rows.push(sandbox_row("git", "GitHub", [sandbox_button(git, .Git)]))
+        group.rows.push(row("git", "GitHub token", .Secret {
+            status: if env.git is .Saved { .Done("Added") } else { .Quiet }
+            prompt: "Sample only", done: git, msg: .Sandbox(.Git)
+        }))
         for p in env.plugins {
             group.rows.push(sandbox_row("plugin-${p.label}", p.label, [
+                sandbox_button("Edit Plugin…", .EditPlugin(p.label.clone()))
                 sandbox_button("Revoke…", .Ask(.Integration(p.label.clone())))
             ]).about(p.account))
         }
@@ -56,12 +60,13 @@ fn environment_form(env: client.sandboxes.Environment) -> client.settings.rows.P
     group.note = "This sample uses made-up sign-ins. Do not enter real credentials."
     finish_form(move group)
 }
-fn plugin_form(p: client.sandboxes.Integration) -> client.settings.rows.Page<Msg> {
+fn plugin_form(p: client.sandboxes.Integration, source: PluginSource) -> client.settings.rows.Page<Msg> {
     let kind = match p.plugin {
         .Https(_, _) => "https"
         .Bundled(name) => if name == "Issues" { "bundled" } else { "missing" }
     }
-    let group = section("Add plugin", [
+    let heading = if source is .New { "Add plugin" } else { "Edit plugin" }
+    let group = section(heading, [
         client.settings.rows.Row.choice("kind", "Source", [
             client.settings.rows.Choice.new("bundled", "Bundled · Issues")
             client.settings.rows.Choice.new("https", "HTTPS MCP")
@@ -79,8 +84,15 @@ fn plugin_form(p: client.sandboxes.Integration) -> client.settings.rows.Page<Msg
         ], method, Msg.Sandbox(.Field(.Auth))))
         if auth is .OAuth(id, _) { group.rows.push(sandbox_field("client", "Client ID", id, .ClientId)) }
         let title = if auth is .OAuth(_, _) { "Client secret" } else { "Bearer token" }
-        let button = if auth is .OAuth(_, .Saved) | .Bearer(.Saved) { "Replace Sample Secret" } else { "Add Sample Secret" }
-        group.rows.push(sandbox_row("secret", title, [sandbox_button(button, .Secret)]))
+        let button = if auth is .OAuth(_, .Saved) | .Bearer(.Saved) { "Replace" } else { "Add" }
+        let key = if auth is .OAuth(_, _) { "oauth-secret" } else { "bearer-token" }
+        group.rows.push(row(key, title, .Secret {
+            status: if auth is .OAuth(_, .Saved) | .Bearer(.Saved) { .Done("Added") } else { .Quiet }
+            prompt: "Sample only", done: button, msg: .Sandbox(.Secret)
+        }))
+        group.note = "Use made-up values only. Orchard keeps no token or secret text."
+    } else if p.plugin is .Bundled(name) && name != "Issues" {
+        group.note = "The bundled $name plugin is missing. Choose an installed plugin or use HTTPS MCP."
     }
     finish_form(move group)
 }
