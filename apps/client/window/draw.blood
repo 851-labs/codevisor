@@ -84,6 +84,7 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         return
     }
     if s.inspector.reading() {
+        s.commands.strokes.bind(mut v, s.commands.keymap, s.places()) { m => .Keys(m) }
         v.scope("history", { (move m: client.inspector.Msg) -> Msg => .Inspector(move m) }) { mut v =>
             s.inspector.draw_history(p, mut v)
         }

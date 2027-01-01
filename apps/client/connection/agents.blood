@@ -54,3 +54,20 @@ fn hosted(
     }
     out
 }
+
+/// The server can start a child before it has any workspace. Index sessions once for all parent panes.
+fn child_chats(
+    all: api.NavigationSnapshot, host: client.workspaces.MachineId
+) -> Map<str, Vec<client.workspaces.ChildChat>> {
+    let children = Map.new<str, Vec<client.workspaces.ChildChat>>()
+    for x in all.sessions {
+        if x.is_archived ?? false { continue }
+        let .Created { chat, machine } = parent_of(x, host) else { continue }
+        if machine != host || chat.text == x.id { continue }
+        children.push_entry(chat.text.clone(), client.workspaces.ChildChat {
+            id: client.workspaces.ChatId { text: x.id.clone() }
+            title: x.title.clone(), harness: x.harness_id.clone(), attention: attention_of(x)
+        })
+    }
+    children
+}

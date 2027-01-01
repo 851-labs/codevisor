@@ -92,7 +92,12 @@ pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | 
     Created { chat: ChatId, machine: MachineId }
     Fork { chat: ChatId, machine: MachineId }
 }
+/// An independent child session on the same machine, including those without a pane.
+@derive(Eq, Show) pub struct ChildChat {
+    pub id: ChatId, pub title: str, pub harness: str, pub attention: Attention
+}
 @derive(Eq, Show) pub struct Tab {
+    pub children: Vec<ChildChat> = []
     /// Persistent server identity for matching message authors when the connection is named local.
     pub server_id: str = ""
     pub position: str = ""
