@@ -11,6 +11,7 @@ import {
 
 import { HttpFailure, readSchema, run, writeJson } from "../server-context.js"
 import { agentProjectId } from "./agent-start-project.js"
+import { startOnce, type StartResult } from "./agent-start-result.js"
 import {
   profileIsInCloud,
   startAgentOnCloudSandbox,
@@ -34,6 +35,27 @@ export const AGENT_START_CLEANUP_MS = 30_000
 export const startAgent = async (route: RouteContext): Promise<boolean> => {
   const request = await readSchema(route.request, StartAgentRequest)
   const caller = await callerOf(route, request)
+  const start = () => startForCaller(route, request, caller)
+  const action = request.clientActionId
+  let result: StartResult
+  if (action === undefined) result = await start()
+  else {
+    const key = {
+      machine: caller.creator?.machineId ?? route.config.id,
+      caller: caller.creator?.agentId ?? "",
+      action
+    }
+    result = await startOnce(route.services.db, key, start)
+  }
+  writeJson(route.response, result.status, result.body)
+  return true
+}
+
+const startForCaller = async (
+  route: RouteContext,
+  request: StartAgentRequest,
+  caller: AgentCaller
+): Promise<StartResult> => {
   const harnessId = harnessFor(request, caller)
   const sandboxPlan = {
     harnessId,
@@ -41,7 +63,8 @@ export const startAgent = async (route: RouteContext): Promise<boolean> => {
     callerModel: inheritedModel(caller, harnessId),
     callerProjectId: caller.projectId
   }
-  if (await delegateFromSandboxBot(route, request, sandboxPlan)) return true
+  const delegated = await delegateFromSandboxBot(route, request, sandboxPlan)
+  if (delegated !== undefined) return delegated
   assertPlacementChosen(request)
   if (request.sandbox !== undefined && (await profileIsInCloud(route, request.sandbox))) {
     return startAgentOnCloudSandbox(route, request, sandboxPlan)
@@ -65,8 +88,7 @@ export const startAgent = async (route: RouteContext): Promise<boolean> => {
 
   try {
     const started = await startPlanned(route, request, { projectId, harnessId, caller }, created)
-    writeJson(route.response, 201, started)
-    return true
+    return { status: 201, body: started }
   } catch (cause) {
     throw await rolledBack(cause, created)
   }

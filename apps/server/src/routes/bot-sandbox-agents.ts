@@ -13,8 +13,9 @@ import { Option, Schema } from "effect"
 import { PeerAnswerError } from "../infra/machine-link.js"
 import { FLEET_SANDBOX_AGENT, startArguments } from "../infra/sandbox-agent-start.js"
 import { cloudSandboxFor, wakeLocalSandbox } from "../infra/sandbox-peers.js"
-import { failureMessage, HttpFailure, run, writeJson } from "../server-context.js"
+import { failureMessage, HttpFailure, run } from "../server-context.js"
 import { matchesProject } from "./agent-start-project.js"
+import type { StartResult } from "./agent-start-result.js"
 import {
   sandboxAgent,
   startAgentOnCloudSandbox,
@@ -48,12 +49,12 @@ export const delegateFromSandboxBot = async (
   route: RouteContext,
   request: StartAgentRequest,
   plan: CloudSandboxAgentPlan
-): Promise<boolean> => {
-  if (plan.callerSessionId === undefined || request.sandbox !== undefined) return false
+): Promise<StartResult | undefined> => {
+  if (plan.callerSessionId === undefined || request.sandbox !== undefined) return undefined
   const self = selfPresence(route)
-  if (self?.ephemeral === undefined && route.config.signInsFromCloud !== true) return false
+  if (self?.ephemeral === undefined && route.config.signInsFromCloud !== true) return undefined
   const bot = await botFor(route, plan.callerSessionId)
-  if (bot === undefined) return false
+  if (bot === undefined) return undefined
   if (self?.ephemeral === undefined)
     throw new HttpFailure(503, "Waiting for this sandbox to connect")
   if (request.project !== undefined && request.checkout === "none")
@@ -89,8 +90,7 @@ export const delegateFromSandboxBot = async (
     },
     bot.sessionId
   )
-  writeJson(route.response, 202, started)
-  return true
+  return { status: 202, body: started }
 }
 
 const projectForAgent = async (route: RouteContext, request: StartAgentRequest) => {

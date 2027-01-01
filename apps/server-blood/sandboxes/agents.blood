@@ -28,6 +28,7 @@ fn start_requested_agent(app: server.app.App, remote: server.vms.Remote, mut set
 
 pub fn start_words(agent: server.values.Value, project: str) -> server.values.Value {
     server.values.object()
+        .with_text("clientActionId", "sandbox:$project")
         .with_copy("prompt", agent)
         .with_copy("title", agent)
         .with_text("checkout", "project")

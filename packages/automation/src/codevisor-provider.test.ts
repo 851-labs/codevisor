@@ -244,7 +244,8 @@ describe("Codevisor MCP provider", () => {
       async () => "stable-token"
     )
 
-    const forged = { agentId: "bot", text: "done", sentByAgentId: "someone-else" }
+    const message = { text: "done", clientActionId: "send-once" }
+    const forged = { ...message, agentId: "bot", sentByAgentId: "someone-else" }
     await provider.invoke({ sessionId: "agent" }, "agents.message", forged)
     await provider.invoke({ sessionId: remoteSessionKey("mbp", "agent") }, "agents.message", forged)
 
@@ -253,8 +254,8 @@ describe("Codevisor MCP provider", () => {
       "/v1/sessions/bot/prompt"
     ])
     expect(requests.map((request) => requestJson(request.init))).toEqual([
-      { text: "done", sentByAgentId: "agent" },
-      { text: "done", sentByAgentId: "agent", sentByAgentMachineId: "mbp" }
+      { ...message, sentByAgentId: "agent" },
+      { ...message, sentByAgentId: "agent", sentByAgentMachineId: "mbp" }
     ])
   })
 

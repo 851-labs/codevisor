@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3"
 import { Effect } from "effect"
 
+import { makeAgentStartReceipts } from "./agent-start-receipts.js"
 import { makeAssistantTextsService } from "./assistant-texts.js"
 import { makeAuthService } from "./auth-service.js"
 import { makeAutoResumeService } from "./auto-resume-service.js"
@@ -97,6 +98,7 @@ export const createService = (
     ...makePluginEventsService(context),
     ...makePluginSetupsService(context),
     ...makeAutoResumeService(context),
+    ...makeAgentStartReceipts(context),
     ...makeFleetOutboxService(context),
     ...makeRunnerEventReceiptsService(context),
     ...makePendingTextCapturesService(context),

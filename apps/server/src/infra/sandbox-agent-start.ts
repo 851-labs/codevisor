@@ -57,6 +57,7 @@ const launchAgent = (
 }
 
 export const startArguments = (agent: SandboxAgentStart, project: string) => ({
+  clientActionId: `sandbox:${project}`,
   prompt: agent.prompt,
   title: agent.title,
   checkout: "project",
