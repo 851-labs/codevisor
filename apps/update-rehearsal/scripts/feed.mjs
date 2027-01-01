@@ -11,6 +11,8 @@ function fileFor(pathname) {
     return { name: "server.json", type: "application/json" }
   if (/^\/blood\/(stable|alpha)\.json$/.test(pathname))
     return { name: "blood.json", type: "application/json" }
+  if (pathname === "/blood/last-swift.json")
+    return { name: "last-swift.json", type: "application/json" }
   const archive =
     /^\/rehearsal\/(Codevisor-\d+\.zip)$/.exec(pathname) ??
     /^\/rehearsal\/(\d+\/codevisor-server-[a-z0-9-]+\.tar\.gz(?:\.sha256)?)$/.exec(pathname)

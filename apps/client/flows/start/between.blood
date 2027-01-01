@@ -1,0 +1,137 @@
+/// The window of a start that finds the data of an old Swift version: the last one has to bring it up to date first.
+/// `installed.App.between` says why. Nobody has to do anything here, unless the download fails.
+namespace client
+
+/// How far it is. The work beside the window says so.
+@derive(Eq, Show) enum Passage {
+    Fetching(updates.Fetching)
+    HandingOver
+    /// The other version opens as soon as this app has ended.
+    Leaving
+    Failed(str)
+}
+fn Passage.gate(p: Passage) -> launch.Gate {
+    let steps: Vec<launch.Upgrade> = match p {
+        .Fetching(.Downloading { share: .Some(part) }) => [step("$DOWNLOADING (${(part * 100.0).to_u64()}%)", false)]
+        .Fetching(.Looking | .Downloading { .. }) => [step(DOWNLOADING, false)]
+        .Fetching(.Verifying) => [step(DOWNLOADING, true), step("Checking it", false)]
+        .HandingOver | .Leaving => [
+            step(DOWNLOADING, true), step("Checking it", true), step("Bringing your data up to date with it", false)
+        ]
+        .Failed(reason) => return .Problem(.Upgrade(reason.clone()))
+    }
+    .Health(.Returning, .Upgrade(move steps), .Resting)
+}
+priv fn step(name: str, is_done: bool) -> launch.Upgrade {
+    launch.Upgrade { id: name.clone(), name: name.clone(), completed: 0, total: 0, is_done }
+}
+priv const DOWNLOADING: str = "Downloading the version in between"
+priv const NOT_THERE: str = "The version in between isn’t available any more. Ask for help with Report Issue…"
+priv const NOT_HANDED_OVER: str = "The version in between couldn’t take over. Try again."
+
+struct PassageWindow {
+    page: welcome.State = welcome.State.new(), shown: Passage = .Fetching(.Looking), is_open: bool = true
+}
+@derive(Copy, Eq) enum PassageId { Only }
+@derive(Copy) enum PassageMsg { Retry, Close }
+
+priv const PASSAGE_SIZE: ui.Size = ui.Size { w: 620.0, h: 460.0 }
+priv fn passage_windows(a: PassageWindow, mut sh: ui.app.Shell<PassageId, PassageMsg>) {
+    if !a.is_open || a.shown is .Leaving { return }
+    let spec = ui.app.WindowSpec {
+        size: PASSAGE_SIZE, least: PASSAGE_SIZE, kind: "Passage", faces: kit.theme_fonts()
+    }
+    sh.window(.Only, "Codevisor", spec, .Close)
+}
+priv fn draw_passage(a: PassageWindow, mut v: ui.View<PassageMsg>) {
+    let p = kit.THEMES[0].palette(v.look())
+    v.scope("launch", { (move m: launch.Msg) -> PassageMsg => if m is .Retry { .Retry } else { .Close } }) { mut v =>
+        welcome.draw(a.page, p, mut v)
+    }
+}
+/// Gives whether anything looks different.
+fn PassageWindow.show(mut a: PassageWindow, now: Passage) -> bool {
+    if a.shown == now { return false }
+    a.page.gate = now.gate()
+    a.shown = now.clone()
+    true
+}
+
+/// Returns when the window is closed, or when the other version is about to open.
+fn bring_up_to_date(way: installed.Between) needs {
+    installed.Computer, ui.WindowHost, ui.AppHost, ui.ProbeHost, std.tasks.Tasks, std.sys.Fs, std.sys.Process
+} {
+    let board = std.sync.Mutex.new(Passage.Fetching(.Looking))
+    let again = std.sync.Channel.new<()>(1)
+    let r = ui.app.Runner.new<PassageId, PassageMsg>()
+    let a = PassageWindow {}
+    a.page.gate = a.shown.gate()
+    scope {
+        let work = fork { get_version_between(way, board, again) }
+        while r.next(mut a, passage_windows, { _, a, mut v => draw_passage(a, mut v) }, { mut a, move m, move cmds =>
+            match m {
+                .Close => a.is_open = false
+                .Retry => if again.try_send(()) is .Ok(_) { let _ = a.show(.Fetching(.Looking)) }
+            }
+            move cmds
+        }, { (mut a, _, mut _, mut w, move _) -> (bool, u64) =>
+            if a.show(board.with({ now => now.clone() })) { w.invalidate() }
+            (true, PASSAGE_LOOKS_EVERY_MS)
+        }, { (mut _, _, mut _) -> u64 => PASSAGE_LOOKS_EVERY_MS }) {}
+        std.tasks.Task.cancel(move work)
+    }
+    r.close()
+    std.sync.Channel.release(move again)
+    let _ = std.sync.Mutex.into_inner(move board)
+}
+priv const PASSAGE_LOOKS_EVERY_MS: u64 = 200
+
+/// Tries once more each time that the person asks for it.
+priv fn get_version_between(
+    way: installed.Between, board: std.sync.Mutex<Passage>, again: std.sync.Channel<()>
+) needs { installed.Computer, std.tasks.Tasks, std.sys.Fs, std.sys.Process } {
+    loop {
+        board.with { mut now => now = .Fetching(.Looking) }
+        let found = scope {
+            let showing = fork { show_passage(way, board) }
+            let found = way.fetch()
+            std.tasks.Task.cancel(move showing)
+            found
+        }
+        let problem = match found {
+            .Newer(release) => {
+                board.with { mut now => now = .HandingOver }
+                if way.hand_over(release) is .Some(_) { NOT_HANDED_OVER } else {
+                    board.with { mut now => now = .Leaving }
+                    return
+                }
+            }
+            .Nothing => NOT_THERE
+            .Failed(why) => why.reason()
+        }
+        board.with { mut now => now = .Failed(problem.clone()) }
+        again.recv() ?? return
+    }
+}
+priv fn show_passage(
+    way: installed.Between, board: std.sync.Mutex<Passage>
+) needs { std.tasks.Tasks, std.sys.Fs } {
+    loop {
+        // The first look would still find what the last download said.
+        std.tasks.sleep(std.time.millis(500)) ?? return
+        let so_far = way.fetching()
+        board.with { mut now => if now is .Fetching(_) { now = .Fetching(so_far) } }
+    }
+}
+
+test "the person reads what happens, how far it is, and what to do when it fails" {
+    let a = PassageWindow {}
+    let midway = Passage.Fetching(.Downloading { share: .Some(0.456) })
+    assert a.show(midway) && !a.show(midway)
+    assert a.page.gate is .Health(_, .Upgrade(steps), _) && steps.len() == 1 && steps[0].name.ends_with("(45%)")
+    assert a.show(.HandingOver)
+    assert a.page.gate is .Health(_, .Upgrade(steps), _) && steps.len() == 3
+    assert a.page.gate is .Health(_, .Upgrade(steps), _) && steps[1].is_done && !steps[2].is_done
+    assert a.show(.Failed("No room"))
+    assert a.page.gate is .Problem(.Upgrade(reason)) && reason == "No room"
+}

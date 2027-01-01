@@ -48,6 +48,7 @@ static BOOL CALLBACK look_at_window(HWND window, LPARAM shows) {
     return !*(bool *)shows;
 }
 
+int64_t installed_lacks_mark(const uint8_t *path, size_t length) { (void)path; (void)length; return 0; }
 int64_t installed_has_window(void) {
     bool shows = false;
     EnumWindows(look_at_window, (LPARAM)&shows);

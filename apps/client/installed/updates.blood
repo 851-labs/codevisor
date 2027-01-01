@@ -3,7 +3,7 @@
 namespace client.installed
 
 /// A look at the feeds. The updater asks each for at most 20 seconds.
-priv const LONGEST_LOOK_MS: u64 = 60_000
+const LONGEST_LOOK_MS: u64 = 60_000
 priv const LONGEST_FETCH_MS: u64 = 4 * 60 * 60_000
 /// A copy of everything, on a disk that can't clone.
 priv const LONGEST_KEEPING_MS: u64 = 15 * 60_000
@@ -14,9 +14,10 @@ priv const REQUEST: str = "app-update-request.json"
 priv const STATUS: str = "app-update-status.json"
 /// The server looks for newer versions of the app in this channel.
 priv const CHANNEL: str = "app-update-channel"
+fn App.update_request(a: App) -> str { "${a.data()}/$REQUEST" }
 /// The number of the version whose return the person knows of.
 priv const ANNOUNCED: str = "announced-return"
-priv const NO_UPDATER: str = "Codevisor’s updater is missing. Download Codevisor again."
+const NO_UPDATER: str = "Codevisor’s updater is missing. Download Codevisor again."
 
 pub layer SelfUpdate(app: App): client.updates.OwnUpdates needs {
     Computer, std.tasks.Tasks, std.sys.Clock, std.sys.Fs, std.sys.Process
@@ -39,12 +40,7 @@ pub layer SelfUpdate(app: App): client.updates.OwnUpdates needs {
     }
     fn fetch(channel: str) -> client.updates.Found {
         let .Some(s) = setup else { return .Failed(.Broken) }
-        if s.place is .Folder { path } && !Computer.can_replace(path) { return .Failed(.NotAllowed) }
-        let .Some(path) = app.write(SOURCE, std.json.encode(app.source(s, channel))) else {
-            return .Failed(.NoRoom)
-        }
-        let _ = s.call(["fetch", path], LONGEST_FETCH_MS) ?? return .Failed(.Broken)
-        found(Fetched.read(s))
+        fetch_from(app, s, app.source(s, channel))
     }
     fn prepare(release: client.updates.Release) -> Option<str> {
         let .Some(s) = setup else { return .Some(NO_UPDATER) }
@@ -73,7 +69,7 @@ pub layer SelfUpdate(app: App): client.updates.OwnUpdates needs {
         let .Some(end) = s.call(["go-back", app.update(RECORD)], LONGEST_LOOK_MS) else { return .Some(NO_UPDATER) }
         if end.status is .Code { code: 0 } { .None } else { .Some(std.text.trim(end.stderr)) }
     }
-    fn take_request() -> bool { setup is .Some(_) && (try std.sys.Fs.remove("${app.data()}/$REQUEST")) is .Ok(_) }
+    fn take_request() -> bool { setup is .Some(_) && (try std.sys.Fs.remove(app.update_request())) is .Ok(_) }
     fn report(what: Option<client.updates.Report>, release: Option<client.updates.Release>) {
         let path = "${app.data()}/$STATUS"
         // The other device only shows it, so nothing depends on whether it arrives.
@@ -104,6 +100,14 @@ fn App.kept_version(a: App, s: Setup) -> client.updates.Kept needs { std.sys.Fs 
 /// `BUILD.json`, which each version has.
 @derive(std.Json) priv struct About { version: str }
 priv fn setup_of(app: App) -> Option<Setup> needs { Computer, std.sys.Fs, std.sys.Process } { app.setup() }
+fn fetch_from(
+    app: App, s: Setup, source: Source
+) -> client.updates.Found needs { Computer, std.tasks.Tasks, std.sys.Fs, std.sys.Process } {
+    if s.place is .Folder { path } && !Computer.can_replace(path) { return .Failed(.NotAllowed) }
+    let .Some(path) = app.write(SOURCE, std.json.encode(source)) else { return .Failed(.NoRoom) }
+    let _ = s.call(["fetch", path], LONGEST_FETCH_MS) ?? return .Failed(.Broken)
+    found(Fetched.read(s))
+}
 /// Gives the path of what was written, and nothing if that failed.
 fn App.write(a: App, name: str, text: str) -> Option<str> needs { std.sys.Fs } {
     let path = a.update(name)
@@ -183,7 +187,7 @@ priv fn Fetched.trouble(f: Fetched) -> client.updates.Trouble {
         "not_signed" | "wrong_content" | "not_genuine" => .NotGenuine, _ => .Broken
     }
 }
-priv fn progress(f: Option<Fetched>, s: Setup) -> client.updates.Fetching needs { std.sys.Fs } {
+fn progress(f: Option<Fetched>, s: Setup) -> client.updates.Fetching needs { std.sys.Fs } {
     let .Some(said) = f else { return .Looking }
     match said.state.as_str_view() ?? "" {
         "downloading" => client.updates.Fetching.Downloading { share: said.share(s) }

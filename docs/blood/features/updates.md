@@ -29,7 +29,6 @@ On the Mac the app updates itself too: it downloads, pauses the chats, ends, and
 
 After an update the page offers the version before, with the last day for it, and asks before it goes back. The chats pause first and go on afterwards, as with an update. The server of this computer gives that version up after seven days, or as soon as less than 20 GB of the disk is free, and then the page no longer offers it.
 
-- [ ] (M) Open the new version with data of a very old one: get the last Swift version first, without doing anything.
 - [ ] (S) See sandboxes in a group of their own for each provider, and update those. waits for client-foundation
 - [ ] (S) Publish the app for Linux and Windows in the feed. Both update themselves as the Mac app does, once a release brings them and the key of the feed (`updateKey` in `BUILD.json`).
 - [ ] (S) On a computer whose server I installed myself, see and update that server too. So far the row of this computer is only about the app.

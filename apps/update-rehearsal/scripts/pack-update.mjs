@@ -72,5 +72,7 @@ function writeBloodFeed() {
     build: Number(build),
     packages: [describePackage(`macos-arm64-app=${archive}=${url}`)]
   }
-  writeFileSync(join(output, "blood.json"), signedFeed(release, ...keys))
+  const isLastSwift = lastSwiftBuild === undefined
+  const name = isLastSwift ? "last-swift.json" : "blood.json"
+  writeFileSync(join(output, name), signedFeed(release, ...keys))
 }

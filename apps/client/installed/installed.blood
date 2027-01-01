@@ -40,6 +40,10 @@ pub shareable service Computer {
     /// Reads all of a database once and changes nothing. Damage in the middle would otherwise show weeks later, when
     /// the kept copy is gone.
     fn look_at_data(path: str) -> Data
+    /// Whether a database of the app is there that no version with a guard has opened yet. Each of them leaves a mark.
+    /// Only the Mac can have one from before, without the mark or even without the table for it. Anything else that is
+    /// wrong with the file shows when it is opened.
+    fn lacks_mark(path: str) -> bool
     /// Whether the app shows something, be it only its icon in the menu bar. The thread of the window answers, so it is
     /// never true for an app that hangs.
     fn has_window() -> bool
@@ -60,6 +64,7 @@ pub shareable extern service Native {
     fn agent_answer() -> i64 = "installed_agent_answer"
     fn runs_in(unit: [u8]) -> i64 = "installed_runs_in"
     fn look_at_data(path: [u8]) -> i64 = "installed_look_at_data"
+    fn lacks_mark(path: [u8]) -> i64 = "installed_lacks_mark"
     fn has_window() -> i64 = "installed_has_window"
     fn crash_quietly(path: [u8]) = "installed_crash_quietly"
     fn crash_as_usual() = "installed_crash_as_usual"
@@ -88,6 +93,7 @@ pub layer ThisComputer: Computer needs { Native } {
     fn look_at_data(path: str) -> Data {
         match Native.look_at_data(path) { 0 => .Missing, 1 => .Whole, 2 => .Damaged, _ => .Unreadable }
     }
+    fn lacks_mark(path: str) -> bool { Native.lacks_mark(path) == 1 }
     fn has_window() -> bool { Native.has_window() == 1 }
     fn crash_quietly(path: str) { Native.crash_quietly(path) }
     fn crash_as_usual() { Native.crash_as_usual() }

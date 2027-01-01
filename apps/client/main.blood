@@ -36,6 +36,10 @@ pub fn main() -> u8 {
         let app = if args.is_empty() { installed.App.find() } else { Option<installed.App>.None }
         if app is .Some(one) {
             if !one.claim() { return 0 }
+            if one.between() is .Some(way) {
+                provide { std.tasks.PoolTasks } { bring_up_to_date(way) }
+                return 0
+            }
             args = ["--server-data", one.data(), "--cache", one.cache(), "--client-data", one.own()]
         }
         webview.Native.prepare()

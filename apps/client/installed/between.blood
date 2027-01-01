@@ -1,0 +1,53 @@
+/// Data of an old Swift version. Only the last one brings it up to date, and somebody who got this app from Homebrew or
+/// a disk image never had it. So it comes first: it takes the place of this app, does its work at its first start, and
+/// then finds that it has to update itself. "First launch" in docs/blood/UPDATE-PATH.md says why nothing here tries to
+/// read the older data.
+namespace client.installed
+
+/// The last Swift version, as the feeds of this app name a newer one.
+priv const LAST_SWIFT: str = "https://updates.codevisor.dev/blood/last-swift.json"
+priv const WISH: str = "hand-over.json"
+
+pub struct Between { priv app: App, priv setup: Setup }
+
+/// `updater.HandOver` in apps/updater-blood reads it.
+@derive(Eq, std.Json) struct HandOver {
+    build: u64, place: Place, staged: str, runs: Runs, process: u64, request: str
+}
+
+/// Nothing if this app can open the data, or if there is none yet. Ask before anything opens it.
+pub fn App.between(a: App) -> Option<Between> needs { Computer, std.sys.Fs, std.sys.Process } {
+    if std.os.target() != .MacOs || !Computer.lacks_mark(a.own_data()) { return .None }
+    // A program that can't replace itself can't do better than to open what is there.
+    .Some(Between { app: a.clone(), setup: a.setup()? })
+}
+/// Takes its time, and ends early when its task is cancelled.
+pub fn Between.fetch(
+    b: Between
+) -> client.updates.Found needs { Computer, std.tasks.Tasks, std.sys.Fs, std.sys.Process } {
+    fetch_from(b.app, b.setup, b.source())
+}
+/// It is older than this app, which the updater otherwise refuses.
+fn Between.source(b: Between) -> Source {
+    Source { feeds: [LAST_SWIFT.clone()], build: 0, ..b.app.source(b.setup, "stable") }
+}
+pub fn Between.fetching(b: Between) -> client.updates.Fetching needs { std.sys.Fs } {
+    progress(Fetched.read(b.setup), b.setup)
+}
+/// From then on the other version opens as soon as this app has ended. If that fails nothing changes, and it says why.
+pub fn Between.hand_over(
+    b: Between, release: client.updates.Release
+) -> Option<str> needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process } {
+    let wish = b.wish(release, std.os.current_pid().to_u64())
+    let .Some(path) = b.app.write(WISH, std.json.encode(wish)) else {
+        return .Some("The disk of your home folder can’t be written.")
+    }
+    let .Some(end) = b.setup.call(["hand-over", path], LONGEST_LOOK_MS) else { return .Some(NO_UPDATER) }
+    if end.status is .Code { code: 0 } { .None } else { .Some(std.text.trim(end.stderr)) }
+}
+fn Between.wish(b: Between, release: client.updates.Release, process: u64) -> HandOver {
+    HandOver {
+        build: release.build, place: b.setup.place.clone(), staged: release.folder.clone()
+        runs: b.setup.runs.clone(), process, request: b.app.update_request()
+    }
+}

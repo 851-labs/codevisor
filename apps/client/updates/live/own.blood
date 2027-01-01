@@ -106,7 +106,7 @@ fn update_own(
     let release = match fetch_own(state) {
         .Newer(release) => release
         .Nothing => { fail_own(state, NOTHING_NEWER); return }
-        .Failed(why) => { fail_own(state, reason_for(why)); return }
+        .Failed(why) => { fail_own(state, why.reason()); return }
     }
     // It can be newer than the one that was offered.
     worker.shared_lock(state).with { mut l =>
@@ -264,13 +264,3 @@ const NOT_CHECKED: str = "Couldn’t check for updates."
 priv const NOTHING_NEWER: str = "There is no newer version any more. Check the channel of your updates in Settings."
 priv const NOT_KEPT: str = "Codevisor could not keep a copy of this version, so it did not update."
 priv const NOT_ENDED: str = "Codevisor didn’t close, so it wasn’t updated. Quit Codevisor, open it and try again."
-priv fn reason_for(why: client.updates.Trouble) -> str {
-    match why {
-        .Unreachable => "The update couldn’t be reached. Check your connection, then try again."
-        .NotGenuine => "The update didn’t arrive as Codevisor published it, so it wasn’t installed. Try again."
-        .NoRoom => "There isn’t enough room on the disk for the update. Make some room, then try again."
-        .Interrupted => "The download stopped. Try again, and it goes on from there."
-        .NotAllowed => "Codevisor may not be replaced where it is. Move it to your own Applications folder, then try again."
-        .Broken => "Codevisor’s updater doesn’t work. Download Codevisor again."
-    }
-}

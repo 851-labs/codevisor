@@ -1,0 +1,15 @@
+namespace client.installed
+
+priv fn between() -> Between { Between { app: app_in("/me"), setup: setup_in("/me") } }
+
+test "the last Swift version comes from a feed of its own, although it is older" {
+    let source = between().source()
+    assert source.feeds == ["https://updates.codevisor.dev/blood/last-swift.json"] && source.build == 0
+    assert source.key == "the key" && source.system == "macos-arm64-app" && source.folder == "/me/fetched"
+}
+/// The same text is in the tests of apps/updater-blood, which has to read it.
+test "the updater gets a wish that it can read, and the other version finds the request to update itself" {
+    let release = client.updates.Release { version: "1.9.0", build: 4, folder: "/me/fetched/build-4" }
+    assert std.json.encode(between().wish(release, 7)) == WISH_OF_THE_APP
+}
+priv const WISH_OF_THE_APP: str = r#"{"build":4,"place":{"folder":{"path":"/me/Codevisor.app"}},"staged":"/me/fetched/build-4","runs":{"app":{"agent":"the.server"}},"process":7,"request":"/me/.codevisor/data/app-update-request.json"}"#

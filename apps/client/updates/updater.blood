@@ -21,6 +21,17 @@ namespace client.updates
     /// The updater itself didn't do its work.
     Broken
 }
+/// What the person reads.
+pub fn Trouble.reason(why: Trouble) -> str {
+    match why {
+        .Unreachable => "The update couldn’t be reached. Check your connection, then try again."
+        .NotGenuine => "The update didn’t arrive as Codevisor published it, so it wasn’t installed. Try again."
+        .NoRoom => "There isn’t enough room on the disk for the update. Make some room, then try again."
+        .Interrupted => "The download stopped. Try again, and it goes on from there."
+        .NotAllowed => "Codevisor may not be replaced where it is. Move it to your own Applications folder, then try again."
+        .Broken => "Codevisor’s updater doesn’t work. Download Codevisor again."
+    }
+}
 @derive(Eq, Show) pub enum Found { Nothing, Newer(Release), Failed(Trouble) }
 /// How far a download is. Its share is there as soon as its size is known.
 @derive(Copy, Eq, Show) pub enum Fetching { Looking, Downloading { share: Option<f32> }, Verifying }
