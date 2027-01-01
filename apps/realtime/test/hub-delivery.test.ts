@@ -43,7 +43,7 @@ describe("hub relay delivery fallback", () => {
       expect(deliverToMachine({ net, resume, sql, retire }, row.device_id, message)).toBe(true)
       expect(send).toHaveBeenCalledWith(socket, message)
       expect(retire).toHaveBeenCalledWith(socket)
-      expect(buffer).toHaveBeenCalledWith(session.connection_id, message)
+      expect(buffer).toHaveBeenCalledWith(session.connection_id, message, session.kind)
     })
   })
 

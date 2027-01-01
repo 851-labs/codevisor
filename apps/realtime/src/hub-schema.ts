@@ -116,7 +116,8 @@ export const HUB_MIGRATIONS: readonly string[] = [
      revoked_at INTEGER NOT NULL
    )`,
   `ALTER TABLE machines ADD COLUMN connected_agents INTEGER NOT NULL DEFAULT 0`,
-  `ALTER TABLE machines ADD COLUMN release_channel TEXT`
+  `ALTER TABLE machines ADD COLUMN release_channel TEXT`,
+  `ALTER TABLE session_buffers ADD COLUMN cumulative_bytes INTEGER`
 ]
 
 export interface MachineRow extends Record<string, SqlStorageValue> {

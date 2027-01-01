@@ -51,17 +51,16 @@ export const announceExpired = (port: HubNoticesPort, session: ResumeSessionRow)
 }
 
 export const abandonSession = (port: HubNoticesPort, session: ResumeSessionRow): void => {
-  const dropped = port.resume.drainBuffers(session.connection_id)
+  const dropped =
+    session.kind === "machine"
+      ? droppedChannels(port.resume.drainBuffers(session.connection_id))
+      : undefined
   port.resume.delete(session.connection_id)
   announceExpired(port, session)
-  if (session.kind === "machine") reportDroppedChannels(port, session.device_id, dropped)
+  if (dropped !== undefined) reportDroppedChannels(port, session.device_id, dropped)
 }
 
-const reportDroppedChannels = (
-  port: HubNoticesPort,
-  machineId: string,
-  messages: Uint8Array[]
-): void => {
+const droppedChannels = (messages: Iterable<Uint8Array>) => {
   const channelsByPeer = new Map<string, Set<string>>()
   for (const message of messages) {
     let envelopes
@@ -78,6 +77,14 @@ const reportDroppedChannels = (
       channelsByPeer.set(header.peerId, channels)
     }
   }
+  return channelsByPeer
+}
+
+const reportDroppedChannels = (
+  port: HubNoticesPort,
+  machineId: string,
+  channelsByPeer: Map<string, Set<string>>
+): void => {
   for (const [peerId, channelIds] of channelsByPeer) {
     for (const socket of port.net.byConnectionId(peerId)) {
       if (!port.net.isRoutable(socket)) continue
@@ -102,7 +109,7 @@ export const bufferOrAbandon = (
   session: ResumeSessionRow,
   message: Uint8Array
 ): boolean => {
-  if (port.resume.buffer(session.connection_id, message)) return true
+  if (port.resume.buffer(session.connection_id, message, session.kind)) return true
   abandonSession(port, session)
   return false
 }
