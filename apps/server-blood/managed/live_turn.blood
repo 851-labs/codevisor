@@ -1,0 +1,146 @@
+namespace server.managed
+
+enum LiveTurn {
+    Idle,
+    Running,
+    Pausing,
+    PausingReload,
+    RestartedDuringPause { end: server.link.Arrived },
+    EndedDuringPause,
+    CancelledDuringPause { end: server.link.Arrived },
+    Resuming,
+    Reloading,
+}
+
+fn LiveTurn.active(turn: LiveTurn) -> bool {
+    match turn {
+        .Running | .Pausing | .Reloading | .PausingReload | .RestartedDuringPause { .. } => true,
+        .Idle | .EndedDuringPause | .CancelledDuringPause { .. } | .Resuming => false,
+    }
+}
+
+fn LiveTurn.pausing(turn: LiveTurn) -> bool {
+    match turn {
+        .Pausing | .PausingReload | .RestartedDuringPause { .. } | .EndedDuringPause | .CancelledDuringPause { .. } => true,
+        .Idle | .Running | .Resuming | .Reloading => false,
+    }
+}
+
+fn LiveTurn.started(mut turn: LiveTurn) -> Verdict {
+    match turn {
+        .Idle | .Running => turn = .Running,
+        .Pausing | .EndedDuringPause => turn = .Pausing,
+        .CancelledDuringPause { end } => turn = .RestartedDuringPause { end: end.clone() },
+        .RestartedDuringPause { .. } => {},
+        .PausingReload => {
+            turn = .Pausing
+            return .Swallow
+        },
+        .Resuming | .Reloading => {
+            turn = .Running
+            return .Swallow
+        },
+    }
+    .Forward
+}
+
+fn LiveTurn.ended(mut turn: LiveTurn, arrived: server.link.Arrived) -> Verdict {
+    if turn.pausing() && arrived.event.record("payload").is_text("stopReason", "cancelled") {
+        turn = .CancelledDuringPause { end: arrived.clone() }
+        return .SetAside
+    }
+    turn.finish()
+    .Finish
+}
+
+fn LiveTurn.finish(mut turn: LiveTurn) {
+    match turn {
+        .Pausing | .PausingReload | .EndedDuringPause => turn = .EndedDuringPause,
+        .RestartedDuringPause { end } => turn = .CancelledDuringPause { end: end.clone() },
+        .CancelledDuringPause { .. } => {},
+        .Idle | .Running | .Reloading | .Resuming => turn = .Idle,
+    }
+}
+
+fn LiveTurn.pause(mut turn: LiveTurn) -> bool {
+    match turn {
+        .Running => turn = .Pausing,
+        .Reloading => turn = .PausingReload,
+        .PausingReload | .RestartedDuringPause { .. } | .Idle | .Pausing | .EndedDuringPause | .CancelledDuringPause { .. } | .Resuming => return false,
+    }
+    true
+}
+
+fn LiveTurn.release_pause(mut turn: LiveTurn) -> Option<server.link.Arrived> {
+    match move std.mem.replace(mut turn, LiveTurn.Idle) {
+        .Pausing | .Running => turn = .Running,
+        .CancelledDuringPause { end } => return .Some(move end),
+        .RestartedDuringPause { end } => {
+            turn = .Running
+            return .Some(move end)
+        },
+        .PausingReload => turn = .Reloading,
+        .Idle | .EndedDuringPause => {},
+        .Resuming => turn = .Resuming,
+        .Reloading => turn = .Reloading,
+    }
+    .None
+}
+
+fn LiveTurn.resume(mut turn: LiveTurn) {
+    match turn {
+        .Idle => turn = .Resuming,
+        .Running => turn = .Reloading,
+        .Resuming | .Reloading | .PausingReload | .RestartedDuringPause { .. } | .Pausing | .EndedDuringPause | .CancelledDuringPause { .. } => {},
+    }
+}
+
+fn LiveTurn.load_failed(mut turn: LiveTurn) {
+    match turn {
+        .Resuming => turn = .Idle,
+        .Reloading => turn = .Running,
+        .PausingReload => turn = .Pausing,
+        .RestartedDuringPause { .. } | .Idle | .Running | .Pausing | .EndedDuringPause | .CancelledDuringPause { .. } => {},
+    }
+}
+
+test "finishing after the update preflight prevents a stale pause" {
+    let turn: LiveTurn = .Running
+    assert turn.active()
+    turn.finish()
+    assert !turn.pause()
+    assert !turn.pausing()
+}
+
+test "pause defers cancellation and retry consumes the next start once" {
+    let turn: LiveTurn = .Running
+    assert turn.pause()
+    let event = server.values.object().with("payload", server.values.object().with_text("stopReason", "cancelled"))
+    let arrived = server.link.Arrived { journal: "sample", seq: 5, route: "chat", event, answers: .None }
+    assert turn.ended(arrived) == .SetAside
+    assert !turn.active() && turn.pausing()
+    assert turn.release_pause() is .Some(held) && held.seq == 5
+    assert turn.release_pause() is .None
+    turn.resume()
+    assert turn.started() == .Swallow
+    assert turn.started() == .Forward
+    turn.load_failed()
+    assert turn.active()
+}
+
+test "a pause requested during reload still suppresses only the resumed start" {
+    let turn: LiveTurn = .Running
+    turn.resume()
+    assert turn.pause()
+    assert turn.started() == .Swallow
+    assert turn.pausing()
+    assert turn.release_pause() is .None
+    assert turn.active()
+}
+
+fn LiveTurn.keeps(turn: LiveTurn, seq: u64) -> bool {
+    match turn {
+        .CancelledDuringPause { end } | .RestartedDuringPause { end } => end.seq == seq,
+        .Idle | .Running | .Pausing | .PausingReload | .EndedDuringPause | .Resuming | .Reloading => false,
+    }
+}

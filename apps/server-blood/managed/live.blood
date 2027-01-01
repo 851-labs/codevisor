@@ -3,10 +3,7 @@ namespace server.managed
 pub linear struct Live { priv state: std.sync.Shared<std.sync.Mutex<LiveState>> }
 
 priv struct LiveState {
-    active: std.Set<str>,
-    pausing: std.Set<str>,
-    resuming: std.Set<str>,
-    ends: Map<str, server.link.Arrived>,
+    turns: Map<str, LiveTurn>,
     held: Map<str, Vec<server.link.Arrived>>,
 }
 
@@ -14,10 +11,7 @@ priv struct LiveState {
 
 pub fn Live.new() -> Live {
     Live { state: std.sync.Shared.new_mutex(LiveState {
-        active: std.Set.new<str>(),
-        pausing: std.Set.new<str>(),
-        resuming: std.Set.new<str>(),
-        ends: Map.new<str, server.link.Arrived>(),
+        turns: Map.new<str, LiveTurn>(),
         held: Map.new<str, Vec<server.link.Arrived>>(),
     }) }
 }
@@ -29,53 +23,37 @@ pub fn Live.release(move live: Live) {
     std.sync.Shared.release_mutex(move state)
 }
 
+priv fn LiveState.change<T>(mut state: LiveState, chat: str, action: (mut LiveTurn) -> T from { action }) -> T {
+    let turn = state.turns.remove(chat) ?? LiveTurn.Idle
+    let result = action(mut turn)
+    if !(turn is .Idle) { state.turns.insert(chat.clone(), move turn) }
+    result
+}
+
 pub fn Live.judge(live: Live, arrived: server.link.Arrived) -> Verdict {
     if !arrived.event.is_text("kind", "session.updated") { return .Forward }
-    let payload = arrived.event.record("payload")
-    live.state.with_mutex({ mut state =>
-        let chat = arrived.route.clone()
-        match payload.said("turnState") {
-            "started" => {
-                let _ = state.active.insert(chat.clone())
-                if state.resuming.remove(chat) { Verdict.Swallow } else { Verdict.Forward }
-            },
-            "ended" => {
-                let _ = state.resuming.remove(chat)
-                if !state.pausing.contains(chat) || !payload.is_text("stopReason", "cancelled") { return Verdict.Finish }
-                let _ = state.active.remove(chat)
-                state.ends.insert(chat, arrived.clone())
-                Verdict.SetAside
-            },
-            _ => Verdict.Forward,
-        }
-    })
+    match arrived.event.record("payload").said("turnState") {
+        "started" => live.state.with_mutex({ mut state => state.change(arrived.route, { mut turn => turn.started() }) }),
+        "ended" => live.state.with_mutex({ mut state => state.change(arrived.route, { mut turn => turn.ended(arrived) }) }),
+        _ => .Forward,
+    }
 }
 
-pub fn Live.is_active(live: Live, chat: str) -> bool { live.state.with_mutex({ mut state => state.active.contains(chat) }) }
+pub fn Live.is_active(live: Live, chat: str) -> bool { live.state.with_mutex({ mut state => state.turns.lookup(chat) is .Some(turn) && turn.active() }) }
 
-pub fn Live.is_busy(live: Live) -> bool { live.state.with_mutex({ mut state => state.active.len() > 0 }) }
+pub fn Live.is_busy(live: Live) -> bool { live.state.with_mutex({ mut state => state.turns.values_view().any({ turn => turn.active() }) }) }
 
-pub fn Live.end(live: Live, chat: str) { live.state.with_mutex({ mut state => let _ = state.active.remove(chat) }) }
+pub fn Live.end(live: Live, chat: str) { live.state.with_mutex({ mut state => state.change(chat, { mut turn => turn.finish() }) }) }
 
-pub fn Live.begin_pause(live: Live, chat: str) {
-    live.state.with_mutex({ mut state =>
-        let _ = state.pausing.insert(chat.clone())
-        let _ = state.ends.remove(chat)
-    })
-}
+pub fn Live.begin_pause(live: Live, chat: str) -> bool { live.state.with_mutex({ mut state => state.change(chat, { mut turn => turn.pause() }) }) }
 
-pub fn Live.end_pause(live: Live, chat: str) -> Option<server.link.Arrived> {
-    live.state.with_mutex({ mut state =>
-        let _ = state.pausing.remove(chat)
-        state.ends.remove(chat)
-    })
-}
+pub fn Live.end_pause(live: Live, chat: str) -> Option<server.link.Arrived> { live.state.with_mutex({ mut state => state.change(chat, { mut turn => turn.release_pause() }) }) }
 
-pub fn Live.is_pausing(live: Live, chat: str) -> bool { live.state.with_mutex({ mut state => state.pausing.contains(chat) }) }
+pub fn Live.is_pausing(live: Live, chat: str) -> bool { live.state.with_mutex({ mut state => state.turns.lookup(chat) is .Some(turn) && turn.pausing() }) }
 
-pub fn Live.set_resuming(live: Live, chat: str, on: bool) {
-    live.state.with_mutex({ mut state => let _ = if on { state.resuming.insert(chat.clone()) } else { state.resuming.remove(chat) } })
-}
+pub fn Live.resume(live: Live, chat: str) { live.state.with_mutex({ mut state => state.change(chat, { mut turn => turn.resume() }) }) }
+
+pub fn Live.load_failed(live: Live, chat: str) { live.state.with_mutex({ mut state => state.change(chat, { mut turn => turn.load_failed() }) }) }
 
 pub fn Live.hold(live: Live, chat: str) { live.state.with_mutex({ mut state => state.held.insert(chat.clone(), []) }) }
 
@@ -89,7 +67,7 @@ pub fn Live.held_back(live: Live, arrived: server.link.Arrived) -> bool {
 
 pub fn Live.keeps(live: Live, arrived: server.link.Arrived) -> bool {
     live.state.with_mutex({ mut state =>
-        if state.ends.lookup(arrived.route) is .Some(end) && end.seq == arrived.seq { return true }
+        if state.turns.lookup(arrived.route) is .Some(turn) && turn.keeps(arrived.seq) { return true }
         let held = state.held.lookup(arrived.route) ?? []
         held.any({ record => record.seq == arrived.seq })
     })
