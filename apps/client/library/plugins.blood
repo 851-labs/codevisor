@@ -26,11 +26,13 @@ impl client.calls.Question<client.workspaces.PluginEvent> for PluginQuestion {
                 .New(_) => api.post_plugin_accounts(id, body)
                 .Existing(account) => api.put_plugin_account(id, account.id, body)
             }
-            .Authorize(id, login, body) => {
+            .SignIn(id, .Again(_, _, body)) | .SignIn(id, .Add(_, body)) => {
                 let request = api.post_plugin_accounts_oauth_start(id, api.StartPluginAccountOAuthRequest {})
                 request.body = std.json.encode(Authorization {
                     label: body.label.clone(), values: body.values.clone()
-                    account_id: if login is .Again(account, _) { .Some(account.clone()) } else { .None }
+                    account_id: if q.action is .SignIn(_, .Again(account, _, _)) {
+                        .Some(account.clone())
+                    } else { .None }
                 })
                 request
             }
@@ -40,9 +42,6 @@ impl client.calls.Question<client.workspaces.PluginEvent> for PluginQuestion {
             .Subscriptions => api.get_plugins_events_subscriptions(api.GetPluginsEventsSubscriptionsQuery {})
             .Unsubscribe(id) => api.delete_plugins_events_subscription(id)
             .SignIn(id, .Server) => api.post_mcp_oauth_start(id)
-            .SignIn(id, login) => api.post_plugin_accounts_oauth_start(id, api.StartPluginAccountOAuthRequest {
-                account_id: if login is .Again(account, _) { .Some(account.clone()) } else { .None }
-            })
             .Detect(url) => api.post_mcps_detect_auth(api.DetectMcpAuthRequest { url: url.clone() })
             .Update(id, patch) => api.patch_mcp(id, patch)
             .Create(draft) => api.post_mcps(server_body(draft))
@@ -88,7 +87,7 @@ priv fn PluginQuestion.decode(
         .Tools(_) => .Ok(.Tools(reply.read<Vec<api.McpTool>>()?))
         .Accounts(_) => .Ok(.Accounts(reply.read<api.PluginAccountsResponse>()?))
         .Subscriptions => .Ok(.Subscriptions(reply.read<api.PluginEventSubscriptionsResponse>()?))
-        .Authorize(_, _, _) | .SignIn(_, _) => {
+        .SignIn(_, _) => {
             let _ = reply.done()?
             .Ok(.Browser)
         }
