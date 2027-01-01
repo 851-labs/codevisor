@@ -153,3 +153,32 @@ test "a child that arrives first waits under its parent and ignores stale update
     assert !child.apply_tool(mut t)
     assert t.parts.len() == 1 && t.parts[0] is .Did(step) && step.title == "Inspect" && step.children.len() == 1
 }
+
+test "the pending question wins over a plan and an old answer cannot remove its replacement" {
+    let q = r#"{"id":"a","question":"Which?","options":[{"label":"A"}],"allowsOther":false}"#
+    let one = "{\"sessionUpdate\":\"question\",\"questionId\":\"one\",\"questions\":[$q]}"
+    let two = one.replace("one", "two")
+    let extra = ",\"pendingQuestion\":$one,\"pendingPlanApproval\":true"
+    let h = hearing(page(1, [answer("t", "Plan", r#","planDocument":"Make it","isGenerating":true"#)], extra))?
+    assert h.shown.request is .Some(.Question(a)) && a.id == "one"
+    let _ = h.hear("session.output", two)
+    let done = "{\"sessionUpdate\":\"question_resolved\",\"questionId\":\"one\","
+    done.push("\"outcome\":\"answered\",\"questions\":[$q],\"answers\":{\"a\":{\"answers\":[\"A\"]}}}")
+    let _ = h.hear("session.output", done)
+    assert h.shown.request is .Some(.Question(a)) && a.id == "two"
+    let _ = h.hear("session.output", done.replace("one", "two"))
+    assert h.shown.request == .Some(.PlanApproval("Make it"))
+    let _ = h.hear("session.output", one)
+    assert h.shown.request == .Some(.PlanApproval("Make it"))
+    let _ = h.hear("session.attention.updated", r#"{"pendingPlanApproval":false}"#)
+    assert h.shown.request is .None
+}
+
+test "the current question still waits in a snapshot taken after agent output has stopped" {
+    let q = r#"{"id":"a","question":"Which?","options":[{"label":"A"}],"allowsOther":false}"#
+    let one = "{\"sessionUpdate\":\"question\",\"questionId\":\"one\",\"questions\":[$q]}"
+    let extra = ",\"pendingQuestion\":$one"
+    let items = ",\"interactions\":[{\"id\":\"one\",\"payload\":{\"questions\":[$q]}}]"
+    let h = hearing(page(1, [answer("t", "", items)], extra))?
+    assert h.shown.items[0] is .Turn(t) && t.parts[0] is .Asked(a) && a.outcome is .Waiting
+}

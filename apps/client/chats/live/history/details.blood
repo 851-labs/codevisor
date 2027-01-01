@@ -129,7 +129,7 @@ priv fn merge_entries(mut turn: client.chats.Turn, entries: Vec<Said>, newer: bo
 }
 
 priv fn position(part: client.chats.Part) -> i64 {
-    match part { .Said(m) => m.position, .Did(step) => step.position }
+    match part { .Said(m) => m.position, .Did(step) => step.position, .Asked(a) => a.position }
 }
 
 test "steps fetched during streaming cannot roll a newer message or a tool back" {

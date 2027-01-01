@@ -58,7 +58,10 @@ pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => 
 }
 
 /// What is known of a chat.
+// Independent: the history cursor, goal and current request change separately on the session socket.
 @derive(Eq, Show) pub struct Chat {
+    pub request: Option<Request> = .None
+    pub goal: Option<Goal> = .None
     /// Oldest first.
     pub items: Vec<Item> = []
     pub waiting: Vec<WaitingPrompt> = []

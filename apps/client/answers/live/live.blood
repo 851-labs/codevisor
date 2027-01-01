@@ -1,0 +1,24 @@
+namespace client.answers.live
+
+pub struct Question { priv chat: str, priv reply: client.answers.Reply }
+impl client.calls.Question<client.answers.Event> for Question {
+    fn request(q: Self) -> api.Request {
+        match q.reply {
+            .Answer { question, entries } => api.post_session_question_answer(q.chat, question,
+                api.SetQuestionAnswerRequest { outcome: .Answered, answers: .Some(entries.clone()) })
+            .Dismiss(question) => api.post_session_question_answer(q.chat, question,
+                api.SetQuestionAnswerRequest { outcome: .Cancelled })
+            .ClearPlan => api.delete_session_plan_approval(q.chat)
+        }
+    }
+    fn event(_q: Self, id: core.RequestId, reply: api.Reply) -> client.answers.Event {
+        client.answers.Event { id, result: reply.done() }
+    }
+}
+pub layer Live(line: view Mutex<client.calls.Line<Question, client.answers.Event>>): client.answers.Answers {
+    fn send(machine: client.workspaces.MachineId, chat: client.workspaces.ChatId,
+        reply: client.answers.Reply) -> core.RequestId {
+        line.with { mut l => l.ask(machine, Question { chat: chat.text.clone(), reply: reply.clone() }) }
+    }
+    fn take_events() -> Vec<client.answers.Event> { line.with { mut l => l.take_events() } }
+}

@@ -1,0 +1,10 @@
+/// Part: answer an agent request without replacing the message draft.
+Package {
+    name: "client.questions"
+    caps: []
+    deps: [
+        Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.workspaces" }
+        Dep { name: "client.chats" }, Dep { name: "client.answers" }
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+    ]
+}

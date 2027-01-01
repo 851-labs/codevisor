@@ -42,6 +42,8 @@ struct Workers {
     bodies: std.sync.Mutex<calls.Line<chats.live.BodyQuestion, chats.BodyEvent>>
     setup: std.sync.Mutex<calls.Line<desktop_setup.live.Question, desktop_setup.Event>>
     priv setup_end: std.sync.Channel<worker.WorkerEnd<calls.Job<desktop_setup.live.Question>, desktop_setup.Event>>
+    answers: std.sync.Mutex<calls.Line<answers.live.Question, answers.Event>>
+    priv answers_end: std.sync.Channel<worker.WorkerEnd<calls.Job<answers.live.Question>, answers.Event>>
     models: std.sync.Mutex<calls.Line<models.live.Question, models.Event>>
     inspections: std.sync.Mutex<calls.Line<inspections.live.Question, inspections.Event>>
     skills: std.sync.Mutex<calls.Line<library.Question, workspaces.SkillEvent>>
@@ -91,6 +93,7 @@ fn Workers.open() -> Workers {
     let (plugins, plugins_end) = calls.Line.open<library.PluginQuestion, workspaces.PluginEvent>()
     let (bodies, bodies_end) = calls.Line.open<chats.live.BodyQuestion, chats.BodyEvent>()
     let (setup, setup_end) = calls.Line.open<desktop_setup.live.Question, desktop_setup.Event>()
+    let (answers, answers_end) = calls.Line.open<answers.live.Question, answers.Event>()
     let (models, models_end) = calls.Line.open<models.live.Question, models.Event>()
     let (inspections, inspections_end) = calls.Line.open<inspections.live.Question, inspections.Event>()
     let (skills, skills_end) = calls.Line.open<library.Question, workspaces.SkillEvent>()
@@ -120,6 +123,7 @@ fn Workers.open() -> Workers {
         plugins: std.sync.Mutex.new(move plugins), plugins_end: move plugins_end
         bodies: std.sync.Mutex.new(move bodies), bodies_end: move bodies_end
         setup: std.sync.Mutex.new(move setup), setup_end: move setup_end
+        answers: std.sync.Mutex.new(move answers), answers_end: move answers_end
         models: std.sync.Mutex.new(move models), models_end: move models_end
         inspections: std.sync.Mutex.new(move inspections), inspections_end: move inspections_end
         skills: std.sync.Mutex.new(move skills), skills_end: move skills_end
@@ -172,6 +176,8 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
         let bodies = fork { calls.run_worker<chats.live.BodyQuestion, chats.BodyEvent>(k.bodies_end) }
         let setting_up = fork { calls.run_worker<desktop_setup.live.Question, desktop_setup.Event>(k.setup_end) }
         defer std.tasks.Task.cancel(move setting_up)
+        let answers = fork { calls.run_worker<answers.live.Question, answers.Event>(k.answers_end) }
+        defer std.tasks.Task.cancel(move answers)
         let models = fork { calls.run_worker<models.live.Question, models.Event>(k.models_end) }
         let inspections = fork { calls.run_worker<inspections.live.Question, inspections.Event>(k.inspections_end) }
         let skills = fork { calls.run_worker<library.Question, workspaces.SkillEvent>(k.skills_end) }
@@ -245,6 +251,7 @@ fn Workers.close(move k: Workers) {
         plugins, plugins_end, skills, skills_end, models, models_end,
         inspections, inspections_end,
         devices, devices_end, video_starts, video_link,
+        answers, answers_end,
         starts, starts_end,
         review, review_end, machines_end, files, files_end, uploads, uploads_end, transfers, transfers_end } = move k
     calls.Line.close(std.sync.Mutex.into_inner(move filing), move filing_end)
@@ -254,6 +261,7 @@ fn Workers.close(move k: Workers) {
     calls.Line.close(std.sync.Mutex.into_inner(move plugins), move plugins_end)
     calls.Line.close(std.sync.Mutex.into_inner(move bodies), move bodies_end)
     calls.Line.close(std.sync.Mutex.into_inner(move setup), move setup_end)
+    calls.Line.close(std.sync.Mutex.into_inner(move answers), move answers_end)
     calls.Line.close(std.sync.Mutex.into_inner(move models), move models_end)
     calls.Line.close(std.sync.Mutex.into_inner(move inspections), move inspections_end)
     calls.Line.close(std.sync.Mutex.into_inner(move skills), move skills_end)

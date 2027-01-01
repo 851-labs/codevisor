@@ -18,6 +18,7 @@ pub enum PaneEvent {
     Found(client.find.Answer)
     Browser(client.links.Answer)
     Model(client.models.Event)
+    Answered(client.answers.Event)
     Body(client.chats.BodyEvent)
     Upload(client.uploads.Event)
     Chat(client.chats.ChatEvent), Document(client.workspaces.DocumentEvent), Review(client.workspaces.ReviewEvent)
@@ -109,6 +110,7 @@ pub fn State.accepts(s: State, event: PaneEvent) -> bool {
         .Browser(e) => s is .Chat(part) && part.awaits_browser(e)
         .Body(e) => s is .Chat(part) && part.accepts_body(e.id)
         .Upload(e) => s is .Chat(part) && part.accepts_upload(e)
+        .Answered(e) => s is .Chat(part) && part.accepts_answer(e)
         .Model(e) => s is .Chat(part) && part.accepts_model(e)
         .Chat(e) => s is .Chat(part) && part.accepts(e)
         .Terminal(e) => s is .Shell(part) && part.accepts(e)
@@ -122,6 +124,7 @@ pub fn Msg.event(move event: PaneEvent) -> Msg {
         .Browser(e) => .Chat(.BrowserAnswer(e))
         .Body(e) => .Chat(.Body(move e))
         .Upload(e) => .Chat(.Composer(.Uploaded(move e)))
+        .Answered(e) => .Chat(.Questions(.Finished(move e)))
         .Model(e) => .Chat(.Composer(.Model(move e)))
         .Chat(e) => .Chat(.Event(move e))
         .Terminal(e) => .Shell(.Event(move e))
@@ -136,6 +139,7 @@ pub fn State.file(s: State) -> Option<str> {
 /// `shows` is whether the tab is the selected one.
 pub fn State.ask(s: State, space: client.workspaces.Workspace, tab: str, pane: u64, shows: bool) -> Option<Msg> needs {
     client.find.Search, client.links.Browser, client.models.Models, client.chats.Bodies, client.uploads.Uploads
+    client.answers.Answers
     client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals
 } {
     if s is .Chat(part) {
@@ -143,6 +147,7 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace, tab: str, pane: u
         if part.ask_browser() is .Some(m) { return .Some(.Chat(move m)) }
         if shows && part.ask_body(space.machine) is .Some(m) { return .Some(.Chat(move m)) }
         if part.ask_upload(space.machine) is .Some(m) { return .Some(.Chat(move m)) }
+        if part.ask_answer(space.machine) is .Some(m) { return .Some(.Chat(move m)) }
         if part.ask_models(space.machine, shows) is .Some(m) { return .Some(.Chat(move m)) }
         let m = part.ask(space.machine, shows) ?? return .None
         return .Some(.Chat(move m))

@@ -3,6 +3,10 @@ namespace client.chats.live
 
 /// What is known of a chat: all up to `cursor`, from its first item here on.
 struct Record {
+    question: Option<client.chats.Questionnaire> = .None
+    resolved: Set<str> = Set.new()
+    plan: Option<str> = .None
+    goal: Option<client.chats.Goal> = .None
     items: Vec<client.chats.Item> = []
     /// Where the items before the first are, if there are any.
     before: Option<str> = .None
@@ -14,6 +18,7 @@ struct Record {
 }
 fn Record.of(page: api.TranscriptPage) -> Record {
     let r = Record { items: items_of(page), before: page.next_before.clone(), cursor: page.event_cursor }
+    r.load_requests(page)
     for i in page.items {
         if !i.is_generating { continue }
         r.began = milliseconds(i.started_at ?? i.created_at)
@@ -22,9 +27,14 @@ fn Record.of(page: api.TranscriptPage) -> Record {
     r
 }
 fn Record.words(r: Record, outgoing: Vec<Outgoing>) -> client.chats.Chat {
-    client.chats.Chat { items: r.items.clone(), waiting: words_of(outgoing), has_earlier: r.before is .Some(_) }
+    client.chats.Chat {
+        items: r.items.clone(), waiting: words_of(outgoing), has_earlier: r.before is .Some(_)
+        request: r.request(), goal: r.goal.clone()
+    }
 }
-fn items_of(page: api.TranscriptPage) -> Vec<client.chats.Item> { [item_of(i) for i in page.items] }
+fn items_of(page: api.TranscriptPage) -> Vec<client.chats.Item> {
+    [item_of(i, page.pending_question) for i in page.items]
+}
 fn files_of(refs: Option<Vec<api.AttachmentRef>>) -> Vec<client.chats.Attachment> {
     let attachments: Vec<client.chats.Attachment> = []
     if refs is .Some(files) {
@@ -37,7 +47,7 @@ fn files_of(refs: Option<Vec<api.AttachmentRef>>) -> Vec<client.chats.Attachment
     }
     attachments
 }
-priv fn item_of(i: api.TranscriptItem) -> client.chats.Item {
+priv fn item_of(i: api.TranscriptItem, pending: Option<api.QuestionPayload>) -> client.chats.Item {
     let attachments = files_of(i.attachments)
     let more = remaining_text(i.text, i.text_resource)
     if i.role is .User {
@@ -46,6 +56,7 @@ priv fn item_of(i: api.TranscriptItem) -> client.chats.Item {
         })
     }
     let parts: Vec<client.chats.Part> = []
+    history_questions(i, pending, mut parts)
     if !i.text.is_empty() || !attachments.is_empty() {
         parts.push(.Said(client.chats.Message {
             id: message_id(i), text: i.text.clone(), attachments, more
@@ -124,6 +135,13 @@ fn Record.take(
     r.cursor = event.id
     // One that can't be read is of a newer server, about something that doesn't show here.
     let said = event.payload.read<Said>() ?? return
+    if event.kind is .SessionOutput && said.parent_tool_call_id is .None {
+        if said.session_update is .Some("question" | "question_resolved") {
+            r.receive_question(event, said, mut changes)
+            return
+        }
+    }
+    if event.kind is .SessionUpdated | .SessionAttentionUpdated { r.receive_status(event.payload, mut changes) }
     match event.kind {
         .SessionOutput if said.role is .Some("user") => r.take_prompt(said, mut outgoing, mut changes)
         .SessionOutput => r.take_output(said, mut changes)
@@ -140,7 +158,7 @@ fn Record.take(
 }
 /// The turn that an event is about. One that isn't there yet begins with it. What an agent thinks and does names none,
 /// and is about the turn that runs.
-priv fn Record.turn_index(mut r: Record, said: Said) -> Option<u64> {
+fn Record.turn_index(mut r: Record, said: Said) -> Option<u64> {
     let i = r.items.len()
     let .Some(id) = said.chat_item_id else {
         let runs = i > 0 && r.items[i - 1] is .Turn(client.chats.Turn { progress: .Running(_), .. })
@@ -159,6 +177,18 @@ priv fn Record.end_turn(
 ) {
     let .Turn(turn) = r.items[i] else { return }
     let finished = turn.clone()
+    for j in 0..finished.parts.len() {
+        if finished.parts[j] is .Asked(a) && a.outcome is .Waiting {
+            if r.question is .Some(q) && q.id == a.request.id {
+                r.question = .None
+                changes.push(.Request(r.request()))
+            }
+            let _ = r.resolved.insert(a.request.id.clone())
+            let old = a.clone()
+            old.outcome = .Advanced
+            finished.parts[j] = .Asked(move old)
+        }
+    }
     finished.progress = move end
     r.items[i] = .Turn(move finished)
     changes.push(.Item(r.items[i].clone()))
@@ -230,7 +260,6 @@ priv fn Record.take_output(mut r: Record, said: Said, mut changes: Vec<client.ch
     let activity: client.chats.Activity = match said.session_update ?? "" {
         "agent_message_patch" | "agent_message_chunk" => .Writing
         "agent_thought_chunk" => .Thinking
-        "question" => .WaitingForAnswer, "question_resolved" => .Thinking
         _ => return
     }
     let i = r.turn_index(said) ?? return

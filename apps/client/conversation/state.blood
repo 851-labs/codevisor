@@ -2,6 +2,7 @@
 namespace client.conversation
 
 pub struct State {
+    priv questions: client.questions.State = client.questions.State.new()
     priv find: kit.FindState = kit.FindState.new()
     priv search: Search = .Closed
     priv original: Original = .Idle
@@ -41,6 +42,7 @@ enum Ask {
 }
 
 pub enum Msg {
+    Questions(client.questions.Msg)
     AddToChat
     Locating(core.RequestId), LoadSource, DismissSource, SourceTimeout(u64), ClearOriginal(u64)
     RetryFiles(str), DiscardFiles(str)
@@ -126,3 +128,11 @@ pub fn State.ask_upload(s: State, machine: client.workspaces.MachineId) -> Optio
     .Some(.Composer(move m))
 }
 pub fn State.accepts_upload(s: State, e: client.uploads.Event) -> bool { s.composer.accepts_upload(e) }
+
+pub fn State.ask_answer(s: State, machine: client.workspaces.MachineId) -> Option<Msg> needs {
+    client.answers.Answers
+} {
+    let m = s.questions.ask(machine, s.chat) ?? return .None
+    .Some(.Questions(move m))
+}
+pub fn State.accepts_answer(s: State, e: client.answers.Event) -> bool { s.questions.accepts(e) }
