@@ -1,13 +1,44 @@
 namespace updater.live
 
 /// The parts that each system does in its own way.
-pub fn copy_tree(from: str, to: str) -> bool needs { std.sys.Fs, std.sys.Process } {
-    match std.os.target_os() {
-        // A clone. It takes no room until one of the two changes.
+@derive(std.Eq, Copy)
+pub enum Copying { Done, NoRoom, Failed }
+
+/// What stays free after a real copy. The Blood server leaves as much when it copies its database.
+priv const SPARE_BYTES: u64 = 1_000_000_000
+
+/// A clone where the disk can do that. It takes no room until one of the two changes.
+pub fn copy_tree(from: str, to: str) -> Copying needs { Native, std.sys.Fs, std.sys.Process } {
+    let is_cloned = match std.os.target_os() {
         1 => tool("/bin/cp", ["-cRp", from.clone(), to.clone()], LONG_MS) is .Some(_)
-        2 => copy_on_windows(from, to)
-        _ => tool("cp", ["-a", "--reflink=auto", "--", from.clone(), to.clone()], LONG_MS) is .Some(_)
+        2 => false
+        _ => tool("cp", ["-a", "--reflink=always", "--", from.clone(), to.clone()], LONG_MS) is .Some(_)
     }
+    if is_cloned { return .Done }
+    if std.os.target_os() == 1 { return .Failed }
+    if !has_room_for(from, to) { return .NoRoom }
+    // A clone that failed can leave empty files.
+    let _ = try std.sys.Fs.remove(to)
+    let _ = try std.sys.Fs.remove_tree(to)
+    let is_copied = if std.os.target_os() == 2 { copy_on_windows(from, to) } else {
+        tool("cp", ["-a", "--reflink=never", "--", from.clone(), to.clone()], LONG_MS) is .Some(_)
+    }
+    if is_copied { .Done } else { .Failed }
+}
+
+priv fn has_room_for(from: str, to: str) -> bool needs { Native, std.sys.Fs } {
+    let .Some(folder) = folder_of(to) else { return true }
+    let free = Native.free_bytes(folder)
+    // A disk that doesn't answer isn't taken for a full one.
+    free < 0 || free.to_u64() >= size_with_everything(from) + SPARE_BYTES
+}
+
+/// What a file or a whole folder takes up.
+priv fn size_with_everything(path: str) -> u64 needs { std.sys.Fs } {
+    let entries = (try std.sys.Fs.list(path)).ok() ?? return size_of(path)
+    let bytes: u64 = 0
+    for entry in entries { bytes += size_with_everything("$path/${entry.name}") }
+    bytes
 }
 
 /// Windows writes the names of files at once.

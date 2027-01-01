@@ -82,6 +82,7 @@ test("a version that crashes gives its place back", async () => {
   await prepare(3, makeVersion(join(root, "staged again"), 3, "crashes"), undefined)
   await becomes((now) => now.restored?.why === "crashed")
   assert.equal(currentBuild(), 1)
+  await disappears(join(root, "update/data.sqlite"))
 })
 
 test("it isn't fetched again", { skip: cannotFetch }, async () => {
@@ -96,6 +97,18 @@ test("a feed that somebody changed is refused", { skip: cannotFetch }, async () 
   feed.payload = Buffer.from(JSON.stringify(changed)).toString("base64")
   writeFileSync(path, JSON.stringify(feed))
   assert.deepEqual((await fetchNewest()).state, { failed: { why: "not_signed" } })
+})
+
+test("a change that was cut off goes on when the next version starts", async () => {
+  const plan = planFor(5, makeVersion(join(root, "staged at last"), 5, "works"), undefined)
+  const since = Date.now()
+  writeFileSync(record, JSON.stringify({ ...plan, state: "swapping", begun_ms: since }))
+  assert.equal((await run("resume", record)).status, 0)
+  await becomes((now) => now === "healthy")
+  assert.equal(currentBuild(), 5)
+  assert.equal((await run("resume", record)).status, 0)
+  assert.equal((await run("restore", record)).status, 0)
+  assert.equal(currentBuild(), 1)
 })
 
 function buildUpdater() {
@@ -200,13 +213,13 @@ async function end(child) {
   await ended
 }
 
-async function prepare(build, staged, old) {
+function planFor(build, staged, old) {
   const pointer = {
     path: join(root, "pointer"),
     versions: join(root, "versions"),
     installed: join(root, "installed")
   }
-  const plan = {
+  return {
     old_build: 1,
     new_build: build,
     place: isWindows ? { pointer } : { folder: { path: join(root, "installed") } },
@@ -220,8 +233,11 @@ async function prepare(build, staged, old) {
     begun_ms: 0,
     since_ms: 0
   }
+}
+
+async function prepare(build, staged, old) {
   const path = join(root, "plan.json")
-  writeFileSync(path, JSON.stringify(plan))
+  writeFileSync(path, JSON.stringify(planFor(build, staged, old)))
   const { status, said } = await run("prepare", path, record)
   assert.equal(status, 0, said)
 }
@@ -270,6 +286,11 @@ async function becomes(isIt) {
     await wait(100)
   }
   assert.fail(`It stays ${readFileSync(record, "utf8")}`)
+}
+
+async function disappears(path) {
+  for (let left = 50; left > 0 && existsSync(path); left--) await wait(100)
+  assert.ok(!existsSync(path), `${path} is still there`)
 }
 
 function endVersion(build) {
