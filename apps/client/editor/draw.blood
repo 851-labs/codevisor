@@ -205,7 +205,7 @@ priv fn State.input(s: State, move e: ui.InputEvent, seen: kit.cells.Viewport, o
         _ => .Pass
     }
 }
-priv fn key_reply(key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
+fn key_reply(key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
     if mods.ctrl && key is .Char { ch: 'g' } { return .Send(.Jump) }
     if mods.cmd && key is .Char { ch } {
         return match ch {
@@ -215,7 +215,7 @@ priv fn key_reply(key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
         }
     }
     match key {
-        .Left | .Right | .Up | .Down => .Send(.Move(key, mods))
+        .Left | .Right | .Up | .Down | .Home | .End => .Send(.Move(key, mods))
         .Space => .Send(.Insert(" ")), .Enter => .Send(.Insert("\n")), .Tab => .Send(.Insert("\t"))
         .Backspace => .Send(.Backspace), _ => .Pass
     }

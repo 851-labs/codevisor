@@ -35,6 +35,8 @@ fn State.move_carets(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
         let start = s.buffer.line_start(line)
         let column = c.head - start
         c.head = match key {
+            .Home => if mods.cmd { 0 } else { start }
+            .End => if mods.cmd { s.buffer.len() } else { s.buffer.line_end(line) }
             .Left => if mods.cmd { start } else { s.buffer.floor(c.head.saturating_sub(1)) }
             .Right => if mods.cmd { s.buffer.line_end(line) } else { next(s.buffer, c.head) }
             .Up | .Down => {
