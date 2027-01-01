@@ -1,0 +1,20 @@
+namespace client.mac_viewer.live
+
+test "A missing preferred display never opens another screen" {
+    let q = capabilities("viewer")
+    assert q.body.contains(r#""viewerId":"viewer""#)
+    let h = Host {
+        version: 1, status: "available", displays: [Display { id: "wide", name: "Wide", width: 1200, height: 800 }]
+        engines: .Some(["v2"]), abilities: .Some(["app-sessions", "display-switch"])
+        reason: .None, message: .None, holder_name: .None, display: .None, challenge: .None
+        media: .None, session: .None
+    }
+    assert h.refusal("wide") is .None
+    assert h.refusal("missing") is .Some(.NoDisplay)
+    h.status = "stopped"
+    h.reason = .Some("stopped-on-host")
+    assert h.refusal("wide") is .Some(.StoppedOnHost)
+    h.reason = .Some("taken-over")
+    h.holder_name = .Some("Tablet")
+    assert h.refusal("wide") == .Some(.TakenOver(.Some("Tablet")))
+}

@@ -1,0 +1,49 @@
+namespace client.mac_viewer.live
+
+@derive(std.Json) struct Display { id: str, name: str, width: u64, height: u64 }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Challenge { host_key: str, nonce: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Grant {
+    endpoint_id: str, relay_url: Option<str>, direct_addrs: Vec<str>, token: str
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Host {
+    version: u64, status: str, reason: Option<str>, message: Option<str>, holder_name: Option<str>
+    displays: Vec<Display>, display: Option<Display>, challenge: Option<Challenge>
+    engines: Option<Vec<str>>, abilities: Option<Vec<str>>, media: Option<Grant>, session: Option<str>
+}
+
+fn Host.refusal(h: Host, display: str) -> Option<client.desktops.Failure> {
+    if h.version != 1 { return .Some(.UpdateNeeded) }
+    if h.status != "available" && h.status != "busy" { return .Some(h.failure()) }
+    let abilities = h.abilities ?? return .Some(.UpdateNeeded)
+    let engines = h.engines ?? return .Some(.UpdateNeeded)
+    if !abilities.contains("app-sessions") || !abilities.contains("display-switch") || !engines.contains("v2") {
+        return .Some(.UpdateNeeded)
+    }
+    if h.displays.is_empty() { return .Some(.NoDisplay) }
+    if display != "" && !h.displays.any({ d => d.id == display }) { return .Some(.NoDisplay) }
+    .None
+}
+
+fn Host.failure(h: Host) -> client.desktops.Failure {
+    match h.reason ?? "" {
+        "display-asleep" => .DisplayAsleep
+        "display-unavailable" | "no-display" => .NoDisplay
+        "permission-missing" => .PermissionMissing
+        "session-switched" => .SessionSwitched
+        "stopped-on-host" => .StoppedOnHost
+        "taken-over" => .TakenOver(h.holder_name.clone())
+        "in-use" => .InUse(h.holder_name.clone())
+        "update-needed" => .UpdateNeeded
+        "nothing-to-view" => .NothingToView(h.message.clone())
+        _ if h.status == "permission-required" => .PermissionMissing
+        _ => if h.status == "busy" { .InUse(h.holder_name.clone()) } else { .Unclassified(h.message.clone()) }
+    }
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Query {
+    version: u64 = 1, operation: str, workspace_id: str, pane_id: str, viewer_id: str
+}
+fn capabilities(id: str) -> api.Request {
+    let q = Query { operation: "capabilities", workspace_id: id.clone(), pane_id: id.clone(), viewer_id: id.clone() }
+    api.Request { method: .Post, path: "/v1/screen-sharing", body: std.json.encode(q) }
+}

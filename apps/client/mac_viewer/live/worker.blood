@@ -1,0 +1,41 @@
+namespace client.mac_viewer.live
+
+pub enum Job {
+    Open(client.workspaces.MachineId, str)
+    Send(client.desktops.Request)
+    Sound(u8)
+}
+
+pub layer Live(line: view worker.ClientEnd<Job, client.desktops.Event>): client.mac_viewer.MacViewer {
+    fn open(machine: client.workspaces.MachineId, display: str) {
+        line.send_latest(.Open(machine.clone(), display.clone()), { _ => true })
+    }
+    fn send(move request: client.desktops.Request) {
+        line.send_latest(.Send(move request), { _ => false })
+    }
+    fn take_events() -> Vec<client.desktops.Event> { line.take_events() }
+}
+
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.desktops.Event>>) needs {
+    client.calls.Addresses, api.Transport, worker.Wake, std.sys.Random, std.sys.Clock
+} {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    while move line.next() is .Some(job) {
+        let .Open(machine, display) = move job else { continue }
+        line.post(.Connection(.Connecting { stage: .ReachingHost, since_ms: worker.now_ms() }))
+        let .Ok(at) = move client.calls.Addresses.address(machine) else {
+            line.post(.Connection(.Failed(.CantReach)))
+            continue
+        }
+        let viewer = std.Uuid.text(std.Uuid.v4() ?? std.Uuid.nil())
+        let query = capabilities(viewer)
+        let reply = api.Transport.send(at, query)
+        let .Ok(host) = move reply.read<Host>() else {
+            line.post(.Connection(.Failed(.CantReach)))
+            continue
+        }
+        if host.refusal(display) is .Some(reason) { line.post(.Connection(.Failed(move reason))); continue }
+        line.post(.Connection(.Failed(.UnsupportedOnThisDevice)))
+    }
+}

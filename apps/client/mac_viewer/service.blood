@@ -1,0 +1,7 @@
+namespace client.mac_viewer
+
+pub service MacViewer {
+    fn open(machine: client.workspaces.MachineId, display: str)
+    fn send(move request: client.desktops.Request)
+    fn take_events() -> Vec<client.desktops.Event>
+}
