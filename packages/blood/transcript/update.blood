@@ -13,6 +13,10 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             s.reading = .Some(line)
         }
         .Wheel { page, wheel } => s.on_gesture(page, wheel, now)
+        .Quote { row, index } => if s.row_index(row) is .Some(i) && index < s.rows[i].quotes.len() {
+            let q = s.rows[i].quotes[index]
+            return .Some(.RevealQuote { item_id: q.item.clone(), text: q.text.clone() })
+        }
         .SendAnimationDone(id) => s.finish_send_animation(id)
         .RemovalDone(rest) => s.drop_finished_removals(rest, now)
         .HoldSelection(at) => if s.anchor is .End && s.holds_end() { s.anchor = at }

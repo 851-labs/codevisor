@@ -35,6 +35,7 @@ pub struct Row {
     /// Made when the row comes near the window. Only `State.replace_doc` puts another in its place.
     priv doc: Option<kit.markdown.Doc> = .None
     priv lines: Vec<Line> = []
+    priv quotes: Vec<Quote> = []
     /// Still being written.
     priv is_unfinished: bool = false
     priv word_fades: Vec<kit.markdown.TextReveal> = []
@@ -62,7 +63,7 @@ pub struct Row {
     pub has_button: bool = true
 }
 /// What the person wrote, as plain text in a bubble.
-pub fn Row.prompt(value: str) -> Row { Row { shape: .Prompt, text: value.clone() } }
+pub fn Row.prompt(value: str) -> Row { prompt_with_quotes(value) }
 /// What the agent wrote, as Markdown. While it is still being written use `streaming`.
 pub fn Row.reply(markdown: str) -> Row { Row { shape: .Reply, text: markdown.clone() } }
 /// The buttons under a reply. `copies` is what they copy and read aloud.

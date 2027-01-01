@@ -472,3 +472,16 @@ test "the time of an answer is left out where it has no room" {
         assert d.shows("More actions") && d.shows("2 minutes ago") == fits && paints(d, "2 minutes ago") == fits
     }
 }
+
+test "the quote opens its exact source, even when the preview collapses whitespace" {
+    let s = State {}
+    s.push(Row.prompt("Why <codevisor-quote role=\"user\" message=\"one\">two\nlines</codevisor-quote>?"))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    assert d.tab_to("Show original message")
+    let sink = ui.Cmds.new<Msg>()
+    let id = d.page.view.rows[0].id
+    assert d.page.view.on(.Quote { row: id, index: 0 }, mut sink) == .Some(.RevealQuote {
+        item_id: "one", text: "two\nlines"
+    })
+}

@@ -186,6 +186,7 @@ priv fn draw_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
     }
     let a = g.text_drawing(r)
     a.paint(mut v)
+    draw_quotes(mut v, g, r)
     for panel in shown.text_layout.panels {
         let .Code { title, .. } = r.doc.blocks[panel.block].kind else { continue }
         let at = a.title_at(panel)

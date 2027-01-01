@@ -1,0 +1,30 @@
+namespace client.conversation
+
+priv fn quoted_message(id: str) -> client.chats.Item {
+    let source = "<codevisor-quote role=\"user\" message=\"$id\">Walking\nby the lake</codevisor-quote>"
+    .Prompt(client.chats.Prompt { id: "quoted", text: "Why $source?" })
+}
+test "keyboard activation finds the right original after changing the source behind an identical snippet" {
+    provide { client.samples.Chats, client.samples.Search } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let same = "Walking by the lake"
+        say(mut d, .Whole(client.chats.Chat { items: [
+            .Prompt(client.chats.Prompt { id: "one", text: same.clone() })
+            .Prompt(client.chats.Prompt { id: "two", text: same.clone() })
+            quoted_message("one")
+        ] }))
+        d.advance_ms(1500)
+        for id in ["one", "two"] {
+            if id == "two" {
+                say(mut d, .Item(quoted_message("two")))
+                d.advance_ms(1500)
+            }
+            assert d.tab_to("Show original message")
+            d.key(.Space)
+            assert d.page.state.original is .Requested(q, _) && q.item_id == id
+            answers(mut d)
+            let expected = row_id(id, "prompt")
+            assert d.page.state.transcript.highlight.bytes(expected) == .Some((0, 19))
+        }
+    }
+}
