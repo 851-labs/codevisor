@@ -16,6 +16,7 @@ const lintInputs = [
   "**/package.json",
   "bun.lock"
 ]
+const bloodInputs = ["apps/client/**", "apps/server-blood/**", "packages/blood/**/*.blood"]
 const nativeInputs = [
   "packages/net/**",
   "scripts/net-build.lock.json",
@@ -165,12 +166,23 @@ const pathSteps = [
   ])
 ]
 
+const bloodStyle = {
+  name: "blood:style",
+  lane: "javascript",
+  command: (paths) => ["node", "scripts/check-blood-style.mjs", ...paths],
+  select: ({ files }) => {
+    const inputs = files.filter((file) => matchesAny(file, bloodInputs))
+    return inputs.length === 0 ? undefined : { inputs, args: inputs, reason: inputs[0] }
+  }
+}
+
 const prePushSteps = [
   changedFilesStep("format:check"),
   pathStep("lint", "javascript", lintInputs),
   changedComments,
   alwaysStep("ratchet:check"),
   changedBoundaries,
+  bloodStyle,
   ...pathSteps
 ]
 

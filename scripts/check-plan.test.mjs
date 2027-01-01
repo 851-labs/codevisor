@@ -93,6 +93,13 @@ test("pre-push lints everything when JavaScript changed, because one file's type
   }
 })
 
+test("pre-push checks the style of Blood in the changed files", () => {
+  const blood = ["apps/client/main.blood", "packages/blood/kit/list.blood"]
+  const plan = planned([...blood, "packages/blood/scripts/ci.sh"], { prePush: true })
+  assert.deepEqual(plan["blood:style"], blood)
+  assert.ok(!("blood:style" in planned(["packages/db/src/db.ts"], { prePush: true })))
+})
+
 test("JavaScript changes run turbo for the changed packages and their dependents", () => {
   assert.deepEqual(planned(["packages/db/src/db.ts", "apps/server/src/server.ts"]), {
     typecheck: ["--filter=...@codevisor/db", "--filter=...@codevisor/server"],

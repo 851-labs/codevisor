@@ -110,7 +110,7 @@ Use `git reset --soft "$(git merge-base HEAD origin/main)"` instead, then commit
 2. `./b pictures`, and look at each difference in `build/pictures`: is it what you meant to change? Don't put approved pictures into your pull request while many areas change at once. They are binary, so every second one would conflict, and one change renews them for all three systems. A new screen needs only its case in `Picture`.
 3. Use what you changed with `./b drive`, and look at a picture of it. If something moves, film it and look at the frames.
 4. `./b speed` when it could have become slower.
-5. `bun run ship`.
+5. `bun run ship`. Its push runs `./b style` once more, and refuses what it finds in the files you changed.
 
 Don't run all tests here, also not for the engine: many agents share this Mac, and a full run can take it more than an hour. `Check Blood client on Mac` does it on GitHub's Macs after the merge: the checks, the pictures, and the tests of every package that the changes since its last pass can reach, with the live ones. It runs for the newest commit of main, one run at a time, and waits while the Alpha needs a Mac. Each night it does all of them. Pull requests have no such check. When a change is risky, ask for one on your branch before you merge: `gh workflow run check-client-blood-mac.yml --ref <branch>`, and the same with `check-client-blood-windows.yml`. Only tests with `@tag("screen")` need a real screen and run nowhere but here. Don't wait for it after you have shipped. When it fails, its page lists the merges since the last pass. If yours is among them, see whether it was yours, and repair it. `packages/blood/scripts/ci.sh` is what it does, and `sh packages/blood/scripts/ci.sh files test-1` lists the tests of one job.
 
