@@ -20,7 +20,7 @@ fn sync_chats(mut db: server.db.Database, workspace: server.values.Value, sessio
         let chat = if before is .Some(known) { refreshed_chat(mut db, workspace, known, session)? } else { created_chat(mut db, workspace, session)? }
         require_owner(chat, workspace)?
         let is_archived = session.is_on("isArchived") || chat.is_on("isArchived")
-        if is_archived && !chat.is_on("isArchived") { server.workspaces.archive_session(mut db, id)? }
+        if is_archived && !chat.is_on("isArchived") { let _ = server.workspaces.archive_session(mut db, id)? }
         if session.is_on("isDetached") && !chat.is_on("isDetached") { server.workspaces.detach_session(mut db, id)? }
         chats.push(ProjectedChat { id, before, title: chat.said("title"), is_archived })
     }
