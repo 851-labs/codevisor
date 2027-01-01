@@ -110,7 +110,8 @@ test "the profile page saves just the changed field and rolls back a refusal" {
     assert s.change is .Ready && s.account == original
     s.on(.Commit("small", .Size, "gpu"))
     assert s.account.providers[0].profiles[0].size is .Gpu
-    assert s.profile_page("small").row("cost") is .Some(_)
+    let page = s.profile_page("small")
+    assert page.row("cost") is .Some(_)
 }
 test "a link to chat backups survives the first provider response" {
     let s = Sandboxes.new()
