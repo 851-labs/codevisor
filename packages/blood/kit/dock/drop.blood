@@ -84,8 +84,8 @@ fn State.drop_target<M>(
 }
 
 /// How strongly the place where a pane would be dropped is colored.
-priv const PREVIEW_ALPHA: f32 = 0.18
-priv const PREVIEW_INSET: f32 = 3.0
+priv const PREVIEW_ALPHA: f32 = 0.12
+priv const PREVIEW_INSET: f32 = 2.0
 
 /// Goes from one place to the next, so the eye can follow.
 fn draw_preview<M>(mut v: ui.View<M>, to: ui.Rect, dock_style: DockStyle, p: kit.Palette) {
@@ -98,7 +98,7 @@ fn draw_preview<M>(mut v: ui.View<M>, to: ui.Rect, dock_style: DockStyle, p: kit
     let look = motion.fade(ui.Style {
         bg: .Some(
             p.accent.with_alpha(PREVIEW_ALPHA)
-        ), border: .Some(p.accent), border_w: 1.0, radius: p.metrics.radii.control
+        ), border: .Some(p.accent.with_alpha(0.4)), border_w: 1.0, radius: p.clamped_radius(6.0)
         blocks_input: false
     })
     kit.decoration(mut v, "land", ui.Rect.new(x, y, std.num.max(w, 0.0), std.num.max(h, 0.0)), look) { mut _v => }

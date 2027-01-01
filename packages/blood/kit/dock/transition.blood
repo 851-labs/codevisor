@@ -64,7 +64,7 @@ fn PaneTransition.is_animating(d: PaneTransition, now: u64) -> bool {
 priv fn PaneTransition.at(d: PaneTransition, e: EdgeOffsets, now: u64) -> EdgeOffsets {
     if now >= d.start + MAX_TRANSITION_NS { return ZERO_OFFSETS }
     let t = now.saturating_sub(d.start).to_f32() / 1.0e9
-    let spring = kit.Motion {}.token().enter
+    let spring = motion.Spring { duration: 0.22, bounce: 0.0 }
     e.each { p => motion.sample(spring, p.x, p.v, 0.0, t) }
 }
 @budget(max_heap_allocs: 0)

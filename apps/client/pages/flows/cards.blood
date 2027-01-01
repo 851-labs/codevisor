@@ -23,6 +23,7 @@ fn State.card(
     let i = s.index_of(id) ?? return
     let at = s.cards.find_index({ c => c.tab == id && c.pane == pane })
     if a is .Float {
+        if s.tabs[i].leaves.any({ l => l.pane == pane && l.is_main(s.main_chat) }) { return }
         let tree = s.tabs[i].panes.tree
         if at is .Some(_) || tree.docked_count() <= 1 || !tree.panes().contains(pane) { return }
         let size = s.tabs[i].panes.dimensions()

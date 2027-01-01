@@ -1,15 +1,15 @@
-/// The panes of the selected tab, and the tabs in the toolbar.
+/// The panes of the selected tab and the workspace’s floating cards.
 namespace client.pages
 
 /// The page, in the open container of this size.
 pub fn State.draw(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let tab = s.tabs[s.selected]
     let several = tab.panes.tree.docked_count() > 1
-    let look = kit.dock.DockStyle { w: size.w, h: size.h, takes_keys: true }
+    let look = kit.dock.DockStyle { w: size.w, h: size.h, takes_keys: true, has_focus_ring: false }
     v.scope(tab.id.text, { (move m: Msg) -> Msg => m }) { mut v =>
         kit.dock.panes(mut v, "panes", tab.panes, look, p, { (move m: kit.dock.Msg) -> Msg => .Panes(m) }, {
             (id: kit.dock.PaneId) -> str => tab.title_of(id)
-        }) { mut v, move one => tab.draw_leaf(one, several, s.drag, s.main_chat, keys, p, mut v) }
+        }) { mut v, move one => tab.draw_leaf(one, several, s.drag, keys, p, mut v) }
         tab.panes.draw_edge_preview(mut v, "panes", s.drag, look, p) { move to => .Drop(to) }
     }
     s.draw_cards(keys, size, p, mut v)
@@ -20,33 +20,33 @@ priv fn Tab.title_of(t: Tab, id: kit.dock.PaneId) -> str {
 }
 priv fn Tab.draw_leaf(
     t: Tab, one: kit.dock.PaneView, several: bool, drag: kit.reorder.DragSession
-    main: Option<client.workspaces.ChatId>, keys: kit.commands.Keymap, p: kit.Palette, mut v: ui.View<Msg>
+    keys: kit.commands.Keymap, p: kit.Palette, mut v: ui.View<Msg>
 ) {
     let leaf = t.leaves[t.leaves.find_index({ l => l.pane == one.pane }) ?? return]
     let pane = one.pane
     v.col("leaf", ui.Box { h: .Fill }) { mut v =>
         if several {
-            v.col("head", ui.Box { w: .Fill }) { mut v =>
-                kit.dock.header(mut v, p) { mut v =>
-                    let look = ui.Style { font: p.font(.Body), color: .Some(one.header_color(p)) }
-                    v.text_box("title", leaf.title, .Fill, .Fixed(p.line_height(.Body)), v.style(look))
-                    kit.icon_button(
-                        mut v, "float", "Float Pane", client.icons.Icon.FloatPane.symbol(),
-                        kit.IconButton { side: 22.0, symbol_size: 12.0, role: .Ghost }, p,
-                        .Card(t.id.text.clone(), pane, .Float)
-                    )
-                    let button = kit.IconButton {
-                        side: 22.0, symbol_size: 11.0, role: .Ghost
-                        state: kit.ControlState { is_enabled: !leaf.is_main(main) }
+            kit.dock.header(mut v, p) { mut v =>
+                let head = v.scope_id().child("activate")
+                v.row("activate", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 7.0 }) { mut v =>
+                    v.stack("icon", ui.Box { w: .Fixed(18.0), h: .Fill }) { mut v =>
+                        kit.draw_symbol(mut v, "kind", leaf.header_icon(), 9.0, 11.0, ui.SYMBOL_MEDIUM, p.secondary)
                     }
+                    let font = ui.Font.sized(11.5, p.metrics.type.face(ui.FACE_MEDIUM))
+                    let title = kit.truncate(mut v, leaf.title, font, std.num.max(0.0, one.w - 75.0), .Tail)
+                    let look = ui.Style { font, color: .Some(one.header_color(p)) }
+                    v.text_box("title", title, .Fill, .Hug, v.style(look))
+                }
+                t.panes.make_draggable(mut v, head, pane, drag, .Panes(.Press(pane))) { move m => .Drag(move m) }
+                let button = kit.IconButton {
+                    side: 22.0, symbol_size: 13.0, role: .Ghost, opens_menu: true, symbol_weight: ui.SYMBOL_SEMIBOLD
+                }
+                v.row("actions", ui.Box { w: .Fixed(24.0), justify: .Center }) { mut v =>
                     kit.icon_button(
-                        mut v, "close", "Close Split", client.icons.Icon.Dismiss.symbol(), button, p,
-                        .ClosePane(t.id.text.clone(), pane)
+                        mut v, "menu", "Pane actions", .Ellipsis, button, p, .PaneMenu(t.id.text.clone(), pane)
                     )
                 }
             }
-            let head = v.scope_id().child("head")
-            t.panes.make_draggable(mut v, head, pane, drag, .Panes(.Press(pane))) { move m => .Drag(move m) }
         }
         v.stack("content", ui.Box { h: .Fill }) { mut v =>
             v.scope("part", { (move m: client.contents.Msg) -> Msg => .Content {
@@ -55,6 +55,11 @@ priv fn Tab.draw_leaf(
                 let top = if several { kit.dock.HEADER_HEIGHT } else { 0.0 }
                 let size = ui.Size { w: one.final_size.w, h: std.num.max(1.0, one.final_size.h - top) }
                 leaf.content.draw(leaf.title, keys, size, p, mut v)
+            }
+            if several && !one.is_focused {
+                let tint = ui.Style { bg: .Some(p.window_background.with_alpha(0.3)), blocks_input: false }
+                v.rect("inactive", ui.Box { w: .Fill, h: .Fill, style: v.style(tint) })
+                v.decorative()
             }
         }
     }
