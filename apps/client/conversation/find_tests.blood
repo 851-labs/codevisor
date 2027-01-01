@@ -181,3 +181,20 @@ test "find reaches an older page with no local matches and keeps its count throu
         assert d.page.state.transcript.highlight is .Match(h) && h.id == message_row_id("older 0", "0")
     }
 }
+
+test "opening or closing Find keeps only the inset for the current split header" {
+    let s = State.new(client.workspaces.ChatId { text: "example" })
+    let c = ui.Cmds.new<Msg>()
+    let _ = s.on(.ShowFind, mut c)
+    let find = s.transcript.top
+    assert find > 0.0
+    let _ = s.on(.PaneHeader(28.0), mut c)
+    assert s.transcript.top == 28.0 + find
+    let _ = s.on(.Find(.Close), mut c)
+    assert s.transcript.top == 28.0
+    let _ = s.on(.ShowFind, mut c)
+    let _ = s.on(.PaneHeader(0.0), mut c)
+    assert s.transcript.top == find
+    let _ = s.on(.Find(.Close), mut c)
+    assert s.transcript.top == 0.0
+}

@@ -121,6 +121,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.earlier = .Asked { height }
         }
         .LeftFirst => if s.earlier is .Asked { .. } { s.earlier = .Resting }
+        .PaneHeader(height) => {
+            s.transcript.top = s.transcript.top - s.pane_header + height
+            s.pane_header = height
+        }
         .TypedAt(at) => s.typed = .Some(at)
         .Transcript(.OpenAttachment { row, index, me }) => return s.preview(row, index, me)
         .Transcript(m) => {

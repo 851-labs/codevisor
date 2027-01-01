@@ -63,13 +63,13 @@ fn Topic.present(t: Topic, mut panes: Vec<Pane>, now: u64) {
         if pane.page is .Thread(id) && id == t.id { pane.chat.present(move items, now); return }
     }
 }
-fn State.draw_chat(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+fn State.draw_chat(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, header: f32 = 0.0) {
     for pane in s.panes {
         if pane.page != s.page { continue }
         let page = pane.page.clone()
         v.scope("conversation", { (move m: client.conversation.Msg) -> Msg => .Chat(page.clone(), move m) }) { mut v =>
             if pane.page is .Thread(_) | .Full { pane.chat.read_only(size, p, mut v) }
-            else { pane.chat.draw(size, p, mut v) }
+            else { pane.chat.draw(size, p, mut v, header) }
             pane.chat.draw_tips(p, mut v)
         }
         return

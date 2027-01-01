@@ -24,7 +24,7 @@ pub fn State.draw(
             page.draw_hosted(
                 keys, size, p, mut v, { (move m: kit.dock.Msg) -> Msg => .Dock(.Panes(m)) },
                 { (move m: client.pages.Msg) -> Msg => .Dock(move m) }
-            ) { mut v, room => s.draw_chat(room, p, mut v) }
+            ) { mut v, room, header => s.draw_chat(room, p, mut v, header) }
         }
     } else { s.draw_chat(size, p, mut v) }
 }

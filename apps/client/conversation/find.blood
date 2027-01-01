@@ -71,7 +71,8 @@ priv fn Phase.restart(p: Phase) -> Phase {
     }
 }
 fn State.start_find(mut s: State) {
-    s.transcript.top = kit.find_bar_height(s.find, kit.FindBar { can_replace: false }) + 2.0 * kit.SPACE_S
+    let height = kit.find_bar_height(s.find, kit.FindBar { can_replace: false })
+    s.transcript.top = s.pane_header + height + 2.0 * kit.SPACE_S
     s.transcript.highlight = .None
     let phase: Phase = if s.find.to_query().text.is_empty() { .Ready }
     else if s.search is .Open(r) { r.phase.restart() } else { .Queued(0) }
@@ -171,7 +172,7 @@ fn State.on_find(mut s: State, move m: kit.FindMsg, mut cmds: ui.Cmds<Msg>) {
     let action = s.find.on(move m)
     if action is .Close {
         s.search = .Closed
-        s.transcript.top = 0.0
+        s.transcript.top = s.pane_header
         s.transcript.highlight = .None
         cmds.focus(s.surface_id())
     } else if action is .Search { s.start_find() }
@@ -207,13 +208,14 @@ fn State.draw_find(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let options = kit.FindBar { w: width, can_replace: false, has_options: false, result: r.status() }
     let h = kit.find_bar_height(s.find, options)
     let x = w - width - kit.SPACE_M
-    kit.place(mut v, "find", ui.Rect.new(x, kit.SPACE_S, width, h)) { mut v =>
+    kit.place(mut v, "find", ui.Rect.new(x, s.pane_header + kit.SPACE_S, width, h)) { mut v =>
         v.scope("search", { (move m: kit.FindMsg) -> Msg => .Find(move m) }) { mut v =>
             kit.find_bar(mut v, "bar", s.find, options, p)
         }
     }
     if r.phase is .Paging(_, _, _) | .Waiting(_, 0) | .Again(_, 0, _) | .Superseded(_) && x > 30.0 {
-        kit.place(mut v, "busy", ui.Rect.new(x - 24.0, kit.SPACE_S + (h - 16.0) / 2.0, 16.0, 16.0)) { mut v =>
+        let y = s.pane_header + kit.SPACE_S + (h - 16.0) / 2.0
+        kit.place(mut v, "busy", ui.Rect.new(x - 24.0, y, 16.0, 16.0)) { mut v =>
             kit.spinner(mut v, "activity", "Searching the chat", 16.0, p)
         }
     }

@@ -6,7 +6,8 @@ priv const COMPOSER_BOTTOM: f32 = kit.SPACE_L
 priv const GAP: f32 = kit.SPACE_L
 priv const FADE_HEIGHT: f32 = 24.0
 
-pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, header: f32 = 0.0) {
+    if s.pane_header != header { v.tell_first(.PaneHeader(header)) }
     let column = s.transcript.page.reading_width(size.w)
     let x = ((size.w - column) / 2.0).floor()
     let c = client.composer.Layout.new(s.composer, column, p, mut v)
