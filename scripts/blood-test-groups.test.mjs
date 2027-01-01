@@ -12,8 +12,8 @@ const files = process.argv.slice(2).filter((word) => word.endsWith(".blood"))
 appendFileSync("runs", files.map((file) => file.split("/").at(-1)).join(" ") + "\\n")
 const finish = () => {
   console.log("ok listed=0 picked=" + files.length + " passed=" + files.length)
-  const isBad = files.some((file) => file.includes("bad"))
-  if (isBad) console.log("  rerun: blood test some.bad")
+  const isBad = process.env.FAILS === "1" || files.some((file) => file.includes("bad"))
+  if (isBad) console.log("some.bad (depth 0, Direct) native\\n  fail cases=1: 100% wrong\\n  rerun: blood test some.bad")
   process.exit(isBad ? 1 : 0)
 }
 if (process.env.STOPS) {
@@ -37,7 +37,7 @@ function testFolder(t, files, env = {}) {
   const result = spawnSync(process.execPath, [runner, ...words], {
     cwd: root,
     encoding: "utf8",
-    env: { ...process.env, ...env }
+    env: { ...process.env, GITHUB_ACTIONS: "false", ...env }
   })
   return { ...result, runs: readFileSync(join(root, "runs"), "utf8").trim().split("\n") }
 }
@@ -67,6 +67,19 @@ test("many tests run in groups, all of them also after one has failed", (t) => {
     stdout,
     /^ {2}rerun: blood test some.bad\nFAILED 3 groups listed=0 picked=3 passed=3$/m
   )
+})
+
+test("GitHub gets the names of failed tests before the other jobs are done", (t) => {
+  const small = { "a_tests.blood": tests(3) }
+  const large = { "a_tests.blood": tests(150), "bad_tests.blood": tests(150) }
+  const github = { GITHUB_ACTIONS: "true" }
+  const lastLine = (files, env) => testFolder(t, files, env).stdout.trimEnd().split("\n").at(-1)
+  const told = "::error title=Failed tests::1 failed:%0Asome.bad: 100%25 wrong"
+
+  assert.equal(lastLine(small, { ...github, FAILS: "1" }), told)
+  assert.equal(lastLine(large, github), told)
+  assert.match(lastLine(small, github), /^ok /)
+  assert.match(lastLine(large, {}), /^FAILED /)
 })
 
 test("a stopped run starts no other group", { skip: process.platform === "win32" }, (t) => {

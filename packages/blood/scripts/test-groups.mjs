@@ -2,6 +2,7 @@ import { execFileSync, spawn } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { totalmem } from "node:os"
 import { dirname, join } from "node:path"
+import { annotationOf } from "./test-failures.mjs"
 
 const GIGABYTE = 1024 ** 3
 const MOST_GIGABYTES = Number(process.env.BLOOD_TEST_GIGABYTES ?? Math.min(6, (totalmem() / GIGABYTE) * 0.7))
@@ -11,6 +12,7 @@ const MOST_BYTES = (IS_WINDOWS ? 128 : 160) * 1024
 const LOOK_EVERY_MS = 4000
 const TEST = /^[ \t]*((?:@.*\)\s+)?)test\s+"/gm
 const SCRIPTS = import.meta.dirname
+const IS_ON_GITHUB = process.env.GITHUB_ACTIONS === "true"
 
 const [blood, reach, ...given] = process.argv.slice(2)
 const paths = given.filter((word) => /^\.?\/?(apps\/client|packages\/blood)(\/|$)/.test(word) && existsSync(word))
@@ -23,8 +25,11 @@ if (stoppedBy !== undefined) process.kill(process.pid, stoppedBy)
 async function runAll() {
   const all = groupsOf(filesWithTests(paths).filter((file) => file.tests.some(isSelected)))
   if (all.length < 2) {
-    const only = await run(paths, MOST_GIGABYTES, "inherit")
-    if (!only.wasTooLarge) return only.status
+    const only = await run(paths, MOST_GIGABYTES, IS_ON_GITHUB ? "pipe" : "inherit")
+    if (!only.wasTooLarge) {
+      annotate(only.status === 0 ? [] : [{ names: paths, output: only.output }])
+      return only.status
+    }
     if (all.length === 0 || all[0].length === 1) return tooLarge(paths)
     all.splice(0, 1, ...halves(all[0]))
   }
@@ -34,6 +39,7 @@ async function runAll() {
 async function runGroups(ahead) {
   const totals = new Map()
   const reruns = []
+  const failed = []
   let status = 0
   let done = 0
   while (ahead.length > 0 && stoppedBy === undefined) {
@@ -49,6 +55,7 @@ async function runGroups(ahead) {
     done += 1
     const exit = result.wasTooLarge ? tooLarge(names) : result.status
     status ||= exit
+    if (exit !== 0) failed.push({ names, output: result.output })
     addTotals(totals, result.output)
     reruns.push(...result.output.split("\n").filter((line) => /^\s*rerun: /.test(line)))
     if (exit !== 0 && (options.includes("-x") || options.includes("--fail-fast"))) break
@@ -56,7 +63,12 @@ async function runGroups(ahead) {
   if (done > 1) for (const line of reruns) console.log(line)
   const sums = [...totals].map(([name, count]) => `${name}=${count}`).join(" ")
   console.log(`${status === 0 ? "ok" : "FAILED"} ${done} groups ${sums}`)
+  annotate(failed)
   return status
+}
+
+function annotate(failed) {
+  if (IS_ON_GITHUB && failed.length > 0) console.log(annotationOf(failed))
 }
 
 function tooLarge(names) {
