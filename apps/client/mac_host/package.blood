@@ -1,0 +1,9 @@
+/// Adapter: the authenticated local companion socket of the macOS app.
+Package {
+    name: "client.mac_host"
+    caps: []
+    ffi: Ffi {
+        symbols: ["cv_mac_host_call"]
+        common: Link { c_sources: ["loader.c"] }
+    }
+}
