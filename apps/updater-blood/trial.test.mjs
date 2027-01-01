@@ -95,6 +95,18 @@ test("a feed that somebody changed is refused", { skip: cannotFetch }, async () 
   assert.deepEqual((await fetchNewest()).state, { failed: { why: "not_signed" } })
 })
 
+test("a change that was cut off goes on when the next version starts", async () => {
+  const plan = planFor(5, makeVersion(join(root, "staged at last"), 5, "works"), undefined)
+  const since = Date.now()
+  writeFileSync(record, JSON.stringify({ ...plan, state: "swapping", begun_ms: since }))
+  assert.equal((await run("resume", record)).status, 0)
+  await becomes((now) => now === "healthy")
+  assert.equal(currentBuild(), 5)
+  assert.equal((await run("resume", record)).status, 0)
+  assert.equal((await run("restore", record)).status, 0)
+  assert.equal(currentBuild(), 1)
+})
+
 function buildUpdater() {
   execFileSync(
     process.execPath,
@@ -196,13 +208,13 @@ async function end(child) {
   await ended
 }
 
-async function prepare(build, staged, old) {
+function planFor(build, staged, old) {
   const pointer = {
     path: join(root, "pointer"),
     versions: join(root, "versions"),
     installed: join(root, "installed")
   }
-  const plan = {
+  return {
     old_build: 1,
     new_build: build,
     place: isWindows ? { pointer } : { folder: { path: join(root, "installed") } },
@@ -216,8 +228,11 @@ async function prepare(build, staged, old) {
     begun_ms: 0,
     since_ms: 0
   }
+}
+
+async function prepare(build, staged, old) {
   const path = join(root, "plan.json")
-  writeFileSync(path, JSON.stringify(plan))
+  writeFileSync(path, JSON.stringify(planFor(build, staged, old)))
   const { status, said } = await run("prepare", path, record)
   assert.equal(status, 0, said)
 }

@@ -60,12 +60,22 @@ priv fn leave_guard(record: str, runs: updater.Runs) -> bool needs { updater.Mac
     updater.live.launch(copy, words)
 }
 
-/// For a version that finds an open change when it starts. After a power cut nobody else brings the guard back. If one
-/// is still at work, the second one waits for it.
+/// For a version that finds an open change when it starts. After a power cut nobody else brings the guard back.
 priv fn resume(record: str) -> u8 needs { updater.Machine, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let .Some(attempt) = updater.Attempt.read(record) else { return 0 }
-    if attempt.state.is_final() || leave_guard(record, attempt.runs) { return 0 }
+    if attempt.state.is_final() || is_guarded(record) || leave_guard(record, attempt.runs) { return 0 }
     refuse("The guard could not be started", 1)
+}
+
+priv fn is_guarded(record: str) -> bool needs { std.sys.Fs } {
+    try {
+        let lock = std.sys.Fs.open("$record.lock", .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+        false
+    } catch {
+        std.sys.IoError { .. } => true
+    }
 }
 
 /// A Blood program for Windows needs this library from Microsoft beside it, unless Windows has it.
