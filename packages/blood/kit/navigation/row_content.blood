@@ -150,11 +150,11 @@ fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
         }
     }
 }
-/// On dark the Finder's headings are a little quieter than other secondary words of its side bar.
+/// The name of a section, as `SidebarSectionTitle` of the Swift app has it.
 @budget(max_heap_allocs: 0)
 priv fn heading_color(p: kit.Palette) -> ui.Color {
     let is_plain = p.has_increased_contrast || p.reduce_transparency
-    if p.dark && !is_plain { p.secondary.scale_alpha(0.94) } else { p.secondary }
+    if p.dark || is_plain { p.secondary } else { p.tertiary }
 }
 /// Where the title starts.
 @budget(max_heap_allocs: 0)

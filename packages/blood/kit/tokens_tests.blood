@@ -131,10 +131,11 @@ test "Increase Contrast makes the fill of every control stronger" {
         assert strong.field_edge(0.05).a > usual.field_edge(0.05).a
     }
 }
-/// Pixels of AppKit's own labels, read from captures on macOS 27: the material, then label to quaternary.
+/// Pixels of AppKit's own labels and of the Swift app, read from captures on macOS 27: the material, then label to
+/// quaternary.
 test "Labels on materials land on AppKit's pixels" {
     let pane: [(bool, [f64; 5]); 2] = [
-        (true, [39.0, 233.0, 116.0, 90.0, 77.0]), (false, [237.0, 59.0, 135.0, 160.0, 173.0])
+        (true, [39.0, 255.0, 116.0, 90.0, 77.0]), (false, [237.0, 0.0, 135.0, 160.0, 173.0])
     ]
     let effect: [(bool, [f64; 5]); 2] = [
         (true, [75.0, 237.0, 199.0, 140.0, 110.0]), (false, [230.0, 69.0, 103.0, 166.0, 205.0])
@@ -218,4 +219,29 @@ test "a selection has the accent only with the keyboard and in the window in fro
     }
     let behind = kit.Palette { is_key: false, ..p }
     assert behind.selection(true).fill == p.selected_inactive && behind.selected_color(true, p.red) == p.red
+}
+
+test "colors on a pane are within 15 levels of those of the Swift app" {
+    let seen: [(bool, u32, u32); 6] = [
+        (false, 0xFF8D28, 0xED8020), (false, 0xFF383C, 0xEE2A2D), (false, 0x007AFF, 0x006BDF)
+        (true, 0xFF9230, 0xFFB54A), (true, 0xFF4245, 0xFF5F5F), (true, 0x0091FF, 0x31C0FF)
+    ]
+    for (dark, plain, want) in seen {
+        let got = kit.standard_palette(dark).vibrant_on_pane(ui.Color.from_rgb(plain, 1.0))
+        let want = ui.Color.from_rgb(want, 1.0)
+        for (a, b) in [(got.r, want.r), (got.g, want.g), (got.b, want.b)] {
+            assert near(encoded(a) * 255.0, encoded(b) * 255.0, 15.0)
+        }
+    }
+    let strong = kit.palette_of(ui.Look { contrast: true, ..ui.Look.standard(false) })
+    assert strong.on_pane().orange == strong.orange && strong.on_pane().label == strong.label
+}
+
+test "small words on the gray row of a pane are stronger than beside it, and elsewhere they aren't" {
+    for dark in [false, true] {
+        let pane = kit.standard_palette(dark).on_pane()
+        assert pane.selected_color(false, pane.secondary).alpha() > pane.secondary.alpha() * 1.1
+        let page = kit.standard_palette(dark)
+        assert page.selected_color(false, page.secondary) == page.secondary
+    }
 }

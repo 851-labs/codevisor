@@ -128,21 +128,54 @@ pub fn black(a: f32) -> ui.Color { ui.Color.from_rgb(0x000000, a) }
 /// over a typical sidebar and close elsewhere.
 priv fn Palette.with_label_alphas(p: Palette, first: f32, second: f32, third: f32, fourth: f32) -> Palette {
     // Increase Contrast and Reduce Transparency make materials opaque, and the plain labels are meant for that.
-    if p.has_increased_contrast || p.reduce_transparency { return p }
+    if p.is_opaque_on_materials() { return p }
     let ink = p.label.with_alpha(1.0)
     Palette {
         label: ink.with_alpha(first), secondary: ink.with_alpha(second), tertiary: ink.with_alpha(third),
         quaternary: ink.with_alpha(fourth), ..p
     }
 }
-/// For the sidebar and the inspector: `let p = p.on_pane()`.
+/// For the sidebar and the inspector: `let p = p.on_pane()`. SwiftUI mixes names and colors there with the material:
+/// names are black or white, and colors get darker in light mode and brighter in dark mode.
 pub fn Palette.on_pane(p: Palette) -> Palette {
+    let p = p.on_quiet_pane()
+    if p.is_opaque_on_materials() { return p }
+    let label = if p.is_active { p.label.with_alpha(1.0) } else { p.label }
+    Palette {
+        label, red: p.vibrant_on_pane(p.red), orange: p.vibrant_on_pane(p.orange), yellow: p.vibrant_on_pane(p.yellow)
+        green: p.vibrant_on_pane(p.green), blue: p.vibrant_on_pane(p.blue), pink: p.vibrant_on_pane(p.pink)
+        cyan: p.vibrant_on_pane(p.cyan), purple: p.vibrant_on_pane(p.purple), ..p
+    }
+}
+/// For a list that AppKit draws on such a pane, as that of the settings: names are a little weaker, and colors stay.
+pub fn Palette.on_quiet_pane(p: Palette) -> Palette {
     let p = Palette { background: p.sidebar_background, ..p }
     let p = if p.dark {
-        p.with_label_alphas(0.9, 0.36, 0.235, 0.175)
-    } else { p.with_label_alphas(0.75, 0.43, 0.325, 0.27) }
+        p.with_label_alphas(0.85, 0.36, 0.235, 0.175)
+    } else { p.with_label_alphas(0.87, 0.43, 0.325, 0.27) }
+    if !p.is_opaque_on_materials() {
+        p.selected_inactive = p.ink(if p.dark { PANE_SELECTION_DARK } else { PANE_SELECTION })
+    }
     p.on_frame()
 }
+/// A selected row whose list doesn't have the keyboard.
+priv const PANE_SELECTION: f32 = 0.118
+priv const PANE_SELECTION_DARK: f32 = 0.124
+/// What `c` becomes there: within 15 levels of 255 of a real pane.
+pub fn Palette.vibrant_on_pane(p: Palette, c: ui.Color) -> ui.Color {
+    if p.is_opaque_on_materials() { return c }
+    let under = p.sidebar_background
+    ui.Color.srgb(
+        with_pane(c.r, under.r, p.dark), with_pane(c.g, under.g, p.dark), with_pane(c.b, under.b, p.dark), c.alpha()
+    )
+}
+/// One channel: dark adds the pane to the color, and light takes away what the pane is darker than white.
+priv fn with_pane(c: f32, pane: f32, dark: bool) -> u8 {
+    let (c, pane) = (ui.linear_to_srgb_u8(c).to_u32(), ui.linear_to_srgb_u8(pane).to_u32())
+    std.num.min(if dark { c + pane } else { c * pane / 255 }, 255).to_u8()
+}
+@budget(max_heap_allocs: 0)
+priv fn Palette.is_opaque_on_materials(p: Palette) -> bool { p.has_increased_contrast || p.reduce_transparency }
 /// For the title and the tabs in the title bar. In a window that isn't in front, AppKit makes a name there and in the
 /// sidebar as quiet as a detail. Details and colors stay as they are.
 pub fn Palette.on_frame(p: Palette) -> Palette { if p.is_active { p } else { Palette { label: p.secondary, ..p } } }
@@ -199,7 +232,12 @@ pub fn Palette.selection(p: Palette, focused: bool) -> Selection {
 /// menu, and what is fainter than a name elsewhere is so here too, though never hard to read.
 @budget(max_heap_allocs: 0)
 pub fn Palette.selected_color(p: Palette, focused: bool, unselected: ui.Color) -> ui.Color {
-    if !focused || !p.is_key { return unselected }
+    if !focused || !p.is_key {
+        // Small words on the gray of a pane are a little stronger than beside it.
+        let is_on_pane = p.background == p.sidebar_background && p.background != p.content_background
+        if !is_on_pane || unselected != p.secondary { return unselected }
+        return unselected.with_alpha(std.num.min(unselected.alpha() * 1.13, 1.0))
+    }
     let alpha = std.num.min(unselected.alpha() / std.num.max(p.label.alpha(), 0.01), 1.0)
     p.on_selected.with_alpha(std.num.max(alpha, 0.7))
 }
