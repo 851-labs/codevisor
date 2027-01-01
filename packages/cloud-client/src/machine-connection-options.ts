@@ -30,6 +30,7 @@ export interface MachineConnectionOptions {
   realtimeUrl?: () => string
   channelHandlers: Record<string, ChannelHandler>
   onStateChange?: (state: MachineConnectionState) => void
+  onDelay?: (line: string) => void
   onDisconnect?: (reason: MachineDisconnectReason) => void
   peerKeyPins?: PeerKeyPinStore
   onPeerKeyMismatch?: (info: { deviceId: string; pinned: string; presented: string }) => void
@@ -45,4 +46,20 @@ export interface MachineConnectionOptions {
   scheduleReconnect?: (callback: () => void, delayMs: number) => void
   scheduleTimeout?: (callback: () => void, delayMs: number) => CancelTimeout
   random?: () => number
+}
+
+export const machineDevice = (options: MachineConnectionOptions) => {
+  const { credentials, tunnelEndpointId } = options
+  return {
+    deviceId: credentials.deviceId,
+    kind: "machine" as const,
+    name: options.device.name,
+    publicKey: credentials.publicKey,
+    ...(options.device.os !== undefined ? { os: options.device.os } : {}),
+    ...(options.device.icon !== undefined ? { icon: options.device.icon } : {}),
+    ...(options.device.appVersion !== undefined ? { appVersion: options.device.appVersion } : {}),
+    ...(options.device.serverId !== undefined ? { serverId: options.device.serverId } : {}),
+    ...(tunnelEndpointId === undefined ? {} : { tunnelEndpointId }),
+    ...releaseChannelField(options.device.releaseChannel?.())
+  }
 }

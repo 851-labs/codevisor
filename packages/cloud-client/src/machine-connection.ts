@@ -19,7 +19,7 @@ import {
   type HubFrame,
   type WelcomeResume
 } from "./hub-frames.js"
-import { releaseChannelField, type MachineConnectionOptions } from "./machine-connection-options.js"
+import { machineDevice, type MachineConnectionOptions } from "./machine-connection-options.js"
 import { MachinePeers } from "./machine-peers.js"
 import { roleAvailabilityForIcon } from "./machine-roles.js"
 import {
@@ -35,6 +35,7 @@ import {
   isCredentialRejection,
   type MachineDisconnectReason
 } from "./machine-socket.js"
+import { relayDeadline, relayRecoveryMs, socketProgress } from "./relay-deadline.js"
 
 const RESUME_RETAIN_CAP_BYTES = 256 * 1024
 
@@ -90,12 +91,20 @@ export class CloudMachineConnection {
   }
 
   openChannel(deviceId: string, channelType: string, params?: unknown): OutgoingChannel {
-    return this.#peers.open(
+    const channel = this.#peers.open(
       deviceId,
       channelType,
       params,
       this.#state === "connected" || this.#resumable()
     )
+    if (this.#resumable()) channel.peerGraceMs = relayRecoveryMs
+    channel.relayProgress = () => ({
+      generation: this.#reconnectGeneration,
+      suspended: this.#state !== "connected" && this.#resumable(),
+      queued: this.#socket?.bufferedAmount ?? 0,
+      received: 0
+    })
+    return channel
   }
 
   get state(): MachineConnectionState {
@@ -157,35 +166,19 @@ export class CloudMachineConnection {
       scheduleTimeout: (callback, delayMs) => this.#scheduleTimeout(callback, delayMs),
       coalesceMs: this.options.relayCoalesceMs ?? 0
     })
-    this.#cancelWelcomeTimeout = this.#scheduleTimeout(() => {
+    this.#cancelWelcomeTimeout = this.#deadline(socket)(() => {
       this.#cancelWelcomeTimeout = undefined
       this.#forceReconnect(socket, { kind: "welcome-timeout" })
     }, 15_000)
     // oxlint-disable-next-line unicorn/prefer-add-event-listener
     socket.onopen = () => {
       if (this.#socket !== socket) return
-      const device = {
-        deviceId: credentials.deviceId,
-        kind: "machine" as const,
-        name: this.options.device.name,
-        publicKey: credentials.publicKey,
-        ...(this.options.device.os !== undefined ? { os: this.options.device.os } : {}),
-        ...(this.options.device.icon !== undefined ? { icon: this.options.device.icon } : {}),
-        ...(this.options.device.appVersion !== undefined
-          ? { appVersion: this.options.device.appVersion }
-          : {}),
-        ...(this.options.device.serverId !== undefined
-          ? { serverId: this.options.device.serverId }
-          : {}),
-        ...(tunnelEndpointId === undefined ? {} : { tunnelEndpointId }),
-        ...releaseChannelField(this.options.device.releaseChannel?.())
-      }
       try {
         socket.send(
           encodeCloudFrame({
             t: "hello",
             protocol: CLOUD_PROTOCOL_VERSION,
-            device,
+            device: machineDevice(this.options),
             features: RECEIVER_FEATURES,
             ...(this.#resumeToken === undefined ? {} : { resume: this.#resumeToken })
           })
@@ -347,6 +340,14 @@ export class CloudMachineConnection {
     }
   }
 
+  #deadline(socket: CloudSocket) {
+    return relayDeadline(
+      (callback, delay) => this.#scheduleTimeout(callback, delay),
+      () => socketProgress(socket),
+      this.options.onDelay
+    )
+  }
+
   #scheduleHeartbeat(socket: CloudSocket): void {
     this.#cancelHeartbeat?.()
     this.#cancelHeartbeat = this.#scheduleTimeout(() => {
@@ -360,7 +361,7 @@ export class CloudMachineConnection {
       }
       if (this.#socket !== socket) return
       this.#cancelPongTimeout?.()
-      this.#cancelPongTimeout = this.#scheduleTimeout(() => {
+      this.#cancelPongTimeout = this.#deadline(socket)(() => {
         this.#cancelPongTimeout = undefined
         this.#forceReconnect(socket, { kind: "heartbeat-timeout" })
       }, 10_000)

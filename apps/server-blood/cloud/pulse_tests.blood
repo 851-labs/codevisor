@@ -22,3 +22,22 @@ test "only an outstanding ping can be acknowledged and reset the next ping" {
     assert pulse.on(.Tick, 70000000020) == .Cut
     assert pulse is .Expired { timeout: .Heartbeat }
 }
+
+test "a delayed tick gives a waiting reply a turn before cutting" {
+    let pulse = Pulse.begin(0)
+    assert pulse.on(.Tick, 18000000000) == .Wait
+    assert pulse.on(.Welcome, 18000000001) == .Wait
+    assert pulse.on(.Tick, 48000000001) == .Ping
+    assert pulse.on(.Tick, 60000000001) == .Wait
+    assert pulse.on(.Pong, 60000000002) == .Wait
+    assert pulse.on(.Tick, 90000000002) == .Ping
+}
+
+test "incoming transfer progress buys time for a queued pong" {
+    let pulse = Pulse.begin(0)
+    assert pulse.on(.Welcome, 0) == .Wait
+    assert pulse.on(.Tick, 30000000000) == .Ping
+    assert pulse.on(.Traffic, 39000000000) == .Wait
+    assert pulse.on(.Tick, 40000000000) == .Wait
+    assert pulse.on(.Tick, 50000000000) == .Cut
+}

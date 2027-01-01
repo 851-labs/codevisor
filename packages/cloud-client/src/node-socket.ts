@@ -4,7 +4,17 @@ import type { CloudSocket } from "./machine-socket.js"
 
 export const nodeSocketFactory = (url: string, headers: Record<string, string>): CloudSocket => {
   const socket = new WebSocket(url, { headers })
+  let stream: import("node:net").Socket | undefined
+  socket.on("upgrade", (response) => {
+    stream = response.socket
+  })
   const adapted: CloudSocket = {
+    get bufferedAmount() {
+      return socket.bufferedAmount
+    },
+    get bytesRead() {
+      return stream?.bytesRead ?? 0
+    },
     send: (data) => socket.send(data),
     close: (code, reason) => socket.close(code, reason),
     terminate: () => socket.terminate(),

@@ -33,6 +33,7 @@ export class FakeSocket implements CloudSocket {
   sent: MachineToHub[] = []
   relayMessages: SentEnvelope[][] = []
   closed: { code?: number; reason?: string } | undefined
+  bufferedAmount = 0
   terminated = false
   sendError: Error | undefined
   onSend: ((frame: MachineToHub) => void) | undefined
