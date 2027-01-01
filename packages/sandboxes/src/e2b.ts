@@ -125,6 +125,7 @@ export const makeE2bProvider = (
 })
 
 const e2bPausing = (client: E2bClient, now: () => number): SandboxPausing => ({
+  processes: "kept",
   pause: async (sandboxId) => {
     await client.pause(sandboxId)
     return { providerMachineId: sandboxId }

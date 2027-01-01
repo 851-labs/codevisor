@@ -163,6 +163,8 @@ export const fakeSandboxWorld = async (
       const auth = state === undefined ? {} : { auth: { state } }
       return ok(JSON.stringify([{ id: "codex", readiness: { state: "ready" }, ...auth }]))
     }
+    if (path === "/v1/restart/drain")
+      return ok(JSON.stringify({ state: method === "GET" ? "drained" : "draining" }))
     if (path === "/v1/sync/skills/reconcile") return ok(JSON.stringify({ missingBlobs: [] }))
     if (path === "/v1/sandbox-archive") {
       if (!world.archiveStores)

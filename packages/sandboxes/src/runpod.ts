@@ -137,6 +137,7 @@ const providerFor = (api: RunpodApi): SandboxProvider => ({
     }),
   destroy: api.destroy,
   pausing: {
+    processes: "stopped",
     refusal:
       "Runpod sandboxes can't be paused, because stopping one wipes its disk. Delete it to stop the charges.",
     pause: async (id) => {

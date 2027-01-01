@@ -312,6 +312,7 @@ const machines = (client: DaytonaClient, id: string): DaytonaMachines => {
 }
 
 const daytonaPausing = (client: DaytonaClient): SandboxPausing => ({
+  processes: "stopped",
   pause: async (id) => {
     await machines(client, id).stop(rawId(id))
     return { providerMachineId: id }

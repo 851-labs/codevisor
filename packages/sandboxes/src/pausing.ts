@@ -14,8 +14,11 @@ export interface WokenMachine {
   readonly expiresAt?: string
 }
 
+export type PausedProcesses = "kept" | "stopped"
+
 export interface SandboxPausing {
   readonly refusal?: string
+  readonly processes: PausedProcesses
   readonly pause: (providerMachineId: string) => Promise<PausedMachine>
   readonly wake: (
     paused: PausedMachine,

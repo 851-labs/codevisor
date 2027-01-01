@@ -131,6 +131,7 @@ const fakePausing = (
   pauses: FakePauses,
   { machines, keptAlive, snapshots, discarding }: FakePausingState
 ): SandboxPausing => ({
+  processes: pauses === "in-place" ? "kept" : "stopped",
   pause: (providerMachineId) => {
     const machine = machines.get(providerMachineId)
     if (machine === undefined) return Promise.reject(new Error(`No ${providerMachineId}`))

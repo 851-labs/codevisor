@@ -236,6 +236,10 @@ Tart and Apple containers over its realtime connection.
   sandboxes, renews providers with time limits and recovers interrupted setup.
   It reads each record when its turn comes and writes it only if nobody else has
   changed it since, so it can't undo a pause that happens while it checks.
+- **Pausing** on Daytona, Modal and Vercel ends every process on the sandbox. Cloud
+  first asks its server to pause the chats, as an update does, so their turns
+  continue after the wake. E2B and InstaBox keep the processes, and a turn goes on
+  by itself.
   A worker renews its setup lease every 15 seconds. After a minute without a
   renewal, a replacement can claim that attempt and continue on the same VM.
   The previous worker can no longer update the record. Cancellation takes
