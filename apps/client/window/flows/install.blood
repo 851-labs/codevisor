@@ -1,0 +1,72 @@
+namespace client.window
+
+priv fn agent_of(space: client.workspaces.Workspace, chat: client.workspaces.ChatId) -> Option<str> {
+    for tab in space.tabs {
+        if tab.content is .Chat { id, .. } && id == chat && !tab.harness.is_empty() {
+            return .Some(tab.harness.clone())
+        }
+    }
+    if space.main_chat == .Some(chat.clone()) && !space.harness.is_empty() { return .Some(space.harness.clone()) }
+    .None
+}
+
+priv fn installation(
+    all: client.harnesses.Harnesses, machine: client.workspaces.MachineId, id: str
+) -> client.chats.Installation {
+    if all.deed_on(machine, id) is .Some((.Install(method), ask)) {
+        if ask is .Failed(why) { return .Failed { reason: why.message(), method: method.clone() } }
+        if all.on_machine(machine, id) is .Some(h) { return .Installing(h.name.clone()) }
+        return .Installing(id.clone())
+    }
+    let .Some(load) = all.machines.load_of(machine) else { return .Checking }
+    if load.ask() is .Failed(why) { return .LookupFailed(why.message()) }
+    if !(load.ask() is .Rest) { return .Checking }
+    let .Some(h) = all.on_machine(machine, id) else { return .Unavailable }
+    match h.program {
+        .Missing { ways } => {
+            if ways.is_empty() { return .Unavailable }
+            .Available { name: h.name.clone(), method: ways[0].id.clone() }
+        }
+        .Working(.Installing) => .Installing(h.name.clone())
+        .Installed { .. } => .Installed(h.name.clone())
+        .Failed { work: .Installing, reason, again: .Install(method) } => .Failed {
+            reason: reason.clone(), method: method.clone()
+        }
+        .Working(_) | .Failed { .. } | .Broken { .. } => .Unavailable
+    }
+}
+
+fn Chosen.installations(
+    mut s: Chosen, page: client.pages.State, space: client.workspaces.Workspace
+    machines: Vec<client.workspaces.Machine>, mut out: Vec<Msg>
+) {
+    for (chat, previous) in move page.installations() {
+        let id = agent_of(space, chat) ?? continue
+        if previous is .Unknown {
+            s.harnesses.follow(machines)
+            s.harnesses.machines.want(.Some(space.machine.clone()))
+        }
+        let current = installation(s.harnesses, space.machine, id)
+        if current == previous { continue }
+        let next = client.contents.Msg.Chat(.Installation(move current))
+        if move page.chat_message(chat, move next) is .Some(m) {
+            out.push(.Page(space.id.clone(), move m))
+        }
+    }
+}
+
+fn State.install_pressed(
+    mut s: State, page: u64, chat: client.workspaces.ChatId, previous: client.chats.Installation
+) {
+    if !s.pages[page].installations().any({ pair => pair.0 == chat && pair.1 == previous }) { return }
+    let space = s.known.workspace(s.pages[page].id()) ?? return
+    let id = agent_of(space, chat) ?? return
+    if previous != installation(s.chosen.harnesses, space.machine, id) { return }
+    match previous {
+        .LookupFailed(_) => s.chosen.harnesses.machines.want(.Some(space.machine.clone()))
+        .Available { method, .. } | .Failed { method, .. } => s.chosen.harnesses.run(.Begin(.Do {
+            machine: space.machine.clone(), harness: id.clone(), deed: .Install(method.clone())
+        }))
+        .Unknown | .Checking | .Unavailable | .Installing(_) | .Installed(_) => {}
+    }
+}

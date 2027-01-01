@@ -195,6 +195,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
             for m in move s.inspector.measure(space) { out.push(.Inspector(move m)) }
         }
         if shows {
+            s.chosen.installations(s.pages[i], space, s.known.machines, mut out)
             for m in move s.pages[i].thumbnails(space.machine) { out.push(.Page(space.id.clone(), move m)) }
         }
         if shows && move s.inspector.ask(space) is .Some(m) { out.push(.Inspector(move m)) }

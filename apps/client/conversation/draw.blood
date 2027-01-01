@@ -19,7 +19,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     let owns_keys = v.focused_id().is_none() || v.is_focused(s.composer.surface_id())
         || v.focus_within(v.scope_id().child("chat"))
     let above = if ask > 0.0 { ask + 8.0 } else { 0.0 }
-    if s.known.gate is .Some(_) { above += 32.0 }
+    if s.known.gate is .Some(_) || s.install_notice() { above += 32.0 }
     // The transcript counts from the left edge of the same column.
     let text = c.text_rect(c.height())
     let typed = transcript.TypedPosition {
@@ -52,6 +52,11 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             kit.place(mut v, "gate", ui.Rect.new(x, y - 32.0, column, 24.0)) { mut v =>
                 let short = kit.truncate(mut v, text, p.font(.Body), column, .Tail)
                 v.text("progress", short, v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Body) }))
+            }
+        }
+        if s.install_notice() {
+            kit.place(mut v, "install", ui.Rect.new(x, y - 32.0, column, 28.0)) { mut v =>
+                s.draw_install(column, p, mut v)
             }
         }
         if ask > 0.0 {

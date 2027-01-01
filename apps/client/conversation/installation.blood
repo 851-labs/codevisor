@@ -1,0 +1,38 @@
+namespace client.conversation
+
+pub fn State.installation(s: State) -> Option<client.chats.Installation> {
+    let n = s.known.items.len()
+    if n == 0 || s.known.gate is .Some(_) { return .None }
+    if s.known.items[n - 1] is .Turn(t) && t.progress is .NotInstalled(_) { return .Some(s.install.clone()) }
+    .None
+}
+
+fn State.install_notice(s: State) -> bool {
+    if s.install is .Unknown | .Unavailable { return false }
+    s.installation() is .Some(_)
+}
+
+fn State.draw_install(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let words = match s.install {
+        .Unknown | .Unavailable => return
+        .Checking => "Checking the agent…"
+        .Available { name, .. } => "Install $name on this machine"
+        .Installing(name) => "Installing $name…"
+        .Installed(name) => "$name is installed. Send your message again."
+        .Failed { reason, .. } | .LookupFailed(reason) => reason.clone()
+    }
+    let label = match s.install {
+        .Available { .. } => "Install"
+        .Failed { .. } | .LookupFailed(_) => "Retry"
+        .Unknown | .Checking | .Unavailable | .Installing(_) | .Installed(_) => ""
+    }
+    v.row("actions", ui.Box { align: .Center, w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        let room = if label.is_empty() { w } else { std.num.max(0.0, w - 88.0) }
+        let text = kit.truncate(mut v, words, p.font(.Body), room, .Tail)
+        let style = v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Body) })
+        v.text("state", text, style)
+        if !label.is_empty() {
+            kit.button(mut v, "install", label, kit.Button {}, p, .InstallPressed(s.chat.clone(), s.install.clone()))
+        }
+    }
+}

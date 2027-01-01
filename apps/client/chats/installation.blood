@@ -1,0 +1,13 @@
+namespace client.chats
+
+/// What a chat can offer for the last missing-agent turn on its own machine.
+@derive(Eq, Show) pub enum Installation {
+    Unknown
+    Checking
+    Unavailable
+    Available { name: str, method: str }
+    Installing(str)
+    Installed(str)
+    Failed { reason: str, method: str }
+    LookupFailed(str)
+}

@@ -2,6 +2,7 @@
 namespace client.conversation
 
 pub struct State {
+    priv install: client.chats.Installation = .Unknown
     priv questions: client.questions.State = client.questions.State.new()
     priv find: kit.FindState = kit.FindState.new()
     priv search: Search = .Closed
@@ -46,6 +47,7 @@ enum Ask {
 }
 
 pub enum Msg {
+    Installation(client.chats.Installation), InstallPressed(client.workspaces.ChatId, client.chats.Installation)
     ShowTool(str)
     Questions(client.questions.Msg)
     AddToChat
