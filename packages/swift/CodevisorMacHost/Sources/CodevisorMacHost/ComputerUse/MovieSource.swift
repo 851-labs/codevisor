@@ -17,12 +17,7 @@ struct MovieSource {
   }
 
   private static func protected(_ app: SCRunningApplication) -> Bool {
-    let identity = (app.applicationName + app.bundleIdentifier).lowercased().replacingOccurrences(of: " ", with: "")
-    let privateApps = [
-      "1password", "com.agilebits", "bitwarden", "lastpass", "dashlane", "keeper", "keychainaccess",
-      "com.apple.passwords",
-    ]
-    return privateApps.contains(where: identity.contains)
+    ControlApplications.protected(app.applicationName, app.bundleIdentifier, "")
   }
 
   private static func allowed(_ window: SCWindow) -> Bool {

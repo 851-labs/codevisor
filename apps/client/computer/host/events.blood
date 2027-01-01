@@ -7,6 +7,10 @@ namespace client.computer.host
 @derive(std.Json) priv struct Movie { path: str, bytes: u64, seconds: f64 }
 
 fn Host.update(mut h: Host, c: Callback) {
+    if c.kind == "apps" || c.kind == "candidates" || c.kind == "window" || c.kind == "denied" {
+        h.observed(c)
+        return
+    }
     if c.kind == "stopped" || c.kind == "terminated" {
         h.control_ended(c.ticket, c.kind == "terminated")
         return
@@ -113,7 +117,7 @@ priv fn Host.answer(mut h: Host, index: u64) {
     let i: u64 = 0
     while i < h.pending.len() {
         let ready = match h.pending[i].reply {
-            .Targets => false
+            .Targets | .Apps | .Candidates(_) | .Window(_, _) => false
             .Start => h.pending[i].ticket == ticket && (ended || h.recordings.entries[index].capture is .Running(_))
             .Stop(id) => id == ticket && ended
         }
@@ -128,6 +132,7 @@ priv fn Host.answer(mut h: Host, index: u64) {
 }
 
 fn Host.tick(mut h: Host) {
+    h.end_controls(.Idle)
     for i in 0..h.recordings.entries.len() {
         if !(h.recordings.entries[i].capture is .Running(_)) { continue }
         if h.recordings.entries[i].limit(h.now, 0) is .Some(reason) { h.stop(i, reason) }

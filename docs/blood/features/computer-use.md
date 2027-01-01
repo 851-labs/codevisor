@@ -76,3 +76,9 @@ Show up to four app icons and keep one menu action per activity. The menu uses t
 On macOS, `./b client` and `./b package` stage the same in-process CodevisorMacHost library that screen sharing uses. The store keys on the Swift sources, package manifest, builder, architecture, build profile, compiler and SDK. Samples, pictures and headless runs skip the Swift build.
 
 The local package uses an ad hoc signature and a development bundle identifier. Use a signed release with the Swift app's designated requirement to test permission continuity. A development run cannot establish this.
+
+### App inspection
+
+An app query first selects a single running process. Exact names, bundle IDs and paths take precedence over partial names. A fresh request for the same chat retires the previous read. The worker checks the process and window again before publishing the response, including after a screenshot. Closing a session or stopping the app while a read is pending discards late results.
+
+The shared preview service gets the exact window ID, process ID and dimensions. Replacing the controlled app replaces that chat's preview. A recording alone never selects a preview. Disconnecting, stopping or leaving the app idle for a minute removes the control entry.
