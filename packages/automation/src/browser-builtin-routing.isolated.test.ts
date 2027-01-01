@@ -238,6 +238,26 @@ describe("built-in browser routing", () => {
     }
   })
 
+  it("reports a declined prompt without suggesting another browser", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "native-browser-denied-"))
+    const { provider } = builtinProvider(directory)
+    const native = connectTo(studio, "native-tab")
+    const declined = "Browser access was declined for this chat"
+    native.send.mockRejectedValueOnce(Error(declined))
+    try {
+      await provider.invoke({ sessionId: "fixture" }, "use_backend", { backend: "builtin" })
+      const failed = await provider.invoke({ sessionId: "fixture" }, "openTabs", {})
+      expect(failed.isError).toBe(true)
+      expect(JSON.stringify(failed)).toContain(declined)
+      expect(JSON.stringify(failed)).not.toContain("pick another browser")
+      expect(native.close).toHaveBeenCalledOnce()
+      expect(mocks.launch).not.toHaveBeenCalled()
+    } finally {
+      await provider.close()
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
   it("fails clearly when the Mac app breaks before its browser starts", async () => {
     const directory = mkdtempSync(join(tmpdir(), "native-browser-setup-"))
     const { provider } = builtinProvider(directory)
