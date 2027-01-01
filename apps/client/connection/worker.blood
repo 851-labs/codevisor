@@ -46,7 +46,7 @@ pub fn run_worker(
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         for i in 0..servers.len() {
-            tasks.push(fork { stay_connected(i, servers[i], state, changed, reads[i]) })
+            tasks.push(fork { stay_connected(i, servers[i], servers[0].place, state, changed, reads[i]) })
             tasks.push(fork { send_marks(i, servers[i], state, reads[i]) })
         }
         tasks.push(fork { save_changes(state, changed, folder) })
@@ -79,7 +79,8 @@ pub fn run_worker(
 
 /// Connects to the machine at `i`, again and again, until this task is cancelled.
 priv fn stay_connected(
-    i: u64, server: Server, state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
+    i: u64, server: Server, home: Place
+    state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
     changed: std.sync.Channel<()>, read: std.sync.Channel<()>
 ) needs {
     api.Transport, AddressBook, worker.Wake, std.tasks.Tasks
@@ -88,7 +89,7 @@ priv fn stay_connected(
     let retry = api.live.Retry.new()
     loop {
         retry.begin()
-        match move follow(i, server, state, changed, read) {
+        match move follow(i, server, home, state, changed, read) {
             .Missed => worker.shared_lock(state).with { mut l =>
                 l.state.machines[i].records = .None
                 l.post(.Missed { machine: server.id.clone() })
@@ -103,7 +104,8 @@ priv fn stay_connected(
 }
 /// Asks for what isn't known, and then takes in each event, until the connection ends. Gives why it did.
 priv fn follow(
-    i: u64, server: Server, state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
+    i: u64, server: Server, home: Place
+    state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
     changed: std.sync.Channel<()>, read: std.sync.Channel<()>
 ) -> api.live.StreamEnd needs {
     api.Transport, AddressBook, worker.Wake
@@ -139,6 +141,8 @@ priv fn follow(
             .Err(why) => return .Interrupted { reason: why.message() }
         }
     }
+    let origin = sandbox(at, home)
+    worker.shared_lock(state).with { mut l => l.state.machines[i].machine.sandbox = move origin }
     let stream = api.live.EventStream.open(at, EVENTS_PATH, cursor) catch {
         why => return .Interrupted { reason: why.message() }
     }

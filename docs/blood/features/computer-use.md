@@ -128,7 +128,7 @@ For a Mac check, quit a disposable sample app, ask for its state by bundle ID an
 
 ## Left
 
-- [ ] (M) Grant or decline access on the Mac being controlled, see when a restart is needed and continue after restarting. Check the request in its chat turn. The inline card waits for client-transcript.
+- [ ] (M) Grant or decline access on the Mac being controlled, see when a restart is needed and continue after restarting. Show Set Up, Not Now and the outcome on the requesting turn. The live transcript still shows a generic question. The inline card waits for client-transcript.
 - [ ] (M) Choose between several app windows and read long content and dialogs. Opening a closed app and reading a normal window passed on Mac.
 - [ ] (M) Find and operate menu and dialog controls. Check disabled controls and controls that moved. Button search, presses, field values and old selections passed on Mac.
 - [ ] (L) Select text, type, paste, use shortcuts, click, drag and scroll in the intended window without interrupting my work in another app. A background click can report delivery without pressing the button. The coordinate check waits for client-mac.
