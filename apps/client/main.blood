@@ -34,7 +34,7 @@ pub fn main() -> u8 {
             if !one.claim() { return 0 }
             args = ["--server-data", one.data(), "--cache", one.cache()]
         }
-        let own = installed.Launch.begin(move app)
+        let own = installed.Launch.begin(move app) ?? return 1
         defer installed.Launch.close(move own)
         let a = App.from_args(args) catch { ArgumentError { reason } =>
             return dev_tools.start.print_start_error("client", reason)

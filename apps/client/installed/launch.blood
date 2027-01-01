@@ -55,23 +55,41 @@ priv const CRASH: str = "crash.txt"
 priv const LONGEST_COPY_MS: u64 = 30_000
 const LOOK_EVERY_MS: u64 = 50
 
-/// Returns once the data may be opened. A program that isn't installed has no `app`, and its launch does nothing. Until
-/// `run` is over, a crash ends this version without a word from macOS, whose dialog would stand in front of the old
-/// version.
+/// Returns once the data may be opened, or nothing if this version has to end without touching it. Then the guard knows
+/// why, and brings the old version back. A program that isn't installed has no `app`, and its launch does nothing.
+/// Until `run` is over, a crash ends this version without a word from macOS, whose dialog would stand in front of the
+/// old version.
 pub fn Launch.begin(
     move app: Option<App>
-) -> Launch needs { Computer, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let app = move app ?? return Launch.new(App { build: 0, home: "" }, .Uninstalled)
+) -> Option<Launch> needs { Computer, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let app = move app ?? return .Some(Launch.new(App { build: 0, home: "" }, .Uninstalled))
     let start = if Change.read(app).is_open_for(app.build) { Start.Watched } else { Start.Ordinary }
     let l = Launch.new(move app, start)
-    if start == .Watched {
-        Computer.crash_quietly(l.app.update(CRASH))
-        l.say(.Waiting)
-        call_guard(l.app)
-        await_last_copy(l.app)
-        l.say(.Starting)
+    if start != .Watched { return .Some(move l) }
+    Computer.crash_quietly(l.app.update(CRASH))
+    l.say(.Waiting)
+    call_guard(l.app)
+    await_last_copy(l.app)
+    l.say(.Checking)
+    let next = l.app.check_data()
+    l.say(next)
+    if !next.is_over() { return .Some(move l) }
+    l.close()
+    .None
+}
+/// Looks at what the app keeps itself. The server does the same with its own database.
+priv fn App.check_data(a: App) -> Progress needs { Computer, std.sys.Fs, std.sys.Stdio } {
+    match Computer.look_at_data(a.own_data()) {
+        .Missing | .Whole => .Starting
+        .Unreadable => .Failed
+        .Damaged => {
+            let kept = Change.read(a).copy_of(a.own_data()) ?? ""
+            if Computer.look_at_data(kept) != .Damaged { return .DamagedData }
+            // That is older than the update, so going back wouldn't help.
+            std.sys.Stdio.eprintln("The app's own data was damaged before this update")
+            .Starting
+        }
     }
-    l
 }
 fn Launch.new(move app: App, start: Start) -> Launch {
     let told = std.sync.Mutex.new(Told { progress: .Waiting, step: 0 })
@@ -100,7 +118,9 @@ fn Launch.say(l: Launch, progress: Progress) needs { std.sys.Fs, std.sys.Stdio }
 }
 
 /// `update.json`, as far as the new version needs it. Only the guard writes it.
-@derive(std.Json) struct Change { new_build: u64 = 0, state: std.json.Value = .Null }
+@derive(std.Json) struct Change { new_build: u64 = 0, state: std.json.Value = .Null, databases: Vec<Kept> = [] }
+/// A database, and its copy from before the update.
+@derive(std.Json) struct Kept { path: str, copy: str, existed: bool }
 fn Change.read(app: App) -> Change needs { std.sys.Fs } {
     let text = (try std.sys.Fs.read_text(app.update(RECORD))).ok() ?? return Change {}
     (try std.json.decode<Change>(text)).ok() ?? Change {}
@@ -112,6 +132,11 @@ priv fn Change.is_in(c: Change, state: str) -> bool {
 fn Change.is_open_for(c: Change, build: u64) -> bool {
     let is_over = ["healthy", "restored", "restore_failed", "not_installed"].any({ state => c.is_in(state) })
     c.new_build == build && !is_over
+}
+/// Where the copy is that the old version gets if this one finds damage.
+priv fn Change.copy_of(c: Change, path: str) -> Option<str> {
+    for kept in c.databases { if kept.path == path && kept.existed { return .Some(kept.copy.clone()) } }
+    .None
 }
 fn Change.is_copying(c: Change) -> bool { c.is_in("prepared") || c.is_in("keeping_data") }
 
