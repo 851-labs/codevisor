@@ -197,14 +197,14 @@ priv fn draw_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
         let round = g.p.clamped_radius(std.num.min(BUBBLE_RADIUS, b.h / 2.0))
         kit.fill_rect(mut v, ui.Rect.new(r.x + b.x, r.y + b.y, b.w, b.h), g.p.ink(kit.markdown.FILL_ALPHA), round)
     }
+    let a = g.text_drawing(r)
+    a.paint(mut v)
+    draw_quotes(mut v, g, r)
     if r.row.delivery is .Sending(since) {
         let x = r.x + g.plan.page_size.column - 48.0
         let y = shown.h - 4.0
         kit.place_at(mut v, "sending", x, y) { mut v => draw_sending(mut v, since, g.p) }
     }
-    let a = g.text_drawing(r)
-    a.paint(mut v)
-    draw_quotes(mut v, g, r)
     for panel in shown.text_layout.panels {
         let .Code { title, .. } = r.doc.blocks[panel.block].kind else { continue }
         let at = a.title_at(panel)

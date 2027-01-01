@@ -35,3 +35,16 @@ test "disclosures stay local and closing a pane discards Find and selection but 
         assert first.page.state.composer.text() == "A draft"
     }
 }
+
+test "the pending send is announced only until the original prompt arrives" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let prompt = client.chats.Prompt { id: "local", text: "Check the next stop." }
+        say(mut d, .Waiting([client.chats.WaitingPrompt { prompt: prompt.clone(), stage: .Sending }]))
+        d.advance_ms(650)
+        assert d.shows("Sending")
+        say(mut d, .Item(.Prompt(prompt)))
+        d.advance_ms(650)
+        assert !d.shows("Sending")
+    }
+}
