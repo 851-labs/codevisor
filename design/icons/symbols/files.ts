@@ -157,8 +157,14 @@ const repository: Icon = {
   ]
 }
 
-const frontPage = body({ left: 2, top: 5, right: 10.4, bottom: 14.3 }, 1.9, 1.3)
-const pageBehind = [at(6, 1.85), at(14, 1.85, 2, EASE), at(14, 10.9)]
+const frontPage = body({ left: 1.5, top: 4.9, right: 10.7, bottom: 14.6 }, 1.9, 1.3)
+const pageBehind = [
+  at(5.3, 3.2),
+  at(5.3, 1.4, 1.8),
+  at(14.5, 1.4, 1.8),
+  at(14.5, 11.1, 1.45),
+  at(12.9, 11.1)
+]
 
 const copy: Icon = {
   name: "copy",

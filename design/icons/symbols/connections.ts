@@ -1,5 +1,5 @@
 import type { Draw, Icon } from "../source/icon.ts"
-import { cut, primary, secondary } from "../source/pen.ts"
+import { cut, penOf, primary, secondary } from "../source/pen.ts"
 import type { Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
 import type { Corner } from "../source/polygon.ts"
@@ -19,6 +19,14 @@ const online: Icon = {
     secondary("far", pen.line(wave(8.9)))
   ]
 }
+
+const strokesOfLarge =
+  (draw: Draw): Draw =>
+  (pen) =>
+    draw(penOf(pen.stroke * 0.83))
+
+const unreachable = marked(online, "offline", "Offline", slash(at(3, 1.6), at(14.2, 12.8)))
+const offline: Icon = { ...unreachable, large: { outlined: strokesOfLarge(unreachable.outlined) } }
 
 const trunk = body({ left: 6, top: 1.8, right: 10, bottom: 5.8 }, 1, 1)
 const leaves = [1.8, 10.2].map((left) =>
@@ -185,7 +193,7 @@ const key: Icon = {
 
 export const connections: ReadonlyArray<Icon> = [
   online,
-  marked(online, "offline", "Offline", slash(at(3.2, 1.6), at(14.4, 12.8))),
+  offline,
   network,
   connection,
   connected,

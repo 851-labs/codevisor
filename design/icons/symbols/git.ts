@@ -1,11 +1,11 @@
 import { centered } from "../source/center.ts"
 import { curve, via } from "../source/curve.ts"
 import type { Icon } from "../source/icon.ts"
-import { cut, primary, secondary } from "../source/pen.ts"
+import { primary, secondary } from "../source/pen.ts"
 import type { Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
 import { circle, mirrored } from "../source/shapes.ts"
-import { DETAIL, crossed, holding, tile, window } from "./shared.ts"
+import { DETAIL, crossed, holding, window } from "./shared.ts"
 
 const NODE = 1.6
 
@@ -67,16 +67,16 @@ export const pullRequest: Icon = {
   ]
 }
 
+const SIGN = 4.1
 const signs = (pen: Pen): Shape[] => [
-  ...crossed(pen, 8, 6.4, 2.2),
-  ...pen.line([at(5.8, 11), at(10.2, 11)])
+  ...crossed(pen, 8, 6, SIGN),
+  ...pen.line([at(8 - SIGN, 13.2), at(8 + SIGN, 13.2)])
 ]
 
 export const changes: Icon = {
   name: "changes",
   title: "Changes",
-  outlined: (pen) => [primary("tile", pen.ring(tile)), secondary("signs", signs(pen))],
-  filled: (pen) => [primary("tile", pen.solid(tile), cut(signs(pen)))]
+  outlined: (pen) => [primary("signs", signs(pen))]
 }
 
 const bracket = [at(5.1, 4.2), at(1.3, 8), at(5.1, 11.8)]

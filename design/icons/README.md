@@ -42,7 +42,7 @@ Some pairs match as they are, such as `sidebar` and `sidebar-closed`, `add` and 
 
 ## Large drawings
 
-An icon that has to be calm at 11 points can be too simple when it is large. Then `large` holds a second drawing for 20 points and more. `subagents` has one: the small drawing leaves out the legs of the bot. `reasoning` has one too: its lobes are deeper, and the small brain is closer to an oval.
+An icon that has to be calm at 11 points can be too simple when it is large. Then `large` holds a second drawing for 20 points and more. `subagents` has one: the small drawing leaves out the legs of the bot. `reasoning` has one too: its lobes are deeper, and the small brain is closer to an oval. The small `offline` has heavier lines, because it says at the end of a row that a machine can’t be reached.
 
 ## Weigh them
 

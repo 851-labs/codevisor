@@ -53,9 +53,11 @@ pub fn Icon.solid(i: Icon) -> kit.Symbol {
     // These have one drawing for both.
     .Custom { name: if i is .Harness | .Appearance | .Voice { name } else { "$name.fill" }, width: ICON_SIDE }
 }
-/// Those that color a few words stand on a solid shape, because a thin line shows too little of the color. Stop and
-/// Play are as every player has them, and a person without a picture is a shape on a color.
-priv fn Icon.is_solid(i: Icon) -> bool { i is .Done | .Warning | .Stop | .Liked | .Person | .Play }
+/// Those that color a few words, or that must be seen from afar, stand on a solid shape: a thin line shows too little
+/// of the color. Stop and Play are as every player has them, and a person without a picture is a shape on a color.
+priv fn Icon.is_solid(i: Icon) -> bool {
+    i is .Done | .Warning | .Stop | .Liked | .Person | .Play | .NeedsAnswer | .ChatFailed
+}
 priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
     match i {
         .Mute => .Microphone, .Unmute => .MicrophoneOff, .HangUp => .HangUp
@@ -78,8 +80,8 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .Workspace => .Workspace, .Harness => .Harness, .NeedsAnswer => .ChatQuestion
         .NeedsApproval => .Approval, .Running => .Working
         .Pin => .Pin, .Unpin => .PinOff, .Archive => .Archive
-        .ChatFailed => .ChatAlert, .Unread => .Dot, .Updates => .Update
-        .Project => .Folder, .Working => .More, .Disconnected => .Disconnected
+        .ChatFailed => .Alert, .Unread => .Dot, .Updates => .Update
+        .Project => .Folder, .Working => .More, .Disconnected => .Offline
         .TaskList | .ChangedFiles => .List, .SplitDiff => .Split, .UnifiedDiff => .Unified
         .NextChange => .MoveDown, .PreviousChange => .MoveUp, .Viewed => .Complete, .Unviewed => .Preview
         .Expand => .Forward, .Collapse => .Unfold, .ShowUnchanged => .ShowBetween, .Upload => .Upload, .Scope => .Branch

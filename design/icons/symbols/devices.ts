@@ -5,6 +5,7 @@ import { at } from "../source/polygon.ts"
 import type { Corner } from "../source/polygon.ts"
 import { EASE, arc, body, circle, mirrored } from "../source/shapes.ts"
 import type { Box } from "../source/shapes.ts"
+import { shrink } from "../source/stroke.ts"
 import { DETAIL, headAt, shape } from "./shared.ts"
 import { off, slash } from "./states.ts"
 
@@ -28,21 +29,28 @@ const withDetail = (
   ]
 })
 
-const screen = body({ left: 1.2, top: 2, right: 14.8, bottom: 10.7 }, 2.05, 1.2)
+const screen = body({ left: 1, top: 1.6, right: 15, bottom: 11 }, 2.05, 1.2)
 const stand = (pen: Pen): Shape[] => [
-  ...pen.line([at(8, 10.7), at(8, 13.8)]),
-  ...pen.line([at(4.9, 14), at(11.1, 14)])
+  ...pen.line([at(8, 11), at(8, 13.8)], { width: 2.7 }),
+  ...pen.line([at(4.7, 14.1), at(11.3, 14.1)], { width: 1.5 })
 ]
 const nothing = (): Shape[] => []
 
-const desktop = withDetail("desktop", "Desktop computer", screen, nothing, stand)
-const desktopAlert = withDetail(
-  "desktop-alert",
-  "Desktop can’t be shown",
-  screen,
-  (pen) => [...pen.line([at(8, 4.1), at(8, 6.6)]), ...pen.dot(8, 8.6, 0.75)],
-  stand
-)
+const glass = body({ left: 1, top: 1.6, right: 15, bottom: 9.9 }, 2.05, 0.9)
+const monitor = (name: string, title: string, inside: (pen: Pen) => Shape[]): Icon => ({
+  ...withDetail(name, title, screen, inside, stand),
+  outlined: (pen) => [
+    primary("frame", pen.solid(screen), cut(pen.plain(shrink(glass, pen.stroke / 2)))),
+    secondary("inside", inside(pen)),
+    primary("outside", stand(pen))
+  ]
+})
+
+const desktop = monitor("desktop", "Desktop computer", nothing)
+const desktopAlert = monitor("desktop-alert", "Desktop can’t be shown", (pen) => [
+  ...pen.line([at(8, 3.6), at(8, 5.7)]),
+  ...pen.dot(8, 7.6, 0.75)
+])
 
 const lowBox = body({ left: 1.6, top: 6, right: 14.4, bottom: 11.6 }, 1.9, 1.35)
 const studio = body({ left: 1.5, top: 3.9, right: 14.5, bottom: 11.3 }, 2.1, 1.5)
@@ -297,7 +305,7 @@ const sandbox: Icon = {
 export const devices: ReadonlyArray<Icon> = [
   desktop,
   desktopAlert,
-  off(desktop, "No machine", slash(at(2.5, 1.8), at(14.1, 13.4))),
+  off(desktop, "No machine", slash(at(2.7, 1.8), at(14.3, 13.4))),
   withDetail("mini-computer", "Small computer", lowBox, (pen) => pen.dot(11.3, 8.8, 0.95)),
   withDetail("all-in-one", "Computer in its screen", allInOne, chin, post),
   withDetail("studio-computer", "Studio computer", studio, studioPorts, studioFoot),
