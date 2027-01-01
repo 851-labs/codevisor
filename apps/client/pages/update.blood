@@ -278,7 +278,11 @@ pub fn State.focus_toward(mut s: State, side: kit.dock.Side, mut cmds: ui.Cmds<M
 
 pub fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>) -> Vec<Msg> {
     let out: Vec<Msg> = []
-    for tab in s.tabs {
+    // A busy split usually consumes the entire batch. Visit the background only for unmatched replies.
+    for index in 0..s.tabs.len() {
+        if events.is_empty() { return out }
+        let i = if index == 0 { s.selected } else if index <= s.selected { index - 1 } else { index }
+        let tab = s.tabs[i]
         for l in tab.leaves {
             if events.is_empty() { return out }
             while events.find_index({ e =>
