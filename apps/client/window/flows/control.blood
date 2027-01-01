@@ -21,8 +21,10 @@ pub fn State.direct(s: State, request: client.control.Request) -> Vec<Msg> fails
         .Context => []
         .Refuse(reason) => fail refused(reason)
         .Page(page) => s.direct_page(host, page)?
+        .Project(id) => s.start_chat(host, .Some(id.clone()))?
         .Navigate(n) => s.navigate(machine, n)?
-        .Layout(layout) => [s.arrangement(request.ticket, layout)?]
+        .Layout(layout) => [s.arrangement(request.ticket, layout, .None)?]
+        .Resize(layout, direction) => [s.arrangement(request.ticket, layout, .Some(direction.clone()))?]
         .Window(.Sidebar(visible)) => {
             if visible == s.sidebar_visible() { return [] }
             [Msg.Run("sidebar")]
@@ -46,10 +48,8 @@ priv fn State.direct_page(s: State, host: client.workspaces.Machine, page: api.C
         }
         .Dismiss => if s.settings is .Some(_) { [Msg.Settings(.Close)] } else { [] }
         .Home(_) | .NewChat(_) => {
-            if host.kind is .Sandbox { fail refused("New Chat can't target a sandbox machine") }
-            let project: Option<str> = if page is .NewChat(p) { p.project_id.clone() } else { .None }
-            if s.draft.target_problem(host.id, project) is .Some(why) { fail refused(why) }
-            [.Target(host.id.clone(), project)]
+            if page is .NewChat(p) && p.project_id is .Some(_) { fail refused("Check the project first") }
+            s.start_chat(host, .None)?
         }
         .Unrecognized(_) => fail refused("Unknown page")
     }
@@ -110,4 +110,14 @@ pub fn State.context(s: State, machine: client.workspaces.MachineId, active: boo
         context.workspaces.push(s.surface(w))
     }
     context
+}
+
+priv fn State.start_chat(s: State, host: client.workspaces.Machine, move project: Option<str>) -> Vec<Msg>
+    fails { client.control.Refusal } {
+    if host.kind is .Sandbox { fail refused("New Chat can't target a sandbox machine") }
+    if s.draft.target_problem(host.id, .None) is .Some(why) { fail refused(why) }
+    let changes: Vec<Msg> = []
+    if s.settings is .Some(_) { changes.push(.Settings(.Close)) }
+    changes.push(.Target(host.id.clone(), move project))
+    move changes
 }

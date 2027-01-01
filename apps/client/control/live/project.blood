@@ -1,0 +1,13 @@
+namespace client.control.live
+
+fn validate(id: str, projects: Result<Vec<api.Project>, api.Failure>, elapsed: u64) -> client.control.Command {
+    if elapsed >= 3000 { return .Refuse("Checking the project took too long. Try again.") }
+    let .Ok(all) = projects else { return .Refuse("Could not check projects on this machine") }
+    if id == "" || !all.any({ p => p.id == id }) { return .Refuse("Project is unavailable on this machine") }
+    .Project(id.clone())
+}
+
+test "a missing or late project list cannot redirect the window" {
+    assert validate("demo", .Ok([]), 10) is .Refuse("Project is unavailable on this machine")
+    assert validate("demo", .Ok([]), 3000) is .Refuse("Checking the project took too long. Try again.")
+}

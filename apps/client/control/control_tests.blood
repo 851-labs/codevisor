@@ -47,3 +47,30 @@ test "the same path with rearranged children cannot take an old resize" {
     assert refusal(.Archive, tabs, .NewTab(api.ClientLayoutActionNewTab {})) is .Some(_)
     assert refusal(.Splits, tabs, .NewTab(api.ClientLayoutActionNewTab {})) is .Some(_)
 }
+
+test "rotating a split keeps the leaf order but invalidates a resize from the previous observation" {
+    let branch = api.ClientSplitContext {
+        branch_path: [], orientation: "horizontal", children: [["a"], ["b"]], fractions: [0.5, 0.5]
+    }
+    let tab = api.ClientTabContext { id: "one", panes: [], splits: .Some([branch.clone()]) }
+    let workspace = api.ClientWorkspaceContext {
+        id: "w", project_id: "p", name: "Demo", tab_id: "one", tabs: [tab.clone()]
+    }
+    let splits = Splits {}
+    let edit = api.ClientLayoutActionResize {
+        tab_id: "one", branch_path: [], fractions: [0.3, 0.7], expected_children: branch.children.clone()
+    }
+    let layout = api.ClientLayoutRequest { workspace_id: "w", action: .Resize(edit.clone()) }
+    let ticket = Ticket { machine: client.workspaces.MachineId { text: "local" }, connection: 1, id: "r" }
+    let request = Request { ticket, command: .Layout(layout.clone()) }
+    splits.check(mut request)
+    assert request.command is .Refuse(_)
+    splits.remember(api.ClientContext { is_active: true, workspaces: [workspace] })
+    request.command = .Layout(layout)
+    splits.check(mut request)
+    let .Resize(_, direction) = request.command else { assert false; return }
+    assert same_direction([tab.clone()], edit, direction)
+    branch.orientation = "vertical"
+    tab.splits = .Some([branch])
+    assert !same_direction([tab], edit, direction)
+}

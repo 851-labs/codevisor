@@ -3,7 +3,8 @@ namespace client.window
 /// The page can refuse a valid command when its contents do not fit. Only acknowledge the request it applied.
 enum Receipt { None, Answer(str, Result<(), client.control.Refusal>) }
 
-fn State.arrangement(s: State, ticket: client.control.Ticket, layout: api.ClientLayoutRequest) -> Msg
+fn State.arrangement(s: State, ticket: client.control.Ticket, layout: api.ClientLayoutRequest,
+    direction: Option<str>) -> Msg
     fails { client.control.Refusal } {
     let id = client.workspaces.WorkspaceId { text: std.text.lower(layout.workspace_id) }
     if s.known.archived.any({ w => w.id == id && w.machine == ticket.machine }) {
@@ -14,6 +15,7 @@ fn State.arrangement(s: State, ticket: client.control.Ticket, layout: api.Client
         if bot.is_archived { fail refused("Archived workspaces are read-only") }
         let snapshot = s.bots.layout_snapshot(ticket.machine, id) ?? fail refused("Open the bot conversation first")
         let current = surface(id.text, bot.project_id, bot.name, snapshot.clone(), .Splits)
+        check_direction(current.tabs, layout.action, direction)?
         if client.control.refusal(.Splits, current.tabs, layout.action) is .Some(reason) { fail refused(reason) }
         let action = local_action(snapshot, id.text, layout.action)?
         return .ArrangeBot(ticket.clone(), id, action, layout.focus ?? false)
@@ -24,7 +26,9 @@ fn State.arrangement(s: State, ticket: client.control.Ticket, layout: api.Client
     }
     let .Some(w) = s.known.workspace(id) else { fail refused("Workspace is unavailable on this machine") }
     if w.machine != ticket.machine { fail refused("Workspace is unavailable on this machine") }
-    if client.control.refusal(.Tabs, s.surface(w).tabs, layout.action) is .Some(reason) { fail refused(reason) }
+    let current = s.surface(w)
+    check_direction(current.tabs, layout.action, direction)?
+    if client.control.refusal(.Tabs, current.tabs, layout.action) is .Some(reason) { fail refused(reason) }
     let snapshot = s.snapshot(w)
     let action = local_action(snapshot, id.text, layout.action)?
     .Arrange(ticket.id.clone(), id, action, layout.focus ?? false)
@@ -94,7 +98,7 @@ fn State.arrange(
 
 pub fn State.reached(s: State, request: client.control.Request, active: bool)
     -> Result<api.ClientContext, client.control.Refusal> {
-    if request.command is .Layout(_) {
+    if request.command is .Layout(_) | .Resize(_, _) {
         let .Answer(key, result) = s.receipt else { return .Err(refused("Layout did not answer")) }
         if key != request.ticket.id { return .Err(refused("Read client context again")) }
         if result is .Err(reason) { return .Err(reason.clone()) }
@@ -112,4 +116,11 @@ fn State.arrange_bot(
     }
     if result is .Err(reason) { return .Err(refused(reason.message())) }
     .Ok(())
+}
+
+priv fn check_direction(tabs: Vec<api.ClientTabContext>, action: api.ClientLayoutAction, direction: Option<str>)
+    fails { client.control.Refusal } {
+    if direction is .Some(expected) && action is .Resize(edit) && !client.control.same_direction(tabs, edit, expected) {
+        fail refused("Split changed or is unavailable. Read client context again.")
+    }
 }

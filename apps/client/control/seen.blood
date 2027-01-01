@@ -1,0 +1,45 @@
+namespace client.control
+
+struct Seen { workspace: str, tab: str, branch: api.ClientSplitContext }
+
+/// The wire gives the path and ordered children but omits the direction. Keep the last reply on this socket.
+pub struct Splits { priv seen: Vec<Seen> = [] }
+pub fn Splits.new() -> Splits { Splits {} }
+pub fn Splits.remember(mut s: Splits, context: api.ClientContext) {
+    s.seen = []
+    for workspace in context.workspaces {
+        for tab in workspace.tabs {
+            let .Some(branches) = tab.splits else { continue }
+            for branch in branches {
+                s.seen.push(Seen { workspace: workspace.id.clone(), tab: tab.id.clone(), branch: branch.clone() })
+            }
+        }
+    }
+}
+
+pub fn Splits.check(s: Splits, mut request: Request) {
+    let .Layout(layout) = request.command else { return }
+    let .Resize(edit) = layout.action else { return }
+    for seen in s.seen {
+        if std.text.lower(layout.workspace_id) == std.text.lower(seen.workspace)
+            && edit.tab_id == seen.tab && edit.branch_path == seen.branch.branch_path
+            && edit.expected_children == seen.branch.children {
+            request.command = .Resize(layout.clone(), seen.branch.orientation.clone())
+            return
+        }
+    }
+    request.command = .Refuse("Split changed or is unavailable. Read client context again.")
+}
+
+pub fn same_direction(tabs: Vec<api.ClientTabContext>, edit: api.ClientLayoutActionResize, direction: str) -> bool {
+    for tab in tabs {
+        if tab.id != edit.tab_id { continue }
+        let .Some(branches) = tab.splits else { return false }
+        for b in branches {
+            if b.branch_path == edit.branch_path && b.children == edit.expected_children {
+                return b.orientation == direction
+            }
+        }
+    }
+    false
+}
