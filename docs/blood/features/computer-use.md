@@ -37,3 +37,13 @@ The server routes tool calls, tracks session lifetime and publishes completed re
 The live-preview socket announces which tool a chat uses. Its JPEG frames are browser frames. To see the controlled application, request the screen-sharing target `computer-use:<lowercase chat UUID>`. Require that exact target in capabilities. Never fall back to a desktop. The preview has no input or clipboard operations. Dismissal releases only the viewer. Changing chats or closing the viewer drops the old textures and invalidates queued pictures.
 
 Swift uses hover and resize handles. The Blood card also exposes placement, sizing and expansion to the keyboard when the card has focus, so those actions do not require a pointer. The surface and cursor share the desktop viewer’s source-pixel coordinates. The frame fits a 320 × 260 box by default and the card uses a 12-point inset.
+
+### Permission requests
+
+The typed Computer Use question opens a sheet only for the selected interactive chat. The request keeps its chat and question IDs across updates. Cancel and Continue dismiss immediately. A refused answer reopens the same question with the error unless the server has already replaced or cleared it. Closing a chat also closes its request.
+
+The native permission worker reads the operating system again after each action and when the window becomes active. While the sheet is open it also refreshes once a second. Only Accessibility gates Continue. A Screen Recording grant that first appeared during this run shows a restart action.
+
+A request from another machine tells the person where to enable access. Opening local System Settings there would grant access on the wrong computer. On an unsupported local system the sheet explains why Continue is unavailable and leaves Cancel available.
+
+Use `./b client --samples --open review-the-palette` to try the sheet without requesting any system access. Tab from Cancel to Allow Accessibility and press Space. The sample updates the badge and enables Continue.
