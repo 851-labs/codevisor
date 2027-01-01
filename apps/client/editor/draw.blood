@@ -5,6 +5,7 @@ priv const GUTTER: f32 = 45.0
 const LINE_HEIGHT: f32 = 16.0
 
 priv fn State.status(s: State) -> str {
+    if s.backup is .Failed(reason) { return reason.clone() }
     if s.link is .Failed && s.panel is .Preview(_) { return "Couldn’t open link" }
     match s.sync {
         .Opening | .Reading(_) | .Unavailable(_) | .OpenOffline(_) | .Writing(_, .Quiet(_)) => ""

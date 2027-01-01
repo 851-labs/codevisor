@@ -1,0 +1,66 @@
+/// FileDrafts belongs to the device. Swift keys the snapshot by machine ID and absolute path.
+namespace client.checkout
+
+pub enum DraftJob {
+    Read(core.RequestId, str, str)
+    Keep(core.RequestId, str, str, Option<client.workspaces.FileDraft>)
+    Flush(u64)
+}
+@derive(std.Json) struct Original {
+    path: str, version: str, content: str, writable: bool, size: u64
+}
+@derive(std.Json) struct StoredDraft { text: str, base: Original }
+
+priv fn draft_path(folder: str, machine: str, file: str) -> str {
+    let hash = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("$machine:$file")))
+    "$folder/FileDrafts/$hash.json"
+}
+priv fn previous(path: str, file: str)
+    -> Result<Option<client.workspaces.FileDraft>, client.workspaces.DraftError> needs { std.sys.Fs } {
+    if (try std.sys.Fs.exists(path)) is .Ok(false) { return .Ok(.None) }
+    let json = std.sys.Fs.read_text(path) ?? return .Err(.Read)
+    let draft = std.json.decode<StoredDraft>(json) ?? return .Err(.Read)
+    if draft.base.path != file || !draft.base.writable { return .Err(.UnexpectedFile) }
+    .Ok(.Some(client.workspaces.FileDraft {
+        version: draft.base.version.clone(), original: draft.base.content.clone(), text: draft.text.clone()
+    }))
+}
+priv fn keep(folder: str, path: str, file: str, draft: Option<client.workspaces.FileDraft>)
+    -> bool needs { std.sys.Fs } {
+    let .Some(d) = draft else {
+        if (try std.sys.Fs.exists(path)) is .Ok(false) { return true }
+        return (try std.sys.Fs.remove(path)) is .Ok(_)
+    }
+    // A directory from an earlier edit already has the desired location.
+    let _ = try std.sys.Fs.create_dir_mode("$folder/FileDrafts", 0o700)
+    let base = Original {
+        path: file.clone(), version: d.version.clone(), content: d.original.clone()
+        writable: true, size: d.original.len()
+    }
+    let body = std.json.encode(StoredDraft { text: d.text.clone(), base })
+    (try std.sys.Fs.write_atomic(path, std.bytes.of_str(body))) is .Ok(_)
+}
+
+fn run_drafts(end: std.sync.Channel<worker.WorkerEnd<DraftJob, client.workspaces.DocumentEvent>>, folder: str)
+    needs { worker.Wake, std.sys.Fs } {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    while move line.next() is .Some(job) {
+        match move job {
+            .Read(id, machine, file) => line.post(.Recovered(id, previous(draft_path(folder, machine, file), file)))
+            .Keep(id, machine, file, draft) => {
+                let path = draft_path(folder, machine, file)
+                let result: Result<(), client.workspaces.DraftError> = if keep(folder, path, file, draft) { .Ok(()) }
+                    else { .Err(.Write) }
+                line.post(.Kept(id, move result))
+            }
+            .Flush(id) => line.mark_flushed(id)
+        }
+    }
+}
+
+test "the Swift file draft snapshot decodes with its saved text separate from its edits" {
+    let json = r#"{"text":"new","base":{"content":"old","path":"a","size":3,"version":"v","writable":true}}"#
+    assert (try std.json.decode<StoredDraft>(json)) is .Ok(d) && d.text == "new" && d.base.content == "old"
+    assert draft_path("demo", "one", "a") != draft_path("demo", "two", "a")
+}

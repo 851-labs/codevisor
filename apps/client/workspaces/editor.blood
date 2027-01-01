@@ -4,14 +4,26 @@ pub struct Document { pub content: str, pub version: str, pub language: str, pub
 pub enum Read { Open(Document), Unchanged, Missing, Binary, TooLarge }
 pub enum Destination { Existing(str), Create }
 pub enum Write { Saved(str), Changed, Conflict(Document) }
+pub enum DraftError { Read, UnexpectedFile, Write }
+pub fn DraftError.message(e: DraftError) -> str {
+    match e {
+        .Read => "Couldn’t read local draft"
+        .UnexpectedFile => "Unexpected file in local draft"
+        .Write => "Couldn’t update local draft"
+    }
+}
+pub struct FileDraft { pub version: str, pub original: str, pub text: str }
 pub enum DocumentEvent {
+    Recovered(core.RequestId, Result<Option<FileDraft>, DraftError>), Kept(core.RequestId, Result<(), DraftError>)
     Read(core.RequestId, Result<Read, api.Failure>)
     Written(core.RequestId, Result<Write, api.Failure>)
 }
 pub fn DocumentEvent.id(e: DocumentEvent) -> core.RequestId {
-    match e { .Read(id, _) | .Written(id, _) => id }
+    match e { .Read(id, _) | .Written(id, _) | .Recovered(id, _) | .Kept(id, _) => id }
 }
 pub service Documents {
+    fn recover(machine: MachineId, root: Option<str>, path: str) -> Option<core.RequestId>
+    fn keep(machine: MachineId, root: Option<str>, path: str, draft: Option<FileDraft>) -> Option<core.RequestId>
     fn read(machine: MachineId, root: Option<str>, path: str, version: Option<str>) -> core.RequestId
     fn write(machine: MachineId, root: Option<str>,
         path: str, destination: Destination, content: str) -> core.RequestId

@@ -1,0 +1,44 @@
+namespace client.editor
+
+/// Disk recovery runs independently from saving to the machine.
+enum Backup { Fresh, Clear, Waiting, Due, Keeping(core.RequestId), Stored, Failed(str) }
+struct Sent { ticket: u64, content: str }
+
+fn State.checkpoint(s: State, space: client.workspaces.Workspace) -> Msg needs { client.workspaces.Documents } {
+    let draft: Option<client.workspaces.FileDraft> = .None
+    if s.history.is_changed() {
+        draft = .Some(client.workspaces.FileDraft {
+            text: s.buffer.file_text(), original: s.original.clone(), version: s.version.clone()
+        })
+    }
+    .Queued(client.workspaces.Documents.keep(space.machine, space.root, s.path, draft))
+}
+
+fn State.schedule(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.buffer.len() <= 65536 || !s.history.is_changed() { s.backup = .Due; return }
+    // Never flatten a large file for each keystroke. Keep one timer, even while typing continuously.
+    if !(s.backup is .Waiting) {
+        s.backup = .Waiting
+        cmds.after(std.time.millis(300), .Checkpoint)
+    }
+}
+
+fn State.recovered(mut s: State,
+    move answer: Result<Option<client.workspaces.FileDraft>, client.workspaces.DraftError>) {
+    s.backup = .Clear
+    match move answer {
+        .Err(reason) => { s.backup = .Fresh; s.sync = .Unavailable(reason.message()) }
+        .Ok(.None) => s.sync = .Opening
+        .Ok(.Some(d)) => {
+            let base = client.workspaces.Document {
+                version: d.version.clone(), content: d.original.clone(), language: text.Language.of_file(s.path).name()
+            }
+            s.adopt(base)
+            s.carets = [text.Caret { anchor: 0, head: s.buffer.len() }]
+            s.replace(d.text, .Typing)
+            s.carets = [text.Caret.at(0)]
+            s.backup = .Stored
+            s.sync = .CheckDisk(.Resume)
+        }
+    }
+}

@@ -7,13 +7,15 @@ enum Panel {
 enum Sync {
     Opening, Reading(client.workspaces.Wait), Unavailable(str), OpenOffline(str)
     Vanished, Removed, Restoring
-    ReadOnly, Current, Draft, Saving(u64), Writing(u64, client.workspaces.Wait), Failed(str), Offline
+    ReadOnly, Current, Draft, Saving(u64), Writing(Sent, client.workspaces.Wait), Failed(str), Offline
     Inspecting(client.workspaces.Document, kit.markdown.State)
     CheckDisk(Check), Checking(Check, client.workspaces.Wait), Conflict(client.workspaces.Document)
 }
 pub struct State {
     priv path: str
     priv sync: Sync = .Opening
+    priv backup: Backup = .Fresh
+    priv original: str = ""
     priv version: str = ""
     priv colors: text.LineColors = text.LineColors.start("")
     priv buffer: text.Buffer = text.Buffer.of("")
@@ -31,6 +33,7 @@ pub struct State {
     priv epoch: u32 = 0
 }
 pub enum Msg {
+    Checkpoint, Queued(Option<core.RequestId>)
     ConfirmRemoval, Restore, Poll(u32)
     Started(core.RequestId), Slow(core.RequestId), Event(client.workspaces.DocumentEvent)
     OpenFile, NewTab, TogglePreview, Rendered(kit.markdown.Msg), Opening(core.RequestId), Browser(client.links.Answer)
@@ -56,12 +59,18 @@ pub fn State.initial_read(s: State, id: core.RequestId) -> bool {
     s.sync is .Reading(w) && w.id() == id
 }
 pub fn State.accepts(s: State, id: core.RequestId) -> bool {
+    if s.backup is .Keeping(k) && k == id { return true }
     if s.sync is .Reading(w) | .Checking(_, w) | .Writing(_, w) { return w.id() == id }
     false
 }
 pub fn State.ask(s: State, space: client.workspaces.Workspace, shows: bool = true) -> Option<Msg> needs {
     client.workspaces.Documents
 } {
+    if s.backup is .Due { return .Some(s.checkpoint(space)) }
+    if s.sync is .Opening && s.backup is .Fresh
+        && client.workspaces.Documents.recover(space.machine, space.root, s.path) is .Some(id) {
+        return .Some(.Started(id))
+    }
     if s.sync is .Opening | .CheckDisk(_) {
         let known: Option<str> = .None
         if s.sync is .CheckDisk(.Follow) {
@@ -84,6 +93,8 @@ fn State.adopt(mut s: State, doc: client.workspaces.Document) {
     s.selection = .Idle
     s.buffer = text.Buffer.of(doc.content)
     s.colors = text.LineColors.start(doc.language)
+    s.original = doc.content.clone()
+    if s.backup is .Fresh | .Clear { s.backup = .Clear } else { s.backup = .Due }
     s.version = doc.version.clone()
     s.carets = [text.Caret.at(0)]
     s.history = text.History.new()
@@ -99,6 +110,7 @@ priv fn State.save(mut s: State) {
 }
 priv fn State.changed(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.epoch += 1
+    s.schedule(mut cmds)
     // Typing supersedes a background read. The next save still checks the loaded version.
     if s.sync is .CheckDisk(.Follow) | .Checking(.Follow, _) { s.sync = .Current }
     if s.sync is .Saving(_) { s.sync = .Saving(s.history.version()) }
@@ -116,6 +128,7 @@ priv fn State.written(
         .Ok(.Saved(version)) => {
             s.version = move version
             s.history.mark_saved(ticket)
+            s.backup = .Due
             s.sync = .Current
             if s.history.is_changed() { s.sync = .Draft; cmds.after(std.time.millis(800), .AutoSave(s.epoch)) }
             else { s.follow_disk(mut cmds) }
@@ -177,6 +190,15 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.place(s.buffer.line_start(std.num.min(line, s.buffer.line_count() - 1)), ui.Mods {})
             cmds.focus(s.source)
         }
+        .Checkpoint => if s.backup is .Waiting { s.backup = .Due }
+        .Queued(id) => s.backup = match id { .Some(k) => .Keeping(k), .None => .Clear }
+        .Event(.Kept(id, result)) => if s.backup is .Keeping(k) && k == id {
+            s.backup = match move result {
+                .Ok(_) => if s.history.is_changed() { .Stored } else { .Clear }
+                .Err(reason) => .Failed(reason.message())
+            }
+        }
+        .Event(.Recovered(id, result)) => if s.initial_read(id) { s.recovered(move result) }
         .ConfirmRemoval => if s.sync is .Vanished { s.sync = .CheckDisk(.Verify) }
         .Restore => if s.sync is .Removed { s.sync = .Restoring }
         .Poll(epoch) => {
@@ -187,8 +209,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Started(id) => {
             if s.sync is .Opening { s.sync = .Reading(.Quiet(id)) }
             else if s.sync is .CheckDisk(reason) { s.sync = .Checking(reason, .Quiet(id)) }
-            else if s.sync is .Restoring { s.sync = .Writing(s.history.version(), .Quiet(id)) }
-            else if s.sync is .Saving(ticket) { s.sync = .Writing(ticket, .Quiet(id)) }
+            else if s.sync is .Restoring | .Saving(_) {
+                let sent = Sent { ticket: s.history.version(), content: s.buffer.file_text() }
+                s.sync = .Writing(move sent, .Quiet(id))
+            }
             else { return }
             if !(s.sync is .Checking(.Follow, _)) { cmds.after(std.time.millis(100), .Slow(id)) }
             return
@@ -196,7 +220,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Slow(id) => {
             if s.sync is .Checking(reason, w) { s.sync = .Checking(reason, w.reveal(id)) }
             if s.sync is .Reading(w) { s.sync = .Reading(w.reveal(id)) }
-            if s.sync is .Writing(ticket, w) { s.sync = .Writing(ticket, w.reveal(id)) }
+            if s.sync is .Writing(ticket, w) { s.sync = .Writing(ticket.clone(), w.reveal(id)) }
             return
         }
         .Event(.Read(id, answer)) => if s.sync is .Checking(reason, w) && w.id() == id {
@@ -214,6 +238,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             if reason is .Resume {
                 if answer is .Ok(.Open(doc)) && doc.writable && doc.content == s.buffer.file_text() {
+                    s.original = doc.content.clone()
                     s.written(s.history.version(), .Ok(.Saved(doc.version.clone())), mut cmds)
                     return
                 }
@@ -250,7 +275,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .Event(.Written(id, answer)) => if s.sync is .Writing(ticket, w) && w.id() == id {
-            s.written(ticket, move answer, mut cmds)
+            let version = ticket.ticket
+            if answer is .Ok(.Saved(_)) { s.original = ticket.content.clone() }
+            s.written(version, move answer, mut cmds)
         }
         .Retry => if s.sync is .Unavailable(_) | .OpenOffline(_) { s.sync = .Opening }
         .Save => s.save()
@@ -258,6 +285,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Keep => if s.sync is .Conflict(doc) | .Inspecting(doc, _) && doc.writable {
             s.panel = .Closed
             s.version = doc.version.clone()
+            s.original = doc.content.clone()
+            s.backup = .Due
             s.sync = .Draft
             s.save()
         }

@@ -39,8 +39,7 @@ struct Workers {
     priv desktop_end: std.sync.Channel<worker.WorkerEnd<desktops.Request, desktops.Event>>
     terminals: worker.ClientEnd<console.Job, workspaces.TerminalEvent>
     priv terminal_end: std.sync.Channel<worker.WorkerEnd<console.Job, workspaces.TerminalEvent>>
-    documents: std.sync.Mutex<calls.Line<checkout.DocumentQuestion, workspaces.DocumentEvent>>
-    priv docs_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.DocumentQuestion>, workspaces.DocumentEvent>>
+    documents: checkout.DocumentLines
     filing: std.sync.Mutex<calls.Line<sidebar_server.Question, workspaces.FilingEvent>>
     startup: std.sync.Mutex<calls.Line<launch.live.Query, launch.Reply>>
     layouts: std.sync.Mutex<calls.Line<pane_sync.live.Question, pane_sync.Answer>>
@@ -133,7 +132,7 @@ fn Workers.open() -> Workers {
     let (feed, feed_end) = calls.Line.open<feed.live.Question, feed.posts.FeedEvent>()
     let (starts, starts_end) = calls.Line.open<projects.live.Question, projects.Event>()
     let (review, review_end) = calls.Line.open<checkout.ReviewQuestion, workspaces.ReviewEvent>()
-    let (documents, docs_end) = calls.Line.open<checkout.DocumentQuestion, workspaces.DocumentEvent>()
+    let documents = checkout.DocumentLines.open()
     let (previews, preview_end) = worker.open<computer.Request, computer.Event>()
     let (control_line, control_end) = worker.open<control.live.Answer, control.live.Pending>()
     let (mac, mac_end) = worker.open<mac_viewer.live.Job, mac_viewer.live.Output>()
@@ -152,7 +151,7 @@ fn Workers.open() -> Workers {
         viewer_starts: std.sync.Channel.new<desktops.live.Start>(16), viewer_links: std.sync.Mutex.new([])
         desktops: move screens, desktop_end: move desktop_end
         terminals: move terminals, terminal_end: move terminal_end
-        documents: std.sync.Mutex.new(move documents), docs_end: move docs_end
+        documents: move documents
         filing: std.sync.Mutex.new(move filing), filing_end: move filing_end
         startup: std.sync.Mutex.new(move startup), startup_end: move startup_end
         layouts: std.sync.Mutex.new(move layouts), layouts_end: move layouts_end
@@ -288,7 +287,7 @@ fn Workers.run_while(
         defer std.tasks.Task.cancel(move layouts)
         defer std.tasks.Task.cancel(move bots)
         defer std.tasks.Task.cancel(move review)
-        let documents = fork { calls.run_worker<checkout.DocumentQuestion, workspaces.DocumentEvent>(k.docs_end) }
+        let documents = fork { k.documents.run(folders.profile) }
         defer std.tasks.Task.cancel(move documents)
         let watching = fork { computer.live.run(k.preview_end) }
         defer std.tasks.Task.cancel(move watching)
@@ -318,7 +317,7 @@ fn Workers.run_while(
         let _ = k.saves.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
         let _ = k.shots.flush(deadline, { id => .Flush(id) })
         let _ = k.terminals.flush(deadline, { id => .Flush(id) })
-        let _ = k.documents.with { mut l => l.flush(deadline) }
+        k.documents.flush(worker.now_ms() + QUIT_TIMEOUT_MS)
         let _ = k.filing.with { mut l => l.flush(deadline) }
         let _ = k.startup.with { mut l => l.flush(deadline) }
         let _ = k.layouts.with { mut l => l.flush(deadline) }
@@ -346,7 +345,7 @@ fn Workers.close(move k: Workers) {
         terminals, terminal_end, storage, storage_end, reports, reports_end, downloads, downloads_end,
         records, records_end, previews, preview_end, control_line, control_end, audio, audio_end, mac,
         mac_end, sound, sound_end, phone, phone_end, desktops: screens, desktop_end, viewer_starts,
-        viewer_links, machines, chats, chats_end, updates, updates_end, documents, docs_end, filing,
+        viewer_links, machines, chats, chats_end, updates, updates_end, documents, filing,
         filing_end, startup, startup_end, layouts, layouts_end, bots, bots_end, setup, setup_end, bodies,
         bodies_end, agents, agents_end, plugins, plugins_end, skills, skills_end, models, models_end,
         inspections, inspections_end, devices, devices_end, video_starts, video_link, shots, shots_end,
@@ -370,7 +369,7 @@ fn Workers.close(move k: Workers) {
     calls.Line.close(std.sync.Mutex.into_inner(move starts), move starts_end)
     calls.Line.close(std.sync.Mutex.into_inner(move feed), move feed_end)
     calls.Line.close(std.sync.Mutex.into_inner(move review), move review_end)
-    calls.Line.close(std.sync.Mutex.into_inner(move documents), move docs_end)
+    checkout.DocumentLines.close(move documents)
     search.close(move search_end)
     browser.close(move browser_end)
     audio.close(move audio_end)

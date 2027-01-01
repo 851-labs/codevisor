@@ -77,9 +77,25 @@ priv fn document_path(folder: Option<str>, path: str) -> Option<str> {
     .Some(move file)
 }
 pub layer LiveDocuments(
+    drafts: view worker.ClientEnd<DraftJob, client.workspaces.DocumentEvent>
     line: view std.sync.Mutex<client.calls.Line<DocumentQuestion, client.workspaces.DocumentEvent>>
 ): client.workspaces.Documents {
     let refused: std.sync.Mutex<Vec<client.workspaces.DocumentEvent>> = std.sync.Mutex.new([])
+    fn recover(machine: client.workspaces.MachineId, root: Option<str>, path: str) -> Option<core.RequestId> {
+        let file = document_path(root, path) ?? return .None
+        let id = line.with { mut l => l.next_id() }
+        drafts.send_latest(.Read(id, machine.text.clone(), move file), { _ => false })
+        .Some(id)
+    }
+    fn keep(machine: client.workspaces.MachineId, root: Option<str>, path: str,
+        draft: Option<client.workspaces.FileDraft>) -> Option<core.RequestId> {
+        let file = document_path(root, path) ?? return .None
+        let id = line.with { mut l => l.next_id() }
+        drafts.send_latest(.Keep(id, machine.text.clone(), file.clone(), draft.clone()), { job =>
+            job is .Keep(_, key, name, _) && key == machine.text && name == file
+        })
+        .Some(id)
+    }
     fn read(
         machine: client.workspaces.MachineId, root: Option<str>, path: str, version: Option<str>
     ) -> core.RequestId {
@@ -104,6 +120,7 @@ pub layer LiveDocuments(
     }
     fn take_events() -> Vec<client.workspaces.DocumentEvent> {
         let out = line.with { mut l => l.take_events() }
+        out.append_move(drafts.take_events())
         out.append_move(refused.with { mut events => std.mem.take(mut events) })
         move out
     }
