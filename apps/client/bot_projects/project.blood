@@ -88,7 +88,7 @@ pub fn State.answer(
         .Saved(.Err(error)) | .Projects(.Err(error)) | .Created(.Err(error)) => {
             s = .Failed(move page, task.clone(), error.message())
         }
-        .Listed(_) | .Sections(_) | .Deleted(_) | .Options(_) | .Models(_) => {}
+        .Ordered(_) | .Listed(_) | .Sections(_) | .Deleted(_) | .Options(_) | .Models(_) => {}
     }
     .None
 }

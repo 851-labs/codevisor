@@ -42,12 +42,17 @@ fn sessions() -> Vec<client.workspaces.BotSession> {
         session("laptop", "Orbit", .Question, "")
         session("laptop", "Scout", .Unread, "All checks passed.")
         session("laptop", "Bramble", .None, "The new icons are ready.")
+        session("studio", "Reed", .None, "")
         session("studio", "Echo", .Failed { reason: "Build stopped" }, "")
     ]
 }
 priv fn session(machine: str, name: str, move attention: client.workspaces.Attention,
     preview: str) -> client.workspaces.BotSession {
     client.workspaces.BotSession {
+        workspace: sample_workspace(name), position: match name {
+            "Pixel" => "ffffffffffff1", "Orbit" => "ffffffffffff2", "Scout" => "ffffffffffff3"
+            "Bramble" => "ffffffffffff4", "Echo" => "ffffffffffff5", _ => "ffffffffffff6"
+        }
         machine: client.workspaces.MachineId { text: machine.clone() }, id: name.clone()
         attention, preview: preview.clone()
     }
@@ -63,7 +68,8 @@ priv fn bots(machine: str) -> Vec<api.Bot> {
 }
 priv fn bot(name: str, color: str, hat: str, glasses: str) -> api.Bot {
     api.Bot {
-        id: name.clone(), name: name.clone(), session_id: name.clone(), server_id: "", workspace_id: "", project_id: ""
+        id: name.clone(), name: name.clone(), session_id: name.clone(), server_id: ""
+        workspace_id: sample_workspace(name), project_id: ""
         root_path: "", symbol_name: "", harness_id: "codex", projects: [], created_at: "", is_archived: name == "Pip"
         mascot: api.BotMascot { color: color.clone(), hat: hat.clone(), eyewear: glasses.clone() }
     }
@@ -100,6 +106,11 @@ priv fn sample_answer(
     mut records: Vec<api.Bot>, q: client.workspaces.BotRequest, serial: u64) -> client.workspaces.BotAnswer {
     match q {
         .Sections | .Put(_) => return .Sections(.Err(.Unreachable { reason: "Missing groups" }))
+        .Order(id, change) => return .Ordered(.Ok(api.Workspace {
+            id: id.clone(), server_id: "", project_id: "", name: id.clone(), handle: "", has_custom_name: false
+            created_at: "", is_archived: false, sidebar_position: .Some(change.position.clone())
+            sidebar_order_revision: .Some(1)
+        }))
         .Options => return .Options(.Ok(choices()))
         .Models => return .Models(.Ok([
             client.workspaces.BotModel { harness: "codex", option: "model", value: "quick", title: "Codex · Quick" }
@@ -162,4 +173,9 @@ pub fn with_repository() -> api.Bot {
     let b = bot("Pixel", "sunny", "beanie", "specs")
     b.projects.push(api.BotProject { folder_name: "Design", project_id: "Design", path: "", branch: "main" })
     b
+}
+
+priv fn sample_workspace(name: str) -> str {
+    let n: u64 = match name { "Pixel" => 1, "Orbit" => 2, "Scout" => 3, "Bramble" => 4, "Echo" => 5, _ => 6 }
+    "00000000-0000-4000-8000-00000000000$n"
 }

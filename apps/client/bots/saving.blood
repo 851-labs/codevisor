@@ -50,7 +50,7 @@ fn State.answer(mut s: State, move event: client.workspaces.BotEvent) {
                     }
                 }
                 .Saved(.Err(error)) | .Deleted(.Err(error)) => s.editor = .Failed(move f, error.message())
-                .Created(_) | .Projects(_) | .Sections(_)
+                .Created(_) | .Projects(_) | .Ordered(_) | .Sections(_)
                 | .Models(_) | .Listed(_) | .Options(_) => s.editor = .Saving(id, move f)
             }
         }
@@ -81,7 +81,8 @@ priv fn Form.receive(mut f: Form, move event: client.workspaces.BotEvent) {
                 .Err(why) => f.models = .Failed(why.message())
             }
         }
-        .Created(_) | .Projects(_) | .Sections(_) | .Saved(_) | .Deleted(_) | .Listed(_) => {}
+        .Created(_) | .Projects(_) | .Ordered(_) | .Sections(_)
+        | .Saved(_) | .Deleted(_) | .Listed(_) => {}
     }
 }
 priv fn State.saved(mut s: State, f: Form, move b: api.Bot) {

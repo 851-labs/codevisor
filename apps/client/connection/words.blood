@@ -120,6 +120,7 @@ priv fn sidebar_position(w: api.Workspace) -> str {
 fn bot_sessions(
     all: api.NavigationSnapshot, machine: client.workspaces.MachineId) -> Vec<client.workspaces.BotSession> {
     let homes = places_by_id([p.clone() for p in all.projects if p.is_bot ?? false], { p => p.id })
+    let spaces = places_by_id(all.workspaces, { w => w.id })
     let rows: Vec<client.workspaces.BotSession> = []
     for x in all.sessions {
         if homes.lookup(x.project_id) is .None { continue }
@@ -130,7 +131,16 @@ fn bot_sessions(
                 preview = message.attachment_names[0].clone()
             }
         }
+        let workspace = x.workspace_id.clone() ?? ""
+        let position = ""
+        let revision: Option<i64> = .None
+        if spaces.lookup(workspace) is .Some(i) {
+            let w = all.workspaces[i]
+            position = w.sidebar_position.clone() ?? ""
+            revision = w.sidebar_order_revision
+        }
         rows.push(client.workspaces.BotSession {
+            workspace, position, revision
             machine: machine.clone(), id: x.id.clone(), attention: attention_of(x), preview
         })
     }

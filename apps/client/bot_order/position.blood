@@ -1,0 +1,35 @@
+namespace client.bot_order
+
+/// Swift's WorkspacePosition uses twelve hex digits for the epoch and a fractional suffix.
+priv fn digit(s: str, index: u64) -> u64 {
+    if index >= s.len() { return 0 }
+    let b = std.bytes.of_str(s)[index].to_u64()
+    if b >= 48 && b <= 57 { return b - 48 }
+    if b >= 97 && b <= 102 { return b - 87 }
+    16
+}
+pub fn between(lower: str, upper: str, uuid: str) -> Option<str> {
+    if !upper.is_empty() && (upper.len() < 13 || lower >= upper) { return .None }
+    let left = if !lower.is_empty() { lower.clone() } else if upper.is_empty() {
+        "ffffffffffff"
+    } else { upper[..12].clone() }
+    let out = std.bytes.Bytes.new()
+    let limit = upper.len()
+    for i in 0..980 {
+        let lo = digit(left, i)
+        let hi = if i >= limit { 16u64 } else { digit(upper, i) }
+        if lo > 15 || lo > hi { return .None }
+        if hi > lo + 1 {
+            out.push_hex((lo + hi) / 2, 1, .Lower)
+            out.push_byte(56)
+            for b in std.bytes.of_str(uuid) { if b != 45 { out.push_byte(b) } }
+            out.push_byte(56)
+            let key = std.bytes.to_str(out.view_of()) ?? return .None
+            if key.len() < 13 || (!upper.is_empty() && key >= upper) || key <= lower { return .None }
+            return .Some(key)
+        }
+        out.push_hex(lo, 1, .Lower)
+        if lo < hi { limit = 0 }
+    }
+    .None
+}

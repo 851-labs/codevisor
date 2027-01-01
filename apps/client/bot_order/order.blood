@@ -1,0 +1,39 @@
+namespace client.bot_order
+
+pub struct Place {
+    pub machine: client.workspaces.MachineId, pub workspace: str, pub position: str
+    pub revision: Option<i64> = .None
+}
+pub enum State { Idle, Pending(Place), Writing(Place, core.RequestId), Saved(Place), Failed(str) }
+
+pub fn State.ask(s: State) -> Option<core.RequestId> needs { client.workspaces.Bots } {
+    let .Pending(p) = s else { return .None }
+    let change = api.UpdateWorkspaceRequestSidebarOrder { position: p.position.clone(), expected_revision: p.revision }
+    .Some(client.workspaces.Bots.ask(p.machine, .Order(p.workspace.clone(), change)))
+}
+pub fn State.sent(mut s: State, id: core.RequestId) {
+    if s is .Pending(p) { s = .Writing(p.clone(), id) }
+}
+pub fn State.answer(mut s: State, id: core.RequestId, result: Result<api.Workspace, api.Failure>) {
+    let .Writing(p, ticket) = s else { return }
+    if ticket != id { return }
+    match result {
+        .Err(why) => s = .Failed(why.message())
+        .Ok(w) => {
+            let place = p.clone()
+            if w.sidebar_position is .Some(value) { place.position = value.clone() }
+            place.revision = w.sidebar_order_revision
+            s = .Saved(move place)
+        }
+    }
+}
+pub fn State.position(s: State, home: client.workspaces.BotSession) -> str {
+    match s {
+        .Idle | .Failed(_) => {}
+        .Pending(p) | .Writing(p, _) | .Saved(p) => {
+            if p.machine == home.machine && p.workspace == home.workspace
+                && (home.revision ?? 0) <= (p.revision ?? 0) { return p.position.clone() }
+        }
+    }
+    home.position.clone()
+}

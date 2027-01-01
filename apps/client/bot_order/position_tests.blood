@@ -1,0 +1,29 @@
+namespace client.bot_order
+
+test "positions fit adjacent bounds even when one is a prefix" {
+    let id = "00000000-0000-4000-8000-000000000001"
+    let lower = "ffffffffffff8"
+    let upper = "ffffffffffff80001"
+    let key = between(lower, upper, id) ?? return assert false
+    assert lower < key && key < upper
+    assert between(upper, lower, id) is .None
+    assert between("", lower, id) is .Some(before) && before < lower
+    assert between(upper, "", id) is .Some(after) && after > upper
+}
+
+test "an unsuccessful move reveals the latest navigation position" {
+    let machine = client.workspaces.MachineId { text: "test" }
+    let chat = client.workspaces.BotSession {
+        machine: machine.clone(), workspace: "home", id: "bot", attention: .None, preview: ""
+        position: "ffffffffffff5", revision: .Some(2)
+    }
+    let step = Place { machine, workspace: "home", position: "ffffffffffff2", revision: .Some(2) }
+    let s = State.Pending(step)
+    let id = core.RequestId.new(1)
+    s.sent(id)
+    assert s.position(chat) == "ffffffffffff2"
+    chat.position = "ffffffffffff6"
+    s.answer(id, .Err(.Refused { status: 409, message: "Workspace moved" }))
+    assert s.position(chat) == "ffffffffffff6"
+    assert s is .Failed("Workspace moved")
+}
