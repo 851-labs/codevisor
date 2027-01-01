@@ -95,3 +95,24 @@ test "a server's no keeps its reason, and an empty yes is an answer" {
     assert reply_of(.{ status: 502, body: "<html>" }) == .Failed(.Refused { status: 502, message: "The server said 502" })
     assert reply_of(.{ status: 204, body: "" }).done() is .Ok(_)
 }
+
+/// A transfer owns its socket until the whole file arrives. Never replay an upload after a disconnect.
+pub fn transfer(
+    to: api.Address, request: api.Request, move bytes: Vec<u8>
+) -> Result<std.bytes.Bytes, api.Failure> needs {
+    std.sys.Net, std.sys.Poll
+} {
+    let c = http_client.Connection.open(to.url, CONNECT_TIMEOUT_MS)
+        ?? return .Err(.Unreachable { reason: NO_ANSWER.clone() })
+    defer c.close()
+    let q = http_client.Question { method: request.method.text(), path: request.path.clone(), headers: headers(to) }
+    match move (try c.file(q, move bytes, ANSWER_TIMEOUT_MS)) {
+        .Ok((status, body)) => {
+            if status >= 200 && status < 300 { return .Ok(move body) }
+            let text = std.bytes.to_str(body.view_of()) ?? ""
+            let message = std.json.Cursor.new(text).str_or("error", "Transfer failed ($status)") ?? "Transfer failed"
+            .Err(.Refused { status, message })
+        }
+        .Err(why) => .Err(failure_of(why))
+    }
+}

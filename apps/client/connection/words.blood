@@ -3,6 +3,7 @@ namespace client.connection
 
 /// The workspaces of one machine, newest first, or where the person has put them.
 fn workspaces_of(r: api.NavigationSnapshot, machine: client.workspaces.MachineId) -> Vec<client.workspaces.Workspace> {
+    let checkouts = places_by_id(r.checkouts, { c => c.id })
     let projects = places_by_id(r.projects, { p => p.id })
     let sessions = places_by_id(r.sessions, { x => x.id })
     let panes = Map.new<str, Vec<u64>>()
@@ -30,7 +31,15 @@ fn workspaces_of(r: api.NavigationSnapshot, machine: client.workspaces.MachineId
         let project = if projects.lookup(w.project_id) is .Some(at) && !(r.projects[at].is_scratch ?? false) {
             r.projects[at].name.clone()
         } else { "" }
+        let root = w.root_directory.clone()
+        if w.default_checkout_id is .Some(id) && checkouts.lookup(id) is .Some(at) {
+            let checkout = r.checkouts[at]
+            if checkout.retired_at is .None && checkout.project_id == w.project_id {
+                root = .Some(checkout.path.clone())
+            }
+        }
         out.push(client.workspaces.Workspace {
+            root: move root
             id: client.workspaces.WorkspaceId { text: w.id.clone() }, title: w.name.clone(), machine: machine.clone()
             project: move project, tabs: move tabs
         })

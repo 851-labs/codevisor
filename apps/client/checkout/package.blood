@@ -1,0 +1,10 @@
+/// Adapter: files in a checkout on a machine.
+Package {
+    name: "client.checkout"
+    caps: [.Clock, .Fs, .Net, .Random, .Scheduler]
+    deps: [
+        Dep { name: "api.live", caps: [.Net, .Random, .Scheduler] }, Dep { name: "worker", caps: [.Clock] }
+        Dep { name: "api" }, Dep { name: "client.workspaces" }, Dep { name: "core" }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
+    ]
+}

@@ -92,8 +92,21 @@ pub fn Connection.is_open(mut c: Connection) -> bool needs { std.sys.Net } {
 pub fn Connection.ask(mut c: Connection, q: Question, timeout_ms: u64) -> Answer needs {
     std.sys.Net, std.sys.Poll
 } fails { HttpFailure } {
+    let (status, body) = c.exchange(q, .Json, timeout_ms)?
+    Answer { status, body: std.bytes.to_str(body.view_of()) ?? fail HttpFailure.Malformed }
+}
+enum Payload { Json, File(Vec<u8>) }
+/// A file can contain any byte, including zero and invalid UTF-8.
+pub fn Connection.file(mut c: Connection, q: Question, move bytes: Vec<u8>, timeout_ms: u64) -> (
+    u16, std.bytes.Bytes
+) needs { std.sys.Net, std.sys.Poll } fails { HttpFailure } {
+    c.exchange(q, .File(move bytes), timeout_ms)?
+}
+priv fn Connection.exchange(mut c: Connection, q: Question, payload: Payload, timeout_ms: u64) -> (
+    u16, std.bytes.Bytes
+) needs { std.sys.Net, std.sys.Poll } fails { HttpFailure } {
     c.limit(timeout_ms)
-    c.send_head(q)?
+    c.send_payload(q, payload)?
     let head = c.read_head()?
     c.is_last = (head.header("connection") ?? "") == "close"
     let body = match head.body_length()? {
@@ -102,11 +115,25 @@ pub fn Connection.ask(mut c: Connection, q: Question, timeout_ms: u64) -> Answer
         .Chunks => c.read_chunks()?
         .UntilEnd => { c.is_last = true; c.read_rest()? }
     }
-    Answer { status: head.status, body: std.bytes.to_str(body.view_of()) ?? fail HttpFailure.Malformed }
+    (head.status, move body)
 }
 fn Connection.send_head(mut c: Connection, q: Question) needs { std.sys.Net } fails { HttpFailure } {
+    c.send_payload(q, .Json)?
+}
+priv fn Connection.send_payload(mut c: Connection, q: Question, payload: Payload) needs {
+    std.sys.Net
+} fails { HttpFailure } {
     let text = "${q.method} ${q.path} HTTP/1.1\r\nHost: ${c.host}\r\n"
     for (name, value) in q.headers { text.push("$name: $value\r\n") }
+    if payload is .File(bytes) {
+        if q.method == "PUT" {
+            text.push("Content-Type: application/octet-stream\r\nContent-Length: ${bytes.len()}\r\n")
+        }
+        text.push("\r\n")
+        c.send(std.bytes.of_str(text))?
+        if !bytes.is_empty() { c.send(bytes)? }
+        return
+    }
     if !q.body.is_empty() { text.push("Content-Type: application/json\r\n") }
     if q.method != "GET" { text.push("Content-Length: ${q.body.len()}\r\n") }
     text.push("\r\n")

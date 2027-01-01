@@ -44,6 +44,7 @@ namespace client.workspaces
     pub id: WorkspaceId
     pub title: str
     pub machine: MachineId
+    pub root: Option<str> = .None
     pub project: str = ""
     pub tabs: Vec<Tab> = []
 }

@@ -30,6 +30,12 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         let asks = update is .Workspaces { machine, workspaces } && !s.known.is_connecting(machine)
             && s.known.has_new_question(workspaces)
         if asks && s.desktop_event is .None { s.desktop_event = .Some(.Question) }
+        if update is .Machines(machines) && s.shown is .Workspace(id) && s.known.workspace(id) is .Some(space) {
+            if s.known.machine(space.machine) is .Some(old) && !(old.reach is .Online)
+                && machines.any({ m => m.id == space.machine && m.reach is .Online }) {
+                s.inspector.reconnect()
+            }
+        }
         // An event is for the part that shows what it is about.
         let _ = s.known.apply(move update)
     }

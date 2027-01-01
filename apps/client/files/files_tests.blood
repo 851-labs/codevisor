@@ -56,10 +56,19 @@ test "offline retries the failed directory and an old transfer cannot finish a n
     assert s.status() == "Offline · Disconnected"
     let _ = s.on(.Refresh, mut c)
     assert s.load is .Waiting(.Directory(.Some(path))) && path == "src"
-    s.transfer = .Sending(.Download(["src/search.ts"]))
+    s.transfer = .Sending(.Download { path: "src/search.ts", to: "search.ts" })
     let _ = s.on(.Sending(id), mut c)
     let _ = s.on(.Event(.Transferred(core.RequestId.new(4), .Ok("Done"))), mut c)
     assert s.transfer is .Active(_, .Quiet(_))
     let _ = s.on(.Event(.Transferred(id, .Err(.Interrupted { reason: "Stopped" }))), mut c)
     assert s.transfer is .Status(text) && std.text.contains(text, "check the destination")
+}
+
+test "reconnection repeats the last read without replaying an uncertain upload" {
+    let s = State.new()
+    s.load = .Offline(.Search("palette"), "Offline")
+    s.transfer = .Status("Check the destination")
+    s.reconnect()
+    assert s.load is .Waiting(.Search("palette"))
+    assert s.transfer is .Status("Check the destination")
 }

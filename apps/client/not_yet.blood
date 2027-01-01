@@ -21,16 +21,6 @@ layer NoDocuments: workspaces.Documents {
     ) -> core.RequestId { answers.with { mut a => a.add({ id => .Written(id, .Err(not_yet())) }) } }
     fn take_events() -> Vec<workspaces.DocumentEvent> { answers.with { mut a => std.mem.take(mut a.events) } }
 }
-layer NoFiles: workspaces.Files {
-    let answers: std.sync.Mutex<Answers<workspaces.FileEvent>> = std.sync.Mutex.new(.{})
-    fn list(
-        _machine: workspaces.MachineId, _id: workspaces.WorkspaceId, _what: workspaces.Listing
-    ) -> core.RequestId { answers.with { mut a => a.add({ id => .Listed(id, .Err(not_yet())) }) } }
-    fn transfer(
-        _machine: workspaces.MachineId, _id: workspaces.WorkspaceId, _operation: workspaces.Operation
-    ) -> core.RequestId { answers.with { mut a => a.add({ id => .Transferred(id, .Err(not_yet())) }) } }
-    fn take_events() -> Vec<workspaces.FileEvent> { answers.with { mut a => std.mem.take(mut a.events) } }
-}
 layer NoReview: workspaces.Review {
     let answers: std.sync.Mutex<Answers<workspaces.ReviewEvent>> = std.sync.Mutex.new(.{})
     fn diff(

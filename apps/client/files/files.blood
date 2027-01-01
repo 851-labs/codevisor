@@ -6,7 +6,7 @@ enum Load {
     Failed(client.workspaces.Listing, str), NoFolder
 }
 enum Transfer {
-    Idle, Dragging(str), Choosing(str), Sending(client.workspaces.Operation)
+    Idle, Dragging(str), Choosing(str), Saving(str), Sending(client.workspaces.Operation)
     Active(client.workspaces.Operation, client.workspaces.Wait), Status(str)
 }
 pub struct State {
@@ -35,9 +35,11 @@ pub fn State.new() -> State {
 }
 pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> needs { client.workspaces.Files } {
     if s.transfer is .Sending(op) {
-        return .Some(.Sending(client.workspaces.Files.transfer(space.machine, space.id, op)))
+        return .Some(.Sending(client.workspaces.Files.transfer(space.machine, space.root, op)))
     }
-    if s.load is .Waiting(what) { return .Some(.Listing(client.workspaces.Files.list(space.machine, space.id, what))) }
+    if s.load is .Waiting(what) {
+        return .Some(.Listing(client.workspaces.Files.list(space.machine, space.root, what)))
+    }
     .None
 }
 priv fn State.visible(s: State) -> view kit.tree.State {
@@ -72,7 +74,7 @@ fn State.listed(
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     if m is .Upload | .Download | .Dismiss {
-        if s.transfer is .Choosing(_) | .Sending(_) | .Active(_, _) { return .None }
+        if s.transfer is .Choosing(_) | .Saving(_) | .Sending(_) | .Active(_, _) { return .None }
     }
     match move m {
         .Tree(msg) => {
@@ -118,16 +120,25 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .Drop(phase, items) => s.drop(phase, items, mut cmds)
         .Upload => {
             s.transfer = .Choosing(s.destination())
-            cmds.open_files(ui.FilePanel { message: "Choose files for a sample upload", many: true, folders: true }, .Chosen)
+            cmds.open_files(ui.FilePanel { message: "Choose files to upload", many: true }, .Chosen)
         }
         .Chosen => if s.transfer is .Choosing(to) {
             let paths = cmds.paths().to_vec()
             if paths.is_empty() { s.transfer = .Idle }
             else { s.transfer = .Sending(.Upload { to: to.clone(), paths }) }
+        } else if s.transfer is .Saving(path) {
+            let paths = cmds.paths()
+            if paths.is_empty() { s.transfer = .Idle }
+            else { s.transfer = .Sending(.Download { path: path.clone(), to: paths[0].clone() }) }
         }
         .Download => {
             let paths = s.visible().selected_ids()
-            if !paths.is_empty() { s.transfer = .Sending(.Download(paths)) }
+            if paths.len() == 1 && !s.visible().is_folder(paths[0]) {
+                let parts = paths[0].split("/")
+                let name = parts[parts.len() - 1].clone()
+                s.transfer = .Saving(paths[0].clone())
+                cmds.save_file(ui.FilePanel { name }, .Chosen)
+            } else { s.transfer = .Status("Choose one file to download") }
         }
         .CopyPath => {
             let text = ""
@@ -183,7 +194,7 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
                 let label = if to.is_empty() { "Drop to upload here" } else { "Drop to upload to $to" }
                 v.text("drop", label, v.style(ui.Style { font: p.font(.Headline), color: .Some(p.accent) }))
             }
-            .Idle | .Choosing(_) => {}
+            .Idle | .Choosing(_) | .Saving(_) => {}
             .Sending(_) | .Active(_, .Quiet(_)) => {}
             .Active(_, .Visible(_)) => v.text("progress", "Transferring…", style)
             .Status(message) => kit.button(mut v, "dismiss", message, small, p, .Dismiss)
@@ -191,7 +202,7 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
         if s.load is .Ready(_) | .Failed(.Directory(.Some(_)), _) | .Offline(.Directory(.Some(_)), _)
             | .Waiting(.Directory(.Some(_))) | .Loading(.Directory(.Some(_)), _) {
             let extra = if status.is_empty() { 0.0 } else { kit.LIST_ROW_HEIGHT }
-            let progress = if s.transfer is .Idle | .Choosing(_) { 0.0 } else { kit.LIST_ROW_HEIGHT }
+            let progress = if s.transfer is .Idle | .Choosing(_) | .Saving(_) { 0.0 } else { kit.LIST_ROW_HEIGHT }
             let room = std.num.max(1.0, h - extra - progress - p.height(.Large) - kit.SPACE_S)
             v.scope("tree", { (move m: kit.tree.Msg) -> Msg => .Tree(move m) }) { mut v =>
                 s.visible().draw(s.drag, p, mut v, w, room)
@@ -229,10 +240,15 @@ priv fn State.drop(mut s: State, phase: ui.DropPhase, items: Vec<ui.Parcel>, mut
                 if item.source.starts_with("held:") { cmds.release_parcel(item.source) }
                 if item.source.starts_with("file:") && item.state is .Ready { paths.push(item.source[5..].clone()) }
             }
-            if s.transfer is .Choosing(_) | .Sending(_) | .Active(_, _) { return }
+            if s.transfer is .Choosing(_) | .Saving(_) | .Sending(_) | .Active(_, _) { return }
             if paths.len() != items.len() || paths.is_empty() { s.transfer = .Status("Drop files from disk"); return }
             let to = if s.transfer is .Dragging(dir) { dir.clone() } else { s.destination() }
             s.transfer = .Sending(.Upload { to, paths })
         }
     }
+}
+
+/// A read can be repeated. An upload may already have landed before the connection broke.
+pub fn State.reconnect(mut s: State) {
+    if s.load is .Offline(what, _) { s.load = .Waiting(what.clone()) }
 }
