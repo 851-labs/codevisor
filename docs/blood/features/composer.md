@@ -28,6 +28,8 @@ A chat draft belongs to its machine and chat ID. The editor reads it once before
 
 New Chat restores the project and chosen model options before requesting the machine’s catalog. Side Chat uses the same adapter with its persistent pane ID. Only a confirmed handoff clears a workspace draft. In a long draft, the text scrolls up to the rim, leaving the last line and its caret visible above the controls.
 
+A blank New Chat reads the Swift version 7 `composer-defaults` value. The last harness and account belong to the machine. Each model keeps its own effort. Only a choice in the picker writes defaults. Restoring a draft or refreshing the catalog leaves them alone. Unknown versions are left unchanged.
+
 At startup the client imports each Swift archive once, including `composer-chat-drafts` for open chats. A newer draft wins. Clearing it later does not bring back the Swift copy. Offline machines keep their own slots. Staged files stay in place. Older attachment bytes are copied from DraftAttachments or the database. When bytes are missing, the composer keeps an unreadable attachment visible so sending cannot silently omit it.
 
 Swift’s client SQLite `composer-drafts` and `composer-pane-drafts` retain text, project/server, staged attachment references, harness configuration, mode, goal edit and previous text. `composer-defaults` v7 stores new-workspace choices by machine. Preserve newer payloads. `composer.favoriteModels` stores favorites. Popup highlight and upload progress are ephemeral.
@@ -61,7 +63,6 @@ Return sent the four files to a scratch chat. During a streaming reply I replace
 - [ ] (S) Show when the agent or Codevisor is updating or installing. Keep waiting messages visible, offer Install or Retry when appropriate and show a provider’s refusal without suggesting a retry. Check with an actual installer and provider.
 - [ ] (M) Check the narrow controls with a busy agent and match the Swift card rim, shadow and spacing in both appearances. This waits for client-look.
 - [ ] (M) Switch harnesses and accounts with a live server. Check effort per model, mode, a rejected pick and retry after an account goes away. Keep the confirmed choices in the first chat.
-- [ ] (M) Remember my New Chat defaults on each machine, including Swift’s saved choices. Opening a draft must leave my defaults and any newer settings intact. This waits for client-settings.
 - [ ] (S) Search across several installed harnesses and parameters by keyboard, pick Default and get back to my text. Check loading, unavailable, no models and a required choice.
 - [ ] (M) Tell me when my model disappears and let me dismiss the notice. Refresh after an account, installation or session change without replacing a choice I just made.
 - [ ] (S) Open Manage Harnesses or the right Sign In page and see newly available models when I return. This waits for client-settings.

@@ -282,9 +282,7 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
             stage: .Queued
         }]
     }
-    if name == "fix-search-for-flag-emoji" {
-        chat.request = .Some(.Question(flag_question()))
-    }
+    if name == "fix-search-for-flag-emoji" { chat.request = .Some(.Question(flag_question())) }
     move chat
 }
 
