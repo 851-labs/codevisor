@@ -2864,6 +2864,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
             if (s->activating) mask &= ~NSWindowStyleMaskNonactivatingPanel;
             UiPanel *panel = [[UiPanel alloc] initWithContentRect:rect styleMask:mask backing:NSBackingStoreBuffered defer:NO];
             panel.floatingPanel = YES;
+            if (UI_WINDOW_CAPSULE_INSET(kind)) panel.hasShadow = NO;
             panel.allowsKey = !s->no_key;
             panel.level = NSFloatingWindowLevel;
             panel.hidesOnDeactivate = NO;

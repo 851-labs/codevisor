@@ -126,7 +126,15 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, b: Button, p: Pale
     }
 }
 
+/// A persistent fill keeps a floating control recognizable when another window has focus.
+@derive(Copy) pub struct Capsule {
+    pub width: f32
+    pub fill: ui.Color
+    pub tint: ui.Color
+}
+
 @derive(Copy) pub struct IconButton {
+    pub capsule: Option<Capsule> = .None
     pub role: ButtonRole = .Plain
     /// The circle's side.
     pub side: f32 = 28.0
@@ -149,28 +157,36 @@ pub fn icon_button<Msg: std.Clone>(
     mut v: ui.View<Msg>, key: str, label: str, symbol: Symbol, b: IconButton, p: Palette, move msg: Msg
 ) {
     let side = b.side
-    let round = if b.radius > 0.0 { std.num.min(b.radius, p.metrics.radii.max_capsule) } else { p.capsule_radius(side) }
+    let width = if b.capsule is .Some(c) { c.width } else { side }
+    let round = if b.capsule is .Some(_) { side / 2.0 }
+    else if b.radius > 0.0 { std.num.min(b.radius, p.metrics.radii.max_capsule) } else { p.capsule_radius(side) }
     let id = hit_id(v.scope_id().child(key))
     let f = interaction(mut v, id, b.state, p)
     v.stack(
-        key, ui.Box { w: .Fixed(side), h: .Fixed(side), style: v.style(ui.Style { radius: round, focus_for: id }) }
+        key, ui.Box { w: .Fixed(width), h: .Fixed(side), style: v.style(ui.Style { radius: round, focus_for: id }) }
     ) { mut v =>
         let press = ui.clamp01(
             v.spring("press", bool_to_f32(f.is_pressed || b.opens_menu && v.menu_open(id)), p.scaled_motion(PRESS))
         )
         let on = v.spring("on", bool_to_f32(b.is_on), p.scaled_motion(motion.SNAP))
-        let r = ui.Rect.new(0.0, 0.0, side, side)
-        fill_rounded(mut v, r, round, button_fill(b.role, f, press, b.state.is_enabled, p))
-        if !(b.role is .Ghost) { outline(mut v, r, round, p) }
-        if on > 0.0 { fill_rounded(mut v, r, round, p.shade(CONTROL_FILL).scale_alpha(on)) }
+        let r = ui.Rect.new(0.0, 0.0, width, side)
+        let color = button_label_color(b.role, f, b.state.is_enabled, p)
+        if b.capsule is .Some(c) {
+            let strength = if f.is_hovered { 0.25 + 0.75 * press } else { press }
+            fill_rounded(mut v, r, round, p.pressed_fill(c.fill, strength))
+            if b.state.is_enabled { color = c.tint }
+        } else {
+            fill_rounded(mut v, r, round, button_fill(b.role, f, press, b.state.is_enabled, p))
+            if !(b.role is .Ghost) { outline(mut v, r, round, p) }
+            if on > 0.0 { fill_rounded(mut v, r, round, p.shade(CONTROL_FILL).scale_alpha(on)) }
+        }
         preview_focus_ring(mut v, f, r, round, p)
         let asks = msg.clone()
         hit_area(mut v, label, b.state, move msg)
         if b.opens_menu && b.state.is_enabled { v.opens_menu(.PullDown, move asks) }
         if !b.is_tab_stop { v.skip_tab() }
         if b.is_on { v.describe(ui.CHECKED, "") }
-        let color = button_label_color(b.role, f, b.state.is_enabled, p)
-        draw_changing_symbol(mut v, "symbol", symbol, side / 2.0, b.symbol_size, b.symbol_weight, color)
+        draw_changing_symbol(mut v, "symbol", symbol, width / 2.0, b.symbol_size, b.symbol_weight, color)
     }
 }
 

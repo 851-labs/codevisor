@@ -22,7 +22,11 @@ test "a voice call belongs to the root bot, stays open on another page and ends 
         d.click("Call")
         settle_phone(mut d)
         assert d.shows("End call") && d.shows("Mute") && !d.shows("Call")
-        d.click("Mute")
+        let end = d.rect_of("End call")
+        let mic = d.rect_of("Mute")
+        assert end.w == 48.0 && end.h == 32.0
+        assert mic.w == 32.0 && mic.h == 32.0 && end.x - mic.right() == 8.0
+        d.press_with_keyboard("Mute")
         settle_phone(mut d)
         assert d.shows("Unmute")
         assert d.shows("Scout, Unread All checks passed.")

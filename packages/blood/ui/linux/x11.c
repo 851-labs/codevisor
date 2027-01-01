@@ -6,6 +6,7 @@
 #define Window XWindow // Ours has the same name.
 #include <X11/Xlib.h>
 #undef Window
+#include <xcb/shape.h>
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
@@ -124,6 +125,8 @@ static bool x11_open(Window *w, UiSurface *surface) {
     w->native = n;
     w->scale = x11.scale;
     w->lacks = x11.blends == LOOKS_THROUGH && x11.frames == FRAMES_GTK ? 0u : LACKS_SHADOW;
+    // With no alpha channel the shape mask clips the outside. Blend edge pixels over the content color.
+    if (w->capsule_inset && x11.depth != 32) w->backdrop = BACKDROP_CONTENT;
     n->id = xcb_generate_id(x11.c);
     n->width_px = width_px(w);
     n->height_px = height_px(w);
@@ -181,6 +184,25 @@ static void x11_close(Window *w) {
     free(n);
 }
 
+// Keep the shadow out of the hit area. Without compositing, clip the window itself too.
+static void shape_capsule(Window *w) {
+    Native *n = native_of(w);
+    const int pad = (int)lroundf(w->capsule_inset * w->scale * window_zoom(w));
+    const int width = n->width_px - 2 * pad, height = n->height_px - 2 * pad;
+    if (height <= 0 || width < height || height > INT16_MAX) return;
+    xcb_rectangle_t *rows = calloc((size_t)height, sizeof *rows);
+    if (!rows) return;
+    const float r = height / 2.0f;
+    for (int y = 0; y < height; y++) {
+        const float dy = y + 0.5f - r;
+        const int edge = (int)lroundf(r - sqrtf(r * r - dy * dy));
+        rows[y] = (xcb_rectangle_t){ pad + edge, pad + y, width - 2 * edge, 1 };
+    }
+    const uint8_t kind = x11.depth == 32 && x11.blends == LOOKS_THROUGH ? XCB_SHAPE_SK_INPUT : XCB_SHAPE_SK_BOUNDING;
+    xcb_shape_rectangles(x11.c, XCB_SHAPE_SO_SET, kind, XCB_CLIP_ORDERING_Y_SORTED, n->id, 0, 0, (uint32_t)height, rows);
+    free(rows);
+}
+
 static void fit_window(Window *w) {
     Native *n = native_of(w);
     if (w->fill != FILLS_NOTHING || (width_px(w) == n->width_px && height_px(w) == n->height_px)) return;
@@ -231,6 +253,7 @@ static void x11_show(Window *w) {
     }
     fit_window(w);
     if (w->role == WINDOW_PANEL) place_panel(w);
+    if (w->capsule_inset) shape_capsule(w);
     write_state(w);
     // Whoever started the app passed on the right to come to the front.
     const char *token = getenv("DESKTOP_STARTUP_ID");

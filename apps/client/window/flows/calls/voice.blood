@@ -31,14 +31,18 @@ fn State.move_call(mut s: State, e: ui.DragEvent, rect: ui.Rect, size: ui.Size, 
     let position = Position { x: (x + rect.w / 2.0) / size.w, y: (y + rect.h) / size.h }
     s.chosen.preferences.choose(.CallAnchor, .Text(std.json.encode(position)))
 }
+priv const CALL_WIDTH: f32 = 293.0
+priv const CALL_MARGIN: u8 = 24
+
 fn State.floating_call(s: State) -> bool {
     !s.tools.headless.is_on && s.chosen.voice.call.attempt() is .Some(_)
 }
 fn State.call_window(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
     if !s.floating_call() { return }
-    let size = ui.Size { w: 326.0, h: 102.0 }
+    let extra = 2.0 * CALL_MARGIN.to_f32()
+    let size = ui.Size { w: CALL_WIDTH + extra, h: 52.0 + extra }
     let spec = dev_tools.window.spec("VoiceCall", size, s.appearance)
-    spec.role = .Floating {}
+    spec.role = .Floating { capsule_inset: CALL_MARGIN }
     spec.least = size
     spec.faces = kit.theme_fonts()
     sh.window(.Call, "Voice Call", move spec, .Voice(.Stop))
@@ -49,7 +53,7 @@ fn State.draw_call_window(s: State, mut v: ui.View<Msg>) {
     v.stack("call", ui.Box { w: .Fill, h: .Fill }) { mut v => s.call_pill(size, p, mut v) }
 }
 priv fn State.location(s: State, size: ui.Size, width: f32) -> ui.Rect {
-    if s.floating_call() { return ui.Rect.new((size.w - width) / 2.0, 0.0, width, 52.0) }
+    if s.floating_call() { return ui.Rect.new((size.w - width) / 2.0, CALL_MARGIN.to_f32(), width, 52.0) }
     if s.chosen.voice.anchor is .Moving(_, _, x, y) { return ui.Rect.new(x, y, width, 52.0) }
     let fallback = Position { x: 0.5, y: 1.0 - 122.0 / size.h }
     // A malformed saved position safely returns the pill to the bottom center.
@@ -90,62 +94,61 @@ fn State.call_pill(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>)
     let a = s.chosen.voice.call.attempt() ?? return
     let live = s.chosen.voice.call is .Live(_)
     let muted = s.chosen.voice.call is .Live(c) && c.mic is .Muted
-    let at = s.location(size, 326.0)
+    let at = s.location(size, CALL_WIDTH)
     let style = ui.Style {
-        radius: p.capsule_radius(52.0), shadow_blur: 12.0, shadow_dy: 5.0, shadow_alpha: p.shadow(0.22)
+        bg: .Some(p.window_background.with_alpha(0.96)), radius: 26.0, border_w: 0.5, border: .Some(p.separator)
+        shadow_blur: 12.0, shadow_dy: 5.0, shadow_alpha: 0.22
     }
     kit.place_styled(mut v, "voice call", at, style) { mut v =>
-        v.glass("glass", p.glass(p.capsule_radius(52.0)), .Fill, .Fill)
-        kit.place(mut v, "summary", ui.Rect.new(8.0, 8.0, 214.0, 36.0)) { mut v =>
+        kit.place(mut v, "summary", ui.Rect.new(8.0, 8.0, 179.0, 36.0)) { mut v =>
             levels(s.chosen.voice.call, p, mut v)
             let chat = client.workspaces.ChatId { text: std.text.lower(a.bot.session) }
             let target = client.notifications.Target { machine: a.bot.machine.clone(), chat: chat.clone() }
             if s.bots.session_page(a.bot.machine, chat) is .Some((key, _)) && s.bots.find(key) is .Some(b) {
-                kit.place(mut v, "face", ui.Rect.new(0.0, 0.0, 36.0, 36.0)) { mut v =>
-                    client.mascot.draw(mut v, b.mascot, 36.0)
-                }
+                client.bots.badge(mut v, "face", b.mascot, ui.Rect.new(0.0, 0.0, 36.0, 36.0))
             }
-            let name = kit.truncate(mut v, a.bot.name, p.font(.Headline), 124.0, .Tail)
-            kit.place_text(mut v, "name", name, ui.Rect.new(44.0, 1.0, 124.0, 18.0), p.font(.Headline), p.label, 1)
+            let name = kit.truncate(mut v, a.bot.name, p.font(.Headline), 94.0, .Tail)
+            kit.place_text(mut v, "name", name, ui.Rect.new(44.0, 1.0, 94.0, 18.0), p.font(.Headline), p.label, 1)
             let state = status(s.chosen.voice.call, v.now_ns)
-            let line = ui.Rect.new(44.0, 20.0, 132.0, 15.0)
+            let line = ui.Rect.new(44.0, 20.0, 94.0, 15.0)
             kit.place_text(mut v, "state", state, line, p.font(.Subheadline), p.secondary, 1)
             kit.hit_area(mut v, "Open ${a.bot.name}, $state", kit.ControlState {}, .OpenAlert(move target))
             if s.floating_call() { v.moves_window() }
             else { v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => .Some(.MoveCall(e, at, size)) }) }
         }
-        kit.place(mut v, "controls", ui.Rect.new(220.0, 10.0, 96.0, 32.0)) { mut v =>
+        kit.place(mut v, "controls", ui.Rect.new(195.0, 10.0, 88.0, 32.0)) { mut v =>
             v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 let icon = if muted { client.icons.Icon.Unmute } else { client.icons.Icon.Mute }
-                let button = kit.IconButton { side: 32.0, state: kit.ControlState { is_enabled: live }, is_on: muted }
-                let label = if muted { "Unmute" } else { "Mute" }
-                kit.icon_button(mut v, "mic", label, icon.symbol(), button, p, .Voice(.ToggleMute))
-                let end = kit.Button {
-                    role: .Destructive, w: 48.0, h: 32.0, accessibility_label: "End call"
-                    symbol: client.icons.Icon.HangUp.symbol()
+                let mic = kit.Capsule {
+                    width: 32.0, fill: p.label.scale_alpha(0.1), tint: if muted { p.red } else { p.label }
                 }
-                kit.button(mut v, "end", "", end, p, .Voice(.Stop))
+                let button = kit.IconButton {
+                    side: 32.0, state: kit.ControlState { is_enabled: live }, is_on: muted
+                    capsule: .Some(mic), symbol_weight: ui.SYMBOL_SEMIBOLD
+                }
+                let label = if muted { "Unmute" } else { "Mute" }
+                kit.icon_button(mut v, "mic", label, icon.solid(), button, p, .Voice(.ToggleMute))
+                let end = kit.IconButton {
+                    side: 32.0, symbol_size: 16.0, symbol_weight: ui.SYMBOL_SEMIBOLD
+                    capsule: .Some(kit.Capsule { width: 48.0, fill: p.red, tint: kit.white(1.0) })
+                }
+                let phone = client.icons.Icon.HangUp.solid()
+                kit.icon_button(mut v, "end", "End call", phone, end, p, .Voice(.Stop))
             }
-        }
-    }
-    if s.chosen.voice.call is .Live(c) && !c.caption.is_empty() {
-        let y = if at.y > 64.0 { at.y - 48.0 } else { at.y + 60.0 }
-        kit.place(mut v, "caption", ui.Rect.new(at.x, y, at.w, 42.0)) { mut v =>
-            v.glass("glass", p.glass(14.0), .Fill, .Fill)
-            let box = ui.Rect.new(10.0, 4.0, at.w - 20.0, 34.0)
-            kit.place_text(mut v, "speech", c.caption, box, p.centered(.Body, ui.FACE_REGULAR), p.label, 2)
         }
     }
 }
 
 priv fn levels(call: client.voice.line.Call, p: kit.Palette, mut v: ui.View<Msg>) {
     let speaking = call is .Live(c) && c.remote > 0.02
-    let level = if call is .Live(c) { if speaking { c.remote } else { c.local } } else { 0.0 }
-    let tint = if speaking { p.orange } else if level == 0.0 { p.secondary } else { p.accent }
+    let level = if call is .Live(c) {
+        if speaking { c.remote } else if c.mic is .Muted { 0.0 } else { c.local }
+    } else { 0.0 }
+    let tint = if speaking { p.orange } else if level == 0.0 { p.secondary.scale_alpha(0.5) } else { p.accent }
     let weights: Vec<f32> = [0.45, 0.8, 1.0, 0.7, 0.4]
     for i in 0..5 {
         let h = 3.0 + 15.0 * std.num.min(1.0, level.sqrt() * 1.8) * weights[i]
-        kit.fill_rounded(mut v, ui.Rect.new(176.0 + i.to_f32() * 5.5, 18.0 - h / 2.0, 3.0, h), 1.5, tint)
+        kit.fill_rounded(mut v, ui.Rect.new(150.0 + i.to_f32() * 5.5, 18.0 - h / 2.0, 3.0, h), 1.5, tint)
     }
 }
 

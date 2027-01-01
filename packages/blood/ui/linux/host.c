@@ -235,6 +235,7 @@ uint64_t blood_ui_open(uint64_t w_pt, uint64_t h_pt, const uint8_t *title, uint6
     Window *w = calloc(1, sizeof *w);
     if (!w) return 0;
     *w = (Window){
+        .capsule_inset = UI_WINDOW_CAPSULE_INSET(kind),
         .role = role_of(kind), .shown = kind & UI_WINDOW_START_HIDDEN ? WINDOW_HIDDEN : WINDOW_SHOWN, .focus = headless ? WINDOW_FOCUSED : WINDOW_BLURRED,
         .light = kind & UI_WINDOW_LIGHT, .scale = kind & UI_WINDOW_SCALE_1X ? 1.0f : 2.0f, .ui_scale = 1.0f, .kind = UI_HEADLESS,
         .w_16 = side_16((int32_t)(w_pt < 16384u ? w_pt : 16384u) * 16, 0.0f), .h_16 = side_16((int32_t)(h_pt < 16384u ? h_pt : 16384u) * 16, 0.0f),

@@ -72,6 +72,8 @@ pub enum SurfaceMode {
     /// `Window.set_visible` shows and hides it.
     FloatingPanel {
         start_hidden: bool = false
+        /// A nonzero inset reserves transparent space for the shadow of a capsule-shaped panel.
+        capsule_inset: u8 = 0
         focus: ui.PanelFocus = ui.PanelFocus.NonActivating
         ignores_mouse: bool = false
         min_w_pt: f32 = 0.0
@@ -324,7 +326,7 @@ pub fn SurfaceMode.open_bits(m: ui.SurfaceMode) -> u64 {
                 | (if tabbed { ui.WINDOW_TABBED } else { 0u64 })
                 | (if auxiliary { ui.WINDOW_AUXILIARY } else { 0u64 })
         }
-        ui.SurfaceMode.FloatingPanel { start_hidden, focus, ignores_mouse, .. } => {
+        ui.SurfaceMode.FloatingPanel { start_hidden, focus, ignores_mouse, capsule_inset, .. } => {
             let focus_bit: u64 = match focus {
                 ui.PanelFocus.NonActivating => 0u64
                 ui.PanelFocus.Activating => ui.WINDOW_ACTIVATING
@@ -332,6 +334,7 @@ pub fn SurfaceMode.open_bits(m: ui.SurfaceMode) -> u64 {
             }
             WINDOW_KIND_FLOATING_PANEL
                 | focus_bit
+                | (capsule_inset.to_u64() << 17)
                 | (if start_hidden { ui.WINDOW_START_HIDDEN } else { 0u64 })
                 | (if ignores_mouse { ui.WINDOW_IGNORES_MOUSE } else { 0u64 })
         }

@@ -1,0 +1,26 @@
+/// A floating action stays the same color when inactive and accepts a click at either end.
+namespace kit.capsule_tests
+
+@derive(Copy) priv enum Msg { End }
+priv struct Panel { count: u64 = 0 }
+
+impl ui.App<Msg> for Panel {
+    fn draw(s: Panel, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        let capsule = kit.Capsule { width: 48.0, fill: p.red, tint: kit.white(1.0) }
+        let b = kit.IconButton { side: 32.0, capsule: .Some(capsule) }
+        v.row("buttons", ui.Box {}) { mut v =>
+            kit.icon_button(mut v, "end", "End call", .Xmark, b, p, .End)
+        }
+    }
+    fn on(mut s: Panel, msg: Msg, mut cmds: ui.Cmds<Msg>) { s.count += 1 }
+}
+
+test "a capsule has the whole button as its keyboard and pointer target" {
+    let d = kit.testing.TestWindow.open(100.0, 60.0, Panel {}, kit.testing.FRAME_120HZ_NS)
+    let r = d.rect_of("End call")
+    assert r.w == 48.0 && r.h == 32.0
+    d.click_at(r.right() - 3.0, r.y + r.h / 2.0)
+    d.press_with_keyboard("End call")
+    assert d.page.count == 2
+}

@@ -373,7 +373,8 @@ uint32_t ui_icons_shape(
         if (ir->byte_len == 0u || ir->byte_len > 4096u || (uint64_t)ir->byte_off + ir->byte_len > text_len || ir->rgba[3] == 0u) continue;
         if (!isfinite(ir->rect[0]) || !isfinite(ir->rect[1]) || !(ir->rect[2] > 0.5f) || !(ir->rect[3] > 0.5f)) continue;
 
-        uint32_t clip_ix = UI_NO_CLIP;
+        // Only the low 16 bits hold the clip slot. All 32 bits set would also select subtractive ink.
+        uint32_t clip_ix = UI_NO_CLIP & 0xFFFFu;
         if ((ir->kind & UI_ICON_CLIP_INDEX) != 0u) {
             uint32_t ref = 0u;
             memcpy(&ref, &ir->clip, sizeof ref);

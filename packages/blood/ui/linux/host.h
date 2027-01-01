@@ -73,6 +73,7 @@ typedef struct Desktop Desktop;
 typedef struct Window {
     uint64_t handle;
     WindowRole role;
+    uint8_t capsule_inset;
     WindowShown shown;
     WindowFocus focus;
     WindowAppearance appearance;
