@@ -24,7 +24,7 @@ priv struct State {
 priv fn menu(s: State) -> kit.ComboMenu {
     let menu = kit.ComboMenu { selected: s.selected.clone(), options: [
         kit.ComboOption { id: "a", title: "Main", detail: "Café", section: "Branches" },
-        kit.ComboOption { id: "b", title: "Release", section: "Branches" }
+        kit.ComboOption { id: "b", title: "Release", section: "Branches", favorite: .Available("release") }
         kit.ComboOption { id: "c", title: "Manage", section: "More" }
     ], pages: [kit.ComboPage { id: "c", title: "Manage", options: [
         kit.ComboOption { id: "a", title: "Hide main" }, kit.ComboOption { id: "z", title: "Add" }
@@ -92,6 +92,7 @@ impl ui.App<Msg> for State {
 }
 priv fn answer(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
+        .Box(.List(.FavoriteMenu(key))) => s.log.push("menu $key")
         .Box(m) => {
             let all = menu(s)
             if s.box.on(move m, all, mut cmds) is .Some(pick) {
@@ -562,4 +563,14 @@ test "compact rows separate groups without extra keyboard stops or spoken headin
     d.key(.Down)
     d.key(.Enter)
     assert d.page.log == ["/b"] && !d.page.box.is_open()
+}
+
+test "the secondary click offers a favorite without selecting the option" {
+    let d = desk()
+    d.page.rows = .Compact
+    open(mut d)
+    d.advance_ms(200)
+    let r = d.scene.rect_of(pop()) ?? ui.Rect.zero()
+    d.right_click_at(r.x + 55.0, r.y + 76.0)
+    assert d.page.log == ["menu release"] && d.page.selected == "a"
 }

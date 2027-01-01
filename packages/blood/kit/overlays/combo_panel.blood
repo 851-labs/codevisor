@@ -350,9 +350,12 @@ priv fn combo_rows<Msg: std.Clone>(
             ), h: height, rows
             is_last: full && i + 1 == found.len()
         }
+        let context: Option<Msg> = if x.favorite is .Available(id) | .Pinned(id) {
+            .Some(send(.FavoriteMenu(id.clone())))
+        } else { .None }
         menu_row(
-            mut v, option_key(x.id), row, room.w, i == lit, p, send(.Hover(x.id.clone())), send(.Pick(x.id.clone()))
+            mut v, option_key(x.id), row, room.w, i == lit, p, send(.Hover(x.id.clone())), send(.Pick(x.id.clone())),
+            move context
         )
-        if x.favorite is .Available(id) | .Pinned(id) { v.on_right_click(send(.FavoriteMenu(id.clone()))) }
     }
 }

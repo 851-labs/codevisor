@@ -120,7 +120,8 @@ const HEADING_LINE_SPACE: f32 = SPACE_S
 /// A row `w` wide. Moving the pointer over it sends `point`; rows that move under a still pointer
 /// leave the highlight where the arrow keys put it.
 fn menu_row<Msg: std.Clone>(
-    mut v: ui.View<Msg>, key: str, r: MenuRow, w: f32, is_highlighted: bool, p: Palette, move point: Msg, move pick: Msg
+    mut v: ui.View<Msg>, key: str, r: MenuRow, w: f32, is_highlighted: bool, p: Palette, move point: Msg, move pick: Msg,
+    move context: Option<Msg> = .None
 ) {
     let g = v.open_stack(key, ui.Box { w: .Fixed(w), h: .Fixed(r.h) })
     let flush = r.is_last && !r.is_heading
@@ -142,7 +143,10 @@ fn menu_row<Msg: std.Clone>(
     if r.position is .Some((pos, count)) { v.describe_place(pos, count) }
     v.end(move g)
     let over = point
-    v.on_input() { move e => if e.kind is .Move && !is_highlighted { .Send(over) } else { .Pass } }
+    v.on_input() { move e =>
+        if e.kind is .Down { button: .Right, .. } && context is .Some(action) { return .Menu(action.clone()) }
+        if e.kind is .Move && !is_highlighted { .Send(over) } else { .Pass }
+    }
     // The button in it has the name. This part only follows the pointer.
     v.skip_tab()
 }

@@ -41,6 +41,8 @@ The editor takes focus as soon as New Chat opens. Typing can begin while the mac
 
 Option 1, 2 and 3 open the machine, project and run-location searches where those choices are available. Each menu centers on its control and marks the current value on the left. Search for “folder” to find Project directory. The project menu keeps Add Project and shows the host for remote copies so someone can distinguish setup from starting work in a local folder. The machine menu keeps offline and capacity details visible so the reason for a blocked start is available before typing. Choose with Return or close with Escape. No project means a scratch folder and hides the checkout choice. A machine switch matches a project by ID or by an unambiguous repository key. A similar name alone is insufficient.
 
+Right-click a machine, sandbox profile, project or No project and choose Add to Favorites. Command-Shift-F toggles the highlighted row without changing the draft. Favorites appear first in the order they were added. The same shortcut or Remove from Favorites returns a row to its original group. Project and profile IDs are scoped to their machine so a rename keeps the favorite and a different project with the same name does not inherit it.
+
 Each machine remembers its most recent project or No project. When the selected project has a linked Git checkout, the run location follows the draft to that checkout. Switching machines alone does not write a new default there. For a missing checkout, choose the run location before cloning. The choice applies when the matching copy arrives. A machine heading always starts with No project. A project heading passes its server ID, even when the editor already contains text.
 
 The pending prompt uses the conversation transcript. Retrying session creation reuses both IDs. A sandbox that starts its own agent receives the first prompt as part of that request, so opening the resulting chat must not send it again.
@@ -74,7 +76,6 @@ With a disposable Git remote and the fake agent, choosing a base branch, advanci
 - [ ] (S) Match the Delete button and picker corners in project details in both appearances. waits for client-look
 - [ ] (S) Match the pointer above each menu, the search field insets, icons and shadow to Swift in both appearances.
 - [ ] (S) Compare the disconnected and removed states in both appearances. waits for Pictures of the Swift app to compare with
-- [ ] (M) Pin favourite machines, sandbox profiles, projects and No project in the pickers.
 - [ ] (S) Open Manage Machines from the machine picker. waits for client-settings
 - [ ] (S) Start New Chat from a project heading even when that project has no open workspace. waits for client-sidebar
 - [ ] (L) Recover my first message if the app stops while the machine is still creating its chat or worktree. waits for client-foundation
