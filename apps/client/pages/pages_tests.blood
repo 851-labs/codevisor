@@ -499,3 +499,16 @@ test "the split header follows the matching chat through unread, waiting and idl
     let idle = s.tabs[0].leaves[0].header_icon(s.remote, p)
     assert idle.status.is_empty() && idle.symbol == client.icons.for_harness("codex")
 }
+
+test "opening an editor in the other split focuses that leaf without opening a second copy" {
+    let s = workspace()
+    let cmds = ui.Cmds.new<Msg>()
+    s.open_file("notes.md", true)
+    let tab = s.selected_id().to_owned()
+    let editor = s.tabs[s.selected].panes.focused()
+    let _ = s.run(.SplitRight, mut cmds)
+    assert s.tabs[s.selected].panes.focused() != editor
+    let count = s.tabs.len()
+    s.open_file("notes.md", true)
+    assert s.tabs.len() == count && s.selected_id() == tab && s.tabs[s.selected].panes.focused() == editor
+}

@@ -50,9 +50,15 @@ pub fn State.dock_command(s: State, action: client.pages.Action) -> Option<Msg> 
     if !page.has_dock() { return .None }
     let command = kit.dock.PaneCommand.Next
     if action is .SplitRight { command = .Split(.Right) }
+    else if action is .SplitLeft { command = .Split(.Left) }
+    else if action is .SplitUp { command = .Split(.Top) }
     else if action is .SplitDown { command = .Split(.Bottom) }
     else if !page.split_open() { return .None }
     else if action is .Close { command = .Close }
+    else if action is .FocusLeft { command = .Focus(.Left) }
+    else if action is .FocusRight { command = .Focus(.Right) }
+    else if action is .FocusUp { command = .Focus(.Top) }
+    else if action is .FocusDown { command = .Focus(.Bottom) }
     else if action is .PreviousPane { command = .Previous }
     else if !(action is .NextPane) { return .None }
     .Some(.Talk(key.clone(), .Dock(.Panes(.Command(command)))))
