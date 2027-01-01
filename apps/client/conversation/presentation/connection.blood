@@ -5,6 +5,7 @@ namespace client.conversation
     Hidden, Waiting(client.chats.Recovery, u64), Showing(client.chats.Recovery), Offline
 }
 fn State.connection_changed(mut s: State, state: client.chats.Connection, mut cmds: ui.Cmds<Msg>) {
+    if state is .Current && !(s.connection is .Hidden) { s.retry_thumbnails(cmds.now()) }
     s.connection = match state {
         .Removed(_) => { s.stage = .Removed; .Hidden }
         .Current => .Hidden

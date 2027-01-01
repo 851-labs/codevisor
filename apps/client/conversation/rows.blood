@@ -19,7 +19,7 @@ enum Changed { All, Items(Set<str>) }
 /// All rows of a chat. Only the items in `changed` are made again.
 fn rows_of(
     c: client.chats.Chat, changed: Changed, bodies: Vec<Reading>, tiles: Vec<Tile> = []
-    install: client.chats.Installation = .Unknown, earlier: Earlier = .Resting
+    install: client.chats.Installation = .Unknown, earlier: Earlier = .Resting, now: u64 = 0
 ) -> Vec<transcript.RowUpdate> {
     let out: Vec<transcript.RowUpdate> = []
     if c.has_earlier || earlier is .Complete {
@@ -48,7 +48,7 @@ fn rows_of(
     // A bot can publish the user's message before the session takes it from the queue.
     for w in c.waiting {
         let shown = c.items.any({ item => item.id() == w.prompt.id })
-        for row in move waiting_rows(w, shown, tiles) { out.push(.Changed(move row)) }
+        for row in move waiting_rows(w, shown, tiles, now) { out.push(.Changed(move row)) }
     }
     out
 }
@@ -223,15 +223,19 @@ priv fn activity_row(c: client.chats.Chat) -> Option<transcript.Row> {
 }
 priv fn first_line(text: str) -> str { text[..text.find("\n") ?? text.len()].clone() }
 /// A prompt on its way has the row that it keeps when its turn begins.
-priv fn waiting_rows(w: client.chats.WaitingPrompt, shown: bool, tiles: Vec<Tile>) -> Vec<transcript.Row> {
+priv fn waiting_rows(w: client.chats.WaitingPrompt, shown: bool, tiles: Vec<Tile>, now: u64) -> Vec<transcript.Row> {
     let id = row_id(w.prompt.id, "stage")
     let out: Vec<transcript.Row> = []
-    if !shown { out.push(prompt_row(w.prompt, [], tiles)) }
+    if !shown {
+        let prompt = prompt_row(w.prompt, [], tiles)
+        if w.stage is .Sending { prompt.delivery = .Sending(now) }
+        out.push(move prompt)
+    }
     match w.stage {
         .Sending => {}
         .Queued => out.push(transcript.Row.note("Queued").with_id(id))
         .Refused { reason } => out.push(transcript.Row.card(transcript.Card {
-            symbol: client.icons.Icon.Failed.symbol(), title: "This message wasn’t sent", detail: reason.clone()
+            symbol: client.icons.Icon.Failed.symbol(), title: "Not Delivered", detail: reason.clone()
             accept_title: "Try Again", decline_title: "Discard"
         }).with_id(id))
     }

@@ -247,6 +247,8 @@ priv fn State.restore_expanded(s: State, mut row: Row) {
 
 /// The new version of a row, with what the old one had on screen. `index` was its number.
 priv fn State.updated_row(mut s: State, index: u64, move before: Row, move row: Row, now: u64) -> Row {
+    // Live updates to the answer must not restart progress on a pending prompt.
+    if before.delivery is .Sending(_) && row.delivery is .Sending(_) { row.delivery = before.delivery }
     if before.has_same_content(row) {
         before.is_unfinished = row.is_unfinished
         before.can_speak = row.can_speak
@@ -309,7 +311,7 @@ priv fn text_change_to(
 }
 /// Whether both rows show the same thing.
 fn Row.has_same_content(a: Row, b: Row) -> bool {
-    if a.quotes != b.quotes { return false }
+    if a.delivery != b.delivery || a.quotes != b.quotes { return false }
     if a.shape != b.shape || a.text != b.text || a.title != b.title || a.card != b.card
         || a.is_hidden != b.is_hidden || a.attachments != b.attachments || a.films != b.films
         || a.lines.len() != b.lines.len() {

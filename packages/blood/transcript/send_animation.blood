@@ -311,3 +311,17 @@ priv fn word_end(b: [u8], i: u64, end: u64, other: u64) -> u64 {
     if z == i { z = i + std.text.scalar_len(b[i]) }
     std.num.min(z, end)
 }
+
+/// Stay short of completion until delivery is acknowledged, even on a slow connection.
+fn draw_sending(mut v: ui.View<Msg>, since: u64, p: kit.Palette) {
+    let elapsed = v.now_ns.saturating_sub(since)
+    let t = if v.springs.pref is .Full { ui.clamp01(elapsed.to_f32() / 12_000_000_000.0) } else { 1.0 }
+    if t < 1.0 { v.keep_moving() }
+    let fraction = 0.12 + 0.78 * t * (2.0 - t)
+    v.stack("progress", ui.Box { w: .Fixed(48.0), h: .Fixed(4.0) }) { mut v =>
+        v.describe_role(.Progress)
+        v.describe_name("Sending")
+        kit.fill_rect(mut v, ui.Rect.new(0.0, 0.0, 48.0, 4.0), p.secondary.with_alpha(0.25), 2.0)
+        kit.fill_rect(mut v, ui.Rect.new(0.0, 0.0, 48.0 * fraction, 4.0), p.secondary, 2.0)
+    }
+}

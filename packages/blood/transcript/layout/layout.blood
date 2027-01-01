@@ -84,7 +84,10 @@ fn layout_row<Msg>(mut v: ui.View<Msg>, s: State, f: PageSize, index: u64) -> Ro
         // `??` would copy the whole text.
         let doc: view kit.markdown.Doc = match row.doc { .Some(own) => own, .None => made }
         match row.shape {
-            .Prompt => layout_prompt(mut v, s, mut shown, doc, w, print)
+            .Prompt => {
+                let h = layout_prompt(mut v, s, mut shown, doc, w, print)
+                h + if row.delivery is .Sending(_) { 7.0 } else { 0.0 }
+            }
             .Reply | .Note | .Code => {
                 let top = if row.shape is .Reply { layout_media(mut v, row, w, f.m, mut shown) } else { 0.0 }
                 // What was sent can go without a word.

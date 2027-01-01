@@ -38,6 +38,15 @@ test "the original picture in an answer can open even after the thumbnail failed
         d.advance_ms(500)
         d.press_with_keyboard("Open Result.png, preview unavailable. Offline")
         assert d.page.out is .Some(.Preview(files, 0, _)) && files[0].file_id == "result"
+        assert d.page.state.thumbnail(machine) is .None
+        let chat = d.page.state.chat.clone()
+        for connection in [client.chats.Connection.Offline, .Current] {
+            d.send_msg(.Event(client.chats.ChatEvent {
+                chat: chat.clone(), changes: [], connection: .Some(connection.clone())
+            }))
+        }
+        d.advance_ms(500)
+        assert d.page.state.thumbnail(machine) is .Some(_)
     }
 }
 

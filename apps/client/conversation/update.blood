@@ -208,7 +208,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
     if s.installation() is .None { s.install = .Unknown }
     s.questions.observe(s.known.request)
     if paging {
-        let rows = rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier)
+        let rows = rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier, now)
         s.transcript.sync_history(move rows, earlier_row_id(), now)
         s.prepend_find()
     } else { s.sync_rows(changed, now) }
@@ -230,7 +230,7 @@ priv fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
 }
 /// Makes the rows those of the chat. Only the items in `changed` are made again.
 fn State.sync_rows(mut s: State, changed: Changed, now: u64) {
-    s.transcript.sync(rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier), now)
+    s.transcript.sync(rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier, now), now)
     s.observe_timer(now)
     s.refresh_find(0)
 }
