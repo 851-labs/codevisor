@@ -89,23 +89,32 @@ fn placeholder<Msg>(mut v: ui.View<Msg>, i: Image, size: ui.Size, p: kit.Palette
 }
 
 /// A rounded image of this size that opens. It dims under a press. One without pixels can't be pressed.
-pub fn thumbnail<Msg>(mut v: ui.View<Msg>, key: str, i: Image, size: ui.Size, p: kit.Palette, move open: Msg) {
-    thumbnail_with(mut v, key, Thumbnail { image: i, size, spoken: i.spoken() }, p, move open) { mut _v => }
+pub fn thumbnail<Msg>(
+    mut v: ui.View<Msg>, key: str, i: Image, size: ui.Size, p: kit.Palette, move open: Msg, frame: Frame = .Tile
+) {
+    thumbnail_with(mut v, key, Thumbnail { image: i, size, spoken: i.spoken(), frame }, p, move open) { mut _v => }
 }
 
+/// An inline picture keeps the page visible through transparent pixels.
+@derive(Copy, Eq) pub enum Frame { Tile, Inline }
+
 /// An image and what VoiceOver calls it there.
-struct Thumbnail { image: view Image, size: ui.Size, spoken: str }
+struct Thumbnail { image: view Image, size: ui.Size, spoken: str, frame: Frame = .Tile }
 /// The same with `more` for the part that has the focus, such as keys of its own.
 @inline
 fn thumbnail_with<Msg>(
     mut v: ui.View<Msg>, key: str, t: Thumbnail, p: kit.Palette, move open: Msg, more: (mut ui.View<Msg>) -> (),
 ) {
     let id = kit.hit_id(v.scope_id().child(key))
-    let style = v.style(ui.Style { radius: p.clamped_radius(THUMB_RADIUS), focus_for: id })
+    let radius = p.clamped_radius(if t.frame is .Inline { 8.0 } else { THUMB_RADIUS })
+    let style = v.style(ui.Style { radius, focus_for: id, clip_children: t.frame is .Inline })
     v.stack(key, ui.Box { w: .Fixed(t.size.w), h: .Fixed(t.size.h), style }) { mut v =>
         let live = t.image.load_state is .Ready
         let dim: f32 = if live && v.is_pressed(id) { 0.65 } else { 1.0 }
-        draw_image(mut v, t.image, t.size, t.size, p.clamped_radius(THUMB_RADIUS), dim, p)
+        if live && t.frame is .Inline {
+            let picture = ui.Picture { name: t.image.source.clone() }
+            v.picture("picture", t.size, picture, v.style(ui.Style { opacity: dim }))
+        } else { draw_image(mut v, t.image, t.size, t.size, radius, dim, p) }
         kit.hit_area(mut v, t.spoken, kit.ControlState { is_enabled: live }, move open)
         more(mut v)
     }

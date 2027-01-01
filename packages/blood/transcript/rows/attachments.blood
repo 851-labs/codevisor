@@ -73,7 +73,7 @@ fn draw_attachments(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
             let me = kit.hit_id(v.scope_id().child("file"))
             let open = Msg.OpenAttachment { row: r.row.id, index: i, me }
             if one.image is .Some(image) {
-                kit.images.thumbnail(mut v, "file", image, ui.Size { w: at.w, h: at.h }, g.p, move open)
+                kit.images.thumbnail(mut v, "file", image, ui.Size { w: at.w, h: at.h }, g.p, move open, .Inline)
                 if one.is_film && image.load_state is .Ready { play_badge(mut v, at) }
             } else { draw_chip(mut v, g, one, at.w, me, move open) }
             kit.tooltip_for(mut v, me, g.s.tips, one.name) { move m => .Tip(move m) }

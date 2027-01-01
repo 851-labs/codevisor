@@ -82,3 +82,17 @@ test "the image panel stays outside the work and stops spinning after an interru
     step.stage = .Cancelled
     assert generation(step, t.progress) == .Some(.Cancelled)
 }
+
+test "generating an image keeps the working header, note and one separate panel" {
+    let turn = client.chats.Turn {
+        id: "art", progress: .Running(.Working("Generating image")), elapsed: .Fixed(114)
+        parts: [
+            .Said(client.chats.Message { id: "note", text: "Drawing the map." })
+            .Did(client.chats.Step { id: "draw", title: "Drawing", kind: .ImageGeneration, stage: .Running })
+        ]
+    }
+    let rows = rows_of(client.chats.Chat { items: [.Turn(turn)] }, .All, [])
+    assert rows.len() == 2
+    assert rows[0] is .Changed(r) && r.shape is .Work
+    assert rows[1] is .Changed(r) && r.shape is .Generation(.Generating)
+}
