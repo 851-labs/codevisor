@@ -14,6 +14,7 @@ fn Clone.draw(s: Clone, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
                     note(mut v, "Paste the link to an empty repository to publish this project first.", p)
                     r.url_field(w, p, mut v)
                     let label = if source.needs_initial_commit { "Create Initial Commit and Publish" } else { "Publish" }
+                    if !r.url.is_empty() { v.key(.Enter, ui.Mods {}, .Git(.Publish)) }
                     primary(mut v, label, !r.url.is_empty(), p, .Git(.Publish))
                     return
                 }
@@ -29,8 +30,9 @@ fn Clone.draw(s: Clone, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
         .Queued(_, task) | .Waiting(_, task, _) => {
             note(mut v, stage(task), p)
         }
-        .SignIn(_, host) => {
-            note(mut v, "Sign in to $host to continue.", p)
+        .SignIn(r, host) => {
+            let side = if r.publishing() { "source" } else { "destination" }
+            note(mut v, "Sign in to $host on the $side machine to continue.", p)
             primary(mut v, "Sign In", true, p, .Git(.Login))
             kit.button(mut v, "edit", "Edit", kit.Button {}, p, .Git(.Edit))
         }
@@ -51,6 +53,9 @@ fn Clone.draw(s: Clone, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
             if r.source is .Copy(_, project, _, _) && project.repo_url is .None {
                 v.key(.Enter, ui.Mods {}, .Git(.Edit))
                 primary(mut v, "Review Remote", true, p, .Git(.Edit))
+                if host(r.url) is .Some(_) {
+                    kit.button(mut v, "auth", "Check Source Git Sign-In", kit.Button {}, p, .Git(.CheckAccess))
+                }
             } else {
                 v.key(.Enter, ui.Mods {}, .Git(.Start))
                 primary(mut v, "Try Again", true, p, .Git(.Start))

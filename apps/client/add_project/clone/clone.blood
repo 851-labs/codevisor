@@ -30,7 +30,7 @@ pub enum Clone {
     Failed(Repository, str)
 }
 pub enum CloneMsg {
-    Publish, Toggle(str), Url(str), Name(str), Start, Login, Copy, Check(str), Edit
+    Publish, Toggle(str), Url(str), Name(str), Start, CheckAccess, Login, Copy, Check(str), Edit
     Verify(Verification), Polling(core.RequestId)
 }
 
@@ -79,6 +79,10 @@ fn clone_step(move s: Clone, move m: CloneMsg, mut c: ui.Cmds<Msg>) -> Clone {
         (.Editing(r), .Url(t)) => { r.url = move t; .Editing(move r) }
         (.Editing(r), .Name(t)) => { r.name = .Chosen(move t); .Editing(move r) }
         (.Editing(r), .Start) | (.Failed(r, _), .Start) => r.begin()
+        (.Failed(r, why), .CheckAccess) => {
+            if r.publishing() && host(r.url) is .Some(site) { .Queued(r.clone(), .Status(site.clone())) }
+            else { .Failed(move r, move why) }
+        }
         (.SignIn(r, host), .Login) => .Queued(move r, .Login(move host))
         (.Authorizing(r, login), .Copy) => {
             if login.flow.user_code is .Some(code) { c.copy_text(code.clone()) }
@@ -125,20 +129,30 @@ fn Repository.receive(r: Repository, answer: client.projects.GitAnswer, mut c: u
             .Failed(r.clone(), access_problem(access.code))
         }
         .Status(.Ok(status)) => {
-            if !status.supported { return .Failed(r.clone(), "Sign in with Git on the destination machine, then try again.") }
+            let side = if r.publishing() { "source" } else { "destination" }
+            if !status.supported {
+                return .Failed(r.clone(), "Sign in with Git on the $side machine, then try again.")
+            }
             if !status.cli_installed {
-                return .Failed(r.clone(), "Install the Git host’s CLI on the destination machine and try again.")
+                return .Failed(r.clone(), "Install the Git host’s CLI on the $side machine and try again.")
             }
             if status.signed_in { return .Failed(r.clone(), "Check the repository name and your access to it.") }
             .SignIn(r.clone(), status.host.clone())
         }
         .Login(.Ok(flow)) => match flow.state {
-            .Complete => r.clone_request()
+            .Complete => if r.publishing() { r.publish() } else { r.clone_request() }
             .Starting | .Waiting => {
                 c.after(std.time.millis(1000), .Git(.Check(flow.id.clone())))
                 .Authorizing(r.clone(), Login { flow: flow.clone() })
             }
-            .Cancelled | .Error | .Unrecognized(_) => .Failed(r.clone(), "Sign-in didn’t finish. Try again.")
+            .Cancelled => .Failed(r.clone(), "Sign-in was cancelled. Try again.")
+            .Error | .Unrecognized(_) => {
+                let detail = if flow.message is .Some(m) { std.text.lower(m) } else { "" }
+                let expired = detail.contains("expir") || detail.contains("timed out")
+                let reason = if expired { "The sign-in code expired. Try again for a new code." }
+                    else { "Sign-in didn’t finish. Try again." }
+                .Failed(r.clone(), reason)
+            }
         }
         .Clone(.Ok(.Running(id, progress))) => {
             c.after(std.time.millis(1000), .Git(.Check(id.clone())))
