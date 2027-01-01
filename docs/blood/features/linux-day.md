@@ -13,6 +13,7 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 - [x] Background mode: the app goes on without a window, with an icon and its menu in the tray of KDE, and of GNOME with the extension that Ubuntu brings. Without a tray another start brings the window. It takes 7 MB then and never wakes up.
 - [x] Open at login, on every desktop that starts programs then. Switched off in the desktop's settings, it is off in ours too.
 - [x] Hebrew and Arabic, alone and in one line with English: names, buttons, fields, the caret and the selection.
+- [x] Emoji in color, from a font of pictures as in Ubuntu and from one of shapes as in Fedora.
 - [x] Window buttons on the left or the right, as GNOME's setting says.
 - [x] One install brings app and server. The first window connects to its server, and the server goes on when the window closes. A server that the person had before is used instead. Removing the package ends ours and leaves the data.
 - [x] The app updates itself: it fetches a newer version, ends, and is back with everything in its place, or with the old version when the new one crashes. App and server change together. A server that the person installed stays as it is then, and takes its own newer versions the same way. Another device can ask for both. Tried with a made-up feed, as nothing is published yet.
@@ -27,7 +28,6 @@ What people see every day comes first.
 - [ ] (S) Scroll with a real touchpad on X11. It is smooth and glides there, and a finger should move the page as far as on Wayland, but no machine here has one.
 - [ ] (M) Present on Wayland with NVIDIA's driver. The trial machine's driver couldn't, so there the client used software. X11 works with it.
 - [ ] (S) Compare text and glass with the Mac at 200 %. So far that was done at 100 % only. The size of emoji above 13 pt is an assumption.
-- [ ] (S) Color fonts in the COLR format. Noto Color Emoji has pictures, which work.
 - [ ] (S) Measure the start and the memory again once glass is compiled ahead. Before: 315 ms to the window and 392 to the first picture with a GPU, 359 and 385 without, and 74 and 131 MB of its own.
 - [ ] (S) A window without any keyboard attached looks inactive, because only the keyboard's focus tells the client that it is active.
 - [ ] (S) Drag files to and from a browser. Dragging was tried with file managers.

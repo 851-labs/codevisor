@@ -23,6 +23,7 @@ const FREETYPE = `autofit/autofit base/ftbase base/ftbbox base/ftbitmap base/ftd
   smooth/smooth svg/svg truetype/truetype type1/type1 type42/type42 winfonts/winfnt`.split(/\s+/)
 const WUFFS = "BASE ADLER32 BMP CRC32 DEFLATE GIF JPEG LZW NETPBM PNG VP8 WEBP ZLIB".split(" ")
 const WUFFS_FLAGS = ["-DWUFFS_IMPLEMENTATION", "-DWUFFS_CONFIG__MODULES", ...WUFFS.map((name) => `-DWUFFS_CONFIG__MODULE__${name}`)]
+const HARFBUZZ = ["harfbuzz", "hb-raster-draw", "hb-raster-image", "hb-raster-paint"]
 const PART_OF_THE_PROGRAM = `xcb-cursor xcb-image xcb-present xcb-randr xcb-render xcb-render-util xcb-shape xcb-shm xcb-sync xcb-util
   xcb-xfixes xcb-xinput xcb-xkb png16 z`.split(/\s+/)
 const WHAT_THEY_NEED = ["xcb-image", "xcb-render-util", "xcb-render", "xcb-shm", "xcb-util", "png16", "z"]
@@ -96,7 +97,9 @@ async function build(folder, { clang, wgpu, net, sysroot, sources }) {
     run(compiler, [...COMMON, ...flags, "-c", source, "-o", join(work, object)])
   const png = `-I${join(folder, "sysroot/usr/include/libpng16")}`
   await sideBySide([
-    compile(join(harfbuzz, "src/harfbuzz.cc"), "harfbuzz.o", HARFBUZZ_WITHOUT_LIBSTDCXX),
+    ...HARFBUZZ.map((part) =>
+      compile(join(harfbuzz, `src/${part}.cc`), `harfbuzz-${part}.o`, HARFBUZZ_WITHOUT_LIBSTDCXX)
+    ),
     compile(join(folder, "include/wuffs.h"), "wuffs.o", ["-xc", ...WUFFS_FLAGS]),
     ...FREETYPE.map((part) =>
       compile(join(freetype, `src/${part}.c`), `freetype-${part.split("/")[1]}.o`, [...FREETYPE_FLAGS, png])
