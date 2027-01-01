@@ -2,6 +2,7 @@ namespace client.simulator
 
 enum Page { Devices, Types, Versions(str), Name(str, str, str), Rename(str) }
 pub enum Msg {
+    Admin(Admin)
     Screenshot(client.simulators.StreamId), Chosen, Dismiss
     Switch(kit.ComboMsg), Manage, Settings, Done, Options(Picker), Change(api.SimulatorSettingsChange)
     Screen(ScreenEvent)
@@ -15,6 +16,7 @@ pub struct State {
     priv settings: client.simulators.Settings = .Closed
     priv shot: Screenshot = .Idle
     priv screen: Screen = .Detached
+    priv management: Management = .Closed
     priv page: Page = .Devices
     priv picker: kit.ComboBox = kit.ComboBox.new()
     priv panel: kit.ComboPanelState = kit.ComboPanelState.new()
@@ -29,7 +31,7 @@ pub fn State.new(machine: client.workspaces.MachineId, preferences: client.simul
     State { manager: client.simulators.Manager { machine: machine.clone(), preferences: preferences.clone() } }
 }
 
-priv fn State.open(mut s: State, move page: Page) {
+fn State.open(mut s: State, move page: Page) {
     s.page = move page
     s.field = ui.Id.none()
     s.picker = kit.ComboBox.new()
@@ -59,11 +61,14 @@ fn State.populate(mut s: State) {
             }
             for i in order {
                 let d = list.devices[i]
-                let status = if client.simulators.power(d) is .Booted { "Running" } else { d.state.clone() }
+                let status = if client.simulators.power(d) is .Booted { " · Running" } else { "" }
                 s.menu.options.push(kit.ComboOption {
-                    id: d.udid.clone(), title: d.name.clone(), detail: "${d.runtime.name} · $status"
+                    id: d.udid.clone(), title: d.name.clone(), detail: "${d.runtime.name}$status"
                     keywords: d.device_type.name.clone()
                 })
+            }
+            if !s.menu.selected.is_empty() && s.management is .Closed {
+                s.menu.options.push(kit.ComboOption { id: MANAGE, title: "Manage Simulators…" })
             }
         }
         .Types => for kind in list.device_types {
@@ -103,12 +108,15 @@ fn State.advance(mut s: State, replies: [client.simulators.Event]) -> bool needs
     for action in move std.mem.take(mut s.pending) {
         if s.screen is .Failed(_) { s.screen = .Detached }
         s.settings = .Closed
+        s.management = .Closed
         s.manager.on(move action)
         if !(s.manager.operation is .Failed(_)) { s.open(.Devices) }
     }
+    if s.manage_device() { changed = true }
     if s.manager.target() is .Some(target) { s.settings.submit(target) }
     if s.screen is .Waiting(_) | .Showing(_, _) { s.refresh_frame() }
     for event in replies {
+        if s.managed(event) { changed = true; continue }
         if s.refreshed(event) { changed = true; continue }
         if s.frame_event(event) { changed = true; continue }
         if s.manager.target() is .Some(target) && s.settings.receive(event, target) {
@@ -122,7 +130,7 @@ fn State.advance(mut s: State, replies: [client.simulators.Event]) -> bool needs
         changed = true
     }
     if s.screen is .Waiting(a) | .Showing(a, _) {
-        if !(s.page is .Devices) || !(s.manager.operation is .Idle)
+        if (!(s.page is .Devices) && s.management is .Closed) || !(s.manager.operation is .Idle)
             || s.manager.target() != .Some(a.target.clone()) {
             let release = s.detach()
             s.outgoing.append_move(move release)
@@ -133,12 +141,34 @@ fn State.advance(mut s: State, replies: [client.simulators.Event]) -> bool needs
 
 pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
     if s.manager.catalog is .Unavailable(_) { return }
+    if msg is .Cancel && !(s.management is .Closed) { s.admin(.Close, mut c); return }
+    if msg is .Edit(text) && s.management is .Rename(id, _) {
+        s.management = .Rename(id.clone(), text.clone())
+        return
+    }
+    if msg is .Save && s.management is .Rename(id, name) {
+        if !name.trim().is_empty() {
+            let body = api.SimulatorRenameDevice { udid: id.clone(), name: name.trim().clone() }
+            s.management = .Submit(.Rename(move body))
+        }
+        return
+    }
+    if msg is .Save && s.management is .Adding {
+        if s.page is .Name(kind, os, name) && !name.trim().is_empty() {
+            s.management = .Submit(.Create(api.SimulatorCreateDevice {
+                device_type_identifier: kind.clone(), runtime_identifier: os.clone(), name: name.trim().clone()
+            }))
+        }
+        return
+    }
     match move msg {
+        .Admin(action) => s.admin(move action, mut c)
         .Screenshot(id) => s.choose_path(id, mut c)
         .Chosen => s.chosen(c.paths())
         .Dismiss => if !s.shot.busy() { s.shot = .Idle }
         .Switch(event) => if s.page is .Devices && s.settings is .Closed {
             let choice = s.picker.on(move event, s.menu, mut c) ?? return
+            if choice.id == MANAGE { s.admin(.Open, mut c); return }
             if s.menu.selected != choice.id { s.pending.push(.Choose(.Some(move choice.id))) }
         }
         .Manage => if s.manager.running() is .Some(_) {
@@ -164,7 +194,10 @@ pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Device(event) => s.pending.push(move event)
         .Retry => if s.screen is .Failed(_) { s.screen = .Detached }
-        .New => s.open(.Types)
+        .New => {
+            if s.management is .List { s.management = .Adding }
+            s.open(.Types)
+        }
         .Rename => if move s.manager.device() is .Some(d) { s.open(.Rename(move d.name)) }
         .Edit(text) => match s.page {
             .Name(kind, os, _) => s.page = .Name(kind.clone(), os.clone(), move text)
@@ -196,7 +229,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
 }
 
 pub fn State.visible_target(s: State) -> Option<client.simulators.Target> {
-    if s.page is .Devices && s.manager.operation is .Idle && !(s.screen is .Failed(_)) {
+    if (s.page is .Devices || !(s.management is .Closed)) && s.manager.operation is .Idle && !(s.screen is .Failed(_)) {
         return s.manager.target()
     }
     .None

@@ -35,6 +35,13 @@ pub fn State.draw_pane(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<M
             }
             .Ready(_) => {}
         }
+        match s.management {
+            .Closed | .Adding => {}
+            .List | .Confirm(_, _) | .Rename(_, _) | .Submit(_) | .Saving(_) | .Reading(_) | .Failed(_) => {
+                s.management_view(w, size.h, p, mut v)
+                return
+            }
+        }
         if !(s.settings is .Closed) {
             s.form(size, p, mut v)
             return
@@ -124,7 +131,10 @@ pub fn State.draw_pane(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<M
             let id = v.scope_id().child("choose").child("on").child("menu").child("head").child("field")
             if s.field != id { v.tell_first(.Focus(id)) }
         }
-        if s.page is .Devices { kit.button(mut v, "new", "New Simulator…", button, p, .New) }
+        if s.page is .Devices {
+            if s.menu.options.is_empty() { kit.button(mut v, "new", "New Simulator…", button, p, .New) }
+            else { kit.button(mut v, "manage", "Manage Simulators…", button, p, .Admin(.Open)) }
+        }
         else { kit.button(mut v, "cancel", "Cancel", button, p, .Cancel) }
     }
 }
