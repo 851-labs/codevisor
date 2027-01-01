@@ -4,7 +4,7 @@
 
 Orchard is a simulation. These items stay open until the connected app works and its light and dark pictures match Swift.
 
-- [ ] (M) Pick a saved size in New Chat, see when it is full, unavailable or has no eligible host, and keep my draft and attachments when I switch.
+- [ ] (M) Pick a saved size in New Chat, see when it is full, unavailable or has no eligible host, and keep my draft and attachments when I switch. Orchard checks before Send. Connected verification waits for provider access and the open picker waits for Swift pictures.
 - [ ] (L) Prepare a machine while I write and reuse it only for the same host, project and release channel. Release it when I switch.
 - [ ] (L) Follow startup through creation, bootstrap, sync and cloning, pick a harness, join my account, verify the device and open the right workspace.
 - [ ] (M) Read the last 2,000 setup log lines and see where a failed clone, missing folder or failed device link stopped.
@@ -71,7 +71,7 @@ In `./b client --samples`, open the machine menu in New Chat. Orchard is an in-m
 Linux prepares when selected. The other sample profiles wait for Send so a test can reach each
 recovery screen directly. Private repository fails during clone, Interrupted setup stops the machine,
 Offline never connects, and Unconfirmed start loses the acknowledgement. Paused waits for Wake.
-The capacity and missing-host examples reject the request before allocating a machine.
+Full, unavailable and missing-host profiles show the reason before Send. Check Again refreshes availability without losing the draft. Swift only labels full profiles in the menu. Orchard names the two other problems there too so keyboard and screen reader users can find a working size without trying each one.
 
 The primary action names the operation because another start could rent a second machine.
 After a lost acknowledgement, Check Status reads the existing allocation. Retry Setup resumes it.

@@ -194,7 +194,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
                 .Draft(.Profiles(id)), .Draft(.Event(move event))
                 .Draft(.Machine(.Popover { to: .Toggle(ui.key("machine")), list: ui.Id.none() }))
                 .Draft(.Machine(.List(.Pick(profile))))
-                .Draft(.Compose(.Edit(move text))), .Draft(.Compose(.SendPressed))
+                .Draft(.Compose(.Edit(move text)))
             ]
         }
         .ImportChats => [
@@ -275,6 +275,15 @@ fn App.next_picture(
     a.first = [.SetAppearance(look)]
     for m in move picture.steps() { a.first.push(move m) }
     a.window.tools.take_picture("${picture.name()}-${if look is .Dark { "dark" } else { "light" }}", ui.key("window"))
+    if picture is .SandboxClone {
+        // Wait for the availability check, just as a person has to before Send becomes enabled.
+        let send: Vec<dev_tools.script.Step> = [dev_tools.script.Step { at_ms: 0, action: .Settle }]
+        for down in [true, false] {
+            send.push(dev_tools.script.Step { at_ms: 0, action: .PressLabel { label: "Send", down } })
+        }
+        send.append_move(std.mem.take(mut a.window.tools.steps))
+        a.window.tools.steps = move send
+    }
     if picture is .Quote {
         // Start beside the prompt, then drag through the worked line to the end of the reply.
         let drag: Vec<dev_tools.script.Step> = [dev_tools.script.Step { at_ms: 0, action: .Settle }]
