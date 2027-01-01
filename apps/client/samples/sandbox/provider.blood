@@ -23,10 +23,12 @@ pub layer Sandboxes: client.sandboxes.Sandboxes, client.sandboxes.SandboxSetting
     }
     fn request(operation: client.sandboxes.Operation) -> core.RequestId {
         let updates: Vec<client.workspaces.MachineUpdate> = []
+        let removed: Vec<str> = []
         let id = store.with { mut s =>
             s.serial += 1
             let id = core.RequestId.new(s.serial)
             let reply = s.change(operation)
+            if operation is .Delete(key) && reply is .Snapshot(_) { removed.push(key.clone()) }
             if operation is .Restore(_, _) && reply is .Snapshot(_) { return id }
             if operation is .Destroy(box) | .Archive(box) && reply is .Snapshot(_) {
                 s.machines.retain { m => m.id != box }
@@ -34,6 +36,11 @@ pub layer Sandboxes: client.sandboxes.Sandboxes, client.sandboxes.SandboxSetting
             }
             s.answers.push(client.sandboxes.Answer { id, reply })
             id
+        }
+        for key in removed { SandboxPrompts.forget(key) }
+        if !updates.is_empty() {
+            if operation is .Archive(box) { SandboxPrompts.checkpoint("chat-$box", "backup-$box") }
+            if operation is .Destroy(box) { SandboxPrompts.forget("chat-$box") }
         }
         for update in updates { SampleWorld.say(update) }
         id
@@ -51,6 +58,7 @@ pub layer Sandboxes: client.sandboxes.Sandboxes, client.sandboxes.SandboxSetting
     }
     fn take_events() -> Vec<client.sandboxes.Event> {
         let updates: Vec<client.workspaces.MachineUpdate> = []
+        let restored: Vec<(str, str, str)> = []
         let prompts: Vec<(str, str)> = []
         let events = store.with { mut s =>
             // The window sees one stage per turn. Finishing a claim always follows its last log line.
@@ -65,8 +73,8 @@ pub layer Sandboxes: client.sandboxes.Sandboxes, client.sandboxes.SandboxSetting
                         prompts.push((space.chat.clone(), text.clone()))
                     }
                     s.publish(box, space, mut updates)
-                    if s.machines.find({ m => m.id == box }) is .Some(m) && m.use is .Restore(title) {
-                        prompts.push((space.chat.clone(), title.clone()))
+                    if s.machines.find({ m => m.id == box }) is .Some(m) && m.use is .Restore(key, title) {
+                        restored.push((key.clone(), space.chat.clone(), title.clone()))
                         s.answers.push(client.sandboxes.Answer { id: e.id, reply: .Snapshot(s.account.clone()) })
                     }
 
@@ -74,6 +82,7 @@ pub layer Sandboxes: client.sandboxes.Sandboxes, client.sandboxes.SandboxSetting
             }
             events
         }
+        for (key, chat, title) in restored { SandboxPrompts.catch_up(key, chat, title) }
         for (chat, text) in prompts { SandboxPrompts.seed(chat, text) }
         for u in updates { SampleWorld.say(u) }
         events
@@ -95,7 +104,7 @@ priv struct Instance {
     visibility: Visibility = .Private
 }
 priv enum Visibility { Private, Published }
-enum Purpose { Prepare, Chat(str), Restore(str) }
+enum Purpose { Prepare, Chat(str), Restore(str, str) }
 
 priv fn Orchard.emit(mut s: Orchard, id: core.RequestId, move change: client.sandboxes.Change) {
     s.events.push(client.sandboxes.Event { id, change: move change })
@@ -104,7 +113,6 @@ priv fn Orchard.ask(mut s: Orchard, id: core.RequestId, r: client.sandboxes.Requ
     match r {
         .Prepare(target) => s.allocate(id, target, .Prepare)
         .Start(target, text) => s.allocate(id, target, .Chat(text.clone()))
-        .Restore(saved, target) => s.allocate(id, target, .Restore(saved.clone()))
         .Cancel(old) => {
             s.events.retain { e => e.id != old }
             s.machines.retain { m => m.request != old }
@@ -155,7 +163,7 @@ priv fn Orchard.finish(mut s: Orchard, id: core.RequestId, box: str, move use: P
     for stage in [client.sandboxes.Stage.Harness, .Join, .Verify, .Claim, .Connect] {
         s.emit(id, .Progress(box.clone(), stage, stage.title()))
     }
-    if use is .Restore(_) { s.emit(id, .Progress(box.clone(), .CatchUp, "Restoring messages…")) }
+    if use is .Restore(_, _) { s.emit(id, .Progress(box.clone(), .CatchUp, "Restoring messages…")) }
     s.emit(id, .Ready(box.clone(), client.sandboxes.Workspace {
         machine: box.clone(), workspace: "workspace-$box", chat: "chat-$box"
     }))
@@ -179,7 +187,7 @@ priv fn Orchard.publish(
     if s.machines[i].visibility is .Private {
         let target = s.machines[i].target
         let title = match s.machines[i].use {
-            .Chat(text) | .Restore(text) => text.clone(), .Prepare => return
+            .Chat(text) | .Restore(_, text) => text.clone(), .Prepare => return
         }
         let owner = s.account.providers.find({ p => p.profiles.any({ f => f.id == target.profile }) }) ?? return
         s.account.instances.push(client.sandboxes.Instance {
@@ -190,7 +198,7 @@ priv fn Orchard.publish(
     s.machines[i].visibility = .Published
     out.push(s.roster())
     let title = match s.machines[i].use {
-        .Chat(text) | .Restore(text) => text.clone(), .Prepare => return
+        .Chat(text) | .Restore(_, text) => text.clone(), .Prepare => return
     }
     let w = workspace(box, s.machines[i].target.project, title, .None)
     w.id.text = space.workspace.clone()

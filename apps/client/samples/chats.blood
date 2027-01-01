@@ -1,19 +1,40 @@
 /// A chat in each made-up workspace. What is sent gets an answer, which comes a few words at a time.
 namespace client.samples
 
-pub service SandboxPrompts { fn seed(chat: str, text: str) }
+pub service SandboxPrompts {
+    fn seed(chat: str, text: str)
+    fn checkpoint(chat: str, backup: str)
+    fn catch_up(backup: str, chat: str, title: str)
+    fn forget(key: str)
+}
 pub layer Chats: client.chats.Chats, SandboxPrompts {
-    let prompts: std.sync.Mutex<std.Map<str, str>> = std.sync.Mutex.new(Map.new<str, str>())
-    fn seed(chat: str, text: str) {
-        prompts.with { mut all => let _ = all.insert(chat.clone(), text.clone()) }
-    }
     let desk: std.sync.Mutex<ChatDesk> = std.sync.Mutex.new(ChatDesk {})
+    fn seed(chat: str, text: str) {
+        desk.with { mut d =>
+            let _ = d.history.insert(chat.clone(), client.chats.Chat { items: [prompt("first", text)] })
+        }
+    }
+    fn checkpoint(chat: str, backup: str) {
+        desk.with { mut d =>
+            if (try d.history.get(chat)) is .Ok(history) { let _ = d.history.insert(backup.clone(), history.clone()) }
+            let _ = d.history.remove(chat)
+        }
+    }
+    fn catch_up(backup: str, chat: str, title: str) {
+        desk.with { mut d =>
+            let copy = if (try d.history.get(backup)) is .Ok(history) { history.clone() }
+                else { client.chats.Chat { items: [prompt("first", title)] } }
+            let _ = d.history.insert(chat.clone(), move copy)
+        }
+    }
+    fn forget(key: str) {
+        desk.with { mut d => let _ = d.history.remove(key) }
+    }
     fn open(_machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) {
-        let text: Option<str> = prompts.with { mut all => .Some(all.get(chat.text) ?? return .None) }
-        let history = if text is .Some(words) {
-            client.chats.Chat { items: [prompt("first", words)] }
-        } else { sample_chat(chat.text) }
-        desk.with { mut d => d.tell(chat, .Whole(move history)) }
+        desk.with { mut d =>
+            let history = if (try d.history.get(chat.text)) is .Ok(copy) { copy.clone() } else { sample_chat(chat.text) }
+            d.tell(chat, .Whole(move history))
+        }
     }
     fn load_details(chat: client.workspaces.ChatId, item: str) {
         let all = sample_chat(chat.text)
@@ -46,13 +67,23 @@ pub layer Chats: client.chats.Chats, SandboxPrompts {
     }
     fn take_events() -> Vec<client.chats.ChatEvent> { desk.with { mut d => d.take_events() } }
 }
-priv struct ChatDesk { count: u64 = 0, events: Vec<client.chats.ChatEvent> = [], answers: Vec<Answer> = [] }
+priv struct ChatDesk {
+    count: u64 = 0
+    events: Vec<client.chats.ChatEvent> = []
+    answers: Vec<Answer> = []
+    history: std.Map<str, client.chats.Chat> = Map.new()
+}
 /// An answer on its way, and how much of it was said.
 priv struct Answer { chat: client.workspaces.ChatId, turn: str, said: u64 = 0, is_stopped: bool = false }
 /// About what a quick agent writes between two frames.
 priv const BYTES_A_TURN: u64 = 4
 
 priv fn ChatDesk.tell(mut d: ChatDesk, chat: client.workspaces.ChatId, move change: client.chats.Change) {
+    if (try d.history.get(chat.text)) is .Ok(copy) {
+        let saved = copy.clone()
+        saved.apply(change.clone())
+        let _ = d.history.insert(chat.text.clone(), move saved)
+    }
     if d.events.find_index({ e => e.chat == chat }) is .Some(i) {
         client.chats.add_change(mut d.events[i].changes, move change)
     } else { d.events.push(client.chats.ChatEvent { chat: chat.clone(), changes: [move change] }) }

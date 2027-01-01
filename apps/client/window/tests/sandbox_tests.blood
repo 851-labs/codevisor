@@ -50,3 +50,23 @@ test "no capacity returns to the editable prompt without a new machine" {
         assert d.page.state.known.machines.len() == 3
     }
 }
+
+test "the provider confirmation names the workspace and rolls back an in-use deletion" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    provide { client.samples.Everything } {
+        settle_setup(mut d)
+        d.send_msg(.OpenSettings(client.settings.places.Link { place: .Sandboxes }))
+        settle_setup(mut d)
+        assert d.shows("Add Provider…")
+        d.click("Delete…")
+        settle_setup(mut d)
+        assert d.shows("Delete Provider")
+        assert d.shows("Review search results")
+        d.click("Delete Provider")
+        settle_setup(mut d)
+        assert d.shows("Try Again")
+        d.click("Cancel")
+        settle_setup(mut d)
+        assert d.shows("Orchard")
+    }
+}

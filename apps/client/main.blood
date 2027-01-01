@@ -166,5 +166,8 @@ priv layer LiveDesktop(host: u64): workspaces.Desktop needs { ui.WindowHost } {
 /// Sample machines must never enter a connected window.
 priv layer NoSampleWorld: samples.SampleWorld, samples.SandboxPrompts {
     fn seed(chat: str, text: str) {}
+    fn checkpoint(chat: str, backup: str) {}
+    fn catch_up(backup: str, chat: str, title: str) {}
+    fn forget(key: str) {}
     fn say(update: workspaces.MachineUpdate) {}
 }

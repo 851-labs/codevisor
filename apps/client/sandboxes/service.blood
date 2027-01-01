@@ -4,7 +4,6 @@ namespace client.sandboxes
 pub enum Request {
     Prepare(Target), Cancel(core.RequestId), Abandon(str), Claim(str, str), Start(Target, str)
     Resume(str), Status(str), Reconnect(str), Wake(str)
-    Restore(str, Target)
 }
 @derive(Eq) pub struct Workspace { pub machine: str, pub workspace: str, pub chat: str }
 @derive(Eq) pub enum Version {

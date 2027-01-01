@@ -36,3 +36,19 @@ test "archive checks do not dispose and updates do not alter the backup recipien
     assert store.change(.Share("backup-demo", "studio")) is .Snapshot(_)
     assert store.account.backups[2].recipients.len() == 2
 }
+
+test "a saved checkpoint carries later messages into a different chat" {
+    provide { Everything } {
+        let first = client.workspaces.ChatId { text: "original" }
+        let next = client.workspaces.ChatId { text: "resumed" }
+        SandboxPrompts.seed(first.text, "Hello")
+        let _ = client.chats.Chats.send(first, "More", [])
+        for _ in 0..100 { let _ = client.chats.Chats.take_events() }
+        SandboxPrompts.checkpoint(first.text, "saved")
+        SandboxPrompts.catch_up("saved", next.text, "Restored")
+        client.chats.Chats.open(client.workspaces.MachineId { text: "orchard" }, next)
+        let events = client.chats.Chats.take_events()
+        let .Whole(all) = events[0].changes[0] else { return assert false }
+        assert all.items.len() == 3 && all.items[1] is .Prompt(p) && p.text == "More"
+    }
+}

@@ -59,7 +59,7 @@ fn Orchard.change(mut s: Orchard, op: client.sandboxes.Operation) -> client.sand
             let target = client.sandboxes.Target {
                 host: "orchard", project: "restored", profile: profile.clone(), channel: .Stable
             }
-            s.allocate(request, target, .Restore(move title))
+            s.allocate(request, target, .Restore(id.clone(), move title))
             if s.events.find({ e => e.id == request && e.change is .Failed(_, _) | .Paused(_) }) is .Some(e) {
                 let why = if e.change is .Failed(_, reason) { reason.message() } else { "Choose an online profile." }
                 s.events.retain { item => item.id != request }
