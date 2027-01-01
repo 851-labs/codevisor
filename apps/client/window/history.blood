@@ -10,8 +10,7 @@ struct History {
     alert_link: AlertLink = .Idle
     restore: Restore = .Idle
     fork: Option<ForkTarget> = .None
-    back: Vec<Destination> = []
-    forward: Vec<Destination> = []
+    trail: kit.Trail<Destination> = kit.Trail.new()
 }
 
 fn State.destination(s: State) -> Destination {
@@ -31,29 +30,26 @@ fn State.can_visit(s: State, d: Destination) -> bool {
 fn State.record(mut s: State, move old: Destination) {
     if old == s.destination() { return }
     s.history.fork = .None
-    s.history.back.push(move old)
-    s.history.forward.clear()
+    s.history.trail.leave(move old)
 }
 
 fn State.travel(mut s: State, back: bool, now: u64) {
     let current = s.destination()
-    loop {
-        let target = if back { s.history.back.pop() ?? return } else { s.history.forward.pop() ?? return }
-        if !s.can_visit(target) || target == current { continue }
-        if back { s.history.forward.push(current.clone()) } else { s.history.back.push(current.clone()) }
-        match move target {
-            .Code(.Archived(id)) => { s.side = .Code; s.show(.Archived(move id), now) }
-            .Code(.Workspace(id)) => s.open(id, now)
-            .Code(.NewChat) => { s.side = .Code; s.show(.NewChat, now) }
-            .Code(.Feed) => { s.side = .Code; s.show(.Feed, now) }
-            .Bots(key) => {
-                s.side = .Bots
-                s.panes.show_page(false)
-                s.bots.show(s.known, now)
-                if key is .Some(id) { s.bots.reopen(id, s.known, now) }
-            }
+    let trail = std.mem.replace(mut s.history.trail, kit.Trail.new())
+    let target = trail.go(current, back, { place => s.can_visit(place) })
+    s.history.trail = move trail
+    let to = target ?? return
+    match move to {
+        .Code(.Archived(id)) => { s.side = .Code; s.show(.Archived(move id), now) }
+        .Code(.Workspace(id)) => s.open(id, now)
+        .Code(.NewChat) => { s.side = .Code; s.show(.NewChat, now) }
+        .Code(.Feed) => { s.side = .Code; s.show(.Feed, now) }
+        .Bots(key) => {
+            s.side = .Bots
+            s.panes.show_page(false)
+            s.bots.show(s.known, now)
+            if key is .Some(id) { s.bots.reopen(id, s.known, now) }
         }
-        return
     }
 }
 

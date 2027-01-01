@@ -63,6 +63,6 @@ test "the feed is open again after a start, whichever of its two settings comes 
         after.choose(.SidebarSelections, .Text(saved.clone()))
         assert after.shows_feed() == is_first
         if !is_first { after.choose(.Feed, .On(true)) }
-        assert after.shows_feed() && after.history.back.is_empty()
+        assert after.shows_feed() && after.history.trail.steps(true) == 0
     }
 }

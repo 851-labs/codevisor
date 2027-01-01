@@ -204,8 +204,8 @@ fn State.can_run(s: State, c: Command) -> bool {
     if s.settings.is_some() && (c is .Back | .Forward) { return false }
     if c is .Feed { return s.has_feed() }
     if c is .Back && s.shows_feed() && s.feed.shows_thread() { return true }
-    if c is .Back { return s.history.back.any({ d => s.can_visit(d) }) }
-    if c is .Forward { return s.history.forward.any({ d => s.can_visit(d) }) }
+    if c is .Back { return s.history.trail.can_go(true, { d => s.can_visit(d) }) }
+    if c is .Forward { return s.history.trail.can_go(false, { d => s.can_visit(d) }) }
     if c is .NextRow | .PreviousRow && s.panes.placement(.Sidebar) is .Hidden {
         return s.side is .Bots || s.shown is .Archived(_) || s.page_index().is_some()
     }

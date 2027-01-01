@@ -1,0 +1,44 @@
+namespace kit
+
+/// Where somebody was, for Back and Forward as in a browser. Going somewhere drops what Back left.
+pub struct Trail<T> {
+    /// The last one last.
+    priv back: Vec<T> = []
+    /// Those that Back left, the next one last.
+    priv forward: Vec<T> = []
+}
+
+pub fn Trail.new<T>() -> Trail<T> { Trail {} }
+
+pub fn Trail.steps<T>(t: Trail<T>, is_back: bool) -> u64 { if is_back { t.back.len() } else { t.forward.len() } }
+
+pub fn Trail.can_go<T>(t: Trail<T>, is_back: bool, can_visit: T -> bool) -> bool {
+    if is_back { t.back.any({ place => can_visit(place) }) } else { t.forward.any({ place => can_visit(place) }) }
+}
+
+pub fn Trail.leave<T>(mut t: Trail<T>, move place: T) {
+    t.back.push(move place)
+    t.forward.clear()
+}
+
+/// The place before `here`, or after it. Places that can't be visited any more are dropped on the way.
+pub fn Trail.go<T: std.Eq + std.Clone>(mut t: Trail<T>, here: T, is_back: bool, can_visit: T -> bool) -> Option<T> {
+    loop {
+        let to = if is_back { t.back.pop() ?? return .None } else { t.forward.pop() ?? return .None }
+        if to == here || !can_visit(to) { continue }
+        if is_back { t.forward.push(here.clone()) } else { t.back.push(here.clone()) }
+        return .Some(move to)
+    }
+}
+
+test "Back and Forward go where somebody was, past what is gone" {
+    let trail: Trail<str> = Trail.new()
+    for place in ["chat", "gone", "feed"] { trail.leave(place.clone()) }
+    assert trail.can_go(true, { place => place != "gone" }) && !trail.can_go(false, { place => place != "gone" })
+    assert trail.go("files", true, { place => place != "gone" }) == .Some("feed")
+    assert trail.go("feed", true, { place => place != "gone" }) == .Some("chat")
+    assert trail.go("chat", true, { place => place != "gone" }) is .None
+    assert trail.go("chat", false, { place => place != "gone" }) == .Some("feed")
+    trail.leave("feed")
+    assert !trail.can_go(false, { place => place != "gone" })
+}
