@@ -233,3 +233,21 @@ test "frame steps wait for the first picture, pause playback and respect both en
     act(mut player, .Seek(0.5))
     assert player.requested_seek() == .Some((3, 4.0))
 }
+
+test "reverse stepping waits for the decoder to finish locating the previous frame" {
+    let player = Player.play(PATH)
+    let _ = player.receive_status(PlayerStatus { is_ready: true, seconds: 0.47, duration: 12.0 })
+    player.receive_frame()
+    act(mut player, .Frame(.Previous))
+    for _ in 0..3 {
+        let _ = player.receive_status(PlayerStatus { is_ready: true, is_seeking: true, seconds: 0.76, duration: 12.0 })
+        assert player.is_busy() && !player.should_play()
+        act(mut player, .Frame(.Next))
+        assert player.target() is .Some((1, .Frame(.Previous)))
+    }
+    let _ = player.receive_status(PlayerStatus { is_ready: true, seconds: 0.2, duration: 12.0 })
+    player.receive_frame()
+    assert !player.is_busy() && player.phase_of(PATH) is .Paused
+    act(mut player, .Frame(.Next))
+    assert player.target() is .Some((2, .Frame(.Next)))
+}
