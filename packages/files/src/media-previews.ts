@@ -101,9 +101,7 @@ const videoFrame = async (path: string, output: string): Promise<void> => {
   })
 }
 
-const durationPattern = /Duration: (\d+):(\d{2}):(\d{2}(?:\.\d+)?)/
-
-const probeDuration = async (path: string): Promise<number | undefined> => {
+const describeVideo = async (path: string): Promise<string> => {
   const ffmpeg = await videoEncoder()
   return new Promise((resolve, reject) => {
     const child = spawn(
@@ -127,24 +125,56 @@ const probeDuration = async (path: string): Promise<number | undefined> => {
         reject(new Error(`Video probe stopped by ${signal}`))
         return
       }
-      const match = durationPattern.exec(detail)
-      resolve(
-        match === null
-          ? undefined
-          : Math.round((Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])) * 1000)
-      )
+      resolve(detail)
     })
   })
 }
 
-export const videoDurationMs = async (path: string): Promise<number | undefined> => {
+const videoDescription = async (path: string): Promise<string> => {
   await acquire()
   try {
-    return await probeDuration(path)
+    return await describeVideo(path)
   } finally {
     release()
   }
 }
+
+const durationPattern = /Duration: (\d+):(\d{2}):(\d{2}(?:\.\d+)?)/
+
+export const videoDurationMs = async (path: string): Promise<number | undefined> => {
+  const match = durationPattern.exec(await videoDescription(path))
+  if (match === null) return undefined
+
+  const [, hours, minutes, seconds] = match
+  return Math.round((Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)) * 1000)
+}
+
+export interface MediaSize {
+  readonly width: number
+  readonly height: number
+}
+
+const frameSizePattern = /Stream #.*: Video: .*?, (\d{1,6})x(\d{1,6})\b/
+const quarterTurnPattern = /rotation of -?(?:90|270)\.00 degrees/
+
+const videoSize = async (path: string): Promise<MediaSize | undefined> => {
+  const description = await videoDescription(path)
+  const match = frameSizePattern.exec(description)
+  if (match === null) return undefined
+
+  const [width, height] = [Number(match[1]), Number(match[2])]
+  if (quarterTurnPattern.test(description)) return { width: height, height: width }
+  return { width, height }
+}
+
+const imageSize = async (path: string): Promise<MediaSize> => {
+  const { default: sharp } = await loadImageEncoder()
+  const { autoOrient } = await sharp(path, { pages: 1 }).metadata()
+  return { width: autoOrient.width, height: autoOrient.height }
+}
+
+export const mediaSize = (path: string, mimeType: string): Promise<MediaSize | undefined> =>
+  mimeType.startsWith("video/") ? videoSize(path) : imageSize(path)
 
 export const mediaPreview = async (
   path: string,

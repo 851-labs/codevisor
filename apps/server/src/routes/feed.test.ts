@@ -73,11 +73,14 @@ const pinged = async (machine: Machine, text: string): Promise<string> => {
   return promptsTo(machine, text)[0]!
 }
 
+const THREE_BY_TWO =
+  "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAAAAAC4HznGAAAAD0lEQVR42mP4//8/AxADABfwBfs675IEAAAAAElFTkSuQmCC"
+
 const png = (): string => {
   const folder = mkdtempSync(join(tmpdir(), "codevisor-feed-"))
   tempDirs.push(folder)
   const path = join(folder, "after.png")
-  writeFileSync(path, Buffer.from("iVBORw0KGgo=", "base64"))
+  writeFileSync(path, Buffer.from(THREE_BY_TWO, "base64"))
   return path
 }
 
@@ -232,6 +235,15 @@ describe("the feed on one machine", () => {
       expect.stringContaining("at most 4")
     ])
     expect((await feedOf(running)).map(({ rootId }) => rootId)).toEqual([atTheLimit.post.id])
+  })
+
+  it("says how large a picture is shown, so a post has its shape before the picture is there", async () => {
+    const running = await setUp()
+    const { post: shot } = await publish(running, { text: "Shot", media: [{ path: png() }] })
+
+    expect((await threadOf(running, shot.id)).posts[0]?.media).toMatchObject([
+      { name: "after.png", width: 3, height: 2 }
+    ])
   })
 
   it("lets the user write as much as they want", async () => {

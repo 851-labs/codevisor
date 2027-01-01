@@ -7,9 +7,10 @@ Package {
         Dep { name: "core" }, Dep { name: "api" }
         Dep { name: "motion", source: .Blood }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
-        Dep { name: "client.feed.posts" }, Dep { name: "client.feed.timeline" }
+        Dep { name: "client.feed.posts" }, Dep { name: "client.feed.timeline" }, Dep { name: "client.feed.images" }
         Dep { name: "client.feed.column", allow_ffi: true }, Dep { name: "client.feed.post", allow_ffi: true }
         Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.links" }, Dep { name: "client.workspaces" }
+        Dep { name: "client.media" }
     ]
     test_deps: [Dep { name: "client.samples" }]
 }

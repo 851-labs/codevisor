@@ -59,7 +59,7 @@ priv fn State.view_of(s: State, l: List, i: u64) -> Option<post.PostView> {
     let post: view posts.Post = one.entries[entry].post
     let above: Option<Row> = if i > 0 { .Some(l.rows[i - 1]) } else { .None }
     .Some(post.PostView {
-        post, people: s.people, text: s.text_of(post_key(post.id)) ?? return .None, line, has_rule
+        post, people: s.people, images: s.images, text: s.text_of(post_key(post.id)) ?? return .None, line, has_rule
         answers: answered(s.timeline, one, entry, above), age: s.clock.age(post.at_ms)
         replies: if entry == 0 { one.entries.len() - 1 } else { 0 }
     })

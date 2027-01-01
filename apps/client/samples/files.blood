@@ -107,6 +107,9 @@ priv fn sample_transfer(operation: client.workspaces.Operation) -> Result<str, a
     }
 }
 
+priv fn feed_picture(name: str, width: u64, height: u64) -> client.media.State {
+    .Ready(client.media.CopyOnDisk { path: "apps/client/samples/art/$name.png", width, height })
+}
 priv struct MediaQueue { next: u64 = 1, events: Vec<client.media.Event> = [] }
 pub layer Media: client.media.Library {
     let queue: std.sync.Mutex<MediaQueue> = std.sync.Mutex.new(MediaQueue {})
@@ -121,6 +124,12 @@ pub layer Media: client.media.Library {
                         path: "apps/client/samples/art/Northern.$suffix", width: 640, height: 360
                     })
                 }
+                "fans.mp4" if size is .Full => .Ready(client.media.CopyOnDisk {
+                    path: "apps/client/samples/art/Northern.mp4", width: 640, height: 360
+                })
+                "fans.mp4" => feed_picture("fans", 640, 360), "tones.png" => feed_picture("tones", 720, 450)
+                "pricing-a.png" => feed_picture("pricing-a", 800, 500)
+                "pricing-b.png" => feed_picture("pricing-b", 800, 500)
                 "waiting.png" => .Waiting
                 "progress.mp4" => .Loading { share: .Some(0.43) }
                 "missing.png" => .Failed("The file was removed")

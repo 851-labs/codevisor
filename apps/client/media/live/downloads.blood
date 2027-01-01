@@ -1,0 +1,100 @@
+/// Which file is fetched next, and when to look again for one that isn't there yet.
+namespace client.media.live
+
+/// So many files come at a time.
+const MAX_RUNNING: u64 = 4
+/// How long a file that isn't there gets before the next try, and how long that can become.
+priv const FIRST_WAIT_MS: u64 = 1000
+priv const LONGEST_WAIT_MS: u64 = 15_000
+
+/// A file that somebody asked for. `tries` counts how often it wasn't there.
+pub struct Download {
+    pub id: core.RequestId, pub source: client.media.Source, pub size: client.media.Size, pub tries: u64 = 0
+}
+struct Downloads {
+    /// Each with the time from which it can start.
+    waiting: Vec<(Download, u64)> = []
+    /// Those that count as running and that a task is about to take.
+    started: Vec<Download> = []
+    running: Vec<core.RequestId> = []
+    /// Those that run and that nobody wants any more. They end by themselves.
+    unwanted: Vec<core.RequestId> = []
+}
+fn Downloads.add(mut d: Downloads, move one: Download, now_ms: u64) { d.waiting.push((move one, now_ms)) }
+/// Looks again for one that wasn't there. The longer it takes, the less often.
+fn Downloads.add_later(mut d: Downloads, move one: Download, now_ms: u64) {
+    let wait = FIRST_WAIT_MS
+    for _ in 0..one.tries { wait = std.num.min(wait * 2, LONGEST_WAIT_MS) }
+    one.tries += 1
+    d.waiting.push((move one, now_ms + wait))
+}
+fn Downloads.drop(mut d: Downloads, id: core.RequestId) {
+    d.waiting.retain { one => one.0.id != id }
+    if d.running.contains(id) { d.unwanted.push(id) }
+}
+/// Starts those whose time has come, in the order in which they were asked for, and says how many that are. A task
+/// takes each with `take_started`.
+fn Downloads.start(mut d: Downloads, now_ms: u64) -> u64 {
+    let count: u64 = 0
+    while d.running.len() < MAX_RUNNING {
+        let i = d.waiting.find_index({ one => one.1 <= now_ms }) ?? break
+        let (one, _) = move d.waiting.try_remove(i) ?? break
+        d.running.push(one.id)
+        d.started.push(move one)
+        count += 1
+    }
+    count
+}
+fn Downloads.take_started(mut d: Downloads) -> Option<Download> { d.started.try_remove(0) }
+/// Whether somebody still wants it.
+fn Downloads.finish(mut d: Downloads, id: core.RequestId) -> bool {
+    d.running.retain { one => one != id }
+    let is_wanted = !d.unwanted.contains(id)
+    d.unwanted.retain { one => one != id }
+    is_wanted
+}
+/// How long until the next one can start, unless one ends before.
+fn Downloads.rest_ms(d: Downloads, now_ms: u64) -> u64 {
+    let out: u64 = 60_000
+    if d.running.len() >= MAX_RUNNING { return out }
+    for (_, from) in d.waiting { out = std.num.min(out, from.saturating_sub(now_ms)) }
+    out
+}
+
+priv fn one(id: u64) -> Download {
+    let source = client.media.Source { origin: .Local("a"), name: "a", kind: .Picture }
+    Download { id: core.RequestId.new(id), source: move source, size: .Small }
+}
+priv fn start_all(mut d: Downloads, now_ms: u64) -> Vec<u64> {
+    let count = d.start(now_ms)
+    let out: Vec<u64> = []
+    for _ in 0..count { if move d.take_started() is .Some(got) { out.push(got.id.number) } }
+    out
+}
+test "four files come at a time, and the next ones in their order" {
+    let d = Downloads {}
+    for i in 1..7 { d.add(one(i), 0) }
+    assert start_all(mut d, 0) == [1, 2, 3, 4]
+    assert d.rest_ms(0) == 60_000
+    d.drop(core.RequestId.new(5))
+    d.drop(core.RequestId.new(2))
+    assert d.finish(core.RequestId.new(1)) && !d.finish(core.RequestId.new(2))
+    assert start_all(mut d, 0) == [6]
+}
+test "a file that isn't there is looked for again, less and less often" {
+    let d = Downloads {}
+    d.add_later(one(1), 0)
+    assert start_all(mut d, 0) == [] && d.rest_ms(0) == 1000
+    let now: u64 = 0
+    let waits: Vec<u64> = []
+    for _ in 0..7 {
+        let wait = d.rest_ms(now)
+        waits.push(wait)
+        now += wait
+        assert d.start(now) == 1
+        let got = move d.take_started() ?? break
+        assert d.finish(got.id)
+        d.add_later(move got, now)
+    }
+    assert waits == [1000, 2000, 4000, 8000, 15_000, 15_000, 15_000]
+}

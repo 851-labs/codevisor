@@ -33,6 +33,7 @@ pub fn column_in(w: f32) -> (f32, f32) {
 pub struct PostView {
     pub post: view client.feed.posts.Post
     pub people: view client.feed.posts.People
+    pub images: view client.feed.images.Images
     pub text: view PostText
     pub line: Line = .None
     /// A hairline over it, between two threads.
@@ -99,7 +100,7 @@ pub fn lay_out<M>(mut v: ui.View<M>, s: PostView, tools: TextTools, w: f32, p: k
         more_y = .Some(y + kit.SPACE_XS)
         y += kit.SPACE_XS + line
     }
-    let media = media_frames(s.post.media, x, y + PART_GAP, text_w)
+    let media = media_frames(s.post.media, s.images, x, y + PART_GAP, text_w)
     for r in media { y = std.num.max(y, r.bottom()) }
     let actions_y = y + PART_GAP
     let goes_on = s.line is .Begins | .BeginsOver | .GoesOn

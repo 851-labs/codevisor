@@ -7,7 +7,7 @@ namespace client
     Bots, BotCall, BotEditor, BotMascot, BotProjects, SandboxBot
     ComputerUse, ComputerSetup, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
-    History, Find, Quote, Ordered, Feed, FeedEmpty, Cards
+    History, Find, Quote, Ordered, Feed, FeedPictures, FeedEmpty, Cards
     Photos, URLs, Activity, OfflineInspector, Harness, Machine, Files, Editor, Review
     Settings, Updates, UpdatesUnderWay, ProjectSettings, Appearance, Notifications, Shortcuts, Plugins
     SandboxSettings, SandboxProfile, SandboxInUse, SandboxEmpty, SandboxEdit, SandboxNew, SandboxVendor
@@ -28,6 +28,7 @@ priv fn Picture.name(p: Picture) -> str {
         .BotProjects => "bot-projects", .BotEditor => "bot-editor", .Bots => "bots"
         .Agents => "child-agents"
         .Ordered => "workspace-order", .Feed => "feed", .FeedEmpty => "feed-empty", .Cards => "cards"
+        .FeedPictures => "feed-pictures"
         .Archived => "archived"
         .Tools => "chat-tools", .History => "chat-history"
         .Quote => "chat-quote", .Find => "chat-find"
@@ -147,7 +148,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             ]
         }
         .SettingsSearch => [.Run("settings"), .Settings(.Search("sound"))]
-        .Feed | .FeedEmpty => show_feed()
+        .Feed | .FeedPictures | .FeedEmpty => show_feed()
         // Two things that the page in front knows nothing about.
         .Cards => [open, .Machines([samples.harness_notice()]), .Feed(.ChatIsGone)]
         .History => [window.Msg.open(workspaces.WorkspaceId { text: "earlier-work-0" })]
@@ -203,6 +204,20 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
 }
 /// As somebody does who has turned it on.
 fn show_feed() -> Vec<window.Msg> { [.Learned(.Preference(.Changed(.Feed, .On(true)))), .Run("feed")] }
+/// What the pointer does once the page is there. A later picture must not inherit where it was.
+priv fn Picture.hands(p: Picture) -> Vec<(u32, i32, i32)> {
+    let away = (ui.engine.EV_MOVE, -1i32, -1i32)
+    if p is .Quote {
+        // Start beside the prompt, then drag through the worked line to the end of the reply.
+        return [
+            (ui.engine.EV_MOVE, 510, 90), (ui.engine.EV_DOWN, 510, 90)
+            (ui.engine.EV_MOVE, 560, 154), (ui.engine.EV_MOVE, 620, 198), (ui.engine.EV_UP, 620, 198), away
+        ]
+    }
+    // Down to a post with two of them.
+    if p is .FeedPictures { return [(ui.engine.EV_MOVE, 640, 500), (ui.engine.EV_SCROLL, 0, -560), away] }
+    []
+}
 priv fn settings_page(place: settings.places.Place) -> window.Msg {
     .OpenSettings(settings.places.Link { place: place.clone() })
 }
@@ -273,22 +288,15 @@ fn App.next_picture(
     a.first = [.SetAppearance(look)]
     for m in move picture.steps() { a.first.push(move m) }
     a.window.tools.take_picture("${picture.name()}-${if look is .Dark { "dark" } else { "light" }}", ui.key("window"))
-    if picture is .Quote {
-        // Start beside the prompt, then drag through the worked line to the end of the reply.
-        let drag: Vec<dev_tools.script.Step> = [dev_tools.script.Step { at_ms: 0, action: .Settle }]
-        let events: Vec<(u32, i32, i32)> = [
-            (ui.engine.EV_MOVE, 510, 90), (ui.engine.EV_DOWN, 510, 90)
-            (ui.engine.EV_MOVE, 560, 154), (ui.engine.EV_MOVE, 620, 198), (ui.engine.EV_UP, 620, 198)
-            // A later picture must not inherit the hover at the end of the drag.
-            (ui.engine.EV_MOVE, -1, -1)
-        ]
-        for (kind, x, y) in events {
-            drag.push(dev_tools.script.Step {
-                at_ms: 0, action: .Event { kind, mods: 0, a: x * 16, b: y * 16 }
-            })
+    let hands = picture.hands()
+    if !hands.is_empty() {
+        let steps: Vec<dev_tools.script.Step> = [dev_tools.script.Step { at_ms: 0, action: .Settle }]
+        for (kind, x, y) in hands {
+            let mods: u32 = if kind == ui.engine.EV_SCROLL { ui.engine.WHEEL_PRECISE } else { 0 }
+            steps.push(dev_tools.script.Step { at_ms: 0, action: .Event { kind, mods, a: x * 16, b: y * 16 } })
         }
-        drag.append_move(std.mem.take(mut a.window.tools.steps))
-        a.window.tools.steps = move drag
+        steps.append_move(std.mem.take(mut a.window.tools.steps))
+        a.window.tools.steps = move steps
     }
     true
 }
