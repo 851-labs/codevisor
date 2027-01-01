@@ -110,13 +110,14 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .SandboxSettings => [settings_page(.Sandboxes)]
         .SandboxInUse | .SandboxProfile => {
             let id = core.RequestId.new(1)
-            let action: settings.pages.SandboxAction = if p is .SandboxInUse { .Ask(.Provider("orchard")) }
-                else { .AddProfile("orchard") }
+            let action: window.Msg = if p is .SandboxInUse {
+                .Settings(.Form(.Send(.Sandbox(.Ask(.Provider("orchard"))), .Press)))
+            } else { .Settings(.Form(.Send(.Sandbox(.AddProfile("orchard")), .Press))) }
             [
                 settings_page(.Sandboxes)
                 .Learned(.Sandbox(.Started(id, .Load, sandboxes.Account {})))
                 .Learned(.Sandbox(.Answer(sandboxes.Answer { id, reply: .Snapshot(samples.orchard_account()) })))
-                .Settings(.Form(.Send(.Sandbox(move action), .Press)))
+                move action
             ]
         }
         .Skills => [settings_page(.Skills)]
