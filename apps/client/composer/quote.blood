@@ -25,6 +25,7 @@ fn Quote.inline(q: Quote) -> str {
 
 fn State.insert_quotes(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.pending_quotes.is_empty() || s.composing() { return }
+    if s.editing_goal() { s.leave_goal() }
     for q in move std.mem.replace(mut s.pending_quotes, []) {
         let paste = ui.AreaMsg { act: .Paste { text: s.quotes.parse(q.inline()) } }
         cmds.scope({ (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut c =>

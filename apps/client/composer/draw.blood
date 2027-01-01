@@ -17,8 +17,10 @@ pub struct Layout {
 pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Layout {
     let look = ui.AreaLook {
         font: p.font(.Body), line_h: p.line_height(.Body), color: p.label, caret: p.accent, bar: p.ink(0.4)
-        selection: p.text_selection, behind: p.text_selection_inactive, front: p.is_key, label: "Message"
-        hint: PROMPT.clone(), tabs_on: true, selection_text: s.copy_selection()
+        selection: p.text_selection, behind: p.text_selection_inactive, front: p.is_key
+        label: if s.editing_goal() { "Goal" } else { "Message" }
+        hint: if s.editing_goal() { "Describe the goal" } else { PROMPT.clone() }, tabs_on: true
+        selection_text: s.copy_selection()
     }
     let flow = s.editor.flow(look, w - PAD * 2.0, mut v)
     let extra = if s.files.is_empty() || s.editing_goal() { 0.0 } else { s.bar_height() }
