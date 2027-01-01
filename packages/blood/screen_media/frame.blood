@@ -33,9 +33,15 @@ pub fn metadata(bytes: [u8]) -> Option<Frame> {
 
 @derive(Copy) pub enum Format { LengthPrefixed, AnnexB }
 
-/// The host sends length-prefixed HEVC. Validate the whole access unit before replacing
+@derive(Copy, Eq) pub enum Codec { Hevc, H264 }
+
+/// The host sends length-prefixed NAL units. Validate the whole access unit before replacing
 /// the lengths with Annex B start codes for a byte-stream decoder.
 pub fn prepare(mut bytes: Vec<u8>, format: Format) -> Option<u64> {
+    prepare_video(mut bytes, format, .Hevc)
+}
+
+pub fn prepare_video(mut bytes: Vec<u8>, format: Format, codec: Codec) -> Option<u64> {
     let offset = 0u64
     let first_slice: Option<u64> = .None
     while offset < bytes.len() {
@@ -44,7 +50,9 @@ pub fn prepare(mut bytes: Vec<u8>, format: Format) -> Option<u64> {
         for i in 0..4 { length = length * 256 + bytes[offset + i].to_u64() }
         if length < 2 || length > bytes.len() - offset - 4 { return .None }
         let kind = (bytes[offset + 4] >> 1) & 63
-        if kind < 32 && first_slice is .None { first_slice = .Some(offset) }
+        let avc = bytes[offset + 4] & 31
+        let slice = if codec is .H264 { avc >= 1 && avc <= 5 } else { kind < 32 }
+        if slice && first_slice is .None { first_slice = .Some(offset) }
         offset += length + 4
     }
     if first_slice is .None || format is .LengthPrefixed { return first_slice }

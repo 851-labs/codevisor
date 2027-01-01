@@ -9,6 +9,7 @@
 
 typedef struct {
     IMFTransform *decoder;
+    GUID codec;
     DWORD width, height, stride;
     LONGLONG pts;
 } Tile;
@@ -24,12 +25,13 @@ void cv_tile_close(uint64_t handle) {
     CoUninitialize();
 }
 
-uint64_t cv_tile_open(void) {
+uint64_t cv_tile_open(bool avc) {
     if (FAILED(CoInitializeEx(NULL, COINIT_MULTITHREADED))) return 0;
     if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) { CoUninitialize(); return 0; }
     Tile *t = calloc(1, sizeof *t);
     if (!t) { MFShutdown(); CoUninitialize(); return 0; }
-    MFT_REGISTER_TYPE_INFO input = {MFMediaType_Video, MFVideoFormat_HEVC};
+    t->codec = avc ? MFVideoFormat_H264 : MFVideoFormat_HEVC;
+    MFT_REGISTER_TYPE_INFO input = {MFMediaType_Video, t->codec};
     IMFActivate **choices = NULL;
     UINT32 count = 0;
     if (SUCCEEDED(MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
@@ -71,7 +73,7 @@ static bool configure(Tile *t, DWORD width, DWORD height) {
     IMFMediaType *type = NULL;
     if (FAILED(MFCreateMediaType(&type))) return false;
     bool ok = SUCCEEDED(IMFMediaType_SetGUID(type, &MF_MT_MAJOR_TYPE, &MFMediaType_Video)) &&
-        SUCCEEDED(IMFMediaType_SetGUID(type, &MF_MT_SUBTYPE, &MFVideoFormat_HEVC)) &&
+        SUCCEEDED(IMFMediaType_SetGUID(type, &MF_MT_SUBTYPE, &t->codec)) &&
         SUCCEEDED(IMFMediaType_SetUINT64(type, &MF_MT_FRAME_SIZE, ((uint64_t)width << 32) | height)) &&
         SUCCEEDED(IMFMediaType_SetUINT64(type, &MF_MT_FRAME_RATE, (60ULL << 32) | 1)) &&
         SUCCEEDED(IMFMediaType_SetUINT32(type, &MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive)) &&

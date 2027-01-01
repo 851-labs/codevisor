@@ -29,7 +29,7 @@ fn Video.decode(mut v: Video, f: screen_media.Frame, stream: u8, key: bool, move
     let handle = match v.decoders[i] {
         .Keyframe => {
             if !key { return .Invalid }
-            let opened = screen_media.decode.Native.open()
+            let opened = screen_media.decode.Native.open(false)
             if opened == 0 { return .Invalid }
             v.decoders[i] = .Running(opened)
             opened
