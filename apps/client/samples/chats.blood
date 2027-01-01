@@ -164,17 +164,19 @@ pub layer Models: client.models.Models {
             d.serial += 1
             let id = core.RequestId.new(d.serial)
             let answer: client.models.Answer = match request {
-                .Session(_) => .Session(.Ok(client.models.Session { harness_id: "codex" }))
+                .Session(_) => .Session(.Ok(client.models.Session {
+                    harness_id: "codex", usage: .Some(api.SessionUsage { used: .Some(17000), size: .Some(100000) })
+                }))
                 .Catalog { .. } => .Catalog(.Ok([client.models.Harness {
                     id: "codex", title: "Codex", options: [
                         client.models.Parameter {
-                            id: "model", title: "Model", current: "standard", choices: [
+                            id: .Config("model"), title: "Model", current: "standard", choices: [
                                 client.models.Choice { value: "standard", title: "GPT-5.5" }
                                 client.models.Choice { value: "mini", title: "GPT-5.4 mini" }
                             ]
                         }
                         client.models.Parameter {
-                            id: "effort", title: "Effort", current: "high", choices: [
+                            id: .Config("effort"), title: "Effort", current: "high", choices: [
                                 client.models.Choice { value: "medium", title: "Medium" }
                                 client.models.Choice { value: "high", title: "High" }
                             ]

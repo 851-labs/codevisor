@@ -7,13 +7,13 @@ test "a rejected model choice restores the previous value without disturbing the
     s.editor.head = 3
     s.picker = .Ready(client.models.Harness {
         id: "test", title: "Test", options: [client.models.Parameter {
-            id: "model", title: "Model", current: "a", choices: [
+            id: .Config("model"), title: "Model", current: "a", choices: [
                 client.models.Choice { value: "a", title: "First" }
                 client.models.Choice { value: "b", title: "Second" }
             ]
         }]
     })
-    s.choose("model", "b")
+    s.choose(.Config("model"), "b")
     assert s.picker is .Pending(h, _) && h.options[0].current == "b"
     s.asked(core.RequestId.new(2))
     s.hear(client.models.Event { id: core.RequestId.new(1), answer: .Chosen(.Ok(())) })

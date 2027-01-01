@@ -38,9 +38,15 @@ pub fn State.draw(
             s.draw_editor(c, h, p, mut v)
             let x = c.w - SIDE - PAD
             let y = h - SIDE - PAD
-            let words = !std.text.trim(s.editor.shown()).is_empty()
+            let words = !std.text.trim(s.editor.text).is_empty()
             let send = availability != .Running || words
             let room = x - PAD - 4.0 - if availability == .Running && send { SIDE + 4.0 } else { 0.0 }
+            if s.usage is .Some(share) && room > 100.0 {
+                room -= 24.0
+                kit.place(mut v, "context", ui.Rect.new(PAD + room, y + 5.0, 16.0, 16.0)) { mut v =>
+                    kit.progress_ring(mut v, "usage", "Context used", .Some(share), kit.ProgressRing { side: 16.0 }, p)
+                }
+            }
             kit.place(mut v, "configuration", ui.Rect.new(PAD, y + 3.0, room, SIDE)) { mut v =>
                 s.draw_picker(room, p, mut v)
             }
@@ -61,7 +67,7 @@ pub fn State.draw(
 }
 priv fn State.draw_editor(s: State, c: Layout, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let text = c.text_rect(h)
-    if s.editor.shown().is_empty() {
+    if s.editor.text.is_empty() && !s.composing() {
         let _ = v.paint_text(PROMPT, ui.PaintText { at: text, font: c.look.font, color: p.on_glass().secondary })
     }
     kit.place(mut v, "text", text) { mut v =>

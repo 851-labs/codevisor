@@ -9,7 +9,10 @@ impl client.calls.Question<client.models.Event> for Question {
             .Catalog { harness, cwd } => api.get_capabilities(api.GetCapabilitiesQuery {
                 harness_id: harness.clone(), cwd: cwd.clone()
             })
-            .Choose { chat, option, value } => api.post_session_config(chat, api.SetConfigRequest {
+            .Choose { chat, option: .Mode, value } => api.post_session_mode(chat, api.SetModeRequest {
+                mode_id: value.clone()
+            })
+            .Choose { chat, option: .Config(option), value } => api.post_session_config(chat, api.SetConfigRequest {
                 config_id: option.clone(), value: value.clone()
             })
         }
@@ -58,8 +61,16 @@ priv fn catalog(reply: api.Reply) -> Result<Vec<client.models.Harness>, api.Fail
                 }
             }
             options.push(client.models.Parameter {
-                id: config.id.clone(), title: config.name.clone(), current: config.current_value.clone()
+                id: .Config(config.id.clone()), title: config.name.clone(), current: config.current_value.clone()
                 choices: move choices
+            })
+        }
+        if cap.modes is .Some(modes) && !modes.available_modes.is_empty() {
+            let choices = [client.models.Choice {
+                value: m.id.clone(), title: m.name.clone()
+            } for m in modes.available_modes]
+            options.push(client.models.Parameter {
+                id: .Mode, title: "Mode", current: modes.current_mode_id.clone(), choices: move choices
             })
         }
         out.push(client.models.Harness { id: h.id.clone(), title: h.name.clone(), options: move options })

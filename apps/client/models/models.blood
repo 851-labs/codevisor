@@ -7,7 +7,7 @@ pub service Models {
 pub enum Request {
     Session(str)
     Catalog { harness: Option<str>, cwd: Option<str> }
-    Choose { chat: str, option: str, value: str }
+    Choose { chat: str, option: OptionId, value: str }
 }
 pub struct Event { pub id: core.RequestId, pub answer: Answer }
 pub enum Answer {
@@ -17,11 +17,13 @@ pub enum Answer {
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") pub struct Session {
     pub harness_id: str
+    pub usage: Option<api.SessionUsage> = .None
     pub cwd: Option<str> = .None
     pub config_selections: Option<std.Map<str, str>> = .None
 }
 pub struct Harness { pub id: str, pub title: str, pub options: Vec<Parameter> }
+@derive(Eq) pub enum OptionId { Mode, Config(str) }
 pub struct Parameter {
-    pub id: str, pub title: str, pub current: str, pub choices: Vec<Choice>
+    pub id: OptionId, pub title: str, pub current: str, pub choices: Vec<Choice>
 }
 pub struct Choice { pub group: str = "", pub value: str, pub title: str }
