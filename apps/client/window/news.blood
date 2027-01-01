@@ -22,6 +22,8 @@ pub fn Msg.has_echo(m: Msg) -> bool {
 pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
     let out: Vec<Msg> = []
     let updates = client.workspaces.MachineService.take_updates()
+    // Register no new request against a pane that is about to discard its previous read.
+    if updates.any({ u => u is .Missed { .. } }) { return [Msg.Machines(move updates)] }
     if !updates.is_empty() { out.push(.Machines(move updates)) }
     let events: Vec<client.workspaces.PaneEvent> = []
     for e in move client.workspaces.Documents.take_events() { events.push(.Document(move e)) }
@@ -52,18 +54,21 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
             for machine in machines {
                 if !(machine.reach is .Online) { continue }
                 if s.known.machine(machine.id) is .Some(old) && old.reach is .Online { continue }
-                if s.shown is .Workspace(id) && s.known.workspace(id) is .Some(space) && space.machine == machine.id {
-                    s.inspector.reconnect()
-                }
-                for page in mut s.pages {
-                    if s.known.workspace(page.id()) is .Some(w) && w.machine == machine.id { page.reconnect() }
-                }
+                s.recover(machine.id, .Reconnected)
             }
         }
-        // An event is for the part that shows what it is about.
-        let _ = s.known.apply(move update)
+        if s.known.apply(move update) is .Some(.Missed { machine }) { s.recover(machine, .Missed) }
     }
     s.pages.retain { page => s.known.workspace(page.id()) is .Some(_) }
     let is_gone = s.shown is .Workspace(id) && s.known.workspace(id) is .None
     if is_gone { s.show(.NewChat, now) } else { s.sidebar.show(s.known, s.shown, now) }
+}
+
+priv fn State.recover(mut s: State, machine: client.workspaces.MachineId, why: client.workspaces.Recovery) {
+    if s.shown is .Workspace(id) && s.known.workspace(id) is .Some(space) && space.machine == machine {
+        s.inspector.recover(why)
+    }
+    for page in mut s.pages {
+        if s.known.workspace(page.id()) is .Some(w) && w.machine == machine { page.recover(why) }
+    }
 }

@@ -68,7 +68,23 @@ test "reconnection repeats the last read without replaying an uncertain upload" 
     let s = State.new()
     s.load = .Offline(.Search("palette"), "Offline")
     s.transfer = .Status("Check the destination")
-    s.reconnect()
+    s.recover(.Reconnected)
     assert s.load is .Waiting(.Search("palette"))
     assert s.transfer is .Status("Check the destination")
+}
+
+test "missed events reload open folders without repeating a transfer" {
+    let s = State.new()
+    let id = core.RequestId.new(1)
+    let folder = client.workspaces.Entry { path: "src", name: "src", is_folder: true }
+    s.load = .Loading(.Directory(.None), .Quiet(id))
+    s.listed(id, .Ok(.Found([folder.clone()], .Complete)), 0)
+    s.tree.set_open("src", true)
+    s.transfer = .Active(.Download { path: "src/a", to: "a" }, .Quiet(id))
+    s.recover(.Missed)
+    assert s.load is .Waiting(.Directory(.None))
+    s.load = .Loading(.Directory(.None), .Quiet(id))
+    s.listed(id, .Ok(.Found([move folder], .Complete)), 0)
+    assert s.load is .Waiting(.Directory(.Some("src"))) && s.tree.is_open("src")
+    assert s.transfer is .Active(_, _)
 }

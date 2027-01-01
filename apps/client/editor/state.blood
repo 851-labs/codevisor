@@ -126,7 +126,15 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Event(.Read(id, answer)) => if s.sync is .Checking(w) && w.id() == id {
             s.sync = match move answer {
-                .Ok(.Open(doc)) => .Conflict(move doc)
+                .Ok(.Open(doc)) => {
+                    if doc.version == s.version && doc.writable {
+                        s.sync = .Current
+                        s.changed(mut cmds)
+                        return
+                    }
+                    if !s.history.is_changed() { s.adopt(doc); return }
+                    .Conflict(move doc)
+                }
                 .Ok(.Missing) => .Failed("File removed · local draft")
                 .Ok(.Binary) | .Ok(.TooLarge) => .Failed("Can’t compare the changed file · local draft")
                 .Err(e) => .Failed(e.message())
@@ -198,4 +206,10 @@ pub fn State.has_edits(s: State) -> bool {
     s.sync is .Draft | .Saving(_) | .Writing(_, _) | .Failed(_) | .Offline | .Conflict(_) | .CheckDisk | .Checking(_)
 }
 
-pub fn State.reconnect(mut s: State) { if s.sync is .OpenOffline(_) { s.sync = .Opening } }
+pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
+    if s.sync is .OpenOffline(_) { s.sync = .Opening }
+    if why is .Missed {
+        if s.sync is .Unavailable(_) | .Reading(_) | .ReadOnly { s.sync = .Opening }
+        if s.sync is .Current | .Draft | .Checking(_) | .Conflict(_) | .Offline { s.sync = .CheckDisk }
+    }
+}

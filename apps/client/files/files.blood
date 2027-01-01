@@ -16,6 +16,7 @@ pub struct State {
     priv load: Load = .Waiting(.Directory(.None))
     priv transfer: Transfer = .Idle
     priv query: str = ""
+    priv reopen: Vec<str> = []
 }
 pub enum Msg {
     Tree(kit.tree.Msg), Search(str), Refresh, Menu, Drop(ui.DropPhase, Vec<ui.Parcel>)
@@ -68,7 +69,17 @@ fn State.listed(
                 .Directory(parent) => s.tree.set_children(parent.clone(), move nodes, now)
                 .Search(_) => s.matches.set_children(.None, move nodes, now)
             }
+            let directory = what is .Directory(_)
             s.load = .Ready(coverage)
+            if directory {
+                while !s.reopen.is_empty() {
+                    let folder = s.reopen.pop() catch { std.NotFound => break }
+                    if !s.tree.is_folder(folder) { continue }
+                    s.tree.set_open(folder, true)
+                    s.load = .Waiting(.Directory(.Some(move folder)))
+                    break
+                }
+            }
         }
     }
 }
@@ -249,6 +260,12 @@ priv fn State.drop(mut s: State, phase: ui.DropPhase, items: Vec<ui.Parcel>, mut
 }
 
 /// A read can be repeated. An upload may already have landed before the connection broke.
-pub fn State.reconnect(mut s: State) {
-    if s.load is .Offline(what, _) { s.load = .Waiting(what.clone()) }
+pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
+    if why is .Missed {
+        // A cached subtree can have changed even if the parent listing is identical.
+        for id in move s.tree.ids() { if s.tree.is_open(id) { s.reopen.push(move id) } }
+        s.reopen.sort_by({ a, b => b.len().cmp(a.len()) })
+        s.tree.set_children(.None, [])
+        s.load = if s.query.is_empty() { .Waiting(.Directory(.None)) } else { .Waiting(.Search(s.query.clone())) }
+    } else if s.load is .Offline(what, _) { s.load = .Waiting(what.clone()) }
 }

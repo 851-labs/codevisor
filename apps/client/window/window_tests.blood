@@ -199,3 +199,21 @@ test "a terminal attaches without flashing progress and find takes keyboard focu
         assert d.shows("Find in terminal")
     }
 }
+
+test "only a gap on the displayed machine refreshes a current file listing" {
+    let d = open_window(920.0, client.samples.snapshot())
+    let id = client.workspaces.WorkspaceId { text: "redesign-the-pricing-page" }
+    d.send_msg(Msg.open(id.clone()))
+    d.send_msg(Msg.files())
+    let .Some(space) = d.page.state.known.workspace(id) else { assert false; return }
+    let machine = space.machine.clone()
+    provide { client.samples.Everything } {
+        for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        client.samples.SampleWorld.say(.Missed { machine: client.workspaces.MachineId { text: "elsewhere" } })
+        for m in move d.page.state.take_news() { d.send_msg(m) }
+        assert !d.page.state.take_news().any({ m => m is .Inspector(.Files(.Listing(_))) })
+        client.samples.SampleWorld.say(.Missed { machine })
+        for m in move d.page.state.take_news() { d.send_msg(m) }
+        assert d.page.state.take_news().any({ m => m is .Inspector(.Files(.Listing(_))) })
+    }
+}

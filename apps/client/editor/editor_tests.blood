@@ -127,3 +127,22 @@ test "a stale save reads the competing version without replacing the local draft
     s.on(.Event(.Read(disk, .Ok(.Open(document("other"))))), mut cmds)
     assert s.sync is .Conflict(d) && d.content == "other" && s.buffer.to_str() == "local base"
 }
+
+test "a gap rechecks clean text but protects typing that arrives during the read" {
+    let s = State.new("file")
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(1)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Read(id, .Ok(.Open(document("initial"))))), mut c)
+    s.recover(.Missed)
+    s.on(.Started(core.RequestId.new(2)), mut c)
+    s.on(.Insert("local "), mut c)
+    let disk = document("external")
+    disk.version = "later"
+    s.on(.Event(.Read(core.RequestId.new(2), .Ok(.Open(move disk)))), mut c)
+    assert s.sync is .Conflict(_) && s.buffer.to_str() == "local initial"
+    s.recover(.Missed)
+    s.on(.Started(core.RequestId.new(3)), mut c)
+    s.on(.Event(.Read(core.RequestId.new(3), .Ok(.Open(document("initial"))))), mut c)
+    assert s.sync is .Draft && s.buffer.to_str() == "local initial"
+}
