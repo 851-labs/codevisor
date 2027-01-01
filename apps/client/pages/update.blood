@@ -4,11 +4,12 @@ namespace client.pages
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let out: Option<Out> = .None
     match move m {
+        .Tab(action) => out = s.on_tab(move action, mut cmds)
         .TabBar(m) => {
             match s.bar.on(mut s.drag, move m, mut cmds) {
-                .Some(.Select(id)) => if s.index_of(id) is .Some(i) { s.selected = i }
-                .Some(.Close(id)) => if s.index_of(id) is .Some(i) { out = s.close_tab(i) }
-                .Some(.Move { id, to }) => if s.index_of(id) is .Some(from) { s.move_tab(from, to) }
+                .Some(.Select(id)) => out = s.on_tab(.Select(id), mut cmds)
+                .Some(.Close(id)) => out = s.on_tab(.Close(id), mut cmds)
+                .Some(.Move { id, to }) => out = s.on_tab(.Move { id, to }, mut cmds)
                 // A menu for tabs comes with renaming them.
                 .Some(.Menu(_)) | .None => {}
             }
@@ -21,6 +22,30 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
     out
 }
 priv fn State.index_of(s: State, id: str) -> Option<u64> { s.tabs.find_index({ t => t.id.text == id }) }
+
+priv fn State.on_tab(mut s: State, move action: TabAction, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    match move action {
+        .Select(id) => {
+            s.selected = s.index_of(id) ?? return .None
+            s.enter(mut cmds)
+        }
+        .Close(id) => {
+            let i = s.index_of(id) ?? return .None
+            let active = i == s.selected
+            let out = s.close_tab(i)
+            if active && out is .None { s.enter(mut cmds) }
+            return out
+        }
+        .Rename { id, title } => {
+            let i = s.index_of(id) ?? return .None
+            let name = std.text.trim(title)
+            s.tabs[i].name = if name.is_empty() { .None } else { .Some(name.clone()) }
+            s.tabs[i].lifetime = .Permanent
+        }
+        .Move { id, to } => if s.index_of(id) is .Some(from) { s.move_tab(from, to) }
+    }
+    .None
+}
 
 /// The new pane is empty until the person says what it becomes.
 priv fn State.on_panes(mut s: State, m: kit.dock.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
@@ -96,6 +121,13 @@ pub fn State.run(mut s: State, a: Action, mut cmds: ui.Cmds<Msg>) -> Option<Out>
         .Next => s.send(client.contents.Msg.next(), mut cmds)
         .Viewed => s.send(client.contents.Msg.viewed(), mut cmds)
         .Comment => s.send(client.contents.Msg.comment(), mut cmds)
+        .SplitLeft => s.command(.Split(.Left), mut cmds), .SplitUp => s.command(.Split(.Top), mut cmds)
+        .FocusLeft => s.command(.Focus(.Left), mut cmds), .FocusRight => s.command(.Focus(.Right), mut cmds)
+        .FocusUp => s.command(.Focus(.Top), mut cmds), .FocusDown => s.command(.Focus(.Bottom), mut cmds)
+        .CloseTab => {
+            let id = s.selected_id().to_owned()
+            s.on(.Tab(.Close(id)), mut cmds)
+        }
         .SplitRight => s.command(.Split(.Right), mut cmds), .SplitDown => s.command(.Split(.Bottom), mut cmds)
         .NextPane => s.command(.Next, mut cmds), .PreviousPane => s.command(.Previous, mut cmds)
         .Close => {
