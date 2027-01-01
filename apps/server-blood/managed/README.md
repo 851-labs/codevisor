@@ -76,3 +76,19 @@ Shutdown stops waiting. Command draining and lost-turn settlement are separate f
 | Unserved             | Last leave             | Idle                                               |
 | Retiring             | Launch refused         | Idle                                               |
 | Idle or Retiring     | Extra leave            | No change                                          |
+
+## Navigation cache
+
+| From                 | Event                                            | To and effect                                                 |
+| -------------------- | ------------------------------------------------ | ------------------------------------------------------------- |
+| New navigation       | Initialize                                       | Empty                                                         |
+| Empty or Requested   | Invalidate                                       | Requested. Poll sooner                                        |
+| Current or Changed   | Invalidate                                       | Changed. Keep the last snapshot for listeners and poll sooner |
+| Current              | Request joined no later than the last read began | Reuse that snapshot                                           |
+| Empty or Requested   | Begin read                                       | Empty                                                         |
+| Current or Changed   | Begin read without reuse                         | Current with previous version                                 |
+| Any                  | Read fails                                       | Leave state as it stands, including intervening invalidations |
+| Empty or Current     | Successful read                                  | Current with updated read time                                |
+| Requested or Changed | Successful read                                  | Changed with updated read time. Keep intervening invalidation |
+
+An unchanged result keeps its event cursor. A new result advances the cursor even when the clock moves backwards and wakes listeners.

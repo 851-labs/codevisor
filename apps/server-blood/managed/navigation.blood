@@ -4,7 +4,7 @@ pub linear struct Navigation { priv state: std.sync.Shared<std.sync.Mutex<Shown>
 
 pub struct Look { pub snapshot: Option<server.values.Value>, pub rounds: u64, pub failures: u64 }
 
-priv struct Shown { look: Look, text: str, read_ns: u64, is_dirty: bool, watch: Watch }
+priv struct Shown { snapshot: Snapshot, rounds: u64, failures: u64, watch: Watch }
 
 priv linear struct Navigator { app: server.app.App }
 
@@ -16,7 +16,7 @@ priv const CHANGED_MS: u64 = 750
 priv const NS_PER_MS: u64 = 1000000
 priv const WATCH_MS: i64 = 25
 
-pub fn Navigation.new() -> Navigation { Navigation { state: std.sync.Shared.new_mutex(Shown { look: Look { snapshot: .None, rounds: 0, failures: 0 }, text: "", read_ns: 0, is_dirty: false, watch: .Idle }) } }
+pub fn Navigation.new() -> Navigation { Navigation { state: std.sync.Shared.new_mutex(Shown { snapshot: .Empty, rounds: 0, failures: 0, watch: .Idle }) } }
 
 pub fn Navigation.share(navigation: Navigation) -> Navigation { Navigation { state: navigation.state.share() } }
 
@@ -25,9 +25,9 @@ pub fn Navigation.release(move navigation: Navigation) {
     std.sync.Shared.release_mutex(move state)
 }
 
-pub fn Navigation.look(navigation: Navigation) -> Look { navigation.state.with_mutex({ mut shown => shown.look.clone() }) }
+pub fn Navigation.look(navigation: Navigation) -> Look { navigation.state.with_mutex({ mut shown => Look { snapshot: shown.snapshot.value(), rounds: shown.rounds, failures: shown.failures } }) }
 
-pub fn Navigation.mark_changed(navigation: Navigation) { navigation.state.with_mutex({ mut shown => shown.is_dirty = true }) }
+pub fn Navigation.mark_changed(navigation: Navigation) { navigation.state.with_mutex({ mut shown => shown.snapshot.changed() }) }
 
 pub fn read_navigation(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
     let joined = std.sys.Clock.now()
@@ -64,23 +64,18 @@ priv fn Navigation.add_listener(navigation: Navigation) -> bool { navigation.sta
 priv fn Navigation.lost_worker(navigation: Navigation) { navigation.state.with_mutex({ mut shown => shown.watch.refused() }) }
 
 priv fn Navigation.read_since(navigation: Navigation, joined: u64) -> Option<server.values.Value> {
-    navigation.state.with_mutex({ mut shown => if !shown.is_dirty && shown.read_ns >= joined { shown.look.snapshot.clone() } else { Option<server.values.Value>.None } })
+    navigation.state.with_mutex({ mut shown => shown.snapshot.since(joined) })
 }
 
 priv fn Navigation.start_read(navigation: Navigation) -> u64 needs { std.sys.Clock } {
-    navigation.state.with_mutex({ mut shown => shown.is_dirty = false })
+    navigation.state.with_mutex({ mut shown => shown.snapshot.begin() })
     std.sys.Clock.now()
 }
 
 priv fn Navigation.keep(navigation: Navigation, snapshot: server.values.Value, started: u64, now_ms: f64) -> bool {
     let text = snapshot.to_json()
     navigation.state.with_mutex({ mut shown =>
-        shown.read_ns = started
-        if shown.look.snapshot is .Some(_) && shown.text == text { return false }
-        let earlier = (shown.look.snapshot.clone() ?? server.values.object()).number_of("eventCursor") ?? 0.0
-        shown.text = text.clone()
-        shown.look.snapshot = .Some(snapshot.clone().with_real("eventCursor", std.f64.max(now_ms.floor(), earlier + 1.0)))
-        true
+        shown.snapshot.keep(snapshot, text, started, now_ms)
     })
 }
 
@@ -109,14 +104,14 @@ priv fn Navigation.goes_on(navigation: Navigation) -> bool { navigation.state.wi
 
 priv fn Navigation.pause_ms(navigation: Navigation) -> u64 {
     navigation.state.with_mutex({ mut shown =>
-        if shown.is_dirty { return CHANGED_MS }
-        let snapshot = shown.look.snapshot.clone() ?? server.values.object()
+        if shown.snapshot is .Requested || shown.snapshot is .Changed { .. } { return CHANGED_MS }
+        let snapshot = shown.snapshot.value() ?? server.values.object()
         if snapshot.items_of("sessions").len == 0 { EMPTY_MS } else { USUAL_MS }
     })
 }
 
 priv fn Navigation.count_round(navigation: Navigation, is_good: bool) {
-    navigation.state.with_mutex({ mut shown => if is_good { shown.look.rounds += 1 } else { shown.look.failures += 1 } })
+    navigation.state.with_mutex({ mut shown => if is_good { shown.rounds += 1 } else { shown.failures += 1 } })
 }
 
 priv fn tell_listeners(app: server.app.App) { app.feed.publish(server.values.object().with_text("kind", NAVIGATED).with_text("subjectId", NAVIGATED)) }

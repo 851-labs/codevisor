@@ -1,0 +1,76 @@
+namespace server.managed
+
+struct Version { value: server.values.Value, text: str, started: u64 }
+
+enum Snapshot {
+    Empty,
+    Requested,
+    Current { version: Version },
+    Changed { version: Version },
+}
+
+fn Snapshot.value(snapshot: Snapshot) -> Option<server.values.Value> {
+    match snapshot {
+        .Empty | .Requested => .None,
+        .Current { version } | .Changed { version } => .Some(version.value.clone()),
+    }
+}
+
+fn Snapshot.since(snapshot: Snapshot, joined: u64) -> Option<server.values.Value> {
+    match snapshot {
+        .Current { version } => if version.started >= joined { .Some(version.value.clone()) } else { .None },
+        .Empty | .Requested | .Changed { .. } => .None,
+    }
+}
+
+fn Snapshot.changed(mut snapshot: Snapshot) {
+    match move std.mem.replace(mut snapshot, Snapshot.Empty) {
+        .Empty | .Requested => snapshot = .Requested,
+        .Current { version } | .Changed { version } => snapshot = .Changed { version: move version },
+    }
+}
+
+fn Snapshot.begin(mut snapshot: Snapshot) {
+    match move std.mem.replace(mut snapshot, Snapshot.Empty) {
+        .Empty | .Requested => {},
+        .Current { version } | .Changed { version } => snapshot = .Current { version: move version },
+    }
+}
+
+fn Snapshot.keep(mut snapshot: Snapshot, value: server.values.Value, text: str, started: u64, now_ms: f64) -> bool {
+    let old = std.mem.replace(mut snapshot, Snapshot.Empty)
+    let earlier = match old {
+        .Empty | .Requested => 0.0,
+        .Current { version } | .Changed { version } => version.value.number_of("eventCursor") ?? 0.0,
+    }
+    let is_new = match old {
+        .Empty | .Requested => true,
+        .Current { version } | .Changed { version } => version.text != text,
+    }
+    let next = if is_new { value.clone().with_real("eventCursor", std.f64.max(now_ms.floor(), earlier + 1.0)) } else { old.value() ?? value.clone() }
+    let version = Version { value: move next, text: text.clone(), started }
+    snapshot = match old {
+        .Empty | .Current { .. } => .Current { version: move version },
+        .Requested | .Changed { .. } => .Changed { version: move version },
+    }
+    is_new
+}
+
+test "an invalidation during a navigation read survives even if the snapshot did not change" {
+    let cache: Snapshot = .Empty
+    let value = server.values.object()
+    cache.changed()
+    assert cache is .Requested
+    cache.begin()
+    assert cache.keep(value, "{}", 10, 100.0)
+    assert cache.since(10) is .Some(_)
+    assert cache.since(11) is .None
+    cache.begin()
+    cache.changed()
+    assert !cache.keep(value, "{}", 11, 150.0)
+    assert cache.since(10) is .None
+    cache.begin()
+    assert cache.since(11) is .Some(same) && same.number_of("eventCursor") == .Some(100.0)
+    assert cache.keep(value.with_flag("updated", true), "next", 12, 50.0)
+    assert cache.since(12) is .Some(next) && next.number_of("eventCursor") == .Some(101.0)
+}
