@@ -7,7 +7,7 @@ pub fn State.browser_turn(mut s: State, mut window: webview.Window, host: u64)
     window.begin(host)
     let changed = false
     for i in 0..s.pages.len() {
-        if s.pages[i].browser_turn(mut window, selected == .Some(i), replies) { changed = true }
+        if s.pages[i].browser_turn(mut window, selected == .Some(i), replies, mut s.history.visits) { changed = true }
     }
     window.finish()
     changed

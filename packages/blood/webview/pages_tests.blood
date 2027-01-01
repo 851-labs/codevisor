@@ -14,6 +14,7 @@ priv layer Mock: Pages, Recorder {
     fn close(host: u64, page: Page) { calls.with { mut s => s.closed.push(page) } }
     fn focus(page: Page) {}
     fn navigate(page: Page, action: Navigation) {}
+    fn command(page: Page, command: Command) {}
     fn capture(page: Page) {}
     fn icon(host: u64, icon: Icon, old: ui.ImageId) -> ui.ImageId { old }
     fn release(host: u64, image: ui.ImageId) {}

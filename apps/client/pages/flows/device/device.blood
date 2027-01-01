@@ -13,6 +13,7 @@ namespace client.pages
 @derive(std.Json) struct SavedTab {
     runs: Option<Vec<SavedRun>> = .None
     pending: Option<Vec<PendingPane>> = .None
+    browsers: Option<Vec<SavedBrowser>> = .None
     terminals: Option<Vec<SavedTerminal>> = .None
     reviews: Option<Vec<SavedReview>> = .None
     identities: Option<Vec<Link>> = .None
@@ -21,6 +22,7 @@ namespace client.pages
 }
 @derive(std.Json) struct ChosenFile { id: str, title: str, path: str }
 @derive(std.Json) struct PendingPane { pane: u64, body: api.UpsertWorkspacePaneRequest }
+@derive(std.Json) struct SavedBrowser { pane: u64, address: str, title: str }
 @derive(std.Json) struct SavedTerminal { pane: u64, bookmark: client.workspaces.TerminalBookmark }
 @derive(std.Json) struct SavedReview { pane: u64, settings: client.workspaces.ReviewSettings }
 @derive(std.Json) struct Link { pane: u64, id: str }
@@ -45,6 +47,7 @@ pub fn State.device_layout(s: State) -> Option<str> {
         let shared: Vec<Link> = []
         let pending: Vec<PendingPane> = []
         let drafts: Vec<u64> = []
+        let browsers: Vec<SavedBrowser> = []
         let terminals: Vec<SavedTerminal> = []
         let reviews: Vec<SavedReview> = []
         let imported: Vec<Link> = []
@@ -55,6 +58,10 @@ pub fn State.device_layout(s: State) -> Option<str> {
                     pane: l.pane.n, owner: owner.text.clone(), tool: tool.clone(), title: l.title.clone()
                 })
                 continue
+            }
+            if l.origin is .Shared(_) && l.content is .Browser(page)
+                && client.web.shared(page.address) is .Some(url) {
+                browsers.push(SavedBrowser { pane: l.pane.n, address: url.clone(), title: page.title.clone() })
             }
             if move l.content.terminal_bookmark() is .Some(mark) {
                 terminals.push(SavedTerminal { pane: l.pane.n, bookmark: move mark })
@@ -83,6 +90,7 @@ pub fn State.device_layout(s: State) -> Option<str> {
         let identities = [Link { pane: l.pane.n, id: l.wire_id.clone() } for l in tab.leaves]
         tabs.push(SavedTab {
             runs: if runs.is_empty() { .None } else { .Some(move runs) }
+            browsers: if browsers.is_empty() { .None } else { .Some(move browsers) }
             terminals: if terminals.is_empty() { .None } else { .Some(move terminals) }
             pending: if pending.is_empty() { .None } else { .Some(move pending) }
             imported: .Some(move imported), reviews: if reviews.is_empty() { .None } else { .Some(move reviews) }
@@ -173,6 +181,15 @@ priv fn SavedTab.restore(saved: SavedTab, w: client.workspaces.Workspace, mut se
         }
         if leaf.descriptor is .NewChat && saved.imported is .Some(keys) {
             for k in keys { if k.pane == p.n { leaf.draft_source = .Swift(k.id.clone()) } }
+        }
+        if leaf.descriptor is .Browser { .. } && saved.browsers is .Some(browsers) {
+            for b in browsers {
+                if b.pane != p.n { continue }
+                let url = client.web.shared(b.address) ?? continue
+                leaf.title = b.title.clone()
+                leaf.descriptor = .Browser { address: move url }
+                leaf.content = client.contents.State.new(leaf.descriptor)
+            }
         }
         if saved.terminals is .Some(terminals) {
             for t in terminals { if t.pane == p.n { leaf.content.restore_terminal(t.bookmark) } }

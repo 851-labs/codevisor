@@ -1,0 +1,57 @@
+namespace client.web
+
+pub const HISTORY_PREFIX: str = "browserHistory."
+
+@derive(std.Json) pub struct Visit { pub address: str, pub title: str }
+pub struct Visits { priv rows: Vec<Visit> = [] }
+pub struct History {
+    priv profiles: Map<str, Visits> = Map.new()
+    priv changed: Vec<str> = []
+}
+
+pub fn History.new() -> History { History {} }
+
+pub fn History.record(mut h: History, machine: str, address: str, title: str) {
+    let safe = shared(address) ?? return
+    if !h.changed.contains(machine) { h.changed.push(machine.clone()) }
+    let visits = h.profiles.remove(machine) ?? Visits {}
+    visits.rows.retain { v => v.address != safe }
+    if visits.rows.len() >= 200 { let _ = visits.rows.try_remove(0) }
+    visits.rows.push(Visit { address: safe, title: title.clone() })
+    let _ = h.profiles.insert(machine.clone(), move visits)
+}
+
+pub fn History.matches(h: History, machine: str, text: str) -> Vec<Visit> {
+    let visits = h.profiles.lookup(machine) ?? return []
+    let query = std.text.lower(text.trim())
+    let results: Vec<Visit> = []
+    for i in 0..visits.rows.len() {
+        let row = visits.rows[visits.rows.len() - 1 - i]
+        if std.text.lower(row.address).contains(query) || std.text.lower(row.title).contains(query) {
+            results.push(row.clone())
+            if results.len() == 5 { break }
+        }
+    }
+    move results
+}
+
+pub fn History.restore(mut h: History, rows: Vec<(str, str)>) {
+    for (key, json) in rows {
+        if !key.starts_with(HISTORY_PREFIX) || key.len() == HISTORY_PREFIX.len() { continue }
+        let machine = key[HISTORY_PREFIX.len()..].clone()
+        // A corrupt suggestions cache is optional. Keep loading the other machines and leave this row untouched.
+        let entries = std.json.decode<Vec<Visit>>(json) ?? continue
+        if entries.len() > 200 { continue }
+        for entry in entries { h.record(machine, entry.address, entry.title) }
+    }
+    h.changed = []
+}
+
+pub fn History.writes(mut h: History) -> Vec<(str, str)> {
+    let result: Vec<(str, str)> = []
+    for machine in move std.mem.take(mut h.changed) {
+        let visits = h.profiles.lookup(machine) ?? continue
+        result.push(("$HISTORY_PREFIX$machine", std.json.encode(visits.rows)))
+    }
+    move result
+}

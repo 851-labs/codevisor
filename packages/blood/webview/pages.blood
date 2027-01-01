@@ -3,13 +3,27 @@ namespace webview
 /// A surface slot stays with the page, even when its pane moves. Never reuse a closed page's id.
 @derive(Copy, Eq, Show) pub struct Page { pub slot: u32 }
 @derive(Eq, Show) pub enum Navigation { Visit(str), Back, Forward, Reload, IgnoreCache, Stop }
+@derive(Copy, Eq, Show) pub enum Zoom { In, Out, Reset }
+@derive(Copy, Eq, Show) pub enum Step { Start, Forward, Backward }
+@derive(Eq, Show) pub enum Command { Find(str, Step), EndFind, Zoom(Zoom), Answer(Reply), File(u64, FileAction) }
+@derive(Copy, Eq, Show) pub enum FileAction { Cancel, Open, Reveal, Clear }
+@derive(std.Json) pub struct Download {
+    pub id: u64, pub name: str, pub state: u64, pub received: u64, pub total: u64
+}
+@derive(Eq, Show, std.Json) pub struct Reply { pub id: u64, pub accept: bool, pub text: str }
+@derive(std.Json) pub struct Question {
+    pub id: u64, pub kind: u64, pub origin: str, pub message: str, pub answer: str
+}
 @derive(Copy, Eq, Show) pub enum History { Neither, Back, Forward, Both }
 
 @derive(std.Json) pub struct Icon { pub w: u64, pub h: u64, pub rgba: str }
 
+@derive(std.Json) pub struct Link { pub url: str, pub background: bool }
+
 pub struct Event { pub page: Page, pub generation: u64, pub change: Change }
 pub enum Change {
     Started(str), Address(str), Title(str), Icon(Icon), History(History)
+    Download(Download), Question(Question), Dismissed(u64), Link(Link), Matches(u64), Index(u64), Percent(u64)
     Changed, Painted, CaptureFailed, Finished, Failed(i32), Closed
 }
 
@@ -19,6 +33,7 @@ pub service Pages {
     fn stop()
     fn open(host: u64, page: Page, address: str, proxy: str) -> bool
     fn navigate(page: Page, action: Navigation)
+    fn command(page: Page, command: Command)
     fn capture(page: Page)
     fn picture(host: u64, page: Page, old: ui.ImageId) -> Option<Picture>
     fn icon(host: u64, icon: Icon, old: ui.ImageId) -> ui.ImageId

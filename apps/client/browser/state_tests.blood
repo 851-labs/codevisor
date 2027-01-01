@@ -97,3 +97,56 @@ test "a rejected address stays editable and Escape restores the current location
     let _ = s.on(.Cancel, mut c)
     assert s.field is .Current && s.address == "http://localhost:3000/"
 }
+
+test "find and zoom stay on the focused browser" {
+    let d = kit.testing.TestWindow.open(620.0, 400.0, Pane { state: opened() })
+    d.key(.Char('f'), ui.Mods { cmd: true })
+    d.type_text("x")
+    d.key(.Char('g'), ui.Mods { cmd: true })
+    d.key(.Char('g'), ui.Mods { cmd: true, shift: true })
+    d.key(.Escape)
+    d.key(.Char('='), ui.Mods { cmd: true })
+    d.key(.Char('-'), ui.Mods { cmd: true })
+    d.key(.Char('0'), ui.Mods { cmd: true })
+    assert d.page.state.commands == [
+        .Find("x", .Start), .Find("x", .Forward), .Find("x", .Backward), .EndFind
+        .Zoom(.In), .Zoom(.Out), .Zoom(.Reset)
+    ]
+}
+
+test "dismissing a superseded page dialog never answers its replacement" {
+    let s = opened()
+    let c = ui.Cmds.new<Msg>()
+    for id in 1..3 {
+        s.receive(event(1, .Question(webview.Question {
+            id, kind: 2, origin: "https://example.org/", message: "Name", answer: ""
+        })))
+    }
+    let _ = s.on(.Reply(1, .Close(.Confirm)), mut c)
+    assert s.commands.is_empty()
+    let _ = s.on(.Answer(2, "test"), mut c)
+    let _ = s.on(.Reply(2, .Close(.Confirm)), mut c)
+    assert s.question.is_none()
+    assert s.commands == [.Answer(webview.Reply { id: 2, accept: true, text: "test" })]
+}
+
+test "only completed downloads can open and active transfers must be canceled before clearing" {
+    let s = opened()
+    let row = webview.Download { id: 8, state: 0, name: "test.txt", received: 1, total: 8 }
+    s.progress(row.clone())
+    s.file(8, .Open)
+    s.file(8, .Clear)
+    assert s.commands.is_empty()
+    s.file(8, .Cancel)
+    row.state = 2
+    s.progress(row.clone())
+    s.file(8, .Reveal)
+    s.file(8, .Clear)
+    assert s.downloads.is_empty() && s.commands == [.File(8, .Cancel), .File(8, .Clear)]
+    row.id = 9
+    row.state = 1
+    s.progress(move row)
+    s.file(9, .Open)
+    s.file(9, .Reveal)
+    assert s.commands[2] == .File(9, .Open) && s.commands[3] == .File(9, .Reveal)
+}

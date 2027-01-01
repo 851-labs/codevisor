@@ -267,7 +267,7 @@ priv fn App.run_turn(
     for m in move first { a.send(id, mut w, move m) }
     for m in move a.window.take_later(id) { a.send(id, mut w, move m) }
     a.window.remember_bots()
-    if a.window.browser_turn(mut a.browser, sh.host_handle()) { w.invalidate(); a.send(id, mut w, .Start) }
+    if a.window.browser_turn(mut a.browser, sh.host_handle()) { w.invalidate(); a.send(id, mut w, .BrowserChanged) }
     let devices = a.update_simulator(mut sh, mut w)
     if a.window.screen_window() is .Main { a.update_screen(mut sh, mut w, t) }
     // A regular Mac window always passes the panel focus check, even behind another app. The app is as active with its

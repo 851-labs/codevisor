@@ -58,6 +58,11 @@ priv fn placeholder_text(content: client.workspaces.TabContent) -> str {
 }
 
 pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s is .Browser(part) {
+        v.scope("browser", { (move m: client.browser.Msg) -> Msg => .Browser(move m) }) { mut v =>
+            part.dialog(p, mut v)
+        }
+    }
     if s is .Side(part) {
         v.scope("side", { (move m: client.new_chat.SideMsg) -> Msg => .Side(move m) }) { mut v =>
             part.draw_tips(p, mut v)
