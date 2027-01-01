@@ -32,7 +32,7 @@ fn collect_workspaces(
             let pane = r.panes[at]
             let chat = sessions.lookup(std.text.lower(pane.resource_id ?? ""))
             let session = if chat is .Some(x) { r.sessions[x..x + 1] } else { r.sessions[..0] }
-            if move tab_of(pane, session, w) is .Some(tab) { tabs.push(move tab) }
+            if move tab_of(pane, session, w, machine) is .Some(tab) { tabs.push(move tab) }
         }
         let main_chat: Option<client.workspaces.ChatId> = if w.main_session_id is .Some(id) {
             .Some(client.workspaces.ChatId { text: std.text.lower(id) })
@@ -88,7 +88,7 @@ priv struct DesktopPreferences { schema_version: u64, preferred_display_id: Opti
 
 /// Nothing for a kind of tab that this client doesn't show yet. `session` is the chat in it, or empty.
 priv fn tab_of(
-    p: api.WorkspacePane, session: [api.SessionSummary], w: api.Workspace
+    p: api.WorkspacePane, session: [api.SessionSummary], w: api.Workspace, machine: client.workspaces.MachineId
 ) -> Option<client.workspaces.Tab> {
     if p.provider_id != "codevisor" { return .None }
     let title = p.title.clone()
@@ -130,7 +130,7 @@ priv fn tab_of(
     }
     if tab.content is .Chat { .. } && !session.is_empty() {
         tab.harness = session[0].harness_id.clone()
-        tab.parent = parent_of(session[0])
+        tab.parent = parent_of(session[0], machine)
         tab.created = session[0].created_at.clone()
         if session[0].working_started_at is .Some(text) && (try std.time.parse_rfc3339(text)) is .Ok(date) {
             tab.working_since_ms = .Some(date.ns / 1_000_000)

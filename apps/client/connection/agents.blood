@@ -1,14 +1,20 @@
 namespace client.connection
 
-fn parent_of(x: api.SessionSummary) -> client.workspaces.Parent {
+/// The local connection is called "local" even when the server gives itself a persistent machine ID.
+priv fn parent_host(
+    x: api.SessionSummary, target: Option<str>, host: client.workspaces.MachineId
+) -> client.workspaces.MachineId {
+    if target is .Some(id) && id != x.server_id { return client.workspaces.MachineId { text: id.clone() } }
+    host.clone()
+}
+fn parent_of(x: api.SessionSummary, host: client.workspaces.MachineId) -> client.workspaces.Parent {
     if x.is_detached ?? false { return .Root }
     if x.created_by_agent_id is .Some(id) {
-        let machine = client.workspaces.MachineId { text: x.created_by_agent_machine_id.clone() ?? x.server_id.clone() }
+        let machine = parent_host(x, x.created_by_agent_machine_id, host)
         return .Created { chat: client.workspaces.ChatId { text: id.clone() }, machine }
     }
     if x.forked_from_agent_id is .Some(id) {
-        let target = x.forked_from_agent_machine_id.clone() ?? x.server_id.clone()
-        let machine = client.workspaces.MachineId { text: target }
+        let machine = parent_host(x, x.forked_from_agent_machine_id, host)
         return .Fork { chat: client.workspaces.ChatId { text: id.clone() }, machine }
     }
     .Root
@@ -25,7 +31,7 @@ fn hosted(
     for home in roots { let _ = homes.insert(home.id.clone()) }
     for chat in all.sessions {
         if chat.is_archived ?? false { continue }
-        let parent = match parent_of(chat) {
+        let parent = match parent_of(chat, client.workspaces.MachineId { text: chat.server_id.clone() }) {
             .Root => continue
             .Created { chat: id, .. } | .Fork { chat: id, .. } => id.text.clone()
         }

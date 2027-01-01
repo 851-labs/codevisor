@@ -230,3 +230,25 @@ test "only the advertised simulator feature enables a new simulator pane" {
     assert simulator_support(.Some(["screen-sharing-v1", "simulator-v10"])) is .Unavailable
     assert simulator_support(.Some(["screen-sharing-v1", "simulator-v1"])) is .Available
 }
+
+test "creator and fork links use the connection name only for this server" {
+    let host = client.workspaces.MachineId { text: "local" }
+    for (server, expected) in [("", "local"), ("s", "local"), ("remote", "remote")] {
+        for origin in ["createdByAgent", "forkedFromAgent"] {
+            let from = if server.is_empty() { "" } else { ",\"${origin}MachineId\":\"$server\"" }
+            let child = session("x", ",\"${origin}Id\":\"owner\"$from")
+            let pane = pane("a", "chat", r#","resourceId":"x""#)
+            let all = read_all(records(1, [workspace("w", "Demo", "")], [child], [pane], ""))?
+            let spaces = workspaces_of(all, host)
+            match spaces[0].tabs[0].parent {
+                .Created { chat, machine } => {
+                    assert origin == "createdByAgent" && chat.text == "owner" && machine.text == expected
+                }
+                .Fork { chat, machine } => {
+                    assert origin == "forkedFromAgent" && chat.text == "owner" && machine.text == expected
+                }
+                .Root => assert false
+            }
+        }
+    }
+}

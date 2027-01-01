@@ -10,11 +10,15 @@ test "the child list follows creator links, opens by keyboard and leaves forks o
     d.key(.Space)
     rest(mut d)
     assert d.shows(row)
+    let button = d.rect_of("1 Agent")
+    let child = d.rect_of(row)
+    assert child.x == button.x + 10.0 && child.bottom() < button.y
     d.key(.Escape, ui.Mods {})
     rest(mut d)
     assert !d.shows(row)
     d.click("1 Agent")
     rest(mut d)
+    assert d.shows(row)
     assert d.tab_to(row)
     d.key(.Space)
     rest(mut d)
@@ -26,4 +30,28 @@ test "the child list follows creator links, opens by keyboard and leaves forks o
     d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: "redesign-the-pricing-page" }))
     rest(mut d)
     assert !d.shows("1 Agent")
+}
+
+test "the same chat on a second machine counts separately and a repeated pane counts once" {
+    let known = client.samples.with_agents()
+    let child = known.workspaces.find_index({ w => w.id.text == "fix-search-for-flag-emoji" }) ?? return assert false
+    let other = known.workspaces[child].clone()
+    other.machine = client.workspaces.MachineId { text: "other" }
+    other.id = client.workspaces.WorkspaceId { text: "review" }
+    let .Chat { id, .. } = other.tabs[0].content.clone() else { return assert false }
+    other.tabs[0].content = .Chat { id: id.clone(), attention: .Working }
+    other.tabs[0].title = "Review the results"
+    let repeated = other.tabs[0].clone()
+    repeated.id = client.workspaces.TabId { text: "second" }
+    other.tabs.push(move repeated)
+    known.workspaces.push(move other)
+    let d = open_window(1280.0, known)
+    open_workspace(mut d, "Add skin tones to the picker")
+    rest(mut d)
+    d.click("2 Agents, 1 working")
+    rest(mut d)
+    assert d.shows("Review the results, Working")
+    d.click("Review the results, Working")
+    rest(mut d)
+    assert d.page.state.shown is .Workspace(w) && w.text == "review"
 }
