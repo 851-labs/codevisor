@@ -26,7 +26,7 @@ enum ProjectScreen {
 }
 enum Branches {
     Initial
-    Loading(core.RequestId, client.workspaces.MachineId)
+    Loading(Vec<BranchSource>)
     Ready(Vec<api.ProjectGitBranch>)
     Failed(str)
 }
@@ -46,7 +46,7 @@ enum ProjectSave {
 pub enum ProjectUpdate {
     Loading(client.workspaces.MachineId, str, core.RequestId)
     Saving(client.workspaces.MachineId, core.RequestId)
-    Branches(client.workspaces.MachineId, core.RequestId)
+    Branches(Vec<BranchSource>)
     Answer(core.RequestId, client.projects.Managed)
 }
 fn ProjectHost.items(h: ProjectHost) -> view Vec<api.Project> from { h } {
@@ -84,15 +84,16 @@ pub fn Projects.news(s: Projects, open: bool, stored: bool,
         }
     }
     if open && s.screen is .Detail(group, .Initial, _) {
+        let sources: Vec<BranchSource> = []
         for h in s.hosts {
             if !project_online(machines, h.machine) { continue }
             for p in h.items() {
                 if project_group(p) != group || !project_git(p) { continue }
                 let id = client.projects.Projects.ask(h.machine, .Manage(.Branches(p.id.clone())))
-                events.push(.Branches(h.machine.clone(), id))
-                return events
+                sources.push(BranchSource { machine: h.machine.clone(), listing: .Waiting(id) })
             }
         }
+        if !sources.is_empty() { events.push(.Branches(move sources)) }
     }
     events
 }

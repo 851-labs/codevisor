@@ -54,7 +54,7 @@ test "a file removal must be confirmed again after a refusal" {
 test "leaving a project discards its pending branch response" {
     let s = project_page()
     let id = core.RequestId.new(1)
-    s.learn(.Branches(project_machine().id.clone(), id))
+    s.learn(.Branches([BranchSource { machine: project_machine().id.clone(), listing: .Waiting(id) }]))
     s.on(.Back, [])
     s.learn(.Answer(id, .Branches(.Ok([]))))
     assert s.screen is .List
@@ -135,4 +135,42 @@ test "the local copy keeps an acknowledged choice and a pending base until its o
     let done = s.copies()
     assert done[0].pending.is_empty()
     assert done[0].projects[0].worktree_base == .Some(base.clone())
+}
+
+test "branches follow machine order even when another checkout answers first" {
+    let s = project_page()
+    let a = core.RequestId.new(5)
+    let b = core.RequestId.new(6)
+    let main = api.ProjectGitBranch { remote: "origin", branch: "main", is_default: true }
+    let other = api.ProjectGitBranch { remote: "origin", branch: "release", is_default: true }
+    s.learn(.Branches([
+        BranchSource { machine: project_machine().id.clone(), listing: .Waiting(a) }
+        BranchSource { machine: client.workspaces.MachineId { text: "other" }, listing: .Waiting(b) }
+    ]))
+    s.learn(.Answer(b, .Branches(.Ok([other.clone(), main.clone()]))))
+    assert s.screen is .Detail(_, .Loading(_), _)
+    s.learn(.Answer(a, .Branches(.Ok([main.clone()]))))
+    let .Detail(_, .Ready(all), _) = s.screen else { return assert false }
+    assert all.len() == 2
+    assert all[0].branch == "main" && all[0].is_default
+    assert all[1].branch == "release" && !all[1].is_default
+}
+
+test "a failed copy does not hide another machine’s branches" {
+    let machine = project_machine()
+    let failed = BranchSource { machine: machine.id.clone(), listing: .Failed }
+    let main = api.ProjectGitBranch { remote: "origin", branch: "main", is_default: true }
+    let other = BranchSource { machine: client.workspaces.MachineId { text: "other" }, listing: .Listed([main]) }
+    assert merge_branches([failed.clone(), move other]) is .Ready(all) && all.len() == 1
+    assert merge_branches([move failed]) is .Failed(_)
+}
+
+test "disconnecting a branch source preserves the search and ignores late replies" {
+    let s = project_page()
+    let id = core.RequestId.new(10)
+    s.learn(.Branches([BranchSource { machine: project_machine().id.clone(), listing: .Waiting(id) }]))
+    s.on(.Filter("release"), [])
+    s.observe(.Machines([]))
+    s.learn(.Answer(id, .Branches(.Ok([]))))
+    assert s.screen is .Detail(_, .Initial, query) && query == "release"
 }

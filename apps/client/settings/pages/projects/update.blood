@@ -4,14 +4,18 @@ pub fn Projects.learn(mut s: Projects, move u: ProjectUpdate) {
     match move u {
         .Loading(machine, name, request) => {
             if s.host(machine) is .Some(i) {
+                if s.screen is .Detail(group, _, query) && s.hosts[i].catalog is .Initial(_)
+                    && s.hosts[i].git_id(group) is .Some(_) {
+                    s.screen = .Detail(group.clone(), .Initial, query.clone())
+                }
                 let prior = s.hosts[i].items().to_owned()
                 s.hosts[i].catalog = .Loading(request, move prior)
             } else {
                 s.hosts.push(ProjectHost { machine, name, catalog: .Loading(request, []) })
             }
         }
-        .Branches(machine, id) => if s.screen is .Detail(group, .Initial, _) {
-            s.screen = .Detail(group.clone(), .Loading(id, move machine), "")
+        .Branches(sources) => if s.screen is .Detail(group, .Initial, query) {
+            s.screen = .Detail(group.clone(), .Loading(move sources), query.clone())
         }
         .Saving(machine, id) => if s.host(machine) is .Some(i) {
             if s.hosts[i].change is .Queued(op, before) {
@@ -19,17 +23,24 @@ pub fn Projects.learn(mut s: Projects, move u: ProjectUpdate) {
             }
         }
         .Answer(request, answer) => {
-            if s.screen is .Detail(group, .Loading(id, _), _) && request == id
-                && answer is .Branches(result) {
-                let branches: Branches = match result {
-                    .Ok(all) => .Ready(all.clone())
-                    .Err(_) => .Failed("Can’t list remote branches. Check Git access and reload.")
+            if answer is .Branches(result) {
+                if s.screen is .Detail(group, .Loading(sources), query) {
+                    let i = sources.find_index({ src => src.listing is .Waiting(id) && id == request }) ?? return
+                    let next = sources.clone()
+                    next[i].listing = match result {
+                        .Ok(all) => .Listed(all.clone())
+                        .Err(_) => .Failed
+                    }
+                    s.screen = .Detail(group.clone(), merge_branches(move next), query.clone())
                 }
-                s.screen = .Detail(group.clone(), move branches, "")
                 return
             }
             for h in mut s.hosts {
                 if h.catalog is .Loading(id, prior) && id == request && answer is .Listed(result) {
+                    if s.screen is .Detail(group, _, query) && result is .Ok(current)
+                        && branch_ids(prior, group) != branch_ids(current, group) {
+                        s.screen = .Detail(group.clone(), .Initial, query.clone())
+                    }
                     h.catalog = match result {
                         .Ok(all) => .Ready([p.clone() for p in all if !(p.is_bot ?? false) && !(p.is_scratch ?? false)])
                         .Err(_) => .Failed("Couldn’t load projects. Check the connection.", prior.clone())
@@ -146,6 +157,9 @@ pub fn Projects.observe(mut s: Projects, update: client.workspaces.MachineUpdate
     if update is .Machines(machines) {
         for h in mut s.hosts {
             if project_online(machines, h.machine) || h.change is .Saving(_, _, _) { continue }
+            if s.screen is .Detail(group, _, query) && !(h.catalog is .Initial(_)) && h.git_id(group) is .Some(_) {
+                s.screen = .Detail(group.clone(), .Initial, query.clone())
+            }
             if h.change is .Queued(op, before) {
                 let prior = h.items().to_owned()
                 prior.retain { p => p.id != before.id }
@@ -161,8 +175,9 @@ pub fn Projects.observe(mut s: Projects, update: client.workspaces.MachineUpdate
                 }
             } else if !(h.catalog is .Initial(_)) { h.catalog = .Initial(h.items().to_owned()) }
         }
-        if s.screen is .Detail(group, .Loading(_, host), _) && !project_online(machines, host) {
-            s.screen = .Detail(group.clone(), .Initial, "")
+        if s.screen is .Detail(group, .Loading(sources), query)
+            && sources.any({ src => !project_online(machines, src.machine) }) {
+            s.screen = .Detail(group.clone(), .Initial, query.clone())
         }
         return
     }
