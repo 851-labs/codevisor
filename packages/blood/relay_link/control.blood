@@ -35,6 +35,7 @@ fn Link.welcome(mut l: Link, frame: Control, notices: std.sync.Channel<Notice>) 
     }
     l.resume = .None
     if frame.resume is .Some(token) && !token.is_empty() { l.resume = .Some(Resume { id, token: token.clone() }) }
+    note("relay welcome with ${machines.len()} machines")
     l.machines = move machines
     l.sync(notices)
     let _ = notices.try_send(.Refresh)

@@ -8,7 +8,7 @@ namespace client.machines.settings
     OpenNetworkSettings
     /// What can be done with this machine.
     ShowMenu(About)
-    AskTrust { id: client.workspaces.MachineId, name: str }
+    AskTrust { id: client.workspaces.MachineId, name: str, key: str }
     AskDisconnect { id: client.workspaces.MachineId, name: str }
 }
 @derive(Eq) pub enum Out { Act(client.machines.Act), OpenNetworkSettings }
@@ -18,7 +18,7 @@ namespace client.machines.settings
     pub can: Abilities
 }
 /// What a machine's menu offers besides another name.
-@derive(Copy, Eq) pub enum Abilities { Edit, Leave, TrustOrLeave }
+@derive(Eq) pub enum Abilities { Edit, Leave, TrustOrLeave(str) }
 pub struct Known {
     pub machines: view Vec<client.workspaces.Machine>
     pub settings: view client.machines.Machines
@@ -34,10 +34,10 @@ pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
         .UseLan => return .Some(.Act(.Begin(.Lan(!(given is .Switch(false))))))
         .OpenNetworkSettings => return .Some(.OpenNetworkSettings)
         .ShowMenu(m) => show_menu(m, mut cmds)
-        .AskTrust { id, name } => ask(
+        .AskTrust { id, name, key } => ask(
             "Trust the new key for “$name”?"
             "“$name” is presenting a different encryption key than the one this device remembers. That happens if the machine was re-provisioned — but it can also mean something between you and the machine is intercepting traffic. Only trust the new key if you expected this change."
-            "Trust New Key", .Machine(id, .TrustKey), mut cmds
+            "Trust New Key", .Machine(id, .TrustKey(key)), mut cmds
         )
         .AskDisconnect { id, name } => ask(
             "Disconnect “$name”?"
@@ -55,12 +55,12 @@ priv fn ask(title: str, text: str, button: str, move target: client.machines.Tar
 }
 priv fn show_menu(m: About, mut cmds: ui.Cmds<Msg>) {
     let menu = ui.Menu.new<Msg>()
-    if m.can is .TrustOrLeave {
-        menu.item("Trust New Key…", .AskTrust { id: m.id.clone(), name: m.name.clone() })
+    if m.can is .TrustOrLeave(key) {
+        menu.item("Trust New Key…", .AskTrust { id: m.id.clone(), name: m.name.clone(), key: key.clone() })
         menu.line()
     }
     menu.item("Edit…", .Act(.Edit { id: m.id.clone(), name: m.name.clone(), icon: m.icon }))
-    if m.can is .Leave | .TrustOrLeave {
+    if m.can is .Leave | .TrustOrLeave(_) {
         menu.line()
         menu.item("Disconnect…", .AskDisconnect { id: m.id.clone(), name: m.name.clone() })
         menu.destructive()
@@ -102,12 +102,16 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.sett
         .Connecting | .CatchingUp | .Starting | .Updating | .Restarting => .Busy(m.reach.label())
     }
     let buttons: Vec<client.settings.rows.Button<Msg>> = []
-    if has_new_key { buttons.push(.new("Review…", .AskTrust { id: m.id.clone(), name: m.name.clone() })) }
+    if has_new_key && details is .Some(one) && one.changed_key is .Some(key) {
+        buttons.push(.new("Review…", .AskTrust { id: m.id.clone(), name: m.name.clone(), key: key.clone() }))
+    }
     // Only the account can keep another name, and only of a machine that is in it.
     let can: Option<Abilities> = match details {
         .Some(one) => match one.origin {
             .ThisComputer => if k.has_account { .Some(.Edit) } else { .None }
-            .Account => .Some(if has_new_key { .TrustOrLeave } else { .Leave })
+            .Account => if has_new_key && one.changed_key is .Some(key) {
+                .Some(.TrustOrLeave(key.clone()))
+            } else { .Some(.Leave) }
             .DirectAddress(_) | .Sandbox(_) => .None
         }
         .None => .None
@@ -130,7 +134,7 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.sett
     let state: client.settings.rows.RowState<Msg> = .Ready
     if k.settings.deed_on(m.id) is .Some((deed, ask)) {
         let failed = match deed {
-            .Edit { .. } => "This wasn’t saved.", .TrustKey => "The key isn’t trusted yet."
+            .Edit { .. } => "This wasn’t saved.", .TrustKey(_) => "The key isn’t trusted yet."
             .Disconnect => "It is still connected."
         }
         state = client.settings.waiting.row_state(ask, failed, Msg.Act(.Begin(.Machine(m.id.clone(), deed.clone()))))

@@ -21,6 +21,7 @@ pub struct Machine {
     pub version: Option<str> = .None
     pub sandbox: Option<client.workspaces.SandboxOrigin> = .None
     pub reach: client.workspaces.Reach
+    pub trusted_key: Option<str> = .None
     pub changed_key: Option<str> = .None
 }
 pub struct Account {
@@ -48,6 +49,7 @@ pub fn Account.roster(
             reach: m.reach.clone(), sandbox: m.sandbox.clone()
         }
         all.push(client.machines.Details {
+            changed_key: m.changed_key.clone()
             machine: move machine, origin: move origin, system: m.system.clone() ?? "", version: m.version.clone() ?? ""
         })
     }

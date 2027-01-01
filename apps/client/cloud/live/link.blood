@@ -1,0 +1,201 @@
+namespace client.cloud.live
+
+/// The roster establishes trust. A relay notice only supplies a route to an already trusted machine.
+priv fn State.targets(s: State) -> Vec<relay_link.Target> {
+    let trusted: Vec<relay_link.Target> = []
+    for m in s.account.machines {
+        if m.device == here().text || s.device is .Some(id) && m.device == id { continue }
+        if m.trusted_key is .Some(key) && m.reach is .Connecting {
+            trusted.push(relay_link.Target { id: m.device.clone(), key: key.clone() })
+        }
+    }
+    move trusted
+}
+
+priv fn State.plan(s: State) -> Option<relay_link.Plan> needs { client.cloud.vault.Items } {
+    if !(s.account.session is .SignedIn(_)) { return .None }
+    let .Ok(.Some(identity)) = try s.store.identity() else { return .None }
+    let .Ok(token) = s.token() else { return .None }
+    let login = relay_link.Login {
+        origin: s.origin.clone(), device: identity.id.clone(), token: token.clone()
+        secret: relay_channel.encoded(identity.secret)
+    }
+    .Some(relay_link.Plan { login, trusted: s.targets() })
+}
+
+priv fn State.peers(s: State) -> Vec<client.connection.Remote> {
+    let local = client.workspaces.Machine { id: here(), name: "", kind: .IMac, reach: .Connecting }
+    let list = s.account.roster(local, s.device, .NotSetUp, client.workspaces.reported_kind)
+    let rows: Vec<client.connection.Remote> = []
+    for row in list.all {
+        if row.origin is .ThisComputer { continue }
+        let m = row.machine
+        let endpoint: Option<api.Address> = .None
+        if m.reach is .Connecting {
+            for route in s.routes {
+                if route.id == m.id.text && s.account.machines.any({ one =>
+                    one.device == route.id && one.trusted_key is .Some(key) && key == route.key
+                }) { endpoint = .Some(api.Address { url: route.url.clone() }) }
+            }
+        }
+        rows.push(client.connection.Remote { machine: m.clone(), endpoint })
+    }
+    move rows
+}
+
+fn State.listen(mut s: State, end: worker.WorkerEnd<Job, Event>) needs {
+    Host, Web, std.sys.Net, std.sys.Stdio, std.sys.Poll, std.tasks.Tasks, https.Native, client.connection.Path
+} {
+    let jobs = std.sync.Channel.unbounded<relay_link.Job>()
+    defer std.sync.Channel.release(move jobs)
+    let events = std.sync.Channel.unbounded<relay_link.Notice>()
+    defer std.sync.Channel.release(move events)
+    provide { relay_channel.Standard } {
+        scope {
+            let link = fork { relay_link.run(jobs, events) }
+            defer std.tasks.Task.cancel(move link)
+            s.follow(end, jobs, events)
+        }
+    }
+}
+
+priv fn State.follow(
+    mut s: State, end: worker.WorkerEnd<Job, Event>, jobs: std.sync.Channel<relay_link.Job>
+    events: std.sync.Channel<relay_link.Notice>
+) needs { Host, Web, std.sys.Stdio, std.sys.Poll, client.connection.Path } {
+    let requests = end.receiver()
+    defer std.sync.Receiver.release(move requests)
+    let notices = events.with_receiver { r => r.share() }
+    defer std.sync.Receiver.release(move notices)
+    let path = client.connection.Path.generation()
+    let applied: u64 = 0
+    let refresh = false
+    let next = worker.now_ms() + 5000
+    let publish = false
+    let notice: Option<relay_link.Notice> = .None
+    loop {
+        if move notice.take() is .Some(event) {
+            match move event {
+                .Routes(routes) => {
+                    let n = routes.len()
+                    std.sys.Stdio.eprintln("[${std.sys.Clock.wall().ns / 1000000}] Cloud: relay routes changed, $n ready")
+                    s.routes = move routes
+                    publish = true
+                }
+                .Refresh | .Expired => refresh = true
+            }
+        }
+        let current = client.connection.Path.generation()
+        if current != path {
+            if path != 0 && s.account.session is .SignedIn(_) | .Offline(_) {
+                let _ = jobs.try_send(.Wake)
+                refresh = true
+            }
+            path = current
+        }
+        let now = worker.now_ms()
+        let retry = now >= next && (s.account.session is .Offline(_) || s.device is .None)
+        if (refresh && now >= s.fresh_until_ms || retry) && s.account.session is .SignedIn(_) | .Offline(_) {
+            refresh = false
+            s.update(.None)
+            next = worker.now_ms() + 10000
+            changed(end)
+        }
+        if applied != s.revision {
+            applied = s.revision
+            if !(s.account.session is .Offline(_)) {
+                match move s.plan() {
+                    .Some(plan) => { let _ = jobs.try_send(.Connect(move plan)) }
+                    .None => { s.routes = []; let _ = jobs.try_send(.Disconnect) }
+                }
+                publish = true
+            }
+        }
+        if publish { end.post_latest(.Peers(s.peers()), { e => e is .Peers(_) }) }
+        publish = false
+        let delay: Option<u64> = if s.account.session is .SignedIn(_) | .Offline(_) {
+            .Some(if refresh { s.fresh_until_ms.saturating_sub(now) } else { 2000 })
+        } else { .None }
+        let (work, update) = wait(requests, notices, delay)
+        notice = move update
+        match move work {
+            .Closed => return
+            .TimedOut => {}
+            .Job(job) => s.handle(end, job)
+        }
+    }
+}
+
+/// A simultaneous update and request must both survive removal of the watches.
+priv fn wait(
+    requests: std.sync.Receiver<Job>, notices: std.sync.Receiver<relay_link.Notice>, delay: Option<u64>
+) -> (worker.NextJob<Job>, Option<relay_link.Notice>) needs { std.sys.Poll } {
+    if move requests.try_recv() is .Ok(j) { return (.Job(move j), .None) }
+    if move notices.try_recv() is .Ok(e) { return (.TimedOut, .Some(move e)) }
+    let slot = std.sync.IoSlot.new()
+    // Both watches are removed before close. There is no pending notification to recover.
+    defer { let _ = try std.sync.IoSlot.close(move slot) }
+    let a = slot.chan(requests)
+    let b = slot.chan(notices)
+    let until: Option<u64> = if delay is .Some(ms) { .Some(std.sync.wait_clock_ns() + ms * 1000000) } else { .None }
+    let chosen: Option<Option<u32>> = try std.sync.wait_any(mut slot, [a.source(), b.source()], until)
+    let job = slot.remove_chan(move a)
+    let event = slot.remove_chan(move b)
+    if move job is .Some(j) { return (.Job(move j), move event) }
+    if chosen is .None { return (.Closed, move event) }
+    if chosen is .Some(.Some(0)) {
+        if move requests.try_recv() is .Ok(j) { return (.Job(move j), move event) }
+        return (.Closed, move event)
+    }
+    (.TimedOut, move event)
+}
+
+test "a delayed route cannot bypass a key change and a local device has no remote target" {
+    let state = State {
+        store: .Development("test"), origin: "test", folder: "", device: .Some("here")
+        routes: [relay_link.Route { id: "away", key: "old", url: "test" }]
+    }
+    let machine = client.cloud.Machine {
+        device: "away", name: "Server", reach: .Connecting, trusted_key: .Some("new")
+    }
+    state.account.machines = [machine.clone(), client.cloud.Machine { device: "here", ..machine.clone() }]
+    assert state.targets() == [relay_link.Target { id: "away", key: "new" }]
+    assert state.peers().len() == 1 && state.peers()[0].endpoint is .None
+    state.routes[0].key = "new"
+    assert state.peers()[0].endpoint is .Some(_)
+    state.account.machines[0].reach = .KeyChanged
+    assert state.peers()[0].endpoint is .None && state.targets().is_empty()
+}
+
+@tag("live") test "a relay welcome queued beside a request does not end the worker or swallow the refresh" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let jobs = std.sync.Channel.unbounded<Job>()
+        defer std.sync.Channel.release(move jobs)
+        let notices = std.sync.Channel.unbounded<relay_link.Notice>()
+        defer std.sync.Channel.release(move notices)
+        let a = jobs.with_receiver { r => r.share() }
+        defer std.sync.Receiver.release(move a)
+        let b = notices.with_receiver { r => r.share() }
+        defer std.sync.Receiver.release(move b)
+        let _ = notices.try_send(.Routes([]))
+        let _ = notices.try_send(.Refresh)
+        let _ = jobs.try_send(.Resume)
+        let (resume, none) = wait(a, b, .Some(10))
+        assert resume is .Job(.Resume) && none is .None
+        let (empty, routes) = wait(a, b, .Some(10))
+        assert empty is .TimedOut && routes is .Some(.Routes(_))
+        let (again, refresh) = wait(a, b, .Some(10))
+        assert again is .TimedOut && refresh is .Some(.Refresh)
+        let (time, timeout) = wait(a, b, .Some(10))
+        assert time is .TimedOut && timeout is .None
+        scope {
+            let send = fork {
+                assert (try std.tasks.sleep(std.time.millis(30))) is .Ok(_)
+                let _ = jobs.try_send(.Resume)
+            }
+            let (later, no_event) = wait(a, b, .Some(2000))
+            std.tasks.Task.join_ok(move send)
+            assert later is .Job(.Resume) && no_event is .None
+        }
+    }
+}

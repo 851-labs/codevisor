@@ -161,6 +161,11 @@ pub fn main() -> u8 {
                                     let active = w.slab.v.look.active
                                     let refresh = a.window.computer_setup.take_refresh()
                                     let resumed = active && a.activation is .Away
+                                    for e in move account_line.take_events_if({ e => e is .Peers(_) }) {
+                                        if move e is .Peers(rows) {
+                                            workers.machines.send_latest(.Roster(move rows), { j => j is .Roster(_) })
+                                        }
+                                    }
                                     if resumed { account_line.send_latest(.Resume, { job => job is .Resume }) }
                                     if (refresh || resumed) && std.os.target_os() == MAC_OS {
                                         workers.audio.send_latest(.Refresh, { job => job is .Refresh })

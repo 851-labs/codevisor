@@ -2,15 +2,15 @@
 
 ## Left
 
-- [ ] (L) Use my other machines: see them, open their chats, send and get answers through Codevisor Cloud.
+- [x] (L) Use my other machines: see them, open their chats, send and get answers through Codevisor Cloud.
 - [ ] (L) Connect directly over the local network when that works, go back to the Cloud when it doesn’t, and keep my chat open meanwhile. Recover after sleep or a network change.
 - [ ] (M) Tell starting, connecting, syncing, updating, restarting, offline and too old apart, and see what I can do about each.
 - [ ] (M) Keep working on one machine while another is away, slow or restarting.
-- [ ] (M) Review a machine whose key has changed and trust the new key. Until then nothing is sent to it.
+- [x] (M) Review a machine whose key has changed and trust the new key. Until then nothing is sent to it.
 - [ ] (M) Keep the machines that the Swift app knows, without signing in or adding them again, and without seeing one twice.
 - [ ] (M) Turn on Connect over LAN, and learn whether the app or the server lacks the Local Network permission, with a button to the right place.
 - [ ] (M) See my machines in Settings: this Mac, those of my account and old direct connections, each with its name, icon, system and whether it is reachable. Show how each is connected.
-- [ ] (S) Refresh the list and see machines come, go and change while I look at it.
+- [x] (S) Refresh the list and see machines come, go and change while I look at it.
 - [ ] (S) Change the name and the icon of a machine, with Cancel and Save, and see the new one everywhere.
 - [ ] (S) Disconnect a machine after a question that says what stays on it.
 - [ ] (S) Understand why a machine is away: asleep or offline, blocked by a permission, too old, or with a new key. Each with the one thing that helps.

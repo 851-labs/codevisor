@@ -5,6 +5,7 @@ namespace client.machines
     pub machine: client.workspaces.Machine
     pub origin: Origin
     pub system: str = ""
+    pub changed_key: Option<str> = .None
     pub version: str = ""
 }
 @derive(Eq, Show) pub enum Origin {
@@ -14,7 +15,7 @@ namespace client.machines
 @derive(Eq, Show) pub struct Roster { pub all: Vec<Details>, pub lan: Lan }
 @derive(Eq, Show) pub enum Deed {
     Edit { name: str, icon: client.workspaces.MachineKind }
-    TrustKey
+    TrustKey(str)
     Disconnect
 }
 

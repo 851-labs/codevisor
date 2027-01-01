@@ -6,7 +6,7 @@ namespace relay_link
 pub struct Plan { pub login: Login, pub trusted: Vec<Target> }
 pub enum Job { Connect(Plan), Disconnect, Wake }
 pub enum Notice { Refresh, Routes(Vec<Route>), Expired }
-@derive(Eq) pub struct Route { pub id: str, pub url: str }
+@derive(Eq) pub struct Route { pub id: str, pub key: str, pub url: str }
 pub bundle Host = {
     std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio
     relay_channel.Locks, https.Native, https.Client
@@ -62,7 +62,9 @@ fn Link.sync(mut l: Link, notices: std.sync.Channel<Notice>) needs { std.sys.Net
         changed = true
     }
     if changed {
-        let routes = [Route { id: d.target.id.clone(), url: d.url.clone() } for d in l.doors]
+        let routes = [Route {
+            id: d.target.id.clone(), key: d.target.key.clone(), url: d.url.clone()
+        } for d in l.doors]
         let _ = notices.try_send(.Routes(move routes))
     }
 }
