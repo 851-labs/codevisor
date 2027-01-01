@@ -12,15 +12,17 @@ extern "C" {
 #endif
 
 // TextRun.face slots 0..3 are system sans (regular/medium/semibold/bold), 4 mono, 5 light sans,
-// 6 tabular-digits mono, 7 internal Windows icon font (lowered IconRuns); UI_FACE_USER..UI_FACE_SLOTS-1 are app-registered faces.
+// 6 tabular-digits mono, 7/8 italic and bold italic, 9 internal Windows icon font (lowered IconRuns); UI_FACE_USER..UI_FACE_SLOTS-1 are app-registered faces.
 #define UI_FACE_MONO         4u
 #define UI_FACE_LIGHT        5u
 #define UI_FACE_TABULAR_MONO 6u
-#define UI_FACE_ICON         7u
+#define UI_FACE_ITALIC       7u
+#define UI_FACE_BOLD_ITALIC  8u
+#define UI_FACE_ICON         9u
 #define UI_FACE_USER         16u
 #define UI_FACE_SLOTS        256u
 static inline uint32_t ui_win_sanitize_caller_face(uint32_t face) {
-    if (face > UI_FACE_TABULAR_MONO && face < UI_FACE_USER) return 0u;
+    if (face > UI_FACE_BOLD_ITALIC && face < UI_FACE_USER) return 0u;
     return face < UI_FACE_SLOTS ? face : 0u;
 }
 // TextRun.align: bits 0..1 horizontal align (0..2), bits 4..5 backdrop polarity, bit 7 overlay.

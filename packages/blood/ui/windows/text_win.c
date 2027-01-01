@@ -1,11 +1,11 @@
 // DirectWrite text engine for Windows, adapted from Blood v0.0.28 pkg/ui/win/text_win.c:
 // - IDWriteFactory3::CreateGlyphRunAnalysis with DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
-//   DWRITE_GRID_FIT_MODE_ENABLED, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, and
+//   DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, and
 //   CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1) feeding a 2048x2048 R8 shelf atlas
 //   with 4 quarter-pixel horizontal subbins (subbin * 0.25f).
 // - 1:1 logical pixel sizing: fontEmSize = (size_milli / 64.0f) * scale, pixelsPerDip = 1.0f
 //   (never scaled by 96/72).
-// - UTF-16 IDWriteFontFallback::MapCharacters (Segoe UI Variable Text / Segoe UI / Cascadia Mono / Consolas + custom
+// - UTF-16 IDWriteFontFallback::MapCharacters (Inter and JetBrains Mono with system fallback + custom
 //   .ttf/.otf files via IDWriteFontSetBuilder1::AddFontFile + IDWriteFontFamily::GetFamilyNames
 //   for CJK/symbol fallback), reusable shaping scratch buffers (0 per-frame calloc/free),
 //   and a bounded <= 4 MB shaped-glyph + width cache keyed by (face_slot, slot_rev, em_q4, opsz_bucket, utf8_hash).
@@ -26,6 +26,8 @@
 #endif
 #include "text_win.h"
 #include "dwrite_c.h"
+#include "../interface_fonts.h"
+#include "../linux/faces.c"
 #include "../ui_ime.h"
 #include "../ui_clips.h"
 #include <math.h>
@@ -62,25 +64,19 @@ _Static_assert(FACE_ID_CAP >= UI_FACE_SLOTS && FACE_ID_CAP <= 0x3FFFu, "face_cac
 
 #define DW_RELEASE(p) do { if (p) { (p)->lpVtbl->Release(p); (p) = NULL; } } while (0)
 
-// Optical-size buckets for default Segoe UI Variable sans slots (0..3, 5).
-typedef enum UiOpszBucket {
-    UI_OPSZ_SMALL   = 0u, // < 12.0 pt    -> opsz = 8.0
-    UI_OPSZ_TEXT    = 1u, // 12..<20.0 pt -> opsz = 10.5 (slot->face)
-    UI_OPSZ_DISPLAY = 2u, // >= 20.0 pt   -> opsz = 36.0
-    UI_OPSZ_COUNT   = 3u,
-} UiOpszBucket;
+// Inter has an optical size axis from 14 to 32 points.
+enum { UI_OPSZ_TEXT = 14u, UI_OPSZ_COUNT = 33u };
 
 typedef struct FaceSlot {
+    UiOwnFace              own;
     WCHAR                  family[FAMILY_CAP];
     DWRITE_FONT_WEIGHT     weight;
     DWRITE_FONT_STYLE      style;
     IDWriteFontCollection *collection; // NULL => system font collection
-    IDWriteFontFace       *face;       // Resolved primary face (Text bucket when has_opsz)
+    IDWriteFontFace       *face;       // Primary face at the default optical size
     IDWriteFontFace       *opsz_face[UI_OPSZ_COUNT]; // Lazily instantiated Small/Display faces
     DWRITE_FONT_METRICS    metrics;    // Kept from primary face for consistent line heights
     uint16_t               face_id;
-    bool                   opsz_tried[UI_OPSZ_COUNT];
-    bool                   has_opsz;    // True on default Segoe UI Variable sans slots
     bool                   axis_weight; // True when face uses a variable wght axis override
     bool                   set;
 } FaceSlot;
@@ -150,6 +146,7 @@ typedef struct ScriptRun {
 
 struct UiText {
     IDWriteFactory3       *factory;
+    MemoryLoader          *loader;
     IDWriteFontCollection *sys_col;
     IDWriteTextAnalyzer   *analyzer;
     IDWriteFontFallback   *fallback;
@@ -656,18 +653,15 @@ static IDWriteFontFace *apply_variable_weight(
 }
 
 static uint32_t slot_opsz_bucket(const FaceSlot *slot, float size_pt) {
-    if (!slot || !slot->has_opsz || !isfinite(size_pt)) return UI_OPSZ_TEXT;
-    if (size_pt < 12.0f) return UI_OPSZ_SMALL;
-    if (size_pt < 20.0f) return UI_OPSZ_TEXT;
-    return UI_OPSZ_DISPLAY;
+    if (!slot || slot->own == UI_OWN_NONE || !isfinite(size_pt)) return UI_OPSZ_TEXT;
+    return (uint32_t)lroundf(fminf(32, fmaxf(6, size_pt)));
 }
 
 static IDWriteFontFace *slot_face_for_bucket(FaceSlot *slot, uint32_t bucket) {
     if (!slot || !slot->face) return NULL;
-    if (!slot->has_opsz || bucket == UI_OPSZ_TEXT || bucket >= UI_OPSZ_COUNT) return slot->face;
-    if (!slot->opsz_tried[bucket]) {
-        slot->opsz_tried[bucket] = true;
-        FLOAT target = (bucket == UI_OPSZ_SMALL) ? 8.0f : 36.0f;
+    if (slot->own == UI_OWN_NONE || slot->own == UI_OWN_MONO || bucket <= UI_OPSZ_TEXT || bucket >= UI_OPSZ_COUNT) return slot->face;
+    if (!slot->opsz_face[bucket]) {
+        FLOAT target = (FLOAT)bucket;
         slot->opsz_face[bucket] = create_variable_axis_face(
             slot->face, DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE, target, 0.05f
         );
@@ -869,12 +863,19 @@ static bool resolve_postscript_in_collection(
     return true;
 }
 
+static bool resolve_reference(UiText *, IDWriteFontFile *, DWRITE_FONT_WEIGHT, FaceSlot *);
 static bool resolve_font_file(UiText *t, const WCHAR *wpath, DWRITE_FONT_WEIGHT weight, FaceSlot *out) {
     if (!t || !t->factory || !wpath || wpath[0] == 0) return false;
     IDWriteFontFile *ffile = NULL;
     HRESULT hr = t->factory->lpVtbl->CreateFontFileReference(t->factory, wpath, NULL, &ffile);
     if (FAILED(hr) || !ffile) return false;
 
+    return resolve_reference(t, ffile, weight, out);
+}
+
+// Consumes one file reference. System fallback uses this collection first.
+static bool resolve_reference(UiText *t, IDWriteFontFile *ffile, DWRITE_FONT_WEIGHT weight, FaceSlot *out) {
+    HRESULT hr;
     IDWriteFontSetBuilder *b0 = NULL;
     hr = t->factory->lpVtbl->CreateFontSetBuilder(t->factory, &b0);
     if (FAILED(hr) || !b0) { DW_RELEASE(ffile); return false; }
@@ -942,14 +943,42 @@ static bool init_default_slot(UiText *t, uint32_t slot, const WCHAR *primary, co
     return false;
 }
 
-// Prefer Windows 11's Segoe UI Variable Text (supports continuous wght=300..700 with
-// identical vertical metrics to Segoe UI), falling back to Segoe UI then Arial on Windows 10.
-static bool init_default_sans_slot(UiText *t, uint32_t slot, DWRITE_FONT_WEIGHT weight) {
-    if (resolve_family_in_collection(t, t->sys_col, L"Segoe UI Variable Text", weight, true, &t->slots[slot])) {
-        t->slots[slot].has_opsz = true;
-        return true;
+static bool init_interface(UiText *t) {
+    MemoryLoader *loader = NULL;
+    if (FAILED(t->factory->lpVtbl->CreateInMemoryFontFileLoader(t->factory, &loader))) return false;
+    if (FAILED(t->factory->lpVtbl->RegisterFontFileLoader(t->factory, loader))) {
+        DW_RELEASE(loader);
+        return false;
     }
-    return init_default_slot(t, slot, L"Segoe UI", L"Arial", weight);
+    t->loader = loader;
+    static const struct { UiOwnFace face; DWRITE_FONT_WEIGHT weight; } slots[] = {
+        {UI_OWN_SANS, 400}, {UI_OWN_SANS, 500}, {UI_OWN_SANS, 600}, {UI_OWN_SANS, 700},
+        {UI_OWN_MONO, 400}, {UI_OWN_SANS, 300}, {UI_OWN_SANS, 400},
+        {UI_OWN_ITALIC, 400}, {UI_OWN_ITALIC, 700}
+    };
+    for (UiOwnFace kind = UI_OWN_SANS; kind <= UI_OWN_MONO; ++kind) {
+        size_t len;
+        const uint8_t *bytes = ui_own_face(kind, &len);
+        IDWriteFontFile *file = NULL;
+        if (FAILED(loader->lpVtbl->CreateInMemoryFontFileReference(loader, t->factory, bytes, (UINT32)len, NULL, &file)))
+            return false;
+        for (size_t i = 0; i < sizeof slots / sizeof *slots; ++i) {
+            if (slots[i].face != kind) continue;
+            FaceSlot *slot = &t->slots[i];
+            file->lpVtbl->AddRef(file);
+            if (!resolve_reference(t, file, slots[i].weight, slot)) {
+                DW_RELEASE(file);
+                return false;
+            }
+            slot->own = kind;
+            slot->weight = slots[i].weight;
+            slot->face = apply_variable_weight(slot->face, slot->weight, &slot->axis_weight);
+            slot->face_id = intern_face(t, slot->face, NULL);
+            slot->face->lpVtbl->GetMetrics(slot->face, &slot->metrics);
+        }
+        DW_RELEASE(file);
+    }
+    return true;
 }
 
 UiText *ui_text_create(float scale) {
@@ -970,9 +999,9 @@ UiText *ui_text_create(float scale) {
     t->scale = (isfinite(scale) && scale >= 0.5f) ? scale : 1.0f;
     t->next_face_id = 1u;
 
-    HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, &UI_IID_IDWriteFactory3, (IUnknown **)&t->factory);
+    HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, &UI_IID_IDWriteFactory5, (IUnknown **)&t->factory);
     if (FAILED(hr) || !t->factory) {
-        fprintf(stderr, "ui text_win: DWriteCreateFactory(IDWriteFactory3) failed (0x%08lx)\n", (unsigned long)hr);
+        fprintf(stderr, "ui text_win: DWriteCreateFactory(IDWriteFactory5) failed (0x%08lx)\n", (unsigned long)hr);
         ui_text_destroy(t);
         return NULL;
     }
@@ -992,48 +1021,12 @@ UiText *ui_text_create(float scale) {
         return NULL;
     }
 
-    // Default system faces: Segoe UI Variable Text (fallback Segoe UI) + Cascadia Mono / Consolas.
-    static const DWRITE_FONT_WEIGHT sans_w[4] = {
-        DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_MEDIUM,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_WEIGHT_BOLD
-    };
-    for (uint32_t w = 0u; w < 4u; w++) {
-        init_default_sans_slot(t, w, sans_w[w]);
-    }
-    init_default_slot(t, UI_FACE_MONO, L"Cascadia Mono", L"Consolas", DWRITE_FONT_WEIGHT_REGULAR);
-    init_default_sans_slot(t, UI_FACE_LIGHT, DWRITE_FONT_WEIGHT_LIGHT);
-    init_default_slot(t, UI_FACE_TABULAR_MONO, L"Cascadia Mono", L"Consolas", DWRITE_FONT_WEIGHT_REGULAR);
-    init_default_slot(t, UI_FACE_ICON, L"Segoe Fluent Icons", L"Segoe MDL2 Assets", DWRITE_FONT_WEIGHT_REGULAR);
-
-    if (!t->slots[0].set) {
-        // Ultimate fallback: first family in system font collection.
-        UINT32 n = t->sys_col->lpVtbl->GetFontFamilyCount(t->sys_col);
-        if (n > 0u) {
-            IDWriteFontFamily *ff = NULL;
-            if (SUCCEEDED(t->sys_col->lpVtbl->GetFontFamily(t->sys_col, 0u, &ff)) && ff) {
-                extract_family_name(ff, t->slots[0].family, FAMILY_CAP);
-                IDWriteFont *f = NULL;
-                if (SUCCEEDED(ff->lpVtbl->GetFirstMatchingFont(ff, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &f)) && f) {
-                    IDWriteFontFace *face = NULL;
-                    if (SUCCEEDED(f->lpVtbl->CreateFontFace(f, &face)) && face) {
-                        t->slots[0].face = face;
-                        t->slots[0].weight = DWRITE_FONT_WEIGHT_REGULAR;
-                        face->lpVtbl->GetMetrics(face, &t->slots[0].metrics);
-                        t->slots[0].face_id = intern_face(t, face, NULL);
-                        t->slots[0].set = true;
-                    }
-                    DW_RELEASE(f);
-                }
-                DW_RELEASE(ff);
-            }
-        }
-    }
-    if (!t->slots[0].set) {
-        fprintf(stderr, "ui text_win: no system font face found\n");
+    if (!init_interface(t)) {
         ui_text_destroy(t);
         return NULL;
     }
-    forget_glyphs(t);
+    init_default_slot(t, UI_FACE_ICON, L"Segoe Fluent Icons", L"Segoe MDL2 Assets", DWRITE_FONT_WEIGHT_REGULAR);
+
     return t;
 }
 
@@ -1046,6 +1039,10 @@ void ui_text_destroy(UiText *t) {
     DW_RELEASE(t->fallback);
     DW_RELEASE(t->analyzer);
     DW_RELEASE(t->sys_col);
+    if (t->loader) {
+        t->factory->lpVtbl->UnregisterFontFileLoader(t->factory, t->loader);
+        DW_RELEASE(t->loader);
+    }
     DW_RELEASE(t->factory);
     free(t->sc_text);
     free(t->sc_glyphs);
@@ -1137,7 +1134,15 @@ bool ui_text_register_face(UiText *t, uint32_t face, const uint8_t *spec, uint64
     FaceSlot found;
     memset(&found, 0, sizeof(found));
     bool ok = false;
-    if (spec_is_file_path(spec, spec_len)) {
+    if (wcsncmp(wspec, L".AppleSystemUIFont", 18) == 0) {
+        FaceSlot *source = &t->slots[wcsncmp(wspec + 18, L"Monospaced", 10) == 0 ? UI_FACE_MONO :
+                                    weight == UI_FACE_LIGHT ? UI_FACE_LIGHT : weight > 3 ? 3 : weight];
+        found = *source;
+        memset(found.opsz_face, 0, sizeof(found.opsz_face));
+        found.face->lpVtbl->AddRef(found.face);
+        found.collection->lpVtbl->AddRef(found.collection);
+        ok = true;
+    } else if (spec_is_file_path(spec, spec_len)) {
         ok = resolve_font_file(t, wspec, dw_w, &found);
     } else {
         ok = resolve_family_in_collection(t, t->sys_col, wspec, dw_w, true, &found);
@@ -1194,11 +1199,11 @@ static bool ensure_ct_atlas(UiText *t) {
 
 static const GlyphEntry *raster_glyph(
     UiText *t, IDWriteFontFace *face, uint16_t face_id,
-    uint32_t em_q4, uint16_t gid, uint32_t subbin, bool is_icon
+    uint32_t em_q4, uint16_t gid, uint32_t subbin, bool is_icon, uint32_t ink
 ) {
     if (!t || !face || face_id == 0u) return NULL;
-    // Key layout (64 bits): icon (1, bit 50) | face_id (16) | em_q4 (16) | gid (16) | subbin (2).
-    uint64_t key = ((uint64_t)(is_icon ? 1u : 0u) << 50) | ((uint64_t)face_id << 34) |
+    // Key layout (64 bits): ink (2) | icon (1, bit 50) | face_id (16) | em_q4 (16) | gid (16) | subbin (2).
+    uint64_t key = ((uint64_t)ink << 51) | ((uint64_t)(is_icon ? 1u : 0u) << 50) | ((uint64_t)face_id << 34) |
                    ((uint64_t)(em_q4 & 0xFFFFu) << 18) |
                    ((uint64_t)gid << 2) | (uint64_t)(subbin & 3u);
     uint32_t home = (uint32_t)((key * 0x9E3779B97F4A7C15uLL) >> (64u - GLYPH_BITS));
@@ -1236,7 +1241,7 @@ static const GlyphEntry *raster_glyph(
         NULL,
         DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
         DWRITE_MEASURING_MODE_NATURAL,
-        DWRITE_GRID_FIT_MODE_ENABLED,
+        DWRITE_GRID_FIT_MODE_DISABLED,
         DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
         (FLOAT)(subbin & 3u) * 0.25f,
         0.0f,
@@ -1255,6 +1260,14 @@ static const GlyphEntry *raster_glyph(
         DW_RELEASE(analysis);
         *e = (GlyphEntry){ .key = key, .used = true };
         return e;
+    }
+    if (!is_icon && bw <= GLYPH_MAX_PX - 2 && bh <= GLYPH_MAX_PX - 2) {
+        --bounds.left;
+        --bounds.top;
+        ++bounds.right;
+        ++bounds.bottom;
+        bw += 2;
+        bh += 2;
     }
     uint32_t gw = (uint32_t)bw;
     uint32_t gh = (uint32_t)bh;
@@ -1278,7 +1291,7 @@ static const GlyphEntry *raster_glyph(
             NULL,
             DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
             DWRITE_MEASURING_MODE_NATURAL,
-            DWRITE_GRID_FIT_MODE_ENABLED,
+            DWRITE_GRID_FIT_MODE_DISABLED,
             DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
             (FLOAT)(subbin & 3u) * 0.25f,
             0.0f,
@@ -1341,7 +1354,23 @@ static const GlyphEntry *raster_glyph(
         uint8_t *dst_g = t->atlas + (size_t)(ay + r) * UI_ATLAS_DIM + ax;
         if (uw != gw || uh != gh) memset(dst_g, 0, uw);
         if (r >= dy_g && r - dy_g < gh) {
-            memcpy(dst_g + dx_g, t->scratch + (size_t)(r - dy_g) * gw, gw);
+            // DirectWrite gives us coverage. Widen each edge by half the shared
+            // ink amount in device pixels, once when inserting into the atlas.
+            uint32_t y = r - dy_g;
+            const uint8_t *src = t->scratch + (size_t)y * gw;
+            if (is_icon) {
+                memcpy(dst_g + dx_g, src, gw);
+                continue;
+            }
+            const float radius = inks[ink].more_px * 0.5f;
+            for (uint32_t x = 0; x < gw; ++x) {
+                int a = src[x], extra = 0;
+                if (x && src[x-1] > a) extra += src[x-1] - a;
+                if (x+1 < gw && src[x+1] > a) extra += src[x+1] - a;
+                if (y && *(src + x - gw) > a) extra += *(src + x - gw) - a;
+                if (y+1 < gh && src[x+gw] > a) extra += src[x+gw] - a;
+                dst_g[dx_g+x] = (uint8_t)fminf(255, a + radius * extra + 0.5f);
+            }
         }
     }
     if (t->atlas_rgba) {
@@ -1438,7 +1467,7 @@ static uint32_t pick_shape_chunk_len(const WCHAR *wstr, uint32_t start, uint32_t
 
 static uint32_t shape_utf16(
     UiText *t, const FaceSlot *slot, IDWriteFontFace *primary_face,
-    const WCHAR *wstr, uint32_t wlen, float base_em_px, bool intern_faces,
+    const WCHAR *wstr, uint32_t wlen, float base_em_px, float tracking, bool intern_faces,
     float *out_width_px, bool *out_all_interned, bool *out_complete
 ) {
     *out_width_px = 0.0f;
@@ -1446,7 +1475,12 @@ static uint32_t shape_utf16(
     if (out_complete) *out_complete = false;
     if (!t || !slot || !slot->face || !wstr || wlen == 0u) return 0u;
     if (!primary_face) primary_face = slot->face;
-    bool keep_primary = slot->axis_weight || (primary_face != slot->face);
+    // DirectWrite's DWRITE_FONT_FEATURE and DWRITE_TYPOGRAPHIC_FEATURES.
+    // Match the tnum and case features in the HarfBuzz path.
+    static const struct Feature { UINT32 tag, value; } digits[] = {{0x6d756e74, 1}, {0x65736163, 1}};
+    static const struct { const struct Feature *features; UINT32 count; } tabular = {digits, 2};
+    const void *features = slot == &t->slots[UI_FACE_TABULAR_MONO] ? &tabular : NULL;
+    bool keep_primary = slot->own != UI_OWN_NONE || slot->axis_weight || (primary_face != slot->face);
 
     CTextSource src = { .iface = { &g_src_vtbl }, .text = wstr, .len = wlen, .locale = L"" };
     IDWriteFontCollection *base_col = slot->collection ? slot->collection : t->sys_col;
@@ -1572,7 +1606,8 @@ static uint32_t shape_utf16(
                         actual = 0u;
                         hrg = t->analyzer->lpVtbl->GetGlyphs(
                             t->analyzer, wstr + rstart, rlen, run_face, FALSE, FALSE,
-                            &sink.runs[si].sa, L"", NULL, NULL, NULL, 0u,
+                            &sink.runs[si].sa, L"", NULL, features ? &features : NULL,
+                            features ? &rlen : NULL, features ? 1u : 0u,
                             max_g, t->sh_cmap, t->sh_tprops, t->sh_gids, t->sh_gprops, &actual
                         );
                         if (hrg == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) && max_g < SHAPE_CALL_GLYPH_MAX) {
@@ -1588,7 +1623,8 @@ static uint32_t shape_utf16(
                     HRESULT hrp = t->analyzer->lpVtbl->GetGlyphPlacements(
                         t->analyzer, wstr + rstart, t->sh_cmap, t->sh_tprops, rlen,
                         t->sh_gids, t->sh_gprops, actual, run_face, run_em_quant,
-                        FALSE, FALSE, &sink.runs[si].sa, L"", NULL, NULL, 0u,
+                        FALSE, FALSE, &sink.runs[si].sa, L"", features ? &features : NULL,
+                        features ? &rlen : NULL, features ? 1u : 0u,
                         t->sh_advs, t->sh_offs
                     );
                     if (FAILED(hrp)) { complete = false; continue; }
@@ -1623,6 +1659,7 @@ static uint32_t shape_utf16(
                         uint32_t cl_tagged = (cl & ~UI_CLUSTER_FLAGS)
                             | (wstr[cl] == L' ' ? UI_CLUSTER_SPACE : 0u)
                             | ((run_is_symbol || cp_is_pua_icon(wstr, cl, wlen)) ? UI_CLUSTER_ICON : 0u);
+                        if (run_face == primary_face && t->sh_advs[gi] > 0) t->sh_advs[gi] += tracking;
                         t->shaped[out_n++] = (ShapedGlyph){
                             .face = run_face,
                             .face_id = run_face_id,
@@ -1659,7 +1696,7 @@ static uint32_t shape_cache_home(
     uint32_t face_slot, uint32_t slot_rev, uint32_t em_q4, uint32_t opsz_bucket, uint64_t utf8_hash
 ) {
     uint64_t k = utf8_hash;
-    k ^= ((uint64_t)(opsz_bucket & 3u) << 56) ^ ((uint64_t)face_slot << 48)
+    k ^= ((uint64_t)(opsz_bucket & 63u) << 56) ^ ((uint64_t)face_slot << 48)
        ^ ((uint64_t)slot_rev << 24) ^ (uint64_t)em_q4;
     k *= 0x9E3779B97F4A7C15uLL;
     return (uint32_t)(k >> (64u - SHAPE_CACHE_BITS));
@@ -1710,8 +1747,10 @@ static uint32_t shape_cached_opsz(
     float tw = 0.0f;
     bool all_interned = false;
     bool complete = false;
+    const FaceSlot *slot = &t->slots[face_slot];
+    float tracking = slot->own == UI_OWN_NONE ? 0 : own_tracking(slot->own, slot->weight, bucket) * em_px / 1000;
     uint32_t n = shape_utf16(
-        t, &t->slots[face_slot], primary_face, t->u16_buf, wlen, em_px, true,
+        t, &t->slots[face_slot], primary_face, t->u16_buf, wlen, em_px, tracking, true,
         &tw, &all_interned, &complete
     );
     t->last_shape_complete = complete;
@@ -1767,6 +1806,7 @@ static uint32_t shape_cached(
 
 typedef struct EmitCtx {
     blood_f16x4 color;
+    uint32_t ink;
     float opacity;
     uint32_t    clip_ix;
     GlyphInst  *out;
@@ -1783,7 +1823,7 @@ static void emit_glyph(
     if (em->n >= em->cap || !isfinite(gx) || !isfinite(base_px) || !isfinite(dy)) return;
     float fl = floorf(gx);
     uint32_t subbin = (uint32_t)floorf((gx - fl) * 4.0f) & 3u;
-    const GlyphEntry *e = raster_glyph(t, face, face_id, em_q4, gid, subbin, is_icon);
+    const GlyphEntry *e = raster_glyph(t, face, face_id, em_q4, gid, subbin, is_icon, em->ink);
     if (!e || e->w == 0u || e->h == 0u) return;
     float inv = 1.0f / (float)UI_ATLAS_DIM;
     uint32_t out_ix = em->n++;
@@ -1875,7 +1915,15 @@ static void emit_range(UiText *t, EmitCtx *em, const ShapedGlyph *glyphs, uint32
     }
 }
 
-static void face_metrics_px(const DWRITE_FONT_METRICS *fm, float em_px, float *ascent_px, float *descent_px, float *line_px) {
+static void face_metrics_px(const FaceSlot *slot, float scale, float em_px, float *ascent_px, float *descent_px, float *line_px) {
+    const DWRITE_FONT_METRICS *fm = &slot->metrics;
+    if (slot->own != UI_OWN_NONE) {
+        own_line(em_px / scale, ascent_px, descent_px);
+        *ascent_px *= scale;
+        *descent_px *= scale;
+        *line_px = *ascent_px + *descent_px;
+        return;
+    }
     float du = fm->designUnitsPerEm > 0u ? (float)fm->designUnitsPerEm : 2048.0f;
     float k = em_px / du;
     *ascent_px = (float)fm->ascent * k;
@@ -1921,7 +1969,7 @@ static void emit_line(UiText *t, EmitCtx *em, uint32_t fslot, const uint8_t *utf
     }
     float ox = box_x + ui_align_offset(tr->align, box_w, tw);
     float asc = 0.0f, desc = 0.0f, line = 0.0f;
-    face_metrics_px(&slot->metrics, em_px, &asc, &desc, &line);
+    face_metrics_px(slot, sc, em_px, &asc, &desc, &line);
     float cap_px = (tr->align & UI_RUN_TRIM_CAP) != 0u ? face_cap_px(&slot->metrics, em_px) : 0.0f;
     float base = ui_single_line_baseline(tr, sc, asc, desc, line, cap_px);
     emit_range(t, em, glyphs, 0u, keep, ox, base);
@@ -1946,7 +1994,7 @@ static uint32_t emit_wrapped(
     float bottom = (tr->rect[1] + tr->rect[3]) * sc;
     double rel_bottom = (double)tr->rect[3] * (double)sc + 0.5;
     float asc = 0.0f, desc = 0.0f, line = 0.0f;
-    face_metrics_px(&slot->metrics, em_px, &asc, &desc, &line);
+    face_metrics_px(slot, sc, em_px, &asc, &desc, &line);
     bool untrimmed = false;
     float pitch_pt = ui_run_line_pitch(tr, &untrimmed);
     bool explicit_pitch = pitch_pt > 0.0f;
@@ -2164,7 +2212,7 @@ static uint32_t text_shape_impl(
         if (defer_vclip) {
             const DWRITE_FONT_METRICS *fm = &t->slots[fslot].metrics;
             float asc = 0.0f, desc = 0.0f, line = 0.0f;
-            face_metrics_px(fm, em_px, &asc, &desc, &line);
+            face_metrics_px(&t->slots[fslot], t->scale, em_px, &asc, &desc, &line);
             float cap_px = (!wrapped && trim_cap) ? face_cap_px(fm, em_px) : 0.0f;
             UiVclipStatus st = ui_vclip_plan(
                 &vp, tr, wrapped, trim_cap, pitch_pt, asc, desc, line, cap_px);
@@ -2186,12 +2234,11 @@ static uint32_t text_shape_impl(
         em.clip_ix = clip_ix | (pol << 30);
         float a = (float)tr->rgba[3] / 255.0f;
         em.opacity = a;
-        em.color = ui_f16x4(
-            ui_win_srgb_to_lin(tr->rgba[0]) * a,
-            ui_win_srgb_to_lin(tr->rgba[1]) * a,
-            ui_win_srgb_to_lin(tr->rgba[2]) * a,
-            a
-        );
+        float red = ui_win_srgb_to_lin(tr->rgba[0]);
+        float green = ui_win_srgb_to_lin(tr->rgba[1]);
+        float blue = ui_win_srgb_to_lin(tr->rgba[2]);
+        em.color = ui_f16x4(red * a, green * a, blue * a, a);
+        em.ink = ink_step(red, green, blue);
 
         uint32_t g_start = em.n;
         uint32_t drawn = 0u;
@@ -2323,7 +2370,7 @@ bool ui_text_query_cleartype_params(const UiText *t, void *hmonitor, UiClearType
                 t->factory, &gr, NULL,
                 DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
                 DWRITE_MEASURING_MODE_NATURAL,
-                DWRITE_GRID_FIT_MODE_ENABLED,
+                DWRITE_GRID_FIT_MODE_DISABLED,
                 DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
                 0.0f, 0.0f, &ga)) && ga) {
             FLOAT bg = gamma, bec = ec, bctl = ctl;
@@ -2339,7 +2386,7 @@ bool ui_text_query_cleartype_params(const UiText *t, void *hmonitor, UiClearType
                 t->factory, &gr, NULL,
                 DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
                 DWRITE_MEASURING_MODE_NATURAL,
-                DWRITE_GRID_FIT_MODE_ENABLED,
+                DWRITE_GRID_FIT_MODE_DISABLED,
                 DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
                 0.0f, 0.0f, &ga_gray)) && ga_gray) {
             FLOAT gbg = gamma, gbec = gray_ec, gbctl = 0.0f;
@@ -2412,7 +2459,7 @@ float ui_text_measure(
         if (ensure_u16_scratch(t, (uint32_t)text_len + 1u)) {
             uint32_t wlen = 0u;
             if (utf8_to_utf16_buf(text, text_len, t->u16_buf, t->u16_cap, &wlen) && wlen > 0u) {
-                (void)shape_utf16(t, use_slot, use_slot->face, t->u16_buf, wlen, em_px, false, &width_px, NULL, NULL);
+                (void)shape_utf16(t, use_slot, use_slot->face, t->u16_buf, wlen, em_px, 0, false, &width_px, NULL, NULL);
             }
         }
         drop_slot(&temp_slot);
@@ -2611,7 +2658,7 @@ bool ui_text_font_metrics(UiText *t, float size_pt, uint32_t face, float out[4])
     if (!t->slots[fslot].set || !t->slots[fslot].face) return false;
     const DWRITE_FONT_METRICS *fm = &t->slots[fslot].metrics;
     float asc = 0.0f, desc = 0.0f, line = 0.0f;
-    face_metrics_px(fm, pt, &asc, &desc, &line);
+    face_metrics_px(&t->slots[fslot], 1, pt, &asc, &desc, &line);
     float lead = fmaxf(line - asc - desc, 0.0f);
     float cap = face_cap_px(fm, pt);
     if (!isfinite(asc) || !(asc > 0.0f) || !isfinite(desc) || !isfinite(lead) || !isfinite(cap)) {

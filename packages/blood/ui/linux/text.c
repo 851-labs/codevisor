@@ -52,18 +52,7 @@ _Static_assert(SHAPE_CACHE_MAX_GLYPHS <= SHAPE_INIT_CAP, "SHAPE_CACHE_MAX_GLYPHS
 // The shapes as they were drawn. Fitting them to the pixels makes words sharper and wrong, and nothing else does it now.
 #define LOAD FT_LOAD_NO_HINTING
 
-// Core Graphics draws every letter a little fatter than its outline, in four steps by how bright its color is, and the
-// layout and the colors are made for that. `from` is the luminance where a step starts, as in ../mac/metal_mac.m.
-enum { INK_STEPS = 4 };
-static const struct { float from, more_px; } inks[INK_STEPS] = { { 0.0f, 0.10f }, { 0.1274f, 0.15f }, { 0.3763f, 0.22f }, { 0.6308f, 0.29f } };
-static uint32_t ink_step(blood_f16x4 premultiplied) {
-    const float a = (float)premultiplied[3];
-    if (!(a > 0.0f)) return 0u;
-    const float y = (0.2126f * (float)premultiplied[0] + 0.7152f * (float)premultiplied[1] + 0.0722f * (float)premultiplied[2]) / a;
-    uint32_t step = 0u;
-    while (step + 1u < INK_STEPS && y >= inks[step + 1u].from - 0.0005f) step++;
-    return step;
-}
+#include "../interface_fonts.h"
 
 // Where the glyphs of a slot come from.
 typedef struct {
@@ -385,23 +374,6 @@ static FT_Face open_face(UiText *t, const FaceSource *from, float pt) {
     return face;
 }
 
-// How far apart the letters of our own fonts are, in thousandths of their size. The layout is made for San Francisco, which
-// is wide when small and tight when large, and Inter and JetBrains Mono shall take the same room.
-static float own_tracking(const FaceSource *from, float pt) {
-    static const struct { float pt, by; } sans[] = {
-        { 9, 17 }, { 10, 12 }, { 11, 6 }, { 12, 0 }, { 13, -6 }, { 14, -11 }, { 15, -16 }, { 16, -20 }, { 17, -26 }, { 18, -25 }, { 20, -23 }, { 24, 3 }, { 28, 14 },
-    };
-    enum { SIZES = sizeof sans / sizeof *sans };
-    if (from->from != OWN_FACE) return 0.0f;
-    if (from->own.face == UI_OWN_MONO) return 18.0f;
-    const float own = from->own.weight >= 600 ? 5.0f : -1.0f;
-    if (pt <= sans[0].pt) return own + sans[0].by;
-    for (int i = 1; i < SIZES; i++) {
-        if (pt <= sans[i].pt) return own + sans[i - 1].by + (sans[i].by - sans[i - 1].by) * (pt - sans[i - 1].pt) / (sans[i].pt - sans[i - 1].pt);
-    }
-    return own + sans[SIZES - 1].by;
-}
-
 // Slot 'slot' at 'size_milli', made on first use and kept in a small LRU; a slot nobody filled
 // is the regular sans.
 static SizedFont *get_font(UiText *t, uint32_t slot, uint16_t size_milli) {
@@ -464,14 +436,13 @@ static SizedFont *get_font(UiText *t, uint32_t slot, uint16_t size_milli) {
     f->ft = face;
     f->hb = hb;
     f->color_scale = 0.0f;
-    f->tracking = own_tracking(&t->faces[slot], pt) * pt * t->scale / 1000.0f;
+    f->tracking = (t->faces[slot].from == OWN_FACE ? own_tracking(t->faces[slot].own.face, t->faces[slot].own.weight, pt) : 0.0f) * pt * t->scale / 1000.0f;
     // Ascent, descent and what is left of a line are whole points each, as on the Mac.
     float em = pt * t->scale / (float)(face->units_per_EM ? face->units_per_EM : 1000u);
     float up = roundf((float)face->ascender * em / t->scale), down = roundf(-(float)face->descender * em / t->scale);
     // Our own fonts have the lines of San Francisco and its Mono, so that everything lies where it does on the Mac.
     if (t->faces[slot].from == OWN_FACE) {
-        up = roundf(0.9668f * pt);
-        down = roundf(0.2109f * pt);
+        own_line(pt, &up, &down);
     }
     float gap = fmaxf(roundf((float)(face->height - face->ascender + face->descender) * em / t->scale), 0.0f);
     f->ascent_px = up * t->scale;
@@ -800,7 +771,9 @@ static void emit_glyph(UiText *t, Emit *em, SizedFont *f, uint32_t gid, float gx
     bool single_bin = (f->key & 0xFFFFu) > GLYPH_SINGLE_BIN_PX * 4u;
     float fl = single_bin ? roundf(gx) : floorf(gx);
     uint32_t subbin = single_bin ? 0u : ((uint32_t)floorf((gx - fl) * 4.0f) & 3u);
-    const GlyphEntry *e = raster(t, f, gid, subbin, ink_step(em->color));
+    const float alpha = (float)em->color[3];
+    const uint32_t ink = alpha > 0 ? ink_step((float)em->color[0] / alpha, (float)em->color[1] / alpha, (float)em->color[2] / alpha) : 0;
+    const GlyphEntry *e = raster(t, f, gid, subbin, ink);
     if (!e || e->w == 0 || e->h == 0) return;
     float inv = 1.0f / (float)(e->colored ? t->color.side : t->cover.side);
     GlyphInst *g = &em->out[em->n++];
