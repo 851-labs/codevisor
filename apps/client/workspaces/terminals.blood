@@ -25,3 +25,9 @@ pub service Terminals {
     fn ask(target: Target, request: TerminalRequest) -> core.RequestId
     fn take_events() -> Vec<TerminalEvent>
 }
+
+/// Only the machine can restore a process and its output. The device remembers where it was reading.
+@derive(Eq, std.Json) pub struct TerminalBookmark {
+    pub session: str
+    pub row: Option<u64> = .None
+}

@@ -210,3 +210,16 @@ test "terminal activity follows the shared pane, not a title shared by two shell
     s.reconcile(w, 3)
     assert s.tabs[1].leaves[0].header_icon(s.remote, p).status == ""
 }
+
+test "terminal layout restores the machine session and scroll row without saving the screen" {
+    let w = scratch_workspace()
+    w.tabs[0].resource = .Some("shell-key")
+    let s = State.new(w)
+    let mark = client.workspaces.TerminalBookmark { session: "original", row: .Some(72) }
+    s.tabs[0].leaves[0].content.restore_terminal(mark)
+    let json = s.device_layout() ?? return assert false
+    let restored = State.from_layout(w, json)
+    let leaf = restored.tabs[0].leaves[0]
+    assert leaf.content.terminal_bookmark() == .Some(mark)
+    assert leaf.terminal_resource == .Some("shell-key")
+}

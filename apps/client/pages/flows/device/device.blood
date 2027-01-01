@@ -9,12 +9,14 @@ namespace client.pages
 }
 @derive(std.Json) struct SavedTab {
     pending: Option<Vec<PendingPane>> = .None
+    terminals: Option<Vec<SavedTerminal>> = .None
     reviews: Option<Vec<SavedReview>> = .None
     identities: Option<Vec<Link>> = .None
     imported: Option<Vec<Link>> = .None
     id: str, name: Option<str>, tree: kit.dock.StoredTree, shared: Vec<Link>, drafts: Vec<u64>
 }
 @derive(std.Json) struct PendingPane { pane: u64, body: api.UpsertWorkspacePaneRequest }
+@derive(std.Json) struct SavedTerminal { pane: u64, bookmark: client.workspaces.TerminalBookmark }
 @derive(std.Json) struct SavedReview { pane: u64, settings: client.workspaces.ReviewSettings }
 @derive(std.Json) struct Link { pane: u64, id: str }
 @derive(std.Json) struct SavedWindow { tab: str, pane: u64 }
@@ -37,9 +39,13 @@ pub fn State.device_layout(s: State) -> Option<str> {
         let shared: Vec<Link> = []
         let pending: Vec<PendingPane> = []
         let drafts: Vec<u64> = []
+        let terminals: Vec<SavedTerminal> = []
         let reviews: Vec<SavedReview> = []
         let imported: Vec<Link> = []
         for l in tab.leaves {
+            if move l.content.terminal_bookmark() is .Some(mark) {
+                terminals.push(SavedTerminal { pane: l.pane.n, bookmark: move mark })
+            }
             if l.content is .Review(part) { reviews.push(SavedReview { pane: l.pane.n, settings: part.settings() }) }
             if l.descriptor is .NewChat && l.draft_source is .Swift(id) {
                 imported.push(Link { pane: l.pane.n, id: id.clone() })
@@ -59,6 +65,7 @@ pub fn State.device_layout(s: State) -> Option<str> {
         let tree = tab.panes.tree.store_shares()?
         let identities = [Link { pane: l.pane.n, id: l.wire_id.clone() } for l in tab.leaves]
         tabs.push(SavedTab {
+            terminals: if terminals.is_empty() { .None } else { .Some(move terminals) }
             pending: if pending.is_empty() { .None } else { .Some(move pending) }
             imported: .Some(move imported), reviews: if reviews.is_empty() { .None } else { .Some(move reviews) }
             id: tab.id.text.clone(), name: tab.name.clone(), tree, shared, drafts, identities: .Some(identities)
@@ -135,6 +142,9 @@ priv fn SavedTab.restore(saved: SavedTab, w: client.workspaces.Workspace, mut se
         }
         if leaf.descriptor is .NewChat && saved.imported is .Some(keys) {
             for k in keys { if k.pane == p.n { leaf.draft_source = .Swift(k.id.clone()) } }
+        }
+        if saved.terminals is .Some(terminals) {
+            for t in terminals { if t.pane == p.n { leaf.content.restore_terminal(t.bookmark) } }
         }
         if saved.reviews is .Some(reviews) {
             for r in reviews { if r.pane == p.n { leaf.content.restore_review(r.settings) } }

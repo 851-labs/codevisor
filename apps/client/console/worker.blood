@@ -56,7 +56,11 @@ priv fn answer(
 ) -> Result<client.workspaces.TerminalUpdate, api.Failure> needs {
     api.Transport, client.calls.Addresses, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
-    let index = sessions.find_index({ s => s.target == target })
+    // A split can move between tabs. The PTY, not its current screen address, owns the socket.
+    let index = sessions.find_index({ s =>
+        s.target.machine == target.machine && s.target.workspace == target.workspace
+            && resource(s.target) == resource(target)
+    })
     if request is .Attach(intent, grid) {
         if index is .Some(i) { drop_at(mut sessions, i) }
         match move (try attach(target, intent, grid)) {
@@ -69,6 +73,7 @@ priv fn answer(
         }
     }
     let i = index ?? return .Err(interrupted())
+    if request is .Close(session) && sessions[i].id != session { return .Ok(.Ready) }
     if request is .Detach(_) { drop_at(mut sessions, i); return .Ok(.Ready) }
     let frame = sessions[i].protocol.encode(request)
     if !frame.is_empty() && (try sessions[i].socket.send_text(frame)) is .Err(_) {

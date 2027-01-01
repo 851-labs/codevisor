@@ -244,7 +244,7 @@ pub fn State.ask(
     }
     if s is .Shell(shell) {
         let resource = original.clone()
-        if resource is .None {
+        if resource is .None && pane == 1 {
             for t in space.tabs { if t.id.text == tab { resource = t.resource.clone() } }
         }
         let target = client.workspaces.Target {
@@ -334,4 +334,15 @@ pub fn State.show_lines(mut s: State, lines: kit.markdown.SourceLines) {
         e.show_lines(lines)
         s = .Editor(move e)
     }
+}
+
+pub fn State.terminal_bookmark(s: State) -> Option<client.workspaces.TerminalBookmark> {
+    if s is .Shell(part) { return part.bookmark() }
+    .None
+}
+pub fn State.restore_terminal(mut s: State, saved: client.workspaces.TerminalBookmark) {
+    if !(s is .Shell(_)) { return }
+    let .Shell(part) = move std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
+    part.restore(saved)
+    s = .Shell(move part)
 }

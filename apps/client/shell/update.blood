@@ -3,6 +3,7 @@ namespace client.shell
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let is_reset = msg is .Reset
     match move msg {
+        .Enter(surface) => cmds.focus(surface)
         .Mount(surface, field, grid) => {
             s.surface = surface
             s.field = field
@@ -15,6 +16,11 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Presence(value) => {
             if s.presence == value { return }
+            // Hide removes this client's size from the machine. Register it again before claiming focus.
+            if s.presence is .Hidden {
+                let grid = s.grid
+                s.control { id => .Resize(id.clone(), grid) }
+            }
             s.presence = value
             s.control { id => .Presence(id.clone(), value) }
             let reply = s.screen.focus(value is .Focused)

@@ -1,7 +1,7 @@
 namespace client.shell
 
 priv const PAD: f32 = 12.0
-pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, selected: bool = false) {
     v.col("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         let width = kit.cells.CodeFont {}.char_width(mut v)
         let h = kit.cells.CODE_LINE_HEIGHT
@@ -16,7 +16,10 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         let surface = v.scope_id().child("surface")
         let field = kit.field_id(v.scope_id().child("find").child("query"))
         if s.surface != surface || s.grid != grid { v.tell_first(.Mount(surface, field, grid)) }
+        if selected && s.presence is .Hidden && v.focused_id().is_none() { v.tell_first(.Enter(surface)) }
         let focused = v.is_focused(surface) && p.is_active
+        let presence: client.workspaces.Presence = if focused { .Focused } else { .Visible }
+        if s.presence != presence { v.tell_first(.Presence(presence)) }
         let style = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
         let small = kit.Button { size: .Small }
         match s.connection {

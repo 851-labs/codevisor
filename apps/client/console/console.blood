@@ -22,8 +22,8 @@ fn Session.close(move s: Session) needs { std.sys.Net, std.sys.Poll } {
 }
 fn interrupted() -> api.Failure { .Interrupted { reason: "The terminal disconnected" } }
 
-priv fn resource(target: client.workspaces.Target) -> str {
-    if target.resource is .Some(id) && target.pane == 1 { return id.clone() }
+fn resource(target: client.workspaces.Target) -> str {
+    if target.resource is .Some(id) && !id.is_empty() { return id.clone() }
     "${target.workspace.text}:${target.tab}:${target.pane}"
 }
 fn attach(
@@ -59,4 +59,15 @@ fn attach(
         socket: move socket, target: target.clone(), id: made.terminal_id
         protocol: Protocol { client, replay_through: made.next_output_seq.to_u64().saturating_sub(1) }
     }
+}
+
+test "a saved terminal resource survives being restored as a second split" {
+    let target = client.workspaces.Target {
+        machine: client.workspaces.MachineId { text: "desk" }
+        workspace: client.workspaces.WorkspaceId { text: "workspace" }, tab: "other", pane: 2
+        resource: .Some("original")
+    }
+    assert resource(target) == "original"
+    target.resource = .None
+    assert resource(target) == "workspace:other:2"
 }

@@ -53,7 +53,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.selected = i
             out = s.on_panes(.Command(.Split(side)), mut cmds)
         }
-        .Stopped => s.stopping.clear()
+        .Stopped => { s.stopping.clear(); s.closing_shells.clear() }
         .Confirm(answer) => out = s.close(answer.target, answer.chats, mut cmds)
         .ClosePane(id, pane) => out = s.close(.Pane(id, pane), [], mut cmds)
         .Tab(action) => out = s.on_tab(move action, mut cmds)
@@ -144,6 +144,7 @@ priv fn State.on_content(
         if m is .Side(.Compose(.Mounted { field })) { cmds.focus(field) }
     }
     if m.changes_review() { s.device.changed() }
+    let mark = s.tabs[i].leaves[j].content.terminal_bookmark()
     let before = s.tabs[i].leaves[j].content.has_edits()
     let out = cmds.scope({ (move msg: client.contents.Msg) -> Msg => .Content {
         tab: tab.clone(), pane, msg
@@ -151,6 +152,7 @@ priv fn State.on_content(
         s.tabs[i].leaves[j].content.on(move m, mut c)
     }
     let part = s.tabs[i].leaves[j].content
+    if mark != part.terminal_bookmark() { s.device.changed() }
     let edited = part.has_edits()
     if (edited || part is .Chat(_) | .Shell(_) | .Side(_)) && !s.touched.any({ k => k.0 == tab && k.1 == pane }) {
         s.touched.push((tab.clone(), pane))

@@ -29,7 +29,7 @@ pub struct State {
     priv epoch: u64 = 0
 }
 pub enum Msg {
-    Mount(ui.Id, ui.Id, client.workspaces.Grid), Presence(client.workspaces.Presence)
+    Enter(ui.Id), Mount(ui.Id, ui.Id, client.workspaces.Grid), Presence(client.workspaces.Presence)
     Started(core.RequestId), Slow(core.RequestId), Event(client.workspaces.TerminalEvent)
     Restart, Retry, Flush(u64)
     Input(str, ui.Mods), Key(ui.KeyIn, ui.Mods, terminal.KeyPhase), Marked(str)
@@ -38,6 +38,7 @@ pub enum Msg {
     Pointer(terminal.MouseKind, terminal.Place, ui.Mods), Wheel(f32, terminal.Place, ui.Mods)
 }
 pub fn State.new() -> State { State { screen: terminal.Terminal.new(80, 24) } }
+pub fn State.showing(s: State) -> bool { !(s.presence is .Hidden) }
 pub fn State.title(s: State) -> str { s.title.clone() }
 pub fn State.accepts(s: State, event: client.workspaces.TerminalEvent) -> bool {
     match event {
@@ -100,8 +101,14 @@ fn State.send(mut s: State, move data: str) {
         }
         .Opening(x) => .Opening(move x)
         .Attaching(w, x) => .Attaching(w, move x)
-        .Resuming(x) => .Resuming(move x)
-        .Restoring(w, x) => .Restoring(w, move x)
+        .Resuming(session) => {
+            if !session.enqueue(move data) { s.prompt = .Error("Input queue full") }
+            .Resuming(move session)
+        }
+        .Restoring(w, session) => {
+            if !session.enqueue(move data) { s.prompt = .Error("Input queue full") }
+            .Restoring(w, move session)
+        }
         .Offline(x) => .Offline(move x)
         .Failed(x) => .Failed(move x)
         .Ended(x, code) => .Ended(move x, code)
@@ -109,4 +116,22 @@ fn State.send(mut s: State, move data: str) {
     }
     s.position = .Bottom
     s.selection = .None
+}
+
+pub fn State.bookmark(s: State) -> Option<client.workspaces.TerminalBookmark> {
+    let id = match s.connection {
+        .Live(v) | .Resuming(v) | .Restoring(_, v) | .Disconnected(v) => v.id.clone()
+        .Ended(id, _) => id.clone()
+        .Archived | .Opening(_) | .Attaching(_, _) | .Offline(_) | .Failed(_) => return .None
+    }
+    let row: Option<u64> = match s.position {
+        .Bottom => .None
+        .At(n) => .Some(n.saturating_sub(s.screen.first()))
+    }
+    .Some(client.workspaces.TerminalBookmark { session: move id, row })
+}
+pub fn State.restore(mut s: State, saved: client.workspaces.TerminalBookmark) {
+    if saved.session.is_empty() || !(s.connection is .Opening(.Open)) { return }
+    s.connection = .Resuming(Session { id: saved.session.clone(), sequence: 0, next: 1 })
+    if saved.row is .Some(row) { s.position = .At(row) }
 }

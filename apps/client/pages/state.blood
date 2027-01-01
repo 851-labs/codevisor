@@ -89,6 +89,7 @@ pub struct State {
     /// Only panes that handled a message can have a send or save to finish after a switch.
     priv touched: Vec<(str, kit.dock.PaneId)> = []
     priv stopping: Vec<client.workspaces.ChatId> = []
+    priv closing_shells: Vec<(client.workspaces.Target, str)> = []
     priv main_chat: Option<client.workspaces.ChatId>
     priv remote: Vec<client.workspaces.Tab>
     priv edits: client.pane_sync.Edits = client.pane_sync.Edits.new()
