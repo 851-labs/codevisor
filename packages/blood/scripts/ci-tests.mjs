@@ -23,7 +23,7 @@ const CHANGES_NO_TEST = [
 ]
 
 const files = FOLDERS.flatMap((folder) =>
-  readdirSync(folder, { recursive: true }).map((path) => `${folder}/${path}`)
+  readdirSync(folder, { recursive: true }).map((path) => `${folder}/${String(path).replaceAll("\\", "/")}`)
 ).filter((file) => file.endsWith(".blood"))
 const packages = readPackages()
 const [want = ""] = process.argv.slice(2)
