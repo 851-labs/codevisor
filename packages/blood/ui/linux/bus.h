@@ -12,8 +12,11 @@ typedef enum { BUS_SESSION, BUS_READERS, BUS_COUNT } BusName;
 DBusConnection *bus_session(void);
 // The line to a bus that is there already, or NULL.
 DBusConnection *bus_line(BusName name);
-// The one where screen readers are. They ask us things, and `serve` gives the answer to each call, or NULL for none.
+// Gives the answer to a call of somebody else, or NULL for none.
 typedef DBusMessage *(*BusServes)(DBusMessage *call);
+// From now on others find us on the session bus under this name, for example a second copy of the app.
+void bus_answer_as(const char *name, BusServes serve);
+// The one where screen readers are, which ask us things too.
 DBusConnection *bus_readers(const char *address, BusServes serve);
 
 // Sends `call`, which is then gone, and has `answer` told. It gets NULL when there was no answer, or an error.

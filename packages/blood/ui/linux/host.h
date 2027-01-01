@@ -118,6 +118,8 @@ typedef struct Window {
 #define BORROW(var, host) UI_HOST_BORROW(Window, var, &g_windows, host)
 extern UiHostTable g_windows;
 
+// Somebody started the app again, with this token for it or "".
+void app_reopens(const char *token);
 // Any thread. Adds an event and wakes whoever waits for one.
 void window_push(Window *w, HostEvent event);
 // Asks the app to draw the window again.

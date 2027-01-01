@@ -137,8 +137,21 @@ static void hide(Window *w) {
     wl_surface_attach(n->surface, NULL, 0, 0);
     wl_surface_commit(n->surface);
 }
+// Without a token from whoever had the keyboard, the system decides what becomes of this. It usually marks the app.
+static void own_token(void *host, struct xdg_activation_token_v1 *from, const char *token) {
+    BORROW(w, (uint64_t)(uintptr_t)host);
+    if (w && w->native) xdg_activation_v1_activate(wl.activation, token, native_of(w)->surface);
+    xdg_activation_token_v1_destroy(from);
+}
+static const struct xdg_activation_token_v1_listener own_token_listener = { .done = own_token };
 static void wayland_raise(Window *w, const char *token) {
-    if (wl.activation && *token) xdg_activation_v1_activate(wl.activation, token, native_of(w)->surface);
+    if (!wl.activation) return;
+    if (*token) { xdg_activation_v1_activate(wl.activation, token, native_of(w)->surface); return; }
+    struct xdg_activation_token_v1 *own = xdg_activation_v1_get_activation_token(wl.activation);
+    xdg_activation_token_v1_add_listener(own, &own_token_listener, (void *)(uintptr_t)w->handle);
+    xdg_activation_token_v1_set_app_id(own, APP_ID);
+    xdg_activation_token_v1_set_surface(own, native_of(w)->surface);
+    xdg_activation_token_v1_commit(own);
 }
 
 // The name by which a dialog of another app lies over the window.

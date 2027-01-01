@@ -1,0 +1,110 @@
+// One copy of the app at a time, for ../host/app.blood. A lock keeps the second one out, however the first one ends. The
+// second then asks it over the session bus to come to the front, with the token that the desktop gave for the click. It
+// asks as the desktop itself asks an app, which others can do too.
+#define _GNU_SOURCE
+#include "bus.h"
+#include "desktop.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define APPLICATION "org.freedesktop.Application"
+#define APPLICATION_PATH "/dev/codevisor/Codevisor"
+#define LOOK_EVERY_US 50000u
+
+static int lock = -1;
+
+// Each lock has its own. It isn't the path itself, which every program of this person could read there.
+static void name_of(char out[static 64], const uint8_t *path, uint64_t len) {
+    uint64_t hash = 14695981039346656037uLL;
+    for (uint64_t i = 0; i < len; i++) hash = (hash ^ path[i]) * 1099511628211uLL;
+    (void)snprintf(out, 64u, APP_ID ".At%016llx", (unsigned long long)hash);
+}
+
+// ---- The first copy
+
+static DBusMessage *answer(DBusMessage *call) {
+    if (!dbus_message_is_method_call(call, APPLICATION, "Activate")) return NULL;
+    const char *tokens[] = { "", "" };
+    DBusMessageIter at, all, pair;
+    if (dbus_message_iter_init(call, &at) && dbus_message_iter_get_arg_type(&at) == DBUS_TYPE_ARRAY) {
+        dbus_message_iter_recurse(&at, &all);
+        for (; dbus_message_iter_get_arg_type(&all) == DBUS_TYPE_DICT_ENTRY; (void)dbus_message_iter_next(&all)) {
+            const char *key;
+            dbus_message_iter_recurse(&all, &pair);
+            if (!bus_takes(&pair, DBUS_TYPE_STRING, &key)) continue;
+            if (!strcmp(key, "activation-token")) (void)bus_text(pair, &tokens[0]);
+            else if (!strcmp(key, "desktop-startup-id")) (void)bus_text(pair, &tokens[1]);
+        }
+    }
+    app_reopens(*tokens[0] ? tokens[0] : tokens[1]);
+    return dbus_message_new_method_return(call);
+}
+
+// ---- The second copy
+
+static enum { ASKED_NOBODY, ASKED, CAME_FORWARD, NOBODY_THERE } other;
+static void other_answers(void *context, DBusMessage *message) {
+    (void)context;
+    other = message ? CAME_FORWARD : NOBODY_THERE;
+}
+static bool has_answer(void) { return other != ASKED; }
+
+// Whether the other copy showed itself. One that only starts has no name on the bus yet, and one that ends has none any
+// more, so this is asked again.
+static bool call_other(const char *name, uint64_t until) {
+    DBusConnection *bus = bus_session();
+    DBusMessage *call = bus ? dbus_message_new_method_call(name, APPLICATION_PATH, APPLICATION, "Activate") : NULL;
+    if (!call) return false;
+    dbus_message_set_auto_start(call, FALSE);
+    DBusMessageIter at, all;
+    dbus_message_iter_init_append(call, &at);
+    (void)dbus_message_iter_open_container(&at, DBUS_TYPE_ARRAY, "{sv}", &all);
+    const char *const keys[][2] = { { "activation-token", "XDG_ACTIVATION_TOKEN" }, { "desktop-startup-id", "DESKTOP_STARTUP_ID" } };
+    for (uint32_t i = 0; i < 2u; i++) {
+        const char *token = getenv(keys[i][1]);
+        if (token && dbus_validate_utf8(token, NULL)) bus_option(&all, keys[i][0], DBUS_TYPE_STRING, &token);
+    }
+    (void)dbus_message_iter_close_container(&at, &all);
+    other = ASKED;
+    bus_ask(bus, call, other_answers, NULL);
+    dbus_connection_flush(bus);
+    bus_wait(bus, has_answer, until);
+    return other == CAME_FORWARD;
+}
+
+static bool is_own_file(int file) {
+    struct stat is;
+    return fstat(file, &is) == 0 && S_ISREG(is.st_mode) && is.st_uid == geteuid() && fchmod(file, S_IRUSR | S_IWUSR) == 0;
+}
+
+uint64_t blood_ui_app_claim(const uint8_t *path, uint64_t len, uint64_t wait_ms) {
+    char file[PATH_MAX], name[64];
+    if (!path || !len || len >= sizeof file || memchr(path, 0, len)) return 0;
+    memcpy(file, path, len);
+    file[len] = 0;
+    name_of(name, path, len);
+    const int held = open(file, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR);
+    if (held < 0) return 0;
+    if (!is_own_file(held)) { close(held); return 0; }
+    const uint64_t until = blood_ui_probe_clock() + wait_ms * 1000000uLL;
+    while (flock(held, LOCK_EX | LOCK_NB)) {
+        const bool taken = errno == EWOULDBLOCK;
+        // A copy that is about to end answers nothing, and then this one goes on in its place.
+        if (!taken || call_other(name, until) || blood_ui_probe_clock() >= until) {
+            if (taken && !bus_session()) (void)fputs("Codevisor runs already. It can't be asked to show itself, because there is no session bus.\n", stderr);
+            close(held);
+            return taken ? UI_CLAIM_TAKEN : 0;
+        }
+        (void)usleep(LOOK_EVERY_US);
+    }
+    if (lock >= 0) close(lock);
+    lock = held;
+    bus_answer_as(name, answer);
+    return UI_CLAIM_ALONE;
+}

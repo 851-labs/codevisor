@@ -30,7 +30,7 @@ The first `./b client` build uses Cargo and CMake to build the native screen cha
 
 `./b package` puts a release client and its matching channel library under `build/packages`. On Windows it produces a portable folder and ZIP. On macOS it produces an ad hoc signed app bundle and ZIP.
 
-On Linux `./b package` makes three packages: a `.deb`, an `.rpm` and a package for Arch. Each asks its distribution for the libraries, so nobody installs one by hand. `apps/client/linux` has the entry for the desktop's menu and the command `codevisor-app`, which starts the client with the server of this computer. `scripts/linux/try-package.sh` installs a package on a fresh system, opens the window and compares the pictures there. CI does that on eight distributions.
+On Linux `./b package` makes three packages: a `.deb`, an `.rpm` and a package for Arch. Each asks its distribution for the libraries, so nobody installs one by hand. `apps/client/linux` has the entry for the desktop's menu. The command `codevisor-app` starts the client with the server of this computer. The file `build` beside the program, with the number of `--build`, makes it the installed app, and only one copy of that runs: a second start brings the first to the front. `scripts/linux/try-package.sh` installs a package on a fresh system, opens the window and compares the pictures there. CI does that on eleven distributions.
 
 `./b speed` counts memory as the share that `smaps_rollup` names. Many a container forbids to count instructions, and then it leaves them out.
 

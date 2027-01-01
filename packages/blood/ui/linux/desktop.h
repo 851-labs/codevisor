@@ -41,7 +41,7 @@ struct Desktop {
     void (*menu)(Window *w, float x, float y); // What the system offers for a window.
     void (*fill)(Window *w, WindowFill fill); // From the whole screen it goes back to what it was before.
     void (*minimize)(Window *w);
-    // To the front, with the token that somebody gave for what the person did.
+    // To the front, with the token that somebody gave for what the person did, or "".
     void (*raise)(Window *w, const char *token);
     // By what name dialogs of other apps lie over the window: a portal's `parent_window`, or "".
     const char *(*foreign)(Window *w);
@@ -89,6 +89,8 @@ void desktop_sleep(uint64_t ms);
 bool desktop_withholds(const Window *w); // It waits for its frame, so nothing could be shown.
 void desktop_nudge(void); // Any thread: ends the sleep.
 void desktop_keep_place(const Window *w);
+// The window that had the keyboard last comes to the front, as the person wants to see the app. False when none is open.
+bool desktop_rises(const char *token);
 
 // ---- What the system tells a window
 

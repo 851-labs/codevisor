@@ -29,7 +29,10 @@ priv layer FakeMac(mac: std.sync.Shared<std.sync.Mutex<Mac>>, data: str): Comput
     fn quit_without_asking() { mac.with_mutex { mut m => m.calls.push("unasked") } }
 }
 
-priv fn app() -> App { App { build: BUILD, home: "/me" } }
+priv fn app() -> App {
+    let places = Places { data: "/me/data", own: "/me/own", cache: "/me/cache", runtime: "/me/runtime" }
+    App { build: BUILD, home: "/me", places: move places }
+}
 priv fn said(state: str, more: str = "") -> str { "{\"pid\":7,\"build\":$BUILD,\"state\":\"$state\"$more}" }
 priv fn damaged(code: str) -> str { said("failed", ",\"code\":\"$code\"") }
 /// A server in TypeScript doesn't say which build it is.
@@ -114,7 +117,7 @@ test "damaged data has its own word, because then the kept copy comes back" {
     let _ = calls(move mac)
 }
 /// A change whose guard has kept what the app itself stores.
-priv const WITH_COPY: str = "{\"new_build\":900,\"state\":{\"starting\":{\"starts\":1}},\"databases\":[{\"path\":\"/me/Library/Application Support/Codevisor/client.sqlite\",\"copy\":\"/copy\",\"existed\":true}]}"
+priv const WITH_COPY: str = "{\"new_build\":900,\"state\":{\"starting\":{\"starts\":1}},\"databases\":[{\"path\":\"/me/own/client.sqlite\",\"copy\":\"/copy\",\"existed\":true}]}"
 
 test "damage in what the app itself keeps ends this version before anybody opens it" {
     let mac = std.sync.Shared.new_mutex(Mac { says: [said("ready")], damaged: [app().own_data()] })

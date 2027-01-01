@@ -50,7 +50,8 @@ const EMOJI_FOR_RPM = ["google-noto-color-emoji-fonts", "google-noto-emoji-color
 const ARCH_PACKAGES = ["glibc", "alsa-lib", "gst-plugins-base", "gst-libav", "dbus", "fontconfig", "wayland", "libx11", "libxcb", "libxkbcommon", "libxkbcommon-x11", "gdk-pixbuf2", "noto-fonts-emoji", "vulkan-icd-loader"]
 
 const root = join(import.meta.dirname, "../../../..")
-const { values } = parseArgs({ options: { version: { type: "string", default: "0.0.1-dev" } } })
+const { values } = parseArgs({ options: { version: { type: "string", default: "0.0.1-dev" }, build: { type: "string", default: "1" } } })
+if (!/^[1-9]\d{0,17}$/.test(values.build)) throw new Error("Expected a whole number for --build")
 const output = join(root, "build/packages")
 const staged = join(output, "root")
 
@@ -70,7 +71,7 @@ function stage() {
   const own = join(root, "apps/client/linux")
   put(join(root, "build/client"), "usr/lib/codevisor/codevisor-app", 0o755)
   put(join(root, "build/libscreen_channel.so"), "usr/lib/codevisor/libscreen_channel.so", 0o755)
-  put(join(own, "codevisor-app"), "usr/bin/codevisor-app", 0o755)
+  writeFileSync(join(staged, "usr/lib/codevisor/build"), `${values.build}\n`)
   put(join(own, `${APP_ID}.desktop`), `usr/share/applications/${APP_ID}.desktop`)
   put(join(own, `${APP_ID}.metainfo.xml`), `usr/share/metainfo/${APP_ID}.metainfo.xml`)
   for (const size of ICON_SIZES) {
@@ -100,7 +101,10 @@ function configuration() {
     license: "AGPL-3.0-only",
     section: "devel",
     description: "Work with coding agents on all your machines\nChats, terminals, files and changes of every machine are in one window.",
-    contents: [{ src: staged, dst: "/", type: "tree" }],
+    contents: [
+      { src: staged, dst: "/", type: "tree" },
+      { src: "/usr/lib/codevisor/codevisor-app", dst: "/usr/bin/codevisor-app", type: "symlink" }
+    ],
     overrides: {
       deb: { depends: DEBIAN_PACKAGES, recommends: ["mesa-vulkan-drivers", "xdg-desktop-portal", "fonts-noto-color-emoji"] },
       rpm: { depends: LIBRARIES_FOR_RPM, recommends: ["mesa-vulkan-drivers", "xdg-desktop-portal", ...EMOJI_FOR_RPM, "gstreamer1-plugin-libav", "gstreamer-plugins-libav"] },

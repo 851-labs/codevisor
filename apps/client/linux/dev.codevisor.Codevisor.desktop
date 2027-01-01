@@ -7,6 +7,7 @@ Exec=codevisor-app
 Icon=dev.codevisor.Codevisor
 StartupWMClass=dev.codevisor.Codevisor
 StartupNotify=true
+SingleMainWindow=true
 Terminal=false
 Categories=Development;IDE;
 Keywords=AI;agent;code;terminal;Claude;Codex;
