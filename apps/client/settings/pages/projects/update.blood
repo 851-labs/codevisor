@@ -150,10 +150,11 @@ pub fn Projects.observe(mut s: Projects, update: client.workspaces.MachineUpdate
     let machine = match update {
         .Missed { machine } => machine.clone()
         .Event { machine, event } => {
-            if !(event.kind is .ProjectCreated | .ProjectUpdated | .ProjectDeleted) { return }
+            let changed = event.kind is .ProjectCreated | .ProjectUpdated | .ProjectDeleted
+            if !changed { return }
             machine.clone()
         }
-        _ => return
+        .Machines(_) | .Workspaces { .. } | .Sessions { .. } | .BotSessions { .. } => return
     }
     let i = s.host(machine) ?? return
     if !s.hosts[i].busy() { s.hosts[i].catalog = .Initial(s.hosts[i].items().to_owned()) }
