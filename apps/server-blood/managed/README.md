@@ -92,3 +92,18 @@ Shutdown stops waiting. Command draining and lost-turn settlement are separate f
 | Requested or Changed | Successful read                                  | Changed with updated read time. Keep intervening invalidation |
 
 An unchanged result keeps its event cursor. A new result advances the cursor even when the clock moves backwards and wakes listeners.
+
+## Managed navigation socket
+
+| From               | Event                             | To and effect                                                            |
+| ------------------ | --------------------------------- | ------------------------------------------------------------------------ |
+| Open               | Failed read                       | Rejected. Close with 1011 without subscribing                            |
+| Open               | Old cursor                        | Rejected. Send snapshot_required then close normally without subscribing |
+| Open               | Latest or matching cursor         | Live with snapshot and initial counters. Send keepalive and subscribe    |
+| Live               | Wake with newer cursor            | Live. Send navigation.changed with deletions and replace the snapshot    |
+| Live               | Wake with increased failure count | Failed after any change frame. Close with 1011                           |
+| Live               | Wake with successful new round    | Live. Send keepalive and advance round count                             |
+| Live               | No snapshot or no changes         | Unchanged                                                                |
+| Rejected or Failed | Wake                              | Ignore                                                                   |
+| Live or Failed     | Connection ends                   | Unsubscribe once                                                         |
+| Rejected           | Connection ends                   | No subscription to release                                               |

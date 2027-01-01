@@ -1,6 +1,8 @@
 namespace server.managed
 
-priv struct ShellStream { shown: server.values.Value, rounds: u64, failures: u64, is_over: bool }
+priv enum ShellStream { Rejected, Live { view: View }, Failed }
+
+priv struct View { shown: server.values.Value, rounds: u64, failures: u64 }
 
 priv const SLOW_BYTES: u64 = 4194304
 priv const TRY_AGAIN: u16 = 1013
@@ -12,17 +14,18 @@ pub fn stream_navigation(app: server.app.App, request: server.http.Request, mut 
     let conversation = connection.accept_socket(request)?
     let outbox = conversation.outbox.share()
     let watching = app.feed.watch_kinds([NAVIGATED], outbox)
-    let stream = ShellStream { shown: server.values.object(), rounds: 0, failures: 0, is_over: false }
-    stream.open(app, outbox, since)
-    let is_listening = !stream.is_over
-    if is_listening { listen_to_navigation(app) }
+    let stream = ShellStream.open(app, outbox, since)
+    if stream is .Live { .. } { listen_to_navigation(app) }
     conversation.hold(mut connection, IDLE_MS, { moment, mut connection =>
         match moment {
             .Heard { .. } => {},
-            _ => stream.step(app, outbox),
+            .Woken | .Quiet => stream.step(app, outbox),
         }
     })
-    if is_listening { app.managed.navigation.stop_listening() }
+    match stream {
+        .Rejected => {},
+        .Live { .. } | .Failed => app.managed.navigation.stop_listening(),
+    }
     server.app.Watching.end(move watching)
     server.http.Outbox.release(move outbox)
     server.http.Conversation.close(move conversation)
@@ -39,40 +42,46 @@ fn send_frame(outbox: server.http.Outbox, frame: server.values.Value) -> bool {
     true
 }
 
-priv fn ShellStream.open(mut stream: ShellStream, app: server.app.App, outbox: server.http.Outbox, since: f64) needs { server.app.AppHost } {
+priv fn ShellStream.open(app: server.app.App, outbox: server.http.Outbox, since: f64) -> ShellStream needs { server.app.AppHost } {
     let before = app.managed.navigation.look()
-    stream.rounds = before.rounds
-    stream.failures = before.failures
     match try read_navigation(app) {
         .Ok(snapshot) => {
-            stream.shown = snapshot.clone()
-            stream.is_over = since != NEWEST && since != cursor_of(snapshot)
-            let _ = send_frame(outbox, navigation_frame(app, snapshot, if stream.is_over { "snapshot_required" } else { "keepalive" }, server.values.object()))
-            if stream.is_over { outbox.close(server.http.NORMAL, "") }
+            if since != NEWEST && since != cursor_of(snapshot) {
+                let _ = send_frame(outbox, navigation_frame(app, snapshot, "snapshot_required", server.values.object()))
+                outbox.close(server.http.NORMAL, "")
+                return .Rejected
+            }
+            let _ = send_frame(outbox, navigation_frame(app, snapshot, "keepalive", server.values.object()))
+            .Live { view: View { shown: snapshot.clone(), rounds: before.rounds, failures: before.failures } }
         },
         .Err(problem) => {
             log("The sandbox's navigation couldn't be opened: ${problem.message}")
-            stream.is_over = true
             outbox.close(BROKEN, "Couldn't open navigation")
+            .Rejected
         },
     }
 }
 
 priv fn ShellStream.step(mut stream: ShellStream, app: server.app.App, outbox: server.http.Outbox) needs { server.app.AppHost } {
-    if stream.is_over { return }
-    let look = app.managed.navigation.look()
-    let current = look.snapshot ?? return
-    if cursor_of(current) > cursor_of(stream.shown) {
-        let _ = send_frame(outbox, navigation_frame(app, current, "navigation.changed", current.clone().with("deleted", server.values.list(deleted_between(stream.shown, current)))))
-        stream.shown = current.clone()
-    }
-    if look.failures > stream.failures {
-        stream.is_over = true
-        return outbox.close(BROKEN, "Couldn't read navigation")
-    }
-    if look.rounds > stream.rounds {
-        stream.rounds = look.rounds
-        let _ = send_frame(outbox, navigation_frame(app, current, "keepalive", server.values.object()))
+    match move std.mem.replace(mut stream, ShellStream.Failed) {
+        .Rejected => stream = .Rejected,
+        .Failed => {},
+        .Live { view } => {
+            let previous = move view
+            let look = app.managed.navigation.look()
+            if look.snapshot is .Some(current) {
+                if cursor_of(current) > cursor_of(previous.shown) {
+                    let _ = send_frame(outbox, navigation_frame(app, current, "navigation.changed", current.clone().with("deleted", server.values.list(deleted_between(previous.shown, current)))))
+                    previous.shown = current.clone()
+                }
+                if look.failures > previous.failures { return outbox.close(BROKEN, "Couldn't read navigation") }
+                if look.rounds > previous.rounds {
+                    previous.rounds = look.rounds
+                    let _ = send_frame(outbox, navigation_frame(app, current, "keepalive", server.values.object()))
+                }
+            }
+            stream = .Live { view: move previous }
+        },
     }
 }
 
