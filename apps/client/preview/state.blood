@@ -132,7 +132,7 @@ priv fn Gallery.picture(mut g: Gallery, move m: Msg, mut c: ui.Cmds<Msg>) {
     }
     if m is .Zoom(zoom) { z.on(zoom, c.now()) }
     let next = match move mode {
-        .Inspect => if m is .Mark { Mode.Mark(kit.viewer.Markup {}, .Pen, .Red) } else { Mode.Inspect }
+        .Inspect => if m is .Mark { Mode.Mark(kit.viewer.Markup.new(), .Pen, .Red) } else { Mode.Inspect }
         .Mark(marks, tool, ink) => {
             if m is .Draw(e) { marks.drag(tool, ink, e) }
             if m is .Tool(t) { tool = t }

@@ -17,7 +17,7 @@ namespace client.icons
 }
 pub fn Icon.symbol(i: Icon) -> kit.Symbol {
     match i {
-        .PreviousItem => .ChevronLeft, .NextItem => .ChevronRight, .Markup => .Pencil
+        .PreviousItem => .ChevronBackward, .NextItem => .ChevronForward, .Markup => .Pencil
         .UndoMark => .ArrowCounterclockwise, .RedoMark => .ArrowClockwise, .CopyOriginal => .DocOnDoc
         .Download => .ArrowDownToLine
         .NewChat => .SquareAndPencil, .Search => .Magnifyingglass, .ShowSidebar => .SidebarLeft

@@ -19,7 +19,7 @@ test "waiting for a copy and loading are distinct and old results never replace 
     s.on(reply(1, .Waiting), mut c)
     assert s.shown is .Some(a) && a.stage is .Waiting(_)
     s.on(reply(1, .Loading { share: .Some(0.25) }), mut c)
-    assert s.shown is .Some(b) && b.stage is .Loading(_, .Some(0.25))
+    assert s.shown is .Some(b) && b.stage is .Loading(_, .Some(value)) && value == 0.25
     s.on(.Next, mut c)
     s.on(.Started(core.RequestId.new(2)), mut c)
     s.on(reply(1, .Failed("late")), mut c)

@@ -14,6 +14,7 @@ pub struct Markup {
     priv strokes: Vec<Stroke> = []
     priv undone: Vec<Stroke> = []
 }
+pub fn Markup.new() -> Markup { Markup {} }
 pub fn Markup.strokes(s: Markup) -> [Stroke] { s.strokes.view_of() }
 pub fn Markup.undo(mut s: Markup) {
     if s.pen is .Down(_, _, _) { s.pen = .Up; return }
