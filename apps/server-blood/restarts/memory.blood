@@ -5,7 +5,7 @@ pub fn open(app: server.app.App) needs { server.app.AppHost } {
     let paused = if app.settings.paused_turns is .Some(path) { saved_state(path).items_of("turns").to_vec() } else { [] }
     let snapshot = if app.settings.restart_snapshot is .Some(path) { saved_state(path).texts_of("sessions") } else { [] }
     app.restarts.with({ mut state =>
-        state.started_at = now.clone()
+        state.drain = .Idle { since: now.clone() }
         state.run = Run.idle(now)
         state.paused = [turn.clone() for turn in paused if turn.has("sessionId")]
         state.snapshot = snapshot.clone()

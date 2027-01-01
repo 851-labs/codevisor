@@ -47,10 +47,15 @@ pub fn drain_for_errand(app: server.app.App, about: server.values.Value) needs {
 }
 
 pub fn cancel(app: server.app.App) needs { server.app.AppHost } {
-    if !app.restarts.start_cancelling() {
+    cancel_for(app, .Requested)
+}
+
+priv fn cancel_for(app: server.app.App, why: Cancellation) needs { server.app.AppHost } {
+    if !app.restarts.start_cancelling(why) {
         while app.restarts.is_cancelling() && !app.is_closing() { look_again() }
         return
     }
+    if why is .TimedOut { log("Restart drain abandoned: the server never restarted") }
     while app.restarts.is_destroying() { look_again() }
     app.restarts.become_idle(server.db.now())
     tell_change(app)
@@ -65,8 +70,7 @@ pub fn cancel(app: server.app.App) needs { server.app.AppHost } {
 pub fn is_busy(app: server.app.App) -> bool { app.restarts.is_active() || run_of(app).state != RESTING }
 
 pub fn give_up_waiting(app: server.app.App) needs { server.app.AppHost } {
-    log("Restart drain abandoned: the server never restarted")
-    cancel(app)
+    cancel_for(app, .TimedOut)
 }
 
 fn extend_patience(app: server.app.App) needs { std.sys.Clock } { app.restarts.extend_patience(std.sys.Clock.now() + PATIENCE_NS) }
@@ -96,14 +100,14 @@ priv fn run_drain(app: server.app.App, drain: u64, generation: u64, scope: Scope
     if !app.restarts.is_current(generation) { return }
     if problem is .Some(reason) {
         log("Restart drain could not finish: $reason")
-        return cancel(app)
+        return cancel_for(app, .Failed { generation })
     }
-    if app.restarts.mark_drained(scope, std.sys.Clock.now() + PATIENCE_NS) { tell_change(app) }
+    if app.restarts.mark_drained(drain, std.sys.Clock.now() + PATIENCE_NS) { tell_change(app) }
 }
 
 priv fn wait_until_idle(app: server.app.App, generation: u64, scope: Scope) needs { server.app.AppHost } {
     let until = server.text.now_ms() + SETTLES_MS
-    while count_live(app, scope) > 0 && server.text.now_ms() < until {
+    while count_live(app, generation, scope) > 0 && server.text.now_ms() < until {
         let next = server.text.now_ms() + COUNT_EVERY_MS
         while server.text.now_ms() < next {
             look_again()
@@ -112,9 +116,9 @@ priv fn wait_until_idle(app: server.app.App, generation: u64, scope: Scope) need
     }
 }
 
-priv fn count_live(app: server.app.App, scope: Scope) -> u64 needs { server.app.AppHost } {
+priv fn count_live(app: server.app.App, generation: u64, scope: Scope) -> u64 needs { server.app.AppHost } {
     let .Ok(live) = try live_chats_in(app, scope) else { return 0 }
-    if app.restarts.count_live(live.len()) { tell_change(app) }
+    if app.restarts.count_live(generation, live.len()) { tell_change(app) }
     live.len()
 }
 

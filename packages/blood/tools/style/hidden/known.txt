@@ -16,7 +16,6 @@ opposites apps/server-blood/sessions/agents.blood Start
 opposites apps/server-blood/sqlite/sqlite.blood OpenOptions
 opposites apps/server-blood/vault/credentials.blood Refusal
 opposites apps/server-blood/vnc/displays.blood Display
-switches apps/server-blood/restarts/board.blood State
 switches apps/server-blood/restarts/run.blood Run
 switches apps/server-blood/shared/takeover.blood ClaudeGrants
 switches apps/server-blood/storage/board.blood State
@@ -32,5 +31,4 @@ switches apps/server-blood/upstream/site.blood Hearing
 switches apps/server-blood/vnc/seats.blood Seat
 switches packages/blood/tools/regex/parse.blood CharSet
 switches packages/blood/tools/regex/parse.blood Parser
-words apps/server-blood/restarts/board.blood State
 words apps/server-blood/shared/probing.blood Standing

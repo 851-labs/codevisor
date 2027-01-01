@@ -7,14 +7,15 @@ priv const SERVER_GATE: str = "codevisor-server"
 priv const SERVER_NAME: str = "Codevisor"
 
 pub fn drain_state(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
-    let (phase, scope, live, started_at) = app.restarts.with({ mut state => (state.phase.clone(), state.scope.clone(), state.live, state.started_at.clone()) })
+    let (visible, progress) = app.restarts.with({ mut state => (state.drain.visible(), state.drain.progress()) })
+    let Progress { scope, live, started_at } = progress
     let remaining = if scope.is_all { live_chats(app)?.len() } else { live }
     let state = server.values.object()
-        .with_text("state", phase)
+        .with_text("state", visible.name())
         .with_number("remaining", remaining)
         .with_text("startedAt", started_at)
         .with("pausedSessionIds", server.values.texts(paused_chats(app)))
-    if phase == IDLE || scope.is_all { return state }
+    if visible == .Idle || scope.is_all { return state }
     state.with("harnessIds", server.values.texts(scope.harnesses)).with("harnessNames", names_of(scope.harnesses))
 }
 
