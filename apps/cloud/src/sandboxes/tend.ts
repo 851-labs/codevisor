@@ -7,10 +7,15 @@ import { messageOf } from "./errors.js"
 import { connectWithOptions, type ManagerDeps } from "./manager-deps.js"
 import { waitsToMove } from "./move.js"
 import { startSandbox, stopSandbox } from "./power.js"
-import type { StoredSandbox } from "./records.js"
+import { isStanding, SandboxChanged, type StoredSandbox } from "./records.js"
 import { ensureRunner } from "./runner-recovery.js"
 import { field, sandboxReach, type SandboxReach } from "./sandbox-reach.js"
-import { checkpointSandbox, destroySandbox, recordBackupFailure } from "./teardown.js"
+import {
+  checkpointSandbox,
+  destroySandbox,
+  finishWaitingDestroy,
+  recordBackupFailure
+} from "./teardown.js"
 import { linkedWorkArchived } from "./workspace-archive.js"
 
 const MINUTE = 60 * 1000
@@ -60,7 +65,24 @@ export const lostSandbox = async (
   }
 }
 
-export const tendSandbox = async (
+export const tendLatest = async (
+  deps: ManagerDeps,
+  id: string
+): Promise<StoredSandbox | undefined> => {
+  const sandbox = await deps.records.get(id)
+  if (sandbox === undefined || !isStanding(sandbox)) return undefined
+  const current = { ...deps, records: deps.records.since(sandbox) }
+  try {
+    if (sandbox.destroyWaitsForDevice !== true) return await tendSandbox(current, sandbox)
+    await finishWaitingDestroy(current, sandbox)
+    return undefined
+  } catch (cause) {
+    if (cause instanceof SandboxChanged) return undefined
+    throw cause
+  }
+}
+
+const tendSandbox = async (
   deps: ManagerDeps,
   sandbox: StoredSandbox
 ): Promise<StoredSandbox | undefined> => {

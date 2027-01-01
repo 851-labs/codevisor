@@ -1,9 +1,14 @@
 import { RUNPOD_DEFINITION, SandboxProviderError } from "@codevisor/sandboxes/core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { fakeSandboxWorld, readySandbox } from "./sandbox-test-support.ts"
+import { stopSandbox } from "../../src/sandboxes/power.ts"
+import { fakeSandboxWorld, readySandbox, type FakeSandboxWorld } from "./sandbox-test-support.ts"
 
 afterEach(() => vi.unstubAllGlobals())
+
+const stoppedUnlessRunning = (
+  status: Awaited<ReturnType<FakeSandboxWorld["provider"]["status"]>>
+) => (status.state === "running" ? status : { state: "stopped" })
 
 describe("cloud sandbox power management", { timeout: 30_000 }, () => {
   it("destroys a sandbox whose profile was deleted", async () => {
@@ -17,6 +22,51 @@ describe("cloud sandbox power management", { timeout: 30_000 }, () => {
 
     expect(await world.deps.records.existing(sandbox.id)).toMatchObject({ state: "archived" })
     expect(world.provider.machines.size).toBe(0)
+  })
+
+  it("keeps the snapshot of a sandbox that is paused while an earlier one is checked", async () => {
+    const world = await fakeSandboxWorld("snapshot")
+    const sandboxes = [await readySandbox(world), await readySandbox(world)]
+    const status = world.provider.status
+    let pausedId: string | undefined
+    Object.assign(world.provider, {
+      status: async (id: string) => {
+        if (pausedId === undefined) {
+          pausedId = sandboxes.find((sandbox) => sandbox.providerMachineId !== id)!.id
+          await world.manager.stop(pausedId)
+          await world.settled()
+        }
+        return stoppedUnlessRunning(await status(id))
+      }
+    })
+
+    await world.manager.tend()
+    await world.settled()
+
+    const paused = await world.deps.records.existing(pausedId!)
+    expect(paused.power).toBe("paused")
+    expect([...world.provider.snapshots]).toEqual([paused.pausedSnapshot])
+    await world.manager.start(paused.id)
+    await world.settled()
+    expect((await world.deps.records.existing(paused.id)).power).toBeUndefined()
+  })
+
+  it("keeps the snapshot when another process pauses the sandbox being checked", async () => {
+    const world = await fakeSandboxWorld("snapshot")
+    const sandbox = await readySandbox(world)
+    const status = world.provider.status
+    Object.assign(world.provider, {
+      status: async (id: string) => {
+        if (world.provider.snapshots.size === 0) await stopSandbox(world.deps, sandbox)
+        return stoppedUnlessRunning(await status(id))
+      }
+    })
+
+    await world.manager.tend()
+
+    const paused = await world.deps.records.existing(sandbox.id)
+    expect(paused.power).toBe("paused")
+    expect([...world.provider.snapshots]).toEqual([paused.pausedSnapshot])
   })
 
   it("retires a previous Runpod stop once and ignores a saved 30-minute timeout", async () => {
