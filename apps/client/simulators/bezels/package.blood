@@ -1,0 +1,9 @@
+/// Tool: draws the frame of a simulated device from Xcode's artwork.
+Package {
+    name: "client.simulators.bezels"
+    caps: []
+    deps: [
+        Dep { name: "api" }, Dep { name: "rfb" }, Dep { name: "client.simulators" }
+        Dep { name: "vector_pdf" }, Dep { name: "svg", source: .Blood }
+    ]
+}

@@ -30,7 +30,11 @@ priv fn usage(key: ui.KeyIn) -> Option<u8> {
 enum Gesture { Idle, Drag(Vec<client.simulators.Touch>) }
 struct Contacts {
     keys: Vec<u8> = []
+    /// Those of them that typed text. On another layout their release can have the name of another key.
+    typed: Vec<u8> = []
     hardware: Option<str> = .None
+    /// One of the bar or the menu, which is down for a moment.
+    button: Option<client.simulators.Button> = .None
     gesture: Gesture = .Idle
 }
 
@@ -44,12 +48,47 @@ priv fn Contacts.key(mut s: Contacts, code: u8, down: bool, mut out: Vec<client.
     out.push(.Key(code, down))
 }
 
+fn Contacts.is_empty(s: Contacts) -> bool {
+    s.keys.is_empty() && s.gesture is .Idle && s.hardware is .None && s.button is .None
+}
 fn Contacts.release(mut s: Contacts) -> Vec<client.simulators.Input> {
     let out: Vec<client.simulators.Input> = []
     if move std.mem.take(mut s.hardware) is .Some(name) { out.push(.Hardware(move name, false)) }
+    if std.mem.take(mut s.button) is .Some(button) { out.push(.Button(button, false)) }
     while (try s.keys.pop()) is .Ok(code) { out.push(.Key(code, false)) }
+    s.typed.clear()
     if move std.mem.replace(mut s.gesture, .Idle) is .Drag(points) { out.push(.Touch(.Cancelled, move points)) }
     move out
+}
+
+/// A letter stays down as long as its key, so that a game can hold it and the device repeats it in its own time.
+/// Where the device needs another Shift for it than the person holds, it is tapped instead.
+priv fn Contacts.text(mut s: Contacts, text: str, from: ui.TextSource, mut out: Vec<client.simulators.Input>) {
+    if from is .HeldKey { return }
+    let can_hold = from is .Key && text.len() == 1
+    for c in text.chars() {
+        let (code, shift) = us(c.to_u64().to_u32()) ?? continue
+        let held = s.keys.contains(225)
+        if can_hold && shift == held {
+            // Pressed again without having come up in between.
+            s.key(code, false, mut out)
+            s.key(code, true, mut out)
+            s.typed.push(code)
+            return
+        }
+        if shift != held { out.push(.Key(225, shift)) }
+        out.push(.Key(code, true))
+        out.push(.Key(code, false))
+        if shift != held { out.push(.Key(225, held)) }
+    }
+}
+priv fn Contacts.key_up(mut s: Contacts, code: Option<u8>, mut out: Vec<client.simulators.Input>) {
+    if code is .Some(known) && s.keys.contains(known) {
+        s.key(known, false, mut out)
+        s.typed.retain { t => t != known }
+        return
+    }
+    for t in move std.mem.take(mut s.typed) { s.key(t, false, mut out) }
 }
 
 priv fn edge(x: f32, y: f32, size: ui.Size) -> Option<str> {
@@ -70,15 +109,8 @@ fn Contacts.input(mut s: Contacts, e: ui.InputEvent) -> Vec<client.simulators.In
             }
         }
         .Key { key, .. } => if !e.mods.cmd && usage(key) is .Some(k) { s.key(k, true, mut out) }
-        .KeyUp { key } => if usage(key) is .Some(k) { s.key(k, false, mut out) }
-        .Text { text } => for c in text.chars() {
-            let (code, shift) = us(c.to_u64().to_u32()) ?? continue
-            let held = s.keys.contains(225)
-            if shift != held { out.push(.Key(225, shift)) }
-            out.push(.Key(code, true))
-            out.push(.Key(code, false))
-            if shift != held { out.push(.Key(225, held)) }
-        }
+        .KeyUp { key } => s.key_up(usage(key), mut out)
+        .Text { text } => s.text(text, e.text_source, mut out)
         .Down { button: .Left, .. } | .Move | .Up { button: .Left } => {
             let begin = e.kind is .Down { .. }
             if begin != (s.gesture is .Idle) || e.rect.w <= 0.0 || e.rect.h <= 0.0 { return [] }
@@ -95,8 +127,9 @@ fn Contacts.input(mut s: Contacts, e: ui.InputEvent) -> Vec<client.simulators.In
             s.gesture = if ending { .Idle } else { .Drag(points.clone()) }
             out.push(.Touch(phase, move points))
         }
+        // The Mac takes a turn upwards as positive, in steps of a wheel.
         .Wheel { dy, precise, .. } => if dy != 0.0 {
-            out.push(.Crown(if precise { dy.to_f64() / 40.0 } else { dy.to_f64() }))
+            out.push(.Crown(if precise { -dy.to_f64() / 40.0 } else { -dy.to_f64() }))
         }
         _ => {}
     }

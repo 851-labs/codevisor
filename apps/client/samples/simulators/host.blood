@@ -68,14 +68,14 @@ priv fn Lab.answer(mut l: Lab, q: client.simulators.Request) -> client.simulator
         }
         .DeviceType(id) => for kind in l.list.device_types {
             if id != kind.identifier { continue }
+            // As in scripts/reference, so that both apps show the same device.
             let display = api.SimulatorDisplay {
-                name: "Main", width: if id == "phone" { 804 } else { 1640 }
-                height: if id == "phone" { 1748 } else { 2360 }
-                scale: 2.0, corner_radii: if id == "phone" { [46,46,46,46] } else { [20,20,20,20] }, has_digitizer: true
+                name: "Main", width: if id == "phone" { 148 } else { 222 }, height: 320, scale: 1.0
+                corner_radii: [0, 0, 0, 0], has_digitizer: true
             }
             return .DeviceType(api.SimulatorDeviceTypeDetail {
                 identifier: id.clone(), name: kind.name.clone(), product_family: kind.product_family.clone()
-                features: [], displays: [display], chrome_identifier: .Some(id.clone())
+                features: [], displays: [display]
             })
         }
         .Settings(id) => return .Settings(l.settings.get(id) ?? defaults())
@@ -84,17 +84,7 @@ priv fn Lab.answer(mut l: Lab, q: client.simulators.Request) -> client.simulator
             l.settings.insert(edit.udid.clone(), value.clone())
             return .Settings(move value)
         }
-        .Chrome(id) => {
-            let phone = id == "phone"
-            let radius: i64 = if phone { 60 } else { 34 }
-            let sizing = r#"{"leftWidth":14,"rightWidth":14,"topHeight":14,"bottomHeight":14}"#
-            let input = r#"{"name":"lock","accessibilityTitle":"Lock","anchor":"right","offsets":{"normal":{"x":0,"y":96}}}"#
-            let paths = "{\"simpleOutsideBorder\":{\"cornerRadiusX\":$radius}}"
-            let text = "{\"images\":{\"sizing\":$sizing},\"paths\":$paths,\"inputs\":[$input]}"
-            return .Chrome(api.SimulatorChrome {
-                identifier: id.clone(), definition: api.Json { text }, images: std.Map.new()
-            })
-        }
+        .Chrome(_) => {}
     }
     fail api.Failure.Refused { status: 404, message: "Unavailable on this simulator." }
 }

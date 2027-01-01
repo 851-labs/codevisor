@@ -6,7 +6,10 @@ struct Devices {
     panes: Vec<simulators.PaneId> = []
     viewers: Vec<Viewer> = []
     held: Vec<(simulators.PaneId, simulator.Delivery)> = []
+    frames: Vec<FrameImages> = []
 }
+/// What the window holds of the frame in a pane, until another one takes its place or the pane is gone.
+struct FrameImages { pane: simulators.PaneId, images: Vec<ui.ImageId> }
 /// A second pane joining an idle device needs both its last geometry and its current texture.
 struct Viewer {
     id: simulators.StreamId
@@ -73,11 +76,52 @@ priv fn Devices.connect(mut d: Devices, mut mounts: Vec<simulator.Mount>) -> boo
     changed
 }
 
+/// Draws the frames that the panes want, and shows those that are ready.
+priv fn Devices.update_frames(mut d: Devices, mut mounts: Vec<simulator.Mount>, mut sh: ui.Window, density: f64) -> bool
+    needs { simulators.Frames, ui.WindowHost } {
+    let gone = [f.pane for f in d.frames if !d.panes.contains(f.pane)]
+    for pane in gone { d.replace_frame(pane, [], mut sh) }
+    for m in mut mounts {
+        if !m.visible { continue }
+        let pane = m.state.bind(mut d.serial)
+        if move m.state.next_wish(density) is .Some(wish) { simulators.Frames.draw(pane, move wish) }
+    }
+    let changed = false
+    for (pane, art) in move simulators.Frames.take() {
+        let i = mounts.find_index({ m => m.visible && m.state.is_bound_to(pane) }) ?? continue
+        let images: Vec<ui.ImageId> = []
+        let shown = simulator.Art {
+            layout: art.layout.clone(), shadow_place: art.shadow_place, buttons: []
+            frame: upload(art.frame, mut images, mut sh), shadow: upload(art.shadow, mut images, mut sh)
+        }
+        for b in art.buttons {
+            let rest = upload(b.rest, mut images, mut sh)
+            shown.buttons.push(simulator.Faces { rest, pressed: upload(b.pressed, mut images, mut sh) })
+        }
+        d.replace_frame(pane, move images, mut sh)
+        mounts[i].state.show_art(move shown, density)
+        changed = true
+    }
+    changed
+}
+priv fn upload(b: rfb.Bitmap, mut images: Vec<ui.ImageId>, mut sh: ui.Window) -> ui.ImageId needs { ui.WindowHost } {
+    if b.rgba.is_empty() { return ui.ImageId.none() }
+    let id = sh.upload_image(b.rgba, b.width.to_u64(), b.height.to_u64())
+    images.push(id)
+    id
+}
+priv fn Devices.replace_frame(mut d: Devices, pane: simulators.PaneId, move images: Vec<ui.ImageId>, mut sh: ui.Window)
+    needs { ui.WindowHost } {
+    for f in d.frames { if f.pane == pane { for id in f.images { sh.release_image(id) } } }
+    d.frames.retain { f => f.pane != pane }
+    if !images.is_empty() { d.frames.push(FrameImages { pane, images: move images }) }
+}
+
 fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) -> u64 needs {
-    simulators.Simulators, simulators.Video, simulators.Screenshots, ui.WindowHost
+    simulators.Simulators, simulators.Video, simulators.Screenshots, simulators.Frames, ui.WindowHost
 } {
     let mounts = a.window.take_simulators()
-    if mounts.is_empty() && a.devices.panes.is_empty() { return 0 }
+    if mounts.is_empty() && a.devices.panes.is_empty() && a.devices.frames.is_empty() { return 0 }
     let now = ui.WindowHost.now_ns() / 1000000
     let changed = simulator.poll(mut mounts, now)
     if a.devices.connect(mut mounts) { changed = true }
@@ -118,6 +162,8 @@ fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Ms
             if a.devices.streams.stream_for(pane) is .Some(id) && lost.contains(id) { a.devices.show(pane, .None) }
         }
     }
+    let density = sh.pixel_size().w.to_f64() / std.num.max(1.0, w.slab.v.width()).to_f64()
+    if a.devices.update_frames(mut mounts, mut sh, density) { changed = true }
     let delay = simulator.next_check(mut mounts, now)
     a.window.put_simulators(move mounts)
     if changed { w.invalidate(); a.send(.Main, mut w, .Start) }

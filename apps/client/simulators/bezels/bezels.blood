@@ -1,0 +1,53 @@
+/// From what a pane wishes for to the pictures it shows.
+namespace client.simulators.bezels
+
+/// The artwork that was used last, so that another size or another turn of a device doesn't read it again.
+pub struct Studio { priv known: Vec<(str, Chrome)> = [] }
+pub fn Studio.new() -> Studio { Studio {} }
+/// A Mac has about thirty kinds of frames, and a window shows four devices at most.
+priv const MAX_KNOWN: u64 = 4
+
+pub fn Studio.draw(mut s: Studio, wish: client.simulators.FrameWish) -> Option<client.simulators.FrameArt> {
+    if wish.chrome is .Some(c) && s.find(c) is .Some(i) {
+        let plan = s.known[i].1.plan(client.simulators.screen_size(wish.display, wish.family))
+        let scale = pixel_scale(wish, plan.layout)
+        if move s.known[i].1.bezel(plan.layout, scale) is .Some(frame) {
+            let buttons: Vec<client.simulators.ButtonArt> = []
+            for b in plan.parts {
+                let rest = s.known[i].1.button(b, b.rest, scale) ?? rfb.Bitmap {}
+                let pressed = s.known[i].1.button(b, b.pressed, scale) ?? rest.clone()
+                buttons.push(client.simulators.ButtonArt { rest: move rest, pressed: move pressed })
+            }
+            return .Some(finished(wish, move plan.layout, move frame, move buttons, scale))
+        }
+    }
+    let layout = client.simulators.Layout.without_artwork(wish.display, wish.family)
+    let scale = pixel_scale(wish, layout)
+    let frame = plain_bezel(layout, scale)?
+    .Some(finished(wish, move layout, move frame, [], scale))
+}
+/// With its shadow, and a hole where the screen is.
+priv fn finished(
+    wish: client.simulators.FrameWish, move layout: client.simulators.Layout, move frame: vector_pdf.Picture
+    move buttons: Vec<client.simulators.ButtonArt>, scale: f64
+) -> client.simulators.FrameArt {
+    layout.screen_radius = client.simulators.screen_radius(wish.display)
+    let (shadow, place) = shadow_of(frame, scale)
+    let mask = if wish.display is .Some(d) { Mask.of(d) } else { Mask.Round(0.0) }
+    mask.cut(mut frame, layout.screen, scale)
+    client.simulators.FrameArt {
+        layout: move layout, buttons: move buttons, shadow_place: place
+        frame: straight(move frame), shadow: move shadow
+    }
+}
+priv fn pixel_scale(w: client.simulators.FrameWish, l: client.simulators.Layout) -> f64 {
+    l.fit(w.room, w.quarters) * std.num.clamp(w.density, 1.0, 4.0)
+}
+priv fn Studio.find(mut s: Studio, c: api.SimulatorChrome) -> Option<u64> {
+    if s.known.find_index({ k => k.0 == c.identifier }) is .Some(i) { return .Some(i) }
+    let chrome = Chrome.read(c)?
+    // The artwork read first is read again when it is needed.
+    if s.known.len() >= MAX_KNOWN { let _ = try s.known.remove(0) }
+    s.known.push((c.identifier.clone(), move chrome))
+    .Some(s.known.len() - 1)
+}

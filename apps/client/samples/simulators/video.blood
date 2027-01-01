@@ -56,3 +56,15 @@ pub layer Screenshots: client.simulators.Screenshots {
     }
     fn results() -> Vec<client.simulators.Saved> { events.with { mut q => std.mem.take(mut q) } }
 }
+
+/// Draws at once, as a picture of a sample window is taken after a single turn.
+pub layer Frames: client.simulators.Frames {
+    let ready: std.sync.Mutex<Vec<(client.simulators.PaneId, client.simulators.FrameArt)>> = std.sync.Mutex.new([])
+    fn draw(pane: client.simulators.PaneId, move wish: client.simulators.FrameWish) {
+        let studio = client.simulators.bezels.Studio.new()
+        if move studio.draw(wish) is .Some(art) { ready.with { mut all => all.push((pane, move art)) } }
+    }
+    fn take() -> Vec<(client.simulators.PaneId, client.simulators.FrameArt)> {
+        ready.with { mut all => std.mem.take(mut all) }
+    }
+}

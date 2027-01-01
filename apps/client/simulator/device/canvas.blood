@@ -1,0 +1,122 @@
+/// The running device in the middle of its pane, with the room around it that the Swift app leaves.
+namespace client.simulator
+
+priv const MARGIN: f32 = 16.0
+priv const MARGIN_BELOW: f32 = 4.0
+/// What the bar under the device takes, with the room above and below it.
+priv const BAR_ABOVE: f32 = 8.0
+priv const BAR_BELOW: f32 = 12.0
+/// What can't be shown or saved says so above the bar.
+priv const NOTE_HEIGHT: f32 = 42.0
+
+fn Access.canvas(
+    a: Access, image: kit.video.Surface, device: api.SimulatorDevice, size: ui.Size, s: State, p: kit.Palette
+    mut v: ui.View<Msg>
+) {
+    let family = device.device_type.product_family
+    let note: f32 = if s.shot.note() is .Some(_) { NOTE_HEIGHT } else { 0.0 }
+    let bar = BAR_ABOVE + BAR_HEIGHT + BAR_BELOW
+    let room = client.simulators.Size {
+        w: std.num.max(1.0, size.w - MARGIN * 2.0).to_f64()
+        h: std.num.max(1.0, size.h - MARGIN - MARGIN_BELOW - bar - note).to_f64()
+    }
+    if room != a.room { v.tell_first(.Screen(.Room(a.id, room))) }
+    let layout = a.layout(family)
+    let at = Pose.resting(layout, room, a.angle)
+    let now = Pose.turning(layout, room, v.spring("turn", a.angle.to_f32(), TURN).to_f64())
+    if a.art is .Some(art) { now.image(mut v, "shadow", art.shadow_place, art.shadow) }
+    a.side_buttons(layout, now, .Below, mut v)
+    a.picture(layout, image, now, mut v)
+    if a.art is .Some(art) {
+        let whole = client.simulators.Rect { x: 0.0, y: 0.0, w: layout.canvas.w, h: layout.canvas.h }
+        now.image(mut v, "frame", whole, art.frame)
+    }
+    a.side_buttons(layout, now, .Above, mut v)
+    a.screen_input(device, at.rect(layout.screen), s, mut v)
+    let y = size.h - BAR_BELOW - BAR_HEIGHT - note
+    a.bar(family, s, ui.Rect.new(0.0, y, size.w, BAR_HEIGHT), p, mut v)
+    if s.shot.note() is .Some(text) {
+        kit.place(mut v, "note", ui.Rect.new(0.0, size.h - note, size.w, note)) { mut v => saving_note(text, p, mut v) }
+    }
+}
+
+/// What the device shows, behind its frame.
+priv fn Access.picture(
+    a: Access, l: client.simulators.Layout, image: kit.video.Surface, now: Pose, mut v: ui.View<Msg>
+) {
+    // The frame has the exact shape of the screen. This only keeps the corners from reaching beyond the frame.
+    let radius = l.screen_radius * 0.85
+    let (w, h) = if a.came_turned % 2 == 0 { (l.screen.w, l.screen.h) } else { (l.screen.h, l.screen.w) }
+    let round = ui.Spot { x: (radius / std.num.max(1.0, w)).to_f32(), y: (radius / std.num.max(1.0, h)).to_f32() }
+    lay_image(mut v, "picture", came_as(now.corners(l.screen), a.came_turned), image.image, round)
+}
+/// The corners in the order of a picture that was turned before it came: its first one is another of the device.
+priv fn came_as(c: [(f64, f64); 4], quarters: u64) -> [(f64, f64); 4] {
+    let first = 4 - quarters % 4
+    [c[first % 4], c[(first + 1) % 4], c[(first + 2) % 4], c[(first + 3) % 4]]
+}
+
+/// Hears the pointer and the keyboard over the screen, where the device comes to rest.
+priv fn Access.screen_input(a: Access, device: api.SimulatorDevice, at: ui.Rect, s: State, mut v: ui.View<Msg>) {
+    let family = device.device_type.product_family
+    kit.place(mut v, "display", at) { mut v =>
+        v.rect("surface", ui.Box { w: .Fill, h: .Fill })
+        v.describe_name("${device.name} screen")
+        v.describe_role(.Embed)
+        v.always_tab()
+        let surface = v.last_id()
+        if surface != a.surface { v.tell_first(.Screen(.Surface(a.id, surface))) }
+        a.shortcuts(family, s, mut v)
+        v.on_input { move e =>
+            if e.kind is .Key { key: .F { n: 6 }, .. } { return .Pass }
+            if e.mods.cmd && e.kind is .Key { .. } { return .Pass }
+            .Send(.Screen(.Input(a.id, move e)))
+        }
+        v.text_input(ui.Rect.new(0.0, 0.0, 1.0, 1.0), 0, 0, [], 0)
+    }
+}
+priv fn Access.shortcuts(a: Access, family: str, s: State, mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    if !s.shot.busy() { v.on_key(.Char('s'), cmd, .Screenshot(a.id)) }
+    v.on_key(.Char('h'), ui.Mods { cmd: true, shift: true }, .Screen(.Press(a.id, .Home)))
+    if a.allows(family, .SoftwareKeyboard) { v.on_key(.Char('k'), cmd, .Screen(.Press(a.id, .SoftwareKeyboard))) }
+    if a.can_turn(family) {
+        v.on_key(.Left, cmd, .Screen(.Rotate(a.id, false)))
+        v.on_key(.Right, cmd, .Screen(.Rotate(a.id, true)))
+    }
+}
+
+/// The buttons at the sides of the device. Under the pointer they come out a little.
+priv fn Access.side_buttons(
+    a: Access, l: client.simulators.Layout, now: Pose, depth: client.simulators.Depth, mut v: ui.View<Msg>
+) {
+    let .Some(art) = a.art else { return }
+    for i in 0..std.num.min(l.buttons.len(), art.buttons.len()) {
+        let button = l.buttons[i]
+        if button.depth != depth { continue }
+        let at = now.rect(button.frame)
+        let key = v.scope_id().child(button.name).child("on").child("switch")
+        let is_held = a.contacts.hardware is .Some(name) && name == button.name
+        let out = v.spring("${button.name} out", if is_held || v.is_hovered(key) { 1.0 } else { 0.0 }, kit.PRESS).to_f64()
+        let (rest, raised) = (button.frame, button.raised)
+        let face = if is_held { art.buttons[i].pressed } else { art.buttons[i].rest }
+        now.image(mut v, "${button.name} face", rest.moved((raised.x - rest.x) * out, (raised.y - rest.y) * out), face)
+        kit.place(mut v, button.name, at) { mut v =>
+            let here = v.scope_id().child("switch")
+            let action = Msg.Screen(.Hardware(a.id, button.name.clone()))
+            let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), focus_for: here })
+            v.button_box("switch", "", .Fixed(at.w), .Fixed(at.h), clear, move action)
+            v.describe_name(button.title)
+            v.always_tab()
+            v.on_input { move e =>
+                if e.kind is .Down { button: .Left, .. } {
+                    return .Send(.Screen(.Hold(a.id, button.name.clone(), true)))
+                }
+                if e.kind is .Up { button: .Left } | .Cancel | .Blur {
+                    return .Send(.Screen(.Hold(a.id, button.name.clone(), false)))
+                }
+                .Pass
+            }
+        }
+    }
+}

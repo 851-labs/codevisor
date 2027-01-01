@@ -1,9 +1,10 @@
-/// Words: a sample simulator host with a running phone and a stopped tablet.
+/// Adapter: a sample simulator host with a running phone and a stopped tablet.
 Package {
     name: "client.samples.simulators"
     caps: []
     deps: [
         Dep { name: "rfb" }
         Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.workspaces" }, Dep { name: "client.simulators" }
+        Dep { name: "client.simulators.bezels" }
     ]
 }

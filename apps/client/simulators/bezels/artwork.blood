@@ -1,0 +1,223 @@
+/// Draws a frame and its buttons at the size they have on screen.
+namespace client.simulators.bezels
+
+/// The artwork of one kind of device.
+struct Chrome {
+    definition: Definition
+    parts: Vec<Part>
+    margins: Margins = Margins {}
+}
+/// One drawing of the artwork. A frame has thirty at most.
+struct Part { name: str, page: vector_pdf.Page }
+
+fn Chrome.read(c: api.SimulatorChrome) -> Option<Chrome> {
+    let definition = (try c.definition.read<Definition>()).ok()?
+    let parts: Vec<Part> = []
+    c.images.for_each { name, encoded =>
+        if move page_of(encoded) is .Some(page) { parts.push(Part { name: name.clone(), page: move page }) }
+    }
+    let chrome = Chrome { definition: move definition, parts: move parts }
+    chrome.margins = chrome.measure() ?? Margins {}
+    .Some(move chrome)
+}
+priv fn page_of(encoded: str) -> Option<vector_pdf.Page> {
+    let bytes = (try std.enc.base64_decode_vec(std.bytes.of_str(encoded), .Standard)).ok()?
+    (try vector_pdf.Page.read(move bytes)).ok()
+}
+
+fn Chrome.plan(c: Chrome, screen: client.simulators.Size) -> Plan {
+    let margins = c.margins
+    let composite = c.definition.images.composite
+    if composite is .Some(name) && c.own_size(name) is .Some(own) {
+        let frame = c.definition.frame_size(screen)
+        let wider = own.w / own.h / (frame.w / frame.h)
+        if std.f64.abs(wider - 1.0) < SAME_SHAPE { margins = margins.scaled(frame.w / own.w) }
+    }
+    c.definition.plan(screen, margins) { name => c.own_size(name) }
+}
+priv fn Chrome.own_size(c: Chrome, name: str) -> Option<client.simulators.Size> {
+    let p = c.parts[c.parts.find_index({ p => p.name == name })?]
+    .Some(client.simulators.Size { w: p.page.width, h: p.page.height })
+}
+
+/// How far the composite is from the sides of its picture, where nothing but the frame is opaque.
+priv fn Chrome.measure(mut c: Chrome) -> Option<Margins> {
+    let name = c.definition.images.composite.clone()?
+    let p = c.draw(name, 2.0)?
+    let size = c.own_size(name)?
+    let opaque = opaque_sides(p)?
+    let scale = p.width.to_f64() / std.num.max(1.0, size.w)
+    .Some(Margins {
+        left: opaque.x / scale, top: opaque.y / scale
+        right: (p.width.to_f64() - opaque.right()) / scale, bottom: (p.height.to_f64() - opaque.bottom()) / scale
+    })
+}
+/// The box of what is opaque on the two middle lines.
+priv fn opaque_sides(p: vector_pdf.Picture) -> Option<client.simulators.Rect> {
+    let (row, column) = (p.height / 2, p.width / 2)
+    let (left, right) = ends(p.width) { x => p.pixels[(row * p.width + x) * 4 + 3] > 127 }?
+    let (top, bottom) = ends(p.height) { y => p.pixels[(y * p.width + column) * 4 + 3] > 127 }?
+    .Some(client.simulators.Rect {
+        x: left.to_f64(), y: top.to_f64(), w: (right - left).to_f64(), h: (bottom - top).to_f64()
+    })
+}
+priv fn ends(count: u64, is_solid: u64 -> bool) -> Option<(u64, u64)> {
+    let first: Option<u64> = .None
+    let end = 0u64
+    for i in 0..count {
+        if !is_solid(i) { continue }
+        if first is .None { first = .Some(i) }
+        end = i + 1
+    }
+    .Some((first?, end))
+}
+
+/// A picture of the artwork at its own size.
+priv fn Chrome.draw(mut c: Chrome, name: str, scale: f64) -> Option<vector_pdf.Picture> {
+    let size = c.own_size(name)?
+    c.draw_at(name, pixels(size.w, scale), pixels(size.h, scale))
+}
+priv fn Chrome.draw_at(mut c: Chrome, name: str, width: u64, height: u64) -> Option<vector_pdf.Picture> {
+    let i = c.parts.find_index({ p => p.name == name }) ?? return .None
+    (try c.parts[i].page.draw(width, height)).ok()
+}
+priv fn pixels(points: f64, scale: f64) -> u64 { std.num.max(1.0, std.f64.ceil(points * scale)).to_u64() }
+
+priv fn sheet(size: client.simulators.Size, scale: f64) -> Option<vector_pdf.Picture> {
+    let (width, height) = (pixels(size.w, scale), pixels(size.h, scale))
+    if width * height > 32000000 { return .None }
+    .Some(vector_pdf.Picture { width, height, pixels: Vec.filled(width * height * 4, 0u8) })
+}
+
+/// A box on the grid of pixels, so that parts meet without a seam.
+@derive(Copy) struct Cells { left: u64, top: u64, right: u64, bottom: u64 }
+fn cells(r: client.simulators.Rect, scale: f64) -> Cells {
+    Cells {
+        left: nearest(r.x * scale), top: nearest(r.y * scale)
+        right: nearest(r.right() * scale), bottom: nearest(r.bottom() * scale)
+    }
+}
+priv fn nearest(x: f64) -> u64 { (std.num.max(0.0, x) + 0.5).to_u64() }
+
+priv fn pixel_at(pixels: [u8], i: u64) -> u32 { std.bytes.load_u32_le(pixels, i * 4) }
+priv fn put_pixel(mut pixels: [u8], i: u64, pixel: u32) { std.bytes.store_u32_le_slice(mut pixels, i * 4, pixel) }
+
+/// The whole frame, also where its screen is.
+fn Chrome.bezel(mut c: Chrome, l: client.simulators.Layout, scale: f64) -> Option<vector_pdf.Picture> {
+    let to = sheet(l.canvas, scale)?
+    if c.definition.caps() is .Some(caps) { c.stretch(mut to, l.frame, caps, scale)? }
+    else { c.assemble(mut to, l.frame, scale) }
+    .Some(move to)
+}
+
+/// A frame in one piece. Mostly it has the proportions of the device and only another size, as that of a watch, which
+/// is twice as large. Otherwise its corners stay, and one line between them fills the rest.
+priv fn Chrome.stretch(
+    mut c: Chrome, mut to: vector_pdf.Picture, frame: client.simulators.Rect, caps: Caps, scale: f64
+) -> Option<()> {
+    let name = c.definition.images.composite.clone()?
+    let own = c.own_size(name)?
+    let box = cells(frame, scale)
+    let (width, height) = (box.right - box.left, box.bottom - box.top)
+    if std.f64.abs(own.w / own.h / (frame.w / frame.h) - 1.0) < SAME_SHAPE {
+        lay(mut to, c.draw_at(name, width, height)?, box)
+        return .Some(())
+    }
+    let from = c.draw(name, scale)?
+    let columns = spread(width, from.width, caps.left * scale, caps.right * scale)
+    let rows = spread(height, from.height, caps.top * scale, caps.bottom * scale)
+    for y in 0..std.num.min(rows.len(), to.height - box.top) {
+        for x in 0..std.num.min(columns.len(), to.width - box.left) {
+            let pixel = pixel_at(from.pixels, rows[y] * from.width + columns[x])
+            put_pixel(mut to.pixels.slice_mut(0, to.pixels.len()), (box.top + y) * to.width + box.left + x, pixel)
+        }
+    }
+    .Some(())
+}
+/// Nobody sees that a corner is this much wider than high.
+priv const SAME_SHAPE: f64 = 0.02
+/// For each pixel of a side, the one of the artwork that it shows.
+priv fn spread(length: u64, source: u64, first: f64, last: f64) -> Vec<u64> {
+    let most = std.num.min(length, source) / 2
+    let head = std.num.min(std.f64.round(first).to_u64(), most)
+    let tail = std.num.min(std.f64.round(last).to_u64(), most)
+    // Apple’s artwork is plain between its corners, except for the middle itself.
+    let plain = std.num.min(head + (source - head - tail) / 4, source - 1)
+    [if i < head { i } else if i >= length - tail { source - (length - i) } else { plain } for i in 0..length]
+}
+
+/// A frame of corners and sides.
+priv fn Chrome.assemble(mut c: Chrome, mut to: vector_pdf.Picture, frame: client.simulators.Rect, scale: f64) {
+    let i = c.definition.images.clone()
+    let (tl, tr) = (c.size_of(i.top_left), c.size_of(i.top_right))
+    let (bl, br) = (c.size_of(i.bottom_left), c.size_of(i.bottom_right))
+    let (left, right) = (c.size_of(i.left).w, c.size_of(i.right).w)
+    let (top, bottom) = (c.size_of(i.top).h, c.size_of(i.bottom).h)
+    let (x, y, end_x, end_y) = (frame.x, frame.y, frame.right(), frame.bottom())
+    for (name, rect) in [
+        (i.top_left, client.simulators.Rect { x, y, w: tl.w, h: tl.h })
+        (i.top_right, client.simulators.Rect { x: end_x - tr.w, y, w: tr.w, h: tr.h })
+        (i.bottom_left, client.simulators.Rect { x, y: end_y - bl.h, w: bl.w, h: bl.h })
+        (i.bottom_right, client.simulators.Rect { x: end_x - br.w, y: end_y - br.h, w: br.w, h: br.h })
+        (i.top, client.simulators.Rect { x: x + tl.w, y, w: frame.w - tl.w - tr.w, h: top })
+        (i.bottom, client.simulators.Rect { x: x + bl.w, y: end_y - bottom, w: frame.w - bl.w - br.w, h: bottom })
+        (i.left, client.simulators.Rect { x, y: y + tl.h, w: left, h: frame.h - tl.h - bl.h })
+        (i.right, client.simulators.Rect { x: end_x - right, y: y + tr.h, w: right, h: frame.h - tr.h - br.h })
+    ] {
+        if name is .Some(part) && rect.w > 0.0 && rect.h > 0.0 {
+            let box = cells(rect, scale)
+            if box.right <= box.left || box.bottom <= box.top { continue }
+            if c.draw_at(part, box.right - box.left, box.bottom - box.top) is .Some(p) { lay(mut to, p, box) }
+        }
+    }
+}
+priv fn Chrome.size_of(c: Chrome, name: Option<str>) -> client.simulators.Size {
+    let nothing = client.simulators.Size { w: 0.0, h: 0.0 }
+    if name is .Some(n) { c.own_size(n) ?? nothing } else { nothing }
+}
+/// Parts lie beside each other, so the newer one just takes its place.
+priv fn lay(mut to: vector_pdf.Picture, part: vector_pdf.Picture, box: Cells) {
+    for y in 0..part.height {
+        for x in 0..part.width {
+            if box.top + y >= to.height || box.left + x >= to.width { continue }
+            let pixel = pixel_at(part.pixels, y * part.width + x)
+            if pixel == 0 { continue }
+            let at = (box.top + y) * to.width + box.left + x
+            put_pixel(mut to.pixels.slice_mut(0, to.pixels.len()), at, pixel)
+        }
+    }
+}
+
+/// A plain dark frame for a screen without artwork.
+fn plain_bezel(l: client.simulators.Layout, scale: f64) -> Option<vector_pdf.Picture> {
+    let to = sheet(l.canvas, scale)?
+    fill_round(mut to, l.frame, l.radius, svg.rgba(48, 48, 48, 255), scale)
+    let f = l.frame
+    let inside = client.simulators.Rect { x: f.x + 1.0, y: f.y + 1.0, w: f.w - 2.0, h: f.h - 2.0 }
+    fill_round(mut to, inside, std.num.max(0.0, l.radius - 1.0), svg.rgba(20, 20, 20, 255), scale)
+    .Some(move to)
+}
+fn fill_round(mut to: vector_pdf.Picture, r: client.simulators.Rect, radius: f64, color: svg.Rgba8, scale: f64) {
+    let canvas = svg.Canvas { width: to.width, height: to.height, pixels: std.mem.take(mut to.pixels) }
+    let path = svg.path_buf_new(16)
+    svg.build_rect_path(mut path, r.x, r.y, r.w, r.h, radius, radius)
+    let scratch = svg.raster_scratch_new(to.width, to.height)
+    let place = svg.tf_scale(scale, scale)
+    svg.raster_fill_solid(mut canvas, path, place, .NonZero, svg.pack_premul_rgba(color), mut scratch)
+    to.pixels = std.mem.take(mut canvas.pixels)
+}
+
+/// A picture of a button, upright beside the frame.
+fn Chrome.button(mut c: Chrome, b: ButtonParts, name: str, scale: f64) -> Option<rfb.Bitmap> {
+    let p = c.draw_at(name, pixels(b.size.w, scale), pixels(b.size.h, scale))?
+    .Some(if b.is_turned { turned(straight(move p), 3) } else { straight(move p) })
+}
+
+/// As the window takes it: what shows through no longer darkens the color.
+fn straight(move p: vector_pdf.Picture) -> rfb.Bitmap {
+    let s = svg.canvas_into_surface(svg.Canvas { width: p.width, height: p.height, pixels: std.mem.take(mut p.pixels) })
+    rfb.Bitmap { width: p.width.to_u16(), height: p.height.to_u16(), rgba: std.mem.take(mut s.pixels) }
+}
+fn turned(move p: rfb.Bitmap, quarters: u64) -> rfb.Bitmap {
+    if quarters % 4 == 0 { move p } else { client.simulators.present(p, quarters) }
+}

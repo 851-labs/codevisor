@@ -1,0 +1,130 @@
+namespace client.simulators.bezels
+
+/// A page of one plain color, in points, as artwork for a made-up device.
+priv fn plain(w: u64, h: u64, color: str) -> str { page(w, h, "$color rg 0 0 $w $h re f") }
+priv fn page(w: u64, h: u64, content: str) -> str {
+    let objects: Vec<str> = [
+        "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>"
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 $w $h]/Resources<<>>/Contents 4 0 R>>"
+        "<</Length ${content.len()}>>stream\n$content\nendstream"
+    ]
+    let out = "%PDF-1.4\n"
+    let table = "xref\n0 5\n0000000000 65535 f \n"
+    for i in 0..4 {
+        let at = "${out.len()}"
+        while at.len() < 10 { at = "0$at" }
+        table.push("$at 00000 n \n")
+        out.push("${i + 1} 0 obj\n${objects[i]}\nendobj\n")
+    }
+    let start = out.len()
+    out.push("${table}trailer<</Size 5/Root 1 0 R>>\nstartxref\n$start\n%%EOF\n")
+    std.enc.base64_str(std.bytes.of_str(out), .Standard)
+}
+priv fn chrome(definition: str, images: [(str, str)]) -> api.SimulatorChrome {
+    let all: std.Map<str, str> = std.Map.new()
+    for (name, page) in images { all.insert(name.clone(), page.clone()) }
+    api.SimulatorChrome { identifier: "made-up", definition: api.Json { text: definition.clone() }, images: move all }
+}
+priv fn display(w: i64, h: i64, radius: i64) -> api.SimulatorDisplay {
+    api.SimulatorDisplay {
+        name: "primary", width: w, height: h, scale: 1.0, corner_radii: [radius, radius, radius, radius], has_digitizer: true
+    }
+}
+/// As large as it is, at one pixel for each point.
+priv fn wish(c: Option<api.SimulatorChrome>, d: api.SimulatorDisplay, quarters: u64) -> client.simulators.FrameWish {
+    client.simulators.FrameWish {
+        chrome: c.clone(), display: .Some(d.clone()), family: "iPhone", quarters, density: 1.0
+        room: client.simulators.Size { w: 60.0, h: 60.0 }
+    }
+}
+priv fn at(b: rfb.Bitmap, x: u64, y: u64) -> (u8, u8, u8, u8) {
+    let i = (y * b.width.to_u64() + x) * 4
+    (b.rgba[i], b.rgba[i + 1], b.rgba[i + 2], b.rgba[i + 3])
+}
+
+priv const PIECES: str = r#"{"images":{"topLeft":"TL","top":"T","topRight":"TR","right":"R","bottomRight":"BR","bottom":"B",
+"bottomLeft":"BL","left":"L","sizing":{"leftWidth":5,"rightWidth":5,"topHeight":5,"bottomHeight":5}},
+"paths":{"simpleOutsideBorder":{"cornerRadiusX":9}},
+"inputs":[{"name":"lock","accessibilityTitle":"Sleep/Wake","image":"Lock","imageDown":"Pressed","anchor":"right","align":"leading",
+"offsets":{"normal":{"x":-2,"y":10},"rollover":{"x":1,"y":10}}},{"name":"ghost","anchor":"left","offsets":{"normal":{"x":0,"y":0}}}]}"#
+
+test "a frame is put together from its corners and sides, with a hole where the screen is" {
+    let red = plain(10, 10, "1 0 0")
+    let blue = plain(1, 5, "0 0 1")
+    let side = plain(5, 1, "0 1 0")
+    let c = chrome(PIECES, [
+        ("TL", red.clone()), ("TR", red.clone()), ("BL", red.clone()), ("BR", red), ("T", blue.clone()), ("B", blue)
+        ("L", side.clone()), ("R", side)
+        ("Lock", plain(4, 12, "1 1 0")), ("Pressed", plain(4, 12, "0 1 1"))
+    ])
+    let studio = Studio.new()
+    let art = studio.draw(wish(.Some(c), display(30, 50, 0), 0)) ?? return assert false
+    // The button comes out by five points, so there is room for that.
+    assert art.layout.canvas == client.simulators.Size { w: 45.0, h: 60.0 }
+    assert art.layout.screen == client.simulators.Rect { x: 5.0, y: 5.0, w: 30.0, h: 50.0 } && art.layout.radius == 9.0
+    assert art.frame.width == 45 && art.frame.height == 60
+    assert at(art.frame, 0, 0) == (255, 0, 0, 255) && at(art.frame, 20, 2) == (0, 0, 255, 255)
+    assert at(art.frame, 2, 30) == (0, 255, 0, 255) && at(art.frame, 20, 30).3 == 0
+    assert at(art.frame, 41, 30).3 == 0
+    let button = art.layout.buttons[0]
+    assert art.layout.buttons.len() == 1 && button.title == "Sleep/Wake" && button.depth == .Below
+    assert button.frame == client.simulators.Rect { x: 38.0, y: 10.0, w: 4.0, h: 12.0 }
+    assert button.raised.x == 41.0
+    assert at(art.buttons[0].rest, 1, 1) == (255, 255, 0, 255) && at(art.buttons[0].pressed, 1, 1) == (0, 255, 255, 255)
+}
+
+test "a frame in one piece keeps its corners and stretches what is between them" {
+    let whole = r#"{"images":{"composite":"All","sizing":{"leftWidth":5,"rightWidth":5,"topHeight":5,"bottomHeight":5}},
+"resizeRects":[{"type":"upperLeft","centerPoint":{"x":4,"y":4},"size":{"width":4,"height":4}},
+{"type":"lowerRight","centerPoint":{"x":-4,"y":-4},"size":{"width":4,"height":4}}]}"#
+    let studio = Studio.new()
+    let art = studio.draw(wish(.Some(chrome(whole, [("All", plain(24, 24, "1 0 0"))])), display(40, 50, 0), 0))
+        ?? return assert false
+    assert art.frame.width == 50 && art.frame.height == 60
+    for (x, y) in [(0u64, 0u64), (49u64, 59u64), (25u64, 1u64), (1u64, 30u64)] {
+        assert at(art.frame, x, y) == (255, 0, 0, 255)
+    }
+    assert at(art.frame, 25, 30).3 == 0
+    assert spread(10, 8, 2.0, 3.0) == [0, 1, 2, 2, 2, 2, 2, 5, 6, 7]
+}
+
+test "a composite of another size is scaled as a whole when it has the shape of the device" {
+    let whole = r#"{"images":{"composite":"All","sizing":{"leftWidth":5,"rightWidth":5,"topHeight":5,"bottomHeight":5}},
+"resizeRects":[{"type":"upperLeft","centerPoint":{"x":4,"y":4},"size":{"width":4,"height":4}}]}"#
+    let studio = Studio.new()
+    // Red at the left and green at the right, and twice as large as the frame.
+    let c = chrome(whole, [("All", page(100, 120, "0 1 0 rg 0 0 100 120 re f 1 0 0 rg 0 0 50 120 re f"))])
+    let art = studio.draw(wish(.Some(c), display(40, 50, 0), 0)) ?? return assert false
+    assert at(art.frame, 2, 2) == (255, 0, 0, 255) && at(art.frame, 24, 2) == (255, 0, 0, 255)
+    assert at(art.frame, 26, 2) == (0, 255, 0, 255) && at(art.frame, 48, 58) == (0, 255, 0, 255)
+}
+
+test "without artwork the frame is dark, with the round corners of the screen cut out" {
+    let studio = Studio.new()
+    let art = studio.draw(wish(.None, display(40, 48, 10), 0)) ?? return assert false
+    assert art.layout.buttons.is_empty() && art.layout.radius == 16.0
+    assert at(art.frame, 26, 3) == (20, 20, 20, 255) && at(art.frame, 0, 0).3 == 0
+    // The corner of the screen still belongs to the frame.
+    assert at(art.frame, 7, 7).3 > 200 && at(art.frame, 26, 30).3 == 0
+}
+
+test "a frame stays upright when the device is turned, and only gets another size" {
+    let d = display(30, 50, 0)
+    let studio = Studio.new()
+    let turned = wish(.None, d, 1)
+    turned.room = client.simulators.Size { w: 124.0, h: 42.0 }
+    let art = studio.draw(turned) ?? return assert false
+    assert art.frame.width == 42 && art.frame.height == 62
+    turned.room.h = 21.0
+    let small = studio.draw(turned) ?? return assert false
+    assert small.frame.width == 21 && small.frame.height == 31
+}
+
+test "the shadow lies lower than the device and fades out before its picture ends" {
+    let studio = Studio.new()
+    let art = studio.draw(wish(.None, display(40, 48, 10), 0)) ?? return assert false
+    let (w, h) = (art.shadow.width.to_u64(), art.shadow.height.to_u64())
+    assert at(art.shadow, 0, 0).3 == 0 && at(art.shadow, w / 2, 0).3 <= 1 && at(art.shadow, w / 2, h / 2).3 > 20
+    let middle = art.shadow_place.y + art.shadow_place.h / 2.0
+    assert middle > 30.0 + 5.0 && middle < 30.0 + 15.0
+}

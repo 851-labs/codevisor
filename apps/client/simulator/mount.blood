@@ -17,6 +17,7 @@ pub fn State.bind(mut s: State, mut serial: u64) -> client.simulators.PaneId {
     pane
 }
 
+pub fn State.is_bound_to(s: State, pane: client.simulators.PaneId) -> bool { s.binding == .Some(pane) }
 pub fn State.stream(s: State) -> Option<client.simulators.StreamId> {
     if s.screen is .Waiting(a) | .Showing(a, _) { return .Some(a.id) }
     .None
@@ -57,7 +58,7 @@ pub fn poll(mut mounts: Vec<Mount>, now: u64) -> bool
 /// Closing a split can destroy the part while its sibling still owns the same stream.
 pub fn State.release_on_close(s: State) -> Vec<Delivery> {
     if s.screen is .Showing(a, _) {
-        if a.contacts.keys.is_empty() && a.contacts.gesture is .Idle && a.contacts.hardware is .None { return [] }
+        if a.contacts.is_empty() { return [] }
         let held = a.contacts.clone()
         return deliveries(a.id, held.release())
     }

@@ -1,0 +1,27 @@
+namespace client.simulators.drawing
+
+pub struct Job { pub pane: client.simulators.PaneId, pub wish: client.simulators.FrameWish }
+pub struct Drawn { pub pane: client.simulators.PaneId, pub art: client.simulators.FrameArt }
+
+pub layer Live(line: view worker.ClientEnd<Job, Drawn>): client.simulators.Frames {
+    fn draw(pane: client.simulators.PaneId, move wish: client.simulators.FrameWish) {
+        line.send_latest(Job { pane, wish: move wish }, { old => old.pane == pane })
+    }
+    fn take() -> Vec<(client.simulators.PaneId, client.simulators.FrameArt)> {
+        let out: Vec<(client.simulators.PaneId, client.simulators.FrameArt)> = []
+        for d in move line.take_events() { out.push((d.pane, move d.art)) }
+        out
+    }
+}
+
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, Drawn>>) needs { worker.Wake } {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    let studio = client.simulators.bezels.Studio.new()
+    while line.next() is .Some(job) {
+        // Only the newest picture of a pane counts.
+        if move studio.draw(job.wish) is .Some(art) {
+            line.post_latest(Drawn { pane: job.pane, art: move art }, { old => old.pane == job.pane })
+        }
+    }
+}
