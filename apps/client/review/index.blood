@@ -15,7 +15,7 @@ fn State.index(mut s: State) {
     s.files = []
     s.total = Counts {}
     let n: u64 = 0
-    if s.load is .Ready(files, _) {
+    if s.load is .Ready(files, _, _) {
         for i in 0..files.len() {
             let start = n
             let f = files[i]
@@ -60,7 +60,7 @@ fn State.index(mut s: State) {
 }
 fn State.heights(s: State, n: u64) -> kit.list.Heights {
     let headers = [f.start for f in s.files]
-    if !s.comments.is_empty() && s.load is .Ready(files, _) {
+    if !s.comments.is_empty() && s.load is .Ready(files, _, _) {
         for b in s.blocks {
             let .Code(j) = b.kind else { continue }
             let f = files[b.file]

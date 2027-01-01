@@ -8,10 +8,12 @@ namespace client.pages
     windows: Option<Vec<SavedWindow>> = .None
 }
 @derive(std.Json) struct SavedTab {
+    reviews: Option<Vec<SavedReview>> = .None
     identities: Option<Vec<Link>> = .None
     imported: Option<Vec<Link>> = .None
     id: str, name: Option<str>, tree: kit.dock.StoredTree, shared: Vec<Link>, drafts: Vec<u64>
 }
+@derive(std.Json) struct SavedReview { pane: u64, settings: client.workspaces.ReviewSettings }
 @derive(std.Json) struct Link { pane: u64, id: str }
 @derive(std.Json) struct SavedWindow { tab: str, pane: u64 }
 @derive(std.Json) struct SavedCard { tab: str, pane: u64, x: f32, y: f32, w: f32, h: f32 }
@@ -32,8 +34,10 @@ pub fn State.device_layout(s: State) -> Option<str> {
         if tab.lifetime is .Preview | .Initial { continue }
         let shared: Vec<Link> = []
         let drafts: Vec<u64> = []
+        let reviews: Vec<SavedReview> = []
         let imported: Vec<Link> = []
         for l in tab.leaves {
+            if l.content is .Review(part) { reviews.push(SavedReview { pane: l.pane.n, settings: part.settings() }) }
             if l.descriptor is .NewChat && l.draft_source is .Swift(id) {
                 imported.push(Link { pane: l.pane.n, id: id.clone() })
             }
@@ -48,7 +52,7 @@ pub fn State.device_layout(s: State) -> Option<str> {
         let tree = tab.panes.tree.store_shares()?
         let identities = [Link { pane: l.pane.n, id: l.wire_id.clone() } for l in tab.leaves]
         tabs.push(SavedTab {
-            imported: .Some(move imported)
+            imported: .Some(move imported), reviews: if reviews.is_empty() { .None } else { .Some(move reviews) }
             id: tab.id.text.clone(), name: tab.name.clone(), tree, shared, drafts, identities: .Some(identities)
         })
     }
@@ -106,6 +110,9 @@ priv fn SavedTab.restore(saved: SavedTab, w: client.workspaces.Workspace, mut se
         }
         if leaf.descriptor is .NewChat && saved.imported is .Some(keys) {
             for k in keys { if k.pane == p.n { leaf.draft_source = .Swift(k.id.clone()) } }
+        }
+        if saved.reviews is .Some(reviews) {
+            for r in reviews { if r.pane == p.n { leaf.content.restore_review(r.settings) } }
         }
         leaves.push(move leaf)
     }

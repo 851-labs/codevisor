@@ -141,3 +141,15 @@ test "the first prompt keeps its editor across a rejected reservation or a delay
     let promoted = State.from_layout(w, record)
     assert promoted.tabs.len() == 2 && promoted.tabs[1].leaves[0].content is .Side(_)
 }
+
+test "a shared Changes pane reopens with its own comparison and no stale patch" {
+    let w = scratch_workspace()
+    w.tabs[0].content = .Changes
+    let s = Layouts.read([], .None).open(w)
+    let c = ui.Cmds.new<Msg>()
+    let pane = s.tabs[0].panes.focused()
+    let _ = s.on(.Content { tab: "a", pane, msg: .Review(.Compare(.Staged)) }, mut c)
+    let saved = s.take_layout_write(core.RequestId.new(1)) ?? return assert false
+    let again = Layouts.read([(saved.key, saved.json)], .None).open(w)
+    assert again.tabs[0].leaves[0].content is .Review(review) && review.request() is .Some(.Staged)
+}

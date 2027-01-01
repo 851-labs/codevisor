@@ -1,17 +1,17 @@
 namespace client.checkout
 
-pub enum ReviewQuestion { Branches(str), Compare(str, client.workspaces.Compare, Option<str>) }
+pub enum ReviewQuestion { Branches(str), Compare(str, client.workspaces.Compare, Option<str>, Option<str>) }
 impl client.calls.Question<client.workspaces.ReviewEvent> for ReviewQuestion {
     fn request(q: Self) -> api.Request {
         match q {
             .Branches(root) => api.get_fs_git_refs(root)
-            .Compare(root, scope, base) => compare(root, scope, base)
+            .Compare(root, scope, base, revision) => compare(root, scope, base, revision)
         }
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.ReviewEvent {
         match q {
             .Branches(_) => .Branches(id, reply.read<api.GitRefs>())
-            .Compare(_, scope, _) => {
+            .Compare(_, scope, _, _) => {
                 if reply is .Failed(.Refused { status, message }) {
                     if status == 404 && scope is .LastTurn { return .Loaded(id, .Ok(.NoTurn)) }
                     if status == 422 {
@@ -27,13 +27,12 @@ impl client.calls.Question<client.workspaces.ReviewEvent> for ReviewQuestion {
     }
 }
 
-fn compare(root: str, scope: client.workspaces.Compare, base: Option<str>) -> api.Request {
-    let mode: api.GitDiffMode = match scope {
-        .Branch => .Branch, .Staged => .Staged, .Unstaged => .Unstaged
-        .Uncommitted => .Uncommitted, .LastTurn => .LastTurn
-    }
+fn compare(
+    root: str, scope: client.workspaces.Compare, base: Option<str>, revision: Option<str> = .None
+) -> api.Request {
+    let mode = scope.wire()
     let chosen: Option<str> = if scope is .Branch { base.clone() } else { .None }
-    api.get_fs_git_diff(root, mode.text(), api.GetFsGitDiffQuery { base: chosen })
+    api.get_fs_git_diff(root, mode.text(), api.GetFsGitDiffQuery { base: chosen, revision: revision.clone() })
 }
 
 priv fn patch(f: api.GitDiffFile) -> client.workspaces.Patch {
@@ -50,6 +49,7 @@ priv fn patch(f: api.GitDiffFile) -> client.workspaces.Patch {
 }
 priv fn changes(reply: api.Reply) -> Result<client.workspaces.Diff, api.Failure> {
     let result = match move reply.read<api.GitDiff>() { .Ok(v) => move v, .Err(e) => return .Err(move e) }
+    if result.unchanged is .Some(true) { return .Ok(.Unchanged) }
     let files: Vec<client.workspaces.Change> = []
     for file in result.files {
         files.push(client.workspaces.Change {
@@ -57,11 +57,8 @@ priv fn changes(reply: api.Reply) -> Result<client.workspaces.Diff, api.Failure>
             language: text.Language.of_file(file.path).name(), patch: patch(file)
         })
     }
-    if result.mode is .Branch && result.base is .Some(branch) {
-        return .Ok(.Against(branch.clone(), move files, if result.truncated { .Limited } else { .Complete }))
-    }
-    if result.truncated { return .Ok(.Partial(move files)) }
-    .Ok(.Files(move files))
+    let coverage: client.workspaces.Coverage = if result.truncated { .Limited } else { .Complete }
+    .Ok(.Compared(result.base.clone(), move files, coverage, result.revision.clone()))
 }
 
 pub layer LiveReview(
@@ -77,9 +74,9 @@ pub layer LiveReview(
         id
     }
     fn diff(machine: client.workspaces.MachineId, root: Option<str>,
-        mode: client.workspaces.Compare, base: Option<str>) -> core.RequestId {
+        mode: client.workspaces.Compare, base: Option<str>, revision: Option<str>) -> core.RequestId {
         if root is .Some(path) {
-            return line.with { mut l => l.ask(machine, .Compare(path.clone(), mode, base.clone())) }
+            return line.with { mut l => l.ask(machine, .Compare(path.clone(), mode, base.clone(), revision.clone())) }
         }
         let id = line.with { mut l => l.next_id() }
         missing.with { mut events => events.push(.Loaded(id, .Ok(.NoRepository))) }

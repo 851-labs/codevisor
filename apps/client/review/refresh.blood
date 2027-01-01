@@ -1,0 +1,31 @@
+namespace client.review
+
+/// A visible review checks its tree pair two seconds after the previous answer.
+/// Keep the rows in place while the server checks for a new revision.
+enum Watch { Static, Resting(str, core.RequestId), Due(str), Checking(str, core.RequestId) }
+
+pub fn State.known_revision(s: State) -> Option<str> {
+    if s.load is .Ready(_, _, .Due(token)) { return .Some(token.clone()) }
+    .None
+}
+
+fn State.wake(mut s: State, id: core.RequestId) {
+    if !(s.load is .Ready(_, _, .Resting(_, last)) && last == id) { return }
+    let old = std.mem.replace(mut s.load, .Waiting)
+    let .Ready(files, coverage, .Resting(token, _)) = move old else { return }
+    s.load = .Ready(move files, coverage, .Due(move token))
+}
+
+fn State.check(mut s: State, id: core.RequestId) {
+    if !(s.load is .Ready(_, _, .Due(_))) { return }
+    let old = std.mem.replace(mut s.load, .Waiting)
+    let .Ready(files, coverage, .Due(token)) = move old else { return }
+    s.load = .Ready(move files, coverage, .Checking(move token, id))
+}
+
+fn State.unchanged(mut s: State, id: core.RequestId, mut cmds: ui.Cmds<Msg>) {
+    let old = std.mem.replace(mut s.load, .Waiting)
+    let .Ready(files, coverage, .Checking(token, _)) = move old else { return }
+    s.load = .Ready(move files, coverage, .Resting(move token, id))
+    cmds.after(std.time.millis(2000), .Poll(id))
+}

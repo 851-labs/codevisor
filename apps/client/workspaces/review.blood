@@ -12,7 +12,8 @@ pub enum Lines { Context(Vec<str>), Replace { removed: Vec<str>, added: Vec<str>
 pub enum Patch { Text(Vec<Hunk>), Binary, TooLarge, Renamed(str), CreatedEmpty, DeletedEmpty }
 pub struct Change { pub path: str, pub fingerprint: str, pub language: str, pub patch: Patch }
 pub enum Diff {
-    Files(Vec<Change>), Partial(Vec<Change>), Against(str, Vec<Change>, Coverage)
+    Files(Vec<Change>), Unchanged
+    Compared(Option<str>, Vec<Change>, Coverage, str)
     NoRepository, MissingBranch, NoTurn
 }
 
@@ -25,6 +26,18 @@ pub fn ReviewEvent.id(e: ReviewEvent) -> core.RequestId {
 }
 pub service Review {
     fn branches(machine: MachineId, root: Option<str>) -> core.RequestId
-    fn diff(machine: MachineId, root: Option<str>, mode: Compare, base: Option<str>) -> core.RequestId
+    fn diff(machine: MachineId, root: Option<str>, mode: Compare, base: Option<str>, revision: Option<str>) -> core.RequestId
     fn take_events() -> Vec<ReviewEvent>
+}
+
+/// Only stable comparison choices and the identities of reviewed revisions go to disk.
+@derive(std.Json) pub struct ReviewSettings {
+    pub scope: api.GitDiffMode, pub base: Option<str>, pub viewed: Vec<ViewedFile>
+}
+@derive(std.Json) pub struct ViewedFile { pub path: str, pub fingerprint: str }
+pub fn Compare.wire(mode: Compare) -> api.GitDiffMode {
+    match mode {
+        .Branch => .Branch, .Uncommitted => .Uncommitted, .Staged => .Staged
+        .Unstaged => .Unstaged, .LastTurn => .LastTurn
+    }
 }

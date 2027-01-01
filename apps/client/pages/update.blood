@@ -165,6 +165,7 @@ priv fn State.on_content(
         if s.window_of(tab, pane).is_some() { cmds.focus(id) }
         else if s.selected != i || s.tabs[i].panes.focused() != pane { m = .NewTab(.MountedQuietly(id)) }
     }
+    if m.changes_review() { s.device.changed() }
     let mounted = m is .Side(.Compose(.Mounted { .. })) | .Review(.Rows(.Sized { .. }))
     let before = s.tabs[i].leaves[j].content.has_edits()
     let out = cmds.scope({ (move msg: client.contents.Msg) -> Msg => .Content {
