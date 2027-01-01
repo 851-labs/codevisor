@@ -179,7 +179,7 @@ test "plugin credentials never reach the client.sqlite settings store" {
         assert d.tab_to("Access token")
         d.type_text("store-probe-two")
         assert d.page.state.settings is .Some(page) && page.entered().len() == 2
-        d.click("Save")
+        d.click("Connect")
         for m in move d.page.state.learned() { d.send_msg(m) }
         assert d.page.state.settings is .Some(page) && page.entered().is_empty()
         for _ in 0..5 { for m in move d.page.state.learned() { d.send_msg(m) } }

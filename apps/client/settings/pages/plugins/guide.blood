@@ -1,0 +1,86 @@
+namespace client.settings.pages
+
+fn account_page(d: AccountDraft) -> client.settings.rows.Page<Msg> {
+    let label = row("label", "Name", .Field { value: d.label.clone(), prompt: "Optional", msg: .Plugin(.Answer("")) })
+    let group = section("", [])
+    if d.setup is .Guide(_, _, _) { group = section("Add Account", [label.clone()]) }
+    if d.setup is .Guide(guide, index, reached) {
+        let step = guide.steps[index]
+        if index > 0 { group = section("", []) }
+        for other in 0..(reached + 1) {
+            if other == index { continue }
+            let status: client.settings.rows.Status = if other < index { .Done("Done") } else { .Words("Revisit") }
+            group.rows.push(client.settings.rows.Row.open(
+                "step-$other", guide.steps[other].title, move status, Msg.Plugin(.Earlier(other))
+            ))
+        }
+        let number = "Step ${index + 1} of ${guide.steps.len()}"
+        group.rows.push(client.settings.rows.Row.value<Msg>("step-$index", step.title, number).about(step.detail))
+        if step.link is .Some(link) {
+            let url = link.url.clone()
+            for (key, value) in d.answers.given(d.fields()) {
+                url = url.replace("{{fields.$key}}", api.segment(value))
+            }
+            group.rows.push(client.settings.rows.Row.button("link", link.title, plug_button("Open", .Ask(.Visit(url)))))
+        }
+        group.note = (step.hint ?? guide.summary).clone()
+    }
+    for item in move d.answers.rows(d.current_fields(), { key => Msg.Plugin(.Answer(key.clone())) }) {
+        group.rows.push(move item)
+    }
+    for f in d.spec.fields {
+        if !d.here(f.key) || !d.applies(f) { continue }
+        if f.generated == .Some(true) {
+            group.rows.push(client.settings.rows.Row.value<Msg>("saved-${f.key}", f.label, "Generated on the machine"))
+            continue
+        }
+        if !(f.type_ is .Secret) { continue }
+        let saved = d.mode is .Existing(a) && a.secrets_set.contains(f.key)
+        group.rows.push(row("credential-${f.key}", f.label, .Secret {
+            status: if saved { .Done("Saved") } else { .Quiet }
+            prompt: if saved { "Type to replace" } else if f.required { "Required" } else { "Optional" }
+            done: "Save", msg: .Plugin(.Submit)
+        }).about(f.help ?? ""))
+    }
+    if d.setup is .Form { return page_of([section("", [move label]), move group]) }
+    page_of([group])
+}
+
+fn AccountDraft.go_to(mut d: AccountDraft, key: str) {
+    if d.setup is .Guide(guide, _, _) && guide.steps.find_index({ step => step.fields.contains(key) }) is .Some(i) {
+        d.setup = .Guide(guide.clone(), i, i)
+    }
+}
+
+test "guided setup accepts an omitted optional field and never asks for a generated secret" {
+    let spec = api.PluginAccountSpec { label: "Connection", fields: [
+        api.ConfigField { key: "name", label: "Workspace", type_: .String, required: true }
+        api.ConfigField { key: "folder", label: "Folder", type_: .String, required: false }
+        api.ConfigField { key: "callback", label: "Callback", type_: .Secret, required: true, generated: .Some(true) }
+    ] }
+    let d = account_draft("test", .New([]), spec)
+    d.setup = .Guide(api.ResolvedPluginAccountGuide {
+        title: "Connect", summary: "", account_id: "assigned", steps: [
+            api.ResolvedPluginAccountGuideStep { title: "Workspace", detail: "", fields: ["name", "folder"] }
+            api.ResolvedPluginAccountGuideStep { title: "Check", detail: "", fields: ["callback"] }
+        ]
+    }, 0, 0)
+    let p = Plugins.new()
+    p.screen = .Account(d)
+    assert p.account_dialog(.None, []) is .Some(.Guided { complete: false, .. })
+    assert p.account_dialog(.Some(("name", "Project")), []) is .Some(.Guided { complete: true, .. })
+    p.on(.Earlier(1))
+    assert p.screen is .Account(first) && first.setup is .Guide(_, 0, 0)
+    p.on(.Write("name", "Project"))
+    p.on(.Submit)
+    p.on(.Earlier(0))
+    assert p.screen is .Account(back) && back.setup is .Guide(_, 0, 1)
+    p.on(.Earlier(1))
+    let .Account(last) = p.screen else { return assert false }
+    assert last.setup is .Guide(_, 1, 1)
+    assert !last.accepts_secret("credential-callback")
+    let page = account_page(last)
+    assert page.row("saved-callback") is .Some(_)
+    p.on(.Submit)
+    assert p.task is .Queued(.SaveAccount(_, _, body)) && body.values.len() == 1
+}
