@@ -6,7 +6,7 @@ Package {
         Dep { name: "client.pages", allow_ffi: true }
         Dep { name: "client.contents", allow_ffi: true }
         Dep { name: "client.sandboxes" }
-        Dep { name: "client.filing", allow_ffi: true }
+        Dep { name: "client.filing", allow_ffi: true }, Dep { name: "client.mascot", allow_ffi: true }
         Dep { name: "client.chats" }
         Dep { name: "client.uploads" }
         Dep { name: "client.answers" }

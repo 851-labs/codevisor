@@ -8,13 +8,14 @@ namespace client.feed.posts
     /// The person whose machines these are. They are the same on all of them.
     You
     Agent { chat: str, machine: client.workspaces.MachineId, harness: str }
-    Bot { id: str }
+    /// It has a chat too.
+    Bot { id: str, chat: str, machine: client.workspaces.MachineId, harness: str }
 }
 pub fn Person.you() -> Person { Person { role: .You, handle: "user", name: "You" } }
 pub fn Person.is_you(p: Person) -> bool { p.role is .You }
 /// Tells people apart. Names and handles can change, and then it is still the same one.
 pub fn Person.key(p: Person) -> str {
-    match p.role { .You => "you", .Agent { chat, .. } => "agent:$chat", .Bot(id) => "bot:$id" }
+    match p.role { .You => "you", .Agent { chat, .. } => "agent:$chat", .Bot { id, .. } => "bot:$id" }
 }
 
 /// A picture or a video of a post. `size` is unknown for what older servers took in.

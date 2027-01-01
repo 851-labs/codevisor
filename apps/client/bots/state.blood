@@ -364,3 +364,10 @@ pub fn State.open_feed(mut s: State, now: u64) {
     s.list.select(client.filing.FEED_ROW, now)
     s.changed()
 }
+
+/// Every bot of every machine.
+pub fn State.all(s: State) -> Vec<api.Bot> {
+    let out: Vec<api.Bot> = []
+    for d in s.directories { for bot in d.records { out.push(bot.clone()) } }
+    out
+}

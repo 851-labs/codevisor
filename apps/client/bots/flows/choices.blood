@@ -52,13 +52,13 @@ fn Form.customize(f: Form, category: Category, w: f32, p: kit.Palette, mut v: ui
             }
         }
         v.col("preview", ui.Box { w: .Fixed(room), h: .Hug, align: .Center, gap: 20.0 }) { mut v =>
-            mascot(mut v, f.look, 180.0, false)
+            client.mascot.draw(mut v, f.look, 180.0)
             kit.divider(mut v, "line", p)
             match category {
                 .Color => {
                     let colors: Vec<Paint> = []
                     for one in options.colors {
-                        let (rgb, _) = palette(one.id)
+                        let (rgb, _) = client.mascot.palette(one.id)
                         let ink = ui.Color.from_rgb(rgb, 1.0)
                         colors.push(Paint { id: one.id.clone(), title: one.title.clone(), ink })
                     }
@@ -80,7 +80,7 @@ priv fn paints(colors: Vec<Paint>, current: str, field: Field, room: f32, p: kit
                 let look = kit.ChoiceTile { side: 38.0, radius: 19.0, inset: 3.0 }
                 let pick = Msg.Editor(.Choose(field, c.id.clone()))
                 kit.choice_tile(mut v, c.id, c.title, c.id == current, look, p, move pick) { mut v, side =>
-                    let to = if field is .Body { ui.Color.from_rgb(bottom(c.id), 1.0) } else { c.ink }
+                    let to = if field is .Body { ui.Color.from_rgb(client.mascot.bottom(c.id), 1.0) } else { c.ink }
                     let gradient = ui.Gradient { from: c.ink, to, vertical: true }
                     let style = v.style(ui.Style { radius: side / 2.0, gradient: .Some(gradient) })
                     v.rect("color", ui.Box { w: .Fill, h: .Fill, style })
@@ -97,10 +97,11 @@ priv fn Form.parts(
     if f.accessory(tone) is .Some(part) && part.swatches is .Some(options) && !options.is_empty() {
         let colors: Vec<Paint> = []
         if part.has_auto ?? false {
-            colors.push(Paint { id: "auto", title: "Automatic", ink: swatch(f.look.color, p.label) })
+            colors.push(Paint { id: "auto", title: "Automatic", ink: client.mascot.swatch(f.look.color, p.label) })
         }
         for one in options {
-            colors.push(Paint { id: one.id.clone(), title: one.title.clone(), ink: swatch(one.id, p.label) })
+            let ink = client.mascot.swatch(one.id, p.label)
+            colors.push(Paint { id: one.id.clone(), title: one.title.clone(), ink })
         }
         let color = if field is .Hat { f.look.hat_color.clone() } else { f.look.eyewear_color.clone() }
         paints(colors, color ?? "auto", tone, w, p, mut v)
@@ -118,7 +119,7 @@ priv fn Form.parts(
                 kit.choice_tile(mut v, id, title, id == worn, look, p, move pick) { mut v, size =>
                     let preview = f.look.clone()
                     if field is .Hat { preview.hat = id.clone() } else { preview.eyewear = id.clone() }
-                    mascot(mut v, preview, size, false)
+                    client.mascot.draw(mut v, preview, size)
                 }
             }
         }

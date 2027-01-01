@@ -216,8 +216,8 @@ priv fn State.menu(s: State, key: u64, link: Option<u32>) -> Option<ui.Menu<Msg>
     let is_liked = post.is_liked_by_you()
     m.item(if is_liked { "Unlike" } else { "Like" }, .Post(key, .Like))
     kit.add_menu_symbol(mut m, (if is_liked { client.icons.Icon.Liked } else { client.icons.Icon.Like }).symbol())
-    if chat_of(post.author) is .Some(_) {
-        m.item("Open “${post.author.name}”", .Post(key, .OpenAuthor))
+    if s.people.has_chat(post.author) {
+        m.item("Open ${s.people.name(post.author)}", .Post(key, .OpenAuthor))
         kit.add_menu_symbol(mut m, client.icons.Icon.OpenChat.symbol())
     }
     m.line()

@@ -1,0 +1,6 @@
+/// Tool: the face of a bot, which its own page, the list of bots and the feed draw.
+Package {
+    name: "client.mascot"
+    caps: []
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "api" }]
+}

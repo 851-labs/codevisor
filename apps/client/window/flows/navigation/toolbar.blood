@@ -25,7 +25,7 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
         let x = std.num.max(lead + side + kit.SPACE_M, f.left + kit.SPACE_M)
         let room = w - right - side - kit.SPACE_L - x
         if s.feed.shows_thread() {
-            s.draw_pane_button("back", .Back, .Back, ui.Rect.new(x - kit.SPACE_S, y, side, side), p, mut v)
+            s.draw_pane_button("back", .Back, .Back, ui.Rect.new(x, y, side, side), p, mut v)
         } else if room >= MIN_TITLE_WIDTH { kit.toolbar_title(mut v, "title", "Feed", x, room, p, .None) }
         if !(s.side is .Bots) { return }
     }

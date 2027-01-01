@@ -2,12 +2,13 @@
 /// another app.
 /// As on the Mac, the keyboard's focus doesn't show them.
 ///
-/// After a control, name it. At the end of the window's root, draw the one that is due:
+/// After a control, name it. At the end of the window's root, or of the page that has the control, draw the one that is
+/// due:
 ///
 /// ```blood
 /// kit.icon_button(mut v, "new", "New thread", "square.and.pencil", kit.IconButton {}, p, .New)
 /// kit.tooltip(mut v, "new", s.tips, kit.tooltip_text("New thread", "⌘N")) { move m => .Tip(move m) }
-/// // at the end of the root
+/// // at the end
 /// kit.tooltip_layer(mut v, s.tips, p) { move m => .Tip(move m) }
 /// // and in `on`
 /// .Tip(m) => s.tips.on(move m, mut cmds) { move m => .Tip(move m) }
@@ -134,13 +135,17 @@ fn tooltip_frame(x: f32, y: f32, size: ui.Size, window: ui.Size) -> ui.Rect {
     ui.Rect.new(std.f32.round(left), std.f32.round(top), size.w, size.h)
 }
 
-/// Draws the tooltip that is due.
+/// Draws the tooltip that is due. Where the pointer is counts from the window, and the layer can begin elsewhere.
 pub fn tooltip_layer<Msg>(mut v: ui.View<Msg>, s: TooltipState, p: Palette, send: (move TooltipMsg) -> Msg) {
+    let layer = v.scope_id().child("tips")
+    let place: Option<ui.Place> = if s.is_due && !s.is_hidden { v.place_of(layer) } else { .None }
     let holder = v.open_stack(
         "tips", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }
     )
     let is_visible = s.is_due && !s.is_hidden && p.is_active
-    if is_visible && s.pointer is .Some(pointer) { draw_tooltip(mut v, s.text, pointer, p) }
+    if is_visible && s.pointer is .Some(pointer) && place is .Some(at) {
+        draw_tooltip(mut v, s.text, pointer, (at.rect.x, at.rect.y), p)
+    }
     v.decorative()
     v.end(move holder)
     if s.is_due && s.pointer is .None {
@@ -155,7 +160,10 @@ pub fn tooltip_layer<Msg>(mut v: ui.View<Msg>, s: TooltipState, p: Palette, send
     if !p.is_active && !s.is_hidden { v.tell(send(.Hide(id))) }
 }
 
-priv fn draw_tooltip<Msg>(mut v: ui.View<Msg>, text: str, pointer: (f32, f32), p: Palette) {
+/// `origin` is where the open layer begins in the window.
+priv fn draw_tooltip<Msg>(
+    mut v: ui.View<Msg>, text: str, pointer: (f32, f32), origin: (f32, f32), p: Palette
+) {
     let font = p.font(.Subheadline)
     let window = ui.Size { w: v.width(), h: v.height() }
     let room = std.num.min(MAX_TOOLTIP_WIDTH, window.w - SPACE_S - TOOLTIP_PADDING_X * 2.0)
@@ -168,7 +176,8 @@ priv fn draw_tooltip<Msg>(mut v: ui.View<Msg>, text: str, pointer: (f32, f32), p
     let r = tooltip_frame(pointer.0, pointer.1, size, window)
     // The tip fades out when its layer goes too.
     let hold = v.style(ui.Style {
-        overlay: true, blocks_input: false, pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 }
+        overlay: true, blocks_input: false
+        pad: ui.Insets { left: r.x - origin.0, top: r.y - origin.1, right: 0.0, bottom: 0.0 }
         fade_exit: true
     })
     let look = v.style(ui.Style {

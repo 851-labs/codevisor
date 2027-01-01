@@ -1,19 +1,23 @@
-namespace client.bots
+/// The face of a bot, wherever it shows.
+namespace client.mascot
 
 /// Positions in a 100 point square, scaled before the engine tessellates the strokes.
-@derive(Copy) struct Pose { scale: f32, rise: f32, glance: f32 }
+@derive(Copy) priv struct Pose { scale: f32, rise: f32, glance: f32 }
 priv fn Pose.at(a: Pose, x: f32, y: f32) -> ui.canvas.Pt {
     ui.canvas.Pt.new(x * a.scale, (y - a.rise) * a.scale)
 }
 priv fn Pose.line(a: Pose, mut c: ui.canvas.Ctx, x: f32, y: f32, ex: f32, ey: f32, width: f32, ink: ui.Color) {
     c.line(a.at(x, y), a.at(ex, ey), ui.canvas.StrokeStyle { width: width * a.scale, ink, caps: ui.CAP_ROUND })
 }
-pub fn mascot<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, moving: bool) {
-    figure(mut v, b, side, if moving { .Working } else { .Idle })
+@derive(Copy) pub enum Activity {
+    Idle, Asleep
+    /// It looks around.
+    Working
+    /// The same, for somebody who wants nothing to move.
+    StillWorking
 }
-
-@derive(Copy) enum Activity { Idle, Asleep, Working, StillWorking }
-fn figure<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, activity: Activity) {
+/// In a square of `side`.
+pub fn draw<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, activity: Activity = .Idle) {
     let moving = activity is .Working
     let asleep = activity is .Asleep
     if moving { v.keep_moving() }
@@ -182,7 +186,7 @@ priv fn Pose.hat(a: Pose, mut c: ui.canvas.Ctx, b: api.BotMascot, ink: ui.Color)
 }
 
 /// Body and outline from packages/bot-mascot/src/data/bot-mascot-data.json.
-fn palette(id: str) -> (u32, u32) {
+pub fn palette(id: str) -> (u32, u32) {
     match id {
         "classic" => (0xFFFFFF, 0x16161A)
         "mint" => (0xC9F7E6, 0x16161A)
@@ -204,7 +208,8 @@ fn palette(id: str) -> (u32, u32) {
         _ => (0xFFE27A, 0x3B2410)
     }
 }
-fn swatch(id: str, fallback: ui.Color) -> ui.Color {
+/// The color of a hat or glasses, or `fallback` for one that this version doesn't know.
+pub fn swatch(id: str, fallback: ui.Color) -> ui.Color {
     let rgb: u32 = match id {
         "red" => 0xE5484D
         "orange" => 0xFF8A3D
@@ -248,7 +253,7 @@ fn swatch(id: str, fallback: ui.Color) -> ui.Color {
 }
 
 /// Lower gradient stops from packages/bot-mascot/src/data/bot-mascot-data.json.
-fn bottom(id: str) -> u32 {
+pub fn bottom(id: str) -> u32 {
     match id {
         "classic" => 0xE0E1E7
         "mint" => 0x6FD6B8

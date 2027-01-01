@@ -45,6 +45,9 @@ struct Page { place: Place, list: List }
 /// Whether the time is known well enough for the ages that show.
 @derive(Copy, Eq) enum ClockState { Wanted, Running(u64) }
 
+/// Whether everybody is called what they are called elsewhere in the window.
+@derive(Copy, Eq) enum PeopleState { Wanted, Known }
+
 pub struct State {
     // Independent: words stay selected while the pointer is on a link of another post.
     priv timeline: timeline.Timeline = timeline.Timeline.new()
@@ -61,6 +64,8 @@ pub struct State {
     /// The link under the pointer, and the row that it is in.
     priv hovered_link: Option<(u64, u32)> = .None
     priv web_page: WebPage = .None
+    priv people: posts.People = posts.People.new()
+    priv people_state: PeopleState = .Wanted
     priv errands: Errands = Errands {}
     priv clock: client.local_time.WallClock = client.local_time.WallClock {}
     priv clock_read_ns: u64 = 0
@@ -101,6 +106,14 @@ pub fn State.leave(mut s: State) {
 /// What gets the keyboard when the page does.
 pub fn State.focus_id(s: State) -> ui.Id { s.list().column.focus_id() }
 
+/// A chat or a bot may be called something else now, or be gone.
+pub fn State.people_changed(mut s: State) { s.people_state = .Wanted }
+/// Names only matter to somebody who sees them.
+pub fn State.wants_people(s: State) -> bool { s.is_open() && s.people_state is .Wanted }
+pub fn State.meet(mut s: State, move people: posts.People) {
+    s.people = move people
+    s.people_state = .Known
+}
 /// The machines there are, after something about them changed.
 pub fn State.set_machines(mut s: State, machines: Vec<client.workspaces.Machine>, now: u64) {
     s.timeline.set_machines(machines)

@@ -6,7 +6,9 @@ priv const SLOT_WIDTH: f32 = 64.0
 priv const SYMBOL_SIZE: f32 = 13.0
 /// The capsule under the pointer is wider than what is in it, which stays in line with the words.
 priv const CAPSULE_PADDING: f32 = 6.0
-priv const COUNT_GAP: f32 = 4.0
+/// It is taller than the row, and reaches into the room over and under it.
+priv const CAPSULE_HEIGHT: f32 = 26.0
+priv const COUNT_GAP: f32 = 5.0
 /// A heart that somebody gives jumps a little.
 priv const LIKE: motion.Token = motion.Token {
     enter: motion.Spring { duration: 0.4, bounce: 0.5 }, exit: motion.Spring { duration: 0.15, bounce: 0.0 }
@@ -22,14 +24,14 @@ fn PostLayout.draw_actions<M: std.Clone>(
     let liked = v.spring("liked", if is_liked { 1.0 } else { 0.0 }, p.scaled_motion(LIKE))
     let like = Control {
         key: "like", slot: 1, icon: if is_liked { .Liked } else { .Like }, name: if is_liked { "Unlike" } else { "Like" }
-        count: s.post.likes.len(), tip: likers(s.post), color: if is_liked { .Some(p.pink) } else { .None }
+        count: s.post.likes.len(), tip: likers(s), color: if is_liked { .Some(p.pink) } else { .None }
         scale: if is_liked && !p.reduce_motion { 0.6 + 0.4 * liked } else { 1.0 }
     }
     l.draw_control(mut v, like, tips, p, send(.Like), send)
 }
 /// Who liked it, for the tip.
-priv fn likers(post: client.feed.posts.Post) -> str {
-    let names = [if one.is_you() { "you" } else { one.name.clone() } for one in post.likes]
+priv fn likers(s: PostView) -> str {
+    let names = [if one.is_you() { "you" } else { s.people.name(one) } for one in s.post.likes]
     if names.is_empty() { return "Like (L)" }
     let last = names.pop() ?? ""
     if names.is_empty() { "Liked by $last" } else { "Liked by ${std.text.join(names, ", ")} and $last" }
@@ -51,12 +53,13 @@ priv fn PostLayout.draw_control<M: std.Clone>(
     let count_w = if count.is_empty() { 0.0 } else { COUNT_GAP + v.measure_text(count, font) }
     let symbol_w = symbol.width(SYMBOL_SIZE)
     let w = std.f32.ceil(symbol_w + count_w + CAPSULE_PADDING * 2.0)
-    let x = l.x - CAPSULE_PADDING - 1.0 + c.slot.to_f32() * SLOT_WIDTH
-    kit.place(mut v, c.key, ui.Rect.new(x, l.actions_y, w, ACTIONS_HEIGHT)) { mut v =>
+    let x = l.x - CAPSULE_PADDING + c.slot.to_f32() * SLOT_WIDTH
+    let y = l.actions_y - (CAPSULE_HEIGHT - ACTIONS_HEIGHT) / 2.0
+    kit.place(mut v, c.key, ui.Rect.new(x, y, w, CAPSULE_HEIGHT)) { mut v =>
         let colors = p.ghost_colors(true)
         if c.color is .Some(own) { colors = kit.GhostColors { label: own, hover_label: own, ..colors } }
-        kit.ghost_button(mut v, "button", w, ACTIONS_HEIGHT, colors) { mut v, words =>
-            let side = ACTIONS_HEIGHT
+        kit.ghost_button(mut v, "button", w, CAPSULE_HEIGHT, colors) { mut v, words =>
+            let side = CAPSULE_HEIGHT
             let at = ui.Rect.new(CAPSULE_PADDING + (symbol_w - side) / 2.0, 0.0, side, side)
             kit.place_styled(mut v, "icon", at, ui.Style { scale: c.scale }) { mut v =>
                 v.system_symbol_styled("s", symbol.name(), side, SYMBOL_SIZE, ui.SYMBOL_REGULAR, .StyleInk, words)

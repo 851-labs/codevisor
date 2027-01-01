@@ -236,6 +236,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         u is .Workspaces { machine, .. } && machine == id
     })
     let rows = updates.any({ u => u is .Machines(_) | .Workspaces { .. } })
+    if rows { s.feed.people_changed() }
     let machines = updates.any({ u => u is .Machines(_) })
     let changed = updates.any({ u => u is .Machines(_) | .BotSessions { .. } | .Missed { .. } })
     for update in move updates {
@@ -283,9 +284,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         let to_ask = s.machines_to_ask_again(update)
         match move s.known.apply(move update) {
             .Some(.Missed { machine }) => { s.feed.refresh(machine); s.recover(machine, .Missed) }
-            .Some(.Event { machine, event }) => if client.feed.posts.Change.from_event(event) is .Some(change) {
-                s.feed.hear(change, machine, now)
-            }
+            .Some(.Event { machine, event }) => s.hear_feed(event, machine, now)
             _ => {}
         }
         for one in move to_ask { s.chosen.harnesses.machines.want(.Some(one)) }

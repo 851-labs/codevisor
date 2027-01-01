@@ -118,7 +118,7 @@ priv fn Form.portrait(f: Form, size: f32, p: kit.Palette, mut v: ui.View<Msg>) {
         let circle = ui.Style { radius: side / 2.0, bg: .Some(p.fill), clip_children: true }
         v.stack("circle", ui.Box { w: .Fixed(side), h: .Fixed(side), style: v.style(circle) }) { mut v =>
             let at = ui.Rect.new(-side * 0.13, 0.0, side * 1.26, side * 1.26)
-            kit.place(mut v, "face", at) { mut v => mascot(mut v, f.look, at.w, false) }
+            kit.place(mut v, "face", at) { mut v => client.mascot.draw(mut v, f.look, at.w) }
         }
     }
 }

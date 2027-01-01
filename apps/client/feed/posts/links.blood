@@ -85,7 +85,7 @@ priv fn is_one_of(c: std.text.Char, all: str) -> bool {
 }
 
 priv fn found(text: str) -> Vec<str> {
-    let reviewer = Person { role: .Bot("r"), handle: "reviewer", name: "Reviewer" }
+    let reviewer = Person { role: .You, handle: "reviewer", name: "Reviewer" }
     [text[l.start..l.end].clone() for l in find_links(text, [reviewer])]
 }
 test "addresses end before the sentence does" {

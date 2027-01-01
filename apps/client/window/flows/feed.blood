@@ -11,9 +11,29 @@ fn State.show_feed(mut s: State, now: u64) { if s.side is .Bots { s.bots.open_fe
 fn State.settle_feed(mut s: State, now: u64) {
     if !s.has_feed() && s.shown is .Feed { s.show(.NewChat, now) }
     if s.shows_feed() { s.feed.open(now) } else { s.feed.leave() }
+    if s.feed.wants_people() {
+        // A bot has its own face, also for somebody who never opened the list of bots.
+        for m in s.known.machines { if m.reach is .Online { s.bots.ensure_directory(m.id) } }
+        s.feed.meet(s.people())
+    }
     let new_posts: Option<u64> = if s.has_feed() { .Some(s.feed.unread_count()) } else { .None }
     if s.sidebar.set_feed(new_posts) { s.sidebar.show(s.known, s.shown, now) }
     if s.bots.set_feed(new_posts) && s.side is .Bots { s.bots.show(s.known, now) }
+}
+/// What happened on a machine, if it is about the feed.
+fn State.hear_feed(mut s: State, event: api.EventEnvelope, machine: client.workspaces.MachineId, now: u64) {
+    if client.feed.posts.Change.from_event(event) is .Some(change) { s.feed.hear(change, machine, now) }
+}
+/// Everybody who can post and still has a chat.
+priv fn State.people(s: State) -> client.feed.posts.People {
+    let out = client.feed.posts.People.new()
+    for w in s.known.workspaces { add_chats(mut out, w) }
+    for w in s.known.archived { add_chats(mut out, w) }
+    for bot in s.bots.all() { out.add_bot(bot) }
+    out
+}
+priv fn add_chats(mut out: client.feed.posts.People, w: client.workspaces.Workspace) {
+    for t in w.tabs { if t.content is .Chat { id, .. } { out.add_chat(id.text, t.title) } }
 }
 /// The keyboard goes from a list into the page. The row of the feed also leads out of a thread.
 fn State.go_in(mut s: State, mut cmds: ui.Cmds<Msg>) {

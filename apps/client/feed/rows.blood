@@ -41,7 +41,7 @@ priv fn RowBuilder.push_post(mut b: RowBuilder, row: Row, post: posts.Post) {
     // About so many letters are in a line.
     let lines = std.num.min(post.text.len() / 80 + post.text.count("\n") + 1, 14).to_f32()
     let media: f32 = if post.media.is_empty() { 0.0 } else { 300.0 }
-    b.push(row, post_key(post.id), 64.0 + lines * 16.0 + media)
+    b.push(row, post_key(post.id), 71.0 + lines * 16.0 + media)
 }
 
 /// Everything that `reading` lets in, the newest first.
@@ -54,7 +54,7 @@ fn timeline_rows(t: timeline.Timeline, since: Option<i64>) -> RowBuilder {
     let has_rule = false
     for i in 0..listed.len() {
         if i > 0 && i == first_old {
-            b.push(.New, NEW_KEY, 24.0)
+            b.push(.New, NEW_KEY, 13.0)
             has_rule = false
         }
         let (thread, count) = (listed[i].thread, listed[i].count)
@@ -63,14 +63,14 @@ fn timeline_rows(t: timeline.Timeline, since: Option<i64>) -> RowBuilder {
         let hidden = replies.saturating_sub(SHOWN_REPLIES)
         let line: post.Line = if hidden > 0 { .BeginsOver } else if replies > 0 { .Begins } else { .None }
         b.push_post(.Post { thread, entry: 0, line, has_rule }, one.entries[0].post)
-        if hidden > 0 { b.push(.More { thread, hidden }, more_key(one.id), 32.0) }
+        if hidden > 0 { b.push(.More { thread, hidden }, more_key(one.id), 30.0) }
         for entry in 1 + hidden..count {
             let line: post.Line = if entry + 1 == count { .Ends } else { .GoesOn }
             b.push_post(.Post { thread, entry, line, has_rule: false }, one.entries[entry].post)
         }
         has_rule = true
     }
-    if !listed.is_empty() { b.push(.End, END_KEY, 48.0) }
+    if !listed.is_empty() { b.push(.End, END_KEY, 56.0) }
     b
 }
 /// A post and every reply to it, the oldest first. Nothing when it is gone.

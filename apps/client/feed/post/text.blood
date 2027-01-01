@@ -27,7 +27,9 @@ pub fn PostText.new(post: client.feed.posts.Post, extent: Extent) -> PostText {
         links.push(kit.markdown.TextLink { start: l.start, end: l.end, to: l.to.label() })
         targets.push(l.to.clone())
     }
-    let words = if cut is .Some(_) { "${post.text[..end]}…" } else { post.text.clone() }
+    // Three dots after a full stop would be four.
+    let stop: u64 = if cut is .Some(_) && post.text[..end].ends_with(".") { 1 } else { 0 }
+    let words = if cut is .Some(_) { "${post.text[..end - stop]}…" } else { post.text.clone() }
     PostText {
         doc: kit.markdown.Doc.plain_with_links(words, links), targets
         extent: if cut is .Some(_) { .Excerpt } else { .Whole }
@@ -91,6 +93,7 @@ test "a long text ends at a word, and a short one shows whole" {
     let lines = PostText.new(post("line\n".repeat(20), []), .Excerpt)
     assert lines.doc.text.count("\n") == 11 && lines.all_words().ends_with("line…")
     assert PostText.new(post("word ".repeat(130), []), .Excerpt).extent is .Whole
+    assert PostText.new(post("Done. ".repeat(200), []), .Excerpt).all_words().ends_with(" Done…")
 }
 test "a link leads where it says" {
     let t = PostText.new(post("@user see https://blood-lang.org", [client.feed.posts.Person.you()]), .Whole)
