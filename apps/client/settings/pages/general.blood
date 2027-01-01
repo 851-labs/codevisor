@@ -10,13 +10,15 @@ fn general(k: Known) -> client.settings.rows.Page<Msg> {
                 .found_by("start launch boot").in_state(k.task_state(.OpenAtLogin(!on)))
         )
     }
-    let is_in_menu_bar = k.preferences.is_on(.MenuBarMode)
-    let question: Question = if is_in_menu_bar { .TurnMenuBarModeOff } else { .TurnMenuBarModeOn }
-    start.push(
-        row("menu-bar-mode", "Menu bar mode", .Switch { is_on: is_in_menu_bar, msg: .Ask(question) })
-            .about("Codevisor runs in the menu bar, without a window or notifications. For a computer that you leave on.")
-            .found_by("background headless hide dock").in_state(k.save_state(.MenuBarMode))
-    )
+    if k.device.facts.system.icon_place() is .Some(place) {
+        let is_hidden = k.preferences.is_on(.MenuBarMode)
+        let question: Question = if is_hidden { .TurnMenuBarModeOff } else { .TurnMenuBarModeOn }
+        start.push(
+            row("menu-bar-mode", menu_bar_mode(place), .Switch { is_on: is_hidden, msg: .Ask(question) })
+                .about("Codevisor runs in the $place, without a window or notifications. For a computer that you leave on.")
+                .found_by("background headless hide icon tray").in_state(k.save_state(.MenuBarMode))
+        )
+    }
     let closing: Vec<client.settings.rows.Row<Msg>> = [
         k.switch("ask-before-quitting", "Ask before quitting", .AskBeforeQuitting)
             .about("So that ${quit_keys(k)} closes nothing that you rely on.").found_by("confirm exit close"),
@@ -26,10 +28,16 @@ fn general(k: Known) -> client.settings.rows.Page<Msg> {
     let sections: Vec<client.settings.rows.Section<Msg>> = [
         section("Start", move start).counts_for(.ThisComputer)
         section("Closing", move closing).counts_for(.ThisComputer)
-        archive(k), permissions(k), privacy(k), app_data(computer)
+        archive(k)
     ]
+    let asked_for = permissions(k)
+    if !asked_for.rows.is_empty() { sections.push(move asked_for) }
+    sections.push(privacy(k))
+    sections.push(app_data(computer))
     page_of(move sections)
 }
+/// "Menu bar mode", or what it is called where the icon is in another place.
+fn menu_bar_mode(place: str) -> str { "${std.text.upper(place[..1])}${place[1..]} mode" }
 /// The keys that quit, as a person may press them by accident.
 priv fn quit_keys(k: Known) -> str {
     let keys = k.keymap.label("quit")
@@ -65,6 +73,10 @@ priv fn app_data(computer: str) -> client.settings.rows.Section<Msg> {
     section("Data", [move delete]).counts_for(.ThisComputer)
 }
 
+/// The button that leads to the settings of the system itself.
+fn open_settings(system: client.device.System) -> str {
+    if system is .Mac { "Open System Settings" } else { "Open Settings" }
+}
 priv fn permissions(k: Known) -> client.settings.rows.Section<Msg> {
     let rows: Vec<client.settings.rows.Row<Msg>> = []
     for one in client.device.Permission.values() {
@@ -90,8 +102,8 @@ fn permission(k: Known, p: client.device.Permission) -> client.settings.rows.Row
     }
     let buttons: Vec<client.settings.rows.Button<Msg>> = match access {
         .NotAsked => [.new("Allow…", .Begin(.Ask(p)))]
-        // macOS asks only once. After that it can only be changed there.
-        .Denied => [.new("Open System Settings", .Begin(.OpenSystemSettings(p)))]
+        // A system asks only once. After that it can only be changed there.
+        .Denied => [.new(open_settings(k.device.facts.system), .Begin(.OpenSystemSettings(p)))]
         .AfterRestart => [.new("Restart", .Begin(.Restart))]
         .Granted | .Unknown | .NotNeeded => []
     }

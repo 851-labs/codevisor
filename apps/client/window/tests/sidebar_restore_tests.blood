@@ -82,7 +82,8 @@ test "the Swift session link opens its parent workspace and saving Code preserve
     let session = "{\"session\":{\"serverId\":$host,\"id\":\"chat\"}}"
     let raw = "{\"chat\":$bot,\"code\":{\"workspaceId\":$id,\"selection\":$session}}"
     let s = State.new(source.clone())
-    s.learn(.Preference(.Changed(.SidebarSelections, .Text(raw))), 0)
+    let cmds = ui.Cmds.new<Msg>()
+    s.learn(.Preference(.Changed(.SidebarSelections, .Text(raw))), mut cmds)
     assert s.shown == .Workspace(w.id.clone())
     let saved = std.json.decode<Destinations>(s.saved_sidebar())?
     assert saved.chat is .Some(entry) && entry.text == bot

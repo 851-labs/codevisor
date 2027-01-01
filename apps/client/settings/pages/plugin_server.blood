@@ -89,7 +89,7 @@ fn server_form(d: client.workspaces.ServerDraft) -> client.settings.rows.Page<Ms
 }
 
 priv fn masked(id: str, label: str, prompt: str) -> client.settings.rows.Row<Msg> {
-    row(id, label, .Secret { status: .Quiet, prompt: prompt.clone(), msg: .Plugin(.Submit) })
+    row(id, label, .Secret { status: .Quiet, prompt: prompt.clone(), done: "Save", msg: .Plugin(.Submit) })
 }
 fn missing(d: client.workspaces.ServerDraft, entered: Vec<str>) -> Option<str> {
     if d.target is .Http(_, .Bearer) && !entered.contains("bearer") &&

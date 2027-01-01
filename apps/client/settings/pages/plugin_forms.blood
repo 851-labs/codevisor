@@ -155,7 +155,7 @@ fn account_page(d: AccountDraft) -> client.settings.rows.Page<Msg> {
         group.rows.push(row("credential-${f.key}", f.label, .Secret {
             status: if saved { .Done("Saved") } else { .Quiet }
             prompt: if saved { "Type to replace" } else if f.required { "Required" } else { "Optional" }
-            msg: .Plugin(.Submit)
+            done: "Save", msg: .Plugin(.Submit)
         }).about(f.help ?? ""))
     }
     group.buttons = [

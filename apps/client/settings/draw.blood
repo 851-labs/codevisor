@@ -103,7 +103,7 @@ priv fn State.draw_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
             kit.group_tooltips(mut v, "buttons", s.tooltips, tips) { move m => .Tooltip(move m) }
         }
         let ink = ui.Style { font: p.font_with_face(.Title3, ui.FACE_SEMIBOLD), color: .Some(p.label) }
-        v.text_box("title", s.place.title(), .Fill, .Hug, v.style(ink))
+        v.text_box("title", s.title, .Fill, .Hug, v.style(ink))
         v.describe_heading(1)
         v.stack("close", ui.Box { w: .Fixed(h), h: .Fixed(h) }) { mut v =>
             let name = kit.tooltip_text("Close Settings", kit.key_symbols("escape"))

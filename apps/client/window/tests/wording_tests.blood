@@ -1,0 +1,21 @@
+/// The words of the settings on each system.
+namespace client.window
+
+test "on Windows and Linux no page speaks of what only a Mac has" {
+    for system in [client.device.System.Windows, .Linux] {
+        let d = open_settings()
+        d.send_msg(.Learned(.Device(.Facts(client.samples.computer(system)))))
+        d.page.state.choose(.MenuBarMode, .On(true))
+        for place in [client.settings.places.Place.General, .Notifications, .Developer] {
+            d.send_msg(.OpenSettings(client.settings.places.Link { place: place.clone() }))
+            d.advance_ms(200)
+            for words in ["macOS", "enu bar", "System Settings", "on this Mac", "Dock", "Finder", "Keychain"] {
+                // The words are in what is compared, to see them when it fails.
+                assert (words.clone(), d.says(words)) == (words.clone(), false)
+            }
+        }
+        d.send_msg(.OpenSettings(client.settings.places.Link { place: .General }))
+        d.advance_ms(200)
+        assert d.says("Notification area mode") == (system is .Windows)
+    }
+}

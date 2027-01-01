@@ -1,0 +1,160 @@
+/// What is known here of something on a machine. What was there stays on screen while it is asked for again, and also
+/// when that fails.
+///
+///     struct State { skills: client.remote.Load<Vec<Skill>> = .First(.Rest) }
+///
+/// `want` says that it is needed. Once a turn the window asks for what is wanted, tells `sent` which question that is,
+/// and gives the answer to `take`.
+namespace client.remote
+
+pub enum Load<T> {
+    /// There was no answer yet.
+    First(Ask)
+    /// The last answer, and the next question.
+    Known(T, Ask)
+}
+/// How far a question is.
+@derive(Eq) pub enum Ask {
+    /// Nobody asks.
+    Rest
+    Wanted
+    Sent(core.RequestId)
+    /// It was sent, and something changed since. So it is asked once more after the answer.
+    Outdated(core.RequestId)
+    Failed(api.Failure)
+}
+fn Ask.want(mut a: Ask) {
+    a = match a { .Sent(id) | .Outdated(id) => .Outdated(id), .Rest | .Wanted | .Failed(_) => .Wanted }
+}
+/// Whether the answer to this question is waited for.
+pub fn Ask.awaits(a: Ask, id: core.RequestId) -> bool { a.sent_id() == .Some(id) }
+priv fn Ask.sent_id(a: Ask) -> Option<core.RequestId> {
+    match a { .Sent(id) | .Outdated(id) => .Some(id), .Rest | .Wanted | .Failed(_) => .None }
+}
+
+priv fn Load.set_ask<T: std.Storable>(mut l: Load<T>, move ask: Ask) {
+    l = match move std.mem.replace(mut l, .First(.Rest)) {
+        .First(_) => .First(move ask), .Known(value, _) => .Known(move value, move ask)
+    }
+}
+pub fn Load.want<T: std.Storable>(mut l: Load<T>) {
+    let ask = l.ask().to_owned()
+    ask.want()
+    l.set_ask(move ask)
+}
+pub fn Load.is_wanted<T: std.Storable>(l: Load<T>) -> bool { l.ask() == .Wanted }
+pub fn Load.sent<T: std.Storable>(mut l: Load<T>, id: core.RequestId) { l.set_ask(.Sent(id)) }
+/// Takes an answer in, if it is the one that is waited for.
+pub fn Load.take<T: std.Storable>(mut l: Load<T>, id: core.RequestId, move answer: Result<T, api.Failure>) {
+    if l.ask().sent_id() != .Some(id) { return }
+    let next: Ask = if l.ask() is .Outdated(_) { .Wanted } else { .Rest }
+    match move answer {
+        .Ok(value) => l = .Known(move value, move next)
+        .Err(why) => l.set_ask(.Failed(move why))
+    }
+}
+pub fn Load.ask<T: std.Storable>(l: Load<T>) -> view Ask { match l { .First(ask) => ask, .Known(_, ask) => ask } }
+pub fn Load.value<T: std.Storable>(l: Load<T>) -> Option<view T> {
+    match l { .First(_) => .None, .Known(value, _) => .Some(value) }
+}
+/// What the last answer says is different by now, because of something that the person did.
+pub fn Load.change<T: std.Storable>(mut l: Load<T>, change: (mut T) -> ()) {
+    l = match move std.mem.replace(mut l, .First(.Rest)) {
+        .First(ask) => .First(move ask)
+        .Known(value, ask) => {
+            change(mut value)
+            .Known(move value, move ask)
+        }
+    }
+}
+pub fn Load.problem<T: std.Storable>(l: Load<T>) -> Option<Problem> { l.ask().problem() }
+
+/// Why something isn't there, by what a person can do about it.
+@derive(Eq, Show) pub enum Problem { Offline(str), SignedOut, Other(str) }
+pub fn Ask.problem(a: Ask) -> Option<Problem> { if a is .Failed(why) { .Some(problem_of(why)) } else { .None } }
+pub fn problem_of(why: api.Failure) -> Problem {
+    match why {
+        .Unreachable { reason } | .Interrupted { reason } => .Offline(reason.clone())
+        .Refused { status: 401, .. } => .SignedOut
+        .Refused { .. } | .Unreadable { .. } => .Other(why.message())
+    }
+}
+
+/// What a person asked to be done, until it is. One that failed stays, for its row to say so.
+pub struct Deeds<D: std.Storable> { priv all: Vec<Deed<D>> = [] }
+priv struct Deed<D: std.Storable> { what: D, ask: Ask }
+pub fn no_deeds<D: std.Storable>() -> Deeds<D> { Deeds {} }
+pub fn Deeds.begin<D: std.Storable + std.Clone + std.Eq>(mut d: Deeds<D>, what: D) {
+    d.all.retain { one => one.what != what }
+    d.all.push(Deed { what: what.clone(), ask: .Wanted })
+}
+pub fn Deeds.wanted<D: std.Storable + std.Clone>(d: Deeds<D>) -> Vec<D> {
+    [one.what.clone() for one in d.all if one.ask == .Wanted]
+}
+pub fn Deeds.sent<D: std.Storable + std.Eq>(mut d: Deeds<D>, what: D, id: core.RequestId) {
+    for one in mut d.all { if one.what == what { one.ask = .Sent(id) } }
+}
+/// Gives back what was done. One that failed gives nothing.
+pub fn Deeds.take<D: std.Storable + std.Clone>(
+    mut d: Deeds<D>, id: core.RequestId, answer: Result<(), api.Failure>
+) -> Option<D> {
+    let i = d.all.find_index({ one => one.ask.sent_id() == .Some(id) }) ?? return .None
+    if answer is .Err(why) {
+        d.all[i].ask = .Failed(why.clone())
+        return .None
+    }
+    let what = d.all[i].what.clone()
+    d.all.retain { one => one.ask.sent_id() != .Some(id) }
+    .Some(what)
+}
+pub fn Deeds.all<D: std.Storable + std.Clone>(d: Deeds<D>) -> Vec<D> { [one.what.clone() for one in d.all] }
+/// The first that `is_it` says yes to, with how far it is.
+pub fn Deeds.find<D: std.Storable + std.Clone>(d: Deeds<D>, is_it: D -> bool) -> Option<(D, Ask)> {
+    for one in d.all { if is_it(one.what) { return .Some((one.what.clone(), one.ask.clone())) } }
+    .None
+}
+/// How far that one is, or `Rest`.
+pub fn Deeds.progress<D: std.Storable + std.Clone>(d: Deeds<D>, is_it: D -> bool) -> Ask {
+    let (_, ask) = d.find(is_it) ?? return .Rest
+    ask
+}
+/// Another one takes their place. What was sent happens all the same, and nobody waits for it.
+pub fn Deeds.drop_where<D: std.Storable>(mut d: Deeds<D>, is_it: D -> bool) { d.all.retain { one => !is_it(one.what) } }
+/// Forgets those that failed, when the person goes elsewhere.
+pub fn Deeds.forget_failed<D: std.Storable>(mut d: Deeds<D>) { d.all.retain { one => !(one.ask is .Failed(_)) } }
+
+priv fn id(n: u64) -> core.RequestId { core.RequestId.new(n) }
+priv const GONE: api.Failure = .Unreachable { reason: "It’s off" }
+test "what was known stays while it is asked for again, and when that fails" {
+    let l: Load<u64> = .First(.Rest)
+    l.want()
+    assert l.is_wanted() && l.value() is .None
+    l.sent(id(1))
+    l.take(id(1), .Ok(5))
+    assert l.value() is .Some(5) && l.ask() == .Rest
+    l.want()
+    l.sent(id(2))
+    l.take(id(2), .Err(GONE))
+    assert l.value() is .Some(5) && l.problem() == .Some(.Offline("It’s off"))
+}
+test "an answer to an older question is dropped, and a change on the way asks once more" {
+    let l: Load<u64> = .First(.Wanted)
+    l.sent(id(1))
+    l.want()
+    l.take(id(7), .Ok(1))
+    assert l.value() is .None
+    l.take(id(1), .Ok(2))
+    assert l.value() is .Some(2) && l.is_wanted()
+}
+test "a deed goes away when it is done, and stays when it failed until it is begun again" {
+    let d = Deeds<str> {}
+    d.begin("install")
+    d.begin("remove")
+    assert d.wanted() == ["install", "remove"]
+    d.sent("install", id(1))
+    d.sent("remove", id(2))
+    assert d.take(id(1), .Ok(())) == .Some("install") && d.take(id(2), .Err(GONE)) is .None
+    assert d.progress({ one => one == "install" }) == .Rest && d.progress({ one => one == "remove" }) is .Failed(_)
+    d.begin("remove")
+    assert d.wanted() == ["remove"]
+}

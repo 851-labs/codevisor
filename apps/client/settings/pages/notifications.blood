@@ -32,25 +32,26 @@ fn notifications(k: Known) -> client.settings.rows.Page<Msg> {
 /// Why no notification comes although the switches say so.
 priv fn hindrances(k: Known) -> Vec<client.settings.rows.Notice<Msg>> {
     let computer = client.settings.rows.this_computer()
-    if k.preferences.is_on(.MenuBarMode) {
+    let system = k.device.facts.system
+    if k.preferences.is_on(.MenuBarMode) && system.icon_place() is .Some(place) {
         let link = client.settings.places.Link.to(.General, "menu-bar-mode")
         return [client.settings.rows.Notice {
-            id: "menu-bar-mode", kind: .Warning, title: "Menu bar mode is on"
+            id: "menu-bar-mode", kind: .Warning, title: "${menu_bar_mode(place)} is on"
             text: "Codevisor sends no notifications on $computer until you turn it off."
-            button: .Some(.new("Show Menu Bar Mode", .Go(link)))
+            button: .Some(.new("Show in General", .Go(link)))
         }]
     }
     if !k.preferences.is_on(.Notifications) || !k.preferences.is_on(.Banners) { return [] }
     match k.device.access(.Notifications) {
         .NotAsked => [client.settings.rows.Notice {
-            id: "permission", title: "macOS has to allow notifications"
+            id: "permission", title: "${system.name()} has to allow notifications"
             text: "It asks you once. Until then you only hear a sound."
             button: .Some(.new("Allow…", .Begin(.Ask(.Notifications))))
         }]
         .Denied => [client.settings.rows.Notice {
-            id: "permission", kind: .Warning, title: "Notifications are off in System Settings"
-            text: "macOS doesn’t show those of Codevisor. You only hear a sound."
-            button: .Some(.new("Open System Settings", .Begin(.OpenSystemSettings(.Notifications))))
+            id: "permission", kind: .Warning, title: "Notifications are off in ${system.settings()}"
+            text: "${system.name()} doesn’t show those of Codevisor. You only hear a sound."
+            button: .Some(.new(open_settings(system), .Begin(.OpenSystemSettings(.Notifications))))
         }]
         .Unknown | .Granted | .AfterRestart | .NotNeeded => []
     }

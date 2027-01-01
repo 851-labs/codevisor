@@ -8,7 +8,7 @@ pub layer Preferences: client.preferences.Store {
     ) -> client.preferences.Answer { .Saved }
 }
 pub layer Computer: client.device.Host {
-    let facts: std.sync.Mutex<client.device.Facts> = std.sync.Mutex.new(computer())
+    let facts: std.sync.Mutex<client.device.Facts> = std.sync.Mutex.new(computer(client.device.this_system()))
     fn facts_after(number: u64) -> Option<client.device.Facts> {
         facts.with { mut f => if number == 0 || f.number > number { .Some(f.clone()) } else { .None } }
     }
@@ -26,19 +26,25 @@ pub layer Computer: client.device.Host {
         .Done
     }
 }
-/// Every permission is in another state, to see them all.
-pub fn computer() -> client.device.Facts {
+/// Where the system has permissions, each is in another state, to see them all.
+pub fn computer(system: client.device.System) -> client.device.Facts {
+    let access: Vec<(client.device.Permission, client.device.Access)> = match system {
+        .Mac => [
+            (.FullDiskAccess, .Granted), (.ScreenRecording, .AfterRestart), (.Accessibility, .Denied)
+            (.Notifications, .NotAsked)
+        ]
+        .Windows | .Linux => [
+            (.FullDiskAccess, .NotNeeded), (.ScreenRecording, .NotNeeded), (.Accessibility, .NotNeeded)
+            (.Notifications, if system is .Windows { .Denied } else { .NotNeeded })
+        ]
+    }
     let sounds: Vec<client.device.Sound> = []
     for name in ["Basso", "Blow", "Bottle", "Frog", "Funk", "Glass", "Hero", "Morse", "Ping", "Pop", "Purr", "Sosumi"] {
         sounds.push(client.device.Sound { path: "/System/Library/Sounds/$name.aiff", name: name.clone() })
     }
     sounds.push(client.device.Sound { path: "/samples/Doorbell.caf", name: "Doorbell", is_own: true })
     client.device.Facts {
-        number: 1, access: [
-            (client.device.Permission.FullDiskAccess, client.device.Access.Granted)
-            (.ScreenRecording, .AfterRestart), (.Accessibility, .Denied), (.Notifications, .NotAsked)
-        ]
-        opens_at_login: .Some(true), sounds, version: "1.0 (sample)"
+        number: 1, system, access, opens_at_login: .Some(true), sounds, version: "1.0 (sample)"
     }
 }
 

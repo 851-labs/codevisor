@@ -118,7 +118,7 @@ priv fn map_control<A, B>(move c: Control<A>, wrap: (move A) -> B) -> Control<B>
         .Open { status, msg } => .Open { status, msg: wrap(move msg) }
         .Field { value, prompt, msg } => .Field { value, prompt, msg: wrap(move msg) }
         .LongField { value, prompt, msg } => .LongField { value, prompt, msg: wrap(move msg) }
-        .Secret { status, prompt, msg } => .Secret { status, prompt, msg: wrap(move msg) }
+        .Secret { status, prompt, done, msg } => .Secret { status, prompt, done, msg: wrap(move msg) }
         .Keys { keys, is_changed, problems, msg } => .Keys { keys, is_changed, problems, msg: wrap(move msg) }
     }
 }

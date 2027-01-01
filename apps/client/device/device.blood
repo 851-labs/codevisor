@@ -15,20 +15,44 @@ namespace client.device
 /// A sound that can be played. Its path is what the settings store.
 @derive(Eq) pub struct Sound { pub path: str, pub name: str, pub is_own: bool = false }
 
+/// Each system has other words for the same things, and doesn't have all of them.
+@derive(Copy, Eq, Show, std.Variants) pub enum System { Mac, Windows, Linux }
+pub fn this_system() -> System {
+    if std.os.macos() { return .Mac }
+    if std.os.target() == .Windows { .Windows } else { .Linux }
+}
+/// At the beginning of a sentence.
+pub fn System.name(s: System) -> str {
+    match s { .Mac => "macOS", .Windows => "Windows", .Linux => "Your desktop" }
+}
+pub fn System.settings(s: System) -> str {
+    match s { .Mac => "System Settings", .Windows => "Windows Settings", .Linux => "your desktop’s settings" }
+}
+/// Where the icon of an app without windows is. Nothing where there may be no such place, as then nobody could reach
+/// the app any more.
+pub fn System.icon_place(s: System) -> Option<str> {
+    match s { .Mac => .Some("menu bar"), .Windows => .Some("notification area"), .Linux => .None }
+}
+
 /// What is known of this computer. When something is different, the host gives all of it again with a higher number.
 pub struct Facts {
     pub number: u64 = 0
+    pub system: System = this_system()
     pub access: Vec<(Permission, Access)> = []
     /// `.None` where the system doesn't let an app do that, and in a build for developers.
     pub opens_at_login: Option<bool> = .None
     pub sounds: Vec<Sound> = []
     pub version: str = ""
 }
+/// Before the host said anything.
+pub fn Facts.new() -> Facts { Facts {} }
 /// What the settings ask for.
 @derive(Eq, Show) pub enum Task {
     Ask(Permission), OpenSystemSettings(Permission)
     CheckDisk, CloseDiskGuide
     OpenAtLogin(bool)
+    /// In the browser that the person uses.
+    OpenWebPage(str)
     PlaySound(str), AddSound(str), RemoveSound(str), SendTestNotification
     Restart, RestartInMenuBar(bool), DeleteAppData
 }
@@ -42,7 +66,7 @@ pub service Host {
 
 /// This computer, as the settings show it.
 pub struct Device {
-    pub facts: Facts = Facts {}
+    pub facts: Facts = Facts.new()
     /// The last of each kind of task.
     priv runs: Vec<Run> = []
     /// Counts the tasks.

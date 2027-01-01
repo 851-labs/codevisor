@@ -1,0 +1,94 @@
+/// The pages about harnesses as somebody uses them, on made-up machines that answer after a moment.
+namespace client.window
+
+/// At this page. No machine has answered yet.
+priv fn open_page(move place: client.settings.places.Place) -> kit.testing.TestWindow<Page, Msg> {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.OpenSettings(client.settings.places.Link { place }))
+    d.advance_ms(100)
+    d
+}
+/// So many turns of the loop.
+priv fn turn(mut d: kit.testing.TestWindow<Page, Msg>, times: u64) needs { News } {
+    for _ in 0..times { for m in d.page.state.take_news() { d.send_msg(m) } }
+    d.advance_ms(300)
+}
+test "the list says with one phrase how each harness is, and that a machine is silent" {
+    provide { client.samples.Everything } {
+        let d = open_page(.Harnesses)
+        assert d.shows("Looking at your machines…")
+        turn(mut d, 4)
+        assert d.shows("VPS doesn’t answer. What you change here happens there once it is back.")
+        // A row is one thing to a screen reader, with how it is.
+        for words in [
+            "Claude Code\nSign in on Mac Studio", "Cursor\nUpdate available", "Gemini CLI\nDoesn’t work on Mac Studio"
+            "Pi\nOff"
+        ] { assert d.shows(words) }
+    }
+}
+test "a row leads to its page by keyboard, and Escape back to it" {
+    provide { client.samples.Everything } {
+        let d = open_page(.Harnesses)
+        turn(mut d, 4)
+        d.send_msg(.OpenSettings(client.settings.places.Link.to(.Harnesses, "codex")))
+        d.advance_ms(200)
+        d.key(.Enter)
+        d.advance_ms(200)
+        assert title(d) == "Codex" && d.focused_name().starts_with("Use Codex")
+        d.key(.Escape)
+        d.advance_ms(200)
+        assert title(d) == "Harnesses" && d.focused_name().starts_with("Codex")
+        d.key(.Escape)
+        assert title(d) == "closed"
+    }
+}
+test "the search finds a harness and what is on its page" {
+    provide { client.samples.Everything } {
+        let d = open_page(.General)
+        turn(mut d, 4)
+        d.send_msg(.Settings(.Search("gemini")))
+        d.advance_ms(200)
+        assert title(d) == "Gemini CLI"
+        d.send_msg(.Settings(.Search("uninstall pi")))
+        d.advance_ms(200)
+        assert title(d) == "Pi"
+    }
+}
+/// As typed into the field for it.
+priv fn give_code(text: str) -> Msg {
+    let machine = client.workspaces.MachineId { text: "studio" }
+    .Settings(.Form(.Send(.Harness(.Give { machine, harness: "claude-code" }), .Text(text.clone()))))
+}
+test "somebody signs in with a code, after one that was wrong" {
+    provide { client.samples.Everything } {
+        let d = open_page(.Harness("claude-code"))
+        turn(mut d, 4)
+        d.click("Sign In…")
+        d.advance_ms(200)
+        assert d.shows("Sign in to Claude Code on Mac Studio")
+        d.click("With a Claude subscription")
+        turn(mut d, 4)
+        assert d.page.state.chosen.device.progress(.OpenWebPage("https://example.com/sign-in")) is .Some(_)
+        d.send_msg(give_code("wrong"))
+        turn(mut d, 4)
+        assert d.shows("This code is too old.")
+        d.send_msg(give_code("right"))
+        turn(mut d, 6)
+        assert !d.shows("Sign in to Claude Code on Mac Studio") && !d.shows("Signed out")
+    }
+}
+test "a harness is added on all machines, and its switch counts at once" {
+    provide { client.samples.Everything } {
+        let d = open_page(.Harnesses)
+        turn(mut d, 4)
+        d.click("Add")
+        turn(mut d, 4)
+        assert d.page.state.chosen.harnesses.wanted("opencode") is .On && d.shows("OpenCode\nInstalling…")
+        turn(mut d, 120)
+        assert !d.shows("OpenCode\nInstalling…")
+        d.send_msg(.OpenSettings(client.settings.places.Link.to(.Harness("opencode"), "use")))
+        d.advance_ms(200)
+        d.key(.Space)
+        assert d.page.state.chosen.harnesses.wanted("opencode") is .Off
+    }
+}

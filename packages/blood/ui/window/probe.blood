@@ -143,6 +143,21 @@ pub fn Scene.read_aloud<Msg>(w: ui.Scene<Msg>) -> Vec<str> {
     all
 }
 
+/// Whether a screen reader finds `words` in the last frame, in a name or in a text.
+pub fn Scene.says<Msg>(w: ui.Scene<Msg>, words: str) -> bool {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let gone: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = w.a11y.pack_full(mut nodes, mut gone, mut bytes)
+    for n in nodes {
+        for (at, len) in [(n.label_at, n.label_len), (n.value_at, n.value_len)] {
+            let text = std.text.from_utf8_lossy(bytes.view_of()[at.to_u64()..(at + len).to_u64()])
+            if len > 0 && text.contains(words) { return true }
+        }
+    }
+    false
+}
+
 /// Where the control or text that a screen reader calls `label` is, in the last frame.
 pub fn Scene.place_named<Msg>(w: ui.Scene<Msg>, label: str) -> Option<ui.Rect> {
     let nodes: Vec<ui.engine.A11yNode> = []

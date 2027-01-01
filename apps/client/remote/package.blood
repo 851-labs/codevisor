@@ -1,0 +1,6 @@
+/// Words: something that a machine or the account knows, and how far asking for it is.
+Package {
+    name: "client.remote"
+    caps: []
+    deps: [Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.workspaces" }]
+}

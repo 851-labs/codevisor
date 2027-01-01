@@ -1,0 +1,141 @@
+/// The accounts of a harness, and a sign-in while it goes on. Nothing opens over the page: the steps are rows of it.
+namespace client.harnesses.settings
+
+/// Accounts that count for all machines are there once. The others are there for each machine.
+fn Known.add_accounts(k: Known, id: str, mut out: Vec<client.settings.rows.Section<Msg>>) {
+    let is_several = k.machines.len() > 1
+    for m in k.machines {
+        let .Some(one) = k.harnesses.on_machine(m.id, id) else { continue }
+        if !(one.program is .Installed { .. }) || one.methods.is_empty() { continue }
+        let is_shared = one.accounts_count_for is .AllMachines
+        if k.harnesses.machines.load_of(m.id) is .Some(load) && load.problem() is .Some(.Offline(_)) { continue }
+        let place = if is_shared || !is_several { "" } else { " on ${m.name}" }
+        if k.harnesses.sign_in_of(m.id, id) is .Some(run) {
+            out.push(sign_in_section(run, one, m, "Sign in to ${one.name}$place"))
+        }
+        // With one account and nobody in it, the row of the machine has its button already.
+        let has_more = one.accounts.len() > 1 || one.accounts.any({ a => !a.sign_in.is_missing() })
+        if has_more {
+            let accounts = k.accounts(one, m, "Accounts$place")
+            out.push(if is_shared { accounts.counts_for(.Account) } else { move accounts })
+        }
+        if is_shared { return }
+    }
+}
+priv fn Known.accounts(
+    k: Known, one: client.harnesses.Harness, m: client.workspaces.Machine, title: str
+) -> client.settings.rows.Section<Msg> {
+    let rows: Vec<client.settings.rows.Row<Msg>> = [k.account_row(a, one, m) for a in one.accounts]
+    let add = client.settings.rows.Button.new(
+        if rows.is_empty() { "Sign In…" } else { "Add Account…" }
+        Msg.Act(.SignIn { machine: m.id.clone(), harness: one.id.clone(), account: .None })
+    )
+    add.is_enabled = k.harnesses.sign_in_of(m.id, one.id) is .None
+    if rows.is_empty() { rows.push(.value("no accounts ${m.id.text}", "Nobody is signed in", "")) }
+    client.settings.rows.Section.new(title, move rows).with_buttons([move add])
+}
+priv fn Known.account_row(
+    k: Known, a: client.harnesses.Account, one: client.harnesses.Harness, m: client.workspaces.Machine
+) -> client.settings.rows.Row<Msg> {
+    let scope = one.accounts_count_for
+    let sign_in: Msg = .Act(.SignIn { machine: m.id.clone(), harness: one.id.clone(), account: .Some(a.id.clone()) })
+    let (status, buttons): (client.settings.rows.Status, Vec<client.settings.rows.Button<Msg>>) = match a.sign_in {
+        .SignedOut => (.Words("Signed out"), sign_in_button(move sign_in))
+        .Expired => (.Warning("Sign-in expired"), sign_in_button(move sign_in))
+        .Checking => (.Busy("Checking…"), []), .Unclear(reason) => (.Warning(reason.clone()), [])
+        .NotNeeded | .SignedIn => if a.is_used {
+            let target = there(m.id, one.id, .SignOut(a.id.clone()))
+            (.Done("In use"), [.new("Sign Out…", .AskSignOut { target, account: a.name.clone(), scope })])
+        } else { (.Quiet, [.new("Use", .Act(.Begin(there(m.id, one.id, .Use(a.id.clone())))))]) }
+    }
+    // One at a time, and that is right above.
+    if !(a.sign_in is .SignedIn) && k.harnesses.sign_in_of(m.id, one.id) is .Some(_) { buttons.clear() }
+    if a.can_remove && !a.is_used {
+        let target = there(m.id, one.id, .Remove(a.id.clone()))
+        buttons.push(.with_icon("Remove ${a.name}", .Remove, .AskRemove { target, account: a.name.clone(), scope }))
+    }
+    client.settings.rows.Row.new("account ${m.id.text} ${a.id}", a.name, .Buttons { status, buttons: move buttons })
+        .about(a.detail).with_icon(.Person).found_by("account sign in login").in_state(k.account_state(a, one, m))
+}
+priv fn sign_in_button(move msg: Msg) -> Vec<client.settings.rows.Button<Msg>> { [.new("Sign In…", move msg)] }
+priv fn Known.account_state(
+    k: Known, a: client.harnesses.Account, one: client.harnesses.Harness, m: client.workspaces.Machine
+) -> client.settings.rows.RowState<Msg> {
+    let .Some((deed, ask)) = k.harnesses.deed_on(m.id, one.id) else { return .Ready }
+    let .Use(id) | .SignOut(id) | .Remove(id) = deed else { return .Ready }
+    if id != a.id { return .Ready }
+    match ask {
+        .Failed(why) => .Failed { reason: why.message(), again: .Some(.Act(.Begin(there(m.id, one.id, deed)))) }
+        .Rest | .Wanted | .Sent(_) | .Outdated(_) => .Saving
+    }
+}
+
+/// The row where the person does the next thing in a sign-in. The keyboard goes there with each step.
+pub const SIGN_IN_ROW: str = "sign-in"
+/// What the person has to do now, and a way out.
+priv fn sign_in_section(
+    run: client.harnesses.SignInRun, one: client.harnesses.Harness, m: client.workspaces.Machine, title: str
+) -> client.settings.rows.Section<Msg> {
+    let (machine, harness) = (run.machine.clone(), run.harness.clone())
+    let rows: Vec<client.settings.rows.Row<Msg>> = match run.stage {
+        .Choosing { methods, .. } => [
+            client.settings.rows.Row.open(
+                if way.id == methods[0].id { SIGN_IN_ROW } else { "method ${way.id}" }, way.name, .Quiet
+                Msg.Act(.ChooseMethod { machine: machine.clone(), harness: harness.clone(), method: way.clone() })
+            ).with_icon(if way.kind is .Key { .Key } else { .Browser })
+            for way in methods
+        ]
+        .NeedsKey { method, .. } => [secret_row(run, method.name, "Paste the key", "It stays on ${m.name}.")]
+        .Beginning { ask, .. } => [waiting_row(run, "Starting", ask)]
+        .Open(flow) => step_rows(run, flow.step)
+        .Answering { ask, flow, .. } => if ask is .Failed(why) {
+            let rows = step_rows(run, flow.step)
+            rows.push(waiting_row(run, "That code didn’t work", ask))
+            rows
+        } else { [waiting_row(run, "Checking the code", ask)] }
+    }
+    let cancel = client.settings.rows.Button.new("Cancel", Msg.Act(.CancelSignIn { machine, harness }))
+    client.settings.rows.Section.new(title, move rows).with_buttons([move cancel])
+}
+priv fn step_rows(run: client.harnesses.SignInRun, step: client.harnesses.Step) -> Vec<client.settings.rows.Row<Msg>> {
+    match step {
+        .Browser { url } => [
+            client.settings.rows.Row.new(SIGN_IN_ROW, "Go on in your browser", .Buttons {
+                status: .Busy("Waiting…"), buttons: [.new("Open Again", Msg.OpenPage(url.clone()))]
+            }).about("This page goes on by itself once you are signed in.")
+        ]
+        .ShowCode { url, code } => [
+            client.settings.rows.Row.new(SIGN_IN_ROW, code, .Buttons {
+                status: .Busy("Waiting…")
+                buttons: [client.settings.rows.Button {
+                    kind: .Primary, ..client.settings.rows.Button.new(
+                        "Copy Code and Open Page", Msg.CopyCode { code: code.clone(), url: url.clone() }
+                    )
+                }]
+            }).about("The page asks for this code.")
+        ]
+        .EnterCode { url } => [
+            client.settings.rows.Row.new("browser", "Allow it in your browser", .Buttons {
+                status: .Quiet, buttons: [.new("Open Again", Msg.OpenPage(url.clone()))]
+            }).about("The page then shows a code.")
+            secret_row(run, "Code", "Paste the code", "")
+        ]
+        .Done => []
+    }
+}
+priv fn secret_row(
+    run: client.harnesses.SignInRun, title: str, prompt: str, about: str
+) -> client.settings.rows.Row<Msg> {
+    client.settings.rows.Row.new(SIGN_IN_ROW, title, .Secret {
+        status: .Quiet, prompt: prompt.clone(), done: "Continue"
+        msg: Msg.Give { machine: run.machine.clone(), harness: run.harness.clone() }
+    }).about(about)
+}
+priv fn waiting_row(
+    run: client.harnesses.SignInRun, title: str, ask: client.remote.Ask
+) -> client.settings.rows.Row<Msg> {
+    let .Failed(why) = ask else { return .new("waiting", title, .Buttons { status: .Busy("One moment…"), buttons: [] }) }
+    let again = Msg.Act(.SignInAgain { machine: run.machine.clone(), harness: run.harness.clone() })
+    client.settings.rows.Row.value<Msg>("failed", "The sign-in didn’t work", "")
+        .in_state(.Failed { reason: why.message(), again: .Some(move again) })
+}

@@ -150,6 +150,10 @@ pub fn TestWindow.rect_of<Page: ui.App<Msg>, Msg: std.Clone>(d: TestWindow<Page,
 pub fn TestWindow.shows<Page: ui.App<Msg>, Msg: std.Clone>(d: TestWindow<Page, Msg>, name: str) -> bool {
     d.scene.place_named(name) is .Some(_)
 }
+/// Whether these words are anywhere on the screen, also within a longer text.
+pub fn TestWindow.says<Page: ui.App<Msg>, Msg: std.Clone>(d: TestWindow<Page, Msg>, words: str) -> bool {
+    d.scene.says(words)
+}
 /// What a screen reader says about what has the keyboard.
 pub fn TestWindow.focused_name<Page: ui.App<Msg>, Msg: std.Clone>(d: TestWindow<Page, Msg>) -> str {
     d.scene.a11y.speak(d.scene.focused())

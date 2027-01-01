@@ -6,7 +6,7 @@ namespace client.settings
 priv const STAY_NS: u64 = 1_000_000_000
 
 /// A page, and how far it was scrolled down when it was left.
-@derive(Copy, Eq, Show) struct Visit { place: places.Place, offset: f32 = 0.0 }
+@derive(Eq, Show) struct Visit { place: places.Place, offset: f32 = 0.0 }
 
 struct History {
     /// The last one last.
@@ -21,7 +21,7 @@ struct History {
 /// The person goes from `here` to another page. `is_passing` when the arrow keys or the search took them there.
 fn History.leave(mut h: History, here: Visit, to: places.Place, is_passing: bool, now: u64) {
     let counts = match h.arrival { .ToStay => true, .Passing { since } => now - since >= STAY_NS }
-    if counts { h.back.push(here) }
+    if counts { h.back.push(here.clone()) }
     h.forward.clear()
     // What was passed on the way back to a page is no visit.
     while !h.back.is_empty() && h.back[h.back.len() - 1].place == to { h.back.truncate(h.back.len() - 1) }
@@ -30,7 +30,7 @@ fn History.leave(mut h: History, here: Visit, to: places.Place, is_passing: bool
 /// The page before this one, or after it. `here` can then be come back to.
 fn History.go(mut h: History, here: Visit, is_back: bool) -> Option<Visit> {
     let to = (if is_back { take_last(mut h.back) } else { take_last(mut h.forward) })?
-    if is_back { h.forward.push(here) } else { h.back.push(here) }
+    if is_back { h.forward.push(here.clone()) } else { h.back.push(here.clone()) }
     h.arrival = .ToStay
     .Some(to)
 }
@@ -53,5 +53,5 @@ test "a page that was only passed is no visit" {
     h.leave(Visit { place: .General }, .Appearance, true, 0)
     h.leave(Visit { place: .Appearance }, .Notifications, true, STAY_NS / 2)
     h.leave(Visit { place: .Notifications }, .Shortcuts, true, STAY_NS * 3)
-    assert [v.place for v in h.back] == [places.Place.General, .Notifications]
+    assert [v.place.clone() for v in h.back] == [places.Place.General, .Notifications]
 }

@@ -46,8 +46,10 @@ fn State.draw_row<M: std.Clone + std.Storable>(
 }
 /// A row that leads on is one button, which says all that it shows.
 priv fn spoken_name<M>(r: client.settings.rows.Row<M>) -> str {
-    let detail = r.shown_detail()
-    if detail.is_empty() { r.title.clone() } else { "${r.title}\n$detail" }
+    let out = r.title.clone()
+    let status = if r.control is .Open { status, .. } { status.words() } else { "" }
+    for text in [status, r.shown_detail()] { if !text.is_empty() { out.push("\n$text") } }
+    out
 }
 /// Lit after a link led here, and under the pointer if the row is a button.
 priv fn State.row_color<Msg>(

@@ -43,7 +43,12 @@ pub enum Out<M> {
     /// It is lit, so that the eye finds it.
     Lit { row: str }
 }
-@derive(Eq, Show) enum Goal { Row(str), FirstControl }
+@derive(Eq, Show) enum Goal {
+    Row(str)
+    /// The person was there before, so it isn't lit.
+    SameRow(str)
+    FirstControl
+}
 /// A text that isn't what the page has, by its row.
 struct Draft { row: str, text: str, stage: DraftStage }
 @derive(Copy, Eq, Show) enum DraftStage { Typing, Sent }
@@ -71,6 +76,10 @@ priv const LIGHT_MS: i64 = 1600
 /// Shows this row once the page is on screen, and lights it for a moment.
 pub fn State.lead_to(mut s: State, row: str, takes_keys: bool) {
     s.arrival = .Coming { goal: .Row(row.clone()), takes_keys }
+}
+/// The keyboard goes back to this row.
+pub fn State.return_to(mut s: State, row: str) {
+    s.arrival = .Coming { goal: .SameRow(row.clone()), takes_keys: true }
 }
 /// The keyboard goes to the first control of the page.
 pub fn State.enter(mut s: State) { s.arrival = .Coming { goal: .FirstControl, takes_keys: true } }
@@ -151,6 +160,7 @@ pub fn State.on<M: std.Clone + std.Storable>(
     }
     .None
 }
+fn State.has_secret(s: State, row: str) -> bool { s.secret is .Some(typed) && typed.0 == row && !typed.1.is_empty() }
 /// What the person is typing into this row.
 fn State.draft_of(s: State, id: str) -> Option<str> {
     let d = s.drafts.find({ d => d.row == id })?

@@ -1,0 +1,103 @@
+/// The same thing as each machine has it, such as its harnesses. What a machine said last stays while it is away.
+namespace client.remote
+
+/// In the order of the machines.
+pub struct OnMachines<T: std.Storable> { priv all: Vec<OnMachine<T>> = [] }
+pub struct OnMachine<T: std.Storable> { pub id: client.workspaces.MachineId, pub load: Load<T> }
+
+pub fn no_machines<T: std.Storable>() -> OnMachines<T> { OnMachines { all: [] } }
+/// These are the machines now. One that is gone takes its answer with it.
+pub fn OnMachines.follow<T: std.Storable>(mut o: OnMachines<T>, machines: Vec<client.workspaces.Machine>) {
+    let next: Vec<OnMachine<T>> = []
+    for m in machines {
+        let load: Load<T> = .First(.Rest)
+        if o.all.find_index({ one => one.id == m.id }) is .Some(i) {
+            load = move std.mem.replace(mut o.all[i].load, .First(.Rest))
+        }
+        next.push(OnMachine { id: m.id.clone(), load: move load })
+    }
+    o.all = move next
+}
+/// Asks this machine again, or every one.
+pub fn OnMachines.want<T: std.Storable>(mut o: OnMachines<T>, machine: Option<client.workspaces.MachineId>) {
+    for one in mut o.all { if machine is .None || machine == .Some(one.id.clone()) { one.load.want() } }
+}
+/// Those that have to be asked now.
+pub fn OnMachines.wanted<T: std.Storable>(o: OnMachines<T>) -> Vec<client.workspaces.MachineId> {
+    [one.id.clone() for one in o.all if one.load.is_wanted()]
+}
+pub fn OnMachines.sent<T: std.Storable>(
+    mut o: OnMachines<T>, machine: client.workspaces.MachineId, id: core.RequestId
+) {
+    for one in mut o.all { if one.id == machine { one.load.sent(id) } }
+}
+/// Says whether somebody waited for this answer.
+pub fn OnMachines.take<T: std.Storable>(
+    mut o: OnMachines<T>, id: core.RequestId, move answer: Result<T, api.Failure>
+) -> bool {
+    let i = o.all.find_index({ one => one.load.ask().awaits(id) }) ?? return false
+    o.all[i].load.take(id, move answer)
+    true
+}
+pub fn OnMachines.change<T: std.Storable>(mut o: OnMachines<T>, change: (mut T) -> ()) {
+    for one in mut o.all { one.load.change(change) }
+}
+pub fn OnMachines.load_of<T: std.Storable>(
+    o: OnMachines<T>, machine: client.workspaces.MachineId
+) -> Option<view Load<T>> {
+    let i = o.all.find_index({ one => one.id == machine }) ?? return .None
+    .Some(o.all[i].load)
+}
+pub fn OnMachines.of<T: std.Storable>(o: OnMachines<T>, machine: client.workspaces.MachineId) -> Option<view T> {
+    let i = o.all.find_index({ one => one.id == machine }) ?? return .None
+    o.all[i].load.value()
+}
+pub fn OnMachines.each<T: std.Storable>(o: OnMachines<T>) -> view Vec<OnMachine<T>> { o.all }
+
+/// What all of them say together, for a page that shows them in one list.
+@derive(Eq, Show) pub enum Overview {
+    NoMachines
+    /// Nobody answered yet.
+    Looking
+    /// At least one has answered.
+    Known
+    /// None has, and this is why the first one didn't.
+    Nothing { machine: client.workspaces.MachineId, problem: Problem }
+}
+pub fn OnMachines.overview<T: std.Storable>(o: OnMachines<T>) -> Overview {
+    let first: Option<Overview> = .None
+    let is_looking = false
+    for one in o.all {
+        if one.load.value() is .Some(_) { return .Known }
+        match one.load.problem() {
+            .Some(problem) => if first is .None { first = .Some(.Nothing { machine: one.id.clone(), problem }) }
+            .None => is_looking = true
+        }
+    }
+    if is_looking { .Looking } else { first ?? .NoMachines }
+}
+
+priv fn machine(id: str) -> client.workspaces.Machine {
+    client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: id.clone() }, name: id.clone(), kind: .Laptop, reach: .Online
+    }
+}
+test "a page waits for the first machine, and says why when none has anything" {
+    let o = no_machines<u64>()
+    assert o.overview() == .NoMachines
+    o.follow([machine("a"), machine("b")])
+    o.want(.None)
+    assert o.overview() == .Looking && o.wanted().len() == 2
+    o.sent(machine("a").id, core.RequestId.new(1))
+    assert o.take(core.RequestId.new(1), .Err(.Unreachable { reason: "Off" })) && o.overview() == .Looking
+    o.sent(machine("b").id, core.RequestId.new(2))
+    let _ = o.take(core.RequestId.new(2), .Err(.Unreachable { reason: "Off" }))
+    assert o.overview() is .Nothing { machine, .. } && machine.text == "a"
+    o.want(.Some(machine("b").id))
+    assert o.wanted() == [machine("b").id]
+    o.sent(machine("b").id, core.RequestId.new(3))
+    let _ = o.take(core.RequestId.new(3), .Ok(5))
+    assert o.overview() == .Known && o.of(machine("b").id) is .Some(5)
+    o.follow([machine("b"), machine("c")])
+    assert o.of(machine("b").id) is .Some(5) && o.of(machine("a").id) is .None
+}
