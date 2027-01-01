@@ -187,8 +187,12 @@ priv fn State.draw_sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.V
     v.row("slide", ui.Box { h: .Fill, justify: .End }) { mut v =>
         v.stack("content", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
             if s.side is .Bots {
+                let height = s.sidebar.list_height(h)
                 v.scope("bots", { (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut v =>
-                    s.bots.sidebar(w, h, p, mut v)
+                    s.bots.sidebar(w, height, p, mut v)
+                }
+                v.scope("list", { (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut v =>
+                    s.sidebar.draw_footer(w, height, p, mut v)
                 }
                 return
             }

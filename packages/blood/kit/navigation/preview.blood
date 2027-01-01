@@ -1,0 +1,52 @@
+/// A conversation reserves two lines below its title even before the first message arrives.
+namespace kit.navigation
+
+@derive(Copy, Eq) pub enum Preview { Message, Unread, Typing, Notice(Tint) }
+
+fn State.draw_preview(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle, kind: Preview, moving: bool) {
+    let k = s.marks(l.item, l.metrics, l.w)
+    let x = k.x
+    let room = k.end - x
+    if room <= 0.0 { return }
+    let h = p.line_height(.Body)
+    let y = k.mid - 1.5 * h - 1.0
+    let bold = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
+    let title = TextLine { x, y, h, font: bold, color: s.content_color(p, l, p.label) }
+    title.write(mut v, l.item.title, room, .Tail)
+    let unread = kind is .Unread && !l.is_selected
+    if unread {
+        kit.fill_rounded(mut v, ui.Rect.new(s.padding(), k.mid - 5.0, 10.0, 10.0), 5.0, p.accent)
+    }
+    let ink = if kind is .Notice(tint) { tint.color(p) } else { p.secondary }
+    let line = TextLine {
+        x, y: y + h + 2.0, h, font: if unread { bold } else { p.font(.Body) }, color: s.content_color(p, l, ink)
+    }
+    if kind is .Typing { line.typing(mut v, p, room, moving) }
+    else { line.preview(mut v, l.item.subtitle, room) }
+}
+
+priv fn TextLine.preview(line: TextLine, mut v: ui.View<Msg>, text: str, room: f32) {
+    if text.is_empty() { return }
+    let span = ui.RichSpan { end: text.len().to_u32(), font: line.font }
+    let flow = v.wrap_rich(text, [span], room)
+    if flow.lines.len() < 2 { line.write(mut v, text, room, .Tail); return }
+    line.write(mut v, text[0..flow.lines[0].end.to_u64()].clone(), room, .Tail)
+    let second = TextLine { y: line.y + line.h, ..line }
+    second.write(mut v, text[flow.lines[1].start.to_u64()..].clone(), room, .Tail)
+}
+
+priv fn TextLine.typing(line: TextLine, mut v: ui.View<Msg>, p: kit.Palette, room: f32, moving: bool) {
+    let w = std.num.min(60.0, room)
+    if w < 32.0 { return }
+    let h = line.h * 2.0
+    kit.fill_rounded(mut v, ui.Rect.new(line.x, line.y, w, h), h / 2.0, p.fill)
+    let t = ui.Time { ns: v.now_ns }
+    if moving { v.keep_moving() }
+    for i in 0..3 {
+        let phase = t.cycle_ms(1200) * 6.283185 - i.to_f32() * 0.7
+        let alpha = if moving { 0.35 + 0.65 * std.num.max(0.0, std.f32.sin(phase)) } else { 0.6 }
+        let x = line.x + (w - 32.0) / 2.0 + i.to_f32() * 12.0
+        let dot = ui.Rect.new(x, line.y + line.h - 4.0, 8.0, 8.0)
+        kit.fill_rounded(mut v, dot, 4.0, line.color.scale_alpha(alpha))
+    }
+}

@@ -1,0 +1,22 @@
+namespace client.bots
+
+test "bot rows distinguish an unread preview, typing and the two ways a bot waits" {
+    let session = client.workspaces.BotSession {
+        machine: client.workspaces.MachineId { text: "home" }, id: "a", attention: .Unread, preview: "A result"
+    }
+    let row = kit.navigation.Item.new("a", "Bot", .None)
+    describe(mut row, session)
+    assert row.preview is .Some(.Unread) && row.subtitle == "A result"
+    session.attention = .Working
+    describe(mut row, session)
+    assert row.preview is .Some(.Typing) && row.subtitle == "Working…"
+    session.attention = .Question
+    describe(mut row, session)
+    assert row.preview is .Some(.Notice(.Orange)) && row.subtitle == "Needs your answer"
+    session.attention = .Approval
+    describe(mut row, session)
+    assert row.preview is .Some(.Notice(.Orange)) && row.subtitle == "Needs your approval"
+    session.attention = .Failed { reason: "Disconnected" }
+    describe(mut row, session)
+    assert row.preview is .Some(.Notice(.Red)) && row.subtitle == "Failed · Disconnected"
+}

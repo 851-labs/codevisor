@@ -41,7 +41,7 @@ pub struct State {
 }
 pub fn State.new() -> State {
     let options = kit.navigation.Options {
-        top: kit.TOOLBAR_HEIGHT, focuses_headings: true, can_drag_rows: true
+        top: kit.TOOLBAR_HEIGHT + kit.SPACE_M, focuses_headings: true, can_drag_rows: true
     }
     State { list: kit.navigation.State.new("Bots", options) }
 }
@@ -107,7 +107,7 @@ pub fn State.show(mut s: State, known: client.workspaces.Snapshot, now: u64) {
     s.rebuild(known, now)
 }
 pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) -> bool {
-    defer { if s.editor is .Closed && s.sheet.is_open() { s.sheet.close(mut cmds) } }
+    defer { if !s.sheet_open() && s.sheet.is_open() { s.sheet.close(mut cmds) } }
     match move msg {
         .Sheet(m) => {
             s.sheet_on(m, known, mut cmds)
@@ -148,7 +148,10 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
             s.project_on(move m, mut cmds)
             return false
         }
-        .Arrange(a) => s.groups.on(move a)
+        .Arrange(a) => {
+            s.groups.on(move a)
+            if !(s.groups.prompt is .Closed) { s.sheet.open() }
+        }
         .For(key, action) => {
             s.selected = .Some(move key)
             s.changed()

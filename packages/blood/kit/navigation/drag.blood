@@ -224,7 +224,8 @@ pub fn State.draw_dragged(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     kit.decoration(mut v, "row", ui.Rect.new(x, y + d.top, d.w, m.height), ui.Style { opacity: 0.8 }) { mut v =>
         s.draw_background(mut v, p, l)
         let face = v.open_stack("face", ui.Box { w: .Fixed(d.w), h: .Fixed(m.height) })
-        s.draw_content(mut v, p, l, now)
+        if item.preview is .Some(kind) { s.draw_preview(mut v, p, l, kind, false) }
+        else { s.draw_content(mut v, p, l, now) }
         v.end(move face)
     }
     v.end(move sky)

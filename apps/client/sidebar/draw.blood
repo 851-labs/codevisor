@@ -8,8 +8,7 @@ pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Ms
     if calm && s.spinner is .Scheduled(_) { v.tell(.Pause) }
     if prompt { return }
     v.stack("all", ui.Box { h: .Fill }) { mut v =>
-        let bottom: f32 = if s.footer is .Hidden { 0.0 } else { 32.0 }
-        let height = std.num.max(0.0, h - bottom)
+        let height = s.list_height(h)
         let offset = s.list.offset(v.now_ns)
         if offset != s.git.offset || height != s.git.height { v.tell(.Viewed(offset, height)) }
         if s.spinner is .Idle(_) && !calm && s.working_in_view() {
@@ -23,7 +22,7 @@ pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Ms
                 }
             }
         }
-        s.footer.draw(w, height, p, mut v)
+        s.draw_footer(w, height, page, mut v)
         kit.scroll.pane_edge_effect(mut v, "edge", kit.TOOLBAR_HEIGHT, s.list.offset(v.now_ns), p, false)
     }
 }
@@ -78,6 +77,14 @@ priv fn working_dots(mut v: ui.View<kit.navigation.Msg>, x: f32, height: f32, fr
             }
         }
     }
+}
+
+/// Code and Bots keep the same machine status and update button below their list.
+pub fn State.list_height(s: State, h: f32) -> f32 {
+    std.num.max(0.0, h - if s.footer is .Hidden { 0.0 } else { 32.0 })
+}
+pub fn State.draw_footer(s: State, w: f32, y: f32, page: kit.Palette, mut v: ui.View<Msg>) {
+    s.footer.draw(w, y, page.on_pane(), mut v)
 }
 
 enum Footer { Hidden, Syncing, Offline, Available(u64) }

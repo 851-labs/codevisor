@@ -197,12 +197,12 @@ priv fn SymbolSpot.draw(m: SymbolSpot, mut v: ui.View<Msg>, key: str, symbol: ki
 priv fn Item.cut(i: Item) -> kit.Truncation { if i.truncates_middle { .Middle } else { .Tail } }
 
 /// One line of words. `x` is where it starts, or where it ends for a `side` of `.End`.
-@derive(Copy) priv struct TextLine { x: f32, y: f32, h: f32, font: ui.Font, color: ui.Color, side: Side = .Start }
-@derive(Copy) priv enum Side { Start, End }
+@derive(Copy) struct TextLine { x: f32, y: f32, h: f32, font: ui.Font, color: ui.Color, side: Side = .Start }
+@derive(Copy) enum Side { Start, End }
 priv fn TextLine.faded(w: TextLine, alpha: f32) -> TextLine { TextLine { color: w.color.scale_alpha(alpha), ..w } }
 
 /// Paints `words`, cut with an ellipsis if they need more than `room`.
-priv fn TextLine.write(w: TextLine, mut v: ui.View<Msg>, words: str, room: f32, cut: kit.Truncation) {
+fn TextLine.write(w: TextLine, mut v: ui.View<Msg>, words: str, room: f32, cut: kit.Truncation) {
     if w.color.alpha() <= 0.0 || words.is_empty() { return }
     let wide = v.measure_text(words, w.font)
     if wide <= room {

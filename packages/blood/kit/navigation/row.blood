@@ -72,7 +72,8 @@ fn State.draw_row(
     s.draw_insertion_point(mut v, p, l)
     // A row that folds keeps its height and is cut off.
     let face = v.open_stack("face", ui.Box { w: .Fixed(f.w), h: .Fixed(row.metrics.content_height) })
-    s.draw_content(mut v, p, l, f.now)
+    if item.preview is .Some(kind) { s.draw_preview(mut v, p, l, kind, live && motion) }
+    else { s.draw_content(mut v, p, l, f.now) }
     decorate(mut v, item, row.metrics.content_height, live && motion)
     if live && !editing { s.draw_buttons(mut v, p, l) }
     v.end(move face)

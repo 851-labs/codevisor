@@ -44,26 +44,6 @@ fn State.menu(s: State, key: Option<str>, anchor: Anchor, mut cmds: ui.Cmds<Msg>
         .Row => cmds.context_menu_at(s.list.menu_id(key), move menu)
     }
 }
-fn draw_groups(g: client.filing.Groups, p: kit.Palette, mut v: ui.View<Msg>) -> bool {
-    if g.prompt is .Name { draft, target } {
-        let action = if target is .Create(_) { "Create Group" } else { "Rename Group" }
-        if !std.text.trim(draft).is_empty() { v.key(.Enter, ui.Mods {}, .Arrange(.Confirm)) }
-        v.key(.Escape, ui.Mods {}, .Arrange(.Cancel))
-        let look = ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_M }
-        v.col("group", look) { mut v =>
-            let field = kit.TextField { w: 284.0, prompt: "Group name" }
-            kit.text_field(mut v, "name", "Group name", draft, field, p) { move t =>
-                .Arrange(.Name(move t))
-            }
-            let state = kit.ControlState { is_enabled: !std.text.trim(draft).is_empty() && g.sync is .Ready }
-            kit.button(mut v, "create", action, kit.Button { role: .Primary, w: 284.0, state }, p, .Arrange(.Confirm))
-            kit.button(mut v, "cancel", "Cancel", kit.Button {}, p, .Arrange(.Cancel))
-        }
-        return true
-    }
-    false
-}
-
 fn State.position(s: State, key: str) -> str {
     let x = s.homes.lookup(key) ?? return "z"
     s.placement.position(x)
@@ -84,7 +64,7 @@ fn State.shift(mut s: State, key: str, up: bool) {
 fn State.drop(mut s: State, key: str, parent: Option<str>, before: Option<str>) {
     if s.placement is .Pending(_) | .Writing(_, _) { return }
     let home = s.homes.lookup(key) ?? return
-    let group = parent.clone() ?? return
+    let group = parent.clone() ?? ""
     if group == "archive" || before == .Some(key.clone()) { return }
     let old = s.list.item(key) ?? return
     if old.parent != parent {
@@ -93,7 +73,7 @@ fn State.drop(mut s: State, key: str, parent: Option<str>, before: Option<str>) 
         if !(s.groups.sync is .Ready) { return }
         if group.starts_with("section:") {
             s.groups.on(.Move(id, group[8..].clone()))
-        } else if group == "machine:${home.machine.text}" {
+        } else if group.is_empty() || group == "machine:${home.machine.text}" {
             s.groups.on(.Move(id, ""))
         } else { return }
     }
