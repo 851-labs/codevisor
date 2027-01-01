@@ -113,7 +113,7 @@ const SYMBOL_SLOT: f32 = 24.0
 priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout, y: f32) {
     let inset: f32 = if line.is_in_group { SYMBOL_SLOT } else { 0.0 }
     let w = g.plan.page_size.column - inset
-    let has = line.children_end > spot.line + 1
+    let has = line.opens_message || line.children_end > spot.line + 1
     let ink = kit.markdown.TextColor.Secondary.color(g.p)
     if !line.symbol.is_none() {
         // Its image starts before the column. What shows of it doesn't.
@@ -135,7 +135,8 @@ priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line:
         let look: Chevron = if lit || line.symbol.is_none() { .Trailing } else { .TrailingOnHover }
         let arrow_space: f32 = 13.0
         let arrow = std.num.min(w - arrow_space, words.1 + 7.5)
-        look.draw(mut v, spot.open_progress, ink, arrow, spot.h / 2.0 - 6.0)
+        let progress: f32 = if line.opens_message && line.open { 1.0 } else { spot.open_progress }
+        look.draw(mut v, progress, ink, arrow, spot.h / 2.0 - 6.0)
         if lit { draw_focus_ring(mut v, g, arrow + arrow_space, spot.h) }
         kit.set_accessibility_label(mut v, line.title)
     }
@@ -204,7 +205,7 @@ fn file_name(path: str) -> view str {
 
 /// Makes the head just drawn a button, if the line has something to open.
 priv fn add_toggle(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout) {
-    if line.children_end <= spot.line + 1 {
+    if !line.opens_message && line.children_end <= spot.line + 1 {
         v.describe(0, line.title)
         return
     }
@@ -227,7 +228,7 @@ priv fn draw_line_with_leading_arrow(
     let head = v.open_stack("head", ui.Box { w: .Fixed(wide + 22.0), h: .Fixed(spot.h), style })
     let ink = g.p.mixed_ink(if g.p.dark { 0.8 } else { 0.75 })
     kit.paint_text(mut v, title, x, g.row_baseline(spot.h) + 0.5, wide, font, ink)
-    let has = line.children_end > spot.line + 1
+    let has = line.opens_message || line.children_end > spot.line + 1
     if has {
         Chevron.Leading.draw(
             mut v, spot.open_progress, kit.markdown.TextColor.Secondary.color(g.p), spot.open_progress
