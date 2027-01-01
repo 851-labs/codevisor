@@ -1,0 +1,25 @@
+namespace server.harness
+
+@tag("live")
+test "Windows resolves the native programs behind npm Codex and Claude launchers" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, server.files.Access } {
+        let bin = server.files.make_temporary_folder("npm prefix-")?
+        defer server.files.remove_tree_quietly(bin)
+        let env = server.environment.Environment.of(["PATH=$bin", "PATHEXT=.COM;.EXE;.BAT;.CMD"])
+        let modules = server.files.join(bin, "node_modules")
+        let codex = server.files.join(modules, "@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe")
+        let claude = server.files.join(modules, "@anthropic-ai/claude-code/bin/claude.exe")
+        for file in [codex.clone(), claude.clone()] {
+            server.files.create_folders(server.files.folder_of(file))?
+            server.files.write_text(file, "")?
+        }
+        assert locate("codex", env) is .None
+        for name in ["codex", "claude", "missing"] {
+            server.files.write_text(server.files.join(bin, "$name.cmd"), "")?
+        }
+        assert locate("codex", env) == .Some(codex.clone())
+        assert locate("claude", env) == .Some(claude.clone())
+        assert locate("missing", env) is .None
+    }
+}

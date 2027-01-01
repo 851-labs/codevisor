@@ -2,7 +2,7 @@ namespace server.harness
 
 fn windows_programs(candidates: Vec<str>, env: server.environment.Environment) -> Vec<str> needs { Locating } {
     let found: Vec<str> = []
-    let extensions = std.sys.win_parse_pathext(env.get("PATHEXT") ?? ".COM;.EXE")
+    let extensions = std.sys.win_parse_pathext_for(env.get("PATHEXT") ?? ".COM;.EXE;.CMD", .AllowScripts)
     for path in candidates {
         if std.sys.win_is_native_binary_extension(path) {
             if is_program(path) { found.push(path.clone()) }
@@ -10,8 +10,32 @@ fn windows_programs(candidates: Vec<str>, env: server.environment.Environment) -
         }
         for extension in extensions {
             let program = "$path$extension"
-            if is_program(program) { found.push(program) }
+            if std.sys.win_is_native_binary_extension(extension) {
+                if is_program(program) { found.push(program) }
+            } else if std.text.ascii_lower_str(extension) == ".cmd" {
+                if native_npm_program(path, program) is .Some(native) { found.push(native) }
+            }
         }
     }
     found
+}
+
+priv fn native_npm_program(path: str, shim: str) -> Option<str> needs { Locating } {
+    let name = std.text.ascii_lower_str(server.files.name_of(path))
+    if name != "codex" && name != "claude" { return .None }
+    if !server.files.exists(shim) { return .None }
+    let modules = server.files.join(server.files.folder_of(path), "node_modules")
+    if name == "claude" {
+        let program = server.files.join(modules, "@anthropic-ai/claude-code/bin/claude.exe")
+        return if is_program(program) { .Some(program) } else { .None }
+    }
+    let vendor = "@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc"
+    let nested = server.files.join(modules, "@openai/codex/node_modules")
+    for base in [nested, modules] {
+        for suffix in ["bin/codex.exe", "codex/codex.exe"] {
+            let program = server.files.join(base, "$vendor/$suffix")
+            if is_program(program) { return .Some(program) }
+        }
+    }
+    .None
 }
