@@ -23,7 +23,7 @@ enum SidePhase {
     Choosing(FirstPrompt)
     Setting(FirstPrompt, core.RequestId)
     Delivering(FirstPrompt)
-    Sent(client.workspaces.ChatId, str)
+    Sent(client.workspaces.ChatId, client.chats.Prompt)
     Failed(str, Destination)
 }
 pub enum SideMsg {
@@ -35,12 +35,15 @@ pub enum SideMsg {
     Setting(core.RequestId)
     Deliver
     Answer(client.pane_sync.Answer)
-    Sent, Open, Failed(str)
+    Typed(transcript.TypedPosition), Sent(str), Open, Failed(str)
 }
 pub enum SideOut {
     Preview(client.composer.Gallery)
     Reserve(str)
-    Chat(client.workspaces.ChatId, str, Option<client.models.Selection>)
+    Chat(
+        client.workspaces.ChatId, str, Option<client.models.Selection>
+        client.chats.Prompt, Option<transcript.TypedPosition>
+    )
 }
 
 pub fn Side.new() -> Side { Side {} }
@@ -111,8 +114,7 @@ pub fn Side.ask(s: Side, w: client.workspaces.Workspace, visible: bool) -> Optio
         }
         .Delivering(first) => {
             client.chats.Chats.open(w.machine, first.chat)
-            let _ = client.chats.Chats.send(first.chat, first.text, first.files)
-            .Some(.Sent)
+            .Some(.Sent(client.chats.Chats.send(first.chat, first.text, first.files)))
         }
         .Sent(_, _) => .Some(.Open)
     }
@@ -169,35 +171,52 @@ pub fn Side.on(mut s: Side, move m: SideMsg, mut cmds: ui.Cmds<SideMsg>) -> Opti
             else if s.phase is .Setting(first, _) { s.phase = .Delivering(first.clone()) }
         }
         .Failed(reason) => s.phase = .Failed(move reason, s.destination())
-        .Sent => if s.phase is .Delivering(first) {
+        .Typed(at) => s.draft.typed = .Some(at)
+        .Sent(id) => if s.phase is .Delivering(first) {
             s.draft.composer.accepted()
-            s.phase = .Sent(first.chat.clone(), title(first.text))
+            s.phase = .Sent(first.chat.clone(), client.chats.Prompt {
+                id: move id, text: first.text.clone(), attachments: first.files.clone()
+            })
         }
-        .Open => if s.phase is .Sent(chat, name) {
-            return .Some(.Chat(chat.clone(), name.clone(), s.draft.composer.selection()))
+        .Open => if s.phase is .Sent(chat, prompt) {
+            return .Some(.Chat(
+                chat.clone(), title(prompt.text), s.draft.composer.selection(), prompt.clone(), s.draft.typed
+            ))
         }
     }
     .None
 }
 
 pub fn Side.draw(s: Side, size: ui.Size, p: kit.Palette, mut v: ui.View<SideMsg>) {
-    let width = std.num.min(720.0, std.num.max(120.0, size.w - 32.0))
-    let top = std.num.max(0.0, (size.h - 170.0) * 0.4)
-    v.col("draft", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top } }) { mut v =>
-        let font = p.centered(.LargeTitle, ui.FACE_SEMIBOLD)
-        let style = ui.Style { font, color: .Some(p.label), pad: ui.Insets { bottom: 22.0 } }
-        v.text("title", "What should we build?", v.style(style))
-        if s.busy() {
-            v.text("sending", "Starting side chat…", v.style(ui.Style { color: .Some(p.secondary) }))
-        } else {
-            v.col("card", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
-                let layout = client.composer.Layout.new(s.draft.composer, width, p, mut v)
-                v.scope("message", { (move m: client.composer.Msg) -> SideMsg => .Compose(move m) }) { mut v =>
-                    s.draft.composer.draw(layout, layout.height(), .Ready, p, mut v)
-                }
-                if s.phase is .Failed(why, _) {
-                    v.text("notice", why, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
-                }
+    // A side chat is already in its workspace. Keep the same reading column and editor
+    // position as the conversation that takes over after the first delivery.
+    let page = transcript.PageStyle { column_width: 832.0, side_margins: 48.0 }
+    let width = page.reading_width(size.w)
+    let x = ((size.w - width) / 2.0).floor()
+    let layout = client.composer.Layout.new(s.draft.composer, width, p, mut v)
+    let h = v.spring("composer height", layout.height(), p.scaled_motion(kit.PANEL_RESIZE), width)
+    let y = size.h - h - kit.SPACE_L
+    let rect = layout.text_rect(layout.height())
+    let at = transcript.TypedPosition {
+        x: rect.x, y: y + rect.y, width: rect.w, line_height: layout.line_height()
+        scroll_offset: layout.offset(s.draft.composer), visible_height: rect.h
+    }
+    if s.draft.typed != .Some(at) { v.tell(.Typed(at)) }
+    v.stack("draft", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
+        let notice = if s.phase is .Failed(why, _) { why.clone() }
+            else if s.busy() { "Starting side chat…" } else { "" }
+        if !notice.is_empty() {
+            kit.place(mut v, "notice", ui.Rect.new(x, y - 28.0, width, 20.0)) { mut v =>
+                let font = p.font(.Callout)
+                let words = kit.truncate(mut v, notice, font, width, .Tail)
+                v.text("why", words, v.style(ui.Style { font, color: .Some(p.secondary) }))
+                v.describe_help(notice, notice)
+            }
+        }
+        kit.place(mut v, "card", ui.Rect.new(x, y, width, h)) { mut v =>
+            v.scope("message", { (move m: client.composer.Msg) -> SideMsg => .Compose(move m) }) { mut v =>
+                let status: client.composer.Availability = if s.busy() { .Blocked(.Connecting) } else { .Ready }
+                s.draft.composer.draw(layout, h, status, p, mut v)
             }
         }
     }
