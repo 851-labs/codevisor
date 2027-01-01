@@ -1,0 +1,36 @@
+namespace server.claude
+
+enum MessageStream { Absent, Unnamed, Ready { id: str }, PendingLabel { id: str } }
+enum StreamEvent { Start { id: Option<str> }, Text, Label }
+
+fn MessageStream.id(stream: MessageStream) -> Option<str> {
+    match stream {
+        .Absent => .None,
+        .Unnamed => .Some(""),
+        .Ready { id } | .PendingLabel { id } => .Some(id.clone()),
+    }
+}
+
+fn MessageStream.on(mut stream: MessageStream, event: StreamEvent) {
+    match event {
+        .Start { id } => stream = match id {
+            .None => .Absent,
+            .Some(value) => if value == "" { .Unnamed } else { .Ready { id: value.clone() } },
+        },
+        .Text => match stream {
+            .Ready { id } => stream = .PendingLabel { id: id.clone() },
+            .Absent | .Unnamed | .PendingLabel { .. } => {},
+        },
+        .Label => match stream {
+            .PendingLabel { id } => stream = .Ready { id: id.clone() },
+            .Absent | .Unnamed | .Ready { .. } => {},
+        },
+    }
+}
+
+fn MessageStream.take_label(mut stream: MessageStream) -> Option<str> {
+    let .PendingLabel { id } = stream else { return .None }
+    let label = id.clone()
+    stream.on(.Label)
+    .Some(label)
+}
