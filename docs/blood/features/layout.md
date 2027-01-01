@@ -17,6 +17,8 @@
 
 ## Open and arrange
 
+File pickers are local until a file is chosen. Sharing the root directory as a file made every picker claim the same resource and could close a different split. When reopening a picker shared by an older client, choosing a file updates that pane in place. The device keeps the chosen path until navigation confirms it.
+
 A pane in its own window keeps its editor when the main window switches workspaces. Its preview opens in that window. Each pane window has its own layer for menus and close questions. Verified on Linux with two native windows, including Cancel during a reply, relaunch with a draft and returning to the split with a file attached.
 
 Side Chat uses this workspace’s machine and project. Swift converts a placeholder to a chat immediately. To avoid empty shared sessions for abandoned drafts, Blood waits for Send while showing the conversation editor in its final position. The submitted prompt uses the chat animation and the same message ID as delivery. The composer keeps its text until the server confirms the pane promotion and delivery takes the prompt. After Reopen, focus waits for the new field to mount. On Linux a scratch server accepted the first message in a split and the reply stayed there. A failed first send kept the draft and Plan mode through a restart with the scratch server offline at send time. After reconnecting, the reply arrived in the same split with Plan selected. Refusals after reserving the pane or creating the session still use scripted answers. The saved layout keeps the draft identity alongside the shared pane until delivery so retries can reuse the same destination.

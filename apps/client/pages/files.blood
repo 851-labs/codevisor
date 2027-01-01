@@ -39,3 +39,14 @@ pub fn State.focused_file(s: State) -> Option<view str> {
     if t.leaves[t.focused_leaf()].descriptor is .File { path } && !path.ends_with("/") { return .Some(path) }
     .None
 }
+
+// Publishing a second copy would close the first editor, including any unsaved changes.
+fn State.reuse_editor(mut s: State, i: u64, j: u64, path: str) -> bool {
+    if !s.tabs.any({ t => t.leaves.any({ l => l.descriptor is .File { path: other } && other == path }) }) {
+        return false
+    }
+    let previous = s.tabs[i].leaves[j].descriptor
+    s.tabs[i].leaves[j].content = client.contents.State.new(previous)
+    s.open_file(path, true)
+    true
+}

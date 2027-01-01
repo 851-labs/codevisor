@@ -5,7 +5,7 @@ namespace client.pane_sync
     Promote(api.CreateSessionRequest)
     Mode(client.workspaces.ChatId, str)
     Open { title: str, content: client.workspaces.TabContent, resource: str }
-    Rename(str), Position(str), Simulator(Option<str>), Close
+    File(str, str), Rename(str), Position(str), Simulator(Option<str>), Close
 }
 pub struct Change {
     pub workspace: client.workspaces.WorkspaceId, pub pane: str, pub write: Write

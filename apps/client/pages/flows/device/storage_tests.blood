@@ -176,6 +176,9 @@ test "a pending PUT keeps its identity until navigation confirms the pane, even 
     s.tabs[0].leaves[j].descriptor = .Changes
     s.tabs[0].leaves[j].title = "Changes"
     let _ = s.on(.Publishing("a", pane, "pending", core.RequestId.new(5)), mut c)
+    let _ = s.on(.Written(client.pane_sync.Answer {
+        workspace: w.id.clone(), id: core.RequestId.new(5), result: .Ok(())
+    }), mut c)
     let text = s.device_layout() ?? return assert false
     let retry = State.from_layout(w, text)
     assert retry.tabs[0].leaves[j].origin is .Retry(id) && id == "pending"
@@ -244,4 +247,50 @@ test "terminal layout restores the machine session and scroll row without saving
     let leaf = restored.tabs[0].leaves[0]
     assert leaf.content.terminal_bookmark() == .Some(mark)
     assert leaf.terminal_resource == .Some("shell-key")
+}
+
+test "a picker in a file split stays local and choosing a second file preserves both editors" {
+    let w = scratch_workspace()
+    w.tabs[0].content = .File { path: "README.md" }
+    let s = State.new(w)
+    let c = ui.Cmds.new<Msg>()
+    let _ = s.run(.SplitRight, mut c)
+    let j = s.tabs[0].focused_leaf()
+    let picker = client.workspaces.TabContent.File { path: "/" }
+    s.tabs[0].leaves[j].content = client.contents.State.new(picker)
+    assert s.change_content(0, j, "Open File", picker, false)
+    s.refresh_strip()
+    assert s.next_write is .Idle
+    let text = s.device_layout() ?? return assert false
+    let back = State.from_layout(w, text)
+    assert back.tabs[0].leaves.len() == 2 && back.next_write is .Idle
+    assert back.reuse_editor(0, j, "README.md")
+    assert back.focused_file() == .Some("README.md")
+    let file = client.workspaces.TabContent.File { path: "src/search.ts" }
+    s.tabs[0].leaves[j].content = client.contents.State.new(file)
+    assert s.change_content(0, j, "search.ts", file, false)
+    s.refresh_strip()
+    assert s.next_write is .Open(0, _)
+    let saved = s.device_layout() ?? return assert false
+    let both = State.from_layout(w, saved)
+    assert both.tabs[0].leaves.len() == 2 && both.focused_file() == .Some("src/search.ts")
+}
+
+test "a shared picker keeps the chosen file through restart and stale navigation until confirmed" {
+    let w = scratch_workspace()
+    w.tabs[0].content = .File { path: "/" }
+    w.tabs[0].title = "Open File"
+    let s = State.new(w)
+    let file = client.workspaces.TabContent.File { path: "README.md" }
+    s.tabs[0].leaves[0].content = client.contents.State.new(file)
+    assert s.change_content(0, 0, "README.md", file, false)
+    let text = s.device_layout() ?? return assert false
+    let back = State.from_layout(w, text)
+    w.tabs[0].position = "new"
+    back.reconcile(w, 1)
+    assert back.focused_file() == .Some("README.md") && back.edits.file_pending("a")
+    w.tabs[0].content = file
+    w.tabs[0].title = "README.md"
+    back.reconcile(w, 2)
+    assert back.focused_file() == .Some("README.md") && !back.edits.file_pending("a")
 }

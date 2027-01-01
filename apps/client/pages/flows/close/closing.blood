@@ -111,6 +111,11 @@ fn State.change_content(
         if s.tabs[i].leaves.len() == 1 { s.tabs[i].name = .None }
         return true
     }
+    // A previous client or another device may have published the file picker itself.
+    if leaf.origin is .Shared(key) && leaf.descriptor is .File { path: old } && old.ends_with("/")
+        && content is .File { path } && !path.ends_with("/") {
+        s.edits.queue(key, .File(title.clone(), path.clone()))
+    }
     s.tabs[i].leaves[j].title = title.clone()
     s.tabs[i].leaves[j].descriptor = content.clone()
     true

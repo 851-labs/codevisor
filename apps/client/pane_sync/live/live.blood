@@ -14,6 +14,9 @@ impl client.calls.Question<client.pane_sync.Answer> for Question {
             .Open { title, content, resource } => api.put_workspace_pane(
                 w, pane, client.pane_sync.record(title, content, resource)
             )
+            .File(title, path) => api.patch_workspace_pane(w, pane, api.UpdateWorkspacePaneRequest {
+                title: .Some(title.clone()), resource_kind: .Some(.Some("file")), resource_id: .Some(.Some(path.clone()))
+            })
             .Rename(name) => api.patch_workspace_pane(w, pane, api.UpdateWorkspacePaneRequest {
                 title: .Some(name.clone())
             })

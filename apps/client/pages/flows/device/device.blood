@@ -5,6 +5,7 @@ namespace client.pages
 @derive(std.Json) struct SavedPage {
     version: u64, machine: str, workspace: str, opened: u64, selected: str
     tabs: Vec<SavedTab>, cards: Vec<SavedCard>
+    files: Option<Vec<ChosenFile>> = .None
     recent_files: Option<RecentFiles> = .None
     windows: Option<Vec<SavedWindow>> = .None
 }
@@ -16,6 +17,7 @@ namespace client.pages
     imported: Option<Vec<Link>> = .None
     id: str, name: Option<str>, tree: kit.dock.StoredTree, shared: Vec<Link>, drafts: Vec<u64>
 }
+@derive(std.Json) struct ChosenFile { id: str, title: str, path: str }
 @derive(std.Json) struct PendingPane { pane: u64, body: api.UpsertWorkspacePaneRequest }
 @derive(std.Json) struct SavedTerminal { pane: u64, bookmark: client.workspaces.TerminalBookmark }
 @derive(std.Json) struct SavedReview { pane: u64, settings: client.workspaces.ReviewSettings }
@@ -35,6 +37,7 @@ priv fn Card.saved(c: Card, size: ui.Size) -> Option<SavedCard> {
 
 pub fn State.device_layout(s: State) -> Option<str> {
     let tabs: Vec<SavedTab> = []
+    let files: Vec<ChosenFile> = []
     for tab in s.tabs {
         if tab.lifetime is .Preview | .Initial { continue }
         let shared: Vec<Link> = []
@@ -53,6 +56,10 @@ pub fn State.device_layout(s: State) -> Option<str> {
             }
             // The server can already have a pane or session while the first prompt is still local.
             if l.content is .Side(side) && side.pending() { drafts.push(l.pane.n) }
+            if l.origin is .Shared(key) && l.descriptor is .File { path } && !path.ends_with("/")
+                && s.edits.file_pending(key) {
+                files.push(ChosenFile { id: key.clone(), title: l.title.clone(), path: path.clone() })
+            }
             match l.origin {
                 .Shared(id) | .Failed { id, .. } => shared.push(Link { pane: l.pane.n, id: id.clone() })
                 .Local | .Publishing(_, _) | .Retry(_) => {
@@ -81,6 +88,7 @@ pub fn State.device_layout(s: State) -> Option<str> {
     }
     let record = SavedPage {
         version: 1, machine: s.machine.text.clone(), workspace: s.id.text.clone()
+        files: if files.is_empty() { .None } else { .Some(move files) }
         recent_files: .Some(s.recent_files.clone())
         opened: s.opened, selected: s.selected_id().to_owned(), tabs, cards, windows: .Some(windows)
     }
@@ -210,6 +218,15 @@ fn State.restore(w: client.workspaces.Workspace, record: SavedPage) -> State {
         s.tabs.push(Tab.remote(item))
     }
     if s.tabs.is_empty() { s.placeholder() }
+    if record.files is .Some(files) {
+        for f in files {
+            let (i, j) = s.locate(f.id) ?? continue
+            if !(s.tabs[i].leaves[j].descriptor is .File { path } && path.ends_with("/")) { continue }
+            let file = client.workspaces.TabContent.File { path: f.path.clone() }
+            s.tabs[i].leaves[j].content = client.contents.State.new(file)
+            let _ = s.change_content(i, j, f.title, file, false)
+        }
+    }
     s.sort_shared()
     s.selected = s.index_of(record.selected) ?? 0
     if record.windows is .Some(windows) {
