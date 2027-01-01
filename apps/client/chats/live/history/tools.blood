@@ -89,8 +89,8 @@ priv fn Said.update_step(s: Said, mut step: client.chats.Step, item: str) -> boo
     }
     let previous = step.bodies.clone()
     if s.raw_input is .Some(input) {
-        let command = std.json.Cursor.new(input.text).str_or("command", "") ?? ""
-        step.summary = if command.is_empty() { preview(input) } else { brief(command) }
+        step.summary = if step.kind is .Command && shell_command(input) is .Some(command) { brief(command) }
+            else { preview(input) }
     }
     let result = s.tool_output()
     if step.kind is .ImageGeneration && s.raw_output is .Some(raw) {

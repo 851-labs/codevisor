@@ -1,0 +1,20 @@
+namespace client.conversation
+
+test "terminal text keeps the command and its output together and the status outside" {
+    let step = client.chats.Step {
+        id: "find", kind: .Command, title: "Found the cache", summary: "rg prefix src"
+        stage: .Done { exit: .Some(0) }, output: "src/cache.ts\r\n\n"
+    }
+    let made = tool_step("t", step, [])
+    assert made.detail == "rg prefix src\nsrc/cache.ts"
+    assert made.title == "Found the cache · Exit 0"
+    assert made.output_style == .Terminal(13)
+    step.stage = .Failed { reason: "", exit: .Some(1) }
+    step.output = ""
+    assert tool_step("t", step, []).title == "Found the cache · Failed · Exit 1"
+    assert tool_step("t", step, []).detail == "rg prefix src"
+    step.summary = ""
+    assert tool_step("t", step, []).detail == "No output"
+    step.stage = .Running
+    assert tool_step("t", step, []).detail == "Running"
+}

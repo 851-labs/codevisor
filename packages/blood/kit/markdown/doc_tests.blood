@@ -103,3 +103,15 @@ test "an address written like a link to a note leads to no other text's note" {
     d.add(Doc.from_markdown("Two[^b].\n\n[^b]: Second"))
     assert [d.note_at(l) for l in d.links] == [1, 0, 0, 2]
 }
+
+test "the command and what it printed form one piece with two colors" {
+    let d = Doc {}
+    let command = "echo café"
+    d.add_tool_output("$command\ncafé", command.len().to_u32())
+    d.add_tool_output("next")
+    assert d.text == "echo café\ncafé\nnext"
+    let spans = d.pieces[0].spans
+    assert spans.len() == 2 && spans[0].end == command.len().to_u32()
+    assert text_color_of(spans[0].mark) is .Label && text_color_of(spans[1].mark) is .Secondary
+    assert d.pieces[1].spans.len() == 1 && text_color_of(d.pieces[1].spans[0].mark) is .Secondary
+}

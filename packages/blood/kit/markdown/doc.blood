@@ -158,15 +158,19 @@ pub fn Doc.plain(value: str) -> Doc {
 }
 
 /// Adds what a tool printed, on its own lines after the text so far.
-pub fn Doc.add_tool_output(mut d: Doc, value: str) {
+/// Set primary_bytes to the byte length of a leading command to distinguish it from the output.
+pub fn Doc.add_tool_output(mut d: Doc, value: str, primary_bytes: u32 = 0) {
     if !d.text.is_empty() { d.text.push("\n") }
     let start = d.text.len()
     d.text.push(value)
     let first = d.pieces.len()
-    d.push_piece(
-        start, d.text.len(),
-        [ui.RichSpan { end: value.len().to_u32(), font: code_font(), mark: TextColor.Secondary.code() }],
-    )
+    let spans: Vec<ui.RichSpan> = []
+    let end = value.len().to_u32()
+    if primary_bytes > 0 { spans.push(ui.RichSpan { end: std.num.min(primary_bytes, end), font: code_font() }) }
+    if primary_bytes < end {
+        spans.push(ui.RichSpan { end, font: code_font(), mark: TextColor.Secondary.code() })
+    }
+    d.push_piece(start, d.text.len(), move spans)
     d.blocks.push(Block { kind: .ToolOutput, first, last: first + 1 })
 }
 

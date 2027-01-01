@@ -4,6 +4,7 @@ namespace transcript
 /// Work a person can open: a tool call, a group of them, or a whole turn. `detail` is what it printed and
 /// `note` is Markdown the agent wrote on the way.
 pub struct WorkStep {
+    pub output_style: OutputStyle = .Plain
     pub is_timeline: bool = false
     /// The subagent that it gave work to. The title of that is a link then, like the name of a file.
     pub subagent: Option<SubagentLink> = .None
@@ -40,9 +41,12 @@ fn Line.link_text(l: Line) -> Option<LinkText> {
     .Some(LinkText { prefix: "Read ", name: file_name(l.file).to_owned(), tooltip: l.file.clone() })
 }
 
-/// One line of work. Its children follow it, up to `children_end`.
 @derive(Copy, Eq) enum Placement { Plain, Header, Entry }
+/// Byte length of the command before the output, in the same selectable block.
+@derive(Copy, Eq) pub enum OutputStyle { Plain, Terminal(u32), Source }
+/// One line of work. Its children follow it, up to `children_end`.
 struct Line {
+    output_style: OutputStyle = .Plain
     placement: Placement = .Plain
     id: Option<RowId> = .None
     title: str
@@ -81,7 +85,8 @@ fn Line.is_text(l: Line) -> bool { l.blocks_end > l.first_block }
 @budget(max_heap_allocs: 0)
 fn Line.is_strip(l: Line) -> bool { !l.images.is_empty() }
 fn Line.has_same_content(a: Line, b: Line) -> bool {
-    a.placement == b.placement && a.id == b.id && a.title == b.title && a.symbol == b.symbol && a.file == b.file
+    a.output_style == b.output_style
+        && a.placement == b.placement && a.id == b.id && a.title == b.title && a.symbol == b.symbol && a.file == b.file
         && a.subagent == b.subagent && a.children_end == b.children_end
         && a.is_in_group == b.is_in_group && a.first_block == b.first_block && a.blocks_end == b.blocks_end
         && a.opens_message == b.opens_message
@@ -127,7 +132,9 @@ priv fn add_step(
     }
     if !step.detail.is_empty() {
         let first = doc.blocks.len()
-        if step.file.is_empty() {
+        if step.output_style is .Terminal(end) {
+            doc.add_tool_output(step.detail, if end == 0 { step.detail.len().to_u32() } else { end })
+        } else if step.file.is_empty() {
             doc.add_tool_output(step.detail)
         } else {
             let code = kit.markdown.Doc.code_file(step.file, step.detail)
@@ -138,7 +145,7 @@ priv fn add_step(
         lines.push(
             Line {
                 title: "", children_end: lines.len() + 1, is_in_group: child, first_block: first, blocks_end: first + 1
-                has_leading_arrow: leads
+                output_style: step.output_style, has_leading_arrow: leads
             }
         )
     }

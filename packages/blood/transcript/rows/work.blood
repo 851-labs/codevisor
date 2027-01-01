@@ -95,6 +95,12 @@ priv fn draw_side_rule(mut v: ui.View<Msg>, g: DrawContext, x: f32, y: f32, h: f
 priv fn paint_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout, top: f32) {
     if spot.bodies_end <= spot.first_body { return }
     let first: view kit.markdown.LaidText = r.shown.text_layout.texts[spot.first_body]
+    if !(line.output_style is .Plain) {
+        let at = ui.Rect.new(r.x + first.x - 8.0, top, first.w + 16.0, spot.h)
+        let _ = v.paint_rect(ui.PaintRect {
+            at, fill: g.p.mixed_ink(0.035), radius: 8.0, border_w: 1.0, border_color: g.p.separator
+        })
+    }
     let a = g.text_drawing(r)
     for k in spot.first_body..spot.bodies_end {
         let b: view kit.markdown.LaidText = r.shown.text_layout.texts[k]

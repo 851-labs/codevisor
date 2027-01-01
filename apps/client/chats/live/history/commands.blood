@@ -1,0 +1,81 @@
+/// Show the script inside a single shell invocation. Leave ambiguous commands intact.
+namespace client.chats.live
+
+@derive(std.Json) priv struct Invocation {
+    command: Option<api.Json> = .None
+    cmd: Option<api.Json> = .None
+}
+
+fn shell_command(input: api.Json) -> Option<str> {
+    let invocation = input.read<Invocation>() ?? return .None
+    let value = invocation.command ?? invocation.cmd ?? return .None
+    let command = if (try value.read<str>()) is .Ok(source) {
+        unwrap_script(source.trim())
+    } else {
+        let args = value.read<Vec<str>>() ?? return .None
+        if args.len() == 3 && wraps_script(args[0], args[1]) { args[2].clone() }
+        else { std.text.join(args, " ") }
+    }
+    if command.trim().is_empty() { .None } else { .Some(command.trim()) }
+}
+
+priv fn wraps_script(path: str, flag: str) -> bool {
+    if flag != "-c" && flag != "-lc" && flag != "-cl" { return false }
+    let parts = path.split("/")
+    match parts[parts.len() - 1] {
+        "sh" | "bash" | "zsh" | "fish" | "dash" => true
+        _ => false
+    }
+}
+
+priv fn word_end(text: str) -> u64 {
+    let at: u64 = 0
+    while at < text.len() && text.byte(at) > 32 { at += 1 }
+    at
+}
+
+priv fn unwrap_script(source: str) -> str {
+    let end = word_end(source)
+    let rest = source[end..].trim()
+    let flag_end = word_end(rest)
+    let text = rest[flag_end..].trim()
+    if text.len() < 2 || !wraps_script(source[..end], rest[..flag_end]) { return source.clone() }
+    let quote = text.byte(0)
+    if (quote != 39 && quote != 34) || text.byte(text.len() - 1) != quote { return source.clone() }
+    let body = text[1..text.len() - 1].clone()
+    if quote == 39 {
+        let bare = body.replace(r#"'\''"#, "").replace(r#"'"'"'"#, "")
+        if std.text.contains(bare, "'") { return source.clone() }
+        return body.replace(r#"'\''"#, "'").replace(r#"'"'"'"#, "'")
+    }
+    let out = ""
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < body.len() {
+        let b = body.byte(i)
+        if b == 34 { return source.clone() }
+        if b == 92 {
+            i += 1
+            if i == body.len() { return source.clone() }
+            let escaped = body.byte(i)
+            if escaped == 34 || escaped == 92 || escaped == 36 || escaped == 96 {
+                out.push(body[start..i - 1])
+                start = i
+            }
+        }
+        i += 1
+    }
+    out.push(body[start..])
+    move out
+}
+
+test "shell scripts use their text and other programs keep their arguments" {
+    let args = api.Json { text: r#"{"cmd":["/bin/bash","-lc","echo café"]}"# }
+    assert shell_command(args) == .Some("echo café")
+    assert shell_command(api.Json { text: r#"{"command":["rg","-c","needle"]}"# }) == .Some("rg -c needle")
+    assert unwrap_script("/bin/sh -c 'echo one'") == "echo one"
+    assert unwrap_script(r#"zsh -cl "printf \"yes\"""#) == "printf \"yes\""
+    assert unwrap_script(r#"sh -c 'echo '\''ok'\'''"#) == "echo 'ok'"
+    let more = "bash -c 'one' && echo 'two'"
+    assert unwrap_script(more) == more
+}
