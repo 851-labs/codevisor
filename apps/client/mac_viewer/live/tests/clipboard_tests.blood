@@ -77,3 +77,46 @@ test "Oversized, incomplete, out-of-order and expired reads leave the local clip
     assert c.read("abc", 10) is .Send(_)
     assert c.receive(start, 10010) is .Cancel(_, _) && c is .Idle
 }
+
+priv fn envelope(part: str) -> str { "{\"version\":1,\"message\":{$part}}" }
+
+test "Only the host can negotiate archived content and the receiver validates every archive length" {
+    assert handshake(r#"{"version":1,"message":{"host":{"richContent":true}}}"#) is .Archive
+    assert handshake(r#"{"version":1,"message":{"viewer":{"richContent":true}}}"#) is .Plain
+    assert handshake(r#"{"version":2,"message":{"host":{"richContent":true}}}"#) is .Plain
+    let bytes = archive("hi") ?? return assert false
+    assert bytes.len() == 40
+    assert unarchive(bytes) == .Some("hi")
+    for n in 0..bytes.len() { assert unarchive(bytes[0..n]) is .None }
+    bytes.push(0)
+    assert unarchive(bytes) is .None
+    bytes[8] = 255
+    assert unarchive(bytes) is .None
+}
+
+test "Two clipboard endpoints exchange a 96 KiB archive through acknowledgments and 48 KiB chunks" {
+    let source = Clipboard.Idle
+    let sink = Clipboard.Idle
+    let text = "λ".repeat(49152)
+    let .Send(header) = source.begin("abc", text, 0, .Archive) else { return assert false }
+    assert header.contains("\"richContent\":true")
+    assert sink.read("abc", 0, .Archive) is .Send(_)
+    let packet = header.clone()
+    for i in 0..4 {
+        let .Send(reply) = sink.receive(envelope(packet), i + 1) else { return assert false }
+        let .Send(next) = source.receive(envelope(reply), i + 1) else { return assert false }
+        packet = next.clone()
+    }
+    assert sink.receive(envelope(packet), 10) is .Received(_, got) && got == text
+    assert sink is .Idle
+}
+
+test "An archive never bypasses a plain text request or the 32 MiB limit" {
+    let sink = Clipboard.Idle
+    let start = r#"{"version":1,"message":{"begin":{"id":"abc","bytes":42,"richContent":true}}}"#
+    let large = r#"{"version":1,"message":{"begin":{"id":"abc","bytes":33554433,"richContent":true}}}"#
+    assert sink.read("abc", 0) is .Send(_)
+    assert sink.receive(start, 1) is .Cancel(_, _)
+    assert sink.read("abc", 2, .Archive) is .Send(_)
+    assert sink.receive(large, 3) is .Cancel(_, _) && sink is .Idle
+}

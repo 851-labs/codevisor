@@ -107,13 +107,13 @@ fn Media.input(mut m: Media, request: client.desktops.Request, now: u64)
     let .Granted(state) = m.lease else { return }
     if request is .ReadClipboard {
         let id = std.text.lower(std.Uuid.text(std.Uuid.v4() ?? return))
-        let action = m.clipboard.read(id, now)
+        let action = m.clipboard.read(id, now, m.format)
         m.clip(move action)
         return
     }
     if request is .Clipboard(text) {
         let id = std.text.lower(std.Uuid.text(std.Uuid.v4() ?? return))
-        let action = m.clipboard.begin(id, text, now)
+        let action = m.clipboard.begin(id, text, now, m.format)
         m.clip(move action)
         return
     }
