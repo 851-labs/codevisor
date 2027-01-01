@@ -9,12 +9,13 @@ fn State.machine_menu(s: State, known: client.workspaces.Snapshot) -> kit.ComboM
         }
     } for m in known.machines] }
     s.add_profiles(mut menu)
-    menu.options.push(kit.ComboOption { id: ":sandboxes", title: "Manage Sandboxes…", section: "Actions" })
+    menu.options.push(kit.ComboOption { id: ":sandboxes", title: "Manage Sandboxes…",
+        symbol: client.icons.Icon.General.symbol(), section: "Actions" })
     menu
 }
 fn State.project_menu(s: State, full: bool, copies: Vec<client.projects.Candidate>) -> kit.ComboMenu {
-    let menu = kit.ComboMenu { options: [kit.ComboOption {
-        id: "", title: "No project", symbol: client.icons.Icon.Project.symbol()
+    let menu = kit.ComboMenu { selected: ":scratch", options: [kit.ComboOption {
+        id: ":scratch", title: "No project", symbol: client.icons.Icon.Project.symbol()
     }] }
     if s.catalog.items() is .Some(all) {
         for one in all {
@@ -46,14 +47,19 @@ fn State.project_menu(s: State, full: bool, copies: Vec<client.projects.Candidat
     menu
 }
 priv fn manage_projects() -> kit.ComboOption {
-    kit.ComboOption { id: ":projects", title: "Manage Projects…", section: "Actions" }
+    kit.ComboOption { id: ":projects", title: "Manage Projects…",
+        symbol: client.icons.Icon.General.symbol(), section: "Actions" }
 }
 fn State.location_menu(s: State) -> kit.ComboMenu {
     let selected = if s.using_worktree() { "tree" } else { "folder" }
     kit.ComboMenu { selected, options: [
-        kit.ComboOption { id: "folder", title: "Project folder", symbol: client.icons.Icon.Project.symbol() }
+        kit.ComboOption {
+            id: "folder", title: "Project directory", keywords: "folder", symbol: client.icons.Icon.Project.symbol()
+        }
         kit.ComboOption { id: "tree", title: "New worktree", symbol: client.icons.Icon.Scope.symbol() }
-        kit.ComboOption { id: ":project", title: "Manage Project…", section: "Actions" }
+        kit.ComboOption {
+            id: ":project", title: "Manage Project…", symbol: client.icons.Icon.General.symbol(), section: "Actions"
+        }
     ] }
 }
 
@@ -148,18 +154,25 @@ priv fn shortcut(mut v: ui.View<Msg>, key: u32, name: str, send: (move kit.Combo
     let toggle = kit.PopoverMsg.Toggle(kit.anchor(v, name))
     v.key(.Char(key), ui.Mods { opt: true }, send(.Popover { to: toggle, list: ui.Id.none() }))
 }
+/// Center each menu on its own chip even when another chip changes width.
+priv fn picker_style(width: f32) -> kit.ComboMenuStyle {
+    kit.ComboMenuStyle {
+        prompt: "Search", rows: .Compact, min_w: width, max_w: width, max_rows: 15
+        placement: kit.Placement { alignment: .Center, gap: 14.0 }
+    }
+}
 pub fn State.menus(s: State, known: client.workspaces.Snapshot, copies: Vec<client.projects.Candidate>,
     p: kit.Palette, mut v: ui.View<Msg>) {
     if s.machines.is_open() {
-        let o = kit.ComboMenuStyle { prompt: "Search machines" }
+        let o = picker_style(268.0)
         kit.combo_menu(mut v, "machines", s.machines, s.machine_menu(known), o, p) { move m => .Machine(move m) }
     }
     if s.projects.is_open() {
-        let o = kit.ComboMenuStyle { prompt: "Search projects" }
+        let o = picker_style(224.0)
         kit.combo_menu(mut v, "projects", s.projects, s.project_menu(true, copies), o, p) { move m => .Project(move m) }
     }
     if s.locations.is_open() {
-        let o = kit.ComboMenuStyle { prompt: "Search run locations" }
+        let o = picker_style(220.0)
         kit.combo_menu(mut v, "locations", s.locations, s.location_menu(), o, p) { move m => .Location(move m) }
     }
 }

@@ -92,7 +92,8 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
                             .Inherited(.Worktree)
                         } else { .Inherited(.Directory) }
                     })
-                } else { s.choose(pick.id) }
+                } else if pick.id == ":scratch" { s.choose("") }
+                else { s.choose(pick.id) }
             }
         }
         .Location(m) => {

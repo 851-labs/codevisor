@@ -6,7 +6,8 @@
 /// ```blood
 /// let look = kit.ComboButton { label: "Branch" }
 /// kit.combo_button(mut v, "branch", s.branch, list, look, p) { move m => .Branch(move m) }
-/// let menu = kit.ComboMenuStyle { prompt: "Search branches…" }
+/// // Compact rows put checks before the icon and divide sections with hairlines.
+/// let menu = kit.ComboMenuStyle { prompt: "Search branches…", rows: .Compact }
 /// kit.combo_menu(mut v, "branch menu", s.branch, list, menu, p) { move m => .Branch(move m) }
 /// // and in `on`, where `list` is the same `ComboMenu`:
 /// .Branch(m) => if s.branch.on(move m, list, mut cmds) is .Some(pick) { s.current = pick.id }
@@ -18,6 +19,7 @@ pub struct ComboBox { priv list: ComboPanelState = ComboPanelState {}, priv popo
 pub fn ComboBox.new() -> ComboBox { ComboBox {} }
 
 pub struct ComboMenuStyle {
+    pub rows: ComboRows = .Standard
     pub prompt: str
     pub placement: Placement = Placement {}
     /// Reserve room for secondary text beside a checked option, within the available space.
@@ -225,7 +227,7 @@ pub fn combo_menu<Msg: std.Clone>(
         move ComboMsg
     ) -> Msg
 ) {
-    let look = ComboPanel { prompt: o.prompt.clone(), max_w: o.max_w, max_rows: o.max_rows }
+    let look = ComboPanel { prompt: o.prompt.clone(), max_w: o.max_w, max_rows: o.max_rows, rows: o.rows }
     let size = if s.popover.is_open() {
         let wanted = combo_panel_size(mut v, menu.options_on(s.list.page), look, p.metrics)
         wanted.w = std.num.min(o.max_w, std.num.max(o.min_w, wanted.w))

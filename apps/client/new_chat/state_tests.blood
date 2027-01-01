@@ -254,6 +254,8 @@ test "only an explicit No project clears the destination when a menu row disappe
     assert s.target is .Project { id, .. } && id == "local"
     s.choose("")
     assert s.target is .Scratch
+    let menu = s.project_menu(true, [])
+    assert !menu.selected.is_empty() && menu.selected == menu.options[0].id
 }
 
 test "the picker prefers local repositories and keeps distinct projects with the same name" {

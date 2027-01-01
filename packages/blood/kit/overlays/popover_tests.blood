@@ -10,6 +10,7 @@ priv struct State {
     tips: kit.TooltipState = kit.TooltipState.new()
     note: kit.PopoverState = .Closed
     minimum: f32 = 0.0
+    rows: kit.ComboRows = .Standard
     selected: str = "a"
     find: str = ""
     log: Vec<str> = []
@@ -74,7 +75,7 @@ impl ui.App<Msg> for State {
             }
             v.spacer("below", .Fill, .Fixed(900.0))
             v.end(move page)
-            let look = kit.ComboMenuStyle { prompt: "Search…", min_w: s.minimum }
+            let look = kit.ComboMenuStyle { prompt: "Search…", min_w: s.minimum, rows: s.rows }
             kit.combo_menu(mut v, "menu", s.box, menu(s), look, p) { move m =>
                 .Box(move m)
             }
@@ -546,4 +547,19 @@ test "a picker can reserve space for checked details within its maximum width" {
     d.advance_ms(200)
     let r = d.scene.rect_of(pop()) ?? ui.Rect.zero()
     assert r.w == 300.0
+}
+
+test "compact rows separate groups without extra keyboard stops or spoken headings" {
+    let d = desk()
+    d.page.rows = .Compact
+    open(mut d)
+    d.advance_ms(200)
+    let r = d.scene.rect_of(pop()) ?? ui.Rect.zero()
+    assert r.h == 128.0
+    let said = [d.scene.a11y.speak(id) for id in d.scene.slab.v.decl.id]
+    assert !said.any { s => s == "Branches, heading" || s == "More, heading" }
+    assert said.any { s => s.starts_with("Main, ") && s.contains(", Current value, button, 1 of 3") }
+    d.key(.Down)
+    d.key(.Enter)
+    assert d.page.log == ["/b"] && !d.page.box.is_open()
 }

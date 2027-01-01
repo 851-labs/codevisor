@@ -90,6 +90,7 @@ fn menu_key_bindings<Msg: std.Clone>(
 
 /// One row of a menu.
 struct MenuRow {
+    rows: ComboRows = .Standard
     title: str
     symbol: Symbol = .None
     /// The symbol is as dark as the title.
@@ -169,7 +170,7 @@ priv fn menu_row_content<Msg>(mut v: ui.View<Msg>, r: MenuRow, w: f32, is_highli
     let mid = if r.is_last { r.h / 2.0 } else { (r.h - 1.0) / 2.0 }
     // As AppKit does, a symbol goes on whole points.
     let level = std.f32.round(mid)
-    let x = MENU_ROW_INSET
+    let x = if r.rows is .Compact { 33.0 } else { MENU_ROW_INSET }
     if !r.symbol.is_none() {
         decoration(mut v, "symbol", ui.Rect.new(x - 1.0, level - 10.0, 20.0, 20.0), ui.Style {}) { mut v =>
             let ink = if is_highlighted { mark } else {
@@ -183,10 +184,11 @@ priv fn menu_row_content<Msg>(mut v: ui.View<Msg>, r: MenuRow, w: f32, is_highli
     let start = if r.symbol.is_none() { x } else { x + MENU_SYMBOL_SPACE }
     let end = w - MENU_ROW_INSET
     if r.is_checked {
-        decoration(mut v, "check", ui.Rect.new(end - 16.0, level - 8.0, 16.0, 16.0), ui.Style {}) { mut v =>
+        let at = if r.rows is .Compact { 13.0 } else { end - 16.0 }
+        decoration(mut v, "check", ui.Rect.new(at, level - 8.0, 16.0, 16.0), ui.Style {}) { mut v =>
             v.system_symbol("image", Symbol.Checkmark.name(), 16.0, 12.0, 0, .Color { color: mark })
         }
-        end -= MENU_CHECK_SPACE
+        if r.rows is .Standard { end -= MENU_CHECK_SPACE }
     }
     let font = p.font(.Body)
     let whole = v.measure_text(r.title, font) + TEXT_FIELD_INSET * 2.0

@@ -51,7 +51,16 @@ pub fn ComboPanelState.new() -> ComboPanelState { ComboPanelState {} }
 pub fn ComboPanelState.with_query(query: str) -> ComboPanelState { ComboPanelState { query: query.clone() } }
 
 /// A longer list than `max_rows`, with its headings, scrolls.
-pub struct ComboPanel { pub prompt: str, pub max_w: f32 = 300.0, pub max_rows: u64 = MAX_COMBO_ROWS }
+pub struct ComboPanel {
+    pub prompt: str, pub max_w: f32 = 300.0, pub max_rows: u64 = MAX_COMBO_ROWS
+    pub rows: ComboRows = .Standard
+}
+/// Standard menus label each section. Compact pickers use separators and a leading checkmark.
+@derive(Copy, Eq) pub enum ComboRows { Standard, Compact }
+fn ComboRows.height(rows: ComboRows, m: Metrics) -> f32 {
+    if rows is .Compact { 24.0 } else { m.menu_row_height }
+}
+priv const DIVIDER_SPACE: f32 = 10.0
 
 const MAX_COMBO_ROWS: u64 = 10
 
@@ -184,8 +193,11 @@ pub fn combo_panel_size<Msg>(
     let rows = options.len()
     let lines: f32 = 0.0
     let section: view str = ""
-    for x in options {
-        if x.section != section && !x.section.is_empty() {
+    for i in 0..options.len() {
+        let x: view ComboOption = options[i]
+        if o.rows is .Compact {
+            if i > 0 && x.section != section { lines += DIVIDER_SPACE }
+        } else if x.section != section && !x.section.is_empty() {
             if rows > options.len() { lines += HEADING_LINE_SPACE }
             rows += 1
             w = std.num.max(w, margins + 8.0 + std.f32.ceil(v.measure_text(x.section, small)))
@@ -200,7 +212,7 @@ pub fn combo_panel_size<Msg>(
     let n = std.num.max(1, std.num.min(o.max_rows, rows))
     if n < rows { lines = 0.0 }
     ui.Size {
-        w: std.num.min(o.max_w, w), h: MENU_HEADER_HEIGHT + n.to_f32() * m.menu_row_height + lines + MENU_INSET
+        w: std.num.min(o.max_w, w), h: MENU_HEADER_HEIGHT + n.to_f32() * o.rows.height(m) + lines + MENU_INSET
     }
 }
 
@@ -242,7 +254,9 @@ fn combo_panel_content<Msg: std.Clone>(
     let options = menu.options_on(s.page)
     let selected = menu.selected_on(s.page)
     let found = matching_options(options, s.query)
-    let lit = s.highlighted_index(options, selected, found[..])
+    let lit = if o.rows is .Compact && s.highlighted is .None && s.query.is_empty() {
+        found.len()
+    } else { s.highlighted_index(options, selected, found[..]) }
     let all = v.open_stack("menu", ui.Box { h: .Fill })
     let list = kit.scroll.content_id(v.scope_id().child("list place").child("list"))
     let under = v.open_col(
@@ -259,7 +273,7 @@ fn combo_panel_content<Msg: std.Clone>(
         ) { mut v =>
             v.col("rows", ui.Box { h: .Hug, style: v.style(ui.Style { swap_children: true }) }) { mut v =>
                 let room = ui.Size { w, h: h - MENU_HEADER_HEIGHT - MENU_INSET }
-                combo_rows(mut v, menu, s.page, found[..], lit, room, p, send)
+                combo_rows(mut v, menu, s.page, found[..], lit, room, o.rows, p, send)
             }
             v.describe_role(.List)
             v.describe_help(menu.page_name(s.page), menu.page_help(s.page))
@@ -289,16 +303,24 @@ priv fn combo_head<Msg: std.Clone>(
 }
 
 priv fn combo_rows<Msg: std.Clone>(
-    mut v: ui.View<Msg>, menu: ComboMenu, page: str, found: [u64], lit: u64, room: ui.Size, p: Palette,
-    send: (move ComboPanelMsg) -> Msg
+    mut v: ui.View<Msg>, menu: ComboMenu, page: str, found: [u64], lit: u64, room: ui.Size,
+    rows: ComboRows, p: Palette, send: (move ComboPanelMsg) -> Msg
 ) {
     let options = menu.options_on(page)
     // A search can leave room under the last row. Then it doesn't touch the glass.
-    let full = count_rows(options, found).to_f32() * p.metrics.menu_row_height >= room.h
+    let height = rows.height(p.metrics)
+    let full = count_rows(options, found).to_f32() * height >= room.h
     let section = ""
     for i in 0..found.len() {
         let x = options[found[i]]
-        if x.section != section && !x.section.is_empty() {
+        if rows is .Compact {
+            if i > 0 && x.section != section {
+                v.col("separator:${x.id}", ui.Box { h: .Fixed(DIVIDER_SPACE), justify: .Center }) { mut v =>
+                    v.rect("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(p.separator) }) })
+                    v.decorative()
+                }
+            }
+        } else if x.section != section && !x.section.is_empty() {
             let extra = if i > 0 { HEADING_LINE_SPACE } else { 0.0 }
             menu_row(
                 mut v, "heading:${x.id}", MenuRow {
@@ -317,7 +339,7 @@ priv fn combo_rows<Msg: std.Clone>(
             detail: x.detail.clone()
             is_checked: checked, truncates_middle: true, accessibility_label: spoken, position: .Some(
                 (i + 1, found.len())
-            ), h: p.metrics.menu_row_height
+            ), h: height, rows
             is_last: full && i + 1 == found.len()
         }
         menu_row(
