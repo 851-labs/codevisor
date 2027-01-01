@@ -111,15 +111,19 @@ priv fn own_sounds(k: Known) -> client.settings.rows.Section<Msg> {
             .in_state(k.task_state(task)))
     }
     if rows.is_empty() { rows.push(.sentence("no-sounds", "No custom sounds")) }
-    section("Custom Sounds", move rows).with_buttons(
-        [.new("Add Sound…", .AskForSound(.Library))]
-    )
+    client.settings.rows.Section {
+        // Level with what is at the end of the rows.
+        button_pad: ui.Insets { top: kit.SPACE_M, right: 10.0 }
+        ..section("Custom Sounds", move rows).with_buttons([.new("Add Sound…", .AskForSound(.Library))])
+    }
 }
 priv fn test_notification(k: Known) -> client.settings.rows.Section<Msg> {
     let task = client.device.Task.SendTestNotification
     let status: client.settings.rows.Status = if k.device.progress(task) is .Some(.Done) { .Done("Test sent") } else { .Quiet }
     let control: client.settings.rows.Control<Msg> = .Buttons { status, buttons: [.new("Send Test Notification", .Begin(task))] }
-    let trial = row("test-notification", "", move control)
+    let trial = client.settings.rows.Row {
+        is_led_by_control: true, ..row("test-notification", "Send Test Notification", move control)
+    }
     section("Test", [trial.found_by("try check").in_state(k.task_state(.SendTestNotification))])
 }
 

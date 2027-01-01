@@ -18,16 +18,11 @@ Open Settings with ⌘, and use ⌘[ / ⌘] for local Back/Forward. General is i
 
 ## Left
 
-- [ ] (S) See Account and Machines in the list of pages.
-- [ ] (M) Have every page look like the Swift app in light and dark: its sections, its words and its spacing. The window and the list of pages do.
-- [ ] (M) Change a setting that counts on all my machines: usage analytics, crash reports, the experiments and how long archived chats are kept. Today they are kept only on this computer, and the time for archived chats not at all.
-- [ ] (S) Choose Stable or Alpha, with the choice locked while an update is checked or installed. This waits for the updater.
-- [ ] (S) Grant Full Disk Access from General and see it change after I come back. Screen Recording and Accessibility are there, and I have tried their buttons only with made-up answers.
 - [ ] (M) Delete all app data on this Mac, with Delete and Restart, a clear scope and a message if something couldn't be deleted. The question is there, and nothing is deleted yet.
-- [ ] (M) Switch experiments on and see their pages, commands and buttons come and go at once. Only Feed does that so far.
-- [ ] (S) Follow a link to a plugin, a list in a plugin, the plugin catalog or an account page. Links to a harness, its sign-in, a project and a sandbox profile work.
-- [ ] (M) Choose the disk for a machine's storage, watch the copy and the short pause of its chats, and remove the old copy. Say when a disk is missing. It belongs to Projects, and nobody has started it.
-- [ ] (S) Use ⌘[, ⌘] and ⌘F in Settings from the same list as every other shortcut, so that I can change them.
+- [ ] (M) Notice iOS Distribution and Sentry Integration Plugin once they are on. Both are kept and do nothing yet. The other experiments show their pages, commands and buttons at once.
+- [ ] (S) Check in the installed app that Full Disk Access on General changes after I allowed it in System Settings. So far only made-up answers did that here.
+- [ ] (S) Follow a link to a plugin or to a list in a plugin.
+- [ ] (S) Change ⌘F in Settings like every other shortcut. ⌘[ and ⌘] can be changed.
 
 ## Parity check
 

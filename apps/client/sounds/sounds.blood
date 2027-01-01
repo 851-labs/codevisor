@@ -29,7 +29,7 @@ priv fn catalog(folder: str, own: bool) -> Vec<client.device.Sound> needs { std.
     out.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)).then(a.path.cmp(b.path)) }
     out
 }
-priv fn facts(folder: str, number: u64) -> client.device.Facts
+priv fn facts(folder: str, version: str, number: u64) -> client.device.Facts
     needs { client.computer.permissions.Privacy, login_item.LoginItem, Audio, std.sys.Fs } {
     let sounds = catalog("/System/Library/Sounds", false)
     if sounds.is_empty() {
@@ -48,7 +48,7 @@ priv fn facts(folder: str, number: u64) -> client.device.Facts
     let opens_at_login: Option<bool> = match login_item.LoginItem.status() {
         .Unavailable => .None, .Off | .NeedsApproval => .Some(false), .On => .Some(true)
     }
-    client.device.Facts { number, sounds, access: readings, opens_at_login }
+    client.device.Facts { number, sounds, access: readings, opens_at_login, version: version.clone() }
 }
 priv fn add(folder: str, path: str) -> client.device.Answer
     needs { Audio, std.sys.Fs } {
@@ -117,13 +117,14 @@ priv fn perform(folder: str, task: client.device.Task) -> client.device.Answer
         | .OpenWebPage(_) | .PlaySound(_) => .Failed("This action isn’t available here.")
     }
 }
-pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.device.Update>>, profile: str)
+/// `version` is the one of the installed app, or empty for a program of a developer.
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.device.Update>>, profile: str, version: str)
     needs { client.computer.permissions.Privacy, login_item.LoginItem, Audio, worker.Wake, std.sys.Fs } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
     let folder = "$profile/sounds"
     let number = 1u64
-    line.post(.Facts(facts(folder, number)))
+    line.post(.Facts(facts(folder, version, number)))
     while line.next() is .Some(job) {
         match job {
             .Flush(id) => { line.mark_flushed(id); continue }
@@ -131,7 +132,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.device.Update>>, p
             .Task(id, task) => line.post(.Answer(id, perform(folder, task)))
         }
         number += 1
-        line.post(.Facts(facts(folder, number)))
+        line.post(.Facts(facts(folder, version, number)))
     }
 }
 test "sound names keep inner dots without retaining a source directory" {

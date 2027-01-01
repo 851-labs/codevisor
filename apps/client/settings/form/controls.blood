@@ -72,10 +72,17 @@ fn State.draw_control<M: std.Clone + std.Storable>(
             kit.tooltip(mut v, key, s.tooltips, "$label: $value") { move m => .Tooltip(move m) }
         }
         .Buttons { status, buttons } => {
-            v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.SPACE_S }) { mut v =>
-                if r.indent == 0.0 { draw_status(status, widest, p, mut v) }
-                for k in 0..buttons.len() { s.draw_button("button $k", buttons[k], place.is_enabled, p, mut v) }
-                if r.indent > 0.0 { draw_status(status, widest, p, mut v) }
+            let w: ui.Sizing = if r.is_led_by_control { .Fill } else { .Hug }
+            v.row(key, ui.Box { w, h: .Hug, align: .Center, gap: kit.SPACE_S }) { mut v =>
+                let is_small = r.lead is .Tile(_)
+                let is_after = r.indent > 0.0 || r.is_led_by_control
+                if is_small && status is .Done(words) { draw_done(words, p, mut v) }
+                else if !is_after { draw_status(status, widest, p, mut v) }
+                for k in 0..buttons.len() {
+                    s.draw_button("button $k", buttons[k], place.is_enabled, p, mut v, is_small)
+                }
+                if r.is_led_by_control { v.spacer("between", .Fill, .Fixed(1.0)) }
+                if is_after { draw_status(status, widest, p, mut v) }
             }
         }
         .Open { status, .. } => {
@@ -152,6 +159,7 @@ priv const WIDE_INSET: f32 = 10.0
 
 fn State.draw_button<M: std.Clone + std.Storable>(
     s: State, key: str, b: client.settings.rows.Button<M>, is_enabled: bool, p: kit.Palette, mut v: ui.View<Msg<M>>
+    is_small: bool = false
 ) {
     let state = kit.ControlState { is_enabled: is_enabled && b.is_enabled }
     let role: kit.ButtonRole = match b.kind {
@@ -169,7 +177,8 @@ fn State.draw_button<M: std.Clone + std.Storable>(
         return
     }
     let .Some(icon) = b.icon else {
-        kit.button(mut v, key, b.title, kit.Button { role, state }, p, move send)
+        let size: kit.Size = if is_small { .Small } else { .Regular }
+        kit.button(mut v, key, b.title, kit.Button { role, size, state }, p, move send)
         return
     }
     let look = kit.IconButton { role: .Ghost, opens_menu: b.opens_menu, state }
@@ -212,6 +221,18 @@ priv fn draw_status<Msg>(status: client.settings.rows.Status, w: f32, p: kit.Pal
     if short != words { v.describe_name(words) }
 }
 priv const STATUS_SIDE: f32 = 14.0
+/// The same in green, for a row that is about one thing and has nothing else at its end then.
+priv fn draw_done<Msg>(words: str, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.row("status", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.SPACE_S }) { mut v =>
+        v.stack("icon", ui.Box { w: .Fixed(STATUS_SIDE), h: .Fixed(STATUS_SIDE) }) { mut v =>
+            let symbol = client.icons.Icon.Done.symbol()
+            kit.draw_symbol(mut v, "image", symbol, STATUS_SIDE / 2.0, STATUS_SIDE, 0, p.green)
+        }
+        v.decorative()
+        let ink = ui.Style { font: p.font_with_face(.Callout, ui.FACE_MEDIUM), color: .Some(p.green) }
+        v.text_box("words", words, .Hug, .Fixed(p.line_height(.Callout)), v.style(ink))
+    }
+}
 priv const DOT_GAP: f32 = 5.0
 priv const PROGRESS_WIDTH: f32 = 96.0
 

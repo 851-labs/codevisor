@@ -35,9 +35,11 @@ fn State.draw_row<M: std.Clone + std.Storable>(
                 tone: r.tone
                 lead: r.lead.clone()
                 is_top_aligned: is_level_with_title(r)
+                is_led_by_control: r.is_led_by_control
             }
             kit.form_row(mut v, "row", line, p) { mut v =>
-                let end = ui.Box { w: .Hug, h: .Hug, min_h: p.height(.Regular), align: .Center, gap: kit.SPACE_S }
+                let w: ui.Sizing = if line.is_led_by_control { .Fill } else { .Hug }
+                let end = ui.Box { w, h: .Hug, min_h: p.height(.Regular), align: .Center, gap: kit.SPACE_S }
                 v.row("end", end) { mut v =>
                     draw_saving(r, p, mut v)
                     s.draw_control(r, place, p, mut v)

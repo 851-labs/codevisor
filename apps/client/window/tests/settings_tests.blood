@@ -70,6 +70,33 @@ test "what is typed shows its row, and Return gives that the keyboard" {
     answer(mut d)
     assert d.page.state.chosen.preferences.save_of(.AskBeforeQuitting) == .Saved
 }
+test "the window opens so tall that General shows all permissions, and Notifications its trial" {
+    let d = kit.testing.TestWindow.open(SETTINGS_SIZE.w, SETTINGS_SIZE.h, Page {
+        state: State.new(client.samples.snapshot())
+    })
+    d.send_msg(.Run("settings"))
+    d.send_msg(.Learned(.Device(.Facts(client.samples.computer(.Mac)))))
+    d.advance_ms(300)
+    let last = d.rect_of("Grant")
+    assert d.shows("Permissions") && last.y + last.h < SETTINGS_SIZE.h
+    d.send_msg(.OpenSettings(client.settings.places.Link { place: .Notifications }))
+    d.advance_ms(300)
+    // It is at the front of its row, and the button over it at the end.
+    let trial = d.rect_of("Send Test Notification")
+    assert trial.x < d.rect_of("Add Sound…").x - 200.0 && trial.y + trial.h < SETTINGS_SIZE.h
+}
+test "menu bar mode asks first, because notifications end with it" {
+    let d = open_settings()
+    d.send_msg(.Learned(.Device(.Facts(client.samples.computer(.Mac)))))
+    d.advance_ms(100)
+    d.press_with_keyboard("Menu bar mode")
+    assert d.alert() is .Some(_) && !d.page.state.chosen.preferences.is_on(.MenuBarMode)
+    d.answer_alert("Cancel")
+    assert !d.page.state.chosen.preferences.is_on(.MenuBarMode)
+    d.press_with_keyboard("Menu bar mode")
+    d.answer_alert("Turn On")
+    assert d.page.state.chosen.preferences.is_on(.MenuBarMode)
+}
 test "the arrow keys go from the list to the page and back" {
     let d = open_settings()
     for _ in 0..4 { d.key(.Down) }

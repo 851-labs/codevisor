@@ -1,8 +1,10 @@
 /// The settings in a window of their own, beside the main one or without it.
 namespace client.window
 
-/// As in the Swift app, which doesn't let it get smaller either.
-pub const SETTINGS_SIZE: ui.Size = ui.Size { w: 780.0, h: 560.0 }
+/// As it opens the first time: so tall that General shows all permissions.
+pub const SETTINGS_SIZE: ui.Size = ui.Size { w: 780.0, h: 720.0 }
+/// As in the Swift app.
+priv const LEAST_SETTINGS_SIZE: ui.Size = ui.Size { w: 780.0, h: 560.0 }
 /// Where the Swift app kept the place of this window.
 priv const FORMER_SETTINGS_PLACE: str = "com_apple_SwiftUI_Settings_window"
 
@@ -10,7 +12,7 @@ fn State.settings_window(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
     let .Some(settings) = s.settings else { return }
     let spec = dev_tools.window.spec("Settings", s.tools.headless.size ?? SETTINGS_SIZE, s.appearance)
     spec.role = .Auxiliary
-    spec.least = SETTINGS_SIZE
+    spec.least = LEAST_SETTINGS_SIZE
     spec.former_kind = FORMER_SETTINGS_PLACE
     spec.faces = kit.theme_fonts()
     sh.window(.Settings, settings.title(), move spec, .Settings(.Close))

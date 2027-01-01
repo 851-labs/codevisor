@@ -15,7 +15,9 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
     NetworkStorage, Chip, Cloud, Globe, Home, Office, Lab, CheckoutSize
     EmptyTab, Chat, Terminal, Browser, File, Model, Changes
     /// The screen of a machine, as opposed to the machine.
-    Desktop, ComputerUse, Accessibility, ScreenRecording
+    Desktop, ComputerUse
+    /// What the system allows the app.
+    DiskAccess, ScreenRecording, Accessibility, Alerts
     Simulator, SimulatorHome, SimulatorKeyboard, Screenshot, RotateLeft, RotateRight, DeviceSettings, DeviceActions
     FloatPane, ReturnPane, SplitRight, SplitLeft, SplitDown, SplitUp
     Project, Working, Disconnected, Workspace, Harness, Running, ChatFailed, Unread, Updates
@@ -74,7 +76,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .MacPro => .Workstation, .Pc => .Tower, .Server => .Server, .Sandbox => .Sandbox
         .NetworkStorage => .DiskNetwork, .Chip => .Processor, .Cloud => .Cloud, .Globe => .Web, .Home => .Home
         .Office => .Organization, .Lab => .Lab
-        .CheckoutSize => .Disk
+        .CheckoutSize | .DiskAccess => .Disk, .Alerts => .NotificationsUnread
         .EmptyTab => .TabEmpty, .Chat => .Chat, .Terminal => .Terminal, .Browser => .Web, .File => .FileText
         .Model => .Model3d
         .Changes => .Changes, .Desktop => .Desktop

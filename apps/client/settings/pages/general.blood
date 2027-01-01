@@ -2,54 +2,53 @@
 namespace client.settings.pages
 
 fn general(k: Known) -> client.settings.rows.Page<Msg> {
-    let computer = client.settings.rows.this_computer()
-    let start: Vec<client.settings.rows.Row<Msg>> = []
+    let rows: Vec<client.settings.rows.Row<Msg>> = []
     if k.device.facts.opens_at_login is .Some(on) {
-        start.push(
+        rows.push(
             row("open-at-login", "Open at login", .Switch { is_on: on, msg: .SetOpenAtLogin })
                 .found_by("start launch boot").in_state(k.task_state(.OpenAtLogin(!on)))
         )
     }
     if k.device.facts.system.icon_place() is .Some(place) {
-        let about = "Codevisor stays in the $place, starts without a window and sends no notifications."
-        start.push(
-            k.switch("menu-bar-mode", menu_bar_mode(place), .MenuBarMode)
-                .about("$about For a computer that you leave on.").found_by("background headless hide icon tray")
+        let is_on = k.preferences.is_on(.MenuBarMode)
+        rows.push(
+            row("menu-bar-mode", menu_bar_mode(place), .Switch { is_on, msg: .Ask(.MenuBarMode(!is_on)) })
+                .found_by("background headless hide icon tray notifications").in_state(k.save_state(.MenuBarMode))
         )
     }
-    let closing: Vec<client.settings.rows.Row<Msg>> = [
-        k.switch("ask-before-quitting", "Ask before quitting", .AskBeforeQuitting)
-            .about("So that ${quit_keys(k)} closes nothing that you rely on.").found_by("confirm exit close"),
+    rows.push(
+        k.switch("ask-before-quitting", "Ask before quitting", .AskBeforeQuitting).found_by("confirm exit close")
+    )
+    rows.push(
         k.switch("ask-before-closing", "Ask before closing a working chat", .AskBeforeClosing)
-            .about("Only while its agent is at work.").found_by("confirm tab window")
-    ]
+            .found_by("confirm tab window")
+    )
+    let keys = k.keymap.label("quit")
+    let quits = if keys.is_empty() { "quit" } else { "press $keys" }
     let sections: Vec<client.settings.rows.Section<Msg>> = [
-        section("Start", move start).counts_for(.ThisComputer)
-        section("Closing", move closing).counts_for(.ThisComputer)
+        section("General", move rows).noted(
+            "Shows a confirmation when you $quits, or close a chat while its agent is still working, so a stray keystroke can't close something you're relying on."
+        )
         archive(k)
     ]
     let asked_for = permissions(k)
     if !asked_for.rows.is_empty() { sections.push(move asked_for) }
     sections.push(privacy(k))
-    sections.push(app_data(computer))
+    sections.push(app_data(k.device.facts.system.computer()))
     page_of(move sections)
 }
 /// "Menu bar mode", or what it is called where the icon is in another place.
 fn menu_bar_mode(place: str) -> str { "${std.text.upper(place[..1])}${place[1..]} mode" }
-/// The keys that quit, as a person may press them by accident.
-priv fn quit_keys(k: Known) -> str {
-    let keys = k.keymap.label("quit")
-    if keys.is_empty() { "a stray click" } else { "a stray $keys" }
-}
 priv fn archive(k: Known) -> client.settings.rows.Section<Msg> {
     let times: Vec<client.settings.rows.Choice> = [
         .new(client.preferences.SEVEN_DAYS, "After 7 days"), .new(client.preferences.THIRTY_DAYS, "After 30 days"),
         .new(client.preferences.NINETY_DAYS, "After 90 days"), .new(client.preferences.FOREVER, "Never")
     ]
     let time = k.choice("delete-archived-chats", "Delete archived chats", move times, .KeepArchived)
-        .about("With their attachments, on all your machines. Images left in a draft go after the same time.")
         .found_by("retention keep history cleanup storage")
-    section("Archived Chats", [move time]).counts_for(.Account)
+    section("Archived Chats", [move time]).noted(
+        "Archived chats and their attachments are deleted on all your machines after this long. So are images left in a draft."
+    )
 }
 priv fn privacy(k: Known) -> client.settings.rows.Section<Msg> {
     let rows: Vec<client.settings.rows.Row<Msg>> = [
@@ -59,16 +58,15 @@ priv fn privacy(k: Known) -> client.settings.rows.Section<Msg> {
             .found_by("telemetry diagnostics bug")
     ]
     section("Privacy", move rows).noted(
-        "Anonymous. Prompts, responses, code, file paths, browser content, and terminal commands are never included."
+        "Anonymous, and applies to every computer on your account. Prompts, responses, code, file paths, browser content, and terminal commands are never included."
     )
 }
 priv fn app_data(computer: str) -> client.settings.rows.Section<Msg> {
-    let control: client.settings.rows.Control<Msg> = .Buttons {
-        status: .Quiet, buttons: [.destructive("Delete…", .Ask(.DeleteAppData))]
-    }
-    let delete = row("delete-app-data", "Delete app data", move control)
-        .about("Caches, sign-in and settings on $computer. Projects and chats stay.").found_by("reset erase wipe remove")
-    section("Data", [move delete]).counts_for(.ThisComputer)
+    let ask: client.settings.rows.Button<Msg> = .new("Delete…", .Ask(.DeleteAppData))
+    let delete = client.settings.rows.Row.button("delete-app-data", "Delete app data", move ask)
+        .about("Removes everything this app stores on $computer, including caches, sign-in, and settings, then restarts Codevisor. Projects and chats on your machines aren't changed.")
+        .found_by("reset erase wipe remove")
+    section("Data", [move delete])
 }
 
 /// The button that leads to the settings of the system itself.
@@ -80,31 +78,36 @@ priv fn permissions(k: Known) -> client.settings.rows.Section<Msg> {
     for one in client.device.Permission.values() {
         if !(k.device.access(one) is .NotNeeded) { rows.push(permission(k, one)) }
     }
-    section("Permissions", move rows).counts_for(.ThisComputer)
+    section("Permissions", move rows)
 }
 fn permission(k: Known, p: client.device.Permission) -> client.settings.rows.Row<Msg> {
-    let (id, title, detail) = match p {
-        .FullDiskAccess => ("full-disk-access", "Full Disk Access", "Agents can reach all your files.")
+    let computer = k.device.facts.system.computer()
+    let (id, icon, title, detail): (str, client.icons.Icon, str, str) = match p {
+        .FullDiskAccess => ("full-disk-access", .DiskAccess, "Full Disk Access", "Agents can reach all your files")
         .ScreenRecording => (
-            "screen-recording", "Screen Recording", "For Computer Use, live previews and sharing this screen."
+            "screen-recording", .ScreenRecording, "Screen Recording"
+            "Computer Use, live previews, and screen sharing into $computer"
         )
         .Accessibility => (
-            "accessibility", "Accessibility", "For the clicks and keys of Computer Use, and for control from afar."
+            "accessibility", .Accessibility, "Accessibility"
+            "Computer Use clicks and typing, and remote control when someone shares $computer's screen"
         )
-        .Notifications => ("allow-notifications", "Notifications", "When a chat finishes or needs you.")
+        .Notifications => (
+            "allow-notifications", .Alerts, "Notifications", "Chat alerts when an agent finishes or needs your input"
+        )
     }
     let access = k.device.access(p)
-    let status: client.settings.rows.Status = match access {
-        .Granted => .Done("Allowed"), .AfterRestart => .Words("After a restart")
-        .Unknown | .NotAsked | .Denied | .NotNeeded => .Quiet
-    }
+    let status: client.settings.rows.Status = if access is .Granted { .Done("Granted") } else { .Quiet }
     let buttons: Vec<client.settings.rows.Button<Msg>> = match access {
-        .NotAsked => [.new("Allow…", .Begin(.Ask(p)))]
+        // Nothing asks for this one. A sheet shows how to allow it, also to somebody who didn't before.
+        .NotAsked | .Denied if p is .FullDiskAccess => [.new("Set Up…", .Begin(.Ask(p)))]
+        .NotAsked => [.new("Grant", .Begin(.Ask(p)))]
         // A system asks only once. After that it can only be changed there.
         .Denied => [.new(open_settings(k.device.facts.system), .Begin(.OpenSystemSettings(p)))]
         .AfterRestart => [.new("Restart", .Begin(.Restart))]
         .Granted | .Unknown | .NotNeeded => []
     }
     row(id, title, .Buttons { status, buttons: move buttons })
-        .about(detail).found_by("permission privacy security allow grant").in_state(k.task_state(.Ask(p)))
+        .about(if access is .AfterRestart { "Applies after Codevisor restarts" } else { detail }).with_tile(icon)
+        .found_by("permission privacy security allow grant").in_state(k.task_state(.Ask(p)))
 }

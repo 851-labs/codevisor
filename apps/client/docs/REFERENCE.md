@@ -81,4 +81,6 @@ The Bots list opens the last bot, or the first active bot on a new installation 
 
 ⌘K has the same panel, groups and names as in the Swift app, and finds more: chats, tabs, files and settings, also with a typing mistake. Without a search it also lists New Project, Keyboard Shortcuts, and the commands for tabs, splits and moving around that run now, so people can learn their keys there. In the Swift picture they are missing because its window had no keyboard focus. The magnifier, the headings and the icons are our own drawings.
 
+Settings opens 720 points high the first time, and not 560. At 560 the permissions on General end below the window, and somebody who looks for why Computer Use doesn't work has to guess that they are there. It can be made as small as in the Swift app. Menu bar mode begins at once without a restart, so its question says that instead. Developer shows the version of the app, which the Swift app has only in its About window.
+
 Settings → Shortcuts has the groups, names and notes of the Swift app. There it only shows keys. Here each command has a field that records others, so commands without keys are listed too, and so are those for files and changes.
