@@ -19,6 +19,7 @@ pub struct Known {
     Show(Option<str>)
     CopyCommand(str), OpenPage(str), CopyCode { code: str, url: str }
     AskUninstall { harness: str, name: str }
+    AccountMenu { target: client.harnesses.Target, account: str, scope: client.harnesses.Scope }
     AskRemove { target: client.harnesses.Target, account: str, scope: client.harnesses.Scope }
     AskSignOut { target: client.harnesses.Target, account: str, scope: client.harnesses.Scope }
 }
@@ -72,6 +73,13 @@ pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
             alert.button("Uninstall", .Destructive, want(harness, name, .No))
             alert.cancel("Cancel")
             cmds.alert(move alert)
+            .None
+        }
+        .AccountMenu { target, account, scope } => {
+            let menu = ui.Menu.new<Msg>()
+            menu.item("Remove Account…", .AskRemove { target, account, scope })
+            menu.destructive()
+            cmds.pull_down(move menu)
             .None
         }
         .AskRemove { target, account, scope } => {
