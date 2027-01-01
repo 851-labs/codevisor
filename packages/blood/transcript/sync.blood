@@ -353,6 +353,16 @@ pub fn State.set_time_label(mut s: State, id: RowId, move time: Option<TimeLabel
 }
 /// Reads a reply again from Markdown that has changed.
 fn State.parse_reply(mut s: State, index: u64, move source: str, now: u64) {
+    // When reading history, the arriving answer needs no layout or word animation. A selection
+    // ending in it still needs both versions of the document to follow its words.
+    if s.anchor is .Row { row, .. } && index > row && index >= s.prepared.after
+        && index - row >= PREPARED_ROWS * 2 && !(s.selection is .Some(chosen) && chosen.has_end_in(index)) {
+        s.rows[index].text = move source
+        s.rows[index].doc = .None
+        s.rows[index].is_unfinished = true
+        s.rows[index].word_fades.clear()
+        return
+    }
     let row = std.mem.replace(mut s.rows[index], Row { shape: .Reply })
     row.prepare(s.assets)
     row.text = move source

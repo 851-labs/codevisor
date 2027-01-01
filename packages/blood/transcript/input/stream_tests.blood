@@ -1,0 +1,39 @@
+namespace transcript
+
+test "reading history defers Markdown for a distant answer until returning to it" {
+    let s = talk(5000)
+    let id = s.rows[4999].id
+    s.anchor = .Row { row: 25, within: 7.0 }
+    s.prepare_nearby_rows()
+    for i in 0..100 {
+        assert s.set_reply_text(id, "New **words** $i", i)
+        assert s.rows[4999].doc is .None
+        assert s.anchor == .Row { row: 25, within: 7.0 }
+    }
+    s.scroll_to_end(101)
+    assert s.rows[4999].doc is .Some(doc) && doc.text.contains("New words 99")
+    assert !s.is_writing(101)
+}
+
+test "a selection into a distant streaming answer follows its words across a Markdown edit" {
+    let s = talk(100)
+    let id = s.rows[99].id
+    assert s.set_reply_text(id, "**First words", 1)
+    s.begin_selection(kit.markdown.Pos { text_index: 98, byte: 0 }, 1, false)
+    s.begin_selection(kit.markdown.Pos { text_index: 99, byte: 13 }, 1, true)
+    s.anchor = .Row { row: 12, within: 0.0 }
+    s.prepare_nearby_rows()
+    assert s.set_reply_text(id, "**First words** and more", 2)
+    assert s.selected_text() == "Question 49\n\nFirst words"
+}
+
+test "closing Markdown ahead of the reading line moves its byte with the visible words" {
+    let s = State {}
+    s.push(Row.reply("**First words here"))
+    s.prepare_at_end()
+    let id = s.rows[0].id
+    s.anchor = .Row { row: 0, within: 17.0 }
+    s.reading = .Some(ReadingLine { id, row: 0, within: 17.0, point: .Text(8), y: 1.0 })
+    assert s.set_reply_text(id, "**First words here** and more", 1)
+    assert s.reading is .Some(line) && line.point == .Text(6) && line.y == 1.0
+}

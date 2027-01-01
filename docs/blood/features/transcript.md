@@ -14,7 +14,7 @@
 
 ## Storage and service
 
-Keep the source of each loaded message. Prepare Markdown near the reader and release it as the message leaves that range. Copy, selection and links can still read a distant row on demand. A live answer needs its previous document to carry the selection through edits. Quotes and work rows keep the formatting they came with.
+Keep the source of each loaded message. Prepare Markdown near the reader and release it as the message leaves that range. Copy, selection and links can still read a distant row on demand. When reading history, incoming words outside the prepared rows wait for layout until the reader returns. A selection ending in that answer keeps its document so that it follows edits. The reading line follows the same character when Markdown closes. Quotes and work rows keep the formatting they came with.
 
 Server history plus local client transcript and attachment caches survive restart. Disclosure flags live per presentation, search and selection are transient. GET `/v1/sessions/{id}/transcript?before=…&limit=…`, item `/{item}/details` and `/{item}/body` for large content. Session `events/socket` supplies `session.output`, `session.updated`, errors and attention. GET `/v1/files/{id}`, `/v1/tool-icons/site`, `/v1/tool-icons/app` and `/v1/tool-icons/mcp/{id}`.
 
@@ -42,7 +42,7 @@ Failure notices wrap the explanation in place so the cause stays readable withou
 
 - [ ] (S) Keep my place when an older page repeats part of a live answer, with no duplicated lines or lost edits after reopening the chat.
 - [ ] (M) Scroll quickly through thousands of messages while an answer streams without stuttering or using more memory as I read back.
-- [ ] (M) Stay on the same line when I resize the window, a picture loads or I fold output, and follow new words only when I return to the bottom.
+- [ ] (M) Stay on the same line when a picture loads or I fold output.
 - [ ] (M) See earlier reasoning after reopening a chat when the provider shares it. This waits for server history.
 - [ ] (M) Recognize a failure by the filled warning triangle and see the correct recovery action for each provider error.
 - [ ] (M) Retry an interrupted answer with the original attachments and open those files after the retry.
@@ -51,7 +51,6 @@ Failure notices wrap the explanation in place so the cause stays readable withou
 - [ ] (M) Separate work before a plan from work after implementation starts within one turn.
 - [ ] (S) Keep very wide numbering and deeply nested checklists aligned as each line streams in.
 - [ ] (M) Recognize mentions in sent and older messages and open the person or resource I mentioned.
-- [ ] (M) Select and copy across messages that scroll off screen, including long answers that are still changing.
 - [ ] (S) Copy a whole sent, pending or bot message from its menu without copying controls or hidden markup.
 - [ ] (M) Add my selection to chat with the keyboard, then follow the quote back through older pages and see the original words highlighted.
 - [ ] (S) Tell a missing original from a connection failure and retry finding it when the machine returns.

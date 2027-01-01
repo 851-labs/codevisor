@@ -130,3 +130,10 @@ pub fn Selection.remapped(s: Selection, row: u64, moves: TextDiffMap, a: str, b:
 pub fn Selection.has_end_in(s: Selection, row: u64) -> bool {
     s.from.text_index == row || s.to.text_index == row || s.head.text_index == row
 }
+
+/// Where the character at the start of a visible line moved as Markdown closed around it.
+pub fn TextDiffMap.reading_byte(m: TextDiffMap, at: u32, text: str) -> Option<u32> {
+    let byte = m.map_edge(at, .Start) ?? return .None
+    if byte.to_u64() >= text.len() || text.floor_char_boundary(byte.to_u64()) != byte.to_u64() { return .None }
+    .Some(byte)
+}
