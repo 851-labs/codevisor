@@ -115,16 +115,17 @@ pub fn State.from_layout(w: client.workspaces.Workspace, text: str) -> State {
 }
 
 pub fn State.load(w: client.workspaces.Workspace, saved: Option<api.Json>, swift: Option<api.Json>) -> State {
-    if saved is .Some(value) { return State.from_layout(w, value.text) }
-    if swift is .Some(value) && import_swift(w, value) is .Some(record) { return State.restore(w, record) }
-    State.new(w)
+    let rows: Vec<(str, str)> = []
+    if saved is .Some(value) { rows.push((layout_key(w.id), value.text.clone())) }
+    let old: Option<str> = if swift is .Some(value) { .Some(value.text.clone()) } else { .None }
+    Layouts.read(rows, old).open(w)
 }
 
 pub fn State.save(s: State) -> Option<api.Json> {
     .Some(api.Json { text: s.device_layout()? })
 }
 
-priv fn State.restore(w: client.workspaces.Workspace, record: SavedPage) -> State {
+fn State.restore(w: client.workspaces.Workspace, record: SavedPage) -> State {
     if record.version != 1 || record.machine != w.machine.text || record.workspace != w.id.text
         || record.opened > 4294967295 { return State.new(w) }
     let s = State {

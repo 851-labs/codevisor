@@ -74,17 +74,20 @@ priv fn LegacyPage.record(page: LegacyPage, w: client.workspaces.Workspace) -> O
     })
 }
 
-priv fn import_swift(w: client.workspaces.Workspace, raw: api.Json) -> Option<SavedPage> {
-    let source = raw.read<LegacyLayouts>() ?? return .None
+fn index_swift(text: str, mut legacy: Map<str, api.Json>) {
+    // Unreadable Swift data means there is nothing to import. Leave the original row untouched.
+    let source = std.json.decode<LegacyLayouts>(text) ?? return
     let pairs = source.layouts
+    if pairs.len() % 2 != 0 { return }
     let i = 0u64
-    while i + 1 < pairs.len() {
-        let id = pairs[i].read<str>() ?? return .None
-        if std.text.lower(id) == std.text.lower(w.id.text) {
-            let page = pairs[i + 1].read<LegacyPage>() ?? return .None
-            return page.record(w)
-        }
+    while i < pairs.len() {
+        let id = pairs[i].read<str>() ?? return
+        let _ = legacy.insert(std.text.lower(id), pairs[i + 1].clone())
         i += 2
     }
-    .None
+}
+
+fn import_swift(w: client.workspaces.Workspace, raw: api.Json) -> Option<SavedPage> {
+    let page = raw.read<LegacyPage>() ?? return .None
+    page.record(w)
 }
