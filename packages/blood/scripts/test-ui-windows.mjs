@@ -4,10 +4,13 @@ import { spawnSync } from "node:child_process"
 import { readdirSync, readFileSync } from "node:fs"
 
 const [blood, root, ...options] = process.argv.slice(2)
+const mode = options.includes("--tag") ? "live" : options.includes("--skip-tag") ? "ordinary" : "all"
 const totals = new Map()
 let paths = []
+let bytes = 0
 let count = 0
-function run() {
+let selected = 0
+function run(paths) {
   console.log("Testing", ...paths)
   const result = spawnSync(blood, ["test", ...paths, ...options], {
     encoding: "utf8",
@@ -22,19 +25,30 @@ function run() {
   for (const [, name, value] of summary.matchAll(/(\w+)=(\d+)/g)) {
     totals.set(name, (totals.get(name) ?? 0) + Number(value))
   }
+}
+
+function finishBatch() {
+  if (selected) run(paths)
+  selected = 0
   paths = []
+  bytes = 0
   count = 0
 }
 
 for (const file of readdirSync(root, { recursive: true }).sort()) {
   if (!file.endsWith(".blood")) continue
-  const path = root + "/" + file.replaceAll("\\", "/")
-  const tests = readFileSync(path, "utf8").match(/^\s*(?:@.*\)\s+)?test\s+"/gm)?.length ?? 0
-  if (!tests) continue
-  if (count && count + tests > 100) run()
+  const path = root.replace(/\/$/, "") + "/" + file.replaceAll("\\", "/")
+  const source = readFileSync(path)
+  const lines = source.toString("utf8").match(/^[ \t]*(?:@.*\)\s+)?test\s+"/gm) ?? []
+  // Blood refuses an empty selection. Leave filtering within a file to Blood.
+  if (!lines.length) continue
+  // A small number of tests can still exercise many different type specializations.
+  if (count + lines.length > 100 || bytes + source.length > 128 * 1024) finishBatch()
+  bytes += source.length
   paths.push(path)
-  count += tests
+  count += lines.length
+  selected += lines.filter((line) => mode === "all" || line.includes('@tag("live")') === (mode === "live")).length
 }
-if (!count) throw new Error("No UI tests found")
-run()
+finishBatch()
+if (!totals.get("picked")) throw new Error("No UI tests found")
 console.log("ok", ...Array.from(totals, ([name, n]) => name + "=" + n))

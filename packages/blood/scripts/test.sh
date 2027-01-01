@@ -21,8 +21,11 @@ done
 # Whoever replays a failure has its token from one or the other.
 if [ -n "${MISO_REPLAY:-}" ]; then which=all; fi
 runner=blood
-case "$(uname -s):$has_callers:$*" in
-    MINGW*:no:packages/blood/ui | MINGW*:no:"packages/blood/ui --slot all-ui --timeout "*) runner=windows-ui ;;
+case "$(uname -s):$has_callers" in
+    MINGW*:no)
+        case "$*" in
+            packages/blood/ui | packages/blood/ui/ | "packages/blood/ui --slot all-ui --timeout "*) runner=windows-ui ;;
+        esac ;;
 esac
 sh "$scripts/test-names.sh" "$@"
 if [ "$has_callers" = no ]; then
