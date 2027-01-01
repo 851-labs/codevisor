@@ -13,7 +13,7 @@ One source for the icons of every Codevisor client.
 - **Real curves for natural shapes.** A leaf, a flame or a face is a line through a few points with a direction in each (`source/curve.ts`), not a polygon with round corners.
 - **No more detail than 11 points can show.** The room between two strokes is at least one unit where both run side by side.
 
-Every shape is drawn from its own geometry. Other sets are only for comparing quality. The only ones that aren't ours are the logos of the harnesses and the signs of file types, because nobody recognizes those by something that we made up.
+Every shape is drawn from its own geometry. Other sets are only for comparing quality. The only ones that aren't ours are the logos of harnesses and sandboxes and the signs of file types, because nobody recognizes those by something that we made up.
 
 ## How it works
 
@@ -55,7 +55,7 @@ An icon that has to be calm at 11 points can be too simple when it is large. The
 - `codevisor_icons.c`: outlines for the renderer, by names such as `codevisor.archive`, `codevisor.archive.fill` and `codevisor.subagents.large`.
 - `catalog.blood`: an enum with every icon.
 
-It also writes `packages/blood/harness_logos`: the logo of each harness, by names such as `harness.codex`. `logos/harnesses.ts` reads them from the symbols of the Swift app and puts them on our grid. So a new logo goes there, as the README beside `packages/swift/CodevisorUI/Symbols` says. Then run `build.ts`.
+It also writes `packages/blood/brand_logos`: the logo of each harness and of those who run sandboxes, by names such as `harness.codex` and `sandbox.modal`. `logos/brands.ts` reads them from the symbols of the Swift app and puts them on our grid. So a new logo goes there, as the README beside `packages/swift/CodevisorUI/Symbols` says. Then run `build.ts`.
 
 And it writes `packages/blood/file_icons`: the signs of file types, such as `file.typescript`, in their own colors, and which file has which. `logos/files.ts` reads both from `packages/swift/CodevisorUI/Sources/CodevisorUI/Resources`, which `scripts/vendor-file-icons.mjs` fills. Some have a second drawing for a light background, `file.js.light`. The engine fills shapes with a color or a fade, and knows no strokes, clips, filters or blend modes. So `logos/picture.ts` turns each SVG into such shapes. What it can't turn is drawn again by hand in `logos/redrawn`. The blue folder in `logos/own` is ours. After an update, look at all of them beside the originals.
 

@@ -89,8 +89,15 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
 }
 /// The logo of a harness, in one color as our own icons are, or our icon for a harness when we don't have its logo.
 pub fn for_harness(id: str) -> kit.Symbol {
-    if harness_logos.symbol_name(id) is .Some(name) { return .Custom { name, width: ICON_SIDE } }
+    if brand_logos.harness(id) is .Some(name) { return .Custom { name, width: ICON_SIDE } }
     Icon.Harness.symbol()
+}
+/// The logo of who runs a sandbox, by the name that the server has for them, or our icon for a sandbox.
+pub fn for_sandbox(provider: str) -> kit.Symbol {
+    // Orchard runs the machines of Tart and has no logo.
+    let id: view str = if provider == "tart-orchard" { "tart" } else { provider }
+    if brand_logos.sandbox(id) is .Some(name) { return .Custom { name, width: ICON_SIDE } }
+    Icon.Sandbox.symbol()
 }
 pub fn for_machine(kind: client.workspaces.MachineKind) -> Icon {
     match kind {
@@ -153,6 +160,11 @@ test "every icon is drawn" {
 test "a harness shows its logo, and one without a logo our icon for a harness" {
     assert for_harness("claude-code") == .Custom { name: "harness.claude-code", width: 16.0 }
     assert for_harness("made-at-home") == Icon.Harness.symbol()
+}
+test "a sandbox shows the logo of who runs it" {
+    assert for_sandbox("modal") == .Custom { name: "sandbox.modal", width: 16.0 }
+    assert for_sandbox("tart-orchard") == for_sandbox("tart") && for_sandbox("tart") != Icon.Sandbox.symbol()
+    assert for_sandbox("my-own") == Icon.Sandbox.symbol()
 }
 
 test "a file shows the sign of its type, with the light version where there is one" {
