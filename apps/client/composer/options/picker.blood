@@ -180,17 +180,6 @@ fn Picker.title(picker: Picker) -> str {
         .Refused(h, _) => "${selected_title(h)} · Change failed"
     }
 }
-fn State.draw_picker(s: State, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    if room < 48.0 || s.picker is .Initial { return }
-    let enabled = s.picker is .Ready(_) | .Refused(_, _) | .Failed(_)
-        || s.picker is .Draft(d) && !(d.catalog is .Loading(_, _))
-    let o = kit.PopUpButton {
-        size: .Small, is_pull_down: true, is_borderless: true, state: kit.ControlState { is_enabled: enabled }
-    }
-    o.w = std.num.min(room, kit.pop_up_button_width(mut v, s.picker_title, o, p.metrics))
-    kit.pop_up_button(mut v, "models", "Harness and model", s.picker_title, o, p, .OpenPicker)
-}
-
 /// A model change can also replace the effort options. The mode has its own endpoint.
 fn apply_confirmation(mut h: client.models.Harness, move confirmation: client.models.Confirmation) {
     match move confirmation {
@@ -217,7 +206,7 @@ fn parameters(h: client.models.Harness, mut menu: ui.Menu<Msg>) {
         }
     }
 }
-priv fn choices(opt: client.models.Parameter, mut menu: ui.Menu<Msg>) {
+fn choices(opt: client.models.Parameter, mut menu: ui.Menu<Msg>) {
     let group = ""
     for item in opt.choices {
         if item.group != group { group = item.group.clone(); menu.header(group) }

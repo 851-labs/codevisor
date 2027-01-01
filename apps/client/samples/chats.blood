@@ -210,19 +210,20 @@ pub layer Models: client.models.Models {
                     api.ComposerSkill { name: "test", description: .Some("Check the tests"), builtin: false }
                 ] }))
                 .Session(_) => .Session(.Ok(client.models.Session {
-                    harness_id: "codex", usage: .Some(api.SessionUsage { used: .Some(17000), size: .Some(100000) })
+                    harness_id: "claude-code"
                 }))
-                .Catalog { .. } => .Catalog(.Ok([client.models.Harness {
-                    id: "codex", title: "Codex", account: .Some("default")
+                .Catalog { harness, .. } => .Catalog(.Ok([client.models.Harness {
+                    id: "claude-code", title: "Claude Code", account: .Some("default")
                     accounts: [
                         client.models.Account { id: "default", name: "Default", available: true }
                         client.models.Account { id: "work", name: "Work", available: true }
                     ]
                     options: [
                         client.models.Parameter {
-                            id: .Config("model"), title: "Model", current: "standard", choices: [
-                                client.models.Choice { value: "standard", title: "GPT-5.5" }
-                                client.models.Choice { value: "mini", title: "GPT-5.4 mini" }
+                            id: .Config("model"), title: "Model"
+                            current: if harness is .Some(_) { "claude-sonnet-5-6" } else { "" }, choices: [
+                                client.models.Choice { value: "claude-sonnet-5-6", title: "Sonnet 5.6" }
+                                client.models.Choice { value: "haiku", title: "Haiku" }
                             ]
                         }
                         client.models.Parameter {

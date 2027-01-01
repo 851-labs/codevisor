@@ -27,7 +27,8 @@ pub struct State {
 pub enum Msg {
     Suggest(SuggestionMsg), AskedSkills(core.RequestId)
     DraftStarted(Target, core.RequestId), DraftPick(DraftPick)
-    Asked(core.RequestId), Model(client.models.Event), OpenPicker, Pick(client.models.OptionId, str)
+    Asked(core.RequestId), Model(client.models.Event), OpenPicker, OpenControl(Control)
+    Pick(client.models.OptionId, str)
     File(FileMsg), Uploaded(client.uploads.Event)
     Reveal(u64), AddQuote(Quote), Edit(ui.AreaMsg), Mounted { field: ui.Id }, SendPressed, QueuePressed, StopPressed
 }
@@ -54,6 +55,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         .DraftPick(pick) => { s.pick_draft(move pick); s.picker_title = s.picker.title() }
         .Asked(id) => { s.asked(id); s.picker_title = s.picker.title() }
         .Model(e) => { s.hear(move e); s.find_suggestions(); s.picker_title = s.picker.title() }
+        .OpenControl(control) => s.open_control(control, mut cmds)
         .OpenPicker => { s.open_picker(mut cmds); s.picker_title = s.picker.title() }
         .Pick(option, value) => { s.choose(option, value); s.picker_title = s.picker.title() }
         .Mounted { field } => s.field = field
