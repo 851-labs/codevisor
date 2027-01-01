@@ -20,7 +20,7 @@ impl ui.App<Msg> for Page {
         v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(20.0), gap: 20.0 }) { mut v =>
             kit.number_field(mut v, "size", "Size", s.size, look(), p) { move m => .Size(move m) }
             v.scope("notes", Msg.Notes) { mut v =>
-                kit.text_area(mut v, "notes", "Notes", s.notes, kit.TextArea { max_height: 120.0 }, p)
+                kit.text_area(mut v, "notes", "Notes", s.notes, kit.TextArea { max_height: 120.0, font: .Mono }, p)
             }
             kit.copy_button(mut v, "copy", "Copy it", "words", s.copies, kit.IconButton {}, p) { move m => .Copy(move m) }
             kit.button(mut v, "away", "Away", kit.Button {}, p, .Away)

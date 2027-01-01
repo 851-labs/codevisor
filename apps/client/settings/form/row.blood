@@ -20,7 +20,7 @@ fn State.draw_row<M: std.Clone + std.Storable>(
     if opens is .Some(_) { look.focus_for = kit.hit_id(at) }
     v.stack(r.id, ui.Box { h: .Hug, style: v.style(look) }) { mut v =>
         v.col("all", ui.Box {}) { mut v =>
-            if r.document_height is .Some(_) {
+            if r.editor_layout is .Document(_) {
                 let inset = ui.Insets { top: kit.SPACE_M, left: ROW_INSET, right: ROW_INSET }
                 v.col("under", ui.Box { pad: inset }) { mut v =>
                     s.draw_wide_control(r, place, p, mut v)

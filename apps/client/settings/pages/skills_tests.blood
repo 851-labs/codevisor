@@ -92,3 +92,20 @@ test "changing a skill back to its original content does not save" {
     s.on(.Cancel)
     assert s.dialog() is .None
 }
+
+test "a skill description grows in its row and the whole file uses a document editor" {
+    let s = Skills.new()
+    s.on(.New)
+    s.on(.Text(.Name, "Notes"))
+    s.on(.Text(.Description, "First line\nSecond line"))
+    let page = skill_page(s)
+    let .Sections(groups) = page.body else { assert false; return }
+    assert groups[0].rows[1].editor_layout is .Inline(3)
+    assert groups[1].rows[0].editor_layout is .Document(height) && height == 140.0
+    s.on(.Save)
+    assert s.load is .Queued(.Create(body)) && body.description == "First line\nSecond line"
+    s.editor = .Edit("notes", "old", "new")
+    let edit = skill_page(s)
+    let .Sections(fields) = edit.body else { assert false; return }
+    assert fields[1].rows[0].editor_layout is .Document(height) && height == 300.0
+}

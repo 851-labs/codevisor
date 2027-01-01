@@ -58,6 +58,7 @@ pub fn Section.new<M>(title: str, move rows: Vec<Row<M>>) -> Section<M> { Sectio
 
 /// Short lists use a native menu. Long lists can put a search field above the choices.
 @derive(Eq) pub enum Picker { PopUp, Search(str) }
+pub enum EditorLayout { Below, Document(f32), Inline(u64) }
 /// One setting, or one thing of a list.
 pub struct Row<M> {
     /// What a link names it by, and what stays when its title changes. No other row of the page has it.
@@ -72,7 +73,7 @@ pub struct Row<M> {
     pub symbol: kit.Symbol = .None
     pub control: Control<M>
     /// For a full document, the heading of its section labels it and the row title is spoken.
-    pub document_height: Option<f32> = .None
+    pub editor_layout: EditorLayout = .Below
     pub accessory: Option<Button<M>> = .None
     pub submit: SubmitPlacement = .Beside
     pub state: RowState<M> = .Ready

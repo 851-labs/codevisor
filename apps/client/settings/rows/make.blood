@@ -108,9 +108,9 @@ priv fn map_section<A, B>(move s: Section<A>, wrap: (move A) -> B) -> Section<B>
     }
 }
 priv fn map_row<A, B>(move r: Row<A>, wrap: (move A) -> B) -> Row<B> {
-    let Row { id, title, detail, words, symbol, control, state, document_height, accessory, submit } = move r
+    let Row { id, title, detail, words, symbol, control, state, editor_layout, accessory, submit } = move r
     Row {
-        id, title, detail, words, symbol, document_height, control: map_control(move control, wrap)
+        id, title, detail, words, symbol, editor_layout, control: map_control(move control, wrap)
         accessory: map_optional_button(move accessory, wrap), submit
         state: match move state {
             .Ready => .Ready, .Saving => .Saving, .Off { reason } => .Off { reason }
