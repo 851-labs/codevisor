@@ -10,6 +10,9 @@ on:
       - apps/server-conformance/sandbox/**
       - apps/server-conformance/app/serve.test.ts
       - apps/server-conformance/app/windows-logs.test.ts
+      - packages/blood/relay_wire/**
+      - workspace.blood
+      - package.lock
       - packages/devtools/src/blood-*.ts
       - scripts/blood.lock.json
       - .github/workflows/check-server-blood-windows.yml
@@ -17,10 +20,12 @@ on:
     paths:
       - apps/server-blood/dev.mjs
       - apps/server-blood/**/package.blood
-      - apps/server-blood/package.lock
       - apps/server-blood/native/**
       - apps/server-blood/release/**
       - apps/server-blood/updates/**
+      - packages/blood/relay_wire/**
+      - workspace.blood
+      - package.lock
       - packages/devtools/src/blood-*.ts
       - scripts/blood.lock.json
       - .github/workflows/check-server-blood-windows.yml

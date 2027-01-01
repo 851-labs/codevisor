@@ -6,32 +6,31 @@ pub struct Frame { pub channel: str, pub seq: u64, pub kind: FrameKind }
 
 pub enum FrameKind { Open { ephemeral_key: str }, Data, Credit { bytes: u64 }, Close { reason: str } }
 
-priv const LENGTH_BYTES: u64 = 4
 const MOST_SAFE: f64 = 9007199254740991.0
 priv const REASONS: [str; 6] = ["done", "rejected", "unsupported", "peer-disconnected", "protocol-error", "crypto-error"]
 
 pub fn message_of(envelopes: Vec<Envelope>) -> std.bytes.Bytes {
     let message = std.bytes.Bytes.new()
     for envelope in envelopes {
-        let header = std.bytes.of_str(envelope.header.to_json())
-        message.push_u32_be(header.len().to_u32())
-        message.push_bytes(header)
-        message.push_u32_be(envelope.payload.len().to_u32())
-        message.push_bytes(envelope.payload)
+        relay_wire.append(mut message, envelope.header.to_json(), envelope.payload)
     }
     message
 }
 
 pub fn envelopes_in(message: Vec<u8>) -> Option<Vec<Envelope>> {
     let envelopes: Vec<Envelope> = []
+    if message.is_empty() { return .None }
     let at: u64 = 0
     while at < message.len() {
-        let header = piece_at(message, at)?
-        let payload = piece_at(message, header.end)?
-        envelopes.push(Envelope { wire_bytes: payload.end - at, header: server.values.parse_json(message[header.start..header.end])?, payload: message[payload.start..payload.end].to_vec() })
-        at = payload.end
+        let part = relay_wire.envelope(message, at)?
+        envelopes.push(Envelope {
+            wire_bytes: part.end - at
+            header: server.values.parse_json(message[part.header..part.header_end])?
+            payload: message[part.payload..part.end].to_vec()
+        })
+        at = part.end
     }
-    if envelopes.len() == 0 { .None } else { .Some(envelopes) }
+    .Some(envelopes)
 }
 
 pub fn frame_in(header: server.values.Value) -> Option<Frame> {
@@ -80,14 +79,4 @@ priv fn credit_in(frame: server.values.Value) -> Option<u64> {
 priv fn reason_in(frame: server.values.Value) -> Option<str> {
     let reason = frame.owned("reason")?
     if REASONS.to_vec().contains(reason) { .Some(reason) } else { .None }
-}
-
-@derive(Copy) priv struct Piece { start: u64, end: u64 }
-
-priv fn piece_at(message: Vec<u8>, at: u64) -> Option<Piece> {
-    let start = at + LENGTH_BYTES
-    if start > message.len() { return .None }
-    let reader = std.bytes.Reader.new(message[at..start])
-    let length = reader.u32_be()?.to_u64()
-    if length > message.len() - start { .None } else { .Some(Piece { start, end: start + length }) }
 }

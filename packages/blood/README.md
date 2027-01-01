@@ -20,7 +20,7 @@ What the client in `apps/client` and other programs in Blood share. All of it is
 
 A folder here with a `package.blood` is a package, and its name is its path: `packages/blood/api` is `api`, and `packages/blood/api/live` is `api.live`. The client names it in its `deps`, and nothing else needs a line. What client and server both need, such as the messages between them, goes here. What only one of them needs stays with that one.
 
-The Blood server in `apps/server-blood` has a workspace of its own for as long as it uses another version of Blood. Once it is on the version in `workspace.blood`, it joins with a line in `members` there. Then it can use every package here.
+The Blood server in `apps/server-blood` belongs to the same workspace. It uses `relay_wire` for the binary messages over the relay and direct paths. Run its checks through `node apps/server-blood/dev.mjs check .` so its own rules are checked too.
 
 ## Following Miso and Blood
 

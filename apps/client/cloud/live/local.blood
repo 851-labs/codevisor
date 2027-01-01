@@ -26,7 +26,7 @@ fn disconnect(origin: str) -> Result<(), api.Failure> needs { api.Transport, cli
     if info.managed_by != .Some("app") || info.server_url != .Some(origin.clone()) { return .Ok(()) }
     local(api.Request.new(.Post, "/v1/cloud/disconnect")).done()
 }
-fn preference(json: Option<str>) -> client.machines.Lan {
+priv fn preference(json: Option<str>) -> client.machines.Lan {
     match json {
         .Some(r#""requested""#) => .On
         .Some(r#""deferred""#) => .Off
