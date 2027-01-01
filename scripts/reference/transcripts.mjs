@@ -72,6 +72,12 @@ const conversations = {
       parts: [
         text("I’ll check how the cache handles repeated prompts."),
         command("Found the cache", "rg prefix src", "src/cache.ts"),
+        {
+          title: "Read search.ts",
+          kind: "read",
+          rawInput: { path: "src/search.ts" },
+          content: [{ type: "content", content: { type: "text", text: "export const limit = 20" } }]
+        },
         command(
           "Ran cache tests",
           "bun test cache",

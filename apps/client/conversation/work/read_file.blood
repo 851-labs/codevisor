@@ -1,0 +1,31 @@
+/// Read tools sometimes number every line. A mixed document may have numbers of its own.
+namespace client.conversation
+
+fn file_contents(output: str) -> str {
+    let source = output.strip_suffix("\n") ?? output.clone()
+    let lines = source.split("\n")
+    for separator in ["\t", "→", ": "] {
+        let found = true
+        let text: Vec<str> = []
+        for line in lines {
+            if line.is_empty() { text.push(""); continue }
+            let at: u64 = 0
+            if separator != ": " {
+                while at < line.len() && (line.byte(at) == ' ' || line.byte(at) == '\t') { at += 1 }
+            }
+            let first = at
+            while at < line.len() && line.byte(at) >= '0' && line.byte(at) <= '9' { at += 1 }
+            if first == at || !line[at..].starts_with(separator) { found = false; break }
+            text.push(line[at + separator.len()..].clone())
+        }
+        if found { return std.text.join(text, "\n") }
+    }
+    source.clone()
+}
+
+test "read output loses only consistent line numbers" {
+    assert file_contents("  1→fn f()\n  2→    x\n") == "fn f()\n    x"
+    assert file_contents("1: a\n2: b") == "a\nb"
+    assert file_contents("1\ta\n2\tb") == "a\nb"
+    assert file_contents("1\ta\nb") == "1\ta\nb"
+}

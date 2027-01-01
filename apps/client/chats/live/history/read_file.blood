@@ -1,0 +1,65 @@
+/// Read calls may name a file before reporting its contents.
+namespace client.chats.live
+
+@derive(std.Json) struct Location { path: str = "" }
+
+fn Said.read_path(s: Said) -> Option<str> {
+    if s.raw_input is .Some(input) {
+        let c = std.json.Cursor.new(input.text)
+        for key in ["file_path", "filePath", "path"] {
+            let path = c.str_or(key, "") ?? ""
+            if !path.is_empty() { return .Some(path.clone()) }
+        }
+    }
+    if s.locations is .Some(places) && !places.is_empty() && !places[0].path.is_empty() {
+        return .Some(places[0].path.clone())
+    }
+    .None
+}
+
+test "read paths survive progress updates without input" {
+    let turn = client.chats.Turn { id: "turn", progress: .Ended { seconds: 1 } }
+    let call = Said {
+        tool_call_id: .Some("read"), kind: .Some("read")
+        raw_input: .Some(api.Json { text: r#"{"file_path":"src/tones.ts"}"# })
+    }
+    assert call.apply_tool(mut turn)
+    call.raw_input = .None
+    call.status = .Some("completed")
+    assert call.apply_tool(mut turn)
+    assert turn.parts[0] is .Did(step) && step.kind == .ReadFile("src/tones.ts")
+    call.locations = .Some([Location { path: "README.md" }])
+    assert call.read_path() == .Some("README.md")
+}
+
+/// Some harnesses provide text blocks instead of rawOutput. Ignore resource links and other non-text blocks.
+@derive(std.Json) priv struct ToolBlock { type: str = "", content: Option<api.Json> = .None }
+
+fn Said.tool_output(s: Said) -> Option<api.Json> {
+    if s.raw_output is .Some(raw) {
+        if raw.text.starts_with("{") {
+            let text = std.json.Cursor.new(raw.text).str_or("output", "") ?? ""
+            if !text.is_empty() { return .Some(api.Json.of(text)) }
+        }
+        return s.raw_output.clone()
+    }
+    if s.content is .Some(value) && (try value.read<Vec<ToolBlock>>()) is .Ok(blocks) {
+        let texts: Vec<str> = []
+        for b in blocks {
+            if b.type != "content" { continue }
+            if b.content is .Some(body) {
+                let c = std.json.Cursor.new(body.text)
+                if (c.str_or("type", "") ?? "") == "text" { texts.push(c.str_or("text", "") ?? "") }
+            }
+        }
+        if !texts.is_empty() { return .Some(api.Json.of(std.text.join(texts, "\n"))) }
+    }
+    .None
+}
+
+test "text blocks of a read are visible even without raw output" {
+    let a = r#"{"type":"content","content":{"type":"text","text":"first"}}"#
+    let b = r#"{"type":"content","content":{"type":"text","text":"second"}}"#
+    let call = Said { content: .Some(api.Json { text: "[$a,$b]" }) }
+    assert call.tool_output() is .Some(out) && field_text(out) == "first\nsecond"
+}

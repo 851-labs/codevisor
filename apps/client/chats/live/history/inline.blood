@@ -1,14 +1,16 @@
 /// Fields too big for a preview can still be inline in the turn details.
 namespace client.chats.live
 
-fn Said.inline_fields(s: Said, mut step: client.chats.Step, item: str, previous: Vec<client.chats.Body>) {
+fn Said.inline_fields(
+    s: Said, mut step: client.chats.Step, item: str, previous: Vec<client.chats.Body>, output: Option<api.Json>
+) {
     let bodies: Vec<client.chats.Body> = []
     for body in step.bodies {
         if body.location is .Pages { bodies.push(body.clone()) }
     }
     for field in ["rawInput", "rawOutput"] {
         if bodies.any({ b => b.field == field }) { continue }
-        let value = if field == "rawInput" { s.raw_input } else { s.raw_output }
+        let value = if field == "rawInput" { s.raw_input } else { output }
         let bytes: i64 = 0
         if value is .Some(json) {
             if json.text.len() <= PREVIEW_BYTES { continue }
@@ -41,7 +43,7 @@ fn BodyQuestion.detail_page(q: BodyQuestion, reply: api.Reply, after: Option<str
         if entry.key != q.body.key { continue }
         if entry.revision != q.body.revision { return .Err(.Changed) }
         let said = entry.payload.read<Said>() ?? return .Err(.Changed)
-        let field = if q.body.field == "rawInput" { said.raw_input } else { said.raw_output }
+        let field = if q.body.field == "rawInput" { said.raw_input } else { said.tool_output() }
         if field is .Some(value) {
             return .Ok(client.chats.BodyPage { text: field_text(value), next: .None })
         }

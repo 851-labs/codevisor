@@ -65,9 +65,14 @@ priv fn Said.update_step(s: Said, mut step: client.chats.Step, item: str) -> boo
     if s.title is .Some(title) && !title.is_empty() { step.title = brief(title) }
     if s.kind is .Some(kind) {
         step.kind = match kind {
-            "execute" => .Command, "read" => .Read, "edit" | "move" | "delete" => .Write
+            "execute" => .Command
+            "read" => if step.kind is .ReadFile(_) { step.kind.clone() } else { .Read }
+            "edit" | "move" | "delete" => .Write
             "search" | "web_search" => .Search, "agent" => .Agent, _ => .Other(kind.clone())
         }
+    }
+    if step.kind is .Read | .ReadFile(_) && s.read_path() is .Some(path) && path.len() <= 4096 {
+        step.kind = .ReadFile(path)
     }
     if s.status is .Some(status) {
         step.stage = match status {
@@ -81,14 +86,15 @@ priv fn Said.update_step(s: Said, mut step: client.chats.Step, item: str) -> boo
         let command = std.json.Cursor.new(input.text).str_or("command", "") ?? ""
         step.summary = if command.is_empty() { preview(input) } else { brief(command) }
     }
-    if s.raw_output is .Some(output) { step.output = preview(output) }
+    let result = s.tool_output()
+    if result is .Some(output) { step.output = preview(output) }
     if s.detail_resource is .Some(resource) {
         step.bodies = [client.chats.Body {
             item: resource.item_id.clone(), key: resource.entry_key.clone(), field: field.name.clone()
             revision: field.revision, bytes: field.size_bytes
         } for field in resource.fields]
     }
-    s.inline_fields(mut step, item, previous)
+    s.inline_fields(mut step, item, previous, result)
     true
 }
 

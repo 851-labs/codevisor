@@ -119,7 +119,13 @@ priv fn add_step(
     }
     if !step.detail.is_empty() {
         let first = doc.blocks.len()
-        doc.add_tool_output(step.detail)
+        if step.file.is_empty() {
+            doc.add_tool_output(step.detail)
+        } else {
+            let code = kit.markdown.Doc.code_file(step.file, step.detail)
+            code.blocks[0].kind = .ToolOutput
+            doc.add(move code)
+        }
         let leads = step.has_leading_arrow || led
         lines.push(
             Line {
