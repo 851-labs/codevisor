@@ -43,7 +43,7 @@ priv fn socket_at(path: str) -> Located needs { server.files.Access, server.envi
         .Denied => return unreadable(true, path),
         .Absent => return unreadable(false, path),
     }
-    if !socket.is_socket { return .Refused { problem: .Foreign, detail: "$path is not a socket" } }
+    if !(socket.kind is .Socket) { return .Refused { problem: .Foreign, detail: "$path is not a socket" } }
     if socket.uid != uid { return .Refused { problem: .Foreign, detail: "$path belongs to uid ${socket.uid}" } }
     if socket.mode & OTHERS_MAY_OPEN != 0 { return .Refused { problem: .Exposed, detail: "other accounts can open $path (mode ${server.files.octal(socket.mode)})" } }
 
@@ -66,7 +66,7 @@ priv fn open_folder_problem(folder: str, uid: u32) -> Option<str> needs { server
 priv fn keeps_others_out(folder: server.files.Ownership, uid: u32) -> bool {
     let is_trusted = folder.uid == uid || folder.uid == ROOT
     let is_kept = folder.mode & OTHERS_MAY_WRITE == 0 || folder.mode & STICKY != 0
-    folder.is_folder && is_trusted && is_kept
+    folder.kind is .Folder && is_trusted && is_kept
 }
 
 priv fn unreadable(is_denied: bool, path: str) -> Located {

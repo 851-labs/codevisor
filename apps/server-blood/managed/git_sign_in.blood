@@ -73,11 +73,11 @@ pub fn repository_config(folder: str) -> str needs { server.files.Access, server
     let own = server.environment.account_id()
     for path in [folder.clone(), server.files.join(folder, ".git")] {
         let .Owned { by } = server.files.owner_of(path) else { fail trouble(0, "The checkout must belong to the runner") }
-        if !by.is_folder || by.uid != own { fail trouble(0, "The checkout must belong to the runner") }
+        if !(by.kind is .Folder) || by.uid != own { fail trouble(0, "The checkout must belong to the runner") }
     }
     let local = server.files.join(folder, ".git/config")
     let .Owned { by } = server.files.owner_of(local) else { fail trouble(0, "Git configuration must belong to the runner") }
-    if !by.is_file || by.uid != own { fail trouble(0, "Git configuration must belong to the runner") }
+    if !(by.kind is .File) || by.uid != own { fail trouble(0, "Git configuration must belong to the runner") }
     local
 }
 
@@ -123,7 +123,7 @@ priv fn private_folder(data: str) -> str needs { server.app.AppHost } fails { Tr
     let folder = server.files.join(data, "git")
     if !server.files.exists_itself(folder) { checked(try server.files.create_private_folder(folder))? }
     let .Owned { by } = server.files.owner_of(folder) else { fail unsafe_folder() }
-    if !by.is_folder || by.uid != server.environment.account_id() || by.mode & OTHERS != 0 { fail unsafe_folder() }
+    if !(by.kind is .Folder) || by.uid != server.environment.account_id() || by.mode & OTHERS != 0 { fail unsafe_folder() }
 
     folder
 }
@@ -132,7 +132,7 @@ priv fn private_socket(folder: str) -> str needs { server.app.AppHost } fails { 
     let path = server.files.join(folder, "auth.sock")
     let longest = if std.os.target() == .MacOs { LONGEST_SOCKET_ON_MAC } else { LONGEST_SOCKET }
     if path.len() > longest { fail trouble(0, "Git socket path is too long") }
-    if server.files.owner_of(path) is .Owned { by } && by.is_socket { server.files.remove_quietly(path) }
+    if server.files.owner_of(path) is .Owned { by } && by.kind is .Socket { server.files.remove_quietly(path) }
     path
 }
 

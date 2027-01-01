@@ -1,0 +1,18 @@
+namespace server.files
+
+test "invalid paths are absent without a platform lookup" {
+    provide { Access } {
+        assert owner_of("sample\0other") is .Absent
+    }
+}
+
+test "owned regular files and folders have distinct kinds" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, Access } {
+        let folder = make_temporary_folder("owned-")?
+        defer remove_tree_quietly(folder)
+        let path = join(folder, "sample")
+        write_text(path, "sample")?
+        assert owner_of(folder) is .Owned { by: Ownership { kind: .Folder, .. } }
+        assert owner_of(path) is .Owned { by: Ownership { kind: .File, .. } }
+    }
+}
