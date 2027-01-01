@@ -77,4 +77,4 @@ priv fn draw_info(of: Subject, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
 priv fn reach_text(r: client.workspaces.Reach) -> str {
     match r { .Online => "Connected", .Connecting => "Connecting…", .CatchingUp => "Catching up…", .Offline { reason } => reason.clone() }
 }
-pub fn State.reconnect(mut s: State) { s.files.reconnect() }
+pub fn State.recover(mut s: State, why: client.workspaces.Recovery) { s.files.recover(why) }

@@ -6,6 +6,8 @@ pub service MachineService {
     /// date.
     fn take_updates() -> Vec<MachineUpdate>
 }
+/// A recovered connection can retry interrupted reads. A gap also invalidates successful reads.
+@derive(Copy) pub enum Recovery { Reconnected, Missed }
 pub enum MachineUpdate {
     /// All machines, in the order in which they show.
     Machines(Vec<Machine>)

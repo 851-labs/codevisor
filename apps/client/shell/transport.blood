@@ -119,3 +119,14 @@ test "synchronized terminal output presents only the final revision" {
     }), mut cmds)
     assert s.display is .Current && s.visible[0].strip.text.starts_with("complete")
 }
+
+test "a gap resumes the existing session without repeating uncertain keystrokes" {
+    let s = State.new()
+    let v = Session { id: "running", sequence: 14, next: 1 }
+    assert v.enqueue("x")
+    v.submitted()
+    s.connection = .Live(move v)
+    s.recover(.Missed)
+    assert s.connection is .Resuming(a) && a.id == "running" && a.sequence == 14 && a.sent.is_empty()
+    assert s.prompt is .Error(_)
+}

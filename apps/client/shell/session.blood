@@ -169,8 +169,12 @@ fn State.control(mut s: State, make: str -> client.workspaces.TerminalRequest) {
     }
 }
 
-pub fn State.reconnect(mut s: State) {
-    if s.connection is .Disconnected(_) {
+pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
+    if why is .Missed && s.connection is .Live(_) {
+        let .Live(session) = std.mem.replace(mut s.connection, .Archived) else { return }
+        s.uncertain(mut session)
+        s.connection = .Resuming(move session)
+    } else if s.connection is .Disconnected(_) {
         let .Disconnected(session) = std.mem.replace(mut s.connection, .Archived) else { return }
         s.connection = .Resuming(move session)
     } else if s.connection is .Offline(_) { s.connection = .Opening(.Open) }

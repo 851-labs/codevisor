@@ -125,20 +125,20 @@ pub fn Msg.next() -> Msg { .Review(.Next) }
 pub fn Msg.viewed() -> Msg { .Review(.Viewed) }
 pub fn Msg.comment() -> Msg { .Review(.Comment) }
 
-pub fn State.reconnect(mut s: State) {
+pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
     if s is .Shell(_) {
         let .Shell(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State {})) else { return }
-        part.reconnect()
+        part.recover(why)
         s = .Shell(move part)
     }
     if s is .Editor(_) {
         let .Editor(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State {})) else { return }
-        part.reconnect()
+        part.recover(why)
         s = .Editor(move part)
     }
     if s is .Review(_) {
         let .Review(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State {})) else { return }
-        part.reconnect()
+        part.recover(why)
         s = .Review(move part)
     }
 }

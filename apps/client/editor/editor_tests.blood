@@ -121,9 +121,47 @@ test "a stale save reads the competing version without replacing the local draft
     let id = core.RequestId.new(1)
     s.on(.Started(id), mut cmds)
     s.on(.Event(.Written(id, .Ok(.Changed))), mut cmds)
-    assert s.sync is .CheckDisk
+    assert s.sync is .CheckDisk(.StaleSave)
     let disk = core.RequestId.new(2)
     s.on(.Started(disk), mut cmds)
     s.on(.Event(.Read(disk, .Ok(.Open(document("other"))))), mut cmds)
     assert s.sync is .Conflict(d) && d.content == "other" && s.buffer.to_str() == "local base"
+}
+
+test "a gap rechecks clean text but protects typing that arrives during the read" {
+    let s = State.new("file")
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(1)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Read(id, .Ok(.Open(document("initial"))))), mut c)
+    s.recover(.Missed)
+    s.on(.Started(core.RequestId.new(2)), mut c)
+    s.on(.Insert("local "), mut c)
+    let disk = document("external")
+    disk.version = "later"
+    s.on(.Event(.Read(core.RequestId.new(2), .Ok(.Open(move disk)))), mut c)
+    assert s.sync is .Conflict(_) && s.buffer.to_str() == "local initial"
+    s.recover(.Missed)
+    s.on(.Started(core.RequestId.new(3)), mut c)
+    s.on(.Event(.Read(core.RequestId.new(3), .Ok(.Open(document("initial"))))), mut c)
+    assert s.sync is .Draft && s.buffer.to_str() == "local initial"
+}
+
+test "missed events replace an unchanged buffer only with the latest read" {
+    let s = State.new("file")
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(1)
+    s.on(.Started(id), mut c)
+    s.on(.Event(.Read(id, .Ok(.Open(document("old"))))), mut c)
+    s.recover(.Missed)
+    s.on(.Started(core.RequestId.new(2)), mut c)
+    assert !s.has_edits()
+    s.recover(.Missed)
+    s.on(.Started(core.RequestId.new(3)), mut c)
+    s.on(.Event(.Read(core.RequestId.new(2), .Ok(.Missing))), mut c)
+    assert s.accepts(core.RequestId.new(3))
+    let disk = document("new")
+    disk.version = "next"
+    s.on(.Event(.Read(core.RequestId.new(3), .Ok(.Open(move disk)))), mut c)
+    assert s.sync is .Current && s.buffer.to_str() == "new"
 }

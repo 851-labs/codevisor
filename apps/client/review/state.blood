@@ -200,4 +200,6 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-pub fn State.reconnect(mut s: State) { if s.load is .Offline(_) { s.load = .Waiting } }
+pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
+    if why is .Missed || s.load is .Offline(_) { s.load = .Waiting; s.index() }
+}

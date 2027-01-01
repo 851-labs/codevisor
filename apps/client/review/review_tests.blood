@@ -107,3 +107,12 @@ test "only the current comparison can show progress, fail or go offline" {
     s.on(.Event(.Loaded(core.RequestId.new(3), .Err(.Unreadable { reason: "Bad patch" }))), mut c)
     assert s.load is .Unavailable(_)
 }
+
+test "a gap invalidates an unfinished comparison but keeps its scope" {
+    let s = State.new()
+    let id = core.RequestId.new(1)
+    s.mode = .Uncommitted
+    s.load = .Loading(.Quiet(id))
+    s.recover(.Missed)
+    assert !s.accepts(id) && s.request() is .Some(.Uncommitted)
+}
