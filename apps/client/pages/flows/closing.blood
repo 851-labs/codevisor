@@ -51,6 +51,18 @@ fn State.menu(s: State, id: str, mut cmds: ui.Cmds<Msg>) {
         menu.item(name, .Split(id.clone(), side))
         menu.enabled(s.tabs[i].panes.can_split(side))
     }
+    if s.destination(i) is .Some(to) {
+        menu.menu("Move Tab into Split with ${s.strip[to].title}") { mut choices =>
+            for (name, side) in [
+                ("Right", kit.dock.Side.Right), ("Down", .Bottom), ("Left", .Left), ("Up", .Top)
+            ] {
+                choices.item(name, .MoveTabIntoSplit(id.clone(), side))
+                let trial = s.tabs[to].panes.tree.clone()
+                let ids = trial.join_beside(s.tabs[i].panes.tree, side)
+                choices.enabled(!ids.is_empty() && s.tabs[s.selected].panes.accepts_tree(trial))
+            }
+        }
+    }
     menu.line()
     let tree = s.tabs[i].panes.tree
     let pane = tree.focused()

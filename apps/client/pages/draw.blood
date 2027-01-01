@@ -59,11 +59,6 @@ priv fn Tab.draw_leaf(
         }
     }
 }
-/// The tabs, in the open container that is `w` wide and as tall as the buttons of the toolbar. They share all of it.
-pub fn State.draw_tabs(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let bar = kit.tab_bar.TabBar { label: "Tabs", tabs: s.strip, selected: s.tabs[s.selected].id.text, w }
-    kit.tab_bar.draw(mut v, "tabs", s.bar, s.drag, bar, p) { move m => .TabBar(move m) }
-}
 /// What is dragged, over everything in the window. Call it at the end of the window's root.
 pub fn State.draw_dragged(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let t = s.tabs[s.selected]
@@ -75,6 +70,5 @@ pub fn State.draw_dragged(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     if s.drag.item() is .Some(_) {
         t.panes.draw_dragged(mut v, s.drag, p) { id => t.title_of(id) }
     }
-    s.bar.draw_dragged(mut v, s.drag, s.strip, p)
     s.drag.on_drop_outside(mut v, .Drag(.Cancel)) { move m => .Drag(move m) }
 }

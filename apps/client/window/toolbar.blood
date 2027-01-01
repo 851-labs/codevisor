@@ -1,4 +1,4 @@
-/// The bar over the window: the buttons of the panes, and between them the title of the page or its tabs.
+/// The bar over the window: the buttons of the panes, and between them the title of the active page.
 namespace client.window
 
 /// A title with less room isn't worth reading.
@@ -43,19 +43,10 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
     if !(s.panes.placement(.Inspector) is .Drawer) {
         s.draw_pane_button("inspector button", .ToggleInspector, .ShowInspector, at, p, mut v)
     }
-    let x = std.num.max(lead + side + kit.SPACE_M, f.left + kit.SPACE_L)
+    let x = std.num.max(lead + side + kit.SPACE_M, f.left + kit.SPACE_M)
     let room = std.num.min(end - kit.SPACE_M, w - f.right - kit.SPACE_L) - x
     if room < MIN_TITLE_WIDTH { return }
-    if s.pages[i].has_tab_bar() {
-        kit.place(mut v, "tabs", ui.Rect.new(x, y, room, side)) { mut v =>
-            let id = s.pages[i].id().to_owned()
-            v.scope("tabs", { (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut v =>
-                s.pages[i].draw_tabs(room, p, mut v)
-            }
-        }
-        return
-    }
-    let (font, line) = (p.font_with_face(.Large, ui.FACE_MEDIUM), p.line_height(.Large))
+    let (font, line) = (p.font_with_face(.Title3, ui.FACE_SEMIBOLD), p.line_height(.Title3))
     let title = kit.truncate(mut v, s.pages[i].title().to_owned(), font, room, .Tail)
     // AppKit sets a title a little above the middle of its bar.
     let at = ui.Rect.new(x, ((kit.TOOLBAR_HEIGHT - line) / 2.0 - 1.5).round(), room, line)

@@ -1,4 +1,4 @@
-0.1 press Terminal
+0.1 press Terminal, nested tab
 0.3 settle
 0.4 mark key0
 0.4 type x

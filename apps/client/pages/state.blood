@@ -10,7 +10,7 @@ namespace client.pages
     /// The pane with the keyboard, or its tab when it is the only one there.
     Close
 }
-/// Shared by the sidebar and the tab strip. A stale ID never acts on the current tab.
+/// Actions from the workspace rows in the sidebar. A stale ID never acts on the current tab.
 pub enum TabAction { Select(str), Close(str), Rename { id: str, title: str }, Move { id: str, to: u64 } }
 pub enum Msg {
     Publishing(str, kit.dock.PaneId, str, core.RequestId), Removing(str, core.RequestId)
@@ -21,7 +21,8 @@ pub enum Msg {
     Drop(kit.dock.DropPosition)
     TabMenu(str), Reopen, Split(str, kit.dock.Side)
     Tab(TabAction), ClosePane(str, kit.dock.PaneId), Confirm(Close), Stopped
-    TabBar(kit.tab_bar.TabMsg), Drag(kit.reorder.DragMsg), Panes(kit.dock.Msg)
+    MoveTabIntoSplit(str, kit.dock.Side)
+    Drag(kit.reorder.DragMsg), Panes(kit.dock.Msg)
     Content { tab: str, pane: kit.dock.PaneId, msg: client.contents.Msg }
 }
 /// A delayed answer belongs to this tab or split even if selection changes.
@@ -51,9 +52,10 @@ pub struct State {
     priv tabs: Vec<Tab>
     priv cards: Vec<Card> = []
     priv selected: u64 = 0
-    /// The tabs as the bar shows them, made again when one changes.
+    /// The tabs as the sidebar shows them, made again when one changes.
     priv strip: Vec<kit.tab_bar.Tab> = []
-    priv bar: kit.tab_bar.TabBarState = kit.tab_bar.TabBarState.glass_in_toolbar()
+    /// The two most recently selected tabs, so the active one can move beside its predecessor.
+    priv visits: Vec<str> = []
     priv drag: kit.reorder.DragSession = kit.reorder.DragSession.new()
     /// How many tabs were opened here, for their names.
     priv opened: u64 = 0
@@ -104,6 +106,10 @@ fn Tab.focused_leaf(t: Tab) -> u64 {
 }
 fn State.refresh_strip(mut s: State) {
     s.clean_cards()
+    if s.visits.is_empty() || s.visits[0] != s.selected_id() {
+        let id = s.selected_id().to_owned()
+        s.visits = if s.visits.is_empty() { [id] } else { [id, s.visits[0].clone()] }
+    }
     s.next_write = s.next_change()
     s.strip = [{
         let leaf = t.leaves[t.focused_leaf()]
@@ -119,9 +125,6 @@ pub fn State.strip(s: State) -> view Vec<kit.tab_bar.Tab> { s.strip }
 pub fn State.strip_for_tests(s: State) -> view Vec<kit.tab_bar.Tab> { s.strip }
 /// What the page is called: the title of the pane with the keyboard.
 pub fn State.title(s: State) -> view str { s.strip[s.selected].title }
-/// With one tab its title is enough.
-pub fn State.has_tab_bar(s: State) -> bool { s.tabs.len() > 1 }
-
 priv fn Leaf.tab_title(l: Leaf, name: Option<str>) -> str {
     let title: view str = if name is .Some(value) { value } else { l.title }
     if l.content.has_edits() { "•  ${title}" } else { title.to_owned() }

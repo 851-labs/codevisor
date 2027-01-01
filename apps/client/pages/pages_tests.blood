@@ -369,3 +369,40 @@ test "terminal output in flight follows a detached controller" {
     assert events.is_empty() && replies.len() == 1
     assert replies[0] is .Content { tab, pane, .. } && tab == s.selected_id() && pane == s.tabs[1].panes.focused()
 }
+
+test "moving a nested sidebar tab keeps its tree, cards and controllers without closing them" {
+    let s = workspace()
+    let cmds = ui.Cmds.new<Msg>()
+    let destination = s.selected_id().to_owned()
+    let _ = s.run(.NewTab, mut cmds)
+    let id = s.selected_id().to_owned()
+    let _ = s.run(.SplitDown, mut cmds)
+    let _ = s.run(.SplitRight, mut cmds)
+    let _ = s.on(.FloatFocused, mut cmds)
+    let active = s.layout_snapshot().tabs[1].active_leaf_id.clone()
+    let _ = s.on(.Tab(.Select(destination.clone())), mut cmds)
+    let _ = s.on(.MoveTabIntoSplit(id.clone(), .Left), mut cmds)
+    assert s.strip().len() == 1 && s.selected_id() == destination
+    let snap = s.layout_snapshot()
+    assert snap.tabs[0].active_leaf_id == active && snap.tabs[0].panes.len() == 4
+    assert snap.tabs[0].splits[0].children[0].len() == 3
+    assert s.cards.len() == 1 && s.cards[0].tab == destination
+    assert s.tabs[0].panes.tree.is_hidden(s.cards[0].pane)
+    let _ = s.on(.MoveTabIntoSplit(id, .Right), mut cmds)
+    assert s.recent.is_empty() && s.removals.is_empty() && s.tabs[0].leaves.len() == 4
+}
+
+test "moving the current tab targets the previous selection across a reorder" {
+    let s = workspace()
+    let cmds = ui.Cmds.new<Msg>()
+    let first = s.selected_id().to_owned()
+    let _ = s.run(.NewTab, mut cmds)
+    let _ = s.run(.NewTab, mut cmds)
+    let last = s.selected_id().to_owned()
+    let _ = s.on(.Tab(.Select(first.clone())), mut cmds)
+    let _ = s.on(.Tab(.Select(last.clone())), mut cmds)
+    let _ = s.on(.Tab(.Move { id: last.clone(), to: 0 }), mut cmds)
+    let _ = s.on(.MoveTabIntoSplit(last, .Top), mut cmds)
+    assert s.selected_id() == first && s.tabs.len() == 2
+    assert s.layout_snapshot().tabs[0].splits[0].orientation == "vertical"
+}
