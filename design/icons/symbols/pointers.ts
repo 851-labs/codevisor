@@ -5,8 +5,8 @@ import { at } from "../source/polygon.ts"
 import type { Corner } from "../source/polygon.ts"
 import { hands } from "./hands.ts"
 import { shape } from "./shared.ts"
-import { cornerFree, marked, off } from "./states.ts"
-import { plainWindow } from "./windows.ts"
+import { REFUSED, cornerFree, marked } from "./states.ts"
+import { FRAME, openTo, plainWindow } from "./windows.ts"
 
 const arrow = (x: number, y: number, size: number): Corner[] => [
   at(x, y, size * 0.045),
@@ -38,16 +38,24 @@ const click: Icon = {
   ]
 }
 
-const computerUse = marked(plainWindow, "computer-use", "Computer use", {
-  name: "pointer",
-  grownFrom: at(11, 10.6),
-  draw: (pen) => pen.solid(arrow(9.1, 8.3, 6)),
-  cutters: cornerFree({ left: 8.6, top: 7.8 })
-})
+const computerUse: Icon = {
+  name: "computer-use",
+  title: "Computer use",
+  outlined: (pen) => [
+    primary("window", pen.line(openTo(7), FRAME)),
+    secondary("pointer", pen.solid(arrow(8.9, 8.1, 6.1)))
+  ],
+  filled: marked(plainWindow, "computer-use", "Computer use", {
+    name: "pointer",
+    grownFrom: at(11, 10.6),
+    draw: (pen) => pen.solid(arrow(9.1, 8.3, 6)),
+    cutters: cornerFree({ left: 8.6, top: 7.8 })
+  }).filled!
+}
 
 export const pointers: ReadonlyArray<Icon> = [
   pointer,
-  off(pointer, "Stop controlling"),
+  marked(pointer, "pointer-off", "Stop controlling", REFUSED),
   click,
   computerUse,
   ...hands

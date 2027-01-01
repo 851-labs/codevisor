@@ -68,7 +68,7 @@ const bolt = [
   at(13.7, 6.6, 0.5),
   at(8.4, 6.6, 0.2)
 ]
-const smallBolt = bolt.map((p) => at(8 + (p.x - 8) * 0.5, 8 + (p.y - 8) * 0.5, 0.35))
+const smallBolt = bolt.map((p) => at(8 + (p.x - 8) * 0.58, 8 + (p.y - 8) * 0.58, 0.3))
 
 const triangle = [at(8, 0.9, 1.5), at(15.4, 13.8, 1.5), at(0.6, 13.8, 1.5)]
 
@@ -99,10 +99,11 @@ const waiting: Icon = {
 const clockHands = (pen: Pen): Shape[] => pen.line([at(8, 4.4), at(8, 8.2), at(10.7, 9.8)])
 
 const face = circle(8, 9.2, 5.1)
-const hand = [at(8, 6.4), at(8, 9.5)]
+const hand = [at(8, 6.1), at(8, 9.8)]
 const crown = (pen: Pen): Shape[] => [
   ...pen.line([at(6, 1.4), at(10, 1.4)]),
-  ...pen.line([at(8, 1.4), at(8, 4)])
+  ...pen.line([at(8, 1.4), at(8, 4)]),
+  ...pen.line([at(11.8, 5.4), at(13.1, 4.1)])
 ]
 const timer: Icon = {
   name: "timer",
@@ -161,6 +162,6 @@ export const status: ReadonlyArray<Icon> = [
   holding("clock", "Time", disc, clockHands),
   timer,
   gauge,
-  { ...gaugeAt("gauge-full", "Usage at its limit", 65), turnsFrom: gauge },
+  { ...gaugeAt("gauge-full", "Usage at its limit", 105), turnsFrom: gauge },
   dot
 ]

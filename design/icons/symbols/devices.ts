@@ -47,14 +47,20 @@ const desktopAlert = withDetail(
 const lowBox = body({ left: 1.6, top: 6, right: 14.4, bottom: 11.6 }, 1.9, 1.35)
 const tallBox = body({ left: 1.9, top: 3.6, right: 14.1, bottom: 12.4 }, 2.15, 1.45)
 const ports = (pen: Pen): Shape[] => [
-  ...pen.line([at(4.8, 8.9), at(4.8, 10.4)], { width: 1.15 }),
-  ...pen.line([at(7.3, 8.9), at(7.3, 10.4)], { width: 1.15 }),
-  ...pen.dot(11.3, 9.7, 0.85)
+  ...pen.line([at(4.6, 9.5), at(8.4, 9.5)]),
+  ...pen.dot(11.3, 9.5, 0.95)
 ]
 
 const tower = body({ left: 3.4, top: 1.6, right: 12.6, bottom: 14.4 }, 2.05, 1.35)
+const standing = body({ left: 3.2, top: 1.6, right: 12.8, bottom: 13 }, 1.9, 1.45)
+const HOLES = [
+  { y: 4.6, across: [5.5, 8, 10.5] },
+  { y: 7.1, across: [6.75, 9.25] },
+  { y: 9.6, across: [5.5, 8, 10.5] }
+]
 const grille = (pen: Pen): Shape[] =>
-  [5.6, 8, 10.4].flatMap((y) => [5.6, 8, 10.4].flatMap((x) => pen.dot(x, y, 0.66)))
+  HOLES.flatMap(({ y, across }) => across.flatMap((x) => pen.dot(x, y, 0.72)))
+const feet = (pen: Pen): Shape[] => [5.5, 10.5].flatMap((x) => pen.line([at(x, 13.2), at(x, 15)]))
 const drives = (pen: Pen): Shape[] => [
   ...pen.line([at(5.9, 4.6), at(10.1, 4.6)], { width: DETAIL }),
   ...pen.line([at(5.9, 7), at(10.1, 7)], { width: DETAIL }),
@@ -137,9 +143,9 @@ const core = body({ left: 6.4, top: 6.4, right: 9.6, bottom: 9.6 }, 0.6, 0.6)
 
 const stick = body({ left: 1.4, top: 3.5, right: 14.6, bottom: 10.5 }, 1.35, 0.8)
 const chips = (pen: Pen): Shape[] =>
-  [4.6, 8, 11.4].flatMap((x) => pen.line([at(x, 5.7), at(x, 8.3)], { width: 1.35 }))
+  [4.7, 8, 11.3].flatMap((x) => pen.line([at(x, 5.7), at(x, 8.3)], { width: 1.5 }))
 const teeth = (pen: Pen): Shape[] =>
-  [3.2, 5.1, 8.9, 10.8, 12.7].flatMap((x) => pen.line([at(x, 10.7), at(x, 13)], { width: DETAIL }))
+  [3.5, 6.5, 9.5, 12.5].flatMap((x) => pen.line([at(x, 10.7), at(x, 13.2)]))
 
 const boxed = ({ left, top, right, bottom }: Box, seam: number, lean: number): Corner[] => [
   at(left, seam, 0.9),
@@ -194,13 +200,13 @@ const keyboard = withDetail(
   "keyboard",
   "Keyboard",
   body({ left: 1.4, top: 3.5, right: 14.6, bottom: 12.5 }, 2, 1.45),
-  (pen) => [...keysAt(pen, 6.5), ...pen.line([at(5.2, 9.6), at(10.8, 9.6)], { width: 0.9 })]
+  (pen) => [...keysAt(pen, 6.5), ...pen.line([at(4.2, 9.5), at(11.8, 9.5)], { width: 0.95 })]
 )
 const keyboardHide = withDetail(
   "keyboard-hide",
   "Hide the keyboard",
   body({ left: 1.4, top: 1.4, right: 14.6, bottom: 9.8 }, 1.9, 1.35),
-  (pen) => [...keysAt(pen, 4.2), ...pen.line([at(5.2, 7.1), at(10.8, 7.1)], { width: 0.9 })],
+  (pen) => [...keysAt(pen, 4.2), ...pen.line([at(4.2, 7.1), at(11.8, 7.1)], { width: 0.95 })],
   (pen) => pen.line([at(5.4, 12.3), at(8, 14.7), at(10.6, 12.3)])
 )
 
@@ -286,7 +292,7 @@ export const devices: ReadonlyArray<Icon> = [
   off(desktop, "No machine", slash(at(2.5, 1.8), at(14.1, 13.4))),
   withDetail("mini-computer", "Small computer", lowBox, (pen) => pen.dot(11.3, 8.8, 0.95)),
   withDetail("studio-computer", "Studio computer", tallBox, ports),
-  withDetail("workstation", "Workstation", tower, grille),
+  withDetail("workstation", "Workstation", standing, grille, feet),
   withDetail("tower", "PC", tower, drives),
   phone,
   off(phone, "No phone"),
