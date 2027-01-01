@@ -1,0 +1,15 @@
+/// Adapter: the cloud credentials and cached machines that both desktop clients use.
+Package {
+    name: "client.cloud.vault"
+    caps: [.Random]
+    ffi: Ffi {
+        symbols: ["cv_cloud_item_*"]
+        macos: Link {
+            c_sources: ["mac/items.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["Foundation", "Security"]
+        }
+        linux: Link { c_sources: ["mac/absent.c"] }
+        windows: Link { c_sources: ["mac/absent.c"] }
+    }
+}

@@ -1,0 +1,39 @@
+namespace client.cloud.vault
+
+/// A single worker makes the identity after sign-in. A crash between writes leaves one half to finish on restart.
+pub fn Scope.ensure_identity(s: Scope) -> Identity needs { Items, std.sys.Random } fails { Problem } {
+    let device = s.read(.Device)?
+    let encoded = s.read(.Secret)?
+    if device is .Some(_) && encoded is .Some(_) {
+        return decode(device, encoded)? ?? fail Problem.Invalid
+    }
+    let random = std.sys.Random.bytes(48) ?? fail Problem.Unavailable
+    complete(s, device, encoded, random)?
+}
+
+fn complete(
+    s: Scope, device: Option<str>, encoded: Option<str>, random: [u8]
+) -> Identity needs { Items } fails { Problem } {
+    if random.len() != 48 { fail Problem.Unavailable }
+    let id = device ?? device_id(random)
+    if id.is_empty() { fail Problem.Invalid }
+    let bytes = if encoded is .Some(key) {
+        std.enc.base64_decode_vec(std.bytes.of_str(key), .Standard) ?? fail Problem.Invalid
+    } else { random[16..].to_vec() }
+    if bytes.len() != 32 { fail Problem.Invalid }
+    if device is .None { s.write(.Device, .Some(id.clone()))? }
+    if encoded is .None { s.write(.Secret, .Some(std.enc.base64_str(bytes, .Standard)))? }
+    Identity { id: id.clone(), secret: move bytes }
+}
+
+priv fn device_id(bytes: [u8]) -> str {
+    let text = std.bytes.Bytes.new()
+    for i in 0..16 {
+        if i == 4 || i == 6 || i == 8 || i == 10 { text.push_byte(45) }
+        let b = bytes[i].to_u64()
+        if i == 6 { b = b % 16 + 64 }
+        if i == 8 { b = b % 64 + 128 }
+        text.push_hex(b, 2, .Lower)
+    }
+    std.bytes.to_str(text.view_of()) ?? ""
+}
