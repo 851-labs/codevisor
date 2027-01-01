@@ -104,6 +104,7 @@ uint64_t cv_movie_open(const uint8_t *bytes, uint64_t len) {
     gst.release(caps);
     p->bus = gst.bus(p->pipeline);
     p->state = Paused;
+    gst.change(p->pipeline, Paused);
     return (uintptr_t)p;
 }
 void cv_movie_play(uint64_t h, bool play) {

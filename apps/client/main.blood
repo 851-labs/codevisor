@@ -36,6 +36,7 @@ pub fn main() -> u8 {
                 while r.next(mut a, windows, draw_window, on, {
                     (mut a, _id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(mut sh, mut w, t)
                 }, { (mut a, app, mut w) -> u64 =>
+                    a.output.close()
                     dev_tools.tools.run_without_window(mut a.window.tools, app, mut w)
                 }) {
                     a.window.tools.look(r)
@@ -69,6 +70,7 @@ pub fn main() -> u8 {
                         while r.next(mut a, windows, draw_window, on, {
                             (mut a, _id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(mut sh, mut w, t)
                         }, { (mut a, app, mut w) -> u64 =>
+                            a.output.close()
                             dev_tools.tools.run_without_window(mut a.window.tools, app, mut w)
                         }) {
                             a.window.tools.look(r)

@@ -87,7 +87,7 @@ test "a recording opens once, pauses without polling and closes on navigation" {
         s.on(reply(1, .Ready(client.media.CopyOnDisk { path: "clip" })), mut c)
         assert s.shown is .Some(a) && a.stage is .Movie(_, p) && p.should_play()
         s.on(.Video(.TogglePlay("clip", ui.Id.none())), mut c)
-        assert s.shown is .Some(b) && b.stage is .Movie(_, q) && !q.is_busy() && !q.should_play()
+        assert s.shown is .Some(b) && b.stage is .Movie(_, q) && q.is_busy() && !q.should_play()
         s.on(.Next, mut c)
         assert s.shown is .Some(g) && g.stage is .Request
     }

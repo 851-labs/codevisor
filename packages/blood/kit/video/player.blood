@@ -140,7 +140,11 @@ pub fn Player.on<Msg>(mut s: Player, msg: VideoMsg, mut c: ui.Cmds<Msg>, send: (
         .TogglePlay(path, view) => {
             if !s.is_open(path) { return s.open(path, view) }
             match s.phase {
-                .Playing | .Loading => { s.phase = .Paused }
+                .Playing | .Loading => {
+                    // Pausing before the decoder opens still owes the window its first picture.
+                    if !s.has_frame { s.frame_rounds = SEEK_FRAME_ROUNDS }
+                    s.phase = .Paused
+                }
                 .Paused => { s.phase = .Playing }
                 .Ended => {
                     s.seek_to(0.0)

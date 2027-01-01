@@ -202,3 +202,13 @@ test "While it plays, the time draws it again only when another second shows" {
     assert !player.receive_status(PlayerStatus { is_ready: true, seconds: 1.5, duration: 12.0 })
     assert player.receive_status(PlayerStatus { is_ready: true, seconds: 2.0, duration: 12.0 })
 }
+
+test "a pause during loading still draws the first frame and then releases the window clock" {
+    let player = Player.play(PATH)
+    let c = ui.Cmds.new<VideoMsg>()
+    player.on(.TogglePlay(PATH, ui.Id.none()), mut c) { move m => move m }
+    assert !player.should_play() && player.is_busy()
+    let _ = player.receive_status(PlayerStatus { is_ready: true, duration: 10.0 })
+    player.receive_frame()
+    assert !player.is_busy() && player.phase_of(PATH) is .Paused
+}
