@@ -44,6 +44,7 @@ On Windows and Linux, use the same Swift pictures to check layout, sizes and ord
 | Where             | Difference                                                                                                | Reason                                                             |
 | ----------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | Without a window  | no traffic lights and no round corners of the window                                                      | macOS draws them                                                   |
+| Icons             | Shapes can differ. Keep size and visual weight.                                                           | SF Symbols are for Apple’s systems only. Ours run on all three.    |
 | Windows fonts     | Letter shapes and ink can differ. Keep line heights and spacing.                                          | DirectWrite draws Inter and JetBrains Mono.                        |
 | Windows title bar | Minimize, maximize or restore, and close sit at the top right.                                            | Windows users expect them there and use maximize for Snap Layouts. |
 | Windows glass     | Blur and tint can differ within the same bounds.                                                          | Windows and macOS blend the backdrop differently.                  |

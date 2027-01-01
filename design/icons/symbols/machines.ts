@@ -3,7 +3,7 @@ import { cut, primary, secondary } from "../source/pen.ts"
 import type { Pen, Shape } from "../source/pen.ts"
 import { at, length, minus } from "../source/polygon.ts"
 import type { Corner } from "../source/polygon.ts"
-import { arc, body, circle, lobes } from "../source/shapes.ts"
+import { EASE, arc, body, circle, lobes } from "../source/shapes.ts"
 import { grow, shrink } from "../source/stroke.ts"
 import { DETAIL, window } from "./shared.ts"
 
@@ -23,14 +23,20 @@ export const terminal: Icon = {
   filled: (pen) => [primary("window", pen.solid(window), cut(prompt(pen)))]
 }
 
-const screen = body({ left: 2.2, top: 2.9, right: 13.8, bottom: 10.6 }, 1.9, 1)
-const deck = [at(0.6, 13.1), at(15.4, 13.1)]
+const LID_BOTTOM = 11.8
+const lid = [
+  at(1.9, LID_BOTTOM),
+  at(1.9, 3.1, 1.8, EASE),
+  at(14.1, 3.1, 1.8, EASE),
+  at(14.1, LID_BOTTOM)
+]
+const deck = (pen: Pen): Shape[] => pen.line([at(0.1, 12.5), at(15.9, 12.5)], { width: 1.7 })
 
 export const laptop: Icon = {
   name: "laptop",
   title: "This computer",
-  outlined: (pen) => [primary("screen", pen.ring(screen)), secondary("deck", pen.line(deck))],
-  filled: (pen) => [primary("screen", pen.solid(screen)), secondary("deck", pen.line(deck))]
+  outlined: (pen) => [primary("lid", pen.line(lid)), secondary("deck", deck(pen))],
+  filled: (pen) => [primary("lid", pen.solid(lid)), secondary("deck", deck(pen))]
 }
 
 const cloudShape = lobes([
