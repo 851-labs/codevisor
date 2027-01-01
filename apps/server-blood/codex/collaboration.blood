@@ -88,6 +88,26 @@ enum Choice {
     Speed { value: Speed },
 }
 
+fn Choice.setting(id: str, value: str) -> Option<Choice> {
+    match id {
+        "model" => .Some(.Pick { model: value.clone() }),
+        "effort" => .Some(.Effort { value: value.clone() }),
+        "speed" => .Some(.Speed { value: if value == "fast" { .Fast } else { .Standard } }),
+        _ => .None,
+    }
+}
+
+fn Choices.restore(mut choices: Choices, saved: server.values.Value) {
+    for id in ["model", "effort", "speed"] {
+        let .Some(value) = saved.owned(id) else { continue }
+        let options = choices.options()
+        for option in options.items() {
+            if !option.is_text("id", id) || !server.harness.offered_values(option).contains(value) { continue }
+            if Choice.setting(id, value) is .Some(choice) { choices.change(choice) }
+        }
+    }
+}
+
 fn Choices.change(mut choices: Choices, event: Choice) {
     match event {
         .Open { model } => choices.model = ModelChoice.from_value(server.harness.sanitized_model(model)),
