@@ -148,7 +148,6 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
     let retry = if s.section is .Info {
         s.readings.git.problem() || s.readings.size.problem() || a.children.problem() || a.mirrors.problem()
             || a.local.problem() || a.remote.problem() || a.subscriptions.problem()
-            || a.detail is .Output(_, _, data) && data.problem()
     } else if s.section is .Harness { s.readings.limits.problem() || s.readings.context.problem() }
         else { s.readings.stats.problem() }
     if !retry { return }
@@ -158,4 +157,4 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
     let control = kit.ControlState { is_enabled: online && !busy }
     kit.button(mut v, "retry", "Try Again", kit.Button { size: .Small, state: control }, p, .Retry)
 }
-priv fn Reading.problem<T>(r: Reading<T>) -> bool { r is .Failed(_, _) | .Stale(_, _, _) }
+fn Reading.problem<T>(r: Reading<T>) -> bool { r is .Failed(_, _) | .Stale(_, _, _) }

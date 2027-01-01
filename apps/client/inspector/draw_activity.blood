@@ -1,142 +1,138 @@
 namespace client.inspector
 
-priv fn work_button(mut v: ui.View<Msg>, key: str, title: str, enabled: bool, p: kit.Palette, move action: Intent) {
+fn work_button(mut v: ui.View<Msg>, key: str, title: str, enabled: bool, p: kit.Palette, move action: Intent) {
     let b = kit.Button { size: .Small, state: kit.ControlState { is_enabled: enabled } }
     kit.button(mut v, key, title, b, p, .Work(move action))
 }
-priv fn Activity.show_tasks(
-    a: Activity, space: client.workspaces.Workspace, enabled: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>
+priv struct WorkRow {
+    title: str, icon: kit.Symbol, hint: str, status: Option<api.WorkspaceMirrorState> = .None
+}
+priv fn WorkRow.draw(
+    row: WorkRow, key: str, name: str, w: f32, p: kit.Palette, mut v: ui.View<Msg>, move intent: Intent
 ) {
+    let colors = kit.GhostColors { label: p.label, ..p.ghost_colors(true) }
+    let font = p.font_with_face(.Body, ui.FACE_MEDIUM)
+    let room = w - if row.status.is_some() { 76.0 } else { 50.0 }
+    let short = kit.truncate(mut v, row.title, font, room, .Tail)
+    kit.ghost_button(mut v, key, w, 36.0, colors) { mut v, _words =>
+        kit.ghost_button_action(mut v, name, true, Msg.Work(move intent))
+        v.describe_help(name, row.hint)
+        kit.place(mut v, "icon", ui.Rect.new(5.0, 3.0, 30.0, 30.0)) { mut v =>
+            kit.draw_symbol(mut v, "symbol", row.icon, 15.0, 14.0, ui.SYMBOL_REGULAR, p.secondary)
+        }
+        kit.place(mut v, "title", ui.Rect.new(40.0, 10.0, room, 16.0)) { mut v =>
+            let text = v.style(ui.Style { font, color: .Some(p.label) })
+            v.text_box("name", short, .Fill, .Fixed(16.0), text)
+        }
+        v.decorative()
+        if row.status is .Some(status) {
+            kit.place(mut v, "state", ui.Rect.new(w - 26.0, 10.0, 16.0, 16.0)) { mut v =>
+                match status {
+                    .Synced => kit.draw_symbol(mut v, "ok", .CheckmarkCircleFill, 8.0, 13.0, 0, p.green)
+                    .Failed => kit.draw_symbol(mut v, "error", .ExclamationmarkBubble, 8.0, 13.0, 0, p.red)
+                    .Syncing | .Unrecognized(_) => kit.spinner(mut v, "busy", "Syncing", 14.0, p)
+                }
+            }
+        }
+    }
+}
+
+priv fn Activity.show_tasks(
+    a: Activity, space: client.workspaces.Workspace, w: f32, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let count: u64 = 0
     if space.main_chat is .Some(chat) && a.local.data() is .Some(tasks) {
         for t in tasks.background_tasks {
             let item: client.inspections.Task = .Local(chat.text.clone(), t.id.clone())
             if a.operation.pending(.Stop(item.clone())) { continue }
-            let title = "${t.description} · ${t.status}"
+            if count > 0 { kit.divider(mut v, "separator-$count", p) }
+            let key = "main-${t.id}"
+            let anchor = kit.anchor(v, key)
             let output = t.has_output != .Some(false)
-            task_row(mut v, title, item, output, t.can_stop == .Some(true), enabled, w, p)
-            if !output && t.tool_use_id is .Some(tool) && !tool.is_empty() {
-                let go = Intent.Tool(space.machine.clone(), chat.clone(), tool.clone())
-                work_button(mut v, "go-${t.id}", "Show in Chat", true, p, move go)
-            }
+            let action: Intent = if output { .Inspect(move item, anchor) } else { .Task(move item, anchor) }
+            let row = WorkRow { title: t.description.clone(), icon: .Terminal, hint: "${t.description} · ${t.status}" }
+            row.draw(key, if output { "Show Output" } else { "Show Task" }, w, p, mut v, move action)
+            count += 1
         }
     }
     if a.remote.data() is .Some(tasks) {
         for t in tasks.items {
             let item: client.inspections.Task = .Remote(space.id.text.clone(), t.task_id.clone())
             if a.operation.pending(.Stop(item.clone())) { continue }
-            let title = "${t.description} · ${t.machine.name}"
-            task_row(mut v, title, item, true, true, enabled, w, p)
-        }
-    }
-    if a.detail is .Output(task, _, data) {
-        let status_text = a.task_status(task)
-        let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
-        v.text_box("task-status", status_text, .Fill, .Hug, ink)
-        if task is .Local(session, id) && space.main_chat is .Some(chat) && session == chat.text
-            && a.local.data() is .Some(tasks) {
-            for t in tasks.background_tasks {
-                if t.id != id { continue }
-                if t.command is .Some(command) && !command.is_empty() {
-                    v.text_box("command", command, .Fill, .Hug, ink)
-                }
-                if t.tool_use_id is .Some(tool) && !tool.is_empty() {
-                    let go = Intent.Tool(space.machine.clone(), chat.clone(), tool.clone())
-                    work_button(mut v, "chat", "Show in Chat", true, p, move go)
-                    break
-                }
+            if count > 0 { kit.divider(mut v, "separator-$count", p) }
+            let key = "remote-${t.task_id}"
+            let action: Intent = .Inspect(move item, kit.anchor(v, key))
+            let row = WorkRow {
+                title: t.description.clone(), icon: .Terminal, hint: "${t.description} · ${t.machine.name}"
             }
-        }
-        work_button(mut v, "close-output", "Close Output", true, p, .Close)
-        let text = v.style(ui.Style { font: p.font(.Mono), color: .Some(p.label) })
-        if data.data() is .Some(output) {
-            if output.lines.is_empty() { v.text("empty", "No output yet", text) }
-            else {
-                work_button(mut v, "copy-output", "Copy Output", true, p, .CopyOutput)
-                let h = std.num.min(220.0, 16.0 + output.lines.len().to_f32() * 20.0)
-                let box = ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets.all(kit.SPACE_S) }
-                v.scroll("output", box) { mut v =>
-                    let lines = std.text.join(output.lines, "\n")
-                    v.text_box("lines", lines, .Fill, .Hug, text)
-                }
-            }
-        }
-        let status = data.status(enabled)
-        if !status.is_empty() { v.text_box("output-state", status, .Fill, .Hug, text) }
-    }
-}
-priv fn task_row(
-    mut v: ui.View<Msg>, title: str, item: client.inspections.Task,
-    has_output: bool, can_stop: bool,
-    enabled: bool, w: f32, p: kit.Palette
-) {
-    let key = match item { .Local(_, id) => "main-$id", .Remote(_, id) => "remote-$id" }
-    let output = v.scope_id().child("output")
-    v.col(key, ui.Box { w: .Fixed(w), gap: kit.SPACE_XS }) { mut v =>
-        let text = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
-        v.text_box("title", title, .Fill, .Hug, text)
-        v.row("buttons", ui.Box { gap: kit.SPACE_S }) { mut v =>
-            if has_output {
-                work_button(mut v, "show", "Show Output", enabled, p, .Inspect(item.clone(), output))
-            }
-            if can_stop { work_button(mut v, "stop", "Stop Task", enabled, p, .Propose(.Stop(item.clone()))) }
+            row.draw(key, "Show Output", w, p, mut v, move action)
+            count += 1
         }
     }
 }
-priv fn Activity.show_mirrors(
-    a: Activity, space: client.workspaces.Workspace, enabled: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>
-) {
+fn mirror_status(m: api.WorkspaceMirrorStatus) -> str {
+    match m.state {
+        .Failed => (m.error ?? "Sync failed").clone()
+        .Synced => if m.pending_changes { "Changes pending" } else { "Up to date" }
+        .Syncing => "Syncing…"
+        .Unrecognized(_) => "Sync status unavailable"
+    }
+}
+priv fn Activity.show_mirrors(a: Activity, of: Subject, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let .Some(mirrors) = a.mirrors.data() else { return }
+    let count: u64 = 0
     for m in mirrors.items {
-        if a.operation.pending(.RemoveFiles(space.id.text.clone(), m.machine.machine_id.clone())) { continue }
-        let state = match m.state {
-            .Failed => (m.error ?? "Sync failed").clone()
-            .Synced => if m.pending_changes { "Changes pending" } else { "Up to date" }
-            .Syncing => "Syncing…"
-            .Unrecognized(value) => value.clone()
-        }
-        v.col(m.machine.machine_id, ui.Box { gap: kit.SPACE_XS }) { mut v =>
-            let rows: Vec<kit.Description> = [row(m.machine.name, state.clone())]
-            if m.path is .Some(path) { rows.push(row("Location", path.clone())) }
-            facts(mut v, "Mirror", rows, w, p)
-            v.row("buttons", ui.Box { gap: kit.SPACE_S }) { mut v =>
-                if m.path is .Some(path) { work_button(mut v, "copy", "Copy Path", true, p, .Copy(path.clone())) }
-                let op: Intent = .Propose(.RemoveFiles(space.id.text.clone(), m.machine.machine_id.clone()))
-                work_button(mut v, "remove", "Remove Files", enabled, p, move op)
-            }
-        }
+        let id = m.machine.machine_id
+        if a.operation.pending(.RemoveFiles(of.workspace.id.text.clone(), id.clone())) { continue }
+        if count > 0 { kit.divider(mut v, "separator-$count", p) }
+        let machine = client.workspaces.MachineId { text: id.clone() }
+        let icon = if of.known is .Some(known) && known.machine(machine) is .Some(host) {
+            client.icons.for_machine(host.kind).symbol()
+        } else { client.icons.Icon.Desktop.symbol() }
+        let status: api.WorkspaceMirrorState = if m.pending_changes && m.state is .Synced {
+            .Syncing
+        } else { m.state.clone() }
+        let row = WorkRow { title: m.machine.name.clone(), icon, hint: mirror_status(m), status: .Some(move status) }
+        let action: Intent = .Mirror(id.clone(), kit.anchor(v, id))
+        row.draw(id, m.machine.name, w, p, mut v, move action)
+        count += 1
     }
 }
-priv fn Activity.show_subscriptions(a: Activity, enabled: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn Activity.show_subscriptions(a: Activity, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let .Some(list) = a.subscriptions.data() else { return }
+    let count: u64 = 0
     for sub in list.subscriptions {
         if a.operation.pending(.RemoveSubscription(sub.id.clone())) { continue }
-        v.col(sub.id, ui.Box { gap: kit.SPACE_XS }) { mut v =>
-            let rows: Vec<kit.Description> = [
-                row("Trigger", sub.plugin_name.clone()), row("Event", (sub.event_title ?? sub.event).clone())
-            ]
-            if !sub.explained.is_empty() { rows.push(row("Schedule", sub.explained.clone())) }
-            if sub.note is .Some(note) { rows.push(row("Instructions", note.clone())) }
-            if sub.fires_at is .Some(time) { rows.push(row("Next", time.clone())) }
-            if sub.paused_reason is .Some(reason) { rows.push(row("Paused", reason.clone())) }
-            facts(mut v, "Automation", rows, w, p)
-            work_button(mut v, "remove", "Remove Automation", enabled, p, .Propose(.RemoveSubscription(sub.id.clone())))
-        }
+        if count > 0 { kit.divider(mut v, "separator-$count", p) }
+        let title = (sub.event_title ?? sub.event).clone()
+        let row = WorkRow { title, icon: .Clock, hint: (sub.paused_reason ?? sub.explained).clone() }
+        let action: Intent = .Automation(sub.id.clone(), kit.anchor(v, sub.id))
+        row.draw(sub.id, row.title, w, p, mut v, move action)
+        count += 1
     }
 }
-priv fn confirmation(op: client.inspections.Action) -> str {
+priv fn Activity.confirmation(a: Activity, op: client.inspections.Action) -> str {
     match op {
         .Stop(_) => "Stop this background task?"
-        .RemoveFiles(_, _) => "Remove the mirrored files from the destination machine?"
+        .RemoveFiles(_, id) => {
+            if a.mirrors.data() is .Some(list) {
+                for m in list.items {
+                    if m.machine.machine_id == id { return "Remove mirrored files from ${m.machine.name}?" }
+                }
+            }
+            "Remove the mirrored files from the destination machine?"
+        }
         .RemoveSubscription(_) => "Remove this automation? It will no longer wake the agent."
         .Archive(_) => "Archive this child agent?"
     }
 }
-priv fn Operation.draw(op: Operation, online: bool, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn Activity.draw_operation(a: Activity, online: bool, p: kit.Palette, mut v: ui.View<Msg>) {
+    let op = a.operation
     let text = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
     match op {
         .Idle => return
         .Requested(_) | .Sending(_, _) => v.text("pending", "Waiting for the machine…", text)
-        .Confirm(action) => v.text_box("confirm", confirmation(action), .Fill, .Hug, text)
+        .Confirm(action) => v.text_box("confirm", a.confirmation(action), .Fill, .Hug, text)
         .Rejected(_, reason) => v.text_box("failure", reason, .Fill, .Hug, text)
     }
     if op is .Confirm(_) | .Rejected(_, _) {
@@ -151,32 +147,30 @@ fn State.draw_activity(
     s: State, of: Subject, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let space = of.workspace
     let a = s.readings.activity
-    let enabled = online && a.operation is .Idle
-    let b = ui.Box { w: .Fixed(w), pad: ui.Insets.all(kit.SPACE_S), gap: kit.SPACE_S }
-    let inner = w - kit.SPACE_S * 2.0
-    a.operation.draw(online, p, mut v)
+    let b = ui.Box { w: .Fixed(w) }
+    a.draw_operation(online, p, mut v)
     if !a.mirrors.status(online).is_empty() || a.mirrors.data() is .Some(m) && !m.items.is_empty() {
         if s.heading(.Mirrors, w, p, mut v) {
             kit.group(mut v, "mirrors", "", a.mirrors.status(online), b, p) { mut v =>
-                a.show_mirrors(space, enabled, inner, p, mut v)
+                a.show_mirrors(of, w, p, mut v)
             }
         }
     }
     if s.focus.chat().is_some() && !(a.subscriptions is .Ready(_, list) && list.subscriptions.is_empty()) {
         if s.heading(.Subscriptions, w, p, mut v) {
             kit.group(mut v, "events", "", a.subscriptions.status(online), b, p) { mut v =>
-                a.show_subscriptions(enabled, inner, p, mut v)
+                a.show_subscriptions(w, p, mut v)
             }
         }
     }
     let local = space.main_chat.is_some() && (!a.local.status(online).is_empty()
         || a.local.data() is .Some(x) && !x.background_tasks.is_empty())
     let remote = !a.remote.status(online).is_empty() || a.remote.data() is .Some(x) && !x.items.is_empty()
-    if (local || remote || a.detail is .Output(_, _, _)) && s.heading(.Tasks, w, p, mut v) {
+    if (local || remote) && s.heading(.Tasks, w, p, mut v) {
         let status = if local && !a.local.status(online).is_empty() { a.local.status(online) }
             else { a.remote.status(online) }
         kit.group(mut v, "tasks", "", status, b, p) { mut v =>
-            a.show_tasks(space, enabled, inner, p, mut v)
+            a.show_tasks(space, w, p, mut v)
         }
     }
     s.show_family(of, online, w, p, mut v)

@@ -2,7 +2,7 @@ namespace client.inspector
 
 fn Card.title(c: Card) -> str {
     match c {
-        .Tasks => "Background Tasks", .Mirrors => "Mirrors", .Parent => "Parent", .Children => "Children", .Subscriptions => "Automations"
+        .Tasks => "Tasks", .Mirrors => "Mirrors", .Parent => "Parent", .Children => "Children", .Subscriptions => "Automations"
         .Desktop => "Desktop", .PullRequest => "Pull Request"
         .Details => "Details", .Stats => "Stats", .Usage => "Usage", .Context => "Context" }
 }
@@ -92,7 +92,6 @@ fn Readings.draw_stats(r: Readings, of: Subject, online: bool, w: f32, p: kit.Pa
 }
 
 priv fn Card.storage(c: Card) -> str {
-    if c is .Tasks { return "Tasks" }
     if c is .Subscriptions { return "Subscriptions" }
     c.title()
 }

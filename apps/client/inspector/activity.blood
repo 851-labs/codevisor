@@ -7,7 +7,33 @@ enum Operation {
     Sending(core.RequestId, client.inspections.Action)
     Rejected(client.inspections.Action, str)
 }
-enum Detail { Closed, Output(client.inspections.Task, ui.Id, Reading<api.BackgroundTaskOutput>) }
+@derive(Copy) struct Panel { state: kit.PopoverState, scroll: ui.Id = ui.Id.none() }
+enum Detail {
+    Closed
+    Output(client.inspections.Task, Panel, Reading<api.BackgroundTaskOutput>)
+    Task(client.inspections.Task, Panel)
+    Mirror(str, Panel)
+    Automation(str, Panel)
+}
+fn Detail.panel(d: Detail) -> kit.PopoverState {
+    match d {
+        .Closed => .Closed
+        .Output(_, p, _) | .Task(_, p) | .Mirror(_, p) | .Automation(_, p) => p.state
+    }
+}
+fn Detail.update(mut d: Detail, m: kit.PopoverMsg, scroll: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    let state = d.panel()
+    state.on(m, mut cmds)
+    if !state.is_open() { d = .Closed; return }
+    let p = Panel { state, scroll }
+    d = match move std.mem.replace(mut d, .Closed) {
+        .Closed => .Closed
+        .Output(task, _, data) => .Output(move task, p, move data)
+        .Task(task, _) => .Task(move task, p)
+        .Mirror(id, _) => .Mirror(move id, p)
+        .Automation(id, _) => .Automation(move id, p)
+    }
+}
 struct Activity {
     local: Reading<client.inspections.SessionTasks> = .Needed
     remote: Reading<client.inspections.RemoteTasks> = .Needed
@@ -22,9 +48,14 @@ pub enum Intent {
     Tool(client.workspaces.MachineId, client.workspaces.ChatId, str)
     Started(Work, core.RequestId)
     Inspect(client.inspections.Task, ui.Id)
+    Task(client.inspections.Task, ui.Id)
+    Automation(str, ui.Id)
+    Mirror(str, ui.Id)
+    Panel(kit.PopoverMsg, ui.Id)
     ChildMenu(str)
+    OutputMenu
     CopyOutput
-    Close
+    RetryOutput
     Propose(client.inspections.Action)
     Accept
     Cancel
@@ -58,11 +89,27 @@ fn Activity.changed(mut a: Activity, id: core.RequestId, move result: Result<(),
                 if op is .Stop(_) { a.detail = .Closed }
                 a.refresh()
                 if op is .Archive(chat) && a.children is .Due(rows) {
-                    let kept: Vec<api.AgentSummary> = []
-                    for row in rows.items {
-                        if row.agent_id != chat { kept.push(row.clone()) }
-                    }
-                    a.children = .Due(api.AgentList { items: move kept })
+                    a.children = .Due(api.AgentList { items: [r.clone() for r in rows.items if r.agent_id != chat] })
+                }
+                if op is .RemoveSubscription(key) && a.subscriptions is .Due(rows) {
+                    a.subscriptions = .Due(api.PluginEventSubscriptionsResponse {
+                        subscriptions: [r.clone() for r in rows.subscriptions if r.id != key]
+                    })
+                }
+                if op is .RemoveFiles(_, machine) && a.mirrors is .Due(rows) {
+                    a.mirrors = .Due(client.inspections.Mirrors {
+                        items: [r.clone() for r in rows.items if r.machine.machine_id != machine]
+                    })
+                }
+                if op is .Stop(.Local(_, key)) && a.local is .Due(rows) {
+                    a.local = .Due(client.inspections.SessionTasks {
+                        background_tasks: [r.clone() for r in rows.background_tasks if r.id != key]
+                    })
+                }
+                if op is .Stop(.Remote(_, key)) && a.remote is .Due(rows) {
+                    a.remote = .Due(client.inspections.RemoteTasks {
+                        items: [r.clone() for r in rows.items if r.task_id != key]
+                    })
                 }
                 a.operation = .Idle
             }
@@ -72,25 +119,38 @@ fn Activity.changed(mut a: Activity, id: core.RequestId, move result: Result<(),
 }
 fn Activity.on(mut a: Activity, move m: Intent, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
-        .Tool(host, chat, id) => return .Some(.Tool(move host, move chat, move id))
+        .Tool(host, chat, id) => {
+            a.detail = .Closed
+            return .Some(.Tool(move host, move chat, move id))
+        }
         .Visit(host, chat) => return .Some(.Visit(move host, move chat))
         .Copy(text) => cmds.copy_text(move text)
         .Started(work, id) => a.start(work, id)
-        .Inspect(task, view_id) => a.detail = .Output(move task, view_id, .Needed)
+        .Inspect(task, anchor) => a.detail = .Output(move task, Panel { state: .Opening { anchor } }, .Needed)
+        .Task(task, anchor) => a.detail = .Task(move task, Panel { state: .Opening { anchor } })
+        .Automation(id, anchor) => a.detail = .Automation(move id, Panel { state: .Opening { anchor } })
+        .Mirror(id, anchor) => a.detail = .Mirror(move id, Panel { state: .Opening { anchor } })
+        .Panel(m, scroll) => a.detail.update(m, scroll, mut cmds)
         .ChildMenu(chat) => if a.operation is .Idle {
             let menu = ui.Menu.new<Msg>()
             menu.item("Archive Agent", .Work(.Propose(.Archive(move chat))))
             cmds.context_menu(move menu)
         }
+        .OutputMenu => {
+            let menu = ui.Menu.new<Msg>()
+            menu.item("Copy Output", .Work(.CopyOutput))
+            cmds.context_menu(move menu)
+        }
         .CopyOutput => if a.detail is .Output(_, _, data) && data.data() is .Some(output) {
             cmds.copy_text(std.text.join(output.lines, "\n"))
         }
-        .Close => a.detail = .Closed
+        .RetryOutput => a.detail.refresh()
         .PollRemote(id) => if a.remote.completed(id) { a.remote.refresh() }
         .Follow(id) => if a.detail is .Output(_, _, data) && data is .Ready(old, _) && old == id {
             a.detail.refresh()
         }
         .Propose(action) => if a.operation is .Idle {
+            a.detail.update(.Dismiss { restore: true }, ui.Id.none(), mut cmds)
             a.operation = if action is .Stop(_) { .Requested(move action) } else { .Confirm(move action) }
         }
         .Accept => if a.operation is .Confirm(action) | .Rejected(action, _) {
@@ -155,16 +215,19 @@ fn Operation.pending(op: Operation, action: client.inspections.Action) -> bool {
     false
 }
 fn Detail.refresh(mut d: Detail) {
+    if !(d is .Output(_, _, _)) { return }
     let .Output(task, view_id, data) = std.mem.replace(mut d, .Closed) else { return }
     data.refresh()
     d = .Output(move task, view_id, move data)
 }
 fn Detail.start(mut d: Detail, id: core.RequestId) {
+    if !(d is .Output(_, _, _)) { return }
     let .Output(task, view_id, data) = std.mem.replace(mut d, .Closed) else { return }
     data.begin(id)
     d = .Output(move task, view_id, move data)
 }
 fn Detail.finish(mut d: Detail, id: core.RequestId, move result: Result<api.BackgroundTaskOutput, api.Failure>) {
+    if !(d is .Output(_, _, _)) { return }
     let .Output(task, view_id, data) = std.mem.replace(mut d, .Closed) else { return }
     data.finish(id, move result)
     d = .Output(move task, view_id, move data)
