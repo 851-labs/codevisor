@@ -53,7 +53,21 @@ priv fn name_for(pc: u32) -> Option<str> needs { Symbols } {
     .Some(std.text.from_utf8_lossy(name[0..n]))
 }
 
-/// Only the worker calls this, before arming another capture. Never use a symbol from the pending file.
+/// Move only completed records. A retry never opens the file owned by the active signal handler.
+pub fn prepare(path: str) needs { std.sys.Fs } {
+    let record = std.sys.Fs.read_text(path) ?? return
+    if (try std.json.decode<Record>(record)) is .Err(_) { discard(path); return }
+    let old = client.errors.waiting(path)
+    if (try std.sys.Fs.stat(old[0])) is .Ok(_) {
+        // At capacity keep the last two crashes. A rename failure leaves the current record in place.
+        discard(old[1])
+        std.sys.Fs.rename(old[0], old[1]) catch { _ => return }
+    }
+    // A concurrent opt-out may already have removed the source. Never recreate it from memory.
+    let _ = try std.sys.Fs.rename(path, old[0])
+}
+
+/// Only the worker calls this. Never use a symbol from the pending file.
 pub fn replay(path: str, sharing: Sharing, build: Build) needs {
     Symbols, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
@@ -64,4 +78,5 @@ pub fn replay(path: str, sharing: Sharing, build: Build) needs {
 pub fn disable(path: str) needs { Native, std.sys.Fs } {
     Native.stop()
     discard(path)
+    for old in client.errors.waiting(path) { discard(old) }
 }

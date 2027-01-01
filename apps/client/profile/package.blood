@@ -4,6 +4,7 @@ Package {
     caps: [.Clock, .Fs, .Process]
     test_caps: [.Random]
     deps: [
+        Dep { name: "client.errors" }
         Dep { name: "client.drafts" }, Dep { name: "client.launch" }, Dep { name: "client.preferences" }
         Dep { name: "core" }, Dep { name: "worker", caps: [.Clock] }
     ]

@@ -11,17 +11,28 @@ fn trial(args: [str]) -> Option<Trial> needs { std.sys.Env } {
 }
 
 enum Recorder { Waiting, Ready, Replaying, Purging, Off, Recording, Unavailable }
-enum Replay { Finished }
+enum Replay { Prepared }
 
-/// Replay runs once, before the window thread installs its own handlers.
+/// Reserve the current launch before making any network request. Retry offline reports on this worker.
 fn send_pending(end: std.sync.Channel<worker.WorkerEnd<errors.live.Sharing, Replay>>, folder: str, t: Trial)
     needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, worker.Wake, errors.live.Symbols } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
     if line.next() is .Some(sharing) {
         let path = profile.pending_report(folder)
-        errors.live.replay(path, sharing, t.build)
-        line.post(.Finished)
+        errors.live.prepare(path)
+        line.post(.Prepared)
+        let delay = 5000u64
+        loop {
+            let remaining = false
+            for old in errors.waiting(path) {
+                if line.try_next() is .Some(.Off) { return }
+                errors.live.replay(old, sharing, t.build)
+                if (try std.sys.Fs.stat(old)) is .Ok(_) { remaining = true }
+            }
+            if !remaining || !(line.next_within(delay) is .TimedOut) { return }
+            if delay < 160000 { delay *= 2 }
+        }
     }
 }
 
@@ -46,6 +57,7 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<errors.live.Sharing, Replay>
         }
         .Replaying | .Purging => {
             if !allow && a.recorder is .Replaying {
+                line.send_latest(.Off, { _ => false })
                 errors.live.disable(path)
                 a.recorder = .Purging
             }
@@ -54,6 +66,7 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<errors.live.Sharing, Replay>
         }
         .Recording | .Unavailable => {
             if !allow {
+                line.send_latest(.Off, { _ => false })
                 errors.live.disable(path)
                 a.recorder = .Off
             }

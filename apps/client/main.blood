@@ -129,6 +129,7 @@ pub fn main() -> u8 {
                             a.window.record_drafts()
                             if a.recorder is .Recording { errors.live.Native.busy(0) }
                             if a.recorder is .Recording | .Replaying && !a.window.may_report() {
+                                workers.reports.send_latest(.Off, { _ => false })
                                 errors.live.disable(profile.pending_report(folders.profile))
                                 a.recorder = if a.recorder is .Replaying { .Purging } else { .Off }
                             }

@@ -133,3 +133,27 @@ test "the reporter hides its own calls and compiler hashes" {
         assert envelope(r, example(), lookup) is .None
     }
 }
+
+@tag("live") test "offline retries leave the recorder free and revocation clears every slot" {
+    provide { std.sys.Host, Native } {
+        let path = "retry-${std.Uuid.text(std.Uuid.v4()?)}"
+        defer disable(path)
+        let old = client.errors.waiting(path)
+        let r = sample()
+        for code in [1u8, 2u8, 3u8] {
+            r.kind = code
+            std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(r)))?
+            prepare(path)
+            assert (try std.sys.Fs.read(path)) is .Err(_)
+        }
+        assert std.json.decode<Record>(std.sys.Fs.read_text(old[1])?)?.kind == 2
+        assert std.json.decode<Record>(std.sys.Fs.read_text(old[0])?)?.kind == 3
+        assert Native.start(std.bytes.of_str(path), 456) == 1
+        Native.report(4)
+        Native.stop()
+        assert std.json.decode<Record>(std.sys.Fs.read_text(path)?)?.kind == 4
+        disable(path)
+        for file in old { assert (try std.sys.Fs.read(file)) is .Err(_) }
+        assert (try std.sys.Fs.read(path)) is .Err(_)
+    }
+}

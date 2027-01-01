@@ -16,3 +16,7 @@ pub service Reports {
     fn note(step: Step)
     fn report(fault: Fault)
 }
+
+/// Newest first so opt-out removes each rename source before its destination.
+/// The live handler owns only the unsuffixed path.
+pub fn waiting(path: str) -> [str; 2] { ["$path.retry", "$path.older"] }
