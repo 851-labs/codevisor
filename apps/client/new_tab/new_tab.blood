@@ -28,14 +28,14 @@ fn Choice.content(c: Choice, path: str) -> client.workspaces.TabContent {
 
 pub enum Msg {
     Mounted(ui.Id), MountedQuietly(ui.Id), Search(str), Step(bool, ui.Id, ui.Id)
-    Choose(Choice), Back, Open
+    Choose(Choice)
     Options(client.workspaces.TabOptions)
 }
 @derive(Eq, Show) pub enum Out { Chosen { title: str, content: client.workspaces.TabContent } }
-enum Page { Options { query: str, selected: u64 }, File(str) }
 pub struct State {
     pub options: client.workspaces.TabOptions = client.workspaces.TabOptions {}
-    priv page: Page = .Options { query: "", selected: 0 }
+    priv query: str = ""
+    priv selected: u64 = 0
     priv field: ui.Id = ui.Id.none()
 }
 pub fn State.new() -> State { State {} }
@@ -61,9 +61,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
     match move m {
         .Options(options) => {
             s.options = options
-            if s.page is .Options { query, selected } && selected >= s.matches(query).len() {
-                s.page = .Options { query: query.clone(), selected: 0 }
-            }
+            if s.selected >= s.matches(s.query).len() { s.selected = 0 }
         }
         .MountedQuietly(id) => s.field = id
         .Mounted(id) => {
@@ -72,37 +70,23 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .Search(text) => {
             cmds.scroll(s.field, .Reveal, false)
-            s.page = if s.page is .File(_) { .File(text.clone()) } else {
-                .Options { query: text.clone(), selected: 0 }
-            }
+            s.query = text.clone()
+            s.selected = 0
         }
-        .Step(back, rows, scroll) => if s.page is .Options { query, selected } {
-            let choices = s.matches(query)
+        .Step(back, rows, scroll) => {
+            let choices = s.matches(s.query)
             let count = choices.len()
             if count > 0 {
-                let next = (selected + if back { count - 1 } else { 1 }) % count
+                let next = (s.selected + if back { count - 1 } else { 1 }) % count
                 if next == 0 { cmds.scroll(scroll, .Start, false) }
                 else if next + 1 == count { cmds.scroll(scroll, .End, false) }
                 else { cmds.scroll(rows.child(choices[next].title()), .Reveal, false) }
-                s.page = .Options { query: query.clone(), selected: next }
+                s.selected = next
             }
         }
         .Choose(choice) if !s.offers(choice) => return .None
-        .Choose(.File) => {
-            s.page = .File("")
-            cmds.focus(s.field)
-        }
+        .Choose(.File) => return .Some(.Chosen { title: "Open File", content: .File { path: "/" } })
         .Choose(c) => return .Some(.Chosen { title: c.title(), content: c.content("") })
-        .Back => {
-            s.page = .Options { query: "", selected: 0 }
-            cmds.focus(s.field)
-        }
-        .Open => if s.page is .File(text) {
-            let path = std.text.trim(text)
-            if !path.is_empty() {
-                return .Some(.Chosen { title: path.clone(), content: Choice.File.content(path) })
-            }
-        }
     }
     .None
 }
@@ -123,39 +107,22 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                 let id = kit.field_id(v.scope_id().child("search"))
                 if id != s.field { v.tell_first(.Mounted(id)) }
                 let keys = v.is_focused(id)
-                match s.page {
-                    .Options { query, selected } => {
-                        let field = kit.SearchField {
-                            w: inner, prompt: "Open in This Tab", accessibility_label: "Search new tab options"
-                        }
-                        kit.search_field(mut v, "search", query, field, p) { move text => .Search(text) }
-                        let choices = s.matches(query)
-                        if choices.is_empty() {
-                            let look = ui.Style { color: .Some(p.secondary), font: p.font(.Body) }
-                            v.text("empty", "No matching options", v.style(look))
-                        } else if keys {
-                            v.key_first(.Down, ui.Mods {}, .Step(false, v.scope_id(), list))
-                            v.key_first(.Up, ui.Mods {}, .Step(true, v.scope_id(), list))
-                            v.key(.Enter, ui.Mods {}, .Choose(choices[selected]))
-                        }
-                        for i in 0..choices.len() {
-                            let c = choices[i]
-                            c.row(keys && i == selected, inner, p, mut v)
-                        }
-                    }
-                    .File(path) => {
-                        let field = kit.SearchField { w: inner, prompt: "Workspace file path", clears_on_escape: false }
-                        kit.search_field(mut v, "search", path, field, p) { move text => .Search(text) }
-                        if keys {
-                            v.key(.Escape, ui.Mods {}, .Back)
-                            v.key(.Enter, ui.Mods {}, .Open)
-                        }
-                        let enabled = !std.text.trim(path).is_empty()
-                        let state = kit.ControlState { is_enabled: enabled }
-                        let button = kit.Button { w: inner, role: .Primary, state }
-                        kit.button(mut v, "open", "Open File", button, p, .Open)
-                        kit.button(mut v, "back", "Back", kit.Button { w: inner }, p, .Back)
-                    }
+                let field = kit.SearchField {
+                    w: inner, prompt: "Open in This Tab", accessibility_label: "Search new tab options"
+                }
+                kit.search_field(mut v, "search", s.query, field, p) { move text => .Search(text) }
+                let choices = s.matches(s.query)
+                if choices.is_empty() {
+                    let look = ui.Style { color: .Some(p.secondary), font: p.font(.Body) }
+                    v.text("empty", "No matching options", v.style(look))
+                } else if keys {
+                    v.key_first(.Down, ui.Mods {}, .Step(false, v.scope_id(), list))
+                    v.key_first(.Up, ui.Mods {}, .Step(true, v.scope_id(), list))
+                    v.key(.Enter, ui.Mods {}, .Choose(choices[s.selected]))
+                }
+                for i in 0..choices.len() {
+                    let c = choices[i]
+                    c.row(keys && i == s.selected, inner, p, mut v)
                 }
             }
         }

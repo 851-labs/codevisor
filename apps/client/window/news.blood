@@ -155,7 +155,10 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     for e in move client.workspaces.Review.take_events() { events.push(.Review(move e)) }
     for e in move client.workspaces.Terminals.take_events() { events.push(.Terminal(move e)) }
     for e in move client.inspections.Inspections.take_events() { out.push(.Inspector(.Answer(move e))) }
-    for e in move client.workspaces.Files.take_events() { out.push(.Inspector(client.inspector.Msg.event(move e))) }
+    for e in move client.workspaces.Files.take_events() {
+        if s.inspector.awaits_files(e) { out.push(.Inspector(client.inspector.Msg.event(move e))) }
+        else { events.push(.Files(move e)) }
+    }
     for a in move client.pane_sync.Panes.take_events() { out.push(.Page(a.workspace.clone(), .Written(move a))) }
     for page in s.pages {
         if move page.publish() is .Some(m) { out.push(.Page(page.id().to_owned(), move m)) }

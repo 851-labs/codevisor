@@ -5,6 +5,7 @@ namespace client.contents
 /// One case for each kind, with the state of its part.
 pub enum State {
     Side(client.new_chat.Side)
+    Picker(client.files.Picker)
     Simulator(client.simulator.State)
     Desktop(client.desktop.Pane)
     Chat(client.conversation.State), Shell(client.shell.State)
@@ -14,6 +15,7 @@ pub enum State {
 }
 pub enum Msg {
     Side(client.new_chat.SideMsg)
+    Picker(client.files.Pick)
     Simulator(client.simulator.Msg)
     Desktop(client.desktop.PaneMsg)
     Chat(client.conversation.Msg), Shell(client.shell.Msg), Editor(client.editor.Msg), Review(client.review.Msg)
@@ -21,6 +23,7 @@ pub enum Msg {
 }
 /// What a service says about what a pane shows.
 pub enum PaneEvent {
+    Files(client.workspaces.FileEvent)
     Found(client.find.Answer)
     Browser(client.links.Answer)
     Model(client.models.Event)
@@ -43,7 +46,8 @@ pub enum Out {
 pub fn State.new(content: client.workspaces.TabContent) -> State {
     match content {
         .Desktop { display } => .Desktop(.Choose(display.clone()))
-        .File { path } => .Editor(client.editor.State.new(path))
+        .File { path } => if path.ends_with("/") { .Picker(client.files.Picker.new(path)) }
+            else { .Editor(client.editor.State.new(path)) }
         .Changes => .Review(client.review.State.new())
         .Empty => .NewTab(client.new_tab.State.new())
         .Terminal => .Shell(client.shell.State.new())
@@ -56,6 +60,7 @@ pub fn State.new(content: client.workspaces.TabContent) -> State {
 pub fn State.surface(s: State) -> Option<ui.Id> {
     let id = match s {
         .Side(part) => part.surface()
+        .Picker(part) => part.surface_id()
         .Desktop(_) => return .None
         .Chat(part) => part.surface_id(), .Shell(part) => part.surface_id(), .Editor(part) => part.surface_id()
         .Simulator(part) => part.surface_id()
@@ -69,7 +74,7 @@ pub fn State.symbol(s: State) -> kit.Symbol {
         .Desktop(_) => client.icons.Icon.Desktop
         .Simulator(_) => client.icons.Icon.Simulator
         .Side(_) | .Chat(_) => client.icons.Icon.Chat, .Shell(_) => client.icons.Icon.Terminal
-        .Editor(_) => client.icons.Icon.File
+        .Editor(_) | .Picker(_) => client.icons.Icon.File
         .Review(_) => client.icons.Icon.Changes, .NewTab(_) => client.icons.Icon.EmptyTab,
         .Placeholder(content) => client.icons.for_tab(content)
     }
@@ -91,6 +96,19 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s = .Side(move part)
             if out is .Some(.Reserve(key)) { return .Some(.Reserve(key.clone())) }
             .None
+        }
+        (.Picker(part), .Picker(m)) => {
+            let result = cmds.scope({ (move m: client.files.Pick) -> Msg => .Picker(move m) }) { mut c =>
+                part.on(move m, mut c)
+            }
+            let .Some(path) = move result else {
+                s = .Picker(move part)
+                return .None
+            }
+            let name = if (try std.text.rfind(path, "/")) is .Ok(i) { path[i + 1..].clone() } else { path.clone() }
+            let content = client.workspaces.TabContent.File { path }
+            s = State.new(content)
+            .Some(.Becomes { title: name, content })
         }
         (.NewTab(part), .NewTab(m)) => {
             let result = cmds.scope({ (move m: client.new_tab.Msg) -> Msg => .NewTab(move m) }) { mut c =>
@@ -158,6 +176,7 @@ pub fn State.accepts(s: State, event: PaneEvent) -> bool {
         if event is .Model(e) { return part.draft.accepts(e) }
     }
     match event {
+        .Files(e) => s is .Picker(part) && part.accepts(e.id())
         .Found(e) => s is .Chat(part) && part.awaits_find(e)
         .Browser(e) => s is .Chat(part) && part.awaits_browser(e)
         .Image(e) => s is .Chat(part) && part.expects_image(e.id)
@@ -173,6 +192,7 @@ pub fn State.accepts(s: State, event: PaneEvent) -> bool {
 }
 pub fn Msg.event(move event: PaneEvent) -> Msg {
     match move event {
+        .Files(e) => .Picker(.Answer(move e))
         .Found(e) => .Chat(.Found(move e))
         .Browser(e) => .Chat(.BrowserAnswer(e))
         .Image(e) => .Chat(.Image(move e))
@@ -197,11 +217,15 @@ pub fn State.ask(
 ) -> Option<Msg> needs {
     client.pane_sync.Panes
     client.find.Search, client.links.Browser, client.models.Models, client.chats.Bodies, client.uploads.Uploads
-    client.answers.Answers
+    client.answers.Answers, client.workspaces.Files
     client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals
 } {
     if s is .Side(part) { return .Some(.Side(part.ask(space, shows)?)) }
     if shows && s is .NewTab(part) && part.options != options { return .Some(.NewTab(.Options(options))) }
+    if shows && s is .Picker(part) {
+        let m = part.ask(space) ?? return .None
+        return .Some(.Picker(move m))
+    }
     if shows && s is .Desktop(part) {
         let desktop = options.desktop
         if part is .Choose(_) { return .Some(.Desktop(.Offer(desktop))) }
@@ -264,6 +288,11 @@ pub fn Msg.viewed() -> Msg { .Review(.Viewed) }
 pub fn Msg.comment() -> Msg { .Review(.Comment) }
 
 pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
+    if s is .Picker(_) {
+        let .Picker(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
+        part.recover(why)
+        s = .Picker(move part)
+    }
     if s is .Shell(_) {
         let .Shell(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State.new())) else { return }
         part.recover(why)

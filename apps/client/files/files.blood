@@ -36,6 +36,9 @@ pub fn State.new() -> State {
         })
     }
 }
+pub fn State.awaits_listing(s: State, id: core.RequestId) -> bool {
+    s.load is .Loading(_, wait) && wait.id() == id
+}
 pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> needs { client.workspaces.Files } {
     if s.transfer is .Sending(op) {
         return .Some(.Sending(client.workspaces.Files.transfer(space.machine, space.root, op)))
@@ -196,8 +199,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
     }
     .None
 }
-fn State.status(s: State) -> str {
-    match s.load {
+fn State.status(s: State) -> str { s.load.status() }
+fn Load.status(load: Load) -> str {
+    match load {
         .Waiting(_) | .Loading(_, .Quiet(_)) => ""
         .Loading(.Search(_), _) => "Searching…", .Loading(_, _) => "Loading…"
         .Failed(_, reason) => reason.clone(), .Offline(_, reason) => "Offline · $reason"

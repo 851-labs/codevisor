@@ -21,6 +21,9 @@ pub fn State.draw(
         .Shell(part) => v.scope("terminal", { (move m: client.shell.Msg) -> Msg => .Shell(move m) }) { mut v =>
             part.draw(size, p, mut v)
         }
+        .Picker(part) => v.scope("picker", { (move m: client.files.Pick) -> Msg => .Picker(move m) }) { mut v =>
+            part.draw(size, p, mut v)
+        }
         .Editor(part) => v.scope("editor", { (move m: client.editor.Msg) -> Msg => .Editor(move m) }) { mut v =>
             part.draw(size, p, mut v)
         }

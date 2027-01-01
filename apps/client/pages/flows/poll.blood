@@ -10,7 +10,7 @@ pub bundle Services = {
     client.pane_sync.Panes
     client.uploads.Uploads
     client.find.Search, client.links.Browser, client.models.Models, client.chats.Bodies
-    client.answers.Answers
+    client.answers.Answers, client.workspaces.Files
     client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals
 }
 
