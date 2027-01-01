@@ -94,9 +94,10 @@ fn App.next_picture(
         on(mut app, move msg, move cmds)
     }
     let tools = std.mem.replace(mut a.window.tools, dev_tools.tools.DevTools.new())
-    a.window = window.State.new(match picture {
-        .Agents => samples.with_agents(), .History => samples.long_snapshot(1), _ => samples.snapshot()
-    })
+    let snapshot = if picture is .Agents { samples.with_agents() } else if picture is .History {
+        samples.long_snapshot(1)
+    } else { samples.snapshot() }
+    a.window = window.State.new(move snapshot)
     a.window.tools = move tools
     dev_tools.tools.resize_window(sh, ui.Size { w: picture.width(), h: window.DEFAULT_SIZE.h })
     // They come with the next turn, when the window has its size.

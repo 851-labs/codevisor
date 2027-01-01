@@ -116,3 +116,34 @@ test "a cycle loses its own edges but keeps its descendants" {
     f.break_cycles()
     assert f.links == [.Fork(1), .Root, .Root, .Created(0)]
 }
+
+test "quiet work stays visible without an owner and waits on a known owner only while running" {
+    let machine = client.workspaces.MachineId { text: "m" }
+    let chat = client.workspaces.ChatId { text: "owner" }
+    let owner = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "a" }, title: "Owner", machine: machine.clone()
+        tabs: [client.workspaces.Tab {
+            title: "Owner", id: client.workspaces.TabId { text: "a" }
+            content: .Chat { id: chat.clone(), attention: .None }
+        }]
+    }
+    let child = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "b" }, title: "Child", machine: machine.clone()
+        tabs: [client.workspaces.Tab {
+            title: "Child", id: client.workspaces.TabId { text: "b" }, parent: .Created { chat, machine }
+            content: .Chat { id: client.workspaces.ChatId { text: "child" }, attention: .Working }
+        }]
+    }
+    let known = client.workspaces.Snapshot { workspaces: [child.clone()] }
+    let groups = client.filing.Groups.new()
+    assert family(known, groups, .NewChat).links == [.Root]
+    known.archived = [owner.clone()]
+    assert family(known, groups, .NewChat).links == [.Hidden]
+    assert family(known, groups, .Workspace(child.id.clone())).links == [.Root]
+    known.archived.clear()
+    known.workspaces.push(owner)
+    let f = family(known, groups, .NewChat)
+    assert f.waiting.contains(1) && !f.children.contains(1)
+    known.workspaces[0].tabs[0].content = .Chat { id: client.workspaces.ChatId { text: "child" }, attention: .Question }
+    assert !family(known, groups, .NewChat).waiting.contains(1)
+}

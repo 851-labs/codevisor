@@ -7,7 +7,8 @@ fn parent_of(x: api.SessionSummary) -> client.workspaces.Parent {
         return .Created { chat: client.workspaces.ChatId { text: id.clone() }, machine }
     }
     if x.forked_from_agent_id is .Some(id) {
-        let machine = client.workspaces.MachineId { text: x.forked_from_agent_machine_id.clone() ?? x.server_id.clone() }
+        let target = x.forked_from_agent_machine_id.clone() ?? x.server_id.clone()
+        let machine = client.workspaces.MachineId { text: target }
         return .Fork { chat: client.workspaces.ChatId { text: id.clone() }, machine }
     }
     .Root
