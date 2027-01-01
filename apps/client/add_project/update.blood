@@ -53,6 +53,10 @@ priv fn State.foreground(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) -> Opti
             s = .Open(machine.clone(), .Git(r.receive(answer, mut c)))
             return .None
         }
+        if s is .Open(host, .Browse(f, .Waiting(path, id))) && id == e.id {
+            s = .Open(host.clone(), f.loaded(path, e.answer.clone()))
+            return .None
+        }
         let .Open(machine, .Waiting(task, id)) = s else { return .None }
         if id != e.id { return .None }
         if e.answer is .Added(.Ok(p)) {
@@ -74,13 +78,7 @@ fn Task.answer(task: Task, move answer: client.projects.Answer) -> Page {
         .Folder(.Ok(folder)) => {
             let hidden = match task { .List(_, h) => h, .Go(f, _) => f.hidden
                 .Add(_) | .Create(_, _) => false }
-            let items = [kit.ComboOption {
-                id: e.path.clone(), title: e.name.clone(), detail: if e.is_git_repo { "Git" } else { "" }
-                symbol: client.icons.Icon.Project.symbol()
-            } for e in folder.entries]
-            .Browse(Folder {
-                path: move folder.path, parent: move folder.parent, hidden, menu: kit.ComboMenu { options: items }
-            }, kit.ComboPanelState.new())
+            .Browse(Folder.listing(move folder, hidden), .Ready)
         }
         .Created(.Ok(folder)) => {
             let hidden = task is .Create(f, _) && f.hidden
@@ -94,7 +92,7 @@ fn Task.answer(task: Task, move answer: client.projects.Answer) -> Page {
             .Failed(task.clone(), "The machine returned an unexpected answer.")
     }
 }
-priv fn browse(f: Folder) -> Page { .Browse(f.clone(), kit.ComboPanelState.new()) }
+fn browse(f: Folder) -> Page { .Browse(f.clone(), .Ready) }
 priv fn next_page(move page: Page, move m: Msg, mut c: ui.Cmds<Msg>) -> Page {
     match (move page, move m) {
         (_, .Clone) => .Git(.Editing(Repository {}))
@@ -120,18 +118,7 @@ priv fn next_page(move page: Page, move m: Msg, mut c: ui.Cmds<Msg>) -> Page {
             if menu.selected.is_empty() { return .Recent(move menu, move status) }
             .Selected(move menu.selected)
         }
-        (.Browse(f, panel), .Pick(m)) => {
-            if panel.on(move m, f.menu, mut c) is .Some(choice) { return .Queued(.List(choice.id.clone(), f.hidden)) }
-            .Browse(move f, move panel)
-        }
-        (.Browse(f, _), .Choose) => .Selected(move f.path)
-        (.Browse(f, _), .Home) => .Queued(.List("~", f.hidden))
-        (.Browse(f, _), .Parent) => {
-            if f.parent is .Some(path) { .Queued(.List(path.clone(), f.hidden)) } else { browse(f) }
-        }
-        (.Browse(f, _), .Hidden) => .Queued(.List(move f.path, !f.hidden))
-        (.Browse(f, _), .Go) => .Enter(move f, .Path(""))
-        (.Browse(f, _), .New) => .Enter(move f, .Name(""))
+        (.Browse(f, progress), action) => f.navigate(move progress, move action, mut c)
         (.Enter(f, _), .Back) => browse(f)
         (.Enter(f, .Name(_)), .Type(t)) => .Enter(move f, .Name(move t))
         (.Enter(f, .Path(_)), .Type(t)) => .Enter(move f, .Path(move t))

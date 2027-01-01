@@ -89,10 +89,8 @@ The machine, project and run location menus point back to their own controls. Wh
 - [ ] (M) Remember my sandbox profile and tell me if it is unavailable instead of switching to the host. waits for client-sandboxes
 - [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
 - [ ] (M) Add a folder on this Mac with the system folder chooser. waits for client-mac
-- [ ] (M) Browse a remote folder in columns, move left and right with the keyboard and create a folder in the column I choose.
 - [ ] (S) See the last recent folders while suggestions refresh, without mixing folders from two machines.
-- [ ] (S) Check the keyboard shortcuts for hidden folders, Home, parent, Go to Folder and New Folder on another machine.
-- [ ] (S) Check that I can correct a file path or a relative path without retyping it, and tell an empty folder from one I cannot read.
+- [ ] (S) Correct a path in the Go to Folder bar while keeping the columns visible.
 - [ ] (M) Offer to import earlier chats from the folder I added and check that retrying an import skips chats already there.
 - [ ] (S) Suggest a folder name from the repository link and keep any name I type instead.
 - [ ] (M) Check a private clone through Git sign-in, copying the code, waiting, expiry and retry on the chosen machine.

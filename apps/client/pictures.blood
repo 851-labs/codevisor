@@ -194,6 +194,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             ]
         }
         .ImportChats => [
+            .AddProject(.Open)
             .AddProject(.Host(workspaces.MachineId { text: "laptop" }))
             .AddProject(.Asked(core.RequestId.new(800)))
             .AddProject(.Event(projects.Event {
@@ -201,7 +202,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
                     name: "orchard", path: "/sample/orchard", session_count: 2
                 }]))
             }))
-            .AddProject(.Pick(.Pick("/sample/orchard"))), .AddProject(.Submit)
+            .AddProject(.Tile("/sample/orchard")), .AddProject(.Submit)
         ]
         .NewChat => [], .Tabs => [.Sidebar(.Group(.Machine)), open], .Split => [open, .Run("pane.split-right"), .Run("pane.split-down")]
         .Drawer => [open, .Run("sidebar")], .Palette => [open, .Run("commands")]

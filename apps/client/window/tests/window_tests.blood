@@ -657,8 +657,8 @@ test "adding a folder on the selected machine keeps the draft" {
         d.type_text("garden")
         d.key(.Enter)
         for i in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
-        assert d.shows("/sample/garden")
         d.click("Choose")
+        assert d.shows("/sample/garden")
         d.click("Add")
         for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         assert d.shows("Message") && d.shows("Send")
