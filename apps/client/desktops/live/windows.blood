@@ -12,7 +12,19 @@ priv fn release(move start: Start) {
     worker.close_worker_end(move end)
 }
 
-pub fn run_windows(starts: std.sync.Channel<Start>) needs {
+/// One independent reader per configured machine. Cancelling the parent joins them all.
+pub fn run_windows(starts: std.sync.Channel<Start>, count: u64) needs {
+    client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.tasks.Tasks
+} {
+    scope {
+        let readers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        for _ in 1..count { readers.push(fork { serve(starts) }) }
+        serve(starts)
+        for task in move readers { std.tasks.Task.cancel(move task) }
+    }
+}
+
+priv fn serve(starts: std.sync.Channel<Start>) needs {
     client.calls.Addresses, worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
 } {
     while move (try starts.recv()) is .Ok(start) {
@@ -39,7 +51,7 @@ pub fn close_windows(move starts: std.sync.Channel<Start>, move windows: std.syn
     std.sync.Channel.close_drain(move starts) { move item => release(move item) }
 }
 
-fn start_window(starts: std.sync.Channel<Start>, mut all: Vec<Window>, id: u64) {
+priv fn start_window(starts: std.sync.Channel<Start>, mut all: Vec<Window>, id: u64) {
     for w in all { if w.id == id { w.close() } }
     all.retain { w => w.id != id }
     let (line, end) = worker.open<client.desktops.Request, client.desktops.Event>()

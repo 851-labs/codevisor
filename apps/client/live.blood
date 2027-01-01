@@ -292,8 +292,8 @@ fn Workers.run_while(
         defer std.tasks.Task.cancel(move directing)
         let viewing = fork { mac_viewer.live.run(k.mac_end) }
         defer std.tasks.Task.cancel(move viewing)
-        let viewers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
-        for _ in 0..viewer_count { viewers.push(fork { desktops.live.run_windows(k.viewer_starts) }) }
+        let viewers = fork { desktops.live.run_windows(k.viewer_starts, viewer_count) }
+        defer std.tasks.Task.cancel(move viewers)
         let sharing = fork { desktops.live.run(k.desktop_end) }
         defer std.tasks.Task.cancel(move sharing)
         let streaming = fork { console.run(k.terminal_end) }
@@ -330,7 +330,6 @@ fn Workers.run_while(
         let _ = k.transfers.flush(deadline, { id => .Flush(id) })
         let _ = k.files.with { mut l => l.flush(deadline) }
         let _ = k.machines.flush(deadline, { id => .Flush(id) })
-        for task in move viewers { std.tasks.Task.cancel(move task) }
     }
 }
 fn Workers.close(move k: Workers) {
