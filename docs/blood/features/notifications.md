@@ -24,7 +24,6 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 - [ ] (M) See the banner disappear immediately when I archive an agent without a tab, even if nothing else happens. The Blood server fix needs a live check. The original server still delays this update.
 - [ ] (M) Get a single Notification Center alert on Mac, open the exact chat from it and clear it when read or replaced. (waits for client-mac-2)
 - [ ] (M) Click a Windows toast to open the exact chat and check replacement. One background completion appeared in Windows history and opening the chat cleared just that entry. (waits for client-windows)
-- [ ] (M) See “Chat” for an unnamed chat and the message and attachments for a bot. Open the right bot or bot agent from a live banner.
 - [ ] (M) Keep alerts silent in menu bar mode and see why in Settings and when restarting into that mode. (waits for app-life)
 - [ ] (M) See the round preview icons, muted empty list and spacing from Swift on the Mac notification page. (waits for client-mac-2)
 - [ ] (M) See whether alerts are allowed, denied, managed or waiting for my choice in General and Notifications. Allow them or open System Settings and see the change on return. (waits for client-mac-2)
@@ -39,6 +38,12 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 Settings imported WAV, MP3, M4A, AIFF and CAF and invoked each preview. All five non-silent files survived relaunch. Settings rejected a six-second WAV.
 
 ## Linux verification
+
+A scratch bot sent a message with an attached text file. Activating its single desktop alert raised the right conversation and cleared the unread count. An attached agent failed silently while nobody was following it. With that agent open and the window minimized, a question produced one Action required banner. After switching back to Code, its action reopened the bot and the exact agent with the pending question.
+
+A chat renamed to an empty title produced “Chat finished” with “Chat” in the body. Its action opened the original chat and cleared its unread count. Whitespace-only titles use the same fallback.
+
+The Linux notification service draws text with its own fonts. On a desktop without emoji support, Swift’s paperclip became a box containing a character number. Linux uses “Attached” before the filenames so the message remains readable. Mac and Windows keep the paperclip.
 
 Two real chats on the scratch server shared a split. With the window minimized, a completion on the opposite side produced one desktop banner. Its action raised the workspace, selected that pane and advanced the read receipt. Both directions worked in light and dark. The split was recreated between runs before the layout fix in #3166.
 

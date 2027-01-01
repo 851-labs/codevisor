@@ -57,11 +57,15 @@ pub fn Kind.delivery(k: Kind, active: bool, p: client.preferences.Preferences) -
 
 @derive(Eq) pub struct Content { pub title: str, pub body: str }
 pub fn Kind.content(k: Kind, name: str, bot: Option<api.BotMessagePreview>) -> Content {
-    let chat = if name.is_empty() { "Chat" } else { name.clone() }
+    let chat = if std.text.trim(name).is_empty() { "Chat" } else { name.clone() }
     if k == .Finished && bot is .Some(message) {
         let lines: Vec<str> = []
         if !message.text.is_empty() { lines.push(message.text.clone()) }
-        if !message.attachment_names.is_empty() { lines.push("📎 ${std.text.join(message.attachment_names, ", ")}") }
+        if !message.attachment_names.is_empty() {
+            // Linux notification daemons can run without an emoji font.
+            let prefix = match std.os.target_os() { 1 | 2 => "📎", _ => "Attached" }
+            lines.push("${prefix} ${std.text.join(message.attachment_names, ", ")}")
+        }
         return Content { title: chat, body: std.text.join(lines, "\n") }
     }
     Content { title: match k { .Finished => "Chat finished", .ActionRequired => "Action required" }, body: chat }
