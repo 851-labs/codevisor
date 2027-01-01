@@ -240,3 +240,5 @@ fn State.machines_to_ask_again(
         .Workspaces { .. } | .BotSessions { .. } | .Sessions { .. } => []
     }
 }
+
+pub fn State.may_report(s: State) -> bool { s.chosen.preferences.may_report() }

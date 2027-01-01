@@ -7,7 +7,7 @@ namespace client.errors.live
     frames: Vec<u32>
     build: u64
 }
-pub struct Build {
+@derive(std.Json) pub struct Build {
     pub version: str
     pub number: u64
     pub channel: str
@@ -59,7 +59,7 @@ fn envelope(r: Record, b: Build, symbol: u32 -> Option<str>) -> Option<str> need
     if frames.is_empty() { return .None }
     let id = std.Uuid.text(std.Uuid.v4() ?? return .None).replace("-", "")
     let head = "{\"event_id\":\"$id\"}\n{\"type\":\"event\"}\n"
-    let event = "{\"event_id\":\"$id\",\"platform\":\"other\",\"level\":\"error\",\"environment\":\"trial\","
+    let event = "{\"event_id\":\"$id\",\"platform\":\"other\",\"level\":\"error\",\"environment\":\"development\","
     event.push("\"release\":\"codevisor-client@${b.version}\",\"dist\":\"${b.number}\",")
     event.push("\"tags\":{\"runtime\":\"client\",\"update_channel\":\"${b.channel}\"},")
     event.push("\"contexts\":{\"os\":{\"name\":\"${b.system}\",\"version\":\"${b.revision}\"},")

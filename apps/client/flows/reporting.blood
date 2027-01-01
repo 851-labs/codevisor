@@ -1,0 +1,78 @@
+namespace client
+
+/// The trial has no remote address. It requires an explicit scratch profile and a loopback port.
+@derive(std.Json) struct Trial { port: u16, build: errors.live.Build }
+fn trial(args: [str]) -> Option<Trial> needs { std.sys.Env } {
+    if value_after(args, "--client-data").is_empty() { return .None }
+    let raw = std.sys.Env.var_non_empty("CODEVISOR_REPORT_TRIAL") ?? return .None
+    let t = std.json.decode<Trial>(raw) ?? return .None
+    if t.port == 0 || t.build.number == 0 { return .None }
+    .Some(move t)
+}
+
+enum Recorder { Waiting, Ready, Replaying, Purging, Off, Recording, Unavailable }
+enum Replay { Finished }
+
+/// Replay runs once, before the window thread installs its own handlers.
+fn send_pending(end: std.sync.Channel<worker.WorkerEnd<errors.live.Sharing, Replay>>, folder: str, t: Trial)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, worker.Wake, errors.live.Symbols } {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    if line.next() is .Some(sharing) {
+        let path = "$folder/trial-report"
+        errors.live.replay(path, sharing, t.build)
+        line.post(.Finished)
+    }
+}
+
+fn App.reporting(mut a: App, line: worker.ClientEnd<errors.live.Sharing, Replay>, folder: str, t: Trial)
+    needs { std.sys.Fs, errors.live.Native, errors.Reports } {
+    if a.recorder is .Waiting { return }
+    let allow = a.window.may_report()
+    if allow && a.recorder is .Recording | .Unavailable { return }
+    if !allow && a.recorder is .Off { return }
+    let path = "$folder/trial-report"
+    match a.recorder {
+        .Waiting => return
+        .Ready => {
+            if allow {
+                line.send_latest(.Trial(t.port), { _ => false })
+                a.recorder = .Replaying
+            } else {
+                errors.live.disable(path)
+                a.recorder = .Off
+            }
+            return
+        }
+        .Replaying | .Purging => {
+            if !allow && a.recorder is .Replaying {
+                errors.live.disable(path)
+                a.recorder = .Purging
+            }
+            if line.take_events().is_empty() { return }
+            a.recorder = .Off
+        }
+        .Recording | .Unavailable => {
+            if !allow {
+                errors.live.disable(path)
+                a.recorder = .Off
+            }
+            return
+        }
+        .Off => {}
+    }
+    if allow {
+        if errors.live.Native.start(std.bytes.of_str(path), t.build.number) == 1 {
+            a.recorder = .Recording
+            errors.Reports.note(.Start)
+        } else { a.recorder = .Unavailable }
+    }
+}
+
+fn note_action(m: window.Msg) needs { errors.Reports } {
+    if m is .Settings(_) | .OpenSettings(_) { errors.Reports.note(.Settings) }
+    if m is .Sidebar(.Reveal(_)) | .Destination(_, _) { errors.Reports.note(.OpenWorkspace) }
+    if m is .Sidebar(.SelectTab(_)) | .OpenAlert(_) { errors.Reports.note(.OpenChat) }
+    if m is .Draft(.Compose(.SendPressed)) { errors.Reports.note(.SendPrompt) }
+    if m is .Launch(.Problem(.LocalData(_))) { errors.Reports.report(.RestoreFailed) }
+}

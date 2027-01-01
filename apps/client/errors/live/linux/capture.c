@@ -34,6 +34,7 @@ static _Atomic uint64_t steps;
 static uint64_t build;
 #include "record.h"
 #include "traps.h"
+#include "unwind.h"
 static void save_record(int fd, int kind, void *opaque) {
     if (fd >= 0) {
         char record[1024];
@@ -46,8 +47,8 @@ static void save_record(int fd, int kind, void *opaque) {
         uintptr_t pc = context->uc_mcontext.pc;
         uintptr_t fp = context->uc_mcontext.regs[29];
 #endif
-        unsigned count = 0;
-        for (int i = 0; i < 64; i++) {
+        unsigned count = unwind_local(context, frames);
+        for (int i = count ? 64 : 0; i < 64; i++) {
             if (pc >= first && pc < last && pc - base <= UINT32_MAX) {
                 frames[count++] = pc - base;
             }
@@ -149,6 +150,7 @@ int cv_report_start(const unsigned char *path, size_t length, uint64_t number) {
     int fd = open(file, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return 0;
     build = number;
+    prepare_unwind();
     if (fd > 2) start_observer(fd);
     atomic_store(&pending, fd);
     struct sigaction action = { .sa_sigaction = capture, .sa_flags = SA_SIGINFO | SA_RESETHAND };

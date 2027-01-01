@@ -177,3 +177,16 @@ test "Desktop changes are immediate and a refused local write restores the previ
     assert !d.page.state.desktop_choices("one").dynamic
     assert d.page.state.desktop_choices("one").volume == 100
 }
+
+test "the display default cannot arm reports and opting out revokes them before a save" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    assert !d.page.state.may_report()
+    d.send_msg(.Learned(.Preference(.Loaded([(.ShareCrashReports, .On(true))]))))
+    assert d.page.state.may_report()
+    d.page.state.choose(.ShareCrashReports, .On(false))
+    assert !d.page.state.may_report()
+    let save = d.page.state.chosen.preferences.save_of(.ShareCrashReports)
+    let .Saving { id, .. } = save else { return assert false }
+    d.send_msg(.Learned(.Preference(.Failed(id, "Disk full"))))
+    assert !d.page.state.may_report()
+}
