@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import { test } from "node:test"
 
 import { transcriptOf } from "./transcripts.mjs"
-import { chats } from "./world.mjs"
+import { chats, machines } from "./world.mjs"
 
 const samples = (name) =>
   readFile(new URL(`../../apps/client/samples/${name}.blood`, import.meta.url), "utf8")
@@ -35,5 +35,15 @@ test("the media prompt uses the same files as the client", async () => {
   assert.equal(items[0].attachments.length, 2)
   for (const { fileId, name } of items[0].attachments) {
     assert.ok(text.includes(`file_id: "${fileId}", name: "${name}"`))
+  }
+})
+
+test("the machine stats endpoint reports whole bytes", () => {
+  for (const { memory, disk } of machines) {
+    for (const usage of [memory, disk]) {
+      if (!usage) continue
+      assert.ok(Number.isSafeInteger(usage.usedBytes))
+      assert.ok(Number.isSafeInteger(usage.totalBytes))
+    }
   }
 })

@@ -40,8 +40,11 @@ pub layer Inspections: client.inspections.Inspections {
                         api.SessionContextCategory { name: "System tools", tokens: 12400 }
                         api.SessionContextCategory { name: "System prompt", tokens: 3100 }
                         api.SessionContextCategory { name: "Memory files", tokens: 2700 }
-                        api.SessionContextCategory { name: "MCP tools", tokens: 1800 }
-                        api.SessionContextCategory { name: "Skills", tokens: 1300 }
+                        api.SessionContextCategory { name: "MCP tools", tokens: 1900 }
+                        api.SessionContextCategory { name: "Skills", tokens: 1200 }
+                        api.SessionContextCategory { name: "MCP tools (deferred)", tokens: 21500, is_deferred: .Some(true) }
+                        api.SessionContextCategory { name: "Autocompact buffer", tokens: 33000 }
+                        api.SessionContextCategory { name: "Free space", tokens: 104400 }
                     ]
                 })))
                 .Local(chat) => .Local(.Ok(client.inspections.SessionTasks {
@@ -76,26 +79,13 @@ pub layer Inspections: client.inspections.Inspections {
                 .Stats => .Stats(.Ok(api.MachineStats {
                     sampled_at: "2026-01-01T12:00:00Z", uptime_seconds: 367200.0
                     cpu: api.MachineStatsCpu {
-                        cores: 14, used_percent: .Some(47.0)
-                        history: [
-                            api.MachineLoadSample { at: "2026-01-01T11:59:48Z", used_percent: 8.0 }
-                            api.MachineLoadSample { at: "2026-01-01T11:59:51Z", used_percent: 16.0 }
-                            api.MachineLoadSample { at: "2026-01-01T11:59:54Z", used_percent: 13.0 }
-                            api.MachineLoadSample { at: "2026-01-01T11:59:57Z", used_percent: 36.0 }
-                            api.MachineLoadSample { at: "2026-01-01T12:00:00Z", used_percent: 47.0 }
-                        ]
+                        model: .Some("Apple M4 Pro"), cores: 14, used_percent: .Some(47.0), history: history(.CPU)
                     }
                     gpu: .Some(api.MachineStatsGpu {
-                        model: .Some("Graphics"), cores: .Some(20), used_percent: .Some(4.0)
-                        history: [
-                            api.MachineLoadSample { at: "2026-01-01T11:59:51Z", used_percent: 2.0 }
-                            api.MachineLoadSample { at: "2026-01-01T11:59:54Z", used_percent: 3.0 }
-                            api.MachineLoadSample { at: "2026-01-01T11:59:57Z", used_percent: 8.0 }
-                            api.MachineLoadSample { at: "2026-01-01T12:00:00Z", used_percent: 4.0 }
-                        ]
+                        model: .Some("Apple M4 Pro"), cores: .Some(20), used_percent: .Some(4.0), history: history(.GPU)
                     })
-                    memory: api.MachineStatsUsage { used_bytes: 31400000000, total_bytes: 48000000000 }
-                    disk: .Some(api.MachineStatsUsage { used_bytes: 192000000000, total_bytes: 512000000000 })
+                    memory: api.MachineStatsUsage { used_bytes: 33715493274, total_bytes: 51539607552 }
+                    disk: .Some(api.MachineStatsUsage { used_bytes: 612400000000, total_bytes: 994660000000 })
                 }))
             }
             d.events.push(client.inspections.Event { id, answer: move answer })
@@ -133,4 +123,25 @@ priv fn inspector_links() -> api.WorkspaceLinkPage {
             session_id: "chat", item_id: "guide", created_at: ""
         }]
     }
+}
+
+/// The same five minutes of three-second samples as the Swift reference server.
+priv enum Chip { CPU, GPU }
+priv fn history(chip: Chip) -> Vec<api.MachineLoadSample> {
+    let samples: Vec<api.MachineLoadSample> = []
+    for i in 0..100 {
+        let level: f64 = match chip {
+            .CPU => if i >= 91 { 52.0 } else if i >= 52 && i < 84 { 74.0 } else { 9.0 }
+            .GPU => if i >= 70 && i < 77 { 22.0 } else { 5.0 }
+        }
+        let seed: f64 = if chip is .CPU { 1.0 } else { 2.0 }
+        let wave = std.f64.sin(i.to_f64() * 12.9898 + seed) * 43758.5453
+        let used_percent = level + (wave - wave.to_i64().to_f64()) * level * 0.18
+        let minute = 55 + (i + 1) / 20
+        let s = ((i + 1) * 3) % 60
+        let seconds = if s < 10 { "0$s" } else { "$s" }
+        let at = if minute == 60 { "2026-01-01T12:00:00Z" } else { "2026-01-01T11:$minute:${seconds}Z" }
+        samples.push(api.MachineLoadSample { at, used_percent })
+    }
+    move samples
 }

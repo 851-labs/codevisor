@@ -37,7 +37,7 @@ fn Pace.label(p: Pace) -> str {
         .Unknown => ""
         .OnPace => "On pace"
         .Reserve(n) => "$n% in reserve"
-        .Deficit(n, seconds) => "$n% in deficit · Runs out in ${uptime(seconds.to_f64())}"
+        .Deficit(n, seconds) => "$n% in deficit · Runs out in ${moment(seconds.to_f64())}"
         .Exhausted => "Exhausted"
     }
 }
@@ -55,8 +55,8 @@ priv fn usage_rows(limits: api.HarnessUsageLimits, mut rows: Vec<kit.Description
 }
 fn State.draw_harness(s: State, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let r = s.readings
-    let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(kit.SPACE_S, kit.SPACE_XXS) }
-    let inner = w - kit.SPACE_S * 2.0
+    let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(10.0, 0.0) }
+    let inner = w - 20.0
     if s.heading(.Usage, w, p, mut v) {
         kit.group(mut v, "limits", "", r.limits.status(online), b, p) { mut v =>
             if r.limits.data() is .Some(limits) {
@@ -70,6 +70,7 @@ fn State.draw_harness(s: State, online: bool, w: f32, p: kit.Palette, mut v: ui.
             }
         }
     }
+    v.spacer("section-gap", .Fixed(1.0), .Fixed(3.0))
     if s.heading(.Context, w, p, mut v) {
         kit.group(mut v, "context", "", r.context.status(online), b, p) { mut v =>
             let rows: Vec<kit.Description> = []

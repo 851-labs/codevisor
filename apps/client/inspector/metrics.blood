@@ -56,3 +56,24 @@ fn Latency.label(l: Latency) -> str {
         .Ready(ms) | .Updating(_, _, ms) | .LastKnown(ms) => if ms == 0 { "<1 ms" } else { "$ms ms" }
     }
 }
+
+fn span(history: Vec<api.MachineLoadSample>) -> str {
+    if history.len() < 2 { return "" }
+    let .Some(s) = remaining_seconds(history[history.len() - 1].at, history[0].at) else { return "" }
+    if s <= 0.0 { return "" }
+    if s < 60.0 { return " · last ${s.to_i64()} s" }
+    " · last ${((s + 30.0) / 60.0).to_i64()} min"
+}
+priv fn amount(n: i64, unit: i64) -> str {
+    if n < unit { return bytes(n) }
+    let parts = std.f64.floor(100.0 * n.to_f64() / unit.to_f64() + 0.5).to_i64()
+    let whole = parts / 100
+    let rest = parts % 100
+    if rest == 0 { return "$whole GB" }
+    if rest % 10 == 0 { return "$whole.${rest / 10} GB" }
+    if rest < 10 { return "$whole.0$rest GB" }
+    "$whole.$rest GB"
+}
+fn capacity(u: api.MachineStatsUsage, unit: i64) -> str {
+    "${amount(u.used_bytes, unit)} of ${amount(u.total_bytes, unit)}"
+}

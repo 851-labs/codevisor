@@ -27,12 +27,26 @@ fn bytes(n: i64) -> str {
 fn load_text(percent: Option<f64>) -> str {
     match percent { .Some(n) => "${std.f64.floor(n + 0.5).to_i64()}%", .None => "Measuring…" }
 }
-fn usage(u: api.MachineStatsUsage) -> str { "${bytes(u.used_bytes)} / ${bytes(u.total_bytes)}" }
+
+priv fn quantity(n: i64, unit: str) -> str {
+    if n == 1 { return "1 $unit" }
+    "$n ${unit}s"
+}
 fn uptime(seconds: f64) -> str {
-    let mins = seconds.to_i64() / 60
-    if mins >= 1440 { return "${mins / 1440}d ${mins / 60 % 24}h" }
-    if mins >= 60 { return "${mins / 60}h ${mins % 60}m" }
-    "${mins}m"
+    let mins = std.num.max(0, seconds.to_i64() / 60)
+    if mins < 60 { return quantity(mins, "minute") }
+    let hours = mins / 60
+    let label = if hours >= 24 { quantity(hours / 24, "day") } else { quantity(hours, "hour") }
+    if hours >= 24 && hours % 24 > 0 { label.push(", ${quantity(hours % 24, "hour")}") }
+    else if mins % 60 > 0 { label.push(", ${quantity(mins % 60, "minute")}") }
+    move label
+}
+fn moment(seconds: f64) -> str {
+    let t = seconds.to_i64()
+    if t >= 86400 { return uptime(seconds) }
+    if t >= 3600 { return quantity((t + 1800) / 3600, "hour") }
+    if t >= 60 { return quantity((t + 30) / 60, "minute") }
+    quantity(std.num.max(1, t), "second")
 }
 fn row(term: str, move value: str, numeric: bool = false) -> kit.Description {
     kit.Description { term: term.clone(), value: move value, is_mono: numeric }
@@ -56,7 +70,7 @@ priv fn Readings.info(r: Readings, of: Subject, online: bool) -> Vec<kit.Descrip
 }
 fn Readings.machine(r: Readings, of: Subject, online: bool) -> Vec<kit.Description> {
     let rows: Vec<kit.Description> = []
-    if of.machine is .Some(m) { rows.push(row("Connection", reach_text(m.reach))) }
+    if !online && of.machine is .Some(m) { rows.push(row("Connection", reach_text(m.reach))) }
     if online || r.stats.data().is_some() { rows.push(row("Response", r.latency.label(), true)) }
     if r.stats.data() is .Some(stats) { rows.push(row("Uptime", uptime(stats.uptime_seconds), true)) }
     let status = r.stats.status(online)

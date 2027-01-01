@@ -36,20 +36,23 @@ fn facts(mut v: ui.View<Msg>, key: str, rows: Vec<kit.Description>, w: f32, p: k
     kit.description_list(mut v, key, key, rows, w, kit.DescriptionList { has_dividers: true }, p)
 }
 priv fn stat_rule(mut v: ui.View<Msg>, key: str, p: kit.Palette) {
-    v.spacer("gap-$key", .Fixed(1.0), .Fixed(kit.SPACE_S))
+    v.spacer("gap-$key", .Fixed(1.0), .Fixed(12.0))
     kit.divider(mut v, key, p)
 }
 priv fn load_chart(
     mut v: ui.View<Msg>, name: str, history: Vec<api.MachineLoadSample>, w: f32, p: kit.Palette
 ) {
     let points = [std.num.clamp(sample.used_percent, 0.0, 100.0) for sample in history]
-    let look = charts.Sparkline { scale: .Percent, filled: true, size: ui.Size { w, h: 36.0 } }
+    let look = charts.Sparkline { scale: .Percent, filled: true, size: ui.Size { w, h: 28.0 } }
     charts.sparkline(mut v, name, name, points, charts.Unit { after: "%" }, look, p)
 }
 priv fn meter(mut v: ui.View<Msg>, name: str, u: api.MachineStatsUsage, w: f32, p: kit.Palette) {
     if u.total_bytes <= 0 { return }
     let fraction = u.used_bytes.to_f32() / u.total_bytes.to_f32()
-    kit.progress(mut v, name, name, .Some(fraction), kit.Progress { w }, p)
+    let palette = p
+    if fraction >= 0.9 { palette.accent = p.red }
+    else if fraction >= 0.75 { palette.accent = p.orange }
+    kit.progress(mut v, name, name, .Some(fraction), kit.Progress { w }, palette)
 }
 fn Readings.draw_stats(r: Readings, of: Subject, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     if r.stats.data() is .Some(stats) {
@@ -58,6 +61,8 @@ fn Readings.draw_stats(r: Readings, of: Subject, online: bool, w: f32, p: kit.Pa
         load_chart(mut v, "CPU history", stats.cpu.history, w, p)
         let model = stats.cpu.model ?? "Processor"
         let detail = "$model · ${stats.cpu.cores} cores"
+        detail.push(span(stats.cpu.history))
+        v.spacer("cpu-gap", .Fixed(1.0), .Fixed(6.0))
         v.text_box("model", detail, .Fill, .Hug, v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) }))
         stat_rule(mut v, "cpu-rule", p)
         if stats.gpu is .Some(gpu) {
@@ -65,16 +70,18 @@ fn Readings.draw_stats(r: Readings, of: Subject, online: bool, w: f32, p: kit.Pa
             load_chart(mut v, "GPU history", gpu.history, w, p)
             if gpu.model is .Some(name) {
                 let detail = if gpu.cores is .Some(n) { "$name · $n cores" } else { name.clone() }
+                detail.push(span(gpu.history))
+                v.spacer("gpu-gap", .Fixed(1.0), .Fixed(6.0))
                 let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
                 v.text_box("gpu-model", detail, .Fill, .Hug, ink)
             }
             stat_rule(mut v, "gpu-rule", p)
         }
-        metrics(mut v, "Memory", [row("Memory", usage(stats.memory), true)], w, p)
+        metrics(mut v, "Memory", [row("Memory", capacity(stats.memory, 1073741824), true)], w, p)
         meter(mut v, "Memory used", stats.memory, w, p)
         stat_rule(mut v, "memory-rule", p)
         if stats.disk is .Some(disk) {
-            metrics(mut v, "Disk", [row("Disk", usage(disk), true)], w, p)
+            metrics(mut v, "Disk", [row("Disk", capacity(disk, 1000000000), true)], w, p)
             meter(mut v, "Disk used", disk, w, p)
             stat_rule(mut v, "disk-rule", p)
         }
