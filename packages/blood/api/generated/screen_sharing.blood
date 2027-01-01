@@ -56,6 +56,7 @@ impl std.Json for ScreenSharingReplyProvider {
     @std.Json(omit_empty: true) pub control_lease: Option<bool> = .None
     pub displays: Vec<ScreenSharingDisplay>
     @std.Json(omit_empty: true) pub unavailable: Option<Vec<ScreenSharingUnavailableDisplay>> = .None
+    @std.Json(omit_empty: true) pub video_codec: Option<str> = .None
     @std.Json(omit_empty: true) pub engines: Option<Vec<str>> = .None
     @std.Json(omit_empty: true) pub media: Option<ScreenSharingReplyMedia> = .None
     @std.Json(omit_empty: true) pub abilities: Option<Vec<str>> = .None
@@ -78,6 +79,11 @@ impl std.Json for ScreenSharingRequestOperation {
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ScreenSharingRequestOperation>(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ScreenSharingRequestOperation.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
     fn absent() -> Self fails { std.json.Bad } { missing("ScreenSharingRequestOperation")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ScreenSharingRequestVideoDecoders {
+    pub hardware: Vec<str>
+    pub software: Vec<str>
 }
 
 @derive(Eq, Show) pub enum ScreenSharingRequestChroma { V444, V420, Unrecognized(str) }
@@ -123,6 +129,7 @@ impl std.Json for ScreenSharingRequestIntent {
     @std.Json(omit_empty: true) pub scale: Option<Json> = .None
     @std.Json(omit_empty: true) pub engine: Option<str> = .None
     @std.Json(omit_empty: true) pub media: Option<CloudTunnelInfo> = .None
+    @std.Json(omit_empty: true) pub video_decoders: Option<ScreenSharingRequestVideoDecoders> = .None
     @std.Json(omit_empty: true) pub chroma: Option<ScreenSharingRequestChroma> = .None
     @std.Json(omit_empty: true) pub app: Option<ScreenSharingApp> = .None
     @std.Json(omit_empty: true) pub intent: Option<ScreenSharingRequestIntent> = .None

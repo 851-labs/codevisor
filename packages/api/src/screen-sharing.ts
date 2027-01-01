@@ -39,6 +39,9 @@ export const ScreenSharingRequest = Schema.Struct({
   scale: Schema.optional(Schema.Literals([1, 2])),
   engine: Schema.optional(Schema.Literal("v2")),
   media: Schema.optional(ScreenSharingMediaAddress),
+  videoDecoders: Schema.optional(
+    Schema.Struct({ hardware: Schema.Array(Schema.String), software: Schema.Array(Schema.String) })
+  ),
   chroma: Schema.optional(Schema.Literals(["444", "420"])),
   app: Schema.optional(ScreenSharingApp),
   intent: Schema.optional(Schema.Literals(["open", "attach"])),
@@ -55,6 +58,7 @@ export const ScreenSharingReply = Schema.Struct({
   controlLease: Schema.optional(Schema.Boolean),
   displays: Schema.Array(ScreenSharingDisplay),
   unavailable: Schema.optional(Schema.Array(ScreenSharingUnavailableDisplay)),
+  videoCodec: Schema.optional(Schema.String),
   engines: Schema.optional(Schema.Array(Schema.String)),
   media: Schema.optional(
     Schema.Struct({ ...ScreenSharingMediaAddress.fields, token: Schema.String })

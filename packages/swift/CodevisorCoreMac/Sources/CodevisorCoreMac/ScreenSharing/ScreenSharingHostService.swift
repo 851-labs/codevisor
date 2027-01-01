@@ -147,6 +147,19 @@ final class ScreenSharingHostService {
   private func start(_ request: ServerScreenSharingRequest, attempt: UUID) async -> ServerScreenSharingReply {
     guard let owner = Owner(request) else { return .init(status: "stopped") }
 
+    let codec: ScreenSharingVideoCodec
+    if let decoders = request.videoDecoders {
+      let offered = Set(decoders.hardware + decoders.software)
+      let selected = await Task.detached { ScreenSharingV2Encoders.preferredCodec(offered) }.value
+      guard let selected else {
+        return .init(status: "failed", message: "No common screen codec. This Mac needs an H.264 or HEVC viewer.")
+      }
+      codec = selected
+    } else {
+      codec = .hevc
+    }
+    guard !isShutdown, pendingStarts[attempt] != nil, !Task.isCancelled else { return .init(status: "stopped") }
+
     if let old = current {
       if let refusal = await displace(old, by: owner, for: request, attempt: attempt) { return refusal }
       guard !isShutdown, pendingStarts[attempt] != nil else { return .init(status: "stopped") }
@@ -159,13 +172,13 @@ final class ScreenSharingHostService {
     }
     do {
       return try await startSession(
-        request, by: owner, attempt: attempt, displayId: displayId, viewerMedia: viewerMedia)
+        request, by: owner, attempt: attempt, displayId: displayId, viewerMedia: viewerMedia, codec: codec)
     } catch { return failed("Start", error, status: "failed") }
   }
 
   private func startSession(
     _ request: ServerScreenSharingRequest, by owner: Owner, attempt: UUID, displayId: String?,
-    viewerMedia: ServerScreenSharingMediaAddress
+    viewerMedia: ServerScreenSharingMediaAddress, codec: ScreenSharingVideoCodec
   ) async throws -> ServerScreenSharingReply {
     let available = try await displaysToShare()
     try Task.checkCancellation()
@@ -178,7 +191,7 @@ final class ScreenSharingHostService {
     let session = try ScreenSharingHostSession(
       owner: owner, request: request, display: display.description, displayID: display.id,
       viewerEndpointId: viewerMedia.endpointId, encoder: .forViewer(chroma: request.chroma),
-      identity: identity(of: display.id))
+      codec: codec, identity: identity(of: display.id))
     if Task.isCancelled {
       session.peer.close()
       throw CancellationError()
@@ -198,7 +211,9 @@ final class ScreenSharingHostService {
     describe(session, among: available)
     noteSharedDisplaySize(session)
     configureChannels(session)
-    return await startV2(session)
+    var reply = await startV2(session)
+    if request.videoDecoders != nil, reply.media != nil { reply.videoCodec = codec.rawValue }
+    return reply
   }
 
   func startMedia(

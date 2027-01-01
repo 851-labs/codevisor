@@ -9,6 +9,7 @@ struct ScreenSharingVideoToolboxSessionFactory {
   let bitrate: Int
   var openingBitrate = ScreenSharingV2Profile.openingBitrate
   var longTermReferences = true
+  var codec: ScreenSharingVideoCodec = .hevc
 
   var startingBitrate: Int { min(bitrate, openingBitrate) }
 
@@ -30,10 +31,10 @@ struct ScreenSharingVideoToolboxSessionFactory {
     try check(
       VTCompressionSessionCreate(
         allocator: kCFAllocatorDefault, width: Int32(width), height: Int32(height),
-        codecType: ScreenSharingV2Profile.codec.mediaType, encoderSpecification: specification,
+        codecType: codec.mediaType, encoderSpecification: specification,
         imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil, refcon: nil,
         compressionSessionOut: &created), "Create encoder")
-    guard let created else { throw ScreenSharingError.unavailable("No hardware HEVC encoder.") }
+    guard let created else { throw ScreenSharingError.unavailable("No hardware \(codec.rawValue) encoder.") }
 
     return created
   }
@@ -48,7 +49,8 @@ struct ScreenSharingVideoToolboxSessionFactory {
   private func configure(_ session: VTCompressionSession) throws {
     try set(session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue)
     try set(session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
-    try set(session, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_HEVC_Main_AutoLevel)
+    let profile = codec == .h264 ? kVTProfileLevel_H264_High_AutoLevel : kVTProfileLevel_HEVC_Main_AutoLevel
+    try set(session, kVTCompressionPropertyKey_ProfileLevel, profile)
     try set(session, kVTCompressionPropertyKey_ExpectedFrameRate, framesPerSecond as CFNumber)
     try set(session, kVTCompressionPropertyKey_AverageBitRate, startingBitrate as CFNumber)
     try set(session, kVTCompressionPropertyKey_MaxKeyFrameInterval, 0 as CFNumber)
@@ -67,7 +69,9 @@ struct ScreenSharingVideoToolboxSessionFactory {
     let usesHardware = hardware?.takeRetainedValue() as? Bool
     guard status != kVTPropertyNotSupportedErr else { return }
     try check(status, "Query encoder hardware")
-    guard usesHardware == true else { throw ScreenSharingError.unavailable("The HEVC encoder is not hardware backed.") }
+    guard usesHardware == true else {
+      throw ScreenSharingError.unavailable("The \(codec.rawValue) encoder is not hardware backed.")
+    }
   }
 
   private func set(_ session: VTCompressionSession, _ key: CFString, _ value: CFTypeRef) throws {

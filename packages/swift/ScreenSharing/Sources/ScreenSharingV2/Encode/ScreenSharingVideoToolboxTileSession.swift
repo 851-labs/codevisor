@@ -59,7 +59,9 @@ final class ScreenSharingVideoToolboxTileSession: @unchecked Sendable {
   func encode(_ pixels: CVPixelBuffer, request: ScreenSharingTileEncodeRequest, sharing bitsPerSecond: Int) throws {
     try resume()
     try reopenFailedSession()
-    if let target = target(sharing: bitsPerSecond) { apply(target) }
+    let repeated = request.repeatedTiles.contains(tile)
+    let budget = factory.codec == .h264 && repeated ? min(factory.bitrate, bitsPerSecond * 2) : bitsPerSecond
+    if let target = target(sharing: budget) { apply(target) }
     let (submission, acknowledged, presentationNs) = try begin(request)
     defer {
       metrics.observe("encodeCall", milliseconds: Double(ScreenSharingMetrics.nowNs - submission.submittedNs) / 1e6)
