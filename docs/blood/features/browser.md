@@ -9,7 +9,7 @@
 - [x] (M) See the page title, icon, address, startup and first paint. Go back or forward, stop loading, reload with ⌘R or bypass the cache with ⌘⇧R.
 - [x] (M) Recover with Back or Try Again and tell a missing site, refused connection, proxy issue, secure connection failure, lost machine or redirect loop apart.
 - [x] (M) Restore navigation, icons and tabs after relaunch without reopening dismissed dialogs. Keep background tabs beside their opener without stealing focus or opening after the parent closes.
-- [ ] (M) Open links and popups with the same sign-in and independent navigation. Answer dialogs and choose whether to leave a page with unsaved work.
+- [x] (M) Open links and popups with the same sign-in and independent navigation. Answer dialogs and choose whether to leave a page with unsaved work.
 - [x] (M) Find on the focused page with ⌘F and ⌘G or ⌘⇧G. Zoom in, out and reset without triggering chat shortcuts.
 - [x] (M) Track active, complete, canceled and failed downloads. Cancel, open, reveal in Finder or clear them.
 - [ ] (L) Cover a live or scrolling page with a sheet, palette or split drag without a flash or stale interactive picture. Freeze hidden pages, release memory and reload safely when needed.

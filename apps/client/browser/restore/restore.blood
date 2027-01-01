@@ -16,3 +16,9 @@ fn State.restore_visit(mut s: State, route: client.web.Route) {
     s.address = move address
     s.title = location.title.clone()
 }
+
+pub fn State.popup(page: webview.Page, address: str) -> State {
+    let s = State.new(if kit.is_web_url(address) { address.clone() } else { "about:blank" })
+    s.load = .Starting(page)
+    s
+}
