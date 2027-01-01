@@ -155,7 +155,7 @@ pub layer Projects: client.projects.Projects needs { SampleWorld } {
                     .Added(.Ok(project(parts[parts.len() - 1], machine.text)))
                 }
                 .List => {
-                    let names = if machine.text == "laptop" { ["ledger", "emojis"] }
+                    let names: Vec<str> = if machine.text == "laptop" { ["ledger", "emojis"] }
                         else if machine.text == "studio" { ["website", "menu-bar"] } else { ["api"] }
                     .Listed(.Ok([project(n, machine.text) for n in names]))
                 }
