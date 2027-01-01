@@ -92,6 +92,7 @@ pub fn all(known: Known) -> Vec<client.settings.places.Place> {
         for place in group {
             if place is .Voice && !known.preferences.is_on(.Voice) { continue }
             out.push(place.clone())
+            if place is .Projects { known.projects.add_places(mut out) }
             if place is .Sandboxes {
                 for p in known.sandboxes.account.providers {
                     for f in p.profiles { out.push(.SandboxProfile(f.id.clone())) }
