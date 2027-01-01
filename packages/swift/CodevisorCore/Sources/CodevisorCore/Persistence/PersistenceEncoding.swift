@@ -52,15 +52,18 @@ enum PersistenceEncoding {
   }
 
   static func drain() {
-    let jobs: [PendingJob] = pendingLock.withLock {
+    queue.sync(flags: .enforceQoS) {
+      for job in takePendingJobs() { job() }
+    }
+  }
+
+  private static func takePendingJobs() -> [PendingJob] {
+    pendingLock.withLock {
       for scheduled in scheduledJobs.values { scheduled.workItem.cancel() }
       scheduledJobs.removeAll()
       let jobs = Array(pendingJobs.values)
       pendingJobs.removeAll()
       return jobs
-    }
-    queue.sync(flags: .enforceQoS) {
-      for job in jobs { job() }
     }
   }
 }
