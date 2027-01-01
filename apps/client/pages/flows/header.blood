@@ -26,6 +26,10 @@ fn State.pane_menu(s: State, pane: kit.dock.PaneId, mut cmds: ui.Cmds<Msg>) {
         ("Split Right", kit.dock.Side.Right), ("Split Left", .Left), ("Split Down", .Bottom), ("Split Up", .Top)
     ] {
         menu.item(name, .SplitPane(tab.id.text.clone(), pane, side))
+        let icon: client.icons.Icon = match side {
+            .Right => .SplitRight, .Left => .SplitLeft, .Bottom => .SplitDown, .Top => .SplitUp
+        }
+        kit.add_menu_symbol(mut menu, icon.symbol())
         let trial = tab.panes.tree.clone()
         menu.enabled(trial.split(pane, side) is .Some(_) && tab.panes.accepts_tree(trial))
     }
