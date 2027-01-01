@@ -19,12 +19,7 @@ pub enum News {
 }
 
 linear struct State {
-    outgoing: Vec<server.wire.Outgoing>,
-    waiting: Vec<server.wire.Frame>,
-    is_ready: bool,
-    is_closing: bool,
-    is_held: bool,
-    has_stopped: bool,
+    connection: Connection,
     generation: u64,
     next_id: u64,
     next_ref: u64,
@@ -66,13 +61,15 @@ pub fn Link.ask(link: Link, request: Request) -> server.values.Value needs { std
 pub fn Link.begin(link: Link, request: Request, refs: u64) -> Call needs { std.sys.Fs } {
     let heard = std.sync.Channel.unbounded<Heard>()
     let sink = heard.sink()
-    let (id, first_ref, frame) = link.state.with_mutex({ mut state =>
-        let registered = state.register(request, refs, move sink)
-        if state.is_closing { state.fail_last(runner_stopped(request.method)) }
-        if state.is_held { state.fail_last(runner_held()) }
-        registered
+    let (id, first_ref) = link.state.with_mutex({ mut state =>
+        let (id, first_ref, frame) = state.register(request, refs, move sink)
+        match state.connection {
+            .Holding | .Held => state.fail_last(runner_held()),
+            .Shut => state.fail_last(runner_stopped(request.method)),
+            .Connecting { .. } | .Greeting { .. } | .Ready { .. } => state.route(frame),
+        }
+        (id, first_ref)
     })
-    if !link.is_held() { link.send_frame(frame) }
     let _ = link.wanted.try_send(())
     Call { id, first_ref, heard: move heard, link: link.share() }
 }
@@ -87,7 +84,7 @@ pub fn Link.reply(link: Link, id: u64, outcome: Result<server.values.Value, str>
 
 pub fn Link.loaded(link: Link) -> Vec<server.values.Value> { link.state.with_mutex({ mut state => state.loaded.clone() }) }
 
-pub fn Link.is_ready(link: Link) -> bool { link.state.with_mutex({ mut state => state.is_ready }) }
+pub fn Link.is_ready(link: Link) -> bool { link.state.with_mutex({ mut state => state.connection is .Ready { .. } }) }
 
 pub fn Link.has_caught_up(link: Link) -> bool { link.inbox.is_caught_up() }
 
@@ -114,8 +111,7 @@ pub fn Link.applied(link: Link, arrived: Arrived, stop_reason: str) needs { std.
 
 pub fn Link.shut(link: Link) needs { std.os.Libc } {
     link.state.with_mutex({ mut state =>
-        state.is_closing = true
-        for outgoing in state.outgoing { outgoing.finish() }
+        state.connection.on(.Shut)
         for at in 0..state.pending.len() { state.pending[at].settle(state.late_answer(at)) }
     })
     link.wanted.close()
@@ -127,18 +123,7 @@ pub fn Link.shut(link: Link) needs { std.os.Libc } {
 fn Link.send(link: Link, message: server.values.Value) needs { std.sys.Fs } { link.send_frame(server.runner.value_message(message)) }
 
 fn Link.send_frame(link: Link, frame: server.wire.Frame) needs { std.sys.Fs } {
-    let current = link.state.with_mutex({ mut state =>
-        if state.is_ready && state.outgoing.len() > 0 { return Option.Some(state.outgoing[0].share()) }
-        state.waiting.push(frame.clone())
-        Option<server.wire.Outgoing>.None
-    })
-    match move current {
-        .Some(outgoing) => {
-            outgoing.send(frame)
-            server.wire.Outgoing.close(move outgoing)
-        },
-        .None => {},
-    }
+    link.state.with_mutex({ mut state => state.route(frame) })
 }
 
 fn Link.forget(link: Link, id: u64) {
@@ -229,8 +214,8 @@ priv fn State.is_adopted(state: State, ref: u64) -> bool {
 }
 
 priv fn State.release(move state: State) needs { std.sys.Fs } {
-    let State { outgoing, waiting, is_ready, is_closing, is_held, has_stopped, generation, next_id, next_ref, pending, loaded, accounts, session_accounts, answers, frames, owned } = move state
+    let State { connection, generation, next_id, next_ref, pending, loaded, accounts, session_accounts, answers, frames, owned } = move state
     std.Vec.drain_with(move pending, { move last => Pending.release(move last) })
     std.Vec.drain_with(move frames, { move last => FrameListener.release(move last) })
-    std.Vec.drain_with(move outgoing, { move last => server.wire.Outgoing.close(move last) })
+    Connection.release(move connection)
 }

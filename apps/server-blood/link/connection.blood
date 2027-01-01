@@ -1,0 +1,121 @@
+namespace server.link
+
+linear enum Connection {
+    Connecting { waiting: Vec<server.wire.Frame> },
+    Greeting { outgoing: server.wire.Outgoing, waiting: Vec<server.wire.Frame> },
+    Ready { outgoing: server.wire.Outgoing },
+    Holding,
+    Held,
+    Shut,
+}
+
+enum Control { Hold, Stopped, Resume, Lost, Shut }
+
+fn Connection.release(move connection: Connection) {
+    match move connection {
+        .Ready { outgoing } | .Greeting { outgoing, .. } => server.wire.Outgoing.close(move outgoing),
+        .Connecting { .. } | .Holding | .Held | .Shut => {},
+    }
+}
+
+fn Connection.held(connection: Connection) -> bool { connection is .Holding || connection is .Held }
+
+fn Connection.on(mut connection: Connection, control: Control) {
+    if connection is .Shut { return }
+    let next: Connection = match control {
+        .Hold => {
+            if connection.held() { return }
+            .Holding
+        },
+        .Stopped => {
+            if !(connection is .Holding) { return }
+            .Held
+        },
+        .Resume => {
+            if !connection.held() { return }
+            .Connecting { waiting: [] }
+        },
+        .Lost => {
+            if connection.held() { return }
+            .Connecting { waiting: [] }
+        },
+        .Shut => .Shut,
+    }
+    let old = std.mem.replace(mut connection, move next)
+    match move old {
+        .Ready { outgoing } | .Greeting { outgoing, .. } => {
+            if !(control is .Lost) { outgoing.finish() }
+            server.wire.Outgoing.close(move outgoing)
+        },
+        .Connecting { .. } | .Holding | .Held | .Shut => {},
+    }
+}
+
+fn Connection.attach(mut connection: Connection, move outgoing: server.wire.Outgoing) {
+    let old = std.mem.replace(mut connection, .Shut)
+    let next: Connection = match move old {
+        .Connecting { waiting } => .Greeting { outgoing: move outgoing, waiting },
+        .Greeting { outgoing: previous, waiting } => {
+            server.wire.Outgoing.close(move previous)
+            .Greeting { outgoing: move outgoing, waiting }
+        },
+        .Ready { outgoing: previous } => {
+            server.wire.Outgoing.close(move previous)
+            .Greeting { outgoing: move outgoing, waiting: [] }
+        },
+        .Holding => refused(move outgoing, .Holding),
+        .Held => refused(move outgoing, .Held),
+        .Shut => refused(move outgoing, .Shut),
+    }
+    Connection.release(std.mem.replace(mut connection, move next))
+}
+
+priv fn refused(move outgoing: server.wire.Outgoing, move unchanged: Connection) -> Connection {
+    outgoing.finish()
+    server.wire.Outgoing.close(move outgoing)
+    move unchanged
+}
+
+/// Posting to the writer's unbounded channel does no socket I/O. Register and
+/// route under the same lock so a rejected request cannot cross a resume.
+fn State.route(mut state: State, frame: server.wire.Frame) {
+    let old = std.mem.replace(mut state.connection, .Shut)
+    let next: Connection = match move old {
+        .Connecting { waiting } => {
+            waiting.push(frame.clone())
+            .Connecting { waiting }
+        },
+        .Greeting { outgoing, waiting } => {
+            waiting.push(frame.clone())
+            .Greeting { outgoing: move outgoing, waiting }
+        },
+        .Ready { outgoing } => {
+            outgoing.send(frame)
+            .Ready { outgoing: move outgoing }
+        },
+        .Holding => .Holding,
+        .Held => .Held,
+        .Shut => .Shut,
+    }
+    Connection.release(std.mem.replace(mut state.connection, move next))
+}
+
+fn State.take_waiting(mut state: State) -> Vec<server.wire.Frame> {
+    let batch: Vec<server.wire.Frame> = []
+    let old = std.mem.replace(mut state.connection, .Shut)
+    let next: Connection = match move old {
+        .Connecting { waiting } => .Connecting { waiting },
+        .Greeting { outgoing, waiting } => {
+            if waiting.len() == 0 { .Ready { outgoing: move outgoing } } else {
+                batch = waiting
+                .Greeting { outgoing: move outgoing, waiting: [] }
+            }
+        },
+        .Ready { outgoing } => .Ready { outgoing: move outgoing },
+        .Holding => .Holding,
+        .Held => .Held,
+        .Shut => .Shut,
+    }
+    Connection.release(std.mem.replace(mut state.connection, move next))
+    batch
+}

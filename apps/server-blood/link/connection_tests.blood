@@ -1,0 +1,17 @@
+namespace server.link
+
+test "a rejected request cannot be replayed by a late runner greeting" {
+    provide { std.sys.Host, std.os.Libc } {
+        let (link, keeper, asks, news) = open_link(.Dial { path: "unused" })
+        defer Link.release(move link)
+        defer Keeper.release(move keeper)
+        defer std.sync.Channel.release(move asks)
+        defer std.sync.Channel.release(move news)
+        link.shut()
+        let result = try link.ask(Request { method: "rejected", params: server.values.object() })
+        assert result is .Err(_)
+        let batch = link.state.with_mutex({ mut state => state.take_waiting() })
+        assert batch.len() == 0
+        assert !link.is_ready()
+    }
+}

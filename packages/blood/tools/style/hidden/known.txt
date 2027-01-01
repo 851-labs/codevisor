@@ -68,7 +68,6 @@ switches apps/server-blood/jobs/job.blood Job
 switches apps/server-blood/journal/state.blood State
 switches apps/server-blood/jsonc/layout.blood Cursor
 switches apps/server-blood/link/calls.blood Account
-switches apps/server-blood/link/link.blood State
 switches apps/server-blood/link/terminals.blood Backlog
 switches apps/server-blood/managed/branches.blood BranchWork
 switches apps/server-blood/managed/gate.blood Doors
