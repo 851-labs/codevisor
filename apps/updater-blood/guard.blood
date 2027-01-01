@@ -51,7 +51,6 @@ pub fn Attempt.guard(
     move attempt: Attempt, record: str, patience: Patience = Patience {}
 ) -> Attempt needs { Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let attempt = move attempt
-    let was_final = attempt.state.is_final()
     let watch = Watch.begin()
     while !attempt.state.is_final() && !attempt.was_replaced(record) {
         watch.listen(attempt)
@@ -63,7 +62,6 @@ pub fn Attempt.guard(
         attempt.move_on(event, record)
         watch = Watch.begin()
     }
-    if !was_final { attempt.look_after_old(patience) }
     attempt
 }
 
@@ -248,21 +246,31 @@ priv fn Attempt.reopen(attempt: Attempt) -> Event needs { Machine, std.sys.Fs } 
 priv const MORE_STARTS: u64 = 4
 
 /// The old version can end at once, for example because the new one still holds something for a moment. systemd then
-/// starts it again and a person opens the app again, but nobody looks after any other program.
-priv fn Attempt.look_after_old(attempt: Attempt, patience: Patience) needs { Machine, std.sys.Clock, std.sys.Fs } {
-    let was_started = attempt.state is .NotInstalled { .. } || attempt.state is .Restored { .. } || attempt.state is .RestoreFailed { .. }
-    if !was_started || !(attempt.runs is .Program { .. }) { return }
+/// starts it again and a person opens the app again, but nobody looks after any other program. The next change can begin
+/// meanwhile, so this is no part of a change, and ends then.
+pub fn Attempt.look_after_old(
+    attempt: Attempt, record: str, patience: Patience = Patience {}
+) needs { Machine, std.sys.Clock, std.sys.Fs } {
+    if !attempt.has_started_old() || !(attempt.runs is .Program { .. }) { return }
     for _ in 0..MORE_STARTS {
-        if attempt.old_stays(patience) { return }
+        if attempt.old_stays(record, patience) { return }
         attempt.start_current()
     }
 }
 
-priv fn Attempt.old_stays(attempt: Attempt, patience: Patience) -> bool needs { Machine, std.sys.Clock, std.sys.Fs } {
+priv fn Attempt.has_started_old(attempt: Attempt) -> bool {
+    match attempt.state {
+        .NotInstalled { .. } | .Restored { .. } | .RestoreFailed { .. } => true
+        _ => false
+    }
+}
+
+/// True as well when another change began.
+priv fn Attempt.old_stays(attempt: Attempt, record: str, patience: Patience) -> bool needs { Machine, std.sys.Clock, std.sys.Fs } {
     let folder = attempt.place.current()
     let runs_ms: i64 = 0
     let gone_ms: i64 = 0
-    while runs_ms < patience.staying_ms {
+    while runs_ms < patience.staying_ms && !attempt.was_replaced(record) {
         if Machine.runs_from(folder) { runs_ms += patience.poll_ms } else {
             if runs_ms > 0 || gone_ms >= patience.returning_ms { return false }
             gone_ms += patience.poll_ms

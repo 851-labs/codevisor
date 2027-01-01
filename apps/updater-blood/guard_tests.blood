@@ -8,9 +8,7 @@ struct Trial {
     attempt: Attempt
 }
 
-const QUICK: Patience = Patience { exit_ms: 1_500, appearing_ms: 3_000, placing_ms: 1_500, silence_ms: 3_000, checking_ms: 20_000, staying_ms: 0, poll_ms: 20 }
-/// Also looks whether the old version stays, which takes a while in every trial.
-priv const WATCHFUL: Patience = Patience { exit_ms: 1_500, appearing_ms: 3_000, silence_ms: 3_000, staying_ms: 400, returning_ms: 1_500, poll_ms: 20 }
+const QUICK: Patience = Patience { exit_ms: 1_500, appearing_ms: 3_000, placing_ms: 1_500, silence_ms: 3_000, checking_ms: 20_000, poll_ms: 20 }
 
 /// What a made-up version does after it started.
 @derive(Copy, std.Eq)
@@ -333,8 +331,9 @@ test "an old version that ends right after it came back is started again" {
             let trial = trial(dir.path(), FAILS, layout)?
             defer trial.finish()
             std.sys.write_text("${trial.root}/app/script", script(1, [Act.EndOnce, Act.Idle]))?
-            let attempt = trial.attempt.clone()
-            assert (move attempt).guard(trial.record, WATCHFUL).state == State.Restored { why: .Reported }
+            assert trial.ends() == State.Restored { why: .Reported }
+            let attempt = Attempt.read(trial.record) ?? trial.attempt.clone()
+            attempt.look_after_old(trial.record, Patience { staying_ms: 400, returning_ms: 1_500, poll_ms: 20 })
             assert trial.starts() == "2 1 1"
             assert trial.is_running()
         }

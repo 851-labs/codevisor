@@ -8,9 +8,9 @@ pub fn main() -> u8 {
         let args = std.os.args()
         match (args.get_cloned(0) ?? "", args.len()) {
             ("prepare", 3) => prepare(args[1], args[2])
-            ("watch", 2) => watch(args[1])
+            ("watch", 2) => follow(args[1], false)
             ("resume", 2) => resume(args[1])
-            ("restore", 2) => restore(args[1])
+            ("restore", 2) => follow(args[1], true)
             ("tidy", 2) => tidy(args[1])
             ("status", 2) => status(args[1])
             ("fetch", 2) => provide { updater.live.NativeDownloads } { fetch(args[1]) }
@@ -88,29 +88,23 @@ priv fn take_runtime(this: str, home: str) needs { updater.Machine, std.sys.Fs }
     let _ = try updater.Machine.copy(library, copy)
 }
 
-/// Only one guard works at a time. A second one waits, and then goes on where the first one stopped.
-priv fn watch(record: str) -> u8 needs { updater.Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
-    try {
+/// Follows the change to its end, or goes back because the person wants to. Only one guard works at a time. A second one
+/// waits, and then goes on where the first one stopped.
+priv fn follow(record: str, goes_back: bool) -> u8 needs { updater.Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let attempt = try {
         let lock = std.sys.Fs.open("$record.lock", .ReadWriteCreate)?
         defer std.sys.Fs.close_quiet(move lock)
         std.sys.Fs.lock(lock, .Exclusive)?
         let .Some(attempt) = updater.Attempt.read(record) else { return refuse("$record is no record", 1) }
-        finish((move attempt).guard(record))
+        if attempt.state.is_final() && !goes_back { return finish(attempt) }
+        let end = if goes_back { (move attempt).go_back(record) } else { (move attempt).guard(record) }
+        let _ = finish(end)
+        end
     } catch {
-        std.sys.IoError { .. } => refuse("$record.lock could not be locked", 1)
+        std.sys.IoError { .. } => return refuse("$record.lock could not be locked", 1)
     }
-}
-
-priv fn restore(record: str) -> u8 needs { updater.Machine, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
-    try {
-        let lock = std.sys.Fs.open("$record.lock", .ReadWriteCreate)?
-        defer std.sys.Fs.close_quiet(move lock)
-        std.sys.Fs.lock(lock, .Exclusive)?
-        let .Some(attempt) = updater.Attempt.read(record) else { return refuse("$record is no record", 1) }
-        finish((move attempt).go_back(record))
-    } catch {
-        std.sys.IoError { .. } => refuse("$record.lock could not be locked", 1)
-    }
+    attempt.look_after_old(record)
+    if attempt.state is .RestoreFailed { .. } { 1 } else { 0 }
 }
 
 /// Once the old version is back for good, the copies have done their work. After a success they stay for the way back.
