@@ -1,7 +1,7 @@
 namespace client.composer
 
 @derive(Copy, Eq) pub enum Control { Effort, Mode }
-priv fn matches(opt: client.models.Parameter, control: Control) -> bool {
+fn matches(opt: client.models.Parameter, control: Control) -> bool {
     if control is .Mode { return opt.id is .Mode | .Config("mode") }
     opt.id is .Config("effort") | .Config("reasoning_effort") | .Config("reasoningEffort")
         || std.text.lower(opt.title) == "effort"

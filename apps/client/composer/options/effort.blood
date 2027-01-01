@@ -1,0 +1,37 @@
+namespace client.composer
+
+@derive(Eq, Hash) struct ModelKey { harness: str, model: str }
+struct Efforts {
+    defaults: Map<str, str> = Map.new()
+    selected: Map<ModelKey, str> = Map.new()
+}
+fn model_key(h: client.models.Harness) -> ModelKey {
+    let model = ""
+    for option in h.options {
+        if option.id is .Config("model") { model = option.current.clone(); break }
+    }
+    ModelKey { harness: h.id.clone(), model }
+}
+
+/// A selection in New Chat is local until the session starts. Live sessions take their values from the reply.
+fn change_option(
+    mut h: client.models.Harness, key: client.models.OptionId, value: str, mut efforts: Efforts
+) {
+    let i = h.options.find_index({ opt => opt.id == key }) ?? return
+    if !offers(h.options[i], value) || h.options[i].current == value { return }
+    if matches(h.options[i], .Effort) && !efforts.defaults.contains(h.id) {
+        let _ = efforts.defaults.insert(h.id.clone(), h.options[i].current.clone())
+    }
+    if !(key is .Config("model")) { h.options[i].current = value.clone(); return }
+    let old = model_key(h)
+    h.options[i].current = value.clone()
+    let next = model_key(h)
+    for opt in mut h.options {
+        if !matches(opt, .Effort) { continue }
+        if !old.model.is_empty() { let _ = efforts.selected.insert(old.clone(), opt.current.clone()) }
+        let fallback = efforts.defaults.get(h.id) ?? opt.current
+        let saved = efforts.selected.get(next) ?? fallback
+        if offers(opt, saved) { opt.current = saved.clone() }
+        break
+    }
+}
