@@ -29,8 +29,10 @@ priv fn open() -> kit.testing.TestWindow<Page, Msg> {
 test "the well opens the panel, with the keyboard in the area" {
     let d = open()
     assert d.focused_name() == "Tint, saturation and brightness, slider, 79% saturation, 96% brightness"
-    assert kit.testing.focus_ring_error(d.scene) is .None
+    // Opened with a click it has no ring. The first key shows it.
+    assert !d.scene.focus_visible()
     d.key(.Right)
+    assert d.scene.focus_visible() && kit.testing.focus_ring_error(d.scene) is .None
     d.key(.Down, ui.Mods { shift: true })
     assert d.focused_name() == "Tint, saturation and brightness, slider, 81% saturation, 86% brightness"
 }
