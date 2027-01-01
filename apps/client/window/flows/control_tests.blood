@@ -157,6 +157,7 @@ test "the Computer Use request blocks window edits until cancelled from the keyb
     let d = open_window(1280.0, known)
     d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: "review-the-palette" }))
     provide { client.samples.Everything } {
+        client.samples.SampleDevice.use_system(.Mac)
         for _ in 0..4 { for m in move d.page.state.take_news() { d.send_msg(m) } }
     }
     rest(mut d)
@@ -179,6 +180,7 @@ test "the sample grants Accessibility only after a person asks and dismisses on 
     let d = open_window(1280.0, known)
     d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: "review-the-palette" }))
     provide { client.samples.Everything } {
+        client.samples.SampleDevice.use_system(.Mac)
         for _ in 0..4 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         rest(mut d)
         assert d.shows("Allow Accessibility")
@@ -248,4 +250,24 @@ test "the disk permission sheet prevents changing the underlying settings" {
     d.send_msg(.Disk(.Show))
     let request = asked("laptop", .Page(.Dismiss(api.ClientPageRequestDismiss {})))
     assert (try d.page.state.direct(request)) is .Err(why) && why.message == "Dismiss the Settings sheet first"
+}
+
+test "the same request on Linux or Windows never offers Mac permission actions" {
+    for system in [client.device.System.Linux, .Windows] {
+        let known = client.samples.snapshot()
+        client.samples.add_computer_setup(mut known)
+        let d = open_window(1280.0, known)
+        d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: "review-the-palette" }))
+        provide { client.samples.Everything } {
+            client.samples.SampleDevice.use_system(system)
+            for _ in 0..4 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+            rest(mut d)
+            assert d.shows("Allow Computer Use")
+            assert !d.shows("Allow Accessibility")
+            assert d.page.state.chosen.device.access(.Accessibility) is .NotNeeded
+            d.key(.Escape, ui.Mods {})
+            rest(mut d)
+            assert !d.shows("Allow Computer Use")
+        }
+    }
 }

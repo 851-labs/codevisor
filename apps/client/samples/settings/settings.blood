@@ -7,8 +7,10 @@ pub layer Preferences: client.preferences.Store {
         id: core.RequestId, setting: client.preferences.Setting, value: client.preferences.Value
     ) -> client.preferences.Answer { .Saved }
 }
-pub layer Computer: client.device.Host {
+pub service SampleDevice { fn use_system(system: client.device.System) }
+pub layer Computer: client.device.Host, SampleDevice {
     let facts: std.sync.Mutex<client.device.Facts> = std.sync.Mutex.new(computer(client.device.this_system()))
+    fn use_system(system: client.device.System) { facts.with { mut f => f = computer(system) } }
     fn facts_after(number: u64) -> Option<client.device.Facts> {
         facts.with { mut f => if number == 0 || f.number > number { .Some(f.clone()) } else { .None } }
     }
