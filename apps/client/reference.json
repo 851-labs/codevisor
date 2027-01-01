@@ -97,14 +97,14 @@
     "key cmd+,",
     "press Plugins",
     "press Add Plugin",
-    "press Add MCP…",
+    "pick 2",
     "move 600 22"
   ],
   "settings-plugin-catalog": [
     "key cmd+,",
     "press Plugins",
     "press Add Plugin",
-    "press Browse Plugins…",
+    "pick 1",
     "move 600 22"
   ],
   "settings-harnesses": ["key cmd+,", "press Harnesses", "move 600 22"],
@@ -122,7 +122,7 @@
     "key cmd+,",
     "press Plugins",
     "press Add Plugin",
-    "press Browse Plugins…",
+    "pick 1",
     "press Library",
     "move 600 22"
   ],
@@ -366,7 +366,7 @@
     "key cmd+,",
     "press Plugins",
     "press Add Plugin",
-    "press Browse Plugins…",
+    "pick 1",
     "press Library",
     "press Add Account",
     "move 600 22"
@@ -375,7 +375,7 @@
     "key cmd+,",
     "press Plugins",
     "press Add Plugin",
-    "press Browse Plugins…",
+    "pick 1",
     "press Library",
     "press Add Account",
     "type Design",

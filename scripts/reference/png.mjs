@@ -1,7 +1,7 @@
 import { crc32, deflateSync, inflateSync } from "node:zlib"
 
 const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
-const channelsOfColorType = { 2: 3, 6: 4 }
+const channelsOfColorType = { 2: 3, 3: 1, 6: 4 }
 const opaque = 255
 
 export const blank = (width, height, [red, green, blue]) => {
@@ -23,7 +23,7 @@ export const paste = (into, image, left, top = 0) => {
 }
 
 export const readPng = (file) => {
-  const { header, data } = chunksOf(file)
+  const { header, data, palette, alpha } = chunksOf(file)
   const width = header.readUInt32BE(0)
   const height = header.readUInt32BE(4)
   const channels = channelsOfColorType[header[9]]
@@ -31,7 +31,8 @@ export const readPng = (file) => {
     throw new Error("Only plain PNG files with 8 bits for each color can be read")
   }
   const rows = unfiltered(inflateSync(data), width * channels, height, channels)
-  return { width, height, pixels: withAlpha(rows, channels) }
+  const pixels = channels === 1 ? expandPalette(rows, palette, alpha) : withAlpha(rows, channels)
+  return { width, height, pixels }
 }
 
 export const writePng = ({ width, height, pixels }) => {
@@ -55,15 +56,19 @@ function chunksOf(file) {
   if (!file.subarray(0, 8).equals(signature)) throw new Error("This is not a PNG file")
   const data = []
   let header
+  let palette
+  let alpha
   for (let at = 8; at < file.length;) {
     const length = file.readUInt32BE(at)
     const kind = file.toString("latin1", at + 4, at + 8)
     const body = file.subarray(at + 8, at + 8 + length)
     if (kind === "IHDR") header = body
+    if (kind === "PLTE") palette = body
+    if (kind === "tRNS") alpha = body
     if (kind === "IDAT") data.push(body)
     at += length + 12
   }
-  return { header, data: Buffer.concat(data) }
+  return { header, palette, alpha, data: Buffer.concat(data) }
 }
 
 function chunk(kind, body) {
@@ -119,5 +124,18 @@ function withAlpha(rows, channels) {
   const pixels = Buffer.alloc((rows.length / 3) * 4, opaque)
   for (let pixel = 0; pixel < rows.length / 3; pixel++)
     rows.copy(pixels, pixel * 4, pixel * 3, pixel * 3 + 3)
+  return pixels
+}
+
+function expandPalette(rows, palette, alpha) {
+  if (!palette || palette.length % 3 !== 0) throw new Error("Missing or invalid PNG palette")
+  const pixels = Buffer.alloc(rows.length * 4)
+  for (let i = 0; i < rows.length; i++) {
+    const index = rows[i]
+    const offset = index * 3
+    if (offset >= palette.length) throw new Error("PNG color index exceeds the palette")
+    palette.copy(pixels, i * 4, offset, offset + 3)
+    pixels[i * 4 + 3] = alpha?.[index] ?? opaque
+  }
   return pixels
 }
