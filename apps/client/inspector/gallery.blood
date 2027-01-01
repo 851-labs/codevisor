@@ -234,6 +234,7 @@ fn source(file: api.AttachmentRef, machine: str) -> client.media.Source {
 enum Thumbnail { Loading(core.RequestId), Ready(kit.images.Image), Failed(str) }
 struct Tile { file: str, stage: Thumbnail }
 pub fn State.expects_image(s: State, id: core.RequestId) -> bool {
+    if s.files.attachment() == .Some(id) { return true }
     let gallery = s.readings.gallery
     gallery.awaiting_site_image(id) || gallery.tiles.any({ t => t.stage is .Loading(wanted) && wanted == id })
 }
@@ -304,4 +305,9 @@ fn State.stop_images(mut s: State) {
 }
 pub fn State.cancel_images(mut s: State) needs { client.media.Library } {
     for id in move std.mem.take(mut s.cancel) { client.media.Library.cancel(id) }
+}
+
+pub fn State.image_event(s: State, move e: client.media.Event) -> Msg {
+    if s.files.attachment() == .Some(e.id) { return .Files(.Received(move e)) }
+    .Gallery(.Image(move e))
 }

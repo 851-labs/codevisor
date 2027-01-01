@@ -7,6 +7,7 @@ enum Load {
     Failed(client.workspaces.Listing, str), NoFolder
 }
 enum Transfer {
+    Attaching(Batch, Copying)
     Idle, Dragging(str), Choosing(str), Saving(str), Sending(client.workspaces.Operation)
     Active(client.workspaces.Operation, client.workspaces.Wait), Status(str)
 }
@@ -23,12 +24,15 @@ pub struct State {
     priv reopen: Vec<str> = []
 }
 pub enum Msg {
+    Attach, Preparing(core.RequestId), Received(client.media.Event), NoFolder
     Tree(kit.tree.Msg), Find(ui.Id), Search(str), Refresh, Menu, Drop(ui.DropPhase, Vec<ui.Parcel>)
     Open(kit.tree.Opening), Upload, Chosen, Download, Rename, CopyPath, Dismiss
     Poll(u64), Checking(core.RequestId)
     Listing(core.RequestId), Sending(core.RequestId), Slow(core.RequestId), Event(client.workspaces.FileEvent)
 }
-pub enum Out { Open(str, kit.tree.Opening), Renamed(str, str) }
+pub enum Out {
+    Open(str, kit.tree.Opening), Renamed(str, str), Attach, Copies(client.workspaces.ChatId, Vec<ui.Parcel>)
+}
 pub fn State.new() -> State {
     State {
         tree: kit.tree.State.new("Files", kit.tree.Options {
@@ -102,10 +106,18 @@ fn State.listed(
     }
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
-    if m is .Rename | .Upload | .Download | .Dismiss {
-        if s.transfer is .Choosing(_) | .Saving(_) | .Sending(_) | .Active(_, _) { return .None }
+    if m is .Attach | .Rename | .Upload | .Download | .Dismiss {
+        if s.busy() { return .None }
     }
     match move m {
+        .Attach => return .Some(.Attach)
+        .NoFolder => s.transfer = .Status("No workspace folder")
+        .Preparing(id) => if s.transfer is .Attaching(_, .Next) {
+            if std.mem.replace(mut s.transfer, .Idle) is .Attaching(b, _) {
+                s.transfer = .Attaching(move b, .Loading(id, .None))
+            }
+        }
+        .Received(event) => return s.received(move event)
         .Rename => s.begin_name(mut cmds)
         .Open(how) => {
             let paths = s.visible().selected_ids()
@@ -266,6 +278,7 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
         if !status.is_empty() { v.text("status", status, style) }
         if s.load is .Failed(_, _) | .Offline(_, _) { kit.button(mut v, "retry", "Try Again", small, p, .Refresh) }
         match s.transfer {
+            .Attaching(b, stage) => v.text("attaching", progress_text(b, stage), style)
             .Dragging(to) => {
                 let label = if to.is_empty() { "Drop to upload here" } else { "Drop to upload to $to" }
                 v.text("drop", label, v.style(ui.Style { font: p.font(.Headline), color: .Some(p.accent) }))
@@ -278,7 +291,7 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
         let extra = if status.is_empty() { 0.0 } else { kit.LIST_ROW_HEIGHT }
         if s.load is .Failed(_, _) | .Offline(_, _) { extra += p.height(.Small) + kit.SPACE_S }
         let progress = match s.transfer {
-            .Dragging(_) | .Active(_, .Visible(_)) => kit.LIST_ROW_HEIGHT
+            .Attaching(_, _) | .Dragging(_) | .Active(_, .Visible(_)) => kit.LIST_ROW_HEIGHT
             .Status(_) => p.height(.Small) + kit.SPACE_S
             .Idle | .Choosing(_) | .Saving(_) | .Sending(_) | .Active(_, .Quiet(_)) => 0.0
         }
@@ -301,6 +314,7 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
     }
     if v.is_focused(s.visible().focus_id()) {
         let command = ui.Mods { cmd: true }
+        v.key_first(.Char('l'), command, .Attach)
         v.key_first(.Char('f'), command, .Find(kit.field_id(browser.child("actions").child("query"))))
         v.key_first(.Char('o'), command, .Tree(.Rows(.Key { key: .Down, mods: command })))
     }
@@ -325,6 +339,9 @@ priv fn State.menu(s: State, mut cmds: ui.Cmds<Msg>) {
         menu.item("Open in New Tab", .Open(.Keep))
         menu.line()
     }
+    if !selected.is_empty() && !selected.any({ path => s.visible().is_folder(path) }) {
+        menu.item("Add to Chat", .Attach)
+    }
     if selected.len() == 1 { menu.item("Rename", .Rename) }
     menu.item("Upload…", .Upload)
     if s.visible().has_selection() {
@@ -345,7 +362,7 @@ priv fn State.drop(mut s: State, phase: ui.DropPhase, items: Vec<ui.Parcel>, mut
                 if item.source.starts_with("held:") { cmds.release_parcel(item.source) }
                 if item.source.starts_with("file:") && item.state is .Ready { paths.push(item.source[5..].clone()) }
             }
-            if s.transfer is .Choosing(_) | .Saving(_) | .Sending(_) | .Active(_, _) { return }
+            if s.busy() { return }
             if paths.len() != items.len() || paths.is_empty() { s.transfer = .Status("Drop files from disk"); return }
             let to = if s.transfer is .Dragging(dir) { dir.clone() } else { s.destination() }
             s.transfer = .Sending(.Upload { to, paths })

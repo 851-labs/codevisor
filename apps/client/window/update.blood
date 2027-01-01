@@ -285,6 +285,24 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.visit_child(client.notifications.Target { machine: machine.clone(), chat: chat.clone() }, mut cmds)
             }
             if out is .Some(.Preview(items, at, from)) { s.on_preview(.Open(items.clone(), at, from), mut cmds) }
+            if out is .Some(.Attach) && s.page_index() is .Some(i) {
+                let chat = s.pages[i].focused_chat()
+                if chat is .Some(id) { s.inspector.attach(.Some(id.to_owned())) }
+                else { s.inspector.attach(.None) }
+            }
+            if out is .Some(.Copies(chat, files)) && s.page_index() is .Some(i) {
+                if s.pages[i].focused_chat() is .Some(id) && id == chat {
+                    let page = s.pages[i].id().to_owned()
+                    for file in files {
+                        let attach = client.contents.Msg.attach(file.clone())
+                        if move s.pages[i].chat_message(chat, move attach) is .Some(m) {
+                            s.handle(.Page(page.clone(), move m), mut cmds)
+                        }
+                    }
+                } else {
+                    cmds.alert(ui.Alert.new<Msg>("Chat changed", "Select the files again in the intended chat."))
+                }
+            }
             if out is .Some(.Renamed(old, next)) && s.page_index() is .Some(i) {
                 s.pages[i].renamed(old, next)
             }
