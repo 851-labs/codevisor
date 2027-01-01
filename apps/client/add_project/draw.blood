@@ -39,6 +39,7 @@ priv fn State.contents(s: State, known: client.workspaces.Snapshot, title: str, 
                 note(mut v, "Choose a machine", p)
                 for m in known.machines {
                     let b = kit.Button { w: 240.0, symbol: client.icons.for_machine(m.kind).symbol()
+                        accessibility_label: "Add project on ${m.name}"
                         state: kit.ControlState { is_enabled: m.reach is .Online } }
                     kit.button(mut v, m.id.text, m.name, b, p, .Host(m.id.clone()))
                     if m.reach is .Offline { reason } { note(mut v, reason, p) }
