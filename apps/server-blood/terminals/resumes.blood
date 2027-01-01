@@ -5,8 +5,10 @@ priv const MOST_RESUMES: u64 = 16
 
 pub struct ResumeRecord { pub argv: Vec<str>, pub folder: Option<str>, pub is_reported: bool, priv owner: server.processes.Process }
 
-pub struct Resumes {
-    priv token: Option<str>,
+pub enum Resumes { Disabled, Watching { watch: ResumeWatch } }
+
+pub struct ResumeWatch {
+    priv token: str,
     priv scanner: OscScanner,
     priv records: Vec<ResumeRecord>,
     priv accepted: Vec<(u64, u64)>,
@@ -15,12 +17,20 @@ pub struct Resumes {
 pub bundle ResumeHost = { server.processes.ProcessTable, std.sys.Clock }
 
 pub fn Resumes.new(move token: Option<str>) -> Resumes {
+    let .Some(key) = token else { return .Disabled }
     let wanted = Wanted { prefix: RESUME_PREFIX, longest: RESUME_PREFIX.len() + LONGEST_RESUME }
-    Resumes { token, scanner: OscScanner.new([wanted]), records: [], accepted: [] }
+    .Watching { watch: ResumeWatch { token: key.clone(), scanner: OscScanner.new([wanted]), records: [], accepted: [] } }
 }
 
 pub fn Resumes.observe(mut resumes: Resumes, data: str, trees: server.processes.Trees, tree: Option<u64>) -> bool needs { ResumeHost } {
-    let .Some(token) = resumes.token.clone() else { return false }
+    let .Watching { watch } = move std.mem.replace(mut resumes, .Disabled) else { return false }
+    let changed = watch.observe(data, trees, tree)
+    resumes = .Watching { watch }
+    changed
+}
+
+priv fn ResumeWatch.observe(mut resumes: ResumeWatch, data: str, trees: server.processes.Trees, tree: Option<u64>) -> bool needs { ResumeHost } {
+    let token = resumes.token.clone()
     let has_changed = false
     for event in resumes.scanner.scan(data) {
         let .Osc { body, .. } = event else { continue }
@@ -32,15 +42,16 @@ pub fn Resumes.observe(mut resumes: Resumes, data: str, trees: server.processes.
 }
 
 pub fn Resumes.latest(resumes: Resumes, trees: server.processes.Trees, tree: u64) -> Option<ResumeRecord> needs { std.sys.Clock } {
-    let at = resumes.records.len()
+    let .Watching { watch } = resumes else { return .None }
+    let at = watch.records.len()
     while at > 0 {
         at -= 1
-        if trees.was_alive_within(tree, resumes.records[at].owner, OWNER_EXIT_GRACE_NS) { return .Some(resumes.records[at].clone()) }
+        if trees.was_alive_within(tree, watch.records[at].owner, OWNER_EXIT_GRACE_NS) { return .Some(watch.records[at].clone()) }
     }
     .None
 }
 
-priv fn Resumes.apply(mut resumes: Resumes, report: ResumeReport, trees: server.processes.Trees, tree: Option<u64>) -> bool needs { ResumeHost } {
+priv fn ResumeWatch.apply(mut resumes: ResumeWatch, report: ResumeReport, trees: server.processes.Trees, tree: Option<u64>) -> bool needs { ResumeHost } {
     match report {
         .Rejected { pid, time } => {
             let .Some(sender) = pid else { return false }
@@ -71,24 +82,29 @@ priv fn member_of(trees: server.processes.Trees, tree: Option<u64>, pid: u64) ->
     trees.member(tree?, pid.to_i32())
 }
 
-priv fn Resumes.is_out_of_order(resumes: Resumes, pid: u64, time: u64) -> bool {
+priv fn ResumeWatch.is_out_of_order(resumes: ResumeWatch, pid: u64, time: u64) -> bool {
     resumes.accepted.any { accepted => accepted.0 == pid && time < accepted.1 }
 }
 
-priv fn Resumes.note_time(mut resumes: Resumes, pid: u64, time: u64) {
+priv fn ResumeWatch.note_time(mut resumes: ResumeWatch, pid: u64, time: u64) {
     resumes.accepted.retain { accepted => accepted.0 != pid }
     resumes.accepted.push((pid, time))
     if resumes.accepted.len() > MOST_RESUMES { let _ = try resumes.accepted.remove(0) }
 }
 
-priv fn Resumes.forget(mut resumes: Resumes, pid: u64) -> bool {
+priv fn ResumeWatch.forget(mut resumes: ResumeWatch, pid: u64) -> bool {
     let before = resumes.records.len()
     resumes.records.retain { record => record.owner.pid.to_u64() != pid }
     resumes.records.len() < before
 }
 
-priv fn Resumes.remember(mut resumes: Resumes, move record: ResumeRecord) {
+priv fn ResumeWatch.remember(mut resumes: ResumeWatch, move record: ResumeRecord) {
     let _ = resumes.forget(record.owner.pid.to_u64())
     resumes.records.push(record)
     if resumes.records.len() > MOST_RESUMES { let _ = try resumes.records.remove(0) }
+}
+
+test "a shell without integration has no resume watcher" {
+    assert Resumes.new(.None) is .Disabled
+    assert Resumes.new(.Some("sample")) is .Watching { .. }
 }
