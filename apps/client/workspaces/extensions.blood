@@ -41,7 +41,7 @@ pub service Skills {
 @derive(Copy, Eq) pub enum ExtensionSource { Store, Development }
 @derive(Copy, Eq) pub enum Chrome { Unavailable, Connected, Disconnected, Install(ExtensionSource) }
 pub enum PluginAnswer {
-    Chrome(Chrome)
+    Rejected(str), Chrome(Chrome)
     Guide(api.ResolvedPluginAccountGuide), Opened
     Saved, Browser, Details(api.PluginCatalogEntry), Options(api.PluginCatalogSignIn)
     Servers(Vec<api.McpServer>), Catalog(api.PluginCatalogResponse), Changed(api.McpServer)
@@ -50,6 +50,6 @@ pub enum PluginAnswer {
 }
 pub struct PluginEvent { pub id: core.RequestId, pub answer: Result<PluginAnswer, api.Failure> }
 pub service Plugins {
-    fn ask(machine: MachineId, request: PluginRequest) -> core.RequestId
+    fn ask(machine: MachineId, request: PluginRequest, fields: Vec<(str, str)>) -> core.RequestId
     fn take_events() -> Vec<PluginEvent>
 }

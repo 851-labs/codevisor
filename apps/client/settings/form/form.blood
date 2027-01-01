@@ -52,7 +52,9 @@ pub struct State {
     priv drafts: Vec<Draft> = []
     /// The editors of the rows with several lines.
     priv editors: Vec<(str, ui.TextArea)> = []
-    /// The secret that is being typed, with its row.
+    /// Masked fields a guide sends together, keyed by row.
+    priv grouped: Vec<(str, kit.SecretState)> = []
+    /// A single field that submits on Enter.
     priv secret: Option<(str, kit.SecretState)> = .None
     priv shortcuts: kit.ShortcutListState
     priv tooltips: kit.TooltipState

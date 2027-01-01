@@ -145,3 +145,51 @@ test "what is off says why, and the keyboard passes it by" {
     d.key(.Down)
     assert d.focused_name() == "Name, text field, Studio"
 }
+
+test "a grouped secret cannot become a draft, unsaved text or individual submission" {
+    let d = open()
+    assert !d.page.form.hold("key", .Insert("sample-one"), d.page.rows)
+    assert !d.page.form.hold("key", .Blur, d.page.rows)
+    assert d.page.form.hold("key", .Submit, d.page.rows)
+    assert d.page.form.draft_of("key") is .None && d.page.form.unsaved(d.page.rows) is .None
+    assert d.page.sent.is_empty() && d.page.form.entered() == ["key"]
+    assert d.page.form.take_group() == [("key", "sample-one")]
+    assert d.page.form.take_group().is_empty()
+}
+
+test "the secure row never paints its input into a picture" {
+    let d = open()
+    let _ = d.page.form.hold("key", .Insert("picture-probe"), d.page.rows)
+    d.redraw()
+    d.advance_ms(100)
+    let drawn = std.text.from_utf8_lossy(d.scene.slab.v.decl.bytes[..])
+    assert !drawn.contains("picture-probe")
+}
+
+test "the secure row gives assistive technology the label and masked characters only" {
+    let d = open()
+    let _ = d.page.form.hold("key", .Insert("speech-probe"), d.page.rows)
+    d.redraw()
+    d.advance_ms(100)
+    assert d.scene.spoken(.SecretField, "API key") == .Some("•".repeat(12))
+}
+
+test "selecting a masked field cannot copy or cut its input" {
+    let d = open()
+    assert d.tab_to("API key")
+    d.type_text("clipboard-probe")
+    d.scene.clipboard = "unchanged"
+    let cmd = ui.Mods { cmd: true }
+    d.key(.Char('a'), cmd)
+    d.key(.Char('c'), cmd)
+    assert d.scene.clipboard == "unchanged"
+    d.key(.Char('x'), cmd)
+    assert d.scene.clipboard == "unchanged"
+}
+
+test "cancel clears every field in the group" {
+    let d = open()
+    let _ = d.page.form.hold("key", .Insert("cancel-probe"), d.page.rows)
+    d.page.form.start_page()
+    assert d.page.form.take_group().is_empty()
+}

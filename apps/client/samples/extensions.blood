@@ -63,6 +63,8 @@ priv fn catalog_item(id: str, title: str, detail: str) -> api.PluginCatalogEntry
             title: "Connect Notebook", summary: "Choose a workspace.", steps: []
         }), fields: [
             api.ConfigField { key: "workspace", label: "Workspace", type_: .String, required: true }
+            api.ConfigField { key: "app", label: "App key", type_: .Secret, required: false }
+            api.ConfigField { key: "token", label: "Access token", type_: .Secret, required: false }
         ] })
         source: .Popular, transport: .Http, install: .Bundled(api.PluginInstallSpecBundled {})
         capabilities: api.PluginCapabilities {
@@ -132,7 +134,7 @@ priv fn PluginQueue.answer(
             account_id: "sample-${p.serial}", title: "Connect Notebook", summary: "Choose a workspace."
             steps: [
                 api.ResolvedPluginAccountGuideStep {
-                    title: "Choose a workspace", detail: "Enter the workspace name from Notebook.", fields: ["workspace"]
+                    title: "Choose a workspace", detail: "Use the name from Notebook.", fields: ["workspace", "app"]
                 }
                 api.ResolvedPluginAccountGuideStep {
                     title: "Connect", detail: "Save to use Notebook on your machines.", fields: []
@@ -196,11 +198,15 @@ priv fn PluginQueue.answer(
 }
 pub layer Plugins: client.workspaces.Plugins {
     let queue: std.sync.Mutex<PluginQueue> = std.sync.Mutex.new(PluginQueue {})
-    fn ask(machine: client.workspaces.MachineId, request: client.workspaces.PluginRequest) -> core.RequestId {
+    fn ask(
+        machine: client.workspaces.MachineId, request: client.workspaces.PluginRequest, fields: Vec<(str, str)>
+    ) -> core.RequestId {
         queue.with { mut q =>
             q.serial += 1
             let id = core.RequestId.new(q.serial)
-            let answer = q.answer(machine.text, request)
+            let answer: Result<client.workspaces.PluginAnswer, api.Failure> = if fields.any({ field =>
+                field.0 == "credential-token" && field.1 == "refuse"
+            }) { .Ok(.Rejected("token")) } else { q.answer(machine.text, request) }
             q.pending.push(client.workspaces.PluginEvent { id, answer })
             id
         }

@@ -32,6 +32,11 @@ priv fn AccountDraft.applies(d: AccountDraft, f: api.ConfigField) -> bool {
     let same = d.answers.value(key) == account_text(when.value)
     match when.op { .Eq => same, .Neq => !same, .Unrecognized(_) => false }
 }
+fn AccountDraft.accepts_secret(d: AccountDraft, id: str) -> bool {
+    d.spec.fields.any { f =>
+        f.type_ is .Secret && f.generated != .Some(true) && id == "credential-${f.key}" && d.applies(f)
+    }
+}
 priv fn AccountDraft.fields(d: AccountDraft) -> Vec<client.settings.asked.Field> {
     let fields: Vec<client.settings.asked.Field> = []
     for f in d.spec.fields {
@@ -67,7 +72,14 @@ priv fn AccountDraft.current_fields(d: AccountDraft) -> Vec<client.settings.aske
     fields.retain { f => d.here(f.key) }
     fields
 }
-fn AccountDraft.submit_account(mut d: AccountDraft) -> PluginTask {
+fn AccountDraft.submit_account(mut d: AccountDraft) -> PluginTask { d.submit_with([]) }
+fn AccountDraft.submit_with(mut d: AccountDraft, entered: Vec<str>) -> PluginTask {
+    for f in d.spec.fields {
+        if !d.applies(f) || !d.here(f.key) || !f.required || !(f.type_ is .Secret) { continue }
+        if f.generated == .Some(true) || entered.contains("credential-${f.key}") { continue }
+        if d.mode is .Existing(a) && a.secrets_set.contains(f.key) { continue }
+        return .Invalid("Enter ${f.label}.")
+    }
     if d.setup is .Guide(guide, index) && index + 1 < guide.steps.len() {
         let current = d.current_fields()
         if !d.answers.check(current) { return .Invalid("Complete the required fields.") }
@@ -80,7 +92,10 @@ fn AccountDraft.submit_account(mut d: AccountDraft) -> PluginTask {
         if !d.applies(f) || !f.required || f.generated == .Some(true) { continue }
         if f.type_ is .Secret {
             if d.mode is .Existing(a) && a.secrets_set.contains(f.key) { continue }
-            return .Invalid("This account needs a credential. Finish setup on the machine.")
+            if !entered.contains("credential-${f.key}") {
+                d.go_to(f.key)
+                return .Invalid("Enter ${f.label} again.")
+            }
         }
         if f.type_ is .Unrecognized(_) { return .Invalid("Update Codevisor to configure this account.") }
     }
@@ -132,13 +147,111 @@ fn account_page(d: AccountDraft) -> client.settings.rows.Page<Msg> {
     }
     for f in d.spec.fields {
         if !d.here(f.key) || !d.applies(f) || !(f.type_ is .Secret) { continue }
-        let status = if d.mode is .Existing(a) && a.secrets_set.contains(f.key) { "Saved" }
-            else if f.generated == .Some(true) { "Generated on the machine" } else { "Set up on the machine" }
-        group.rows.push(client.settings.rows.Row.value<Msg>("saved-${f.key}", f.label, status))
+        if f.generated == .Some(true) {
+            group.rows.push(client.settings.rows.Row.value<Msg>("saved-${f.key}", f.label, "Generated on the machine"))
+            continue
+        }
+        let saved = d.mode is .Existing(a) && a.secrets_set.contains(f.key)
+        group.rows.push(row("credential-${f.key}", f.label, .Secret {
+            status: if saved { .Done("Saved") } else { .Quiet }
+            prompt: if saved { "Type to replace" } else if f.required { "Required" } else { "Optional" }
+            msg: .Plugin(.Submit)
+        }).about(f.help ?? ""))
     }
     group.buttons = [
         plug_button("Cancel", .Ask(.Accounts(d.server.clone())))
         plug_button(action, .Submit)
     ]
     page_of([group])
+}
+
+fn AccountDraft.go_to(mut d: AccountDraft, key: str) {
+    if d.setup is .Guide(guide, _) && guide.steps.find_index({ step => step.fields.contains(key) }) is .Some(i) {
+        d.setup = .Guide(guide.clone(), i)
+    }
+}
+
+fn Plugins.change(mut p: Plugins, field: PluginField, text: str) {
+    if field is .Machine {
+        p.target = .Chosen(client.workspaces.MachineId { text: text.clone() })
+        p.servers = []
+        p.screen = .Installed
+        p.task = .Needed
+        return
+    }
+    if field is .Search && p.screen is .Catalog(_, items) {
+        p.screen = .Catalog(text.clone(), items.clone())
+        return
+    }
+    let .Add(d) = p.screen else { return }
+    let body = d.clone()
+    match field {
+        .Scopes => body.scopes = std.text.trim(text)
+        .ClientId => body.client_id = std.text.trim(text)
+        .Name => body.name = text.clone()
+        .Transport => body.target = if text == "local" { .Local("", "") } else { .Http("", .Automatic) }
+        .Url => if d.target is .Http(_, auth) { body.target = .Http(text.clone(), auth) }
+        .Command => if d.target is .Local(_, args) { body.target = .Local(text.clone(), args.clone()) }
+        .Arguments => if d.target is .Local(command, _) { body.target = .Local(command.clone(), text.clone()) }
+        .Auth => if d.target is .Http(url, _) {
+            let method: client.workspaces.Authentication = match text {
+                "oauth" => .OAuth, "none" => .None, _ => .Automatic
+            }
+            body.target = .Http(url.clone(), method)
+        }
+        .Search | .Machine => {}
+    }
+    p.screen = .Add(body)
+}
+fn submit(d: client.workspaces.ServerDraft) -> PluginTask {
+    if std.text.trim(d.name).is_empty() { return .Invalid("Enter a name for the server.") }
+    match d.target {
+        .Http(url, auth) => {
+            if !(url.starts_with("https://") || url.starts_with("http://")) || std.text.contains(url, "@") {
+                return .Invalid("Enter an HTTP or HTTPS address without account information.")
+            }
+            if d.origin is .New && auth is .Automatic { return .Queued(.Detect(url.clone())) }
+        }
+        .Local(command, _) => if std.text.trim(command).is_empty() { return .Invalid("Enter a command.") }
+    }
+    if d.origin is .Existing(server, removed) { return changes(d, server, removed) }
+    .Queued(.Create(d.clone()))
+}
+fn editable(s: api.McpServer) -> bool {
+    s.can_edit && s.kind is .Managed && s.catalog_id is .None && (s.transport is .Http | .Stdio)
+}
+fn edit_server(s: api.McpServer) -> client.workspaces.ServerDraft {
+    let auth: client.workspaces.Authentication = match s.auth_type {
+        .None => .None, .Oauth => .OAuth, .Bearer | .Unrecognized(_) => .Automatic
+    }
+    let target: client.workspaces.McpTarget = if s.transport is .Stdio {
+        .Local((s.command ?? "").clone(), std.text.join(s.args, "\n"))
+    } else { .Http((s.url ?? "").clone(), auth) }
+    client.workspaces.ServerDraft {
+        name: s.name.clone(), scopes: (s.oauth_scope ?? "").clone(), origin: .Existing(s.clone(), []), target
+    }
+}
+priv fn changes(d: client.workspaces.ServerDraft, s: api.McpServer, removed: Vec<str>) -> PluginTask {
+    let patch = api.UpdateMcpServerRequest {}
+    match d.target {
+        .Http(url, auth) => {
+            if url != (s.url ?? "") { patch.url = .Some(url.clone()) }
+            if !removed.is_empty() { patch.remove_headers = .Some(removed.clone()) }
+            if auth is .OAuth {
+                if !(s.auth_type is .Oauth) { patch.auth_type = .Some(.Oauth) }
+                if d.scopes != (s.oauth_scope ?? "") { patch.oauth_scope = .Some(d.scopes.clone()) }
+                if !d.client_id.is_empty() { patch.oauth_client_id = .Some(d.client_id.clone()) }
+            }
+            if auth is .None && !(s.auth_type is .None) { patch.auth_type = .Some(.None) }
+        }
+        .Local(command, args) => {
+            if command != (s.command ?? "") { patch.command = .Some(command.clone()) }
+            if args != std.text.join(s.args, "\n") {
+                patch.args = .Some([a.clone() for a in std.text.split(args, "\n") if !a.is_empty()])
+            }
+            if !removed.is_empty() { patch.remove_env = .Some(removed.clone()) }
+        }
+    }
+    if patch == (api.UpdateMcpServerRequest {}) { return .Invalid("No changes to save.") }
+    .Queued(.Update(s.id.clone(), patch))
 }

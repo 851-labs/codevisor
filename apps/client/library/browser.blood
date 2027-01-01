@@ -23,12 +23,15 @@ pub layer PluginTransport: api.Transport needs {
             if request.path.ends_with("/accounts/oauth/start") || request.path.ends_with("/oauth-start") {
                 return start_browser(to, request)
             }
+            if (request.method is .Post | .Put) && std.text.contains(request.path, "/accounts") {
+                return submit_form(to, request)
+            }
             api.Transport.send(to, request)
         }
     }
 }
 priv fn start_browser(to: api.Address, request: api.Request) -> api.Reply needs {
-    api.Transport, std.sys.Random, std.sys.Process
+    api.Transport, std.sys.Random, std.sys.Process, std.sys.Net, std.sys.Poll
 } {
     if !to.url.starts_with("http://127.0.0.1:") {
         return .Failed(.Unreachable { reason: "Start sign-in on this computer." })
@@ -38,7 +41,10 @@ priv fn start_browser(to: api.Address, request: api.Request) -> api.Reply needs 
     let handoff = "${to.url}/v1/sign-in/$ticket"
     let call = request.clone()
     call.add_query("ticket", ticket)
-    let reply = api.Transport.send(to, call)
+    let reply = if request.path.ends_with("/accounts/oauth/start") {
+        submit_form(to, call)
+    } else { api.Transport.send(to, call) }
+    if reply is .Failed(.Refused { .. }) && request.path.ends_with("/accounts/oauth/start") { return reply }
     if reply is .Failed(_) { return .Failed(.Unreachable { reason: "Couldn’t start sign-in. Try again." }) }
     if !open_browser(handoff) { return .Failed(.Unreachable { reason: "Couldn’t open the browser. Try again." }) }
     .Answered(api.Json { text: "{}" })
@@ -58,4 +64,37 @@ priv fn open_browser(url: str) -> bool needs { std.sys.Process } {
         .Ok(o) => o.status is .Code(0)
         .Err(_) => false
     }
+}
+
+/// Do not pass a provider's error text to the app. It can repeat the submitted value.
+/// A field key is used only if it matches a key the form sent.
+priv fn submit_form(to: api.Address, request: api.Request) -> api.Reply needs { std.sys.Net, std.sys.Poll } {
+    let c = http_client.Connection.open(to.url, 10_000)
+        ?? return .Failed(.Unreachable { reason: "The machine didn’t answer." })
+    defer http_client.Connection.close(move c)
+    let question = http_client.Question {
+        method: request.method.text(), path: request.path.clone(), headers: api.live.headers(to)
+        body: request.body.clone()
+    }
+    let answer = c.ask(question, 60_000) ?? return .Failed(.Interrupted { reason: "The connection ended." })
+    form_reply(answer)
+}
+priv fn form_reply(answer: http_client.Answer) -> api.Reply {
+    if answer.status >= 200 && answer.status < 300 { return .Answered(api.Json { text: "{}" }) }
+    .Failed(.Refused { status: answer.status, message: refused_key(answer.body) })
+}
+priv fn refused_key(body: str) -> str {
+    let value = std.json.Value.parse(body) ?? return ""
+    let code = value.get_view("code") ?? return ""
+    if (code.as_str() ?? "") != "accountFieldInvalid" { return "" }
+    let details = value.get_view("details") ?? return ""
+    let key = details.get_view("key") ?? return ""
+    (key.as_str() ?? "").clone()
+}
+
+test "a provider refusal cannot echo an input in a log or error message" {
+    let body = r#"{"code":"accountFieldInvalid","details":{"key":"token"},"error":"rejected test-probe"}"#
+    let reply = form_reply(http_client.Answer { status: 400, body })
+    assert reply == .Failed(.Refused { status: 400, message: "token" })
+    assert refused_key(r#"{"error":"rejected test-probe"}"#).is_empty()
 }

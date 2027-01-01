@@ -182,3 +182,46 @@ test "a guide validates the current step, keeps earlier answers and saves under 
     assert p.task is .Queued(.SaveAccount(_, _, body)) && body.id == .Some("assigned")
         && body.values.get("name")? == api.Json.of("Research")
 }
+
+test "a rejected field returns to its step and keeps only public answers" {
+    let spec = api.PluginAccountSpec { label: "Workspace", fields: [
+        api.ConfigField { key: "project", label: "Project", type_: .String, required: true }
+        api.ConfigField { key: "key", label: "App key", type_: .Secret, required: true }
+        api.ConfigField { key: "token", label: "Access token", type_: .Secret, required: true }
+    ] }
+    let d = account_draft("scratch", .New([]), spec)
+    d.answers.set("project", "Review")
+    d.setup = .Guide(api.ResolvedPluginAccountGuide {
+        title: "Setup", summary: "", account_id: "assigned", steps: [
+            api.ResolvedPluginAccountGuideStep { title: "Key", detail: "", fields: ["key"] }
+            api.ResolvedPluginAccountGuideStep { title: "Token", detail: "", fields: ["token"] }
+        ]
+    }, 1)
+    let p = Plugins.new()
+    p.screen = .Account(d)
+    p.act(.Submit, ["credential-key", "credential-token"])
+    let .Queued(request) = p.task else { return assert false }
+    assert request is .SaveAccount(_, _, body) && body.values.len() == 1
+    let id = core.RequestId.new(1)
+    p.learn(.Started(id, request.clone()))
+    p.learn(.Answer(client.workspaces.PluginEvent { id, answer: .Ok(.Rejected("key")) }))
+    assert p.task is .Invalid(reason) && reason.contains("App key")
+    assert p.screen is .Account(a) && a.setup is .Guide(_, 0) &&
+        a.answers.value(client.settings.asked.Field { key: "project", title: "" }) == "Review"
+    p.on(.Submit)
+    assert p.task is .Invalid(_)
+}
+
+test "retrying an interrupted save validates the empty credential fields again" {
+    let d = account_draft("scratch", .New([]), api.PluginAccountSpec { label: "Workspace", fields: [
+        api.ConfigField { key: "key", label: "App key", type_: .Secret, required: true }
+    ] })
+    assert d.accepts_secret("credential-key") && !d.accepts_secret("credential-other")
+    let p = Plugins.new()
+    p.screen = .Account(d)
+    p.act(.Submit, ["credential-key"])
+    let .Queued(request) = p.task else { return assert false }
+    p.task = .Failed(request.clone(), "Interrupted")
+    p.on(.Retry)
+    assert p.task is .Invalid(reason) && reason.contains("App key")
+}

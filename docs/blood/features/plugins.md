@@ -40,3 +40,5 @@ The machine picker scopes the list and switches. Opening a server reads its effe
 A potential extension beyond Swift would allow individual tools to be disabled. That requires enforcement at the gateway and an explicit policy for how a project or session inherits the setting.
 
 The custom server editor applies connection changes together on Save. Swift commits individual fields on blur, which can reconnect a server before the rest of a change is ready. Blood sends only changed fields and shows the names of saved headers and environment variables. Clearing a switch queues a removal until Save. Cancel discards it.
+
+Account guides keep typed credentials in masked controls across steps. The form validates by field name alone. A single submission empties the controls and combines their values with the public answers in the service. A refusal returns to the field the server identified. Only a known field label can appear in the error because a provider message could repeat the input. Retrying requires fresh credentials. Leaving the page discards unsent credentials.
