@@ -17,6 +17,7 @@ pub enum Answer {
 }
 pub enum Confirmation { Accepted, Mode(str), Options(Vec<Parameter>) }
 @derive(std.Json) @std.Json(rename_all: "camelCase") pub struct Session {
+    pub current_mode_id: Option<str> = .None
     pub harness_id: str
     pub usage: Option<api.SessionUsage> = .None
     pub cwd: Option<str> = .None
