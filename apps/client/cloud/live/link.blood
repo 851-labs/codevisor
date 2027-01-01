@@ -60,18 +60,27 @@ fn State.listen(mut s: State, end: worker.WorkerEnd<Job, Event>) needs {
     defer std.sync.Channel.release(move jobs)
     let events = std.sync.Channel.unbounded<relay_link.Notice>()
     defer std.sync.Channel.release(move events)
+    let pairs = std.sync.Channel.new<client.cloud.paired.Plan>(1)
+    defer std.sync.Channel.release(move pairs)
+    let folder = s.folder.clone()
     provide { relay_channel.Standard } {
         scope {
             let link = fork { relay_link.run(jobs, events) }
             defer std.tasks.Task.cancel(move link)
-            s.follow(end, jobs, events)
+            let adopt = fork {
+                while move (try pairs.recv()) is .Ok(plan) {
+                    if client.cloud.paired.restore(folder, plan) { let _ = events.try_send(.Refresh) }
+                }
+            }
+            defer std.tasks.Task.cancel(move adopt)
+            s.follow(end, jobs, events, pairs)
         }
     }
 }
 
 priv fn State.follow(
     mut s: State, end: worker.WorkerEnd<Job, Event>, jobs: std.sync.Channel<relay_link.Job>
-    events: std.sync.Channel<relay_link.Notice>
+    events: std.sync.Channel<relay_link.Notice>, pairs: std.sync.Channel<client.cloud.paired.Plan>
 ) needs { Host, Web, std.sys.Stdio, std.sys.Poll, client.connection.Path,
     std.tasks.Tasks, std.sys.Net, screen_media.channel.Native, relay_channel.Locks, https.Native, std.os.Libc } {
     let pending = std.sync.Mutex.new(Vec.new<Offer>())
@@ -139,6 +148,13 @@ priv fn State.follow(
                 // Show an offline launch immediately. A later cloud outage must not withdraw working streams.
                 if applied == 0 { publish = true }
                 applied = s.revision
+                if s.account.session is .SignedIn(_) && s.device is .Some(id)
+                    && client.calls.Addresses.address(here()) is .Ok(at) {
+                    let members = [m.device.clone() for m in s.account.machines if !(m.reach is .KeyChanged)]
+                    let _ = pairs.try_send(client.cloud.paired.Plan {
+                        local: at.clone(), origin: s.origin.clone(), device: id.clone(), members, store: s.store.clone()
+                    })
+                }
                 if !(s.account.session is .Offline(_)) {
                     match move s.plan() {
                         .Some(plan) => { let _ = jobs.try_send(.Connect(move plan)) }

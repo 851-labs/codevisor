@@ -62,3 +62,18 @@ fn decode(id: Option<str>, key: Option<str>) -> Option<Identity> fails { Problem
     if device.is_empty() || bytes.len() != 32 { fail Problem.Invalid }
     .Some(Identity { id: device.clone(), secret: move bytes })
 }
+
+/// Swift used a separate service for directly paired servers.
+pub fn Scope.paired_token(s: Scope, id: str) -> Option<str> needs { Items } fails { Problem } {
+    if id.is_empty() { fail Problem.Invalid }
+    let base = "com.851labs.Codevisor.machine-token"
+    let service = match s {
+        .Installed => base
+        .Development(instance) => {
+            let name = std.text.trim(instance)
+            if name.is_empty() { fail Problem.Invalid }
+            "${base}.development.$name"
+        }
+    }
+    Items.read(service, id)?
+}
