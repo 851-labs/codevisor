@@ -37,7 +37,9 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> ne
     if s.transfer is .Sending(op) {
         return .Some(.Sending(client.workspaces.Files.transfer(space.machine, space.root, op)))
     }
-    if s.load is .Waiting(what) { return .Some(.Listing(client.workspaces.Files.list(space.machine, space.root, what))) }
+    if s.load is .Waiting(what) {
+        return .Some(.Listing(client.workspaces.Files.list(space.machine, space.root, what)))
+    }
     .None
 }
 priv fn State.visible(s: State) -> view kit.tree.State {

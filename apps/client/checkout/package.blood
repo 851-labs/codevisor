@@ -1,3 +1,4 @@
+/// Adapter: files in a checkout on a machine.
 Package {
     name: "client.checkout"
     caps: [.Clock, .Fs, .Net, .Random, .Scheduler]

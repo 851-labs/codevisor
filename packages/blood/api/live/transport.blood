@@ -97,7 +97,9 @@ test "a server's no keeps its reason, and an empty yes is an answer" {
 }
 
 /// A transfer owns its socket until the whole file arrives. Never replay an upload after a disconnect.
-pub fn transfer(to: api.Address, request: api.Request, move bytes: Vec<u8>) -> Result<std.bytes.Bytes, api.Failure> needs {
+pub fn transfer(
+    to: api.Address, request: api.Request, move bytes: Vec<u8>
+) -> Result<std.bytes.Bytes, api.Failure> needs {
     std.sys.Net, std.sys.Poll
 } {
     let c = http_client.Connection.open(to.url, CONNECT_TIMEOUT_MS)

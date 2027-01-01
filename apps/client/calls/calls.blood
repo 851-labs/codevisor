@@ -54,12 +54,16 @@ pub fn Line.open<Q: std.Storable + std.Portable, Event: std.Storable>() -> (
     let (client_end, worker_end) = worker.open<Job<Q>, Event>()
     (Line<Q, Event> { client_end: move client_end }, move worker_end)
 }
+/// Reserves an answer on this line for a local result or a transfer on another worker.
+pub fn Line.next_id<Q: std.Storable + std.Portable, Event: std.Storable>(mut l: Line<Q, Event>) -> core.RequestId {
+    l.last_id += 1
+    core.RequestId.new(l.last_id)
+}
 /// Asks a machine. The answer comes with `take_events`, also when the machine can't be reached.
 pub fn Line.ask<Q: std.Storable + std.Portable + Question<Event>, Event: std.Storable>(
     mut l: Line<Q, Event>, machine: client.workspaces.MachineId, move question: Q
 ) -> core.RequestId {
-    l.last_id += 1
-    let id = core.RequestId.new(l.last_id)
+    let id = l.next_id()
     // The worker takes all of them at once, and refuses those that are too many.
     l.client_end.send_latest(.Ask(Call<Q> { id, machine: machine.clone(), question: move question }), { _ => false })
     id

@@ -34,7 +34,9 @@ fn workspaces_of(r: api.NavigationSnapshot, machine: client.workspaces.MachineId
         let root = w.root_directory.clone()
         if w.default_checkout_id is .Some(id) && checkouts.lookup(id) is .Some(at) {
             let checkout = r.checkouts[at]
-            if checkout.retired_at is .None && checkout.project_id == w.project_id { root = .Some(checkout.path.clone()) }
+            if checkout.retired_at is .None && checkout.project_id == w.project_id {
+                root = .Some(checkout.path.clone())
+            }
         }
         out.push(client.workspaces.Workspace {
             root: move root
