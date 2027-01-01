@@ -116,7 +116,7 @@ priv fn State.contents(
                     role: .Primary, side: 26.0, symbol_size: 12.0, symbol_weight: ui.SYMBOL_BOLD
                     state: kit.ControlState { is_enabled: page.entry() is .Some(_) }
                 }
-                kit.icon_button(mut v, "send", "Submit answers", client.icons.Icon.Send.symbol(), send, p, .Enter)
+                kit.icon_button(mut v, "send", "Submit answers", client.icons.Icon.Send.symbol(), send, p, .Submit)
                 return
             }
             let button = kit.Button { size: .Small, role: .Ghost }
@@ -126,7 +126,7 @@ priv fn State.contents(
             let submit = kit.Button {
                 role: .Primary, size: .Small, state: kit.ControlState { is_enabled: ready }
             }
-            kit.button(mut v, "send", if last { "Submit" } else { "Next" }, submit, p, .Enter)
+            kit.button(mut v, "send", if last { "Submit" } else { "Next" }, submit, p, .Submit)
         }
         if !focused && permits_keys {
             v.key_first(.Down, ui.Mods {}, .Down)
@@ -139,7 +139,7 @@ priv fn State.contents(
             }
             v.key_first(.Enter, ui.Mods {}, .Enter)
         }
-        if focused { v.key(.Enter, ui.Mods {}, .Enter) }
+        if focused { v.key(.Enter, ui.Mods {}, .Submit) }
         if permits_keys || focused { v.key(.Escape, ui.Mods {}, .Dismiss) }
     }
 }

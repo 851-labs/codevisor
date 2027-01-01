@@ -20,7 +20,7 @@ enum Stage {
 }
 
 pub enum Msg {
-    Advance(str, u64, u64), Choose(u64), Previous, Next, Up, Down, Enter, Dismiss
+    Advance(str, u64, u64), Choose(u64), Previous, Next, Up, Down, Enter, Submit, Dismiss
     Type(str), Secure(kit.SecretMsg), Field(ui.Id)
     Sent(core.RequestId), Finished(client.answers.Event)
 }
@@ -103,6 +103,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     let i = f.page
     let count = f.pages[i].count()
     let last = i + 1 == f.pages.len()
+    let use_highlight = m is .Enter
     match move m {
         .Dismiss => {
             let id = f.request.id.clone()
@@ -131,9 +132,12 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             }
         }
         .Field(_) => return
-        .Enter => {
+        .Enter | .Submit => {
             let row = f.pages[i].highlight
-            if !f.pages[i].spec.multiple && !f.pages[i].picked.contains(row) { f.pages[i].choose(row) }
+            // The button and text field confirm the checked answer. Only list navigation accepts the highlight.
+            if use_highlight && !f.pages[i].spec.multiple && !f.pages[i].picked.contains(row) {
+                f.pages[i].choose(row)
+            }
             if f.pages[i].entry() is .Some(_) {
                 if !last { f.page += 1 }
                 else if move f.reply() is .Some(reply) {
