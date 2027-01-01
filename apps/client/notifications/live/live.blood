@@ -12,17 +12,20 @@ priv const SENT: u64 = 15
 @derive(Eq) enum Purpose { Chat(client.notifications.Target), Test }
 struct Ticket { id: u64, purpose: Purpose }
 pub struct Desk {
+    priv host: u64 = 0
     priv last: u64 = 0
     priv tickets: Vec<Ticket> = []
     priv events: Vec<client.notifications.Event> = []
 }
 pub fn Desk.new() -> Desk { Desk {} }
-pub layer Live(host: u64, desk: view std.sync.Mutex<Desk>): client.notifications.Desktop needs { ui.WindowHost } {
+pub layer Live: client.notifications.Desktop needs { ui.WindowHost } {
+    let desk: std.sync.Mutex<Desk> = std.sync.Mutex.new(Desk.new())
+    fn attach(host: u64) { desk.with { mut d => d.host = host } }
     fn send(request: client.notifications.Request) {
-        desk.with { mut d => d.send(host, request) }
+        desk.with { mut d => let host = d.host; d.send(host, request) }
     }
     fn take_events() -> Vec<client.notifications.Event> {
-        desk.with { mut d => d.receive(host) }
+        desk.with { mut d => let host = d.host; d.receive(host) }
     }
 }
 priv fn Desk.forget(mut d: Desk, id: u64) -> Option<Purpose> {

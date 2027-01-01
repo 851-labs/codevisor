@@ -9,6 +9,7 @@ namespace client.notifications
 }
 @derive(Eq) pub enum Event { Open(Target), Failed(str), TestSent }
 pub service Desktop {
+    fn attach(host: u64)
     fn send(request: Request)
     fn take_events() -> Vec<Event>
 }

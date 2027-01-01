@@ -245,7 +245,7 @@ test "the first turn registers with the desktop once" {
     for w in mut s.known.workspaces { w.tabs.clear() }
     s.chosen.preferences.choose(.Notifications, .On(true))
     s.hear_machines([move update], 0)
-    assert s.desktop_event is .Some(.Question)
+    assert s.desktop_event is .None
 }
 test "what the machines say shows at once, and a workspace that is gone closes" {
     let d = open_window(1280.0, client.samples.snapshot())

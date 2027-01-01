@@ -94,7 +94,7 @@ pub fn Plugins.observe(mut p: Plugins, update: client.workspaces.MachineUpdate) 
             (event.kind is .SyncChanged | .PluginSubscriptionsUpdated | .McpUpdated | .ServerFeaturesUpdated)
         .Missed { machine } => p.accepts(machine)
         .Machines(_) => true
-        .Workspaces { .. } | .BotSessions { .. } => false
+        .Workspaces { .. } | .BotSessions { .. } | .Sessions { .. } => false
     }
     if !relevant { return }
     p.task = match p.screen {

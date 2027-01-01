@@ -143,6 +143,7 @@ test "a workspace shows the most urgent of its chats" {
     pub workspace: WorkspaceId, pub machine: MachineId, pub edit: Edit
 }
 pub enum FilingRequest {
+    Read(ChatId, i64)
     Preferences, SavePreferences(Vec<api.SyncEntry>)
     Git(WorkspaceId), Sections, Put(Vec<api.SyncEntry>), Change(WorkspaceChange)
 }

@@ -22,6 +22,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.scope({ (move m: client.desktop.Msg) -> Msg => .Desktop(move m) }) { mut c => part.on(move m, mut c) }
             s.desktop = .Some(move part)
         }
+        .OpenAlert(target) => s.open_alert(target, mut cmds)
         .AddProject(m) => {
             let added = cmds.scope({ (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut c =>
                 s.adding.on(move m, mut c)
@@ -68,6 +69,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if ran is .Some(id) && command_named(id) is .Some(c) { s.run(c, mut cmds) }
         }
         .Sidebar(m) => {
+            if m is .Edit(change) && change.edit is .Unread(chat) {
+                s.alerts.hold(client.notifications.Target { machine: change.machine.clone(), chat: chat.clone() })
+            }
             let enter = m is .List(.Press(_)) | .List(.Key(.Enter)) | .List(.Key(.Space))
             let browse = !enter && m is .List(.Key(_))
             let out = cmds.scope({ (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut c =>

@@ -16,6 +16,7 @@ pub enum Msg {
     Start
     /// Something is different on the machines.
     Machines(Vec<client.workspaces.MachineUpdate>)
+    OpenAlert(client.notifications.Target)
     /// A command of the menu bar, by its name.
     Run(str), Keys(kit.commands.KeySequenceMsg), Palette(kit.CommandPaletteMsg)
     Sidebar(client.sidebar.Msg), Inspector(client.inspector.Msg), Panes(client.panes.Msg)
@@ -46,6 +47,7 @@ pub struct State {
     /// Follows the system unless told otherwise.
     pub appearance: ui.Appearance = .System
     pub tools: dev_tools.tools.DevTools = dev_tools.tools.DevTools.new()
+    priv alerts: client.notifications.Coordinator = client.notifications.Coordinator.new()
     priv desktop_event: Option<client.workspaces.DesktopEvent> = .Some(.Register)
     priv known: client.workspaces.Snapshot
     /// What the page shows. The sidebar has it selected.

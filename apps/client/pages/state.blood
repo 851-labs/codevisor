@@ -153,3 +153,20 @@ pub fn State.allows(s: State, a: Action) -> bool {
         .NewTab | .Close | .NextTab | .PreviousTab | .NextPane | .PreviousPane | .SplitRight | .SplitDown => true
     }
 }
+
+/// Only the split with the keyboard can automatically mark its chat read.
+pub fn State.visible_chat(s: State) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId)> {
+    let tab = s.tabs[s.selected]
+    if tab.leaves[tab.focused_leaf()].descriptor is .Chat { id, .. } {
+        return .Some((s.machine.clone(), id.clone()))
+    }
+    .None
+}
+pub fn State.locate_chat(s: State, chat: client.workspaces.ChatId) -> Option<(str, kit.dock.PaneId)> {
+    for tab in s.tabs {
+        for leaf in tab.leaves {
+            if leaf.descriptor is .Chat { id, .. } && id == chat { return .Some((tab.id.text.clone(), leaf.pane)) }
+        }
+    }
+    .None
+}

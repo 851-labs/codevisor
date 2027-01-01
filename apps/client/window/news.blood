@@ -117,10 +117,6 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         s.chosen.skills.observe(update)
         s.chosen.plugins.observe(update)
         s.bots.hear(update, s.known, now)
-        // Several questions between two turns are one notice, and registering comes before any.
-        let asks = update is .Workspaces { machine, workspaces, .. } && !s.known.is_connecting(machine)
-            && s.known.has_new_question(workspaces) && s.chosen.preferences.is_on(.Notifications)
-        if asks && s.desktop_event is .None { s.desktop_event = .Some(.Question) }
         if update is .Machines(machines) {
             for machine in machines {
                 if !(machine.reach is .Online) { continue }
@@ -154,4 +150,65 @@ priv fn State.recover(mut s: State, machine: client.workspaces.MachineId, why: c
     for page in mut s.pages {
         if s.known.workspace(page.id()) is .Some(w) && w.machine == machine { page.recover(why) }
     }
+}
+
+fn State.open_alert(mut s: State, target: client.notifications.Target, mut cmds: ui.Cmds<Msg>) {
+    for w in s.known.workspaces {
+        if w.machine != target.machine { continue }
+        if !w.tabs.any({ t => t.content is .Chat { id, .. } && id == target.chat }) { continue }
+        let workspace = w.id.clone()
+        s.settings = .None
+        s.open(workspace, cmds.now())
+        let i = s.page_index() ?? return
+        let (tab, pane) = s.pages[i].locate_chat(target.chat) ?? return
+        s.handle(.Page(workspace.clone(), .Tab(.Select(tab))), mut cmds)
+        s.handle(.Page(workspace, .Panes(.Press(pane))), mut cmds)
+        return
+    }
+}
+priv fn State.visible_chat(s: State) -> Option<client.notifications.Target> {
+    if s.settings is .Some(_) { return .None }
+    let i = s.page_index() ?? return .None
+    let (machine, chat) = s.pages[i].visible_chat() ?? return .None
+    .Some(client.notifications.Target { machine, chat })
+}
+pub fn State.notifications(
+    mut s: State, host: u64, active: bool, news: Vec<Msg>
+) -> Vec<Msg> needs { client.notifications.Desktop, client.workspaces.Filing } {
+    let open = s.visible_chat()
+    s.alerts.follow(host, open)
+    if active && open is .Some(target) {
+        if !s.alerts.watching(target) {
+            let effect = s.alerts.focus(host, target)
+            if effect is .ReadThrough(sequence) {
+                client.notifications.Desktop.send(.Clear(target.clone()))
+                let _ = client.workspaces.Filing.ask(target.machine, .Read(target.chat.clone(), sequence))
+            }
+        }
+    } else { s.alerts.leave(host) }
+    for m in news {
+        let .Machines(updates) = m else { continue }
+        for u in updates {
+            let .Sessions { machine, origin, sessions } = u else { continue }
+            for item in sessions {
+                let target = client.notifications.Target {
+                    machine: machine.clone(), chat: client.workspaces.ChatId { text: std.text.lower(item.id) }
+                }
+                let archived = item.workspace_id is .Some(id) && s.known.archived.any { w =>
+                    w.machine == machine && w.id.text == id
+                }
+                let source: client.notifications.Origin = if origin == .Live { .Live } else { .Snapshot }
+                let effect = s.alerts.change(target, source, client.notifications.Attention.of(item),
+                    client.notifications.Audience.of(item, archived))
+                if effect.apply(target, item.title, item.latest_bot_message, active, s.chosen.preferences) is .Some(n) {
+                    let _ = client.workspaces.Filing.ask(machine, .Read(target.chat.clone(), n))
+                }
+            }
+        }
+    }
+    let out: Vec<Msg> = []
+    for event in move client.notifications.Desktop.take_events() {
+        if move event is .Open(target) { out.push(.OpenAlert(move target)) }
+    }
+    out
 }

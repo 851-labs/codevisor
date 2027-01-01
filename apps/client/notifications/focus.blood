@@ -63,3 +63,12 @@ pub fn Coordinator.change(
     }
     .Announce(kind)
 }
+
+pub fn Coordinator.hold(mut c: Coordinator, target: Target) {
+    if c.focus is .Here { owner, target: t, .. } && t == target {
+        c.focus = .Here { owner, target: target.clone(), reading: .Held }
+    }
+}
+pub fn Coordinator.watching(c: Coordinator, target: Target) -> bool {
+    c.focus is .Here { target: t, .. } && t == target
+}

@@ -149,6 +149,12 @@ priv fn hear(
                 }
                 let delta = event.payload.read<api.NavigationDelta>() ?? return .Missed
                 worker.shared_lock(state).with { mut l =>
+                    if l.state.machines[i].machine.reach is .Online && !delta.sessions.is_empty() {
+                        l.post(.Sessions {
+                            machine: l.state.machines[i].machine.id.clone(), origin: .Live
+                            sessions: delta.sessions.clone()
+                        })
+                    }
                     l.state.machines[i].take_in(move delta)
                     // While it catches up nothing shows that is older than what the next event says.
                     if l.state.machines[i].machine.reach is .Online { post_workspaces(l, i) }
@@ -165,6 +171,12 @@ priv fn catch_up(
 ) needs { worker.Wake } {
     worker.shared_lock(state).with { mut l =>
         if !(l.state.machines[i].machine.reach is .Online) {
+            // The socket has replayed everything missed. Use the resulting sessions only as a baseline.
+            if l.state.machines[i].records is .Some(all) {
+                l.post(.Sessions {
+                    machine: l.state.machines[i].machine.id.clone(), origin: .Baseline, sessions: all.sessions.clone()
+                })
+            }
             post_workspaces(l, i)
             set_reach(mut l, i, .Online)
         }

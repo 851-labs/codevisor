@@ -266,7 +266,7 @@ pub layer Filing: client.workspaces.Filing {
                 q.events.push(.Git(key.clone(), id, .Ok(move git)))
                 return id
             }
-            if request is .Change(_) {
+            if request is .Change(_) | .Read(_, _) {
                 q.events.push(.Changed(id, .Ok(())))
                 return id
             }
@@ -318,6 +318,7 @@ pub layer Panes: client.pane_sync.Panes {
 
 /// Samples never speak to the desktop or make a sound.
 pub layer Notifications: client.notifications.Desktop {
+    fn attach(_host: u64) {}
     let events: std.sync.Mutex<Vec<client.notifications.Event>> = std.sync.Mutex.new([])
     fn send(request: client.notifications.Request) {
         if request is .Test(_) {
