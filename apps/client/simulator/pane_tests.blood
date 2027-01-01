@@ -109,6 +109,38 @@ test "Input requires a current frame and hiding a simulator releases its keys" {
     assert !d.shows("Home")
 }
 
+test "holding Lock sends one down until release outside or loss of the device" {
+    let pane = State.workspace(client.workspaces.MachineId { text: "studio" }, .Some("one"))
+    let d = kit.testing.TestWindow.open(600.0, 660.0, PageUnderTest { pane })
+    d.send_msg(.Device(.Show))
+    let target = d.page.pane.manager.target() ?? return assert false
+    let id = client.simulators.StreamId { number: 2 }
+    let slot = ui.ExternalSlot.new(1) ?? return assert false
+    let frame = kit.video.Surface { width: 402, height: 874, image: ui.ImageId.external(slot) }
+    d.send_msg(.Screen(.Attach(target, id)))
+    d.send_msg(.Screen(.Picture(id, frame)))
+    d.advance_ms(100)
+    let wheel = ui.InputEvent {
+        kind: .Wheel { dx: 0.0, dy: 20.0, precise: true, phase: .Changed, momentum: .None }
+        rect: ui.Rect.new(0.0, 0.0, 402.0, 874.0), x: 25.0, y: 80.0, time_ns: 1, mods: ui.Mods {}
+    }
+    d.send_msg(.Screen(.Input(id, move wheel)))
+    assert d.page.delivered.is_empty()
+    let r = d.rect_of("Lock")
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    d.send_input(.Move { x, y })
+    d.send_input(.Down { x, y })
+    d.advance_ms(900)
+    assert d.page.delivered.len() == 1 && d.page.delivered[0].input == .Hardware("lock", true)
+    assert d.page.pane.release_on_close().len() == 1
+    d.send_input(.Up { x: 2.0, y: 2.0 })
+    assert d.page.delivered.len() == 2 && d.page.delivered[1].input == .Hardware("lock", false)
+    d.send_input(.Down { x, y })
+    d.send_msg(.Screen(.Lost(id, "Disconnected")))
+    assert d.page.delivered.len() == 4 && d.page.delivered[3].input == .Hardware("lock", false)
+}
+
 test "Device Settings edits fractional glass and closes on Escape" {
     let pane = State.new(client.workspaces.MachineId { text: "studio" }, client.simulators.Preferences {})
     let d = kit.testing.TestWindow.open(600.0, 500.0, PageUnderTest { pane })
