@@ -28,9 +28,21 @@ fn Record.words(r: Record, outgoing: Vec<Outgoing>) -> client.chats.Chat {
 }
 fn items_of(page: api.TranscriptPage) -> Vec<client.chats.Item> { [item_of(i) for i in page.items] }
 priv fn item_of(i: api.TranscriptItem) -> client.chats.Item {
-    if i.role is .User { return .Prompt(client.chats.Prompt { id: message_id(i), text: i.text.clone() }) }
-    let messages: Vec<client.chats.Message> = if i.text.is_empty() { [] } else {
-        [client.chats.Message { id: message_id(i), text: i.text.clone() }]
+    let attachments: Vec<client.chats.Attachment> = []
+    if i.attachments is .Some(files) {
+        for file in files {
+            attachments.push(client.chats.Attachment {
+                file_id: file.file_id.clone(), name: file.name.clone(), mime_type: file.mime_type.clone()
+                size_bytes: file.size_bytes, kind: file.kind.clone()
+            })
+        }
+    }
+    if i.role is .User {
+        return .Prompt(client.chats.Prompt { id: message_id(i), text: i.text.clone(), attachments })
+    }
+    let parts: Vec<client.chats.Part> = []
+    if !i.text.is_empty() || !attachments.is_empty() {
+        parts.push(.Said(client.chats.Message { id: message_id(i), text: i.text.clone(), attachments }))
     }
     let seconds = match (i.started_at, i.ended_at) {
         (.Some(from), .Some(to)) => seconds_between(milliseconds(from), milliseconds(to)), _ => 0
@@ -38,7 +50,9 @@ priv fn item_of(i: api.TranscriptItem) -> client.chats.Item {
     let progress: client.chats.Progress = if i.is_generating {
         .Running(if i.text.is_empty() { .Thinking } else { .Writing })
     } else { end_of(i.stop_reason ?? "", i.stop_kind, i.stop_detail ?? "", seconds) }
-    .Turn(client.chats.Turn { id: i.id.clone(), messages: move messages, progress: move progress })
+    .Turn(client.chats.Turn { id: i.id.clone(), parts, progress
+        details: if i.has_details { .OnServer } else { .Here }
+    })
 }
 /// A message of an agent that gives no ids has that of its turn, until an event names it.
 priv fn message_id(i: api.TranscriptItem) -> str { (i.message_id ?? i.id).clone() }
@@ -129,7 +143,9 @@ priv fn Record.end_turn(
     mut r: Record, i: u64, move end: client.chats.Progress, mut changes: Vec<client.chats.Change>
 ) {
     let .Turn(turn) = r.items[i] else { return }
-    r.items[i] = .Turn(client.chats.Turn { id: turn.id.clone(), messages: turn.messages.clone(), progress: move end })
+    let finished = turn.clone()
+    finished.progress = move end
+    r.items[i] = .Turn(move finished)
     changes.push(.Item(r.items[i].clone()))
 }
 priv fn Record.take_prompt(
@@ -201,11 +217,13 @@ priv fn Record.take_output(mut r: Record, said: Said, mut changes: Vec<client.ch
 /// Adds text to a message of `turn`. Whether there is more of it now.
 priv fn Record.write(mut r: Record, mut turn: client.chats.Turn, said: Said) -> bool {
     let id = said.message_id ?? turn.id
-    let at = turn.messages.find_index({ m => m.id == id || m.id == turn.id }) ?? turn.messages.len()
-    if at == turn.messages.len() { turn.messages.push(client.chats.Message { id: id.clone(), text: "" }) }
-    let known = r.growing.find_index({ w => w.message == turn.messages[at].id }) ?? r.growing.len()
-    if known == r.growing.len() { r.growing.push(Written.of(id, turn.messages[at].text, 0)) }
-    turn.messages[at].id = id.clone()
+    let at = turn.parts.find_index({ p => p is .Said(m) && (m.id == id || m.id == turn.id) }) ?? turn.parts.len()
+    let message = client.chats.Message { id: id.clone(), text: "" }
+    if at == turn.parts.len() { turn.parts.push(.Said(message.clone())) }
+    let .Said(current) = std.mem.replace(mut turn.parts[at], .Said(move message)) else { return false }
+    let known = r.growing.find_index({ w => w.message == current.id }) ?? r.growing.len()
+    if known == r.growing.len() { r.growing.push(Written.of(id, current.text, 0)) }
+    current.id = id.clone()
     r.growing[known].message = id.clone()
     // A server before patches sends only what is new.
     let more: str = match (said.text, said.content) {
@@ -213,7 +231,9 @@ priv fn Record.write(mut r: Record, mut turn: client.chats.Turn, said: Said) -> 
         (.None, .Some(json)) => std.json.Cursor.new(json.text).str_or("text", "") ?? ""
         (.None, .None) => ""
     }
-    r.growing[known].take(mut turn.messages[at].text, Patch {
+    let grew = r.growing[known].take(mut current.text, Patch {
         text: more, offset: said.offset ?? r.growing[known].length, generation: said.generation ?? 0
     })
+    turn.parts[at] = .Said(move current)
+    grew
 }

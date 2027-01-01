@@ -48,11 +48,9 @@ priv fn State.watch_first(s: State, mut v: ui.View<Msg>) {
     if !s.known.has_earlier { return }
     // The path of its row in `transcript`.
     let first = v.scope_id().child("said").child("transcript").child("rows").child(earlier_row_id().view_key())
-    let is_seen = v.place_of(first) is .Some(at) && at.is_seen()
-    match (is_seen, s.earlier) {
-        (true, .Resting) => v.tell(.ReachedFirst), (false, .Asked) => v.tell(.LeftFirst)
-        (true, .Asked) | (false, .Resting) => {}
-    }
+    if v.place_of(first) is .Some(at) && at.is_seen() {
+        if s.earlier != (.Asked { height: at.rect.h }) { v.tell(.ReachedFirst { height: at.rect.h }) }
+    } else if s.earlier is .Asked { .. } { v.tell(.LeftFirst) }
 }
 /// What stands in place of the chat while there is none. Whether it did.
 priv fn State.draw_notice(s: State, p: kit.Palette, mut v: ui.View<Msg>) -> bool {

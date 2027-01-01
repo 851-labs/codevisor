@@ -13,13 +13,19 @@ fn page(cursor: i64, items: Vec<str>, more: str) -> str {
 fn user(id: str, text: str) -> str { item("item-$id", "user", text, ",\"messageId\":\"$id\"") }
 fn answer(id: str, text: str, more: str) -> str { item(id, "assistant", text, more) }
 
+priv fn said_text(t: client.chats.Turn) -> Vec<str> {
+    let words: Vec<str> = []
+    for part in t.parts { if part is .Said(m) { words.push(m.text.clone()) } }
+    words
+}
+
 /// A chat in one line, such as `a? | t: Hello (Writing)`.
 fn line(c: client.chats.Chat) -> str {
     let all: Vec<str> = []
     for i in c.items {
         all.push(match i {
             .Prompt(p) => "${p.text}?"
-            .Turn(t) => "${t.id}: ${std.text.join([m.text.clone() for m in t.messages], " + ")} (${word(t.progress)})"
+            .Turn(t) => "${t.id}: ${std.text.join(said_text(t), " + ")} (${word(t.progress)})"
         })
     }
     for w in c.waiting { all.push("[${w.prompt.text} ${w.stage}]".replace("Stage.", "")) }
@@ -94,4 +100,29 @@ test "an error says why, and the end of its turn doesn’t take that away" {
     let _ = h.hear("session.error", r#"{"message":"No such model","chatItemId":"t"}"#)
     assert h.hear("session.updated", r#"{"turnState":"ended","stopReason":"error","stopKind":"harnessFailed","chatItemId":"t"}"#)
         == "One? | t:  (No such model)"
+}
+
+test "a prompt and an image-only answer keep the same attachment information" {
+    let files = r#","attachments":[{"fileId":"one","name":"wave.png","mimeType":"image/png","kind":"image","sizeBytes":25}]"#
+    let text = page(1, [item("p", "user", "Look", files), answer("t", "", files)], "")
+    let r = Record.of(std.json.decode<api.TranscriptPage>(text)?)
+    let .Prompt(p) = r.items[0] else { assert false; return }
+    let .Turn(t) = r.items[1] else { assert false; return }
+    let .Said(m) = t.parts[0] else { assert false; return }
+    assert m.attachments == p.attachments && m.attachments[0].file_id == "one"
+    assert m.attachments[0].kind is .Image && m.attachments[0].size_bytes == 25
+}
+
+test "a patch after a step changes only its own message" {
+    let text = page(1, [answer("t", "First", r#","messageId":"m","isGenerating":true"#)], "")
+    let h = hearing(text)?
+    let .Turn(t) = h.shown.items[0] else { assert false; return }
+    let turn = t.clone()
+    turn.parts.push(.Did(client.chats.Step { id: "c", title: "Test", kind: .Command, stage: .Running }))
+    h.record.items[0] = .Turn(move turn)
+    let patch = r#"{"sessionUpdate":"agent_message_patch","messageId":"last","text":"Second","offset":0}"#
+    let _ = h.hear("session.output", patch)
+    let .Turn(after) = h.shown.items[0] else { assert false; return }
+    assert after.parts.len() == 3 && after.parts[1] is .Did(step) && step.id == "c"
+    assert said_text(after) == ["First", "Second"]
 }

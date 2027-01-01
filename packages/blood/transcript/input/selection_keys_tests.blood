@@ -68,10 +68,13 @@ test "Up and Down keep to their column through a shorter line" {
     assert after(mut d, .Up, SHIFT) == "alpha beta g"
 }
 
-test "Command goes to the ends and keeps what is selected" {
+test "extending to line and document ends keeps what is selected" {
     let d = clicked(12, 2)
-    assert after(mut d, .Left, EDGE) == "alpha beta gamma"
-    assert after(mut d, .Right, EDGE) == "alpha beta gamma delta"
+    let mods = if std.os.macos() { EDGE } else { SHIFT }
+    let left: ui.KeyIn = if std.os.macos() { .Left } else { .Home }
+    let right: ui.KeyIn = if std.os.macos() { .Right } else { .End }
+    assert after(mut d, left, mods) == "alpha beta gamma"
+    assert after(mut d, right, mods) == "alpha beta gamma delta"
     assert after(mut d, .Down, EDGE) == TEXT
     let up = clicked(27, 1)
     assert after(mut up, .Up, EDGE) == "alpha beta gamma delta\nab\nl"

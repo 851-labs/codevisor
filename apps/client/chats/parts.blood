@@ -1,0 +1,35 @@
+/// A turn in display order. A tool can interrupt a message and more text can follow it.
+namespace client.chats
+
+@derive(Eq, Show) pub enum Part { Said(Message), Did(Step) }
+@derive(Eq, Show) pub enum Details { OnServer, Loading, Here, Failed(str) }
+
+/// Keep the locator on the turn. Large inputs, output and patches are fetched only while open.
+@derive(Eq, Show) pub struct Body {
+    pub item: str
+    pub key: str
+    pub field: str
+    pub revision: i64
+    pub bytes: i64
+}
+@derive(Eq, Show) pub struct Step {
+    pub id: str
+    pub title: str
+    pub kind: StepKind
+    pub stage: StepStage
+    pub summary: str = ""
+    pub bodies: Vec<Body> = []
+    pub children: Vec<Step> = []
+}
+@derive(Eq, Show) pub enum StepKind { Command, Read, Write, Search, Agent, Other(str) }
+@derive(Eq, Show) pub enum StepStage {
+    Waiting, Running, Blocked(str), Done { exit: Option<i64> }, Failed { reason: str, exit: Option<i64> }, Cancelled
+}
+
+@derive(Eq, Show) pub struct Attachment {
+    pub file_id: str
+    pub name: str
+    pub mime_type: str
+    pub size_bytes: i64
+    pub kind: api.AttachmentKind
+}

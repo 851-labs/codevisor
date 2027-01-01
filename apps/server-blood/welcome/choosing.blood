@@ -21,6 +21,6 @@ priv fn is_worth_adding(project: server.values.Value, setting: Setting, chosen: 
 }
 
 priv fn is_personal(path: str, home: str) -> bool {
-    let is_home_folder = ["Desktop", "Documents", "Downloads"].to_vec().any({ name => path == "$home/$name" })
+    let is_home_folder = ["Desktop", "Documents", "Downloads"].to_vec().any({ name => folder_key(path) == folder_key("$home/$name") })
     is_home_folder || is_inside(home, path) || is_inside(path, "$home/Library")
 }

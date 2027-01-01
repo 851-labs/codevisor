@@ -24,7 +24,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.known.waiting.push(client.chats.WaitingPrompt {
                 prompt: client.chats.Prompt { id: move id, text: text.clone() }, stage: .Sending
             })
-            s.sync_rows([], now)
+            s.sync_rows(.Items(Set.new()), now)
             s.transcript.scroll_to_end(now)
             if from is .Some(at) { s.transcript.animate_send(text, at, now) }
         }
@@ -37,9 +37,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .SendPressed => s.send()
         .StopPressed => if s.known.is_running() { s.asks.push(.Stop) }
-        .ReachedFirst => if s.earlier == .Resting {
-            s.earlier = .Asked
-            s.asks.push(.LoadEarlier)
+        .ReachedFirst { height } => if s.known.has_earlier {
+            if s.earlier == .Resting { s.asks.push(.LoadEarlier) }
+            s.earlier = .Asked { height }
         }
         .LeftFirst => s.earlier = .Resting
         .TypedAt(at) => s.typed = .Some(at)
@@ -73,43 +73,49 @@ priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>) -> O
 
 /// Takes in what is new in the chat.
 priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
-    if event.changes.len() == 1 && event.changes[0] is .Item(.Turn(t)) && s.only_grew(t) {
-        let last = t.messages[t.messages.len() - 1]
+    if event.changes.len() == 1 && event.changes[0] is .Item(.Turn(t)) && s.only_grew(t)
+        && t.parts[t.parts.len() - 1] is .Said(last) {
         let _ = s.transcript.set_reply_text(message_row_id(t.id, last.id), last.text, now)
         for change in move event.changes { s.known.apply(move change) }
         return
     }
-    let changed: Vec<str> = []
+    let ids: Set<str> = Set.new()
     for change in event.changes {
         match change {
-            .Whole(all) => {
-                s.stage = .Open
-                s.earlier = .Resting
-                for i in all.items { changed.push(i.id().to_owned()) }
-            }
+            .Whole(_) => { s.stage = .Open; s.earlier = .Resting }
             .Earlier { items, .. } => {
+                if s.earlier is .Asked { height } { s.transcript.hold_after_header(earlier_row_id(), height) }
                 s.earlier = .Resting
-                for i in items { changed.push(i.id().to_owned()) }
+                for i in items { let _ = ids.insert(i.id().to_owned()) }
             }
-            .Item(item) => changed.push(item.id().to_owned())
+            .Item(item) => { let _ = ids.insert(item.id().to_owned()) }
             .Failed { reason } => s.stage = .Failed { reason: reason.clone() }
             .Closed => s.stage = .Closed
             .Waiting(_) => {}
         }
     }
+    let changed: Changed = if event.changes.any({ c => c is .Whole(_) }) { .All } else { .Items(move ids) }
+    let paging = event.changes.any({ c => c is .Earlier { .. } })
     for change in move event.changes { s.known.apply(move change) }
-    s.sync_rows(changed, now)
+    if paging {
+        s.transcript.sync_history(rows_of(s.known, changed), earlier_row_id(), now)
+    } else { s.sync_rows(changed, now) }
 }
 /// Whether all that is new in a turn is more text at its end, as for nearly every event while an answer comes in.
 priv fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
     let n = s.known.items.len()
-    if n == 0 || t.messages.is_empty() { return false }
+    if n == 0 || t.parts.is_empty() { return false }
     let .Turn(before) = s.known.items[n - 1] else { return false }
-    before.id == t.id && before.messages.len() == t.messages.len()
-        && before.progress is .Running(.Writing) && t.progress is .Running(.Writing)
+    if before.id != t.id || before.parts.len() != t.parts.len() || before.details != t.details { return false }
+    let last = t.parts.len() - 1
+    let .Said(old) = before.parts[last] else { return false }
+    let .Said(next) = t.parts[last] else { return false }
+    if old.id != next.id || old.attachments != next.attachments { return false }
+    for i in 0..last { if before.parts[i] != t.parts[i] { return false } }
+    before.progress is .Running(.Writing) && t.progress is .Running(.Writing)
 }
 /// Makes the rows those of the chat. Only the items in `changed` are made again.
-priv fn State.sync_rows(mut s: State, changed: Vec<str>, now: u64) {
+priv fn State.sync_rows(mut s: State, changed: Changed, now: u64) {
     s.transcript.sync(rows_of(s.known, changed), now)
 }
 

@@ -16,6 +16,7 @@ fn Commands.new() -> Commands {
 
 /// One line for each, by where it is in the menu bar.
 @derive(Copy, Eq, Show, std.Variants) enum Command {
+    Back, Forward, NextRow, PreviousRow
     Bots, Code, NewBot, ArchiveBot, NewProject, NewChat, NewTab, Close, CloseWindow
     ShowCommands, ToggleSidebar, ToggleInspector
     SplitRight, SplitDown, NextPane, PreviousPane, NextTab, PreviousTab, NextWorkspace, PreviousWorkspace
@@ -25,6 +26,8 @@ fn Commands.new() -> Commands {
 fn Command.for_kit(c: Command) -> kit.commands.Command { c.for_kit_with(ui.key_style()) }
 fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command {
     let (id, title) = match c {
+        .Back => ("history.back", "Back"), .Forward => ("history.forward", "Forward")
+        .NextRow => ("sidebar.next", "Next Sidebar Item"), .PreviousRow => ("sidebar.previous", "Previous Sidebar Item")
         .NewBot => ("bot.new", "New Bot"), .ArchiveBot => ("bot.archive", "Archive Bot")
         .Bots => ("bots", "Show Bots"), .Code => ("code", "Show Code")
         .NewProject => ("project.new", "New Project…")
@@ -54,13 +57,15 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
 /// Its keys, and others in a shell.
 priv fn Command.mac_keys(c: Command) -> (str, str) {
     let usual = match c {
+        .Back => "cmd+[", .Forward => "cmd+]"
+        .PreviousRow => "shift+cmd+[", .NextRow => "shift+cmd+]"
         .NewBot => "", .ArchiveBot => "shift+cmd+a"
         .Bots => "opt+cmd+left", .Code => "opt+cmd+right"
         .NewProject => ""
         .NewChat => "cmd+n", .NewTab => "cmd+t", .Close => "cmd+w", .CloseWindow => "shift+cmd+w"
         .ShowCommands => "cmd+k", .ToggleSidebar => "cmd+b", .ToggleInspector => "opt+cmd+b"
         .SplitRight => "cmd+d", .SplitDown => "shift+cmd+d"
-        .NextPane => "opt+cmd+]", .PreviousPane => "opt+cmd+[", .NextTab => "shift+cmd+]", .PreviousTab => "shift+cmd+["
+        .NextPane => "opt+cmd+]", .PreviousPane => "opt+cmd+[", .NextTab => "ctrl+tab", .PreviousTab => "shift+ctrl+tab"
         .NextWorkspace => "opt+cmd+down", .PreviousWorkspace => "opt+cmd+up"
         .Save => "cmd+s", .ShowFind => "cmd+f", .Jump => "ctrl+g", .Undo => "cmd+z", .Redo => "shift+cmd+z"
         .Scope => "shift+cmd+m", .Files => "shift+cmd+f", .Switch => "shift+cmd+u"
@@ -73,6 +78,8 @@ priv fn Command.mac_keys(c: Command) -> (str, str) {
 /// key with the logo belongs to the desktop, and so do Control and Option with the arrows.
 priv fn Command.pc_keys(c: Command) -> (str, str) {
     match c {
+        .Back => ("cmd+[", "cmd+["), .Forward => ("cmd+]", "cmd+]")
+        .PreviousRow => ("shift+cmd+[", "shift+cmd+["), .NextRow => ("shift+cmd+]", "shift+cmd+]")
         .NewBot => ("", ""), .ArchiveBot => ("shift+cmd+a", "")
         .Bots => ("opt+cmd+left", "opt+cmd+left"), .Code => ("opt+cmd+right", "opt+cmd+right")
         .NewProject => ("", "")
@@ -82,7 +89,7 @@ priv fn Command.pc_keys(c: Command) -> (str, str) {
         .ShowCommands => ("cmd+k or shift+cmd+p", "shift+cmd+p")
         .ToggleSidebar => ("cmd+b", "shift+cmd+b"), .ToggleInspector => ("opt+cmd+b", "opt+cmd+b")
         .SplitRight => ("cmd+d", "shift+cmd+e"), .SplitDown => ("shift+cmd+d", "shift+cmd+d")
-        .NextPane => ("shift+cmd+]", "shift+cmd+]"), .PreviousPane => ("shift+cmd+[", "shift+cmd+[")
+        .NextPane => ("opt+pagedown", "opt+pagedown"), .PreviousPane => ("opt+pageup", "opt+pageup")
         .NextTab => ("cmd+tab or cmd+pagedown", "cmd+tab or cmd+pagedown")
         .PreviousTab => ("shift+cmd+tab or cmd+pageup", "shift+cmd+tab or cmd+pageup")
         .NextWorkspace => ("opt+down", "shift+cmd+down"), .PreviousWorkspace => ("opt+up", "shift+cmd+up")
@@ -99,7 +106,8 @@ fn Command.place(c: Command) -> str {
     match c {
         .Save | .ShowFind | .Jump | .Undo | .Redo => "editor"
         .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => "review"
-        .NewProject | .NewBot | .ArchiveBot
+        .Back | .Forward => "navigation"
+        .NextRow | .PreviousRow | .NewProject | .NewBot | .ArchiveBot
         | .Bots | .Code | .NewChat | .NewTab | .Close | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector
         | .SplitRight
         | .SplitDown | .NextPane | .PreviousPane | .NextTab | .PreviousTab | .NextWorkspace | .PreviousWorkspace
@@ -116,7 +124,7 @@ fn command_groups() -> Vec<(str, Vec<Command>)> {
         ("Changes", [Command.Scope, .Files, .Switch, .Previous, .Next, .Viewed, .Comment])
         ("View", [Command.ShowCommands, .Bots, .Code, .ToggleSidebar, .ToggleInspector])
         ("Splits", [Command.SplitRight, .SplitDown, .NextPane, .PreviousPane])
-        ("Workspaces", [Command.NextWorkspace, .PreviousWorkspace])
+        ("Workspaces", [Command.Back, .Forward, .NextRow, .PreviousRow, .NextWorkspace, .PreviousWorkspace])
     ]
 }
 fn Command.id(c: Command) -> str { c.for_kit().id }
@@ -139,7 +147,7 @@ priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
         .NewTab => .Some(.NewTab), .Close => .Some(.Close), .SplitRight => .Some(.SplitRight)
         .SplitDown => .Some(.SplitDown), .NextPane => .Some(.NextPane), .PreviousPane => .Some(.PreviousPane)
         .NextTab => .Some(.NextTab), .PreviousTab => .Some(.PreviousTab)
-        .NewProject | .NewBot | .ArchiveBot
+        .Back | .Forward | .NextRow | .PreviousRow | .NewProject | .NewBot | .ArchiveBot
         | .Bots | .Code | .NewChat | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector | .NextWorkspace
         | .PreviousWorkspace | .Settings | .Quit => .None
     }
@@ -151,7 +159,7 @@ priv fn Command.closes_settings(c: Command) -> bool {
         // They are for what is behind the settings, so they don't run at all.
         .Save | .ShowFind | .Jump | .Undo | .Redo
         | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => false
-        .NewProject | .NewBot | .ArchiveBot
+        .Back | .Forward | .NextRow | .PreviousRow | .NewProject | .NewBot | .ArchiveBot
         | .Bots | .Code | .NewChat | .NewTab | .Close | .ToggleSidebar | .ToggleInspector | .SplitRight | .SplitDown
         | .NextPane
         | .PreviousPane | .NextTab | .PreviousTab | .NextWorkspace | .PreviousWorkspace => true
@@ -160,6 +168,12 @@ priv fn Command.closes_settings(c: Command) -> bool {
 /// Whether the window can do it now.
 priv fn State.can_run(s: State, c: Command) -> bool {
     if s.preview.is_open() { return c is .Close | .CloseWindow | .Quit | .Undo | .Redo }
+    if s.settings.is_some() && (c is .Back | .Forward) { return false }
+    if c is .Back { return s.history.back.any({ d => s.can_visit(d) }) }
+    if c is .Forward { return s.history.forward.any({ d => s.can_visit(d) }) }
+    if c is .NextRow | .PreviousRow && s.panes.placement(.Sidebar) is .Hidden {
+        return s.side is .Bots || s.page_index().is_some()
+    }
     if s.side is .Bots && (c is .NextTab | .PreviousTab) { return true }
     if c is .ArchiveBot { return s.side is .Bots && s.bots.can_archive() }
     if c is .Close { return true }
@@ -173,6 +187,12 @@ priv fn State.can_run(s: State, c: Command) -> bool {
     true
 }
 fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
+    if c is .Back | .Forward { return s.perform(c, mut cmds) }
+    let old = s.destination()
+    s.perform(c, mut cmds)
+    s.record(old)
+}
+priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     if !s.can_run(c) { return }
     if !(s.adding is .Closed) {
         if c is .Close { s.adding = .Closed; return }
@@ -183,15 +203,24 @@ fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         if c is .Undo { return s.on_preview(.Undo, mut cmds) }
         if c is .Redo { return s.on_preview(.Redo, mut cmds) }
     }
-    if c is .NextWorkspace | .PreviousWorkspace { s.side = .Code }
+
     let now = cmds.now()
     if s.settings is .Some(_) && c.closes_settings() {
         // Close closes only them.
         s.on_settings(.Close, mut cmds)
         if c is .Close { return }
     }
+    if c is .Back | .Forward { return s.travel(c is .Back, now) }
+    if c is .NextRow | .PreviousRow && s.panes.placement(.Sidebar) is .Hidden {
+        return s.perform(if c is .NextRow { .NextTab } else { .PreviousTab }, mut cmds)
+    }
     if c.page_action() is .Some(action) && s.page_index() is .Some(i) { return s.run_in_page(i, action, mut cmds) }
     match c {
+        .Back | .Forward => {}
+        .NextRow | .PreviousRow => {
+            if s.side is .Bots { s.bots.step(c is .PreviousRow, now) }
+            else { s.step_sidebar(c is .PreviousRow, false, now) }
+        }
         .ArchiveBot => s.bots.begin(.Archive)
         .NewBot | .Bots => {
             if c is .NewBot { s.bots.begin(.New) }
@@ -209,8 +238,8 @@ fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         }
         .ToggleSidebar => s.panes.toggle(.Sidebar, now)
         .ToggleInspector => s.panes.toggle(.Inspector, now)
-        .NextWorkspace => s.step_workspace(false, now)
-        .PreviousWorkspace => s.step_workspace(true, now)
+        .NextWorkspace => s.step_sidebar(false, true, now)
+        .PreviousWorkspace => s.step_sidebar(true, true, now)
         // Without a page there is only the window to close, and the app ends with its last window.
         .Close | .CloseWindow | .Quit => s.quit(mut cmds)
         .Settings => s.open_settings(.None, mut cmds)
@@ -275,6 +304,7 @@ priv fn State.menu_bar(s: State) -> ui.Menu<Msg> {
         w.standard(.Minimize)
         w.standard(.Zoom)
         w.line()
+        s.add_items(mut w, [Command.Back, Command.Forward, Command.NextRow, Command.PreviousRow])
         s.add_items(
             mut w, [Command.NextTab, Command.PreviousTab, Command.NextWorkspace, Command.PreviousWorkspace]
         )
@@ -287,6 +317,9 @@ priv fn State.menu_bar(s: State) -> ui.Menu<Msg> {
 /// Where the keyboard is, in the words of `Command.place`.
 fn State.places(s: State) -> Vec<str> {
     if s.settings is .Some(_) { return [] }
-    let i = s.page_index() ?? return []
-    match s.pages[i].place() { .Shell => ["shell"], .Editor => ["editor"], .Review => ["review"], .Other => [] }
+    let i = s.page_index() ?? return ["navigation"]
+    match s.pages[i].place() {
+        .Shell => ["shell", "navigation"], .Editor => ["editor", "navigation"]
+        .Review => ["review", "navigation"], .Other => ["navigation"]
+    }
 }

@@ -35,7 +35,7 @@ fn State.chat_on(mut s: State, page: Page, move m: client.conversation.Msg, mut 
 
 priv fn reply(id: str, text: str) -> client.chats.Item {
     let message = client.chats.Message { id: id.clone(), text: text.clone() }
-    .Turn(client.chats.Turn { id: id.clone(), messages: [message], progress: .Ended { seconds: 0 } })
+    .Turn(client.chats.Turn { id: id.clone(), parts: [.Said(message)], progress: .Ended { seconds: 0 } })
 }
 fn State.present(mut s: State, now: u64) {
     let items: Vec<client.chats.Item> = []

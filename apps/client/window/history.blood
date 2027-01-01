@@ -1,0 +1,46 @@
+namespace client.window
+
+@derive(Eq, Show) enum Destination { Code(client.sidebar.Selection), Bots(Option<str>) }
+
+struct History {
+    back: Vec<Destination> = []
+    forward: Vec<Destination> = []
+}
+
+fn State.destination(s: State) -> Destination {
+    if s.side is .Bots { .Bots(s.bots.destination()) } else { .Code(s.shown.clone()) }
+}
+
+fn State.can_visit(s: State, d: Destination) -> bool {
+    match d {
+        .Code(.NewChat) | .Bots(.None) => true
+        .Code(.Workspace(id)) => s.known.workspace(id).is_some()
+        .Bots(.Some(key)) => s.bots.contains(key)
+    }
+}
+
+fn State.record(mut s: State, move old: Destination) {
+    if old == s.destination() { return }
+    s.history.back.push(move old)
+    s.history.forward.clear()
+}
+
+fn State.travel(mut s: State, back: bool, now: u64) {
+    let current = s.destination()
+    loop {
+        let target = if back { s.history.back.pop() ?? return } else { s.history.forward.pop() ?? return }
+        if !s.can_visit(target) || target == current { continue }
+        if back { s.history.forward.push(current.clone()) } else { s.history.back.push(current.clone()) }
+        match move target {
+            .Code(.Workspace(id)) => s.open(id, now)
+            .Code(.NewChat) => { s.side = .Code; s.show(.NewChat, now) }
+            .Bots(key) => {
+                s.side = .Bots
+                s.panes.show_page(false)
+                s.bots.show(s.known, now)
+                if key is .Some(id) { s.bots.reopen(id, s.known, now) }
+            }
+        }
+        return
+    }
+}

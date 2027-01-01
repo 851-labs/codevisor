@@ -174,14 +174,14 @@ test "on every system a key does one thing in each place, and leaves alone what 
     for style in ui.KeyStyle.values() {
         let all = [c.for_kit_with(style) for c in Command.values()]
         let keymap = kit.commands.Keymap.new(all)
-        for place in ["", "shell", "editor", "review"] {
-            let now: Vec<str> = if place.is_empty() { [] } else { [place.clone()] }
+        for place in ["", "navigation", "shell", "editor", "review"] {
+            let now: Vec<str> = if place.is_empty() { [] } else { [place.clone(), "navigation"] }
             let taken: Set<str> = Set.new()
             for c in Command.values() {
                 let name = "$style $place $c"
                 let label = keymap.label_in(c.id(), now)
                 if c is .NewBot | .NewProject { assert label.is_empty(); continue }
-                let counts = c.place().is_empty() || c.place() == place || c is .ShowFind && place == "shell"
+                let counts = c.place().is_empty() || now.contains(c.place()) || c is .ShowFind && place == "shell"
                 assert (name.clone(), !label.is_empty()) == (name.clone(), counts)
                 assert (name.clone(), label.is_empty() || taken.insert(label)) == (name, true)
             }
@@ -649,4 +649,36 @@ test "chat links reach the browser service and the workspace editor" {
         rest(mut d)
         assert tabs(d) == ["Chart token spend per model", "README.md"]
     }
+}
+
+test "back and forward cross modes and a fresh selection discards forward history" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    press(mut d, .Bots)
+    press(mut d, .Back)
+    assert d.page.state.title() == "Add skin tones to the picker"
+    press(mut d, .Forward)
+    assert d.page.state.side is .Bots
+    press(mut d, .Back)
+    press(mut d, .NewChat)
+    assert d.page.state.history.forward.is_empty()
+    press(mut d, .Back)
+    assert d.page.state.title() == "Add skin tones to the picker"
+}
+
+test "sidebar shortcuts skip folded groups and switch tabs when hidden" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.click("This Mac")
+    rest(mut d)
+    press(mut d, .NextRow)
+    assert d.page.state.title() == "Redesign the pricing page"
+    press(mut d, .PreviousRow)
+    assert d.page.state.shown is .NewChat
+    d.click("This Mac")
+    rest(mut d)
+    open_workspace_by_id(mut d)
+    press(mut d, .ToggleSidebar)
+    rest(mut d)
+    press(mut d, .NextRow)
+    assert d.page.state.title() == "Terminal"
 }
