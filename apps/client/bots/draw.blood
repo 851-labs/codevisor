@@ -13,6 +13,7 @@ pub fn State.sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Ms
     }
 }
 pub fn State.page(s: State, known: client.workspaces.Snapshot, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.groups.draw(p, mut v) { return }
     if !(s.editor is .Closed) { s.draw_editor(known, p, mut v); return }
     if s.selected is .Some(key) && s.find(key) is .Some(b) {
         let box = ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_M }

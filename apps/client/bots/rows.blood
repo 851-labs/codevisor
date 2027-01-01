@@ -5,6 +5,8 @@ fn bot_key(machine: client.workspaces.MachineId, bot: api.Bot) -> str { "bot:${m
 fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
     let rows: Vec<kit.navigation.Item> = []
     let archived: Vec<kit.navigation.Item> = []
+    let grouped = Map.new<str, Vec<kit.navigation.Item>>()
+    let machines: Vec<kit.navigation.Item> = []
     s.index = Map.new<str, (u64, u64)>()
     for i in 0..s.directories.len() {
         let d = s.directories[i]
@@ -16,6 +18,11 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
             let b: view api.Bot = match pending { .Some(item) => item, .None => d.records[j] }
             let _ = s.index.insert(bot_key(d.machine, b), (i, j))
             let item = bot_row(d.machine, b, known)
+            if !b.is_archived && s.groups.parent(b.id) is .Some(parent) {
+                item.parent = .Some(parent.clone())
+                grouped.push_entry(parent.clone(), move item)
+                continue
+            }
             item.parent = .Some(if b.is_archived { "archive" } else { group.clone() })
             if b.is_archived { archived.push(move item) } else { active.push(move item) }
         }
@@ -35,7 +42,19 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
             }
         }
         let name = if m.reach is .Offline { .. } { "${m.name} · Offline" } else { m.name.clone() }
-        s.section(mut rows, group, name, move active)
+        s.section(mut machines, group, name, move active)
+    }
+    for (_, id, title) in s.groups.names {
+        let key = "section:$id"
+        let members = grouped.lookup(key) ?? []
+        s.section(mut rows, key, title, members)
+    }
+    rows.append_move(move machines)
+    if s.groups.sync is .Refused(why) | .Offline(why) {
+        let retry = kit.navigation.Item.new("sync", "Reload groups", client.icons.Icon.Again.symbol())
+        retry.subtitle = why.clone()
+        retry.height = 48.0
+        rows.push(move retry)
     }
     s.section(mut rows, "archive", "Archived", move archived)
     s.order = [r.id.clone() for r in rows if r.id.starts_with("bot:")]

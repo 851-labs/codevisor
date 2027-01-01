@@ -7,6 +7,7 @@ struct Directory {
     records: Vec<api.Bot> = []
 }
 pub enum Msg {
+    Arrange(Arrange), For(str, Action)
     Editor(Edit), Sent(Purpose, core.RequestId)
     List(kit.navigation.Msg)
     Asked(client.workspaces.MachineId, core.RequestId)
@@ -15,6 +16,7 @@ pub enum Msg {
 enum Cache { Clean, Selection, Records }
 pub struct State {
     priv cache: Cache = .Clean
+    priv groups: Groups = Groups {}
     priv editor: Editor = .Closed
     priv directories: Vec<Directory> = []
     priv index: Map<str, (u64, u64)> = Map.new<str, (u64, u64)>()
@@ -24,12 +26,14 @@ pub struct State {
     priv order: Vec<str> = []
 }
 pub fn State.new() -> State {
-    State { list: kit.navigation.State.new("Bots", kit.navigation.Options { top: kit.TOOLBAR_HEIGHT }) }
+    let options = kit.navigation.Options { top: kit.TOOLBAR_HEIGHT, focuses_headings: true }
+    State { list: kit.navigation.State.new("Bots", options) }
 }
 
 pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Vec<Msg> needs { client.workspaces.Bots } {
     let out: Vec<Msg> = []
     s.ask_editor(mut out)
+    if !s.directories.is_empty() { if move s.groups.ask(known) is .Some(m) { out.push(move m) } }
     for d in s.directories {
         if d.load is .Needed && known.machine(d.machine) is .Some(m) && m.reach is .Online {
             out.push(.Asked(d.machine.clone(), client.workspaces.Bots.ask(d.machine, .List)))
@@ -40,10 +44,14 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Vec<Msg> needs 
 pub fn State.hear(mut s: State, update: client.workspaces.MachineUpdate, known: client.workspaces.Snapshot) {
     if update is .Machines(all) {
         for m in all {
-            if m.reach is .Online && !(known.machine(m.id) is .Some(old) && old.reach is .Online) { s.reload(m.id) }
+            if m.reach is .Online && !(known.machine(m.id) is .Some(old) && old.reach is .Online) {
+                s.reload(m.id)
+                s.groups.refresh()
+            }
         }
     }
-    if update is .Missed { machine } { s.reload(machine) }
+    if update is .Missed { machine } { s.reload(machine); s.groups.refresh() }
+    if update is .Event { event, .. } && event.kind is .SyncChanged { s.groups.refresh() }
     if update is .Event { machine, event } && event.kind is .BotUpdated { s.reload(machine) }
 }
 priv fn State.reload(mut s: State, machine: client.workspaces.MachineId) {
@@ -58,6 +66,12 @@ pub fn State.show(mut s: State, known: client.workspaces.Snapshot, now: u64) {
 }
 pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) -> bool {
     match move msg {
+        .Arrange(a) => s.groups.on(move a)
+        .For(key, action) => {
+            s.selected = .Some(move key)
+            s.changed()
+            s.begin(action)
+        }
         .Editor(e) => {
             s.edit(move e, mut cmds)
             if s.editor is .Queued(_) { s.rebuild(known, cmds.now()) }
@@ -77,14 +91,17 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
             }
             match move action {
                 .Some(.Selected { id, .. }) => {
+                    if id == "sync" { s.groups.on(.Retry) }
                     if s.index.contains(id) {
                         s.changed()
                         s.selected = .Some(move id)
+                        s.groups.prompt = .Closed
                         s.edit(.Cancel, mut cmds)
                         return true
                     }
                     for d in mut s.directories { if id == "retry:${d.machine.text}" { d.load = .Needed } }
                 }
+                .Some(.Menu(key)) => { s.menu(key, mut cmds); return false }
                 .Some(.Toggled(id)) => {
                     s.changed()
                     if s.folded.contains(id) { s.folded.retain { one => one != id } } else { s.folded.push(move id) }
@@ -110,6 +127,7 @@ pub fn State.step(mut s: State, back: bool, now: u64) {
 }
 
 priv fn State.receive(mut s: State, move e: client.workspaces.BotEvent) {
+    if e.answer is .Sections(result) { s.groups.answer(e.id, result.clone()); s.changed(); return }
     if !(e.answer is .Listed(_)) { s.answer(move e); return }
     let .Listed(result) = move e.answer else { return }
     let .Some(i) = s.directories.find_index({ d => d.load is .Waiting(id) && id == e.id }) else { return }
@@ -121,4 +139,33 @@ priv fn State.receive(mut s: State, move e: client.workspaces.BotEvent) {
         }
         .Err(why) => s.directories[i].load = .Failed(why.message())
     }
+}
+
+fn State.changed(mut s: State) {
+    if s.cache is .Clean { s.cache = .Selection }
+}
+pub fn State.remember(mut s: State) needs { client.workspaces.MachineService } {
+    if s.cache is .Clean { return }
+    let layout = client.workspaces.BotLayout {
+        folded: s.folded.clone(), selected: s.selected.clone(), sections: s.groups.entries.clone()
+    }
+    let records: Option<Vec<client.workspaces.BotDirectory>> = if s.cache is .Records {
+        .Some([client.workspaces.BotDirectory {
+            machine: d.machine.text.clone(), records: d.records.clone()
+        } for d in s.directories])
+    } else { .None }
+    client.workspaces.MachineService.remember_bots(layout, records)
+    s.cache = .Clean
+}
+pub fn State.restore(mut s: State, move lists: client.workspaces.BotLists, known: client.workspaces.Snapshot) {
+    s.groups.read(move lists.layout.sections)
+    s.folded = move lists.layout.folded
+    s.selected = move lists.layout.selected
+    for d in move lists.directories {
+        let machine = client.workspaces.MachineId { text: move d.machine }
+        if known.machine(machine) is .Some(_) {
+            s.directories.push(Directory { machine, records: move d.records })
+        }
+    }
+    s.rebuild(known, 0)
 }

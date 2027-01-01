@@ -363,3 +363,25 @@ priv fn edit_scenario() needs { News } {
     deliver_bots(mut d)
     assert d.shows("Gem, No messages yet")
 }
+
+test "pin a bot and move it to a group without losing its selection" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        press(mut d, .Bots)
+        deliver_bots(mut d)
+        d.send_msg(.Bots(.Arrange(.Pin("Pixel"))))
+        deliver_bots(mut d)
+        assert d.shows("Pinned")
+        d.send_msg(.Bots(.Arrange(.New(.Some("Pixel")))))
+        d.send_msg(.Bots(.Arrange(.Name("Review"))))
+        d.click("Create Group")
+        deliver_bots(mut d)
+        assert d.shows("Review") && !d.shows("Pinned")
+        d.click("Review")
+        rest(mut d)
+        assert !d.shows("Pixel, Working…") && d.shows("Pixel")
+        d.click("Review, 1")
+        rest(mut d)
+        assert d.shows("Pixel, Working…")
+    }
+}

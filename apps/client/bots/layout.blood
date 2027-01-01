@@ -1,0 +1,161 @@
+namespace client.bots
+
+/// The namespace uses the same section and member keys as the Swift client.
+const PINNED: str = "00000000-0000-4000-8000-000000000001"
+@derive(std.Json) struct Group { name: str, position: str }
+@derive(std.Json) struct Member { section: str }
+struct Groups {
+    entries: Vec<api.SyncEntry> = []
+    names: Vec<(str, str, str)> = []
+    members: Map<str, str> = Map.new<str, str>()
+    sync: Sync = .Needed
+    prompt: Prompt = .Closed
+}
+enum Prompt { Closed, Name { target: Target, draft: str } }
+enum Target { Create(Option<str>), Rename(str, str) }
+enum Sync {
+    Needed, Waiting(core.RequestId), Ready, Offline(str)
+    Preparing(Change), Pending(Vec<api.SyncEntry>), Writing(core.RequestId, Vec<api.SyncEntry>), Refused(str)
+}
+pub enum Arrange {
+    Rename(str), Dissolve(str), Pin(str), Move(str, str), New(Option<str>), Name(str), Confirm, Cancel, Retry
+    Sent(core.RequestId), Stamp(str, i64)
+}
+fn Groups.read(mut g: Groups, move entries: Vec<api.SyncEntry>) {
+    g.entries = move entries
+    g.rebuild([])
+}
+fn Groups.rebuild(mut g: Groups, pending: Vec<api.SyncEntry>) {
+    let names: Vec<(str, str, str)> = []
+    let members = Map.new<str, str>()
+    for e in g.entries {
+        if !pending.any({ one => one.key == e.key }) { decode(e, mut names, mut members) }
+    }
+    for e in pending { decode(e, mut names, mut members) }
+    names.sort()
+    g.names = move names
+    g.members = move members
+}
+priv fn decode(e: api.SyncEntry, mut names: Vec<(str, str, str)>, mut members: Map<str, str>) {
+    if e.deleted ?? false { return }
+    if e.key.starts_with("section:") {
+        let section = e.value.read<Group>() ?? return
+        let id = e.key[8..].clone()
+        let order = if id == PINNED { "" } else { section.position.clone() }
+        names.push((order, id, section.name))
+    }
+    if e.key.starts_with("member:") {
+        let m = e.value.read<Member>() ?? return
+        let _ = members.insert(e.key[7..].clone(), m.section)
+    }
+}
+fn Groups.parent(g: Groups, bot: str) -> Option<str> {
+    let id = g.members.lookup(std.text.lower(bot)) ?? return .None
+    if g.names.any({ item => item.1 == id }) { .Some("section:$id") } else { .None }
+}
+fn Groups.answer(mut g: Groups, id: core.RequestId, move result: Result<api.SyncDocument, api.Failure>) {
+    let write = g.sync is .Writing(ticket, _) && ticket == id
+    if !write && !(g.sync is .Waiting(ticket) && ticket == id) { return }
+    match move result {
+        .Ok(doc) => { g.read(move doc.entries); g.sync = .Ready }
+        .Err(why) => {
+            g.rebuild([])
+            g.sync = if write { .Refused(why.message()) } else { .Offline(why.message()) }
+        }
+    }
+}
+
+enum Change { Move(str, str), Name(Target, str), Pin(str), Dissolve(str) }
+priv fn change(key: str, move value: api.Json, deleted: bool, stamp: api.SyncTimestamp) -> api.SyncEntry {
+    api.SyncEntry { key: key.clone(), value, deleted: .Some(deleted), timestamp: stamp.clone() }
+}
+priv fn membership(bot: str, to: str, stamp: api.SyncTimestamp) -> api.SyncEntry {
+    change("member:${std.text.lower(bot)}", api.Json.of(Member { section: to.clone() }), to.is_empty(), stamp)
+}
+priv fn Groups.prepare(mut g: Groups, what: Change, uuid: str, now: i64) {
+    if uuid.is_empty() { g.sync = .Refused("Could not create a group identifier"); return }
+    let stamp = api.SyncTimestamp { wall_ms: now, device_id: uuid.clone(), counter: 0 }
+    for e in g.entries {
+        if e.timestamp.wall_ms >= stamp.wall_ms { stamp.wall_ms = e.timestamp.wall_ms + 1 }
+    }
+    let entries: Vec<api.SyncEntry> = []
+    match what {
+        .Move(bot, to) => entries.push(membership(bot, to, stamp))
+        .Pin(bot) => {
+            if !g.names.any({ item => item.1 == PINNED }) {
+                let pinned = Group { name: "Pinned", position: "0000000000008" }
+                entries.push(change("section:$PINNED", api.Json.of(pinned), false, stamp))
+            }
+            entries.push(membership(bot, PINNED, stamp))
+        }
+        .Dissolve(id) => {
+            entries.push(change("section:$id", api.Json.of(""), true, stamp))
+            for (bot, section) in g.members.entries() {
+                if section == id { entries.push(membership(bot, "", stamp)) }
+            }
+        }
+        .Name(.Rename(id, position), name) => {
+            let group = Group { name: name.clone(), position: position.clone() }
+            entries.push(change("section:$id", api.Json.of(group), false, stamp))
+        }
+        .Name(.Create(bot), name) => {
+            let last = if !g.names.any({ n => n.1 != PINNED }) {
+                "800000000000"
+            } else { g.names[g.names.len() - 1].0.clone() }
+            let group = Group { name: name.clone(), position: "${last}8" }
+            entries.push(change("section:$uuid", api.Json.of(group), false, stamp))
+            if bot is .Some(id) { entries.push(membership(id, uuid, stamp)) }
+        }
+    }
+    g.rebuild(entries)
+    g.sync = .Pending(move entries)
+}
+fn Groups.on(mut g: Groups, move m: Arrange) {
+    if m is .New(_) | .Move(_, _) | .Pin(_) | .Confirm | .Dissolve(_) | .Rename(_) {
+        if !(g.sync is .Ready) { return }
+    }
+    match move m {
+        .Name(text) => if g.prompt is .Name { target, .. } {
+            g.prompt = .Name { target: target.clone(), draft: move text }
+        }
+        .Rename(id) => for (pos, key, title) in g.names {
+            if key == id && key != PINNED {
+                g.prompt = .Name { target: .Rename(id.clone(), pos.clone()), draft: title.clone() }
+            }
+        }
+        .Dissolve(id) => if id != PINNED { g.sync = .Preparing(.Dissolve(move id)) }
+        .Cancel => g.prompt = .Closed
+        .New(moving) => g.prompt = .Name { target: .Create(moving), draft: "" }
+        .Confirm => if g.prompt is .Name { target, draft } && !std.text.trim(draft).is_empty() {
+            g.sync = .Preparing(.Name(target.clone(), std.text.trim(draft)))
+            g.prompt = .Closed
+        }
+        .Pin(id) => g.sync = .Preparing(.Pin(move id))
+        .Move(id, to) => g.sync = .Preparing(.Move(move id, move to))
+        .Retry => g.sync = .Needed
+        .Stamp(uuid, now) => if g.sync is .Preparing(what) {
+            let next = what.clone()
+            g.prepare(next, uuid, now)
+        }
+        .Sent(id) => if g.sync is .Pending(changes) {
+            g.sync = .Writing(id, changes.clone())
+        } else { g.sync = .Waiting(id) }
+    }
+}
+fn Groups.ask(g: Groups, known: client.workspaces.Snapshot) -> Option<Msg> needs { client.workspaces.Bots } {
+    let .Some(i) = known.machines.find_index({ m => m.reach is .Online }) else { return .None }
+    let machine = known.machines[i].id
+    match g.sync {
+        .Needed => .Some(.Arrange(.Sent(client.workspaces.Bots.ask(machine, .Sections))))
+        .Preparing(_) => {
+            let (uuid, now) = client.workspaces.Bots.stamp()
+            .Some(.Arrange(.Stamp(uuid, now)))
+        }
+        .Pending(entries) => .Some(.Arrange(.Sent(client.workspaces.Bots.ask(machine, .Put(entries.clone())))))
+        .Ready | .Waiting(_) | .Writing(_, _) | .Offline(_) | .Refused(_) => .None
+    }
+}
+
+fn Groups.refresh(mut g: Groups) {
+    if g.sync is .Ready | .Offline(_) | .Refused(_) { g.sync = .Needed }
+}
