@@ -30,6 +30,9 @@ test "a window starts once, keeps moved pages and closes only removed pages" {
         w.finish()
         assert Recorder.read().starts == 0
         w.begin(1)
+        w.prepare()
+        w.prepare()
+        assert Recorder.read().starts == 1 && Recorder.read().opened.is_empty()
         let first = w.open("https://example.org/") ?? return assert false
         let second = w.open("https://example.org/") ?? return assert false
         w.keep(first)

@@ -1,11 +1,13 @@
-/// A single glass surface for Find in a read-only conversation. It uses the same keys and field
+/// A single glass surface for Find in read-only content. It uses the same keys and field
 /// identity as the bar with Replace, so the owner can focus it before the first frame.
 namespace kit
 
 pub const FIND_CAPSULE_HEIGHT: f32 = 36.0
 priv const STEP: f32 = 26.0
 
-pub fn find_capsule(mut v: ui.View<FindMsg>, key: str, s: FindState, o: FindBar, p: Palette) {
+pub fn find_capsule(
+    mut v: ui.View<FindMsg>, key: str, s: FindState, o: FindBar, p: Palette, label: str = "Find in chat"
+) {
     let h = FIND_CAPSULE_HEIGHT
     let round = p.capsule_radius(h)
     let words = match o.result {
@@ -30,14 +32,14 @@ pub fn find_capsule(mut v: ui.View<FindMsg>, key: str, s: FindState, o: FindBar,
                 v.stack("query", ui.Box { w: .Fixed(field), h: .Fill }) { mut v =>
                     let look = unstyled_field(mut v, if s.query.value.is_empty() { p.secondary } else { p.label },
                         ui.Insets { left: 0.0, right: 0.0, ..p.field_insets(STEP) }, p)
-                    v.text_field("field", "Find in chat", s.query, ui.FieldSpec { w: .Fill, h: .Fill, style: look }) {
+                    v.text_field("field", label, s.query, ui.FieldSpec { w: .Fill, h: .Fill, style: look }) {
                         move c => .Query(move c)
                     }
                     v.on_key(.Enter, ui.Mods {}, FindMsg.Next)
                     v.on_key(.Enter, ui.Mods { shift: true }, FindMsg.Previous)
                     v.on_key(.Escape, ui.Mods {}, FindMsg.Close)
                     v.describe_role(.SearchField)
-                    if o.result is .Error(why) { v.describe_help("Find in chat", why) }
+                    if o.result is .Error(why) { v.describe_help(label, why) }
                 }
                 v.stack("count", ui.Box { w: .Fixed(count + 6.0), h: .Fill }) { mut v =>
                     if count > 0.0 { paint_line(mut v, words, 6.0, count, p.font(.Callout), p.secondary) }
