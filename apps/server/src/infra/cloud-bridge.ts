@@ -178,14 +178,12 @@ const makeBridge = async (
   peerKeyPins: PeerKeyPinStore
 ): Promise<CloudBridge> => {
   const machineName = options.machineName === "" ? hostname() : options.machineName
+  const log = (line: string): void =>
+    options.log(`${new Date().toISOString()} [${machineName}] ${line}`)
   const channelHandlers = {
-    [BYTE_STREAM_CHANNEL_TYPE]: byteStreamChannelHandler(options.localBaseUrl, options.log),
-    [HTTP_CHANNEL_TYPE]: httpChannelHandler(options.localBaseUrl, options.log),
-    [GATEWAY_CHANNEL_TYPE]: gatewayLoopbackHandler(
-      options.localBaseUrl,
-      options.log,
-      options.fleetCallers
-    ),
+    [BYTE_STREAM_CHANNEL_TYPE]: byteStreamChannelHandler(options.localBaseUrl, log),
+    [HTTP_CHANNEL_TYPE]: httpChannelHandler(options.localBaseUrl, log),
+    [GATEWAY_CHANNEL_TYPE]: gatewayLoopbackHandler(options.localBaseUrl, log, options.fleetCallers),
     [WS_CHANNEL_TYPE]: wsChannelHandler(options.localBaseUrl)
   }
   let connection: CloudMachineConnection | undefined
@@ -205,7 +203,7 @@ const makeBridge = async (
     sendAddr: (addr) => connection?.sendTunnelAddr(addr),
     defaultPathPolicy: managedBy === "app" ? "relay-only" : "auto",
     env: options.env,
-    log: options.log
+    log
   })
   const icon = await options.icon
   connection = new CloudMachineConnection({
@@ -223,7 +221,7 @@ const makeBridge = async (
     compressPayload,
     decompressPayload,
     onPeerKeyMismatch: ({ deviceId, pinned, presented }) => {
-      options.log(
+      log(
         `Cloud: REFUSED channel from app device ${deviceId}: its key changed ` +
           `(pinned ${pinned}, presented ${presented}). If this is expected ` +
           `(e.g. the app or machine was reinstalled without its keys), remove the ` +
@@ -244,35 +242,36 @@ const makeBridge = async (
     onInboxItem: inboxFrameHandler(options.inbox, credentials.secretKey, (itemIds, results) =>
       connection?.ackInboxItems(itemIds, results)
     ),
+    onDelay: (line) => log(`Cloud: ${line}`),
     onWelcome: ({ resumed, replayedFrames }) => {
       if (resumed) {
-        options.log(`Cloud: resumed relay session (${replayedFrames} held frames replayed)`)
+        log(`Cloud: resumed relay session (${replayedFrames} held frames replayed)`)
       }
     },
     onStateChange: (state) => {
-      if (state === "connected") options.log(`Cloud: connected to ${endpoints.url("realtime")}`)
-      if (state === "reconnecting") options.log("Cloud: reconnecting to relay")
+      if (state === "connected") log(`Cloud: connected to ${endpoints.url("realtime")}`)
+      if (state === "reconnecting") log("Cloud: reconnecting to relay")
       if (state === "revoked") {
-        options.log(
+        log(
           "Cloud: the relay refused this machine's credential; re-checking every 5 minutes. " +
             "If this machine was removed from the account, run `codevisor auth logout` and then `codevisor auth login` to add it again."
         )
       }
       if (state === "unsupported-protocol") {
-        options.log("Cloud: relay requires a newer server version; disconnecting.")
+        log("Cloud: relay requires a newer server version; disconnecting.")
       }
     },
     onDisconnect: (reason) => {
       if (reason.kind === "socket-closed") {
-        options.log(`Cloud: relay socket closed with code ${reason.code}`)
+        log(`Cloud: relay socket closed with code ${reason.code}`)
       } else if (reason.kind === "upgrade-rejected") {
-        options.log(`Cloud: relay refused the connection with HTTP ${reason.status}`)
+        log(`Cloud: relay refused the connection with HTTP ${reason.status}`)
       } else if (reason.kind === "welcome-timeout") {
-        options.log("Cloud: relay handshake timed out; replacing the socket")
+        log("Cloud: relay handshake timed out; replacing the socket")
       } else if (reason.kind === "heartbeat-timeout") {
-        options.log("Cloud: relay heartbeat timed out; replacing the socket")
+        log("Cloud: relay heartbeat timed out; replacing the socket")
       } else {
-        options.log(`Cloud: relay ${reason.phase} send failed; replacing the socket`)
+        log(`Cloud: relay ${reason.phase} send failed; replacing the socket`)
       }
     }
   })
@@ -284,7 +283,7 @@ const makeBridge = async (
     peerKeyPins,
     compressPayload,
     decompressPayload,
-    log: options.log
+    log
   })
   const hubConnection = connection
   return {

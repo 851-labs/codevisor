@@ -2,6 +2,7 @@ import type { ChannelCloseReason, RelayFrameHeader } from "@codevisor/api"
 import { openChannel, openJson, sealJson, type ChannelCipher } from "@codevisor/cloud-crypto"
 
 import type { PeerKeyPinStore } from "./peer-pins.js"
+import type { RelayProgress } from "./relay-deadline.js"
 
 export type OutgoingChannelEnd =
   | { readonly kind: "peer-closed"; readonly reason: ChannelCloseReason }
@@ -11,6 +12,8 @@ export type OutgoingChannelEnd =
   | { readonly kind: "protocol-error" }
 
 export interface OutgoingChannel {
+  peerGraceMs?: number
+  relayProgress?: () => RelayProgress
   readonly channelId: string
   readonly machineId: string
   send(value: unknown): void

@@ -78,6 +78,79 @@ describe("gateway exchanges between machines", () => {
     }
   })
 
+  it("keeps a single request across an outage spanning the acceptance deadline", async () => {
+    const handle = vi.fn(async () => ({ status: 200, body: "once" }))
+    const { a, b, hub } = pair({ b: { handle } })
+    const welcome = {
+      t: "welcome" as const,
+      protocol: CLOUD_PROTOCOL_VERSION,
+      connectionId: a.connectionId,
+      resume: "token",
+      machines: [presence(a), presence(b)]
+    }
+    a.socket.receive(welcome)
+    hub.holding = true
+    vi.useFakeTimers()
+    try {
+      const pending = requestOverGatewayChannel(
+        () => a.h.connection.openChannel("b", GATEWAY_CHANNEL_TYPE),
+        "{}",
+        { acceptTimeoutMs: 20_000 }
+      )
+      vi.advanceTimersByTime(18_000)
+      a.socket.onclose?.(1006)
+      vi.advanceTimersByTime(4000)
+      a.h.reconnects[0]!.callback()
+      const socket = a.h.sockets.at(-1)!
+      socket.onRelay = a.socket.onRelay
+      b.socket.onRelay = (batch) => {
+        for (const { header, payload } of batch) {
+          socket.receiveRelay({ machineId: "b", frame: header.frame }, payload)
+        }
+      }
+      socket.onopen?.()
+      socket.receive({ ...welcome, resumed: true })
+      hub.holding = false
+      hub.flush()
+      expect(await pending).toEqual({ status: 200, body: "once" })
+      expect(handle).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("allows the relay to hold requests and probes while the target resumes", async () => {
+    const answer = Promise.withResolvers<GatewayExchange>()
+    const { a, b, hub } = pair({ b: { handle: () => answer.promise } })
+    a.socket.receive({
+      t: "welcome",
+      protocol: CLOUD_PROTOCOL_VERSION,
+      connectionId: a.connectionId,
+      resume: "token",
+      machines: [presence(a), presence(b)]
+    })
+    vi.useFakeTimers()
+    try {
+      hub.holding = true
+      const pending = requestOverGatewayChannel(
+        () => a.h.connection.openChannel("b", GATEWAY_CHANNEL_TYPE),
+        "{}"
+      )
+      vi.advanceTimersByTime(25_000)
+      hub.holding = false
+      hub.flush()
+      hub.holding = true
+      vi.advanceTimersByTime(55_000)
+      hub.holding = false
+      hub.flush()
+      answer.resolve({ status: 200, body: "back" })
+      expect(await pending).toEqual({ status: 200, body: "back" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("keeps outgoing channels across a resumed relay session", async () => {
     const { a, b } = pair()
     a.socket.receive({

@@ -14,6 +14,8 @@
 | Any live state       | Early tick               | No change                                                                      |
 | Expired              | Any                      | No change. A replacement socket starts fresh                                   |
 
+A tick at least a second late gives queued input another interval to arrive. Traffic while waiting for a pong also earns one more interval. Neither can extend the original deadline by more than the relay’s 60-second resume window.
+
 A normal socket close without expiry uses its close code. Shutdown takes precedence over either outcome.
 
 ## Role membership and leases

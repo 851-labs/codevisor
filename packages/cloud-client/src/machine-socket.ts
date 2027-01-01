@@ -18,6 +18,8 @@ export const inboxAckFrame = (
 })
 
 export interface CloudSocket {
+  readonly bufferedAmount?: number
+  readonly bytesRead?: number
   send(data: string | Uint8Array): void
   close(code?: number, reason?: string): void
   terminate?: () => void

@@ -95,13 +95,19 @@ priv fn Keeping.wait(keeping: Keeping, delay_ms: f64, hub: server.relay.Hub, rec
     }
 }
 
+pub fn log_connection(app: server.app.App, line: str) needs { server.app.AppHost } {
+    log("${server.text.moment_text(server.text.now_ms())} [${app.cloud.machine_name() ?? app.settings.name}] $line")
+}
+
+priv fn Keeping.note(keeping: Keeping, line: str) needs { server.app.AppHost } { log_connection(keeping.app, line) }
+
 priv fn Keeping.stand(keeping: Keeping, standing: Standing) needs { server.app.AppHost } {
     if !keeping.app.cloud.stand(keeping.generation, standing) { return }
     match standing {
-        .Connected => log("Cloud: connected to ${realtime_address(keeping.app.settings.data, keeping.address())}"),
-        .Reconnecting => log("Cloud: reconnecting to relay"),
-        .Revoked => log(REMOVED),
-        .Unsupported => log("Cloud: relay requires a newer server version; disconnecting."),
+        .Connected => keeping.note("Cloud: connected to ${realtime_address(keeping.app.settings.data, keeping.address())}"),
+        .Reconnecting => keeping.note("Cloud: reconnecting to relay"),
+        .Revoked => keeping.note(REMOVED),
+        .Unsupported => keeping.note("Cloud: relay requires a newer server version; disconnecting."),
         .Connecting => {},
     }
 }
@@ -111,13 +117,13 @@ priv fn Keeping.address(keeping: Keeping) -> str { if keeping.app.cloud.identity
 priv fn Keeping.connect_once(keeping: Keeping, identity: Identity, hub: server.relay.Hub, receiver: server.relay.Receiver, attempt: std.sync.Shared<std.sync.Atomic<u64>>) -> Parting needs { server.app.AppHost } {
     let app = keeping.app
     let address = realtime_address(app.settings.data, identity.address)
-    let .Ok(connection) = move try server.http.dial(address, is_plain(address), DIAL_MS) else { return closed_with(server.http.LOST) }
+    let .Ok(connection) = move try server.http.dial(address, is_plain(address), DIAL_MS) else { return keeping.closed_with(server.http.LOST) }
     app.lines.watch(connection.fd)
     let headers: Vec<server.http.Header> = [server.http.Header { name: "x-api-key", value: identity.api_key.clone() }]
     if app.cloud.gate.endpoint_id() is .Some(endpoint) { headers.push(server.http.Header { name: "x-codevisor-tunnel-endpoint", value: endpoint.clone() }) }
     let parting = match try keeping.speak(identity, hub, receiver, attempt, address, headers, mut connection) {
         .Ok(parting) => parting,
-        .Err(refused) => if refused.status > 0 { rejected_with(refused.status) } else { closed_with(server.http.LOST) },
+        .Err(refused) => if refused.status > 0 { keeping.rejected_with(refused.status) } else { keeping.closed_with(server.http.LOST) },
     }
     app.lines.forget(connection.fd)
     server.http.Connection.close(move connection)
@@ -136,13 +142,13 @@ priv fn Keeping.speak(keeping: Keeping, identity: Identity, hub: server.relay.Hu
     parting
 }
 
-priv fn rejected_with(status: u16) -> Parting needs { std.sys.Stdio } {
-    log("Cloud: relay refused the connection with HTTP $status")
+priv fn Keeping.rejected_with(keeping: Keeping, status: u16) -> Parting needs { server.app.AppHost } {
+    keeping.note("Cloud: relay refused the connection with HTTP $status")
     if status == 401 || status == 403 { .Revoked } else { .Lost }
 }
 
-priv fn closed_with(code: u16) -> Parting needs { std.sys.Stdio } {
-    log("Cloud: relay socket closed with code $code")
+priv fn Keeping.closed_with(keeping: Keeping, code: u16) -> Parting needs { server.app.AppHost } {
+    keeping.note("Cloud: relay socket closed with code $code")
     if code == REVOKED_CODE { return .Revoked }
     if code == UNSUPPORTED_CODE { .Unsupported } else { .Lost }
 }
@@ -163,9 +169,15 @@ priv fn Keeping.converse(keeping: Keeping, identity: Identity, hub: server.relay
                     attempt.with { count => count.store(0, .Relaxed) }
                     pulse.with_mutex({ mut pulse => pulse.receive(.Welcome, outbox) })
                     keeping.welcome(identity, hub, receiver, outbox, frame)
-                } else if frame.is_text("t", "pong") { pulse.with_mutex({ mut pulse => pulse.receive(.Pong, outbox) }) } else { keeping.hear(receiver, frame) }
+                } else if frame.is_text("t", "pong") { pulse.with_mutex({ mut pulse => pulse.receive(.Pong, outbox) }) } else {
+                    pulse.with_mutex({ mut pulse => pulse.receive(.Traffic, outbox) })
+                    keeping.hear(receiver, frame)
+                }
             },
-            .Heard { message: .Binary { bytes } } => keeping.hear_envelopes(receiver, bytes),
+            .Heard { message: .Binary { bytes } } => {
+                pulse.with_mutex({ mut pulse => pulse.receive(.Traffic, outbox) })
+                keeping.hear_envelopes(receiver, bytes)
+            },
             .Woken => hub.flush(),
             .Quiet => {
                 app.cloud.keep_roles(keeping.generation)
@@ -176,8 +188,8 @@ priv fn Keeping.converse(keeping: Keeping, identity: Identity, hub: server.relay
     let last = pulse.with_mutex({ mut pulse => pulse.clone() })
     std.sync.Shared.release_mutex(move pulse)
     if !keeping.is_wanted() { return .Stopped }
-    let .Expired { timeout } = last else { return closed_with(conversation.ending) }
-    log(timeout.reason())
+    let .Expired { timeout } = last else { return keeping.closed_with(conversation.ending) }
+    keeping.note(timeout.reason())
     .Lost
 }
 
@@ -213,7 +225,7 @@ priv fn Keeping.hello(keeping: Keeping, identity: Identity, hub: server.relay.Hu
 priv fn Keeping.welcome(keeping: Keeping, identity: Identity, hub: server.relay.Hub, receiver: server.relay.Receiver, outbox: server.http.Outbox, frame: server.values.Value) needs { server.app.AppHost } {
     let app = keeping.app
     let held = hub.welcome(outbox, frame)
-    if held is .Some(count) { log("Cloud: resumed relay session ($count held frames replayed)") } else {
+    if held is .Some(count) { keeping.note("Cloud: resumed relay session ($count held frames replayed)") } else {
         receiver.drop_all()
         if move app.cloud.opener(.Some(keeping.generation)) is .Some(opener) {
             opener.drop_all()

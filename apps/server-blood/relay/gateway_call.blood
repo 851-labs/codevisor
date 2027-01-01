@@ -8,6 +8,12 @@ pub struct ChannelFailure { pub is_sent: bool, pub reason: str, pub close_reason
 
 priv struct Watch { standing: Standing, answers_probes: bool, unanswered: u64, next_at: u64, answer: str }
 
+struct Progress { generation: u64, suspended: bool, queued: u64 }
+
+priv struct Recovery { previous: Progress, limit: u64, first: bool }
+
+priv const RESUME_NS: u64 = 60000000000
+priv const LATE_NS: u64 = 1000000000
 priv const MOST_BODY_TEXT: u64 = 33554432
 priv const ACCEPT_NS: u64 = 20000000000
 priv const PROBE_NS: u64 = 15000000000
@@ -35,18 +41,28 @@ fn passed(answer: Result<Exchange, ChannelFailure>) -> Exchange fails { ChannelF
 }
 
 priv fn Call.answer(call: Call, is_stopped: () -> bool) -> Exchange needs { server.crypto.Crypto, std.sys.Clock } fails { ChannelFailure } {
-    let watch = Watch { standing: .Offered, answers_probes: false, unanswered: 0, next_at: std.sys.Clock.now() + ACCEPT_NS, answer: "" }
+    let grace = call.peer_grace()
+    let missed_limit = MOST_UNANSWERED + grace / PROBE_NS
+    let watch = Watch { standing: .Offered, answers_probes: false, unanswered: 0, next_at: std.sys.Clock.now() + ACCEPT_NS + grace, answer: "" }
+    let recovery = Recovery.begin(call.progress(), watch.next_at)
     loop {
         if is_stopped() { fail ChannelFailure { is_sent: true, reason: "stopped", close_reason: .None, is_stopped: true } }
         if call.next(LOOK_NS) is .Some(heard) {
             if watch.take(heard)? is .Some(exchange) { return exchange }
+            recovery = Recovery.begin(call.progress(), watch.next_at)
         }
-        if std.sys.Clock.now() < watch.next_at { continue }
+        let now = std.sys.Clock.now()
+        if now < watch.next_at { continue }
+        if recovery.defer_until(call.progress(), now, watch.next_at, watch.standing) is .Some(next) {
+            watch.next_at = next
+            continue
+        }
         if watch.standing == .Offered { fail in_flight("the target did not answer", .None) }
-        if watch.answers_probes && watch.unanswered >= MOST_UNANSWERED { fail in_flight("the target stopped answering", .None) }
+        if watch.answers_probes && watch.unanswered >= missed_limit { fail in_flight("the target stopped answering", .None) }
         watch.unanswered += 1
         watch.next_at = std.sys.Clock.now() + PROBE_NS
         call.send(said("probe"))
+        recovery = Recovery.begin(call.progress(), watch.next_at)
     }
 }
 
@@ -88,3 +104,39 @@ priv fn Watch.failure_of(watch: Watch, ending: Ending) -> ChannelFailure {
 }
 
 priv fn in_flight(reason: str, close_reason: Option<str>) -> ChannelFailure { ChannelFailure { is_sent: true, reason: reason.clone(), close_reason: close_reason.clone(), is_stopped: false } }
+
+priv fn Call.peer_grace(call: Call) -> u64 {
+    if call.opener.carrier is .Hub { hub } && hub.resume_token() is .Some(_) { return RESUME_NS }
+    0
+}
+
+priv fn Call.progress(call: Call) -> Progress {
+    match call.opener.carrier {
+        .Hub { hub } => hub.progress(),
+        .Line { outbox, machine } => Progress { generation: 0, suspended: false, queued: outbox.waiting_bytes() },
+    }
+}
+
+priv fn Recovery.begin(previous: Progress, due: u64) -> Recovery {
+    Recovery { previous: previous.clone(), limit: due + RESUME_NS, first: true }
+}
+
+priv fn Recovery.defer_until(mut recovery: Recovery, current: Progress, now: u64, due: u64, standing: Standing) -> Option<u64> {
+    if now >= recovery.limit { return .None }
+    let previous = recovery.previous
+    let interrupted = current.suspended || previous.suspended || previous.generation != current.generation
+    let draining = (recovery.first && current.queued > 0) || previous.queued > current.queued
+    if !interrupted && !draining && now.saturating_sub(due) < LATE_NS { return .None }
+    recovery.previous = current.clone()
+    recovery.first = false
+    let interval = if standing == .Offered { ACCEPT_NS } else { PROBE_NS }
+    .Some(std.num.min(recovery.limit, now + interval))
+}
+
+test "a relay outage spanning acceptance preserves the call and remains bounded" {
+    let live = Progress { generation: 1, suspended: false, queued: 0 }
+    let lost = Progress { generation: 1, suspended: true, queued: 0 }
+    let recovery = Recovery.begin(live, ACCEPT_NS)
+    assert recovery.defer_until(lost, ACCEPT_NS, ACCEPT_NS, .Offered) == .Some(40000000000)
+    assert recovery.defer_until(lost, 80000000000, 80000000000, .Offered) is .None
+}

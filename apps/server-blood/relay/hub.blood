@@ -8,6 +8,7 @@ priv linear struct HubState {
     outbox: Option<server.http.Outbox>,
     resume: Option<str>,
     connection: str,
+    generation: u64,
     pending: Vec<Envelope>,
     pending_bytes: u64,
     retained: Vec<Envelope>,
@@ -20,7 +21,7 @@ priv const MOST_RETAINED_BYTES: u64 = 262144
 priv const GATHERING_NS: u64 = 5000000
 
 pub fn Hub.new() -> Hub {
-    Hub { state: std.sync.Shared.new_mutex(HubState { outbox: .None, resume: .None, connection: "", pending: [], pending_bytes: 0, retained: [], retained_bytes: 0 }) }
+    Hub { state: std.sync.Shared.new_mutex(HubState { outbox: .None, resume: .None, connection: "", generation: 0, pending: [], pending_bytes: 0, retained: [], retained_bytes: 0 }) }
 }
 
 pub fn Hub.share(hub: Hub) -> Hub { Hub { state: hub.state.share() } }
@@ -28,7 +29,7 @@ pub fn Hub.share(hub: Hub) -> Hub { Hub { state: hub.state.share() } }
 pub fn Hub.release(move hub: Hub) {
     let Hub { state } = move hub
     std.sync.Shared.release_mutex_with(move state, { move last =>
-        let HubState { outbox, resume, connection, pending, pending_bytes, retained, retained_bytes } = move last
+        let HubState { outbox, resume, connection, generation, pending, pending_bytes, retained, retained_bytes } = move last
         if move outbox is .Some(outbox) { server.http.Outbox.release(move outbox) }
     })
 }
@@ -44,6 +45,7 @@ pub fn Hub.welcome(hub: Hub, outbox: server.http.Outbox, frame: server.values.Va
         let held = state.retained.len()
         state.resume = frame.owned("resume")
         state.connection = connection.clone()
+        state.generation += 1
         state.hold(outbox)
         state.pending = std.mem.replace(mut state.retained, [])
         state.pending_bytes = std.mem.replace(mut state.retained_bytes, 0)
@@ -154,4 +156,11 @@ priv fn batches_of(envelopes: Vec<Envelope>) -> Vec<Vec<Envelope>> {
     }
     if batch.len() > 0 { batches.push(batch) }
     batches
+}
+
+fn Hub.progress(hub: Hub) -> Progress {
+    hub.state.with_mutex({ mut state =>
+        let queued = if state.outbox is .Some(outbox) { outbox.waiting_bytes() } else { 0 }
+        Progress { generation: state.generation, suspended: state.outbox is .None && state.resume is .Some(_), queued: queued + state.pending_bytes }
+    })
 }

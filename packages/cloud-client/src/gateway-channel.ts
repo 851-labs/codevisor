@@ -5,6 +5,7 @@ import type { OutgoingChannel, OutgoingChannelEnd } from "./channel-opener.js"
 import type { ChannelHandler, ChannelPeer } from "./incoming-channel.js"
 import { ChannelOpenError } from "./machine-peers.js"
 import type { CancelTimeout } from "./machine-socket.js"
+import { relayDeadline } from "./relay-deadline.js"
 
 export const GATEWAY_CHUNK_CHARS = 128 * 1024
 export const MAX_GATEWAY_BODY_CHARS = 32 * 1024 * 1024
@@ -70,8 +71,9 @@ const watchForAnswer = (
   let cancel: CancelTimeout | undefined
   let answersProbes = false
   let unanswered = 0
+  const missedLimit = GATEWAY_UNANSWERED_PROBES + Math.ceil((channel.peerGraceMs ?? 0) / intervalMs)
   const probe = (): void => {
-    if (answersProbes && unanswered >= GATEWAY_UNANSWERED_PROBES) {
+    if (answersProbes && unanswered >= missedLimit) {
       lost()
       return
     }
@@ -133,12 +135,14 @@ export const requestOverGatewayChannel = (
     }
     let state: GatewayRequestState = "awaiting-acceptance"
     let response = ""
-    const schedule =
+    const timer =
       options.scheduleTimeout ??
       ((callback: () => void, delayMs: number): CancelTimeout => {
-        const timer = setTimeout(callback, delayMs)
-        return () => clearTimeout(timer)
+        const handle = setTimeout(callback, delayMs)
+        return () => clearTimeout(handle)
       })
+    let schedule = timer
+    if (channel.relayProgress) schedule = relayDeadline(timer, channel.relayProgress)
     const settle = (): boolean => {
       if (state === "settled") return false
       state = "settled"
@@ -159,10 +163,13 @@ export const requestOverGatewayChannel = (
       options.probeIntervalMs ?? GATEWAY_PROBE_INTERVAL_MS,
       () => fail(new GatewayChannelError("in-flight", "the target stopped answering"), "done")
     )
-    let cancelAcceptTimeout: CancelTimeout | undefined = schedule(() => {
-      cancelAcceptTimeout = undefined
-      fail(new GatewayChannelError("in-flight", "the target did not answer"), "done")
-    }, options.acceptTimeoutMs ?? GATEWAY_ACCEPT_TIMEOUT_MS)
+    let cancelAcceptTimeout: CancelTimeout | undefined = schedule(
+      () => {
+        cancelAcceptTimeout = undefined
+        fail(new GatewayChannelError("in-flight", "the target did not answer"), "done")
+      },
+      options.acceptTimeoutMs ?? GATEWAY_ACCEPT_TIMEOUT_MS + (channel.peerGraceMs ?? 0)
+    )
     signal?.addEventListener("abort", onAbort, { once: true })
     channel.onEnded = (end) => {
       fail(

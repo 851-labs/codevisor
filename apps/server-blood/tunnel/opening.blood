@@ -91,7 +91,7 @@ priv fn Post.greet_callers(post: Post) needs { server.app.AppHost } {
                 report("Tunnel: connection from ${server.text.first_units(endpoint, SHOWN_LETTERS)}")
                 receive(post.app, Visit { app: post.app.share(), fd: move fd, endpoint, name: "direct-$count" })
             },
-            .Refused { message } => if post.is_open() { report("Tunnel: handshake failed: $message") } else { return },
+            .Refused { message } => if post.is_open() { server.cloud.log_connection(post.app, "Tunnel: handshake failed: $message") } else { return },
             .Over => return,
         }
     }

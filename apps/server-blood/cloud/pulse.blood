@@ -1,39 +1,50 @@
 namespace server.cloud
 
+priv const LATE_NS: u64 = 1000000000
+priv const GRACE_NS: u64 = 60000000000
 priv const WELCOME_NS: u64 = 15000000000
 priv const PING_NS: u64 = 30000000000
 priv const PONG_NS: u64 = 10000000000
 
 enum Pulse {
-    AwaitingWelcome { by: u64 },
+    AwaitingWelcome { by: u64, limit: u64 },
     Idle { ping_at: u64 },
-    AwaitingPong { by: u64 },
+    AwaitingPong { by: u64, limit: u64, heard: bool },
     Expired { timeout: Timeout },
 }
 
 @derive(Copy, Eq) enum Timeout { Handshake, Heartbeat }
-@derive(Copy, Eq) enum Signal { Welcome, Pong, Tick }
+@derive(Copy, Eq) enum Signal { Welcome, Pong, Traffic, Tick }
 @derive(Copy, Eq) enum Action { Wait, Ping, Cut }
 
-fn Pulse.begin(now: u64) -> Pulse { .AwaitingWelcome { by: now + WELCOME_NS } }
+fn Pulse.begin(now: u64) -> Pulse { .AwaitingWelcome { by: now + WELCOME_NS, limit: now + WELCOME_NS + GRACE_NS } }
 
 fn Pulse.on(mut pulse: Pulse, signal: Signal, now: u64) -> Action {
     match pulse {
-        .AwaitingWelcome { by } => match signal {
+        .AwaitingWelcome { by, limit } => match signal {
             .Welcome => pulse = .Idle { ping_at: now + PING_NS },
-            .Pong => {},
+            .Pong | .Traffic => {},
             .Tick => if now >= by {
+                if now < limit && now - by >= LATE_NS {
+                    pulse = .AwaitingWelcome { by: std.num.min(limit, now + WELCOME_NS), limit }
+                    return .Wait
+                }
                 pulse = .Expired { timeout: .Handshake }
                 return .Cut
             },
         },
         .Idle { ping_at } => if signal == .Tick && now >= ping_at {
-            pulse = .AwaitingPong { by: now + PONG_NS }
+            pulse = .AwaitingPong { by: now + PONG_NS, limit: now + PONG_NS + GRACE_NS, heard: false }
             return .Ping
         },
-        .AwaitingPong { by } => match signal {
+        .AwaitingPong { by, limit, heard } => match signal {
+            .Traffic => pulse = .AwaitingPong { by, limit, heard: true },
             .Pong | .Welcome => pulse = .Idle { ping_at: now + PING_NS },
             .Tick => if now >= by {
+                if now < limit && (heard || now - by >= LATE_NS) {
+                    pulse = .AwaitingPong { by: std.num.min(limit, now + PONG_NS), limit, heard: false }
+                    return .Wait
+                }
                 pulse = .Expired { timeout: .Heartbeat }
                 return .Cut
             },

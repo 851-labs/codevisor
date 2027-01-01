@@ -97,6 +97,42 @@ describe("connection lifecycle", () => {
     expect(h.sockets).toHaveLength(2)
   })
 
+  it("lets queued replies run after a stall across a heartbeat deadline", () => {
+    vi.useFakeTimers()
+    try {
+      const h = harness()
+      const socket = connect(h)
+      activeTimeout(h, 30_000).run()
+      vi.advanceTimersByTime(11_500)
+      activeTimeout(h, 10_000).run()
+      socket.receive({ t: "pong" })
+      expect(h.connection.state).toBe("connected")
+      activeTimeout(h, 30_000).run()
+      activeTimeout(h, 10_000).run()
+      expect(socket.terminated).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("allows a ping behind a large transfer to drain, but bounds a stuck queue", () => {
+    const h = harness()
+    const socket = connect(h)
+    socket.bufferedAmount = 16 * 1024 * 1024
+    activeTimeout(h, 30_000).run()
+    activeTimeout(h, 10_000).run()
+    expect(socket.terminated).toBe(false)
+    socket.bufferedAmount = 0
+    socket.receive({ t: "pong" })
+    expect(h.connection.state).toBe("connected")
+
+    socket.bufferedAmount = 1024
+    activeTimeout(h, 30_000).run()
+    activeTimeout(h, 10_000).run()
+    activeTimeout(h, 10_000).run()
+    expect(socket.terminated).toBe(true)
+  })
+
   it("keeps a healthy socket alive while pongs arrive", () => {
     const h = harness()
     const socket = connect(h)
