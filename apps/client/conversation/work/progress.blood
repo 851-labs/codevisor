@@ -1,0 +1,107 @@
+/// The current list of tasks belongs to this conversation. Changing its entries keeps the reader's disclosure.
+namespace client.conversation
+
+@derive(Copy, Eq) enum ProgressPanel { Collapsed, Expanded }
+
+priv fn task_text(mut v: ui.View<Msg>, task: client.chats.Task, w: f32, font: ui.Font) -> ui.RichText {
+    v.wrap_rich(task.text, [ui.RichSpan { end: task.text.len().to_u32(), font }], std.num.max(1.0, w - 42.0))
+}
+
+priv fn task_font(task: client.chats.Task, p: kit.Palette) -> ui.Font {
+    if task.stage is .Active { p.font_with_face(.Callout, ui.FACE_BOLD) } else { p.font(.Callout) }
+}
+
+fn has_tasks(c: client.chats.Chat) -> bool { c.todo.any({ task => !(task.stage is .Done) }) }
+
+fn State.progress_height(s: State, w: f32, y: f32, p: kit.Palette, mut v: ui.View<Msg>) -> f32 {
+    if !has_tasks(s.known) || s.questions.showing() || s.known.gate is .Some(_) || s.install_notice() { return 0.0 }
+    if s.progress_panel is .Collapsed { return 38.0 }
+    let h = 40.0
+    let limit = std.num.max(62.0, y * 0.4)
+    for task in s.known.todo {
+        let flow = task_text(mut v, task, w, task_font(task, p))
+        h += 15.0 * flow.lines.len().to_f32() + 4.0
+        if h >= limit { return limit }
+    }
+    h
+}
+
+fn State.draw_progress(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let list = s.known.todo
+    let done: u64 = 0
+    for task in list { if task.stage is .Done { done += 1 } }
+    let active = list.find_index({ task => task.stage is .Active })
+    let open = s.progress_panel is .Expanded
+    let next = active ?? list.find_index({ task => task.stage is .Pending }) ?? list.len()
+    let title = if !open && next < list.len() { list[next].text.clone() } else { "Progress" }
+    let count = "$done/${list.len()}"
+    let box = ui.Box { w: .Fixed(w), h: .Fixed(h) }
+    v.glass_box("panel", p.glass(p.clamped_radius(24.0)), box) { mut v =>
+        let pad = ui.Insets { top: 6.0, left: 6.0, right: 6.0, bottom: 8.0 }
+        v.col("body", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+            progress_header(mut v, w - 12.0, open, count, title, p)
+            if open {
+                v.scroll("Steps", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.col("tasks", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 6.0 } }) { mut v =>
+                        for i in 0..list.len() { draw_task(mut v, "$i", list[i], w, p) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn progress_header(
+    mut v: ui.View<Msg>, w: f32, open: bool, count: str, title: str, p: kit.Palette
+) {
+    let id = kit.hit_id(v.scope_id().child("header"))
+    let fill = if v.is_pressed(id) { 0.12 } else if v.is_hovered(id) { 0.06 } else { 0.0 }
+    let style = v.style(ui.Style { bg: .Some(p.ink(fill)), radius: 12.0, focus_for: id })
+    let head = v.open_stack("header", ui.Box { w: .Fill, h: .Fixed(26.0), style })
+    let font = p.font(.Caption)
+    let size = v.measure_text(count, font).ceil()
+    kit.paint_text(mut v, count, 26.0, 17.0, size, font, p.tertiary)
+    let left = size + 32.0
+    let label = if open { p.font_with_face(.Caption, ui.FACE_BOLD) } else { font }
+    let room = std.num.max(1.0, w - left - 26.0)
+    let text = kit.truncate(mut v, title, label, room, .Tail)
+    kit.paint_text(mut v, text, left, 17.0, room, label, if open { p.label } else { p.secondary })
+    kit.hit_area(mut v, "Progress", kit.ControlState {}, .ToggleProgress)
+    v.describe_role(.Disclosure)
+    v.describe(if open { ui.EXPANDED } else { ui.COLLAPSED }, "$count $title")
+    kit.Glyph { symbol: client.icons.Icon.TaskList.symbol(), color: p.secondary, size: 11.0 }.draw(mut v, "list", 4.0, 5.0)
+    kit.place_at(mut v, "arrow", w - 18.0, 7.0) { mut v =>
+        let turn = v.spring("turn", if open { 1.0 } else { 0.0 }, p.motion().token())
+        kit.chevron(mut v, turn, 12.0, p.tertiary)
+    }
+    v.end(move head)
+}
+
+priv fn draw_task(mut v: ui.View<Msg>, key: str, task: client.chats.Task, w: f32, p: kit.Palette) {
+    let font = task_font(task, p)
+    let flow = task_text(mut v, task, w, font)
+    let ink = if task.stage is .Active { p.label } else { p.secondary }
+    let h = flow.lines.len().to_f32() * 15.0 + 4.0
+    let at = v.open_stack(key, ui.Box { w: .Fill, h: .Fixed(h) })
+    let state = match task.stage {
+        .Done => "Completed", .Pending => "Pending", .Active => "In progress"
+    }
+    v.describe(ui.READ_ONLY, "$state, ${task.text}")
+    for i in 0..flow.lines.len() {
+        let l = flow.lines[i]
+        let words = task.text[l.start.to_u64()..l.end.to_u64()]
+        let y = 12.0 + i.to_f32() * 15.0
+        kit.paint_text(mut v, words, 18.0, y, w - 42.0, font, ink)
+        if task.stage is .Done { kit.fill_rect(mut v, ui.Rect.new(18.0, y - 4.0, l.w, 1.0), ink) }
+    }
+    if task.stage is .Pending {
+        kit.fill_rect(mut v, ui.Rect.new(1.0, 3.0, 10.0, 10.0), p.tertiary, 5.0)
+        kit.fill_rect(mut v, ui.Rect.new(2.0, 4.0, 8.0, 8.0), p.content_background, 4.0)
+    } else {
+        let done = task.stage is .Done
+        let symbol: kit.Symbol = if done { client.icons.Icon.Done.symbol() } else { .CircleLefthalfFilled }
+        let icon = kit.Glyph { symbol, color: if done { p.green } else { ink }, size: 11.0, side: 12.0 }
+        icon.draw(mut v, "stage", -6.0, -2.0)
+    }
+    v.end(move at)
+}

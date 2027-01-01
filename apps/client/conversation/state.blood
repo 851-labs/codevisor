@@ -7,6 +7,7 @@ enum DraftFocus { Idle, AwaitingField }
 @derive(Copy, Eq) pub enum Access { Interactive, ReadOnly }
 
 pub struct State {
+    priv progress_panel: ProgressPanel = .Collapsed
     priv access: Access = .Interactive
     priv children: Children = Children {}
     priv install: client.chats.Installation = .Unknown
@@ -60,6 +61,7 @@ enum Ask {
 }
 
 pub enum Msg {
+    ToggleProgress
     Children(kit.PopoverMsg), VisitChild(client.workspaces.MachineId, client.workspaces.ChatId)
     Installation(client.chats.Installation), InstallPressed(client.workspaces.ChatId, client.chats.Installation)
     ShowTool(str), RevealConnection(u64), ResetTab

@@ -306,3 +306,33 @@ test "a retryable turn without details has the same recovery live and on reopeni
     assert h.shown == again.shown
     assert h.shown.items[0] is .Turn(t) && t.progress is .Retryable(_)
 }
+
+test "the proposed Markdown stays on its turn when approval closes and the chat opens again" {
+    let h = hearing(page(1, [answer("t", "", r#","isGenerating":true"#)], ""))?
+    let doc = r#"{"sessionUpdate":"plan_document","chatItemId":"t","markdown":"1. Measure"}"#
+    let _ = h.hear("session.output", doc)
+    let _ = h.hear("session.output", doc.replace("Measure", "Test"))
+    let _ = h.hear("session.attention.updated", r#"{"pendingPlanApproval":true}"#)
+    assert h.shown.request == .Some(.PlanApproval("1. Test"))
+    let _ = h.hear("session.attention.updated", r#"{"pendingPlanApproval":false}"#)
+    assert h.shown.request is .None
+    let _ = h.hear("session.updated", r#"{"turnState":"ended","chatItemId":"t","stopReason":"end_turn"}"#)
+    let again = hearing(page(6, [answer("t", "", r#","planDocument":"1. Test""#)], ""))?
+    let proposal = client.chats.Proposal { markdown: "1. Test" }
+    assert h.shown.items[0] is .Turn(t) && t.proposal == .Some(proposal.clone())
+    assert again.shown.items[0] is .Turn(t) && t.proposal == .Some(proposal.clone())
+}
+
+test "the current steps replace the previous list and nested work cannot overwrite it" {
+    let one = r#"{"content":"Measure","priority":"medium","status":"in_progress"}"#
+    let list = "{\"entries\":[$one]}"
+    let h = hearing(page(0, [], ",\"sessionPlan\":$list"))?
+    assert h.shown.todo == [client.chats.Task { text: "Measure", stage: .Active }]
+    let update = "{\"sessionUpdate\":\"plan\",\"entries\":[$one]}".replace("in_progress", "completed")
+    let _ = h.hear("session.output", update)
+    assert h.shown.todo[0].stage is .Done
+    let _ = h.hear("session.output", r#"{"sessionUpdate":"plan","entries":[],"parentToolCallId":"c"}"#)
+    assert h.shown.todo.len() == 1
+    let _ = h.hear("session.output", r#"{"sessionUpdate":"plan","entries":[]}"#)
+    assert h.shown.todo.is_empty()
+}

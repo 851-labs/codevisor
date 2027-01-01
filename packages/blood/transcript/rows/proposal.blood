@@ -1,0 +1,21 @@
+/// The header and the inset live outside the Markdown so selection, links and Copy use the document alone.
+namespace transcript
+
+const PLAN_PAD: f32 = 12.0
+const PLAN_HEAD: f32 = 32.0
+
+fn draw_proposal(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
+    let w = g.plan.page_size.column
+    let h = r.shown.h - r.shown.gap_above
+    kit.fill_rect(mut v, ui.Rect.new(r.x, r.y, w, h), g.p.separator, 8.0)
+    kit.fill_rect(mut v, ui.Rect.new(r.x + 1.0, r.y + 1.0, w - 2.0, h - 2.0), g.p.mixed_ink(0.04), 7.0)
+    if !r.is_visible(r.y, PLAN_HEAD) { return }
+    let ink = g.p.secondary
+    let font = g.p.font_with_face(.Callout, ui.FACE_BOLD)
+    kit.paint_text(mut v, "Proposed Plan", r.x + 28.0, r.y + 24.0, w - 40.0, font, ink)
+}
+
+fn proposal_icon(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
+    if !r.is_visible(r.y, PLAN_HEAD) { return }
+    kit.Glyph { symbol: .ListBulletRectangle, color: g.p.secondary, size: 11.0 }.draw(mut v, "plan", r.x + 9.0, r.y + 12.0)
+}

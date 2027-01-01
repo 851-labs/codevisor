@@ -33,6 +33,7 @@ pub service Chats {
 @derive(Eq, Show) pub enum Connection { Current, Offline, Recovering(Recovery), Removed(str) }
 
 @derive(Eq, Show) pub enum Change {
+    Todo(Vec<Task>)
     Request(Option<Request>), Goal(Option<Goal>), Gate(Option<Gate>)
     /// All that it has, in place of what was known.
     Whole(Chat)
@@ -57,6 +58,7 @@ pub fn add_change(mut changes: Vec<Change>, move change: Change) {
         .Waiting(_) => changes.find_index({ c => c is .Waiting(_) })
         .Request(_) => changes.find_index({ c => c is .Request(_) })
         .Gate(_) => changes.find_index({ c => c is .Gate(_) })
+        .Todo(_) => changes.find_index({ c => c is .Todo(_) })
         .Goal(_) => changes.find_index({ c => c is .Goal(_) })
         .Whole(_) | .Earlier { .. } | .Failed { .. } | .Closed => .None
     }
@@ -71,6 +73,7 @@ pub fn Chat.apply(mut c: Chat, move change: Change) {
         .Waiting(all) => c.waiting = move all
         .Request(request) => c.request = move request
         .Gate(gate) => c.gate = move gate
+        .Todo(tasks) => c.todo = move tasks
         .Goal(goal) => c.goal = move goal
         .Earlier { items, has_earlier } => {
             prepend_history(mut c.items, move items)

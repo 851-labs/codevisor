@@ -64,6 +64,8 @@ fn RowLayout.doc(shown: RowLayout, s: State) -> view kit.markdown.Doc {
 /// The space between row `index` and the one above it.
 priv fn gap_above_row<Msg>(mut v: ui.View<Msg>, s: State, index: u64, m: kit.Metrics) -> f32 {
     let gap = gap_below_row(mut v, s.rows[index - 1], s.rows[index].shape, m)
+    if s.rows[index].reply_style is .Proposal { return 20.0 }
+    if s.rows[index - 1].reply_style is .Proposal { return 17.0 }
     if s.rows[index - 1].shape is .Prompt && s.rows[index].card is .Some(c) && c.style is .Failure { return 20.0 }
     if s.rows[index - 1].shape is .Prompt && !s.rows[index].lines.is_empty()
         && s.rows[index].lines[0].placement is .Header { gap - 2.0 } else { gap }
@@ -94,14 +96,17 @@ fn layout_row<Msg>(mut v: ui.View<Msg>, s: State, f: PageSize, index: u64) -> Ro
                 let top = if row.shape is .Reply { layout_media(mut v, row, w, f.m, mut shown) } else { 0.0 }
                 // What was sent can go without a word.
                 if top > 0.0 && row.text.trim().is_empty() { top - ATTACHMENT_GAP } else {
+                    let inset = if row.reply_style is .Proposal { PLAN_PAD } else { 0.0 }
+                    if row.reply_style is .Proposal { top += PLAN_HEAD }
                     let c = kit.markdown.TextColumn {
-                        doc, w, visible_bytes: visible_text_end(row, v.now_ns, v.springs.pref), theme: print
+                        doc, x: inset, w: std.num.max(1.0, w - inset * 2.0)
+                        visible_bytes: visible_text_end(row, v.now_ns, v.springs.pref), theme: print
                     }
                     let set = s.text_options(row, v.now_ns)
                     let end = kit.markdown.layout_blocks(
                         mut v, set, mut shown.text_layout, c, 0, doc.blocks.len(), top
                     )
-                    std.num.max(std.f32.ceil(top + print.line(f.m.type.body)), std.f32.ceil(end))
+                    std.num.max(std.f32.ceil(top + print.line(f.m.type.body)), std.f32.ceil(end)) + if row.reply_style is .Proposal { 8.0 } else { 0.0 }
                 }
             }
             .Work => layout_lines(

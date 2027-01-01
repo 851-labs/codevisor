@@ -115,3 +115,20 @@ test "the command and what it printed form one piece with two colors" {
     assert text_color_of(spans[0].mark) is .Label && text_color_of(spans[1].mark) is .Secondary
     assert d.pieces[1].spans.len() == 1 && text_color_of(d.pieces[1].spans[0].mark) is .Secondary
 }
+
+test "chat lists keep one 24 point column per level while new items arrive" {
+    let source = "1. Read\n   - [x] Check\n   - [ ] Write\n     1. Run\n     2. Wait\n2. Review"
+    let marks = ["1.", "☑", "☐", "1.", "2.", "2."]
+    let indents: Vec<f32> = [24.0, 48.0, 48.0, 72.0, 72.0, 24.0]
+    let prefix = ""
+    for line in source.split("\n") {
+        prefix = "$prefix$line\n"
+        let doc = Doc.from_markdown_with_assets(prefix, Assets { presentation: .Conversation })
+        for i in 0..doc.blocks.len() {
+            assert doc.blocks[i].indent == indents[i]
+            assert doc.blocks[i].marker == marks[i]
+        }
+    }
+    let full = Doc.from_markdown_with_assets(source, Assets { presentation: .Conversation })
+    assert full.blocks.len() == 6
+}

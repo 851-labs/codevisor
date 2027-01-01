@@ -32,6 +32,8 @@ Server history plus local client transcript and attachment caches survive restar
 
 Failure notices wrap the explanation in place so the cause stays readable without hovering. Retry sends the original complete prompt and its files under a new message ID. Only the last eligible answer offers it, and the click checks the turn ID again. An archive, a waiting message, a shortened prompt or an unanswered request prevents another send. Retrying a refused outgoing message remains a separate operation.
 
+**Plans and progress.** The proposed plan stays above the answer after the decision. It uses the same Markdown, selection and file links as a reply. The approval form keeps its preview only if the proposal is missing from the turn. Progress is a separate list above the composer. It shows the count and current step when folded. Opening it reveals the completed, current and pending steps. The list disappears when all steps are done.
+
 ## Left
 
 - [ ] (S) Keep my place when an older page repeats part of a live answer, with no duplicated lines or lost edits after reopening the chat.
@@ -41,8 +43,10 @@ Failure notices wrap the explanation in place so the cause stays readable withou
 - [ ] (M) See earlier reasoning after reopening a chat when the provider shares it. This waits for server history.
 - [ ] (M) Recognize a failure by the filled warning triangle and see the correct recovery action for each provider error.
 - [ ] (M) Retry an interrupted answer with the original attachments and open those files after the retry.
-- [ ] (M) Read plans and their steps after approval or reopening the chat, including which steps are done.
-- [ ] (S) Read nested numbered lists, bullets and checklists with the right indentation as each line streams in.
+- [ ] (S) Check the proposed plan after choosing Implement Plan on a connected agent.
+- [ ] (S) Remember whether I opened Progress after I restart the app.
+- [ ] (M) Separate work before a plan from work after implementation starts within one turn.
+- [ ] (S) Keep very wide numbering and deeply nested checklists aligned as each line streams in.
 - [ ] (M) Recognize mentions in sent and older messages and open the person or resource I mentioned.
 - [ ] (M) Select and copy across messages that scroll off screen, including long answers that are still changing.
 - [ ] (S) Copy a whole sent, pending or bot message from its menu without copying controls or hidden markup.

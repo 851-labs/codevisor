@@ -106,6 +106,10 @@ fn State.open_body(mut s: State, id: transcript.RowId) {
             return
         }
         let .Turn(turn) = item else { continue }
+        if turn.proposal is .Some(doc) && doc.more is .Some(source) && body_id(source) == id {
+            s.bodies.push(reading_for(turn.id, source))
+            return
+        }
         for part in turn.parts {
             if part is .Said(m) && m.more is .Some(source) && body_id(source) == id {
                 s.bodies.push(reading_for(turn.id, source))
@@ -140,10 +144,10 @@ priv fn reading_for(owner: str, source: client.chats.Body) -> Reading {
     Reading { owner: owner.clone(), line: body_id(source), source: source.clone(), progress: .Ask { at, text: "" } }
 }
 
-fn message_disclosure(source: client.chats.Body, bodies: Vec<Reading>) -> transcript.WorkStep {
+fn message_disclosure(source: client.chats.Body, bodies: Vec<Reading>, noun: str = "message") -> transcript.WorkStep {
     let id = body_id(source)
     let step = transcript.WorkStep {
-        id: .Some(id), title: "Show full message", opens_message: true, detail: "Loading message…"
+        id: .Some(id), title: "Show full $noun", opens_message: true, detail: "Loading $noun…"
     }
     for body in bodies {
         if body.line != id { continue }

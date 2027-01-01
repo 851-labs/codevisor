@@ -23,6 +23,7 @@ pub struct Row {
     /// A transcript that isn't synced gives the row one when it comes in.
     pub id: RowId = RowId {}
     pub shape: RowKind
+    priv reply_style: ReplyStyle = .Answer
     /// Markdown for a reply, plain text for a prompt, what the buttons under an answer copy.
     pub text: str = ""
     /// The name of a file.
@@ -71,6 +72,11 @@ pub struct Row {
 /// What the person wrote, as plain text in a bubble.
 pub fn Row.prompt(value: str) -> Row { prompt_with_quotes(value) }
 /// What the agent wrote, as Markdown. While it is still being written use `streaming`.
+@derive(Copy, Eq) enum ReplyStyle { Answer, Proposal }
+
+pub fn Row.proposal(markdown: str) -> Row {
+    Row { shape: .Reply, text: markdown.clone(), reply_style: .Proposal }
+}
 pub fn Row.reply(markdown: str) -> Row { Row { shape: .Reply, text: markdown.clone() } }
 /// The buttons under a reply. `copies` is what they copy and read aloud.
 pub fn Row.actions(copies: str) -> Row { Row { shape: .Actions, text: copies.clone() } }

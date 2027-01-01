@@ -6,6 +6,7 @@ struct Record {
     question: Option<client.chats.Questionnaire> = .None
     resolved: Set<str> = Set.new()
     plan: Plan = .None
+    todo: Vec<client.chats.Task> = []
     gate: Option<api.SessionUpdateGate> = .None
     goal: Option<client.chats.Goal> = .None
     items: Vec<client.chats.Item> = []
@@ -21,6 +22,7 @@ fn Record.of(page: api.TranscriptPage, wall_ms: i64 = 0) -> Record {
     let r = Record { items: items_of(page, wall_ms), before: page.next_before.clone(), cursor: page.event_cursor }
     r.gate = page.update_gate.clone()
     r.load_requests(page)
+    if page.session_plan is .Some(plan) { r.todo = tasks(plan.entries) }
     for i in page.items {
         if !i.is_generating { continue }
         r.began = milliseconds(i.started_at ?? i.created_at)
@@ -31,7 +33,7 @@ fn Record.of(page: api.TranscriptPage, wall_ms: i64 = 0) -> Record {
 fn Record.words(r: Record, outgoing: Vec<Outgoing>) -> client.chats.Chat {
     client.chats.Chat {
         items: r.items.clone(), waiting: words_of(outgoing), has_earlier: r.before is .Some(_)
-        request: r.request(), goal: r.goal.clone(), gate: r.gate_words()
+        todo: r.todo.clone(), request: r.request(), goal: r.goal.clone(), gate: r.gate_words()
     }
 }
 fn items_of(page: api.TranscriptPage, wall_ms: i64 = 0) -> Vec<client.chats.Item> {
@@ -82,7 +84,10 @@ priv fn item_of(i: api.TranscriptItem, pending: Option<api.QuestionPayload>, wal
     let elapsed = if i.is_generating {
         initial_age(milliseconds(i.started_at ?? i.created_at), milliseconds(i.updated_at), wall_ms)
     } else { 0 }
-    .Turn(client.chats.Turn { id: i.id.clone(), parts, progress, elapsed: .Live(elapsed)
+    let proposal: Option<client.chats.Proposal> = if i.plan_document is .Some(doc) && !doc.is_empty() {
+        .Some(client.chats.Proposal { markdown: doc.clone(), more: remaining_text(doc, i.plan_resource) })
+    } else { .None }
+    .Turn(client.chats.Turn { id: i.id.clone(), parts, proposal, progress, elapsed: .Live(elapsed)
         details: if i.has_details { .OnServer } else { .Here }
     })
 }
@@ -179,7 +184,14 @@ fn Record.take(
     // One that can't be read is of a newer server, about something that doesn't show here.
     let said = event.payload.read<Said>() ?? return
     if event.kind is .SessionOutput && said.parent_tool_call_id is .None {
+        if said.session_update is .Some("plan") {
+            let plan = event.payload.read<api.SessionPlan>() ?? return
+            let next = tasks(plan.entries)
+            if next != r.todo { r.todo = move next; changes.push(.Todo(r.todo.clone())) }
+            return
+        }
         if said.session_update is .Some("plan_document") && said.markdown is .Some(text) {
+            r.save_proposal(said, text, mut changes)
             let previous = r.request()
             r.plan = if r.plan is .Pending(_) { .Pending(text.clone()) } else { .Proposed(text.clone()) }
             if previous != r.request() { changes.push(.Request(r.request())) }
