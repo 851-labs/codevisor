@@ -60,4 +60,5 @@ After quitting and reopening the Linux client in light and dark, the agent saw t
 
 ## Left
 
-- [ ] (M) Focus, minimize, restore, move, resize and enter or leave full screen on Mac and Windows. Check the returned frame on a second display and after a refused or slow transition. Native verification waits for client-mac and client-windows.
+- [x] On a single Mac display, focus a hidden window, minimize, restore, move, resize and enter or leave full screen. Fresh context matched each reply. A frame request in full screen was refused and left the display frame intact. Leaving full screen restored the requested frame.
+- [ ] (M) Repeat on Windows with client-windows and on a second Mac display. Check slow transitions and the intermittent Mac Move & Resize menu after leaving full screen. While that menu was open, a later context read timed out.

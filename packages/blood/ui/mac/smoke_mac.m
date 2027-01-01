@@ -3866,6 +3866,8 @@ static void *poster_thread(void *raw) {
 #ifdef UI_METAL_TEST
 @property (nonatomic, strong) NSToolbar *toolbar;
 @property (nonatomic, assign) NSRect frame;
+@property (nonatomic, assign) NSRect visibleFrame;
+@property (nonatomic, weak) NSScreen *screen;
 @property (nonatomic, assign) CGFloat toolbarFrameDelta;
 @property (nonatomic, assign) BOOL rejectNilToolbar;
 @property (nonatomic, assign) uint32_t setFrameCount;
@@ -3989,9 +3991,28 @@ static bool verify_fullscreen_toolbar_delegate(void) {
         win.styleMask = 0;
         win.setFrameCount = 0u;
         [del windowDidExitFullScreen:exitNote];
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
         ok = ok && (id)win.toolbar == tb && NSEqualRects(win.frame, base) && win.setFrameCount == 1u && !win.lastSetFrameDisplay;
         [del windowDidExitFullScreen:exitNote];
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
         ok = ok && (id)win.toolbar == tb && win.setFrameCount == 1u;
+
+        // AppKit returned the launch frame. Restore the requested frame only on a display it fits.
+        win.screen = (NSScreen *)(id)win;
+        win.visibleFrame = NSMakeRect(0, 0, 1280, 900);
+        NSRect launch = NSMakeRect(0, 0, 1200, 850);
+        [del windowWillEnterFullScreen:enterNote];
+        win.frame = launch;
+        [del windowDidExitFullScreen:exitNote];
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        ok = ok && NSEqualRects(win.frame, base);
+        [del windowWillEnterFullScreen:enterNote];
+        win.visibleFrame = NSMakeRect(1280, 0, 1280, 900);
+        win.frame = NSOffsetRect(launch, 1280, 0);
+        [del windowDidExitFullScreen:exitNote];
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        ok = ok && NSEqualRects(win.frame, NSOffsetRect(launch, 1280, 0));
+        win.frame = base;
 
         // 6. Failed enter restores toolbar BEFORE notifying observers, and an observer may close synchronously.
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];

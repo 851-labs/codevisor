@@ -112,6 +112,7 @@ typedef struct MacShell {
     bool               draws_sheet;
     bool               unified_toolbar;
     bool               entering_fullscreen;
+    NSRect             before_fullscreen;
     int32_t            launch_prev_pid;
     bool               changing_policy;
     bool               screen_share_private;
@@ -2203,6 +2204,7 @@ static void notify_fullscreen_transition_failed(uint64_t handle, NSWindow *windo
         s->sync_next_present = true;
         s->entering_fullscreen = false;
         if ((target.styleMask & NSWindowStyleMaskFullScreen) == 0) {
+            s->before_fullscreen = NSZeroRect;
             s->shadow_dirty = true;
             (void)shell_restore_fullscreen_toolbar(s, target);
         }
@@ -2239,6 +2241,7 @@ static void sync_displays(void) {
     {
         BORROW_SHELL(s, self.shellHandle);
         if (s && s->window == target) {
+            if (!s->entering_fullscreen) s->before_fullscreen = target.frame;
             s->entering_fullscreen = true;
             wake = shell_stash_fullscreen_toolbar(s, target) && !s->headless;
         }
@@ -2268,6 +2271,24 @@ static void sync_displays(void) {
         if (s && s->window == target) {
             s->entering_fullscreen = false;
             wake = shell_sync_fullscreen_toolbar(s, target) && !s->headless;
+            // AppKit writes its saved frame again after this notification returns.
+            if (!(target.styleMask & NSWindowStyleMaskFullScreen)) {
+                NSRect previous = s->before_fullscreen;
+                s->before_fullscreen = NSZeroRect;
+                if (!NSIsEmptyRect(previous)) {
+                    uint64_t host = self.shellHandle;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        BORROW_SHELL(t, host);
+                        if (!t || t->window != target || t->entering_fullscreen ||
+                            (target.styleMask & NSWindowStyleMaskFullScreen)) return;
+                        // Leave placement to AppKit if the display changed.
+                        if (!NSEqualRects(previous, target.frame) &&
+                            NSContainsRect(target.screen.visibleFrame, previous)) {
+                            [target setFrame:previous display:YES];
+                        }
+                    });
+                }
+            }
         }
     }
     place_changes(self);
@@ -2289,6 +2310,14 @@ static void sync_displays(void) {
     caret_moved(self.shellHandle);
     place_changes(self);
     draw_step_of_resize(self.shellHandle);
+}
+- (void)windowDidMiniaturize:(NSNotification *)n {
+    // Blur can arrive before isMiniaturized changes. The display link stops in the Dock.
+    BORROW_SHELL(s, self.shellHandle);
+    if (s && s->window == n.object) {
+        inbox_push(s, (HostEvent){ .kind = 1u, .t_ns = shell_now_ns(s) });
+        post_wakeup_event();
+    }
 }
 - (void)windowDidChangeOcclusionState:(NSNotification *)n { (void)n; shell_sync_covered(self.shellHandle); }
 - (void)windowDidChangeScreen:(NSNotification *)n { (void)n; shell_sync_covered(self.shellHandle); }
