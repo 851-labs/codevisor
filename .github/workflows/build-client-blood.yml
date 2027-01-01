@@ -136,21 +136,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-node
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - uses: ./.github/actions/set-up-blood-linux
         with:
-          bun-version-file: package.json
-      - uses: ./.github/actions/setup-rust
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-19 lld-19
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ~/.codevisor-development/artifacts/blood/cache
-            ~/.codevisor-development/artifacts/blood/libraries
-            ~/.codevisor-development/artifacts/blood/linux-system
-          key: blood-client-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/blood.lock.json') }}-none
-          restore-keys: blood-client-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/blood.lock.json') }}-
-      - run: bun install --frozen-lockfile
+          part: linux-package
       - run: bunx turbo run build --filter='./plugins/*'
       - name: Build the packages
         run: ./b package --version "$VERSION" --build "$CODEVISOR_BUILD_NUMBER"

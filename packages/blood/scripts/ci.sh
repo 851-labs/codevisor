@@ -5,12 +5,19 @@
 # ci.sh plan: the parts, each of them a job, and the runner they need.
 # ci.sh run PART: does one.
 # ci.sh files PART: the files with the tests of one.
-# ci.sh run linux: what only Linux can say, and the packages, which ci.sh run linux-package makes alone.
+# ci.sh run linux: what only Linux can say. ci.sh run linux-package: the packages.
 # ci.sh run pictures: the pictures of the window, on each of the three systems.
+#
+# CLIENT_TESTS=live takes the tests that use real files, processes, windows or clocks, and without it all run. The result of
+# the others only depends on the code, so after a merge one system is enough for them, and that is Linux. Mac and Windows
+# run them once a day. They also run those of the client after a merge that changed a folder of that system, or how the
+# engine lays out or measures: ci.sh plan makes parts called client for that on a Mac, and ci.sh plan differs answers for
+# Windows. CLIENT_SYSTEM is mac, linux or windows, and mac without it.
 set -eu
 cd "$(dirname "$0")/../../.."
 # ci-tests.mjs says which tests the changes since BASE_COMMIT can affect, or takes all without it, and splits them into
-# jobs of up to ten minutes. A file stays in its job, where its results are kept, whatever else comes or goes.
+# jobs of up to ten minutes. A file stays in its job, where its results are kept, whatever else comes or goes. The files of
+# a package go into the same job, because Blood runs the tests of a package that reach the code of a file with that file.
 tests() { node packages/blood/scripts/ci-tests.mjs "$1"; }
 timed() {
     began=$(date +%s)
@@ -34,9 +41,11 @@ case "${1:-} ${2:-}" in
     # The one with macOS 27. Its letters and materials are those of the approved pictures, and macos-26 draws others.
     echo runner=xcode-27
     parts=$(tests parts)
-    echo "parts=$(echo "$parts" | sed 's/^\[\]$/["check"]/; s/^\["test/["check","test/')"
+    if [ "${CLIENT_SYSTEM:-mac}" != mac ]; then echo "parts=$parts"; exit; fi
+    echo "parts=$(echo "$parts" | sed 's/^\[\]$/["check"]/; s/^\["\([ct][le]\)/["check","\1/')"
     ;;
-"files test-"*) tests "$2" ;;
+"plan differs") echo "differs=$(tests differs)" ;;
+"files test-"* | "files client-"*) tests "$2" ;;
 "run check")
     failed=
     timed ./b style || failed="$failed style"
@@ -52,19 +61,29 @@ case "${1:-} ${2:-}" in
     timed sh packages/blood/ui/linux/test.sh || failed="$failed desktop"
     timed sh packages/blood/scripts/linux/starter-test.sh || failed="$failed starter"
     timed sh packages/blood/login_item/linux/test.sh || failed="$failed login"
-    timed ./b test apps/client packages/blood/dev_tools packages/blood/terminal --all --skip-tag screen || failed="$failed test"
-    timed ./b package || failed="$failed package"
     if [ -n "$failed" ]; then echo "Failed:$failed" >&2; exit 1; fi
     ;;
 "run linux-package") timed ./b package ;;
 "run pictures") pictures error ;;
-"run test-"*)
+"run test-"* | "run client-"*)
     # Blood's own place for it goes by the folder of the checkout, which is a new one in each run.
     export BLOOD_DB="$HOME/.codevisor-development/artifacts/blood/ci-store"
     result=0
     files=$(tests "$2")
+    # Those of the engine that use a real system are for the Mac's, except in these folders.
+    elsewhere=
+    if [ "${CLIENT_SYSTEM:-mac}" = linux ]; then
+        both='^apps/client/|^packages/blood/(dev_tools|terminal)/'
+        elsewhere=$(echo "$files" | grep -vE "$both" || true)
+        files=$(echo "$files" | grep -E "$both" || true)
+    fi
+    which=--all
+    if [ "${CLIENT_TESTS:-all}" = live ]; then which=--live; fi
+    case "$2" in client-*) which= ;; esac
     # shellcheck disable=SC2086
-    timed ./b test $files --all --skip-tag screen --slowest 15 || result=$?
+    if [ -n "$files" ]; then timed ./b test $files $which --skip-tag screen --slowest 15 || result=$?; fi
+    # shellcheck disable=SC2086
+    if [ -n "$elsewhere" ]; then timed ./b test $elsewhere --skip-tag screen --slowest 15 || result=$?; fi
     # The finished test programs are nine tenths of the store, and only what compiled them is of use to the next run.
     find "$BLOOD_DB" -path '*/k2-tests/cohort/cb-*' -prune -exec rm -rf {} +
     exit $result

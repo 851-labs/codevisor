@@ -23,8 +23,13 @@ permissions:
   actions: read
   contents: read
 
+env:
+  CLIENT_SYSTEM: mac
+  CLIENT_TEST_PARTS: ${{ github.event_name == 'push' && 3 || 8 }}
+  CLIENT_TESTS: ${{ github.event_name == 'push' && 'live' || 'all' }}
+
 concurrency:
-  group: check-client-blood-mac-${{ github.ref }}
+  group: check-client-blood-mac-${{ github.ref }}-${{ github.event_name == 'push' && 'merges' || 'everything' }}
   cancel-in-progress: false
 
 jobs:
@@ -62,6 +67,8 @@ jobs:
       part: ${{ matrix.part }}
       base: ${{ needs.parts.outputs.base }}
       runner: ${{ needs.parts.outputs.runner }}
+      tests: ${{ github.event_name == 'push' && 'live' || 'all' }}
+      test-parts: ${{ github.event_name == 'push' && 3 || 8 }}
   merges-in-question:
     if: failure() && github.ref == 'refs/heads/main'
     needs: [parts, check]
