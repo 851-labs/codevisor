@@ -1,0 +1,57 @@
+namespace client.conversation
+
+pub enum QueueAction { Edit(str), Now(str), Delete(str), Earlier(str), Later(str), Page(u64) }
+
+/// Keep the machine's order. A bot can publish a prompt before removing it from its queue.
+fn queued(c: client.chats.Chat) -> Vec<u64> {
+    let rows: Vec<u64> = []
+    for i in 0..c.waiting.len() {
+        let w = c.waiting[i]
+        if w.stage is .Queued && !c.items.any({ item => item.id() == w.prompt.id }) { rows.push(i) }
+    }
+    move rows
+}
+
+fn State.queue_action(mut s: State, move action: QueueAction, mut cmds: ui.Cmds<Msg>) {
+    if action is .Page(at) { s.queue_start = at; return }
+    let rows = queued(s.known)
+    for i in 0..rows.len() {
+        let prompt = s.known.waiting[rows[i]].prompt
+        match action {
+            .Edit(id) if prompt.id == id => {
+                if !s.composer.can_edit_queue() { return }
+                s.composer.edit_queue(prompt)
+                cmds.focus(s.composer.surface_id())
+            }
+            .Now(id) if prompt.id == id => s.asks.push(.ChangeQueue(.SendNow(id.clone())))
+            .Delete(id) if prompt.id == id => s.asks.push(.ChangeQueue(.Delete(id.clone())))
+            .Earlier(id) | .Later(id) if prompt.id == id => {
+                if action is .Earlier(_) && i == 0 || action is .Later(_) && i + 1 == rows.len() { return }
+                let next = if action is .Earlier(_) { i - 1 } else { i + 1 }
+                let ids = [s.known.waiting[j].prompt.id.clone() for j in rows]
+                ids.swap(i, next)
+                s.asks.push(.ChangeQueue(.Order(move ids)))
+                if next < s.queue_start || next >= s.queue_start + PAGE { s.queue_start = next / PAGE * PAGE }
+            }
+            _ => continue
+        }
+        return
+    }
+}
+
+test "queue order excludes unaccepted prompts and moves only the requested message" {
+    let s = State.new(client.workspaces.ChatId { text: "chat" })
+    for id in ["first", "sending", "last"] {
+        s.known.waiting.push(client.chats.WaitingPrompt {
+            prompt: client.chats.Prompt { id: id.clone(), text: id.clone() }
+            stage: if id == "sending" { .Sending } else { .Queued }
+        })
+    }
+    assert queued(s.known) == [0, 2]
+    let c = ui.Cmds.new<Msg>()
+    s.queue_action(.Earlier("first"), mut c)
+    s.queue_action(.Now("gone"), mut c)
+    assert s.asks.is_empty()
+    s.queue_action(.Earlier("last"), mut c)
+    assert s.asks[0] is .ChangeQueue(.Order(ids)) && ids == ["last", "first"]
+}

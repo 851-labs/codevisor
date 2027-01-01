@@ -1,0 +1,66 @@
+namespace client.composer
+
+/// Keep the native editor, including undo and the direction of the selection.
+struct Parked {
+    id: str, editor: ui.TextArea, quotes: Quotes, recall: Recall, files: Vec<File>, index: u64
+}
+
+pub fn State.queued_id(s: State) -> Option<str> {
+    if s.purpose is .Queue(old) { return .Some(old.id.clone()) }
+    .None
+}
+pub fn State.can_edit_queue(s: State) -> bool {
+    s.purpose is .Message && !s.composing() && s.host is .Connected(_)
+        && !s.files.any({ f => f.stage is .Held | .Sending(_, _) })
+}
+pub fn State.edit_queue(mut s: State, prompt: client.chats.Prompt) {
+    if !s.can_edit_queue() { return }
+    let .Connected(at) = s.host else { return }
+    s.purpose = .Queue(Parked {
+        id: prompt.id.clone(), editor: std.mem.replace(mut s.editor, ui.TextArea {})
+        quotes: std.mem.replace(mut s.quotes, Quotes {}), recall: std.mem.replace(mut s.recall, .Writing)
+        files: std.mem.replace(mut s.files, []), index: s.file_index
+    })
+    s.file_index = 0
+    s.suggestions = .Closed
+    s.editor.reset(s.quotes.parse(prompt.text))
+    s.quotes.refresh(s.editor.text)
+    for file in prompt.attachments {
+        s.serial += 1
+        s.files.push(File {
+            id: s.serial, name: file.name.clone(), source: "", image: .None, stage: .Ready(at.clone(), file.clone())
+        })
+    }
+}
+pub fn State.leave_queue(mut s: State) {
+    if s.composing() || !(s.purpose is .Queue(_)) { return }
+    let .Queue(old) = std.mem.replace(mut s.purpose, .Message) else { return }
+    old.editor.focused = s.editor.focused
+    s.editor = move old.editor
+    s.quotes = move old.quotes
+    s.recall = move old.recall
+    s.files = move old.files
+    s.file_index = old.index
+    s.suggestions = .Closed
+}
+
+test "saving or cancelling a queued edit keeps the draft, its selection and its own files" {
+    let a = client.chats.Attachment {
+        file_id: "one", name: "notes.txt", mime_type: "text/plain", size_bytes: 3, kind: .File
+    }
+    let s = State.new()
+    s.host = .Connected(client.workspaces.MachineId { text: "demo" })
+    s.editor.reset("Keep this")
+    s.editor.anchor = 4
+    s.editor.head = 1
+    s.edit_queue(client.chats.Prompt { id: "waiting", text: "Review", attachments: [a.clone()] })
+    assert s.queued_id() == .Some("waiting")
+    s.editor.reset("Review again")
+    assert s.snapshot().text == "Keep this" && s.snapshot().files.is_empty()
+    let cmds = ui.Cmds.new<Msg>()
+    let submitted = s.on(.SendPressed, .Running, mut cmds)
+    assert submitted is .Some(.Submit(t, files)) && t == "Review again" && files == [a]
+    s.leave_queue()
+    assert s.queued_id().is_none() && s.text() == "Keep this" && s.files.is_empty()
+    assert s.editor.anchor == 4 && s.editor.head == 1
+}

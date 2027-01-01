@@ -53,7 +53,9 @@ pub fn State.draw(
     s: State, c: Layout, h: f32, availability: Availability, p: kit.Palette, mut v: ui.View<Msg>
 ) {
     if s.editing_goal() && !s.composing() { v.key_first(.Escape, ui.Mods {}, .Goal(.Back)) }
-    if !s.editing_goal() && s.editor.focused && availability.is_working() && !s.composing() {
+    let editing = s.purpose is .Queue(_)
+    if editing && !s.composing() { v.key_first(.Escape, ui.Mods {}, .CancelQueueEdit) }
+    if s.purpose is .Message && s.editor.focused && availability.is_working() && !s.composing() {
         v.key(.Enter, ui.Mods { cmd: true }, .QueuePressed)
     }
     let glass = p.glass(p.clamped_radius(RADIUS))
@@ -91,8 +93,8 @@ pub fn State.draw(
             let x = c.w - SIDE - PAD
             let y = h - SIDE - PAD
             let words = (!s.editing_goal() && !s.files.is_empty()) || !std.text.trim(s.editor.text).is_empty()
-            let send = !availability.is_working() || words
-            let room = x - PAD - 4.0 - if availability.is_working() && send { SIDE + 4.0 } else { 0.0 }
+            let send = editing || !availability.is_working() || words
+            let room = x - PAD - 4.0 - if editing || availability.is_working() && send { SIDE + 4.0 } else { 0.0 }
             if s.usage.current() is .Some(context) && room >= SIDE + 28.0 {
                 room -= 24.0
                 kit.place(mut v, "context", ui.Rect.new(PAD + room, y + 5.0, 16.0, 16.0)) { mut v =>
@@ -120,10 +122,14 @@ pub fn State.draw(
                 room = c.w - 2.0 * PAD
             }
             let config = ui.Rect.new(left, y - c.controls, room, SIDE)
-            kit.place(mut v, "configuration", config) { mut v =>
+            if editing {
+                kit.place(mut v, "cancel", ui.Rect.new(x - SIDE - 4.0, y, SIDE, SIDE)) { mut v =>
+                    kit.icon_button(mut v, "cancel", "Cancel editing", .Xmark, kit.IconButton { side: SIDE }, p, .CancelQueueEdit)
+                }
+            } else { kit.place(mut v, "configuration", config) { mut v =>
                 s.draw_picker(room, p, mut v)
-            }
-            if availability.is_working() {
+            } }
+            if !editing && availability.is_working() {
                 let left = if send { x - SIDE - 4.0 } else { x }
                 kit.place(mut v, "stop", ui.Rect.new(left, y, SIDE, SIDE)) { mut v =>
                     draw_stop(p, mut v)
@@ -133,8 +139,9 @@ pub fn State.draw(
             if send {
                 kit.place(mut v, "send", ui.Rect.new(x, y, SIDE, SIDE)) { mut v =>
                     let action = s.submission(availability)
-                    draw_send(action, p, mut v)
-                    kit.tooltip(mut v, "main", s.tips, action.help()) { move t => .Tip(move t) }
+                    draw_send(action, editing, p, mut v)
+                    let help = if editing && action is .Send { "Save queued message (↩)" } else { action.help() }
+                    kit.tooltip(mut v, "main", s.tips, help) { move t => .Tip(move t) }
                 }
             }
         }
@@ -180,7 +187,7 @@ priv fn draw_stop(p: kit.Palette, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn draw_send(submission: Submission, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn draw_send(submission: Submission, editing: bool, p: kit.Palette, mut v: ui.View<Msg>) {
     let is_enabled = submission is .Send
     let on = ui.clamp01(v.spring("on", if is_enabled { 1.0 } else { 0.0 }, p.scaled_motion(motion.SNAP)))
     let fill = ui.Color.mix_srgb(p.secondary.scale_alpha(0.08), p.accent.scale_alpha(0.9), on)
@@ -191,9 +198,10 @@ priv fn draw_send(submission: Submission, p: kit.Palette, mut v: ui.View<Msg>) {
     })
     v.stack("main", ui.Box { w: .Fixed(SIDE), h: .Fixed(SIDE), style }) { mut v =>
         let state = kit.ControlState { is_enabled, is_tab_stop: is_enabled }
-        kit.hit_area(mut v, "Send", state, .SendPressed)
-        v.describe_help("Send", submission.help())
-        let icon = client.icons.Icon.Send
+        let label = if editing { "Save queued message" } else { "Send" }
+        kit.hit_area(mut v, label, state, .SendPressed)
+        v.describe_help(label, if editing && is_enabled { "Save queued message (↩)" } else { submission.help() })
+        let icon = if editing { client.icons.Icon.Done } else { client.icons.Icon.Send }
         let disabled = p.disabled_label(p.secondary, fill, 0.375)
         let ink = ui.Color.mix_srgb(disabled, ui.Color.srgb(255, 255, 255, 1.0), on)
         v.col("icon", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>

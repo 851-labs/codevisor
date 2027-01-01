@@ -94,7 +94,8 @@ pub fn State.restore_at(mut s: State, place: Place, b: DraftBook) -> Option<Save
 pub fn State.save_at(mut s: State, place: Place, project: Option<SavedProject>, mut b: DraftBook) {
     if !(s.sync is .Changed) { return }
     let value = s.snapshot()
-    let draft = client.drafts.Draft { place: place.key(), caret: s.editor.head }
+    let caret = if s.purpose is .Queue(old) { old.editor.head } else { s.editor.head }
+    let draft = client.drafts.Draft { place: place.key(), caret }
     if !value.text.is_empty() || !value.files.is_empty() || value.editing_goal is .Some(_) {
         value.project = project.clone()
         if value.files.is_empty() && value.editing_goal is .None && project is .None && value.selection is .None {

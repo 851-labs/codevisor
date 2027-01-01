@@ -9,6 +9,7 @@ enum DraftFocus { Idle, AwaitingField }
 pub struct State {
     priv progress_panel: ProgressPanel = .Collapsed
     priv access: Access = .Interactive
+    priv queue_start: u64 = 0
     priv children: Children = Children {}
     priv install: client.chats.Installation = .Unknown
     priv draft_focus: DraftFocus = .Idle
@@ -53,6 +54,7 @@ pub struct State {
     Complete
 }
 enum Ask {
+    ChangeQueue(client.chats.QueueChange)
     Send {
         delivery: client.chats.Delivery, text: str, attachments: Vec<client.chats.Attachment>
         from: Option<transcript.TypedPosition>
@@ -62,6 +64,7 @@ enum Ask {
 
 pub enum Msg {
     ToggleProgress
+    Queue(QueueAction)
     Children(kit.PopoverMsg), VisitChild(client.workspaces.MachineId, client.workspaces.ChatId)
     Installation(client.chats.Installation), InstallPressed(client.workspaces.ChatId, client.chats.Installation)
     ShowTool(str), RevealConnection(u64), ResetTab
@@ -132,6 +135,7 @@ pub fn State.ask(
             }
             return .Some(.Sent { id })
         }
+        .ChangeQueue(change) => client.chats.Chats.change_queue(s.chat, change)
         .Stop => client.chats.Chats.stop(s.chat), .LoadEarlier => client.chats.Chats.load_earlier(s.chat)
         .Details(item) => client.chats.Chats.load_details(s.chat, item)
         .Retry(prompt) => client.chats.Chats.retry(s.chat, prompt)

@@ -27,8 +27,12 @@ namespace client.composer
 @derive(std.Json) pub struct UploadedFile { pub machine: str, pub file: client.chats.Attachment }
 
 pub fn State.snapshot(s: State) -> SavedDraft {
+    if s.purpose is .Queue(old) { return s.snapshot_of(old.quotes.wire(old.editor.text), old.files) }
+    s.snapshot_of(s.text(), s.files)
+}
+priv fn State.snapshot_of(s: State, move text: str, source: Vec<File>) -> SavedDraft {
     let files: Vec<SavedFile> = []
-    for f in s.files {
+    for f in source {
         if f.stage is .Unreadable(_) {
             files.push(SavedFile { name: f.name.clone(), path: .None })
             continue
@@ -43,9 +47,9 @@ pub fn State.snapshot(s: State) -> SavedDraft {
         files.push(move saved)
     }
     let selection = s.remembered_selection()
-    let saved = SavedDraft { text: s.text(), files: move files, selection: move selection }
+    let saved = SavedDraft { text: move text, files: move files, selection: move selection }
     saved.editing_goal = match s.purpose {
-        .Message => .None
+        .Message | .Queue(_) => .None
         .Armed => .Some(SavedGoal { previous: .None })
         .Goal(message, quotes, _) => .Some(SavedGoal { previous: .Some(quotes.wire(message.text)) })
     }

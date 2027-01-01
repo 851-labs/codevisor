@@ -1,7 +1,7 @@
 namespace client.composer
 
 fn State.goal_height(s: State) -> f32 {
-    if !s.editing_goal() && s.goal is .Known(.None) { return 0.0 }
+    if !s.editing_goal() && s.goal is .Known(_) { return 0.0 }
     32.0
 }
 priv fn status_label(status: api.GoalStatus) -> str {
@@ -20,14 +20,7 @@ fn State.goal_bar(s: State, w: f32, a: Availability, p: kit.Palette, mut v: ui.V
         actions.push(("Back", .Back))
     } else {
         match s.goal {
-            .Known(.None) => return
-            .Known(.Some(g)) => {
-                title = goal_title(g)
-                if g.status is .Active { actions.push(("Pause", .Pause)) }
-                else if !(g.status is .Complete) { actions.push(("Resume", .Resume)) }
-                actions.push(("Edit", .Edit))
-                actions.push(("Clear", .Clear))
-            }
+            .Known(_) => return
             .Pending(change) | .Saving(_, change) => {
                 title = if change.preview() is .Some(g) { "Saving · ${goal_title(g)}" } else { "Clearing goal…" }
             }

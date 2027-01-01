@@ -1,0 +1,76 @@
+namespace client.conversation
+
+const PAGE: u64 = 3
+fn queue_space(count: u64) -> f32 {
+    if count == 0 { return 0.0 }
+    if count > PAGE { return 16.0 + 34.0 * PAGE.to_f32() + 26.0 }
+    16.0 + 34.0 * count.to_f32()
+}
+
+fn State.draw_queue(
+    s: State, rows: Vec<u64>, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    if rows.is_empty() { return }
+    let start = std.num.min(s.queue_start, (rows.len() - 1) / PAGE * PAGE)
+    let end = std.num.min(start + PAGE, rows.len())
+    v.glass_box("queue", p.glass(p.clamped_radius(22.0)), ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        v.stack("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            for i in start..end {
+                let prompt = s.known.waiting[rows[i]].prompt
+                let y = 4.0 + (i - start).to_f32() * 34.0
+                kit.place(mut v, prompt.id, ui.Rect.new(5.0, y, w - 10.0, 34.0)) { mut v =>
+                    s.draw_queued(prompt, i, rows.len(), w - 10.0, p, mut v)
+                }
+            }
+            if rows.len() > PAGE {
+                kit.place(mut v, "pages", ui.Rect.new(10.0, h - 30.0, w - 20.0, 26.0)) { mut v =>
+                    v.row("buttons", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                        let style = v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Caption) })
+                        v.text_box("range", "${start + 1}–$end of ${rows.len()}", .Fill, .Fixed(16.0), style)
+                        let prev = if start >= PAGE { start - PAGE } else { 0 }
+                        button("Previous messages", .ChevronBackward, start > 0, .Page(prev), p, mut v)
+                        button("Next messages", .ChevronRight, end < rows.len(), .Page(end), p, mut v)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn State.draw_queued(
+    s: State, prompt: client.chats.Prompt, i: u64, count: u64, w: f32, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let id = prompt.id
+    let can = s.composer.queued_id() != .Some(id.clone())
+    let edit = s.composer.can_edit_queue()
+    let width = std.num.max(0.0, w - if count > 1 { 104.0 } else { 52.0 })
+    let label = prompt.text.replace("\n", " ")
+    if label.is_empty() && !prompt.attachments.is_empty() { label = prompt.attachments[0].name.clone() }
+    v.row("message", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+        kit.ghost_button(mut v, "edit", width, 32.0, p.ghost_colors(edit)) { mut v, _ =>
+            kit.ghost_button_action(mut v, "Edit queued message $label", edit, .Queue(.Edit(id.clone())))
+            kit.place(mut v, "list", ui.Rect.new(6.0, 8.0, 16.0, 16.0)) { mut v =>
+                kit.draw_symbol(mut v, "queued", .ListBullet, 16.0, 12.0, 0, p.tertiary)
+            }
+            let room = std.num.max(0.0, width - 34.0)
+            kit.place(mut v, "content", ui.Rect.new(29.0, 7.0, room, 18.0)) { mut v =>
+                let font = p.font(.Callout)
+                let short = kit.truncate(mut v, label, font, room, .Tail)
+                v.text("words", short, v.style(ui.Style { font, color: .Some(p.secondary) }))
+            }
+        }
+        if count > 1 {
+            button("Move earlier", .ArrowUp, i > 0, .Earlier(id.clone()), p, mut v)
+            button("Move later", .ArrowDown, i + 1 < count, .Later(id.clone()), p, mut v)
+        }
+        button("Send now", .ArrowUp, can, .Now(id.clone()), p, mut v)
+        button("Delete queued message", .Trash, can, .Delete(id.clone()), p, mut v)
+    }
+}
+
+priv fn button(
+    label: str, icon: kit.Symbol, enabled: bool, move action: QueueAction, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let b = kit.IconButton { side: 26.0, symbol_size: 12.0, state: kit.ControlState { is_enabled: enabled } }
+    kit.icon_button(mut v, label, label, icon, b, p, .Queue(move action))
+}

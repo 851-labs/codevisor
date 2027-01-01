@@ -2,7 +2,7 @@ namespace client.composer
 
 /// The draft stays mounted logically even while its place on screen holds the objective.
 /// Swift can also arm the text already in the field. Back then keeps that editor.
-enum Purpose { Message, Armed, Goal(ui.TextArea, Quotes, Recall) }
+enum Purpose { Message, Queue(Parked), Armed, Goal(ui.TextArea, Quotes, Recall) }
 enum GoalState {
     Known(Option<client.chats.Goal>)
     Confirm(client.chats.Goal)
@@ -42,7 +42,7 @@ pub fn State.observe_goal(mut s: State, goal: Option<client.chats.Goal>) {
 }
 fn State.editing_goal(s: State) -> bool { s.purpose is .Armed | .Goal(_, _, _) }
 fn State.edit_goal(mut s: State) {
-    if s.composing() || s.editing_goal() || s.goal is .Saving(_, _) | .Pending(_) | .Confirm(_) { return }
+    if s.composing() || !(s.purpose is .Message) || s.goal is .Saving(_, _) | .Pending(_) | .Confirm(_) { return }
     let text = ""
     if s.goal is .Known(.Some(g)) { text = g.objective.clone() }
     if s.goal is .Failed(change, _) && change.action is .Set(objective) { text = objective.clone() }
@@ -54,7 +54,7 @@ fn State.edit_goal(mut s: State) {
     s.suggestions = .Closed
 }
 fn State.leave_goal(mut s: State) {
-    if s.composing() { return }
+    if s.composing() || s.purpose is .Queue(_) { return }
     let .Goal(editor, quotes, recall) = std.mem.replace(mut s.purpose, .Message) else { return }
     editor.focused = s.editor.focused
     s.editor = move editor
@@ -62,7 +62,7 @@ fn State.leave_goal(mut s: State) {
     s.recall = move recall
 }
 fn State.goal_msg(mut s: State, m: GoalMsg, available: Availability, mut cmds: ui.Cmds<Msg>) {
-    if s.composing() { return }
+    if s.composing() || s.purpose is .Queue(_) { return }
     if m is .Back { s.leave_goal(); cmds.focus(s.field); return }
     if m is .Cancel {
         if s.goal is .Confirm(g) { s.goal = .Known(.Some(g.clone())) }
