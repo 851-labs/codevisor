@@ -302,11 +302,10 @@ int main(void) {
     uint8_t copy[sizeof(sample)];
     assert(blood_ui_clipboard_read(host, copy, sizeof(copy)) == sizeof(sample) - 1);
     assert(!memcmp(copy, sample, sizeof(sample) - 1));
-    uint8_t parcel[128];
-    size_t need = blood_ui_parcels(host, 1, NULL, 0);
-    assert(need == sizeof(ParcelHead) + 8 + sizeof(sample) - 1);
-    assert(blood_ui_parcels(host, 1, parcel, sizeof parcel) == need);
-    assert(parcel[0] == 4 && parcel[4] == 1 && !memcmp(parcel + sizeof(ParcelHead) + 4, sample, sizeof(sample) - 1));
+    // A text editor reads the clipboard only when there are no files to paste.
+    assert(blood_ui_parcels(host, 1, NULL, 0) == 0);
+    assert(blood_ui_clipboard_read(host, copy, sizeof copy) == sizeof(sample) - 1);
+    assert(!memcmp(copy, sample, sizeof(sample) - 1));
     uint8_t carried[23] = {4};
     carried[12] = 3;
     memcpy(carried + 16, "abc", 3);

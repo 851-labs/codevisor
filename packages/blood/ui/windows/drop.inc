@@ -158,9 +158,8 @@ uint64_t blood_ui_look_at(const uint8_t *paths, uint64_t len, uint8_t *out, uint
 }
 
 static bool read_board(WinShell *s, FilePaths *out) {
-    if (private_text)
-        return words(out, private_text, private_len, true);
-    if (!s->hwnd || !win_open_clipboard(s->hwnd))
+    // Clipboard text belongs to host_clipboard_read. Only a drag carries text as a parcel.
+    if (private_text || !s->hwnd || !win_open_clipboard(s->hwnd))
         return false;
     HDROP files = GetClipboardData(CF_HDROP);
     FilePaths paths = {0};
@@ -169,14 +168,6 @@ static bool read_board(WinShell *s, FilePaths *out) {
     if (ok)
         ok = file_items(out, paths.data, paths.size, true);
     clear_items(&paths);
-    if (files)
-        return ok;
-    uint64_t size = ui_win_clipboard_get_utf8(s->self_handle, NULL, 0);
-    if (!size || size > 4194304)
-        return false;
-    uint8_t *text = malloc(size);
-    ok = text && ui_win_clipboard_get_utf8(s->self_handle, text, size) == size && words(out, text, size, true);
-    free(text);
     return ok;
 }
 
