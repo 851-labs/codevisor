@@ -157,13 +157,12 @@ pub fn State.keep_defaults(s: State, mut copies: Vec<client.projects.Inventory>)
         let location: api.ProjectRunLocation = if one.save.location() is .Worktree {
             .NewWorktree
         } else { .ProjectDirectory }
-        for host in mut copies {
-            if host.machine != one.machine.text { continue }
-            let p = host.projects.find({ p => p.id == one.project }) ?? continue
-            host.pending.push(client.projects.Edit {
-                project: one.project.clone(), repository: p.repo_key.clone()
-                change: api.UpdateProjectRequest { default_run_location: .Some(.Some(location.clone())) }
-            })
-        }
+        let i = copies.find_index({ h => h.machine == one.machine.text }) ?? continue
+        let j = copies[i].projects.find_index({ p => p.id == one.project }) ?? continue
+        let repository = copies[i].projects[j].repo_key.clone()
+        copies[i].pending.push(client.projects.Edit {
+            project: one.project.clone(), repository
+            change: api.UpdateProjectRequest { default_run_location: .Some(.Some(location.clone())) }
+        })
     }
 }

@@ -228,3 +228,19 @@ test "waiting for a reported workspace follows only its own chat after the sourc
         assert client.chats.Chats.take_events().is_empty()
     }
 }
+
+test "a pending reversal remembers the last click when the window closes" {
+    let s = State.new()
+    let machine = client.workspaces.MachineId { text: "host" }
+    let p = api.Project { id: "garden", name: "garden", locations: [], created_at: "", origin: .Codevisor }
+    let copies: Vec<client.projects.Inventory> = [client.projects.Inventory {
+        machine: "host", name: "Desktop", projects: [p.clone()], pending: []
+    }]
+    s.choices.push(Choice {
+        machine: machine.clone(), project: p.id.clone()
+        save: .Reverting(core.RequestId.new(5), .Directory, .Worktree)
+    })
+    s.keep_defaults(mut copies)
+    assert copies[0].pending.len() == 1
+    assert copies[0].pending[0].change.default_run_location is .Some(.Some(.ProjectDirectory))
+}
