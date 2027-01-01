@@ -30,13 +30,17 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 - [ ] (M) See whether alerts are allowed, denied, managed or waiting for my choice in General and Notifications. Allow them or open System Settings and see the change on return. (waits for client-mac-2)
 - [ ] (S) Send a test alert on Windows, see success or permission trouble and stay in the same view when clicking the test. (waits for client-windows)
 - [ ] (M) Pick and preview different finished and action sounds from a sorted list, starting with Glass for both. Play the same sounds in Mac banners after relaunch. (waits for client-mac-2)
-- [x] (M) Import short WAV, MP3, M4A, AIFF and CAF sounds on Windows and invoke each preview. All five non-silent files survived relaunch. Settings rejected a six-second WAV.
-- [ ] Listen to each Windows preview on a desktop with an audio output.
-- [ ] (M) Start with no custom sounds, add two with the same name and remove one without losing the other. Check saved CAF files and Mac notification copies after relaunch and removal.
-- [ ] (S) See a useful error for empty, unreadable or over-five-second audio, or a failed save or removal. Keep my previous choice when an operation fails.
+- [ ] (S) Listen to each imported sound on Windows with an audio output. (waits for client-windows)
+- [ ] (S) Keep Mac notification copies in sync after relaunch and removal, including two sounds with the same original filename. (waits for client-mac-2)
 - [ ] (M) Receive the same alerts after connecting through the Cloud or moving between networks. (waits for client-foundation)
 
+## Verified on Windows
+
+Settings imported WAV, MP3, M4A, AIFF and CAF and invoked each preview. All five non-silent files survived relaunch. Settings rejected a six-second WAV.
+
 ## Linux verification
+
+With a real server and an isolated file chooser returning generated sounds, importing Chime twice through the two pickers selected Chime and Chime 2 and played the correct tone once each. Reopening kept both choices. Removing the first reset only its picker to Glass. Read-only storage surfaced both save and removal errors, kept the old selection, and allowed retry. Empty, undecodable and overlong files did not replace either choice.
 
 With two loopback servers and the desktop notification service, an isolated audio monitor recorded a single 530 Hz tone for a finish in another chat and 850 Hz for an error. The focused chat stayed silent. With the window minimized, the switches gave a banner and tone, just a banner, just the tone, or neither with the master off. Each run began with the chat read. Repeated finishes before reading did not play a second sound.
 

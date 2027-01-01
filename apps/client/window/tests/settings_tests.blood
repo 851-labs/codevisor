@@ -236,3 +236,19 @@ test "only enabling delivery asks for notification permission" {
     d.key(.Space)
     assert d.page.state.chosen.device.progress(.Ask(.Notifications)) is .Some(.Pending)
 }
+
+test "adding a sound from a picker plays the saved file and changes just that picker" {
+    let d = open_settings()
+    let previous = d.page.state.chosen.preferences.text(.FinishedSound)
+    let device = client.device.Device.new()
+    d.page.state.chosen.device = move device
+    d.page.state.chosen.device.begin(.AddSound(client.device.Import { source: "Bell.wav", use_for: .Question }))
+    d.send_msg(.Learned(.Device(.Answer(core.RequestId.new(1), .Imported("Bell 2.caf")))))
+    assert d.page.state.chosen.preferences.text(.FinishedSound) == previous
+    assert d.page.state.chosen.preferences.text(.QuestionSound) == "Bell 2.caf"
+    assert d.page.state.chosen.device.progress(.PlaySound("Bell 2.caf")) is .Some(.Pending)
+    d.page.state.chosen.device.begin(.AddSound(client.device.Import { source: "Bell.wav" }))
+    d.send_msg(.Learned(.Device(.Answer(core.RequestId.new(3), .Imported("Bell 3.caf")))))
+    assert d.page.state.chosen.preferences.text(.QuestionSound) == "Bell 2.caf"
+    assert d.page.state.chosen.device.progress(.PlaySound("Bell 3.caf")) is .Some(.Pending)
+}
