@@ -283,7 +283,10 @@ priv fn App.run_turn(
             ui.app.send_alone(mut w, mut a, .BrowserChanged, on)
         }
     }
-    if id is .Pane(_) { return (true, a.browser.wait) }
+    if id is .Pane(_) {
+        for m in move a.window.look(id, w.slab.v.look.key) { a.send(id, mut w, move m) }
+        return (true, a.browser.wait)
+    }
     if id is .Call { return (true, 0) }
     desktops.Desktops.keep_windows(a.window.vnc_windows())
     if id is .Viewer(n) {
@@ -336,7 +339,7 @@ priv fn App.run_turn(
     }
     let open = provide { LiveDesktop(sh.host_handle()) } { a.window.desktop_link() }
     if move open is .Some(m) { a.send(id, mut w, move m) }
-    a.window.tell_what_is_read(w.slab.v.look.key)
+    for m in move a.window.look(id, w.slab.v.look.key) { a.send(id, mut w, move m) }
     if a.window.tools.pictures.is_on && !a.next_picture(sh, mut w) { a.window.tools.end_run(sh.host_handle()) }
     let busy = a.window.advance_movie(mut a.output, mut sh, mut w)
     let (keep, wait) = a.run_tools(id, sh, mut w, t)

@@ -196,10 +196,12 @@ pub fn State.place(s: State) -> Place {
         .Side(_) | .Picker(_) | .NewTab(_) | .Placeholder(_) | .Desktop(_) | .Simulator(_) => .Other
     }
 }
-/// The chats that a person can read now, one in each pane at most.
+/// The chats that a person can read in the workspace now, one in each pane at most.
 pub fn State.readable_chats(s: State) -> Vec<client.workspaces.ChatId> {
     let out: Vec<client.workspaces.ChatId> = []
-    for leaf in s.tabs[s.selected].leaves {
+    let tab = s.tabs[s.selected]
+    for leaf in tab.leaves {
+        if s.window_of(tab.id.text, leaf.pane).is_some() { continue }
         if leaf.content is .Chat(part) && part.readable_chat() is .Some(chat) { out.push(move chat) }
     }
     out

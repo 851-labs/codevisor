@@ -100,6 +100,7 @@ pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | 
     pub project: str = ""
     pub id: ChatId, pub title: str, pub harness: str, pub attention: Attention
 }
+// Independent: a chat can be unread while it works, and a terminal is never either.
 @derive(Eq, Show) pub struct Tab {
     pub children: Vec<ChildChat> = []
     /// Persistent server identity for matching message authors when the connection is named local.
@@ -114,6 +115,8 @@ pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | 
     /// Session timing, in milliseconds since the epoch. Attention determines whether to show it.
     /// Limit an explicit read to the last update the person saw when opening the pane menu.
     pub attention_sequence: i64 = 0
+    /// Something in its chat wasn't seen. The attention says so only while nothing is more urgent.
+    pub is_unread: bool = false
     pub working_since_ms: Option<i64> = .None
     pub id: TabId, pub title: str, pub content: TabContent, pub resource: Option<str> = .None
 }
@@ -205,8 +208,14 @@ test "a workspace shows the most urgent of its chats" {
 @derive(Eq, Show, std.Json) pub struct WorkspaceChange {
     pub workspace: WorkspaceId, pub machine: MachineId, pub edit: Edit
 }
+/// The chat that it is about, if it isn't about the workspace.
+pub fn WorkspaceChange.chat(c: WorkspaceChange) -> Option<view ChatId> {
+    match c.edit {
+        .MarkRead(chat, _) | .Unread(chat) => .Some(chat)
+        .Rename(_) | .Archive | .Restore | .Order { .. } => .None
+    }
+}
 pub enum FilingRequest {
-    Read(ChatId, i64)
     Preferences, SavePreferences(Vec<api.SyncEntry>)
     Exchange(str, Vec<api.SyncEntry>)
     Git(WorkspaceId), Sections, Put(Vec<api.SyncEntry>), Change(WorkspaceChange)

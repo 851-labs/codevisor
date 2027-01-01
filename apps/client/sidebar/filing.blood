@@ -32,7 +32,8 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg>
     }
 }
 
-pub fn State.hear(mut s: State, update: client.workspaces.MachineUpdate) {
+pub fn State.hear(mut s: State, update: client.workspaces.MachineUpdate, known: client.workspaces.Snapshot) {
+    if update is .BotSessions { machine, sessions } { s.hear_bots(machine, sessions) }
     if update is .Workspaces { machine, workspaces, archived } {
         s.originals.retain { old => old.row().machine != machine }
         for one in s.saving {
@@ -42,11 +43,7 @@ pub fn State.hear(mut s: State, update: client.workspaces.MachineUpdate) {
             }
         }
         let before = s.saving.len()
-        s.saving.retain { one =>
-            let c = one.change()
-            c.machine != machine || (!confirmed(c, workspaces) && (workspaces.any({ w => w.id == c.workspace })
-                || archived.any({ w => w.id == c.workspace })))
-        }
+        s.saving.retain { one => one.change().machine != machine || one.outlasts(workspaces, archived, known) }
         if s.saving.len() != before { s.revision += 1 }
     }
     if update is .Missed { .. } || update is .Event { event, .. } && event.kind is .SyncChanged {
@@ -292,7 +289,8 @@ test "archiving forgets filing only after confirmation, even when navigation bea
     let _ = s.changed(ticket, .Err(.Refused { status: 409, message: "Busy" }))
     assert s.filed_archives.is_empty() && s.pins() == ["W"]
     s.saving = [.Writing(edit(w, .Archive), ticket, 0)]
-    s.hear(.Workspaces { machine: w.machine.clone(), workspaces: [], archived: [w.clone()] })
+    let known = client.workspaces.Snapshot { archived: [w.clone()] }
+    s.hear(.Workspaces { machine: w.machine.clone(), workspaces: [], archived: [w.clone()] }, known)
     assert s.filed_archives.len() == 1
     s.forget_archived(w.id, client.workspaces.Snapshot { archived: [w.clone()] })
     assert s.pins().is_empty() && s.filed_archives.is_empty()

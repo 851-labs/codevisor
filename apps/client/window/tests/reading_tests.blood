@@ -1,0 +1,114 @@
+/// What counts as read, and what happens to it while a machine is away.
+namespace client.window
+
+priv const TITLE: str = "Chart token spend per model"
+priv const CHAT: str = "chart-token-spend-per-model-chat"
+
+/// Up to `latest` something came in the chat, and it is new.
+priv fn with_news(latest: i64) -> client.workspaces.Snapshot {
+    let known = client.samples.snapshot()
+    for w in mut known.workspaces {
+        for t in mut w.tabs {
+            if t.content is .Chat { id, .. } && id.text == CHAT {
+                t.content = .Chat { id: id.clone(), attention: .Unread }
+                t.attention_sequence = latest
+                t.is_unread = true
+            }
+        }
+    }
+    known
+}
+priv fn place_in(known: client.workspaces.Snapshot) -> u64 {
+    known.workspaces.find_index({ one => one.title == TITLE }) ?? 0
+}
+priv fn listing(known: client.workspaces.Snapshot) -> Msg {
+    let machine = known.workspaces[place_in(known)].machine.clone()
+    let same = [one.clone() for one in known.workspaces if one.machine == machine]
+    .Machines([.Workspaces { machine, workspaces: same, archived: [] }])
+}
+priv fn chat_of(s: State) -> client.workspaces.Unseen {
+    let w = s.known.workspaces[place_in(s.known)]
+    s.known.unseen(client.workspaces.ChatPlace {
+        machine: w.machine.clone(), chat: client.workspaces.ChatId { text: CHAT.clone() }
+    }) ?? client.workspaces.Unseen { workspace: w.id.clone(), latest: -1, is_unread: false }
+}
+/// Opens the chat, so that its text is there.
+priv fn open_chat(mut d: kit.testing.TestWindow<Page, Msg>) {
+    open_workspace(mut d, TITLE)
+    rest(mut d)
+    let i = d.page.state.page_index() ?? return assert false
+    let events: Vec<client.contents.PaneEvent> = [.Chat(client.chats.ChatEvent {
+        chat: client.workspaces.ChatId { text: CHAT.clone() }, changes: [.Whole(client.samples.sample_chat(CHAT))]
+    })]
+    let page = d.page.state.pages[i].id().to_owned()
+    for m in move d.page.state.pages[i].deliver(mut events) { d.send_msg(.Page(page.clone(), move m)) }
+}
+priv fn look(mut d: kit.testing.TestWindow<Page, Msg>, id: WindowId, has_keyboard: bool) -> u64 {
+    let all = d.page.state.look(id, has_keyboard)
+    let count = all.len()
+    for m in all { d.send_msg(m) }
+    count
+}
+test "a chat in front of the person is read, stays read over older news, and waits for its machine" {
+    let d = open_window(1280.0, with_news(4))
+    open_chat(mut d)
+    assert look(mut d, .Main, false) == 0 && chat_of(d.page.state).is_unread
+    assert look(mut d, .Main, true) == 1 && !chat_of(d.page.state).is_unread
+    assert look(mut d, .Main, true) == 0
+    // The machine hadn't heard of it when it said this.
+    d.send_msg(listing(with_news(4)))
+    assert !chat_of(d.page.state).is_unread && look(mut d, .Main, true) == 0
+    d.send_msg(listing(with_news(5)))
+    assert chat_of(d.page.state).is_unread
+    assert look(mut d, .Main, true) == 1 && !chat_of(d.page.state).is_unread
+    let pending = d.page.state.sidebar.pending()
+    assert pending.len() == 1 && pending[0].edit is .MarkRead(_, 5)
+}
+test "a chat that is marked as unread while its machine is away stays so, and was not read after that" {
+    let d = open_window(1280.0, with_news(4))
+    open_chat(mut d)
+    assert look(mut d, .Main, true) == 1
+    let seen = chat_of(d.page.state)
+    let i = d.page.state.page_index() ?? return assert false
+    let page = d.page.state.pages[i].id().to_owned()
+    d.send_msg(.Page(move page, .Unread(client.workspaces.ChatId { text: CHAT.clone() })))
+    assert chat_of(d.page.state).is_unread && look(mut d, .Main, true) == 0
+    let pending = d.page.state.sidebar.pending()
+    assert pending.len() == 1 && pending[0].edit is .Unread(_) && pending[0].workspace == seen.workspace
+}
+test "a chat in a window of its own is read there, and not behind it" {
+    let d = open_window(1540.0, with_news(4))
+    open_chat(mut d)
+    press(mut d, .SplitRight)
+    rest(mut d)
+    let i = d.page.state.page_index() ?? return assert false
+    let page = d.page.state.pages[i].id().to_owned()
+    let tab = d.page.state.pages[i].selected_id().to_owned()
+    d.send_msg(.Page(page, .Card(tab, kit.dock.PaneId { n: 1 }, .Window)))
+    rest(mut d)
+    let key = d.page.state.pages[i].windows()[0].key
+    assert look(mut d, .Main, true) == 0 && chat_of(d.page.state).is_unread
+    // The one that the person left says so last.
+    assert look(mut d, .Pane(key), true) == 1 && look(mut d, .Main, false) == 0
+    assert !chat_of(d.page.state).is_unread && look(mut d, .Pane(key), true) == 0
+    assert d.page.state.chat_outside() is .Some(target) && target.chat.text == CHAT
+}
+test "the chat that a fork came from opens in the archive, without a field to write in" {
+    let known = client.samples.snapshot()
+    let i = known.workspaces.find_index({ w => w.id.text == "cache-prompt-prefixes-between-runs" })
+        ?? return assert false
+    let source = known.workspaces.remove(i) ?? return assert false
+    let id = source.id.clone()
+    let title = source.title.clone()
+    known.archived.push(move source)
+    let d = open_window(1540.0, known)
+    open_workspace(mut d, TITLE)
+    rest(mut d)
+    assert d.shows("Message") && d.shows(title)
+    d.click(title)
+    rest(mut d)
+    assert d.page.state.shown == .Archived(id) && !d.shows("Message")
+    press(mut d, .Back)
+    rest(mut d)
+    assert d.shows("Message")
+}

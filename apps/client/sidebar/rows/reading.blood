@@ -1,0 +1,136 @@
+/// What was read or marked as unread waits for its machine like every other change, and only the last of a chat does.
+/// So a chat that somebody marks as unread stays so, also when it was read a moment before.
+namespace client.sidebar
+
+/// Whether nothing new would be said. Who looks at a chat reads it again and again.
+fn State.reads_already(s: State, change: client.workspaces.WorkspaceChange) -> bool {
+    let .MarkRead(chat, through) = change.edit else { return false }
+    s.saving.any({ one =>
+        let c = one.change()
+        !(one is .Refused(_, _)) && c.machine == change.machine
+            && c.edit is .MarkRead(other, before) && other == chat && before >= through
+    })
+}
+/// Whether a chat that goes up to `latest` is unread after the change.
+priv fn leaves_unread(edit: client.workspaces.Edit, latest: i64, was_unread: bool) -> bool {
+    if edit is .MarkRead(_, through) && latest <= through { return false }
+    was_unread || edit is .Unread(_)
+}
+/// Something more urgent shows first.
+priv fn attention_after(a: client.workspaces.Attention, is_unread: bool) -> client.workspaces.Attention {
+    if a is .None | .Unread { if is_unread { .Unread } else { .None } } else { a.clone() }
+}
+/// Wherever the chat shows.
+fn apply_reading(
+    mut known: client.workspaces.Snapshot, c: client.workspaces.WorkspaceChange, chat: client.workspaces.ChatId
+) {
+    for w in mut known.workspaces {
+        if w.machine != c.machine { continue }
+        for tab in mut w.tabs {
+            let .Chat { id, attention } = tab.content else { continue }
+            if id != chat { continue }
+            tab.is_unread = leaves_unread(c.edit, tab.attention_sequence, tab.is_unread)
+            tab.content = .Chat { id: chat.clone(), attention: attention_after(attention, tab.is_unread) }
+        }
+    }
+    for x in mut known.sessions {
+        if x.machine != c.machine || x.id != chat.text { continue }
+        x.is_unread = leaves_unread(c.edit, x.attention_sequence, x.is_unread)
+        x.attention = attention_after(x.attention, x.is_unread)
+    }
+}
+/// A bot's chat is in no workspace of the sidebar. The machine says how it is with its bots.
+fn State.hear_bots(
+    mut s: State, machine: client.workspaces.MachineId, sessions: Vec<client.workspaces.BotSession>
+) {
+    let before = s.saving.len()
+    s.saving.retain { one =>
+        let .Accepted(c) = one else { return true }
+        let chat = c.chat() ?? return true
+        c.machine != machine || !sessions.any({ x => x.id == chat.text && match c.edit {
+            .Unread(_) => x.is_unread, .MarkRead(_, through) => !x.is_unread || x.attention_sequence > through
+            .Rename(_) | .Archive | .Restore | .Order { .. } => false
+        } })
+    }
+    if s.saving.len() != before { s.revision += 1 }
+}
+/// Whether a listing of its machine leaves the change as it is. `listed` are the active and the archived workspaces.
+fn Saving.outlasts(
+    one: Saving, active: Vec<client.workspaces.Workspace>, closed: Vec<client.workspaces.Workspace>
+    known: client.workspaces.Snapshot
+) -> bool {
+    let c = one.change()
+    let is_listed = active.any({ w => w.id == c.workspace }) || closed.any({ w => w.id == c.workspace })
+    let .Some(chat) = c.chat() else { return is_listed && !confirmed(c, active) }
+    // The listing can be from before somebody looked, and it doesn't say what is new in a chat that is at work.
+    if !(one is .Accepted(_)) { return true }
+    if is_listed { return !confirmed(c, active) }
+    known.sessions.any({ x => x.machine == c.machine && x.id == chat.text })
+}
+
+test "reading an inactive pane cannot hide an answer that arrived after its menu opened" {
+    let id = client.workspaces.ChatId { text: "side" }
+    let tab = client.workspaces.Tab {
+        id: client.workspaces.TabId { text: "card" }, title: "Palette", attention_sequence: 4, is_unread: true
+        content: .Chat { id: id.clone(), attention: .Unread }
+    }
+    let w = client.workspaces.Workspace {
+        title: "Notes", machine: client.workspaces.MachineId { text: "m" }
+        id: client.workspaces.WorkspaceId { text: "notes" }, tabs: [tab.clone()]
+    }
+    let known = client.workspaces.Snapshot { workspaces: [w.clone()] }
+    let old = edit(w, .MarkRead(id.clone(), 3))
+    apply_change(mut known, old)
+    assert known.workspaces[0].tabs[0].content == tab.content && confirmed(old, known.workspaces)
+    let current = edit(w, .MarkRead(id, 4))
+    assert !confirmed(current, known.workspaces)
+    apply_change(mut known, current)
+    assert known.workspaces[0].tabs[0].content is .Chat { attention: .None, .. }
+    assert confirmed(current, known.workspaces)
+}
+
+priv fn bot(latest: i64, is_unread: bool) -> client.workspaces.BotSession {
+    client.workspaces.BotSession {
+        machine: client.workspaces.MachineId { text: "m" }, id: "bot", workspace: "home", preview: ""
+        attention: if is_unread { .Unread } else { .None }, attention_sequence: latest, is_unread
+    }
+}
+test "the last word about a chat of a bot holds over older news, and goes when the machine says the same" {
+    let host = client.workspaces.MachineId { text: "m" }
+    let chat = client.workspaces.ChatId { text: "bot" }
+    let change = client.workspaces.WorkspaceChange {
+        workspace: client.workspaces.WorkspaceId { text: "home" }, machine: host.clone(), edit: .MarkRead(chat.clone(), 4)
+    }
+    let machine = client.workspaces.Machine { id: host.clone(), name: "M", kind: .Server, reach: .Online(.Relay) }
+    let known = client.workspaces.Snapshot { machines: [move machine], sessions: [bot(4, true)] }
+    let s = State.new()
+    s.begin(known, change.clone())
+    s.begin(known, change.clone())
+    assert s.saving.len() == 1 && s.project(mut known) && known.sessions[0].attention is .None
+    let listing = client.workspaces.MachineUpdate.Workspaces { machine: host.clone(), workspaces: [], archived: [] }
+    s.hear(listing, known)
+    assert s.saving.len() == 1
+    let id = core.RequestId.new(1)
+    s.saving[0] = .Writing(change.clone(), id, 0)
+    let _ = s.changed(id, .Ok(()))
+    // What was on its way before the machine heard.
+    s.hear(.BotSessions { machine: host.clone(), sessions: [bot(4, true)] }, known)
+    s.hear(listing, known)
+    assert s.saving.len() == 1
+    s.hear(.BotSessions { machine: host.clone(), sessions: [bot(4, false)] }, known)
+    assert s.saving.is_empty()
+    change.edit = .Unread(move chat)
+    s.begin(known, change.clone())
+    assert s.project(mut known) && known.sessions[0].attention is .Unread && !s.reads_already(change)
+}
+test "a refusal to mark something as read is nobody's business" {
+    let s = State.new()
+    let change = client.workspaces.WorkspaceChange {
+        workspace: client.workspaces.WorkspaceId { text: "w" }, machine: client.workspaces.MachineId { text: "m" }
+        edit: .MarkRead(client.workspaces.ChatId { text: "a" }, 1)
+    }
+    let id = core.RequestId.new(1)
+    s.saving = [.Writing(change.clone(), id, 0)]
+    let _ = s.changed(id, .Err(.Refused { status: 403, message: "No" }))
+    assert s.saving.is_empty()
+}

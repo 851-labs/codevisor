@@ -16,7 +16,7 @@ fn Saving.change(s: Saving) -> view client.workspaces.WorkspaceChange {
 }
 
 fn State.busy(s: State, id: client.workspaces.WorkspaceId) -> bool {
-    s.saving.any({ one => one is .Writing(c, _, _) && c.workspace == id })
+    s.saving.any({ one => one is .Writing(c, _, _) && c.workspace == id && c.chat().is_none() })
 }
 
 priv fn same_field(a: client.workspaces.Edit, b: client.workspaces.Edit) -> bool {
@@ -29,7 +29,7 @@ priv fn same_field(a: client.workspaces.Edit, b: client.workspaces.Edit) -> bool
 }
 
 fn State.begin(mut s: State, known: client.workspaces.Snapshot, move change: client.workspaces.WorkspaceChange) {
-    if known.machine(change.machine).is_none() { return }
+    if known.machine(change.machine).is_none() || s.reads_already(change) { return }
     s.saving.retain { one =>
         let old = one.change()
         old.machine != change.machine || old.workspace != change.workspace || !same_field(old.edit, change.edit)
@@ -56,6 +56,7 @@ fn State.changed(
     s.revision += 1
     if result is .Err(why) && why.is_for_later() {
         let n = if why is .Refused { status, .. } && status >= 500 { attempts + 1 } else { attempts }
+        if n >= 5 && change.edit is .MarkRead(_, _) { return .None }
         if n >= 5 { s.saving.push(.Refused(move change, why.message())) }
         else { s.saving.push(.Waiting(move change, id, n)) }
         return .None
@@ -65,6 +66,10 @@ fn State.changed(
         return .Some(.Saved(move change))
     }
     if result is .Err(why) {
+        // Nobody asked for the first, and there is nothing left to mark after the second.
+        if change.edit is .MarkRead(_, _) || change.chat().is_some() && why is .Refused { status: 404, .. } {
+            return .None
+        }
         let reason = if why is .Refused { status: 404, .. } {
             "Workspace no longer available"
         } else { why.message() }
@@ -72,6 +77,8 @@ fn State.changed(
         return .None
     }
     if change.edit is .Archive { s.filed_archives.push(change.workspace.clone()) }
+    // A chat that shows nowhere is in no listing that could confirm it.
+    if change.workspace.text.is_empty() { return .None }
     s.saving.push(.Accepted(change.clone()))
     .Some(.Saved(move change))
 }
@@ -107,6 +114,7 @@ pub fn apply_change(mut known: client.workspaces.Snapshot, c: client.workspaces.
         known.workspaces.push(move w)
         return
     }
+    if c.chat() is .Some(chat) { return apply_reading(mut known, c, chat) }
     let i = known.workspaces.find_index({ w => w.id == c.workspace && w.machine == c.machine }) ?? return
     match c.edit {
         .Rename(title) => {
@@ -120,21 +128,7 @@ pub fn apply_change(mut known: client.workspaces.Snapshot, c: client.workspaces.
             let w = known.workspaces.remove(i) ?? return
             known.archived.push(move w)
         }
-        .Restore => {}
-        .MarkRead(chat, through) => {
-            for tab in mut known.workspaces[i].tabs {
-                if tab.attention_sequence <= through && tab.content is .Chat { id, attention: .Unread } && id == chat {
-                    tab.content = .Chat { id: chat.clone(), attention: .None }
-                }
-            }
-        }
-        .Unread(chat) => {
-            for tab in mut known.workspaces[i].tabs {
-                if tab.content is .Chat { id, .. } && id == chat {
-                    tab.content = .Chat { id: chat.clone(), attention: .Unread }
-                }
-            }
-        }
+        .Restore | .MarkRead(_, _) | .Unread(_) => {}
         .Order { position, .. } => known.workspaces[i].position = position.clone()
     }
 }
@@ -153,9 +147,9 @@ fn confirmed(c: client.workspaces.WorkspaceChange, rows: Vec<client.workspaces.W
         .Rename(name) => w.title == name
         .Order { position, revision } => w.position == position || (w.revision ?? 0) > (revision ?? 0)
         .MarkRead(chat, through) => !w.tabs.any({ t =>
-            t.attention_sequence <= through && t.content is .Chat { id, attention: .Unread } && id == chat
+            t.attention_sequence <= through && t.is_unread && t.content is .Chat { id, .. } && id == chat
         })
-        .Unread(chat) => w.tabs.any({ t => t.content is .Chat { id, attention: .Unread } && id == chat })
+        .Unread(chat) => w.tabs.any({ t => t.is_unread && t.content is .Chat { id, .. } && id == chat })
     }
 }
 
@@ -176,7 +170,7 @@ test "a rejected workspace edit removes only its own overlay and retains the rea
     s.show(known, .NewChat, 0)
     assert s.list.item("workspace:notes") is .Some(row) && row.title == "Notes"
     assert s.list.item("retry:notes") is .Some(row) && !row.subtitle.is_empty()
-    s.hear(.Workspaces { machine: w.machine.clone(), workspaces: [], archived: [] })
+    s.hear(.Workspaces { machine: w.machine.clone(), workspaces: [], archived: [] }, known)
     assert s.saving.is_empty()
 }
 
@@ -271,25 +265,4 @@ fn State.add_setup(s: State, mut out: Vec<kit.navigation.Item>) {
         row.accessibility_label = "${item.0}, ${item.1}"
         out.push(move row)
     }
-}
-
-test "reading an inactive pane cannot hide an answer that arrived after its menu opened" {
-    let id = client.workspaces.ChatId { text: "side" }
-    let tab = client.workspaces.Tab {
-        id: client.workspaces.TabId { text: "card" }, title: "Palette", attention_sequence: 4
-        content: .Chat { id: id.clone(), attention: .Unread }
-    }
-    let w = client.workspaces.Workspace {
-        title: "Notes", machine: client.workspaces.MachineId { text: "m" }
-        id: client.workspaces.WorkspaceId { text: "notes" }, tabs: [tab.clone()]
-    }
-    let known = client.workspaces.Snapshot { workspaces: [w.clone()] }
-    let old = edit(w, .MarkRead(id.clone(), 3))
-    apply_change(mut known, old)
-    assert known.workspaces[0].tabs[0].content == tab.content && confirmed(old, known.workspaces)
-    let current = edit(w, .MarkRead(id, 4))
-    assert !confirmed(current, known.workspaces)
-    apply_change(mut known, current)
-    assert known.workspaces[0].tabs[0].content is .Chat { attention: .None, .. }
-    assert confirmed(current, known.workspaces)
 }

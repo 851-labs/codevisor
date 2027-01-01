@@ -4,12 +4,15 @@ namespace client.workspaces
     pub host: AgentHost = .Home
     pub session: str, pub title: str, pub project: Option<str>, pub harness: str, pub attention: Attention
 }
+// Independent: the person moves its row, and the chat becomes unread, whenever they like.
 @derive(Eq, Show) pub struct BotSession {
     pub server_id: str = ""
     pub panes: Vec<Tab> = []
     pub agents: Vec<BotAgent> = []
     pub workspace: str = "", pub position: str = "", pub revision: Option<i64> = .None
     pub machine: MachineId, pub id: str, pub attention: Attention, pub preview: str
+    /// As in `Tab`.
+    pub attention_sequence: i64 = 0, pub is_unread: bool = false
 }
 pub struct BotParameter {
     pub id: str, pub title: str, pub current: str, pub choices: Vec<api.SessionConfigSelectOption>

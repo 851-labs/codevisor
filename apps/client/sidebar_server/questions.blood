@@ -5,9 +5,6 @@ impl client.calls.Question<client.workspaces.FilingEvent> for Question {
     fn request(q: Self) -> api.Request {
         match q.request {
             .Git(key) => api.get_workspace_git(key.text, api.GetWorkspaceGitQuery { pull_request: .Some(true) })
-            .Read(chat, through) => api.post_session_read(chat.text, api.MarkSessionReadRequest {
-                through_sequence: through
-            })
             .Change(change) => request_change(change)
             .Exchange(list, entries) => api.put_sync(list, api.PutSyncRequest { entries: entries.clone() })
             .Preferences => api.get_sync("client-preferences")
@@ -19,7 +16,7 @@ impl client.calls.Question<client.workspaces.FilingEvent> for Question {
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.FilingEvent {
         if q.request is .Preferences | .SavePreferences(_) | .Exchange(_, _) { return .Preferences(id, reply.read()) }
         if q.request is .Git(key) { return .Git(key.clone(), id, reply.read()) }
-        if q.request is .Change(_) | .Read(_, _) { .Changed(id, reply.done()) } else { .Sections(id, reply.read()) }
+        if q.request is .Change(_) { .Changed(id, reply.done()) } else { .Sections(id, reply.read()) }
     }
 }
 pub layer Live(line: view Mutex<client.calls.Line<Question, client.workspaces.FilingEvent>>): client.workspaces.Filing
