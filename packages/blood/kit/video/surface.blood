@@ -1,0 +1,62 @@
+/// A live image in a pane. The producer owns the texture and replaces its contents
+/// between frames. The pane never copies pixels or installs input handlers.
+namespace kit.video
+
+@derive(Copy) pub struct Surface {
+    pub image: ui.ImageId
+    pub width: u64
+    pub height: u64
+}
+
+/// Source pixels. The cursor image has its own hotspot and moves independently of video.
+@derive(Copy) pub struct Cursor {
+    pub shape: Surface
+    pub x: f32, pub y: f32
+    pub hot_x: f32 = 0.0, pub hot_y: f32 = 0.0
+}
+
+pub fn Surface.fit(s: Surface, room: ui.Size) -> ui.Rect {
+    if s.width == 0 || s.height == 0 || room.w <= 0.0 || room.h <= 0.0 {
+        return ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    }
+    fit_inside(ui.Size { w: s.width.to_f32(), h: s.height.to_f32() }, room)
+}
+
+/// The black bars and the far edges belong to the pane, never to the remote screen.
+pub fn Surface.pixel(s: Surface, room: ui.Size, x: f32, y: f32) -> Option<(u64, u64)> {
+    let r = s.fit(room)
+    if !r.contains(x, y) { return .None }
+    let col = ((x - r.x) * s.width.to_f32() / r.w).to_u64()
+    let row = ((y - r.y) * s.height.to_f32() / r.h).to_u64()
+    .Some((std.num.min(col, s.width - 1), std.num.min(row, s.height - 1)))
+}
+
+fn Cursor.bounds(c: Cursor, s: Surface, r: ui.Rect) -> ui.Rect {
+    let dx = r.w / s.width.to_f32()
+    let dy = r.h / s.height.to_f32()
+    ui.Rect.new((c.x - c.hot_x) * dx, (c.y - c.hot_y) * dy, c.shape.width.to_f32() * dx, c.shape.height.to_f32() * dy)
+}
+
+pub fn video_surface<Msg>(
+    mut v: ui.View<Msg>, key: str, surface: Surface, room: ui.Size, cursor: Option<Cursor>, name: str,
+) {
+    let r = surface.fit(room)
+    let style = v.style(ui.Style { bg: .Some(kit.black(1.0)), clip_children: true })
+    v.stack(key, ui.Box { w: .Fixed(room.w), h: .Fixed(room.h), style }) { mut v =>
+        if r.w <= 0.0 || r.h <= 0.0 || surface.image.is_none() { return }
+        kit.place(mut v, "screen", r) { mut v =>
+            let clip = v.style(ui.Style { clip_children: true })
+            v.stack("picture", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h), style: clip }) { mut v =>
+                v.image("frame", ui.Size { w: r.w, h: r.h }, surface.image)
+                v.describe_name(name)
+                if cursor is .Some(c) && !c.shape.image.is_none() {
+                    let at = c.bounds(surface, r)
+                    kit.place(mut v, "cursor", at) { mut v =>
+                        v.image("shape", ui.Size { w: at.w, h: at.h }, c.shape.image)
+                        v.decorative()
+                    }
+                }
+            }
+        }
+    }
+}
