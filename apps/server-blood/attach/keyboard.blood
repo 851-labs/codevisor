@@ -23,7 +23,7 @@ fn Keyboard.is_over(keyboard: Keyboard) -> bool { keyboard.state.with_mutex({ mu
 fn Keyboard.connect(keyboard: Keyboard, outbox: server.http.Outbox) {
     keyboard.state.with_mutex({ mut typed =>
         for frame in std.mem.replace(mut typed.waiting, []) { outbox.send_json(frame) }
-        typed.hold(.Some(outbox.share()))
+        if typed.is_over { outbox.close(server.http.NORMAL, "") } else { typed.hold(.Some(outbox.share())) }
     })
 }
 
@@ -31,12 +31,19 @@ fn Keyboard.disconnect(keyboard: Keyboard) { keyboard.state.with_mutex({ mut typ
 
 fn Keyboard.send(keyboard: Keyboard, frame: server.values.Value) { keyboard.state.with_mutex({ mut typed => typed.send(frame) }) }
 
-fn listen_to_keys(keyboard: Keyboard, crew: server.processes.Crew) needs { AttachHost } {
-    let keys = keyboard.share()
-    crew.keep(std.sys.Thread.spawn<Keyboard, ()>(move keys, std.sys.Thread.Options {}, |move keys| {
+priv linear struct Reader { keys: Keyboard, stop_on: StopOn, ends_terminal: bool }
+
+fn listen_to_keys(keyboard: Keyboard, crew: server.processes.Crew, stop_on: StopOn, ends_terminal: bool) needs { AttachHost } {
+    let reader = Reader { keys: keyboard.share(), stop_on: stop_on.clone(), ends_terminal }
+    crew.keep(std.sys.Thread.spawn<Reader, ()>(move reader, std.sys.Thread.Options {}, |move reader| {
+        let Reader { keys, stop_on, ends_terminal } = move reader
         keys.read()
+        if stop_on is .SignalOrEof { keys.leave(ends_terminal) }
         Keyboard.release(move keys)
-    }), { move refused => Keyboard.release(move refused) })
+    }), { move refused =>
+        let Reader { keys, .. } = move refused
+        Keyboard.release(move keys)
+    })
 }
 
 priv fn Typed.hold(mut typed: Typed, move line: Option<server.http.Outbox>) {
