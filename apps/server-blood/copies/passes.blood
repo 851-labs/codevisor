@@ -1,0 +1,76 @@
+namespace server.copies
+
+@derive(Copy, Eq) enum Pass {
+    Idle { finished: u64 },
+    Requested { finished: u64 },
+    Running { number: u64 },
+    Queued { number: u64 },
+    Finishing,
+    Stopped,
+}
+
+enum PassEvent { Request, Begin, Finish, Stop }
+
+enum Ticket { AlreadyStopped { mirror: str }, Wait { mirror: str, number: u64 } }
+
+fn Ticket.mirror(ticket: Ticket) -> str {
+    match ticket {
+        .AlreadyStopped { mirror } | .Wait { mirror, .. } => mirror.clone(),
+    }
+}
+
+fn Ticket.ready(ticket: Ticket, pass: Pass) -> bool {
+    match ticket {
+        .AlreadyStopped { .. } => true,
+        .Wait { number, .. } => pass.done(number),
+    }
+}
+
+fn Pass.running(pass: Pass) -> bool {
+    match pass {
+        .Running { .. } | .Queued { .. } | .Finishing => true,
+        .Idle { .. } | .Requested { .. } | .Stopped => false,
+    }
+}
+
+fn Pass.stopped(pass: Pass) -> bool {
+    match pass {
+        .Finishing | .Stopped => true,
+        .Idle { .. } | .Requested { .. } | .Running { .. } | .Queued { .. } => false,
+    }
+}
+
+fn Pass.ticket(pass: Pass, mirror: str) -> Ticket {
+    match pass {
+        .Idle { finished } | .Requested { finished } => .Wait { mirror: mirror.clone(), number: finished + 1 },
+        .Running { number } | .Queued { number } => .Wait { mirror: mirror.clone(), number: number + 1 },
+        .Finishing | .Stopped => .AlreadyStopped { mirror: mirror.clone() },
+    }
+}
+
+fn Pass.done(pass: Pass, wanted: u64) -> bool {
+    match pass {
+        .Idle { finished } | .Requested { finished } => finished >= wanted,
+        .Running { number } | .Queued { number } => number > wanted,
+        .Finishing | .Stopped => true,
+    }
+}
+
+fn Pass.on(mut pass: Pass, event: PassEvent) {
+    pass = match pass {
+        .Idle { finished } | .Requested { finished } => match event {
+            .Request => .Requested { finished },
+            .Begin => .Running { number: finished + 1 },
+            .Finish => pass,
+            .Stop => .Stopped,
+        },
+        .Running { number } | .Queued { number } => match event {
+            .Request => .Queued { number },
+            .Begin => pass,
+            .Finish => if pass is .Queued { .. } { .Requested { finished: number } } else { .Idle { finished: number } },
+            .Stop => .Finishing,
+        },
+        .Finishing => if event is .Finish { .Stopped } else { .Finishing },
+        .Stopped => .Stopped,
+    }
+}

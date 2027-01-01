@@ -1,0 +1,78 @@
+namespace server.copies
+
+priv fn example(mirror: str) -> Record {
+    Record { workspace: "work", workspace_name: "Example", root: "sample", machine: "target", machine_name: "Second", mirror: mirror.clone() }
+}
+
+test "a retired keeper cannot start a pass or set a failure on the replacement" {
+    let board = Board.new()
+    defer Board.release(move board)
+    let old = example("first")
+    let replacement = example("second")
+    assert board.claim(old)
+    board.drop(old)
+    assert board.claim(replacement)
+    board.change(old.key(), old.mirror, { mut copy =>
+        copy.pass.on(.Begin)
+        copy.state.on(.Failed { message: "late" })
+    })
+    let .Some(copy) = board.get(old.key()) else { assert false; return }
+    assert copy.pass == .Idle { finished: 0 }
+    assert copy.state is .Initial
+}
+
+test "requests during a pass wait for one subsequent pass" {
+    let pass: Pass = .Idle { finished: 0 }
+    let first = pass.ticket("first")
+    pass.on(.Request)
+    pass.on(.Begin)
+    let second = pass.ticket("first")
+    pass.on(.Request)
+    pass.on(.Request)
+    pass.on(.Finish)
+    assert first.ready(pass)
+    assert !second.ready(pass)
+    assert pass is .Requested { .. }
+    pass.on(.Begin)
+    assert !second.ready(pass)
+    pass.on(.Finish)
+    assert second.ready(pass)
+    assert pass == .Idle { finished: 2 }
+}
+
+test "stopping an active pass releases waiters and prevents another pass" {
+    let pass: Pass = .Running { number: 2 }
+    let wanted = pass.ticket("sample")
+    pass.on(.Request)
+    pass.on(.Stop)
+    assert wanted.ready(pass)
+    assert pass.running()
+    pass.on(.Finish)
+    pass.on(.Begin)
+    assert pass is .Stopped
+}
+
+test "a rejected save releases the claim for a fresh start" {
+    let board = Board.new()
+    defer Board.release(move board)
+    let record = example("first")
+    let saved = try board.claim_saved(record, { => .Err(server.thrown.Thrown.plain("sample write failure")) })
+    assert saved is .Err(_)
+    assert board.claim(example("next"))
+}
+
+test "a retry preserves the prior report and error until a successful delivery" {
+    let state: State = .Initial
+    let report = Report { at: "before", sync: server.values.object() }
+    let snapshot = Delivered { path: "old", tree: "a", commit: "b", head: .None, report }
+    state.on(.Delivered { snapshot: snapshot.clone() })
+    state.on(.Failed { message: "offline" })
+    state.on(.Prepared { path: "new" })
+    assert state.history().path() == .Some("new")
+    state.on(.Push)
+    assert state.name() == "syncing"
+    assert state.failure() == .Some("offline")
+    assert state.history().report() is .Some(_)
+    state.on(.Delivered { snapshot })
+    assert state.failure() is .None
+}

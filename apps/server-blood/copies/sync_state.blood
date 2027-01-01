@@ -1,0 +1,81 @@
+namespace server.copies
+
+enum State {
+    Initial,
+    Syncing { history: History },
+    Retrying { history: History, previous: str },
+    Synced { snapshot: Delivered },
+    Failed { message: str, history: History },
+}
+
+struct Delivered { path: str, commit: str, head: Option<server.mirrors.SourceHead>, tree: str, report: Report }
+struct Report { at: str, sync: server.values.Value }
+enum History {
+    Empty,
+    Prepared { path: str, previous: Option<Report> },
+    Applied { path: str, tree: str, report: Report },
+}
+
+enum SyncEvent {
+    Prepared { path: str },
+    Push,
+    Delivered { snapshot: Delivered },
+    Failed { message: str },
+}
+
+fn State.name(state: State) -> str {
+    match state {
+        .Initial | .Syncing { .. } | .Retrying { .. } => "syncing",
+        .Synced { .. } => "synced",
+        .Failed { .. } => "failed",
+    }
+}
+
+fn State.failure(state: State) -> Option<str> {
+    match state {
+        .Initial | .Synced { .. } | .Syncing { .. } => .None,
+        .Retrying { previous, .. } => .Some(previous.clone()),
+        .Failed { message, .. } => .Some(message.clone()),
+    }
+}
+
+fn State.history(state: State) -> History {
+    match state {
+        .Initial => .Empty,
+        .Syncing { history } | .Retrying { history, .. } | .Failed { history, .. } => history.clone(),
+        .Synced { snapshot } => .Applied { path: snapshot.path.clone(), tree: snapshot.tree.clone(), report: snapshot.report.clone() },
+    }
+}
+
+fn History.path(history: History) -> Option<str> {
+    match history {
+        .Empty => .None,
+        .Prepared { path, .. } | .Applied { path, .. } => .Some(path.clone()),
+    }
+}
+
+fn History.report(history: History) -> Option<Report> {
+    match history {
+        .Empty => .None,
+        .Prepared { previous, .. } => previous.clone(),
+        .Applied { report, .. } => .Some(report.clone()),
+    }
+}
+
+fn State.on(mut state: State, event: SyncEvent) {
+    match event {
+        .Prepared { path } => {
+            let history: History = .Prepared { path: path.clone(), previous: state.history().report() }
+            state = match state.failure() {
+                .Some(message) => .Failed { message: message.clone(), history },
+                .None => .Syncing { history },
+            }
+        },
+        .Push => state = match state.failure() {
+            .Some(message) => .Retrying { previous: message.clone(), history: state.history() },
+            .None => .Syncing { history: state.history() },
+        },
+        .Delivered { snapshot } => state = .Synced { snapshot: snapshot.clone() },
+        .Failed { message } => state = .Failed { message: message.clone(), history: state.history() },
+    }
+}
