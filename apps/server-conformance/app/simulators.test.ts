@@ -19,6 +19,7 @@ const macIn = (home: string) => ({
   list: {
     devicetypes: [
       { identifier: "phone", name: "iPhone 17", bundlePath: join(home, "phone.simdevicetype") },
+      { identifier: "plain", name: "iPhone 16", bundlePath: join(home, "plain.simdevicetype") },
       { identifier: "wrist", name: "Watch", productFamily: "Apple Watch" }
     ],
     runtimes: [
@@ -72,6 +73,25 @@ const macIn = (home: string) => ({
   }
 })
 
+const writePhoneFromXcode26 = (home: string): void => {
+  const resources = join(home, "plain.simdevicetype/Contents/Resources")
+  mkdirSync(resources, { recursive: true })
+  writeFileSync(join(resources, "round.pdf"), "a mask")
+  writeFileSync(
+    join(resources, "profile.plist"),
+    JSON.stringify({
+      mainScreenWidth: 1206,
+      mainScreenHeight: 2622,
+      mainScreenScale: 3,
+      framebufferMask: "round"
+    })
+  )
+  writeFileSync(
+    join(resources, "capabilities.plist"),
+    JSON.stringify({ capabilities: { DeviceCornerRadius: 62 } })
+  )
+}
+
 const openMac = async (changed: Record<string, unknown> = {}) => {
   setForTest("BLOOD_SERVER_USES_DESKTOP", "1")
   const stand = await startWithStandIns(["xcrun"], {}, {}, (home) => {
@@ -111,6 +131,7 @@ const openMac = async (changed: Record<string, unknown> = {}) => {
         }
       })
     )
+    writePhoneFromXcode26(home)
     writeFileSync(join(home, "mac.json"), JSON.stringify({ ...macIn(home), ...changed }))
   })
   await openMacApp(stand.data, () => ({}))
@@ -195,6 +216,22 @@ describe("simulators", () => {
     expect((await mac.get("/v1/simulators/device-type?identifier=wrist")).status).toBe(404)
     expect((await mac.get("/v1/simulators/chrome?identifier=..%2Fetc")).status).toBe(400)
     expect((await mac.get("/v1/simulators/chrome?identifier=no-such-chrome")).status).toBe(404)
+  })
+
+  it("finds the only screen of a phone in its profile", async () => {
+    const mac = await openMac()
+    const { body } = await mac.get("/v1/simulators/device-type?identifier=plain")
+    expect(body.displays).toEqual([
+      {
+        name: "primary",
+        width: 1206,
+        height: 2622,
+        scale: 3,
+        cornerRadii: [62, 62, 62, 62],
+        mask: Buffer.from("a mask").toString("base64"),
+        hasDigitizer: true
+      }
+    ])
   })
 
   it("starts, stops, makes, renames and removes devices", async () => {
