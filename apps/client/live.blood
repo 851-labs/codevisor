@@ -215,7 +215,7 @@ fn Workers.run_while(
             if testing is .Some(t) { send_pending(k.reports_end, folders.profile, t) }
         }
         defer std.tasks.Task.cancel(move replay)
-        let opening = fork { profile.run(k.local_end, folders.profile) }
+        let opening = fork { profile.run(k.local_end, folders.profile, installed.Computer.info("CFBundleShortVersionString")) }
         let keeping = fork { storage.run_worker(k.storage_end, folders.profile) }
         defer std.tasks.Task.cancel(move keeping)
         let downloading = fork { media.live.run(k.downloads_end, folders.cache) }

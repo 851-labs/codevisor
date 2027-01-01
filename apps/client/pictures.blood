@@ -3,7 +3,7 @@
 namespace client
 
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
-    Welcome, WelcomeReady, StartupFailure, DiskAccess, ConnectChrome
+    Welcome, WelcomeReady, StartupSlow, StartupUpdate, StartupFailure, DiskAccess, ConnectChrome
     Bots, BotCall, BotEditor, BotMascot, BotProjects, SandboxBot
     ComputerUse, ComputerSetup, BrowserPermission, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, AgentRun, Archived, Split, Floating, Drawer, Palette
@@ -18,9 +18,9 @@ namespace client
 }
 priv fn Picture.name(p: Picture) -> str {
     match p {
-        .ConnectChrome => "connect-chrome"
         .DiskAccess => "disk-access"
         .Welcome => "welcome", .WelcomeReady => "welcome-ready", .StartupFailure => "startup-failure"
+        .StartupSlow => "startup-slow", .StartupUpdate => "startup-update", .ConnectChrome => "connect-chrome"
         .ComputerUse => "computer-use"
         .BrowserPermission => "browser-permission"
         .ComputerSetup => "computer-setup"
@@ -81,6 +81,8 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             [.Run("settings"), .Learned(.Device(.Facts(move facts))), .Disk(.Show)]
         }
         .StartupFailure => [.Launch(.Begin), .Launch(.Problem(.Server("The local server stopped responding.")))]
+        .StartupSlow => [.Launch(.Begin), .Launch(.Opened(.Returning)), .Launch(.Slow { try_number: 1 })]
+        .StartupUpdate => update_steps()
         .Welcome => LaunchSample.Projects.steps()
         .WelcomeReady => LaunchSample.Ready.steps()
         .BotProjects => [

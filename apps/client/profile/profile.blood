@@ -43,11 +43,11 @@ priv fn purge_reports(folder: str) needs { std.sys.Fs } {
 }
 
 /// Opens the file for the first job that needs it. If that fails, the next one tries again.
-pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, folder: str)
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, folder: str, version: str)
     needs { sqlite.Native, Defaults, worker.Wake, std.sys.Fs, std.sys.Process } {
-    provide { LiveDefaults } { work(end, folder) }
+    provide { LiveDefaults } { work(end, folder, version) }
 }
-priv fn work(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, folder: str)
+priv fn work(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, folder: str, version: str)
     needs { sqlite.Native, SystemDefaults, worker.Wake, std.sys.Fs, std.sys.Process } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
@@ -75,7 +75,10 @@ priv fn work(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>,
                 }
             }
             .Local(.Install) => line.post(.Launch(.Installer(install())))
-            .Local(.OpenHelp(target)) => line.post(.Launch(.HelpResult(target, open_help(target, folder))))
+            .Local(.ShowData) => line.post(.Launch(.HelpResult(.Data, open(folder))))
+            .Local(.Report { title }) => {
+                line.post(.Launch(.HelpResult(.Report, open(issue(title, version, system())))))
+            }
             .Local(.Finish) => match try save(mut file, folder, [field_of_settings("hasCompletedOnboarding", "true")]) {
                 .Ok(_) => line.post(.Launch(.Saved))
                 .Err(why) => line.post(.Launch(.Problem(.Save(why.reason.clone()))))
@@ -182,24 +185,3 @@ priv fn install() -> client.launch.Installation needs { std.sys.Process } {
     .Failed("Apple’s installer didn’t open. Try again.")
 }
 
-priv fn open_help(target: client.launch.Target, folder: str) -> client.launch.OpenResult needs { std.sys.Process } {
-    let c = match std.os.target_os() {
-        1 => std.sys.command("/usr/bin/open")
-        2 => {
-            let cmd = std.sys.command("rundll32.exe")
-            cmd.args.push("url.dll,FileProtocolHandler")
-            cmd
-        }
-        _ => std.sys.command("xdg-open")
-    }
-    match target {
-        .Data => c.args.push(folder.clone())
-        .Report => {
-            let os = match std.os.target_os() { 1 => "macOS", 2 => "Windows", _ => "Linux" }
-            let url = "https://github.com/851-labs/codevisor/issues/new"
-            c.args.push("${url}?title=Codevisor%20startup%20on%20$os&body=During%20startup%20I%20saw%3A%20")
-        }
-    }
-    if move (try std.sys.Process.run_status(c)) is .Ok(o) && o.status is .Code(0) { return .Opened }
-    .Failed
-}

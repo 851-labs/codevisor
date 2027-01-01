@@ -36,8 +36,25 @@ fn Server.machine(s: Server) -> client.workspaces.Machine {
 fn Server.failure_reach(s: Server, why: api.Failure) -> client.workspaces.Reach {
     if s.place is .At(_) && why is .Refused { status, .. }
         && (status == 404 || status == 405 || status == 426 || status == 501) { return .UpdateNeeded }
+    // The one on this computer answers so to everything while it brings its data to a new version.
+    if s.place is .Folder(_) && why is .Refused { status: 503, .. } { return .Updating }
     .Offline { reason: why.message(), last_seen: .None }
 }
+
+/// Why nobody answers on this computer, if the server said so before it ended.
+fn Place.explain(p: Place, move why: api.Failure) -> api.Failure needs { std.sys.Fs } {
+    if p is .Folder(folder) && why is .Unreachable { .. } && move last_trouble(folder) is .Some(reason) {
+        return .Unreachable { reason }
+    }
+    why
+}
+/// Why the last start of the server failed, if it did. It writes that down for us.
+priv fn last_trouble(folder: str) -> Option<str> needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text("$folder/server-startup.json")).ok()?
+    let last = (try std.json.decode<Startup>(text)).ok()?
+    if last.state != "failed" || last.error.is_empty() { .None } else { .Some(last.error) }
+}
+@derive(std.Json) priv struct Startup { state: str = "", error: str = "" }
 
 priv const PORT_FILE: str = "server-port.json"
 @derive(std.Json) priv struct PortRecord { port: u16 }

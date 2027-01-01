@@ -42,12 +42,86 @@ test "a slow local server can recover or leave remote machines available" {
     let s = State.new()
     assert s.on(.Begin) is .Open
     let _ = s.on(.Opened(.Returning))
-    let _ = s.on(.Slow)
+    let _ = s.on(.Slow { try_number: 1 })
     assert s.gate is .Server(.Returning, .Slow)
     let _ = s.on(.Reach(.Offline { reason: "Server stopped", last_seen: .None }))
+    assert s.gate is .Server(.Returning, .Slow)
     assert s.on(.Continue) is .Reveal
     let _ = s.on(.Reach(.Online(.ThisComputer)))
     assert !s.covered()
+}
+test "a server that isn't there yet is waited for, and only a late one counts as broken" {
+    let s = State.new()
+    let away = client.workspaces.Reach.Offline { reason: "Port 4 is taken", last_seen: .None }
+    let _ = s.on(.Begin)
+    let _ = s.on(.Opened(.Returning))
+    let _ = s.on(.Reach(away.clone()))
+    assert s.gate is .Server(.Returning, .Starting) && title(s.gate) == "Starting Codevisor"
+    let _ = s.on(.Late { try_number: 0 })
+    assert s.gate is .Server(.Returning, .Starting)
+    let _ = s.on(.Late { try_number: 1 })
+    assert s.gate is .Server(.Returning, .Late)
+    let _ = s.on(.Reach(away.clone()))
+    assert title(s.gate) == "Codevisor Couldn’t Start" && s.what_went_wrong() == "Port 4 is taken"
+    let _ = s.on(.Reach(.Starting))
+    assert s.gate is .Server(.Returning, .Late)
+    let _ = s.on(.Reach(move away))
+    let _ = s.on(.Reach(.Online(.ThisComputer)))
+    assert s.gate is .Health(.Returning, .Starting, .Due)
+}
+test "an update of the data shows every step, and goes on when the server is silent for a moment" {
+    let s = State.new()
+    let _ = s.on(.Begin)
+    let _ = s.on(.Opened(.Returning))
+    let _ = s.on(.Reach(.Updating))
+    let health = api.HealthResponse { ok: false, version: "1", database: .Migrating }
+    let n = 0u64
+    let seen: Vec<str> = []
+    let told: Vec<(str, str, i64, i64)> = [("a", "Chats", 1, 9), ("a", "Chats", 7, 9), ("b", "Files", 0, 1)]
+    for (id, name, completed, total) in told {
+        n += 1
+        let _ = s.on(.Probe)
+        let _ = s.on(.Sent(core.RequestId.new(n)))
+        health.migration = .Some(api.HealthResponseMigration { id: id.clone(), name: name.clone(), completed, total })
+        let _ = s.on(.Health(core.RequestId.new(n), .Ok(health.clone())))
+        let .Health(_, .Upgrade { steps, .. }, .Resting) = s.gate else { return assert false }
+        seen.push(std.text.join([
+            "${one.name} ${if one.is_done { "done" } else { "${one.completed}/${one.total}" }}" for one in steps
+        ], ", "))
+    }
+    assert seen == ["Chats 1/9", "Chats 7/9", "Chats done, Files 0/1"]
+    let _ = s.on(.Probe)
+    let _ = s.on(.Sent(core.RequestId.new(9)))
+    let _ = s.on(.Health(core.RequestId.new(9), .Err(.Unreachable { reason: "Away" })))
+    assert s.gate is .Health(_, .Upgrade { steps, silent: 1 }, .Resting) && steps.len() == 2
+    let _ = s.on(.Reach(.Offline { reason: "Away", last_seen: .None }))
+    assert s.gate is .Health(_, .Upgrade { .. }, _)
+    health.migration = .Some(api.HealthResponseMigration {
+        id: "b", name: "Files", completed: 0, total: 1, error: .Some("The disk is full")
+    })
+    health.database = .Failed
+    let _ = s.on(.Probe)
+    let _ = s.on(.Sent(core.RequestId.new(10)))
+    let _ = s.on(.Health(core.RequestId.new(10), .Ok(move health)))
+    assert title(s.gate) == "Codevisor Couldn’t Update Your Data" && s.what_went_wrong() == "The disk is full"
+    assert s.on(.Continue) is .Reveal && !s.covered()
+}
+test "a server that stays silent in the middle of an update is given up after a while" {
+    let s = State.new()
+    let _ = s.on(.Begin)
+    let _ = s.on(.Opened(.Returning))
+    let _ = s.on(.Reach(.Updating))
+    let _ = s.on(.Sent(core.RequestId.new(1)))
+    let health = api.HealthResponse { ok: false, version: "1", database: .Migrating }
+    let _ = s.on(.Health(core.RequestId.new(1), .Ok(move health)))
+    let asked = 1u64
+    while s.gate is .Health(_, _, _) {
+        asked += 1
+        let _ = s.on(.Probe)
+        let _ = s.on(.Sent(core.RequestId.new(asked)))
+        let _ = s.on(.Health(core.RequestId.new(asked), .Err(.Unreachable { reason: "Away" })))
+    }
+    assert asked == 42 && s.gate is .Server(.Returning, .Late)
 }
 test "a pending folder answer stays visible until accepted and supports retry" {
     let s = started(.Fresh)
@@ -74,7 +148,7 @@ test "an upgrade can lead to missing Git and then reveal a returning workspace" 
     assert s.question() is .Some(.Health)
     let _ = s.on(.Sent(id))
     let _ = s.on(.Health(id, .Ok(health.clone())))
-    assert s.gate is .Health(_, .Upgrade(_), .Resting)
+    assert s.gate is .Health(_, .Upgrade { .. }, .Resting)
     let _ = s.on(.Probe)
     let _ = s.on(.Sent(id))
     health.database = .Ready

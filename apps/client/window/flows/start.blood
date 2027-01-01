@@ -1,0 +1,31 @@
+/// The start of the app, until its data and its server are there. `client.welcome` has the page and its states.
+namespace client.window
+
+fn State.on_launch(mut s: State, move m: client.launch.Msg, mut cmds: ui.Cmds<Msg>) {
+    let (probes, updates) = (m is .Health(_, _), s.launch.gate is .Health(_, .Upgrade { .. }, _))
+    if m is .Begin { cmds.after(std.time.millis(2000), .Launch(.Waiting)) }
+    if m is .Opened(_) {
+        let try_number = s.launch.tries
+        cmds.after(std.time.millis(6000), .Launch(.Slow { try_number }))
+        cmds.after(std.time.millis(20_000), .Launch(.Late { try_number }))
+    }
+    if probes { cmds.after(std.time.millis(if updates { 500 } else { 2000 }), .Launch(.Probe)) }
+    match s.launch.on(move m) {
+        .SignIn => s.handle(.OpenSettings(client.settings.pages.sign_in_row("claude-code")), mut cmds)
+        .Reveal => if s.front() is .Main { s.go_to(.Page, mut cmds) }
+        .None | .Open | .Check | .Save => {}
+    }
+    if s.launch.gate is .Server(_, .Starting | .Slow | .Late) {
+        for machine in s.known.machines {
+            if machine.id.text == "local" { let _ = s.launch.on(.Reach(machine.reach.clone())) }
+        }
+    }
+}
+/// The layouts are in the same file as the rest of the data, and the page of the start says what is wrong with that.
+fn State.say_layouts_failed(s: State, move reason: str, mut cmds: ui.Cmds<Msg>) {
+    if s.launch.gate is .Problem(.LocalData(_)) { return }
+    if s.launch.waits_for_data() { cmds.after(std.time.millis(500), .LayoutReadFailed(move reason)); return }
+    let alert = ui.Alert.new<Msg>("Could not load your workspace layouts", reason)
+    alert.cancel("OK")
+    cmds.alert(move alert)
+}

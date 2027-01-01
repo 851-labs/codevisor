@@ -5,7 +5,7 @@ Package {
     deps: [
         Dep { name: "client.web" }
         Dep { name: "webview", allow_ffi: true }
-        Dep { name: "core" }
+        Dep { name: "core" }, Dep { name: "motion", source: .Blood }
         Dep { name: "client.composer", allow_ffi: true }, Dep { name: "client.drafts" }
         Dep { name: "client.local_time" }
         Dep { name: "client.chrome_setup", allow_ffi: true }

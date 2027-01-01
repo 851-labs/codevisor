@@ -28,6 +28,13 @@ On macOS 26.6.2, a disposable Swift-format profile kept its notification grant t
 
 ![The first message after setup](screens/launch-first-message.png)
 
+- [x] Start the packaged app while a stand-in for the server was away for four seconds and then brought its data to a new version. The mark stood alone, then each step came with its count.
+- [x] Start it without a server, with one that had written down why it ended, and with a damaged file of data. After 20 seconds the first two said so, with Try Again and Continue Anyway. The third said it at once and offered the data folder. Try Again went on with the start once the file was repaired. A server that came late was taken without a click.
+
+![Each step while the data is brought to a new version](screens/start-update.png)
+
+![After six seconds without a server](screens/start-slow.png)
+
 ## Verified on Linux
 
 Two scratch profiles made with the Swift migration SQL and its checksum opened straight into the workspace twice in each appearance, even though the server offered fresh setup. The completion flag, an unknown settings field, sound list, draft, preference, schema checksum and completed migration record survived. Packaged Mac permission grants still need a separate check.
@@ -62,8 +69,8 @@ A successful recent-project scan with no results shows a checkmark and “None f
 
 - [ ] (M) Keep settled permissions when upgrading from the packaged Swift app. (waits for client-mac-2)
 - [ ] (M) Wait for a macOS folder prompt and retry after macOS denies access. The development server already had access. (waits for client-mac)
-- [ ] (M) Distinguish opening local data, starting the server and upgrading data. See real upgrade progress and keep the migration record and logs available for an issue report. (waits for app-life)
-- [ ] (M) Recover from local data, update and server errors with the right retry, data folder, report or continue action. Scroll the full error and retry a failed handoff.
+- [ ] (S) See the steps of a real update of large data from a Swift version. So far a stand-in told them.
+- [ ] (S) Open the data folder and the issue report from the page of a real failure, and try again when the browser doesn’t open. So far only with made-up data.
 - [ ] (M) Complete a real Claude Code transfer or sign in from the harness page without being asked twice. (waits for client-settings)
 - [ ] (M) Install Apple developer tools on Mac, see installer failure or waiting and continue when Git becomes available. (waits for client-mac)
 - [ ] (M) Grant Accessibility and Screen Recording when Computer Use asks, see changes on returning from Settings and restart when required. (waits for client-mac)
@@ -93,11 +100,11 @@ Related Swift tests include [FirstLaunchSetup](../../../packages/swift/Codevisor
 
 ## Blood startup behavior
 
-The main window draws only the startup screen until the local profile and server have answered. A slow or unreachable server offers Continue Anyway. That decision lasts for this window. It does not write the onboarding setting, so a later launch can retry local setup. Only Get Started saves completion. If saving fails, setup stays up with a retry.
+The main window draws only the startup screen until the local profile and server have answered. An ordinary start shows the mark alone, as in Swift, with a spinner after two seconds. The server of this computer may need a moment, so its silence says nothing for 20 seconds. After six, the page says that it takes a while and offers Continue Anyway. After 20 it says what is wrong, in the words that the server left in `server-startup.json`, and goes on by itself once the server answers. While the server updates its data, a card lists each step with its count. That decision lasts for this window. It does not write the onboarding setting, so a later launch can retry local setup. Only Get Started saves completion. If saving fails, setup stays up with a retry.
 
 The installed Mac server uses the Swift application support folder. An explicit `--client-data` folder takes precedence. With a development server and no explicit profile, it uses an isolated folder under the server data directory. The client keeps these values in `client.sqlite`. When there is no such file, it makes one with the tables of the Swift app and the same entry in its migration ledger, so either app can open what the other made. The profile worker changes only the requested fields of the settings object. It never replaces an unreadable database with an empty one.
 
-Show Data Folder opens the active client profile. Report Issue opens an editable draft with the platform and startup context. The Swift report includes the error description. Blood leaves that text for the person to review and enter because it can contain file paths or private server details. Neither action posts an issue. An unsuccessful handoff stays on the failure screen and allows another attempt.
+Show Data Folder opens the active client profile. Report Issue opens an editable draft with what happened and the versions of Codevisor and the system. The Swift report includes the error description. Blood leaves that text for the person to review and enter because it can contain file paths or private server details. Neither action posts an issue. An unsuccessful handoff stays on the failure screen and allows another attempt.
 
 The Full Disk Access sheet waits for the Mac to report a grant. Its floating icon can be dragged into System Settings. The sheet also describes how to add the application with the keyboard. Blood uses the same system preflight as Swift. To avoid opening private files as a test, it offers a restart when the grant changed during this process. Development executables outside an application bundle and non-Mac hosts omit the permission.
 

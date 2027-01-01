@@ -13,7 +13,11 @@ pub service Setup {
     fn take_events() -> Vec<Reply>
 }
 
-pub enum Action { Open, Finish, Install, OpenHelp(Target) }
+pub enum Action {
+    Open, Finish, Install, ShowData
+    /// A new issue in the browser, which the person completes and posts.
+    Report { title: str }
+}
 pub enum Change { Launch(Msg), Preference(client.preferences.Update) }
 pub service Local {
     fn send(action: Action)

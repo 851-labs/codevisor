@@ -171,3 +171,36 @@ test "quit has its key and shows its question over a file and in the window of a
     let pane = kit.testing.TestWindow.open(820.0, 680.0, OutsidePage { state: move e.page.state, key })
     assert quitting_by_key(mut pane) == "asked and quit"
 }
+
+test "the cover of the start fades over the window that it reveals" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Launch(.Begin))
+    d.draw_frames(2)
+    assert d.shows("Starting Codevisor") && !d.shows("New chat")
+    d.page.state.launch.gate = .Server(.Returning, .Slow)
+    d.send_msg(.Launch(.Continue))
+    d.draw_frames(2)
+    // The window can be used at once, and nothing of the cover is left to click or to hear.
+    assert d.shows("New chat") && !d.shows("Starting Codevisor") && d.scene.wants_frame()
+}
+
+test "damaged data is said once, on the page of the start" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Launch(.Begin))
+    d.send_msg(.LayoutReadFailed("The file is damaged."))
+    assert d.alert() is .None
+    d.send_msg(.Launch(.Problem(.LocalData("The file is damaged."))))
+    d.advance_ms(600)
+    assert d.alert() is .None && d.shows("Codevisor Couldn’t Open Its Data")
+}
+
+test "however long an error is, Try Again stays in sight" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Launch(.Begin))
+    let long = ""
+    for i in 1..80 { long.push("Step $i: the disk is full.\n") }
+    d.send_msg(.Launch(.Problem(.Server(move long))))
+    d.draw_frames(2)
+    let button = d.rect_of("Try Again")
+    assert button.h > 0.0 && button.y > 300.0 && button.y + button.h < 760.0
+}
