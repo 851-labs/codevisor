@@ -107,3 +107,29 @@ An unchanged result keeps its event cursor. A new result advances the cursor eve
 | Rejected or Failed | Wake                              | Ignore                                                                   |
 | Live or Failed     | Connection ends                   | Unsubscribe once                                                         |
 | Rejected           | Connection ends                   | No subscription to release                                               |
+
+## Managed live turns
+
+| From                                         | Event                        | To and effect                                                                 |
+| -------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------- |
+| Idle or Running                              | Start                        | Running. Forward the start                                                    |
+| Running                                      | Claim pause                  | Pausing. Remain active                                                        |
+| Reloading                                    | Claim pause                  | PausingReload. Still expect a duplicate start                                 |
+| PausingReload                                | Start or load failure        | Pausing. Suppress the resumed start                                           |
+| PausingReload                                | Pause returns first          | Reloading                                                                     |
+| EndedDuringPause or Pausing                  | Start                        | Pausing. Forward                                                              |
+| CancelledDuringPause or RestartedDuringPause | Start                        | RestartedDuringPause. Retain the prior cancellation and forward the new start |
+| RestartedDuringPause                         | Pause returns                | Running. Return the prior cancellation                                        |
+| RestartedDuringPause                         | Finish                       | CancelledDuringPause. Keep the prior cancellation                             |
+| Idle or already pausing                      | Claim pause                  | Reject without contacting an agent                                            |
+| Any pause state                              | Cancelled end                | CancelledDuringPause. Keep the end and stop counting activity                 |
+| Pausing or PausingReload                     | Other end                    | EndedDuringPause. Forward and clear the recorded prompt                       |
+| Pausing                                      | Pause returns without an end | Running                                                                       |
+| EndedDuringPause                             | Pause returns                | Idle                                                                          |
+| CancelledDuringPause                         | Pause returns                | Idle. Swallow the end on success or forward it on failure                     |
+| Idle or Running                              | Request resume               | Resuming or Reloading. Preserve whether a turn already counted as active      |
+| Resuming or Reloading                        | Start                        | Running. Swallow exactly one duplicate start                                  |
+| Resuming or Reloading                        | Load fails before start      | Restore Idle or Running respectively                                          |
+| Any other state                              | Load failure                 | Keep state                                                                    |
+| Outside pause                                | End                          | Idle. Finish the turn                                                         |
+| Any                                          | Unrelated event              | Forward unchanged                                                             |
