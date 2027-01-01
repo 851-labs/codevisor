@@ -1,0 +1,17 @@
+namespace server.desktops
+
+test "only stopped desktops carry a problem" {
+    let running: Seen = .Running { number: .None }
+    let stopped: Seen = .Stopped { number: .Some(0), problem: "unavailable" }
+    assert running.shown().get("problem") is .None
+    assert running.shown().get("display") is .None
+    assert stopped.shown().is_text("problem", "unavailable")
+    assert stopped.shown().get("display") is .Some(_)
+}
+
+test "missing and outdated desktop configurations stay distinct" {
+    let absent: Seen = .Absent
+    let outdated: Seen = .Outdated
+    assert absent.shown().is_text("state", "none")
+    assert outdated.shown().is_text("state", "outdated")
+}

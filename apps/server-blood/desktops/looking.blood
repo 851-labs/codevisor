@@ -1,6 +1,26 @@
 namespace server.desktops
 
-struct Seen { state: str, number: Option<u64>, problem: Option<str> }
+enum Seen {
+    Absent,
+    Outdated,
+    Running { number: Option<u64> },
+    Stopped { number: Option<u64>, problem: str },
+}
+
+fn Seen.shown(seen: Seen) -> server.values.Value {
+    let shown = server.values.object()
+    match seen {
+        .Absent => shown.with_text("state", "none"),
+        .Outdated => shown.with_text("state", "outdated"),
+        .Running { number } => with_display(shown.with_text("state", "running"), number),
+        .Stopped { number, problem } => with_display(shown.with_text("state", "stopped"), number).with_text("problem", problem),
+    }
+}
+
+priv fn with_display(move shown: server.values.Value, number: Option<u64>) -> server.values.Value {
+    if number is .Some(display) { shown.put("display", server.values.number(display)) }
+    shown
+}
 
 const ANOTHER_SERVERS: str = "Another Codevisor server on this account already runs a desktop (codevisor-desktop.service). Remove that desktop first."
 
@@ -26,23 +46,29 @@ fn Machine.is_kept_by_other(machine: Machine, keepers: Keepers) -> bool needs { 
 
 fn Machine.seen(machine: Machine, keepers: Keepers) -> Seen needs { MachineHost } {
     let seen = machine.seen_from_outside()
-    let has_desktop = seen.state == "running" || seen.state == "stopped"
     let is_anothers = keepers.current.belongs_to_another(machine) && !keepers.other.is_set_up(machine)
-    if has_desktop && is_anothers && machine.recorded_keeper() is .Some(_) { return Seen { state: "stopped", number: seen.number, problem: .Some(ANOTHER_SERVERS.clone()) } }
-    if seen.state != "running" { return seen }
-    let problem = machine.why_ours_is_down(keepers.current)
-    if problem is .None { return seen }
-    Seen { state: "stopped", number: seen.number, problem }
+    match seen {
+        .Absent | .Outdated => seen,
+        .Running { number } | .Stopped { number, .. } => {
+            if is_anothers && machine.recorded_keeper() is .Some(_) {
+                return .Stopped { number: number.clone(), problem: ANOTHER_SERVERS.clone() }
+            }
+            if seen is .Running { .. } && machine.why_ours_is_down(keepers.current) is .Some(problem) {
+                return .Stopped { number: number.clone(), problem: problem.clone() }
+            }
+            seen
+        },
+    }
 }
 
 priv fn Machine.seen_from_outside(machine: Machine) -> Seen needs { MachineHost } {
     match machine.setup() {
-        .Outdated => Seen { state: "outdated", number: .None, problem: .None },
+        .Outdated => .Outdated,
         .Ready { display } => match server.vnc.private_socket(display.socket) {
-            .Private { .. } => Seen { state: "running", number: display.number, problem: .None },
-            .Refused { detail, .. } => Seen { state: "stopped", number: display.number, problem: .Some(detail.clone()) },
+            .Private { .. } => .Running { number: display.number },
+            .Refused { detail, .. } => .Stopped { number: display.number, problem: detail.clone() },
         },
-        _ => Seen { state: "none", number: .None, problem: .None },
+        .Absent | .Unusable => .Absent,
     }
 }
 
