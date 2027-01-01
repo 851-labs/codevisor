@@ -28,7 +28,7 @@ pub fn State.observe(mut s: State, request: Option<client.chats.Request>) {
                 if f.purpose is .Plan(old) {
                     if old == document || document.is_empty() { return }
                     if old.is_empty() {
-                        f.purpose = .Plan(document.clone())
+                        s.fill_plan(document)
                         return
                     }
                 }

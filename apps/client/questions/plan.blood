@@ -67,3 +67,17 @@ test "the plan can arrive after the card without losing edits and an old approva
     s.observe(.Some(.PlanApproval("Second proposal")))
     assert s.showing() && s.next_step() is .None
 }
+
+fn State.fill_plan(mut s: State, document: str) {
+    let next = Purpose.Plan(document.clone())
+    s.state = match move std.mem.replace(mut s.state, .Idle) {
+        .Editing(f) => { f.purpose = move next; .Editing(move f) }
+        .Failed(f, why) => { f.purpose = move next; .Failed(move f, move why) }
+        .Sending(f, reply) => { f.purpose = move next; .Sending(move f, move reply) }
+        .Waiting(f, id) => { f.purpose = move next; .Waiting(move f, id) }
+        .Idle => .Idle
+        .Continue(f) => .Continue(move f)
+        .Answered(id) => .Answered(move id)
+        .PlanCleared(doc) => .PlanCleared(move doc)
+    }
+}
