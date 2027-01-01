@@ -59,7 +59,7 @@ static void capture(int number, siginfo_t *info, void *opaque) {
     raise(number);
 }
 void cv_report_note(uint8_t step) {
-    if (atomic_load(&pending) >= 0 && step >= 1 && step <= 6)
+    if (atomic_load(&pending) >= 0 && step >= 1 && step <= 36)
         atomic_store(&steps, (atomic_load(&steps) << 8) | step);
 }
 void cv_report_fault(uint8_t kind) {
