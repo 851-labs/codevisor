@@ -16,6 +16,28 @@ fn upload_files(app: server.app.App, identity: server.cloud.Identity, sandbox: s
     files
 }
 
+priv enum ArchiveSize { Missing, Declared { bytes: f64 } }
+
+priv fn size_of_file(file: server.values.Value) -> ArchiveSize {
+    let .Some(bytes) = file.number_of("size") else { return .Missing }
+    .Declared { bytes }
+}
+
+priv fn ArchiveSize.matches(size: ArchiveSize, actual: u64) -> bool {
+    match size {
+        .Missing => false,
+        .Declared { bytes } => bytes == actual.to_f64(),
+    }
+}
+
+test "an empty archive file requires an explicit zero size" {
+    let file = server.values.object()
+    assert !size_of_file(file).matches(0)
+    assert size_of_file(file.clone().with_number("size", 0)).matches(0)
+    assert !size_of_file(file.clone().with_real("size", 1.5)).matches(1)
+    assert size_of_file(file.clone().with_number("size", 1)).matches(1)
+}
+
 pub fn download_file(app: server.app.App, sandbox: str, file: server.values.Value, target: str) needs { server.app.AppHost } fails { server.http.Refused } {
     server.http.allowed(try server.files.create_private_folder(server.files.folder_of(target)))?
     let size: u64 = 0
@@ -30,7 +52,7 @@ pub fn download_file(app: server.app.App, sandbox: str, file: server.values.Valu
         server.http.allowed(try server.files.write_at(target, size, plain, PRIVATE_FILE))?
         size = size + plain.len()
     }
-    if size.to_f64() != (file.number_of("size") ?? -1.0) { fail server.http.refused(500, "Incomplete sandbox archive") }
+    if !size_of_file(file).matches(size) { fail server.http.refused(500, "Incomplete sandbox archive") }
 }
 
 priv fn upload_file(app: server.app.App, mut shelf: PartShelf, root: str, path: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
