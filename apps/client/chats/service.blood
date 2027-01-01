@@ -5,6 +5,9 @@ pub service Chats {
     /// Tells all that is said in a chat, and then each change. When many others were opened after it, it ends with
     /// `Change.Closed`.
     fn open(machine: client.workspaces.MachineId, chat: client.workspaces.ChatId)
+    /// During a window poll, protect every visible presentation, including other windows.
+    fn shown(chat: client.workspaces.ChatId)
+    fn finish_poll()
     /// Gets the items before the first.
     fn load_earlier(chat: client.workspaces.ChatId)
     fn load_details(chat: client.workspaces.ChatId, item: str)

@@ -114,6 +114,7 @@ fn State.reveal_archive(mut s: State, known: client.workspaces.Snapshot, key: cl
 
 pub fn State.ask_reader(s: State) -> Option<Msg> needs { client.chats.Chats } {
     if s.reader is .Some(r) && r.content is .Chat(chat) {
+        chat.shown()
         if move chat.ask(r.machine, true) is .Some(m) { return .Some(.History(r.id.clone(), move m)) }
     }
     .None

@@ -116,6 +116,9 @@ pub fn State.readable_chat(s: State) -> Option<client.workspaces.ChatId> {
 }
 pub fn State.accepts(s: State, event: client.chats.ChatEvent) -> bool { event.chat == s.chat }
 
+/// Mark visible even when a pending search or upload takes this poll.
+pub fn State.shown(s: State) needs { client.chats.Chats } { client.chats.Chats.shown(s.chat) }
+
 /// Asks for one thing that is to be asked, and gives the message that says so. `shows` is whether a person sees the
 /// pane: a chat that nobody sees isn't opened.
 pub fn State.ask(

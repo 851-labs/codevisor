@@ -40,7 +40,15 @@ pub fn run_worker(
                     if resume_sending(state, chat) is .Some(number) {
                         asking.push(fork { deliver(number, state, folder) })
                     }
-                    if close_oldest(state) is .Some(number) && numbers.find_index({ n => n == number }) is .Some(i) {
+                }
+                .Trim(visible) => {
+                    let closed = worker.shared_lock(state).with { mut l =>
+                        let removed = l.state.trim(visible)
+                        for f in removed { post(l, f.chat, [.Closed]) }
+                        [f.number for f in removed]
+                    }
+                    for number in closed {
+                        let i = numbers.find_index({ n => n == number }) ?? continue
                         let _ = numbers.try_remove(i)
                         if move following.try_remove(i) is .Some(task) { std.tasks.Task.cancel(move task) }
                     }
@@ -99,16 +107,6 @@ priv fn open_chat(
         if move f.words() is .Some(all) { publish(l, chat, [.Whole(move all)], [], .Some(f.connection.clone())) }
         else if !f.outgoing.is_empty() { post(l, chat, [.Waiting(words_of(f.outgoing))]) }
         number
-    }
-}
-priv fn close_oldest(
-    state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>
-) -> Option<u64> needs { worker.Wake } {
-    worker.shared_lock(state).with { mut l =>
-        match move l.state.close_oldest() {
-            .Some(f) => { post(l, f.chat, [.Closed]); .Some(f.number) }
-            .None => .None
-        }
     }
 }
 priv fn number_of(

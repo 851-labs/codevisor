@@ -7,6 +7,7 @@ namespace client.chats.live
 
 pub enum Job {
     Open { machine: client.workspaces.MachineId, chat: client.workspaces.ChatId }
+    Trim(Vec<client.workspaces.ChatId>)
     LoadEarlier(client.workspaces.ChatId)
     LoadDetails(client.workspaces.ChatId, str)
     Prompt { chat: client.workspaces.ChatId, change: PromptChange }
@@ -24,9 +25,33 @@ pub fn open() -> (
 priv fn pass_on(client_end: worker.ClientEnd<Job, client.chats.ChatEvent>, move job: Job) {
     client_end.send_latest(move job, { _ => false })
 }
+/// Reuse the list across polls. An unchanged frame neither copies IDs nor wakes the worker.
+priv struct Presentations {
+    chats: Vec<client.workspaces.ChatId> = []
+    next: u64 = 0
+    dirty: bool = false
+}
 pub layer LiveChats(
     client_end: worker.ClientEnd<Job, client.chats.ChatEvent>
 ): client.chats.Chats needs { std.sys.Random } {
+    let visible: std.sync.Mutex<Presentations> = std.sync.Mutex.new(Presentations {})
+    fn shown(chat: client.workspaces.ChatId) {
+        visible.with { mut v =>
+            if v.next == v.chats.len() { v.chats.push(chat.clone()); v.dirty = true }
+            else if v.chats[v.next] != chat { v.chats[v.next] = chat.clone(); v.dirty = true }
+            v.next += 1
+        }
+    }
+    fn finish_poll() {
+        let changed: Option<Vec<client.workspaces.ChatId>> = visible.with { mut v =>
+            while v.chats.len() > v.next { let _ = v.chats.try_remove(v.chats.len() - 1); v.dirty = true }
+            v.next = 0
+            if !v.dirty { return .None }
+            v.dirty = false
+            .Some(v.chats.clone())
+        }
+        if move changed is .Some(ids) { pass_on(client_end, .Trim(move ids)) }
+    }
     fn open(machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) {
         pass_on(client_end, .Open { machine: machine.clone(), chat: chat.clone() })
     }
@@ -53,7 +78,14 @@ pub layer LiveChats(
         pass_on(client_end, .Queue { chat: chat.clone(), change: change.clone() })
     }
     fn stop(chat: client.workspaces.ChatId) { pass_on(client_end, .Stop(chat.clone())) }
-    fn take_events() -> Vec<client.chats.ChatEvent> { client_end.take_events() }
+    fn take_events() -> Vec<client.chats.ChatEvent> {
+        let events = client_end.take_events()
+        // A first page or a finished turn may have turned a busy chat into an idle one.
+        if events.any({ e => e.changes.any({ c => !(c is .Item(.Turn(t)) && t.progress is .Running(_)) }) }) {
+            visible.with { mut v => v.dirty = true }
+        }
+        events
+    }
 }
 
 priv fn submit_prompt(

@@ -48,3 +48,15 @@ test "the pending send is announced only until the original prompt arrives" {
         assert !d.shows("Sending")
     }
 }
+
+test "releasing an idle transcript keeps the draft for the next visit" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.click("Message")
+        d.type_text("Compare with yesterday")
+        assert !d.page.state.known.items.is_empty()
+        say(mut d, .Closed)
+        assert d.page.state.known.items.is_empty()
+        assert d.page.state.composer.text() == "Compare with yesterday"
+    }
+}

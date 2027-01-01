@@ -233,6 +233,7 @@ pub fn State.ask(
     }
     if shows && s is .Desktop(.Requested(_)) { return .Some(.Desktop(.Start(space.machine.clone()))) }
     if s is .Chat(part) {
+        if shows { part.shown() }
         if part.ask_find(.Some(space.machine.clone())) is .Some(m) { return .Some(.Chat(move m)) }
         if part.ask_browser() is .Some(m) { return .Some(.Chat(move m)) }
         if shows && part.ask_body(space.machine) is .Some(m) { return .Some(.Chat(move m)) }

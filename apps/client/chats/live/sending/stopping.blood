@@ -19,7 +19,7 @@ fn want_stop(
         .Some(l.state.followed[i].number)
     }
 }
-priv fn Followed.is_running(f: Followed) -> bool {
+fn Followed.is_running(f: Followed) -> bool {
     let .Some(r) = f.record else { return false }
     let n = r.items.len()
     n > 0 && r.items[n - 1] is .Turn(client.chats.Turn { progress: .Running(_), .. })

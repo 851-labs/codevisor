@@ -217,6 +217,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         let support = s.known.tab_options(space.machine, .Workspace)
         for m in move s.pages[i].ask(space, shows, support) { out.push(.Page(space.id.clone(), move m)) }
     }
+    client.chats.Chats.finish_poll()
     for m in move s.preview.ask() { out.push(.Preview(move m)) }
     out.append_move(s.learned())
     let boxes = s.settings is .Some(page) && page.place().in_list() is .Sandboxes
