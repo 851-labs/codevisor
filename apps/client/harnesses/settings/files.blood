@@ -1,0 +1,35 @@
+namespace client.harnesses.settings
+
+fn Known.shared_files(k: Known, id: str, mut out: Vec<client.settings.rows.Section<Msg>>) {
+    if id != "pi" && id != "opencode" && id != "codex" && id != "devin" { return }
+    let files = k.harnesses.files
+    let rows: Vec<client.settings.rows.Row<Msg>> = []
+    let show = Msg.Act(.Files)
+    match files.ask() {
+        .Rest => {
+            if files is .First(_) {
+                rows.push(.open("shared files", "Sign-ins from a file", .Quiet, move show))
+            } else {
+                if files.value() is .Some(all) {
+                    for file in all { if file.harness == id { add_file(file.report, mut rows) } }
+                }
+                if rows.is_empty() { rows.push(.value("no files", "No shared sign-ins from a file", "")) }
+            }
+        }
+        .Wanted | .Sent(_) | .Outdated(_) =>
+            rows.push(.new("reading", "Sign-ins from a file", .Buttons { status: .Busy("Checking…"), buttons: [] }))
+        .Failed(_) => rows.push(client.settings.rows.Row.value<Msg>("failed", "Sign-ins from a file", "")
+            .in_state(.Failed { reason: "Couldn’t load shared sign-ins.", again: .Some(move show) }))
+    }
+    let section = client.settings.rows.Section.new("Shared Sign-ins", move rows).counts_for(.Account)
+    if files is .Known(_, .Rest) { section.buttons.push(.new("Refresh", .Act(.Files))) }
+    out.push(move section)
+}
+priv fn add_file(report: client.harnesses.FileReport, mut rows: Vec<client.settings.rows.Row<Msg>>) {
+    match report {
+        .Invalid => rows.push(client.settings.rows.Row.value<Msg>("invalid", "The shared file couldn’t be read.", "")
+            .about("Check the file on the machine that shared it, then refresh."))
+        .OnMachine => rows.push(.value("external", "Manage this sign-in on its original machine.", ""))
+        .Found(items) => for (name, kind) in items { rows.push(.value("shared $name", name, kind)) }
+    }
+}

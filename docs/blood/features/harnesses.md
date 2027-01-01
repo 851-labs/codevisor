@@ -49,17 +49,29 @@ Some versions of OpenCode repeat the code prompt while checking the answer.
 Settings checks that attempt again until it finishes. A late reply cannot replace
 the provider list for another profile.
 
+## Recovery and shared sign-ins
+
+Cancelling a browser prompt stops that attempt. If the machine keeps the new
+empty account, starting again in this window reuses it. Settings never silently
+deletes a profile. Sign-ins from a file loads provider names and credential types
+on request. The worker reports malformed files without passing file contents to
+the page.
+
+After saving an installation preference, Settings asks each reachable machine to
+apply the synced catalog. Its response can explain why a chat needs to finish.
+The machine row stays visible during removal and refreshes until the program
+has gone. A machine that is offline still needs a reconnect check.
+
+Project import lives in [Projects](projects.md). The project flow offers earlier
+sessions in that folder and lets the person skip importing.
+
 ## Left
 
-- [ ] (S) Cancelling browser sign-in can leave a signed-out New Account. Let me retry without another empty account.
-- [ ] (M) Add a harness on every machine, including one that reconnects later.
+- [ ] (M) Check that a machine that was offline also installs or removes a harness after reconnecting.
 - [ ] (M) Update a harness and watch it. See when a check fails, when the version is unknown, and when a chat has to finish first.
-- [ ] (S) See the state of each machine change by itself while something is installed or updated. Installing has been tried only from a chat.
+- [ ] (S) Check that each machine shows live progress during updates. Installation and removal now refresh automatically.
 - [ ] (S) Retry a file that fails to start and check that I see the machine’s explanation.
-- [ ] (S) Uninstall a harness everywhere after a question that says that chats and accounts stay.
 - [ ] (S) Know where a harness comes from: part of Codevisor, a desktop app, a package manager or a file, and copy the command when I have to install it myself.
-- [ ] (S) See sign-ins that came from a file and count on all machines beside those of one machine, and why a file didn't work.
-- [ ] (S) Be offered the chats that I had with an agent before Codevisor when I add a project, with Import or Not Now. This waits for client-projects.
 - [ ] (M) The page beside the Swift one in light and dark: the list, one harness and its accounts.
 
 ## Parity check

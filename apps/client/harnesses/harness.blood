@@ -91,6 +91,7 @@ pub fn Step.url(s: Step) -> Option<str> {
     /// By the id of a `Way`.
     AddProfile(str)
     Install(str)
+    Apply(Wanted)
     Update
     /// Looks again whether it works.
     Check, CheckUpdates
@@ -126,3 +127,6 @@ test "what is missing is said one at a time, the program before the account" {
 pub fn Flow.new(id: str, account: str, move step: Step) -> Flow {
     Flow { id: id.clone(), account: account.clone(), step }
 }
+
+pub struct SharedFile { pub harness: str, pub report: FileReport }
+pub enum FileReport { Found(Vec<(str, str)>), Invalid, OnMachine }

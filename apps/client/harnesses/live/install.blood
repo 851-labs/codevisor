@@ -1,8 +1,8 @@
 namespace client.harnesses.live
 
 pub enum Operation {
-    Profile(str), Provider(client.harnesses.Catalog, client.harnesses.ProviderRequest)
-    List, Choose(api.SyncEntry), Install(str, str), Account(AccountCall), Rescan, Update(str), CheckUpdates(str)
+    Apply(str), Profile(str), Provider(client.harnesses.Catalog, client.harnesses.ProviderRequest)
+    Files, List, Choose(api.SyncEntry), Install(str, str), Account(AccountCall), Rescan, Update(str), CheckUpdates(str)
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Check { harness_ids: Vec<str> }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Method { method_id: str }
@@ -17,6 +17,8 @@ impl client.calls.Question<client.harnesses.Event> for Operation {
             })
             .Choose(entry) => api.put_sync("harnesses", api.PutSyncRequest { entries: [entry.clone()] })
             .Account(a) => a.request()
+            .Apply(_) => api.post_sync_harnesses_reconcile()
+            .Files => api.get_sync("harness-credentials")
             .Rescan => api.post_harnesses_rescan()
             .CheckUpdates(harness) => api.Request {
                 method: .Post, path: "/v1/harnesses/check-updates"
@@ -42,6 +44,8 @@ impl client.calls.Question<client.harnesses.Event> for Operation {
             .Profile(_) => .Done(id, reply.done())
             .Choose(entry) => .Done(id, accepted(entry, reply))
             .Account(a) => a.event(id, reply)
+            .Apply(harness) => .Done(id, applied(harness, reply))
+            .Files => .Files(id, shared_files(reply))
             .Rescan | .Update(_) | .CheckUpdates(_) => .Done(id, reply.done())
             .List => .Listed(id, match reply.read<Vec<api.Harness>>() {
                 .Ok(all) => .Ok([agent(h) for h in all])
@@ -92,7 +96,7 @@ priv fn program(h: api.Harness) -> client.harnesses.Program {
                 work: .Updating, reason: (work.error ?? "Check for updates and try again.").clone(), again: .Update
             }
             .Failed if work.failed_phase is .Some(.Uninstalling) => return .Failed {
-                work: .Uninstalling, reason: (work.error ?? "Check this machine again.").clone(), again: .Check
+                work: .Uninstalling, reason: (work.error ?? "Check this machine again.").clone(), again: .Apply(.No)
             }
             .Idle | .Failed | .Unrecognized(_) => {}
         }

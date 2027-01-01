@@ -1,0 +1,57 @@
+namespace client.harnesses.live
+
+// Keep the document on the worker. Only display names, kinds and validation
+// results may cross into the page, including on malformed input.
+fn shared_files(reply: api.Reply) -> Result<Vec<client.harnesses.SharedFile>, api.Failure> {
+    let doc = match move reply.read<api.SyncDocument>() {
+        .Ok(value) => move value
+        .Err(reason) => return .Err(move reason)
+    }
+    let out: Vec<client.harnesses.SharedFile> = []
+    for entry in doc.entries {
+        if entry.deleted == .Some(true) { continue }
+        let harness = match entry.key {
+            "opencode-auth" => "opencode", "pi-auth" => "pi"
+            "codex-auth-file" => "codex", "devin-credentials-file" => "devin"
+            _ => continue
+        }
+        let report = inspect_file(harness, entry.value)
+        out.push(client.harnesses.SharedFile { harness, report: move report })
+    }
+    .Ok(move out)
+}
+
+priv fn inspect_file(harness: str, value: api.Json) -> client.harnesses.FileReport {
+    let .Ok(content) = move (try value.read<str>()) else { return .Invalid }
+    if content.is_empty() { return .Found([]) }
+    if harness == "devin" { return .Found([("Devin", "Credential file")]) }
+    let .Ok(fields) = move (try std.json.decode<std.Map<str, api.Json>>(content)) else { return .Invalid }
+    if harness == "codex" {
+        if (try fields.get("tokens")) is .Ok(_) { return .OnMachine }
+        if (try fields.get("OPENAI_API_KEY")) is .Ok(raw) {
+            if (try raw.read<str>()) is .Ok(key) && !key.is_empty() { return .Found([("OpenAI", "API key")]) }
+            return .Invalid
+        }
+        return .Found([])
+    }
+    let found: Vec<(str, str)> = []
+    for (provider, raw) in fields.entries() {
+        let .Ok(item) = move (try raw.read<std.Map<str, api.Json>>()) else { continue }
+        let .Ok(kind) = try item.get("type") else { continue }
+        let name = kind.read<str>() ?? ""
+        if name == "oauth" || name.is_empty() || (harness == "pi" && name != "api_key") { continue }
+        let label = if name == "api" || name == "api_key" { "API key" } else { "External sign-in" }
+        found.push((provider.clone(), label))
+    }
+    found.sort_by { a, b => a.0.cmp(b.0) }
+    .Found(move found)
+}
+
+test "shared files expose only metadata and separate malformed files from machine sign-ins" {
+    let source = api.Json.of(r#"{"demo":{"type":"api_key","key":"sample"},"other":{"type":"oauth"}}"#)
+    assert inspect_file("pi", source) is .Found(items) && items == [("demo", "API key")]
+    assert inspect_file("opencode", api.Json.of("{")) is .Invalid
+    assert inspect_file("codex", api.Json.of(r#"{"tokens":{}}"#)) is .OnMachine
+    assert inspect_file("codex", api.Json.of(r#"{"OPENAI_API_KEY":"sample"}"#)) is .Found(items)
+        && items == [("OpenAI", "API key")]
+}
