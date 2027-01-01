@@ -35,13 +35,13 @@ pub fn State.draw(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
                 match page.input {
                     .Plain(value) => {
                         kit.text_field(mut v, "answer", hint, value, look, p, { move t => .Type(move t) })
-                        if page.other() { v.tell_first(.Field(field)) }
+                        if page.other() && v.place_of(field) is .None { v.tell_first(.Field(field)) }
                     }
                     .Secret(value) => {
                         v.scope("secret", { (move m: kit.SecretMsg) -> Msg => .Secure(move m) }) { mut v =>
                             kit.secure_field(mut v, "answer", hint, value, look, p)
                         }
-                        if page.other() { v.tell_first(.Field(secure)) }
+                        if page.other() && v.place_of(secure) is .None { v.tell_first(.Field(secure)) }
                     }
                 }
             }
@@ -63,7 +63,7 @@ pub fn State.draw(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
                 v.key(.Right, ui.Mods {}, .Next)
                 v.key(.Space, ui.Mods {}, .Toggle)
                 for n in 0..std.num.min<u64>(9, page.count()) {
-                    v.key(.Char { ch: '1' + n.to_u32() }, ui.Mods {}, .Choose(n))
+                    v.key(.Char('1' + n.to_u32()), ui.Mods {}, .Choose(n))
                 }
             }
             v.key(.Enter, ui.Mods {}, .Enter)

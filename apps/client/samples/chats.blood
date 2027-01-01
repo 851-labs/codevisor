@@ -189,7 +189,29 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
         "add-an-rss-feed-to-the-blog" => turn("work", [], .Failed { reason: "The build broke." })
         _ => turn("work", ["Done. The tests pass, and the change is in one commit."], .Ended { seconds: 38 })
     }
-    client.chats.Chat { items: [prompt("ask", "$first${ask[1..]}."), move last] }
+    let chat = client.chats.Chat { items: [prompt("ask", "$first${ask[1..]}."), move last] }
+    if name == "fix-search-for-flag-emoji" {
+        chat.request = .Some(.Question(client.chats.Questionnaire {
+            id: "flag-matching", questions: [
+                client.chats.Question {
+                    id: "search", title: "What should flag search match?", other: true
+                    options: [
+                        client.chats.AnswerOption { label: "Country names", detail: "For example, Japan" }
+                        client.chats.AnswerOption { label: "Two-letter codes", detail: "For example, JP" }
+                        client.chats.AnswerOption { label: "Both" }
+                    ]
+                }
+                client.chats.Question {
+                    id: "places", title: "Where should the change apply?", multiple: true, other: true
+                    options: [
+                        client.chats.AnswerOption { label: "Emoji picker" }
+                        client.chats.AnswerOption { label: "Quick search" }
+                    ]
+                }
+            ]
+        }))
+    }
+    move chat
 }
 /// More than most chats ever get.
 priv const LONG_CHAT_TURNS: u64 = 200
