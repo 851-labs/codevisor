@@ -20,11 +20,11 @@ pub fn queue_from_system(app: server.app.App, chat: str, text: str) -> server.va
     app.with_store({ mut store => server.chats.queue_prompt(mut store.db, server.chats.NewPrompt { session: chat.clone(), text: text.clone(), origin: .Some("system") })? })?
 }
 
-pub fn queue_first(app: server.app.App, chat: str, text: str) needs { server.app.AppHost } fails { server.db.Failure } {
-    app.with_store({ mut store => store.atomic({ mut store =>
-        let item = server.chats.queue_prompt(mut store.db, server.chats.NewPrompt { session: chat.clone(), text: text.clone(), origin: .Some("system") })?
-        let _ = server.chats.reorder_prompts(mut store.db, chat, [item.said("id")])?
-    })? })?
+fn queue_first(app: server.app.App, chat: str, text: str) needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => store.atomic({ mut store => put_first(mut store, chat, text)? })? })? }
+
+fn put_first(mut store: server.app.Store, chat: str, text: str) needs { server.db.Host } fails { server.db.Failure } {
+    let item = server.chats.queue_prompt(mut store.db, server.chats.NewPrompt { session: chat.clone(), text: text.clone(), origin: .Some("system") })?
+    let _ = server.chats.reorder_prompts(mut store.db, chat, [item.said("id")])?
 }
 
 fn claim_next(app: server.app.App, chat: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {

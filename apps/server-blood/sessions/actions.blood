@@ -58,8 +58,7 @@ priv fn answers_parked(app: server.app.App, chat: str, id: str, answer: server.v
     let .Some(question) = server.prompts.parked_question(app, chat)? else { return false }
     if question.said("questionId") != id { return false }
     if server.prompts.leaves_plan_mode(question, answer) { leave_plan_mode(app, chat)? }
-    server.prompts.settle_question(app, chat, question, answer)?
-    server.prompts.queue_first(app, chat, server.prompts.answer_prompt(question, answer))?
+    server.prompts.answer_parked(app, chat, question, answer)?
     server.prompts.drain_later(app, chat)
     true
 }

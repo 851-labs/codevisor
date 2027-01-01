@@ -42,56 +42,53 @@ The `server` kit leaves out `plugins/accounts/plugin-account-routes`, which woul
 services, and `routes/harness-updates`, which would run real installers. The other tests get a shell
 that refuses installers.
 
-In the `server` kit some of Node's tests can't pass. They reach into the Node process to stop a clock
-or replace a function, which has no equal in another process. The `app` kit covers the same behavior
-from outside:
+### Tests that work only inside Node
 
-| Tests that can't pass in `server`                                               | Covered in `app` by     |
-| ------------------------------------------------------------------------------- | ----------------------- |
-| `routes/bot-fork-machines`                                                      | `bot-fork-machines`     |
-| `routes/bot-threads-fleet`, `routes/remote-creators`                            | `machine-bots`, `fleet` |
-| `routes/bot-roster`, on two machines                                            | `machine-bots`          |
-| `routes/auto-resume`, `routes/bot-usage-hold`                                   | `usage-limits`          |
-| `routes/runtime-account-follow`                                                 | `chat-accounts`         |
-| `routes/session-fork`                                                           | `chat-forks`            |
-| `routes/session-tasks`, `routes/session-config`, `routes/session-orchestration` | `chat-agents`           |
-| `routes/workspace-git`, reused branches                                         | `branch-pull-requests`  |
-| `routes/feed`, on two machines                                                  | `feed`                  |
-| `routes/update-run-routes`                                                      | `updates`               |
-| `restart-drain`, the progress test                                              | `app-update-progress`   |
-| `sandbox-cloud`                                                                 | `cloud-sandboxes`       |
+The `server` kit passes on Blood, so a failure there is new. It skips 243 of Node's 2,848 tests, listed
+by name in `app/inside-node.json`. They replace a service, a function or the clock inside the Node
+process, or look at its memory, and none of that reaches another process. The `app` kit covers the same
+areas from outside:
 
-### What still fails in the `server` kit
+| Area                                   | Skipped | What the tests do                                                                        | Covered in `app` by                                                                                        |
+| -------------------------------------- | ------: | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Chats and turns                        |      23 | Hold a turn, a job or a retry inside the process, or watch calls to a fake agent runtime | `chat-agents`, `chat-accounts`, `gateway`, `usage-limits`, `remote-work`                                   |
+| Bots                                   |      20 | Run several machines in one process, or move the process's own clock                     | `machine-bots`, `bot-fork-machines`, `bot-pictures`, `usage-limits`, `cloud-sandboxes`                     |
+| Agents and files on other machines     |      36 | Run several machines in one process, or hand the server a fake gateway                   | `fleet`, `machine-bots`, `feed`, `remote-work`, `cloud`, `cloud-sandboxes`                                 |
+| Projects and workspaces                |       6 | Wait for a job inside the process, move its clock, or break a step in the middle         | `branch-pull-requests`, `remote-work`                                                                      |
+| Sign-ins and accounts                  |      23 | Hand the server a fake account service                                                   | `account-sign-ins`, `provider-sign-ins`, `shared-accounts`, `git-hosts`, `first-run`                       |
+| Plugins, tool servers and skills       |      24 | Hand the server a fake plugin, tool server or skill manager                              | `plugin-accounts`, `plugin-discovery`, `plugin-events`, `managed-plugins`, `mcps`, `native-mcps`, `skills` |
+| Settings that sync                     |       7 | Seed or watch the tool server manager and the harness installer inside the process       | `old-identity`, `mcps`, `harness-installs`                                                                 |
+| Sandboxes                              |      39 | Hand the server a fake sandbox service                                                   | `sandboxes`, `cloud-sandboxes`, `managed-plugins`                                                          |
+| Codevisor Cloud and direct connections |       9 | Hand the server a fake cloud connection                                                  | `cloud`                                                                                                    |
+| Screens, simulators and voice          |      37 | Hand the server a fake desktop, screen, simulator or voice service                       | `desktop-setup`, `desktop-command`, `linux-desktops`, `screen-sharing`, `simulators`, `voice`              |
+| Starting, updating and pages           |      16 | Start parts of the server by hand, or hand it a fake updater or page reader              | `serve`, `updates`, `web-pages`, `machine-doors`                                                           |
+| Test tools                             |       3 | Test the test fixtures or a tool for developers                                          | Not needed                                                                                                 |
 
-The goal is zero. `node run.mjs server --on-node` runs the same tests against the TypeScript server
-in a process of its own (`app/node-server.mjs`). A test that fails there in the same way reaches into
-Node's process and needs rewriting. A test that passes there and fails on Blood shows a gap in Blood.
-The stand-in has no plugin catalog, desktop, simulators, voice or sandboxes, so a test of those that
-fails on both with different errors still has to be read.
+Nothing outside Node covers these, because they need a fault or a moment that only the process itself
+can cause:
 
-On January 1, 2027, 252 of 2,836 tests failed on Blood:
+- A new agent's first message can't be saved, and somebody has switched the branch of its new worktree
+  meanwhile (`routes/agent-start`).
+- A tool server is removed while it is being turned off for one machine (`routes/mcp-machine`).
+- One server keeps trying to save while another sends the same chat's messages
+  (`routes/prompt-queue-retry`).
+- An event arrives while an app is still reading older ones (`routes/events`).
+- The answer about a pull request is a minute old (`routes/git-review`), and a folder's remote is added
+  after the project (`routes/project-repo-identity`).
+- The browser is told which kind of device a message came from (`routes/session-browser-cleanup`).
+- The computer stays awake only while an agent works (`server`).
 
-| Area                                  | Failing | Same failure on Node | To be read or checked |
-| ------------------------------------- | ------: | -------------------: | --------------------: |
-| Chats, turns and queues               |      50 |                   45 |                     5 |
-| Bots, feed and other machines         |      55 |                   45 |                    10 |
-| Sync and settings                     |      25 |                   19 |                     6 |
-| Harness sign-ins and accounts         |      13 |                   13 |                     0 |
-| Files and Git                         |      11 |                   11 |                     0 |
-| Plugins and tool servers              |      22 |                   10 |                    12 |
-| Sandboxes                             |      38 |                   38 |                     0 |
-| Screen, desktop, simulators and voice |      37 |                   20 |                    17 |
-| Now and then                          |       1 |                      |                     1 |
+`node run.mjs server --every-test` runs the skipped tests too. `node run.mjs server --on-node` runs all
+of them against the TypeScript server in a process of its own (`app/node-server.mjs`). A new test that
+fails there in the same way reaches into Node. Write it so that it works from outside. To make saving
+fail, for example, use a database trigger (`failing-saves-test-support.ts`). Add a test to the list only
+when that can't be done, and say above if nothing else covers it. A test that passes there and fails on
+Blood shows a gap in Blood.
 
-The tests in the last column have all been read. Each passes in a fake service or watches a function
-inside Node's process, and none shows a gap in Blood.
-
-The one that fails now and then is the restart test in `routes/fresh-agent-sessions`. Its fake
-runtime restarts without closing the runner's connection, and the fake runner reports that its agents
-are gone up to 3 ms later. A message sent in between goes to the old agent. When a real runner goes
-away its connection closes, and Blood then forgets its agents at once.
-
-A rewritten test has to pass in Node's own suite, with `--on-node` and on Blood.
+The restart test in `routes/fresh-agent-sessions` fails now and then. Its fake runtime restarts without
+closing the runner's connection, and the fake runner reports that its agents are gone up to 3 ms later.
+A message sent in between goes to the old agent. When a real runner goes away its connection closes, and
+Blood then forgets its agents at once.
 
 Where the TypeScript server is wrong and Blood is right:
 

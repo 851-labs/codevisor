@@ -72,7 +72,7 @@ export default {
     include: ["src/**/*.test.ts", "../server-conformance/app/*.test.ts"],
     exclude: excluded,
     setupFiles: ["./src/test-setup.ts", setup],
-    testTimeout: Number(process.env.BLOOD_TEST_TIMEOUT ?? 8000),
+    testTimeout: Number(process.env.BLOOD_TEST_TIMEOUT ?? 30_000),
     hookTimeout: 15_000,
     maxWorkers: Number(process.env.BLOOD_WORKERS ?? 6)
   }

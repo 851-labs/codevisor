@@ -7,6 +7,7 @@ import { worktreeTrashQueue } from "@codevisor/worktrees"
 import { Effect, Schema } from "effect"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { failSaving } from "../failing-saves-test-support.js"
 import { jsonRequest, listEvents, waitFor } from "../test-support.js"
 import { field } from "../unknown-values.js"
 import { createBot, decodeBot, git, listBots, listProjects, setUp } from "./bot-test-support.js"
@@ -193,9 +194,7 @@ describe("bot routes", () => {
         Effect.die(new Error("harness is not signed in"))
       )
     } else {
-      vi.spyOn(running.services.db, "createBot").mockReturnValueOnce(
-        Effect.die(new Error("disk full"))
-      )
+      failSaving(running.services, { table: "bots", message: "disk full" })
     }
     const projectsBefore = await listProjects(running)
     const closesBefore = running.agents.closes.length
