@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { openFeed } from "./try-feed.mjs"
-import { PACKAGED, UNIT, ask, buildIn, connected, data, hasSystemd, health, healthyServer, home, openApp, processesOf, programOf, startOf, until, username } from "./try-person.mjs"
+import { PACKAGED, UNIT, ask, buildIn, connected, data, environment, hasSystemd, health, healthyServer, home, openApp, processesOf, programOf, startOf, until, username } from "./try-person.mjs"
 
 const own = join(home, ".codevisor")
 const ownServer = join(own, "server")
@@ -24,14 +25,33 @@ async function update() {
   await runs(installed + 1)
   assert.equal(plan().runs.desktop.server_unit, hasSystemd ? UNIT : null)
 
-  feed.publish("app", installed + 2, "crashes")
+  await ask("/v1/projects", { folderPath: home, name: "since the update" })
+  await goBack()
+  await runs(installed)
+  assert.ok(JSON.stringify(await ask("/v1/projects")).includes("since the update"), "what was made since the update is gone")
+  assert.equal((await offer()).updateAvailable, false, "the version that the person left is offered again")
+
+  feed.publish("app", installed + 2, "works")
   await updateFromElsewhere(installed + 2, appNow())
+  await becomes((state) => state === "healthy")
+  await runs(installed + 2)
+
+  feed.publish("app", installed + 3, "crashes")
+  await updateFromElsewhere(installed + 3, appNow())
   await becomes((state) => state.restored?.why === "crashed")
-  await runs(installed + 1)
-  assert.ok(!existsSync(folderOf(installed + 2)), "the version that crashed is still there")
+  await runs(installed + 2)
+  assert.ok(!existsSync(folderOf(installed + 3)), "the version that crashed is still there")
   assert.equal((await offer()).updateAvailable, false, "the version that crashed is offered again")
   process.kill(appNow(), "SIGTERM")
-  console.log(`try-update: ${username}: ${installed} → ${installed + 1}, and back from ${installed + 2}`)
+  console.log(`try-update: ${username}: ${installed} → ${installed + 1}, back because the person wants it, → ${installed + 2}, and back from ${installed + 3}`)
+}
+
+async function goBack() {
+  const app = appNow()
+  const updater = join(folderOf(installed + 1), "libexec/codevisor-update")
+  execFileSync(updater, ["go-back", join(own, "update/update.json")], { env: environment() })
+  await until("the newer app ends", () => programOf(app) === "")
+  await becomes((state) => state.restored?.why === "asked")
 }
 
 async function keepOwn() {
