@@ -96,10 +96,36 @@ priv fn Page.draw_row(page: Page, row: u64, w: f32, p: kit.Palette, mut v: ui.Vi
         if !choice.detail.is_empty() { title.push(" · ${choice.detail}") }
     }
     let selected = page.picked.contains(row)
-    let sign = if selected { "✓" } else { "${row + 1}" }
-    let short = kit.truncate(mut v, "$sign   $title", p.font(.Body), w - 20.0, .Tail)
-    let role: kit.ButtonRole = if page.highlight == row { .Plain } else { .Ghost }
-    let label = if selected { "$title, selected" } else { title.clone() }
-    let button = kit.Button { role, w, h: ROW - 4.0, accessibility_label: label }
-    kit.button(mut v, "choice $row", short, button, p, .Choose(row))
+    let key = "choice $row"
+    let id = kit.hit_id(v.scope_id().child(key))
+    let active = page.highlight == row
+    let ink = if active { p.on_accent } else { p.label }
+    let bg = if active { p.accent } else { p.ink(if selected { 0.14 } else { 0.0 }) }
+    let style = v.style(ui.Style {
+        radius: p.clamped_radius(6.0), focus_for: id, bg: .Some(bg)
+        hover_bg: .Some(if active { p.accent } else { p.ink(if selected { 0.18 } else { 0.06 }) })
+        pressed_bg: .Some(if active { ui.Color.mix_srgb(p.accent, ink, 0.15) } else { p.ink(0.22) })
+    })
+    let short = kit.truncate(mut v, title, p.font(.Body), std.num.max(0.0, w - 76.0), .Tail)
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(ROW - 4.0), style }) { mut v =>
+        let pad = ui.Insets { left: 10.0, right: 10.0 }
+        v.row("answer", ui.Box { w: .Fill, h: .Fill, pad, align: .Center, gap: 10.0 }) { mut v =>
+            let ring = if active { ink } else if selected { p.accent } else { p.secondary }
+            if selected {
+                let icon = client.icons.Icon.Done.symbol()
+                v.system_symbol("check", icon.name(), 14.0, 14.0, ui.SYMBOL_BOLD, .Color { color: ring })
+            } else {
+                let mark = v.style(ui.Style { corners: .Circle, border: .Some(ring), border_w: 1.0 })
+                v.rect("mark", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), style: mark })
+            }
+            v.text_box("option", short, .Fill, .Hug, v.style(ui.Style { color: .Some(ink), font: p.font(.Body) }))
+            if row < 9 {
+                let color = if active { ink } else { p.secondary }
+                v.text("shortcut", "${row + 1}", v.style(ui.Style { color: .Some(color), font: p.font(.Body) }))
+            }
+        }
+        kit.hit_area(mut v, title, kit.ControlState {}, .Choose(row))
+        v.describe_role(if page.spec.multiple { .CheckBox } else { .Radio })
+        if selected { v.describe(ui.CHECKED, "") }
+    }
 }

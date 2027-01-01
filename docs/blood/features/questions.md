@@ -16,6 +16,8 @@ Outstanding requests and goal belong to server session. Selection in progress is
 
 While the agent waits for an answer, the transcript keeps a static line above the card. The animated progress row announces “Working” to screen readers and keeps redrawing while someone reads a question.
 
+The Linux picker keeps the 1–9 shortcuts at the trailing edge so people can still see how to toggle a selected answer. The checkmark records the selection independently of the highlighted row. Screen readers announce single choices as radio buttons and multiple choices as checkboxes.
+
 ## Parity check
 
 Single choice advances after 250 ms unless Other, multi-select or last page. Preserve declared option order, append typed Other, discard its text on deselection and send plan feedback as a note. Plan and goal exclude each other. Bot chat offers neither. Restore goal draft after failed startup.

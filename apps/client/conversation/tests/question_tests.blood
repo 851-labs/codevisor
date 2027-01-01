@@ -56,3 +56,17 @@ test "a page timer cannot advance after navigating back and an old click cannot 
         assert d.page.state.questions.showing()
     }
 }
+
+test "the selected answer stays checked when the keyboard highlight moves" {
+    provide { client.samples.Chats } {
+        let d = open_chat("fix-search-for-flag-emoji-chat")
+        d.click("Both")
+        d.advance_ms(300)
+        d.click("Emoji picker")
+        d.key(.Down)
+        assert d.tab_to("Emoji picker")
+        assert d.focused_name().contains("checked")
+        assert d.tab_to("Quick search")
+        assert !d.focused_name().contains("checked")
+    }
+}
