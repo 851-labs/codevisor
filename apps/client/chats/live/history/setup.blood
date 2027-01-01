@@ -1,0 +1,38 @@
+namespace client.chats.live
+
+/// The server stores these separately from ordinary interactions. A summary carries no answer text.
+fn setup_history(
+    item: api.TranscriptItem, pending: Option<api.QuestionPayload>, mut parts: Vec<client.chats.Part>
+) {
+    let .Some(all) = item.setup_requests else { return }
+    for entry in all {
+        let title = match entry.presentation {
+            .ComputerUsePermissions => "Allow Computer Use"
+            .BrowserExtensionSetup | .BrowserExtensionWaiting | .BrowserExtensionUpdate => "Connect Chrome"
+            .PluginSetup | .IosInstall | .Unrecognized(_) => continue
+        }
+        let outcome: client.chats.Outcome = match entry.outcome {
+            .Some(.Answered | .Replied | .AutoResolved) => .Answered([])
+            .Some(.Cancelled) => .Dismissed
+            .Some(.Unrecognized(_)) => continue
+            .None => if pending is .Some(q) && q.question_id == entry.question_id { .Waiting } else { .Dismissed }
+        }
+        let question = client.chats.Question {
+            id: entry.question_id.clone(), title: title.clone(), kind: .Setup(entry.presentation.clone()), options: []
+        }
+        let request = client.chats.Questionnaire { id: entry.question_id.clone(), questions: [move question] }
+        parts.push(.Asked(client.chats.Interaction { request, outcome }))
+    }
+}
+
+/// A resolution without a turn ID can arrive after the next turn started.
+fn Record.question_owner(r: Record, id: str) -> Option<u64> {
+    let i = r.items.len()
+    while i > 0 {
+        i -= 1
+        if r.items[i] is .Turn(t) && t.parts.any({ part => part is .Asked(a) && a.request.id == id }) {
+            return .Some(i)
+        }
+    }
+    .None
+}

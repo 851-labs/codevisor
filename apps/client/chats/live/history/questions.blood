@@ -23,7 +23,8 @@ fn resolved(request: client.chats.Questionnaire, outcome: api.QuestionOutcome,
     answers: Option<Map<str, api.QuestionAnswerEntry>>) -> client.chats.Outcome {
     match outcome {
         .Cancelled => .Dismissed
-        .AutoResolved | .Unrecognized(_) => .Advanced
+        .AutoResolved => if request.setup(.SetUp) is .Some(_) { .Answered([]) } else { .Advanced }
+        .Unrecognized(_) => .Advanced
         .Answered | .Replied => {
             let entries: Vec<client.chats.Answer> = []
             if answers is .Some(all) {
@@ -54,7 +55,13 @@ fn Record.request(r: Record) -> Option<client.chats.Request> {
 
 fn Record.load_requests(mut r: Record, page: api.TranscriptPage) {
     if page.goal is .Some(g) { r.goal = .Some(goal(g)) }
-    if page.pending_question is .Some(q) && !q.questions.is_empty() {
+    for item in page.items {
+        let .Some(setups) = item.setup_requests else { continue }
+        for setup in setups {
+            if setup.outcome is .Some(_) { let _ = r.resolved.insert(setup.question_id.clone()) }
+        }
+    }
+    if page.pending_question is .Some(q) && !q.questions.is_empty() && !r.resolved.contains(q.question_id) {
         r.question = .Some(question_request(q.question_id, q.message, q.questions))
     }
     if page.pending_plan_approval == .Some(true) {
@@ -71,6 +78,7 @@ fn Record.load_requests(mut r: Record, page: api.TranscriptPage) {
 fn history_questions(
     i: api.TranscriptItem, pending: Option<api.QuestionPayload>, mut parts: Vec<client.chats.Part>
 ) {
+    setup_history(i, pending, mut parts)
     let .Some(all) = i.interactions else { return }
     for q in all {
         let request = question_request(q.id, q.payload.message, q.payload.questions)
@@ -105,7 +113,9 @@ fn Record.receive_question(mut r: Record, event: api.EventEnvelope, said: Said,
         client.chats.Interaction { request, outcome }
     }
     if old != r.request() { changes.push(.Request(r.request())) }
-    let i = r.turn_index(said) ?? return
+    let i = if update == "question_resolved" && r.question_owner(interaction.request.id) is .Some(at) {
+        at
+    } else { r.turn_index(said) ?? return }
     let .Turn(turn) = r.items[i] else { return }
     let next = turn.clone()
     if next.progress is .Running(_) {
@@ -115,8 +125,16 @@ fn Record.receive_question(mut r: Record, event: api.EventEnvelope, said: Said,
     let at = next.parts.find_index({ p => p is .Asked(a) && a.request.id == interaction.request.id })
     if at is .Some(index) { next.parts[index] = .Asked(move interaction) }
     else { next.parts.push(.Asked(move interaction)) }
+    let continuation = said.assistant_item_id ?? ""
+    let resumes = update == "question_resolved" && !continuation.is_empty() && i + 1 == r.items.len()
+        && !r.items.any({ item => item.id() == continuation })
+    if resumes && next.progress is .Running(_) { next.progress = .Ended { seconds: 0 } }
     r.items[i] = .Turn(move next)
     changes.push(.Item(r.items[i].clone()))
+    if resumes {
+        let j = r.turn_index(Said { chat_item_id: .Some(continuation.clone()) }) ?? return
+        changes.push(.Item(r.items[j].clone()))
+    }
 }
 
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct StatusUpdate {
