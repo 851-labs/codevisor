@@ -54,11 +54,14 @@ export function gigabytesIn(processes: string, pids: ReadonlyArray<number>): Rea
     .split("\n")
     .map((line) => line.trim().split(/\s+/).map(Number))
     .map(([pid = 0, parent = 0, kilobytes = 0]) => ({ pid, parent, kilobytes }))
-  const children = Map.groupBy(rows, ({ parent }) => parent)
+  const children = new Map<number, number[]>()
+  for (const { pid, parent } of rows) {
+    children.set(parent, [...(children.get(parent) ?? []), pid])
+  }
   const sizes = new Map(rows.map(({ pid, kilobytes }) => [pid, kilobytes]))
   return pids.map((pid) => {
     const family = [pid]
-    for (const member of family) family.push(...(children.get(member) ?? []).map((row) => row.pid))
+    for (const member of family) family.push(...(children.get(member) ?? []))
     return family.reduce((sum, member) => sum + (sizes.get(member) ?? 0), 0) / 1024 ** 2
   })
 }

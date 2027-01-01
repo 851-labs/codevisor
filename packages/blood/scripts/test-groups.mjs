@@ -4,10 +4,10 @@ import { totalmem } from "node:os"
 import { dirname, join } from "node:path"
 
 const GIGABYTE = 1024 ** 3
-const MOST_GIGABYTES = Number(process.env.BLOOD_TEST_GIGABYTES ?? Math.min(6, totalmem() / GIGABYTE / 2))
+const MOST_GIGABYTES = Number(process.env.BLOOD_TEST_GIGABYTES ?? Math.min(6, (totalmem() / GIGABYTE) * 0.7))
 const IS_WINDOWS = process.platform === "win32"
 const MOST_TESTS = IS_WINDOWS ? 100 : 200
-const MOST_BYTES = mostKilobytes() * 1024
+const MOST_BYTES = (IS_WINDOWS ? 128 : 160) * 1024
 const LOOK_EVERY_MS = 4000
 const TEST = /^[ \t]*((?:@.*\)\s+)?)test\s+"/gm
 const SCRIPTS = import.meta.dirname
@@ -55,11 +55,6 @@ async function runGroups(ahead) {
   const sums = [...totals].map(([name, count]) => `${name}=${count}`).join(" ")
   console.log(`${status === 0 ? "ok" : "FAILED"} ${done} groups ${sums}`)
   return status
-}
-
-function mostKilobytes() {
-  if (IS_WINDOWS) return 128
-  return totalmem() < 24 * GIGABYTE ? 160 : 256
 }
 
 function tooLarge(names) {

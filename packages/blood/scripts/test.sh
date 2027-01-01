@@ -73,7 +73,7 @@ case " $* " in
 esac
 case "$store" in side-*) set -- "$@" --slot "$store" ;; esac
 result=0
-# In groups, because all tests of the engine at once take 19 GB to compile, and a group 4.
+# In groups, because all tests of the engine at once take 19 GB to compile, and a group 3 to 5.
 reach=own
 if [ "$has_callers" = yes ]; then reach=callers; fi
 node "$scripts/test-groups.mjs" "$blood" "$reach" "$@" 9>&- || result=$?
