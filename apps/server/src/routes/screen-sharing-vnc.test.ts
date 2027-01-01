@@ -96,9 +96,10 @@ describe("VNC screen sharing provider", () => {
     const echoed = nextMessage(socket)
     socket.send(Buffer.from([0x52, 0x46, 0x42, 0x00]))
     expect([...(await echoed)]).toEqual([0x52, 0x46, 0x42, 0x00])
+    const desktopClosed = new Promise((resolve) => vnc.connections[0]!.once("close", resolve))
     socket.close()
     await closed(socket)
-    await new Promise<void>((resolve) => vnc.connections[0]!.once("close", () => resolve()))
+    await desktopClosed
     expect(vnc.connections).toHaveLength(1)
   })
 

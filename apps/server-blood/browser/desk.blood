@@ -10,9 +10,10 @@ priv linear struct Table {
     mirrors: std.Map<str, Mirror>,
     rerouting: std.Set<str>,
     inventories: std.Map<str, server.values.Value>,
+    arrivals: u64,
 }
 
-priv linear struct Open { key: str, browser: server.tabs.Browser }
+priv linear struct Open { key: str, browser: server.tabs.Browser, arrival: u64 }
 
 pub fn Desk.new() -> Desk {
     let table = Table {
@@ -23,6 +24,7 @@ pub fn Desk.new() -> Desk {
         mirrors: std.Map.new<str, Mirror>(),
         rerouting: std.Set.new<str>(),
         inventories: std.Map.new<str, server.values.Value>(),
+        arrivals: 0,
     }
     Desk { table: std.sync.Shared.new_mutex(move table), running: server.app.Names.new(), agents: server.app.Notes.new() }
 }
@@ -46,8 +48,29 @@ pub fn Desk.browser(desk: Desk, key: str) -> Option<server.tabs.Browser> {
 pub fn Desk.keep(desk: Desk, key: str, move browser: server.tabs.Browser) {
     let old = desk.take(key)
     if move old is .Some(last) { server.tabs.Browser.release(move last) }
-    let open = Open { key: key.clone(), browser: move browser }
+    let open = Open { key: key.clone(), browser: move browser, arrival: 0 }
     std.sync.Shared.with_mutex(desk.table, { mut table => table.open.push_linear(move open) })
+}
+
+pub fn Desk.next_arrival(desk: Desk) -> u64 {
+    desk.look({ mut table =>
+        table.arrivals += 1
+        table.arrivals
+    })
+}
+
+pub fn Desk.keep_latest(desk: Desk, key: str, move browser: server.tabs.Browser, arrival: u64) -> Option<server.tabs.Browser> {
+    let arrived = Open { key: key.clone(), browser: move browser, arrival }
+    let replaced: Option<Open> = std.sync.Shared.with_mutex(desk.table, { mut table =>
+        let at = table.open.find_index({ open => open.key == key })
+        if at is .Some(taken) && table.open[taken].arrival > arrival { return .Some(move arrived) }
+        let old: Option<Open> = if at is .Some(taken) { try table.open.swap_remove(taken) } else { .None }
+        table.open.push_linear(move arrived)
+        move old
+    })
+    let .Some(found) = move replaced else { return .None }
+    let Open { key: known, browser: last, arrival: before } = move found
+    .Some(move last)
 }
 
 pub fn Desk.take(desk: Desk, key: str) -> Option<server.tabs.Browser> {
@@ -56,7 +79,7 @@ pub fn Desk.take(desk: Desk, key: str) -> Option<server.tabs.Browser> {
         try table.open.swap_remove(at)
     })
     let .Some(found) = move taken else { return .None }
-    let Open { key, browser } = move found
+    let Open { key, browser, arrival } = move found
     .Some(move browser)
 }
 
@@ -66,7 +89,7 @@ pub fn Desk.drop_browser(desk: Desk, key: str, id: str) {
         try table.open.swap_remove(at)
     })
     let .Some(found) = move gone else { return }
-    let Open { key: known, browser } = move found
+    let Open { key: known, browser, arrival } = move found
     server.tabs.Browser.release(move browser)
 }
 
@@ -163,9 +186,9 @@ priv fn Desk.look<R: ?Discard>(desk: Desk, work: (mut Table) -> R) -> R { std.sy
 priv fn Table.held_at(table: Table, place: Place) -> Held { if table.held.lookup(place.name()) is .Some(known) { known.clone() } else { Held { place: place.clone() } } }
 
 priv fn Table.release(move table: Table) {
-    let Table { open, held, chosen, platforms, mirrors, rerouting, inventories } = move table
+    let Table { open, held, chosen, platforms, mirrors, rerouting, inventories, arrivals } = move table
     std.Vec.drain_with(move open, { move last =>
-        let Open { key, browser } = move last
+        let Open { key, browser, arrival } = move last
         server.tabs.Browser.release(move browser)
     })
 }
