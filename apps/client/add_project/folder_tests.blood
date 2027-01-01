@@ -1,0 +1,18 @@
+namespace client.add_project
+
+test "Go to Folder accepts home and absolute paths on the host" {
+    for path in ["~", "~/code", "/tmp", "C:\\work", "D:/work", "/"] { assert valid(.Path(path)) }
+    for path in ["", "relative/path", "../sibling", "~other", "🪴"] { assert !valid(.Path(path)) }
+}
+test "New Folder creates a single child on the selected host" {
+    for name in [".", "..", "  ", "one/two", "one\\two"] { assert !valid(.Name(name)) }
+    assert valid(.Name("A new folder"))
+    assert child("/", "site") == "/site"
+    assert child("C:\\work", "site") == "C:\\work\\site"
+}
+test "an unreadable path keeps the exact input and parent for editing" {
+    let f = Folder { path: "/work", parent: .Some("/"), hidden: true, menu: kit.ComboMenu { options: [] } }
+    let task = Task.Go(f, "/work/private")
+    let state = task.answer(.Folder(.Err(.Refused { status: 403, message: "Permission denied" })))
+    assert state is .Failed(.Go(before, text), _) && text == "/work/private" && before.hidden && before.path == "/work"
+}

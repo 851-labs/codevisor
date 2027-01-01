@@ -7,8 +7,15 @@ pub struct Start {
     pub title: str
     pub worktree: Option<str> = .None
 }
-pub enum Request { List, Scratch, Worktree(str), Start(Start) }
+pub enum Request {
+    List, Scratch, Worktree(str), Start(Start)
+    Recent, ListFolder(str, bool), NewFolder(str), Add(str)
+}
 pub enum Answer {
+    Recent(Result<Vec<api.ProjectRecommendation>, api.Failure>)
+    Folder(Result<api.FsListResponse, api.Failure>)
+    Created(Result<api.FsMkdirResponse, api.Failure>)
+    Added(Result<api.Project, api.Failure>)
     Listed(Result<Vec<api.Project>, api.Failure>)
     Scratch(Result<api.Project, api.Failure>)
     Worktree(Result<api.Worktree, api.Failure>)

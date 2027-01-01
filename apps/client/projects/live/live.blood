@@ -5,6 +5,19 @@ impl client.calls.Question<client.projects.Event> for Question {
     fn request(q: Self) -> api.Request {
         match q.request {
             .List => api.get_projects()
+            .Recent => api.get_projects_recommendations()
+            .ListFolder(path, hidden) => {
+                let request = api.get_fs_list()
+                request.add_query("path", path)
+                if hidden { request.add_query("showHidden", "true") }
+                request
+            }
+            .NewFolder(path) => {
+                let request = api.post_fs_mkdir()
+                request.body = std.json.encode(api.FsMkdirRequest { path: path.clone() })
+                request
+            }
+            .Add(path) => api.post_projects(api.CreateProjectRequest { folder_path: path.clone() })
             .Scratch => api.post_projects_scratch()
             .Worktree(project) => api.post_project_worktrees(project, api.CreateWorktreeRequest {})
             .Start(s) => api.post_sessions(api.CreateSessionRequest {
@@ -17,6 +30,10 @@ impl client.calls.Question<client.projects.Event> for Question {
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.projects.Event {
         let answer: client.projects.Answer = match q.request {
             .List => .Listed(reply.read())
+            .Recent => .Recent(reply.read())
+            .ListFolder(_, _) => .Folder(reply.read())
+            .NewFolder(_) => .Created(reply.read())
+            .Add(_) => .Added(reply.read())
             .Scratch => .Scratch(reply.read())
             .Worktree(_) => .Worktree(reply.read())
             .Start(s) => .Started(started(s, reply))

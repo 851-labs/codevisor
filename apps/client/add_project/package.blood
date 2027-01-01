@@ -1,0 +1,10 @@
+/// Part: adding a folder on a machine to the project list.
+Package {
+    name: "client.add_project"
+    caps: []
+    deps: [
+        Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.projects" }
+        Dep { name: "client.workspaces" }, Dep { name: "client.icons", allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+    ]
+}

@@ -120,6 +120,26 @@ pub layer Projects: client.projects.Projects needs { SampleWorld } {
             q.serial += 1
             let id = core.RequestId.new(q.serial)
             let answer: client.projects.Answer = match request {
+                .Recent => .Recent(.Ok([api.ProjectRecommendation {
+                    name: "orchard", path: "/sample/orchard", session_count: 2
+                }]))
+                .ListFolder(path, hidden) => {
+                    let root = if path == "~" { "/sample" } else { path.clone() }
+                    let parent: Option<str> = if root == "/sample" { .None } else { .Some("/sample") }
+                    let entries: Vec<api.FsEntry> = []
+                    if root == "/sample" {
+                        for name in ["orchard", "atlas", ".hidden"] {
+                            if name.starts_with(".") && !hidden { continue }
+                            entries.push(api.FsEntry { name: name.clone(), path: "$root/$name", is_git_repo: true })
+                        }
+                    }
+                    .Folder(.Ok(api.FsListResponse { path: root, parent, entries }))
+                }
+                .NewFolder(path) => .Created(.Ok(api.FsMkdirResponse { path: path.clone() }))
+                .Add(path) => {
+                    let parts = path.split("/")
+                    .Added(.Ok(project(parts[parts.len() - 1], machine.text)))
+                }
                 .List => {
                     let names = if machine.text == "laptop" { ["ledger", "emojis"] } else { ["website", "menu-bar"] }
                     .Listed(.Ok([project(n, machine.text) for n in names]))

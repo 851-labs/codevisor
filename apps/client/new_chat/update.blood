@@ -74,6 +74,19 @@ fn State.hear(mut s: State, move e: client.projects.Event) {
         .Scratch(.Err(why)) | .Worktree(.Err(why)) | .Started(.Err(why)) => {
             .Failed(text.clone(), step.clone(), why.message())
         }
-        .Listed(_) => return
+        .Listed(_) | .Recent(_) | .Folder(_) | .Created(_) | .Added(_) => return
     }
+}
+
+pub fn State.added(mut s: State, move machine: client.workspaces.MachineId, move project: api.Project) {
+    if !(s.progress is .Editing) { return }
+    let id = project.id.clone()
+    let old = std.mem.replace(mut s.catalog, .Initial)
+    let all: Vec<api.Project> = []
+    if s.machine == .Some(machine.clone()) && move old is .Ready(items) { all = move items }
+    all.retain { p => p.id != id }
+    all.push(move project)
+    s.machine = .Some(move machine)
+    s.catalog = .Ready(move all)
+    s.choose(id)
 }

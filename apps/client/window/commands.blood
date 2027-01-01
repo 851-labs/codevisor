@@ -16,7 +16,7 @@ fn Commands.new() -> Commands {
 
 /// One line for each, by where it is in the menu bar.
 @derive(Copy, Eq, Show, std.Variants) enum Command {
-    Bots, Code, NewBot, ArchiveBot, NewChat, NewTab, Close, CloseWindow
+    Bots, Code, NewBot, ArchiveBot, NewProject, NewChat, NewTab, Close, CloseWindow
     ShowCommands, ToggleSidebar, ToggleInspector
     SplitRight, SplitDown, NextPane, PreviousPane, NextTab, PreviousTab, NextWorkspace, PreviousWorkspace
     Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
@@ -27,6 +27,7 @@ fn Command.for_kit_with(c: Command, style: ui.KeyStyle) -> kit.commands.Command 
     let (id, title) = match c {
         .NewBot => ("bot.new", "New Bot"), .ArchiveBot => ("bot.archive", "Archive Bot")
         .Bots => ("bots", "Show Bots"), .Code => ("code", "Show Code")
+        .NewProject => ("project.new", "New Project…")
         .NewChat => ("chat.new", "New Chat"), .NewTab => ("tab.new", "New Tab")
         .Close => ("pane.close", "Close"), .CloseWindow => ("window.close", "Close Window")
         .ShowCommands => ("commands", "Search…")
@@ -55,6 +56,7 @@ priv fn Command.mac_keys(c: Command) -> (str, str) {
     let usual = match c {
         .NewBot => "", .ArchiveBot => "shift+cmd+a"
         .Bots => "opt+cmd+left", .Code => "opt+cmd+right"
+        .NewProject => ""
         .NewChat => "cmd+n", .NewTab => "cmd+t", .Close => "cmd+w", .CloseWindow => "shift+cmd+w"
         .ShowCommands => "cmd+k", .ToggleSidebar => "cmd+b", .ToggleInspector => "opt+cmd+b"
         .SplitRight => "cmd+d", .SplitDown => "shift+cmd+d"
@@ -73,6 +75,7 @@ priv fn Command.pc_keys(c: Command) -> (str, str) {
     match c {
         .NewBot => ("", ""), .ArchiveBot => ("shift+cmd+a", "")
         .Bots => ("opt+cmd+left", "opt+cmd+left"), .Code => ("opt+cmd+right", "opt+cmd+right")
+        .NewProject => ("", "")
         .NewChat => ("cmd+n", "shift+cmd+n"), .NewTab => ("cmd+t", "shift+cmd+t")
         // Not Control-Shift-W for the window, which closes only the shell in one.
         .Close => ("cmd+w", "shift+cmd+w"), .CloseWindow => ("opt+f4", "opt+f4")
@@ -96,7 +99,7 @@ fn Command.place(c: Command) -> str {
     match c {
         .Save | .ShowFind | .Jump | .Undo | .Redo => "editor"
         .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => "review"
-        .NewBot | .ArchiveBot
+        .NewProject | .NewBot | .ArchiveBot
         | .Bots | .Code | .NewChat | .NewTab | .Close | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector
         | .SplitRight
         | .SplitDown | .NextPane | .PreviousPane | .NextTab | .PreviousTab | .NextWorkspace | .PreviousWorkspace
@@ -109,7 +112,7 @@ fn command_groups() -> Vec<(str, Vec<Command>)> {
         ("Codevisor", [Command.Settings, .Quit])
         ("Bots", [Command.NewBot, .ArchiveBot])
         ("Chats and Tabs", [Command.NewChat, .NewTab, .Close, .CloseWindow, .NextTab, .PreviousTab])
-        ("Files", [Command.Save, .ShowFind, .Jump, .Undo, .Redo])
+        ("Files", [Command.NewProject, .Save, .ShowFind, .Jump, .Undo, .Redo])
         ("Changes", [Command.Scope, .Files, .Switch, .Previous, .Next, .Viewed, .Comment])
         ("View", [Command.ShowCommands, .Bots, .Code, .ToggleSidebar, .ToggleInspector])
         ("Splits", [Command.SplitRight, .SplitDown, .NextPane, .PreviousPane])
@@ -136,7 +139,7 @@ priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
         .NewTab => .Some(.NewTab), .Close => .Some(.Close), .SplitRight => .Some(.SplitRight)
         .SplitDown => .Some(.SplitDown), .NextPane => .Some(.NextPane), .PreviousPane => .Some(.PreviousPane)
         .NextTab => .Some(.NextTab), .PreviousTab => .Some(.PreviousTab)
-        .NewBot | .ArchiveBot
+        .NewProject | .NewBot | .ArchiveBot
         | .Bots | .Code | .NewChat | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector | .NextWorkspace
         | .PreviousWorkspace | .Settings | .Quit => .None
     }
@@ -148,7 +151,7 @@ priv fn Command.closes_settings(c: Command) -> bool {
         // They are for what is behind the settings, so they don't run at all.
         .Save | .ShowFind | .Jump | .Undo | .Redo
         | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => false
-        .NewBot | .ArchiveBot
+        .NewProject | .NewBot | .ArchiveBot
         | .Bots | .Code | .NewChat | .NewTab | .Close | .ToggleSidebar | .ToggleInspector | .SplitRight | .SplitDown
         | .NextPane
         | .PreviousPane | .NextTab | .PreviousTab | .NextWorkspace | .PreviousWorkspace => true
@@ -171,6 +174,10 @@ priv fn State.can_run(s: State, c: Command) -> bool {
 }
 fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     if !s.can_run(c) { return }
+    if !(s.adding is .Closed) {
+        if c is .Close { s.adding = .Closed; return }
+        if c is .Quit | .CloseWindow | .NewChat { s.adding = .Closed } else { return }
+    }
     if s.preview.is_open() {
         if c is .Close { return s.on_preview(.Close, mut cmds) }
         if c is .Undo { return s.on_preview(.Undo, mut cmds) }
@@ -193,6 +200,7 @@ fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
             s.bots.show(s.known, now)
         }
         .Code => { s.side = .Code; s.panes.show_page(s.shown is .Workspace(_)) }
+        .NewProject => s.adding = .Choosing
         .NewChat => { s.side = .Code; s.show(.NewChat, now); s.draft.focus(mut cmds) }
         .ShowCommands => {
             let all = [c.for_kit() for c in Command.values() if s.can_run(c) && c != .ShowCommands]
@@ -238,7 +246,7 @@ priv fn State.menu_bar(s: State) -> ui.Menu<Msg> {
     }
     m.menu("File") { mut f =>
         s.add_items(mut f, [Command.NewBot, Command.ArchiveBot])
-        s.add_items(mut f, [Command.NewChat, Command.NewTab, Command.Save, Command.Close, Command.CloseWindow])
+        s.add_items(mut f, [Command.NewProject, .NewChat, .NewTab, Command.Save, Command.Close, Command.CloseWindow])
     }
     m.menu("Edit") { mut e =>
         if s.can_run(.Undo) { s.add_items(mut e, [Command.Undo, Command.Redo]) }

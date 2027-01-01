@@ -28,7 +28,11 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
     // Register no new request against a pane that is about to discard its previous read.
     if updates.any({ u => u is .Missed { .. } }) { return [Msg.Machines(move updates)] }
     if !updates.is_empty() { out.push(.Machines(move updates)) }
-    for e in move client.projects.Projects.take_events() { out.push(.Draft(.Event(move e))) }
+    for e in move client.projects.Projects.take_events() {
+        if e.answer is .Recent(_) | .Folder(_) | .Created(_) | .Added(_) { out.push(.AddProject(.Event(move e))) }
+        else { out.push(.Draft(.Event(move e))) }
+    }
+    if move s.adding.ask() is .Some(m) { out.push(.AddProject(move m)) }
     let visible = s.side is .Code && s.shown is .NewChat
     if move s.draft.ask(s.known, visible) is .Some(m) { out.push(.Draft(move m)) }
     let events: Vec<client.contents.PaneEvent> = []

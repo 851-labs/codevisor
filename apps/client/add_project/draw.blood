@@ -1,0 +1,116 @@
+namespace client.add_project
+
+pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let width = std.num.min(520.0, size.w - 24.0)
+    let box = ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_M }
+    v.col("add project", box) { mut v =>
+        let font = p.font_with_face(.Title2, ui.FACE_SEMIBOLD)
+        v.text("title", "Add Project", v.style(ui.Style { font, color: .Some(p.label) }))
+        v.describe_heading(1)
+        match s {
+            .Closed => return
+            .Choosing => {
+                note(mut v, "Choose a machine", p)
+                for m in known.machines {
+                    let b = kit.Button { w: 240.0, symbol: client.icons.for_machine(m.kind).symbol()
+                        state: kit.ControlState { is_enabled: m.reach is .Online } }
+                    kit.button(mut v, m.id.text, m.name, b, p, .Host(m.id.clone()))
+                    if m.reach is .Offline { reason } { note(mut v, reason, p) }
+                }
+            }
+            .Open(id, page) => {
+                if known.machine(id) is .Some(m) {
+                    kit.button(mut v, "change", m.name, kit.Button { role: .Ghost }, p, .Open)
+                }
+                page.draw(width, p, mut v)
+            }
+        }
+        let escape: Msg = if s is .Open(_, .Enter(_, _)) { .Back }
+            else if s is .Open(_, .Browse(_, _)) { .Recent } else { .Cancel }
+        v.key(.Escape, ui.Mods {}, escape)
+        kit.button(mut v, "cancel", "Cancel", kit.Button { role: .Ghost }, p, .Cancel)
+    }
+}
+priv fn note(mut v: ui.View<Msg>, text: str, p: kit.Palette) {
+    v.text(text, text, v.style(ui.Style { font: p.font(.Callout), color: .Some(p.secondary) }))
+}
+priv fn primary(mut v: ui.View<Msg>, title: str, enabled: bool, p: kit.Palette, move msg: Msg) {
+    let look = kit.Button { role: .Primary, state: kit.ControlState { is_enabled: enabled } }
+    kit.button(mut v, "primary", title, look, p, move msg)
+}
+priv fn panel(mut v: ui.View<Msg>, s: kit.ComboPanelState, menu: kit.ComboMenu, w: f32, p: kit.Palette) {
+    let field = v.scope_id().child("folders").child("menu").child("head").child("field")
+    if v.place_of(field) is .None { v.tell_first(.Focus(field)) }
+    let look = kit.ComboPanel { prompt: "Search folders", max_w: w }
+    kit.combo_panel(mut v, "folders", s, menu, look, ui.Size { w, h: 216.0 }, p) { move m => .Pick(move m) }
+}
+priv fn Page.draw(page: Page, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    match page {
+        .Queued(task) | .Waiting(task, _) => {
+            let text = match task {
+                .Recent => "Finding recent folders…", .List(_, _) | .Go(_, _) => "Opening folder…"
+                .Create(_, _) => "Creating folder…", .Add(_) => "Adding project…"
+            }
+            note(mut v, text, p)
+        }
+        .Failed(task, why) => {
+            note(mut v, why, p)
+            kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry)
+            if task is .Go(_, _) | .Create(_, _) | .Add(_) {
+                kit.button(mut v, "edit", "Edit", kit.Button {}, p, .Back)
+            } else { kit.button(mut v, "browse", "Choose Folder…", kit.Button {}, p, .Browse) }
+        }
+        .Recent(menu, s) => {
+            if menu.options.is_empty() { note(mut v, "No Recent Folders", p) } else { panel(mut v, s, menu, w, p) }
+            v.row("footer", ui.Box { w: .Fixed(w), h: .Hug, gap: kit.SPACE_S }) { mut v =>
+                kit.button(mut v, "browse", "Choose Folder…", kit.Button {}, p, .Browse)
+                v.rect("space", ui.Box { w: .Fill })
+                primary(mut v, "Add", !menu.selected.is_empty(), p, .Submit)
+            }
+        }
+        .Browse(f, s) => {
+            v.key(.Up, ui.Mods { cmd: true }, .Parent)
+            v.key(.Char('.'), ui.Mods { cmd: true, shift: true }, .Hidden)
+            v.key(.Char('g'), ui.Mods { cmd: true, shift: true }, .Go)
+            v.key(.Char('n'), ui.Mods { cmd: true, shift: true }, .New)
+            v.key(.Char('h'), ui.Mods { cmd: true, shift: true }, .Home)
+            note(mut v, f.path, p)
+            v.row("path", ui.Box { w: .Fixed(w), h: .Hug, gap: kit.SPACE_S }) { mut v =>
+                let up = kit.Button { state: kit.ControlState { is_enabled: f.parent is .Some(_) } }
+                kit.button(mut v, "up", "Parent", up, p, .Parent)
+                kit.button(mut v, "home", "Home", kit.Button {}, p, .Home)
+                kit.button(mut v, "go", "Go to Folder…", kit.Button {}, p, .Go)
+                let hidden = if f.hidden { "Hide Hidden" } else { "Show Hidden" }
+                kit.button(mut v, "hidden", hidden, kit.Button {}, p, .Hidden)
+            }
+            if f.menu.options.is_empty() { note(mut v, "No subfolders", p) } else { panel(mut v, s, f.menu, w, p) }
+            v.row("footer", ui.Box { w: .Fixed(w), h: .Hug, gap: kit.SPACE_S }) { mut v =>
+                kit.button(mut v, "new", "New Folder…", kit.Button {}, p, .New)
+                v.rect("space", ui.Box { w: .Fill })
+                primary(mut v, "Choose", true, p, .Choose)
+            }
+        }
+        .Enter(f, input) => {
+            let (label, text, accept) = match input {
+                .Name(t) => ("New Folder", t.clone(), "Create"), .Path(t) => ("Go to Folder", t.clone(), "Go")
+            }
+            note(mut v, f.path, p)
+            let field = kit.field_id(v.scope_id().child("path"))
+            if v.place_of(field) is .None { v.tell_first(.Focus(field)) }
+            kit.text_field(mut v, "path", label, text, kit.TextField { w, prompt: label.clone() }, p) { move t =>
+                .Type(move t)
+            }
+            if !valid(input) && !text.is_empty() {
+                note(mut v, if input is .Name(_) { "Enter a folder name." } else { "Use an absolute path or ~/." }, p)
+            }
+            v.key(.Enter, ui.Mods {}, .Submit)
+            primary(mut v, accept, valid(input), p, .Submit)
+        }
+        .Selected(path) => {
+            note(mut v, path, p)
+            kit.button(mut v, "browse", "Choose Folder…", kit.Button {}, p, .Browse)
+            v.key(.Enter, ui.Mods {}, .Submit)
+            primary(mut v, "Add", true, p, .Submit)
+        }
+    }
+}
