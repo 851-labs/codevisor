@@ -1,0 +1,6 @@
+/// Words: choosing a checkout and starting a chat there.
+Package {
+    name: "client.projects"
+    caps: []
+    deps: [Dep { name: "api" }, Dep { name: "client.workspaces" }, Dep { name: "core" }]
+}

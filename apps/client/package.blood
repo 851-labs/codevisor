@@ -4,6 +4,7 @@ Package {
     entry: "client.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
+        Dep { name: "client.projects" }, Dep { name: "client.projects.live", caps: [.Clock, .Random, .Scheduler] }
         Dep { name: "client.media" }
         Dep { name: "api" }, Dep { name: "core" }, Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "client.chats" }

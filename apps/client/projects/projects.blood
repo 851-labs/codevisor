@@ -1,0 +1,22 @@
+namespace client.projects
+
+pub struct Start {
+    pub workspace: client.workspaces.WorkspaceId
+    pub chat: client.workspaces.ChatId
+    pub project: str
+    pub title: str
+    pub worktree: Option<str> = .None
+}
+pub enum Request { List, Scratch, Worktree(str), Start(Start) }
+pub enum Answer {
+    Listed(Result<Vec<api.Project>, api.Failure>)
+    Scratch(Result<api.Project, api.Failure>)
+    Worktree(Result<api.Worktree, api.Failure>)
+    Started(Result<(), api.Failure>)
+}
+pub struct Event { pub id: core.RequestId, pub answer: Answer }
+pub service Projects {
+    fn identity() -> Option<str>
+    fn ask(machine: client.workspaces.MachineId, request: Request) -> core.RequestId
+    fn take_events() -> Vec<Event>
+}

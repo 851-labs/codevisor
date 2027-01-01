@@ -1,0 +1,10 @@
+/// Adapter: projects and new chats on a machine.
+Package {
+    name: "client.projects.live"
+    caps: [.Clock, .Random, .Scheduler]
+    deps: [
+        Dep { name: "client.projects" }
+        Dep { name: "api" }, Dep { name: "client.workspaces" }, Dep { name: "core" }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
+    ]
+}

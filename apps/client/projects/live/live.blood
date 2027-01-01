@@ -1,0 +1,47 @@
+namespace client.projects.live
+
+pub struct Question { priv request: client.projects.Request }
+impl client.calls.Question<client.projects.Event> for Question {
+    fn request(q: Self) -> api.Request {
+        match q.request {
+            .List => api.get_projects()
+            .Scratch => api.post_projects_scratch()
+            .Worktree(project) => api.post_project_worktrees(project, api.CreateWorktreeRequest {})
+            .Start(s) => api.post_sessions(api.CreateSessionRequest {
+                id: .Some(s.chat.text.clone()), workspace_id: .Some(s.workspace.text.clone())
+                project_id: s.project.clone(), harness_id: "codex", title: .Some(s.title.clone())
+                worktree_name: s.worktree.clone(), defer_agent_session: .Some(true)
+            })
+        }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.projects.Event {
+        let answer: client.projects.Answer = match q.request {
+            .List => .Listed(reply.read())
+            .Scratch => .Scratch(reply.read())
+            .Worktree(_) => .Worktree(reply.read())
+            .Start(s) => .Started(started(s, reply))
+        }
+        client.projects.Event { id, answer }
+    }
+}
+priv fn started(s: client.projects.Start, reply: api.Reply) -> Result<(), api.Failure> {
+    let result: Result<api.SessionSummary, api.Failure> = reply.read()
+    match move result {
+        .Err(reason) => .Err(move reason)
+        .Ok(session) => {
+            if session.id != s.chat.text || session.workspace_id != .Some(s.workspace.text.clone())
+                || session.project_id != s.project || session.worktree_name != s.worktree {
+                return .Err(.Unreadable { reason: "The machine opened a different checkout." })
+            }
+            .Ok(())
+        }
+    }
+}
+pub layer Live(line: view Mutex<client.calls.Line<Question, client.projects.Event>>): client.projects.Projects
+    needs { std.sys.Random } {
+    fn identity() -> Option<str> { .Some(std.Uuid.text(std.Uuid.v4() ?? return .None)) }
+    fn ask(machine: client.workspaces.MachineId, request: client.projects.Request) -> core.RequestId {
+        line.with { mut l => l.ask(machine, Question { request: request.clone() }) }
+    }
+    fn take_events() -> Vec<client.projects.Event> { line.with { mut l => l.take_events() } }
+}
