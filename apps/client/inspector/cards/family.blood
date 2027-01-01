@@ -28,8 +28,10 @@ pub fn State.parent_workspace(s: State, of: Subject) -> Option<view client.works
     .None
 }
 
+@derive(Copy) enum AgentDots { Idle(u64), Scheduled(u64) }
+priv enum AgentIcon { Working(AgentDots), Symbol(kit.Symbol) }
 priv struct Relative {
-    title: str, context: Vec<str> = [], icon: kit.Symbol, machine_icon: kit.Symbol
+    title: str, context: Vec<str> = [], icon: AgentIcon, machine_icon: kit.Symbol
 }
 priv fn Relative.add(mut row: Relative, part: str) {
     if !part.is_empty() { row.context.push(part.clone()) }
@@ -56,7 +58,18 @@ priv fn agent_row(
             kit.ghost_button_action(mut v, row.title, true, Msg.Work(move open))
             v.describe_help(row.title, detail)
             kit.place(mut v, "icon", ui.Rect.new(5.0, 10.0, 30.0, 30.0)) { mut v =>
-                kit.draw_symbol(mut v, "symbol", row.icon, 15.0, 14.0, ui.SYMBOL_REGULAR, p.secondary)
+                match row.icon {
+                    .Symbol(icon) => kit.draw_symbol(mut v, "symbol", icon, 15.0, 14.0, ui.SYMBOL_REGULAR, p.secondary)
+                    .Working(dots) => {
+                        let frame = match dots { .Idle(i) | .Scheduled(i) => i }
+                        let motion = !p.reduce_motion && v.springs.pref is .Full
+                        let place = v.place_of(v.scope_id())
+                        if motion && dots is .Idle(_) && !(place is .Some(at) && !at.is_seen()) {
+                            v.tell(.AnimateAgents)
+                        }
+                        client.icons.working_dots(mut v, 15.0, 30.0, if motion { frame } else { 0 }, p)
+                    }
+                }
             }
             kit.place(mut v, "primary", ui.Rect.new(35.0, 10.0, width - 35.0, 16.0)) { mut v =>
                 v.text_box("title", shown, .Fill, .Fixed(16.0), words)
@@ -86,7 +99,7 @@ fn State.show_family(s: State, of: Subject, online: bool, w: f32, p: kit.Palette
     if parent_of(space, chat) is .Some(.Created { chat: target, machine }) | .Some(.Fork { chat: target, machine })
         && s.heading(.Parent, w, p, mut v) {
         let row = Relative {
-            title: "Open Parent", icon: .ArrowUp, machine_icon: machine_symbol(of, machine)
+            title: "Open Parent", icon: .Symbol(.ArrowUp), machine_icon: machine_symbol(of, machine)
         }
         if s.parent_workspace(of) is .Some(parent) {
             row.title = parent.title.clone()
@@ -98,8 +111,8 @@ fn State.show_family(s: State, of: Subject, online: bool, w: f32, p: kit.Palette
             row.add(of.parent_status)
             row.add(parent.project.clone())
             row.add(parent.handle.clone())
-            row.icon = if parent.attention() is .Working { client.icons.Icon.Running.symbol() }
-                else { client.icons.for_harness(parent.harness) }
+            row.icon = if parent.attention() is .Working { .Working(s.dots) }
+                else { .Symbol(client.icons.for_harness(parent.harness)) }
         }
         let reachable = of.known is .Some(known) && known.machine(machine) is .Some(host) && host.reach is .Online(_)
         kit.group(mut v, "parent", "", "", b, p) { mut v =>
@@ -118,11 +131,11 @@ fn State.show_family(s: State, of: Subject, online: bool, w: f32, p: kit.Palette
                 if !a.shows_child(child) { continue }
                 if count > 0 { kit.divider(mut v, "line-$count", p) }
                 let target = client.workspaces.ChatId { text: child.agent_id.clone() }
-                let icon = match child.state {
-                    .Working => client.icons.Icon.Running.symbol()
-                    .WaitingForUser => client.icons.Icon.NeedsAnswer.symbol()
-                    .Errored => client.icons.Icon.ChatFailed.symbol()
-                    .Idle | .Unrecognized(_) => client.icons.for_harness(child.harness)
+                let icon: AgentIcon = match child.state {
+                    .Working => .Working(s.dots)
+                    .WaitingForUser => .Symbol(client.icons.Icon.NeedsAnswer.symbol())
+                    .Errored => .Symbol(client.icons.Icon.ChatFailed.symbol())
+                    .Idle | .Unrecognized(_) => .Symbol(client.icons.for_harness(child.harness))
                 }
                 let title = if child.title.is_empty() { "Untitled chat" } else { child.title.clone() }
                 let row = Relative { title, icon, machine_icon: machine_symbol(of, space.machine) }

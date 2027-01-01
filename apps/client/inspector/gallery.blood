@@ -97,6 +97,7 @@ enum Browser { Idle, Requested(str), Opening(core.RequestId, str), Failed(str) }
 enum Format { All, Photos }
 struct Gallery {
     sites: Vec<SiteCard> = []
+    icons: Vec<SiteIcon> = []
     tiles: Vec<Tile> = []
     format: Format = .All
     links: Page<api.WorkspaceLink> = .First
@@ -105,6 +106,7 @@ struct Gallery {
     browser: Browser = .Idle
 }
 pub enum GalleryMsg {
+    Icon(SiteKey), ReadingIcon(SiteKey, core.RequestId)
     Seen(str), ReadingSite(str, core.RequestId), ReadingImage(str, core.RequestId), Menu(str)
     Tip(kit.TooltipMsg)
     Loading(str, core.RequestId), Image(client.media.Event), Retry(str)
@@ -112,6 +114,7 @@ pub enum GalleryMsg {
     Preview(u64, ui.Id, str)
 }
 fn Gallery.refresh(mut g: Gallery) {
+    g.icons.retain { i => !(i.picture is .Failed) }
     g.sites.retain { c => match c.stage {
         .Missing | .Ready(_, .Failed) => false
         .Wanted | .Loading(_) | .Ready(_, _) => true
@@ -175,6 +178,12 @@ pub fn State.awaits_browser(s: State, answer: client.links.Answer) -> bool {
 }
 fn Gallery.on(mut g: Gallery, move m: GalleryMsg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
+        .Icon(key) => if g.icon(key).is_none() {
+            g.icons.push(SiteIcon { key: move key, picture: .Wanted })
+        }
+        .ReadingIcon(key, id) => for icon in mut g.icons {
+            if icon.key == key && icon.picture is .Wanted { icon.picture = .Loading(id) }
+        }
         .Seen(url) => if g.site(url).is_none() {
             g.sites.push(SiteCard { url: move url, stage: .Wanted })
         }
@@ -275,6 +284,12 @@ priv fn Gallery.accept(mut g: Gallery, move event: client.media.Event) {
 }
 
 fn State.stop_images(mut s: State) {
+    for icon in mut s.readings.gallery.icons {
+        if icon.picture is .Loading(id) {
+            s.cancel.push(id)
+            icon.picture = .Wanted
+        }
+    }
     for card in mut s.readings.gallery.sites {
         if card.stage is .Ready(_, .Loading(id)) {
             s.cancel.push(id)

@@ -109,3 +109,12 @@ test "switching workspaces cancels a preview download" {
     assert s.cancel == [id]
     assert !s.expects_image(id)
 }
+
+test "themed site icons share an origin without path, credentials or query" {
+    let a = site_key("https://user@example.org:8080/a?color=blue", false)
+    let b = site_key("https://example.org:8080/b", false)
+    assert a == b && a is .Some(key) && key.origin == "https://example.org:8080"
+    assert a != site_key("https://example.org:8080/b", true)
+    assert site_key("file:///example", false).is_none()
+    assert site_key("https:///page", false).is_none()
+}

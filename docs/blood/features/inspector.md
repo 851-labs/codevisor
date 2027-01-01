@@ -4,7 +4,6 @@
 
 Items checked only with sample data stay here until they work against a real server and match the Swift pictures in both appearances.
 
-- [ ] (S) See the same moving dots beside a working parent or child as in the sidebar. waits for client-sidebar
 - [ ] (M) Open the pull request from Info and see its status change on a connected repository. waits for a scratch repository with a pull request
 - [ ] (S) Check that upgrading a Swift profile keeps my inspector visibility, selected tab and independently collapsed sections. waits for a Swift test profile
 - [ ] (S) See the same glass rim and symbol shapes on selected tabs as in Swift. waits for client-look
@@ -12,7 +11,6 @@ Items checked only with sample data stay here until they work against a real ser
 - [ ] (M) See how a missing graphics reading differs from zero load. waits for a scratch machine without a graphics reading
 - [ ] (M) Jump from a task to the exact tool in the chat or to its terminal, even when the turn is folded or the chat is not open.
 - [ ] (S) Browse photos from a server that predates video support. waits for an older scratch server
-- [ ] (S) See the site icon next to the name and verify a link opens in my default browser.
 - [ ] (M) Open a link inside the current workspace and come back to the chat. waits for client-files
 - [ ] (S) Retry a failed page without losing the items above it. waits for a scratch server that rejects a page
 - [ ] (M) Open or preview the right desktop from Machine without starting a second viewer. waits for client-desktops
@@ -91,3 +89,7 @@ Related Swift tests include [PageMotion](../../../packages/swift/CodevisorUI/Tes
 - Additional sources — [WorkspaceInspectorTab.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Session/WorkspaceInspectorTab.swift), [WorkspaceInspectorHarnessModel.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Session/WorkspaceInspectorHarnessModel.swift), [WorkspaceInspectorMediaModel.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Session/WorkspaceInspectorMediaModel.swift), [CodevisorServerClient+FileTransfers.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+FileTransfers.swift)
 
 [All areas](README.md)
+
+### Selection, activity and link icons
+
+Selecting a compact tab scrolls the whole pill clear of the arrow and its 40-point fade. Paging by arrow still lets you look beyond the selection. Working relatives share the sidebar’s dot sequence and respect reduced motion. Links request site icons by origin and appearance through the machine’s media service. On Linux a scratch browser handler received the selected URL through the system launcher.

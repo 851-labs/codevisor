@@ -4,6 +4,7 @@ namespace client.media
 @derive(Eq) pub enum Origin {
     Local(str)
     LinkPreview { machine: str, url: str }
+    SiteIcon { machine: str, origin: str, dark: bool }
     Attachment { machines: Vec<str>, file: str }
     Workspace { machine: str, path: str }
 }
