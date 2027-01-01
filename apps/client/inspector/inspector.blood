@@ -83,8 +83,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             if usage && s.readings.limits is .Ready(active, _) && active == id {
                 cmds.after(std.time.millis(120000), .UpdateUsage(id))
             }
-            if output && s.readings.activity.detail is .Output(_, .Ready(current, _)) && current == id {
-                cmds.after(std.time.millis(2000), .Work(.Follow(id)))
+            if output && s.readings.activity.detail is .Output(_, view_id, .Ready(current, _)) && current == id {
+                cmds.scroll(view_id, .End, false)
+                cmds.after(std.time.millis(1000), .Work(.Follow(id)))
             }
             // Measurements have a three-second cadence. Only the visible Machine page starts a new read.
             if sample && s.readings.stats is .Ready(current, _) && current == id {
