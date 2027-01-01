@@ -188,7 +188,7 @@ priv fn work_row(t: client.chats.Turn, seconds: u64, bodies: Vec<Reading>) -> Op
     let n = t.parts.len()
     let earlier = if n > 0 && t.parts[n - 1] is .Said(_) { n - 1 } else { n }
     if !shows_work(t, seconds) { return .None }
-    let title = if seconds == 0 { "Worked" } else { "Worked for ${transcript.work_duration(seconds)}" }
+    let title = if seconds == 0 { "Worked for a moment" } else { "Worked for ${transcript.work_duration(seconds)}" }
     let id = row_id(t.id, "work")
     if earlier == 0 && t.details is .Here { return .Some(transcript.Row.note(title).with_id(id)) }
     let notes: Vec<transcript.WorkStep> = []
@@ -235,8 +235,9 @@ priv fn waiting_rows(w: client.chats.WaitingPrompt, shown: bool, tiles: Vec<Tile
 }
 
 test "how long a turn took reads short" {
-    let all: Vec<u64> = [7, 60, 75, 3600, 5000]
-    assert std.text.join([transcript.work_duration(s) for s in all], ", ") == "7s, 1m, 1m 15s, 1h 0m, 1h 23m"
+    let all: Vec<u64> = [7, 60, 75, 3600, 5000, 90000]
+    let text = std.text.join([transcript.work_duration(s) for s in all], ", ")
+    assert text == "7s, 1m 0s, 1m 15s, 1h 0m, 1h 23m, 1d 1h"
 }
 
 test "a queued message that already arrived has one prompt and a queue label" {

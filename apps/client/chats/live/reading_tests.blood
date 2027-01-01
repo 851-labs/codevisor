@@ -266,7 +266,7 @@ test "reopening a working turn counts from its recorded start and ignores a cloc
     let extra = r#","startedAt":"2026-01-01T00:00:00.000Z","isGenerating":true"#
     let raw = page(1, [answer("t", "", extra)], "")
     let stamp = r#""updatedAt":"2026-01-01T00:00:00.000Z""#
-    let newer = raw.replace(stamp, r#""updatedAt":"2026-01-01T00:02:45.000Z""#)
+    let newer = raw.replace(stamp, r#""updatedAt":"2026-01-01T00:02:45.990Z""#)
     let later = Record.of(std.json.decode<api.TranscriptPage>(newer)?)
     assert later.items[0] is .Turn(t) && t.elapsed == .Live(165)
     let older = raw.replace(stamp, r#""updatedAt":"2025-12-31T23:59:59.000Z""#)

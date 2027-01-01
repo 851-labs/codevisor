@@ -93,7 +93,7 @@ priv fn milliseconds(time: str) -> i64 {
     (std.time.parse_rfc3339(time) catch { _ => return 0 }).ns / 1_000_000
 }
 priv fn seconds_between(from: i64, to: i64) -> u64 {
-    if from == 0 || to <= from { 0 } else { ((to - from + 500) / 1000).to_u64() }
+    if from == 0 || to <= from { 0 } else { ((to - from) / 1000).to_u64() }
 }
 /// How a turn ended.
 priv fn end_of(reason: str, kind: Option<api.TurnStopKind>, detail: str, seconds: u64) -> client.chats.Progress {

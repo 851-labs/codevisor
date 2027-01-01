@@ -28,7 +28,7 @@ test "the clock counts from reopening and a tick cannot change a finished answer
         say(mut d, .Whole(client.chats.Chat { items: [.Turn(t.clone())] }))
         assert d.page.state.transcript.row_texts()[0] == "Working for 59s"
         d.advance_ms(1100)
-        assert d.page.state.transcript.row_texts()[0] == "Working for 1m"
+        assert d.page.state.transcript.row_texts()[0] == "Working for 1m 0s"
         t.progress = .Ended { seconds: 61 }
         say(mut d, .Item(.Turn(t.clone())))
         d.advance_ms(1500)

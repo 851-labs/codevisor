@@ -4,10 +4,11 @@ namespace transcript
 pub fn work_duration(seconds: u64) -> str {
     if seconds < 60 { return "${seconds}s" }
     let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
-    if h > 0 { "${h}h ${m}m" } else if s == 0 { "${m}m" } else { "${m}m ${s}s" }
+    if h >= 24 { return "${h / 24}d ${h % 24}h" }
+    if h > 0 { "${h}h ${m}m" } else { "${m}m ${s}s" }
 }
 pub fn working_title(seconds: u64) -> str {
-    if seconds == 0 { "Working" } else { "Working for ${work_duration(seconds)}" }
+    "Working for ${work_duration(seconds)}"
 }
 
 @derive(Copy) struct Timing { id: RowId, since: u64, initial: u64 }
