@@ -134,10 +134,9 @@ priv fn read_markdown(source: str, color: TextColor, presentation: Presentation)
     while i < parsed.blocks.len() {
         let before = space_before(parsed.blocks, i)
         if presentation is .Conversation && i > 0 {
-            if before == CODE_MARGIN { before = 14.0 }
-            else if parsed.blocks[i].list_depth > 0 {
-                before = if parsed.blocks[i - 1].list_depth > 0 { 2.0 } else { 3.0 }
-            }
+            if parsed.blocks[i].kind is .Code { .. } { before = CHAT_CODE_BEFORE }
+            else if parsed.blocks[i - 1].kind is .Code { .. } { before = CHAT_CODE_AFTER }
+            else if parsed.blocks[i].list_depth > 0 { before = 2.0 }
         }
         if parsed.blocks[i].kind is .TableRow { header, cells } {
             i = r.table(parsed, i, before)

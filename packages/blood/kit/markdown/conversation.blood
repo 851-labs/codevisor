@@ -1,6 +1,13 @@
 /// The code and table frames used by conversation Markdown.
 namespace kit.markdown
 
+/// Shared with the estimate for an answer that hasn't been measured yet.
+pub const CHAT_CODE_LINE: f32 = 15.0
+const CHAT_HEADER: f32 = 27.0
+pub const CHAT_CODE_FRAME: f32 = CHAT_HEADER + 10.0 + 11.0
+pub const CHAT_CODE_BEFORE: f32 = 14.0
+pub const CHAT_CODE_AFTER: f32 = 13.0
+
 fn draw_conversation_bar<M: std.Clone>(
     mut v: ui.View<M>, a: DocPainter, panel: CodePanel, send: (move DocAction) -> M
 ) {
@@ -19,7 +26,7 @@ fn draw_conversation_bar<M: std.Clone>(
     }
     let at = kit.open_place_at(mut v, "tools", a.x, top)
     let tools = v.open_row("row", ui.Box {
-        w: .Fixed(a.w), h: .Fixed(26.0), align: .Center, justify: .End, pad: ui.Insets { right: 4.0 }
+        w: .Fixed(a.w), h: .Fixed(CHAT_HEADER - 1.0), align: .Center, justify: .End, pad: ui.Insets { right: 4.0 }
     })
     if wrap {
         let toggle = ToolButton {

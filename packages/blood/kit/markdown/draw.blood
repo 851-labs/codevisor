@@ -19,7 +19,7 @@ pub fn DocPainter.paint<Msg>(a: DocPainter, mut v: ui.View<Msg>) {
         let at = ui.Rect.new(a.x, a.y + panel.y, a.w, panel.h)
         if a.doc.presentation is .Conversation {
             kit.fill_rect(mut v, at, TextColor.Secondary.color(a.p).with_alpha(0.12), a.p.clamped_radius(8.0))
-            kit.fill_rect(mut v, ui.Rect.new(at.x, at.y + 26.0, at.w, 1.0), a.p.ink(SEPARATOR_ALPHA))
+            kit.fill_rect(mut v, ui.Rect.new(at.x, at.y + CHAT_HEADER - 1.0, at.w, 1.0), a.p.ink(SEPARATOR_ALPHA))
         } else { kit.fill_rect(mut v, at, a.p.ink(FILL_ALPHA), a.p.clamped_radius(20.0)) }
     }
     draw_margins(mut v, a)

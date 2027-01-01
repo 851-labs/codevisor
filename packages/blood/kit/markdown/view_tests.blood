@@ -326,7 +326,7 @@ test "conversation code has a compact header and copies all four lines by keyboa
 }
 
 test "conversation tables have a single header and padded regular body cells" {
-    let source = "| Search | Finds |\n|---|---|\n| wave | hand |\n| dark wave | hand |"
+    let source = "| Search | Finds |\n|---|---|\n| wave | 👋 hand |\n| dark wave | hand |"
     let d = desk_of(State.with_assets(source, Assets { presentation: .Conversation }))
     let (layout, _) = d.page.view.layout(mut d.scene.slab.v, 600.0, kit.Metrics {})
     assert layout.frames.len() == 1 && layout.frames[0].at.w == 600.0

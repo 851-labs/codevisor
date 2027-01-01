@@ -33,7 +33,7 @@ fn estimate_reply_height(source: str) -> f32 {
                 code = false
                 last = .Code
             } else {
-                y += 15.0
+                y += kit.markdown.CHAT_CODE_LINE
             }
             continue
         }
@@ -65,7 +65,7 @@ fn estimate_reply_height(source: str) -> f32 {
         match part {
             .Code => {
                 code = true
-                y += 48.0
+                y += kit.markdown.CHAT_CODE_FRAME
             }
             .Table => { y += 31.0 }
             .Nothing | .Text | .Item | .Heading => { run = letters }
@@ -78,9 +78,11 @@ fn estimate_reply_height(source: str) -> f32 {
 @budget(max_heap_allocs: 0)
 priv fn gap_between_blocks(above: BlockKind, part: BlockKind) -> f32 {
     if above is .Nothing { return 0.0 }
-    if part is .Code || above is .Code { return kit.markdown.CODE_MARGIN }
+    if part is .Code { return kit.markdown.CHAT_CODE_BEFORE }
+    if above is .Code { return kit.markdown.CHAT_CODE_AFTER }
+    if part is .Item { return 2.0 }
     if part is .Heading { return kit.SPACE_L }
-    if part == above && part is .Table | .Item { return 0.0 }
+    if part == above && part is .Table { return 0.0 }
     if above is .Heading { kit.SPACE_XS } else { kit.markdown.BLOCK_GAP }
 }
 @budget(max_heap_allocs: 0)
@@ -102,10 +104,10 @@ test "an answer's height before its layout" {
     assert estimate_reply_height("") == 23.0
     assert estimate_reply_height("A line.") == 23.0
     assert estimate_reply_height("A line\nthat runs on.") == 23.0
-    assert estimate_reply_height("A line.\n\n```swift\nlet a = 1\n```\n\nAnother.") == 164.0
-    assert estimate_reply_height("- one\n- two\n- three") == 69.0
+    assert estimate_reply_height("A line.\n\n```swift\nlet a = 1\n```\n\nAnother.") == 136.0
+    assert estimate_reply_height("- one\n- two\n- three") == 73.0
     let long = "```swift\n"
     for i in 0..10000 { long.push("let value$i = $i\n") }
     long.push("```\n")
-    assert estimate_reply_height(long) == 200062.0
+    assert estimate_reply_height(long) == 150048.0
 }
