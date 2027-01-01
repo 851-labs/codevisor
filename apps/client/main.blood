@@ -144,12 +144,14 @@ pub fn main() -> u8 {
                             move out
                         }, {
                             (mut a, id, mut sh, mut w, move t) -> (bool, u64) => {
-                                let key = sh.panel_has_key_focus()
-                                let refresh = a.window.computer_setup.take_refresh()
-                                if (refresh || key && a.activation is .Away) && std.os.target_os() == MAC_OS {
-                                    workers.audio.send_latest(.Refresh, { job => job is .Refresh })
+                                if id is .Main {
+                                    let active = w.slab.v.look.active
+                                    let refresh = a.window.computer_setup.take_refresh()
+                                    if (refresh || active && a.activation is .Away) && std.os.target_os() == MAC_OS {
+                                        workers.audio.send_latest(.Refresh, { job => job is .Refresh })
+                                    }
+                                    a.activation = if active { .Active } else { .Away }
                                 }
-                                a.activation = if key { .Active } else { .Away }
                                 if a.recorder is .Recording(_) { errors.live.Native.busy(1) }
                                 let result = a.run_turn(id, mut sh, mut w, t)
                                 a.window.record_drafts()
@@ -231,7 +233,9 @@ priv fn App.run_turn(
     a.window.remember_bots()
     let devices = a.update_simulator(mut sh, mut w)
     if a.window.screen_window() is .Main { a.update_screen(mut sh, mut w, t) }
-    let news = a.take_news(sh.host_handle(), sh.panel_has_key_focus())
+    // A regular Mac window always passes the panel focus check, even behind another app.
+    let active = if std.os.target_os() == MAC_OS { w.slab.v.look.active } else { sh.panel_has_key_focus() }
+    let news = a.take_news(sh.host_handle(), active)
     let sent = news.any({ m => m.starts_terminal_request() })
     for m in move news {
         if m is .Launch(.Health(_, .Ok(health))) {
@@ -251,7 +255,7 @@ priv fn App.run_turn(
         if m.has_echo() { a.window.tools.response() }
         a.send(mut w, move m)
     }
-    a.direct_window(mut w, sh.host_handle(), sh.panel_has_key_focus())
+    a.direct_window(mut w, sh.host_handle(), active)
     a.preview_turn(mut sh, mut w)
     if sent {
         for m in move a.window.echo() {
