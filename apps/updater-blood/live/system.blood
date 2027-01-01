@@ -71,7 +71,11 @@ priv const SIGNED_BY_US: str = "anchor apple generic and identifier \"com.851lab
 pub fn start_version(folder: str, runs: updater.Runs) -> bool needs { std.sys.Process } {
     match runs {
         .App { .. } => tool("/usr/bin/open", [folder.clone()], SHORT_MS) is .Some(_)
-        .Unit { name, is_system } => systemctl("restart", name, is_system)
+        .Unit { name, is_system } => {
+            // A version that crashed over and over used up the starts that systemd allows, also those of the old version.
+            let _ = systemctl("reset-failed", name, is_system)
+            systemctl("restart", name, is_system)
+        }
         .Program { path, args } => start_program("$folder/$path", args)
     }
 }
