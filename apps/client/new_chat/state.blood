@@ -91,6 +91,7 @@ fn State.choose(mut s: State, id: str) {
 
 fn title(text: str) -> str {
     let line = text[..text.find("\n") ?? text.len()]
+    if line.is_empty() { return "New session" }
     let (n, end) = (0u64, 0u64)
     while end < line.len() {
         if line.byte(end) & 0xc0 != 0x80 {

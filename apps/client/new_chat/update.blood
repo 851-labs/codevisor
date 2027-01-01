@@ -145,7 +145,7 @@ pub fn State.added(mut s: State, move machine: client.workspaces.MachineId, move
 /// Only an ID or a shared repository can identify a copy. Folder names can collide.
 fn State.resolve(s: State, all: Vec<api.Project>) -> Option<str> {
     match s.target {
-        .Default => .Some(if all.is_empty() { "" } else { all[0].id.clone() })
+        .Default => .Some("")
         .Remembered(id) => if all.any({ p => p.id == id }) { .Some(id.clone()) } else { .None }
         .Scratch => .Some("")
         .Project { id, .. } => .Some(id.clone())
