@@ -4,7 +4,7 @@ priv const LOOK_EVERY_NS: u64 = 2000000000
 priv const PAGE_SIZE: u64 = 1000
 priv const THREAD_UPDATES: [str; 4] = ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update"]
 
-pub struct Child { pub id: str, pub parent: str, pub mapper: Mapper, pub cursor: Option<str>, pub is_settled: bool }
+pub struct Child { pub id: str, pub parent: str, pub mapper: Mapper, tracking: Tracking }
 
 pub enum Errand { Follow, Read { child: str }, Finish { turn: str, outcome: Outcome } }
 
@@ -21,37 +21,41 @@ pub fn Session.read_children(session: Session, move errands: std.sync.Channel<Er
 pub fn State.observe(mut state: State, item: Item, row: str) {
     if item.kind != "subagent" { return }
     let .Some(id) = item.said("childSessionId") else { return }
-    let is_finished = item.is_finished_agent()
-    let at = state.child_at(id, !is_finished)
+    let at = state.child_at(id, row)
     state.children[at].parent = row.clone()
-    if state.children[at].is_settled == is_finished { return }
-    state.children[at].is_settled = is_finished
-    if is_finished { return state.read_soon(id) }
-    if !state.followed.contains(id) { state.followed.push(id) }
-    let _ = state.errands.send(.Follow)
+    let was_followed = state.children[at].tracking.followed()
+    match state.children[at].tracking.observe(item.is_finished_agent()) {
+        .None => {},
+        .Read => { let _ = state.errands.send(.Read { child: id.clone() }) },
+        .Follow => {
+            if !was_followed && at + 1 < state.children.len() {
+                if (try state.children.remove(at)) is .Ok(child) { state.children.push(child.clone()) }
+            }
+            let _ = state.errands.send(.Follow)
+        },
+    }
 }
 
+priv fn State.followed(state: State) -> Vec<str> { [child.id.clone() for child in state.children if child.tracking.followed()] }
+
 pub fn State.finish_after_children(mut state: State, outcome: Outcome) needs { server.harness.EmitHost } {
-    if state.followed.len() == 0 { return state.end_turn(outcome) }
-    for id in state.followed.clone() { state.read_soon(id) }
+    let followed = state.followed()
+    if followed.len() == 0 { return state.end_turn(outcome) }
+    for id in followed {
+        let at = state.children.find_index({ child => child.id == id }) ?? continue
+        if state.children[at].tracking.queue() { let _ = state.errands.send(.Read { child: id.clone() }) }
+    }
     let _ = state.errands.send(.Finish { turn: state.turn_id() ?? "", outcome: outcome.clone() })
 }
 
 pub fn State.forget_children(mut state: State) {
-    state.followed.clear()
     state.children.clear()
     state.errands.close()
 }
 
-priv fn State.read_soon(mut state: State, id: str) {
-    if state.to_read.contains(id) { return }
-    state.to_read.push(id.clone())
-    let _ = state.errands.send(.Read { child: id.clone() })
-}
-
-priv fn State.child_at(mut state: State, id: str, is_settled: bool) -> u64 {
+priv fn State.child_at(mut state: State, id: str, row: str) -> u64 {
     if state.children.find_index({ child => child.id == id }) is .Some(at) { return at }
-    state.children.push(Child { id: id.clone(), parent: "", mapper: Mapper.new(id), cursor: .None, is_settled })
+    state.children.push(Child { id: id.clone(), parent: row.clone(), mapper: Mapper.new(id), tracking: .New })
     state.children.len() - 1
 }
 
@@ -64,7 +68,7 @@ priv fn Polling.update(mut polling: Polling, following: bool, now: u64) {
 priv fn Reader.run(reader: Reader) needs { server.harness.EmitHost } {
     let polling: Polling = .Idle
     loop {
-        let following = reader.session.change { mut state => state.followed.len() > 0 }
+        let following = reader.session.change { mut state => state.children.any({ child => child.tracking.followed() }) }
         polling.update(following, std.sys.Clock.now())
         match polling {
             .Idle => {
@@ -75,7 +79,7 @@ priv fn Reader.run(reader: Reader) needs { server.harness.EmitHost } {
                 .Ok(errand) => reader.session.run_errand(errand),
                 .Err(.Timeout) => {
                     polling = .Scheduled { at: std.sys.Clock.now() + LOOK_EVERY_NS }
-                    let followed = reader.session.change { mut state => state.followed.clone() }
+                    let followed = reader.session.change { mut state => state.followed() }
                     for id in followed { reader.session.read_child(id) }
                 },
                 .Err(.Closed) => return,
@@ -104,11 +108,12 @@ priv fn Session.run_errand(session: Session, errand: Errand) needs { server.harn
 }
 
 priv fn Session.read_child(session: Session, id: str) needs { server.harness.EmitHost } {
-    session.change { mut state => state.to_read.retain({ waiting => waiting != id }) }
+    session.change { mut state =>
+        if state.children.find_index({ child => child.id == id }) is .Some(at) { state.children[at].tracking.begin_read() }
+    }
     while session.read_page(id) {}
     session.change { mut state =>
-        let is_settled = state.children.any({ child => child.id == id && !child.is_settled }) == false
-        if is_settled { state.followed.retain({ followed => followed != id }) }
+        if state.children.find_index({ child => child.id == id }) is .Some(at) { state.children[at].tracking.end_read(false) }
     }
 }
 
@@ -116,7 +121,7 @@ priv fn Session.read_page(session: Session, id: str) -> bool needs { server.harn
     let known: Option<server.values.Value> = session.change { mut state => state.page_request(id) }
     let .Some(request) = known else { return false }
     let .Ok(page) = try session.client.request("view/page", request) else {
-        session.change { mut state => if state.children.find_index({ child => child.id == id }) is .Some(at) { state.children[at].is_settled = true } }
+        session.change { mut state => if state.children.find_index({ child => child.id == id }) is .Some(at) { state.children[at].tracking.end_read(true) } }
         return false
     }
     let events = page.items_of("events")
@@ -126,7 +131,7 @@ priv fn Session.read_page(session: Session, id: str) -> bool needs { server.harn
 
 priv fn State.page_request(state: State, id: str) -> Option<server.values.Value> {
     let at = state.children.find_index({ child => child.id == id })?
-    .Some(server.values.object().with_some_text("cursor", state.children[at].cursor).with_number("limit", PAGE_SIZE).with_text("sessionId", id))
+    .Some(server.values.object().with_some_text("cursor", state.children[at].tracking.cursor()).with_number("limit", PAGE_SIZE).with_text("sessionId", id))
 }
 
 priv fn State.take_child_event(mut state: State, id: str, event: server.values.Value) needs { server.harness.EmitHost } {
@@ -136,14 +141,15 @@ priv fn State.take_child_event(mut state: State, id: str, event: server.values.V
     if edge_of(method) is .Some(edge) {
         let .Some(item) = item_from(params.record("item")) else { return state.note_cursor(at, params) }
         state.show_from_child(at, state.children[at].mapper.item(item, edge))
-        state.observe(item, state.children[at].mapper.row_of(item.id))
+        state.note_cursor(at, params)
+        return state.observe(item, state.children[at].mapper.row_of(item.id))
     } else if method == "item/delta" && params.owned("itemId") is .Some(item) {
         state.show_from_child(at, state.children[at].mapper.part(item, params.filled("field") ?? "text", params.owned("delta") ?? ""))
     }
     state.note_cursor(at, params)
 }
 
-priv fn State.note_cursor(mut state: State, at: u64, params: server.values.Value) { if params.filled("viewCursor") is .Some(cursor) { state.children[at].cursor = .Some(cursor) } }
+priv fn State.note_cursor(mut state: State, at: u64, params: server.values.Value) { if params.filled("viewCursor") is .Some(cursor) { state.children[at].tracking.advance(cursor) } }
 
 priv fn State.show_from_child(state: State, at: u64, updates: Vec<server.values.Value>) needs { server.harness.EmitHost } {
     for update in updates {

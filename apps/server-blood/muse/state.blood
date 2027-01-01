@@ -12,8 +12,6 @@ pub linear struct State {
     pub questions: Vec<HeldQuestion>,
     pub mapper: Mapper,
     pub children: Vec<Child>,
-    pub followed: Vec<str>,
-    pub to_read: Vec<str>,
     pub errands: std.sync.Sink<Errand>,
 }
 
@@ -39,14 +37,12 @@ pub fn State.new(key: str, emitter: server.harness.Emitter, move errands: std.sy
         questions: [],
         mapper: Mapper.new(key),
         children: [],
-        followed: [],
-        to_read: [],
         errands: move errands,
     }
 }
 
 pub fn State.release(move state: State) {
-    let State { key, is_attached, emitter, choices, skills, skill_changes, turn, starting, questions, mapper, children, followed, to_read, errands } = move state
+    let State { key, is_attached, emitter, choices, skills, skill_changes, turn, starting, questions, mapper, children, errands } = move state
     server.harness.Emitter.release(move emitter)
     std.sync.Sink.release(move errands)
     release_turn(move turn)
