@@ -9,11 +9,15 @@ fn private_windows_folder(path: str) needs { Access, std.sys.Fs } fails { server
 
 fn private_windows_file(staging: str, path: str, contents: str) needs { Access, std.sys.Fs } fails { server.thrown.Thrown } {
     if path.contains("\u{0}") { fail server.thrown.Thrown.at(.Invalid, "open", path) }
-    if Access.private_file(std.sys.to_win32_wide_path(staging), std.bytes.of_str(contents)) != 0 {
-        fail server.thrown.Thrown.at(.Denied, "write", path)
-    }
+    write_windows_staging(staging, path, contents)?
     errdefer remove_quietly(staging)
     rename(staging, path)?
+}
+
+fn write_windows_staging(staging: str, path: str, contents: str) needs { Access } fails { server.thrown.Thrown } {
+    if staging.contains("\u{0}") || Access.private_file(std.sys.to_win32_wide_path(staging), std.bytes.of_str(contents)) != 0 {
+        fail server.thrown.Thrown.at(.Denied, "write", path)
+    }
 }
 
 fn windows_mode(path: str, mode: i32) needs { Access } {

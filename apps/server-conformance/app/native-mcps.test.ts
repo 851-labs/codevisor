@@ -1,19 +1,11 @@
-import {
-  chmodSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  statSync,
-  symlinkSync,
-  writeFileSync
-} from "node:fs"
+import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 import type { NativeMcpManager } from "@codevisor/mcp"
 import { jsonRequest, makeServices, startWithApp } from "@codevisor/server/src/test-support.js"
 import { describe, expect, it } from "vitest"
 
+import { expectPrivateFile, makePrivate } from "./private-file.js"
 import { shaped } from "./reading.js"
 import { homeWithStandIns, setForTest } from "./stand-in-server.js"
 
@@ -182,7 +174,7 @@ describe("tool servers set up in other agents on the Blood server", () => {
       ".claude.json": CLAUDE,
       ".codex/config.toml": CODEX
     })
-    chmodSync(join(home, ".claude.json"), 0o600)
+    makePrivate(join(home, ".claude.json"))
 
     const removed = shaped<{
       removal: { id: string }
@@ -193,30 +185,37 @@ describe("tool servers set up in other agents on the Blood server", () => {
     expect(read(".claude.json")).toContain("// personal settings — do not lose this comment")
     expect(read(".claude.json")).toContain('"projects": { "/Users/u/app": { "history": ["one"] } }')
     expect(read(".claude.json")).not.toContain("docs-mcp")
-    expect(statSync(join(home, ".claude.json")).mode & 0o777).toBe(0o600)
+    expectPrivateFile(join(home, ".claude.json"))
 
     const restored = await call("POST", `/removals/${removed.removal.id}/restore`)
     expect(namesOf(shaped<Scan>(restored.body), "claude-code")).toEqual(["docs", "linear"])
+    expectPrivateFile(join(home, ".claude.json"))
     expect(read(".claude.json")).toContain('"TOKEN": "$SECRET"')
     expect((await call("GET", "/removals")).body).toEqual([])
     expect((await call("POST", `/removals/${removed.removal.id}/restore`)).status).toBe(404)
   })
 
   it("edits a Codex config through its link without touching other tables", async () => {
-    const { call, home, read } = await startMachine({ "dotfiles/codex.toml": CODEX })
-    mkdirSync(join(home, ".codex"))
-    symlinkSync(join(home, "dotfiles/codex.toml"), join(home, ".codex/config.toml"))
+    const windows = process.platform === "win32"
+    const target = windows ? "dotfiles/config.toml" : "dotfiles/codex.toml"
+    const { call, home, read } = await startMachine({ [target]: CODEX })
+    const link = join(home, windows ? ".codex" : ".codex/config.toml")
+    if (windows) symlinkSync(join(home, "dotfiles"), link, "junction")
+    else {
+      mkdirSync(join(home, ".codex"))
+      symlinkSync(join(home, target), link)
+    }
 
     const removed = await call("POST", "/remove", { harnessId: "codex", serverName: "docs" })
     expect(removed.status).toBe(200)
-    expect(lstatSync(join(home, ".codex/config.toml")).isSymbolicLink()).toBe(true)
-    expect(read("dotfiles/codex.toml")).toContain("# keep me: linear notes\n[mcp_servers.linear]")
-    expect(read("dotfiles/codex.toml")).not.toContain("docs")
+    expect(lstatSync(link).isSymbolicLink()).toBe(true)
+    expect(read(target)).toContain("# keep me: linear notes\n[mcp_servers.linear]")
+    expect(read(target)).not.toContain("docs")
 
     const { removal } = shaped<{ removal: { id: string } }>(removed.body)
     const restored = await call("POST", `/removals/${removal.id}/restore`)
     expect(namesOf(shaped<Scan>(restored.body), "codex")).toEqual(["docs", "linear"])
-    expect(read("dotfiles/codex.toml")).toContain('[mcp_servers.docs.env]\nTOKEN = "secret"')
+    expect(read(target)).toContain('[mcp_servers.docs.env]\nTOKEN = "secret"')
   })
 
   it("keeps both edits when two entries are removed at once", async () => {

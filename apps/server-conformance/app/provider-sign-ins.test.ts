@@ -1,9 +1,10 @@
-import { readFileSync, statSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { bodyId, jsonRequest } from "@codevisor/server/src/test-support.js"
 import { describe, expect, it, vi } from "vitest"
 
+import { expectPrivateFile } from "./private-file.js"
 import { setForTest, startWithStandIns, type StandInServer } from "./stand-in-server.js"
 
 const SLOW = { timeout: 5_000, interval: 50 }
@@ -56,7 +57,7 @@ describe("Pi providers", () => {
     expect(readFileSync(file, "utf8")).toBe(
       `${JSON.stringify({ openai: { type: "api_key", key: "sk-test" } }, null, 2)}\n`
     )
-    expect(statSync(file).mode & 0o777).toBe(0o600)
+    expectPrivateFile(file)
     const listed = (await jsonRequest(server, "/v1/harnesses/pi/providers")).body
     expect(listed).toContainEqual({
       id: "openai",
