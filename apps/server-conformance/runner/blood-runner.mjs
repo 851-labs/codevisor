@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process"
+import { dirname, join } from "node:path"
 import { Duplex } from "node:stream"
 import { fileURLToPath } from "node:url"
 
@@ -18,15 +19,20 @@ const videoTool =
       (process.platform === "win32" ? ".exe" : "")
   )
 
-const bloodCommand = (dataDir, pageTool) => {
+const bloodCommand = (dataDir) => {
   const program = process.env.CODEVISOR_BLOOD_RUNNER
   if (program === undefined) throw new Error("Set CODEVISOR_BLOOD_RUNNER to the Blood runner")
 
   const folders = ["--data-dir", dataDir, "--terminal-resources", terminalResources]
-  return [program, ...folders, "--video-tool", videoTool, ...pageToolWords(pageTool)]
+  return [program, ...folders, "--video-tool", videoTool, ...pageToolWords(program)]
 }
 
-const pageToolWords = (pageTool = process.env.CODEVISOR_PAGE_TOOL) => {
+const pageToolWords = (program) => {
+  const pageTool =
+    process.env.CODEVISOR_PAGE_TOOL ??
+    (process.platform === "win32"
+      ? join(dirname(program), "../runtime/draw-page/draw-page.mjs")
+      : undefined)
   return pageTool === undefined ? [] : ["--page-tool", pageTool]
 }
 
@@ -85,6 +91,6 @@ const startRunner = (command, options) => {
 }
 
 export const startBloodRunner = (dataDir, options = {}) =>
-  startRunner(bloodCommand(dataDir, options.pageTool), options)
+  startRunner(bloodCommand(dataDir), options)
 
 export const startNodeRunner = (dataDir, options = {}) => startRunner(nodeCommand(dataDir), options)
