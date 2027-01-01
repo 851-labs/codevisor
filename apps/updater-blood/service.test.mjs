@@ -35,7 +35,16 @@ before(() => {
   makeVersion(installed, 1, "works")
   mkdirSync(join(homedir(), ".config/systemd/user"), { recursive: true })
   const start = [join(installed, "program"), join(installed, "script")].join(" ")
-  writeFileSync(unitFile, `[Service]\nExecStart=${start}\nRestart=on-failure\nRestartSec=2\n`)
+  const settings = [
+    "[Unit]",
+    "StartLimitIntervalSec=600",
+    "StartLimitBurst=5",
+    "[Service]",
+    `ExecStart=${start}`,
+    "Restart=on-failure",
+    "RestartSec=2"
+  ]
+  writeFileSync(unitFile, `${settings.join("\n")}\n`)
   systemctl("daemon-reload")
   systemctl("start", unit)
 })
