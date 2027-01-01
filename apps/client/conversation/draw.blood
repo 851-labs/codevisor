@@ -23,7 +23,9 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         scroll_offset: c.offset(s.composer), visible_height: text.h
     }
     if s.typed != .Some(typed) { v.tell(.TypedAt(typed)) }
-    if s.known.is_running() && !s.composer.composing() {
+    if s.search is .Open(_) {
+        if v.focus_within(v.scope_id()) { v.key(.Escape, ui.Mods {}, .Find(.Close)) }
+    } else if s.known.is_running() && !s.composer.composing() {
         v.key(.Escape, ui.Mods {}, .Composer(.StopPressed))
     }
 
@@ -50,6 +52,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
             s.transcript.draw_scroller(scroller, p, mut v)
         }
+        s.draw_find(size.w, p, mut v)
     }
 }
 /// Tells when the person gets to the first item that is known, and when they leave it.

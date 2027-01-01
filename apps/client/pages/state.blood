@@ -5,6 +5,7 @@ namespace client.pages
 @derive(Copy, Eq, Show, std.Variants) pub enum Action {
     NewTab, NextTab, PreviousTab, SplitLeft, SplitRight, SplitUp, SplitDown, NextPane, PreviousPane
     FocusLeft, FocusRight, FocusUp, FocusDown, CloseTab, Reopen
+    FindChat, FindNext, FindPrevious
     Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
     /// The pane with the keyboard, or its tab when it is the only one there.
     Close
@@ -111,18 +112,20 @@ priv fn Leaf.tab_title(l: Leaf, name: Option<str>) -> str {
     if l.content.has_edits() { "•  ${title}" } else { title.to_owned() }
 }
 /// What the pane with the keyboard is, for the keys that count there.
-@derive(Copy, Eq, Show) pub enum Place { Shell, Editor, Review, Other }
+@derive(Copy, Eq, Show) pub enum Place { Chat, Shell, Editor, Review, Other }
 pub fn State.place(s: State) -> Place {
     let t = s.tabs[s.selected]
     match t.leaves[t.focused_leaf()].content {
         .Shell(_) => .Shell, .Editor(_) => .Editor, .Review(_) => .Review
-        .Chat(_) | .NewTab(_) | .Placeholder(_) => .Other
+        .Chat(_) => .Chat
+        .NewTab(_) | .Placeholder(_) => .Other
     }
 }
 pub fn State.allows(s: State, a: Action) -> bool {
     let place = s.place()
     match a {
         .Reopen => !s.recent.is_empty()
+        .FindChat | .FindNext | .FindPrevious => place is .Chat
         .ShowFind => place is .Shell | .Editor
         .Save | .Jump | .Undo | .Redo => place is .Editor
         .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => place is .Review

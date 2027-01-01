@@ -6,7 +6,7 @@ namespace client
     Bots, BotEditor, BotProjects
     NewChat, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Split, Floating, Drawer, Palette
-    History
+    History, Find
     Files, Editor, Review
     Settings, Appearance, Notifications, Shortcuts, Plugins, Skills, Developer, SettingsSearch, NarrowSettings
 }
@@ -15,6 +15,7 @@ priv fn Picture.name(p: Picture) -> str {
         .BotProjects => "bot-projects", .BotEditor => "bot-editor", .Bots => "bots"
         .Agents => "child-agents"
         .Tools => "chat-tools", .History => "chat-history"
+        .Find => "chat-find"
         .Editor => "editor", .Files => "files", .Review => "review"
         .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
         .Shortcuts => "settings-shortcuts", .Plugins => "settings-plugins"
@@ -48,6 +49,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Developer => [settings_page(.Developer)]
         .SettingsSearch => [.Run("settings"), .Settings(.Search("sound"))]
         .History => [window.Msg.open(workspaces.WorkspaceId { text: "earlier-work-0" })]
+        .Find => [open, .Run("chat.find")]
         .Files => [open, window.Msg.files()]
         .Review => [
             window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" }), .Run("tab.next")
