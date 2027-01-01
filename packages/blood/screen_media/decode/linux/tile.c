@@ -66,13 +66,17 @@ void cv_tile_close(uint64_t handle) {
     free(t);
 }
 
-uint64_t cv_tile_open(void) {
+uint64_t cv_tile_open(bool avc) {
     pthread_once(&once, load);
     if (!available) return 0;
     Tile *t = calloc(1, sizeof *t);
     if (!t) return 0;
     Ptr error = NULL;
-    t->pipeline = gst.parse(
+    t->pipeline = gst.parse(avc ?
+        "appsrc name=input is-live=true format=time do-timestamp=true "
+        "caps=video/x-h264,stream-format=byte-stream,alignment=au ! "
+        "avdec_h264 max-threads=1 ! videoconvert ! video/x-raw,format=RGBA ! "
+        "appsink name=output sync=false max-buffers=1" :
         "appsrc name=input is-live=true format=time do-timestamp=true "
         "caps=video/x-h265,stream-format=byte-stream,alignment=au ! "
         "avdec_h265 max-threads=1 ! videoconvert ! video/x-raw,format=RGBA ! "
