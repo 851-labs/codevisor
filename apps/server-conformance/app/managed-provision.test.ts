@@ -6,22 +6,27 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  statSync,
   writeFileSync
 } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { generateDeviceKeyPair, toBase64Url } from "@codevisor/cloud-crypto"
 import { sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
 import { expect, it, onTestFinished } from "vitest"
 
+import { expectPrivateFile } from "./private-file.js"
 import { removeSoon } from "./removing.js"
 import { openCloud, type CloudAnswer } from "./stand-in-cloud.js"
 import { environmentOf, prepareRepository, runSandbox, writeScript } from "./stand-in-sandbox.js"
+import { windowsStandIn } from "./windows-stand-ins.js"
 
 const TOKEN = "a-long-single-use-invitation-token"
 const REPOSITORY = "https://github.com/team/shop"
-const REAL_GIT = execFileSync("which", ["git"]).toString().trim()
+const REAL_GIT =
+  execFileSync(process.platform === "win32" ? "where.exe" : "which", ["git"])
+    .toString()
+    .split(/\r?\n/)[0] ?? ""
 
 const setup = {
   chatKey: toBase64Url(new Uint8Array(32)),
@@ -33,7 +38,7 @@ const setup = {
 }
 
 const freshMachine = async (answer: CloudAnswer) => {
-  const base = realpathSync(mkdtempSync("/tmp/cvs-provision-"))
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "cvs-provision-")))
   onTestFinished(() => removeSoon(base))
   const home = join(base, "home")
   const data = join(home, ".codevisor/runner-data")
@@ -88,7 +93,7 @@ it("joins the account and starts an empty project", async () => {
       credentialId: "credential"
     }
   })
-  expect(statSync(join(data, "runner.json")).mode & 0o777).toBe(0o600)
+  expectPrivateFile(join(data, "runner.json"))
   expect(git("log", "--format=%an <%ae> %s", "main")).toBe(
     "Codevisor <codevisor@localhost> Start sandbox project"
   )
@@ -122,17 +127,30 @@ it("clones the project with a sign-in only Git's helper can read", async () => {
   const remote = join(machine.base, "remote")
   mkdirSync(remote)
   prepareRepository(remote)
-  writeScript(
-    join(machine.base, "bin/git"),
-    [
-      `case " $* " in *" clone "*)`,
-      `  env > "${machine.base}/clone.env"`,
-      `  printf 'protocol=https\\nhost=github.com\\npath=team/shop\\n\\n' | "${REAL_GIT}" credential fill > "${machine.base}/credential"`,
-      `  exec env GIT_ALLOW_PROTOCOL=file "${REAL_GIT}" -c "url.file://${remote}.insteadOf=${REPOSITORY}" "$@" ;;`,
-      `esac`,
-      `exec "${REAL_GIT}" "$@"`
-    ].join("\n")
-  )
+  if (process.platform === "win32") {
+    windowsStandIn(
+      join(machine.base, "bin"),
+      "git",
+      new URL("./windows-clone.mjs", import.meta.url),
+      {
+        REAL_GIT,
+        REMOTE: remote,
+        REPOSITORY
+      }
+    )
+  } else {
+    writeScript(
+      join(machine.base, "bin/git"),
+      [
+        `case " $* " in *" clone "*)`,
+        `  env > "${machine.base}/clone.env"`,
+        `  printf 'protocol=https\\nhost=github.com\\npath=team/shop\\n\\n' | "${REAL_GIT}" credential fill > "${machine.base}/credential"`,
+        `  exec env GIT_ALLOW_PROTOCOL=file "${REAL_GIT}" -c "url.file://${remote}.insteadOf=${REPOSITORY}" "$@" ;;`,
+        `esac`,
+        `exec "${REAL_GIT}" "$@"`
+      ].join("\n")
+    )
+  }
 
   expect(await machine.provision()).toEqual({ code: 0, output: "" })
   expect(readFileSync(join(machine.base, "credential"), "utf8")).toContain(

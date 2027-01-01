@@ -1,0 +1,6 @@
+namespace server.managed
+
+fn windows_clone_environment(mut env: server.environment.Environment, own: server.environment.Environment) {
+    let root = own.filled("SystemRoot") ?? own.filled("SYSTEMROOT") ?? return
+    env.set("SystemRoot", root)
+}
