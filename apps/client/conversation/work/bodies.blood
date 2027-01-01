@@ -26,7 +26,7 @@ fn body_step(source: client.chats.Body, bodies: Vec<Reading>, start: str) -> tra
             .Here(text) => {
                 step.title = "Show less"
                 step.detail = if text.is_empty() { "No output" }
-                    else if !start.is_empty() && text.starts_with("$start\n") { text[start.len() + 1..].to_owned() }
+                    else if !start.is_empty() && text.starts_with("$start\n") { text[start.len() + 1..].clone() }
                     else { text.clone() }
             }
             .Failed(reason) => step.detail = "$reason\nReopen to try again."

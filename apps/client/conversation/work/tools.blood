@@ -48,5 +48,5 @@ priv fn preview(step: client.chats.Step, field: str, words: str) -> str {
         let next = words[at..].find("\n") ?? return words.clone()
         at += next + 1
     }
-    words[..at - 1].to_owned()
+    words[..at - 1].clone()
 }
