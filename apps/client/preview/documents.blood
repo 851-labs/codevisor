@@ -5,20 +5,29 @@ fn Stage.available(stage: Stage) -> bool {
 }
 
 enum Format { Markdown, Source, Html }
-enum Link { Idle, Requested(str), Opening(core.RequestId), Failed }
-struct Reading { path: str, text: str, format: Format, page: kit.markdown.State, link: Link = .Idle }
+enum Link { Idle, Visit(str), Requested(str), Opening(core.RequestId), Failed }
+struct Reading {
+    path: str, text: str, format: Format, page: kit.markdown.State, link: Link = .Idle
+    pictures: Vec<Illustration> = []
+}
 
 pub fn State.opening(s: State, id: core.RequestId) -> bool {
     s.shown is .Some(g) && g.stage is .Reading(doc) && doc.link is .Opening(sent) && sent == id
 }
 
-fn Reading.open(path: str, text: str, kind: client.media.Kind) -> Reading {
-    if kind is .Html {
+fn Reading.open(path: str, text: str, items: [client.media.Source], at: u64) -> Reading {
+    if items[at].kind is .Html {
         return Reading {
             path: path.clone(), text: text.clone(), format: .Html, page: kit.markdown.State.code(text, "html")
         }
     }
-    Reading { path: path.clone(), text: text.clone(), format: .Markdown, page: kit.markdown.State.new(text) }
+    let page = article(text, items, at)
+    let pictures: Vec<Illustration> = []
+    for (link, name) in move page.sibling_images(12) {
+        let i = sibling(items, at, name) ?? continue
+        if items[i].kind is .Picture { pictures.push(Illustration { link, at: i }) }
+    }
+    Reading { path: path.clone(), text: text.clone(), format: .Markdown, page, pictures }
 }
 
 fn Gallery.read(mut g: Gallery, move m: Msg, mut c: ui.Cmds<Msg>) {
@@ -30,7 +39,10 @@ fn Gallery.read(mut g: Gallery, move m: Msg, mut c: ui.Cmds<Msg>) {
             doc.page = kit.markdown.State.code(doc.text, "markdown")
         } else if doc.format is .Source {
             doc.format = .Markdown
-            doc.page = kit.markdown.State.new(doc.text)
+            doc.page = article(doc.text, g.items, g.at)
+            for one in doc.pictures {
+                if one.stage is .Ready(image) { doc.page.supply_picture(one.link, image) }
+            }
         }
     } else if m is .Opening(id) { doc.link = .Opening(id) }
     else if m is .Answer(e) && doc.link is .Opening(id) && id == e.id() {
@@ -39,6 +51,7 @@ fn Gallery.read(mut g: Gallery, move m: Msg, mut c: ui.Cmds<Msg>) {
         let out = c.scope({ (move next: kit.markdown.Msg) -> Msg => .Rendered(move next) }) { mut c =>
             doc.page.on(move msg, mut c)
         }
+        if out is .Some(.File(name)) { doc.link = .Visit(name.clone()) }
         if out is .Some(.Open(url)) { doc.link = .Requested(url.clone()) }
     }
     g.stage = .Reading(move doc)

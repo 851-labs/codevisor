@@ -56,10 +56,12 @@ fn Stage.pending(stage: Stage) -> Option<core.RequestId> {
     if stage is .Movie(r, _, _) | .Image(_, _, _, .Frame(r, _)) && r.location is .Stream(id) {
         return .Some(id)
     }
+    if stage is .Reading(doc) { return doc.pending() }
     if stage is .Loading(id, _) | .Waiting(id) { return .Some(id) }
     .None
 }
 pub fn State.ask(mut s: State) -> Vec<Msg> needs { client.media.Library, client.media.Exports, client.links.Browser } {
+    s.load_picture()
     s.store_frame()
     s.prepare_original()
     let out: Vec<Msg> = []
@@ -85,6 +87,7 @@ pub fn State.ask(mut s: State) -> Vec<Msg> needs { client.media.Library, client.
 }
 priv fn Gallery.accept(mut g: Gallery, move e: client.media.Event) {
     if g.stage.pending() != .Some(e.id) { return }
+    if g.stage is .Reading(_) { g.received_picture(e); return }
     g.stage = match move e.state {
         .Waiting => .Waiting(e.id)
         .Loading { share } => .Loading(e.id, share)
@@ -103,7 +106,7 @@ priv fn Gallery.accept(mut g: Gallery, move e: client.media.Event) {
                 }
                 .Image(move page, kit.viewer.ZoomState.new(.ToFit), .Inspect, .Pdf(move copy.path, index, total))
             } else if copy.document is .Text(text) {
-                .Reading(Reading.open(copy.path, text, item.kind))
+                .Reading(Reading.open(copy.path, text, g.items, g.at))
             } else if copy.document is .Unavailable(why) {
                 .Unreadable(move copy.path, why.clone())
             } else if item.kind is .Picture {
@@ -221,7 +224,16 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>, host: Host = .Ma
         .Opening(id) => g.read(.Opening(id), mut c)
         .Answer(e) => g.read(.Answer(e), mut c)
         .Source => g.read(.Source, mut c)
-        .Rendered(msg) => g.read(.Rendered(move msg), mut c)
+        .Rendered(msg) => {
+            g.read(.Rendered(move msg), mut c)
+            if g.stage is .Reading(doc) && doc.link is .Visit(name) && sibling(g.items, g.at, name) is .Some(at) {
+                if doc.pending() is .Some(id) { s.cancel.push(id) }
+                s.cancel_panel()
+                g.at = at
+                g.stage = .Request
+                g.swipe = .Rest
+            }
+        }
         .Tip(t) => g.tips.on(move t, mut c) { move tip => .Tip(move tip) }
         .Zoom(zoom) => g.picture(.Zoom(zoom), mut c)
         .Video(m) => if g.stage is .Movie(_, _, .Idle) | .Movie(_, _, .Failed(_)) {

@@ -7,6 +7,8 @@ pub struct Assets {
     pub presentation: Presentation = .Document
     /// Pass paths to a workspace editor which checks access. Never open them on this computer.
     pub workspace_files: bool = false
+    /// Exact names available in this gallery. A relative link never grants access to a file by itself.
+    pub siblings: Set<str> = Set.new()
     /// The text of each granted file, by its path.
     pub files: Map<str, str> = Map.new()
     /// The images that can be shown.
@@ -37,6 +39,9 @@ pub fn Assets.link_target(a: Assets, link: str) -> Option<Target> {
     }
     if (try link.strip_prefix(IMAGE_LINK)) is .Ok(key) {
         return if a.granted_images.contains(key) { .Some(.Image(key)) } else { .None }
+    }
+    if !a.siblings.is_empty() && workspace_path(link) is .Some(name) && a.siblings.contains(name) {
+        return .Some(.File(name))
     }
     if a.images.get_cloned(link) is .Some(image) { return .Some(.Image(image.source)) }
     if note_number(link) is .Some(n) { return .Some(.Note(n)) }
@@ -234,4 +239,26 @@ test "only a workspace editor receives file links, with one round of decoding" {
         "", "#heading", "//host/share", "file://host/share", "%2F%2Fhost/share", "src/%2e%2e/key",
         "javascript%3Aalert(1)", "data:text/html,test", "asset:x", "document:key", "a%00b", "a%5Cb"
     ] { assert a.link_target(link) is .None }
+}
+
+/// Match named images without a second parse or fetching arbitrary links from a document.
+pub fn State.sibling_images(s: State, limit: u64) -> Vec<(str, str)> {
+    let found: Vec<(str, str)> = []
+    let seen: Set<str> = Set.new()
+    for block in s.doc.blocks {
+        if found.len() >= limit { break }
+        if block.image.is_empty() { continue }
+        if s.assets.link_target(block.image) is .Some(.File(name)) && s.assets.siblings.contains(name)
+            && seen.insert(block.image.clone()) {
+            found.push((block.image.clone(), name.clone()))
+        }
+    }
+    move found
+}
+/// Keep selection and code wrapping as the picture arrives.
+pub fn State.supply_picture(mut s: State, link: str, image: kit.images.Image) {
+    if !(s.assets.link_target(link) is .Some(.File(name)) && s.assets.siblings.contains(name)) { return }
+    for i in 0..s.doc.blocks.len() {
+        if s.doc.blocks[i].image == link { s.doc.blocks[i].kind = .Image(image.clone()) }
+    }
 }
