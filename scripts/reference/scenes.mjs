@@ -191,10 +191,10 @@ export const tours = {
         ["await", "Progress, 1 of 3 done"],
         ["press", "Progress, 1 of 3 done"]
       ],
-      "chat-thinking": [open("Show fan speed in the menu bar"), ["await", "Thinking"]],
-      "chat-archived": [
-        ["press", "Expand Archived"],
-        ["press", "Add an RSS feed to the blog"]
+      "chat-thinking": [
+        open("Redesign the pricing page"),
+        open("Show fan speed in the menu bar"),
+        ["await", "Thinking"]
       ]
     }
   },
