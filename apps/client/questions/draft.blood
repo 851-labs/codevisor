@@ -57,7 +57,7 @@ fn Form.of(request: client.chats.Questionnaire) -> Form {
     Form { request: request.clone(), pages: move pages }
 }
 fn Form.reply(f: Form) -> Option<client.answers.Reply> {
-    if f.purpose is .Plan(_) { return .Some(.ClearPlan) }
+    if f.purpose is .Plan(_, _) { return .Some(.ClearPlan) }
     let entries = Map.new<str, api.QuestionAnswerEntry>()
     for page in f.pages {
         let answer = page.entry()?

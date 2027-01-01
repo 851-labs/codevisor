@@ -1,7 +1,8 @@
 namespace client.questions
 
 /// The server exposes a completed plan separately from harness questions.
-enum Purpose { Question, Plan(str) }
+enum Purpose { Question, Plan(str, Approval) }
+enum Approval { Pending, Cleared }
 pub enum NextStep { Implement(str), Feedback(str) }
 fn Form.plan(document: str) -> Form {
     let q = client.chats.Question {
@@ -12,11 +13,11 @@ fn Form.plan(document: str) -> Form {
         ]
     }
     let f = Form.of(client.chats.Questionnaire { id: "plan", questions: [move q] })
-    f.purpose = .Plan(document.clone())
+    f.purpose = .Plan(document.clone(), .Pending)
     move f
 }
 fn Form.next_step(f: Form) -> Option<NextStep> {
-    if !(f.purpose is .Plan(_)) { return .None }
+    if !(f.purpose is .Plan(_, _)) { return .None }
     let entry = f.pages[0].entry() ?? return .None
     let note = entry.note ?? ""
     if f.pages[0].picked.contains(0) {
@@ -30,10 +31,14 @@ pub fn State.next_step(s: State) -> Option<NextStep> {
     form.next_step()
 }
 pub fn State.proceeded(mut s: State) {
-    if s.state is .Continue(f) && f.purpose is .Plan(doc) { s.state = .PlanCleared(doc.clone()) }
+    if s.state is .Continue(f) && f.purpose is .Plan(doc, _) { s.state = .PlanCleared(doc.clone()) }
 }
 pub fn State.cannot_proceed(mut s: State, move reason: str) {
-    if s.state is .Continue(form) { s.state = .Failed(form.clone(), move reason) }
+    if s.state is .Continue(form) && form.purpose is .Plan(doc, _) {
+        let retry = form.clone()
+        retry.purpose = .Plan(doc.clone(), .Cleared)
+        s.state = .Failed(move retry, move reason)
+    }
 }
 
 test "only implementing a plan prepends the instruction to the note" {
@@ -54,7 +59,7 @@ test "the plan can arrive after the card without losing edits and an old approva
     s.on(.Choose(1), mut c)
     s.on(.Type("Keep the API stable"), mut c)
     s.observe(.Some(.PlanApproval("First proposal")))
-    assert s.state is .Editing(f) && f.purpose is .Plan("First proposal")
+    assert s.state is .Editing(f) && f.purpose is .Plan("First proposal", .Pending)
     s.on(.Enter, mut c)
     assert s.state is .Sending(_, .ClearPlan)
     let id = core.RequestId.new(2)
@@ -69,7 +74,7 @@ test "the plan can arrive after the card without losing edits and an old approva
 }
 
 fn State.fill_plan(mut s: State, document: str) {
-    let next = Purpose.Plan(document.clone())
+    let next = Purpose.Plan(document.clone(), .Pending)
     s.state = match move std.mem.replace(mut s.state, .Idle) {
         .Editing(f) => { f.purpose = move next; .Editing(move f) }
         .Failed(f, why) => { f.purpose = move next; .Failed(move f, move why) }
@@ -80,4 +85,27 @@ fn State.fill_plan(mut s: State, document: str) {
         .Answered(id) => .Answered(move id)
         .PlanCleared(doc) => .PlanCleared(move doc)
     }
+}
+
+test "retrying after the mode failed keeps the note and skips a second approval request" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State.new()
+    s.observe(.Some(.PlanApproval("Release")))
+    s.on(.Choose(1), mut c)
+    s.on(.Type("Include rollback"), mut c)
+    s.on(.Choose(0), mut c)
+    s.on(.Submit, mut c)
+    let id = core.RequestId.new(32)
+    s.on(.Sent(id), mut c)
+    s.observe(.None)
+    s.on(.Finished(client.answers.Event { id, result: .Ok(.Sent) }), mut c)
+    s.cannot_proceed("Try again")
+    s.observe(.None)
+    assert s.showing()
+    s.on(.Choose(1), mut c)
+    s.observe(.None)
+    s.on(.Submit, mut c)
+    assert s.next_step() is .Some(.Feedback("Include rollback"))
+    s.proceeded()
+    assert s.next_step() is .None
 }
