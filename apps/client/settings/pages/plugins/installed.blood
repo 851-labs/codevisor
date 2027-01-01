@@ -123,7 +123,7 @@ fn installed(
         }
     }
     if installed.rows.is_empty() {
-        installed.rows.push(client.settings.rows.Row.value<Msg>("empty", "No plugins added yet.", ""))
+        installed.rows.push(client.settings.rows.Row.sentence<Msg>("empty", "No plugins added yet."))
     }
     let groups: Vec<client.settings.rows.Section<Msg>> = []
     if !builtin.rows.is_empty() { groups.push(move builtin) }
@@ -185,7 +185,7 @@ fn account_rows(
     } else if hooks is .Check(_) | .Checking(_) {
         group.rows.push(row("hooks", "Webhooks", .Buttons { status: .Busy("Checking…"), buttons: [] }))
     }
-    if items.is_empty() { group.rows.push(client.settings.rows.Row.value<Msg>("empty", "No accounts yet", "")) }
+    if items.is_empty() { group.rows.push(client.settings.rows.Row.sentence<Msg>("empty", "No accounts yet")) }
     let before = [a.id.clone() for a in items]
     let add = plug_button("Add Account", .Configure(id.clone(), .New(before)))
     add.is_enabled = enabled

@@ -21,7 +21,7 @@ fn sandboxes(k: Known) -> client.settings.rows.Page<Msg> {
             s.activity(.None, mut groups)
             let end = section("", [])
             if s.account.backups.is_empty() {
-                end.rows.push(client.settings.rows.Row.value("empty", "No chat backups yet", ""))
+                end.rows.push(client.settings.rows.Row.sentence("empty", "No chat backups yet"))
             }
             end.buttons = [sandbox_button("Done", .Cancel)]
             groups.push(move end)
@@ -171,7 +171,7 @@ pub fn Sandboxes.overview(s: Sandboxes) -> client.settings.rows.Page<Msg> {
                 .found_by("profile machine size ${f.size.cost()}"))
         }
         if group.rows.is_empty() {
-            group.rows.push(client.settings.rows.Row.value("empty-${p.id}", "No profiles yet", ""))
+            group.rows.push(client.settings.rows.Row.sentence("empty-${p.id}", "No profiles yet"))
         }
         let remove = sandbox_button("Delete…", .Ask(.Provider(p.id.clone())))
         remove.kind = .Destructive
@@ -191,7 +191,7 @@ pub fn Sandboxes.overview(s: Sandboxes) -> client.settings.rows.Page<Msg> {
     }
     if s.account.providers.is_empty() {
         let add = section("", [])
-        add.rows.push(client.settings.rows.Row.value("none", "No providers yet", ""))
+        add.rows.push(client.settings.rows.Row.sentence("none", "No providers yet"))
         add.buttons.push(sandbox_button("Integrations…", .Integrations))
         groups.push(move add)
         s.activity(.None, mut groups)

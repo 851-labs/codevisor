@@ -39,7 +39,7 @@ priv fn Known.accounts(
         Msg.Act(.SignIn { machine: m.id.clone(), harness: one.id.clone(), account: .None })
     )
     add.is_enabled = k.harnesses.sign_in_of(m.id, one.id) is .None
-    if rows.is_empty() { rows.push(.value("no accounts ${m.id.text}", "Nobody is signed in", "")) }
+    if rows.is_empty() { rows.push(.sentence("no accounts ${m.id.text}", "Nobody is signed in")) }
     let group = client.settings.rows.Section.new(title, move rows)
     if one.capacity is .Several { group.buttons.push(move add) }
     group
