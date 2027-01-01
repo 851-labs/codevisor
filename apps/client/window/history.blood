@@ -102,3 +102,9 @@ fn State.visit_chat(mut s: State, machine: client.workspaces.MachineId, chat: cl
     if s.open_chat(client.notifications.Target { machine: machine.clone(), chat: chat.clone() }, mut cmds) { return }
     s.handle(.Inspector(client.inspector.Msg.read(machine, chat, "Transcript")), mut cmds)
 }
+
+fn State.visit_child(mut s: State, target: client.notifications.Target, mut cmds: ui.Cmds<Msg>) {
+    let old = s.destination()
+    s.visit_chat(target.machine, target.chat, mut cmds)
+    s.record(move old)
+}

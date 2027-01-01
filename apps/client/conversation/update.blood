@@ -14,6 +14,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             let _ = changed.insert(s.known.items[s.known.items.len() - 1].id().to_owned())
             s.sync_rows(.Items(move changed), now)
         }
+        .Children(event) => s.children.panel.on(event, mut cmds)
+        .VisitChild(_, _) => s.children.panel = .Closed
         .InstallPressed(_, _) => {}
         .ShowTool(id) => s.show_tool(id)
         .AddToChat => s.add_quote(mut cmds)

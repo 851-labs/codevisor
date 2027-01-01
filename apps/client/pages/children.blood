@@ -1,0 +1,33 @@
+/// Rebuild the parent links when navigation changes, never while an answer streams.
+namespace client.pages
+
+@derive(Eq, Hash) priv struct ChildKey { machine: client.workspaces.MachineId, chat: client.workspaces.ChatId }
+
+pub fn State.observe_children(mut s: State, spaces: Vec<client.workspaces.Workspace>) {
+    let children = Map.new<client.workspaces.ChatId, Vec<client.conversation.Child>>()
+    let seen = Set.new<ChildKey>()
+    for w in spaces {
+        for t in w.tabs {
+            let .Created { chat, machine } = t.parent else { continue }
+            if machine != s.machine { continue }
+            let .Chat { id, attention } = t.content else { continue }
+            if id == chat && w.machine == machine { continue }
+            if !seen.insert(ChildKey { machine: w.machine.clone(), chat: id.clone() }) { continue }
+            children.push_entry(chat.clone(), client.conversation.Child {
+                machine: w.machine.clone(), chat: id.clone(), attention: attention.clone()
+                title: if t.title.is_empty() { w.title.clone() } else { t.title.clone() }, harness: t.harness.clone()
+            })
+        }
+    }
+    for tab in mut s.tabs {
+        for leaf in mut tab.leaves {
+            let .Chat { id, .. } = leaf.descriptor else { continue }
+            if !(leaf.content is .Chat(_)) { continue }
+            let items = children.lookup(id) ?? []
+            let old = std.mem.replace(mut leaf.content, .Placeholder(.Empty))
+            let .Chat(part) = move old else { continue }
+            part.set_children(move items)
+            leaf.content = .Chat(move part)
+        }
+    }
+}

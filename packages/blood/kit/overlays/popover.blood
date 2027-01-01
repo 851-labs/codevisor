@@ -36,6 +36,8 @@ fn PopoverState.anchor(s: PopoverState) -> Option<ui.Id> {
 @derive(Copy)
 pub struct PopoverStyle {
     pub placement: Placement = Placement {}
+    /// For a panel drawn inside a pane, the pane's frame in window points.
+    pub pane: Option<ui.Rect> = .None
     /// 0 is the corner of the theme's panels.
     pub radius: f32 = 0.0
     /// A second shadow around the glass, as the menu of a combo box has.
@@ -49,7 +51,7 @@ pub struct PopoverStyle {
 /// The id to open a panel beside: the control declared as `key` in this scope.
 pub fn anchor<Msg>(v: ui.View<Msg>, key: str) -> ui.Id { v.scope_id().child(key) }
 /// What is in the panel declared as `key` in this scope has ids under this one.
-fn popover_id<Msg>(v: ui.View<Msg>, key: str) -> ui.Id {
+pub fn popover_id<Msg>(v: ui.View<Msg>, key: str) -> ui.Id {
     v.scope_id().child(key).child("side").child("panel").child("on")
 }
 
@@ -136,12 +138,15 @@ fn close_measured<Msg>(mut v: ui.View<Msg>, move f: MeasuredContent, p: Palette)
 /// `fit` measures the panel for the room there is.
 fn popover_frame<Msg>(mut v: ui.View<Msg>, s: PopoverState, o: PopoverStyle, fit: ui.Size -> ui.Size) -> PopoverFrame {
     let .Some(anchor) = s.anchor() else { return PopoverFrame {} }
-    let window = ui.Rect.new(0.0, o.top_inset, v.width(), v.height() - o.top_inset)
+    let window = o.pane ?? ui.Rect.new(0.0, o.top_inset, v.width(), v.height() - o.top_inset)
     let place = v.place_of(anchor)
     if place is .Some(a) {
-        return PopoverFrame {
-            rect: if a.is_seen() { o.placement.frame(a.rect, window, false, fit) } else { .None }, place
+        if !a.is_seen() { return PopoverFrame { place } }
+        let rect = o.placement.frame(a.rect, window, false, fit)
+        if o.pane is .Some(pane) && rect is .Some(r) {
+            return PopoverFrame { rect: .Some(ui.Rect.new(r.x - pane.x, r.y - pane.y, r.w, r.h)), place }
         }
+        return PopoverFrame { rect, place }
     }
     // Until then the panel is laid out unseen. So it can take the keyboard and scroll to its selection
     // before it shows.

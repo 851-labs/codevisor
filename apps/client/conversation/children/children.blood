@@ -1,0 +1,111 @@
+/// Independent chats started by this conversation. A nested tool call has no workspace of its own.
+namespace client.conversation
+
+@derive(Eq, Show) pub struct Child {
+    pub machine: client.workspaces.MachineId
+    pub chat: client.workspaces.ChatId
+    pub title: str
+    pub harness: str
+    pub attention: client.workspaces.Attention
+}
+
+struct Children {
+    items: Vec<Child> = []
+    panel: kit.PopoverState = .Closed
+}
+
+pub fn State.set_children(mut s: State, move items: Vec<Child>) {
+    if items.is_empty() { s.children.panel = .Closed }
+    s.children.items = move items
+}
+
+fn Children.title(c: Children) -> str {
+    if c.items.len() == 1 { "1 Agent" } else { "${c.items.len()} Agents" }
+}
+
+fn Children.harness(c: Children) -> Option<str> {
+    if c.items.is_empty() { return .None }
+    let id = c.items[0].harness
+    if id.is_empty() || c.items.any({ child => child.harness != id }) { return .None }
+    .Some(id.clone())
+}
+
+fn Children.draw_count(c: Children, x: f32, y: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let count: u64 = 0
+    for child in c.items { if child.attention is .Working { count += 1 } }
+    let title = c.title()
+    let label = if count == 0 { title.clone() } else { "$title, $count working" }
+    let font = p.font(.Callout)
+    let w = std.f32.ceil(v.measure_text(title, font)) + 38.0
+    kit.place(mut v, "children", ui.Rect.new(x, y, w, 28.0)) { mut v =>
+        let at = kit.anchor(v, "count")
+        let colors = kit.GhostColors { fill: p.hover, hover_fill: p.press, ..p.ghost_colors(true) }
+        kit.ghost_button(mut v, "count", w, 28.0, colors) { mut v, _ =>
+            kit.ghost_button_action(mut v, label, true, .Children(.Toggle(at)))
+            v.describe_help(label, "Show child agents")
+            if count > 0 {
+                kit.place(mut v, "working", ui.Rect.new(8.0, 7.0, 14.0, 14.0)) { mut v =>
+                    kit.spinner(mut v, "activity", "Working", 14.0, p)
+                }
+                v.decorative()
+            } else if c.harness() is .Some(id) {
+                kit.draw_symbol(mut v, "logo", client.icons.for_harness(id), 15.0, 16.0, 0, p.label)
+            } else {
+                kit.draw_symbol(mut v, "dot", .CircleFill, 15.0, 6.0, 0, p.label)
+            }
+            kit.place(mut v, "name", ui.Rect.new(28.0, 5.0, w - 26.0, 18.0)) { mut v =>
+                v.text("title", title, v.style(ui.Style { font, color: .Some(p.label) }))
+            }
+            v.decorative()
+        }
+    }
+}
+
+priv fn Child.status(c: Child) -> (kit.Symbol, str) {
+    match c.attention {
+        .Question => (client.icons.Icon.NeedsAnswer.symbol(), "Waiting for an answer")
+        .Approval => (client.icons.Icon.NeedsApproval.symbol(), "Waiting for approval")
+        .Working => (client.icons.Icon.Running.symbol(), "Working")
+        .Failed { reason } => {
+            (client.icons.Icon.ChatFailed.symbol(), if reason.is_empty() { "Failed" } else { reason.clone() })
+        }
+        .Unread => (client.icons.Icon.Unread.symbol(), "Unread")
+        .None => (client.icons.for_harness(c.harness), "")
+    }
+}
+
+priv fn Child.key(c: Child) -> str { "child:${c.machine.text}:${c.chat.text}" }
+
+fn Children.draw_panel(c: Children, p: kit.Palette, mut v: ui.View<Msg>) {
+    if c.items.is_empty() { return }
+    let h = std.num.min(380.0, 20.0 + c.items.len().to_f32() * 40.0)
+    let content = kit.scroll.content_id(kit.popover_id(v, "agents").child("list"))
+    let holder = kit.anchor(v, "agents")
+    let pane: Option<ui.Rect> = if c.panel.is_open() && v.place_of(holder) is .Some(at) {
+        .Some(at.rect)
+    } else { .None }
+    let style = kit.PopoverStyle {
+        pane
+        placement: kit.Placement { side: .Above }, radius: 12.0, focus: content.child(c.items[0].key())
+    }
+    kit.popover(mut v, "agents", c.panel, ui.Size { w: 300.0, h }, style, p, { m => .Children(m) }) {
+        mut v, width, height =>
+        let pad = ui.Insets.all(10.0)
+        kit.scroll.area(mut v, "list", p, ui.Box { h: .Fill }, kit.scroll.ScrollAreaStyle { pad }) { mut v =>
+            for child in c.items {
+                let (icon, status) = child.status()
+                let label = if status.is_empty() { child.title.clone() } else { "${child.title}, $status" }
+                let row = kit.GhostLabel { metrics: p.metrics, icon_width: 18.0, leading: 8.0, trailing: 8.0 }
+                let w = width - 20.0
+                let shown = kit.truncate(mut v, label, p.font(.Body), row.title_width(w), .Tail)
+                let colors = kit.GhostColors { label: p.label, ..p.ghost_colors(true) }
+                kit.ghost_button(mut v, child.key(), w, 40.0, colors) { mut v, words =>
+                    let open = Msg.VisitChild(child.machine.clone(), child.chat.clone())
+                    kit.ghost_button_action(mut v, label, true, move open)
+                    v.describe_help(label, "Open child chat")
+                    row.draw(mut v, icon, shown, w, 40.0, words)
+                }
+            }
+        }
+    }
+}

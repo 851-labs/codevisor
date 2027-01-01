@@ -4,6 +4,7 @@ Package {
     caps: []
     deps: [
         Dep { name: "client.media" }
+        Dep { name: "client.conversation", allow_ffi: true }
         Dep { name: "client.simulator", allow_ffi: true }, Dep { name: "client.simulators" }
         Dep { name: "client.desktop", allow_ffi: true }
         Dep { name: "client.find", allow_ffi: true }
