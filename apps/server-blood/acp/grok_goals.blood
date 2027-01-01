@@ -18,7 +18,7 @@ pub fn Session.clear_goal(session: Session) needs { server.harness.HarnessHost }
     if session.about.flavour != .Grok { fail server.harness.no_goals() }
     let _ = session.stop_goal_turn()
     GoalRun.finish(session.begin_goal_turn("/goal clear", false))?
-    session.change { mut state => state.grok.goal = .None }
+    session.change { mut state => let _ = state.grok.change_goal(.Clear, moment_now()) }
 }
 
 priv fn Session.start_goal(session: Session, objective: str, change: server.values.Value) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
@@ -28,35 +28,28 @@ priv fn Session.start_goal(session: Session, objective: str, change: server.valu
     if budget is .Some(tokens) && !is_whole_budget(tokens) { fail server.harness.failed("Goal token budget must be a positive integer") }
 
     let _ = session.stop_goal_turn()
-    let goal = server.grok.new_goal(objective, budget, moment_now())
-    session.change { mut state => state.grok.goal = .Some(goal.clone()) }
+    let goal = session.keep_goal(.Start { objective: objective.clone(), budget: budget.clone() })?
     let limit = if budget is .Some(tokens) { " --budget ${server.text.number_text(tokens)}" } else { "" }
     session.run_goal_later("/goal $objective$limit")
     goal
 }
 
 priv fn Session.pause_goal(session: Session) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
-    let _ = session.current_goal()?
+    let known = session.change { mut state => state.grok.has_goal() }
+    if !known { fail server.harness.failed("No Grok goal is currently set") }
     if !session.stop_goal_turn() { GoalRun.finish(session.begin_goal_turn("/goal pause", false))? }
-    session.keep_goal("paused")?
+    session.keep_goal(.Pause)?
 }
 
 priv fn Session.resume_goal(session: Session) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
-    let goal = session.keep_goal("active")?
+    let goal = session.keep_goal(.Resume)?
     session.run_goal_later("/goal resume")
     goal
 }
 
-priv fn Session.current_goal(session: Session) -> server.values.Value fails { server.harness.Failure } {
-    let goal = session.change { mut state => state.grok.goal.clone() }
-    let .Some(current) = goal else { fail server.harness.failed("No Grok goal is currently set") }
-    current
-}
-
-priv fn Session.keep_goal(session: Session, status: str) -> server.values.Value needs { std.sys.Clock } fails { server.harness.Failure } {
-    let goal = server.grok.goal_in_state(session.current_goal()?, status, moment_now())
-    session.change { mut state => state.grok.goal = .Some(goal.clone()) }
-    goal
+priv fn Session.keep_goal(session: Session, change: server.grok.GoalChange) -> server.values.Value needs { std.sys.Clock } fails { server.harness.Failure } {
+    let goal = session.change { mut state => state.grok.change_goal(change, moment_now()) }
+    goal ?? fail server.harness.failed("No Grok goal is currently set")
 }
 
 priv fn Session.run_goal_later(session: Session, command: str) needs { server.harness.HarnessHost } {

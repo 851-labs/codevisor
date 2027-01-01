@@ -1,7 +1,7 @@
 namespace server.grok
 
 pub struct Grok {
-    pub goal: Option<server.values.Value>,
+    goal: Goal,
     pub models: Option<Models>,
     pub native_options: Vec<str>,
     pub fallback_turn: Option<str>,
@@ -13,7 +13,7 @@ pub struct Grok {
 
 pub fn Grok.new() -> Grok {
     Grok {
-        goal: .None,
+        goal: .Absent,
         models: .None,
         native_options: [],
         fallback_turn: .None,
