@@ -1,0 +1,96 @@
+namespace client.desktop_setup.pane
+
+@derive(Copy) pub enum Size { Pane, Card }
+pub enum Msg { Setup(client.desktop_setup.Msg), OpenTerminal(str) }
+
+priv fn progress(op: client.desktop_setup.Operation, machine: str) -> str {
+    match op {
+        .Status => "Checking $machine…"
+        .Install => "Installing Xfce and TigerVNC…"
+        .ReplaceOld => "Removing the older desktop…"
+        .Start | .ReplaceUnmanaged => "Starting the desktop…"
+        .Remove => "Removing the desktop…"
+        .StopSharing => "Stopping sharing the desktop…"
+    }
+}
+
+priv fn question(q: client.desktop_setup.Confirmation, machine: str) -> (str, str, str, kit.ButtonRole) {
+    match q {
+        .Remove => ("Remove the desktop on $machine?", "This closes everything open in it.", "Remove Desktop", .Destructive)
+        .StopSharing => ("Stop sharing the desktop on $machine?", "The desktop keeps running. Codevisor only forgets it.",
+            "Stop Sharing", .Plain)
+        .ReplaceOld => ("Replace the older desktop on $machine?", "It runs as root. Everything open in it will close.",
+            "Replace", .Destructive)
+        .ReplaceUnmanaged => ("Replace the desktop on $machine?", "The other desktop keeps running but is no longer shared.",
+            "Replace", .Plain)
+    }
+}
+
+pub fn draw(phase: client.desktop_setup.Phase, machine: str, size: Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let pane = size is .Pane
+    let gap = if pane { 12.0f32 } else { 8.0f32 }
+    let pad = if pane { 24.0f32 } else { 16.0f32 }
+    let inset = ui.Insets { left: pad, right: pad, top: pad, bottom: pad }
+    let button = kit.Button { size: if pane { .Regular } else { .Small } }
+    let font = if pane { p.centered(.Body) } else { p.centered(.Callout) }
+    let quiet = v.style(ui.Style { font, color: .Some(p.secondary) })
+    let label = v.style(ui.Style { font, color: .Some(if pane { p.label } else { p.secondary }) })
+    let box = ui.Box { w: .Fill, h: if pane { .Fill } else { .Hug }, align: .Center, justify: .Center, pad: inset }
+    v.col("setup", box) { mut v =>
+        v.describe_name("Desktop setup")
+        v.col("status", ui.Box { w: .Fill, max_w: 380.0, gap, align: .Center }) { mut v =>
+            if phase is .Asking(q, _) {
+                let (title, why, action, role) = question(q, machine)
+                v.text("title", title, label)
+                v.describe_heading(2)
+                v.text("reason", why, quiet)
+                v.key(.Escape, ui.Mods {}, .Setup(.Cancel))
+                v.row("buttons", ui.Box { w: .Hug, gap: kit.SPACE_S }) { mut v =>
+                    kit.button(mut v, "cancel", "Cancel", button, p, .Setup(.Cancel))
+                    kit.button(mut v, "confirm", action, kit.Button { size: button.size, role }, p, .Setup(.Confirm))
+                }
+                return
+            }
+            let busy = match phase {
+                .Checking => progress(.Status, machine)
+                .Pending(_, op, _) => progress(op, machine)
+                .Waiting(_) => progress(.Install, machine)
+                .Ready(_) => progress(.Start, machine)
+                .NoDesktop(_) | .Stopped(_) | .NeedsAdministrator(_, _) | .Unavailable | .Failed(_) | .Asking(_, _) => ""
+            }
+            if !busy.is_empty() {
+                kit.spinner(mut v, "progress", busy, 16.0, p)
+                v.text("caption", busy, label)
+                return
+            }
+            let icon = if phase is .Failed(_) | .Stopped(_) { client.icons.Icon.Warning } else { client.icons.Icon.Desktop }
+            let side = if pane { 26.0f32 } else { 17.0f32 }
+            v.system_symbol("icon", icon.symbol().name(), side, side, ui.SYMBOL_REGULAR, .Color { color: p.secondary })
+            v.decorative()
+            match phase {
+                .NoDesktop(status) => {
+                    let old = status.state is .Outdated
+                    let message = if old { "This desktop was set up for an older version of Codevisor." }
+                        else { "No desktop on this machine yet." }
+                    v.text("message", message, quiet)
+                    let action = if old { "Set Up Again" } else { "Set Up a Desktop" }
+                    kit.button(mut v, "start", action, button, p, .Setup(.SetUp))
+                }
+                .Stopped(_) => {
+                    v.text("message", "The desktop on $machine isn’t running.", quiet)
+                    kit.button(mut v, "start", "Start Desktop", button, p, .Setup(.SetUp))
+                }
+                .Failed(reason) => {
+                    v.text("message", reason, quiet)
+                    kit.button(mut v, "retry", "Try Again", button, p, .Setup(.Check))
+                }
+                .NeedsAdministrator(reason, command) => {
+                    v.text("message", reason, quiet)
+                    kit.button(mut v, "terminal", "Open Terminal", button, p, .OpenTerminal(command.clone()))
+                }
+                .Unavailable => v.text("message", "Desktop setup isn’t available on $machine.", quiet)
+                .Checking | .Pending(_, _, _) | .Waiting(_) | .Ready(_) | .Asking(_, _) => {}
+            }
+        }
+    }
+}
