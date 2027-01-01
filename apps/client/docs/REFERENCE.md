@@ -39,6 +39,7 @@ Without a window there are no traffic lights, and nothing of the desktop comes t
 
 Only what is listed here may look different. Add a line with the reason when you decide on one.
 
-| Where            | Difference                                           | Reason           |
-| ---------------- | ---------------------------------------------------- | ---------------- |
-| Without a window | no traffic lights and no round corners of the window | macOS draws them |
+| Where             | Difference                                           | Reason                                                                      |
+| ----------------- | ---------------------------------------------------- | --------------------------------------------------------------------------- |
+| Without a window  | no traffic lights and no round corners of the window | macOS draws them                                                            |
+| Sidebar side tabs | A disclosure can fold the side tabs of a workspace.  | People with many open workspaces can shorten the list without closing tabs. |
