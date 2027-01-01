@@ -68,3 +68,43 @@ pub fn State.draw_hosted<M: std.Storable>(
 }
 
 pub fn State.has_split(s: State) -> bool { s.tabs[s.selected].leaves.len() > 1 }
+
+/// Shared bot panes are siblings of the conversation. Receiving one never moves the keyboard.
+pub fn State.reconcile_hosted(mut s: State, w: client.workspaces.Workspace, now: u64) {
+    s.reconcile(w, now)
+    if s.tabs.len() < 2 { return }
+    let home = s.index_of("bot:${w.id.text}") ?? return
+    s.tabs.swap(0, home)
+    let focused = s.tabs[0].panes.focused()
+    let last = focused
+    while s.tabs.len() > 1 {
+        if s.tabs[1].leaves.len() != 1 { break }
+        let id = s.tabs[1].id.text.clone()
+        let pane = s.tabs[0].panes.tree.split(last, .Right) ?? break
+        let tab = s.tabs.remove(1) catch { std.NotFound => break }
+        let leaf = tab.leaves.remove(0) catch { std.NotFound => break }
+        s.receive(id, move leaf, 0, pane)
+        last = pane
+    }
+    let _ = s.tabs[0].panes.tree.focus_on(focused)
+    s.selected = 0
+    s.refresh_strip()
+}
+
+/// Only the page tree comes back from disk. The bot retains its own live conversation and draft.
+pub fn State.restore_hosted(mut s: State, w: client.workspaces.Workspace, layouts: Layouts) {
+    if !(s.device is .Off) { return }
+    let .Loaded(rows) = layouts.rows else { return }
+    s.device = .Changed(.New)
+    let text = rows.lookup(layout_key(w.id)) ?? return
+    let restored = State.from_layout(w, text)
+    let home = restored.index_of("bot:${w.id.text}") ?? return
+    let j = restored.tabs[home].leaves.find_index({ leaf => leaf.is_main(w.main_chat) }) ?? return
+    let chat = restored.tabs[home].leaves[j].descriptor.clone()
+    restored.tabs[home].leaves[j].content = .Placeholder(move chat)
+    restored.tabs[home].leaves[j].title = w.title.clone()
+    restored.device = .Ready(.Saved(text.clone()))
+    restored.reconcile_hosted(w, 0)
+    restored.refresh_strip()
+    s = move restored
+}

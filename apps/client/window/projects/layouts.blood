@@ -8,6 +8,7 @@ pub fn State.restore_layouts(mut s: State, move rows: Vec<(str, str)>, move swif
 
 pub fn State.finish_layout_drags(mut s: State) {
     for page in mut s.pages { page.finish_layout_drags() }
+    s.bots.docks { _, mut page => page.finish_layout_drags() }
 }
 
 pub fn State.pending_layouts(mut s: State) -> (core.RequestId, Vec<client.pages.LayoutWrite>) {
@@ -15,6 +16,11 @@ pub fn State.pending_layouts(mut s: State) -> (core.RequestId, Vec<client.pages.
     let writes: Vec<client.pages.LayoutWrite> = []
     if move s.navigation_write(batch) is .Some(write) { writes.push(move write) }
     for page in mut s.pages {
+        if move page.take_layout_write(batch) is .Some(write) { writes.push(move write) }
+    }
+    let layouts = s.history.kept.layouts
+    s.bots.docks { w, mut page =>
+        page.restore_hosted(w, layouts)
         if move page.take_layout_write(batch) is .Some(write) { writes.push(move write) }
     }
     (batch, move writes)
@@ -28,6 +34,11 @@ pub fn State.finish_layout(
         report = .Some(.LayoutFailed(why.clone()))
     }
     for page in mut s.pages {
+        if page.layout_saved(batch, outcome) && outcome is .Err(.Write(reason)) {
+            report = .Some(.LayoutFailed(reason.clone()))
+        }
+    }
+    s.bots.docks { _, mut page =>
         if page.layout_saved(batch, outcome) && outcome is .Err(.Write(reason)) {
             report = .Some(.LayoutFailed(reason.clone()))
         }

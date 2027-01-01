@@ -117,7 +117,7 @@ fn State.next_change(s: State) -> NextWrite {
         for j in 0..tab.leaves.len() {
             let l = tab.leaves[j]
             // The server replaces an older pane for the same resource. Two pickers would both claim "/".
-            if l.descriptor is .Empty | .NewChat || l.content is .Picker(_) { continue }
+            if l.descriptor is .Empty | .NewChat || l.content is .Picker(_) | .Placeholder(.Chat { .. }) { continue }
             if l.origin is .Local | .Retry(_) { return .Open(i, j) }
         }
     }

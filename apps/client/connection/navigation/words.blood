@@ -189,6 +189,11 @@ fn bot_sessions(
     let homes = places_by_id([p.clone() for p in all.projects if p.is_bot ?? false], { p => p.id })
     let spaces = places_by_id(all.workspaces, { w => w.id })
     let rows: Vec<client.workspaces.BotSession> = []
+    let panes = Map.new<str, Vec<u64>>()
+    for i in 0..all.panes.len() {
+        let p = all.panes[i]
+        if p.pane_type != "chat" { panes.push_entry(p.workspace_id.clone(), i) }
+    }
     for x in all.sessions {
         if homes.lookup(x.project_id) is .None { continue }
         let preview = ""
@@ -201,13 +206,23 @@ fn bot_sessions(
         let workspace = x.workspace_id.clone() ?? ""
         let position = ""
         let revision: Option<i64> = .None
+        let parts: Vec<client.workspaces.Tab> = []
         if spaces.lookup(workspace) is .Some(i) {
             let w = all.workspaces[i]
             position = w.sidebar_position.clone() ?? ""
             revision = w.sidebar_order_revision
+            if std.text.lower(w.main_session_id ?? x.id) == std.text.lower(x.id) {
+                let own = panes.lookup(workspace) ?? []
+                own.sort_by({ a, b => pane_order(all.panes[a], all.panes[b]) })
+                for at in own {
+                    if move tab_of(all.panes[at], all.sessions[..0], w, machine) is .Some(tab) {
+                        parts.push(move tab)
+                    }
+                }
+            }
         }
         rows.push(client.workspaces.BotSession {
-            workspace, position, revision
+            workspace, position, revision, panes: move parts
             machine: machine.clone(), id: x.id.clone(), attention: attention_of(x), preview
         })
     }
