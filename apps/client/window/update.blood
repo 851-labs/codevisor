@@ -225,6 +225,13 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if choice && folded != s.inspector.collapsed() {
                 s.choose(.InspectorCollapsed, .Text(s.inspector.collapsed()))
             }
+            if out is .Some(.Tool(machine, chat, tool)) {
+                s.open_alert(client.notifications.Target { machine: machine.clone(), chat: chat.clone() }, mut cmds)
+                let reveal = client.contents.Msg.Chat(.ShowTool(tool.clone()))
+                if s.page_index() is .Some(i) && move s.pages[i].chat_message(chat, move reveal) is .Some(m) {
+                    s.handle(.Page(s.pages[i].id().clone(), move m), mut cmds)
+                }
+            }
             if out is .Some(.Visit(machine, chat)) {
                 let target = client.notifications.Target { machine: machine.clone(), chat: chat.clone() }
                 if s.known.workspaces.any({ w => w.machine == machine &&

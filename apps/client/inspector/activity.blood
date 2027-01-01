@@ -19,6 +19,7 @@ struct Activity {
 }
 @derive(Copy) pub enum Work { Local, Remote, Subscriptions, Mirrors, Children, Output, Change }
 pub enum Intent {
+    Tool(client.workspaces.MachineId, client.workspaces.ChatId, str)
     Started(Work, core.RequestId)
     Inspect(client.inspections.Task, ui.Id)
     CopyOutput
@@ -63,6 +64,7 @@ fn Activity.changed(mut a: Activity, id: core.RequestId, move result: Result<(),
 }
 fn Activity.on(mut a: Activity, move m: Intent, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
+        .Tool(host, chat, id) => return .Some(.Tool(move host, move chat, move id))
         .Visit(host, chat) => return .Some(.Visit(move host, move chat))
         .Copy(text) => cmds.copy_text(move text)
         .Started(work, id) => a.start(work, id)

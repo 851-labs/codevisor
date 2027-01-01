@@ -2,8 +2,9 @@
 /// The first visible line stays at the same height, even on the first frame with the new width.
 namespace transcript
 
+@derive(Copy, Eq) enum PointInRow { Text(u32), Step(RowId) }
 @derive(Copy, Eq) pub struct ReadingLine {
-    priv id: RowId, priv row: u64, priv within: f32, priv byte: u32, priv y: f32
+    priv id: RowId, priv row: u64, priv within: f32, priv point: PointInRow, priv y: f32
 }
 
 /// Resolve the same character each time. Taking the new line's first character after each resize
@@ -11,9 +12,22 @@ namespace transcript
 fn RowLayout.reading_offset(r: RowLayout, s: State, within: f32) -> f32 {
     let .Some(line) = s.reading else { return within }
     if line.id != s.rows[r.row].id || line.within != within { return within }
+    if line.point is .Step(id) {
+        let steps = s.rows[r.row].lines
+        let target = steps.find_index({ l => l.id == .Some(id) }) ?? return within
+        let y = r.gap_above - line.y
+        for spot in r.lines {
+            if spot.line == target { return y + spot.y }
+            if spot.line < target && steps[spot.line].children_end > target {
+                y += spot.y + spot.h * spot.appear_progress
+            }
+        }
+        return within
+    }
+    let .Text(byte) = line.point else { return within }
     let doc = r.doc(s)
-    if line.byte.to_u64() >= doc.text.len() { return within }
-    let caret = kit.markdown.Caret { pos: kit.markdown.Pos { text_index: r.row, byte: line.byte } }
+    if byte.to_u64() >= doc.text.len() { return within }
+    let caret = kit.markdown.Caret { pos: kit.markdown.Pos { text_index: r.row, byte: byte } }
     let .Some(at) = r.text_layout.line_of(doc, caret) else { return within }
     let b: view kit.markdown.LaidText = r.text_layout.texts[at.text]
     r.gap_above + b.y + b.line_top(at.line) - line.y
@@ -33,7 +47,7 @@ fn FrameLayout.remember_line(plan: FrameLayout, s: State, mut v: ui.View<Msg>) {
             let at = b.line_at(y - b.y)
             let byte = shown.doc(s).pieces[b.piece].start + b.text.lines[at].start
             let line = ReadingLine {
-                row: shown.row, id: source.id, within: 0.0 - shown.y, byte
+                row: shown.row, id: source.id, within: 0.0 - shown.y, point: .Text(byte)
                 y: shown.y + shown.gap_above + b.y + b.line_top(at)
             }
             v.tell(.Reading { from: s.anchor, line })
@@ -41,4 +55,25 @@ fn FrameLayout.remember_line(plan: FrameLayout, s: State, mut v: ui.View<Msg>) {
         }
         return
     }
+}
+
+/// Open a step and the disclosures around it. The reader stays on its title as the turn unfolds.
+pub fn State.show_step(mut s: State, id: RowId, below: f32) -> bool {
+    for row in 0..s.rows.len() {
+        let target = s.rows[row].lines.find_index({ l => l.id == .Some(id) }) ?? continue
+        let key = s.rows[row].id
+        for i in 0..(target + 1) {
+            if s.rows[row].lines[i].children_end <= target { continue }
+            s.rows[row].lines[i].open = true
+            if s.rows[row].lines[i].id is .Some(k) { s.expanded.insert(k, true) }
+        }
+        let line = s.rows[row].line_id(target)
+        s.scroll_to_row(key, below)
+        if s.anchor is .Row { row: _, within } {
+            s.reading = .Some(ReadingLine { id: key, row, within, point: .Step(id), y: below + s.top })
+        }
+        s.end_hold = .Disclosure(line)
+        return true
+    }
+    false
 }

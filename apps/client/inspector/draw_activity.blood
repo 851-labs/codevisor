@@ -27,8 +27,15 @@ priv fn Activity.show_tasks(
         let status_text = a.task_status(task)
         let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
         v.text_box("task-status", status_text, .Fill, .Hug, ink)
-        if space.main_chat is .Some(chat) {
-            work_button(mut v, "chat", "Show in Chat", true, p, .Visit(space.machine.clone(), chat.clone()))
+        if task is .Local(session, id) && space.main_chat is .Some(chat) && session == chat.text
+            && a.local.data() is .Some(tasks) {
+            for t in tasks.background_tasks {
+                if t.id == id && t.tool_use_id is .Some(tool) && !tool.is_empty() {
+                    let go = Intent.Tool(space.machine.clone(), chat.clone(), tool.clone())
+                    work_button(mut v, "chat", "Show in Chat", true, p, move go)
+                    break
+                }
+            }
         }
         work_button(mut v, "close-output", "Close Output", true, p, .Close)
         let text = v.style(ui.Style { font: p.font(.Mono), color: .Some(p.label) })

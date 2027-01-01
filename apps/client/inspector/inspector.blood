@@ -29,6 +29,7 @@ pub enum Msg {
     Show(Section), Files(client.files.Msg)
 }
 pub enum Out {
+    Tool(client.workspaces.MachineId, client.workspaces.ChatId, str)
     Terminal, Desktop(client.desktop.Transport), Window(client.desktop.Transport)
     Preview(Vec<client.media.Source>, i64, ui.Id)
     Open(str, bool), Visit(client.workspaces.MachineId, client.workspaces.ChatId) }

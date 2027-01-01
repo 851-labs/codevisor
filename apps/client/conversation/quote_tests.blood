@@ -112,3 +112,26 @@ test "a selection across a disclosure can find its way back to both messages" {
         assert d.page.state.transcript.highlight.bytes(message_row_id("work", "0")) is .Some(_)
     }
 }
+
+test "the task opens its tool inside a completed turn and a missing tool remains dismissible" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let command = client.chats.Step {
+            id: "build", title: "Build", kind: .Command, stage: .Done { exit: .Some(0) }, output: "All done"
+        }
+        let turn = client.chats.Turn {
+            id: "work", progress: .Ended { seconds: 42 }
+            parts: [.Did(command), .Said(client.chats.Message { id: "reply", text: "Done." })]
+        }
+        say(mut d, .Whole(client.chats.Chat { items: [.Turn(turn)] }))
+        d.send_msg(.ShowTool("build"))
+        d.advance_ms(500)
+        assert d.page.state.transcript.step_is_open(row_id("work", "work"))
+        assert d.page.state.transcript.step_is_open(row_id("work", "tool build"))
+        assert d.page.state.original is .Idle
+        d.send_msg(.ShowTool("gone"))
+        assert d.page.state.original is .ToolMissing
+        d.send_msg(.DismissSource)
+        assert d.page.state.original is .Idle
+    }
+}

@@ -7,6 +7,7 @@ priv const SLOW_AFTER: std.time.Duration = std.time.millis(400)
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let now = cmds.now()
     match move m {
+        .ShowTool(id) => s.show_tool(id)
         .AddToChat => s.add_quote(mut cmds)
         .Locating(id) => if s.original is .Requested(q, _) { s.original = .Looking(id, q.clone()) }
         .LoadSource => s.load_source(mut cmds)
