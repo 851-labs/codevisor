@@ -8,13 +8,10 @@ fn State.run_in_page(mut s: State, i: u64, action: client.pages.Action, mut cmds
     }
     s.on_page_out(i, move out, mut cmds)
 }
-fn State.preview_files(mut s: State, machine: str, files: Vec<client.chats.Attachment>, at: i64,
+fn State.preview_files(mut s: State, machine: str, files: Vec<client.chats.PreviewFile>, at: i64,
     me: ui.Id, mut cmds: ui.Cmds<Msg>
 ) {
-    let items = [client.media.Source {
-        origin: .Attachment { machines: [machine.clone()], file: file.file_id.clone() }
-        name: file.name.clone(), bytes: file.size_bytes, kind: client.media.kind(file.name, file.mime_type)
-    } for file in files]
+    let items = [preview_source(file, machine) for file in files]
     s.on_preview(.Open(move items, at, me), mut cmds)
 }
 fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Out>, mut cmds: ui.Cmds<Msg>) {
@@ -56,5 +53,17 @@ fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Out>, m
         }
         .Some(.WentIn) => s.go_to(.Page, mut cmds)
         .None => {}
+    }
+}
+
+priv fn preview_source(file: client.chats.PreviewFile, machine: str) -> client.media.Source {
+    match file {
+        .Stored(a) => client.media.Source {
+            origin: .Attachment { machines: [machine.clone()], file: a.file_id.clone() }
+            name: a.name.clone(), bytes: a.size_bytes, kind: client.media.kind(a.name, a.mime_type)
+        }
+        .Local { path, name } => client.media.Source {
+            origin: .Local(path.clone()), name: name.clone(), kind: client.media.kind(name, "")
+        }
     }
 }

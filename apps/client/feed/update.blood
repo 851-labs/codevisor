@@ -75,7 +75,11 @@ fn State.on_post(mut s: State, key: u64, move action: post.Action, mut cmds: ui.
             s.errands.like(post.id, machine, is_liked)
         }
         .Reply | .ShowAll => if !s.shows_thread() { s.open_thread(key, .Pointer, mut cmds) }
-        .OpenMedia(_) => {}
+        .OpenMedia(i) => {
+            if i >= post.media.len() { return .None }
+            let machines = s.timeline.copies(post.id, post.machine)
+            return .Some(.Preview(move post.media, move machines, i))
+        }
         .OpenLink(label) => {
             let target = (s.text_of(key) ?? return .None).target_called(label)
             return s.follow(target)

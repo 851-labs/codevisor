@@ -36,6 +36,12 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         v.describe_name(item.name)
         v.key_first(.Escape, ui.Mods {}, .Close)
         v.key_first(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Close)
+        if g.stage is .Image(_, _, .Inspect) {
+            v.key_first(.Char { ch: '=' }, ui.Mods { cmd: true }, .Zoom(.In))
+            v.key_first(.Char { ch: '+' }, ui.Mods { cmd: true }, .Zoom(.In))
+            v.key_first(.Char { ch: '-' }, ui.Mods { cmd: true }, .Zoom(.Out))
+            v.key_first(.Char { ch: '0' }, ui.Mods { cmd: true }, .Zoom(.Fit))
+        }
         if g.can_page() {
             v.key_first(.Left, ui.Mods {}, .Previous)
             v.key_first(.Right, ui.Mods {}, .Next)
@@ -163,6 +169,9 @@ priv fn Gallery.content(g: Gallery, room: ui.Size, p: kit.Palette, mut v: ui.Vie
             .Image(_, _, _) | .Movie(_, _) => return
         }
         v.text("label", label, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
+        if g.stage is .Waiting(id) {
+            kit.button(mut v, "check", "Check Again", kit.Button {}, p, .CheckCopy(id))
+        }
         if g.stage is .Loading(_, .Some(share)) {
             kit.progress(mut v, "progress", "Loading", .Some(share), kit.Progress { w: 220.0 }, p)
         }

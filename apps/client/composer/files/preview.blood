@@ -1,29 +1,32 @@
 namespace client.composer
 
 /// Open the exact bytes attached to the prompt, even if the local file was
-/// replaced or deleted. Unfinished transfers stay out of the preview gallery.
+/// replaced or deleted. While uploading, use the local copy.
 pub struct Gallery {
     pub machine: client.workspaces.MachineId
-    pub files: Vec<client.chats.Attachment>
+    pub files: Vec<client.chats.PreviewFile>
     pub index: i64
     pub focus: ui.Id
 }
 fn State.preview_file(mut s: State, id: u64) -> Option<Out> {
-    let .Connected(host) = s.host else { return .None }
-    let i = s.files.find_index({ f => f.id == id }) ?? return .None
-    if !(s.files[i].stage is .Ready(_, _)) {
-        if i == s.file_index && s.files[i].image is .Some(_) {
-            s.preview = match s.preview { .Small => .Large, .Large => .Small }
-        }
-        return .None
+    let host = match s.host {
+        .Connected(machine) => machine.clone()
+        .Detached => client.workspaces.MachineId { text: "" }
     }
-    let files: Vec<client.chats.Attachment> = []
+    let files: Vec<client.chats.PreviewFile> = []
     let index: Option<i64> = .None
     for f in s.files {
-        let .Ready(at, file) = f.stage else { continue }
-        if host != at { continue }
+        let item: client.chats.PreviewFile = match f.stage {
+            .Ready(at, file) if s.host is .Connected(_) && at == host => .Stored(file.clone())
+            .Ready(_, _) | .Held | .Unreadable(_) => continue
+            .Local | .Sending(_, _) | .Failed(_, _) => {
+                let path = f.source.strip_prefix("file:") ?? continue
+                if path.is_empty() { continue }
+                .Local { path, name: f.name.clone() }
+            }
+        }
         if f.id == id { index = .Some(files.len().to_i64()) }
-        files.push(file.clone())
+        files.push(move item)
     }
     let at = index ?? return .None
     .Some(.Preview(Gallery { machine: host.clone(), files: move files, index: at, focus: s.field }))

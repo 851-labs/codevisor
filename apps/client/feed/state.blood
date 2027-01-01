@@ -28,6 +28,7 @@ pub enum Msg {
 @derive(Eq, Show) pub struct Complaint { pub what: str, pub why: str }
 /// What others have to do.
 @derive(Eq, Show) pub enum Out {
+    Preview(Vec<posts.Media>, Vec<str>, u64)
     OpenChat { machine: client.workspaces.MachineId, chat: str }
 }
 

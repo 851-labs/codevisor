@@ -40,7 +40,7 @@ pub enum Out {
     Becomes { title: str, content: client.workspaces.TabContent }
     /// A file of the workspace, in a tab of its own.
     OpenFile(str), NewTab
-    Preview(Vec<client.chats.Attachment>, i64, ui.Id)
+    Preview(Vec<client.chats.PreviewFile>, i64, ui.Id)
     AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
     Progress(client.workspaces.ChatId, client.conversation.ProgressPanel)
 }

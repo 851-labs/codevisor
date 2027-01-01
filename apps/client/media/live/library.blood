@@ -70,9 +70,18 @@ priv fn download(job: Job, folder: Option<str>) -> client.media.State needs {
     client.calls.Addresses, client.saving.Image, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
     let source = job.source
-    if source.origin is .Local(path) { return ready(path, source.kind) }
+    if source.origin is .Local(path) {
+        if (try std.sys.Fs.stat(path)) is .Err(_) { return .Failed("The local file is missing or unreadable.") }
+        return ready(path, source.kind)
+    }
     let (machines, file, query) = match source.origin {
-        .Attachment { machines, file } => (machines.clone(), file.clone(), request(file, job.size))
+        .Post { machines, file } | .Attachment { machines, file } => {
+            (machines.clone(), file.clone(), request(file, job.size))
+        }
+        .Workspace { machine, path } => {
+            let hosts: Vec<str> = [machine.clone()]
+            (move hosts, path.clone(), workspace_request(path))
+        }
         .SiteIcon { machine, origin, dark } => {
             let r = api.Request.new(.Get, "/v1/tool-icons/site")
             let theme = if dark { "dark" } else { "light" }
@@ -87,22 +96,30 @@ priv fn download(job: Job, folder: Option<str>) -> client.media.State needs {
             let hosts: Vec<str> = [machine.clone()]
             (move hosts, "link-preview:$url", move r)
         }
-        .Local(_) | .Workspace { .. } => return .Failed("Open workspace files in Files.")
+        .Local(_) => return .Failed("The local file is missing.")
     }
     let .Some(dir) = folder else { return .Failed("No room for a local copy.") }
-    let why = "The file has no source machine."
+    let problem: client.media.State = .Failed("The file has no source machine.")
     for machine in machines {
-        let path = cache_path(dir, machine, file, job.size)
+        // The same workspace path may hold different bytes on the next open, even at the same size.
+        let path = if source.origin is .Workspace { .. } {
+            let token = std.Uuid.v4() ?? return .Failed("Couldn’t create a local copy.")
+            "$dir/${std.Uuid.text(token)}.snapshot"
+        } else { cache_path(dir, machine, file, job.size) }
         if (try std.sys.Fs.stat(path)) is .Ok(info) && (job.size is .Small || source.bytes <= 0
             || info.len == source.bytes.to_u64()) {
             let existing = ready(path, source.kind)
             if existing is .Ready(_) { return move existing }
         }
         let at = match move client.calls.Addresses.address(client.workspaces.MachineId { text: machine.clone() }) {
-            .Ok(at) => move at, .Err(reason) => { why = failure_message(reason, job.size); continue }
+            .Ok(at) => move at, .Err(reason) => { problem = unavailable(source.origin, reason, job.size); continue }
         }
         let bytes = match move api.live.transfer(at, query, []) {
-            .Ok(data) => move data, .Err(reason) => { why = failure_message(reason, job.size); continue }
+            .Ok(data) => move data
+            .Err(reason) => {
+                problem = unavailable(source.origin, reason, job.size)
+                continue
+            }
         }
         let id = std.Uuid.v4() ?? return .Failed("Couldn’t create a local copy.")
         let temp = "$dir/${std.Uuid.text(id)}.part"
@@ -113,7 +130,20 @@ priv fn download(job: Job, folder: Option<str>) -> client.media.State needs {
         }
         return ready(path, source.kind)
     }
-    .Failed(move why)
+    move problem
+}
+
+fn unavailable(origin: client.media.Origin, reason: api.Failure, size: client.media.Size) -> client.media.State {
+    if origin is .Post { .. } && reason is .Refused { status: 404, .. } | .Unreachable { .. } | .Interrupted { .. } {
+        return .Waiting
+    }
+    .Failed(failure_message(reason, size))
+}
+
+fn workspace_request(path: str) -> api.Request {
+    let q = api.Request.new(.Get, "/v1/fs/file")
+    q.add_query("path", path)
+    q
 }
 
 fn store(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
