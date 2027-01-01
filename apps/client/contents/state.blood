@@ -99,6 +99,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s = .Chat(move part)
             match out {
                 .Some(.Preview(files, at, me)) => .Some(.Preview(move files, at, me))
+                .Some(.ResetTab) => {
+                    s = State.new(.Empty)
+                    .Some(.Becomes { title: "New Tab", content: .Empty })
+                }
                 .Some(.OpenFile(path)) => .Some(.OpenFile(path))
                 .None => .None
             }

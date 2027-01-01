@@ -6,6 +6,7 @@ namespace client.conversation
 }
 fn State.connection_changed(mut s: State, state: client.chats.Connection, mut cmds: ui.Cmds<Msg>) {
     s.connection = match state {
+        .Removed(_) => { s.stage = .Removed; .Hidden }
         .Current => .Hidden
         .Offline => .Offline
         .Recovering(phase) => match s.connection {

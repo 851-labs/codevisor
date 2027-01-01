@@ -84,7 +84,7 @@ priv fn open_chat(
         // Whoever opened it again may know nothing of it.
         let f = l.state.followed[l.state.followed.len() - 1]
         if f.record is .Some(r) {
-            publish(l, chat, [.Whole(r.words(f.outgoing))], [], .Some(f.connection))
+            publish(l, chat, [.Whole(r.words(f.outgoing))], [], .Some(f.connection.clone()))
         }
         number
     }
@@ -119,11 +119,11 @@ fn publish(
     connection: Option<client.chats.Connection> = .None
 ) needs { worker.Wake } {
     if changes.is_empty() && published.is_empty() && connection is .None { return }
-    let event = client.chats.ChatEvent { chat: chat.clone(), changes, published, connection }
+    let event = client.chats.ChatEvent { chat: chat.clone(), changes, published, connection: connection.clone() }
     l.post_merged(move event, { old, mut new =>
         let is_same = old.chat == new.chat
         if is_same {
-            if new.connection is .None { new.connection = old.connection }
+            if new.connection is .None { new.connection = old.connection.clone() }
             if !old.published.is_empty() {
                 let more = std.mem.replace(mut new.published, old.published.clone())
                 new.published.append_move(move more)
@@ -164,8 +164,8 @@ priv fn connection(
 ) needs { worker.Wake } {
     let i = l.state.index_of(number) ?? return
     if l.state.followed[i].connection == next { return }
-    l.state.followed[i].connection = next
-    publish(l, l.state.followed[i].chat, [], [], .Some(next))
+    l.state.followed[i].connection = next.clone()
+    publish(l, l.state.followed[i].chat, [], [], .Some(next.clone()))
 }
 /// Asks for what isn't known, and then takes in each event, until the connection ends.
 priv fn follow_once(
@@ -188,7 +188,8 @@ priv fn follow_once(
                 // Opening it again asks again, so it isn't followed any more.
                 worker.shared_lock(state).with { mut l =>
                     l.state.followed.retain { f => f.number != number }
-                    post(l, chat, [.Failed { reason: message.clone() }])
+                    if status == 404 { publish(l, chat, [], [], .Some(.Removed(message.clone()))) }
+                    else { post(l, chat, [.Failed { reason: message.clone() }]) }
                 }
                 return .Over
             }

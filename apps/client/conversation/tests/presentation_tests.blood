@@ -1,0 +1,37 @@
+namespace client.conversation
+
+test "disclosures stay local and closing a pane discards Find and selection but keeps its draft" {
+    provide { client.samples.Chats, client.samples.Search } {
+        let first = open_chat("chart-token-spend-per-model-chat")
+        let second = open_chat("chart-token-spend-per-model-chat")
+        let t = client.chats.Turn { id: "work", progress: .Ended { seconds: 12 }, parts: [
+            .Did(client.chats.Step {
+                id: "command", title: "Run tests", kind: .Command, stage: .Done { exit: .Some(0) }
+            })
+            .Said(client.chats.Message { id: "end", text: "The tests pass." })
+        ] }
+        say(mut first, .Item(.Turn(t.clone())))
+        say(mut second, .Item(.Turn(move t)))
+        first.advance_ms(500)
+        second.advance_ms(500)
+        first.press_with_keyboard("Worked for 12s")
+        first.advance_ms(500)
+        let work = row_id("work", "work")
+        assert first.page.state.transcript.step_is_open(work)
+        assert !second.page.state.transcript.step_is_open(work)
+        first.click("Message")
+        first.type_text("A draft")
+        first.send_msg(.ShowFind)
+        first.draw_frames(2)
+        first.type_text("the")
+        answers(mut first)
+        first.send_msg(.Transcript(.SelectAll))
+        assert first.page.state.search is .Open(_) && !first.page.state.transcript.selected().is_empty()
+        assert second.page.state.search is .Closed && second.page.state.transcript.selected().is_empty()
+        first.page.state.end_presentation()
+        assert first.page.state.search is .Closed && first.page.state.transcript.selected().is_empty()
+        assert first.page.state.transcript.highlight is .None
+        assert first.page.state.find.to_query().text.is_empty()
+        assert first.page.state.composer.text() == "A draft"
+    }
+}

@@ -30,7 +30,7 @@ pub service Chats {
 }
 /// Socket progress is independent of the last readable page.
 @derive(Copy, Eq, Show) pub enum Recovery { Reconnecting, Syncing }
-@derive(Copy, Eq, Show) pub enum Connection { Current, Offline, Recovering(Recovery) }
+@derive(Eq, Show) pub enum Connection { Current, Offline, Recovering(Recovery), Removed(str) }
 
 @derive(Eq, Show) pub enum Change {
     Request(Option<Request>), Goal(Option<Goal>), Gate(Option<Gate>)

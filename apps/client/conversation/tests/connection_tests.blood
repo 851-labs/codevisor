@@ -2,7 +2,7 @@ namespace client.conversation
 
 priv fn report(mut d: kit.testing.TestWindow<Page, Msg>, state: client.chats.Connection) {
     let chat = d.page.state.chat.clone()
-    d.send_msg(.Event(client.chats.ChatEvent { chat, changes: [], connection: .Some(state) }))
+    d.send_msg(.Event(client.chats.ChatEvent { chat, changes: [], connection: .Some(state.clone()) }))
 }
 
 test "a short break stays quiet and a long break keeps the conversation visible through catch-up" {
@@ -28,5 +28,19 @@ test "a short break stays quiet and a long break keeps the conversation visible 
         assert d.page.state.transcript.row_texts() == rows
         report(mut d, .Current)
         assert !d.shows("Machine offline")
+    }
+}
+
+test "only a removed chat can reset a pane and an old button cannot reset a restored chat" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        report(mut d, .Removed("No such chat"))
+        assert d.shows("This chat no longer exists") && !d.shows("Message")
+        say(mut d, .Whole(client.samples.sample_chat("chart-token-spend-per-model-chat")))
+        d.send_msg(.ResetTab)
+        assert d.page.out is .None
+        report(mut d, .Removed("No such chat"))
+        d.press_with_keyboard("Reset Tab")
+        assert d.page.out is .Some(.ResetTab)
     }
 }

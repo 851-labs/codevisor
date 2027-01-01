@@ -12,7 +12,11 @@ fn State.record(mut s: State, index: u64, from: str, move leaf: Leaf) {
             if t.content is .Chat { id: other, .. } && id == other { parent = t.parent.clone(); break }
         }
     }
-    let kept = if leaf.content is .Shell(_) | .Chat(_) {
+    let kept = if leaf.content is .Chat(_) {
+        let .Chat(chat) = move leaf.content else { return }
+        chat.end_presentation()
+        Kept.Controller(.Chat(move chat), move leaf.terminal_resource)
+    } else if leaf.content is .Shell(_) {
         Kept.Controller(move leaf.content, move leaf.terminal_resource)
     } else {
         s.remember(move leaf.content)

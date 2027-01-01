@@ -41,6 +41,9 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
     }
     let x = std.num.max(lead + side + kit.SPACE_M, f.left + kit.SPACE_M)
     let .Some(i) = s.page_index() else {
+        if s.shown is .Archived(id) && client.sidebar.archived(s.known, id) is .Some(workspace) {
+            archive_title(workspace.title, x, w - right - kit.SPACE_L - x, p, mut v)
+        }
         if s.shown is .NewChat {
             kit.toolbar_title(mut v, "title", "New chat", x, w - right - kit.SPACE_L - x, p, .None)
         }
@@ -84,5 +87,21 @@ priv fn State.draw_pane_button(
     kit.place(mut v, key, at) { mut v =>
         kit.toolbar_button(mut v, "button", name, icon.symbol(), kit.ControlState {}, p, .Run(c.id()))
         kit.tooltip(mut v, "button", s.overlays.tooltips, name) { move m => .Tooltip(move m) }
+    }
+}
+
+/// The archived workspace has a subtitle in the title bar and no editable tab strip.
+priv fn archive_title(title: str, x: f32, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    if w < MIN_TITLE_WIDTH { return }
+    let font = p.font_with_face(.Title3, ui.FACE_SEMIBOLD)
+    let color = if p.dark || !p.is_active || p.has_increased_contrast { p.label } else { p.ink(0.7) }
+    let text = kit.truncate(mut v, title, font, w, .Tail)
+    let caption = kit.truncate(mut v, "Archived", p.font(.Caption), w, .Tail)
+    kit.place(mut v, "archive-title", ui.Rect.new(x, 0.0, w, kit.TOOLBAR_HEIGHT)) { mut v =>
+        v.col("lines", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+            v.text("title", text, v.style(ui.Style { font, color: .Some(color) }))
+            v.describe_heading(1)
+            v.text("subtitle", caption, v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) }))
+        }
     }
 }

@@ -48,9 +48,11 @@ Server history plus local client transcript and attachment caches survive restar
 - [ ] (S) Open Find from Edit, step both ways with the keyboard, see when nothing matches and keep my result as the answer grows.
 - [ ] (M) Keep links, hover targets and selected words under my pointer when streaming Markdown changes shape.
 - [ ] (M) See cached messages and attachments after restarting, even before my machine reconnects. This waits for client-foundation.
-- [ ] (S) Tell empty, loading, offline, reconnecting and syncing chats apart. The visual check waits for Swift reference pictures of these states.
-- [ ] (M) Read an archived chat without a send action, reset a removed tab and see why an unavailable agent cannot reply. This waits for client-foundation.
-- [ ] (S) Keep expanded sections separate in two views of a chat and clear temporary searches and selections when I close a view.
+- [ ] (S) Tell an empty chat from one still loading, and see when the machine goes offline while reading cached messages.
+- [ ] (S) See the same failed-answer detail in an archived chat as in a live chat. This waits for client-transcript.
+- [ ] (S) See the same subtly rounded Reset Tab button when a chat disappears. This waits for client-look to support the standard button shape.
+- [ ] (M) See why an unavailable agent cannot reply. This waits for client-foundation.
+- [ ] (S) Expand work in one view without changing another and reopen the tab without the old selection. The two-view check waits for a Swift reference.
 - [ ] (M) See who sent each message, its attachments and quoted text, and whether a queued message is still waiting or needs attention. This waits for client-foundation.
 - [ ] (M) Read headings, tables and highlighted code, scroll wide examples and copy code without extra text.
 - [ ] (M) Open file references and inline media and tell whether a preview is loading, offline or missing.

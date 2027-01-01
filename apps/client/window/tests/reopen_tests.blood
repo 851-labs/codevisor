@@ -11,11 +11,14 @@ test "reopening a side chat brings back its unsent message" {
     d.type_text("Save this draft")
     rest(mut d)
     assert d.shows("Send")
+    press(mut d, .FindChat)
+    rest(mut d)
+    assert d.shows("Next Match")
     press(mut d, .Close)
     rest(mut d)
     assert !d.shows("Message")
     let id = client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }
     d.send_msg(.Page(id, .Reopen))
     rest(mut d)
-    assert d.shows("Message") && d.shows("Send")
+    assert d.shows("Message") && d.shows("Send") && !d.shows("Next Match")
 }
