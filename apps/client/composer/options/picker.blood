@@ -227,12 +227,12 @@ fn apply_confirmation(mut h: client.models.Harness, move confirmation: client.mo
 
 fn parameters(h: client.models.Harness, mut menu: ui.Menu<Msg>) {
     if h.options.any({ o => o.id is .Config("model") && !o.choices.is_empty() }) {
-        menu.item("Search models…", .Search(.Open))
+        menu.item("Search models…", .Search(.Open(.Config("model"))))
     }
     let rows: u64 = 0
     for opt in h.options { rows += 2 + opt.choices.len() }
     for opt in h.options {
-        if rows > 12 {
+        if rows > 10 {
             menu.menu(opt.title) { mut sub => choices(opt, mut sub) }
         } else {
             menu.line()
@@ -242,6 +242,9 @@ fn parameters(h: client.models.Harness, mut menu: ui.Menu<Msg>) {
     }
 }
 fn choices(opt: client.models.Parameter, mut menu: ui.Menu<Msg>) {
+    if !(opt.id is .Config("model")) && opt.choices.len() > 1 {
+        menu.item("Search ${opt.title}…", .Search(.Open(opt.id.clone())))
+    }
     let group = ""
     for item in opt.choices {
         if item.group != group { group = item.group.clone(); menu.header(group) }
