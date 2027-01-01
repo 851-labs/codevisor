@@ -53,6 +53,15 @@ it("fills a ring without a gap, and only its edges are soft", () => {
 const shareAt = (one: Layer, y: number): number =>
   one.corners[one.corners.findIndex((v, i) => i % 3 === 1 && v === y * 10) + 1]!
 
+it("shares every corner between the pieces of a shape that is cut on a slant", () => {
+  const [letter] = meshed(
+    '<path d="M5 5L60 8L12 47L70 55" fill="none" stroke="#000" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>'
+  )
+
+  for (const sides of sidesOf(letter!).values())
+    expect(sides.length).toBe(sides.some(({ isInner }) => isInner) ? 2 : 1)
+})
+
 it("fades from one color to the next along the way of a gradient", () => {
   const [layer, next] = meshed(
     '<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f00"/><stop offset=".5" stop-color="#0f0"/><stop offset="1" stop-color="#00f"/></linearGradient><rect x="0" y="0" width="100" height="200" fill="url(#g)"/>'
