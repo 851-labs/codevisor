@@ -5,6 +5,7 @@ enum Preview { Small, Large }
 
 pub struct State {
     priv editor: ui.TextArea = ui.TextArea {}
+    priv host: UploadHost = .Detached
     priv serial: u64 = 0
     priv preview: Preview = .Small
     priv file_index: u64 = 0
@@ -51,7 +52,11 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
             s.insert_quotes(mut cmds)
         }
         .Edit(m) => {
-            if m.act is .Items { items } { s.attach(items, mut cmds); return .None }
+            if m.act is .Items { items } {
+                if s.host is .Detached { for item in items { cmds.release_parcel(item.source) } }
+                else { s.attach(items, mut cmds) }
+                return .None
+            }
             let out = cmds.scope({ (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut c =>
                 s.editor.on(move m, mut c)
             }
