@@ -1,0 +1,49 @@
+/// How much of something is used, as a thin bar: the meter of the Swift app's inspector.
+namespace client.inspector
+
+/// One color of a meter, from `start` to `end` of its width.
+@derive(Copy) struct MeterPart { start: f32, end: f32, color: ui.Color }
+/// Where the use should be by now.
+@derive(Copy) struct MeterMarker { at: f32, color: ui.Color }
+
+/// The bar has 2 points over and under it, where a marker sticks out.
+const METER_HEIGHT: f32 = 12.0
+/// Between a meter and the words over and under it.
+const METER_GAP: f32 = 5.0
+priv const BAR_HEIGHT: f32 = 8.0
+priv const MARKER_WIDTH: f32 = 2.0
+
+/// `name` is for VoiceOver.
+fn draw_meter(
+    mut v: ui.View<Msg>, key: str, name: str, parts: [MeterPart], marker: Option<MeterMarker>, w: f32, p: kit.Palette
+) {
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(METER_HEIGHT) }) { mut v =>
+        v.describe_role(.Progress)
+        v.describe_name(name)
+        let bar = ui.Style { radius: BAR_HEIGHT / 2.0, clip_children: true, bg: .Some(track(p)) }
+        kit.place_styled(mut v, "bar", ui.Rect.new(0.0, 2.0, w, BAR_HEIGHT), bar) { mut v =>
+            for part in parts {
+                let (from, to) = (w * ui.clamp01(part.start), w * ui.clamp01(part.end))
+                // A point is free between two colors. What is there at all shows.
+                if to > from {
+                    let wide = std.num.max(to - from, 2.0) - 1.0
+                    kit.fill_rect(mut v, ui.Rect.new(from, 0.0, wide, BAR_HEIGHT), part.color)
+                }
+            }
+            if marker is .Some(m) {
+                let gap = ui.Rect.new(marker_x(m, w) - MARKER_WIDTH, 0.0, MARKER_WIDTH * 2.0, BAR_HEIGHT)
+                kit.fill_rect(mut v, gap, ui.Color.over_srgb(p.background, p.ink(1.0), CARD_INK))
+            }
+        }
+        if marker is .Some(m) {
+            let at = ui.Rect.new(marker_x(m, w) - MARKER_WIDTH / 2.0, 0.0, MARKER_WIDTH, METER_HEIGHT)
+            kit.fill_rounded(mut v, at, MARKER_WIDTH / 2.0, m.color)
+        }
+    }
+}
+/// How much ink the card under it has.
+priv const CARD_INK: f32 = 0.034
+priv fn track(p: kit.Palette) -> ui.Color {
+    p.ink(if p.has_increased_contrast { 0.16 } else if p.dark { 0.08 } else { 0.065 })
+}
+priv fn marker_x(m: MeterMarker, w: f32) -> f32 { std.num.clamp(w * m.at, MARKER_WIDTH, w - MARKER_WIDTH) }

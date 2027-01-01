@@ -1,18 +1,30 @@
 namespace client.inspector
 
+/// Over and under a row of a card.
+const ROW_PADDING: f32 = 10.0
+/// A row with a chart or a meter has a little more.
+const TALL_ROW_PADDING: f32 = 12.0
+
 /// The value ends at the card edge. Its label stays put as the digits change.
 fn metric(mut v: ui.View<Msg>, key: str, one: kit.Description, w: f32, p: kit.Palette) {
     metric_with_icon(mut v, key, one, .None, w, p)
 }
+/// The first line of a row that has more under it: `top` over it, and `bottom` before what follows.
+fn metric_over(
+    mut v: ui.View<Msg>, key: str, one: kit.Description, top: f32, bottom: f32, w: f32, p: kit.Palette
+) {
+    metric_with_icon(mut v, key, one, .None, w, p, top, bottom)
+}
 fn metric_with_icon(
     mut v: ui.View<Msg>, key: str, one: kit.Description, icon: kit.Symbol, w: f32, p: kit.Palette
+    top: f32 = ROW_PADDING, bottom: f32 = ROW_PADDING
 ) {
     let title = p.font_with_face(.Body, ui.FACE_MEDIUM)
     let side = std.num.min(w * 0.6, std.f32.ceil(v.measure_text(one.term, title)))
     let font = ui.Font.aligned(p.size(.Body), ui.FACE_REGULAR, .Right)
     let ink = v.style(ui.Style { font, color: .Some(p.secondary) })
     let label = v.style(ui.Style { font: title, color: .Some(p.label) })
-    v.row(key, ui.Box { w: .Fixed(w), pad: ui.Insets.xy(0.0, 10.0), align: .Center, gap: kit.SPACE_S }) {
+    v.row(key, ui.Box { w: .Fixed(w), pad: ui.Insets { top, bottom }, align: .Center, gap: kit.SPACE_S }) {
         mut v =>
         v.describe_role(.ListItem)
         v.describe_name("${one.term}: ${one.value}")
