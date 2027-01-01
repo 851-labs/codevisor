@@ -20,7 +20,9 @@ pub fn Edits.discard(mut e: Edits, pane: str) { e.entries.retain { one => one.pa
 
 pub fn Edits.observe(mut e: Edits, pane: str, name: str, position: str) {
     e.entries.retain { one =>
-        one.pane != pane || match one.edit { .Name(n) => n != name, .Position(p) => p != position, .Simulator(_) => true }
+        one.pane != pane || match one.edit {
+            .Name(n) => n != name, .Position(p) => p != position, .Simulator(_) => true
+        }
     }
 }
 

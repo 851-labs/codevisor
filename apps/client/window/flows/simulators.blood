@@ -2,8 +2,9 @@ namespace client.window
 
 pub fn State.take_simulators(mut s: State) -> Vec<client.simulator.Mount> {
     let out: Vec<client.simulator.Mount> = []
-    let selected: Option<u64> = if s.controls_workspace() && !s.launch.covered() && s.settings is .None { s.page_index() }
-        else { .None }
+    let selected: Option<u64> = if s.controls_workspace() && !s.launch.covered() && s.settings is .None {
+        s.page_index()
+    } else { .None }
     if move std.mem.take(mut s.simulator) is .Some(part) {
         out.push(client.simulator.Mount { location: .Window, visible: true, state: move part })
     }

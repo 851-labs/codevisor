@@ -87,8 +87,8 @@ fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
         .Posture(id, name) if a.id == id && frame is .Some(_) => {
             if a.geometry is .Some(g) && g.postures.contains(name) { messages.push(.Posture(name.clone())) }
         }
-        .Hardware(_, _) | .Focused(_, _, _) | .Attach(_, _) | .Picture(_, _) | .Geometry(_, _) | .Input(_, _) | .Lost(_, _)
-        | .Press(_, _) | .Rotate(_, _) | .Posture(_, _) => {}
+        .Hardware(_, _) | .Focused(_, _, _) | .Attach(_, _) | .Picture(_, _) | .Geometry(_, _) | .Input(_, _)
+        | .Lost(_, _) | .Press(_, _) | .Rotate(_, _) | .Posture(_, _) => {}
     }
     let id = a.id
     s.screen = if frame is .Some(image) { .Showing(move a, image) } else { .Waiting(move a) }

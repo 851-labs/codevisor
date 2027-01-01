@@ -101,7 +101,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             }
         }
         (.Simulator(part), .Simulator(m)) => {
-            cmds.scope({ (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut c => part.on(move m, mut c) }
+            cmds.scope({ (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut c =>
+                part.on(move m, mut c)
+            }
             s = .Simulator(move part)
             .None
         }

@@ -11,7 +11,8 @@ pub fn State.take_simulators(mut s: State, shown: bool, mut out: Vec<client.simu
             let content = std.mem.replace(mut leaf.content, .Placeholder(leaf.descriptor.clone()))
             let state = match move content {
                 .Simulator(part) => move part
-                _ => client.simulator.State.workspace(s.machine, udid)
+                .Placeholder(_) => client.simulator.State.workspace(s.machine, udid)
+                other => { leaf.content = move other; continue }
             }
             out.push(client.simulator.Mount {
                 location: .Pane(s.id.clone(), tab.id.text.clone(), leaf.pane), visible, state: move state
