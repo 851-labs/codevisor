@@ -228,6 +228,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if m is .Edit(change) && change.edit is .Unread(chat) {
                 s.alerts.hold(client.notifications.Target { machine: change.machine.clone(), chat: chat.clone() })
             }
+            let back_to = s.after_name(m)
             let visible = s.shows_code_sidebar()
             let revision = s.sidebar.revision
             let out = cmds.scope({ (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut c =>
@@ -243,6 +244,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if move out is .Some(what) { s.visit(move what, mut cmds) }
             if !is_recorded { s.record(old) }
             if goes_in { s.go_in(mut cmds) }
+            if back_to is .Some(r) { s.go_to(r, mut cmds) }
         }
         .MoveCall(e, rect, size) => s.move_call(e, rect, size, mut cmds)
         .Voice(m) => s.voice_update(move m, cmds.now())

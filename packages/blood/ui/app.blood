@@ -21,6 +21,8 @@ pub enum Effect<Msg> {
     FocusCaret { key: ui.Id },
     /// Gives the keyboard to the region `key` (`View.focus_region`).
     FocusIn { key: ui.Id },
+    /// The same, but to the main control of the region, whatever had the keyboard there last.
+    FocusMain { key: ui.Id },
     Animate { key: ui.Id, prop: ui.Prop, to: f32, token: motion.Token },
     /// Move a scroll view, or the ones around a node, as `to` says.
     Scroll { key: ui.Id, to: ui.ScrollGoal, animated: bool },
@@ -55,6 +57,7 @@ pub fn Effect.map<Msg, Out>(move e: ui.Effect<Msg>, wrap: |move Msg| -> Out) -> 
         .FocusBack { key } => return .FocusBack { key }
         .FocusCaret { key } => return .FocusCaret { key }
         .FocusIn { key } => return .FocusIn { key }
+        .FocusMain { key } => return .FocusMain { key }
         .Animate { key, prop, to, token } => return .Animate { key, prop, to, token }
         .Scroll { key, to, animated } => return .Scroll { key, to, animated }
         .Quit => return .Quit
@@ -166,6 +169,12 @@ pub fn Cmds.focus_in<Msg>(mut c: ui.Cmds<Msg>, id: ui.Id) {
     c.items.push(ui.Effect<Msg>.FocusIn { key: id })
 }
 
+/// Like `Cmds.focus_in`, but always to the main control: for a command that starts something there, not one that goes
+/// back to it.
+pub fn Cmds.focus_main<Msg>(mut c: ui.Cmds<Msg>, id: ui.Id) {
+    c.items.push(ui.Effect<Msg>.FocusMain { key: id })
+}
+
 /// Send the animated property `prop` of `key` to `to` using `token`.
 pub fn Cmds.animate<Msg>(mut c: ui.Cmds<Msg>, key: ui.Id, prop: ui.Prop, to: f32, token: motion.Token) {
     c.items.push(ui.Effect<Msg>.Animate { key, prop, to, token })
@@ -233,6 +242,7 @@ pub fn Cmds.scope<Msg, Child, R>(mut c: ui.Cmds<Msg>, wrap: |move Child| -> Msg,
                 .FocusBack { key } => { c.items.push(.FocusBack { key }); continue }
                 .FocusCaret { key } => { c.items.push(.FocusCaret { key }); continue }
                 .FocusIn { key } => { c.items.push(.FocusIn { key }); continue }
+                .FocusMain { key } => { c.items.push(.FocusMain { key }); continue }
                 .Animate { key, prop, to, token } => { c.items.push(.Animate { key, prop, to, token }); continue }
                 .Quit => { c.items.push(.Quit); continue }
                 .Fullscreen => { c.items.push(.Fullscreen); continue }

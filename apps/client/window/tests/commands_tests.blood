@@ -29,6 +29,7 @@ priv fn taking_turns(c: Command) -> Vec<Command> {
 test "every command is in the menu bar once, and on the page of shortcuts once" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Add skin tones to the picker")
+    d.page.state.choose(.DeveloperMode, .On(true))
     let lines = menu_lines(d.page.state)
     for c in Command.values() {
         // macOS has its own Undo and Redo where the app has none, and a page on the web brings its own menu.

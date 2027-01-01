@@ -94,7 +94,9 @@ export const fakeAgentEnvironment = (folder) => {
   for (const place of Object.values(places)) mkdirSync(place, { recursive: true })
   const shell = join(places.bin, "shell")
   writeProgram(join(places.bin, "codex"), `exec "${process.execPath}" "${fakeCodex}" "$@"`)
-  writeProgram(shell, "exec /usr/bin/env")
+  const inTerminalTab = "if [ -t 0 ]; then exec /bin/sh -i; fi"
+  const printEnvironment = "exec /usr/bin/env"
+  writeProgram(shell, `${inTerminalTab}\n${printEnvironment}`)
   writeFileSync(join(folder, "script.json"), JSON.stringify(script))
   return {
     HOME: places.home,

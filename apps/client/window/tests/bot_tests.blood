@@ -62,6 +62,8 @@ priv fn edit_scenario() needs { News } {
     let d = open_window(1280.0, client.samples.snapshot())
     press(mut d, .Bots)
     deliver_bots(mut d)
+    press(mut d, .PreviousRegion)
+    assert d.focused_name().starts_with("Bots, list")
     d.send_msg(.Run("bot.new"))
     rest(mut d)
     assert d.shows("Bot name")
@@ -85,6 +87,8 @@ priv fn edit_scenario() needs { News } {
     d.click("Create")
     deliver_bots(mut d)
     assert d.shows("Pebble, No messages yet")
+    // Whoever made it writes to it next, also when the keyboard was in the list before.
+    assert d.focused_name().starts_with("Message")
     d.send_msg(.Bots(.Editor(.Begin(.Edit))))
     deliver_bots(mut d)
     d.send_msg(.Bots(.Editor(.Name("  "))))

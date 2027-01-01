@@ -239,14 +239,15 @@ pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
 pub fn State.preview(s: State, w: client.workspaces.Workspace, path: str)
     -> Option<(Vec<client.media.Source>, i64, ui.Id)> { s.files.preview(w, path) }
 
-pub fn State.tab(s: State) -> str {
-    if s.section is .Media { "photos" } else { std.text.lower(s.section.title()) }
-}
+pub fn State.tab(s: State) -> str { s.section.id() }
+/// Names it in what is saved, as the Swift app does.
+fn Section.id(s: Section) -> str { if s is .Media { "photos" } else { std.text.lower(s.title()) } }
 pub fn State.restore_tab(mut s: State, key: str) {
-    for section in Section.values() {
-        let name = if section is .Media { "photos" } else { std.text.lower(section.title()) }
-        if name == key { s.select(section); return }
-    }
+    for section in Section.values() { if section.id() == key { s.select(section); return } }
+}
+/// The sections that there are now: the id of each, its title and its icon.
+pub fn State.choices(s: State, harness: str) -> Vec<(str, str, kit.Symbol)> {
+    [(one.id(), one.title(), one.segment(harness).symbol.clone()) for one in s.sections()]
 }
 
 pub fn State.readable_transcript(s: State) -> Option<client.workspaces.ChatPlace> {

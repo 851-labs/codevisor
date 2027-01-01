@@ -347,9 +347,20 @@ test "renaming keeps the new title on Return and the old one on Escape" {
     d.key(.Enter)
     assert d.page.events.len() == 1 && d.page.events[0] is .Renamed { .. }
     assert d.page.list.rename is .None
+    assert d.scene.focused() == d.page.list.focus_id()
     rename(mut d, "a", "Other")
     d.key(.Escape)
     assert d.page.events.len() == 1 && d.page.list.rename is .None
+    assert d.scene.focused() == d.page.list.focus_id()
+}
+
+test "a click elsewhere keeps the new title and takes the keyboard along" {
+    let d = desk(listed([Item.new("a", "Old", .Folder)], "a"))
+    rename(mut d, "a", "Older")
+    d.send_input(.Focus { id: ui.Id.none() })
+    d.draw_frames(3)
+    assert d.page.events.len() == 1 && d.page.events[0] is .Renamed { .. }
+    assert d.page.list.rename is .None && d.scene.focused().is_none()
 }
 
 test "renaming a row in place starts with the whole title selected, so typing replaces it" {

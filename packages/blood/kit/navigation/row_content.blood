@@ -5,7 +5,7 @@ namespace kit.navigation
 const HEADING_CHEVRON: f32 = 22.0
 /// The side of a symbol at the end of a row, and what it takes with the gap before it.
 priv const END_SYMBOL: f32 = 16.0
-priv const TRAILING_STEP: f32 = 23.0
+const TRAILING_STEP: f32 = 23.0
 priv const INDICATOR_GAP: f32 = 5.0
 /// A line of small words.
 priv const SMALL_LINE_HEIGHT: f32 = 14.0

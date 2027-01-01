@@ -33,7 +33,7 @@ pub struct State {
     priv epoch: u64 = 0
 }
 pub enum Msg {
-    Enter(ui.Id), Mount(ui.Id, ui.Id, client.workspaces.Grid), Presence(client.workspaces.Presence)
+    Enter(ui.Id), Question(ui.Id), Mount(ui.Id, ui.Id, client.workspaces.Grid), Presence(client.workspaces.Presence)
     Started(core.RequestId), Slow(core.RequestId), Event(client.workspaces.TerminalEvent)
     Restart, Retry, Flush(u64), Check(u64)
     Input(str, ui.Mods), Key(ui.KeyIn, ui.Mods, terminal.KeyPhase), Marked(str)

@@ -25,6 +25,8 @@ pub enum Msg {
     Edit(str)
     EditSeen
     EditDone(bool)
+    /// The keyboard went elsewhere, such as with a click.
+    EditLeft
 }
 
 /// Folds, scrolls and drags by itself. Says what the owner has to do, such as show the row that was selected.
@@ -99,7 +101,8 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<E
         .EditSeen => if s.rename is .Some(r) {
             s.rename = .Some(Rename { id: r.id.clone(), text: r.text.clone(), had_focus: true })
         }
-        .EditDone(keep) => return s.end_rename(keep, mut cmds)
+        .EditDone(keep) => { cmds.focus(s.focus_id()); return s.end_rename(keep) }
+        .EditLeft => return s.end_rename(true)
     }
     .None
 }

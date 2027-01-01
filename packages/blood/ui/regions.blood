@@ -197,9 +197,18 @@ fn nearness(d: Decl, node: u32, focus: Option<u32>) -> u32 {
     if node <= at && node.to_u64() < d.len() && at < d.end[node.to_u64()] { node + 1 } else { 0 }
 }
 
+/// Gives the keyboard to the main control of the region `area`, and forgets what had it there.
+fn ask_main<Msg>(mut w: ui.Scene<Msg>, area: ui.Id) {
+    note_focus(mut w)
+    w.regions.visits.retain({ v => v.area != area })
+    go_in(mut w, area)
+}
 /// Gives the keyboard to the region `area`.
 fn ask_region<Msg>(mut w: ui.Scene<Msg>, area: ui.Id) {
     note_focus(mut w)
+    go_in(mut w, area)
+}
+priv fn go_in<Msg>(mut w: ui.Scene<Msg>, area: ui.Id) {
     let to = if w.staged { stop_in(w, w.draft.decl, area) } else { stop_in(w, w.slab.v.decl, area) }
     match to ?? .Region(area) {
         .Control(id) => {

@@ -239,6 +239,22 @@ fn State.arrange(mut s: State, move action: client.filing.Arrange) {
     s.groups.on(move action)
 }
 
+pub fn State.is_pinned(s: State, id: client.workspaces.WorkspaceId) -> bool {
+    s.groups.parent(id.text) == .Some("section:${client.filing.PINNED}")
+}
+pub fn State.can_pin(s: State, id: client.workspaces.WorkspaceId) -> bool {
+    s.groups.editable() && !s.family.quiet.contains(id)
+}
+pub fn State.can_rename(s: State, id: client.workspaces.WorkspaceId) -> bool {
+    !s.busy(id) && s.list.item(Selection.Workspace(id.clone()).row_id()).is_some()
+}
+pub fn Msg.pin(id: client.workspaces.WorkspaceId, on: bool) -> Msg {
+    .Arrange(if on { .Pin(id.text.clone()) } else { .Move(id.text.clone(), "") })
+}
+pub fn Msg.rename(id: client.workspaces.WorkspaceId) -> Msg { .RenameRow(Selection.Workspace(id.clone()).row_id()) }
+/// Return or Escape in the field for a name.
+pub fn Msg.ends_name(m: Msg) -> bool { m is .List(.EditDone(_)) }
+
 test "pinning a workspace preserves its section, storing the Swift spelling of its ID" {
     let s = State.new()
     s.groups.sync = .Ready

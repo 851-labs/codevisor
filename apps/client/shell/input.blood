@@ -1,5 +1,22 @@
 namespace client.shell
 
+/// Whether what is typed goes to a program, now or when the connection is back. Otherwise Tab goes on to the button
+/// that says what can be done.
+fn State.takes_keys(s: State) -> bool {
+    if s.access is .ReadOnly { return false }
+    match s.connection {
+        .Live(_) | .Opening(_) | .Attaching(_, _) | .Resuming(_) | .Restoring(_, _) | .Disconnected(_) => true
+        .Ended(_, _) | .Failed(_) | .Offline(_) | .Archived => false
+    }
+}
+/// What Return does in a terminal without a program.
+fn State.again(s: State) -> Option<Msg> {
+    match s.connection {
+        .Ended(_, _) => .Some(.Restart), .Failed(_) | .Offline(_) => .Some(.Retry)
+        .Live(_) | .Opening(_) | .Attaching(_, _) | .Resuming(_) | .Restoring(_, _) | .Disconnected(_) => .None
+        .Archived => .None
+    }
+}
 fn State.keystroke(mut s: State, k: ui.KeyIn, mods: ui.Mods, phase: terminal.KeyPhase) {
     let a = kit.terminal.key_of(k) ?? return
     if mods.shift && k is .PageUp | .PageDown | .Home | .End {

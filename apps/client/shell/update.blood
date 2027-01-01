@@ -4,6 +4,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let is_reset = msg is .Reset
     match move msg {
         .Enter(surface) => cmds.focus(surface)
+        .Question(row) => cmds.focus_main(row)
         .Mount(surface, field, grid) => {
             s.surface = surface
             s.field = field

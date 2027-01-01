@@ -1,0 +1,90 @@
+/// What the page of shortcuts lists: the commands in the groups of the Swift app, and the keys that are no command.
+namespace client.window
+
+/// Every command once. The nine for tabs are one line of that page.
+fn command_groups() -> Vec<(str, Vec<Command>)> {
+    [
+        ("Chats", [
+            Command.NewChat, .NewBot, .NewProject, .PinWorkspace, .RenameWorkspace, .ArchiveWorkspace, .ArchiveBot
+        ])
+        ("Tabs & Splits", [
+            Command.NewTab, .Close, .CloseTab, .Reopen
+            .Tab1, .Tab2, .Tab3, .Tab4, .Tab5, .Tab6, .Tab7, .Tab8, .Tab9
+            .PreviousRow, .NextRow, .PreviousTab, .NextTab, .PreviousWorkspace, .NextWorkspace
+            .PreviousPane, .NextPane, .SplitLeft, .SplitRight, .SplitUp, .SplitDown
+            .FocusLeft, .FocusRight, .FocusUp, .FocusDown
+        ])
+        ("View", [
+            Command.Bots, .Code, .Feed, .Back, .Forward, .ToggleSidebar, .ToggleInspector, .ShowCommands
+            .PreviousRegion, .NextRegion, .ToggleDebugOverlay
+        ])
+        ("Transcript", [Command.AddToChat, .FindChat, .FindNext, .FindPrevious])
+        ("Files", [Command.Save, .ShowFind, .Jump, .Undo, .Redo])
+        ("Changes", [Command.Scope, .Files, .Switch, .Previous, .Next, .Viewed, .Comment])
+        ("Browser", [Command.OpenLocation, .Reload, .LoadAnew, .ZoomIn, .ZoomOut, .ResetZoom, .DevTools])
+        ("Codevisor", [Command.Settings, .Updates, .Shortcuts, .ShowWindow, .CloseWindow, .Quit])
+    ]
+}
+/// Where a command counts, or what else it does, for those whose name doesn't say it all.
+priv fn Command.note(c: Command) -> str {
+    for (one, note) in [
+        (Command.ArchiveWorkspace, "Archives the workspace on screen"), (.ArchiveBot, "While a bot is open")
+        (.Close, "Closes the tab when it has only one split")
+        (.Reopen, "Brings back the pane of this workspace that was closed last")
+        (.PreviousRow, "The previous tab while the sidebar is hidden")
+        (.NextRow, "The next tab while the sidebar is hidden")
+        (.FocusLeft, "Or the sidebar, when there is no split on that side")
+        (.FocusRight, "Or the inspector, when there is no split on that side")
+        (.FocusUp, "Or the toolbar, when there is no split on that side")
+        (.Back, "To what was open before, in Bots and Code"), (.Forward, "Undoes Back")
+        (.ToggleInspector, "While a workspace is open")
+        (.ShowCommands, "Runs commands and goes to workspaces, bots, files and settings")
+        (.PreviousRegion, "Toolbar, sidebar, page or inspector"), (.NextRegion, "Toolbar, sidebar, page or inspector")
+        (.ToggleDebugOverlay, "With developer commands on"), (.FindChat, "While a chat has the keyboard")
+        (.Save, "While a file has the keyboard"), (.ShowFind, "In a file, a web page or a terminal")
+        (.Scope, "While the changes have the keyboard"), (.OpenLocation, "While a web page has the keyboard")
+    ] { if one == c { return note.clone() } }
+    ""
+}
+
+/// The keys `text`, as `kit.Shortcut.parse` reads them, in the signs of this system.
+priv fn keys_label(text: str) -> str {
+    if kit.Shortcut.parse(text) is .Some(keys) { keys.label() } else { text.clone() }
+}
+priv fn fixed(title: str, keys: str, note: str = "") -> client.settings.pages.ShortcutRow {
+    .Fixed { title: title.clone(), keys: keys.clone(), note: note.clone() }
+}
+fn groups_for_settings() -> Vec<client.settings.pages.ShortcutGroup> {
+    let out: Vec<client.settings.pages.ShortcutGroup> = []
+    for (title, all) in command_groups() {
+        let rows: Vec<client.settings.pages.ShortcutRow> = []
+        for c in all {
+            let .Some(slot) = c.tab_slot() else {
+                rows.push(.Command { command: c.for_kit(), note: c.note() })
+                continue
+            }
+            if slot == 0 {
+                rows.push(fixed("Select Tab 1–9", "${keys_label("cmd+1")}–${keys_label("cmd+9")}", "Nine is the last one"))
+            }
+        }
+        if title == "Codevisor" { out.append_move(groups_without_commands()) }
+        out.push(client.settings.pages.ShortcutGroup { title: title.clone(), rows: move rows })
+    }
+    out
+}
+priv fn groups_without_commands() -> Vec<client.settings.pages.ShortcutGroup> {
+    let (writing, asked) = ("While the message field has the keyboard", "While an agent asks")
+    [
+        client.settings.pages.ShortcutGroup { title: "Composer", rows: [
+            fixed("Send Message", keys_label("enter"), writing)
+            fixed("Queue Message", keys_label("cmd+enter"), "While an agent is working")
+            fixed("Insert Line Break", keys_label("shift+enter"), writing)
+            fixed("Dismiss Suggestions", keys_label("escape"), "While the suggestions are open")
+        ] }
+        client.settings.pages.ShortcutGroup { title: "Question Picker", rows: [
+            fixed("Move Between Options", "← ↑ → ↓", asked), fixed("Select Option by Number", "1–9")
+            fixed("Toggle Highlighted Option", "Space"), fixed("Submit Answer", keys_label("enter"))
+            fixed("Dismiss Without Answering", keys_label("escape"))
+        ] }
+    ]
+}

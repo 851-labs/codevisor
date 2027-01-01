@@ -184,7 +184,11 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
             return false
         }
         .Answers(events) => {
+            let was_adding = s.is_adding()
             for e in move events { s.receive(move e, cmds.now()) }
+            s.rebuild(known, cmds.now())
+            // Somebody who makes a bot wants to write to it.
+            return was_adding && s.editor is .Closed && s.selected is .Some(_)
         }
         .List(m) => {
             let action = cmds.scope({ (move one: kit.navigation.Msg) -> Msg => .List(move one) }) { mut c =>
@@ -217,24 +221,6 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
     }
     s.rebuild(known, cmds.now())
     false
-}
-/// A bot, as a search shows it.
-pub struct Found { pub key: str, pub name: str, pub machine: client.workspaces.MachineId }
-/// Every bot that the machines told of, but for those in the archive.
-pub fn State.found(s: State) -> Vec<Found> {
-    let out: Vec<Found> = []
-    for d in s.directories {
-        for b in d.records {
-            if b.is_archived { continue }
-            out.push(Found { key: bot_key(d.machine, b), name: b.name.clone(), machine: d.machine.clone() })
-        }
-    }
-    out
-}
-pub fn State.selected_name(s: State) -> Option<str> {
-    let key = s.selected ?? return .None
-    let (i, j) = s.index.lookup(key) ?? return .None
-    .Some(s.directories[i].records[j].name.clone())
 }
 pub fn State.step(mut s: State, back: bool, now: u64) {
     let n = s.order.len()

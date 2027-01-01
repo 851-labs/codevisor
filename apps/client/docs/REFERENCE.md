@@ -80,3 +80,5 @@ Voice settings keeps a secure replacement field available with a saved key. Peop
 The Bots list opens the last bot, or the first active bot on a new installation with bots, so the keyboard can go straight to a conversation. An unread preview has more weight, and a closed group keeps its arrow and count. A waiting bot distinguishes input from approval. The list uses Swift’s short failure message. Open the conversation for the reason.
 
 ⌘K has the same panel, groups and names as in the Swift app, and finds more: chats, tabs, files and settings, also with a typing mistake. Without a search it also lists New Project, Keyboard Shortcuts, and the commands for tabs, splits and moving around that run now, so people can learn their keys there. In the Swift picture they are missing because its window had no keyboard focus. The magnifier, the headings and the icons are our own drawings.
+
+Settings → Shortcuts has the groups, names and notes of the Swift app. There it only shows keys. Here each command has a field that records others, so commands without keys are listed too, and so are those for files and changes.
