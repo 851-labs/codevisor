@@ -264,8 +264,7 @@ test "a picker in a file split stays local and choosing a second file preserves 
     let text = s.device_layout() ?? return assert false
     let back = State.from_layout(w, text)
     assert back.tabs[0].leaves.len() == 2 && back.next_write is .Idle
-    assert back.reuse_editor(0, j, "README.md")
-    assert back.focused_file() == .Some("README.md")
+    assert back.tabs[0].leaves[j].content is .Picker(_)
     let file = client.workspaces.TabContent.File { path: "src/search.ts" }
     s.tabs[0].leaves[j].content = client.contents.State.new(file)
     assert s.change_content(0, j, "search.ts", file, false)
@@ -392,4 +391,49 @@ test "the first browser visit may finish before the new pane appears in navigati
     w.tabs[1].title = "Redirect"
     s.reconcile(w, 2)
     assert !s.edits.has_fields() && s.title() == "Redirect"
+}
+
+test "picking an open file beside a terminal keeps both views and the terminal after restart" {
+    let w = scratch_workspace()
+    w.tabs.push(client.workspaces.Tab {
+        id: client.workspaces.TabId { text: "b" }, title: "README.md", content: .File { path: "README.md" }
+    })
+    let s = State.new(w)
+    let c = ui.Cmds.new<Msg>()
+    let _ = s.run(.SplitRight, mut c)
+    let j = s.tabs[0].focused_leaf()
+    let pane = s.tabs[0].leaves[j].pane
+    let picker = client.workspaces.TabContent.File { path: "/" }
+    s.tabs[0].leaves[j].content = client.contents.State.new(picker)
+    assert s.change_content(0, j, "Open File", picker, false)
+    let id = core.RequestId { number: 12 }
+    let entry = client.workspaces.Entry { name: "README.md", path: "README.md" }
+    let _ = s.on(.Content { tab: "a", pane, msg: .Picker(.Started(id, "/")) }, mut c)
+    let _ = s.on(.Content {
+        tab: "a", pane, msg: .Picker(.Answer(.Listed(id, .Ok(.Found([entry], .Complete)))))
+    }, mut c)
+    let _ = s.on(.Content {
+        tab: "a", pane, msg: .Picker(.Rows(.Rows(.Key { key: .Enter, mods: ui.Mods {} })))
+    }, mut c)
+    assert s.selected_id() == "a"
+    assert s.focused_file() == .Some("README.md")
+    assert s.next_write is .Idle
+    let saved = s.device_layout() ?? return assert false
+    let back = State.from_layout(w, saved)
+    assert back.tabs.len() == 2 && back.selected_id() == "a"
+    assert back.tabs[0].leaves.len() == 2 && back.tabs[0].leaves[0].descriptor is .Terminal
+    assert back.focused_file() == .Some("README.md") && back.next_write is .Idle
+}
+
+test "three columns fit between the sidebar and inspector at 1280 points" {
+    let s = State.new(scratch_workspace())
+    let c = ui.Cmds.new<Msg>()
+    let area = kit.dock.DockArea { rect: ui.Rect.new(0.0, 0.0, 750.0, 700.0), gap: 1.0 }
+    let _ = s.on(.Panes(.Sized {
+        dock_id: ui.Id.none(), area, is_motion_reduced: true, takes_keys: true
+    }), mut c)
+    let _ = s.run(.SplitRight, mut c)
+    let _ = s.run(.PreviousPane, mut c)
+    let _ = s.run(.SplitRight, mut c)
+    assert s.tabs[0].leaves.len() == 3
 }

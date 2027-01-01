@@ -60,7 +60,7 @@ fn State.menu(s: State, id: str, mut cmds: ui.Cmds<Msg>) {
         ("Split Right", kit.dock.Side.Right), ("Split Down", .Bottom), ("Split Left", .Left), ("Split Up", .Top)
     ] {
         menu.item(name, .Split(id.clone(), side))
-        menu.enabled(s.tabs[i].panes.can_split(side))
+        menu.enabled(!s.tabs[i].panes.tree.is_hidden(s.tabs[i].panes.focused()))
     }
     if s.destination(i) is .Some(to) {
         menu.menu("Move Tab into Split with ${s.strip[to].title}") { mut choices =>
@@ -121,7 +121,10 @@ fn State.change_content(
     // A previous client or another device may have published the file picker itself.
     if leaf.origin is .Shared(key) && leaf.descriptor is .File { path: old } && old.ends_with("/")
         && content is .File { path } && !path.ends_with("/") {
-        s.edits.queue(key, .File(title.clone(), path.clone()))
+        if s.shared_file(path) {
+            s.remove_shared(i, leaf)
+            s.tabs[i].leaves[j].origin = .Local
+        } else { s.edits.queue(key, .File(title.clone(), path.clone())) }
     }
     s.tabs[i].leaves[j].title = title.clone()
     s.tabs[i].leaves[j].descriptor = content.clone()

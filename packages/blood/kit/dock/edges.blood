@@ -1,5 +1,4 @@
-/// For a workspace that only accepts insertion beside another pane. Shrinking a window can
-/// squeeze the tree, but adding or moving a pane may never squeeze one.
+/// Drag targets respect preferred sizes. Explicit split commands can compress panes.
 namespace kit.dock
 
 priv fn Tree.fits(t: Tree, area: DockArea) -> bool {
@@ -12,7 +11,14 @@ pub fn State.can_split(s: State, side: Side) -> bool {
     if s.tree.is_hidden(s.focused()) { return false }
     if s.area.rect.w <= 0.0 || s.area.rect.h <= 0.0 { return true }
     let trial = s.tree.clone()
-    trial.split(s.focused(), side) is .Some(_) && trial.fits(s.area)
+    trial.split(s.focused(), side) is .Some(_) && s.accepts_split(trial)
+}
+
+/// Explicit splits can use the same compressed layout as a resized window. Drag
+/// targets and divider stops still use the preferred size supplied by the app.
+pub fn State.accepts_split(s: State, trial: Tree) -> bool {
+    if s.area.rect.w <= 0.0 || s.area.rect.h <= 0.0 || trial.fits(s.area) { return true }
+    !trial.layout(s.area).panes.any({ p => p.rect.w < MIN_PANE_SIZE.w || p.rect.h < MIN_PANE_SIZE.h })
 }
 
 priv fn Tree.insert_beside(mut t: Tree, area: DockArea, own: PaneId, to: DropPosition) -> bool {

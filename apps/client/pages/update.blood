@@ -31,7 +31,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             let t = s.tabs[s.selected]
             let j = t.leaves.find_index({ l => l.pane == pane }) ?? return .None
             let action = LayoutAction.Split(t.leaves[j].wire_id.clone(), side)
-            if s.apply_layout(move action, true, mut cmds) is .Err(e) { cmds.announce(e.message()) }
+            if s.apply_layout(move action, true, mut cmds) is .Err(e) {
+                if e is .CannotSplit { split_limit(mut cmds) } else { cmds.announce(e.message()) }
+            }
             return .None
         }
         .MarkRead(chat, through) => return .Some(.Attention(client.workspaces.WorkspaceChange {
@@ -104,10 +106,19 @@ priv fn State.on_tab(mut s: State, move action: TabAction, mut cmds: ui.Cmds<Msg
     .None
 }
 
+priv fn split_limit(mut cmds: ui.Cmds<Msg>) {
+    let alert = ui.Alert.new<Msg>("Not enough room to split", "Enlarge the window or close another pane, then try again.")
+    alert.cancel("OK")
+    cmds.alert(move alert)
+}
+
 /// The new pane is empty until the person says what it becomes.
 priv fn State.on_panes(mut s: State, m: kit.dock.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let i = s.selected
-    if m is .Command(.Split(side)) && !s.tabs[i].panes.can_split(side) { return .None }
+    if m is .Command(.Split(side)) && !s.tabs[i].panes.can_split(side) {
+        split_limit(mut cmds)
+        return .None
+    }
     if m is .Command(.Close) {
         let target = Close.Pane(s.selected_id().to_owned(), s.tabs[i].panes.focused())
         return s.close(target, [], mut cmds)
@@ -185,10 +196,6 @@ priv fn State.on_content(
         .Some(.Reserve(key)) => s.tabs[i].leaves[j].origin = .Shared(key.clone())
         .Some(.Becomes { title, content }) => {
             s.tabs[i].lifetime = .Permanent
-            if content is .File { path } && !path.ends_with("/") && s.reuse_editor(i, j, path) {
-                s.go_to_pane(s.selected, s.tabs[s.selected].panes.focused(), mut cmds)
-                return .None
-            }
             if !s.change_content(i, j, title, content, before != edited) { return .None }
         }
         .Some(.Progress(chat, panel)) => return .Some(.Progress(move chat, panel))

@@ -220,10 +220,10 @@ pub fn State.allows(s: State, a: Action) -> bool {
             let t = s.tabs[s.selected]
             t.leaves[t.focused_leaf()].content is .Browser(page) && page.allows(order)
         }
-        .SplitLeft => s.tabs[s.selected].panes.can_split(.Left)
-        .SplitRight => s.tabs[s.selected].panes.can_split(.Right)
-        .SplitUp => s.tabs[s.selected].panes.can_split(.Top)
-        .SplitDown => s.tabs[s.selected].panes.can_split(.Bottom)
+        .SplitLeft | .SplitRight | .SplitUp | .SplitDown => {
+            let dock = s.tabs[s.selected].panes
+            !dock.tree.is_hidden(dock.focused())
+        }
         .NextTab | .PreviousTab => s.tabs.len() > 1
         .NextPane | .PreviousPane => s.tabs[s.selected].leaves.len() > 1
         .NewTab | .Close | .CloseTab => true

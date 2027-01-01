@@ -42,7 +42,11 @@ The toolbar shows the active title. Workspace tabs are nested rows in the sideba
 - Close on the final pane or only tab asks whether to close the window. Protect a main chat tab when siblings exist. Reject unclosable panes with a beep. Reject moves that would squeeze a leaf below the allowed minimum. Floating leaves cannot start another split.
 - Closing a working chat warns that the agent will stop. Cancel leaves it running. Do not ask me again changes the confirmation preference. Remember up to 20 closes per workspace in memory, excluding blank tabs. Reopen near the original index with a new pane ID. Skip unavailable chats and children whose owner is gone. Reopening a terminal cannot promise its old process. No reopen in tabless mode.
 
+Picking a file opens it where the picker was, even if another tab already shows it. Each view keeps its own edits and cursor. The server allows one pane per file, so additional views stay in the device layout. When the shared view closes, another can take its place.
+
 ## Keys and limits
+
+Swift’s Split commands allow three columns even when each gets less than the 320 points preferred for dragging. The dock compresses those columns as it does when resizing the window. Commands and menus explain how to make room if any pane would fall below the kit’s 120 by 60 point minimum. Drag targets keep the 320 by 280 point limit.
 
 ⌘T New Tab, ⌘1–9 select, ⌘W Close Split or selected tab according to focus, ⌘⇧T reopen. ⌘D right, ⌘⇧D down, ⌘⌥[ and ⌘⌥] previous/next split. ⌘⇧[ and ⌘⇧] cycle tabs when sidebar hidden. Nine always selects the last tab. ⌃⌘ and the arrows move focus. Left and up splits and Close Tab are in the palette. On a PC use Ctrl+1–9, adding Shift in a shell so programs keep their control characters. Ctrl+Shift+R reopens a pane because Ctrl+Shift+T already creates a tab in a terminal.
 
