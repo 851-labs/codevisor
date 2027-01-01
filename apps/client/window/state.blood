@@ -1,7 +1,7 @@
 /// The window: what is known, what shows, and the parts around it.
 namespace client.window
 
-@derive(Copy, Eq) pub enum WindowId { Main }
+@derive(Copy, Eq) pub enum WindowId { Main, Viewer(u64) }
 
 @derive(Copy, Eq) enum Side { Code, Bots }
 pub enum Desktop {
@@ -13,6 +13,7 @@ pub enum Msg {
     Arrange(str, client.workspaces.WorkspaceId, client.pages.LayoutAction, bool)
     Destination(client.workspaces.WorkspaceId, api.ClientNavigationRequestDestination)
     Target(client.workspaces.MachineId, Option<str>)
+    Viewer(u64, ViewerAction)
     Simulator(client.simulator.Msg)
     Setup(client.desktop_setup.pane.Msg), SetupChanged, PollSetup
     Computer(client.live_view.Msg)
@@ -51,6 +52,8 @@ pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg { .Sidebar(client.side
 pub struct State {
     pub launch: client.welcome.State = client.welcome.State.new()
     priv receipt: Receipt = .None
+    priv viewers: Vec<ViewerWindow> = []
+    priv next_viewer: u64 = 0
     pub simulator: Option<client.simulator.State> = .None
     pub computer: client.live_view.State = client.live_view.State.new()
     pub desktop: Option<Desktop> = .None

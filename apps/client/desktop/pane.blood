@@ -58,3 +58,19 @@ pub fn State.batch(mut s: State) -> Batch {
         requests: s.take_requests(), controls: s.controls.take_requests()
     }
 }
+
+/// The inspector has no input surface. Its only action is opening the desktop.
+pub fn State.preview<Msg: std.Clone>(
+    s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>, move retry: Msg
+) {
+    let h = std.num.max(120.0, w * 9.0 / 16.0)
+    let room = ui.Size { w, h }
+    let b = ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center }
+    v.col("preview", b) { mut v =>
+        if s.connection is .Failed(_) {
+            kit.button(mut v, "retry", "Retry Preview", kit.Button { size: .Small }, p, retry.clone())
+        } else if s.picture is .Some(image) {
+            kit.video.video_surface(mut v, "screen", image, room, .None, "Desktop preview")
+        } else { kit.spinner(mut v, "wait", "Waiting for desktop", 16.0, p) }
+    }
+}

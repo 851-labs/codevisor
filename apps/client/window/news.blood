@@ -153,6 +153,9 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         let space = s.known.workspace(s.pages[i].id()) ?? continue
         if shows && !(s.panes.placement(.Inspector) is .Hidden)
             && s.known.machine(space.machine) is .Some(host) && host.reach is .Online {
+            if s.desktop is .None && s.inspector.poll_desktop(space.machine) {
+                out.push(.Inspector(.Desktop(.Changed)))
+            }
             for m in move s.inspector.thumbnails(space) { out.push(.Inspector(move m)) }
             for m in move s.inspector.measure(space) { out.push(.Inspector(move m)) }
         }
