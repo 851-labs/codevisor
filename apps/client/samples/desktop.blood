@@ -52,3 +52,11 @@ pub layer Control: client.control.Control, Agents {
     }
     fn replies() -> Vec<api.ClientControlFrameResponse> { outgoing.with { mut all => std.mem.take(mut all) } }
 }
+
+pub layer Desktops: client.desktops.Desktops {
+    let events: std.sync.Mutex<Vec<client.desktops.Event>> = std.sync.Mutex.new([])
+    fn send(move request: client.desktops.Request) {
+        if request is .Open(_) { events.with { mut q => q.push(.Connection(.Failed(.TakenOver(.Some("Tablet"))))) } }
+    }
+    fn take_events() -> Vec<client.desktops.Event> { events.with { mut q => std.mem.take(mut q) } }
+}

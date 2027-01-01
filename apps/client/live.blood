@@ -24,6 +24,8 @@ struct Workers {
     priv saves_end: std.sync.Channel<worker.WorkerEnd<saving.Job, media.Saved>>
     control_line: worker.ClientEnd<control.live.Answer, control.live.Pending>
     priv control_end: std.sync.Channel<worker.WorkerEnd<control.live.Answer, control.live.Pending>>
+    desktops: worker.ClientEnd<desktops.Request, desktops.Event>
+    priv desktop_end: std.sync.Channel<worker.WorkerEnd<desktops.Request, desktops.Event>>
     terminals: worker.ClientEnd<console.Job, workspaces.TerminalEvent>
     priv terminal_end: std.sync.Channel<worker.WorkerEnd<console.Job, workspaces.TerminalEvent>>
     documents: std.sync.Mutex<calls.Line<checkout.DocumentQuestion, workspaces.DocumentEvent>>
@@ -78,6 +80,7 @@ fn Workers.open() -> Workers {
     let (review, review_end) = calls.Line.open<checkout.ReviewQuestion, workspaces.ReviewEvent>()
     let (documents, docs_end) = calls.Line.open<checkout.DocumentQuestion, workspaces.DocumentEvent>()
     let (control_line, control_end) = worker.open<control.live.Answer, control.live.Pending>()
+    let (screens, desktop_end) = worker.open<desktops.Request, desktops.Event>()
     let (terminals, terminal_end) = worker.open<console.Job, workspaces.TerminalEvent>()
     let (chats, chats_end) = chats.live.open()
     Workers {
@@ -85,6 +88,7 @@ fn Workers.open() -> Workers {
         browser: move browser, browser_end: move browser_end
         saves: move saves, saves_end: move saves_end
         control_line: move control_line, control_end: move control_end
+        desktops: move screens, desktop_end: move desktop_end
         terminals: move terminals, terminal_end: move terminal_end
         documents: std.sync.Mutex.new(move documents), docs_end: move docs_end
         filing: std.sync.Mutex.new(move filing), filing_end: move filing_end
@@ -151,6 +155,8 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
         defer std.tasks.Task.cancel(move documents)
         let directing = fork { control.live.run(k.control_end, servers[0].id) }
         defer std.tasks.Task.cancel(move directing)
+        let sharing = fork { desktops.live.run(k.desktop_end) }
+        defer std.tasks.Task.cancel(move sharing)
         let streaming = fork { console.run(k.terminal_end) }
         defer std.tasks.Task.cancel(move streaming)
         let talking = fork { chats.live.run_worker(k.chats_end) }
@@ -178,6 +184,7 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
 fn Workers.close(move k: Workers) {
     let Workers { search, search_end, browser, browser_end, saves, saves_end, terminals, terminal_end,
         control_line, control_end,
+        desktops, desktop_end,
         machines, chats, chats_end
         documents, docs_end,
         filing, filing_end,
@@ -201,6 +208,7 @@ fn Workers.close(move k: Workers) {
     browser.close(move browser_end)
     saves.close(move saves_end)
     control_line.close(move control_end)
+    desktops.close(move desktop_end)
     terminals.close(move terminal_end)
     uploads.close(move uploads_end)
     transfers.close(move transfers_end)

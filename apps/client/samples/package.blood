@@ -4,6 +4,7 @@ Package {
     caps: []
     deps: [
         Dep { name: "client.control" }
+        Dep { name: "client.desktops" }
         Dep { name: "client.find", allow_ffi: true }
         Dep { name: "client.projects" }
         Dep { name: "client.pane_sync" }

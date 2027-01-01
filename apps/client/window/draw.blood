@@ -19,6 +19,12 @@ pub fn draw_window(_id: WindowId, s: State, mut v: ui.View<Msg>) {
 
 priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let (w, h) = (v.width(), v.height())
+    if s.desktop is .Some(part) {
+        v.scope("desktop", { (move m: client.desktop.Msg) -> Msg => .Desktop(move m) }) { mut v =>
+            part.draw(ui.Size { w, h }, p, mut v)
+        }
+        return
+    }
     if !s.panes.is_window_width(w) { v.tell_first(.Resized(w)) }
     let f = s.panes.frame(w, p, mut v)
     let clip = v.style(ui.Style { clip_children: true })

@@ -5,6 +5,8 @@ Package {
     deps: [
         Dep { name: "api" }
         Dep { name: "client.control" }
+        Dep { name: "client.desktops" }
+        Dep { name: "client.desktop", allow_ffi: true }
         Dep { name: "client.find", allow_ffi: true }
         Dep { name: "client.add_project", allow_ffi: true }
         Dep { name: "client.projects" }, Dep { name: "client.new_chat", allow_ffi: true }
