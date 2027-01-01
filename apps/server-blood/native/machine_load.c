@@ -102,6 +102,11 @@ uint64_t codevisor_machine_release(uint8_t *out, size_t room) {
   return uname(&names) == 0 ? copied(out, room, names.release) : 0;
 }
 
+int32_t codevisor_machine_has_listener(uint32_t port) {
+  (void)port;
+  return 0;
+}
+
 uint64_t codevisor_machine_cores(void) {
   long count = sysconf(_SC_NPROCESSORS_ONLN);
   return count > 0 ? (uint64_t)count : 1;

@@ -7,6 +7,8 @@ pub shareable extern service Machine {
     fn available() -> u64 = "codevisor_machine_available"
     fn uptime() -> u64 = "codevisor_machine_uptime"
     fn cores() -> u64 = "codevisor_machine_cores"
+    /// Whether any program listens on this port, at whatever address. Only Windows says it.
+    fn has_listener(port: u32) -> i32 = "codevisor_machine_has_listener"
     fn release(mut out: [u8]) -> u64 = "codevisor_machine_release"
 }
 

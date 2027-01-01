@@ -32,6 +32,29 @@ uint64_t codevisor_machine_uptime(void) { return GetTickCount64() / 1000; }
 
 uint64_t codevisor_machine_cores(void) { return GetActiveProcessorCount(ALL_PROCESSOR_GROUPS); }
 
+static void *listeners(ULONG family) {
+  ULONG size = 0;
+  void *table = NULL;
+  while (GetExtendedTcpTable(table, &size, FALSE, family, TCP_TABLE_OWNER_PID_LISTENER, 0) != NO_ERROR) {
+    free(table);
+    table = size ? calloc(1, size) : NULL;
+    if (!table) return NULL;
+  }
+  return table;
+}
+
+int32_t codevisor_machine_has_listener(uint32_t port) {
+  const DWORD wanted = htons((uint16_t)port);
+  MIB_TCPTABLE_OWNER_PID *four = listeners(AF_INET);
+  MIB_TCP6TABLE_OWNER_PID *six = listeners(AF_INET6);
+  int32_t found = 0;
+  for (DWORD i = 0; four && i < four->dwNumEntries; i++) found |= four->table[i].dwLocalPort == wanted;
+  for (DWORD i = 0; six && i < six->dwNumEntries; i++) found |= six->table[i].dwLocalPort == wanted;
+  free(four);
+  free(six);
+  return found;
+}
+
 uint64_t codevisor_machine_model(uint8_t *out, size_t room) {
   WCHAR name[256];
   DWORD size = sizeof(name);

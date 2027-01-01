@@ -10,6 +10,20 @@ test "an assigned port is valid only when explicitly pinned or used as fallback"
     assert (try plan_in(flags_in(["--port", "65536"]), env, .None)) is .Err(_)
 }
 
+@tag("live")
+test "a port that another program has at a different address is left alone on Windows" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, server.gauges.Machine } {
+        let first = claim_port("127.0.0.2", [.Assigned])?
+        defer server.http.Listener.close(move first)
+        let taken = first.port
+        let second = claim_port(THIS_MACHINE, [.Exact { number: taken }, .Assigned])?
+        let found = second.port
+        server.http.Listener.close(move second)
+        assert found != taken
+    }
+}
+
 test "automatic ports reuse the previous choice once and stop at the upper bound" {
     let plan = Plan.Automatic { preferred: 65534, last: .Some(65535) }
     assert plan.candidates() == [Port.Exact { number: 65535 }, Port.Exact { number: 65534 }, Port.Assigned]
