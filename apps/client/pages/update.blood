@@ -309,3 +309,15 @@ priv fn State.reopen(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.refresh_strip()
     s.enter(mut cmds)
 }
+
+/// Address a newly created chat by its server ID even if the person has already changed tabs.
+pub fn State.chat_message(s: State, chat: client.workspaces.ChatId, move msg: client.contents.Msg) -> Option<Msg> {
+    for tab in s.tabs {
+        for leaf in tab.leaves {
+            if leaf.descriptor is .Chat { id, .. } && id == chat {
+                return .Some(.Content { tab: tab.id.text.clone(), pane: leaf.pane, msg: move msg })
+            }
+        }
+    }
+    .None
+}
