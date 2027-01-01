@@ -7,7 +7,7 @@ namespace client.computer
 pub enum Request { Follow(Target, u64), Leave }
 pub enum Update {
     Waiting, Starting(str), Desktop(client.desktops.Event)
-    Pointer { shape: rfb.Bitmap, x: u64, y: u64 }
+    Pointer { shape: rfb.Bitmap, x: u64, y: u64, hot: u64 }, HidePointer
 }
 pub struct Event { pub generation: u64, pub update: Update }
 pub service Preview {

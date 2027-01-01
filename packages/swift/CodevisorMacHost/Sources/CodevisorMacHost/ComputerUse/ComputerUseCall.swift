@@ -38,11 +38,15 @@ func computerUseCall(
   guard count <= 8 * 1024 * 1024, capacity <= 8 * 1024 * 1024, input != nil || count == 0 else { return 0 }
   if op == 100 { return responses.take(output, capacity) }
   if op == 109 { ControlApplications.list(ticket); return 1 }
-  guard (101...108).contains(op) || (110...113).contains(op) else { return 0 }
+  guard (101...108).contains(op) || (110...115).contains(op) else { return 0 }
   let bytes = Data(UnsafeBufferPointer(start: input, count: Int(count)))
+  if op == 115 { return ControlCursor.sample(bytes, output, capacity) }
   DispatchQueue.main.async {
     switch op {
+    case 114:
+      ControlCursor.apply((try? JSONDecoder().decode([ControlCursor].self, from: bytes)) ?? [])
     case 106:
+      ControlCursor.apply([])
       ControlInput.cancel(0)
       MovieDevices.shared.receive(op, ticket, bytes)
     case 112: ControlInput.run(ticket, bytes)

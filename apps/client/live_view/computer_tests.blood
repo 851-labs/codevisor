@@ -58,3 +58,15 @@ test "preview preserves the source aspect and four inset corners" {
     place.toggle()
     assert place.rect(room, 1.6, 1.0) == r
 }
+
+test "the host can hide its cursor without ending the picture" {
+    let s = State.new()
+    s.follow(.Some(target("one")))
+    s.on(.Starting("Sketch"))
+    s.on(.Picture(frame(), 1))
+    s.on(.Cursor(.Some(kit.video.Cursor { shape: frame(), x: 30.0, y: 40.0 })))
+    assert s.session is .Following(_, .Live { cursor, .. }) && cursor is .Some(_)
+    s.on(.Cursor(.None))
+    assert s.session is .Following(_, .Live { cursor, .. }) && cursor is .None
+    assert s.has_picture()
+}

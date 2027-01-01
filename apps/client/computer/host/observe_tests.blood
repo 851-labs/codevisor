@@ -141,3 +141,23 @@ test "screen coordinates require a screenshot" {
     h.handle(.Request { peer: 3, ticket: 9, json })
     assert h.effects[0] is .Answer(9, .Failure { .. })
 }
+
+test "the agent cursor follows only matching input and hides at turn end" {
+    let h = found()
+    h.update(sample_window())
+    let json = r#"{"type":"tool","sessionId":"chat","tool":"click","arguments":{"app":"Paint","x":60,"y":20}}"#
+    h.handle(.Request { peer: 3, ticket: 9, json })
+    h.effects = []
+    let at = api.Json { text: r#"{"x":0.5,"y":0.25}"# }
+    h.update(Callback { ticket: 8, kind: "pointer", value: at.clone() })
+    assert h.effects.is_empty()
+    h.update(Callback { ticket: 9, kind: "pointer", value: at.clone() })
+    assert h.effects[0] is .Device(114, 0, body) && std.text.contains(body, "chat")
+    h.delivered(9)
+    h.effects = []
+    h.handle(.Request { peer: 3, ticket: 10, json: r#"{"type":"finishTurn","sessionId":"chat"}"# })
+    assert h.effects[0] is .Device(114, 0, "[]")
+    assert h.active.len() == 1
+    h.update(Callback { ticket: 9, kind: "pointer", value: at })
+    assert h.effects.len() == 2
+}

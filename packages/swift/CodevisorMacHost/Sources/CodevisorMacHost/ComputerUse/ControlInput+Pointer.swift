@@ -9,7 +9,12 @@ extension ControlInput {
     return CGPoint(x: bounds.x + x * bounds.width / width, y: bounds.y + y * bounds.height / height)
   }
 
-  func pointer() throws {
+  private func indicate(_ ticket: UInt64, _ point: CGPoint) {
+    captureReply(
+      ticket, "pointer", ["x": (point.x - bounds.x) / bounds.width, "y": (point.y - bounds.y) / bounds.height])
+  }
+
+  func pointer(_ ticket: UInt64) throws {
     switch tool {
     case "click":
       let position = try point(args.x, args.y)
@@ -23,16 +28,18 @@ extension ControlInput {
       default: throw MacHostFailure("Choose left, right or middle.")
       }
       let flags = try args.key.map(computerUseModifierFlags) ?? []
+      indicate(ticket, position)
       for index in 1...count { try click(position, button: button, count: index, flags: flags) }
     case "drag":
       let start = try point(args.fromX, args.fromY)
       let end = try point(args.toX, args.toY)
-      try drag(start, end)
+      try drag(start, end, ticket)
     case "scroll":
       let location =
         args.x == nil && args.y == nil
         ? CGPoint(x: bounds.rect.midX, y: bounds.rect.midY) : try point(args.x, args.y)
       try scroll(location)
+      indicate(ticket, location)
     default: throw MacHostFailure("Unsupported pointer command.")
     }
   }
@@ -59,10 +66,11 @@ extension ControlInput {
     }
   }
 
-  private func drag(_ start: CGPoint, _ end: CGPoint) throws {
+  private func drag(_ start: CGPoint, _ end: CGPoint, _ ticket: UInt64) throws {
     let down = try mouse(.leftMouseDown, start)
     let up = try mouse(.leftMouseUp, start)
     try check()
+    indicate(ticket, start)
     down.postToPid(pid)
     defer { up.postToPid(pid) }
     for step in 1...16 {
@@ -71,6 +79,7 @@ extension ControlInput {
       let p = CGPoint(x: start.x + (end.x - start.x) * fraction, y: start.y + (end.y - start.y) * fraction)
       let event = try mouse(.leftMouseDragged, p)
       event.postToPid(pid)
+      indicate(ticket, p)
       up.location = p
       Thread.sleep(forTimeInterval: 0.012)
     }

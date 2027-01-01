@@ -1,0 +1,48 @@
+namespace client.computer.host
+
+@derive(std.Json) struct Position { x: f64, y: f64 }
+@derive(std.Json) priv struct Pointer {
+    session: str, pid: u64, window: u64, color: u64, at: Position, bounds: Bounds
+}
+fn Host.pointers(mut h: Host) {
+    let list: Vec<Pointer> = []
+    for a in h.active {
+        let .Control(view) = a.use else { continue }
+        let at = view.pointer ?? continue
+        let bounds = view.bounds ?? continue
+        list.push(Pointer {
+            session: a.session.clone(), pid: a.pid, window: view.window, color: a.color
+            at: move at, bounds: move bounds
+        })
+    }
+    h.effects.push(.Device(114, 0, std.json.encode(list)))
+}
+
+fn Host.point(mut h: Host, c: Callback) {
+    let at = c.value.read<Position>() ?? return
+    if !(at.x >= 0.0 && at.x < 1.0 && at.y >= 0.0 && at.y < 1.0) { return }
+    for p in h.pending {
+        if p.ticket != c.ticket { continue }
+        let .Input(action) = p.reply else { return }
+        for a in mut h.active {
+            if a.ticket == action.owner && a.use is .Control(view) {
+                let updated = view.clone()
+                updated.pointer = .Some(at.clone())
+                a.use = .Control(move updated)
+            }
+        }
+        h.pointers()
+        return
+    }
+}
+
+fn Host.hide_pointer(mut h: Host, session: str) {
+    for a in mut h.active {
+        if a.session == session && a.use is .Control(view) {
+            let updated = view.clone()
+            updated.pointer = .None
+            a.use = .Control(move updated)
+        }
+    }
+    h.pointers()
+}

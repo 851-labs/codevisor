@@ -211,7 +211,7 @@ pub layer Preview: client.computer.Preview {
                     }
                 }
                 let shape = rfb.Bitmap { width: 8, height: 10, rgba: pixels }
-                let cursor = client.computer.Update.Pointer { shape: move shape, x: 88, y: 29 }
+                let cursor = client.computer.Update.Pointer { shape: move shape, x: 88, y: 29, hot: 0 }
                 queue.push(client.computer.Event { generation, update: move cursor })
             }
         }

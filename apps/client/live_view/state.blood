@@ -4,7 +4,7 @@ namespace client.live_view
 pub enum Msg {
     Dismiss, Retry, Expand, Corner, Size(f32), Drag(ui.DragEvent, ui.Rect, ui.Size)
     Waiting, Starting(str), Ended, Failed(str)
-    Picture(kit.video.Surface, u64), Cursor(kit.video.Cursor)
+    Picture(kit.video.Surface, u64), Cursor(Option<kit.video.Cursor>)
 }
 
 enum Playback {
@@ -81,7 +81,7 @@ pub fn State.on(mut s: State, move m: Msg) {
             .Failed(reason) => .Failed(move reason)
         }
         .Cursor(shape) => match move playback {
-            .Live { title, surface, number, .. } => .Live { title: move title, surface, number, cursor: .Some(shape) }
+            .Live { title, surface, number, .. } => .Live { title: move title, surface, number, cursor: shape }
             .Watching => .Watching, .Waiting => .Waiting, .Ended => .Ended
             .Starting(title) => .Starting(move title), .Failed(reason) => .Failed(move reason)
         }

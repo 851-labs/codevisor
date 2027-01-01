@@ -36,7 +36,7 @@ fn Host.handle(mut h: Host, event: client.mac_host.Event) {
             }
             h.text(ticket, "closed")
         }
-        "finishTurn" => h.text(ticket, "turn finished")
+        "finishTurn" => { h.hide_pointer(m.session_id); h.text(ticket, "turn finished") }
         "tool" => {
             if (try h.request(peer, ticket, m)) is .Err(e) { h.reject(ticket, e.message) }
         }

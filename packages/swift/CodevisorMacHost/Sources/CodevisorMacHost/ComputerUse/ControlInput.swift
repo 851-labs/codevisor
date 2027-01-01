@@ -54,7 +54,7 @@ struct ControlInput: Decodable, Sendable {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let request = try decoder.decode(Self.self, from: data)
-        try request.perform()
+        try request.perform(ticket)
         try Task.checkCancellation()
         captureReply(ticket, "delivered")
       } catch {
@@ -87,7 +87,7 @@ struct ControlInput: Decodable, Sendable {
     try Task.checkCancellation()
   }
 
-  private func perform() throws {
+  private func perform(_ ticket: UInt64) throws {
     try check()
     guard args.elementIndex == nil, args.elementId == nil else {
       throw MacHostFailure("Use screenshot coordinates for this window.")
@@ -103,7 +103,7 @@ struct ControlInput: Decodable, Sendable {
       }
       for key in keys { try validateKey(key) }
       for key in keys { try keyPress(key, pid: pid) }
-    case "click", "drag", "scroll": try pointer()
+    case "click", "drag", "scroll": try pointer(ticket)
     default: throw MacHostFailure("Unsupported input.")
     }
   }
