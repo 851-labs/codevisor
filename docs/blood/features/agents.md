@@ -29,10 +29,11 @@ The child list has a named archive button on each row. On Linux, a second menu o
 
 Creator links may carry a server’s persistent ID while its local connection has a shorter name. Both names must identify the same chat for a child to attach to that parent. The child keeps its own machine for visits and archiving.
 
+A bot can move to a second machine while its agent stays where it started. The window follows the new creator in the session update and opens the agent on its original machine. Checked with two linked scratch servers by opening the same child before the move and from the new bot after the move, without restarting.
+
 ## Left
 
 - [ ] See a child that is still being set up and follow it into its chat when it is ready. (M) waits for client-sandboxes to expose pending agents by creator
-- [ ] Keep a child on its original machine through a live transfer of the parent. (M) waits for a scratch transfer between linked machines
 
 ## Swift references
 
