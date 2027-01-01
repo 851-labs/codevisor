@@ -66,6 +66,10 @@ priv fn Net.fetch(net: Net) -> Fetching needs { Machine, std.sys.Fs, std.sys.Pro
     provide { FromFolder(net.network) } { net.source.fetch() }
 }
 
+priv fn Net.look(net: Net) -> Fetching needs { Machine, std.sys.Fs, std.sys.Process } {
+    provide { FromFolder(net.network) } { net.source.look() }
+}
+
 test "a newer version is fetched, checked and unpacked" {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
         let dir = std.r#test.TempDir.with_prefix("updater-fetch")?
@@ -187,5 +191,23 @@ test "a build that had to give its place back isn't fetched again" {
         }
         attempt.save(net.source.record)?
         assert net.fetch().state == .UpToDate
+    }
+}
+
+test "a look says what is offered, and leaves the disk as it was" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        let dir = std.r#test.TempDir.with_prefix("updater-look")?
+        defer dir.close_quiet()
+        let net = net(dir.path())?
+        assert net.look().state == Fetch.Failed { why: .Unreachable }
+        let package = net.pack(6)?
+        net.publish(FEED, 6, package)?
+        let seen = net.look()
+        assert seen.state == .Offered && seen.offer is .Some(offer) && offer.build == 6
+        assert !(std.sys.Fs.exists(net.source.folder)?)
+        assert net.fetch().state == .Ready
+        assert net.look().state == .Ready
+        net.publish(FEED, 5, package)?
+        assert net.look().state == .UpToDate
     }
 }

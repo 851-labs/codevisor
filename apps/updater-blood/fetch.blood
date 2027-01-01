@@ -20,6 +20,8 @@ pub enum FetchProblem {
 pub enum Fetch {
     @std.Json(rename_all: "snake_case") Checking
     UpToDate
+    /// There is a newer version, and nobody asked to download it.
+    Offered
     /// The size of `archive.part` says how far it is.
     Downloading
     Verifying
@@ -31,6 +33,8 @@ pub enum Fetch {
 @derive(std.Eq, std.Show, Copy)
 pub enum FetchEvent {
     NothingNewer
+    /// It is only looked for.
+    NewerSeen
     NewerOffered
     /// This build was fetched before.
     AlreadyThere
@@ -43,6 +47,7 @@ pub enum FetchEvent {
 pub fn Fetch.after(fetch: Fetch, event: FetchEvent) -> Option<Fetch> {
     match (fetch, event) {
         (.Checking, .NothingNewer) => .Some(.UpToDate)
+        (.Checking, .NewerSeen) => .Some(.Offered)
         (.Checking, .NewerOffered) => .Some(.Downloading)
         (.Checking, .AlreadyThere) => .Some(.Ready)
         (.Downloading, .Downloaded) => .Some(.Verifying)
@@ -54,7 +59,7 @@ pub fn Fetch.after(fetch: Fetch, event: FetchEvent) -> Option<Fetch> {
 
 pub fn Fetch.is_final(fetch: Fetch) -> bool {
     match fetch {
-        .UpToDate | .Ready | .Failed { .. } => true
+        .UpToDate | .Offered | .Ready | .Failed { .. } => true
         .Checking | .Downloading | .Verifying => false
     }
 }
@@ -91,6 +96,14 @@ pub fn Source.fetch(source: Source) -> Fetching needs { Downloads, Machine, std.
         fetching.state = next
     }
     fetching.save(source)
+    fetching
+}
+
+/// Only says whether there is a newer version. It writes nothing, so it can run while another one downloads.
+pub fn Source.look(source: Source) -> Fetching needs { Downloads, Machine, std.sys.Fs } {
+    let fetching = Fetching { state: .Checking, offer: .None, staged: "" }
+    let event = match fetching.check(source) { .NewerOffered => FetchEvent.NewerSeen, other => other }
+    fetching.state = fetching.state.after(event) ?? fetching.state
     fetching
 }
 
