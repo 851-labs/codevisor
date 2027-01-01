@@ -78,18 +78,15 @@ function tooLarge(names) {
   return 1
 }
 
-function run(names, mostGigabytes, stdout) {
+function run(names, mostGigabytes, stream) {
   const words = [...names, ...options]
   const own = reach === "callers" || names.length === 0 ? [] : ownTests(words)
   const child = spawn(blood, ["test", ...words, ...own], {
-    stdio: ["inherit", stdout, "inherit"],
+    stdio: ["inherit", stream, stream],
     windowsHide: true
   })
-  const output = []
-  child.stdout?.on("data", (chunk) => {
-    output.push(chunk)
-    process.stdout.write(chunk)
-  })
+  const results = collected(child.stdout, process.stdout)
+  const failures = collected(child.stderr, process.stderr)
   const pass = (signal) => {
     stoppedBy = signal
     child.kill(signal)
@@ -108,9 +105,18 @@ function run(names, mostGigabytes, stdout) {
     child.once("close", (code) => {
       clearInterval(guard)
       for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.off(signal, pass)
-      resolve({ status: code ?? 1, wasTooLarge, output: Buffer.concat(output).toString() })
+      resolve({ status: code ?? 1, wasTooLarge, output: Buffer.concat([...results, ...failures]).toString() })
     })
   })
+}
+
+function collected(source, shown) {
+  const chunks = []
+  source?.on("data", (chunk) => {
+    chunks.push(chunk)
+    shown.write(chunk)
+  })
+  return chunks
 }
 
 function ownTests(words) {
