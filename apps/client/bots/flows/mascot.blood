@@ -9,10 +9,13 @@ priv fn Pose.line(a: Pose, mut c: ui.canvas.Ctx, x: f32, y: f32, ex: f32, ey: f3
     c.line(a.at(x, y), a.at(ex, ey), ui.canvas.StrokeStyle { width: width * a.scale, ink, caps: ui.CAP_ROUND })
 }
 pub fn mascot<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, moving: bool) {
-    figure(mut v, b, side, moving, false)
+    figure(mut v, b, side, if moving { .Working } else { .Idle })
 }
 
-fn figure<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, moving: bool, asleep: bool) {
+@derive(Copy) enum Activity { Idle, Asleep, Working, StillWorking }
+fn figure<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, activity: Activity) {
+    let moving = activity is .Working
+    let asleep = activity is .Asleep
     if moving { v.keep_moving() }
     v.canvas("mascot", ui.Size { w: side, h: side }) { mut c, t =>
         let wave = if moving { std.f32.sin(t.cycle_ms(1600) * 6.283185) } else { 0.0 }
@@ -23,7 +26,7 @@ fn figure<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, moving: bool, a
         a.body(mut c, ui.Color.from_rgb(color, 1.0), base, ink)
         a.hat(mut c, b, ink)
         a.face(mut c, b, ink, asleep)
-        if moving {
+        if activity is .Working | .StillWorking {
             for sign in [-1.0f32, 1.0] {
                 let x = 50.0 + sign * 17.0
                 let y = 73.0 + wave * sign * 3.5

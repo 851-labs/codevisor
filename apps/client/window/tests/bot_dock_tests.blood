@@ -122,3 +122,13 @@ test "a bot group takes the keyboard on open and Return moves the bot" {
         assert d.shows("Workshop") && !d.page.state.bots.sheet_open()
     }
 }
+
+test "the machine update button stays below Bots" {
+    provide { client.samples.Everything } {
+        let known = client.samples.snapshot()
+        known.updates = 6
+        let d = open_window(1280.0, known)
+        press(mut d, .Bots)
+        assert d.shows("6 updates available")
+    }
+}

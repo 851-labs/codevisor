@@ -63,3 +63,5 @@ Files uses the same first row and 23-point spacing as Swift. Search and upload s
 The voice pill starts above the composer so it leaves the input free. Its saved position is relative to the window so resizing keeps the controls in reach. Captions sit beside the call, above the pill when there is room.
 
 Voice settings keeps a secure replacement field available with a saved key. People can replace a key in one save without first removing the working one.
+
+The Bots list opens the last bot, or the first active bot on a new installation with bots, so the keyboard can go straight to a conversation. An unread preview has more weight, and a closed group keeps its arrow and count. A waiting bot says whether it needs an answer or approval. A failed bot includes its reason. These distinctions keep the list useful without opening each bot.

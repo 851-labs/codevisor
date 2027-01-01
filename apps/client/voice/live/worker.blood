@@ -1,13 +1,13 @@
 namespace client.voice.live
 
+@derive(Copy) enum PreviewOutput { Writing, Blocked(u64) }
 enum Phase {
     Opening, Waiting, Connecting, Talking
-    Preview(Vec<u8>, u64), Draining(u64)
+    Preview(Vec<u8>, u64, PreviewOutput), Draining(u64)
 }
 struct Stream {
     id: u64, device: u64, peer: u64, phase: Phase
     mic: Vec<u8> = [], silence: Vec<u8> = [], speaker: Vec<u8> = []
-    blocked_since: Option<u64> = .None
     muted: bool = false, caption: str = ""
     render_at: u64 = 0, meter_at: u64 = 0, local: f32 = 0.0, remote: f32 = 0.0
 }
@@ -22,7 +22,9 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<client.voice.Job, client.voice
         match move request.action {
             .Start => job = follow(line, request.id, .Opening)
             .Play(encoded) => {
-                if move preview(encoded) is .Some(pcm) { job = follow(line, request.id, .Preview(move pcm, 0)) }
+                if move preview(encoded) is .Some(pcm) {
+                    job = follow(line, request.id, .Preview(move pcm, 0, .Writing))
+                }
                 else {
                     line.post(.Audio(request.id, .Failed(.Preview)))
                     job = line.next()

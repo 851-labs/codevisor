@@ -41,7 +41,7 @@ pub struct State {
 }
 pub fn State.new() -> State {
     let options = kit.navigation.Options {
-        top: kit.TOOLBAR_HEIGHT, focuses_headings: true, can_drag_rows: true
+        top: kit.TOOLBAR_HEIGHT + kit.SPACE_M, focuses_headings: true, can_drag_rows: true
     }
     State { list: kit.navigation.State.new("Bots", options) }
 }

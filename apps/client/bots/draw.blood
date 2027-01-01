@@ -6,9 +6,11 @@ pub fn State.sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Ms
             if s.find(item.id) is .Some(b) {
                 let at = ui.Rect.new(20.0, height / 2.0 - 28.0, 48.0, 48.0)
                 kit.decoration(mut v, "portrait", at, ui.Style { blocks_input: false }) { mut v =>
-                    let working = motion && !s.sheet_open() && item.preview is .Some(.Typing)
-                    let asleep = item.preview is .Some(.Message | .Unread) && s.selected != .Some(item.id.clone())
-                    figure(mut v, b.mascot, at.w, working, asleep)
+                    let open = s.selected is .Some(id) && id == item.id
+                    let pose: Activity = if item.preview is .Some(.Typing) {
+                        if motion && !s.sheet_open() { .Working } else { .StillWorking }
+                    } else if !open && item.preview is .Some(.Message | .Unread) { .Asleep } else { .Idle }
+                    figure(mut v, b.mascot, at.w, pose)
                 }
             }
         }
