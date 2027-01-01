@@ -40,9 +40,12 @@ fn Screen.draw(mut screen: Screen, app: server.app.App, outbox: server.http.Outb
         screen.show(frame, outbox)
     }
     if !screen.is_stale { screen.settle_batch(outbox) }
-    if backlog.is_behind { screen.fall_behind() }
+    match backlog.status {
+        .Behind | .LostBehind => screen.fall_behind(),
+        .Current | .Lost => {},
+    }
     if screen.is_stale { outbox.wake() }
-    if backlog.is_lost { outbox.cut() }
+    if backlog.status == .Lost || backlog.status == .LostBehind { outbox.cut() }
 }
 
 fn coalesce_delay_ms(round_trip_ms: f64) -> f64 {

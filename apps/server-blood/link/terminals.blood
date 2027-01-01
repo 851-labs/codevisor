@@ -4,7 +4,43 @@ pub linear struct FrameListener { connection: u64, backlog: std.sync.Shared<std.
 
 pub linear struct Frames { priv connection: u64, priv backlog: std.sync.Shared<std.sync.Mutex<Backlog>>, priv link: Link }
 
-pub struct Backlog { pub frames: Vec<server.values.Value>, pub is_behind: bool, pub is_lost: bool }
+pub struct Backlog { pub frames: Vec<server.values.Value>, pub status: Delivery }
+
+@derive(Copy, Eq) pub enum Delivery { Current, Behind, Lost, LostBehind }
+
+priv fn Delivery.after_take(status: Delivery) -> Delivery {
+    match status {
+        .Current | .Behind => .Current,
+        .Lost | .LostBehind => .Lost,
+    }
+}
+
+priv fn Delivery.lost(status: Delivery) -> Delivery {
+    match status {
+        .Current | .Lost => .Lost,
+        .Behind | .LostBehind => .LostBehind,
+    }
+}
+
+priv fn Backlog.append(mut backlog: Backlog, frames: [server.values.Value]) {
+    for frame in frames {
+        match backlog.status {
+            .Behind | .LostBehind => return,
+            .Current | .Lost => {
+                if backlog.frames.len() >= MOST_WAITING_FRAMES {
+                    backlog.status = if backlog.status == .Lost { .LostBehind } else { .Behind }
+                    return
+                }
+                backlog.frames.push(frame.clone())
+            },
+        }
+    }
+}
+
+priv fn Backlog.take(mut backlog: Backlog) -> Backlog {
+    let fresh = Backlog { frames: [], status: backlog.status.after_take() }
+    std.mem.replace(mut backlog, fresh)
+}
 
 priv const MOST_WAITING_FRAMES: u64 = 4096
 
@@ -23,10 +59,7 @@ pub fn Link.connect_terminal(link: Link, terminal: str, last_seq: u64, outbox: s
 }
 
 pub fn Frames.take(frames: Frames) -> Backlog {
-    frames.backlog.with_mutex({ mut backlog =>
-        let fresh = Backlog { frames: [], is_behind: false, is_lost: backlog.is_lost }
-        std.mem.replace(mut backlog, fresh)
-    })
+    frames.backlog.with_mutex({ mut backlog => backlog.take() })
 }
 
 pub fn Frames.close(move frames: Frames) needs { std.sys.Fs } {
@@ -51,22 +84,16 @@ fn FrameListener.release(move listener: FrameListener) {
 }
 
 fn FrameListener.tell(listener: FrameListener, frames: [server.values.Value]) {
-    listener.backlog.with_mutex({ mut backlog =>
-        for frame in frames {
-            if backlog.frames.len() >= MOST_WAITING_FRAMES { backlog.is_behind = true }
-            if backlog.is_behind { return }
-            backlog.frames.push(frame.clone())
-        }
-    })
+    listener.backlog.with_mutex({ mut backlog => backlog.append(frames) })
     listener.outbox.wake()
 }
 
 fn FrameListener.lose(listener: FrameListener) {
-    listener.backlog.with_mutex({ mut backlog => backlog.is_lost = true })
+    listener.backlog.with_mutex({ mut backlog => backlog.status = backlog.status.lost() })
     listener.outbox.wake()
 }
 
-priv fn empty_backlog() -> Backlog { Backlog { frames: [], is_behind: false, is_lost: false } }
+priv fn empty_backlog() -> Backlog { Backlog { frames: [], status: .Current } }
 
 priv fn Link.listen(link: Link, move listener: FrameListener) -> u64 {
     link.state.with_mutex({ mut state =>
@@ -83,4 +110,19 @@ priv fn Link.stop_listening(link: Link, connection: u64) -> bool {
         if (try state.frames.swap_remove(at)) is .Ok(listener) { FrameListener.release(move listener) }
         true
     })
+}
+
+test "taking a full batch clears overflow but carries disconnection forward" {
+    let backlog = empty_backlog()
+    let frames = [server.values.null() for index in 0..MOST_WAITING_FRAMES]
+    backlog.append(frames)
+    assert backlog.status == .Current
+    backlog.append(frames)
+    assert backlog.status == .Behind
+    backlog.status = backlog.status.lost()
+    let first = backlog.take()
+    assert first.frames.len() == MOST_WAITING_FRAMES
+    assert first.status == .LostBehind
+    assert backlog.take().status == .Lost
+    assert backlog.frames.len() == 0
 }
