@@ -59,33 +59,71 @@ fn DraftBook.keep(mut b: DraftBook, move draft: client.drafts.Draft) {
 enum DraftSync { First, Current, Changed }
 pub fn State.needs_draft(s: State) -> bool { !(s.sync is .Current) }
 
-pub fn State.chat_draft(mut s: State, machine: str, chat: str, mut b: DraftBook) {
-    let place = client.drafts.DraftPlace { text: "chat/$machine/$chat" }
-    match s.sync {
-        .First => {
-            if !s.field.is_none() || !s.editor.text.is_empty() || s.composing() { s.sync = .Current; return }
-            if client.drafts.find(b.kept, place) is .Some(d) {
-                let value = if d.extra.is_empty() { SavedDraft { text: d.text.clone() } }
-                    else {
-                        std.json.decode<SavedDraft>(d.extra) catch {
-                            std.json.Bad { .. } => { s.sync = .Current; return }
-                        }
-                    }
-                s = State.from_draft(move value)
-                let at = ui.edit_snap(s.editor.text, 0, s.editor.text.len, d.caret)
-                s.editor.anchor = at
-                s.editor.head = at
-            }
-        }
-        .Changed => {
-            let value = s.snapshot()
-            let draft = client.drafts.Draft { place: move place, caret: s.editor.head }
-            // Plain typing goes straight to the worker without encoding JSON on the window thread.
-            if value.files.is_empty() && value.editing_goal is .None { draft.text = move value.text }
-            else { draft.extra = std.json.encode(value) }
-            b.keep(move draft)
-        }
-        .Current => return
+@derive(Eq) pub enum Place { Chat(str, str), Machine(str), Pane(str) }
+fn Place.key(p: Place) -> client.drafts.DraftPlace {
+    let text = match p {
+        .Chat(machine, id) => "chat/$machine/$id"
+        .Machine(id) => "new/$id"
+        .Pane(id) => "pane/${std.text.lower(id)}"
     }
+    client.drafts.DraftPlace { text: move text }
+}
+
+pub fn State.chat_draft(mut s: State, machine: str, chat: str, mut b: DraftBook) {
+    let place = Place.Chat(machine.clone(), chat.clone())
+    let _ = s.restore_at(place, b)
+    s.save_at(place, .None, mut b)
+}
+
+pub fn State.restore_at(mut s: State, place: Place, b: DraftBook) -> Option<SavedProject> {
+    if !(s.sync is .First) { return .None }
     s.sync = .Current
+    if !s.field.is_none() || !s.editor.text.is_empty() || s.composing() { return .None }
+    let d = client.drafts.find(b.kept, place.key())?
+    let value = if d.extra.is_empty() { SavedDraft { text: d.text.clone() } }
+        else { std.json.decode<SavedDraft>(d.extra) ?? return .None }
+    let project = value.project.clone()
+    s = State.from_draft(move value)
+    let at = ui.edit_snap(s.editor.text, 0, s.editor.text.len, d.caret)
+    s.editor.anchor = at
+    s.editor.head = at
+    s.sync = .Current
+    move project
+}
+
+pub fn State.save_at(mut s: State, place: Place, project: Option<SavedProject>, mut b: DraftBook) {
+    if !(s.sync is .Changed) { return }
+    let value = s.snapshot()
+    let draft = client.drafts.Draft { place: place.key(), caret: s.editor.head }
+    if !value.text.is_empty() || !value.files.is_empty() || value.editing_goal is .Some(_) {
+        value.project = project.clone()
+        if value.files.is_empty() && value.editing_goal is .None && project is .None && value.selection is .None {
+            draft.text = move value.text
+        } else { draft.extra = std.json.encode(value) }
+    }
+    b.keep(move draft)
+    s.sync = .Current
+}
+
+pub fn State.project_changed(mut s: State) { s.sync = .Changed }
+
+/// Changing the project can point a draft at another machine. As in Swift, its original slot stays
+/// with it until sent. On reopening, an exact slot takes precedence over redirected ones.
+pub fn DraftBook.machine_place(b: DraftBook, machine: str) -> Place {
+    let own = Place.Machine(machine.clone())
+    let key = own.key()
+    let found: Option<str> = .None
+    for d in b.kept {
+        if d.place == key { return own }
+        if !d.place.text.starts_with("new/") { continue }
+        // A damaged slot cannot name a destination. Leave its bytes untouched.
+        let value = std.json.decode<SavedDraft>(d.extra) ?? continue
+        if value.project is .Some(project) && project.machine == machine {
+            let from = d.place.text[4..]
+            if found is .Some(other) && other <= from { continue }
+            found = .Some(from.clone())
+        }
+    }
+    if move found is .Some(slot) { return .Machine(move slot) }
+    move own
 }

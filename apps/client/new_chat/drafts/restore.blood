@@ -1,0 +1,50 @@
+namespace client.new_chat
+
+enum Writing { First, Open(client.composer.Place, client.composer.SavedProject) }
+
+fn State.destination(s: State, fallback: str) -> client.composer.SavedProject {
+    let machine = if s.machine is .Some(m) { m.text.clone() } else { fallback.clone() }
+    let id = match s.target {
+        .Remembered(id) | .Project { id, .. } => id.clone()
+        .Missing(source) => source.project.id.clone()
+        .Default | .Scratch => ""
+    }
+    client.composer.SavedProject { machine: move machine, id: move id }
+}
+
+fn State.begin(mut s: State, move slot: client.composer.Place, fallback: str, book: client.composer.DraftBook) {
+    if !(s.writing is .First) { return }
+    if move s.composer.restore_at(slot, book) is .Some(saved) {
+        let project: Option<str> = if saved.id.is_empty() { .None } else { .Some(move saved.id) }
+        s.restore(client.projects.LastTarget { machine: move saved.machine, project: move project })
+    }
+    let target = s.destination(fallback)
+    s.writing = .Open(move slot, move target)
+}
+
+priv fn State.persist(mut s: State, mut book: client.composer.DraftBook) {
+    let .Open(place, last) = s.writing else { return }
+    let target = s.destination(last.machine)
+    if target != last { s.composer.project_changed() }
+    if !s.composer.needs_draft() { return }
+    s.composer.save_at(place, .Some(target.clone()), mut book)
+    s.writing = .Open(place.clone(), move target)
+}
+
+pub fn State.restore_pane(mut s: State, pane: str, book: client.composer.DraftBook) {
+    if s.writing is .First { s.begin(.Pane(pane.clone()), "", book) }
+}
+pub fn State.save_pane(mut s: State, pane: str, mut book: client.composer.DraftBook) {
+    if s.writing is .Open(.Pane(id), _) && id == pane { s.persist(mut book) }
+}
+
+pub fn State.workspace_draft(mut s: State, known: client.workspaces.Snapshot, mut book: client.composer.DraftBook) {
+    if s.writing is .First {
+        let machine = if s.machine is .Some(id) { id.text.clone() }
+            else if s.host(known) is .Some(host) { host.id.text.clone() }
+            else if !known.machines.is_empty() { known.machines[0].id.text.clone() }
+            else { return }
+        s.begin(book.machine_place(machine), machine, book)
+    }
+    s.persist(mut book)
+}

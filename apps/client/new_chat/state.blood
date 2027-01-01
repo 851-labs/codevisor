@@ -49,6 +49,7 @@ enum Progress {
     Failed(Prompt, Step, str)
 }
 pub struct State {
+    priv writing: Writing = .First
     priv landing: transcript.State = transcript.State.new()
     priv typed: Option<transcript.TypedPosition> = .None
     priv lookup: ModelLookup = .Pending

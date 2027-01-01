@@ -145,6 +145,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             s.disclosure = .Closed
             s.lookup = .Pending
             s.composer = client.composer.State.new()
+            s.composer.accepted()
             return .Some(.Open(move id, move chat, move choice))
         }
     }
