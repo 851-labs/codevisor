@@ -3,9 +3,9 @@ import { primary, secondary } from "../source/pen.ts"
 import type { Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
 import type { Corner } from "../source/polygon.ts"
-import { hands } from "./hands.ts"
 import { shape } from "./shared.ts"
 import { REFUSED, cornerFree, marked } from "./states.ts"
+import { touch } from "./touch.ts"
 import { FRAME, openTo, plainWindow } from "./windows.ts"
 
 const arrow = (x: number, y: number, size: number): Corner[] => [
@@ -58,5 +58,5 @@ export const pointers: ReadonlyArray<Icon> = [
   marked(pointer, "pointer-off", "Stop controlling", REFUSED),
   click,
   computerUse,
-  ...hands
+  ...touch
 ]

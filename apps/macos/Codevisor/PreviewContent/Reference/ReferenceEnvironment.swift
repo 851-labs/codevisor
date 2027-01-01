@@ -1,0 +1,54 @@
+#if DEBUG
+  import CodevisorCore
+  import Foundation
+
+  @MainActor
+  enum ReferenceEnvironment {
+    static func make(_ run: ReferenceRun) -> AppEnvironment {
+      let settings = AppSettingsModel(store: InMemoryStore())
+      if run.completedOnboarding { settings.completeOnboarding(importExternalSessions: false) }
+      settings.setShareAnalytics(false)
+      settings.setShareCrashReports(false)
+      for (key, value) in run.preferences { ClientPreferences.shared.set(value, forKey: key) }
+      let update = AppUpdateModel(currentVersion: run.appVersion)
+      update.checkHandler = {}
+      if let latest = run.latestAppVersion { update.reportAvailable(version: latest, releasePageURL: nil) }
+      let environment = AppEnvironment(
+        configCache: ConfigOptionCache(store: InMemoryStore()), settings: settings, appUpdate: update)
+      let roster = ReferenceRoster(run.machines)
+      environment.machines.cloudProvider = roster
+      return environment
+    }
+
+    static func connect(_ environment: AppEnvironment) async {
+      await environment.prepareAllMachines()
+      await environment.updateCenter.refresh()
+    }
+  }
+
+  @MainActor
+  private final class ReferenceRoster: CloudMachineProviding {
+    let isCloudSignedIn = true
+    let isCloudRosterVerified = true
+    let cloudMachines: [CloudMachine]
+    private let addresses: [String: URL]
+
+    init(_ machines: [ReferenceRun.Machine]) {
+      let now = ISO8601DateFormatter().string(from: .now)
+      cloudMachines = machines.map {
+        CloudMachine(
+          deviceId: $0.deviceId, name: $0.name, icon: $0.icon, os: $0.os, publicKey: "reference", online: $0.online,
+          lastSeenAt: now)
+      }
+      addresses = Dictionary(uniqueKeysWithValues: machines.map { ($0.deviceId, $0.url) })
+    }
+
+    func relayServerConfig(for machine: CloudMachine) -> CodevisorServerConfig? {
+      relayServerConfig(forDeviceId: machine.deviceId)
+    }
+
+    func relayServerConfig(forDeviceId deviceId: String) -> CodevisorServerConfig? {
+      addresses[deviceId].map { CodevisorServerConfig(baseURL: $0) }
+    }
+  }
+#endif

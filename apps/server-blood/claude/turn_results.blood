@@ -8,7 +8,7 @@ priv const NO_ERROR_TEXT: str = "Claude Code stopped unexpectedly."
 pub fn State.hear_result(mut state: State, result: server.values.Value) needs { Hearing } {
     let is_notification = result.record("origin").is_text("kind", "task-notification")
     if state.is_startup_failure(result) { return state.note_startup_failure(result) }
-    if usage_update(result, state.context, state.choices.model) is .Some(usage) { state.emitter.update(usage.clone()) }
+    if usage_update(result, state.context, state.choices.model()) is .Some(usage) { state.emitter.update(usage.clone()) }
     if is_notification {
         let .Active { turn } = state.phase else { return }
         if !(turn.origin is .Agent) {

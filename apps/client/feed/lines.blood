@@ -1,0 +1,164 @@
+/// What is between posts and beside them: lines of words, what stands there when there are none, and what waits.
+namespace client.feed
+
+fn row_height(row: Row, p: kit.Palette) -> f32 {
+    match row {
+        .Post { .. } => 0.0, .More { .. } => p.line_height(.Subheadline) + 18.0
+        .New => p.line_height(.Subheadline) + 12.0, .Away => p.line_height(.Subheadline) + 20.0, .End => 56.0
+    }
+}
+/// A row that isn't a post.
+fn State.draw_line(s: State, row: Row, key: u64, size: ui.Size, is_current: bool, p: kit.Palette, mut v: ui.View<Msg>) {
+    let (left, inner) = post.column_in(size.w)
+    match row {
+        .Post { .. } => {}
+        .More { hidden, .. } => {
+            // The line of the thread goes on.
+            let line = ui.Rect.new(left + post.AVATAR / 2.0 - 1.0, 0.0, 2.0, size.h - 4.0)
+            kit.fill_rect(mut v, line, p.separator)
+            let label = "Show $hidden more ${if hidden == 1 { "reply" } else { "replies" }}"
+            let font = p.font(.Subheadline)
+            let at = ui.Rect.new(
+                left + post.AVATAR + post.GUTTER, 2.0, v.measure_text(label, font) + 2.0
+                p.line_height(.Subheadline)
+            )
+            if is_current { draw_ring(mut v, at, p) }
+            kit.place_decorative_text(mut v, "label", label, at, font, p.link)
+            kit.place(mut v, "open", at.inset(-4.0)) { mut v =>
+                kit.invisible_button(mut v, label, at.w + 8.0, at.h + 8.0, p, .ShowThread(key))
+                v.cursor(.Pointer)
+                v.skip_tab()
+                v.keep_focus()
+            }
+        }
+        .New => {
+            let font = p.font_with_face(.Subheadline, ui.FACE_SEMIBOLD)
+            let (w, line) = (v.measure_text("New", font), p.line_height(.Subheadline))
+            let y = (size.h - line) / 2.0
+            let side = (inner - w) / 2.0 - 10.0
+            let color = p.accent.scale_alpha(0.45)
+            kit.fill_rect(mut v, ui.Rect.new(left, size.h / 2.0, side, 1.0), color)
+            kit.fill_rect(mut v, ui.Rect.new(left + inner - side, size.h / 2.0, side, 1.0), color)
+            kit.place_text(mut v, "new", "New", ui.Rect.new(left + side + 10.0, y, w + 2.0, line), font, p.accent)
+            v.describe_name("New posts above")
+        }
+        .Away => {
+            let font = p.font(.Subheadline)
+            let words = kit.truncate(mut v, away_words(s.timeline.unreachable()), font, inner - 22.0, .Tail)
+            let line = p.line_height(.Subheadline)
+            let icon = client.icons.Icon.Disconnected.symbol()
+            let w = v.measure_text(words, font) + 22.0
+            let x = left + (inner - w) / 2.0
+            let y = (size.h - line) / 2.0
+            kit.place(mut v, "symbol", ui.Rect.new(x, y, 16.0, line)) { mut v =>
+                kit.draw_symbol(mut v, "away", icon, 8.0, 11.0, ui.SYMBOL_REGULAR, p.tertiary)
+            }
+            kit.place_text(mut v, "words", words, ui.Rect.new(x + 20.0, y, w - 18.0, line), font, p.secondary)
+        }
+        .End => match s.timeline.ending() {
+            .Loading => kit.place(mut v, "wait", ui.Rect.new((size.w - 16.0) / 2.0, 20.0, 16.0, 16.0)) { mut v =>
+                kit.spinner(mut v, "spinner", "Loading older posts", 16.0, p)
+            }
+            .Failed(reason) => {
+                let font = p.font(.Subheadline)
+                let words = kit.truncate(mut v, "Older posts couldn’t be loaded. $reason", font, inner - 90.0, .Tail)
+                let (w, button) = (v.measure_text(words, font), kit.Button { size: .Small })
+                let retry_w = kit.button_width(mut v, "Try Again", button, p.metrics)
+                let x = left + (inner - w - retry_w - 10.0) / 2.0
+                let line = p.line_height(.Subheadline)
+                let at = ui.Rect.new(x + w + 10.0, (size.h - 20.0) / 2.0, retry_w, 20.0)
+                if is_current { draw_ring(mut v, at, p) }
+                let text_at = ui.Rect.new(x, (size.h - line) / 2.0, w + 2.0, line)
+                kit.place_text(mut v, "why", words, text_at, font, p.secondary)
+                kit.place(mut v, "retry", at) { mut v => kit.button(mut v, "button", "Try Again", button, p, .Retry) }
+            }
+            .More | .Complete => {}
+        }
+    }
+}
+priv fn draw_ring(mut v: ui.View<Msg>, at: ui.Rect, p: kit.Palette) {
+    let _ = v.paint_rect(ui.PaintRect {
+        at: at.inset(-5.0), fill: ui.Color.clear(), radius: p.metrics.radii.control, border_w: 2.0
+        border_color: p.focus
+    })
+}
+/// Who can't be reached, in a sentence.
+priv fn away_words(names: Vec<str>) -> str {
+    match names.len() {
+        0 => "", 1 => "${names[0]} is offline. Its newest posts come when it’s back."
+        2 => "${names[0]} and ${names[1]} are offline. Their newest posts come when they’re back."
+        _ => "${names.len()} machines are offline. Their newest posts come when they’re back."
+    }
+}
+
+/// The button over the column that brings what came since somebody began to read.
+fn State.draw_waiting(s: State, size: ui.Size, bar: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let n = if s.since() is .Some(ms) { s.timeline.waiting(ms) } else { 0 }
+    let shown = v.spring("waiting", if n > 0 { 1.0 } else { 0.0 }, p.scaled_motion(kit.EXPAND))
+    if shown <= 0.01 { return }
+    let label = post.count(std.num.max(n, 1), "new post", "new posts")
+    let font = p.font(.Body)
+    let w = std.f32.ceil(v.measure_text(label, font)) + 32.0
+    let h: f32 = 28.0
+    let y = bar + if p.reduce_motion { 6.0 } else { 6.0 * shown - h * (1.0 - shown) }
+    let look = ui.Style { opacity: ui.clamp01(shown) }
+    let g = v.open_stack("waiting", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) })
+    kit.place_styled(mut v, "pill", ui.Rect.new(((size.w - w) / 2.0).round(), y, w, h), look) { mut v =>
+        kit.glass_button(mut v, "button", label, kit.GlassButton {
+            w, h, state: kit.ControlState { is_tab_stop: false }
+        }, p, .ShowLatest)
+    }
+    v.end(move g)
+}
+
+/// Nothing to read, and why.
+fn State.draw_empty(s: State, why: timeline.Emptiness, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let symbol = client.icons.Icon.Feed.symbol()
+    match why {
+        .Loading => draw_outlines(size, p, mut v)
+        .Failed(reason) => {
+            let page = kit.EmptyState { symbol, title: "The Feed Couldn’t Be Loaded", text: reason.clone(), action: "Try Again" }
+            kit.empty_state(mut v, "failed", page, p, .Some(.Retry), .None)
+        }
+        .NoMachine => {
+            let away = s.timeline.unreachable()
+            let text = if away.is_empty() { "Connect a machine, and what its agents share shows up here." } else {
+                "${away_words(away)}"
+            }
+            let page = kit.EmptyState { symbol, title: "No Machine Is Connected", text }
+            kit.empty_state(mut v, "no machine", page, p, .None, .None)
+        }
+        .NoPosts => {
+            let text = "Your agents and bots share what they’ve finished here, and you can like, reply, or @mention them."
+            kit.empty_state(mut v, "nothing", kit.EmptyState { symbol, title: "No Posts Yet", text }, p, .None, .None)
+        }
+    }
+}
+/// Where posts are about to be. They come after a moment, since most answers are faster than that.
+priv fn draw_outlines(size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let (left, inner) = post.column_in(size.w)
+    let look = ui.Style { fade_enter: true, enter_after: 0.25 }
+    let g = v.open_stack("loading", ui.Box { w: .Fill, h: .Fill, style: v.style(look) })
+    v.describe_name("Loading posts")
+    let x = left + post.AVATAR + post.GUTTER
+    let w = inner - post.AVATAR - post.GUTTER
+    let y: f32 = 16.0
+    for lines in [[0.92f32, 0.64], [0.88, 0.97], [0.55, 0.0], [0.95, 0.4]] {
+        if y > size.h { break }
+        kit.fill_rect(mut v, ui.Rect.new(left, y, 32.0, 32.0), p.fill_weak, 16.0)
+        kit.fill_rect(mut v, ui.Rect.new(x, y + 3.0, 150.0, 10.0), p.fill, 5.0)
+        y += 24.0
+        for part in lines {
+            if part <= 0.0 { continue }
+            kit.fill_rect(mut v, ui.Rect.new(x, y, w * part, 10.0), p.fill_weak, 5.0)
+            y += 18.0
+        }
+        y += 48.0
+    }
+    v.end(move g)
+}
+
+test "machines that can't be reached are named" {
+    assert away_words(["VPS"]) == "VPS is offline. Its newest posts come when it’s back."
+    assert away_words(["A", "B"]).starts_with("A and B are offline")
+}

@@ -2,20 +2,15 @@ namespace server.claude
 
 priv const FAST: str = "fast"
 priv const STANDARD: str = "standard"
-priv const MODE_IDS: [str; 6] = ["default", "acceptEdits", "bypassPermissions", "plan", "dontAsk", "auto"]
 pub const FULL_ACCESS: str = "bypassPermissions"
 
 pub struct Choices {
     pub models: Vec<Model> = [],
-    pub model: str = "",
-    pub is_default_model: bool = true,
-    pub mode: str = "bypassPermissions",
-    pub effort: str = "default",
-    pub has_picked_effort: bool = false,
-    pub is_fast: bool = false,
+    selection: ModelSelection = .Default,
+    mode: Permission = .Bypass,
+    effort: Effort = .Default,
+    pace: Speed = .Standard,
 }
-
-pub fn is_mode(id: str) -> bool { server.harness.is_one_of(id, MODE_IDS) }
 
 pub fn reconciled_value(option: server.values.Value, value: str) -> Option<str> {
     if !option.is_text("category", "model") && !option.is_text("id", "model") { return .None }
@@ -25,22 +20,23 @@ pub fn reconciled_value(option: server.values.Value, value: str) -> Option<str> 
 
 pub fn Choices.current(mut choices: Choices) -> Option<Model> {
     if choices.models.len() == 0 {
-        choices.model = server.harness.sanitized_model(choices.model)
+        let model = server.harness.sanitized_model(choices.model())
+        choices.on(.Follow { model })
         return .None
     }
-    let found = resolved(choices.models, choices.model)?
-    choices.model = found.value.clone()
+    let found = resolved(choices.models, choices.model())?
+    choices.on(.Follow { model: found.value.clone() })
     .Some(found)
 }
 
 pub fn Choices.follow_model(mut choices: Choices, value: str) -> str {
     let sanitized = server.harness.sanitized_model(value)
     if choices.models.len() == 0 {
-        choices.model = sanitized
-        return choices.model.clone()
+        choices.on(.Follow { model: sanitized })
+        return choices.model()
     }
     if resolved(choices.models, sanitized) is .Some(found) {
-        choices.model = found.value.clone()
+        choices.on(.Follow { model: found.value.clone() })
         return found.value
     }
     let _ = choices.current()
@@ -66,13 +62,13 @@ pub fn Choices.has_fast_mode(mut choices: Choices) -> bool {
     }
 }
 
-pub fn Choices.speed(choices: Choices) -> str { if choices.is_fast { FAST.clone() } else { STANDARD.clone() } }
+pub fn Choices.speed(choices: Choices) -> str { match choices.pace { .Fast => FAST.clone(), .Standard => STANDARD.clone() } }
 
 pub fn Choices.options(mut choices: Choices, learned: Option<str>) -> server.values.Value {
     let options: Vec<server.values.Value> = []
     let _ = choices.current()
     if choices.models.len() > 0 {
-        options.push(server.harness.named_option("model", "Model", "model", choices.model, [server.harness.choice(model.name, model.value) for model in choices.models]))
+        options.push(server.harness.named_option("model", "Model", "model", choices.model(), [server.harness.choice(model.name, model.value) for model in choices.models]))
     }
     let efforts = choices.efforts()
     if efforts.len() > 0 {
@@ -93,11 +89,11 @@ pub fn Choices.modes(choices: Choices) -> server.values.Value {
         server.harness.mode_choice("plan", "Reads and plans only; presents a plan before making changes.", "plan", "Plan"),
         server.harness.mode_choice("fullAccess", "Edits files and runs commands without asking.", FULL_ACCESS, "Bypass Permissions"),
     ]
-    server.values.object().with("availableModes", server.values.list(offered)).with_text("currentModeId", choices.mode)
+    server.values.object().with("availableModes", server.values.list(offered)).with_text("currentModeId", choices.mode.id())
 }
 
 priv fn Choices.shown_effort(choices: Choices, efforts: Vec<str>, learned: Option<str>) -> str {
-    if efforts.contains(choices.effort) { return choices.effort.clone() }
+    if efforts.contains(choices.effort.value()) { return choices.effort.value() }
     if learned is .Some(level) && efforts.contains(level) { return level.clone() }
     if efforts.contains("high") { "high" } else { efforts[0].clone() }
 }

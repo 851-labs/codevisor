@@ -62,7 +62,8 @@ fn collect_workspaces(
             }
         }
         let item = client.workspaces.Workspace {
-            root: move root, repository, harness, main_chat
+            root: move root, repository, harness, main_chat, handle: w.handle.clone()
+            git: if w.git is .Some(g) { client.workspaces.Decoration.of(g) } else { client.workspaces.Decoration {} }
             position: position_of(w), revision: w.sidebar_order_revision
             id: client.workspaces.WorkspaceId { text: w.id.clone() }, title: w.name.clone(), machine: machine.clone()
             project: move project, tabs: move tabs
@@ -122,7 +123,10 @@ priv fn metadata_text(p: api.WorkspacePane, name: str) -> str {
     std.json.Cursor.new(p.metadata ?? "{}").str_or(name, "") ?? ""
 }
 fn attention_of(x: api.SessionSummary) -> client.workspaces.Attention {
-    if (x.action_required ?? false) || (x.pending_plan_approval ?? false) { return .Question }
+    if x.pending_plan_approval ?? false { return .Approval }
+    if x.action_required ?? false {
+        return if x.action_required_kind is .Some(.Approval | .PlanApproval) { .Approval } else { .Question }
+    }
     match x.sidebar_state ?? .Idle {
         .WaitingForUser => return .Question
         .InProgress => return .Working

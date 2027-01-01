@@ -1,0 +1,97 @@
+/// What is in the column, row by row: the timeline, or one thread.
+namespace client.feed
+
+@derive(Copy, Eq, Show) enum Row {
+    /// Post `entry` of thread `thread`, as the timeline counts them.
+    Post { thread: u64, entry: u64, line: post.Line, has_rule: bool }
+    /// The replies that only the thread shows.
+    More { thread: u64, hidden: u64 }
+    /// What is over this line is new.
+    New
+    /// Some machines can't be reached.
+    Away
+    /// What comes after the last thread.
+    End
+}
+/// A column of rows, and where the keyboard is in it.
+struct List {
+    column: column.Column = column.Column.new()
+    rows: Vec<Row> = []
+    /// The row that the keys are about, by its key. None until a key was pressed.
+    at: Option<u64> = .None
+}
+fn List.index(l: List) -> Option<u64> { if l.at is .Some(key) { l.column.index_of(key) } else { .None } }
+
+/// The timeline shows so many of the last replies to a post.
+priv const SHOWN_REPLIES: u64 = 2
+priv const NEW_KEY: u64 = 1
+priv const AWAY_KEY: u64 = 2
+priv const END_KEY: u64 = 3
+
+fn post_key(id: str) -> u64 { std.hash.mix64(std.hash.fnv1a(id)) }
+priv fn more_key(root: str) -> u64 { std.hash.mix64(post_key(root)) }
+
+/// Adds the rows of an arrangement with their keys and what heights they may have.
+struct RowBuilder { rows: Vec<Row> = [], items: Vec<column.Item> = [] }
+priv fn RowBuilder.push(mut b: RowBuilder, row: Row, key: u64, guess: f32) {
+    b.rows.push(row)
+    b.items.push(column.Item { key, guess })
+}
+priv fn RowBuilder.push_post(mut b: RowBuilder, row: Row, post: posts.Post) {
+    // About so many letters are in a line.
+    let lines = std.num.min(post.text.len() / 80 + post.text.count("\n") + 1, 14).to_f32()
+    let media: f32 = if post.media.is_empty() { 0.0 } else { 300.0 }
+    b.push(row, post_key(post.id), 64.0 + lines * 16.0 + media)
+}
+
+/// Everything that `reading` lets in, the newest first.
+fn timeline_rows(t: timeline.Timeline, since: Option<i64>) -> RowBuilder {
+    let b = RowBuilder {}
+    if !t.unreachable().is_empty() && t.emptiness() is .None { b.push(.Away, AWAY_KEY, 40.0) }
+    let listed = t.listed(since)
+    let first_old: u64 = 0
+    for i in 0..listed.len() { if listed[i].is_new { first_old = i + 1 } }
+    let has_rule = false
+    for i in 0..listed.len() {
+        if i > 0 && i == first_old {
+            b.push(.New, NEW_KEY, 24.0)
+            has_rule = false
+        }
+        let (thread, count) = (listed[i].thread, listed[i].count)
+        let one = t.at(thread)
+        let replies = count - 1
+        let hidden = replies.saturating_sub(SHOWN_REPLIES)
+        let line: post.Line = if hidden > 0 { .BeginsOver } else if replies > 0 { .Begins } else { .None }
+        b.push_post(.Post { thread, entry: 0, line, has_rule }, one.entries[0].post)
+        if hidden > 0 { b.push(.More { thread, hidden }, more_key(one.id), 32.0) }
+        for entry in 1 + hidden..count {
+            let line: post.Line = if entry + 1 == count { .Ends } else { .GoesOn }
+            b.push_post(.Post { thread, entry, line, has_rule: false }, one.entries[entry].post)
+        }
+        has_rule = true
+    }
+    if !listed.is_empty() { b.push(.End, END_KEY, 48.0) }
+    b
+}
+/// A post and every reply to it, the oldest first. Nothing when it is gone.
+fn thread_rows(t: timeline.Timeline, root: str) -> RowBuilder {
+    let b = RowBuilder {}
+    let thread = t.index(root) ?? return b
+    let one = t.at(thread)
+    for entry in 0..one.entries.len() {
+        b.push_post(.Post { thread, entry, line: .None, has_rule: entry > 0 }, one.entries[entry].post)
+    }
+    b
+}
+
+/// The post that a reply answers, unless its place says that already: it is the first one, or right above.
+fn answered(
+    t: timeline.Timeline, one: timeline.Thread, entry: u64, row_above: Option<Row>
+) -> str {
+    let post: view posts.Post = one.entries[entry].post
+    if entry == 0 || post.answers is .None || post.answers == .Some(one.id.clone()) { return "" }
+    let .Some(id) = post.answers else { return "" }
+    if row_above is .Some(.Post { entry: above, .. }) && one.entries[above].post.id == id { return "" }
+    let .Some(other) = t.post(id) else { return "" }
+    if other.author.is_you() { "Replying to you" } else { "Replying to @${other.author.handle}" }
+}

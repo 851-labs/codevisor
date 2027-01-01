@@ -1,0 +1,109 @@
+/// Finds what can be pressed in the plain text of a post: addresses of pages, and the people it mentions.
+namespace client.feed.posts
+
+/// All of them in the order of the text. A handle that isn't one of `mentions` stays plain words.
+pub fn find_links(text: str, mentions: Vec<Person>) -> Vec<Link> {
+    let out: Vec<Link> = []
+    let at: u64 = 0
+    // Nothing else begins one, so the rest of a long text costs next to nothing.
+    while text.find_byte_from(at, { b: u8 => b == 'h' || b == '@' }) is .Some(found) {
+        at = found
+        if web_address_at(text, at) is .Some(end) {
+            out.push(Link { start: at, end, to: .Web(text[at..end].clone()) })
+            at = end
+            continue
+        }
+        if handle_at(text, at) is .Some(end) {
+            let handle: view str = text[at + 1..end]
+            for p in mentions {
+                if std.text.eq_fold(p.handle, handle) {
+                    out.push(Link { start: at, end, to: .Person(p.clone()) })
+                    break
+                }
+            }
+            at = end
+            continue
+        }
+        at += 1
+    }
+    out
+}
+
+/// The end of the address that begins at `at`.
+priv fn web_address_at(text: str, at: u64) -> Option<u64> {
+    if at > 0 && is_handle_char(char_before(text, at)) { return .None }
+    let first = if text.matches_at(at, "https://") { at + 8 } else if text.matches_at(at, "http://") { at + 7 } else { return .None }
+    let end = first
+    while end < text.len() {
+        let next = text.decode_char(end)
+        if std.text.is_whitespace(next.c) || is_one_of(next.c, "<>\"“”‘’«»`") { break }
+        end += next.len
+    }
+    // The sentence around it goes on after the address.
+    while end > first {
+        let start = text.char_start_before(end)
+        let last = text.decode_char(start).c
+        let closes_own = last == ')' && text[at..end].count("(") >= text[at..end].count(")")
+        if closes_own || !is_one_of(last, ".,;:!?)]}'*_") { break }
+        end = start
+    }
+    if end == first { .None } else { .Some(end) }
+}
+/// The end of the handle that `@` at `at` begins. In an address of mail or a path it begins none.
+priv fn handle_at(text: str, at: u64) -> Option<u64> {
+    if !text.matches_at(at, "@") || at > 0 && !can_be_before_handle(char_before(text, at)) { return .None }
+    let end = at + 1
+    while end < text.len() {
+        let next = text.decode_char(end)
+        // A handle begins with a letter or a digit.
+        let belongs = if end == at + 1 { std.text.is_alphanumeric(next.c) } else { is_handle_char(next.c) }
+        if !belongs { break }
+        end += next.len
+    }
+    if end == at + 1 { .None } else { .Some(end) }
+}
+/// Where the handle begins that somebody types at `caret`: the place of its `@`.
+pub fn typed_handle(text: str, caret: u64) -> Option<u64> {
+    let at = caret
+    while at > 0 {
+        let start = text.char_start_before(at)
+        let c = text.decode_char(start).c
+        if c == '@' {
+            return if start == 0 || can_be_before_handle(char_before(text, start)) { .Some(start) } else { .None }
+        }
+        if !is_handle_char(c) { return .None }
+        at = start
+    }
+    .None
+}
+priv fn char_before(text: str, at: u64) -> std.text.Char { text.decode_char(text.char_start_before(at)).c }
+priv fn is_handle_char(c: std.text.Char) -> bool { std.text.is_alphanumeric(c) || is_one_of(c, "_-") }
+priv fn can_be_before_handle(c: std.text.Char) -> bool { !std.text.is_alphanumeric(c) && !is_one_of(c, "_/@.") }
+priv fn is_one_of(c: std.text.Char, all: str) -> bool {
+    for one in all.chars() { if one == c { return true } }
+    false
+}
+
+priv fn found(text: str) -> Vec<str> {
+    let reviewer = Person { role: .Bot("r"), handle: "reviewer", name: "Reviewer" }
+    [text[l.start..l.end].clone() for l in find_links(text, [reviewer])]
+}
+test "addresses end before the sentence does" {
+    assert found("See https://example.com/a_(b), and http://localhost:3000.") == [
+        "https://example.com/a_(b)", "http://localhost:3000"
+    ]
+    assert found("(https://example.com/a)") == ["https://example.com/a"]
+    assert found("https:// and xhttps://example.com") == []
+    assert found("“https://example.com/ü?q=1#top”") == ["https://example.com/ü?q=1#top"]
+}
+test "only people who are mentioned become links" {
+    assert found("@Reviewer, look at @nobody") == ["@Reviewer"]
+    assert found("mail@reviewer.dev /@reviewer a.@reviewer") == []
+    assert found("🎉@reviewer!") == ["@reviewer"]
+}
+test "a handle that is typed is found from the caret" {
+    assert typed_handle("hi @re", 6) == .Some(3)
+    assert typed_handle("hi @", 4) == .Some(3)
+    assert typed_handle("hi @re now", 10) == .None
+    assert typed_handle("me@re", 5) == .None
+}

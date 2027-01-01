@@ -1,0 +1,71 @@
+namespace server.claude
+
+enum ModelSelection { Default, Resolved { value: str }, Picked { value: str } }
+enum Effort { Default, Learned { level: str }, Picked { level: str } }
+@derive(Copy, Eq) enum Speed { Standard, Fast }
+
+enum Selection {
+    Mode { mode: Permission },
+    Follow { model: str },
+    Choose { model: str },
+    Effort { effort: Effort },
+    Speed { speed: Speed },
+}
+
+fn Choices.on(mut choices: Choices, selection: Selection) {
+    match selection {
+        .Mode { mode } => choices.mode = mode,
+        .Follow { model } => choices.selection = match choices.selection {
+            .Default | .Resolved { .. } => if model == "" { .Default } else { .Resolved { value: model.clone() } },
+            .Picked { .. } => .Picked { value: model.clone() },
+        },
+        .Choose { model } => choices.selection = .Picked { value: model.clone() },
+        .Effort { effort } => choices.effort = effort.clone(),
+        .Speed { speed } => choices.pace = speed,
+    }
+}
+
+fn Choices.model(choices: Choices) -> str {
+    match choices.selection {
+        .Default => "",
+        .Resolved { value } | .Picked { value } => value.clone(),
+    }
+}
+
+fn Effort.learned(level: str) -> Effort {
+    if level == DEFAULT_EFFORT { .Default } else { .Learned { level: level.clone() } }
+}
+
+fn Effort.value(effort: Effort) -> str {
+    match effort {
+        .Default => DEFAULT_EFFORT.clone(),
+        .Learned { level } | .Picked { level } => level.clone(),
+    }
+}
+
+fn speed_of(fast: bool) -> Speed { if fast { .Fast } else { .Standard } }
+
+@derive(Copy, Eq) enum Permission { Ask, AcceptEdits, Bypass, Plan, DontAsk, Auto }
+
+fn Permission.parse(id: str) -> Option<Permission> {
+    match id {
+        "default" => .Some(.Ask),
+        "acceptEdits" => .Some(.AcceptEdits),
+        "bypassPermissions" => .Some(.Bypass),
+        "plan" => .Some(.Plan),
+        "dontAsk" => .Some(.DontAsk),
+        "auto" => .Some(.Auto),
+        _ => .None,
+    }
+}
+
+fn Permission.id(mode: Permission) -> str {
+    match mode {
+        .Ask => "default",
+        .AcceptEdits => "acceptEdits",
+        .Bypass => FULL_ACCESS.clone(),
+        .Plan => "plan",
+        .DontAsk => "dontAsk",
+        .Auto => "auto",
+    }
+}

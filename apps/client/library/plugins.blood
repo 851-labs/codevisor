@@ -1,5 +1,7 @@
 namespace client.library
 
+@derive(std.Json) priv struct Endpoints { ingress: Vec<client.workspaces.Webhook> }
+
 pub struct PluginQuestion {
     priv action: client.workspaces.PluginRequest
     priv fields: Vec<(str, str)> = []
@@ -50,6 +52,7 @@ impl client.calls.Question<client.workspaces.PluginEvent> for PluginQuestion {
                 })
                 request
             }
+            .Ingress(id, account) => api.get_plugin_account_ingress(id, account)
             .Accounts(id) => api.get_plugin_accounts(id)
             .RemoveAccount(id, account) => api.delete_plugin_account(id, account)
             .Disconnect(id) => api.post_mcp_oauth_disconnect(id)
@@ -57,8 +60,21 @@ impl client.calls.Question<client.workspaces.PluginEvent> for PluginQuestion {
             .Unsubscribe(id) => api.delete_plugins_events_subscription(id)
             .SignIn(id, .Server) => api.post_mcp_oauth_start(id)
             .Detect(url) => api.post_mcps_detect_auth(api.DetectMcpAuthRequest { url: url.clone() })
-            .Update(id, patch) => api.patch_mcp(id, patch)
-            .Create(draft) => api.post_mcps(server_body(draft))
+            .Update(id, patch) => {
+                let wire = patch.clone()
+                q.attach(mut wire)
+                api.patch_mcp(id, wire)
+            }
+            .Create(draft) => {
+                let wire = server_body(draft)
+                let values = api.UpdateMcpServerRequest {}
+                q.attach(mut values)
+                wire.bearer_token = move values.bearer_token
+                wire.oauth_client_secret = move values.oauth_client_secret
+                wire.headers = move values.headers
+                wire.env = move values.env
+                api.post_mcps(wire)
+            }
         }
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.PluginEvent {
@@ -71,7 +87,9 @@ priv fn server_body(d: client.workspaces.ServerDraft) -> api.CreateMcpServerRequ
             oauth_scope: if auth is .OAuth && !d.scopes.is_empty() { .Some(d.scopes.clone()) } else { .None }
             oauth_client_id: if auth is .OAuth && !d.client_id.is_empty() { .Some(d.client_id.clone()) } else { .None }
             name: d.name.clone(), transport: .Http, url: .Some(url.clone())
-            auth_type: match auth { .OAuth => .Some(.Oauth), .None => .Some(.None), .Automatic => .None }
+            auth_type: match auth {
+                .OAuth => .Some(.Oauth), .None => .Some(.None), .Automatic => .None, .Bearer => .Some(.Bearer)
+            }
         }
         .Local(command, args) => api.CreateMcpServerRequest {
             name: d.name.clone(), transport: .Stdio, command: .Some(command.clone())
@@ -95,7 +113,7 @@ priv fn PluginQuestion.decode(
         return .Ok(.Rejected(""))
     }
     if !q.fields.is_empty() && reply is .Failed(_) {
-        return .Err(.Interrupted { reason: "Check the account before trying again." })
+        return .Err(.Interrupted { reason: "Check the settings before trying again." })
     }
     match q.action {
         .Chrome(_) => .Ok(.Chrome(reply.read<ChromeConfiguration>()?.offer()))
@@ -115,6 +133,7 @@ priv fn PluginQuestion.decode(
         .SignInOptions(_) => .Ok(.Options(reply.read<api.PluginCatalogSignIn>()?))
         .Install(_, _) | .Disconnect(_) | .Create(_) | .Update(_, _) => .Ok(.Changed(reply.read<api.McpServer>()?))
         .Tools(_) => .Ok(.Tools(reply.read<Vec<api.McpTool>>()?))
+        .Ingress(_, _) => .Ok(.Ingress(reply.read<Endpoints>()?.ingress))
         .Accounts(_) => .Ok(.Accounts(reply.read<api.PluginAccountsResponse>()?))
         .Subscriptions => .Ok(.Subscriptions(reply.read<api.PluginEventSubscriptionsResponse>()?))
         .SignIn(_, _) => {
@@ -202,4 +221,42 @@ test "a refusal with an unknown field cannot become an error report containing p
     let reply = api.Reply.Failed(.Refused { status: 400, message: "report-probe" })
     assert q.decode(reply) is .Ok(.Rejected(key)) && key.is_empty()
     assert q.decode(.Failed(.Refused { status: 400, message: "token" })) is .Ok(.Rejected(key)) && key == "token"
+}
+
+priv fn PluginQuestion.attach(q: PluginQuestion, mut wire: api.UpdateMcpServerRequest) {
+    let headers: std.Map<str, str> = std.Map.new()
+    let env: std.Map<str, str> = std.Map.new()
+    for (key, value) in q.fields {
+        if key == "bearer" { wire.bearer_token = .Some(value.clone()) }
+        if key == "oauth-secret" { wire.oauth_client_secret = .Some(value.clone()) }
+        if key.starts_with("header-") { let _ = headers.insert(key[7..].clone(), value.clone()) }
+        if key.starts_with("env-") { let _ = env.insert(key[4..].clone(), value.clone()) }
+    }
+    if !headers.is_empty() { wire.headers = .Some(headers) }
+    if !env.is_empty() { wire.env = .Some(env) }
+}
+
+test "a new HTTP server gets its token and headers together at the wire" {
+    let d = client.workspaces.ServerDraft { name: "Review", target: .Http("https://example.invalid", .Bearer) }
+    let q = PluginQuestion { action: .Create(d), fields: [("bearer", "sample"), ("header-X-Key", "test")] }
+    let body = std.json.decode<api.CreateMcpServerRequest>(q.request().body)?
+    assert body.auth_type == .Some(.Bearer) && body.bearer_token == .Some("sample")
+    assert body.headers is .Some(values) && values.get("X-Key")? == "test"
+    assert body.env is .None && body.oauth_client_secret is .None
+}
+
+test "environment values go only to the update call" {
+    let q = PluginQuestion { action: .Update("review", api.UpdateMcpServerRequest {}), fields: [("env-COLOR", "red")] }
+    let body = std.json.decode<api.UpdateMcpServerRequest>(q.request().body)?
+    assert body.env is .Some(values) && values.get("COLOR")? == "red"
+    assert body.headers is .None && q.action is .Update(_, d) && d.env is .None
+}
+
+test "webhook requests escape both identifiers and read the server's list" {
+    let q = PluginQuestion { action: .Ingress("test/notes", "one/two") }
+    assert q.request().path == "/v1/plugins/test%2Fnotes/accounts/one%2Ftwo/ingress"
+    let reply = api.Reply.Answered(api.Json {
+        text: r#"{"ingress":[{"name":"review","url":"https://example.invalid/hooks/review"}]}"#
+    })
+    assert q.decode(reply) is .Ok(.Ingress(rows)) && rows.len() == 1 && rows[0].name == "review"
 }

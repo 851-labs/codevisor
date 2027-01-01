@@ -56,10 +56,10 @@ priv fn hook_event(id: str) -> str {
 }
 
 priv fn State.adopt_effort(mut state: State, level: str) needs { server.harness.EmitHost } {
-    if state.choices.has_picked_effort || !is_effort(level) { return }
-    learn_effort(state.memory, state.choices.model, level)
-    if state.choices.is_default_model { learn_effort(state.memory, "", level) }
-    if state.choices.effort == level { return }
-    state.choices.effort = level.clone()
+    if state.choices.effort is .Picked { .. } || !is_effort(level) { return }
+    learn_effort(state.memory, state.choices.model(), level)
+    if !(state.choices.selection is .Picked { .. }) { learn_effort(state.memory, "", level) }
+    if state.choices.effort.value() == level { return }
+    state.choices.on(.Effort { effort: .Learned { level: level.clone() } })
     let _ = state.announce_option("effort", level)
 }

@@ -95,9 +95,13 @@ fn State.append_family(
     let todo: Vec<(u64, Option<str>, f32)> = [(root, move parent, 0.0)]
     while move (try todo.pop()) is .Ok((at, owner, depth)) {
         let w = known.workspaces[at]
-        let row = workspace_row(w, known, mode, move owner)
+        let row = s.workspace_row(w, known, mode, move owner)
         row.indentation += depth
         if s.family.waiting.contains(at) && w.attention() is .None {
+            if s.details.contains(.Status) {
+                row.subtitle = if row.subtitle.is_empty() { "Waiting" } else { "Waiting · ${row.subtitle}" }
+                row.height = 44.0
+            }
             row.symbol = client.icons.Icon.Working.symbol()
             row.accessibility_label = "${row.title}, waiting for a child agent"
         }

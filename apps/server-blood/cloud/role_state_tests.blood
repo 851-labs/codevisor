@@ -1,0 +1,39 @@
+namespace server.cloud
+
+priv fn waiting_role() -> Participation {
+    let owner = Owner { device: "local", version: 3 }
+    let state: Participation = .Candidate { watch: .Off, view: .Assigned { owner } }
+    state.on(.Request { request: Pending { seq: 1, sent_ms: 20.0 } })
+    state
+}
+
+test "a former holder cannot regain a lease from a late grant" {
+    let state = waiting_role()
+    let owner = Owner { device: "other", version: 4 }
+    state.on(.Announce { view: .Assigned { owner }, local: .Some("local") })
+    state.on(.Grant { seq: 1, version: 3, duration: 30000.0 })
+    assert state.lease() is .None
+    assert state.view().holder() == .Some("other")
+}
+
+test "leaving drops outstanding claims and restores a previous watch" {
+    let state = waiting_role()
+    state.on(.Watch)
+    state.on(.Leave)
+    assert state is .Passive { watch: .On, .. }
+    state.on(.Run)
+    state.on(.Grant { seq: 1, version: 3, duration: 30000.0 })
+    assert state.lease() is .None
+}
+
+test "renewals use the send time and cannot roll back a later grant" {
+    let state = waiting_role()
+    state.on(.Request { request: Pending { seq: 2, sent_ms: 80.0 } })
+    state.on(.Grant { seq: 2, version: 3, duration: 30000.0 })
+    state.on(.Grant { seq: 1, version: 3, duration: 30000.0 })
+    state.on(.Detach)
+    assert state is .Leased { .. }
+    if state.lease() is .Some(held) { assert held.until_ms == 28080.0 }
+    state.on(.Expire)
+    assert state is .Candidate { .. }
+}

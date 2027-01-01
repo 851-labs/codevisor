@@ -17,7 +17,7 @@ fn message_row_id(turn: str, message: str) -> transcript.RowId { row_id(turn, me
 enum Changed { All, Items(Set<str>) }
 
 /// All rows of a chat. Only the items in `changed` are made again.
-fn rows_of(c: client.chats.Chat, changed: Changed) -> Vec<transcript.RowUpdate> {
+fn rows_of(c: client.chats.Chat, changed: Changed, bodies: Vec<Reading>) -> Vec<transcript.RowUpdate> {
     let out: Vec<transcript.RowUpdate> = []
     if c.has_earlier {
         out.push(.Changed(transcript.Row.note("Loading earlier messages").with_id(earlier_row_id())))
@@ -30,7 +30,7 @@ fn rows_of(c: client.chats.Chat, changed: Changed) -> Vec<transcript.RowUpdate> 
         }
         match item {
             .Prompt(p) => out.push(.Changed(prompt_row(p)))
-            .Turn(t) => { for row in move turn_rows(t) { out.push(.Changed(move row)) } }
+            .Turn(t) => { for row in move turn_rows(t, bodies) { out.push(.Changed(move row)) } }
         }
     }
     if activity_row(c) is .Some(row) { out.push(.Changed(move row)) }
@@ -75,11 +75,11 @@ priv fn prompt_row(p: client.chats.Prompt) -> transcript.Row {
     transcript.Row.prompt(p.text).with_id(row_id(p.id, "prompt"))
 }
 /// What the agent says while it runs. Afterwards only its last message stays, and the rest folds into a line above it.
-priv fn turn_rows(t: client.chats.Turn) -> Vec<transcript.Row> {
+priv fn turn_rows(t: client.chats.Turn, bodies: Vec<Reading>) -> Vec<transcript.Row> {
     let out: Vec<transcript.Row> = []
     let n = t.parts.len()
     if t.progress is .Ended { seconds } {
-        if work_row(t, seconds) is .Some(row) { out.push(move row) }
+        if work_row(t, seconds, bodies) is .Some(row) { out.push(move row) }
         if n > 0 && t.parts[n - 1] is .Said(last) {
             out.push(transcript.Row.reply(last.text).with_id(message_row_id(t.id, last.id)))
             let actions = transcript.Row.actions(last.text)
@@ -91,7 +91,7 @@ priv fn turn_rows(t: client.chats.Turn) -> Vec<transcript.Row> {
     let is_writing = t.progress is .Running(.Writing)
     for i in 0..n {
         if t.parts[i] is .Did(step) {
-            let work = tool_step(t.id, step)
+            let work = tool_step(t.id, step, bodies)
             out.push(transcript.Row.work(work).with_id(row_id(t.id, "tool ${step.id}")))
             continue
         }
@@ -109,7 +109,7 @@ priv fn turn_rows(t: client.chats.Turn) -> Vec<transcript.Row> {
     out
 }
 /// "Worked for 12s", which opens to what was said on the way.
-priv fn work_row(t: client.chats.Turn, seconds: u64) -> Option<transcript.Row> {
+priv fn work_row(t: client.chats.Turn, seconds: u64, bodies: Vec<Reading>) -> Option<transcript.Row> {
     let n = t.parts.len()
     let earlier = if n > 0 && t.parts[n - 1] is .Said(_) { n - 1 } else { n }
     if !shows_work(t, seconds) { return .None }
@@ -123,7 +123,7 @@ priv fn work_row(t: client.chats.Turn, seconds: u64) -> Option<transcript.Row> {
         .Failed(reason) => notes.push(transcript.WorkStep { detail: "$reason\nReopen to try again." })
     }
     for part in t.parts[..earlier] {
-        if part is .Did(step) { notes.push(tool_step(t.id, step)) }
+        if part is .Did(step) { notes.push(tool_step(t.id, step, bodies)) }
         if part is .Said(m) {
             notes.push(transcript.WorkStep { id: .Some(row_id(t.id, "note ${m.id}")), note: m.text.clone() })
         }
@@ -176,7 +176,7 @@ test "a queued message that already arrived has one prompt and a queue label" {
     let chat = client.chats.Chat {
         items: [.Prompt(prompt.clone())], waiting: [client.chats.WaitingPrompt { prompt, stage: .Queued }]
     }
-    assert rows_of(chat, .All).len() == 2
+    assert rows_of(chat, .All, []).len() == 2
 }
 
 test "reusing a turn preserves every row id and its order" {
@@ -190,8 +190,8 @@ test "reusing a turn preserves every row id and its order" {
             .Did(client.chats.Step { id: "run", title: "Test", kind: .Command, stage: .Cancelled })
         ] })
     ] }
-    let fresh = rows_of(chat, .All)
-    let kept = rows_of(chat, .Items(Set.new()))
+    let fresh = rows_of(chat, .All, [])
+    let kept = rows_of(chat, .Items(Set.new()), [])
     assert fresh.len() == kept.len()
     for i in 0..fresh.len() {
         assert fresh[i] is .Changed(row) && kept[i] is .Unchanged(id) && row.id == id

@@ -50,18 +50,21 @@ pub layer Skills: client.workspaces.Skills {
 }
 
 priv fn server(id: str, title: str, kind: api.McpServerKind) -> api.McpServer {
-    api.McpServer {
+    let item = api.McpServer {
         id: id.clone(), name: title.clone(), kind: kind.clone(), can_edit: kind is .Managed
         can_remove: kind is .Managed, transport: .Http, args: [], enabled: true, auth_type: .None
         connection_state: .Connected, tool_count: 1, created_at: "", updated_at: "", catalog_id: .Some(id.clone())
     }
+    if id == "library" { item.capabilities = .Some(catalog_item(id, title, "").capabilities) }
+    item
 }
 priv fn catalog_item(id: str, title: str, detail: str) -> api.PluginCatalogEntry {
     api.PluginCatalogEntry {
         id: id.clone(), name: title.clone(), description: detail.clone(), publisher: "Example", version: "1.0"
-        accounts: .Some(api.PluginAccountSpec { label: "Workspace", guide: .Some(api.PluginAccountGuide {
+        accounts: .Some(api.PluginAccountSpec { label: "Workspace"
+            guide: if id == "library" { .None } else { .Some(api.PluginAccountGuide {
             title: "Connect Notebook", summary: "Choose a workspace.", steps: []
-        }), fields: [
+        }) }, fields: [
             api.ConfigField { key: "workspace", label: "Workspace", type_: .String, required: true }
             api.ConfigField { key: "app", label: "App key", type_: .Secret, required: false }
             api.ConfigField { key: "token", label: "Access token", type_: .Secret, required: false }
@@ -70,7 +73,8 @@ priv fn catalog_item(id: str, title: str, detail: str) -> api.PluginCatalogEntry
         capabilities: api.PluginCapabilities {
             tools: [api.PluginToolDigest { name: "search", description: .Some("Find matching documents.")
                 effects: .Some(.Read) }]
-            events: [api.PluginEventDigest { name: "published" }], skills: [], panes: [], ingress: []
+            events: [api.PluginEventDigest { name: "published" }], skills: [], panes: []
+            ingress: if id == "library" { [api.PluginIngress { name: "published" }] } else { [] }
         }
     }
 }
@@ -141,6 +145,9 @@ priv fn PluginQueue.answer(
                 }
             ]
         }))
+        .Ingress(_, account) => return .Ok(.Ingress([client.workspaces.Webhook {
+            name: "published", title: .Some("Publication webhook"), url: "https://example.invalid/hooks/$account"
+        }]))
         .Accounts(id) => return .Ok(.Accounts(api.PluginAccountsResponse {
             accounts: [a.clone() for a in p.accounts if a.plugin == id]
         }))
@@ -177,6 +184,7 @@ priv fn PluginQueue.answer(
                 .Http(url, auth) => {
                     item.url = .Some(url.clone())
                     if auth is .OAuth { item.auth_type = .Oauth }
+                    if auth is .Bearer { item.auth_type = .Bearer }
                     item.oauth_scope = .Some(d.scopes.clone())
                 }
                 .Local(command, args) => {

@@ -3,7 +3,7 @@
 namespace transcript
 pub struct State {
     pub rows: Vec<Row> = []
-    pub highlight: Option<Highlight> = .None
+    pub highlight: Mark = .None
     /// Space the window's bars cover.
     pub top: f32 = 0.0
     pub bottom: f32 = 0.0
@@ -41,6 +41,7 @@ pub struct State {
     /// The guessed height above each row.
     priv row_offsets: Vec<f32> = [0.0]
     priv anchor: Anchor = .End
+    priv end_hold: EndHold = .Free
     /// The line measured at this scroll position. A different position invalidates it.
     priv reading: Option<ReadingLine> = .None
     /// Moves what is drawn away from `at`, and dies out.

@@ -1,0 +1,126 @@
+/// Device layout stores structure and references. Titles, contents and availability of
+/// shared panes come from navigation, and an unavailable shared pane never becomes a new write.
+namespace client.pages
+
+@derive(std.Json) struct SavedPage {
+    version: u64, machine: str, workspace: str, opened: u64, selected: str
+    tabs: Vec<SavedTab>, cards: Vec<SavedCard>
+}
+@derive(std.Json) struct SavedTab {
+    identities: Option<Vec<Link>> = .None
+    id: str, name: Option<str>, tree: kit.dock.StoredTree, shared: Vec<Link>, drafts: Vec<u64>
+}
+@derive(std.Json) struct Link { pane: u64, id: str }
+@derive(std.Json) struct SavedCard { tab: str, pane: u64, x: f32, y: f32, w: f32, h: f32 }
+
+/// Only settled frames belong on disk. A pointer gesture can still be cancelled.
+priv fn Card.saved(c: Card, size: ui.Size) -> SavedCard {
+    let r = match c.frame {
+        .Initial(i) => first_frame(i, size)
+        .Rest(r) | .Drag { start: r, .. } => r
+    }
+    SavedCard { tab: c.tab.clone(), pane: c.pane.n, x: r.x, y: r.y, w: r.w, h: r.h }
+}
+
+pub fn State.device_layout(s: State) -> Option<str> {
+    let tabs: Vec<SavedTab> = []
+    for tab in s.tabs {
+        if tab.lifetime is .Preview | .Initial { continue }
+        let shared: Vec<Link> = []
+        let drafts: Vec<u64> = []
+        for l in tab.leaves {
+            match l.origin {
+                .Shared(id) | .Publishing(id, _) | .Retry(id) | .Failed { id, .. } =>
+                    shared.push(Link { pane: l.pane.n, id: id.clone() })
+                .Local => if l.descriptor is .NewChat { drafts.push(l.pane.n) }
+            }
+        }
+        let tree = tab.panes.tree.store_shares()?
+        let identities = [Link { pane: l.pane.n, id: l.wire_id.clone() } for l in tab.leaves]
+        tabs.push(SavedTab {
+            id: tab.id.text.clone(), name: tab.name.clone(), tree, shared, drafts, identities: .Some(identities)
+        })
+    }
+    let size = s.tabs[s.selected].panes.dimensions()
+    let record = SavedPage {
+        version: 1, machine: s.machine.text.clone(), workspace: s.id.text.clone()
+        opened: s.opened, selected: s.selected_id().to_owned(), tabs, cards: [c.saved(size) for c in s.cards]
+    }
+    .Some(std.json.encode(record))
+}
+
+priv fn SavedTab.restore(saved: SavedTab, w: client.workspaces.Workspace, mut seen: Set<str>) -> Option<Tab> {
+    let tree = saved.tree.restore(ui.Size { w: 320.0, h: 280.0 })?
+    let leaves: Vec<Leaf> = []
+    for p in tree.panes() {
+        let wire_id = leaf_key(saved.id, p)
+        if saved.identities is .Some(ids) && ids.find_index({ one => one.pane == p.n }) is .Some(at) {
+            wire_id = ids[at].id.clone()
+        }
+        let leaf = Leaf { wire_id, pane: p, title: NEW_TAB_TITLE.clone(), content: client.contents.State.new(.Empty) }
+        if saved.shared.find_index({ l => l.pane == p.n }) is .Some(i) {
+            let key = saved.shared[i].id
+            if !seen.insert(key.clone()) { return .None }
+            if w.tabs.find_index({ item => item.id.text == key }) is .Some(k) {
+                let item = w.tabs[k]
+                leaf.origin = .Shared(key.clone())
+                leaf.title = item.title.clone()
+                leaf.descriptor = item.content.clone()
+                leaf.content = client.contents.State.new(item.content)
+            } else {
+                let _ = tree.close(p)
+                continue
+            }
+        } else if saved.drafts.contains(p.n) {
+            leaf.title = "New Chat"
+            leaf.descriptor = .NewChat
+            leaf.content = client.contents.State.new(.NewChat)
+        }
+        leaves.push(move leaf)
+    }
+    if leaves.is_empty() { return .None }
+    let id = client.workspaces.TabId { text: saved.id.clone() }
+    .Some(Tab { id, name: saved.name.clone(), panes: kit.dock.State.new(move tree), leaves })
+}
+
+priv fn State.restore_cards(mut s: State, cards: Vec<SavedCard>) {
+    for one in cards {
+        let i = s.index_of(one.tab) ?? continue
+        let pane = kit.dock.PaneId { n: one.pane }
+        if one.w <= 0.0 || one.h <= 0.0 || !s.tabs[i].panes.tree.panes().contains(pane) { continue }
+        if s.cards.any({ c => c.pane == pane && c.tab == one.tab }) { continue }
+        let r = ui.Rect.new(one.x, one.y, one.w, one.h)
+        s.cards.push(Card { tab: one.tab.clone(), pane, frame: .Rest(r) })
+    }
+    for tab in mut s.tabs {
+        let hidden = [c.pane for c in s.cards if c.tab == tab.id.text]
+        tab.panes.tree.hide(hidden)
+    }
+    s.clean_cards()
+}
+
+pub fn State.from_layout(w: client.workspaces.Workspace, text: str) -> State {
+    let record = std.json.decode<SavedPage>(text) catch { std.json.Bad => return State.new(w) }
+    if record.version != 1 || record.machine != w.machine.text || record.workspace != w.id.text
+        || record.opened > 4294967295 { return State.new(w) }
+    let s = State {
+        id: w.id.clone(), machine: w.machine.clone(), main_chat: w.main_chat.clone()
+        remote: w.tabs.clone(), tabs: [], opened: record.opened
+    }
+    let seen: Set<str> = Set.new()
+    for tab in record.tabs {
+        if tab.id.is_empty() || s.index_of(tab.id) is .Some(_) { return State.new(w) }
+        if move tab.restore(w, mut seen) is .Some(t) { s.tabs.push(move t) }
+    }
+    for item in w.tabs {
+        if s.tabs.any({ t => t.leaves.any({ l => l.origin is .Shared(id) && id == item.id.text }) }) { continue }
+        if s.index_of(item.id.text) is .Some(_) { return State.new(w) }
+        s.tabs.push(Tab.remote(item))
+    }
+    if s.tabs.is_empty() { s.placeholder() }
+    s.sort_shared()
+    s.selected = s.index_of(record.selected) ?? 0
+    s.restore_cards(record.cards)
+    s.refresh_strip()
+    s
+}

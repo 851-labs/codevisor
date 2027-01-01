@@ -1,0 +1,132 @@
+/// Measures a post: where each part of it goes, and how tall it is.
+namespace client.feed.post
+
+/// Where a post stands in its thread, which decides the line beside it and the room around it.
+@derive(Copy, Eq, Show) pub enum Line {
+    None, Begins
+    /// It begins, and more of it that isn't a post comes right below.
+    BeginsOver
+    GoesOn, Ends
+}
+
+/// The column that posts are in.
+pub const COLUMN_WIDTH: f32 = 600.0
+pub const COLUMN_MARGIN: f32 = 16.0
+pub const AVATAR: f32 = 32.0
+pub const GUTTER: f32 = 10.0
+priv const ROW_PADDING: f32 = 12.0
+/// Under a post that the thread goes on after.
+priv const THREAD_GAP: f32 = 14.0
+const ACTIONS_HEIGHT: f32 = 22.0
+priv const MEDIA_MARGIN: f32 = 8.0
+
+/// Where the column begins in a page `w` wide, and how wide it is.
+pub fn column_in(w: f32) -> (f32, f32) {
+    let inner = std.num.min(w - COLUMN_MARGIN * 2.0, COLUMN_WIDTH)
+    (((w - inner) / 2.0).round(), std.num.max(inner, 1.0))
+}
+
+/// What a post shows.
+pub struct PostView {
+    pub post: view client.feed.posts.Post
+    pub text: view PostText
+    pub line: Line = .None
+    /// A hairline over it, between two threads.
+    pub has_rule: bool = false
+    /// Whom it answers, where its place doesn't say so.
+    pub answers: str = ""
+    pub replies: u64 = 0
+    pub age: str
+}
+/// What texts need and no post has. See `kit.markdown.TextOptions`.
+pub struct TextTools {
+    priv wrapped: Set<u64> = Set.new()
+    priv areas: kit.scroll.HorizontalAreas = kit.scroll.HorizontalAreas.new()
+}
+pub fn TextTools.new() -> TextTools { TextTools {} }
+
+/// Everything from the top left of the post's row, which is `w` wide.
+pub struct PostLayout {
+    priv w: f32
+    priv avatar: ui.Rect
+    /// The column of the words.
+    priv x: f32
+    priv text_w: f32
+    /// The baseline of the line with the name.
+    priv name_baseline: f32
+    priv answers_baseline: f32
+    priv text_y: f32
+    priv text_h: f32
+    priv text: kit.markdown.DocLayout
+    /// The top of "Show more", where something is left out.
+    priv more_y: Option<f32>
+    pub media: Vec<ui.Rect>
+    priv actions_y: f32
+    pub h: f32
+}
+pub fn lay_out<M>(mut v: ui.View<M>, s: PostView, tools: TextTools, w: f32, p: kit.Palette) -> PostLayout {
+    let (left, inner) = column_in(w)
+    let y = if s.line is .GoesOn | .Ends { 0.0 } else { ROW_PADDING }
+    let avatar = ui.Rect.new(left, y, AVATAR, AVATAR)
+    let x = left + AVATAR + GUTTER
+    let text_w = std.num.max(inner - AVATAR - GUTTER, 1.0)
+    let line = p.line_height(.Body)
+    let name_baseline = y + baseline_in(p, .Body)
+    y += line
+    let answers_baseline = y + 1.0 + baseline_in(p, .Subheadline)
+    if !s.answers.is_empty() { y += p.line_height(.Subheadline) + 2.0 }
+    let text = kit.markdown.DocLayout {}
+    let text_y = y + 2.0
+    let text_h: f32 = 0.0
+    if !s.text.is_empty() {
+        let options = kit.markdown.TextOptions { id: 0, wrapped: tools.wrapped, scroll_areas: tools.areas }
+        let column = kit.markdown.TextColumn {
+            doc: s.text.doc, w: text_w, theme: text_theme(p)
+        }
+        let count = s.text.doc.blocks.len()
+        text_h = std.f32.ceil(kit.markdown.layout_blocks(mut v, options, mut text, column, 0, count, 0.0))
+        y = text_y + text_h
+    }
+    let more_y: Option<f32> = .None
+    if s.text.extent is .Excerpt {
+        more_y = .Some(y + kit.SPACE_XS)
+        y += kit.SPACE_XS + line
+    }
+    let media = media_frames(s.post.media, x, y + MEDIA_MARGIN, text_w)
+    for r in media { y = std.num.max(y, r.bottom()) }
+    let actions_y = y + 6.0
+    let goes_on = s.line is .Begins | .BeginsOver | .GoesOn
+    y = actions_y + ACTIONS_HEIGHT + if goes_on { THREAD_GAP } else { ROW_PADDING - 2.0 }
+    PostLayout {
+        w, avatar, x, text_w, name_baseline, answers_baseline, text_y, text_h, text, more_y, media, actions_y, h: y
+    }
+}
+/// Posts are short, so their lines are closer than those of an answer that fills a page.
+priv fn text_theme(p: kit.Palette) -> kit.markdown.TextTheme {
+    let m = p.metrics
+    m.type.leading = (m.type.leading * 0.5).round()
+    kit.markdown.TextTheme.from_metrics(m)
+}
+/// Where the baseline is in one line of this style.
+priv fn baseline_in(p: kit.Palette, style: kit.TextStyle) -> f32 {
+    let (line, size) = (p.line_height(style), p.size(style))
+    ((line + size * (kit.ASCENT - kit.DESCENT)) / 2.0).round()
+}
+/// Gives the text back to the view for the next frame.
+pub fn PostLayout.recycle<M>(move l: PostLayout, mut v: ui.View<M>) {
+    let PostLayout { text, .. } = move l
+    text.recycle(mut v)
+}
+/// What the pointer is on, at a point of the row: a byte of the words, and what is right there.
+pub fn PostLayout.hit<M>(
+    l: PostLayout, mut v: ui.View<M>, t: PostText, x: f32, y: f32
+) -> Option<(u32, kit.markdown.HoverTarget)> {
+    let at = y - l.text_y
+    let (_, i, line) = l.text.nearest_line(x - l.x, at) ?? return .None
+    let found = l.text.hit_test(mut v, t.doc, i, line, x - l.x, at)
+    .Some((found.byte, found.over))
+}
+/// Whether a point of the row is on its words or right beside them, where a press can begin to select.
+pub fn PostLayout.is_beside_text(l: PostLayout, x: f32, y: f32) -> bool {
+    l.text_h > 0.0 && ui.Rect.new(l.x, l.text_y, l.text_w, l.text_h).contains(x, y)
+}

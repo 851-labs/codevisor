@@ -1,0 +1,20 @@
+/// Adapter: the system player that supplies pictures and sound to kit.video.
+Package {
+    name: "playback"
+    caps: []
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["cv_movie_*"]
+        linux: Link { c_sources: ["linux/player.c"], c_flags: ["-std=c23"], libs: ["dl", "pthread"] }
+        windows: Link {
+            c_sources: ["windows/player.c"]
+            c_flags: ["-std=c23"]
+            libs: ["mfuuid", "uuid", "ole32", "oleaut32", "shlwapi", "d3d11", "dxguid"]
+        }
+        macos: Link {
+            c_sources: ["mac/player.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AVFoundation", "CoreMedia", "CoreVideo", "Foundation", "QuartzCore"]
+        }
+    }
+}

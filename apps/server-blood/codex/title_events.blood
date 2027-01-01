@@ -1,0 +1,58 @@
+namespace server.codex
+
+linear enum TitleEvent {
+    Prompt { prompt: str },
+    Named,
+    Start,
+    Open { thread: str, done: std.sync.Sink<str> },
+    Running { id: str },
+    Text { text: str },
+    Complete,
+    Failed,
+    Stop,
+    Cleanup,
+}
+
+fn Titling.on(mut titling: Titling, move event: TitleEvent) {
+    match move event {
+        .Prompt { prompt } => if titling is .Waiting { Titling.release(std.mem.replace(mut titling, .Ready { prompt })) },
+        .Named => if titling is .Waiting || titling is .Ready { .. } { Titling.release(std.mem.replace(mut titling, .Settled { thread: .None })) },
+        .Start => if titling is .Ready { .. } { Titling.release(std.mem.replace(mut titling, .Starting)) },
+        .Open { thread, done } => {
+            if titling is .Starting {
+                Titling.release(std.mem.replace(mut titling, .Writing { thread, turn: .AwaitingId, response: .None, done: move done }))
+            } else {
+                if titling is .Stopped { .. } { Titling.release(std.mem.replace(mut titling, .Stopped { thread: .Some(thread) })) }
+                std.sync.Sink.release(move done)
+            }
+        },
+        .Running { id } => if titling is .Writing { response, .. } {
+            titling.record(.Running { id }, response.clone())
+        },
+        .Text { text } => if titling is .Writing { turn, .. } {
+            titling.record(turn.clone(), .Some(text))
+        },
+        .Complete => if titling is .Writing { response, .. } {
+            titling.finish(.Settled { thread: titling.thread() }, response.clone() ?? "")
+        },
+        .Failed => if titling is .Writing { .. } { titling.finish(.Settled { thread: titling.thread() }, "") },
+        .Stop => titling.finish(.Stopped { thread: titling.thread() }, ""),
+        .Cleanup => if !(titling is .Stopped { .. }) { titling.finish(.Settled { thread: titling.thread() }, "") },
+    }
+}
+
+priv fn Titling.record(mut titling: Titling, turn: TitleTurn, response: Option<str>) {
+    let old = std.mem.replace(mut titling, .Starting)
+    match move old {
+        .Writing { thread, done, .. } => Titling.release(std.mem.replace(mut titling, .Writing { thread, turn: turn.clone(), response: response.clone(), done: move done })),
+        .Waiting | .Ready { .. } | .Starting | .Settled { .. } | .Stopped { .. } => {},
+    }
+}
+
+priv fn Titling.finish(mut titling: Titling, move next: Titling, response: str) {
+    let old = std.mem.replace(mut titling, move next)
+    match move old {
+        .Writing { done, .. } => finish_prompt(move done, response),
+        .Waiting | .Ready { .. } | .Starting | .Settled { .. } | .Stopped { .. } => {},
+    }
+}

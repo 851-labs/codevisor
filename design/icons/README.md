@@ -10,7 +10,7 @@ One source for the icons of every Codevisor client.
 - **Soft square ends.** Strokes are cut straight with a small radius, like the letters beside them.
 - **The weight of the text.** Strokes are as wide as the upright strokes of the letters: 1.1, 1.36 and 1.58 units for Regular, Medium and Semibold.
 - **Equal weight.** No icon in a column may look darker, bigger or emptier than its neighbors. Change the size and the detail inside first. Then `symbols/weights.ts` can make all strokes of an icon a little wider or finer, between 0.88 and 1.1. The grid of 16 is 16 points at 13 point text, and its middle lies at the middle of the capitals.
-- **Real curves for natural shapes.** A hand, a leaf or a flame is a line through a few points with a direction in each (`source/curve.ts`), not a polygon with round corners.
+- **Real curves for natural shapes.** A leaf, a flame or a face is a line through a few points with a direction in each (`source/curve.ts`), not a polygon with round corners.
 - **No more detail than 11 points can show.** The room between two strokes is at least one unit where both run side by side.
 
 Every shape is drawn from its own geometry. Other sets are only for comparing quality.

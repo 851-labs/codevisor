@@ -1,0 +1,102 @@
+namespace server.codex
+
+@derive(Copy, Eq) enum Access { ReadOnly, Agent, Full }
+@derive(Copy, Eq) enum Permission { Plan, Work { access: Access } }
+@derive(Copy, Eq) enum Collaboration { Solo { access: Access }, PlanSelected, Planning, Working { access: Access } }
+@derive(Copy, Eq) enum ModeEvent { Select { permission: Permission }, StartTurn }
+
+fn Permission.parse(value: str) -> Option<Permission> {
+    match value {
+        "agent-full-access" => .Some(.Work { access: .Full }),
+        "read-only" => .Some(.Work { access: .ReadOnly }),
+        "agent" => .Some(.Work { access: .Agent }),
+        "plan" => .Some(.Plan),
+        _ => .None,
+    }
+}
+
+fn Permission.id(permission: Permission) -> str {
+    match permission {
+        .Plan => "plan",
+        .Work { access } => match access {
+            .ReadOnly => "read-only",
+            .Agent => "agent",
+            .Full => DEFAULT_MODE.clone(),
+        },
+    }
+}
+
+fn Collaboration.permission(mode: Collaboration) -> Permission {
+    match mode {
+        .Solo { access } | .Working { access } => .Work { access },
+        .PlanSelected | .Planning => .Plan,
+    }
+}
+
+fn Collaboration.on(mut mode: Collaboration, event: ModeEvent) {
+    match event {
+        .StartTurn => if mode is .PlanSelected { mode = .Planning },
+        .Select { permission } => mode = match mode {
+            .Solo { .. } | .PlanSelected => match permission {
+                .Plan => .PlanSelected,
+                .Work { access } => .Solo { access },
+            },
+            .Planning | .Working { .. } => match permission {
+                .Plan => .Planning,
+                .Work { access } => .Working { access },
+            },
+        },
+    }
+}
+
+fn Collaboration.setting(mode: Collaboration) -> Option<str> {
+    match mode {
+        .Solo { .. } | .PlanSelected => .None,
+        .Planning => .Some("plan"),
+        .Working { .. } => .Some("default"),
+    }
+}
+
+@derive(Copy, Eq) enum Speed { Fast, Standard }
+@derive(Copy, Eq) enum Service { StandardOnly, Selectable { usual: Speed } }
+
+fn Speed.name(speed: Speed) -> str {
+    match speed {
+        .Standard => "standard",
+        .Fast => "fast",
+    }
+}
+
+enum ModelChoice { Unspecified, Selected { value: str } }
+
+fn ModelChoice.from_value(value: str) -> ModelChoice {
+    if value == "" { .Unspecified } else { .Selected { value: value.clone() } }
+}
+
+fn ModelChoice.value(choice: ModelChoice) -> str {
+    match choice {
+        .Unspecified => "",
+        .Selected { value } => value.clone(),
+    }
+}
+
+enum Choice {
+    Open { model: str },
+    Listed { models: Vec<Model> },
+    Pick { model: str },
+    Effort { value: str },
+    Speed { value: Speed },
+}
+
+fn Choices.change(mut choices: Choices, event: Choice) {
+    match event {
+        .Open { model } => choices.model = ModelChoice.from_value(server.harness.sanitized_model(model)),
+        .Listed { models } => {
+            choices.models = models.clone()
+            choices.adopt_default_effort()
+        },
+        .Pick { model } => choices.pick_model(model),
+        .Effort { value } => choices.effort = .Some(value.clone()),
+        .Speed { value } => choices.speed = .Some(value),
+    }
+}

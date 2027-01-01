@@ -31,11 +31,11 @@ pub fn Session.set_option(session: Session, id: str, value: str) -> server.value
     if !server.harness.is_one_of(id, ["model", "effort", "speed"]) { fail server.harness.failed("Unknown config option: $id") }
     session.change { mut state =>
         if id == "model" {
-            state.choices.pick_model(value)
+            state.choices.change(.Pick { model: value.clone() })
         } else if id == "effort" {
-            state.choices.effort = .Some(value.clone())
+            state.choices.change(.Effort { value: value.clone() })
         } else {
-            state.choices.speed = .Some(if value == "fast" { "fast" } else { "standard" })
+            state.choices.change(.Speed { value: if value == "fast" { .Fast } else { .Standard } })
         }
         let options = state.choices.options()
         state.emitter.update(server.values.object().with_text("configId", id).with("configOptions", options.clone()).with_text("value", value))
@@ -44,9 +44,9 @@ pub fn Session.set_option(session: Session, id: str, value: str) -> server.value
 }
 
 pub fn Session.set_mode(session: Session, mode: str) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
-    if !is_known_mode(mode) { fail server.harness.failed("Unknown Codex mode: $mode") }
+    let .Some(permission) = Permission.parse(mode) else { fail server.harness.failed("Unknown Codex mode: $mode") }
     session.change { mut state =>
-        state.choices.mode = mode.clone()
+        state.choices.mode.on(.Select { permission })
         state.emitter.update(server.values.object().with_text("modeId", mode))
     }
 }

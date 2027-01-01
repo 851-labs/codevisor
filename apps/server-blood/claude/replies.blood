@@ -15,7 +15,7 @@ pub fn State.hear_reply(mut state: State, message: server.values.Value) needs { 
     let has_streamed = state.has_streamed_reply(parent, id)
     if parent is .Some(owner) && prose is .Some(text) { let _ = state.reading.subagent_texts.put(owner.clone(), text.clone()) }
     for block in reply.items_of("content") { state.show_block(block, parent, id, has_streamed) }
-    if parent is .Some(_) || is_failure || id is .None || id == state.reading.message { return }
+    if parent is .Some(_) || is_failure || id is .None || id == state.reading.stream.id() { return }
     state.show_whole_reply(prose, id ?? "", stop)
 }
 

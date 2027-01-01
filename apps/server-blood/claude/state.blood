@@ -101,7 +101,7 @@ pub fn State.metadata(mut state: State) -> server.values.Value {
         .with_flag("supportsGoals", true)
 }
 
-pub fn State.options(mut state: State) -> server.values.Value { state.choices.options(learned_effort(state.memory, state.choices.model)) }
+pub fn State.options(mut state: State) -> server.values.Value { state.choices.options(learned_effort(state.memory, state.choices.model())) }
 
 pub fn State.announce_option(mut state: State, id: str, value: str) -> server.values.Value needs { server.harness.EmitHost } {
     let options = state.options()

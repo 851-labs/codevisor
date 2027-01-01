@@ -186,16 +186,22 @@ fn Plugins.change(mut p: Plugins, field: PluginField, text: str) {
     let .Add(d) = p.screen else { return }
     let body = d.clone()
     match field {
+        .Key(index) => for pair in mut body.names {
+            if pair.0 == index { pair.1 = std.text.trim(text) }
+        }
         .Scopes => body.scopes = std.text.trim(text)
         .ClientId => body.client_id = std.text.trim(text)
         .Name => body.name = text.clone()
-        .Transport => body.target = if text == "local" { .Local("", "") } else { .Http("", .Automatic) }
+        .Transport => {
+            body.names = []
+            body.target = if text == "local" { .Local("", "") } else { .Http("", .Automatic) }
+        }
         .Url => if d.target is .Http(_, auth) { body.target = .Http(text.clone(), auth) }
         .Command => if d.target is .Local(_, args) { body.target = .Local(text.clone(), args.clone()) }
         .Arguments => if d.target is .Local(command, _) { body.target = .Local(command.clone(), text.clone()) }
         .Auth => if d.target is .Http(url, _) {
-            let method: client.workspaces.Authentication = match text {
-                "oauth" => .OAuth, "none" => .None, _ => .Automatic
+            let method: client.workspaces.ServerAuth = match text {
+                "bearer" => .Bearer, "oauth" => .OAuth, "none" => .None, _ => .Automatic
             }
             body.target = .Http(url.clone(), method)
         }
@@ -203,8 +209,9 @@ fn Plugins.change(mut p: Plugins, field: PluginField, text: str) {
     }
     p.screen = .Add(body)
 }
-fn submit(d: client.workspaces.ServerDraft) -> PluginTask {
+fn submit(d: client.workspaces.ServerDraft, entered: Vec<str>) -> PluginTask {
     if std.text.trim(d.name).is_empty() { return .Invalid("Enter a name for the server.") }
+    if missing(d, entered) is .Some(reason) { return .Invalid(reason.clone()) }
     match d.target {
         .Http(url, auth) => {
             if !(url.starts_with("https://") || url.starts_with("http://")) || std.text.contains(url, "@") {
@@ -214,15 +221,15 @@ fn submit(d: client.workspaces.ServerDraft) -> PluginTask {
         }
         .Local(command, _) => if std.text.trim(command).is_empty() { return .Invalid("Enter a command.") }
     }
-    if d.origin is .Existing(server, removed) { return changes(d, server, removed) }
+    if d.origin is .Existing(server, removed) { return changes(d, server, removed, entered) }
     .Queued(.Create(d.clone()))
 }
 fn editable(s: api.McpServer) -> bool {
     s.can_edit && s.kind is .Managed && s.catalog_id is .None && (s.transport is .Http | .Stdio)
 }
 fn edit_server(s: api.McpServer) -> client.workspaces.ServerDraft {
-    let auth: client.workspaces.Authentication = match s.auth_type {
-        .None => .None, .Oauth => .OAuth, .Bearer | .Unrecognized(_) => .Automatic
+    let auth: client.workspaces.ServerAuth = match s.auth_type {
+        .None => .None, .Oauth => .OAuth, .Bearer => .Bearer, .Unrecognized(_) => .Automatic
     }
     let target: client.workspaces.McpTarget = if s.transport is .Stdio {
         .Local((s.command ?? "").clone(), std.text.join(s.args, "\n"))
@@ -231,7 +238,9 @@ fn edit_server(s: api.McpServer) -> client.workspaces.ServerDraft {
         name: s.name.clone(), scopes: (s.oauth_scope ?? "").clone(), origin: .Existing(s.clone(), []), target
     }
 }
-priv fn changes(d: client.workspaces.ServerDraft, s: api.McpServer, removed: Vec<str>) -> PluginTask {
+priv fn changes(
+    d: client.workspaces.ServerDraft, s: api.McpServer, removed: Vec<str>, entered: Vec<str>
+) -> PluginTask {
     let patch = api.UpdateMcpServerRequest {}
     match d.target {
         .Http(url, auth) => {
@@ -242,6 +251,7 @@ priv fn changes(d: client.workspaces.ServerDraft, s: api.McpServer, removed: Vec
                 if d.scopes != (s.oauth_scope ?? "") { patch.oauth_scope = .Some(d.scopes.clone()) }
                 if !d.client_id.is_empty() { patch.oauth_client_id = .Some(d.client_id.clone()) }
             }
+            if auth is .Bearer && !(s.auth_type is .Bearer) { patch.auth_type = .Some(.Bearer) }
             if auth is .None && !(s.auth_type is .None) { patch.auth_type = .Some(.None) }
         }
         .Local(command, args) => {
@@ -252,6 +262,87 @@ priv fn changes(d: client.workspaces.ServerDraft, s: api.McpServer, removed: Vec
             if !removed.is_empty() { patch.remove_env = .Some(removed.clone()) }
         }
     }
-    if patch == (api.UpdateMcpServerRequest {}) { return .Invalid("No changes to save.") }
+    if patch == (api.UpdateMcpServerRequest {}) && !entered.any({ key => destination(d, key) is .Some(_) }) {
+        return .Invalid("No changes to save.")
+    }
     .Queued(.Update(s.id.clone(), patch))
+}
+
+/// Account editing remains usable while the machine resolves its public webhook URLs.
+enum Hooks { None, Check(str), Checking(core.RequestId), Accounts(Vec<(str, Hook)>), Failed }
+enum Hook { Needed, Waiting(core.RequestId), Available(Vec<client.workspaces.Webhook>), Failed }
+
+fn Plugins.hooks_for(p: Plugins, id: str, accounts: Vec<api.PluginAccount>) -> Hooks {
+    if accounts.is_empty() { return .None }
+    for s in p.servers {
+        if s.id == id && s.capabilities is .Some(c) && !c.ingress.is_empty() && s.catalog_id is .Some(catalog) {
+            return .Check(catalog.clone())
+        }
+    }
+    .None
+}
+fn Hooks.ask(
+    hooks: Hooks, machine: client.workspaces.MachineId, id: str, mut out: Vec<PluginUpdate>
+) needs { client.workspaces.Plugins } {
+    if hooks is .Check(catalog) {
+        out.push(.Fetching(client.workspaces.Plugins.ask(machine, .Details(catalog.clone()), []), ""))
+    }
+    if hooks is .Accounts(all) {
+        for (account, hook) in all {
+            if !(hook is .Needed) { continue }
+            let request = client.workspaces.PluginRequest.Ingress(id.clone(), account.clone())
+            out.push(.Fetching(client.workspaces.Plugins.ask(machine, request, []), account.clone()))
+        }
+    }
+}
+fn Plugins.fetching(mut p: Plugins, id: core.RequestId, key: str) {
+    let .Accounts(server, items, hooks) = p.screen else { return }
+    if hooks is .Check(_) && key.is_empty() {
+        p.screen = .Accounts(server.clone(), items.clone(), .Checking(id))
+    } else if hooks is .Accounts(all) {
+        let next = all.clone()
+        for pair in mut next {
+            if pair.0 == key && pair.1 is .Needed { pair.1 = .Waiting(id) }
+        }
+        p.screen = .Accounts(server.clone(), items.clone(), .Accounts(next))
+    }
+}
+fn Plugins.hook_answer(mut p: Plugins, e: client.workspaces.PluginEvent) -> bool {
+    let .Accounts(server, items, hooks) = p.screen else { return false }
+    if hooks is .Checking(id) && id == e.id {
+        let next: Hooks = match e.answer {
+            .Ok(.Details(entry)) => if entry.accounts is .Some(spec) && spec.guide is .None {
+                .Accounts([(a.id.clone(), Hook.Needed) for a in items])
+            } else { .None }
+            _ => .Failed
+        }
+        p.screen = .Accounts(server.clone(), items.clone(), next)
+        return true
+    }
+    let .Accounts(all) = hooks else { return false }
+    let index = all.find_index({ pair => pair.1 is .Waiting(id) && id == e.id }) ?? return false
+    let next = all.clone()
+    next[index].1 = if e.answer is .Ok(.Ingress(urls)) { .Available(urls.clone()) } else { .Failed }
+    p.screen = .Accounts(server.clone(), items.clone(), .Accounts(next))
+    true
+}
+fn Hooks.rows(hooks: Hooks, account: str, mut group: client.settings.rows.Section<Msg>) {
+    let .Accounts(all) = hooks else { return }
+    for (key, hook) in all {
+        if key != account { continue }
+        match hook {
+            .Needed | .Waiting(_) => group.rows.push(row("hook-$key", "Webhook URL",
+                .Buttons { status: .Busy("Loading…"), buttons: [] }))
+            .Failed => group.rows.push(client.settings.rows.Row.button(
+                "hook-$key", "Webhook URL unavailable", plug_button("Try Again", .ReloadHooks)
+            ))
+            .Available(urls) => for item in urls {
+                if !item.url.starts_with("https://") { continue }
+                group.rows.push(client.settings.rows.Row.button(
+                    "hook-$key-${item.name}", item.title ?? "Webhook URL",
+                    plug_button("Copy URL", .CopyUrl(item.url.clone()))
+                ).about(item.url))
+            }
+        }
+    }
 }

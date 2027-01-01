@@ -26,12 +26,6 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         if !s.preview.is_open() {
             s.commands.strokes.bind(mut v, s.commands.keymap, s.places()) { m => .Keys(m) }
         }
-        if !(s.adding is .Closed) {
-            v.scope("add", { (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut v =>
-                s.adding.draw(s.known, ui.Size { w, h }, p, mut v)
-            }
-            return
-        }
         if s.settings is .Some(settings) {
             v.scope("settings", { (move m: client.settings.Msg) -> Msg => .Settings(move m) }) { mut v =>
                 settings.draw(ui.Size { w, h }, p, mut v)
@@ -92,6 +86,11 @@ priv fn State.draw_layers(s: State, size: ui.Size, p: kit.Palette, mut v: ui.Vie
         mut v, "palette", s.commands.palette, s.commands.items, look, size, p
     ) { move m => .Palette(move m) }
     kit.native_layer(mut v, s.natives, p) { move m => .Native(move m) }
+    if !(s.adding is .Closed) {
+        v.scope("add", { (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut v =>
+            s.adding.draw(s.known, size, p, mut v)
+        }
+    }
 }
 /// The sidebar `w` wide, on its material. While it slides, it goes along with its right edge.
 priv fn State.draw_sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
@@ -106,6 +105,9 @@ priv fn State.draw_sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.V
             }
             v.scope("list", { (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut v =>
                 s.sidebar.draw(w, h, p, mut v)
+            }
+            for (id, text) in move s.sidebar.tooltips(v.now_ns) {
+                kit.tooltip_for(mut v, id, s.tooltips, text) { move m => .Tooltip(move m) }
             }
         }
     }
@@ -123,6 +125,14 @@ priv fn State.draw_inspector(s: State, w: f32, p: kit.Palette, mut v: ui.View<Ms
 }
 /// The page under the toolbar.
 priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.side is .Code && s.shown is .NewChat && s.panes.placement(.Sidebar) is .Beside {
+        let font = p.font_with_face(.Large, ui.FACE_SEMIBOLD)
+        let h = p.line_height(.Large)
+        let at = ui.Rect.new(kit.SPACE_M, ((kit.TOOLBAR_HEIGHT - h) / 2.0 - 1.5).round(), size.w - 24.0, h)
+        kit.place(mut v, "draft title", at) { mut v =>
+            v.text("title", "New chat", v.style(ui.Style { font, color: .Some(p.label) }))
+        }
+    }
     let room = ui.Rect.new(0.0, kit.TOOLBAR_HEIGHT, size.w, std.num.max(size.h - kit.TOOLBAR_HEIGHT, 1.0))
     kit.place(mut v, "content", room) { mut v =>
         if s.side is .Bots {

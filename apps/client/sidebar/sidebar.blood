@@ -2,6 +2,8 @@
 namespace client.sidebar
 
 pub enum Msg {
+    ToggleProperty(Property), Viewed(f32, f32), Looking(client.workspaces.WorkspaceId, core.RequestId)
+    RefreshGit, RepaintGit, Syncing(core.RequestId)
     Move(str, Option<str>)
     History(client.workspaces.WorkspaceId, client.conversation.Msg), Cycle(bool)
     Edit(client.workspaces.WorkspaceChange), Sent(client.workspaces.WorkspaceChange, core.RequestId)
@@ -29,6 +31,9 @@ pub enum TabAction { Open, Close, Rename(str), Move(u64) }
 }
 
 pub struct State {
+    priv preferences: client.filing.Preferences = client.filing.Preferences.new()
+    priv details: Vec<Property> = [.PullRequest, .Machine, .Status, .Project, .Handle]
+    priv git: Git = Git {}
     priv reader: Option<Reader> = .None
     priv archive: Archive = .Closed
     priv saving: Vec<Saving> = []
@@ -65,7 +70,9 @@ priv fn State.render(mut s: State, known: client.workspaces.Snapshot, selection:
         && strip.items.len() > 1 {
         selected = Tab { workspace: key.clone(), id: strip.active.clone() }.key()
     }
-    s.list.apply(s.rows(known), .Some(selected.clone()), .Some(selected), now)
+    let rows = s.rows(known)
+    s.git.index(rows)
+    s.list.apply(move rows, .Some(selected.clone()), .Some(selected), now)
 }
 /// Changing pages normally only moves the highlight. Rebuild only to reveal a folded destination.
 pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
@@ -83,7 +90,7 @@ pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: 
         let group = if s.grouping(known) == .Machine { Group.Machine(w.machine.clone()) } else {
             Group.project(w)
         }
-        let heading = if s.grouping(known) == .Machine { Group.Machines } else { Group.Projects }
+        let heading = s.grouping(known).heading()
         let section = s.groups.parent(w.id.text)
         s.folded.retain { one => one != group && one != heading && section != .Some(one.id()) }
     }
@@ -97,8 +104,55 @@ pub fn State.on(
             s.on_history(id, move inner, mut cmds)
             return .None
         }
+        .Viewed(offset, height) => {
+            s.git.view(offset, height)
+            return .None
+        }
+        .ToggleProperty(one) => {
+            s.toggle_detail(one)
+            s.show(known, selection, cmds.now())
+            return .None
+        }
+        .Looking(key, id) => {
+            let _ = s.git.requests.insert(move key, .Loading(id))
+            if s.git.refresh is .Idle {
+                s.git.refresh = .Scheduled
+                cmds.after(std.time.millis(60_000), .RefreshGit)
+            }
+            return .None
+        }
+        .RefreshGit => {
+            s.git.refresh = .Idle
+            s.git.requests.clear()
+            return .None
+        }
+        .RepaintGit => {
+            s.git.paint = .Idle
+            if !s.saving.is_empty() { s.show(known, selection, cmds.now()); return .None }
+            let rows = s.rows(known)
+            let selected: Option<str> = if s.list.selected() is .Some(id) { .Some(id.to_owned()) } else { .None }
+            s.git.index(rows)
+            s.list.apply(move rows, move selected, .None, cmds.now())
+            return .None
+        }
+        .Answer(.Git(key, id, result)) => {
+            if !((try s.git.requests.get(key)) is .Ok(.Loading(ticket)) && ticket == id) { return .None }
+            let next = match move result {
+                .Ok(git) => Lookup.Ready(client.workspaces.Decoration.of(git))
+                .Err(why) => Lookup.Failed(why.message())
+            }
+            let _ = s.git.requests.insert(move key, move next)
+            if s.git.paint is .Idle {
+                s.git.paint = .Scheduled
+                cmds.after(std.time.millis(120), .RepaintGit)
+            }
+            return .None
+        }
         .Move(key, before) => {
-            if Selection.of_row(key) is .Some(.Workspace(id)) && s.list.item(key) is .Some(row) {
+            if s.list.item(key) is .Some(h) && h.role is .Group && h.can_move {
+                s.move_heading(key, before, known)
+                s.show(known, selection, cmds.now())
+            } else if Selection.of_row(key) is .Some(.Workspace(id)) && s.list.item(key) is .Some(row) {
                 let parent = row.parent.clone()
                 s.place(id, parent, before, known)
                 s.show(known, selection, cmds.now())
@@ -120,7 +174,7 @@ pub fn State.on(
             return .None
         }
         .Arrange(action) => {
-            s.groups.on(move action)
+            s.arrange(move action)
             s.show(known, selection, cmds.now())
             return .None
         }
@@ -140,14 +194,26 @@ pub fn State.on(
             if out.is_none() { s.show(known, selection, cmds.now()) }
             return move out
         }
+        .Syncing(id) => {
+            s.preferences.sent(id)
+            return .None
+        }
+        .Answer(.Preferences(id, result)) => {
+            s.preferences.answer(id, move result)
+            s.read_choices()
+            s.read_pins()
+            s.show(known, selection, cmds.now())
+            return .None
+        }
         .Answer(.Sections(id, result)) => {
             s.groups.answer(id, move result)
+            s.read_pins()
             s.show(known, selection, cmds.now())
             return .None
         }
         .Updates => return .Some(.Updates)
         .Group(choice) => {
-            s.choice = choice
+            s.set_grouping(choice)
             s.show(known, selection, cmds.now())
             return .None
         }
@@ -169,6 +235,10 @@ pub fn State.on(
         }
         .Some(.Toggled("archive")) => {
             s.archive = if s.archive is .Closed { .Open(10) } else { .Closed }
+            s.show(known, selection, cmds.now())
+        }
+        .Some(.Selected { id: "retry-preferences", .. }) => {
+            s.preferences.transfer = .Needed
             s.show(known, selection, cmds.now())
         }
         .Some(.Selected { id: "retry-filing", .. }) => {
@@ -251,7 +321,11 @@ pub fn State.on(
                     menu.item("Archive", .Edit(edit(w, .Archive)))
                 }
             }
+            if key is .Some(row) && s.list.item(row) is .Some(h) && h.role is .Group && h.can_move {
+                s.move_menu(row, mut menu)
+            }
             s.filing_menu(key, mut menu)
+            s.properties(mut menu)
             for (mode, title) in [(Grouping.Automatic, "Automatic"), (.None, "None"), (.Machine, "Machine"), (.Project, "Project")] {
                 menu.item("Group by $title", .Group(mode))
                 menu.checked(s.choice == mode)
@@ -269,6 +343,8 @@ pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Ms
     v.stack("all", ui.Box { h: .Fill }) { mut v =>
         let bottom: f32 = if s.footer is .Hidden { 0.0 } else { 32.0 }
         let height = std.num.max(0.0, h - bottom)
+        let offset = s.list.offset(v.now_ns)
+        if offset != s.git.offset || height != s.git.height { v.tell(.Viewed(offset, height)) }
         v.scope("list", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
             s.list.draw(p, mut v, w, height)
         }

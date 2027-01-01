@@ -219,7 +219,7 @@ fn State.positions(s: State) -> Vec<Vec<client.pane_order.Placed>> {
 }
 
 /// Reorder the tabs in place without cloning or recreating a controller.
-priv fn State.sort_shared(mut s: State) {
+fn State.sort_shared(mut s: State) {
     if s.tabs.len() < 2 { return }
     let order = client.pane_order.sorted_slots(s.positions())
     let current = [i for i in 0..order.len()]

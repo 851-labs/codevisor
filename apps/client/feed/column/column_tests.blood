@@ -1,0 +1,84 @@
+namespace client.feed.column
+
+priv fn items(keys: [u64], guess: f32) -> Vec<Item> { [Item { key: k, guess } for k in keys] }
+/// Every item in the column is 50 tall, and 100 of them are read from the top.
+priv fn column(keys: [u64]) -> Column {
+    let c = Column.new()
+    c.set_items(items(keys, 50.0), 0)
+    c.on(.Sized(Room { w: 300.0, h: 100.0 }, ui.Id.none()), 0)
+    c
+}
+priv fn height(c: Column, key: u64, h: f32) -> Height {
+    Height { index: c.keys.find_index({ k => k == key }) ?? 0, key, h }
+}
+
+test "what is read stays in its place when items come and go above it" {
+    let c = column([1, 2, 3, 4, 5, 6])
+    c.scroll.jump_to(110.0)
+    assert c.top(2, 0) == -10.0
+    c.set_items(items([8, 7, 1, 2, 3, 4, 5, 6], 50.0), 0)
+    assert c.keys[4] == 3 && c.top(4, 0) == -10.0
+    // The one at the edge goes away, and the next one in sight stays.
+    c.set_items(items([1, 2, 4, 5, 6], 50.0), 0)
+    assert c.keys[2] == 4 && c.top(2, 0) == 40.0
+}
+test "at the top, what comes there slides in" {
+    let c = column([1, 2, 3, 4, 5, 6])
+    c.set_items(items([7, 1, 2, 3, 4, 5, 6], 50.0), 0)
+    // It begins where it was, and another one on the way and its real height change nothing about where it goes.
+    assert c.top(1, 0) == 0.0 && c.is_at_top()
+    c.set_items(items([8, 7, 1, 2, 3, 4, 5, 6], 50.0), 50_000_000)
+    c.on(.Measured([height(c, 8, 90.0)]), 60_000_000)
+    assert c.is_at_top() && c.top(0, 2_000_000_000) == 0.0 && c.tops[1] == 90.0
+}
+test "an item that turns out taller moves nothing that was in sight" {
+    let c = column([1, 2, 3, 4, 5, 6])
+    c.scroll.jump_to(110.0)
+    c.on(.Measured([height(c, 1, 80.0), height(c, 2, 20.0)]), 0)
+    assert c.top(2, 0) == -10.0
+    // It comes into sight from above, so its end stays.
+    c.on(.Measured([height(c, 3, 90.0)]), 0)
+    assert c.top(3, 0) == 40.0
+    // It was there before, so its start stays.
+    c.on(.Measured([height(c, 3, 200.0)]), 0)
+    assert c.top(2, 0) == -50.0 && c.top(3, 0) == 150.0
+}
+test "the end stays in sight until somebody scrolls" {
+    let c = column([1, 2, 3])
+    c.room.is_motion_reduced = true
+    c.follow_end(0)
+    c.set_items(items([1, 2, 3, 4], 50.0), 0)
+    c.on(.Measured([height(c, 4, 120.0)]), 0)
+    assert c.is_at_end() && c.left_below() == 0.0
+    c.on(.Scroll(.Page(-60.0)), 0)
+    c.set_items(items([1, 2, 3, 4, 5], 50.0), 1_000_000_000)
+    assert !c.is_at_end()
+}
+test "the arrow keys go through an item that is taller than the column" {
+    let c = column([1, 2, 3])
+    c.room.is_motion_reduced = true
+    c.on(.Measured([height(c, 2, 260.0)]), 0)
+    c.reveal(1, 0)
+    assert c.top(1, 0) == 8.0
+    let steps: u64 = 0
+    while c.scroll_within(1, false, 0) { steps += 1 }
+    assert steps == 4 && c.top(2, 0) <= 100.0
+    assert !c.scroll_within(2, false, 0)
+}
+test "a page begins at an item whose place is only known later" {
+    let c = column([1, 2, 3, 4, 5, 6])
+    c.start_at(4)
+    c.on(.Measured([height(c, 4, 60.0), height(c, 3, 200.0)]), 0)
+    assert c.top(3, 0) == 32.0
+    c.on(.Measured([height(c, 1, 300.0)]), 0)
+    assert c.top(3, 0) == 32.0
+}
+test "what comes after the end that somebody went to comes below" {
+    let c = column([1, 2, 3])
+    c.room.is_motion_reduced = true
+    c.go_to_end(0)
+    c.on(.Measured([height(c, 2, 90.0), height(c, 3, 70.0)]), 0)
+    assert c.left_below() == 0.0
+    c.set_items(items([1, 2, 3, 4], 50.0), 0)
+    assert c.left_below() == 50.0
+}

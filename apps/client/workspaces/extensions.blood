@@ -21,10 +21,12 @@ pub service Skills {
     Install(str, Authentication), Remove(str), Enable(str, bool), Tools(str)
     Chrome(str), InstallChrome(str, ExtensionSource), Guide(str), Visit(str)
     Configure(str, str, AccountMode), SaveAccount(str, AccountMode, api.SavePluginAccountRequest)
-    Accounts(str), RemoveAccount(str, str), Disconnect(str), Subscriptions, Unsubscribe(str)
+    Ingress(str, str), Accounts(str), RemoveAccount(str, str), Disconnect(str), Subscriptions, Unsubscribe(str)
     SignIn(str, Login), Detect(str), Create(ServerDraft), Update(str, api.UpdateMcpServerRequest)
 }
 @derive(Eq) pub struct ServerDraft {
+    pub names: Vec<(u64, str)> = []
+    pub next: u64 = 0
     pub origin: ServerOrigin = .New
     pub scopes: str = ""
     pub client_id: str = ""
@@ -32,7 +34,8 @@ pub service Skills {
     pub target: McpTarget = .Http("", .Automatic)
 }
 @derive(Eq) pub enum ServerOrigin { New, Existing(api.McpServer, Vec<str>) }
-@derive(Eq) pub enum McpTarget { Http(str, Authentication), Local(str, str) }
+@derive(Eq) pub enum ServerAuth { Automatic, OAuth, Bearer, None }
+@derive(Eq) pub enum McpTarget { Http(str, ServerAuth), Local(str, str) }
 @derive(Copy, Eq) pub enum Authentication { Automatic, OAuth, None }
 @derive(Eq) pub enum AccountMode { New(Vec<str>), Existing(api.PluginAccount) }
 @derive(Eq) pub enum Login {
@@ -40,7 +43,13 @@ pub service Skills {
 }
 @derive(Copy, Eq) pub enum ExtensionSource { Store, Development }
 @derive(Copy, Eq) pub enum Chrome { Unavailable, Connected, Disconnected, Install(ExtensionSource) }
+@derive(Eq, std.Json) pub struct Webhook {
+    pub name: str
+    pub title: Option<str> = .None
+    pub url: str
+}
 pub enum PluginAnswer {
+    Ingress(Vec<Webhook>)
     Rejected(str), Chrome(Chrome)
     Guide(api.ResolvedPluginAccountGuide), Opened
     Saved, Browser, Details(api.PluginCatalogEntry), Options(api.PluginCatalogSignIn)

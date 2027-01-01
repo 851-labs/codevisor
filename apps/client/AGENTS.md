@@ -17,11 +17,16 @@ Run them from the root of the repository. They wait in the repository's queue fo
 ./b drive start --samples      # run it without a window, then: ./b drive tree, do 'press New Chat', shot a.png,
                                # film a.mp4 'key cmd+b', stop
 ./b pictures                   # compare the window with the approved pictures. --approve keeps the new ones
+./b compare chat-done          # put a screen beside the same one of the Swift app
 ./b speed                      # compare its speed, memory and size with the baseline
 ./b tree                       # every package with what it is
 ```
 
 `packages/blood/docs/TOOLS.md` has the rest. Everything they make is in `build/`, so several worktrees can build and run the client at the same time. Never open a window to check something: `./b drive` shows the same.
+
+## Done means it matches the Swift app
+
+An area is done when `./b compare` shows that it matches its picture of the Swift app, in light and dark. Put the side by side into the pull request. Differences that we want are listed with their reason in [docs/REFERENCE.md](docs/REFERENCE.md), which also says how to measure and how to add a screen.
 
 ## Where things are
 
@@ -38,6 +43,7 @@ Run them from the root of the repository. They wait in the repository's queue fo
 | `settings/pages`                             | What is on each page of them, and what its controls do                                |
 | `preferences`, `device`                      | What a person chose and where it is stored, and what this computer allows             |
 | `icons`                                      | Every icon, by what it means                                                          |
+| `feed`                                       | The feed. `timeline` merges the machines, `column` scrolls, `post` draws one          |
 | `calls`                                      | A feature's questions to the machines, and the answers                                |
 | `samples`                                    | The made-up world for tests, pictures and speed                                       |
 

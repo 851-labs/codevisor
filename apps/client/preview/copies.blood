@@ -6,6 +6,7 @@ enum Save {
 }
 fn Save.busy(s: Save) -> bool { s is .Choosing(_, _) | .Submit(_) | .Writing(_) }
 priv fn Gallery.copy_request(g: Gallery) -> Option<(str, client.media.Representation)> {
+    if g.stage is .Movie(video, _) { return .Some((video.path.clone(), .Original)) }
     if g.stage is .Unsupported(path) { return .Some((path.clone(), .Original)) }
     let .Image(image, _, mode) = g.stage else { return .None }
     let path = image.source.strip_prefix("file:") ?? return .None

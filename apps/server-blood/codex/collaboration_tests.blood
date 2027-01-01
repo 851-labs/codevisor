@@ -1,0 +1,23 @@
+namespace server.codex
+
+test "selecting plan without starting a turn does not enable collaboration" {
+    let choices = Choices {}
+    choices.pick_model("sample")
+    choices.mode.on(.Select { permission: .Plan })
+    choices.mode.on(.Select { permission: .Work { access: .Agent } })
+    assert !choices.turn_settings(false).has("collaborationMode")
+}
+
+test "a planning turn enables explicit default collaboration on later turns" {
+    let choices = Choices {}
+    choices.mode.on(.Select { permission: .Plan })
+    assert !choices.turn_settings(false).has("collaborationMode")
+    choices.pick_model("sample")
+    assert choices.turn_settings(false).record("collaborationMode").is_text("mode", "plan")
+    choices.mode.on(.Select { permission: .Work { access: .ReadOnly } })
+    let work = choices.turn_settings(false)
+    assert work.record("collaborationMode").is_text("mode", "default")
+    assert work.record("sandboxPolicy").is_text("type", "readOnly")
+    choices.mode.on(.Select { permission: .Plan })
+    assert choices.turn_settings(false).record("collaborationMode").is_text("mode", "plan")
+}

@@ -1,0 +1,61 @@
+/// What the feed asks the servers. `main` starts `client.calls.run_worker` for it and provides `LiveFeed`.
+namespace client.feed.live
+
+pub enum Question {
+    Load { before: Option<str> }, LoadThread { post: str }
+    Like { post: str, is_liked: bool }, Delete { post: str }
+}
+impl client.calls.Question<client.feed.posts.FeedEvent> for Question {
+    fn request(q: Self) -> api.Request {
+        match q {
+            .Load { before } => api.get_feed(api.GetFeedQuery { before: before.clone() })
+            .LoadThread { post } => api.get_feed_post(post)
+            .Like { post, is_liked } => api.put_feed_post_like(post, api.LikeFeedPostRequest { liked: is_liked })
+            .Delete { post } => api.delete_feed_post(post)
+        }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.feed.posts.FeedEvent {
+        match q {
+            .Load { .. } => .Loaded(id, match reply.read<api.FeedPage>() {
+                .Ok(page) => .Ok(client.feed.posts.Page.from_server(page)), .Err(why) => .Err(why.clone())
+            })
+            .LoadThread { .. } => .LoadedThread(id, match reply.read<api.FeedThread>() {
+                .Ok(thread) => .Ok(client.feed.posts.Page.from_thread(thread)), .Err(why) => .Err(why.clone())
+            })
+            .Like { .. } => .Liked(id, reply.done())
+            .Delete { .. } => .Deleted(id, reply.done())
+        }
+    }
+}
+
+pub layer LiveFeed(
+    line: view std.sync.Mutex<client.calls.Line<Question, client.feed.posts.FeedEvent>>
+): client.feed.posts.FeedService {
+    fn load(machine: client.workspaces.MachineId, before: Option<client.feed.posts.Cursor>) -> core.RequestId {
+        let from: Option<str> = if before is .Some(cursor) { .Some(cursor.text.clone()) } else { .None }
+        line.with { mut l => l.ask(machine, .Load { before: from.clone() }) }
+    }
+    fn load_thread(machine: client.workspaces.MachineId, post: str) -> core.RequestId {
+        line.with { mut l => l.ask(machine, .LoadThread { post: post.clone() }) }
+    }
+    fn like(machine: client.workspaces.MachineId, post: str, is_liked: bool) -> core.RequestId {
+        line.with { mut l => l.ask(machine, .Like { post: post.clone(), is_liked }) }
+    }
+    fn delete(machine: client.workspaces.MachineId, post: str) -> core.RequestId {
+        line.with { mut l => l.ask(machine, .Delete { post: post.clone() }) }
+    }
+    fn take_events() -> Vec<client.feed.posts.FeedEvent> { line.with { mut l => l.take_events() } }
+}
+
+pub layer LiveTime: client.feed.posts.LocalTime needs { kit.MacCalendar, std.sys.Clock } {
+    /// The person may travel or change the settings, so the system is asked each time. That is about once a minute.
+    fn clock() -> client.feed.posts.WallClock {
+        let local = kit.local_clock()
+        client.feed.posts.WallClock {
+            now_ms: std.time.wall_ns() / 1_000_000, is_24h: local.is_24h
+            utc_offsets: [client.feed.posts.UtcOffset {
+                since_ms: one.since * 1000, seconds: one.seconds
+            } for one in local.utc_offsets]
+        }
+    }
+}

@@ -1,0 +1,34 @@
+namespace transcript
+
+/// Only a transcript with its own composer offers Add to Chat.
+@derive(Copy, Eq) pub enum SelectionTools { Copy, Quote }
+
+/// Follow the moving end of the selection. Only mounted rows have a line the button could sit beside.
+fn draw_quote(mut v: ui.View<Msg>, g: DrawContext) {
+    if g.s.drag is .Some(_) || g.s.first_selected_message() is .None { return }
+    let chosen = g.s.selection ?? return
+    let size = g.plan.page_size
+    let end = size.h - size.cover
+    let caret = kit.markdown.Caret { pos: chosen.head }
+    for shown in g.plan.rows {
+        if shown.row != chosen.head.text_index { continue }
+        let doc = shown.doc(g.s)
+        let at = shown.text_layout.line_of(doc, caret) ?? return
+        let b: view kit.markdown.LaidText = shown.text_layout.texts[at.text]
+        let top = shown.y + shown.gap_above + b.y + b.line_top(at.line)
+        let bottom = top + b.line_height_at(at.line)
+        if top >= end || bottom <= g.s.top { return }
+        let h: f32 = 30.0
+        let w: f32 = 116.0
+        if size.w < w + kit.SPACE_M { return }
+        let y = if bottom + kit.SPACE_S + h < end { bottom + kit.SPACE_S } else { top - h - kit.SPACE_S }
+        if y < g.s.top { return }
+        let x = size.x + shown.text_layout.target_x(mut v, doc, caret)
+        let left = std.num.clamp(x - w / 2.0, kit.SPACE_S, size.w - w - kit.SPACE_S)
+        kit.place(mut v, "quote", ui.Rect.new(left, y, w, h)) { mut v =>
+            let button = kit.Button { w, h, role: .Primary, help: "Quote the selected text in the message" }
+            kit.button(mut v, "add", "Add to Chat", button, g.p, .AddToChat)
+        }
+        return
+    }
+}

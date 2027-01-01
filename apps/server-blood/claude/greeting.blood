@@ -78,13 +78,13 @@ priv fn Session.serve_waiting(session: Session, waiting: server.values.Value) ne
 priv fn State.adopt_models(mut state: State, listed: Vec<server.values.Value>) needs { server.harness.EmitHost } {
     if state.phase.is_retired() || state.choices.models.len() > 0 { return }
     state.choices.models = models_from(listed)
-    let _ = state.choices.follow_model(state.choices.model.clone())
-    let _ = state.announce_option("model", state.choices.model.clone())
+    let _ = state.choices.follow_model(state.choices.model())
+    let _ = state.announce_option("model", state.choices.model())
 }
 
 priv fn State.replaced_start_model(state: State, start: Option<str>) -> Option<str> {
     let wanted = start?
-    let current = state.choices.model.clone()
+    let current = state.choices.model()
     if current == wanted || !state.choices.models.any({ model => model.value == current }) { return .None }
     .Some(current)
 }

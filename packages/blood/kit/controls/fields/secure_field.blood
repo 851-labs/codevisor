@@ -31,6 +31,8 @@ priv const SECRET_DOT_SIZE: f32 = 5.75
 
 /// For a button that waits for a secret, without a look at it.
 pub fn SecretState.is_empty(s: SecretState) -> bool { s.text.is_empty() }
+/// A required credential needs more than whitespace.
+pub fn SecretState.is_blank(s: SecretState) -> bool { std.text.trim(s.text).is_empty() }
 /// Hands the text over and forgets it.
 pub fn SecretState.take(mut s: SecretState) -> str {
     s.anchor = 0

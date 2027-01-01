@@ -1,0 +1,208 @@
+/// Draws a post where `lay_out` put it.
+namespace client.feed.post
+
+/// What somebody does to a post with its own controls.
+pub enum Action {
+    OpenAuthor, Like, Reply, ShowAll
+    OpenMedia(u64)
+    /// Its words tell a link from others.
+    OpenLink(str)
+    Tip(kit.TooltipMsg)
+}
+/// What lies under the whole post.
+@derive(Copy, Eq) pub enum Ground {
+    Plain
+    /// The keyboard is on it.
+    Ring
+    /// It was pressed and opens in a moment.
+    Pressed
+}
+/// Selected words, in bytes. They have the color for that as long as their page has the keyboard.
+@derive(Copy) pub struct Selected { pub from: u32, pub to: u32, pub has_keyboard: bool }
+/// What is special about it in this frame.
+pub struct Look {
+    // Independent: the pointer can be on a link of a post with selected words.
+    pub ground: Ground = .Plain
+    pub selected: Option<Selected> = .None
+    pub hovered_link: Option<u32> = .None
+    /// When it was written, for the tip of its age.
+    pub written: str
+}
+
+priv const RING_WIDTH: f32 = 2.0
+/// The ring and the fill reach past the column.
+priv const RING_MARGIN: f32 = 8.0
+priv const THREAD_LINE_WIDTH: f32 = 2.0
+/// Free between an avatar and the line of its thread.
+priv const THREAD_LINE_GAP: f32 = 4.0
+
+/// Draws it in the open container, which is as large as the layout says.
+pub fn PostLayout.draw<M: std.Clone>(
+    l: PostLayout, mut v: ui.View<M>, s: PostView, look: Look, tools: TextTools, tips: kit.TooltipState
+    p: kit.Palette, send: (move Action) -> M from {}
+) {
+    let post: view client.feed.posts.Post = s.post
+    v.describe_name("${post.author.name}, ${s.age}")
+    v.describe(0, s.spoken())
+    l.draw_ground(mut v, s, look, p)
+    l.draw_header(mut v, s, look, tips, p, send)
+    if l.text_h > 0.0 { l.draw_text(mut v, s, look, tools, tips, p, send) }
+    if l.more_y is .Some(y) {
+        let w = std.f32.ceil(v.measure_text(SHOW_MORE, p.font(.Body)))
+        kit.place(mut v, "more", ui.Rect.new(l.x, y, w, p.line_height(.Body))) { mut v =>
+            kit.link(mut v, "link", SHOW_MORE, kit.ControlState { is_tab_stop: false }, p, send(.ShowAll))
+        }
+    }
+    for i in 0..l.media.len() { l.draw_media(mut v, post.media[i], i, p, send) }
+    l.draw_actions(mut v, s, tips, p, send)
+}
+priv const SHOW_MORE: str = "Show more"
+/// What a screen reader says after who wrote it.
+priv fn PostView.spoken(s: PostView) -> str {
+    let out = if s.answers.is_empty() { "" } else { "${s.answers}. " }
+    out.push(s.text.all_words())
+    for m in s.post.media { out.push(if m.kind is .Video { ". Video ${m.name}" } else { ". Picture ${m.name}" }) }
+    if s.replies > 0 { out.push(". ${count(s.replies, "reply", "replies")}") }
+    let likes = s.post.likes.len()
+    if likes > 0 { out.push(". ${count(likes, "like", "likes")}") }
+    out
+}
+/// "1 reply", "3 replies"
+pub fn count(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
+
+/// What lies under it: the line between two threads, the ring, and the line of its own thread.
+priv fn PostLayout.draw_ground<M>(l: PostLayout, mut v: ui.View<M>, s: PostView, look: Look, p: kit.Palette) {
+    let (left, inner) = column_in(l.w)
+    if s.has_rule { kit.fill_rect(mut v, ui.Rect.new(left, 0.0, inner, 1.0), p.separator) }
+    if !(look.ground is .Plain) {
+        let (top, bottom) = (l.avatar.y - RING_MARGIN + 2.0, l.actions_y + ACTIONS_HEIGHT + RING_MARGIN - 4.0)
+        let at = ui.Rect.new(left - RING_MARGIN, top, inner + RING_MARGIN * 2.0, bottom - top)
+        let _ = v.paint_rect(ui.PaintRect {
+            at, fill: if look.ground is .Pressed { p.fill_weak } else { ui.Color.clear() }, radius: MEDIA_RADIUS
+            border_w: if look.ground is .Ring { RING_WIDTH } else { 0.0 }, border_color: p.focus
+        })
+    }
+    let x = l.avatar.x + (AVATAR - THREAD_LINE_WIDTH) / 2.0
+    if s.line is .Begins | .BeginsOver | .GoesOn {
+        let top = l.avatar.bottom() + THREAD_LINE_GAP
+        let end = l.h - if s.line is .BeginsOver { 0.0 } else { THREAD_LINE_GAP }
+        let at = ui.Rect.new(x, top, THREAD_LINE_WIDTH, std.num.max(end - top, 0.0))
+        kit.fill_rect(mut v, at, p.separator, THREAD_LINE_WIDTH / 2.0)
+    }
+}
+priv fn PostLayout.draw_header<M: std.Clone>(
+    l: PostLayout, mut v: ui.View<M>, s: PostView, look: Look, tips: kit.TooltipState, p: kit.Palette
+    send: (move Action) -> M from {}
+) {
+    let author: view client.feed.posts.Person = s.post.author
+    let (strong, quiet) = (p.font_with_face(.Body, ui.FACE_SEMIBOLD), p.font(.Body))
+    let gap: f32 = 5.0
+    let age_w = v.measure_text(s.age, quiet)
+    let dot_w = v.measure_text("·", quiet)
+    let room = std.num.max(l.text_w - age_w - dot_w - gap * 2.0, 0.0)
+    let name = kit.truncate(mut v, author.name, strong, room, .Tail)
+    let name_w = v.measure_text(name, strong)
+    let x = l.x
+    kit.paint_text(mut v, name, x, l.name_baseline, name_w, strong, p.label)
+    x += name_w + gap
+    if !author.is_you() {
+        // A handle that doesn't fit says less than none.
+        let handle = "@${author.handle}"
+        let handle_w = v.measure_text(handle, quiet)
+        if x - l.x + handle_w <= room {
+            kit.paint_text(mut v, handle, x, l.name_baseline, handle_w, quiet, p.secondary)
+            x += handle_w + gap
+        }
+    }
+    kit.paint_text(mut v, "·", x, l.name_baseline, dot_w, quiet, p.tertiary)
+    x += dot_w + gap
+    kit.paint_text(mut v, s.age, x, l.name_baseline, age_w, quiet, p.secondary)
+    if !s.answers.is_empty() {
+        let font = p.font(.Subheadline)
+        let words = kit.truncate(mut v, s.answers, font, l.text_w, .Tail)
+        kit.paint_text(mut v, words, l.x, l.answers_baseline, v.measure_text(words, font), font, p.secondary)
+    }
+    let line = ui.Rect.new(0.0, l.avatar.y, 0.0, p.line_height(.Body))
+    kit.place(mut v, "age", ui.Rect { x, w: age_w, ..line }) { mut v =>
+        let tip = v.open_stack("tip", ui.Box { w: .Fill, h: .Fill })
+        v.end(move tip)
+        v.on_input { move _e => .Pass }
+        v.skip_tab()
+        v.keep_focus()
+        v.decorative()
+        let me = v.scope_id().child("tip")
+        kit.tooltip_for(mut v, me, tips, look.written) { move m => send(.Tip(move m)) }
+    }
+    draw_avatar(mut v, l.avatar, author, p)
+    if !(author.role is .Agent { .. }) { return }
+    for (key, at) in [("author", ui.Rect { x: l.x, w: name_w, ..line }), ("face", l.avatar)] {
+        kit.place(mut v, key, at) { mut v =>
+            let me = v.scope_id().child("button")
+            if key == "author" && v.is_hovered(me) {
+                kit.fill_rect(mut v, ui.Rect.new(0.0, at.h - 1.5, at.w, 1.0), p.label)
+            }
+            kit.invisible_button(mut v, "Open ${author.name}", at.w, at.h, p, send(.OpenAuthor))
+            v.cursor(.Pointer)
+            v.skip_tab()
+            v.keep_focus()
+            kit.tooltip_for(mut v, me, tips, "Open ${author.name}") { move m => send(.Tip(move m)) }
+        }
+    }
+}
+/// The circle that stands for somebody.
+pub fn draw_avatar<M>(mut v: ui.View<M>, at: ui.Rect, who: client.feed.posts.Person, p: kit.Palette) {
+    if !who.is_you() {
+        kit.place(mut v, "avatar", at) { mut v =>
+            kit.avatar(mut v, "one", kit.Person { name: who.name.clone() }, kit.Avatar { side: at.w }, p)
+            v.decorative()
+        }
+        return
+    }
+    kit.place_styled(mut v, "avatar", at, ui.Style { corners: .Circle, bg: .Some(p.accent) }) { mut v =>
+        let icon = client.icons.Icon.Person.symbol()
+        kit.draw_symbol(mut v, "you", icon, at.w / 2.0, at.w * 0.45, ui.SYMBOL_REGULAR, p.on_accent)
+    }
+    v.decorative()
+}
+priv fn PostLayout.draw_text<M: std.Clone>(
+    l: PostLayout, mut v: ui.View<M>, s: PostView, look: Look, tools: TextTools, tips: kit.TooltipState
+    p: kit.Palette, send: (move Action) -> M from {}
+) {
+    let (selected, has_keyboard): (Option<(u32, u32)>, bool) = match look.selected {
+        .Some(one) => (.Some((one.from, one.to)), one.has_keyboard), .None => (.None, false)
+    }
+    let a = kit.markdown.DocPainter {
+        doc: s.text.doc, layout: l.text, x: 0.0, y: 0.0, visible_top: -1.0e9, visible_bottom: 1.0e9, w: l.text_w, p
+        now: v.now_ns, is_animated: false, selected_bytes: selected
+        selection_color: p.selected_text_background(has_keyboard), hovered_link: look.hovered_link, reveals: []
+        scroll_areas: tools.areas, tooltips: tips
+    }
+    kit.place(mut v, "text", ui.Rect.new(l.x, l.text_y, l.text_w, l.text_h)) { mut v =>
+        a.paint(mut v)
+        if a.has_controls() {
+            a.draw_controls(mut v) { move act => match move act {
+                .OpenLink { to, .. } => send(.OpenLink(to)), .Tip(m) => send(.Tip(move m))
+                // Words without markup have nothing else.
+                _ => send(.Tip(.Leave(ui.Id.none())))
+            } }
+        }
+    }
+}
+/// The place of a picture, before there is one to show in it.
+priv fn PostLayout.draw_media<M: std.Clone>(
+    l: PostLayout, mut v: ui.View<M>, m: client.feed.posts.Media, i: u64, p: kit.Palette
+    send: (move Action) -> M from {}
+) {
+    let at = l.media[i]
+    let look = ui.Style { radius: MEDIA_RADIUS, bg: .Some(p.fill_weak), clip_children: true }
+    let g = kit.open_place_at(mut v, "media $i", at.x, at.y)
+    let box = v.open_stack("box", ui.Box { w: .Fixed(at.w), h: .Fixed(at.h), style: v.style(look) })
+    let icon = if m.kind is .Video { client.icons.Icon.Play } else { client.icons.Icon.Image }
+    kit.draw_symbol(mut v, "kind", icon.symbol(), at.w / 2.0, 20.0, ui.SYMBOL_REGULAR, p.tertiary)
+    v.end(move box)
+    v.on_click(send(.OpenMedia(i)))
+    v.describe_name(m.name)
+    v.skip_tab()
+    v.keep_focus()
+    v.end(move g)
+}

@@ -18,6 +18,7 @@ pub enum PaneEvent {
     Found(client.find.Answer)
     Browser(client.links.Answer)
     Model(client.models.Event)
+    Body(client.chats.BodyEvent)
     Chat(client.chats.ChatEvent), Document(client.workspaces.DocumentEvent), Review(client.workspaces.ReviewEvent)
     Terminal(client.workspaces.TerminalEvent)
 }
@@ -105,6 +106,7 @@ pub fn State.accepts(s: State, event: PaneEvent) -> bool {
     match event {
         .Found(e) => s is .Chat(part) && part.awaits_find(e)
         .Browser(e) => s is .Chat(part) && part.awaits_browser(e)
+        .Body(e) => s is .Chat(part) && part.accepts_body(e.id)
         .Model(e) => s is .Chat(part) && part.accepts_model(e)
         .Chat(e) => s is .Chat(part) && part.accepts(e)
         .Terminal(e) => s is .Shell(part) && part.accepts(e)
@@ -116,6 +118,7 @@ pub fn Msg.event(move event: PaneEvent) -> Msg {
     match move event {
         .Found(e) => .Chat(.Found(move e))
         .Browser(e) => .Chat(.BrowserAnswer(e))
+        .Body(e) => .Chat(.Body(move e))
         .Model(e) => .Chat(.Composer(.Model(move e)))
         .Chat(e) => .Chat(.Event(move e))
         .Terminal(e) => .Shell(.Event(move e))
@@ -129,12 +132,13 @@ pub fn State.file(s: State) -> Option<str> {
 
 /// `shows` is whether the tab is the selected one.
 pub fn State.ask(s: State, space: client.workspaces.Workspace, tab: str, pane: u64, shows: bool) -> Option<Msg> needs {
-    client.find.Search, client.links.Browser, client.models.Models
+    client.find.Search, client.links.Browser, client.models.Models, client.chats.Bodies
     client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals
 } {
     if s is .Chat(part) {
         if part.ask_find() is .Some(m) { return .Some(.Chat(move m)) }
         if part.ask_browser() is .Some(m) { return .Some(.Chat(move m)) }
+        if shows && part.ask_body(space.machine) is .Some(m) { return .Some(.Chat(move m)) }
         if part.ask_models(space.machine, shows) is .Some(m) { return .Some(.Chat(move m)) }
         let m = part.ask(space.machine, shows) ?? return .None
         return .Some(.Chat(move m))
@@ -201,3 +205,5 @@ pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
 }
 pub fn Msg.find_chat() -> Msg { .Chat(.ShowFind) }
 pub fn Msg.find_step(back: bool) -> Msg { .Chat(.Find(if back { .Previous } else { .Next })) }
+pub fn State.can_quote(s: State) -> bool { s is .Chat(part) && part.can_quote() }
+pub fn Msg.add_quote() -> Msg { .Chat(.AddToChat) }

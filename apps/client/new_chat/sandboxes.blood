@@ -53,3 +53,15 @@ fn received(text: Prompt, box: api.Sandbox) -> Progress {
         }
     }
 }
+
+fn State.add_profiles(s: State, mut menu: kit.ComboMenu) {
+    if s.profiles is .Ready(all) {
+        for item in all {
+            menu.options.push(kit.ComboOption {
+                id: item.id.clone(), title: item.name.clone(), symbol: client.icons.Icon.Sandbox.symbol()
+                section: "Sandboxes"
+            })
+        }
+    }
+    if s.place is .Sandbox(profile) { menu.selected = profile.clone() }
+}

@@ -65,6 +65,11 @@ pub fn State.open(
 /// Call it after everything that changes what is known.
 pub fn State.refresh(mut s: State, known: pages.Known, now: u64) {
     s.page = pages.page(s.place, known)
+    if s.place is .Plugins {
+        for key in s.form.entered() {
+            if !known.plugins.keeps_field(key) { s.form.forget(key) }
+        }
+    }
     s.form.follow(s.page)
     s.find_again(known)
     s.apply_list(now)

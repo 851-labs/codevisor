@@ -80,8 +80,7 @@ static WGPUTexture show_frame(Frame *f, const UiFrame *frame, uint64_t *waited) 
     *waited = now_us() - start;
     if (!shown) return NULL;
     if (r->gpu->show_format != r->surface_format) {
-        if (r->gpu->pipes[PIPE_SHOW]) wgpuRenderPipelineRelease(r->gpu->pipes[PIPE_SHOW]);
-        r->gpu->pipes[PIPE_SHOW] = NULL;
+        drop_pipe(r->gpu, PIPE_SHOW);
         r->gpu->show_format = r->surface_format;
     }
     WGPUTextureView view = wgpuTextureCreateView(shown, NULL);

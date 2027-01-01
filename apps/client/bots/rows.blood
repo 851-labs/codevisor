@@ -133,6 +133,7 @@ priv fn describe(mut row: kit.navigation.Item, x: client.workspaces.BotSession) 
     match x.attention {
         .Working => { row.subtitle = "Working…"; row.indicator = .Dot(.Green) }
         .Question => { row.subtitle = "Needs your answer"; row.indicator = .Dot(.Orange) }
+        .Approval => { row.subtitle = "Needs your approval"; row.indicator = .Dot(.Orange) }
         .Failed { reason } => { row.subtitle = "Failed · $reason"; row.indicator = .Dot(.Red) }
         .Unread => { row.indicator = .Dot(.Accent); row.is_emphasized = true }
         .None => {}

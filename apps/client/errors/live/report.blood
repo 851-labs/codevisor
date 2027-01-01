@@ -1,0 +1,69 @@
+namespace client.errors.live
+
+/// The values in a pending file are untrusted. Only numbers and closed vocabularies survive decoding.
+@derive(std.Json) struct Record {
+    kind: u8
+    steps: Vec<u8>
+    frames: Vec<u32>
+    build: u64
+}
+struct Build {
+    version: str
+    number: u64
+    channel: str
+    system: str
+    revision: str
+    graphics: str
+}
+priv fn version_number(text: str) -> bool {
+    let parts = std.text.split(text, ".")
+    if parts.is_empty() || parts.len() > 3 { return false }
+    for part in parts {
+        if part.is_empty() || part.len() > 6 { return false }
+        for b in std.bytes.of_str(part) { if b < '0' || b > '9' { return false } }
+    }
+    true
+}
+priv fn step_name(code: u8) -> Option<str> {
+    match code {
+        1 => .Some("start"), 2 => .Some("open workspace"), 3 => .Some("open chat")
+        4 => .Some("send prompt"), 5 => .Some("settings"), 6 => .Some("draw"), _ => .None
+    }
+}
+priv fn fault_name(code: u8) -> Option<str> {
+    match code {
+        1 => .Some("RestoreFailed"), 2 => .Some("RenderFailed"), 3 => .Some("BloodTrap")
+        4 => .Some("NativeCrash"), 5 => .Some("WindowHang"), _ => .None
+    }
+}
+
+/// Symbols come from the matching executable. Never take a function name from a log or the pending file.
+fn envelope(r: Record, b: Build, symbol: u32 -> Option<str>) -> Option<str> needs { std.sys.Random } {
+    if r.build != b.number || r.build == 0 || !version_number(b.version) || !version_number(b.revision) { return .None }
+    if b.channel != "alpha" && b.channel != "stable" { return .None }
+    if b.system != "Linux" && b.system != "Windows" && b.system != "macOS" { return .None }
+    if !["AMD", "Intel", "NVIDIA", "Apple", "Software", "Unknown"].any({ name => name == b.graphics }) { return .None }
+    if r.steps.len() > 8 || r.frames.len() > 64 { return .None }
+    let kind = fault_name(r.kind)?
+    let crumbs: Vec<str> = []
+    for step in r.steps {
+        let name = step_name(step)?
+        crumbs.push("{\"category\":\"ui\",\"message\":\"$name\"}")
+    }
+    let frames: Vec<str> = []
+    for index in r.frames {
+        let name = symbol(index) ?? continue
+        frames.push("{\"function\":${std.json.encode(name)},\"in_app\":true}")
+    }
+    frames.reverse()
+    if frames.is_empty() { return .None }
+    let id = std.Uuid.text(std.Uuid.v4() ?? return .None).replace("-", "")
+    let head = "{\"event_id\":\"$id\"}\n{\"type\":\"event\"}\n"
+    let event = "{\"event_id\":\"$id\",\"platform\":\"other\",\"level\":\"error\",\"environment\":\"trial\","
+    event.push("\"release\":\"codevisor-client@${b.version}\",\"dist\":\"${b.number}\",")
+    event.push("\"tags\":{\"runtime\":\"client\",\"update_channel\":\"${b.channel}\"},")
+    event.push("\"contexts\":{\"os\":{\"name\":\"${b.system}\",\"version\":\"${b.revision}\"},")
+    event.push("\"gpu\":{\"name\":\"${b.graphics}\"}},\"breadcrumbs\":[${std.text.join(crumbs, ",")}],")
+    event.push("\"exception\":{\"values\":[{\"type\":\"$kind\",\"stacktrace\":{\"frames\":[${std.text.join(frames, ",")}]}}]}}")
+    .Some("$head$event")
+}

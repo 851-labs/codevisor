@@ -7,6 +7,7 @@ pub const PINNED: str = "00000000-0000-4000-8000-000000000001"
 pub struct Groups {
     pub entries: Vec<api.SyncEntry> = []
     pub names: Vec<(str, str, str)> = []
+    priv pins: Option<Set<str>> = .None
     priv members: Map<str, str> = Map.new<str, str>()
     pub sync: Sync = .Needed
     pub prompt: Prompt = .Closed
@@ -36,6 +37,7 @@ priv fn Groups.rebuild(mut g: Groups, pending: Vec<api.SyncEntry>) {
     for e in pending { decode(e, mut names, mut members) }
     names.sort()
     g.names = move names
+    g.pin_heading()
     g.members = move members
 }
 priv fn decode(e: api.SyncEntry, mut names: Vec<(str, str, str)>, mut members: Map<str, str>) {
@@ -52,7 +54,10 @@ priv fn decode(e: api.SyncEntry, mut names: Vec<(str, str, str)>, mut members: M
     }
 }
 pub fn Groups.parent(g: Groups, member: str) -> Option<str> {
-    let id = g.members.lookup(std.text.lower(member)) ?? return .None
+    let key = std.text.lower(member)
+    if g.pins is .Some(keys) && keys.contains(key) { return .Some("section:$PINNED") }
+    let id = g.members.lookup(key) ?? return .None
+    if g.pins.is_some() && id == PINNED { return .None }
     if g.names.any({ item => item.1 == id }) { .Some("section:$id") } else { .None }
 }
 pub fn Groups.answer(mut g: Groups, id: core.RequestId, move result: Result<api.SyncDocument, api.Failure>) {
@@ -68,7 +73,7 @@ pub fn Groups.answer(mut g: Groups, id: core.RequestId, move result: Result<api.
 }
 
 pub enum Change { Before(str, Option<str>), Move(str, str), Name(Target, str), Pin(str), Dissolve(str) }
-priv fn change(key: str, move value: api.Json, deleted: bool, stamp: api.SyncTimestamp) -> api.SyncEntry {
+fn change(key: str, move value: api.Json, deleted: bool, stamp: api.SyncTimestamp) -> api.SyncEntry {
     api.SyncEntry { key: key.clone(), value, deleted: .Some(deleted), timestamp: stamp.clone() }
 }
 priv fn membership(member: str, to: str, stamp: api.SyncTimestamp) -> api.SyncEntry {
@@ -166,4 +171,27 @@ pub fn Groups.on(mut g: Groups, move m: Arrange) {
 }
 pub fn Groups.refresh(mut g: Groups) {
     if g.sync is .Ready | .Offline(_) | .Refused(_) { g.sync = .Needed }
+}
+
+/// Code keeps pins separately. A temporary pin takes priority over membership without erasing it.
+pub fn Groups.workspace_pins(mut g: Groups, pins: Vec<str>) {
+    let keys = Set.new<str>()
+    for id in pins { let _ = keys.insert(std.text.lower(id)) }
+    g.pins = .Some(move keys)
+    g.pin_heading()
+}
+priv fn Groups.pin_heading(mut g: Groups) {
+    let .Some(keys) = g.pins else { return }
+    g.names.retain { one => one.1 != PINNED }
+    if keys.len() > 0 {
+        g.names.push(("", PINNED.clone(), "Pinned"))
+        g.names.sort()
+    }
+}
+pub fn Groups.legacy_pins(g: Groups) -> Vec<str> {
+    let pins: Vec<str> = []
+    for (member, section) in g.members.entries() {
+        if section == PINNED { pins.push(std.text.upper(member)) }
+    }
+    pins
 }

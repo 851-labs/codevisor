@@ -1,0 +1,23 @@
+/// What can be asked of the machines about the feed. `client.samples` has the mock.
+namespace client.feed.posts
+
+pub service FeedService {
+    /// The newest threads of a machine, or those that are older than `before`.
+    fn load(machine: client.workspaces.MachineId, before: Option<Cursor>) -> core.RequestId
+    /// The whole thread that a post is in.
+    fn load_thread(machine: client.workspaces.MachineId, post: str) -> core.RequestId
+    fn like(machine: client.workspaces.MachineId, post: str, is_liked: bool) -> core.RequestId
+    /// Deletes it on every machine, and its replies with it.
+    fn delete(machine: client.workspaces.MachineId, post: str) -> core.RequestId
+    fn take_events() -> Vec<FeedEvent>
+}
+/// The time on the clock of the person.
+pub service LocalTime {
+    fn clock() -> WallClock
+}
+pub enum FeedEvent {
+    Loaded(core.RequestId, Result<Page, api.Failure>)
+    LoadedThread(core.RequestId, Result<Page, api.Failure>)
+    Liked(core.RequestId, Result<(), api.Failure>)
+    Deleted(core.RequestId, Result<(), api.Failure>)
+}

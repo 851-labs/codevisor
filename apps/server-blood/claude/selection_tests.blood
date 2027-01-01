@@ -1,0 +1,24 @@
+namespace server.claude
+
+test "following Claude preserves the origin of a model selection" {
+    let choices = Choices {}
+    choices.on(.Follow { model: "first" })
+    assert choices.selection is .Resolved { .. }
+    choices.on(.Follow { model: "" })
+    assert choices.selection is .Default
+    choices.on(.Choose { model: "second" })
+    choices.on(.Follow { model: "fallback" })
+    assert choices.selection is .Picked { .. }
+    assert choices.model() == "fallback"
+}
+
+test "all supported permission modes round trip" {
+    for id in ["default", "acceptEdits", "bypassPermissions", "plan", "dontAsk", "auto"] {
+        let .Some(mode) = Permission.parse(id) else {
+            assert false
+            continue
+        }
+        assert mode.id() == id
+    }
+    assert Permission.parse("unknown") is .None
+}

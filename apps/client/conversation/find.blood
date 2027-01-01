@@ -14,18 +14,36 @@ struct Results {
 @derive(Copy) enum Aim { Nearest, Keep(transcript.RowId, u64), Passive }
 
 pub fn State.ask_find(s: State) -> Option<Msg> needs { client.find.Search } {
+    if s.original is .Requested(q, from) {
+        let job = client.find.Query { goal: .Original, needle: q.text.clone(), entries: s.entries(from, .Original) }
+        return .Some(.Locating(client.find.Search.look(move job)))
+    }
     let .Open(r) = s.search else { return .None }
     let .Queued(from) = r.phase else { return .None }
-    let entries: Vec<client.find.Entry> = []
-    for i in from..s.transcript.rows.len() {
-        let row = s.transcript.rows[i]
-        if row.shape is .Prompt { entries.push(client.find.Entry { row: i, source: .Prompt(row.text.clone()) }) }
-        if row.shape is .Reply { entries.push(client.find.Entry { row: i, source: .Reply(row.text.clone()) }) }
-    }
+    let entries = s.entries(from, .Matches)
     let q = client.find.Query { needle: s.find.to_query().text, entries: move entries }
     .Some(.Searching(client.find.Search.look(move q)))
 }
+priv fn State.entries(s: State, from: u64, goal: client.find.Goal) -> Vec<client.find.Entry> {
+    let entries: Vec<client.find.Entry> = []
+    // Match the Mac's quote lookup window. A normal search always reaches the end.
+    let count = s.transcript.rows.len()
+    let stop = if goal is .Original { std.num.min(count, from + 64) } else { count }
+    for i in from..stop {
+        let row = s.transcript.rows[i]
+        if goal is .Original && row.shape is .Work {
+            entries.push(client.find.Entry { row: i, source: .Prompt(row.visible_work()) })
+        }
+        if goal is .Original && row.shape is .Note {
+            entries.push(client.find.Entry { row: i, source: .Prompt(row.text.clone()) })
+        }
+        if row.shape is .Prompt { entries.push(client.find.Entry { row: i, source: .Prompt(row.text.clone()) }) }
+        if row.shape is .Reply { entries.push(client.find.Entry { row: i, source: .Reply(row.text.clone()) }) }
+    }
+    move entries
+}
 pub fn State.awaits_find(s: State, answer: client.find.Answer) -> bool {
+    if s.original is .Looking(id, _) && id == answer.id() { return true }
     let .Open(r) = s.search else { return false }
     match r.phase {
         .Waiting(id, _) | .Again(id, _, _) | .Superseded(id) => id == answer.id()
@@ -72,8 +90,12 @@ fn State.searching(mut s: State, id: core.RequestId) {
     if r.phase is .Queued(i) { r.phase = .Waiting(id, i) }
     s.search = .Open(move r)
 }
-fn State.found(mut s: State, move answer: client.find.Answer) {
+fn State.found(mut s: State, move answer: client.find.Answer, mut cmds: ui.Cmds<Msg>) {
     if !s.awaits_find(answer) { return }
+    if s.original is .Looking(id, _) && id == answer.id() {
+        s.located(move answer, mut cmds)
+        return
+    }
     let .Open(r) = move std.mem.replace(mut s.search, .Closed) else { return }
     if r.phase is .Superseded(_) { r.phase = .Queued(0); s.search = .Open(move r); return }
     let .Found(_, hits) = move answer else { r.phase = .Failed; s.search = .Open(move r); return }

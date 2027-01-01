@@ -30,11 +30,13 @@ struct Workers {
     layouts: std.sync.Mutex<calls.Line<pane_sync.live.Question, pane_sync.Answer>>
     bots: std.sync.Mutex<calls.Line<bot_server.Question, workspaces.BotEvent>>
     plugins: std.sync.Mutex<calls.Line<library.PluginQuestion, workspaces.PluginEvent>>
+    bodies: std.sync.Mutex<calls.Line<chats.live.BodyQuestion, chats.BodyEvent>>
     models: std.sync.Mutex<calls.Line<models.live.Question, models.Event>>
     inspections: std.sync.Mutex<calls.Line<inspections.live.Question, inspections.Event>>
     skills: std.sync.Mutex<calls.Line<library.Question, workspaces.SkillEvent>>
     starts: std.sync.Mutex<calls.Line<projects.live.Question, projects.Event>>
     priv plugins_end: std.sync.Channel<worker.WorkerEnd<calls.Job<library.PluginQuestion>, workspaces.PluginEvent>>
+    priv bodies_end: std.sync.Channel<worker.WorkerEnd<calls.Job<chats.live.BodyQuestion>, chats.BodyEvent>>
     priv models_end: std.sync.Channel<worker.WorkerEnd<calls.Job<models.live.Question>, models.Event>>
     priv inspections_end: std.sync.Channel<worker.WorkerEnd<calls.Job<inspections.live.Question>, inspections.Event>>
     priv skills_end: std.sync.Channel<worker.WorkerEnd<calls.Job<library.Question>, workspaces.SkillEvent>>
@@ -66,6 +68,7 @@ fn Workers.open() -> Workers {
     let (layouts, layouts_end) = calls.Line.open<pane_sync.live.Question, pane_sync.Answer>()
     let (bots, bots_end) = calls.Line.open<bot_server.Question, workspaces.BotEvent>()
     let (plugins, plugins_end) = calls.Line.open<library.PluginQuestion, workspaces.PluginEvent>()
+    let (bodies, bodies_end) = calls.Line.open<chats.live.BodyQuestion, chats.BodyEvent>()
     let (models, models_end) = calls.Line.open<models.live.Question, models.Event>()
     let (inspections, inspections_end) = calls.Line.open<inspections.live.Question, inspections.Event>()
     let (skills, skills_end) = calls.Line.open<library.Question, workspaces.SkillEvent>()
@@ -84,6 +87,7 @@ fn Workers.open() -> Workers {
         layouts: std.sync.Mutex.new(move layouts), layouts_end: move layouts_end
         bots: std.sync.Mutex.new(move bots), bots_end: move bots_end
         plugins: std.sync.Mutex.new(move plugins), plugins_end: move plugins_end
+        bodies: std.sync.Mutex.new(move bodies), bodies_end: move bodies_end
         models: std.sync.Mutex.new(move models), models_end: move models_end
         inspections: std.sync.Mutex.new(move inspections), inspections_end: move inspections_end
         skills: std.sync.Mutex.new(move skills), skills_end: move skills_end
@@ -123,11 +127,13 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
                 calls.run_worker<library.PluginQuestion, workspaces.PluginEvent>(k.plugins_end)
             }
         }
+        let bodies = fork { calls.run_worker<chats.live.BodyQuestion, chats.BodyEvent>(k.bodies_end) }
         let models = fork { calls.run_worker<models.live.Question, models.Event>(k.models_end) }
         let inspections = fork { calls.run_worker<inspections.live.Question, inspections.Event>(k.inspections_end) }
         let skills = fork { calls.run_worker<library.Question, workspaces.SkillEvent>(k.skills_end) }
         let starts = fork { calls.run_worker<projects.live.Question, projects.Event>(k.starts_end) }
         defer std.tasks.Task.cancel(move plugins)
+        defer std.tasks.Task.cancel(move bodies)
         defer std.tasks.Task.cancel(move models)
         defer std.tasks.Task.cancel(move inspections)
         defer std.tasks.Task.cancel(move skills)
@@ -153,6 +159,7 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
         let _ = k.layouts.with { mut l => l.flush(deadline) }
         let _ = k.bots.with { mut l => l.flush(deadline) }
         let _ = k.plugins.with { mut l => l.flush(deadline) }
+        let _ = k.bodies.with { mut l => l.flush(deadline) }
         let _ = k.models.with { mut l => l.flush(deadline) }
         let _ = k.inspections.with { mut l => l.flush(deadline) }
         let _ = k.skills.with { mut l => l.flush(deadline) }
@@ -170,6 +177,7 @@ fn Workers.close(move k: Workers) {
         filing, filing_end,
         layouts, layouts_end,
         bots, bots_end,
+        bodies, bodies_end,
         plugins, plugins_end, skills, skills_end, models, models_end,
         inspections, inspections_end,
         starts, starts_end,
@@ -178,6 +186,7 @@ fn Workers.close(move k: Workers) {
     calls.Line.close(std.sync.Mutex.into_inner(move layouts), move layouts_end)
     calls.Line.close(std.sync.Mutex.into_inner(move bots), move bots_end)
     calls.Line.close(std.sync.Mutex.into_inner(move plugins), move plugins_end)
+    calls.Line.close(std.sync.Mutex.into_inner(move bodies), move bodies_end)
     calls.Line.close(std.sync.Mutex.into_inner(move models), move models_end)
     calls.Line.close(std.sync.Mutex.into_inner(move inspections), move inspections_end)
     calls.Line.close(std.sync.Mutex.into_inner(move skills), move skills_end)

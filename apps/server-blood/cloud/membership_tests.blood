@@ -1,0 +1,22 @@
+namespace server.cloud
+
+test "leaving invalidates a join before it can publish its worker" {
+    let membership: Enrollment = .Away { generation: 0 }
+    let (first, old) = membership.depart(.Replace)
+    Enrollment.release(move old)
+    assert membership.accepts(first)
+    let (_, joining) = membership.depart(.Leave)
+    Enrollment.release(move joining)
+    assert !membership.accepts(first)
+    let (second, away) = membership.depart(.Replace)
+    Enrollment.release(move away)
+    assert !membership.accepts(first)
+    assert membership.accepts(second)
+    Enrollment.release(move membership)
+}
+
+test "dial attempts retain the visible reason while awaiting welcome" {
+    assert Dial.Initial.standing().name() == "connecting"
+    assert Dial.Recheck.standing().name() == "revoked"
+    assert Dial.Retry.standing().name() == "reconnecting"
+}

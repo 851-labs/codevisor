@@ -1,0 +1,88 @@
+/// Going somewhere in a column: to an end, to an item, a page on.
+namespace client.feed.column
+
+/// Free above and below an item that comes into sight.
+priv const REVEAL_MARGIN: f32 = 8.0
+/// A page keeps this much of what was there.
+priv const PAGE_OVERLAP: f32 = 40.0
+/// A longer way than this many heights of the column isn't shown. Its last part is.
+priv const LONGEST_WAY: f32 = 2.0
+
+fn Column.go_to(mut c: Column, y: f32, now: u64) {
+    let to = std.num.clamp(y, 0.0, c.scroll.max_offset())
+    if c.room.is_motion_reduced || c.room.h <= 0.0 { return c.scroll.jump_to(to) }
+    let (from, far) = (c.scroll.offset(now), c.room.h * LONGEST_WAY)
+    if (to - from).abs() > far { c.scroll.jump_to(if to > from { to - far } else { to + far }) }
+    c.scroll.animate_to(to, now)
+}
+pub fn Column.go_to_top(mut c: Column, now: u64) {
+    c.hold = .Reading
+    c.go_to(0.0, now)
+}
+/// To the end of what is there now. What comes after that comes below.
+pub fn Column.go_to_end(mut c: Column, now: u64) {
+    if c.keys.is_empty() { return }
+    c.hold = .EndOf(c.keys[c.keys.len() - 1])
+    c.go_to(c.scroll.max_offset(), now)
+}
+/// To the end, and it stays there when more comes, until somebody scrolls.
+pub fn Column.follow_end(mut c: Column, now: u64) {
+    c.hold = .End
+    c.go_to(c.scroll.max_offset(), now)
+}
+/// At once, as for a page that opens.
+pub fn Column.start_at_top(mut c: Column) {
+    c.hold = .Reading
+    c.scroll.jump_to(0.0)
+}
+/// The heights that a page is for the keys.
+pub fn Column.page(mut c: Column, back: bool, now: u64) {
+    let by = std.num.max(c.sight() - PAGE_OVERLAP, c.sight() / 2.0)
+    c.hold = .Reading
+    c.go_to(c.scroll.target() + if back { -by } else { by }, now)
+}
+/// The height in which nothing lies over the column.
+priv fn Column.sight(c: Column) -> f32 { std.num.max(c.room.h - c.room.above - c.room.below, 1.0) }
+
+/// The offset nearest to `from` at which all of item `i` shows, or its start if it is taller than the column.
+fn Column.offset_to_reveal(c: Column, i: u64, from: f32) -> f32 {
+    let (top, bottom) = (c.tops[i] - c.room.above - REVEAL_MARGIN, c.tops[i + 1] - c.room.above + REVEAL_MARGIN)
+    std.num.min(top, std.num.max(from, bottom - c.sight()))
+}
+/// Scrolls just far enough that item `i` shows.
+pub fn Column.reveal(mut c: Column, i: u64, now: u64) {
+    if i >= c.keys.len() { return }
+    let from = c.scroll.target()
+    let to = c.offset_to_reveal(i, from)
+    c.hold = .Reading
+    if to != from { c.go_to(to, now) }
+}
+/// Begins with this item in sight, also while the heights above it are still guesses.
+pub fn Column.start_at(mut c: Column, key: u64) { c.hold = .Item(key) }
+/// For the arrow keys: goes on in an item that is taller than the column, as long as there is more of it that way.
+pub fn Column.scroll_within(mut c: Column, i: u64, back: bool, now: u64) -> bool {
+    if i >= c.keys.len() { return false }
+    let from = c.scroll.target()
+    let rest = if back { from - (c.tops[i] - c.room.above) } else { c.tops[i + 1] - c.room.above - (from + c.sight()) }
+    if rest <= REVEAL_MARGIN || c.tops[i + 1] - c.tops[i] <= c.sight() { return false }
+    let by = std.num.min(rest + REVEAL_MARGIN, c.sight() / 2.0)
+    c.hold = .Reading
+    c.go_to(from + if back { -by } else { by }, now)
+    true
+}
+/// The offset where the column rests or goes.
+pub fn Column.aim(c: Column) -> f32 { c.scroll.target() }
+/// For a page that turns to offset `y`: the first item that shows from its start then, or with `back` off the last one
+/// that does.
+pub fn Column.item_near(c: Column, y: f32, back: bool) -> u64 {
+    if c.keys.is_empty() { return 0 }
+    if !back { return c.item_at(y + c.room.h - c.room.below - 1.0) }
+    let first = c.item_at(y + c.room.above)
+    if c.tops[first] < y && first + 1 < c.keys.len() { first + 1 } else { first }
+}
+/// A column that takes the place of another one begins with its size, so that its first frame is right.
+pub fn Column.start_like(mut c: Column, other: Column) {
+    c.room = other.room
+    c.focus = other.focus
+    c.scroll.viewport_len = other.room.h
+}

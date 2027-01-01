@@ -1,10 +1,10 @@
 namespace server.claude
 
 pub fn Session.set_mode(session: Session, mode: str) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
-    if !is_mode(mode) { fail server.harness.failed("Unknown mode: $mode") }
+    let .Some(permission) = Permission.parse(mode) else { fail server.harness.failed("Unknown mode: $mode") }
     let _ = session.request("set_permission_mode", server.values.object().with_text("mode", mode))?
     session.change { mut state =>
-        state.choices.mode = mode.clone()
+        state.choices.on(.Mode { mode: permission })
         state.emitter.update(server.values.object().with_text("modeId", mode))
     }
 }
@@ -12,7 +12,7 @@ pub fn Session.set_mode(session: Session, mode: str) needs { server.harness.Harn
 pub fn Session.set_option(session: Session, id: str, value: str) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
     match id {
         "model" => session.pick_model(value)?,
-        "effort" => session.pick_effort(value, value != DEFAULT_EFFORT)?,
+        "effort" => session.pick_effort(if value == DEFAULT_EFFORT { .Default } else { .Picked { level: value.clone() } })?,
         "speed" => session.pick_speed(value == "fast")?,
         _ => fail server.harness.failed("Unknown config option: $id"),
     }
@@ -50,32 +50,31 @@ priv fn Session.pick_model(session: Session, value: str) needs { server.harness.
     let model = server.harness.passed(session.change { mut state => try state.choices.requested_model(value) })?
     let _ = session.request("set_model", server.values.object().with_text("model", model))?
     let has_picked = session.change { mut state =>
-        state.choices.model = model.clone()
-        state.choices.is_default_model = false
-        state.choices.has_picked_effort
+        state.choices.on(.Choose { model: model.clone() })
+        state.choices.effort is .Picked { .. }
     }
     if has_picked { session.change { mut state => state.drop_unknown_effort() } } else { session.follow_model_effort(model)? }
-    let loses_speed = session.change { mut state => state.choices.is_fast && !state.choices.has_fast_mode() }
+    let loses_speed = session.change { mut state => state.choices.pace == .Fast && !state.choices.has_fast_mode() }
     if loses_speed { session.pick_speed(false)? }
 }
 
 priv fn Session.follow_model_effort(session: Session, model: str) fails { server.harness.Failure } {
-    let (effort, current) = session.change { mut state => (learned_effort(state.memory, model) ?? DEFAULT_EFFORT.clone(), state.choices.effort.clone()) }
-    if effort != current { session.pick_effort(effort, false)? }
+    let (effort, current) = session.change { mut state => (learned_effort(state.memory, model) ?? DEFAULT_EFFORT.clone(), state.choices.effort.value()) }
+    if effort != current { session.pick_effort(Effort.learned(effort))? }
 }
 
-priv fn Session.pick_effort(session: Session, effort: str, is_picked: bool) fails { server.harness.Failure } {
-    let level = if effort == DEFAULT_EFFORT { server.values.null() } else { server.values.text(effort) }
-    session.apply_setting("effortLevel", level)?
-    session.change { mut state =>
-        state.choices.effort = effort.clone()
-        state.choices.has_picked_effort = is_picked
+priv fn Session.pick_effort(session: Session, effort: Effort) fails { server.harness.Failure } {
+    let level = match effort {
+        .Default => server.values.null(),
+        .Picked { level } | .Learned { level } => server.values.text(level),
     }
+    session.apply_setting("effortLevel", level)?
+    session.change { mut state => state.choices.on(.Effort { effort: effort.clone() }) }
 }
 
 priv fn Session.pick_speed(session: Session, is_fast: bool) fails { server.harness.Failure } {
     session.apply_setting("fastMode", server.values.flag(is_fast))?
-    session.change { mut state => state.choices.is_fast = is_fast }
+    session.change { mut state => state.choices.on(.Speed { speed: speed_of(is_fast) }) }
 }
 
 priv fn Session.apply_setting(session: Session, name: str, value: server.values.Value) fails { server.harness.Failure } {
@@ -84,7 +83,6 @@ priv fn Session.apply_setting(session: Session, name: str, value: server.values.
 }
 
 priv fn State.drop_unknown_effort(mut state: State) {
-    if state.choices.efforts().contains(state.choices.effort) { return }
-    state.choices.effort = DEFAULT_EFFORT.clone()
-    state.choices.has_picked_effort = false
+    if state.choices.efforts().contains(state.choices.effort.value()) { return }
+    state.choices.on(.Effort { effort: .Default })
 }

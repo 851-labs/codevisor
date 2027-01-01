@@ -6,8 +6,7 @@ priv const QUESTION_TOOL: str = "AskUserQuestion"
 priv const STATS_EVERY_MS: f64 = 250.0
 
 pub struct Reading {
-    pub message: Option<str> = .None,
-    pub has_streamed: bool = false,
+    stream: MessageStream = .Absent,
     pub subagent_messages: std.Map<str, str> = std.Map.new<str, str>(),
     pub subagent_texts: std.Map<str, str> = std.Map.new<str, str>(),
 }
@@ -71,8 +70,7 @@ priv fn State.begin_message(mut state: State, event: server.values.Value, parent
         if id is .Some(known) && known != "" { let _ = state.reading.subagent_messages.put(owner.clone(), known.clone()) }
         return
     }
-    state.reading.message = id.clone()
-    state.reading.has_streamed = false
+    state.reading.stream.on(.Start { id })
     let took_steer = state.absorb_steers()
     if took_steer { state.start_turn(.Command) } else { state.notice_turn() }
     state.phase.update(.MessageStarted)
@@ -121,17 +119,15 @@ priv fn State.show_text(mut state: State, text: str, parent: Option<str>) needs 
     if text == "" { return }
     let message: Option<str> = match parent {
         .Some(owner) => state.reading.subagent_messages.get_cloned(owner),
-        .None => state.reading.message.clone(),
+        .None => state.reading.stream.id(),
     }
-    if parent is .None { state.reading.has_streamed = true }
+    if parent is .None { state.reading.stream.on(.Text) }
     state.emitter.output(text_chunk("agent_message_chunk", text).with_some_text("messageId", message).with_some_text("parentToolCallId", parent))
 }
 
 priv fn State.label_text(mut state: State, parent: Option<str>, phase: str) needs { server.harness.EmitHost } {
-    if parent is .Some(_) || !state.reading.has_streamed { return }
-    let message = state.reading.message.clone() ?? ""
-    if message == "" { return }
-    state.reading.has_streamed = false
+    if parent is .Some(_) { return }
+    let .Some(message) = state.reading.stream.take_label() else { return }
     state.emitter.output(text_chunk("agent_message_chunk", "").with_text("messageId", message).with_text("phase", phase))
 }
 

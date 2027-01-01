@@ -4,19 +4,9 @@ priv linear struct Keeping { app: server.app.App, generation: u64 }
 
 pub enum Parting { Stopped, Revoked, Unsupported, Lost }
 
-priv struct Pulse { is_welcomed: bool, welcome_by: u64, ping_at: u64, pong_by: Option<u64>, reason: str }
-
-pub const CONNECTED: str = "connected"
-const CONNECTING: str = "connecting"
-priv const RECONNECTING: str = "reconnecting"
-priv const REVOKED: str = "revoked"
-priv const UNSUPPORTED: str = "unsupported-protocol"
 priv const FEATURES: [str; 2] = ["machine-peers-v1", "connected-agents-v1"]
 priv const DIAL_MS: u64 = 15000
 priv const TICK_MS: u64 = 1000
-priv const WELCOME_NS: u64 = 15000000000
-priv const PING_NS: u64 = 30000000000
-priv const PONG_NS: u64 = 10000000000
 priv const RECHECK_MS: f64 = 300000.0
 priv const FIRST_DELAY_MS: f64 = 500.0
 priv const LONGEST_DELAY_MS: f64 = 30000.0
@@ -58,25 +48,20 @@ priv fn Keeping.stay(keeping: Keeping, identity: Identity, hub: server.relay.Hub
     let attempt = std.sync.Shared.new_atomic<u64>(0)
     defer std.sync.Shared.release_atomic(move attempt)
     refresh_endpoints(app.settings.data, identity.address)
-    let is_revoked = false
     while keeping.is_wanted() {
-        if !is_revoked { keeping.stand(if tries_of(attempt) == 0 { CONNECTING } else { RECONNECTING }) }
         let parting = keeping.connect_once(identity, hub, receiver, attempt)
-        app.cloud.let_line_go(keeping.generation)
-        app.cloud.detach_roles()
+        app.cloud.detach_roles(keeping.generation)
         let is_held = parting is .Lost && hub.lose()
-        if !is_held { drop_channels(app, hub, receiver) }
+        if !is_held { drop_channels(app, keeping.generation, hub, receiver) }
         match parting {
             .Stopped => return,
-            .Unsupported => return keeping.stand(UNSUPPORTED),
+            .Unsupported => return keeping.stand(.Unsupported),
             .Revoked => {
-                is_revoked = true
-                keeping.stand(REVOKED)
+                keeping.stand(.Revoked)
                 keeping.wait(RECHECK_MS, hub, receiver)
             },
             .Lost => {
-                is_revoked = false
-                keeping.stand(RECONNECTING)
+                keeping.stand(.Reconnecting)
                 let delay = random_part() * std.num.min(LONGEST_DELAY_MS, FIRST_DELAY_MS * (1 << std.num.min(tries_of(attempt), MOST_DOUBLINGS)).to_f64())
                 bump(attempt)
                 keeping.wait(delay, hub, receiver)
@@ -89,10 +74,10 @@ priv fn tries_of(attempt: std.sync.Shared<std.sync.Atomic<u64>>) -> u64 { attemp
 
 priv fn bump(attempt: std.sync.Shared<std.sync.Atomic<u64>>) { let _ = attempt.with { count => count.fetch_add(1, .Relaxed) } }
 
-priv fn drop_channels(app: server.app.App, hub: server.relay.Hub, receiver: server.relay.Receiver) needs { server.app.AppHost } {
+priv fn drop_channels(app: server.app.App, generation: u64, hub: server.relay.Hub, receiver: server.relay.Receiver) needs { server.app.AppHost } {
     hub.forget()
     receiver.drop_all()
-    if move app.cloud.opener() is .Some(opener) {
+    if move app.cloud.opener(.Some(generation)) is .Some(opener) {
         opener.drop_all()
         server.relay.Opener.release(move opener)
     }
@@ -104,20 +89,20 @@ priv fn Keeping.wait(keeping: Keeping, delay_ms: f64, hub: server.relay.Hub, rec
     while keeping.is_wanted() && steady_ms() < until {
         if has_channels && !hub.is_ready() {
             has_channels = false
-            drop_channels(keeping.app, hub, receiver)
+            drop_channels(keeping.app, keeping.generation, hub, receiver)
         }
         std.sys.Clock.sleep(std.time.millis(LOOK_MS))
     }
 }
 
-priv fn Keeping.stand(keeping: Keeping, standing: str) needs { server.app.AppHost } {
+priv fn Keeping.stand(keeping: Keeping, standing: Standing) needs { server.app.AppHost } {
     if !keeping.app.cloud.stand(keeping.generation, standing) { return }
     match standing {
-        "connected" => log("Cloud: connected to ${realtime_address(keeping.app.settings.data, keeping.address())}"),
-        "reconnecting" => log("Cloud: reconnecting to relay"),
-        "revoked" => log(REMOVED),
-        "unsupported-protocol" => log("Cloud: relay requires a newer server version; disconnecting."),
-        _ => {},
+        .Connected => log("Cloud: connected to ${realtime_address(keeping.app.settings.data, keeping.address())}"),
+        .Reconnecting => log("Cloud: reconnecting to relay"),
+        .Revoked => log(REMOVED),
+        .Unsupported => log("Cloud: relay requires a newer server version; disconnecting."),
+        .Connecting => {},
     }
 }
 
@@ -169,58 +154,39 @@ priv fn Keeping.converse(keeping: Keeping, identity: Identity, hub: server.relay
     if !app.cloud.hold_line(keeping.generation, outbox) { return .Stopped }
     outbox.send_json(keeping.hello(identity, hub))
     let now = std.sys.Clock.now()
-    let pulse = std.sync.Shared.new_mutex(Pulse { is_welcomed: false, welcome_by: now + WELCOME_NS, ping_at: now, pong_by: .None, reason: "" })
+    let pulse = std.sync.Shared.new_mutex(Pulse.begin(now))
     conversation.hold(mut connection, TICK_MS, { moment, mut connection =>
         match moment {
             .Heard { message: .Text { text } } => {
                 let frame = server.values.parse_json_text(text) ?? server.values.missing()
                 if frame.is_text("t", "welcome") {
                     attempt.with { count => count.store(0, .Relaxed) }
-                    pulse.with_mutex({ mut pulse => pulse.settle() })
+                    pulse.with_mutex({ mut pulse => pulse.receive(.Welcome, outbox) })
                     keeping.welcome(identity, hub, receiver, outbox, frame)
-                } else if frame.is_text("t", "pong") { pulse.with_mutex({ mut pulse => pulse.settle() }) } else { keeping.hear(receiver, frame) }
+                } else if frame.is_text("t", "pong") { pulse.with_mutex({ mut pulse => pulse.receive(.Pong, outbox) }) } else { keeping.hear(receiver, frame) }
             },
             .Heard { message: .Binary { bytes } } => keeping.hear_envelopes(receiver, bytes),
             .Woken => hub.flush(),
             .Quiet => {
-                app.cloud.keep_roles()
-                pulse.with_mutex({ mut pulse => pulse.beat(outbox) })
+                app.cloud.keep_roles(keeping.generation)
+                pulse.with_mutex({ mut pulse => pulse.receive(.Tick, outbox) })
             },
         }
     })
-    let reason = pulse.with_mutex({ mut pulse => pulse.reason.clone() })
+    let last = pulse.with_mutex({ mut pulse => pulse.clone() })
     std.sync.Shared.release_mutex(move pulse)
     if !keeping.is_wanted() { return .Stopped }
-    if reason == "" { return closed_with(conversation.ending) }
-    log(reason)
+    let .Expired { timeout } = last else { return closed_with(conversation.ending) }
+    log(timeout.reason())
     .Lost
 }
 
-priv fn Pulse.settle(mut pulse: Pulse) needs { std.sys.Clock } {
-    if pulse.is_welcomed && pulse.pong_by is .None { return }
-    pulse.is_welcomed = true
-    pulse.pong_by = .None
-    pulse.ping_at = std.sys.Clock.now() + PING_NS
-}
-
-priv fn Pulse.beat(mut pulse: Pulse, outbox: server.http.Outbox) needs { std.sys.Clock } {
-    let now = std.sys.Clock.now()
-    if !pulse.is_welcomed {
-        if now >= pulse.welcome_by { pulse.give_up(outbox, "Cloud: relay handshake timed out; replacing the socket") }
-        return
+priv fn Pulse.receive(mut pulse: Pulse, signal: Signal, outbox: server.http.Outbox) needs { std.sys.Clock } {
+    match pulse.on(signal, std.sys.Clock.now()) {
+        .Wait => {},
+        .Ping => outbox.send_json(server.values.object().with_text("t", "ping")),
+        .Cut => outbox.cut(),
     }
-    if pulse.pong_by is .Some(until) {
-        if now >= until { pulse.give_up(outbox, "Cloud: relay heartbeat timed out; replacing the socket") }
-        return
-    }
-    if now < pulse.ping_at { return }
-    outbox.send_json(server.values.object().with_text("t", "ping"))
-    pulse.pong_by = .Some(now + PONG_NS)
-}
-
-priv fn Pulse.give_up(mut pulse: Pulse, outbox: server.http.Outbox, reason: str) {
-    pulse.reason = reason.clone()
-    outbox.cut()
 }
 
 priv fn Keeping.hello(keeping: Keeping, identity: Identity, hub: server.relay.Hub) -> server.values.Value needs { server.app.AppHost } {
@@ -249,16 +215,16 @@ priv fn Keeping.welcome(keeping: Keeping, identity: Identity, hub: server.relay.
     let held = hub.welcome(outbox, frame)
     if held is .Some(count) { log("Cloud: resumed relay session ($count held frames replayed)") } else {
         receiver.drop_all()
-        if move app.cloud.opener() is .Some(opener) {
+        if move app.cloud.opener(.Some(keeping.generation)) is .Some(opener) {
             opener.drop_all()
             server.relay.Opener.release(move opener)
         }
     }
     let machines: Option<Vec<server.values.Value>> = if frame.has("machines") { .Some(frame.items_of("machines").to_vec()) } else { .None }
     app.cloud.know_machines(keeping.generation, machines)
-    keeping.stand(CONNECTED)
+    keeping.stand(.Connected)
     server.managed.note_connected(keeping.app)
-    app.cloud.attach_roles(frame, identity.device, app.settings.icon ?? "")
+    app.cloud.attach_roles(keeping.generation, frame, identity.device, app.settings.icon ?? "")
     app.cloud.gate.want(if frame.is_text("tunnel", "on") { .Some(frame.items_of("relays").to_vec()) } else { .None })
     app.later(.OpenTunnel, server.values.object())
     app.later(.SendFleetCalls, server.values.object())
@@ -273,14 +239,14 @@ priv fn Keeping.hear(keeping: Keeping, receiver: server.relay.Receiver, frame: s
         "error" => keeping.note_error(frame),
         "peer-devices" => app.cloud.gate.vouch(frame.items_of("devices").to_vec()),
         "inbox-item" => take_item(app, frame),
-        "role-holders" => app.cloud.hear_roles(frame),
-        "role-lease" => app.cloud.hear_roles(frame),
+        "role-holders" => app.cloud.hear_roles(keeping.generation, frame),
+        "role-lease" => app.cloud.hear_roles(keeping.generation, frame),
         _ => {},
     }
 }
 
 priv fn Keeping.with_opener(keeping: Keeping, work: (server.relay.Opener) -> ()) {
-    if move keeping.app.cloud.opener() is .Some(opener) {
+    if move keeping.app.cloud.opener(.Some(keeping.generation)) is .Some(opener) {
         work(opener)
         server.relay.Opener.release(move opener)
     }
@@ -311,7 +277,7 @@ priv fn Keeping.hear_envelopes(keeping: Keeping, receiver: server.relay.Receiver
             continue
         }
         let machine = envelope.header.owned("machineId") ?? continue
-        if move keeping.app.cloud.opener() is .Some(opener) {
+        if move keeping.app.cloud.opener(.Some(keeping.generation)) is .Some(opener) {
             opener.hear(machine, frame, envelope.payload)
             server.relay.Opener.release(move opener)
         }

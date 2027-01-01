@@ -1,0 +1,41 @@
+/// What the person has read.
+namespace client.feed.timeline
+
+pub struct Seen {
+    /// Everything up to here was on screen.
+    priv until_ms: i64 = 0
+    /// What was new when the page was opened lies above this. It stays there while the page is open.
+    priv divider_ms: Option<i64> = .None
+    /// Threads that were opened by themselves, up to their last news then.
+    priv threads: std.BTreeMap<str, i64> = std.BTreeMap.new()
+}
+/// What was read before, here or on another device.
+pub fn Timeline.set_seen(mut t: Timeline, until_ms: i64) { t.seen.until_ms = std.num.max(t.seen.until_ms, until_ms) }
+pub fn Timeline.seen_ms(t: Timeline) -> i64 { t.seen.until_ms }
+priv fn Timeline.is_unread(t: Timeline, one: Thread) -> bool {
+    let .Some(news) = one.news_ms else { return false }
+    one.has_root() && news > t.seen.until_ms && news > (t.seen.threads.get_cloned(one.id) ?? 0)
+}
+/// For the sidebar: how many threads have something new.
+pub fn Timeline.unread_count(t: Timeline) -> u64 { t.threads.count { one => t.is_unread(one) } }
+
+/// The top of the page shows. Says whether anything was new.
+pub fn Timeline.see(mut t: Timeline) -> bool {
+    let newest: i64 = 0
+    for one in t.threads { if one.has_root() { newest = std.num.max(newest, one.bumped_ms) } }
+    if newest <= t.seen.until_ms { return false }
+    // The first time everything is new, and a line under all of it says nothing.
+    if t.seen.divider_ms is .None && t.seen.until_ms > 0 && t.unread_count() > 0 {
+        t.seen.divider_ms = .Some(t.seen.until_ms)
+    }
+    t.seen.until_ms = newest
+    t.seen.threads.clear()
+    true
+}
+/// A thread is open by itself.
+pub fn Timeline.see_thread(mut t: Timeline, root: str) {
+    let .Some(news) = t.thread(root).and_then({ move one => one.news_ms }) else { return }
+    t.seen.threads.insert(root.clone(), news)
+}
+/// The page was left. What is on it now isn't new the next time.
+pub fn Timeline.leave(mut t: Timeline) { t.seen.divider_ms = .None }

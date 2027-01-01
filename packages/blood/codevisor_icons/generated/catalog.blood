@@ -14,30 +14,30 @@ pub enum Icon {
     List, Data, Filter, Queue, Queued, GoToLine, Controls, Tasks
     Plan, Feed, Grouping, Workspace, WorkspaceMissing, Apps, Home, ShowDesktop
     Chat, ChatUnread, ChatQuestion, ChatAlert, Chats, Quote, Unchecked, Complete
-    Checkbox, CheckboxOn, Pending, InProgress, Failed, Cancelled, Paused, Removed
-    Added, Info, Help, Error, Alert, Working, Status, Waiting
-    Clock, Timer, Gauge, GaugeFull, Dot, Person, Account, AccountConnected
-    Organization, Mention, Email, Accessibility, Like, Star, StarOff, Online
-    Offline, Network, Connection, Connected, Disconnected, Link, Security, SecurityAlert
-    Lock, LockOpen, CloudPrivate, Key, Privacy, File, FileText, FileCode
-    FileMissing, FileSearch, FileMove, Folder, FolderOpen, FolderNew, FolderMissing, Repository
-    Attach, Copy, Paste, Cut, Edit, Image, Images, ImageAlert
-    Video, VideoOff, Camera, Screenshot, RecordScreen, Model3d, Preview, PreviewOff
-    Book, Skills, TextLarger, TextSmaller, Paint, Color, Rectangle, Ellipse
-    Move3d, SelectText, Replace, Branch, PullRequest, Changes, Unified, Code
-    Function, Add, Close, Remove, Done, More, Send, Delete
-    Archive, Unarchive, Pin, PinOff, Notifications, NotificationsUnread, NotificationsOff, Microphone
-    MicrophoneOff, Terminal, Laptop, Cloud, Server, Plugin, Desktop, DesktopAlert
-    DesktopOff, MiniComputer, StudioComputer, Workstation, Tower, Phone, PhoneOff, Tablet
-    Watch, Tv, Headset, Devices, Processor, Memory, Disk, DiskExternal
-    DiskNetwork, Keyboard, KeyboardHide, Power, RotateLeft, RotateRight, Lab, Sandbox
-    Play, Pause, Stop, PlayPause, FramePrevious, FrameNext, Call, HangUp
-    Voice, VolumeLow, VolumeHigh, VolumeOff, KeyCommand, KeyControl, KeyOption, KeyShift
-    KeyEscape, KeyTab, Pointer, PointerOff, Click, ComputerUse, Tap, TouchAndHold
-    Drag, Bot, Reasoning, Subagents, Ai, Wand, Tools, Build
-    Bug, Ant, Chart, Flame, Leaf, PaperPlane, Goal, Workflow
-    Harness, Headwear, Eyewear, Schedule, Location, Light, Dark, Appearance
-    Step1, Step2, Update
+    Checkbox, CheckboxOn, Pending, Approval, InProgress, Failed, Cancelled, Blocked
+    Paused, Removed, Added, Info, Help, Error, Alert, Working
+    Status, Waiting, Clock, Timer, Gauge, GaugeFull, Dot, Person
+    Account, AccountConnected, Organization, Mention, Email, Accessibility, Like, Star
+    StarOff, Online, Offline, Network, Connection, Connected, Disconnected, Link
+    Security, SecurityAlert, Lock, LockOpen, CloudPrivate, Key, File, FileText
+    FileCode, FileMissing, FileSearch, FileMove, Folder, FolderOpen, FolderNew, FolderMissing
+    Repository, Attach, Copy, Paste, Cut, Edit, Image, Images
+    ImageAlert, Video, VideoOff, Camera, Screenshot, RecordScreen, Model3d, Preview
+    PreviewOff, Book, Skills, TextLarger, TextSmaller, Paint, Color, Rectangle
+    Ellipse, Move3d, SelectText, Replace, Branch, PullRequest, Changes, Unified
+    Code, Function, Add, Close, Remove, Done, More, Send
+    Delete, Archive, Unarchive, Pin, PinOff, Notifications, NotificationsUnread, NotificationsOff
+    Microphone, MicrophoneOff, Terminal, Laptop, Cloud, Server, Plugin, Desktop
+    DesktopAlert, DesktopOff, MiniComputer, StudioComputer, Workstation, Tower, Phone, PhoneOff
+    Tablet, Watch, Tv, Headset, Devices, Processor, Memory, Disk
+    DiskExternal, DiskNetwork, Keyboard, KeyboardHide, Power, RotateLeft, RotateRight, Lab
+    Sandbox, Play, Pause, Stop, PlayPause, FramePrevious, FrameNext, Call
+    HangUp, Voice, VolumeLow, VolumeHigh, VolumeOff, KeyCommand, KeyControl, KeyOption
+    KeyShift, KeyEscape, KeyTab, Pointer, PointerOff, Click, ComputerUse, Tap
+    TwoFingerTap, TouchAndHold, Drag, TwoFingerScroll, Bot, Reasoning, Subagents, Ai
+    Wand, Tools, Build, Bug, Ant, Chart, Flame, Leaf
+    PaperPlane, Goal, Workflow, Harness, Headwear, Eyewear, Schedule, Location
+    Light, Dark, Appearance, Step1, Step2, Update
 }
 /// The name that `View.system_symbol` and `kit.Symbol.Custom` take.
 @budget(max_heap_allocs: 0)
@@ -134,9 +134,11 @@ pub fn Icon.symbol_name(i: Icon) -> str {
         .Checkbox => "codevisor.checkbox"
         .CheckboxOn => "codevisor.checkbox-on"
         .Pending => "codevisor.pending"
+        .Approval => "codevisor.approval"
         .InProgress => "codevisor.in-progress"
         .Failed => "codevisor.failed"
         .Cancelled => "codevisor.cancelled"
+        .Blocked => "codevisor.blocked"
         .Paused => "codevisor.paused"
         .Removed => "codevisor.removed"
         .Added => "codevisor.added"
@@ -175,7 +177,6 @@ pub fn Icon.symbol_name(i: Icon) -> str {
         .LockOpen => "codevisor.lock-open"
         .CloudPrivate => "codevisor.cloud-private"
         .Key => "codevisor.key"
-        .Privacy => "codevisor.privacy"
         .File => "codevisor.file"
         .FileText => "codevisor.file-text"
         .FileCode => "codevisor.file-code"
@@ -290,8 +291,10 @@ pub fn Icon.symbol_name(i: Icon) -> str {
         .Click => "codevisor.click"
         .ComputerUse => "codevisor.computer-use"
         .Tap => "codevisor.tap"
+        .TwoFingerTap => "codevisor.two-finger-tap"
         .TouchAndHold => "codevisor.touch-and-hold"
         .Drag => "codevisor.drag"
+        .TwoFingerScroll => "codevisor.two-finger-scroll"
         .Bot => "codevisor.bot"
         .Reasoning => "codevisor.reasoning"
         .Subagents => "codevisor.subagents"

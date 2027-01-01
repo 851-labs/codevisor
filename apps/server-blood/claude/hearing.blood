@@ -50,11 +50,11 @@ priv fn error_text(result: server.values.Value) -> str {
 priv fn State.hear_start(mut state: State, message: server.values.Value) needs { server.harness.EmitHost } {
     state.skills.learn(state.memory, message)
     state.publish_skills()
-    let expected = state.choices.model.clone()
+    let expected = state.choices.model()
     let _ = state.choices.follow_model(message.owned("model") ?? "")
-    if message.owned("fast_mode_state") is .Some(speed) { state.choices.is_fast = speed == "on" }
-    let is_replaced = expected != "" && state.choices.models.len() > 0 && state.choices.model != expected
-    if is_replaced && !state.phase.is_retired() { state.announce_fallback(expected, state.choices.model.clone(), .None) }
+    if message.owned("fast_mode_state") is .Some(speed) { state.choices.on(.Speed { speed: speed_of(speed == "on") }) }
+    let is_replaced = expected != "" && state.choices.models.len() > 0 && state.choices.model() != expected
+    if is_replaced && !state.phase.is_retired() { state.announce_fallback(expected, state.choices.model(), .None) }
 }
 
 priv fn State.hear_refused_model(mut state: State, message: server.values.Value) needs { server.harness.EmitHost } {
@@ -68,7 +68,7 @@ priv fn State.announce_fallback(mut state: State, original: str, fallback: str, 
         .with_text("fallbackModel", fallback)
         .with_text("originalModel", original)
     state.emitter.update(server.values.object().with("modelFallback", described))
-    let _ = state.announce_option("model", state.choices.model.clone())
+    let _ = state.announce_option("model", state.choices.model())
 }
 
 priv fn State.hear_limits(mut state: State, info: server.values.Value) needs { server.harness.EmitHost } {

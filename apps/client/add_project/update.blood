@@ -6,6 +6,17 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) -> Option<Added>
     if m is .Host(host) { s = .Open(host.clone(), .Queued(.Recent)); return .None }
     if m is .Cancel { s = .Closed; return .None }
     if m is .Event(e) {
+        if s is .Open(machine, .Git(.Authorizing(r, login))) && login.poll is .Checking(id)
+            && e.id == id && e.answer is .Git(answer) {
+            let next = r.receive(answer, mut c)
+            if next is .Authorizing(_, updated) && updated.flow.id == login.flow.id
+                && updated.flow.verification_url == login.flow.verification_url {
+                let kept = Login { flow: updated.flow.clone(), browser: login.browser.clone() }
+                next = .Authorizing(r.clone(), move kept)
+            }
+            s = .Open(machine.clone(), .Git(move next))
+            return .None
+        }
         if s is .Open(machine, .Git(.Waiting(r, _, id))) && e.id == id && e.answer is .Git(answer) {
             if answer is .Clone(.Ok(.Done(p))) {
                 let result = Added { machine: machine.clone(), project: p.clone() }

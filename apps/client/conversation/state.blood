@@ -4,7 +4,9 @@ namespace client.conversation
 pub struct State {
     priv find: kit.FindState = kit.FindState.new()
     priv search: Search = .Closed
+    priv original: Original = .Idle
     priv field: ui.Id = ui.Id.none()
+    priv bodies: Vec<Reading> = []
     priv browser: Browser = .Idle
     priv chat: client.workspaces.ChatId
     priv stage: Stage = .Closed
@@ -39,8 +41,11 @@ enum Ask {
 }
 
 pub enum Msg {
+    AddToChat
+    Locating(core.RequestId), LoadSource, DismissSource, SourceTimeout(u64), ClearOriginal(u64)
     ShowFind, Find(kit.FindMsg), Field(ui.Id), Searching(core.RequestId), Found(client.find.Answer)
     InitialSelection(client.models.Selection)
+    Reading(transcript.RowId, core.RequestId), Body(client.chats.BodyEvent)
     BrowserStarted(core.RequestId), BrowserAnswer(client.links.Answer), RetryLink, DismissLink
     Event(client.chats.ChatEvent)
     /// It was asked for the chat.

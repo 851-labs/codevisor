@@ -5,7 +5,7 @@ namespace client.pages
 @derive(Copy, Eq, Show, std.Variants) pub enum Action {
     NewTab, NextTab, PreviousTab, SplitLeft, SplitRight, SplitUp, SplitDown, NextPane, PreviousPane
     FocusLeft, FocusRight, FocusUp, FocusDown, CloseTab, Reopen
-    FindChat, FindNext, FindPrevious
+    FindChat, FindNext, FindPrevious, AddToChat
     Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
     /// The pane with the keyboard, or its tab when it is the only one there.
     Close
@@ -30,6 +30,7 @@ pub enum Msg {
 
 /// What is in one pane.
 struct Leaf {
+    wire_id: str
     origin: Origin = .Local
     pane: kit.dock.PaneId, title: str, content: client.contents.State
     descriptor: client.workspaces.TabContent = .Empty
@@ -54,6 +55,8 @@ pub struct State {
     priv drag: kit.reorder.DragSession = kit.reorder.DragSession.new()
     /// How many tabs were opened here, for their names.
     priv opened: u64 = 0
+    /// Only panes that handled a message can have a send or save to finish after a switch.
+    priv touched: Vec<(str, kit.dock.PaneId)> = []
     priv stopping: Vec<client.workspaces.ChatId> = []
     priv main_chat: Option<client.workspaces.ChatId>
     priv remote: Vec<client.workspaces.Tab>
@@ -68,6 +71,7 @@ pub struct State {
 fn Tab.new(id: client.workspaces.TabId, title: str, content: client.workspaces.TabContent) -> Tab {
     let panes = kit.dock.State.new(kit.dock.Tree.new(ui.Size { w: 320.0, h: 280.0 }))
     let first = Leaf {
+        wire_id: leaf_key(id.text, panes.focused())
         pane: panes.focused(), title: title.clone(), descriptor: content.clone()
         content: client.contents.State.new(content)
     }
@@ -139,6 +143,10 @@ pub fn State.allows(s: State, a: Action) -> bool {
     let place = s.place()
     match a {
         .Reopen => !s.recent.is_empty()
+        .AddToChat => {
+            let t = s.tabs[s.selected]
+            t.leaves[t.focused_leaf()].content.can_quote()
+        }
         .FindChat | .FindNext | .FindPrevious => place is .Chat
         .ShowFind => place is .Shell | .Editor
         .Save | .Jump | .Undo | .Redo => place is .Editor

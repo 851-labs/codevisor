@@ -4,7 +4,7 @@ namespace client.samples
 /// The layers of every service that the window hears from. A new service comes in here and in `client.window.News`.
 pub bundle Everything = {
     Search, Browser, Projects, SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review, Terminals, Chats,
-    Models, Inspections, Panes
+    Models, Bodies, Inspections, Panes
     Plugins, Skills, Preferences, Computer
 }
 
@@ -65,6 +65,8 @@ pub fn snapshot() -> client.workspaces.Snapshot {
             })
         }
         if w.id.text == "redesign-the-pricing-page" {
+            w.handle = "pricing"
+            w.git.pull = .Some(client.workspaces.Pull { number: 31, title: "Refresh pricing" })
             w.tabs.push(client.workspaces.Tab {
                 id: client.workspaces.TabId { text: "source" }, title: "picker.ts", content: .File { path: "src/picker.ts" }
             })
@@ -210,6 +212,7 @@ priv fn sample_git(g: client.projects.Git, machine: str) -> client.projects.GitA
         }))
         .Login(host) => .Login(.Ok(api.GitAuthFlow {
             id: "sample", host: host.clone(), provider: .Github, state: .Waiting, user_code: .Some("DEMO-CODE")
+            verification_url: .Some("https://example.com/device")
         }))
         .Attempt(id) => .Login(.Ok(api.GitAuthFlow {
             id: id.clone(), host: "example.com", provider: .Github, state: .Complete
@@ -220,6 +223,7 @@ priv fn sample_git(g: client.projects.Git, machine: str) -> client.projects.GitA
 }
 
 priv struct FilingQueue {
+    preferences: Vec<api.SyncEntry> = []
     entries: Vec<api.SyncEntry> = []
     serial: u64 = 0
     events: Vec<client.workspaces.FilingEvent> = []
@@ -233,11 +237,34 @@ pub layer Filing: client.workspaces.Filing {
         queue.with { mut q =>
             q.serial += 1
             let id = core.RequestId.new(q.serial)
+            if request is .Preferences | .SavePreferences(_) {
+                if request is .SavePreferences(entries) {
+                    for e in entries {
+                        q.preferences.retain { prior => prior.key != e.key }
+                        q.preferences.push(e.clone())
+                    }
+                }
+                q.events.push(.Preferences(id, .Ok(api.SyncDocument {
+                    namespace_: "client-preferences", entries: q.preferences.clone()
+                })))
+                return id
+            }
             if request is .Put(entries) {
                 for e in entries {
                     q.entries.retain { prior => prior.key != e.key }
                     q.entries.push(e.clone())
                 }
+            }
+            if request is .Git(key) {
+                let git = api.WorkspaceGit { branch: .Some("main") }
+                if key.text == "redesign-the-pricing-page" {
+                    git.pull_request = .Some(.Some(api.GitPullRequest {
+                        number: 31, title: "Refresh pricing", state: .Open, is_draft: false
+                        url: "https://example.com/pull/31", checks: .Passing
+                    }))
+                }
+                q.events.push(.Git(key.clone(), id, .Ok(move git)))
+                return id
             }
             if request is .Change(_) {
                 q.events.push(.Changed(id, .Ok(())))

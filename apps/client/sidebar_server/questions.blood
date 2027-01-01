@@ -4,12 +4,17 @@ pub struct Question { priv request: client.workspaces.FilingRequest }
 impl client.calls.Question<client.workspaces.FilingEvent> for Question {
     fn request(q: Self) -> api.Request {
         match q.request {
+            .Git(key) => api.get_workspace_git(key.text, api.GetWorkspaceGitQuery { pull_request: .Some(true) })
             .Change(change) => request_change(change)
+            .Preferences => api.get_sync("client-preferences")
+            .SavePreferences(entries) => api.put_sync("client-preferences", api.PutSyncRequest { entries: entries.clone() })
             .Sections => api.get_sync("workspace-sections")
             .Put(entries) => api.put_sync("workspace-sections", api.PutSyncRequest { entries: entries.clone() })
         }
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.FilingEvent {
+        if q.request is .Preferences | .SavePreferences(_) { return .Preferences(id, reply.read()) }
+        if q.request is .Git(key) { return .Git(key.clone(), id, reply.read()) }
         if q.request is .Change(_) { .Changed(id, reply.done()) } else { .Sections(id, reply.read()) }
     }
 }

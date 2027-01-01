@@ -1,6 +1,7 @@
 namespace client.new_chat
 
 test "the first line supplies the title and a multibyte character stays whole" {
+    assert title("") == "New session"
     assert title("Fix the picker\nDetails") == "Fix the picker"
     assert title("12345678901234567890123456789012345678901234567😃x") ==
         "12345678901234567890123456789012345678901234567😃…"
@@ -117,4 +118,35 @@ test "a heading replaces the destination only while editing and ignores an earli
     s.progress = .Preparing(Prompt { text: "Check the website" })
     s.seed(move a, "ledger")
     assert s.machine == .Some(b.clone()) && s.target is .Remembered(id) && id == "website"
+}
+
+test "reversing a pending preference waits for its answer before writing again" {
+    let s = State.new()
+    s.machine = .Some(client.workspaces.MachineId { text: "laptop" })
+    s.target = .Project { id: "ledger", location: .Directory }
+    s.pick(.Worktree)
+    let id = core.RequestId.new(5)
+    s.choices[0].save = .Saving(id, .Directory, .Worktree)
+    s.pick(.Directory)
+    assert s.choices[0].save is .Reverting(_, _, _)
+    assert s.choices[0].save.location() == .Directory
+    s.saved(id, .Ok(()))
+    assert s.choices[0].save is .Changed(.Worktree, .Directory)
+    let next = core.RequestId.new(6)
+    s.choices[0].save = .Saving(next, .Worktree, .Directory)
+    s.saved(next, .Err(.Unreachable { reason: "Connection lost" }))
+    assert s.target is .Project { location: .Worktree, .. }
+    s.pick(.Directory)
+    s.choices[0].save = .Saving(id, .Worktree, .Directory)
+    s.pick(.Worktree)
+    s.saved(id, .Err(.Unreachable { reason: "Connection lost" }))
+    assert s.choices[0].save is .Saved(.Worktree)
+}
+
+test "a fresh window does not send the first prompt to an arbitrary project" {
+    let p = api.Project { id: "ledger", name: "ledger", locations: [], created_at: "", origin: .Codevisor }
+    let s = State.new()
+    assert s.resolve([p.clone()]) == .Some("")
+    s.restore(client.projects.LastTarget { machine: "laptop", project: .Some("ledger") })
+    assert s.resolve([p.clone()]) == .Some("ledger")
 }

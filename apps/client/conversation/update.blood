@@ -7,12 +7,24 @@ priv const SLOW_AFTER: std.time.Duration = std.time.millis(400)
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let now = cmds.now()
     match move m {
-        .ShowFind => { s.find.start("", false); s.start_find(); cmds.focus(s.field) }
+        .AddToChat => s.add_quote(mut cmds)
+        .Locating(id) => if s.original is .Requested(q, _) { s.original = .Looking(id, q.clone()) }
+        .LoadSource => s.load_source(mut cmds)
+        .SourceTimeout(at) => if s.original is .Loading(q, since) && since == at {
+            s.original = .Failed(q.clone())
+        }
+        .DismissSource => s.original = .Idle
+        .ShowFind => { s.original = .Idle; s.find.start("", false); s.start_find(); cmds.focus(s.field) }
         .Field(id) => s.field = id
         .Searching(id) => s.searching(id)
-        .Found(answer) => s.found(move answer)
+        .Found(answer) => s.found(move answer, mut cmds)
+        .ClearOriginal(at) => if s.transcript.highlight is .Original(since, _) && since == at {
+            s.transcript.highlight = .None
+        }
         .Find(m) => s.on_find(move m, mut cmds)
         .InitialSelection(selection) => s.initial_selection(selection)
+        .Reading(line, id) => s.reading(line, id)
+        .Body(event) => s.receive_body(event, now)
         .BrowserStarted(id) => if s.browser is .Requested(url) { s.browser = .Opening(id, url.clone()) }
         .BrowserAnswer(answer) => if s.browser is .Opening(id, url) && id == answer.id() {
             s.browser = match answer { .Opened(_) => .Idle, .Failed(_) => .Failed(url.clone()) }
@@ -53,7 +65,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             }
         }
         .ReachedFirst { height } => if s.known.has_earlier {
-            if s.earlier == .Resting { s.asks.push(.LoadEarlier) }
+            if s.earlier == .Resting && !(s.original is .Loading(_, _)) { s.asks.push(.LoadEarlier) }
             s.earlier = .Asked { height }
         }
         .LeftFirst => s.earlier = .Resting
@@ -64,6 +76,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 s.transcript.on(move m, mut c)
             }
             if toggle is .Some(line) && s.transcript.opened_step(line) is .Some(id) {
+                s.open_body(id)
                 for item in s.known.items {
                     if item is .Turn(t) && t.details is .OnServer | .Failed(_) && row_id(t.id, "work") == id {
                         s.asks.push(.Details(t.id.clone()))
@@ -71,6 +84,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                     }
                 }
             }
+            if toggle is .Some(_) { s.drop_hidden(now) }
+            if out is .Some(.AddToChat) { s.add_quote(mut cmds); return .None }
             return s.on_transcript(move out)
         }
     }
@@ -78,6 +93,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
 }
 priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>) -> Option<Out> {
     match move out {
+        .Some(.RevealQuote { item_id, text }) => s.reveal(Source { item_id, text })
         .Some(.OpenFile(path)) => return .Some(.OpenFile(path))
         .Some(.OpenLink(to)) => if kit.is_web_url(to) { s.browser = .Requested(to) }
         .Some(.Accept) => if s.refused_prompt() is .Some(id) { s.asks.push(.Retry(id)) }
@@ -124,9 +140,11 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
     let paging = event.changes.any({ c => c is .Earlier { .. } })
     for change in move event.changes { s.known.apply(move change) }
     if paging {
-        s.transcript.sync_history(rows_of(s.known, changed), earlier_row_id(), now)
+        s.transcript.sync_history(rows_of(s.known, changed, s.bodies), earlier_row_id(), now)
         s.refresh_find(0)
     } else { s.sync_rows(changed, now) }
+    s.drop_hidden(now)
+    s.recheck_original(paging)
 }
 /// Whether all that is new in a turn is more text at its end, as for nearly every event while an answer comes in.
 priv fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
@@ -142,8 +160,8 @@ priv fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
     before.progress is .Running(.Writing) && t.progress is .Running(.Writing)
 }
 /// Makes the rows those of the chat. Only the items in `changed` are made again.
-priv fn State.sync_rows(mut s: State, changed: Changed, now: u64) {
-    s.transcript.sync(rows_of(s.known, changed), now)
+fn State.sync_rows(mut s: State, changed: Changed, now: u64) {
+    s.transcript.sync(rows_of(s.known, changed, s.bodies), now)
     s.refresh_find(0)
 }
 
