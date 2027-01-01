@@ -30,3 +30,23 @@ test "Keyboard, pointer and clipboard use network byte order" {
     assert pointer(4, 256, 511) == [5,4,1,0,1,255]
     assert clipboard("Hi") == .Some([6,0,0,0,0,0,0,2,72,105])
 }
+
+test "Cursor-only and empty updates keep reading without counting a frame" {
+    let d = ready()?
+    d.push([0,0,0,1, 0,0,0,0,0,1,0,1,255,255,255,17, 7,8,9,0,128, 0,0,0,0])?
+    assert d.next()? is .Some(.Cursor { .. })
+    for _ in 0..2 {
+        assert d.next()? is .Some(.Send(bytes)) && bytes == update(2, 1, true)
+    }
+    assert d.next()? is .None
+}
+
+test "A resize invalidates earlier pixels and requests the whole new picture" {
+    let d = ready()?
+    d.push([0,0,0,2, 0,0,0,0,0,1,0,1,0,0,0,0, 7,8,9,0, 0,0,0,0,0,1,0,1,255,255,255,33])?
+    assert d.next()? is .Some(.Resized(1, 1))
+    assert d.next()? is .Some(.Send(bytes)) && bytes == update(1, 1, false)
+    d.push([0,0,0,1, 0,0,0,0,0,1,0,1,0,0,0,0, 4,5,6,0])?
+    assert d.next()? is .Some(.Frame)
+    assert d.picture.rgba == [4,5,6,255]
+}

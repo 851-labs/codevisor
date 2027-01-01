@@ -1,7 +1,8 @@
 namespace rfb
 
 /// A WebSocket message can end in the middle of any of these.
-enum Phase { Version, Security, Result, Init, Messages, Rectangles(u16) }
+enum Phase { Version, Security, Result, Init, Messages, Rectangles(u16, Contents) }
+@derive(Copy) enum Contents { Metadata, Pixels, NeedFullPicture }
 pub enum Event {
     Send(Vec<u8>), Frame, Cursor { x: u16, y: u16, shape: Bitmap }, Clipboard(str)
     Resized(u16, u16), ResizeRefused(u16), Bell
@@ -92,7 +93,7 @@ pub fn Decoder.next(mut d: Decoder) -> Option<Event> fails { Error } {
                     let _ = r.u8() ?? return .None
                     let count = r.u16_be() ?? return .None
                     d.pending.consume(4)
-                    d.phase = .Rectangles(count)
+                    d.phase = .Rectangles(count, .Metadata)
                 }
                 2 => { d.pending.consume(1); return .Some(.Bell) }
                 3 => {
@@ -107,16 +108,31 @@ pub fn Decoder.next(mut d: Decoder) -> Option<Event> fails { Error } {
                 }
                 _ => fail Error.Protocol
             }
-            .Rectangles(0) => { d.phase = .Messages; return .Some(.Frame) }
-            .Rectangles(left) => {
+            .Rectangles(0, contents) => {
+                d.phase = .Messages
+                // Cursor updates and size acknowledgments also consume a request.
+                // Keep asking, but only pixels can bring the connection to Live.
+                return .Some(match contents {
+                    .Pixels => .Frame
+                    .Metadata => .Send(d.request())
+                    .NeedFullPicture => .Send(update(d.picture.width, d.picture.height, false))
+                })
+            }
+            .Rectangles(left, contents) => {
                 let x = r.u16_be() ?? return .None
                 let y = r.u16_be() ?? return .None
                 let w = r.u16_be() ?? return .None
                 let h = r.u16_be() ?? return .None
                 let kind = r.u32_be() ?? return .None
+                let resized = w != d.picture.width || h != d.picture.height
                 let .Some((used, event)) = move d.rectangle(x, y, w, h, kind)? else { return .None }
                 d.pending.consume(used)
-                d.phase = .Rectangles(left - 1)
+                let next = if resized && event is .Some(.Resized(_, _)) {
+                    Contents.NeedFullPicture
+                } else if kind == RAW && w > 0 && h > 0 && (!(contents is .NeedFullPicture) || !resized) {
+                    Contents.Pixels
+                } else { contents }
+                d.phase = .Rectangles(left - 1, next)
                 if event is .Some(_) { return move event }
             }
         }
