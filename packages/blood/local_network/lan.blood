@@ -1,4 +1,4 @@
-namespace server.lan
+namespace local_network
 
 pub shareable extern service Lan {
     fn addresses(mut out: [u8]) -> u64 = "codevisor_lan_addresses"
@@ -23,14 +23,14 @@ pub fn permission() -> str needs { Lan } {
     if failure == 0 || failure == HOST_DOWN { "allowed" } else { "unavailable" }
 }
 
-fn neighbor_in(spots: Vec<Spot>) -> Option<u32> {
+priv fn neighbor_in(spots: Vec<Spot>) -> Option<u32> {
     let ordered = [spot.clone() for spot in spots if spot.name.starts_with("en")]
     for spot in spots { if !spot.name.starts_with("en") { ordered.push(spot.clone()) } }
     for spot in ordered { if spot.neighbor() is .Some(target) { return .Some(target) } }
     .None
 }
 
-fn Spot.neighbor(spot: Spot) -> Option<u32> {
+priv fn Spot.neighbor(spot: Spot) -> Option<u32> {
     if spot.prefix < LEAST_PREFIX || spot.prefix > MOST_PREFIX { return .None }
     let own = value_of(spot.address)?
     let hosts: u32 = (1 << (32 - spot.prefix)) - 1
@@ -71,6 +71,7 @@ test "a neighbour on the local network is chosen for the permission check" {
     assert Spot { name: "en0", address: "192.168.1.20", prefix: 24 }.neighbor() == .Some(3232235797)
     assert Spot { name: "en0", address: "192.168.1.253", prefix: 24 }.neighbor() == .Some(3232236028)
     assert Spot { name: "en0", address: "10.0.0.1", prefix: 32 }.neighbor() is .None
-    let spots: Vec<Spot> = [Spot { name: "utun3", address: "100.64.0.9", prefix: 16 }, Spot { name: "en0", address: "192.168.1.20", prefix: 24 }]
+    let spots: Vec<Spot> = [Spot { name: "utun3", address: "100.64.0.9", prefix: 16 },
+        Spot { name: "en0", address: "192.168.1.20", prefix: 24 }]
     assert neighbor_in(spots) == .Some(3232235797)
 }

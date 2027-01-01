@@ -13,7 +13,7 @@ struct State {
 }
 pub bundle Host = {
     api.Transport, client.calls.Addresses, https.Client, client.cloud.vault.Items
-    sqlite.Native, std.sys.Clock, std.sys.Fs, std.sys.Random, worker.Wake
+    local_network.Lan, sqlite.Native, std.sys.Clock, std.sys.Fs, std.sys.Random, worker.Wake
 }
 fn State.token(s: State) -> Result<str, api.Failure> needs { client.cloud.vault.Items } {
     let saved = s.store.read(.Session) ?? return .Err(locked())

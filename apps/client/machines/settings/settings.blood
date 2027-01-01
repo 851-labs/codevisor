@@ -150,7 +150,8 @@ priv fn Known.lan_row(k: Known) -> client.settings.rows.Row<Msg> {
         .NotSetUp => .button(id, title, .new("Set Up…", Msg.UseLan))
         .Off | .On => .switch(id, title, now is .On, Msg.UseLan)
         .Blocked { app, server } => {
-            let names = if app && server { "Codevisor and node" } else if app { "Codevisor" } else { "node" }
+            let names = if app && server { "Codevisor and its server" } else if app { "Codevisor" }
+                else { "the Codevisor server" }
             client.settings.rows.Row.button(id, title, .new("Open System Settings", Msg.OpenNetworkSettings))
                 .about("Turn on $names in System Settings › Privacy & Security › Local Network.")
         }

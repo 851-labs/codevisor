@@ -1,6 +1,7 @@
 Package {
     name: "server"
     deps: [
+        Dep { name: "local_network", allow_ffi: true }
         Dep { name: "relay_channel", caps: [.Random] }
         Dep { name: "relay_wire", caps: [] }
         Dep { name: "cbor", source: .Blood, caps: [] }
@@ -15,7 +16,7 @@ Package {
         Dep { name: "time", source: .Blood, caps: [.Fs] }
     ]
     ffi: .Some { value: Ffi {
-        symbols: ["codevisor_sqlite_*", "codevisor_account_*", "codevisor_process_*", "codevisor_pipe_*", "codevisor_pty_*", "codevisor_child_*", "codevisor_screen_*", "codevisor_https_*", "codevisor_preview_*", "codevisor_disk_*", "codevisor_machine_*", "codevisor_sandbox_*", "codevisor_seal_*", "codevisor_dial_*", "codevisor_lan_*", "codevisor_net_*", "codevisor_mascot_*", "access", "chmod", "shutdown", "getpeername", "GetLogicalDrives", "codevisor_zone_data", "ucal_getDefaultTimeZone"]
+        symbols: ["codevisor_sqlite_*", "codevisor_account_*", "codevisor_process_*", "codevisor_pipe_*", "codevisor_pty_*", "codevisor_child_*", "codevisor_screen_*", "codevisor_https_*", "codevisor_preview_*", "codevisor_disk_*", "codevisor_machine_*", "codevisor_sandbox_*", "codevisor_seal_*", "codevisor_dial_*", "codevisor_net_*", "codevisor_mascot_*", "access", "chmod", "shutdown", "getpeername", "GetLogicalDrives", "codevisor_zone_data", "ucal_getDefaultTimeZone"]
         common: Link { libs: ["codevisor_native", "ghostty-vt", "codevisor_net_c"] }
         linux: Link { libs: ["rt", "gcc_eh"] }
         windows: Link { libs: ["icu", "userenv", "iphlpapi", "ntdll", "advapi32", "crypt32", "secur32", "normaliz", "wldap32", "ws2_32"] }

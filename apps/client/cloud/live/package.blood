@@ -4,6 +4,7 @@ Package {
     caps: [.Clock, .Fs, .Random, .Scheduler, .Net, .Stdio]
     test_deps: [Dep { name: "http_client.testing", caps: [.Net, .Scheduler] }]
     deps: [
+        Dep { name: "local_network", allow_ffi: true }
         Dep { name: "client.connection", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
         Dep { name: "relay_link", caps: [.Clock, .Net, .Random, .Scheduler, .Stdio], allow_ffi: true }
         Dep { name: "relay_channel", caps: [.Random] }
