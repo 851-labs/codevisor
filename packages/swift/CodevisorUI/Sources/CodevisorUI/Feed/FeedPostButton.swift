@@ -10,7 +10,7 @@ struct FeedPostButton: View {
       Text("Post")
         .opacity(draft.isPosting ? 0 : 1)
         .overlay {
-          if draft.isPosting { ProgressView().controlSize(.small).tint(.white) }
+          if draft.isPosting { ProgressView().controlSize(.small).tint(.white).environment(\.colorScheme, .dark) }
         }
     }
     .buttonStyle(FeedPostButtonStyle(isFaded: !draft.canPost && !draft.isPosting))
