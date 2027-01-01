@@ -90,7 +90,7 @@ static void listen_to(id each) {
         || [role isEqualToString:NSAccessibilityRadioGroupRole];
     if (holds) {
         if (words.length > 0) line(@"group", words);
-        for (id child in el.accessibilityChildren) listen_to(child);
+        for (id child in el.accessibilityChildrenInNavigationOrder) listen_to(child);
         return;
     }
     NSString *kind = el.accessibilityRoleDescription ?: role;
@@ -135,8 +135,11 @@ static bool show(UiMacA11y *a, NSArray<NSString *> *lines, uint64_t focus, NSMut
         if (![now containsObject:id_]) [gone appendBytes:&bits length:sizeof(bits)];
     }
     [known setSet:now];
-    return ui_mac_a11y_update(a, nodes.bytes, nodes.length / sizeof(UiA11yNode), gone.bytes, gone.length / sizeof(uint64_t),
-                              text.bytes, text.length, focus, true);
+    bool ok = ui_mac_a11y_update(a, nodes.bytes, nodes.length / sizeof(UiA11yNode), gone.bytes, gone.length / sizeof(uint64_t),
+                                 text.bytes, text.length, focus, true);
+    // Some of it is said a moment later.
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.15]];
+    return ok;
 }
 
 int main(int argc, char **argv) {

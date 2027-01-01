@@ -399,7 +399,10 @@ static NSString *utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
 - (void)setAccessibilityFocused:(BOOL)focused {
     if (!focused) return;
     UiA11yStore *st = self.store;
-    if (st) [st emitAction:UI_A11Y_ACT_FOCUS nodeId:self.nodeId];
+    if (!st) return;
+    // VoiceOver focuses whatever its cursor gets to, which is also how a list knows to scroll along.
+    [st emitAction:UI_A11Y_ACT_VOICE nodeId:self.nodeId];
+    [st emitAction:UI_A11Y_ACT_FOCUS nodeId:self.nodeId];
 }
 
 // VoiceOver takes the index of a row as its place in `accessibilityRows`, which has the drawn rows alone.
@@ -457,6 +460,8 @@ static NSString *utf8_slice(const uint8_t *bytes, uint64_t total, uint32_t at, u
 }
 
 - (NSArray *)accessibilityVisibleChildren { return self.isItemRow ? self.accessibilityChildren : nil; }
+// VoiceOver would go by where things are, and the list of a chat lies under the message field too.
+- (NSArray *)accessibilityChildrenInNavigationOrder { return self.accessibilityChildren; }
 
 - (NSArray *)exposedChildren {
     NSMutableArray *out = [NSMutableArray arrayWithCapacity:self.childList.count];
@@ -664,6 +669,13 @@ static bool announce(NSView *view, NSString *words, NSAccessibilityPriorityLevel
     NSDictionary *info = @{ NSAccessibilityAnnouncementKey: words, NSAccessibilityPriorityKey: @(priority) };
     NSAccessibilityPostNotificationWithUserInfo(view.window, NSAccessibilityAnnouncementRequestedNotification, info);
     return true;
+}
+
+// What has the keyboard is news too, and VoiceOver would drop words that come right before or with it.
+static void announce_soon(NSView *view, NSString *words) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * (int64_t)NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        announce(view, words, NSAccessibilityPriorityMedium);
+    });
 }
 
 bool ui_mac_a11y_update(
@@ -903,8 +915,8 @@ bool ui_mac_a11y_update(
             }
             if (did_focus_change && !st.away) {
                 UiA11yElement *dialog = next_focus_el.dialog;
-                if (dialog && dialog.nodeId != st.dialogId && dialog.labelText.length > 0) {
-                    announce(view, [dialog.labelText stringByAppendingString:@", dialog"], NSAccessibilityPriorityHigh);
+                if (dialog.labelText.length > 0 && dialog.nodeId != st.dialogId) {
+                    announce_soon(view, [dialog.labelText stringByAppendingString:@", dialog"]);
                 }
                 st.dialogId = dialog.nodeId;
                 id target = next_focus_el ?: st.container ?: view;

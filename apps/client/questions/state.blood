@@ -102,6 +102,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     if m is .Finished(e) {
         if s.state is .Waiting(f, id) && e.id == id {
             s.revision += 1
+            if e.result is .Err(why) { c.announce(why.message()) }
             s.state = match e.result {
                 .Ok(_) => if f.purpose is .Plan(doc, _) {
                     if f.next_step() is .Some(_) { .Continue(f.clone()) } else { .PlanCleared(doc.clone()) }
@@ -203,6 +204,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
                     else { s.state = .PlanCleared(doc.clone()) }
                     return
                 } else if move f.reply() is .Some(reply) {
+                    c.announce("Answer sent")
                     s.state = .Sending(move f, move reply)
                     return
                 } else {

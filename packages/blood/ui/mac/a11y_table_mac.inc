@@ -26,7 +26,7 @@
 - (BOOL)isAccessibilityEnabled { return self.owner.isAccessibilityEnabled; }
 - (BOOL)isAccessibilitySelected { return self.kind != UI_A11Y_PART_COLUMN && self.owner.isAccessibilitySelected; }
 - (BOOL)isAccessibilityFocused { return self.speaks && self.owner.isAccessibilityFocused; }
-- (void)setAccessibilityFocused:(BOOL)focused { if (self.speaks) self.owner.accessibilityFocused = focused; }
+- (void)setAccessibilityFocused:(BOOL)focused { if (self.speaks || self.isWords) self.owner.accessibilityFocused = focused; }
 - (id)accessibilityParent {
     if (self.kind == UI_A11Y_PART_CELL) return self.owner.rowElement;
     if (self.isWords) return self.owner.isItemRow ? [self.owner part:UI_A11Y_PART_CELL] : self.owner.accessibilityParent;
@@ -80,8 +80,8 @@
     if (selector == @selector(accessibilityIndex)) return !cell && !self.isWords;
     if (selector == @selector(accessibilityRowIndexRange) || selector == @selector(accessibilityColumnIndexRange) ||
         selector == @selector(isAccessibilityEnabled)) return cell;
-    if (selector == @selector(isAccessibilityFocused) || selector == @selector(setAccessibilityFocused:) ||
-        selector == @selector(accessibilityCustomActions)) {
+    if (selector == @selector(setAccessibilityFocused:)) return self.speaks || self.isWords;
+    if (selector == @selector(isAccessibilityFocused) || selector == @selector(accessibilityCustomActions)) {
         return self.speaks;
     }
     if (selector == @selector(accessibilityValue) || selector == @selector(accessibilityHelp)) return self.isWords;
@@ -191,11 +191,21 @@
 - (NSString *)placedWords {
     return [NSString stringWithFormat:@"%@, %u of %u", self.words ?: self.labelText, self.posInSet, self.setSize];
 }
+// Whether its first and last row are drawn. What is missing between them are gaps, which aren't rows to a listener.
+- (BOOL)isWhole {
+    uint32_t first = UINT32_MAX, last = 0u, count = 0u;
+    for (UiA11yElement *child in self.childList) {
+        if (!child.isRow) continue;
+        first = MIN(first, child.posInSet);
+        last = MAX(last, child.posInSet);
+        count = child.setSize;
+    }
+    return first == 1u && last == count;
+}
 // VoiceOver counts the rows that it gets. A list with more rows than are drawn says the place by itself.
 - (NSString *)rowWords {
     if (self.isTextRow) return self.readWords;
-    bool whole = self.store.byId[@(self.parentId)].rowElements.count == self.setSize;
-    return self.words.length == 0 || whole ? self.words : self.placedWords;
+    return self.words.length == 0 || self.store.byId[@(self.parentId)].isWhole ? self.words : self.placedWords;
 }
 // A heading among the rows has a row around it.
 - (id)rowElement { return self.roleRaw == UI_A11Y_ROLE_HEADING ? [self part:UI_A11Y_PART_ROW] : self; }

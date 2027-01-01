@@ -21,6 +21,8 @@ test "a question says itself, and each choice that the arrows get to" {
     assert first.any({ t => t == "Question with 4 choices: How should search find a flag?" })
     d.key(.Down)
     assert d.scene.take_announced() == ["By country code, 2 of 4"]
+    d.key(.Enter)
+    assert d.scene.take_announced() == ["Answer sent"]
 }
 
 test "a chat, an answer, a line of a file, a result and a sheet have words on every system" {

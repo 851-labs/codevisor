@@ -187,6 +187,7 @@ int main(void) {
         for (uint64_t i = 0; i < count; i++) if (nodes[i].id == 5) nodes[i].flags |= UI_A11Y_FLAG_SELECTED;
         if (!ui_mac_a11y_update(a, nodes, count, NULL, 0, words, used, 12, true)) return 1;
         if (!ui_mac_a11y_update(a, nodes, count, NULL, 0, words, used, 27, true)) return 1;
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.3]];
         ui_mac_a11y_destroy(a);
     }
     return 0;

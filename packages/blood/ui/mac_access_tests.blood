@@ -80,13 +80,13 @@ priv fn heard(bin: str, define: str) -> str needs { std.sys.Process } fails { st
     }
 }
 
-@tag("live") test "a dialog says its title when the keyboard gets into it" {
+@tag("live") test "a dialog says its title after the control that gets the keyboard" {
     if std.os.target_os() != 1u8 { return }
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
         let td = std.r#test.TempDir.with_prefix("ui_mac_access_dialog")?
         defer std.r#test.TempDir.close_quiet(move td)
         let out = heard(td.join("probe")?, "-DUI_A11Y_TEST")?
-        assert out.contains("said Preview, dialog\n27 heard AXFocusedUIElementChanged\n")
+        assert out.contains("27 heard AXFocusedUIElementChanged\nsaid Preview, dialog\n")
     }
 }
 
