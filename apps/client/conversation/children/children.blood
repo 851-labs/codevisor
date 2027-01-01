@@ -1,0 +1,82 @@
+/// Independent chats started by this conversation. A nested tool call has no workspace of its own.
+namespace client.conversation
+
+@derive(Eq, Show) pub struct Child {
+    pub machine: client.workspaces.MachineId
+    pub chat: client.workspaces.ChatId
+    pub title: str
+    pub harness: str
+    pub attention: client.workspaces.Attention
+}
+
+struct Children {
+    items: Vec<Child> = []
+    panel: kit.PopoverState = .Closed
+}
+
+pub fn State.set_children(mut s: State, move items: Vec<Child>) {
+    if items.is_empty() { s.children.panel = .Closed }
+    s.children.items = move items
+}
+
+fn Children.title(c: Children) -> str {
+    if c.items.len() == 1 { "1 Agent" } else { "${c.items.len()} Agents" }
+}
+
+fn Children.harness(c: Children) -> Option<str> {
+    if c.items.is_empty() { return .None }
+    let id = c.items[0].harness
+    if id.is_empty() || c.items.any({ child => child.harness != id }) { return .None }
+    .Some(id.clone())
+}
+
+fn Children.draw_count(c: Children, x: f32, y: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let count: u64 = 0
+    for child in c.items { if child.attention is .Working { count += 1 } }
+    let title = c.title()
+    let label = if count == 0 { title.clone() } else { "$title, $count working" }
+    let glyph = if count > 0 { client.icons.Icon.Running }
+        else if c.harness() is .Some(id) { client.icons.for_harness(id) } else { client.icons.Icon.Unread }
+    let font = p.font(.Callout)
+    let w = std.f32.ceil(v.measure_text(title, font)) + 38.0
+    kit.place(mut v, "children", ui.Rect.new(x, y, w, 28.0)) { mut v =>
+        let at = kit.anchor(v, "count")
+        let button = kit.Button {
+            w, h: 28.0, symbol: glyph.symbol(), font: .Some(font)
+            accessibility_label: label.clone(), help: "Show child agents"
+        }
+        kit.button(mut v, "count", title, button, p, .Children(.Toggle(at)))
+    }
+}
+
+priv fn Child.status(c: Child) -> (client.icons.Icon, str) {
+    match c.attention {
+        .Question => (.NeedsAnswer, "Waiting for an answer")
+        .Approval => (.NeedsApproval, "Waiting for approval")
+        .Working => (.Running, "Working")
+        .Failed { reason } => (.ChatFailed, if reason.is_empty() { "Failed" } else { reason.clone() })
+        .Unread => (.Unread, "Unread")
+        .None => (client.icons.for_harness(c.harness), "")
+    }
+}
+
+fn Children.draw_panel(c: Children, p: kit.Palette, mut v: ui.View<Msg>) {
+    let h = std.num.min(380.0, 20.0 + c.items.len().to_f32() * 40.0)
+    let style = kit.PopoverStyle { placement: kit.Placement { side: .Above }, radius: 12.0 }
+    kit.popover(mut v, "agents", c.panel, ui.Size { w: 300.0, h }, style, p, { m => .Children(m) }) {
+        mut v, width, height =>
+        let pad = ui.Insets.all(10.0)
+        kit.scroll.area(mut v, "list", p, ui.Box { h: .Fill }, kit.scroll.ScrollAreaStyle { pad }) { mut v =>
+            for i in 0..c.items.len() {
+                let child = c.items[i]
+                let (icon, status) = child.status()
+                let label = if status.is_empty() { child.title.clone() } else { "${child.title}, $status" }
+                let button = kit.Button {
+                    role: .Ghost, w: width - 20.0, h: 40.0, symbol: icon.symbol()
+                    accessibility_label: label.clone(), help: "Open child chat"
+                }
+                kit.button(mut v, "child$i", label, button, p, .VisitChild(child.machine.clone(), child.chat.clone()))
+            }
+        }
+    }
+}

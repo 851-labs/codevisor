@@ -283,7 +283,11 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
     if changed && s.side is .Bots { s.bots.show(s.known, now) }
     s.pages.retain { page => s.known.workspace(page.id()) is .Some(_) }
     let is_gone = s.shown is .Workspace(id) && s.known.workspace(id) is .None
-    if rows { s.sidebar.show(s.known, s.shown, now); s.resume_sidebar(answered, now) }
+    if rows {
+        if s.page_index() is .Some(i) { s.pages[i].observe_children(s.known.workspaces) }
+        s.sidebar.show(s.known, s.shown, now)
+        s.resume_sidebar(answered, now)
+    }
     if is_gone { s.show(.NewChat, now) }
     if s.shown is .Archived(id) && client.sidebar.archived(s.known, id).is_none() {
         let key = id.clone()
@@ -358,6 +362,13 @@ fn State.ready_fork(mut s: State) -> Option<Msg> {
             s.history.fork = .None
             return .Some(move open)
         }
+    }
+    .None
+}
+
+fn child_target(m: client.pages.Msg) -> Option<client.notifications.Target> {
+    if m is .Content { msg: .Chat(.VisitChild(machine, chat)), .. } {
+        return .Some(client.notifications.Target { machine: machine.clone(), chat: chat.clone() })
     }
     .None
 }

@@ -20,6 +20,9 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         || v.focus_within(v.scope_id().child("chat"))
     let above = if ask > 0.0 { ask + 8.0 } else { 0.0 }
     if s.known.gate is .Some(_) || s.install_notice() { above += 32.0 }
+    let above_questions = above
+    let accessory = !s.children.items.is_empty()
+    if accessory { above += 36.0 }
     // The transcript counts from the left edge of the same column.
     let text = c.text_rect(c.height())
     let typed = transcript.TypedPosition {
@@ -29,7 +32,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     if s.typed != .Some(typed) { v.tell(.TypedAt(typed)) }
     if s.search is .Open(_) {
         if v.focus_within(v.scope_id()) { v.key(.Escape, ui.Mods {}, .Find(.Close)) }
-    } else if !s.questions.showing() && s.known.is_running() && !s.composer.composing() {
+    } else if !s.children.panel.is_open() && !s.questions.showing() && s.known.is_running() && !s.composer.composing() {
         v.key(.Escape, ui.Mods {}, .Composer(.StopPressed))
     }
 
@@ -59,8 +62,9 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                 s.draw_install(column, p, mut v)
             }
         }
+        if accessory { s.children.draw_count(x + 12.0, y - above, p, mut v) }
         if ask > 0.0 {
-            kit.place(mut v, "questions", ui.Rect.new(x, y - above, column, ask)) { mut v =>
+            kit.place(mut v, "questions", ui.Rect.new(x, y - above_questions, column, ask)) { mut v =>
                 let revision = s.questions.revision()
                 v.scope("request", { (move m: client.questions.Msg) -> Msg => .CardInput(revision, move m) }) { mut v =>
                     let permits = owns_keys && s.composer.allows_answer_keys() && s.search is .Closed
@@ -84,6 +88,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             s.transcript.draw_scroller(scroller, p, mut v)
         }
         s.draw_find(size.w, p, mut v)
+        if accessory { s.children.draw_panel(p, mut v) }
     }
 }
 /// Tells when the person gets to the first item that is known, and when they leave it.

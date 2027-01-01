@@ -254,6 +254,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Panes(m) => s.panes.on(m, now)
         .Page(id, m) => if s.pages.find_index({ page => page.id() == id }) is .Some(i) {
+            let child = child_target(m)
             if m is .Content { msg: .Chat(.InstallPressed(chat, previous)), .. } {
                 s.install_pressed(i, chat, previous)
             }
@@ -266,6 +267,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.pages[i].on(move m, mut c)
             }
             s.on_page_out(i, move out, mut cmds)
+            if child is .Some(target) && s.page_index() == .Some(i) { s.open_alert(target, mut cmds) }
         }
         .Native(m) => s.overlays.natives.on(move m, mut cmds) { move m => .Native(move m) }
         .Tooltip(m) => s.overlays.tooltips.on(move m, mut cmds) { move m => .Tooltip(move m) }

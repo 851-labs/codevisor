@@ -5,6 +5,7 @@ namespace client.conversation
 enum DraftFocus { Idle, AwaitingField }
 
 pub struct State {
+    priv children: Children = Children {}
     priv install: client.chats.Installation = .Unknown
     priv draft_focus: DraftFocus = .Idle
     priv questions: client.questions.State = client.questions.State.new()
@@ -51,6 +52,7 @@ enum Ask {
 }
 
 pub enum Msg {
+    Children(kit.PopoverMsg), VisitChild(client.workspaces.MachineId, client.workspaces.ChatId)
     Installation(client.chats.Installation), InstallPressed(client.workspaces.ChatId, client.chats.Installation)
     ShowTool(str)
     Questions(client.questions.Msg), CardInput(u64, client.questions.Msg)

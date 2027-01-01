@@ -1,0 +1,29 @@
+namespace client.window
+
+test "the child list follows creator links, opens by keyboard and leaves forks out" {
+    let d = open_window(1280.0, client.samples.with_agents())
+    open_workspace(mut d, "Add skin tones to the picker")
+    rest(mut d)
+    let row = "Fix search for flag emoji, Waiting for an answer"
+    assert d.shows("1 Agent") && !d.shows(row)
+    assert d.tab_to("1 Agent")
+    d.key(.Space)
+    rest(mut d)
+    assert d.shows(row)
+    d.key(.Escape, ui.Mods {})
+    rest(mut d)
+    assert !d.shows(row)
+    d.click("1 Agent")
+    rest(mut d)
+    assert d.tab_to(row)
+    d.key(.Space)
+    rest(mut d)
+    assert d.page.state.title() == "Fix search for flag emoji"
+    assert !d.shows("1 Agent")
+    press(mut d, .Back)
+    rest(mut d)
+    assert d.shows("1 Agent") && !d.shows(row)
+    d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: "redesign-the-pricing-page" }))
+    rest(mut d)
+    assert !d.shows("1 Agent")
+}
