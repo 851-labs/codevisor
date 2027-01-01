@@ -1,0 +1,202 @@
+import AppKit
+enum ComputerUseCursorMetrics {
+  static let windowSize = CGSize(width: 126, height: 126)
+  static let tipAnchor = CGPoint(x: 60.35, y: 70.3)
+  static let pointerSize = CGSize(width: 15, height: 17)
+  static let artworkRotation = 32 * CGFloat.pi / 180
+}
+
+enum ComputerUseCursorPalette {
+  static let colors: [NSColor] = [
+    NSColor(calibratedRed: 0.35, green: 0.34, blue: 0.84, alpha: 1),
+    NSColor(calibratedRed: 0.83, green: 0.32, blue: 0.31, alpha: 1),
+    NSColor(calibratedRed: 0.13, green: 0.55, blue: 0.45, alpha: 1),
+    NSColor(calibratedRed: 0.80, green: 0.47, blue: 0.13, alpha: 1),
+    NSColor(calibratedRed: 0.61, green: 0.31, blue: 0.73, alpha: 1),
+    NSColor(calibratedRed: 0.17, green: 0.47, blue: 0.82, alpha: 1),
+    NSColor(calibratedRed: 0.78, green: 0.31, blue: 0.60, alpha: 1),
+    NSColor(calibratedRed: 0.42, green: 0.56, blue: 0.14, alpha: 1),
+  ]
+
+  static func color(at index: Int) -> NSColor {
+    guard !colors.isEmpty else { return .black }
+    return colors[((index % colors.count) + colors.count) % colors.count]
+  }
+}
+enum ComputerUseStatusMetrics {
+  static let chipHeight: CGFloat = 24
+  static let horizontalPadding: CGFloat = 6
+  static let iconSize: CGFloat = 16
+  static let iconStep: CGFloat = 18
+  static let iconCursorSpacing: CGFloat = 5
+  static let cursorSlotWidth: CGFloat = 17
+  static let cursorSize = CGSize(width: 10, height: 12)
+  static let cursorArtworkRotation = 40 * CGFloat.pi / 180
+
+  static func width(appCount: Int) -> CGFloat {
+    let count = CGFloat(max(appCount, 1))
+    return horizontalPadding
+      + iconSize
+      + max(0, count - 1) * iconStep
+      + iconCursorSpacing
+      + cursorSlotWidth
+      + horizontalPadding
+  }
+
+  static func iconFrame(index: Int, in bounds: CGRect) -> CGRect {
+    CGRect(
+      x: horizontalPadding + CGFloat(index) * iconStep,
+      y: bounds.midY - iconSize / 2,
+      width: iconSize,
+      height: iconSize
+    )
+  }
+
+  static func cursorFrame(appCount: Int, in bounds: CGRect) -> CGRect {
+    let count = CGFloat(max(appCount, 1))
+    let slotMinX =
+      horizontalPadding
+      + iconSize
+      + max(0, count - 1) * iconStep
+      + iconCursorSpacing
+    return CGRect(
+      x: slotMinX + (cursorSlotWidth - cursorSize.width) / 2,
+      y: bounds.midY - cursorSize.height / 2,
+      width: cursorSize.width,
+      height: cursorSize.height
+    )
+  }
+}
+struct ComputerUsePointerArtwork {
+  let cgPath: CGPath
+  let tip: CGPoint
+
+  var path: NSBezierPath {
+    NSBezierPath(cgPath: cgPath)
+  }
+}
+
+private func pointerOutline() -> CGPath {
+  let svgPath = CGMutablePath()
+  svgPath.move(to: CGPoint(x: 19.8683, y: 18.4886))
+  svgPath.addLine(to: CGPoint(x: 13.8696, y: 4.16156))
+  svgPath.addCurve(
+    to: CGPoint(x: 13.1358, y: 3.31858),
+    control1: CGPoint(x: 13.7257, y: 3.82006),
+    control2: CGPoint(x: 13.4698, y: 3.52606)
+  )
+  svgPath.addCurve(
+    to: CGPoint(x: 12, y: 3),
+    control1: CGPoint(x: 12.8019, y: 3.11111),
+    control2: CGPoint(x: 12.4058, y: 3)
+  )
+  svgPath.addCurve(
+    to: CGPoint(x: 10.8642, y: 3.31858),
+    control1: CGPoint(x: 11.5942, y: 3),
+    control2: CGPoint(x: 11.1981, y: 3.11111)
+  )
+  svgPath.addCurve(
+    to: CGPoint(x: 10.1304, y: 4.16156),
+    control1: CGPoint(x: 10.5302, y: 3.52606),
+    control2: CGPoint(x: 10.2743, y: 3.82006)
+  )
+  pointerBase(svgPath)
+  return svgPath
+}
+
+private func pointerBase(_ svgPath: CGMutablePath) {
+  svgPath.addLine(to: CGPoint(x: 4.13171, y: 18.4886))
+  svgPath.addCurve(
+    to: CGPoint(x: 4.07537, y: 19.6206),
+    control1: CGPoint(x: 3.97804, y: 18.8506),
+    control2: CGPoint(x: 3.95828, y: 19.2476)
+  )
+  svgPath.addCurve(
+    to: CGPoint(x: 4.78157, y: 20.5585),
+    control1: CGPoint(x: 4.19245, y: 19.9935),
+    control2: CGPoint(x: 4.44013, y: 20.3224)
+  )
+  svgPath.addCurve(
+    to: CGPoint(x: 6.17127, y: 20.9995),
+    control1: CGPoint(x: 5.1751, y: 20.8443),
+    control2: CGPoint(x: 5.66562, y: 20.9999)
+  )
+  svgPath.addCurve(
+    to: CGPoint(x: 7.401, y: 20.6665),
+    control1: CGPoint(x: 6.6085, y: 20.9989),
+    control2: CGPoint(x: 7.03599, y: 20.8832)
+  )
+  svgPath.addLine(to: CGPoint(x: 12, y: 17.9127))
+  svgPath.addLine(to: CGPoint(x: 16.599, y: 20.6665))
+  svgPath.addCurve(
+    to: CGPoint(x: 17.9283, y: 20.9979),
+    control1: CGPoint(x: 16.9918, y: 20.9012),
+    control2: CGPoint(x: 17.4574, y: 21.0173)
+  )
+  svgPath.addCurve(
+    to: CGPoint(x: 19.2184, y: 20.5585),
+    control1: CGPoint(x: 18.3993, y: 20.9785),
+    control2: CGPoint(x: 18.8512, y: 20.8246)
+  )
+  svgPath.addCurve(
+    to: CGPoint(x: 19.9246, y: 19.6206),
+    control1: CGPoint(x: 19.5599, y: 20.3224),
+    control2: CGPoint(x: 19.8075, y: 19.9935)
+  )
+  svgPath.addCurve(
+    to: CGPoint(x: 19.8683, y: 18.4886),
+    control1: CGPoint(x: 20.0417, y: 19.2476),
+    control2: CGPoint(x: 20.022, y: 18.8506)
+  )
+  svgPath.closeSubpath()
+}
+
+func computerUsePointerArtwork(
+  size: CGSize,
+  rotation: CGFloat = ComputerUseCursorMetrics.artworkRotation
+) -> ComputerUsePointerArtwork {
+  let svgPath = pointerOutline()
+  var svgToAppKit = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 24)
+  let appKitPath = svgPath.copy(using: &svgToAppKit) ?? svgPath
+  let appKitTip = CGPoint(x: 12, y: 21)
+
+  var artworkRotation = CGAffineTransform.identity
+  artworkRotation = artworkRotation.translatedBy(x: appKitTip.x, y: appKitTip.y)
+  artworkRotation = artworkRotation.rotated(by: rotation)
+  artworkRotation = artworkRotation.translatedBy(x: -appKitTip.x, y: -appKitTip.y)
+  let rotatedPath = appKitPath.copy(using: &artworkRotation) ?? appKitPath
+  let rotatedTip = appKitTip.applying(artworkRotation)
+  let sourceBounds = rotatedPath.boundingBoxOfPath
+  let scale = min(
+    size.width / max(0.001, sourceBounds.width),
+    size.height / max(0.001, sourceBounds.height)
+  )
+  let xInset = (size.width - sourceBounds.width * scale) / 2
+  let yInset = (size.height - sourceBounds.height * scale) / 2
+  var normalize = CGAffineTransform(
+    a: scale,
+    b: 0,
+    c: 0,
+    d: scale,
+    tx: -sourceBounds.minX * scale + xInset,
+    ty: -sourceBounds.minY * scale + yInset
+  )
+  let normalizedPath = rotatedPath.copy(using: &normalize) ?? rotatedPath
+  return ComputerUsePointerArtwork(
+    cgPath: normalizedPath,
+    tip: rotatedTip.applying(normalize)
+  )
+}
+
+func computerUsePointerPath(
+  in rect: CGRect,
+  rotation: CGFloat = ComputerUseCursorMetrics.artworkRotation
+) -> NSBezierPath {
+  let artwork = computerUsePointerArtwork(size: rect.size, rotation: rotation)
+  let bounds = artwork.cgPath.boundingBoxOfPath
+  var placement = CGAffineTransform(
+    translationX: rect.midX - bounds.midX,
+    y: rect.midY - bounds.midY
+  )
+  return NSBezierPath(cgPath: artwork.cgPath.copy(using: &placement) ?? artwork.cgPath)
+}

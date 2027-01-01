@@ -66,3 +66,7 @@ profile=$(mktemp -d)
 ```
 
 A separate profile isolates the client and the server. It does not isolate macOS permissions. Check a short window recording and a display recording with the cursor disabled. Close the window while recording and check that no attachment is returned. Disconnect during startup and verify that the recording never appears.
+
+### Stop menu
+
+Show up to four app icons and keep one menu action per activity. The menu uses the Swift cursor shape, colors, and spacing. A recording has a separate Stop Recording action so a person can end a recording without closing the agent's chat. Closing a preview leaves that action available. Match the exact activity when a user clicks Stop, even if an app has since been replaced. A terminated app fails its active recording.

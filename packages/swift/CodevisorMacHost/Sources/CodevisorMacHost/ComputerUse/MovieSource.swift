@@ -6,6 +6,7 @@ struct MovieSource {
   let filter: SCContentFilter
   let size: CGSize
   let title: String
+  let app: String
   let pid: pid_t?
 
   static func available() async throws -> SCShareableContent {
@@ -57,6 +58,7 @@ struct MovieSource {
     size = window.frame.size
     title = window.title.flatMap { $0.isEmpty ? nil : $0 } ?? owner.applicationName
     pid = owner.processID
+    app = owner.applicationName
   }
 
   init(content: SCShareableContent, displayID: CGDirectDisplayID) throws {
@@ -68,5 +70,6 @@ struct MovieSource {
     size = CGSize(width: display.width, height: display.height)
     title = "Display \(displayID)"
     pid = nil
+    app = title
   }
 }

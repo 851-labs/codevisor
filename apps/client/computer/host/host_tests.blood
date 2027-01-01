@@ -30,19 +30,19 @@ test "disconnect cancels only the matching reservation before starting" {
 test "the movie is returned to the stop ticket only after the writer finishes" {
     let h = requested()
     h.update(source())
-    assert h.effects[0] is .Device(103, 6, _)
+    assert h.effects[1] is .Device(103, 6, _)
     h.update(Callback { ticket: 6, kind: "started", value: api.Json { text: "{}" } })
-    assert h.effects[1] is .Answer(6, .Result(_))
+    assert h.effects[2] is .Answer(6, .Result(_))
     assert h.recordings.entries[0].width == 1920
     let json = r#"{"type":"tool","sessionId":"a","tool":"stop_recording","arguments":{"recording_id":"capture-5-6"}}"#
     h.handle(.Request { peer: 3, ticket: 7, json: json.clone() })
-    assert h.effects[2] is .Device(104, 6, _)
+    assert h.effects[3] is .Device(104, 6, _)
     h.handle(.Request { peer: 3, ticket: 8, json })
-    assert h.effects.len() == 3
+    assert h.effects.len() == 4
     let movie = api.Json { text: r#"{"path":"demo/movie.mp4","bytes":123,"seconds":4}"# }
     h.update(Callback { ticket: 6, kind: "finished", value: movie })
-    assert h.effects[3] is .Answer(7, .Result(_))
-    assert h.effects[4] is .Answer(8, .Result(_))
+    assert h.effects[5] is .Answer(7, .Result(_))
+    assert h.effects[6] is .Answer(8, .Result(_))
     let text = metadata(h.recordings.entries[0], h.now).text
     assert std.text.contains(text, r#""name":"movie.mp4""#)
     assert std.text.contains(text, r#""status":"stopped""#)
@@ -82,5 +82,37 @@ test "disconnect while finishing sends no reply to the vanished peer" {
     h.effects = []
     let movie = api.Json { text: r#"{"path":"demo/movie.mp4","bytes":123,"seconds":4}"# }
     h.update(Callback { ticket: 6, kind: "finished", value: movie })
-    assert h.effects.is_empty()
+    assert h.effects.len() == 1 && h.effects[0] is .Device(108, 0, "[]")
+}
+
+test "the menu stops one of two recordings and ignores a retired item" {
+    let h = requested()
+    h.update(source())
+    h.update(Callback { ticket: 6, kind: "started", value: api.Json { text: "{}" } })
+    let json = r#"{"type":"tool","sessionId":"b","agentLabel":"Sketch","tool":"start_recording","arguments":{"window_id":2}}"#
+    h.handle(.Request { peer: 5, ticket: 8, json })
+    let next = source()
+    next.ticket = 8
+    h.update(next)
+    assert h.active.len() == 2 && h.active[1].agent == "Sketch"
+    assert h.active[0].color != h.active[1].color
+    h.effects = []
+    h.control_ended(6, false)
+    assert h.active.len() == 1 && h.active[0].ticket == 8
+    assert h.effects[1] is .Device(104, 6, _)
+    assert h.recordings.entries[0].capture is .Stopping { reason: .User, .. }
+    h.control_ended(6, false)
+    assert h.effects.len() == 2
+    h.control_ended(8, true)
+    assert h.active.is_empty()
+    assert h.recordings.entries[1].capture is .Failed(_)
+}
+
+test "menu control revocation affects only the selected app and session" {
+    let h = Host { folder: "demo" }
+    h.active.push(Activity { peer: 1, session: "a", ticket: 7, pid: 14, agent: "Sketch", color: 2, name: "Paint", use: .Control })
+    h.control_ended(7, false)
+    assert !h.allowed("a", 14)
+    assert h.allowed("a", 15)
+    assert h.allowed("b", 14)
 }

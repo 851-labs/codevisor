@@ -13,6 +13,7 @@ pub enum Capture {
 }
 pub struct Take {
     pub peer: u64 = 0
+    pub agent: str = ""
     pub ticket: u64 = 0
     pub title: str = ""
     pub width: u64 = 0

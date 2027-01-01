@@ -6,6 +6,8 @@ struct Host {
     now: u64 = 0
     next: u64 = 0
     recordings: client.computer.Recordings = client.computer.Recordings {}
+    active: Vec<Activity> = []
+    stopped: Vec<Revoked> = []
     pending: Vec<Pending> = []
     effects: Vec<Effect> = []
 }
