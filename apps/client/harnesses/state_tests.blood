@@ -1,0 +1,73 @@
+namespace client.harnesses
+
+priv fn on(name: str) -> client.workspaces.MachineId { client.workspaces.MachineId { text: name.clone() } }
+priv fn id(n: u64) -> core.RequestId { core.RequestId.new(n) }
+priv const GONE: api.Failure = .Unreachable { reason: "It’s off" }
+priv fn codex(wanted: Wanted) -> Harness {
+    Harness {
+        id: "codex", name: "Codex", wanted, program: .Installed { version: "1", update: .None }
+        methods: [Method { id: "browser", name: "Browser", kind: .Browser }, Method { id: "key", name: "Key", kind: .Key }]
+    }
+}
+/// Two machines, and both have answered.
+priv fn known() -> Harnesses {
+    let h = Harnesses.new()
+    h.follow([
+        client.workspaces.Machine { id: on("a"), name: "A", kind: .Laptop, reach: .Online }
+        client.workspaces.Machine { id: on("b"), name: "B", kind: .Server, reach: .Online }
+    ])
+    h.machines.want(.None)
+    for (name, n) in [("a", 1u64), ("b", 2)] {
+        let _ = h.on(.Sent(.List(on(name)), id(n)))
+        let _ = h.on(.Event(.Listed(id(n), .Ok([codex(.On)]))))
+    }
+    h
+}
+
+test "what the person chose counts at once, and stays there when it couldn't be saved" {
+    let h = known()
+    let off = Target.Want { harness: "codex", name: "Codex", wanted: .Off }
+    h.run(.Begin(off.clone()))
+    assert h.wanted("codex") is .Off && h.choice_progress("codex") == .Wanted
+    let _ = h.on(.Sent(.Deed(off.clone()), id(3)))
+    let _ = h.on(.Event(.Done(id(3), .Err(GONE))))
+    assert h.wanted("codex") is .Off && h.choice_progress("codex") is .Failed(_)
+    h.run(.Begin(off.clone()))
+    let _ = h.on(.Sent(.Deed(off), id(4)))
+    let _ = h.on(.Event(.Done(id(4), .Ok(()))))
+    // The machines haven't said anything new yet.
+    assert h.wanted("codex") is .Off && h.choice_progress("codex") == .Rest
+}
+test "a machine that goes away takes its harnesses and its sign-in with it, and the others stay" {
+    let h = known()
+    h.run(.SignIn { machine: on("b"), harness: "codex", account: .None })
+    h.follow([client.workspaces.Machine { id: on("a"), name: "A", kind: .Laptop, reach: .Online }])
+    assert h.sign_in_of(on("b"), "codex") is .None && h.on_machine(on("b"), "codex") is .None
+    assert h.on_machine(on("a"), "codex") is .Some(_)
+}
+test "a sign-in goes from the way to the page, and ends when the account is signed in" {
+    let h = known()
+    h.run(.SignIn { machine: on("a"), harness: "codex", account: .None })
+    assert h.sign_in_of(on("a"), "codex") is .Some(run) && run.stage is .Choosing { .. }
+    h.run(.ChooseMethod { machine: on("a"), harness: "codex", method: codex(.On).methods[0].clone() })
+    let _ = h.on(.Sent(.SignIn(on("a"), "codex"), id(5)))
+    let turn = h.on(.Event(.SignIn(id(5), .Ok(Flow { id: "f", account: "new", step: .Browser { url: "https://x" } }))))
+    assert turn == .Some(Turn { harness: "codex", page: .Some("https://x") })
+    let signed_in = Harness { accounts: [Account { id: "new", name: "me" }], ..codex(.On) }
+    h.machines.want(.None)
+    let _ = h.on(.Sent(.List(on("a")), id(6)))
+    let _ = h.on(.Event(.Listed(id(6), .Ok([signed_in]))))
+    assert h.sign_in_of(on("a"), "codex") is .None
+}
+test "a key is asked for first, and a sign-in that was given up is forgotten on the machine too" {
+    let h = known()
+    h.run(.SignIn { machine: on("a"), harness: "codex", account: .Some("old") })
+    h.run(.ChooseMethod { machine: on("a"), harness: "codex", method: codex(.On).methods[1].clone() })
+    assert h.sign_in_of(on("a"), "codex") is .Some(run) && run.stage is .NeedsKey { account: .Some(_), .. }
+    h.run(.Give { machine: on("a"), harness: "codex", text: "sk" })
+    assert h.sign_in_of(on("a"), "codex") is .Some(run) && run.stage is .Beginning { key, ask: .Wanted, .. } && key == "sk"
+    let _ = h.on(.Sent(.SignIn(on("a"), "codex"), id(7)))
+    let _ = h.on(.Event(.SignIn(id(7), .Ok(Flow { id: "f", account: "old", step: .EnterCode { url: "https://x" } }))))
+    h.run(.CancelSignIn { machine: on("a"), harness: "codex" })
+    assert h.sign_in_of(on("a"), "codex") is .None && h.cancelled.len() == 1
+}

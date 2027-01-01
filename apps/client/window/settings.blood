@@ -5,6 +5,7 @@ namespace client.window
 struct Chosen {
     preferences: client.preferences.Preferences = client.preferences.Preferences.new()
     device: client.device.Device = client.device.Device.new()
+    harnesses: client.harnesses.Harnesses = client.harnesses.Harnesses.new()
     /// The commands as the page of shortcuts lists them.
     groups: Vec<client.settings.pages.CommandGroup> = []
 }
@@ -17,11 +18,14 @@ fn Chosen.new() -> Chosen {
 priv fn State.known_to_settings(s: State) -> client.settings.pages.Known from { s } {
     client.settings.pages.Known {
         preferences: s.chosen.preferences, device: s.chosen.device, keymap: s.commands.keymap, commands: s.chosen.groups
+        machines: s.known.machines, harnesses: s.chosen.harnesses
     }
 }
 /// Shows the settings at a row, or where they are open.
 fn State.open_settings(mut s: State, link: Option<client.settings.places.Link>, mut cmds: ui.Cmds<Msg>) {
     let .Some(settings) = std.mem.take(mut s.settings) else {
+        s.chosen.harnesses.follow(s.known.machines)
+        s.chosen.harnesses.machines.want(.None)
         s.settings = .Some(client.settings.State.open(link, s.known_to_settings(), cmds.now()))
         return
     }
@@ -46,6 +50,7 @@ fn State.on_settings(mut s: State, move m: client.settings.Msg, mut cmds: ui.Cmd
             }
             .Page(.Begin(task)) => s.chosen.device.begin(move task)
             .Page(.Go(link)) => links.push(move link)
+            .Page(.Harness(act)) => s.chosen.harnesses.run(move act)
             .Page(.SetKeys(command, keys)) => {
                 s.commands.keymap.set(command, move keys)
                 s.choose(.Shortcuts, .Text(s.commands.keymap.to_text()))
@@ -78,17 +83,24 @@ priv fn State.apply_preference(mut s: State, setting: client.preferences.Setting
     }
 }
 priv const APPLIED_HERE: [client.preferences.Setting; 2] = [.Appearance, .Shortcuts]
-priv fn State.refresh_settings(mut s: State, now: u64) {
+fn State.refresh_settings(mut s: State, now: u64) {
     let .Some(settings) = std.mem.take(mut s.settings) else { return }
     settings.refresh(s.known_to_settings(), now)
     s.settings = .Some(move settings)
 }
 
-/// Something about the settings came from outside: the store, or this computer.
-pub enum Learned { Preference(client.preferences.Update), Device(client.device.Update) }
-fn State.learn(mut s: State, move what: Learned, now: u64) {
+/// Something about the settings came from outside: the store, this computer, or a machine.
+pub enum Learned {
+    Preference(client.preferences.Update), Device(client.device.Update), Harness(client.harnesses.Update)
+}
+fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
+    let next: Option<client.settings.places.Link> = .None
     match move what {
         .Device(u) => s.chosen.device.on(move u)
+        .Harness(u) => if s.chosen.harnesses.on(move u) is .Some(turn) {
+            if turn.page is .Some(url) { s.chosen.device.begin(.OpenWebPage(url.clone())) }
+            next = .Some(client.settings.pages.sign_in_row(turn.harness))
+        }
         .Preference(u) => {
             let before = [s.chosen.preferences.text(one) for one in APPLIED_HERE]
             s.chosen.preferences.on(move u)
@@ -97,15 +109,21 @@ fn State.learn(mut s: State, move what: Learned, now: u64) {
             }
         }
     }
-    s.refresh_settings(now)
+    s.refresh_settings(cmds.now())
+    // The keyboard goes on with the sign-in, unless the person is elsewhere by now.
+    if next is .Some(link) && s.settings is .Some(settings) && settings.is_at(link.place) {
+        s.open_settings(.Some(link), mut cmds)
+    }
 }
 /// Asks the store and this computer once a turn, for what came in and for what they were asked to do.
-fn State.learned(s: State) -> Vec<Msg> needs { client.preferences.Store, client.device.Host } {
+fn State.learned(s: State) -> Vec<Msg> needs {
+    client.preferences.Store, client.device.Host, client.harnesses.HarnessService
+} {
     let out = [Msg.Learned(.Preference(move u)) for u in move s.chosen.preferences.take_updates()]
     for u in move s.chosen.device.take_updates() { out.push(.Learned(.Device(move u))) }
+    for u in move s.chosen.harnesses.take_updates() { out.push(.Learned(.Harness(move u))) }
     out
 }
-
 /// Quitting asks first, unless the person doesn't want that. A tool that ends its run is no person.
 fn State.quit(s: State, mut cmds: ui.Cmds<Msg>) {
     if s.tools.is_ending || !s.chosen.preferences.is_on(.AskBeforeQuitting) { return cmds.quit() }

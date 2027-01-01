@@ -52,7 +52,7 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .ToggleHud => s.tools.toggle_hud()
         .Settings(m) => s.on_settings(move m, mut cmds)
         .OpenSettings(link) => s.open_settings(.Some(link), mut cmds)
-        .Learned(what) => s.learn(move what, now)
+        .Learned(what) => s.learn(move what, mut cmds)
         .QuitNow => cmds.quit()
     }
 }

@@ -17,7 +17,7 @@ priv fn sample_rows(
         .new("rules", "Rules", .LongField { value: "Be kind", prompt: "", msg: "rules" }),
         .new("sound", "Sound", .Buttons { status: .Words("Glass"), buttons: move buttons }),
         .open("more", "More", .Quiet, "more"),
-        .new("key", "API key", .Secret { status: .Words("Saved"), prompt: "New key", msg: "key" })
+        .new("key", "API key", .Secret { status: .Words("Saved"), prompt: "New key", done: "Save", msg: "key" })
     ]
     let rows = [if r.id == id { r.in_state(state.clone()) } else { r } for r in move rows]
     let basics = client.settings.rows.Section.new("Basics", move rows)

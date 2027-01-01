@@ -1,0 +1,136 @@
+/// One harness: whether it is used, how it is on each machine with what is missing there, and its accounts.
+namespace client.harnesses.settings
+
+pub fn one(id: str, k: Known) -> client.settings.rows.Page<Msg> {
+    if k.nothing_yet() is .Some(body) { return client.settings.rows.Page { body: move body } }
+    let .Some(any) = k.harnesses.any_of(id) else { return k.missing_page("This harness isn’t there any more", .None) }
+    let name = any.name.clone()
+    if k.harnesses.wanted(id) is .No {
+        return k.missing_page("$name isn’t installed", .Some(.new("Add to All Machines", want(id, name, .On))))
+    }
+    let is_on = k.harnesses.wanted(id) is .On
+    let switch = Msg.Switch { harness: id.clone(), name: name.clone() }
+    let use = client.settings.rows.Row.switch("use", "Use $name", is_on, move switch)
+        .about("New chats on all your machines can choose it. It stays installed while this is off.")
+        .found_by("enable disable").in_state(k.choice_state(id, name))
+    let sections: Vec<client.settings.rows.Section<Msg>> = [client.settings.rows.Section.new("", [move use])]
+    sections.push(client.settings.rows.Section.new("Machines", [k.machine_row(m, id) for m in k.machines]))
+    k.add_accounts(id, mut sections)
+    let uninstall = client.settings.rows.Row.button(
+        "uninstall", "Uninstall $name", .destructive("Uninstall…", Msg.AskUninstall { harness: id.clone(), name })
+    ).about("From all your machines. Your chats and accounts stay.").found_by("remove delete")
+    sections.push(client.settings.rows.Section.new("", [move uninstall]))
+    client.settings.rows.Page.new(move sections)
+}
+priv fn Known.missing_page(
+    k: Known, title: str, move button: Option<client.settings.rows.Button<Msg>>
+) -> client.settings.rows.Page<Msg> {
+    let (first, second): (Option<client.settings.rows.Button<Msg>>, Option<client.settings.rows.Button<Msg>>) = (
+        move button, .Some(.new("All Harnesses", Msg.Show(.None)))
+    )
+    if first is .None { std.mem.swap(mut first, mut second) }
+    client.settings.rows.Page { body: .Empty(client.settings.rows.EmptyPage {
+        icon: .Harness, title: title.clone(), button: move first, second_button: move second
+    }) }
+}
+
+/// How it stands with a harness on one machine, and what can be done about it.
+priv struct Standing {
+    detail: str = ""
+    status: client.settings.rows.Status = .Quiet
+    buttons: Vec<client.settings.rows.Button<Msg>> = []
+    state: client.settings.rows.RowState<Msg> = .Ready
+}
+priv fn Known.machine_row(k: Known, m: client.workspaces.Machine, id: str) -> client.settings.rows.Row<Msg> {
+    let Standing { detail, status, buttons, state } = k.standing_on(m, id)
+    client.settings.rows.Row.new("on ${m.id.text}", m.name, .Buttons { status, buttons })
+        .with_icon(client.icons.for_machine(m.kind)).about(detail).in_state(move state)
+}
+priv fn Known.standing_on(k: Known, m: client.workspaces.Machine, id: str) -> Standing {
+    let .Some(load) = k.harnesses.machines.load_of(m.id) else { return Standing { status: .Busy(LOOKING_THERE) } }
+    match load.problem() {
+        .Some(.Offline(_)) => return Standing { status: .Words("Offline") }
+        .Some(problem) => return Standing { state: .Failed {
+            reason: client.settings.waiting.problem_words(problem, m.name), again: .Some(.Act(.Look(.Some(m.id.clone()))))
+        } }
+        .None => {}
+    }
+    let .Some(one) = k.harnesses.on_machine(m.id, id) else {
+        let is_known = load.value() is .Some(_)
+        return Standing { status: if is_known { .Words("Can’t run there") } else { .Busy(LOOKING_THERE) } }
+    }
+    if k.work_on(m.id, one) is .Some(work) { return Standing { status: .Busy(work_words(work)) } }
+    if k.harnesses.deed_on(m.id, id) is .Some((deed, .Failed(why))) {
+        return Standing { state: .Failed { reason: why.message(), again: .Some(.Act(.Begin(there(m.id, id, deed)))) } }
+    }
+    match one.program {
+        .Missing { ways } => missing(m.id, one.id, ways)
+        .Failed { work, reason, again } => Standing { state: .Failed {
+            reason: failed_words(work, reason), again: .Some(.Act(.Begin(there(m.id, id, again))))
+        } }
+        .Broken { reason } => Standing { state: .Failed {
+            reason: "It doesn’t start. $reason", again: .Some(.Act(.Begin(there(m.id, id, .Check))))
+        } }
+        .Installed { version, update } => k.installed(m.id, one, version, update)
+        .Working(work) => Standing { status: .Busy(work_words(work)) }
+    }
+}
+priv const LOOKING_THERE: str = "Looking…"
+fn there(machine: client.workspaces.MachineId, harness: str, deed: client.harnesses.Deed) -> client.harnesses.Target {
+    .Do { machine: machine.clone(), harness: harness.clone(), deed: deed.clone() }
+}
+/// The best way first. What a person can only do by hand stands there to be copied.
+priv fn missing(machine: client.workspaces.MachineId, id: str, ways: Vec<client.harnesses.Way>) -> Standing {
+    if ways.is_empty() {
+        return Standing { status: .Warning("Not installed"), detail: "Codevisor can’t install it there by itself." }
+    }
+    Standing {
+        status: .Words("Not installed"), detail: "With ${ways[0].name}: ${ways[0].command}"
+        buttons: [.new("Install", .Act(.Begin(there(machine, id, .Install(ways[0].id.clone())))))]
+    }
+}
+priv fn failed_words(work: client.harnesses.Work, reason: str) -> str {
+    match work {
+        .Installing => "It wasn’t installed. $reason", .Updating => "It wasn’t updated. $reason"
+        .Uninstalling => "It wasn’t uninstalled. $reason"
+    }
+}
+priv fn Known.installed(
+    k: Known, machine: client.workspaces.MachineId, one: client.harnesses.Harness, version: str, update: Option<str>
+) -> Standing {
+    let out = Standing { detail: if version.is_empty() { "" } else { "Version $version" } }
+    if update is .Some(newer) {
+        out.detail = "Version $version. Version $newer is there."
+        out.buttons.push(.new("Update", .Act(.Begin(there(machine, one.id, .Update)))))
+    }
+    let sign_in = client.harnesses.Act.SignIn {
+        machine: machine.clone(), harness: one.id.clone(), account: first_account(one)
+    }
+    let is_shared = one.accounts_count_for is .AllMachines
+    match one.sign_in {
+        // Its accounts say it once, for all machines.
+        .SignedOut | .Expired if is_shared => out.status = .Words("Waits for a sign-in")
+        .SignedOut => {
+            out.status = .Warning("Signed out")
+            out.buttons.push(.new("Sign In…", .Act(move sign_in)))
+        }
+        .Expired => {
+            out.status = .Warning("Sign-in expired")
+            out.buttons.push(.new("Sign In…", .Act(move sign_in)))
+        }
+        .Checking => out.status = .Busy("Checking the sign-in…")
+        .Unclear(reason) => out.state = .Failed {
+            reason: "The sign-in couldn’t be checked. $reason"
+            again: .Some(.Act(.Begin(there(machine, one.id, .Check))))
+        }
+        .NotNeeded | .SignedIn => out.status = .Done("Ready")
+    }
+    // Somebody is at it, right below.
+    if k.harnesses.sign_in_of(machine, one.id) is .Some(_) { out.buttons = [] }
+    out
+}
+/// The one that signs in again, instead of one more.
+priv fn first_account(one: client.harnesses.Harness) -> Option<str> {
+    let found = one.accounts.find({ a => !(a.sign_in is .SignedIn) })?
+    .Some(found.id.clone())
+}

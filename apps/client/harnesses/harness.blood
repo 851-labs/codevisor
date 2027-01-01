@@ -1,0 +1,108 @@
+/// A coding agent, such as Claude Code or Codex, as it is on one machine. Whether its program works, whether somebody
+/// is signed in and whether the person wants it are three things, and each has its own answer here.
+namespace client.harnesses
+
+@derive(Eq) pub struct Harness {
+    pub id: str
+    pub name: str
+    /// Counts for all machines.
+    pub wanted: Wanted = .On
+    pub program: Program
+    pub sign_in: SignIn = .NotNeeded
+    pub accounts: Vec<Account> = []
+    pub accounts_count_for: Scope = .ThisMachine
+    /// How one can sign in, and so get one more account.
+    pub methods: Vec<Method> = []
+}
+/// What the person wants. Every machine then does it.
+@derive(Copy, Eq) pub enum Wanted {
+    /// It isn't installed by Codevisor, and is taken away where it was.
+    No
+    /// It is installed, and new chats don't offer it.
+    Off
+    On
+}
+/// Some harnesses share one sign-in among all machines, and others need one on each.
+@derive(Copy, Eq) pub enum Scope { AllMachines, ThisMachine }
+@derive(Eq) pub enum Program {
+    /// It isn't there. `ways` are how it can be installed, the best one first.
+    Missing { ways: Vec<Way> }
+    /// `update` is the newer version, if there is one.
+    Installed { version: str, update: Option<str> }
+    Working(Work)
+    /// `again` is what tries it once more.
+    Failed { work: Work, reason: str, again: Deed }
+    /// It is there and doesn't start.
+    Broken { reason: str }
+}
+@derive(Copy, Eq) pub enum Work { Installing, Updating, Uninstalling }
+/// Such as `brew install codex`, which a person can also do by hand.
+@derive(Eq) pub struct Way { pub id: str, pub name: str, pub command: str }
+
+@derive(Eq) pub enum SignIn { NotNeeded, Checking, SignedIn, SignedOut, Expired, Unclear(str) }
+/// Independent: whether new chats use it, and what can be done with it.
+@derive(Eq) pub struct Account {
+    pub id: str
+    pub name: str
+    /// Such as the address and the plan.
+    pub detail: str = ""
+    pub is_used: bool = false
+    pub sign_in: SignIn = .SignedIn
+    /// The one that the program made by itself stays.
+    pub can_remove: bool = true
+}
+@derive(Eq) pub struct Method { pub id: str, pub name: str, pub kind: MethodKind }
+@derive(Copy, Eq) pub enum MethodKind { Browser, Key }
+
+/// A sign-in that began. The program of the harness does it, and says what the person has to do.
+@derive(Eq) pub struct Flow { pub id: str, pub account: str, pub step: Step }
+@derive(Eq) pub enum Step {
+    /// The rest happens on the page.
+    Browser { url: str }
+    /// The page asks for this code.
+    ShowCode { url: str, code: str }
+    /// The page gives a code, which goes in here.
+    EnterCode { url: str }
+    Done
+}
+
+/// The page where a sign-in goes on.
+pub fn Step.url(s: Step) -> Option<str> {
+    match s { .Browser { url } | .ShowCode { url, .. } | .EnterCode { url } => .Some(url.clone()), .Done => .None }
+}
+
+/// What can be done with one on a machine.
+@derive(Eq) pub enum Deed {
+    /// By the id of a `Way`.
+    Install(str)
+    Update
+    /// Looks again whether it works.
+    Check
+    /// By the id of an account.
+    Use(str), SignOut(str), Remove(str)
+}
+
+pub fn Harness.is_missing(h: Harness) -> bool { h.program is .Missing { .. } }
+/// Whether it does what the person wants without anything from them.
+pub fn Harness.needs(h: Harness) -> Need {
+    match h.program {
+        .Missing { .. } => return .Install, .Working(_) => return .Nothing
+        .Failed { .. } | .Broken { .. } => return .Repair, .Installed { .. } => {}
+    }
+    match h.sign_in {
+        .SignedOut | .Expired => .SignIn, .Unclear(_) => .Repair, .NotNeeded | .Checking | .SignedIn => .Nothing
+    }
+}
+/// The one thing that is missing first.
+@derive(Copy, Eq, Show) pub enum Need { Nothing, Install, SignIn, Repair }
+
+test "what is missing is said one at a time, the program before the account" {
+    let h = Harness { id: "codex", name: "Codex", program: .Missing { ways: [] }, sign_in: .SignedOut }
+    assert h.needs() == .Install
+    h.program = .Installed { version: "1", update: .None }
+    assert h.needs() == .SignIn
+    h.sign_in = .SignedIn
+    assert h.needs() == .Nothing
+    h.program = .Broken { reason: "It ended at once" }
+    assert h.needs() == .Repair
+}

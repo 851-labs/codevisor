@@ -28,6 +28,8 @@ pub struct Facts {
 @derive(Eq, Show) pub enum Task {
     Ask(Permission), OpenSystemSettings(Permission)
     OpenAtLogin(bool)
+    /// In the browser that the person uses.
+    OpenWebPage(str)
     PlaySound(str), AddSound(str), RemoveSound(str), SendTestNotification
     Restart, RestartInMenuBar(bool), DeleteAppData
 }

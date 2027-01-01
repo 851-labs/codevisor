@@ -1,0 +1,88 @@
+/// Every page says these things in the same words, so they are here once.
+namespace client.settings.waiting
+
+/// What the page is about.
+pub struct About { pub icon: client.icons.Icon, pub things: str, pub without_machines: str }
+
+/// What shows while no machine has said anything, or nothing once one has. `again` asks all of them.
+pub fn for_machines<M: std.Clone + std.Storable>(
+    about: About, overview: client.remote.Overview, machines: Vec<client.workspaces.Machine>, again: M
+) -> Option<client.settings.rows.Body<M>> {
+    match overview {
+        .Known => .None, .Looking => .Some(.Loading("Looking at your machines…"))
+        .NoMachines => .Some(.Empty(client.settings.rows.EmptyPage {
+            icon: about.icon, title: "No machines yet", text: about.without_machines.clone()
+        }))
+        .Nothing { machine, problem } => {
+            let name = name_of(machines, machine)
+            let (title, text) = match problem {
+                .Offline(_) => if machines.len() == 1 {
+                    ("$name doesn’t answer", "Its ${about.things} show once it is back.")
+                } else { ("Your machines don’t answer", "Their ${about.things} show once one of them is back.") }
+                .SignedOut => ("You are signed out", "Sign in to see the ${about.things} of your machines.")
+                .Other(reason) => ("The ${about.things} can’t be shown", reason.clone())
+            }
+            .Some(stopped(title, text, again))
+        }
+    }
+}
+/// The same for something that one place knows, such as the account.
+pub fn for_one<T: std.Storable, M: std.Clone + std.Storable>(
+    about: About, load: client.remote.Load<T>, again: M
+) -> Option<client.settings.rows.Body<M>> {
+    if load.value() is .Some(_) { return .None }
+    let .Some(problem) = load.problem() else { return .Some(.Loading("Loading your ${about.things}…")) }
+    let (title, text) = match problem {
+        .Offline(_) => ("You are offline", "Your ${about.things} show once there is a connection.")
+        .SignedOut => ("You are signed out", "Sign in to see your ${about.things}.")
+        .Other(reason) => ("Your ${about.things} can’t be shown", reason.clone())
+    }
+    .Some(stopped(title, text, again))
+}
+priv fn stopped<M: std.Clone + std.Storable>(title: str, text: str, again: M) -> client.settings.rows.Body<M> {
+    .Empty(client.settings.rows.EmptyPage {
+        icon: .Disconnected, title: title.clone(), text: text.clone(), button: .Some(.new("Try Again", again.clone()))
+    })
+}
+
+/// Machines that say nothing while others do. It is one notice, because it is about every row.
+pub fn silent<T: std.Storable, M: std.Clone + std.Storable>(
+    on: client.remote.OnMachines<T>, machines: Vec<client.workspaces.Machine>, again: M
+) -> Vec<client.settings.rows.Notice<M>> {
+    let (names, words): (Vec<str>, str) = ([], "")
+    for one in on.each() {
+        let .Some(problem) = one.load.problem() else { continue }
+        let name = name_of(machines, one.id)
+        if words.is_empty() { words = problem_words(problem, name) }
+        names.push(name)
+    }
+    if names.is_empty() { return [] }
+    if names.len() > 1 { words = "${std.text.join(names, ", ")} don’t answer." }
+    [client.settings.rows.Notice {
+        id: "silent", text: "$words What you change here happens there once it is back."
+        button: .Some(.new("Try Again", again.clone()))
+    }]
+}
+/// Why a machine says nothing, in words that say what to do.
+pub fn problem_words(problem: client.remote.Problem, machine: str) -> str {
+    match problem {
+        .Offline(_) => "$machine doesn’t answer.", .SignedOut => "$machine doesn’t know you any more. Sign in again."
+        .Other(reason) => reason.clone()
+    }
+}
+priv fn name_of(machines: Vec<client.workspaces.Machine>, id: client.workspaces.MachineId) -> str {
+    let found = machines.find({ m => m.id == id }) ?? return "A machine"
+    found.name.clone()
+}
+/// How far something is that the person asked for, as the state of its row.
+pub fn row_state<M: std.Clone + std.Storable>(
+    ask: client.remote.Ask, what_failed: str, again: M
+) -> client.settings.rows.RowState<M> {
+    match ask {
+        .Rest => .Ready, .Wanted | .Sent(_) | .Outdated(_) => .Saving
+        .Failed(why) => .Failed {
+            reason: if what_failed.is_empty() { why.message() } else { "$what_failed ${why.message()}" }
+            again: .Some(again.clone())
+        }
+    }
+}

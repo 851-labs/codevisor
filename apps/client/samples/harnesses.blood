@@ -1,0 +1,218 @@
+/// Harnesses in every state that they can have, on the made-up machines. What somebody does with them takes a moment,
+/// as on a real one.
+namespace client.samples
+
+priv const PAGE: str = "https://example.com/sign-in"
+priv fn installed(id: str, name: str, version: str) -> client.harnesses.Harness {
+    client.harnesses.Harness {
+        id: id.clone(), name: name.clone(), program: .Installed { version: version.clone(), update: .None }
+        methods: [client.harnesses.Method { id: "browser", name: "In the browser", kind: .Browser }]
+    }
+}
+priv fn claude(is_signed_in: bool) -> client.harnesses.Harness {
+    let account = client.harnesses.Account {
+        id: "default", name: "robin@example.com", detail: "Max", is_used: true, can_remove: false
+        sign_in: if is_signed_in { .SignedIn } else { .SignedOut }
+    }
+    client.harnesses.Harness {
+        sign_in: account.sign_in.clone(), accounts: [account]
+        methods: [
+            client.harnesses.Method { id: "claude", name: "With a Claude subscription", kind: .Browser }
+            client.harnesses.Method { id: "key", name: "With an API key", kind: .Key }
+        ]
+        ..installed("claude-code", "Claude Code", "2.4.1")
+    }
+}
+priv fn codex() -> client.harnesses.Harness {
+    client.harnesses.Harness {
+        sign_in: .SignedIn, accounts_count_for: .AllMachines
+        accounts: [
+            client.harnesses.Account { id: "work", name: "robin@example.com", detail: "ChatGPT Pro", is_used: true }
+            client.harnesses.Account { id: "home", name: "robin.home@example.com", detail: "ChatGPT Plus" }
+            client.harnesses.Account { id: "old", name: "old@example.com", sign_in: .Expired }
+        ]
+        ..installed("codex", "Codex", "0.98.0")
+    }
+}
+/// What this machine has, or why it says nothing.
+pub fn harnesses_of(machine: client.workspaces.MachineId) -> Result<Vec<client.harnesses.Harness>, api.Failure> {
+    let brew = client.harnesses.Way { id: "brew", name: "Homebrew", command: "brew install opencode" }
+    let opencode = client.harnesses.Harness {
+        wanted: .No, program: .Missing { ways: [brew] }, ..installed("opencode", "OpenCode", "")
+    }
+    let pi = client.harnesses.Harness { wanted: .Off, ..installed("pi", "Pi", "0.61.0") }
+    match machine.text {
+        "laptop" => .Ok([
+            claude(true), codex()
+            client.harnesses.Harness {
+                program: .Installed { version: "1.8.2", update: .Some("1.9.0") }, ..installed("cursor", "Cursor", "")
+            }
+            installed("gemini", "Gemini CLI", "0.30.1"), opencode, pi
+        ])
+        "studio" => .Ok([
+            claude(false), codex(), installed("cursor", "Cursor", "1.9.0")
+            client.harnesses.Harness {
+                program: .Broken { reason: "Node 18 is there, and it needs Node 20." }
+                ..installed("gemini", "Gemini CLI", "")
+            }
+            opencode, pi
+        ])
+        _ => .Err(.Unreachable { reason: "It hasn’t answered for 5 minutes" })
+    }
+}
+
+/// So many turns of the window pass until something is done.
+priv const WORK_TURNS: u64 = 90
+priv const ANSWER_TURNS: u64 = 1
+priv struct HarnessWorld {
+    last_id: u64 = 0
+    turn: u64 = 0
+    machines: Vec<(client.workspaces.MachineId, Vec<client.harnesses.Harness>)> = []
+    due: Vec<(u64, HarnessEvent)> = []
+}
+/// What happens at a turn.
+priv enum HarnessEvent {
+    List(core.RequestId, client.workspaces.MachineId)
+    Tell(client.harnesses.Event)
+    Finish { machine: client.workspaces.MachineId, harness: str, work: client.harnesses.Work }
+    SignedIn { machine: client.workspaces.MachineId, harness: str, account: str }
+}
+priv fn HarnessWorld.ask(mut w: HarnessWorld) -> core.RequestId {
+    w.last_id += 1
+    core.RequestId.new(w.last_id)
+}
+priv fn HarnessWorld.at(mut w: HarnessWorld, turns: u64, move event: HarnessEvent) {
+    w.due.push((w.turn + turns, event))
+}
+priv fn HarnessWorld.list(
+    mut w: HarnessWorld, machine: client.workspaces.MachineId
+) -> Result<Vec<client.harnesses.Harness>, api.Failure> {
+    if w.machines.find({ m => m.0 == machine }) is .Some((_, all)) { return .Ok(all.clone()) }
+    let all = harnesses_of(machine)?
+    w.machines.push((machine.clone(), all.clone()))
+    .Ok(all)
+}
+priv fn HarnessWorld.change(
+    mut w: HarnessWorld, machine: client.workspaces.MachineId, id: str, change: (mut client.harnesses.Harness) -> ()
+) {
+    let _ = w.list(machine)
+    for m in mut w.machines { if m.0 == machine { for h in mut m.1 { if h.id == id { change(mut h) } } } }
+}
+pub layer Harnesses: client.harnesses.HarnessService {
+    let world: std.sync.Mutex<HarnessWorld> = std.sync.Mutex.new(HarnessWorld {})
+    fn list(machine: client.workspaces.MachineId) -> core.RequestId {
+        world.with { mut w =>
+            let id = w.ask()
+            w.at(ANSWER_TURNS, .List(id, machine.clone()))
+            id
+        }
+    }
+    fn choose(harness: str, name: str, wanted: client.harnesses.Wanted) -> core.RequestId {
+        world.with { mut w =>
+            let id = w.ask()
+            for machine in ["laptop", "studio"] {
+                let on = client.workspaces.MachineId { text: machine.clone() }
+                w.change(on, harness) { mut h =>
+                    if wanted is .On && h.program is .Missing { .. } {
+                        h.program = .Working(.Installing)
+                    }
+                    h.wanted = wanted
+                }
+                let work: client.harnesses.Work = if wanted is .No { .Uninstalling } else { .Installing }
+                w.at(WORK_TURNS, .Finish { machine: on, harness: harness.clone(), work })
+            }
+            w.at(ANSWER_TURNS, .Tell(.Done(id, .Ok(()))))
+            id
+        }
+    }
+    fn act(machine: client.workspaces.MachineId, harness: str, deed: client.harnesses.Deed) -> core.RequestId {
+        world.with { mut w =>
+            let id = w.ask()
+            w.change(machine, harness) { mut h => match deed {
+                .Install(_) => h.program = .Working(.Installing), .Update => h.program = .Working(.Updating)
+                .Check => {}
+                .Use(account) => for a in mut h.accounts { a.is_used = a.id == account }
+                .SignOut(account) => for a in mut h.accounts { if a.id == account { a.sign_in = .SignedOut } }
+                .Remove(account) => h.accounts.retain { a => a.id != account }
+            } }
+            if deed is .Install(_) | .Update {
+                w.at(WORK_TURNS, .Finish { machine: machine.clone(), harness: harness.clone(), work: .Installing })
+            }
+            w.at(ANSWER_TURNS, .Tell(.Done(id, .Ok(()))))
+            id
+        }
+    }
+    fn begin_sign_in(
+        machine: client.workspaces.MachineId, harness: str, account: Option<str>, method: str, key: str
+    ) -> core.RequestId {
+        world.with { mut w =>
+            let id = w.ask()
+            let who = account.clone() ?? "new"
+            let step: client.harnesses.Step = if !key.is_empty() { .Done } else if harness == "codex" {
+                .ShowCode { url: PAGE.clone(), code: "KTRM-4821" }
+            } else if harness == "claude-code" { .EnterCode { url: PAGE.clone() } } else { .Browser { url: PAGE.clone() } }
+            let signed_in = HarnessEvent.SignedIn {
+                machine: machine.clone(), harness: harness.clone(), account: who.clone()
+            }
+            match step {
+                .Done => w.at(0, move signed_in), .EnterCode { .. } => {}
+                .Browser { .. } | .ShowCode { .. } => w.at(WORK_TURNS * 4, move signed_in)
+            }
+            w.at(ANSWER_TURNS, .Tell(.SignIn(id, .Ok(client.harnesses.Flow { id: "flow", account: who, step }))))
+            id
+        }
+    }
+    fn answer_sign_in(
+        machine: client.workspaces.MachineId, harness: str, flow: client.harnesses.Flow, code: str
+    ) -> core.RequestId {
+        world.with { mut w =>
+            let id = w.ask()
+            if code == "wrong" {
+                w.at(ANSWER_TURNS, .Tell(.SignIn(id, .Err(.Refused { status: 400, message: "This code is too old." }))))
+            } else {
+                w.at(0, .SignedIn { machine: machine.clone(), harness: harness.clone(), account: flow.account.clone() })
+                w.at(ANSWER_TURNS, .Tell(.SignIn(id, .Ok(client.harnesses.Flow { step: .Done, ..flow.clone() }))))
+            }
+            id
+        }
+    }
+    fn cancel_sign_in(machine: client.workspaces.MachineId, harness: str, flow: client.harnesses.Flow) {
+        world.with { mut w => w.due.retain { d => !(d.1 is .SignedIn { .. }) } }
+    }
+    fn take_events() -> Vec<client.harnesses.Event> { world.with { mut w => w.run_turn() } }
+}
+priv fn HarnessWorld.run_turn(mut w: HarnessWorld) -> Vec<client.harnesses.Event> {
+    w.turn += 1
+    let now = w.turn
+    let out: Vec<client.harnesses.Event> = []
+    let all = std.mem.take(mut w.due)
+    for (at, event) in move all {
+        if at > now {
+            w.due.push((at, move event))
+            continue
+        }
+        match move event {
+            .List(id, machine) => out.push(.Listed(id, w.list(machine)))
+            .Tell(event) => out.push(move event)
+            .Finish { machine, harness, work } => {
+                w.change(machine, harness) { mut h =>
+                    h.program = if work is .Uninstalling { .Missing { ways: [] } } else {
+                        .Installed { version: "1.9.0", update: .None }
+                    }
+                }
+                out.push(.Changed(machine))
+            }
+            .SignedIn { machine, harness, account } => {
+                w.change(machine, harness) { mut h =>
+                    if !h.accounts.any({ a => a.id == account }) {
+                        h.accounts.push(client.harnesses.Account { id: account.clone(), name: "robin.new@example.com" })
+                    }
+                    for a in mut h.accounts { if a.id == account { a.sign_in = .SignedIn } }
+                    h.sign_in = .SignedIn
+                }
+                out.push(.Changed(machine))
+            }
+        }
+    }
+    out
+}

@@ -35,7 +35,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Drawer => [open, .Run("sidebar")], .Palette => [open, .Run("commands")]
     }
 }
-priv fn settings_page(place: settings.places.Place) -> window.Msg {
+priv fn settings_page(move place: settings.places.Place) -> window.Msg {
     .OpenSettings(settings.places.Link { place })
 }
 /// The others are of a window as it opens at first.

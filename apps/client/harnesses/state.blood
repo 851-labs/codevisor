@@ -1,0 +1,146 @@
+/// The harnesses of all machines as far as they are known, and what the person is doing with them.
+namespace client.harnesses
+
+pub struct Harnesses {
+    pub machines: client.remote.OnMachines<Vec<Harness>> = client.remote.no_machines()
+    priv deeds: client.remote.Deeds<Target> = client.remote.no_deeds()
+    priv sign_ins: Vec<SignInRun> = []
+    /// Sign-ins that the person gave up, for the machine to forget too.
+    priv cancelled: Vec<(client.workspaces.MachineId, str, Flow)> = []
+}
+@derive(Eq) pub enum Target {
+    /// On all machines.
+    Want { harness: str, name: str, wanted: Wanted }
+    Do { machine: client.workspaces.MachineId, harness: str, deed: Deed }
+}
+
+/// Something came in, or was sent.
+pub enum Update { Sent(Question, core.RequestId), Cancelled, Event(Event) }
+pub enum Question {
+    List(client.workspaces.MachineId)
+    Deed(Target)
+    SignIn(client.workspaces.MachineId, str)
+}
+/// A sign-in waits for the person now. `page` is where that goes on, and should open by itself.
+@derive(Eq) pub struct Turn { pub harness: str, pub page: Option<str> }
+/// What the person does.
+@derive(Eq) pub enum Act {
+    Begin(Target)
+    SignIn { machine: client.workspaces.MachineId, harness: str, account: Option<str> }
+    ChooseMethod { machine: client.workspaces.MachineId, harness: str, method: Method }
+    /// A key, or the code that the page gave.
+    Give { machine: client.workspaces.MachineId, harness: str, text: str }
+    /// What failed is tried once more, with the same text.
+    SignInAgain { machine: client.workspaces.MachineId, harness: str }
+    CancelSignIn { machine: client.workspaces.MachineId, harness: str }
+    /// Asks this machine again, or all of them.
+    Look(Option<client.workspaces.MachineId>)
+}
+
+pub fn Harnesses.new() -> Harnesses { Harnesses {} }
+/// These are the machines now.
+pub fn Harnesses.follow(mut h: Harnesses, machines: Vec<client.workspaces.Machine>) {
+    h.machines.follow(machines)
+    h.sign_ins.retain { one => machines.any({ m => m.id == one.machine }) }
+}
+
+pub fn Harnesses.on_machine(h: Harnesses, machine: client.workspaces.MachineId, id: str) -> Option<view Harness> {
+    let all = h.machines.of(machine) ?? return .None
+    for one in all { if one.id == id { return .Some(one) } }
+    .None
+}
+/// The id and the name of each harness, by name.
+pub fn Harnesses.all(h: Harnesses) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for m in h.machines.each() {
+        let .Some(list) = m.load.value() else { continue }
+        for one in list { if !out.any({ x => x.0 == one.id }) { out.push((one.id.clone(), one.name.clone())) } }
+    }
+    out.sort_by { a, b => std.text.lower(a.1).cmp(std.text.lower(b.1)) }
+    out
+}
+pub fn Harnesses.any_of(h: Harnesses, id: str) -> Option<view Harness> {
+    for m in h.machines.each() { if h.on_machine(m.id, id) is .Some(one) { return .Some(one) } }
+    .None
+}
+/// What the person chose last, also while that is on its way or couldn't be saved.
+pub fn Harnesses.wanted(h: Harnesses, id: str) -> Wanted {
+    for t in h.deeds.all() { if t is .Want { harness, wanted, .. } && harness == id { return wanted } }
+    if h.any_of(id) is .Some(one) { one.wanted } else { .No }
+}
+/// How far the last choice about it is.
+pub fn Harnesses.choice_progress(h: Harnesses, id: str) -> client.remote.Ask {
+    h.deeds.progress({ t => t is .Want { harness, .. } && harness == id })
+}
+/// What is being done with it on this machine, or failed, with how far it is.
+pub fn Harnesses.deed_on(
+    h: Harnesses, machine: client.workspaces.MachineId, id: str
+) -> Option<(Deed, client.remote.Ask)> {
+    let (target, ask) = h.deeds.find({ t => t is .Do { machine: m, harness, .. } && m == machine && harness == id })?
+    if target is .Do { deed, .. } { .Some((deed.clone(), ask.clone())) } else { .None }
+}
+
+pub fn Harnesses.run(mut h: Harnesses, move act: Act) {
+    match move act {
+        .Begin(target) => h.begin(move target)
+        .SignIn { machine, harness, account } => h.sign_in(machine, harness, account)
+        .ChooseMethod { machine, harness, method } => h.choose_method(machine, harness, method)
+        .Give { machine, harness, text } => h.give(machine, harness, text)
+        .SignInAgain { machine, harness } => h.set_sign_in_ask(machine, harness, .Wanted)
+        .CancelSignIn { machine, harness } => h.cancel_sign_in(machine, harness)
+        .Look(machine) => h.machines.want(machine)
+    }
+}
+priv fn Harnesses.begin(mut h: Harnesses, move target: Target) {
+    // The last choice counts, and of one harness on a machine one thing is done at a time.
+    match target {
+        .Want { harness, .. } => h.deeds.drop_where({ t => t is .Want { harness: other, .. } && other == harness })
+        .Do { machine, harness, .. } => h.deeds.drop_where(
+            { t => t is .Do { machine: m, harness: other, .. } && m == machine && other == harness }
+        )
+    }
+    h.deeds.begin(target)
+}
+
+/// Sends what is wanted, and brings what came in. The window calls it once a turn.
+pub fn Harnesses.take_updates(h: Harnesses) -> Vec<Update> needs { HarnessService } {
+    let out: Vec<Update> = []
+    for id in h.machines.wanted() { out.push(.Sent(.List(id.clone()), HarnessService.list(id))) }
+    for t in h.deeds.wanted() {
+        let id = match t {
+            .Want { harness, name, wanted } => HarnessService.choose(harness, name, wanted)
+            .Do { machine, harness, deed } => HarnessService.act(machine, harness, deed)
+        }
+        out.push(.Sent(.Deed(t.clone()), id))
+    }
+    for run in h.sign_ins {
+        if run.ask_for_step() is .Some(id) { out.push(.Sent(.SignIn(run.machine.clone(), run.harness.clone()), id)) }
+    }
+    for (machine, harness, flow) in h.cancelled { HarnessService.cancel_sign_in(machine, harness, flow) }
+    if !h.cancelled.is_empty() { out.push(.Cancelled) }
+    for e in move HarnessService.take_events() { out.push(.Event(move e)) }
+    out
+}
+/// Gives back the next step of a sign-in, if it just came to one.
+pub fn Harnesses.on(mut h: Harnesses, move u: Update) -> Option<Turn> {
+    match move u {
+        .Sent(.List(machine), id) => h.machines.sent(machine, id)
+        .Sent(.Deed(target), id) => h.deeds.sent(target, id)
+        .Sent(.SignIn(machine, harness), id) => h.set_sign_in_ask(machine, harness, .Sent(id))
+        .Cancelled => h.cancelled.clear()
+        .Event(.Listed(id, answer)) => if h.machines.take(id, move answer) { h.end_finished_sign_ins() }
+        .Event(.Done(id, answer)) => match h.deeds.take(id, answer) {
+            .Some(.Want { harness, wanted, .. }) => h.apply_choice(harness, wanted)
+            .Some(.Do { machine, .. }) => h.machines.want(.Some(machine))
+            .None => {}
+        }
+        .Event(.SignIn(id, answer)) => return h.take_step(id, move answer)
+        .Event(.Changed(machine)) => h.machines.want(.Some(machine))
+    }
+    .None
+}
+/// It counts here at once, and the machines say later how far they are with it.
+priv fn Harnesses.apply_choice(mut h: Harnesses, id: str, wanted: Wanted) {
+    h.machines.change { mut all => for one in mut all { if one.id == id { one.wanted = wanted } } }
+    h.machines.want(.None)
+}

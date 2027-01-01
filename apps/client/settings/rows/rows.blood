@@ -91,8 +91,9 @@ pub enum Control<M> {
     Field { value: str, prompt: str, msg: M }
     /// Several lines under the title, saved in the same way.
     LongField { value: str, prompt: str, msg: M }
-    /// A key or a password. It is never shown again, so `status` says what is known of it.
-    Secret { status: Status, prompt: str, msg: M }
+    /// A key or a password. It is never shown again, so `status` says what is known of it. Return sends it, and so does
+    /// the button `done` that comes once something is typed.
+    Secret { status: Status, prompt: str, done: str, msg: M }
     /// The keys of a command. `problems` has one text for each that can't work as it is, or an empty one.
     Keys { keys: Vec<kit.Shortcut>, is_changed: bool, problems: Vec<str>, msg: M }
 }
@@ -116,6 +117,9 @@ pub fn Choice.new(id: str, title: str) -> Choice { Choice { id: id.clone(), titl
     Done(str)
     Warning(str)
     Busy(str)
+}
+pub fn Status.words(s: Status) -> str {
+    match s { .Quiet => "", .Words(text) | .Done(text) | .Warning(text) | .Busy(text) => text.clone() }
 }
 @derive(Copy, Eq, Show) pub enum ButtonKind { Plain, Primary, Destructive }
 /// Independent: how it is drawn, and whether it does something now.

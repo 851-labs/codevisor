@@ -25,6 +25,7 @@ pub enum Msg {
 
 pub struct State {
     priv place: places.Place
+    priv title: str
     /// What `place` has on it now, so that `draw` only shows it.
     priv page: rows.Page<pages.Msg>
     priv form: form.State
@@ -52,9 +53,9 @@ enum Search {
 pub fn State.open(
     link: Option<places.Link>, known: pages.Known, now: u64
 ) -> State {
-    let place: places.Place = if link is .Some(l) { l.place } else { .General }
+    let place: places.Place = if link is .Some(l) { l.place.clone() } else { .General }
     let s = State {
-        place, page: pages.page(place, known), form: form.State.new()
+        title: pages.title(place, known), page: pages.page(place, known), place: move place, form: form.State.new()
         list: kit.navigation.State.new("Settings", top: kit.navigation.SEARCH_HEADER_HEIGHT)
         tooltips: kit.TooltipState.new(), awaits_search: link is .None
     }
@@ -65,6 +66,7 @@ pub fn State.open(
 /// Call it after everything that changes what is known.
 pub fn State.refresh(mut s: State, known: pages.Known, now: u64) {
     s.page = pages.page(s.place, known)
+    s.title = pages.title(s.place, known)
     s.form.follow(s.page)
     s.find_again(known)
     s.apply_list(now)
@@ -77,17 +79,25 @@ priv fn State.find_again(mut s: State, known: pages.Known) {
     let at = same ?? std.num.min(at, std.num.max(matches.len(), 1) - 1)
     s.search = .Found { query: query.clone(), matches, at }
 }
-pub fn State.title(s: State) -> str { s.place.title() }
+pub fn State.is_at(s: State, place: places.Place) -> bool { s.search is .Idle && s.place == place }
+pub fn State.title(s: State) -> str { s.title.clone() }
 
 /// The rows of the list, and which of them shows.
 fn State.apply_list(mut s: State, now: u64) {
     match s.search {
         .Idle => {
-            let rows = [
-                kit.navigation.Item.new(place.id(), place.title(), client.icons.for_place(place).symbol())
-                for place in places.Place.values()
-            ]
-            s.list.apply(move rows, .Some(s.place.id()), .None, now)
+            let rows: Vec<kit.navigation.Item> = []
+            for (title, group) in places.groups() {
+                let heading: Option<str> = if title.is_empty() { .None } else { .Some("group $title") }
+                if heading is .Some(id) { rows.push(.heading(id, title)) }
+                for place in group {
+                    let icon = client.icons.for_place(place).symbol()
+                    rows.push(kit.navigation.Item {
+                        parent: heading.clone(), ..kit.navigation.Item.new(place.id(), place.title(), icon)
+                    })
+                }
+            }
+            s.list.apply(move rows, .Some(s.place.in_list().id()), .None, now)
         }
         .Found { matches, at, .. } => {
             let rows = [m.item() for m in matches]
@@ -98,9 +108,8 @@ fn State.apply_list(mut s: State, now: u64) {
 }
 /// The page is under the title, as the same words can be on several.
 priv fn Match.item(m: Match) -> kit.navigation.Item {
-    let page = if m.link.row.is_empty() { "Page" } else { m.link.place.title() }
     kit.navigation.Item {
-        subtitle: page, height: MATCH_HEIGHT
+        subtitle: m.page.clone(), height: MATCH_HEIGHT
         ..kit.navigation.Item.new(m.link.to_text(), m.title, m.icon.symbol())
     }
 }

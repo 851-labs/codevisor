@@ -1,6 +1,16 @@
 /// Stands in for the services that only have samples so far. Each goes away when its live layer comes.
 namespace client
 
+priv fn not_yet() -> api.Failure { .Unreachable { reason: "This doesn’t work with a real machine yet." } }
+/// The answers that wait to be taken.
+priv struct Answers<Event: std.Storable> { last_id: u64 = 0, events: Vec<Event> = [] }
+priv fn Answers.add<Event: std.Storable>(mut a: Answers<Event>, event: core.RequestId -> Event) -> core.RequestId {
+    a.last_id += 1
+    let id = core.RequestId.new(a.last_id)
+    a.events.push(event(id))
+    id
+}
+
 /// What a person chooses counts until the app ends, and its row says that it isn't kept.
 layer NoPreferences: preferences.Store {
     fn take_changes() -> Vec<preferences.Update> { [] }
@@ -11,4 +21,24 @@ layer NoPreferences: preferences.Store {
 layer NoComputer: device.Host {
     fn facts_after(_number: u64) -> Option<device.Facts> { .None }
     fn run(_id: core.RequestId, _task: device.Task) -> device.Answer { .Failed("This version can’t do that yet.") }
+}
+layer NoHarnesses: harnesses.HarnessService {
+    let answers: std.sync.Mutex<Answers<harnesses.Event>> = std.sync.Mutex.new(.{})
+    fn list(_machine: workspaces.MachineId) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Listed(id, .Err(not_yet())) }) }
+    }
+    fn choose(_harness: str, _name: str, _wanted: harnesses.Wanted) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Done(id, .Err(not_yet())) }) }
+    }
+    fn act(_machine: workspaces.MachineId, _harness: str, _deed: harnesses.Deed) -> core.RequestId {
+        answers.with { mut a => a.add({ id => .Done(id, .Err(not_yet())) }) }
+    }
+    fn begin_sign_in(
+        _machine: workspaces.MachineId, _harness: str, _account: Option<str>, _method: str, _key: str
+    ) -> core.RequestId { answers.with { mut a => a.add({ id => .SignIn(id, .Err(not_yet())) }) } }
+    fn answer_sign_in(
+        _machine: workspaces.MachineId, _harness: str, _flow: harnesses.Flow, _code: str
+    ) -> core.RequestId { answers.with { mut a => a.add({ id => .SignIn(id, .Err(not_yet())) }) } }
+    fn cancel_sign_in(_machine: workspaces.MachineId, _harness: str, _flow: harnesses.Flow) {}
+    fn take_events() -> Vec<harnesses.Event> { answers.with { mut a => std.mem.take(mut a.events) } }
 }

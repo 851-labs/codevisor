@@ -1,5 +1,6 @@
 /// A page is a function from what is known to rows, so it has no state of its own. A new page is a case of `Place`,
-/// a line in `page`, and a file with its rows. The search, the links and the keyboard come with the rows.
+/// a line in `page`, and a file with its rows. The search, the links and the keyboard come with the rows. What a page
+/// needs from a machine is a package beside this one, such as `client.harnesses` with its pages in `settings`.
 namespace client.settings.pages
 
 /// What the pages show. The window owns all of it.
@@ -9,6 +10,8 @@ pub struct Known {
     pub keymap: view kit.commands.Keymap
     /// The commands by the menu they are in.
     pub commands: view Vec<CommandGroup>
+    pub machines: view Vec<client.workspaces.Machine>
+    pub harnesses: view client.harnesses.Harnesses
 }
 pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command> }
 
@@ -25,6 +28,7 @@ pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command
     Go(client.settings.places.Link)
     /// The keys of a command, by its id.
     SetKeys(str)
+    Harness(client.harnesses.settings.Msg)
 }
 @derive(Copy, Eq) pub enum Question { TurnMenuBarModeOn, TurnMenuBarModeOff, DeleteAppData, ResetAllKeys }
 /// For the window.
@@ -36,13 +40,35 @@ pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command
     SetKeys(str, Vec<kit.Shortcut>)
     /// Of this command, or of all.
     ResetKeys(Option<str>)
+    Harness(client.harnesses.Act)
 }
 
 pub fn page(place: client.settings.places.Place, known: Known) -> client.settings.rows.Page<Msg> {
     match place {
         .General => general(known), .Appearance => appearance(known), .Notifications => notifications(known)
         .Shortcuts => shortcuts(known), .Developer => developer(known)
+        .Harnesses => client.harnesses.settings.list(known.for_harnesses()).map({ move m => Msg.Harness(move m) })
+        .Harness(id) => client.harnesses.settings.one(id, known.for_harnesses()).map({ move m => Msg.Harness(move m) })
     }
+}
+/// What a page is called, which for one thing is its name.
+pub fn title(place: client.settings.places.Place, known: Known) -> str {
+    if place is .Harness(id) && known.harnesses.any_of(id) is .Some(one) { return one.name.clone() }
+    place.title()
+}
+/// Every page that there is now, each before those below it.
+pub fn all(known: Known) -> Vec<client.settings.places.Place> {
+    let out: Vec<client.settings.places.Place> = []
+    for (_, group) in client.settings.places.groups() {
+        for place in group {
+            out.push(place.clone())
+            if place is .Harnesses { for (id, _) in known.harnesses.all() { out.push(.Harness(id.clone())) } }
+        }
+    }
+    out
+}
+priv fn Known.for_harnesses(k: Known) -> client.harnesses.settings.Known from { k } {
+    client.harnesses.settings.Known { harnesses: k.harnesses, machines: k.machines }
 }
 
 pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
@@ -67,8 +93,35 @@ pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
             .DefaultKeys => return [.ResetKeys(.Some(command))]
             .Press | .Switch(_) | .Choice(_) | .Text(_) => {}
         }
+        .Harness(m) => return on_harness(move m, given, mut cmds)
     }
     []
+}
+/// Where a sign-in to this harness goes on.
+pub fn sign_in_row(harness: str) -> client.settings.places.Link {
+    .to(.Harness(harness.clone()), client.harnesses.settings.SIGN_IN_ROW)
+}
+priv fn on_harness(
+    move m: client.harnesses.settings.Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
+) -> Vec<Out> {
+    let out = cmds.scope({ (move m: client.harnesses.settings.Msg) -> Msg => .Harness(move m) }) { mut c =>
+        client.harnesses.settings.on(move m, given, mut c)
+    }
+    match move out {
+        .Some(.Act(act)) => {
+            let next: Option<client.settings.places.Link> = match act {
+                .SignIn { harness, .. } | .ChooseMethod { harness, .. } => .Some(sign_in_row(harness))
+                .Begin(_) | .Give { .. } | .SignInAgain { .. } | .CancelSignIn { .. } | .Look(_) => .None
+            }
+            let out: Vec<Out> = [.Harness(move act)]
+            if next is .Some(link) { out.push(.Go(link.clone())) }
+            out
+        }
+        .Some(.Show(.Some(id))) => [.Go(client.settings.places.Link { place: .Harness(id) })]
+        .Some(.Show(.None)) => [.Go(client.settings.places.Link { place: .Harnesses })]
+        .Some(.OpenPage(url)) => [.Begin(.OpenWebPage(url))]
+        .None => []
+    }
 }
 
 priv fn chosen(setting: client.preferences.Setting, given: client.settings.rows.Given) -> Vec<Out> {

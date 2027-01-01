@@ -3,7 +3,7 @@ Package {
     name: "client.samples"
     caps: []
     deps: [
-        Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.device" }, Dep { name: "client.preferences" }
-        Dep { name: "client.workspaces" }
+        Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.device" }, Dep { name: "client.harnesses" }
+        Dep { name: "client.preferences" }, Dep { name: "client.workspaces" }
     ]
 }

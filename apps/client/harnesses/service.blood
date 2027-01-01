@@ -1,0 +1,26 @@
+/// What is asked of the machines about their harnesses, and what comes back.
+namespace client.harnesses
+
+pub service HarnessService {
+    fn list(machine: client.workspaces.MachineId) -> core.RequestId
+    /// On all machines. Those that are offline follow once they are back.
+    fn choose(harness: str, name: str, wanted: Wanted) -> core.RequestId
+    fn act(machine: client.workspaces.MachineId, harness: str, deed: Deed) -> core.RequestId
+    /// Without an account it is for a new one. `key` is for a method that takes one.
+    fn begin_sign_in(
+        machine: client.workspaces.MachineId, harness: str, account: Option<str>, method: str, key: str
+    ) -> core.RequestId
+    /// The code that the page gave.
+    fn answer_sign_in(machine: client.workspaces.MachineId, harness: str, flow: Flow, code: str) -> core.RequestId
+    /// Nobody waits for an answer to this.
+    fn cancel_sign_in(machine: client.workspaces.MachineId, harness: str, flow: Flow)
+    fn take_events() -> Vec<Event>
+}
+pub enum Event {
+    Listed(core.RequestId, Result<Vec<Harness>, api.Failure>)
+    Done(core.RequestId, Result<(), api.Failure>)
+    /// What to do next in a sign-in.
+    SignIn(core.RequestId, Result<Flow, api.Failure>)
+    /// Something about them is different on this machine.
+    Changed(client.workspaces.MachineId)
+}

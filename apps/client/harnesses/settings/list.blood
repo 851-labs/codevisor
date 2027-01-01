@@ -1,0 +1,99 @@
+/// Every harness with one phrase about how it is: first those that the person uses, then the others.
+namespace client.harnesses.settings
+
+pub fn list(k: Known) -> client.settings.rows.Page<Msg> {
+    if k.nothing_yet() is .Some(body) { return client.settings.rows.Page { body: move body } }
+    let (own, others): (Vec<client.settings.rows.Row<Msg>>, Vec<client.settings.rows.Row<Msg>>) = ([], [])
+    for (id, name) in k.harnesses.all() {
+        if k.harnesses.wanted(id) is .No {
+            others.push(k.offered(id, name))
+        } else {
+            own.push(
+                client.settings.rows.Row.open(id, name, k.summary(id), Msg.Show(.Some(id.clone())))
+                    .with_icon(.Harness).found_by("harness agent cli")
+            )
+        }
+    }
+    let sections: Vec<client.settings.rows.Section<Msg>> = []
+    if !own.is_empty() {
+        sections.push(client.settings.rows.Section.new("Installed", move own).counts_for(.Account))
+    }
+    if !others.is_empty() {
+        sections.push(
+            client.settings.rows.Section.new("More Harnesses", move others).counts_for(.Account)
+                .noted("Codevisor installs what you add on all your machines.")
+        )
+    }
+    let silent = client.settings.waiting.silent(k.harnesses.machines, k.machines, Msg.Act(.Look(.None)))
+    client.settings.rows.Page { notices: move silent, ..client.settings.rows.Page.new(move sections) }
+}
+/// One that can be added.
+priv fn Known.offered(k: Known, id: str, name: str) -> client.settings.rows.Row<Msg> {
+    client.settings.rows.Row.button(id, name, .new("Add", want(id, name, .On)))
+        .with_icon(.Harness).found_by("harness agent cli install").in_state(k.choice_state(id, name))
+}
+
+/// What shows instead of the rows while no machine has said anything.
+fn Known.nothing_yet(k: Known) -> Option<client.settings.rows.Body<Msg>> {
+    let about = client.settings.waiting.About {
+        icon: .Harness, things: "harnesses"
+        without_machines: "Harnesses such as Claude Code and Codex run on your machines."
+    }
+    client.settings.waiting.for_machines(about, k.harnesses.machines.overview(), k.machines, Msg.Act(.Look(.None)))
+}
+
+/// How a harness is on all machines together. Of several things that are missing it says the first.
+fn Known.summary(k: Known, id: str) -> client.settings.rows.Status {
+    if k.harnesses.wanted(id) is .Off { return .Words("Off") }
+    let (waiting, busy, has_update): (Vec<str>, str, bool) = ([], "", false)
+    let need: client.harnesses.Need = .Nothing
+    let ready = 0u64
+    for m in k.machines {
+        let .Some(one) = k.harnesses.on_machine(m.id, id) else { continue }
+        if k.work_on(m.id, one) is .Some(work) {
+            busy = work_words(work)
+            continue
+        }
+        match one.needs() {
+            .Nothing => ready += 1
+            .SignIn if one.accounts_count_for is .AllMachines => return .Warning("Sign in")
+            .Install | .SignIn | .Repair => {
+                if waiting.is_empty() { need = one.needs() }
+                waiting.push(m.name.clone())
+            }
+        }
+        if one.program is .Installed { update: .Some(_), .. } { has_update = true }
+    }
+    if !waiting.is_empty() {
+        let words = match need {
+            .Install => "Not installed", .SignIn => "Sign in", .Repair => "Doesn’t work", .Nothing => ""
+        }
+        if k.machines.len() == 1 { return .Warning(words) }
+        let place = if waiting.len() == 1 { waiting[0].clone() } else { "${waiting.len()} machines" }
+        return .Warning("$words on $place")
+    }
+    if !busy.is_empty() { return .Busy(busy) }
+    if has_update { return .Words("Update available") }
+    if ready > 0 { .Done("Ready") } else { .Quiet }
+}
+/// What is being done with the program on a machine: what the machine says, or what was asked for a moment ago.
+fn Known.work_on(
+    k: Known, machine: client.workspaces.MachineId, one: client.harnesses.Harness
+) -> Option<client.harnesses.Work> {
+    if one.program is .Working(work) { return .Some(work) }
+    let (deed, ask) = k.harnesses.deed_on(machine, one.id)?
+    if ask is .Failed(_) { return .None }
+    match deed {
+        .Install(_) => .Some(.Installing), .Update => .Some(.Updating)
+        .Check | .Use(_) | .SignOut(_) | .Remove(_) => .None
+    }
+}
+fn work_words(work: client.harnesses.Work) -> str {
+    match work { .Installing => "Installing…", .Updating => "Updating…", .Uninstalling => "Uninstalling…" }
+}
+/// How far the last choice about it is, for its row.
+fn Known.choice_state(k: Known, id: str, name: str) -> client.settings.rows.RowState<Msg> {
+    client.settings.waiting.row_state(
+        k.harnesses.choice_progress(id), "This wasn’t saved.", want(id, name, k.harnesses.wanted(id))
+    )
+}

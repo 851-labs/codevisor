@@ -1,0 +1,71 @@
+/// What the controls of these pages do, and the words that both pages have.
+namespace client.harnesses.settings
+
+/// What the pages show. The window owns it.
+pub struct Known {
+    pub harnesses: view client.harnesses.Harnesses
+    pub machines: view Vec<client.workspaces.Machine>
+}
+@derive(Eq) pub enum Msg {
+    Act(client.harnesses.Act)
+    /// A key or a code for a sign-in comes with it.
+    Give { machine: client.workspaces.MachineId, harness: str }
+    /// The switch of one, by its id and its name.
+    Switch { harness: str, name: str }
+    /// The page of one, by its id. Without one it is the list.
+    Show(Option<str>)
+    OpenPage(str), CopyCode { code: str, url: str }
+    AskUninstall { harness: str, name: str }
+    AskRemove { target: client.harnesses.Target, account: str, scope: client.harnesses.Scope }
+    AskSignOut { target: client.harnesses.Target, account: str, scope: client.harnesses.Scope }
+}
+/// For the window.
+@derive(Eq) pub enum Out { Act(client.harnesses.Act), Show(Option<str>), OpenPage(str) }
+
+pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    match move m {
+        .Act(act) => .Some(.Act(move act))
+        .Give { machine, harness } => .Some(.Act(.Give { machine, harness, text: given.text() }))
+        .Switch { harness, name } => .Some(.Act(.Begin(
+            .Want { harness, name, wanted: if given.is_on() { .On } else { .Off } }
+        )))
+        .Show(id) => .Some(.Show(move id))
+        .OpenPage(url) => .Some(.OpenPage(move url))
+        .CopyCode { code, url } => {
+            cmds.copy_text(move code)
+            .Some(.OpenPage(move url))
+        }
+        .AskUninstall { harness, name } => {
+            let alert = ui.Alert.new<Msg>(
+                "Uninstall $name on all your machines?", "New chats can’t use it any more. Your chats and accounts stay."
+            )
+            alert.button("Uninstall", .Destructive, want(harness, name, .No))
+            alert.cancel("Cancel")
+            cmds.alert(move alert)
+            .None
+        }
+        .AskRemove { target, account, scope } => {
+            ask_about_account("Remove $account?", "Remove", move target, scope, mut cmds)
+            .None
+        }
+        .AskSignOut { target, account, scope } => {
+            ask_about_account("Sign out $account?", "Sign Out", move target, scope, mut cmds)
+            .None
+        }
+    }
+}
+fn want(harness: str, name: str, wanted: client.harnesses.Wanted) -> Msg {
+    .Act(.Begin(.Want { harness: harness.clone(), name: name.clone(), wanted }))
+}
+priv fn ask_about_account(
+    title: str, button: str, move target: client.harnesses.Target, scope: client.harnesses.Scope, mut cmds: ui.Cmds<Msg>
+) {
+    let text = match scope {
+        .AllMachines => "This happens on all your machines. Chats that use it stop until you choose another account."
+        .ThisMachine => "Chats that use it stop until you choose another account."
+    }
+    let alert = ui.Alert.new<Msg>(title, text)
+    alert.button(button, .Destructive, .Act(.Begin(move target)))
+    alert.cancel("Cancel")
+    cmds.alert(move alert)
+}

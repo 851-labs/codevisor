@@ -28,8 +28,7 @@ pub fn State.on(
         }
         .Go(link) => out = s.go(link, known, mut cmds)
         .GoInHistory(step) => {
-            let here = Visit { place: s.place, offset: s.offset }
-            if s.history.go(here, step < 0) is .Some(to) {
+            if s.history.go(s.here(), step < 0) is .Some(to) {
                 out = s.leave_page(mut cmds)
                 s.search = .Idle
                 s.show(to, known, mut cmds)
@@ -41,16 +40,20 @@ pub fn State.on(
             if s.awaits_search { cmds.focus(ids.search) }
             s.awaits_search = false
         }
-        .Escape => if s.search is .Idle { return s.close(mut cmds) } else {
+        // One step at a time: out of the search, up to the page that this one lies below, and then away.
+        .Escape => if s.search is .Found { .. } {
             s.search = .Idle
             s.apply_list(now)
-        }
+        } else if s.place.parent() is .Some(parent) {
+            out = s.show_link(places.Link { place: parent }, false, false, known, mut cmds)
+        } else { return s.close(mut cmds) }
         .Close => return s.close(mut cmds)
         .Scrolled(y) => s.offset = y
         .Tooltip(m) => s.tooltips.on(move m, mut cmds) { move m => .Tooltip(move m) }
     }
     out
 }
+priv fn State.here(s: State) -> Visit { Visit { place: s.place.clone(), offset: s.offset } }
 /// A control was used.
 priv fn State.run(
     mut s: State, move m: pages.Msg, given: rows.Given, mut cmds: ui.Cmds<Msg>
@@ -90,7 +93,11 @@ fn State.go(
     mut s: State, link: places.Link, known: pages.Known, mut cmds: ui.Cmds<Msg>
 ) -> Vec<Out> {
     s.search = .Idle
-    s.show_link(link, true, false, known, mut cmds)
+    let is_other = link.place != s.place
+    let out = s.show_link(link, true, false, known, mut cmds)
+    // Whoever opened it from a row goes on with the keyboard there.
+    if is_other && link.row.is_empty() && link.place.parent() is .Some(_) { s.form.enter() }
+    out
 }
 /// Shows a page and lights the row on it.
 priv fn State.show_link(
@@ -100,17 +107,20 @@ priv fn State.show_link(
     let out: Vec<Out> = []
     if link.place != s.place {
         out = s.leave_page(mut cmds)
-        s.history.leave(Visit { place: s.place, offset: s.offset }, link.place, is_passing, cmds.now())
-        s.show(Visit { place: link.place }, known, mut cmds)
+        s.history.leave(s.here(), link.place, is_passing, cmds.now())
+        s.show(Visit { place: link.place.clone() }, known, mut cmds)
     }
     if !link.row.is_empty() { s.form.lead_to(link.row, takes_keys) }
     s.apply_list(cmds.now())
     out
 }
 priv fn State.show(mut s: State, to: Visit, known: pages.Known, mut cmds: ui.Cmds<Msg>) {
-    s.place = to.place
+    let row = if s.place.parent() == .Some(to.place.clone()) { s.place.row_in_parent() } else { "" }
+    s.place = to.place.clone()
     s.offset = to.offset
     s.form.start_page()
+    // Up from a page below this one, the keyboard is where it was.
+    if !row.is_empty() { s.form.return_to(row) }
     s.refresh(known, cmds.now())
     cmds.scroll(s.ids.view, if to.offset > 0.0 { .To { y: to.offset } } else { .Start }, false)
 }

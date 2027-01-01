@@ -1,44 +1,107 @@
-/// Where one can be in the settings. The order is that of the list.
+/// Where one can be in the settings: the pages of the list, and those that lie below one of them.
 namespace client.settings.places
 
-@derive(Copy, Eq, Show, std.Variants) pub enum Place { General, Appearance, Notifications, Shortcuts, Developer }
+@derive(Eq, Show) pub enum Place {
+    General, Appearance, Notifications, Shortcuts, Developer
+    Harnesses
+    /// One of them, by its id.
+    Harness(str)
+}
+/// The pages of the list, in its order. A group without a title is the first.
+pub fn groups() -> Vec<(str, Vec<Place>)> {
+    [
+        ("", [.General, .Appearance, .Notifications, .Shortcuts, .Developer])
+        ("Agents", [.Harnesses])
+    ]
+}
+/// The page that it lies below, if it isn't in the list itself.
+pub fn Place.parent(p: Place) -> Option<Place> {
+    match p {
+        .Harness(_) => .Some(.Harnesses)
+        .General | .Appearance | .Notifications | .Shortcuts | .Developer | .Harnesses => .None
+    }
+}
+/// The row of its parent that leads to it.
+pub fn Place.row_in_parent(p: Place) -> str {
+    match p {
+        .Harness(id) => id.clone()
+        .General | .Appearance | .Notifications | .Shortcuts | .Developer | .Harnesses => ""
+    }
+}
+/// The one of the list that shows as chosen.
+pub fn Place.in_list(p: Place) -> Place { p.parent() ?? p.clone() }
 
+/// For one below another page this is what it is before its own name is known.
 pub fn Place.title(p: Place) -> str {
     match p {
         .General => "General", .Appearance => "Appearance", .Notifications => "Notifications"
-        .Shortcuts => "Shortcuts", .Developer => "Developer"
+        .Shortcuts => "Shortcuts", .Developer => "Developer", .Harnesses => "Harnesses", .Harness(_) => "Harness"
     }
 }
 /// What a link calls it. It stays when the title changes.
 pub fn Place.id(p: Place) -> str {
     match p {
         .General => "general", .Appearance => "appearance", .Notifications => "notifications"
-        .Shortcuts => "shortcuts", .Developer => "developer"
+        .Shortcuts => "shortcuts", .Developer => "developer", .Harnesses => "harnesses"
+        .Harness(id) => "harnesses/${encoded(id)}"
     }
 }
-pub fn Place.from_id(id: str) -> Option<Place> { Place.values().find({ p => p.id() == id }) }
+pub fn Place.from_id(id: str) -> Option<Place> {
+    let parts = std.text.split(id, "/")
+    for (_, all) in groups() {
+        for p in all {
+            if p.id() != parts[0] { continue }
+            return if parts.len() == 1 { .Some(p.clone()) } else { p.below(decoded(parts[1])?) }
+        }
+    }
+    .None
+}
+/// The page for `item` below this one.
+priv fn Place.below(p: Place, item: str) -> Option<Place> {
+    match p {
+        .Harnesses => .Some(.Harness(item.clone()))
+        .General | .Appearance | .Notifications | .Shortcuts | .Developer | .Harness(_) => .None
+    }
+}
+priv fn encoded(text: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, text)
+    out
+}
+priv fn decoded(text: str) -> Option<str> {
+    let out = ""
+    std.url.decode_segment(text, mut out) catch { _ => return .None }
+    .Some(out)
+}
 
 /// A page, or one row of it by its id.
 @derive(Eq, Show) pub struct Link { pub place: Place, pub row: str = "" }
-pub fn Link.to(place: Place, row: str) -> Link { Link { place, row: row.clone() } }
+pub fn Link.to(place: Place, row: str) -> Link { Link { place: place.clone(), row: row.clone() } }
 
 priv const SCHEME: str = "codevisor://settings/"
-/// "codevisor://settings/general/ask-before-quitting".
+/// "codevisor://settings/general#ask-before-quitting".
 pub fn Link.to_text(l: Link) -> str {
-    if l.row.is_empty() { "$SCHEME${l.place.id()}" } else { "$SCHEME${l.place.id()}/${l.row}" }
+    if l.row.is_empty() { "$SCHEME${l.place.id()}" } else { "$SCHEME${l.place.id()}#${encoded(l.row)}" }
 }
 /// Nothing for a link to somewhere else, and for a page that this version doesn't have.
 pub fn Link.from_text(text: str) -> Option<Link> {
     let rest = std.text.strip_prefix(text, SCHEME) catch { std.NotFound { .. } => return .None }
-    let parts = std.text.split(rest, "/")
+    let parts = std.text.split(rest, "#")
     let place = Place.from_id(parts[0])?
-    .Some(Link { place, row: if parts.len() > 1 { parts[1].clone() } else { "" } })
+    .Some(Link { place, row: if parts.len() > 1 { decoded(parts[1])? } else { "" } })
 }
 
 test "a link reads as it was written" {
     let link = Link.to(.General, "ask-before-quitting")
-    assert link.to_text() == "codevisor://settings/general/ask-before-quitting"
+    assert link.to_text() == "codevisor://settings/general#ask-before-quitting"
     assert Link.from_text(link.to_text()) == .Some(link)
     assert Link.from_text("codevisor://settings/shortcuts") == .Some(Link { place: .Shortcuts })
     assert Link.from_text("codevisor://settings/horoscope") is .None && Link.from_text("https://example.com") is .None
+}
+test "a link to one thing and a row of it takes any name" {
+    let link = Link.to(.Harness("my agent/2#"), "on studio")
+    assert link.to_text() == "codevisor://settings/harnesses/my%20agent%2F2%23#on%20studio"
+    assert Link.from_text(link.to_text()) == .Some(link.clone())
+    assert Link.from_text("codevisor://settings/general/else") is .None
+    assert link.place.in_list() == .Harnesses && Place.Developer.in_list() == .Developer
 }
