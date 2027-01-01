@@ -68,6 +68,11 @@ const failures = {
     codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } }
   }),
   odd: failing({ message: "Something odd happened" }),
+  refused: failing({
+    message:
+      "Invalid prompt: your prompt was flagged as potentially violating our usage policy. Please try again with a different prompt.",
+    codexErrorInfo: "other"
+  }),
   retry: [
     notify("error", {
       willRetry: true,

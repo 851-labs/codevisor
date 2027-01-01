@@ -154,7 +154,7 @@ priv fn Session.checked_error(session: Session, ending: Ending) -> Option<TurnEr
 
 priv fn Ending.classified(ending: Ending, error: Option<TurnError>) -> Option<TurnError> {
     let known = error.clone()?
-    if known.stop_kind == "" && ending.reason == "end_turn" { known.stop_kind = "harnessFailed" }
+    if known.stop_kind == "" && ending.reason == "end_turn" && !server.harness.is_refusal(known.message) { known.stop_kind = "harnessFailed" }
     .Some(known)
 }
 

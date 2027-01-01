@@ -136,6 +136,7 @@ const openSide = (name, harness, script) => {
       return fs
         .readFileSync(path, "utf8")
         .split("\n")
+        .slice(0, -1)
         .filter((line) => line !== "")
         .map((line) => JSON.parse(line))
     },
