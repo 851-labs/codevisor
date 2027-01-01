@@ -49,7 +49,7 @@ apps/client/reference.json says what to do in the client to get to each. apps/cl
   process.exit(0)
 }
 
-git("fetch", "--quiet", "--depth", "1", "origin", `+refs/heads/${branch}:${fetched}`)
+git("fetch", "--quiet", "--no-tags", "origin", `+refs/heads/${branch}:${fetched}`)
 const references = git("ls-tree", "--name-only", fetched)
   .toString()
   .split("\n")
