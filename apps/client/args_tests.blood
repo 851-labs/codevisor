@@ -1,0 +1,12 @@
+/// The first frame has to be the page that the person opened.
+namespace client
+
+@tag("live") test "a workspace on the command line is open before the first turn" {
+    provide { std.sys.Host } {
+        let .Ok(a) = try App.from_args(["--samples", "--open", samples.WITH_TABS.clone()]) else {
+            assert false
+            return
+        }
+        assert a.window.title() == "Add skin tones to the picker"
+    }
+}

@@ -74,7 +74,7 @@ pub fn State.title(s: State) -> str {
     if s.page_index() is .Some(i) { s.pages[i].title().to_owned() } else { "Codevisor" }
 }
 /// Shows a workspace, with the tabs as they were left.
-fn State.open(mut s: State, id: client.workspaces.WorkspaceId, now: u64) {
+pub fn State.open(mut s: State, id: client.workspaces.WorkspaceId, now: u64) {
     let .Some(workspace) = s.known.workspace(id) else { return }
     if !s.pages.any({ page => page.id() == id }) { s.pages.push(client.pages.State.new(workspace)) }
     s.show(.Workspace(id.clone()), now)

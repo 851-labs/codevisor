@@ -21,7 +21,9 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError 
         }
     } catch { problem => fail ArgumentError { reason: problem.message() } }
     a.window.appearance = o.look
-    if open is .Some(id) { a.first.push(window.Msg.open(workspaces.WorkspaceId { text: id })) }
+    // The compositor can show the first submitted frame while the next one
+    // is still drawing. Start on the requested page, even on a slow device.
+    if open is .Some(id) { a.window.open(workspaces.WorkspaceId { text: id }, 0) }
     if o.pictures {
         a.start_pictures(o.names, o.approve)?
     } else if !o.names.is_empty() { fail ArgumentError { reason: "it takes no ${o.names[0]}, see --help" } }
