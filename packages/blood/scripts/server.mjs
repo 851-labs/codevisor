@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process"
 import { realpath } from "node:fs/promises"
 import { join } from "node:path"
+import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
 
 import {
@@ -12,12 +13,19 @@ import {
   localDevelopmentEnvironment
 } from "../../devtools/src/dev-layout.ts"
 import { devServerCommand } from "../../devtools/src/dev-server-command.ts"
+import { fakeAgentEnvironment, makeChat } from "./fake-agent.mjs"
 
 const root = await realpath(fileURLToPath(new URL("../../..", import.meta.url)))
 sanitizeAmbientEnvironment(process.env)
+const fakeAgent = process.argv.includes("--fake-agent")
+  ? join(root, "tmp/.codevisor/fake-agent")
+  : undefined
+const environment = fakeAgent
+  ? { ...process.env, ...fakeAgentEnvironment(fakeAgent) }
+  : process.env
 const { appServerName, dataDirectory, layout, port } = await resolveDevelopmentInstance(
   root,
-  process.env
+  environment
 )
 if (process.argv.includes("--folder")) {
   console.log(dataDirectory)
@@ -33,7 +41,7 @@ const built = spawnSync(
 if (built.status !== 0) process.exit(built.status ?? 1)
 
 await ensureDevelopmentDirectories(layout)
-const command = devServerCommand(root, localDevelopmentEnvironment(layout, process.env))
+const command = devServerCommand(root, localDevelopmentEnvironment(layout, environment))
 const options = {
   "--host": "127.0.0.1",
   "--preferred-port": String(port),
@@ -45,7 +53,19 @@ const options = {
 const server = spawn(command.program, [command.entry, "serve", ...Object.entries(options).flat()], {
   cwd: root,
   env: { ...command.environment, TRANSCRIPT_STRESS: "1" },
-  stdio: "inherit"
+  stdio: ["inherit", "pipe", "inherit"]
 })
+server.stdout.pipe(process.stdout)
+if (fakeAgent) {
+  createInterface({ input: server.stdout }).on("line", (line) => {
+    const [, url] = line.match(/^Codevisor server listening at (\S+)/) ?? []
+    if (!url) return
+    makeChat(url, fakeAgent).catch((error) => {
+      console.error(error)
+      process.exitCode = 1
+      server.kill()
+    })
+  })
+}
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => server.kill(signal))
-server.on("exit", (code) => process.exit(code ?? 0))
+server.on("exit", (code) => process.exit(code ?? process.exitCode ?? 0))

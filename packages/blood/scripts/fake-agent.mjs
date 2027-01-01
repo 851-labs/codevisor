@@ -1,0 +1,129 @@
+import { randomUUID } from "node:crypto"
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { setTimeout } from "node:timers/promises"
+import { fileURLToPath } from "node:url"
+
+import {
+  completedItem,
+  done,
+  models,
+  notify,
+  startedItem
+} from "../../../apps/server-conformance/runner/codex-scripts.mjs"
+
+const fakeCodex = fileURLToPath(
+  new URL("../../../apps/server-conformance/runner/fake-codex.mjs", import.meta.url)
+)
+const firstWords = "I’ll look at how the search works first."
+const answer = `Yes. Search looks at the emoji **without its tone**, so \`wave\` finds 👋 and all of its variants.
+
+1. The name is matched first, then the keywords.
+2. The tone you chose is put on afterwards.
+
+\`\`\`ts
+const found = search("wave").map((emoji) => withTone(emoji, tone))
+\`\`\`
+
+Nothing has to change for the variants.`
+
+const streamed = (id, phase, text) => [
+  startedItem({ type: "agentMessage", id, phase }),
+  ...text
+    .split(/(?<=\s)/)
+    .flatMap((delta) => [
+      notify("item/agentMessage/delta", { itemId: id, delta }),
+      { wait: 30 }
+    ]),
+  completedItem({ type: "agentMessage", id, phase, text })
+]
+const command = { type: "commandExecution", id: "search", command: "rg withTone src" }
+const turn = [
+  startedItem({ type: "reasoning", id: "thought" }),
+  { wait: 700 },
+  ...streamed("first", "commentary", firstWords),
+  startedItem(command),
+  { wait: 1500 },
+  completedItem({ ...command, status: "completed", exitCode: 0, aggregatedOutput: "src/tones.ts" }),
+  ...streamed("last", "final_answer", answer),
+  done()
+]
+const account = { type: "chatgpt", email: "someone@example.com", planType: "plus" }
+const script = {
+  models,
+  turns: { "": turn },
+  title: [],
+  responses: {
+    "account/read": { result: { account, requiresOpenaiAuth: true } },
+    "turn/interrupt": { after: [done({ status: "interrupted" })] }
+  }
+}
+
+const writeProgram = (path, line) => {
+  writeFileSync(path, `#!/bin/sh\n${line}\n`)
+  chmodSync(path, 0o755)
+}
+
+export const fakeAgentEnvironment = (folder) => {
+  const places = Object.fromEntries(
+    ["home", "bin", "data", "project"].map((name) => [name, join(folder, name)])
+  )
+  for (const place of Object.values(places)) mkdirSync(place, { recursive: true })
+  const shell = join(places.bin, "shell")
+  writeProgram(join(places.bin, "codex"), `exec "${process.execPath}" "${fakeCodex}" "$@"`)
+  writeProgram(shell, "exec /usr/bin/env")
+  writeFileSync(join(folder, "script.json"), JSON.stringify(script))
+  return {
+    HOME: places.home,
+    PATH: [places.bin, dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
+    SHELL: shell,
+    CODEVISOR_DEV_DATA_DIR: places.data,
+    FAKE_AGENT_SCRIPT: join(folder, "script.json"),
+    FAKE_AGENT_LOG: join(folder, "log.jsonl")
+  }
+}
+
+const ask = async (url, request) => {
+  const answered = await fetch(url, request)
+  if (!answered.ok) throw new Error(`${url}: ${await answered.text()}`)
+  return answered.json()
+}
+const post = (url, body) =>
+  ask(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body)
+  })
+
+const foundAccounts = async (url) => {
+  for (let tries = 0; tries < 120; tries += 1) {
+    const accounts = await ask(url)
+    if (accounts.length > 0) return accounts
+    await setTimeout(500)
+  }
+  throw new Error("The server didn't find the stand-in for Codex.")
+}
+
+export const makeChat = async (url, folder) => {
+  const accounts = `${url}/v1/harnesses/codex/accounts`
+  const known = await foundAccounts(accounts)
+  if (known.some(({ email }) => email && email !== account.email)) {
+    throw new Error("This server has a real Codex account, so it can't be used for trials.")
+  }
+  await post(`${accounts}/${known[0].id}/auth/probe`, {})
+  const workspaces = await ask(`${url}/v1/workspaces`)
+  if (workspaces.length > 0) return
+  const rootDirectory = join(folder, "project")
+  const project = await post(`${url}/v1/projects`, { folderPath: rootDirectory, name: "emojis" })
+  const title = "Find emoji variants"
+  await post(`${url}/v1/workspaces`, {
+    workspace: {
+      id: randomUUID(),
+      projectId: project.id,
+      name: title,
+      hasCustomName: true,
+      rootDirectory
+    },
+    session: { projectId: project.id, harnessId: "codex", title }
+  })
+}
