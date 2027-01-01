@@ -21,10 +21,10 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 
 ## Left
 
-- [ ] (M) See the banner disappear immediately when I archive an agent without a tab, even if nothing else happens. (waits for server-states)
+- [ ] (M) See the banner disappear immediately when I archive an agent without a tab, even if nothing else happens. The Blood server fix needs a live check. The original server still delays this update.
 - [ ] (M) Get a single Notification Center alert on Mac, open the exact chat from it and clear it when read or replaced. (waits for client-mac-2)
 - [ ] (M) Click a Windows toast to open the exact chat and check replacement. One background completion appeared in Windows history and opening the chat cleared just that entry. (waits for client-windows)
-- [ ] (M) See “Chat” for an unnamed chat and the message and attachments for a bot. Open the right bot, bot agent or split pane from a live banner.
+- [ ] (M) See “Chat” for an unnamed chat and the message and attachments for a bot. Open the right bot or bot agent from a live banner.
 - [ ] (M) Keep alerts silent in menu bar mode and see why in Settings and when restarting into that mode. (waits for app-life)
 - [ ] (M) See the round preview icons, muted empty list and spacing from Swift on the Mac notification page. (waits for client-mac-2)
 - [ ] (M) See whether alerts are allowed, denied, managed or waiting for my choice in General and Notifications. Allow them or open System Settings and see the change on return. (waits for client-mac-2)
@@ -39,6 +39,8 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 Settings imported WAV, MP3, M4A, AIFF and CAF and invoked each preview. All five non-silent files survived relaunch. Settings rejected a six-second WAV.
 
 ## Linux verification
+
+Two real chats on the scratch server shared a split. With the window minimized, a completion on the opposite side produced one desktop banner. Its action raised the workspace, selected that pane and advanced the read receipt. Both directions worked in light and dark. Reopening the window after quitting restored the chats in separate tabs, so the split had to be made again for the second run.
 
 With a scratch server, a simulated harness and the Linux desktop service, a child completing out of view was silent. Opening its transcript marked the child read. Finishing while focused stayed silent, and finishing while minimized delivered one banner. Clicking restored that transcript. A different chat’s banner left the reader and opened that chat without reading the child. The reader now supplies its own machine and chat because the selected tab behind it is hidden.
 

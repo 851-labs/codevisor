@@ -23,6 +23,10 @@ GET `/v1/first-run`, POST `/v1/first-run/folders/{folder}` and `/v1/first-run/cl
 
 ## Verified on Linux
 
+Three fresh profiles on a new scratch server reached New Chat with Get Started, Return and keypad Enter. Each wrote the Swift completion field in client.sqlite. The two keyboard profiles opened directly in the workspace on relaunch. The server discovered a simulated harness and no recent projects. A server that had finished discovery on an earlier run returned only its completion marker and skipped the landing.
+
+The four samples pause on the same names and stages as Swift. Run the client with `--samples --open launch-harnesses`, `launch-projects`, `launch-models` or `launch-ready`. The glass card uses the shared theme. Each row exposes its progress to screen readers, including the distinction between waiting and skipped.
+
 Two scratch servers exercised slow and unavailable local startup. While the local server was paused, setup blocked typing and the Settings shortcut. Continue Anyway selected the other machine with no project. The late local response did not replace the remote workspace. With the local data folder empty, the remote chat still opened and the folder stayed empty. Restoring the local server let Try Again proceed. A fresh server on relaunch still offered setup.
 
 The progress card uses Swift’s 440-point maximum width and 18-point indicators. Harnesses and recent projects use the longest list that fits, then a short list with the remaining count or just the total. The model check uses the live catalog and reports status without listing model names. The compiled mark keeps the icon visible when the app starts outside its source directory.
@@ -37,7 +41,7 @@ Use `./b drive start --samples --open check-the-picker-in-chrome` to exercise th
 
 - [ ] (M) Keep settled permissions when upgrading from the packaged Swift app. (waits for client-mac-2)
 - [ ] (M) Open the app with a fast or delayed server and see one startup screen until my workspace is ready. Keep typing and shortcuts out of covered windows and keep focus when setup closes. (waits for app-life)
-- [ ] (M) Start fresh using Get Started, Return or keypad Enter. See the same landing screen and progress layout as Swift in both themes and skip setup after relaunch.
+- [ ] (S) See the same app icon finish and card shadows as Swift in both themes.
 - [ ] (M) See real harnesses, recent projects and models appear in order, including empty, skipped, failed or delayed steps. Scroll long lists and enter my workspace only once.
 - [ ] (M) See which projects need the same folder, allow access or choose Not Now, wait for the Mac prompt and keep the answer after restart, including denial. (waits for client-mac)
 - [ ] (M) Distinguish opening local data, starting the server and upgrading data. See real upgrade progress and keep the migration record and logs available for an issue report. (waits for app-life)

@@ -377,8 +377,13 @@ pub layer Startup: client.launch.Setup {
     fn take_events() -> Vec<client.launch.Reply> { [] }
 }
 pub layer Local: client.launch.Local {
-    fn send(_action: client.launch.Action) {}
-    fn take_events() -> Vec<client.launch.Change> { [] }
+    let events: std.sync.Mutex<Vec<client.launch.Change>> = std.sync.Mutex.new([])
+    fn send(action: client.launch.Action) {
+        if action is .Finish { events.with { mut queue => queue.push(.Launch(.Saved)) } }
+    }
+    fn take_events() -> Vec<client.launch.Change> {
+        events.with { mut queue => std.mem.take(mut queue) }
+    }
 }
 
 pub layer ProjectStore: client.projects.ProjectStore {

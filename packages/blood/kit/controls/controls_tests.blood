@@ -61,6 +61,7 @@ impl ui.App<Msg> for Prefs {
                 kit.progress(mut v, "some", "Indexing", .Some(0.6), kit.Progress { w: 100.0, state: use }, p)
                 if !s.busy { return }
                 kit.progress(mut v, "none", "Working", .None, kit.Progress { w: 100.0, state: use }, p)
+                kit.pending_step(mut v, "next", 18.0, p)
                 kit.spinner(mut v, "spin", "Loading", 16.0, p)
             }
         }
