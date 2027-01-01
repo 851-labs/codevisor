@@ -50,4 +50,6 @@ Related Swift tests include [Catalog](../../../packages/swift/Autocomplete/Tests
 
 What the Mac app does here and the new client doesn't yet, or what was only tried with made-up data. The first lines matter most.
 
-- [ ] (S) Listen to the window with VoiceOver, Narrator and Orca. What they get was read through for New Chat, a chat, a terminal, Bots, ⌘K and the settings, and tests check that everything has a name of its own and can be reached. Nobody has heard it yet.
+- [ ] (S) With VoiceOver, go through a chat answer by answer. It reads an answer, but skips some on the way.
+- [ ] (S) With VoiceOver, hear what a sheet is about when it opens, and the choices of a question while the arrows go through them.
+- [ ] (S) Listen to the window with Narrator and Orca. Nobody has heard them yet.

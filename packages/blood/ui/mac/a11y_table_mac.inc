@@ -6,6 +6,7 @@
     switch (self.kind) {
         case UI_A11Y_PART_ROW:    return NSAccessibilityRowRole;
         case UI_A11Y_PART_CELL:   return NSAccessibilityCellRole;
+        case UI_A11Y_PART_WORDS:  return NSAccessibilityStaticTextRole;
         case UI_A11Y_PART_COLUMN: return NSAccessibilityColumnRole;
     }
 }
@@ -15,11 +16,11 @@
 - (NSString *)accessibilityRoleDescription {
     return NSAccessibilityRoleDescription(self.accessibilityRole, self.accessibilitySubrole);
 }
-// The cell of a heading holds the heading, which has its own words. The cell of any other row has the row's.
+// The cell of a heading holds the heading, which has its own words. The cell of any other row acts for the row.
 - (BOOL)speaks { return self.kind == UI_A11Y_PART_CELL && self.owner.isItemRow; }
-- (NSString *)accessibilityLabel { return self.speaks ? self.owner.spokenLabel : nil; }
-- (id)accessibilityValue { return self.speaks ? self.owner.spokenValue : nil; }
-- (NSString *)accessibilityHelp { return self.speaks ? self.owner.spokenHelp : nil; }
+- (BOOL)isWords { return self.kind == UI_A11Y_PART_WORDS; }
+- (id)accessibilityValue { return self.isWords ? self.owner.rowWords : nil; }
+- (NSString *)accessibilityHelp { return self.isWords ? self.owner.spokenHelp : nil; }
 - (NSRect)accessibilityFrame { return self.owner.accessibilityFrame; }
 - (BOOL)isAccessibilityEnabled { return self.owner.isAccessibilityEnabled; }
 - (BOOL)isAccessibilitySelected { return self.kind != UI_A11Y_PART_COLUMN && self.owner.isAccessibilitySelected; }
@@ -27,13 +28,16 @@
 - (void)setAccessibilityFocused:(BOOL)focused { if (self.speaks) self.owner.accessibilityFocused = focused; }
 - (id)accessibilityParent {
     if (self.kind == UI_A11Y_PART_CELL) return self.owner.rowElement;
+    if (self.isWords) return [self.owner part:UI_A11Y_PART_CELL];
     return self.kind == UI_A11Y_PART_ROW ? self.owner.exposedParent : self.owner;
 }
 - (NSArray *)accessibilityChildren {
     UiA11yElement *owner = self.owner;
-    if (!owner || self.kind == UI_A11Y_PART_COLUMN) return @[];
+    if (!owner || self.kind == UI_A11Y_PART_COLUMN || self.isWords) return @[];
     if (self.kind == UI_A11Y_PART_ROW) return @[[owner part:UI_A11Y_PART_CELL]];
-    return owner.isItemRow ? owner.exposedChildren : @[owner];
+    if (!owner.isItemRow) return @[owner];
+    if (owner.rowWords.length == 0) return owner.exposedChildren;
+    return [@[[owner part:UI_A11Y_PART_WORDS]] arrayByAddingObjectsFromArray:owner.exposedChildren];
 }
 - (NSArray *)accessibilityVisibleChildren { return self.kind == UI_A11Y_PART_ROW ? self.accessibilityChildren : nil; }
 - (NSArray *)accessibilityRows {
@@ -55,14 +59,14 @@
     bool cell = self.kind == UI_A11Y_PART_CELL;
     if (selector == @selector(accessibilityPerformPress)) return self.speaks && self.owner.presses;
     if (selector == @selector(accessibilityPerformShowMenu)) return self.speaks && self.owner.hasMenu;
-    if (selector == @selector(accessibilityIndex)) return !cell;
+    if (selector == @selector(accessibilityIndex)) return !cell && !self.isWords;
     if (selector == @selector(accessibilityRowIndexRange) || selector == @selector(accessibilityColumnIndexRange) ||
         selector == @selector(isAccessibilityEnabled)) return cell;
     if (selector == @selector(isAccessibilityFocused) || selector == @selector(setAccessibilityFocused:) ||
-        selector == @selector(accessibilityLabel) || selector == @selector(accessibilityValue) ||
-        selector == @selector(accessibilityHelp) || selector == @selector(accessibilityCustomActions)) {
+        selector == @selector(accessibilityCustomActions)) {
         return self.speaks;
     }
+    if (selector == @selector(accessibilityValue) || selector == @selector(accessibilityHelp)) return self.isWords;
     if (selector == @selector(accessibilityRows) || selector == @selector(accessibilityVisibleRows)) {
         return self.kind == UI_A11Y_PART_COLUMN;
     }
@@ -106,9 +110,24 @@
 }
 // A row that leaves its words to its cell.
 - (BOOL)isItemRow { return self.roleRaw == UI_A11Y_ROLE_LIST_ITEM && self.isRow; }
+// What a row says: its name, and its value if it has one.
+- (NSString *)words {
+    NSString *name = self.spokenLabel ?: self.accessibilityTitle;
+    id value = self.ownValue;
+    if (![value isKindOfClass:NSString.class] || [value length] == 0) return name;
+    return name.length > 0 ? [NSString stringWithFormat:@"%@, %@", name, value] : value;
+}
+- (NSString *)placedWords {
+    return [NSString stringWithFormat:@"%@, %u of %u", self.words ?: self.labelText, self.posInSet, self.setSize];
+}
+// VoiceOver counts the rows that it gets. A list with more rows than are drawn says the place by itself.
+- (NSString *)rowWords {
+    bool whole = self.store.byId[@(self.parentId)].rowElements.count == self.setSize;
+    return self.words.length == 0 || whole ? self.words : self.placedWords;
+}
 // A heading among the rows has a row around it.
 - (id)rowElement { return self.roleRaw == UI_A11Y_ROLE_HEADING ? [self part:UI_A11Y_PART_ROW] : self; }
-// Only the rows that are drawn. `accessibilityRowCount` and each row's index count the others too.
+// Only the rows that are drawn, and `accessibilityRowCount` and each row's index count the same ones.
 - (NSArray *)rowElements {
     NSMutableArray<UiA11yElement *> *rows = [NSMutableArray array];
     for (UiA11yElement *child in self.childList) if (child.isRow) [rows addObject:child];

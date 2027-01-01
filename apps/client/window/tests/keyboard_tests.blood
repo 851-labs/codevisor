@@ -132,6 +132,11 @@ priv fn walk(one: Scenery, mut d: kit.testing.TestWindow<Page, Msg>, mut faults:
     seen
 }
 
+test "a listener gets the text of a file, and not its name alone" {
+    let d = open_scenery(.Editor)
+    assert d.scene.spoken(.TextArea, "src/picker.ts") is .Some(text) && text.starts_with("export function tones")
+}
+
 test "Tab gets to every control, each says what it is and shows that it has the keyboard" {
     let faults = ""
     for one in Scenery.values() {

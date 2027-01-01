@@ -1,14 +1,16 @@
 // Prints what a11y_mac.m tells VoiceOver, one element a line. packages/blood/ui/mac_access_tests.blood reads it.
 #import <Cocoa/Cocoa.h>
 static void heard(id element, NSAccessibilityNotificationName name);
+static void said(id element, NSAccessibilityNotificationName name, NSDictionary *info);
 #define NSAccessibilityPostNotification heard
+#define NSAccessibilityPostNotificationWithUserInfo said
 #include "a11y_mac.m"
 
 // "2" for a node, and "2.cell" for what a table has around it.
 static NSString *id_of(id element) {
     if ([element isKindOfClass:UiA11yElement.class]) return @(((UiA11yElement *)element).nodeId).stringValue;
     if (![element isKindOfClass:UiA11yPart.class]) return NSStringFromClass([element class]);
-    static NSString *const kinds[] = {@"row", @"cell", @"column"};
+    static NSString *const kinds[] = {@"row", @"cell", @"words", @"column"};
     UiA11yPart *part = element;
     return [NSString stringWithFormat:@"%llu.%@", part.owner.nodeId, kinds[part.kind]];
 }
@@ -22,6 +24,12 @@ static NSString *ids_of(NSArray *elements) {
 static void heard(id element, NSAccessibilityNotificationName name) {
     if ([element isKindOfClass:NSView.class]) return;
     printf("%s heard %s\n", id_of(element).UTF8String, name.UTF8String);
+}
+
+static void said(id element, NSAccessibilityNotificationName name, NSDictionary *info) {
+    (void)element;
+    (void)name;
+    printf("said %s\n", [info[NSAccessibilityAnnouncementKey] UTF8String]);
 }
 
 static uint8_t words[1024];
@@ -139,7 +147,10 @@ int main(void) {
             pressed(node(19, 0, UI_A11Y_ROLE_LINK, "Notes", "", 0)),
         };
         const uint64_t count = sizeof(nodes) / sizeof(nodes[0]);
-        NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        NSRect frame = NSMakeRect(0, 0, 100, 100);
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+        NSView *view = [[NSView alloc] initWithFrame:frame];
+        [window.contentView addSubview:view];
         UiMacA11y *a = ui_mac_a11y_create((__bridge void *)view, NULL, NULL);
         if (!ui_mac_a11y_update(a, nodes, count, NULL, 0, words, used, 0, false)) return 1;
         for (UiA11yElement *el in store_of(a).order) print_element(el);
@@ -147,6 +158,9 @@ int main(void) {
             if (nodes[i].flags == UI_A11Y_FLAG_COLLAPSED) nodes[i].flags = UI_A11Y_FLAG_EXPANDED;
         }
         if (!ui_mac_a11y_update(a, nodes, count, NULL, 0, words, used, 0, false)) return 1;
+        // An arrow key in the search chooses another row.
+        for (uint64_t i = 0; i < count; i++) if (nodes[i].id == 5) nodes[i].flags |= UI_A11Y_FLAG_SELECTED;
+        if (!ui_mac_a11y_update(a, nodes, count, NULL, 0, words, used, 12, true)) return 1;
         ui_mac_a11y_destroy(a);
     }
     return 0;

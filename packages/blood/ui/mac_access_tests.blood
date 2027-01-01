@@ -20,7 +20,8 @@ priv fn heard(bin: str, define: str) -> str needs { std.sys.Process } fails { st
     out.stdout
 }
 
-/// NSTableView has a cell in each row and one column. The place is in the row and the cell, the words in the cell.
+/// NSTableView has a cell in each row and one column. The place is in the row and the cell, the words are a text in
+/// the cell: VoiceOver says what is in a cell, and keeps quiet about a name that the cell itself has.
 @tag("live") test "a list with numbered rows is the table that NSTableView shows VoiceOver" {
     if std.os.target_os() != 1u8 { return }
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
@@ -28,14 +29,16 @@ priv fn heard(bin: str, define: str) -> str needs { std.sys.Process } fails { st
         defer std.r#test.TempDir.close_quiet(move td)
         let out = heard(td.join("probe")?, "-DUI_A11Y_TEST")?
         assert out.contains(
-            "1: AXTable kind=table label=Threads rows=10 holds=25.row,2,11,20,1.column has=25.row,2,20 selected=2\n"
+            "1: AXTable kind=table label=Threads rows=3 holds=25.row,2,11,20,1.column has=25.row,2,20 selected=2\n"
         )
-        assert out.contains("2: AXRow sub=AXTableRow kind=table row index=2 press holds=2.cell\n")
-        assert out.contains("2.cell: AXCell kind=cell label=Fix the map press at={2, 1}\n")
+        assert out.contains("2: AXRow sub=AXTableRow kind=table row index=1 press holds=2.cell\n")
+        assert out.contains("2.cell: AXCell kind=cell press at={1, 1} holds=2.words\n")
+        // Only three of its ten rows are drawn, so it says itself which one it is.
+        assert out.contains("2.words: AXStaticText kind=text value=Fix the map, 3 of 10\n")
         assert out.contains("1.column: AXColumn kind=column index=0 has=25.cell,2.cell,20.cell\n")
         // A heading among the rows is one of them, and is still a heading.
-        assert out.contains("25.row: AXRow sub=AXTableRow kind=table row index=1 holds=25.cell\n")
-        assert out.contains("25.cell: AXCell kind=cell at={1, 1} holds=25\n")
+        assert out.contains("25.row: AXRow sub=AXTableRow kind=table row index=0 holds=25.cell\n")
+        assert out.contains("25.cell: AXCell kind=cell at={0, 1} holds=25\n")
         assert out.contains("25: AXHeading kind=heading label=Pinned\n")
         assert out.contains("1 heard AXSelectedRowsChanged\n")
         assert !out.contains("has another parent")
@@ -45,6 +48,16 @@ priv fn heard(bin: str, define: str) -> str needs { std.sys.Process } fails { st
         assert out.contains("4: AXButton kind=button title=Standard value=2 of 4 press\n")
         assert out.contains("5: AXButton kind=button title=Fast value=1 help=3 of 4 press\n")
         assert out.contains("6: AXButton kind=button title=Large value=1 help=Slower, 4 of 4 press\n")
+    }
+}
+
+@tag("live") test "the arrow keys of a search say the row they choose" {
+    if std.os.target_os() != 1u8 { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let td = std.r#test.TempDir.with_prefix("ui_mac_access_choice")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let out = heard(td.join("probe")?, "-DUI_A11Y_TEST")?
+        assert out.contains("3 heard AXSelectedChildrenChanged\nsaid Fast, 3 of 4\n")
     }
 }
 
@@ -102,7 +115,8 @@ priv fn heard(bin: str, define: str) -> str needs { std.sys.Process } fails { st
         // It has its own words once, and the others.
         assert out.contains("21: AXButton kind=button title=New Thread press holds=24\n")
         // A row that does nothing says so.
-        assert out.contains("20: AXRow sub=AXTableRow kind=table row index=4 holds=20.cell\n")
-        assert out.contains("20.cell: AXCell kind=cell label=Answer value=Done. at={4, 1}\n")
+        assert out.contains("20: AXRow sub=AXTableRow kind=table row index=2 holds=20.cell\n")
+        assert out.contains("20.cell: AXCell kind=cell at={2, 1} holds=20.words\n")
+        assert out.contains("20.words: AXStaticText kind=text value=Answer, Done., 5 of 10\n")
     }
 }

@@ -3,6 +3,8 @@ namespace client.editor
 priv const BAR_HEIGHT: f32 = 30.0
 priv const GUTTER: f32 = 45.0
 const LINE_HEIGHT: f32 = 16.0
+/// How many bytes of a file a screen reader gets with each frame.
+priv const READ_ALOUD: u64 = 262_144
 
 priv fn State.status(s: State) -> str {
     if s.backup is .Failed(reason) { return reason.clone() }
@@ -175,6 +177,9 @@ priv fn State.draw_text(s: State, area: ui.Rect, p: kit.Palette, mut v: ui.View<
     v.end(move group)
     v.describe_name(s.path)
     v.describe_role(.TextArea)
+    if s.buffer.len() <= READ_ALOUD {
+        v.describe(if s.sync is .ReadOnly { ui.READ_ONLY } else { 0 }, s.buffer.to_str())
+    }
     v.main_stop()
     v.on_input { move e => s.input(move e, seen, offset) }
     let c = s.carets[0]
