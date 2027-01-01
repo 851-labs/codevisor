@@ -54,6 +54,8 @@ In one Linux session I pasted a PNG, chose a text file in the desktop file choos
 
 Return sent the four files to a scratch chat. During a streaming reply I replaced a selection, undid the replacement with its selection restored, redid it and inserted text in the middle. Ctrl+Return queued the exact edited message. Stop ended that answer and the next queued turn began with the new draft still focused.
 
+The ring starts with the transcript’s context measurement. During a turn it follows the main agent’s usage updates, keeping the previous window size when only the count arrives. A context-only event skips transcript layout and leaves text selection and undo alone. The read at the end of a turn also covers agents that send no live measurements.
+
 ## Left
 
 - [ ] (M) Confirm marked text without sending, and keep selection and undo with dead keys and input methods on Mac and Windows.
@@ -66,7 +68,7 @@ Return sent the four files to a scratch chat. During a streaming reply I replace
 - [ ] (S) Search across several installed harnesses and parameters by keyboard, pick Default and get back to my text. Check loading, unavailable, no models and a required choice.
 - [ ] (M) Tell me when my model disappears and let me dismiss the notice. Refresh after an account, installation or session change without replacing a choice I just made.
 - [ ] (S) Open Manage Harnesses or the right Sign In page and see newly available models when I return. This waits for client-settings.
-- [ ] (M) Follow context during an answer and see account limits without reopening the chat. The ring refreshes after each answer.
+- [ ] (M) See account limits without reopening the chat.
 - [ ] (M) See upload progress and retry a failed file. Send a file without text in a bot pane.
 - [ ] (M) Keep uploads when switching projects and re-upload local files when changing machines. Verify with two live machines.
 - [ ] (S) Add a selection with the primary modifier and L, copy and paste the quote with its source intact and click back to the original passage.

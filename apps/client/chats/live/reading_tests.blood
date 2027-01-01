@@ -382,3 +382,12 @@ test "a sign-in failure survives a generic end and a usage limit is never a plai
     let opened = hearing(page(1, [answer("t", "", data)], ""))?
     assert opened.shown.items[0] is .Turn(a) && a.progress == .Account(.UsageLimit, "Limit reached")
 }
+
+test "live context carries a partial count forward and ignores totals and child tools" {
+    let h = hearing(page(0, [], r#","usage":{"used":20,"size":100}"#))?
+    assert h.shown.context is .Some(a) && a.used == 20 && a.size == 100
+    let _ = h.hear("session.updated", r#"{"sessionUpdate":"usage_update","used":60}"#)
+    let _ = h.hear("session.updated", r#"{"sessionUpdate":"usage_update","totalTokens":550}"#)
+    let _ = h.hear("session.updated", r#"{"sessionUpdate":"usage_update","parentToolCallId":"sub","used":3}"#)
+    assert h.shown.context is .Some(b) && b.used == 60 && b.size == 100
+}

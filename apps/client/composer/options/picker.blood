@@ -123,8 +123,10 @@ fn State.hear(mut s: State, move e: client.models.Event) {
         .Goal(_) | .Skills(_) => {}
         .Session(.Ok(session)) => {
             if session.agent_session_id is .Some(id) && !id.is_empty() { s.session = .Existing }
-            let value = context_of(session)
-            s.usage = if s.usage is .Streaming(_) { .Streaming(move value) } else { .Idle(move value) }
+            if s.usage.current() is .None {
+                let value = context_of(session)
+                s.usage = if s.usage is .Streaming(_) { .Streaming(move value) } else { .Idle(move value) }
+            }
             s.models_cwd = session.cwd.clone()
             s.picker = .NeedCatalog(move session)
         }

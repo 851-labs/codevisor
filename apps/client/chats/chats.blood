@@ -87,9 +87,12 @@ pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => 
 /// A machine can hold several queued messages for the same operation.
 @derive(Eq, Show) pub enum Gate { Installing(str), Updating(str) }
 
+@derive(Eq, Show) pub struct ContextUsage { pub used: i64, pub size: i64 }
+
 /// What is known of a chat.
-// Independent: the history cursor, goal and current request change separately on the session socket.
+// Independent: the history cursor, token counts, goal and current request change separately on the session socket.
 @derive(Eq, Show) pub struct Chat {
+    pub context: Option<ContextUsage> = .None
     pub todo: Vec<Task> = []
     pub gate: Option<Gate> = .None
     pub request: Option<Request> = .None

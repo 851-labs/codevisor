@@ -198,6 +198,11 @@ priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>, now:
 
 /// Takes in what is new in the chat.
 priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
+    if event.changes.len() == 1 && event.changes[0] is .Context(value) {
+        s.composer.observe_context(value)
+        s.known.context = .Some(value.clone())
+        return
+    }
     if event.changes.len() == 1 && event.changes[0] is .Item(.Turn(t)) && s.only_grew(t)
         && t.parts[t.parts.len() - 1] is .Said(last) {
         let _ = s.transcript.set_reply_text(message_row_id(t.id, last.id), last.text, now)
@@ -222,6 +227,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
             .Whole(all) => {
                 s.stage = .Open
                 s.composer.observe_goal(all.goal)
+                if all.context is .Some(value) { s.composer.observe_context(value) }
                 s.earlier = .Resting
                 for item in all.items {
                     if item is .Prompt(p) && p.source is .Written | .External { s.composer.sent() }
@@ -241,6 +247,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
             }
             .Failed { reason } => s.stage = .Failed { reason: reason.clone() }
             .Closed => s.stage = .Closed
+            .Context(value) => s.composer.observe_context(value)
             .Goal(goal) => s.composer.observe_goal(goal)
             .Todo(_) | .Waiting(_) | .Request(_) | .Gate(_) | .Stop(_) | .Problem(_) => {}
         }
