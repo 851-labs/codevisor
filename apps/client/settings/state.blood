@@ -106,3 +106,4 @@ priv fn Match.item(m: Match) -> kit.navigation.Item {
 }
 priv const MATCH_HEIGHT: f32 = 40.0
 fn State.query(s: State) -> str { if s.search is .Found { query, .. } { query.clone() } else { "" } }
+pub fn State.place(s: State) -> places.Place { s.place }

@@ -2,7 +2,7 @@
 namespace client.samples
 
 /// The layers of every service that the window hears from. A new service comes in here and in `client.window.News`.
-pub bundle Everything = { SampleMachines, Bots, Documents, Files, Review, Terminals, Preferences, Computer }
+pub bundle Everything = { SampleMachines, Bots, Documents, Files, Review, Terminals, Skills, Preferences, Computer }
 
 priv fn chat(id: str, title: str, attention: client.workspaces.Attention) -> client.workspaces.Tab {
     client.workspaces.Tab {

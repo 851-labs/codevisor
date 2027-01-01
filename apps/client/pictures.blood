@@ -4,14 +4,14 @@ namespace client
 
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
     Bots, NewChat, Tabs, Split, Drawer, Review, Files, Editor, Palette
-    Settings, Appearance, Notifications, Shortcuts, Developer, SettingsSearch, NarrowSettings
+    Settings, Appearance, Notifications, Shortcuts, Skills, Developer, SettingsSearch, NarrowSettings
 }
 priv fn Picture.name(p: Picture) -> str {
     match p {
         .Bots => "bots"
         .Editor => "editor", .Files => "files", .Review => "review"
         .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
-        .Shortcuts => "settings-shortcuts", .Developer => "settings-developer"
+        .Shortcuts => "settings-shortcuts", .Skills => "settings-skills", .Developer => "settings-developer"
         .SettingsSearch => "settings-search", .NarrowSettings => "settings-narrow"
         .NewChat => "new-chat", .Tabs => "tabs", .Split => "split", .Drawer => "drawer", .Palette => "palette"
     }
@@ -27,7 +27,8 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         ]
         .Settings | .NarrowSettings => [.Run("settings")]
         .Appearance => [settings_page(.Appearance)], .Notifications => [settings_page(.Notifications)]
-        .Shortcuts => [settings_page(.Shortcuts)], .Developer => [settings_page(.Developer)]
+        .Shortcuts => [settings_page(.Shortcuts)], .Skills => [settings_page(.Skills)]
+        .Developer => [settings_page(.Developer)]
         .SettingsSearch => [.Run("settings"), .Settings(.Search("sound"))]
         .Files => [open, window.Msg.files()]
         .Review => [
@@ -46,7 +47,7 @@ priv fn Picture.width(p: Picture) -> f32 {
         .Drawer | .NarrowSettings => 600.0
         .Bots | .Editor | .Files | .Review | .NewChat | .Tabs | .Split | .Palette | .Settings | .Appearance
         | .Notifications
-        | .Shortcuts | .Developer | .SettingsSearch => window.DEFAULT_SIZE.w
+        | .Shortcuts | .Skills | .Developer | .SettingsSearch => window.DEFAULT_SIZE.w
     }
 }
 

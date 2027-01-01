@@ -28,3 +28,9 @@ Related Swift tests include [ServerComposerSkill](../../../packages/swift/Codevi
 - `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Skills.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Skills.swift)
 
 [All areas](README.md)
+
+## Blood settings
+
+The library uses the local machine, as in Swift. A failed save leaves the editor open with the draft intact. Import keeps the selected directories on failure and excludes installed entries even after Select All. The library explains why an agent’s picker may have different choices.
+
+A possible addition beyond Swift is a folder picker that imports ordinary directories containing SKILL.md. Today the server treats a local path as a Git source. Plain folders would need a separate local import path that preserves supporting files and skips links outside the chosen directory.

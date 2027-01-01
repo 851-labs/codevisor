@@ -1,0 +1,40 @@
+namespace client.library
+
+pub struct Question { priv action: client.workspaces.SkillRequest }
+impl client.calls.Question<client.workspaces.SkillEvent> for Question {
+    fn request(q: Self) -> api.Request {
+        match q.action {
+            .List => api.get_skills()
+            .Create(body) => api.post_skills(body)
+            .Remove(dir) => api.delete_skill(dir)
+            .Read(dir) => api.Request.new(.Get, "/v1/skills/${api.segment(dir)}")
+            .Save(dir, content) => {
+                let r = api.Request.new(.Put, "/v1/skills/${api.segment(dir)}")
+                r.body = std.json.encode(api.UpdateSkillRequest { content: content.clone() })
+                r
+            }
+            .Discover(source) => api.post_skills_discover_remote(api.DiscoverRemoteSkillsRequest {
+                source: source.clone()
+            })
+            .Import(source, names) => api.post_skills_import_remote(api.ImportRemoteSkillRequest {
+                source: source.clone(), skill_names: .Some(names.clone())
+            })
+        }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.SkillEvent {
+        let answer: client.workspaces.SkillAnswer = match q.action {
+            .Read(_) => .Content(reply.read())
+            .Discover(_) => .Found(reply.read())
+            .List | .Create(_) | .Remove(_) | .Save(_, _) | .Import(_, _) => .List(reply.read())
+        }
+        client.workspaces.SkillEvent { id, answer }
+    }
+}
+pub layer LiveSkills(
+    line: view Mutex<client.calls.Line<Question, client.workspaces.SkillEvent>>
+): client.workspaces.Skills {
+    fn ask(machine: client.workspaces.MachineId, request: client.workspaces.SkillRequest) -> core.RequestId {
+        line.with { mut l => l.ask(machine, Question { action: request.clone() }) }
+    }
+    fn take_events() -> Vec<client.workspaces.SkillEvent> { line.with { mut l => l.take_events() } }
+}

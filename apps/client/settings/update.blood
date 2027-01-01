@@ -17,11 +17,16 @@ pub fn State.on(
         .StepMatch(by) => out = s.step_match(by, known, mut cmds)
         .EnterPage => s.enter_page()
         .Form(m) => {
+            // A click can submit the page before the focused field sends its blur message.
+            if m is .Send(.Skill(.Save), _) { out = s.leave_page(mut cmds) }
             let done = cmds.scope(
                 { (move m: form.Msg<pages.Msg>) -> Msg => .Form(move m) }
             ) { mut c => s.form.on(move m, s.page, mut c) }
             match move done {
-                .Some(.Sent(m, given)) => return s.run(move m, given, mut cmds)
+                .Some(.Sent(m, given)) => {
+                    out.append_move(s.run(move m, given, mut cmds))
+                    return out
+                }
                 .Some(.Left) => cmds.focus(s.list.focus_id())
                 .None => {}
             }

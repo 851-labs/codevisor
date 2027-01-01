@@ -3,6 +3,7 @@ Package {
     name: "client.settings.pages"
     caps: []
     deps: [
+        Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.workspaces" }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
         Dep { name: "client.device" }, Dep { name: "client.preferences" }
         Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.settings.places" }

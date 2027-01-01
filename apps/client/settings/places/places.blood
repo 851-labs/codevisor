@@ -1,19 +1,21 @@
 /// Where one can be in the settings. The order is that of the list.
 namespace client.settings.places
 
-@derive(Copy, Eq, Show, std.Variants) pub enum Place { General, Appearance, Notifications, Shortcuts, Developer }
+@derive(Copy, Eq, Show, std.Variants) pub enum Place {
+    General, Appearance, Notifications, Shortcuts, Skills, Developer
+}
 
 pub fn Place.title(p: Place) -> str {
     match p {
         .General => "General", .Appearance => "Appearance", .Notifications => "Notifications"
-        .Shortcuts => "Shortcuts", .Developer => "Developer"
+        .Shortcuts => "Shortcuts", .Skills => "Skills", .Developer => "Developer"
     }
 }
 /// What a link calls it. It stays when the title changes.
 pub fn Place.id(p: Place) -> str {
     match p {
         .General => "general", .Appearance => "appearance", .Notifications => "notifications"
-        .Shortcuts => "shortcuts", .Developer => "developer"
+        .Shortcuts => "shortcuts", .Skills => "skills", .Developer => "developer"
     }
 }
 pub fn Place.from_id(id: str) -> Option<Place> { Place.values().find({ p => p.id() == id }) }

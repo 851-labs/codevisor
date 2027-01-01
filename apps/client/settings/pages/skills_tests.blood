@@ -1,0 +1,45 @@
+namespace client.settings.pages
+
+test "bulk import excludes existing skills and ignores a second submission" {
+    let id = core.RequestId.new(8)
+    let s = Skills.new()
+    s.learn(.Started(id, .Discover("example/library")))
+    let items: Vec<api.RemoteSkillCandidate> = [
+        api.RemoteSkillCandidate { name: "Old", directory_name: "old", already_exists: true }
+        api.RemoteSkillCandidate { name: "New", directory_name: "new", already_exists: false }
+    ]
+    s.learn(.Answer(client.workspaces.SkillEvent {
+        id, answer: .Found(.Ok(api.DiscoverRemoteSkillsResult { skills: items }))
+    }))
+    s.on(.All(false))
+    s.on(.Select("old", true))
+    s.on(.Save)
+    assert s.load is .Ready
+    s.on(.All(true))
+    s.on(.Save)
+    assert s.load is .Queued(.Import(_, names)) && names == ["new"]
+    s.learn(.Started(id, .Import("example/library", ["new"])))
+    s.on(.Save)
+    assert s.load is .Waiting(_, _)
+}
+
+test "a rejected edit keeps the draft and a stale answer cannot replace it" {
+    let s = Skills.new()
+    let id = core.RequestId.new(4)
+    s.learn(.Started(id, .Read("notes")))
+    s.learn(.Answer(client.workspaces.SkillEvent { id, answer: .Content(.Ok(api.SkillContent { content: "old" })) }))
+    s.on(.Text(.Content, "new"))
+    s.on(.Save)
+    let next = core.RequestId.new(5)
+    s.learn(.Started(next, .Save("notes", "new")))
+    s.learn(.Answer(client.workspaces.SkillEvent { id, answer: .List(.Ok(api.SkillsList { dir: "", skills: [] })) }))
+    assert s.load is .Waiting(waiting, _) && waiting == next
+    s.learn(.Answer(client.workspaces.SkillEvent {
+        id: next, answer: .List(.Err(.Refused { status: 400, message: "Missing name" }))
+    }))
+    assert s.editor is .Edit(_, draft) && draft == "new"
+    s.on(.Retry)
+    assert s.load is .Queued(.Save(_, text)) && text == "new"
+    s.on(.Cancel)
+    assert s.load is .Queued(_)
+}
