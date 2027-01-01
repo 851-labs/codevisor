@@ -12,7 +12,7 @@
 - [x] (M) Open links and popups with the same sign-in and independent navigation. Answer dialogs and choose whether to leave a page with unsaved work.
 - [x] (M) Find on the focused page with ⌘F and ⌘G or ⌘⇧G. Zoom in, out and reset without triggering chat shortcuts.
 - [x] (M) Track active, complete, canceled and failed downloads. Cancel, open, reveal in Finder or clear them.
-- [ ] (L) Cover a live or scrolling page with a sheet, palette or split drag without a flash or stale interactive picture. Freeze hidden pages, release memory and reload safely when needed.
+- [x] (L) Cover a live or scrolling page with a sheet, palette or split drag without a flash or stale interactive picture. Freeze hidden pages, release memory and reload safely when needed.
 - [x] (M) Move a live page into a separate browser window and back to the workspace.
 - [x] (M) Open Developer Tools with ⌘⌥I and switch between responsive, phone (390 × 844), tablet (820 × 1180) and desktop (1440 × 900) views. Set width and height from 1 to 10,000, rotation, pixel ratio from 0.1 to 8, mobile and touch options, reset and see resize failures.
 - [ ] (L) Let a connected chat open, select, control and close only its own pages, with permission prompts, download progress and device emulation. Refuse missing or disconnected targets and requests to quit the app. waits for client-control to connect the chat to its pages through the existing browser host socket
@@ -98,6 +98,8 @@ Use `kit.web.surface` for a page in a pane. Keep a snapshot underneath it before
 A snapshot has the size in points that the page had when captured and the page background. Keep that size while dragging. Clip what no longer fits and fill new space with the background until the resized page paints. This keeps text stationary. The first capture should be ready before revealing the child to avoid Chromium's white startup frame.
 
 In an instrumented Blood sample window on macOS 26.6.2, the native host loaded a local static page and passed a PNG snapshot to a Metal texture through a pixel buffer. ScreenCaptureKit recorded the window while the palette and Add Project sheet opened and closed, and during a split and divider drag. In each of the light and dark recordings, a fixed patch of the page remained visible in every captured frame after the first paint. The recording was variable rate. This does not establish 120 Hz behavior or freshness on scrolling pages, video or animations.
+
+In the Mac client, a recording of a long emoji page exposed one blank frame after the palette closed. The native child now stays transparent and ignores hits while Chromium presents again. A second window recording retained page content in the sampled patch throughout 539 captured frames of scrolling, Find, the palette, a split and divider drag and the Add Project sheet. Capture was variable rate on a 60 Hz display. The result does not establish 120 Hz behavior.
 
 | Light                                                                              | Dark                                                                             |
 | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
