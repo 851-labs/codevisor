@@ -98,7 +98,7 @@ The engine and the kit draw all of this. A pane never draws a ring of its own.
 4. **Let Escape pass** when there is nothing of yours to end or to close.
 5. **Put `v.arrow_keys()` on a group of controls,** such as a form or a row of buttons, and arrows move between them. Lists of `kit.list`, `kit.tree` and `kit.navigation` do it already.
 6. **An editor or a terminal keeps Tab and Escape,** and never F6 or a key with ⌘ that it doesn't need itself. A terminal whose program has ended gives them back, and Return starts another. A question of the terminal, such as whether to paste several lines, has the keyboard until it is answered.
-7. **Everything has a name** that a screen reader says, and that doesn't only repeat its icon. `apps/client/window/tests/keyboard_tests.blood` walks through the whole window by keyboard. It fails for what can't be reached and for what has no name. Add your pane to its `Scenery`.
+7. **Everything has a name** that a screen reader says, and that doesn't only repeat its icon. `apps/client/window/tests/keyboard_tests.blood` walks through the whole window by keyboard. It fails for what can't be reached, for what has no name, and for two buttons with the same one, such as “Close” for each of several tabs. Add your pane to its `Scenery`.
 
 ## One state for each thing
 

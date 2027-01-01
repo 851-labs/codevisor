@@ -87,7 +87,9 @@ fn State.draw_row(
         v.decorative()
         return
     }
-    v.describe_help(item.spoken(), item.subtitle)
+    // Nobody wants to hear twice what the name already says.
+    let says_all = item.spoken().contains(item.subtitle)
+    v.describe_help(item.spoken(), if says_all { "" } else { item.subtitle[0..] })
     let carried = s.is_dragging() && s.drag is .Some(d) && d.id == item.id
     let moves = if item.role is .Item { !item.is_fixed } else { item.can_move }
     if carried || s.can_drag_rows && moves && !editing {

@@ -261,7 +261,8 @@ fn file_name(path: str) -> view str {
 /// Makes the head just drawn a button, if the line has something to open.
 priv fn add_toggle(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line: Line, spot: LineLayout) {
     if !line.opens_message && line.children_end <= spot.line + 1 {
-        v.describe(0, line.title)
+        // The row says it already.
+        if line.title == r.row.text { v.decorative() } else { v.describe(0, line.title) }
         return
     }
     v.describe(if line.open { ui.EXPANDED } else { ui.COLLAPSED }, "")

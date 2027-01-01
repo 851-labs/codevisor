@@ -360,10 +360,9 @@ pub fn State.on(
                 s.show(known, selection, cmds.now())
             }
         }
-        .Some(.ActionPressed { id, action: "Close Tab" }) => if s.tab(id) is .Some(tab) {
-            return .Some(.Tab(tab.clone(), .Close))
-        }
         .Some(.ActionPressed { id, action }) => {
+            // A tab has no other.
+            if s.tab(id) is .Some(tab) { return .Some(.Tab(tab.clone(), .Close)) }
             if s.list.item(id) is .Some(h) && h.role is .Group && h.actions.any({ a => a.label == action }) {
                 return s.on(.StartIn(id.clone()), known, selection, mut cmds)
             }

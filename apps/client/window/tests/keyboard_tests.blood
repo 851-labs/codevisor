@@ -66,6 +66,27 @@ priv fn has_other_way(name: str) -> bool {
     name.starts_with("Close")
 }
 
+test "no two buttons of a group have the same name, as a listener can't tell them apart" {
+    let faults = ""
+    for one in Scenery.values() {
+        let d = open_scenery(one)
+        let names: Set<str> = Set.new()
+        // The groups, lists and messages around what comes next, from the outside in. Each is heard on the way in.
+        let around: Vec<(u64, u64)> = []
+        let chat: Option<u64> = .None
+        for f in d.scene.outline() {
+            around.retain({ a => a.0 < f.depth })
+            if chat is .Some(depth) && f.depth <= depth { chat = .None }
+            if f.role is .List && f.name == "Messages" { chat = .Some(f.depth) }
+            if f.role is .Group | .List || chat is .Some(_) && f.role is .ListItem { around.push((f.depth, f.id)) }
+            if !(f.role is .Button) || f.has(ui.DISABLED) { continue }
+            let group = if around.is_empty() { 0 } else { around[around.len() - 1].1 }
+            if !names.insert("$group ${f.name}") { faults.push("$one: two of \"${f.name}\"\n") }
+        }
+    }
+    assert faults == ""
+}
+
 /// Goes around the window with Tab and then back with ⇧Tab, and returns what had the keyboard on the way. What is far
 /// up in a long chat is only there on the way back.
 priv fn walk(one: Scenery, mut d: kit.testing.TestWindow<Page, Msg>, mut faults: str) -> Set<u64> {

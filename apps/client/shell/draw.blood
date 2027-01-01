@@ -107,6 +107,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
             }
         }
         v.end(move group)
+        v.describe(if s.access is .ReadOnly { ui.READ_ONLY } else { 0 }, s.spoken.text)
         v.describe_help("Terminal", s.title)
         v.describe_role(.TextArea)
         v.main_stop()
@@ -116,7 +117,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
             if event.phase is .Land { return .Send(.Drop(move event.items)) }
             .Take
         }
-        v.text_input(caret, 0, 0, s.marked, s.input_epoch)
+        v.text_input(caret, s.spoken.caret, s.spoken.caret, s.marked, s.input_epoch)
         v.text_copies()
         v.text_terminal()
     }
@@ -228,4 +229,18 @@ test "echo and heartbeat keep the next Korean syllable marked until it commits" 
     d.send_msg(.Clear)
     d.redraw()
     assert d.scene.slab.shown.ime_cursor.pad != caret.pad && d.page.shell.marked.is_empty()
+}
+
+test "a screen reader gets what is in sight, and where the cursor is" {
+    let shell = State.new()
+    shell.connection = .Live(Session { id: "sample", sequence: 0, next: 1 })
+    shell.screen.feed(b"$ echo h\xc3\xa9\r\nh\xc3\xa9   \r\n$ ")
+    shell.refresh()
+    assert shell.spoken == Spoken { text: "$ echo hé\nhé\n$ ", caret: 15 }
+    // The cursor goes back to the letter with an accent.
+    shell.screen.feed(b"\x1b[1;9H")
+    shell.refresh()
+    assert shell.spoken == Spoken { text: "$ echo hé\nhé\n$", caret: 8 }
+    let d = kit.testing.TestWindow.open(600.0, 300.0, Alone { shell: move shell })
+    assert d.focused_name().starts_with("Terminal") && d.focused_name().contains("$$ echo h")
 }
