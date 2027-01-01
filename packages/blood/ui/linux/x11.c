@@ -21,6 +21,8 @@
 #include <xkbcommon/xkbcommon-x11.h>
 
 #define NOTCH 24.0f // What one step of a wheel scrolls, in points.
+// What one step is under fingers: a driver divides the way they went by this, and Wayland says it as it is.
+#define FINGER_STEP 15.0f
 
 struct X11 x11;
 #define NAME(atom) #atom,
@@ -492,6 +494,8 @@ static float app_points(const Window *w, xcb_input_fp1616_t at) { return x11_poi
 static void scrolled(Window *w, const xcb_input_motion_event_t *e) {
     const uint32_t *mask = xcb_input_button_press_valuator_mask(e);
     const xcb_input_fp3232_t *value = xcb_input_button_press_axisvalues(e);
+    const ScrollSource source = source_of(e->sourceid);
+    const float step = source == SCROLL_FINGERS ? FINGER_STEP : NOTCH;
     float dx = 0.0f, dy = 0.0f;
     bool any = false;
     for (uint32_t bit = 0, at = 0; bit < e->valuators_len * 32u; bit++) {
@@ -502,14 +506,13 @@ static void scrolled(Window *w, const xcb_input_motion_event_t *e) {
             ScrollAxis *a = &x11.axes[i];
             if (a->number != bit) continue;
             any = true;
-            const float by = a->is == LAST_KNOWN ? (float)((now - a->last) / a->step) * NOTCH : 0.0f;
+            const float by = a->is == LAST_KNOWN ? (float)((now - a->last) / a->step) * step : 0.0f;
             a->last = now;
             a->is = LAST_KNOWN;
             if (a->way == SCROLLS_DOWN) dy -= by; else dx -= by;
         }
     }
     if (!any) return;
-    const ScrollSource source = source_of(e->sourceid);
     if (dx != 0.0f || dy != 0.0f) input_scroll(w, source, dx / window_zoom(w), dy / window_zoom(w));
     else if (source == SCROLL_FINGERS) input_lift(w);
 }

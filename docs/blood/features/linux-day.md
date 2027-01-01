@@ -24,7 +24,7 @@ What people see every day comes first.
 - [ ] (S) KDE Plasma 6. Only 5.27 was tried.
 - [ ] (M) A real screen with 120 Hz, and one with 240. A frame takes about 2 ms with an NVIDIA card and 20 to 35 without one, but nobody has seen it on such a screen.
 - [ ] (M) Hebrew and Arabic, and both directions in one line. HarfBuzz shapes each run, but runs aren't ordered by direction.
-- [ ] (M) Smooth scrolling with a touchpad on X11. There it goes by the steps of a wheel. Wayland has it.
+- [ ] (S) Scroll with a real touchpad on X11. It is smooth and glides there, and a finger should move the page as far as on Wayland, but no machine here has one.
 - [ ] (M) Present on Wayland with NVIDIA's driver. The trial machine's driver couldn't, so there the client used software. X11 works with it.
 - [ ] (S) Compare text and glass with the Mac at 200 %. So far that was done at 100 % only. The size of emoji above 13 pt is an assumption.
 - [ ] (S) Color fonts in the COLR format. Noto Color Emoji has pictures, which work.
