@@ -1,14 +1,27 @@
 /// What the window shows, in words at the front of its toolbar.
 namespace kit
 
+@derive(Copy, Eq) pub enum UnderTitle { ScrollingPage, StillPage }
+
+/// Over a page that scrolls AppKit blends the title with the soft edge: it is weaker than other text in light mode, and
+/// stronger in dark mode. Over a page that stands still it is usual text.
+pub fn toolbar_title_color(p: Palette, under: UnderTitle) -> ui.Color {
+    if under is .StillPage || !p.is_active || p.has_increased_contrast { return p.label }
+    p.ink(if p.dark { 0.9 } else { 0.7 })
+}
+
 /// `x` along a toolbar that is `TOOLBAR_HEIGHT` tall, `w` wide at most. A right click sends `menu`.
-pub fn toolbar_title<Msg>(mut v: ui.View<Msg>, key: str, title: str, x: f32, w: f32, p: Palette, move menu: Option<Msg>) {
+/// `under` is what the bar lies over, which decides how strong the title is.
+pub fn toolbar_title<Msg>(
+    mut v: ui.View<Msg>, key: str, title: str, x: f32, w: f32, p: Palette, move menu: Option<Msg>
+    under: UnderTitle = .ScrollingPage
+) {
     if w <= 0.0 { return }
     let (font, line) = (p.font_with_face(.Title3, ui.FACE_SEMIBOLD), p.line_height(.Title3))
     let words = truncate(mut v, title, font, w, .Tail)
-    // AppKit sets a title a little above the middle of its bar, and in light mode weaker than other text.
+    // AppKit sets a title a little above the middle of its bar.
     let y = ((TOOLBAR_HEIGHT - line) / 2.0 - 1.5).round()
-    let color = if p.dark || !p.is_active || p.has_increased_contrast { p.label } else { p.ink(0.7) }
+    let color = toolbar_title_color(p, under)
     place(mut v, key, ui.Rect.new(x, y, w, line)) { mut v =>
         v.text_box("title", words, .Fill, .Hug, v.style(ui.Style { font, color: .Some(color) }))
         v.describe_heading(1)

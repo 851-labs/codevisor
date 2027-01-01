@@ -11,6 +11,8 @@ pub struct Button {
     /// An SF Symbol before the title, or after it with `symbol_after`.
     pub symbol: Symbol = .None
     pub symbol_after: bool = false
+    /// Between the symbol and the title.
+    pub symbol_gap: f32 = SYMBOL_GAP
     /// 0 is as wide as the title needs, and as tall as the size.
     pub w: f32 = 0.0
     pub h: f32 = 0.0
@@ -82,7 +84,7 @@ pub fn button_width<Msg>(mut v: ui.View<Msg>, label: str, b: Button, m: Metrics)
 /// The room for the symbol beside a title.
 @budget(max_heap_allocs: 0)
 priv fn Button.symbol_width(b: Button, m: Metrics) -> f32 {
-    if !b.symbol.is_none() { b.symbol.width(m.title_size(b.size)) + SYMBOL_GAP } else { 0.0 }
+    if !b.symbol.is_none() { b.symbol.width(m.title_size(b.size)) + b.symbol_gap } else { 0.0 }
 }
 
 /// A button with a title, or with only a symbol: then give it a `w` and an `accessibility_label`.
@@ -116,7 +118,7 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, b: Button, p: Pale
         hit_area(mut v, name, b.state, move msg)
         if !b.help.is_empty() && b.state.is_enabled { v.describe_help(name, b.help) }
         if !b.symbol.is_none() {
-            let half = (beside - SYMBOL_GAP) / 2.0
+            let half = (beside - b.symbol_gap) / 2.0
             draw_symbol(
                 mut v, "symbol", b.symbol,
                 if label.is_empty() { w / 2.0 } else if b.symbol_after { w - pad - half } else { pad + half },

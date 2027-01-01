@@ -3,8 +3,9 @@ namespace kit
 
 priv const FORM_INSET: f32 = 10.0
 /// Between two groups.
-pub const FORM_GAP: f32 = 28.0
-priv const FORM_TITLE_HEIGHT: f32 = 27.0
+pub const FORM_GAP: f32 = 30.0
+/// A title with the room under it.
+pub const FORM_TITLE_HEIGHT: f32 = 26.0
 
 /// Groups under each other, `w` wide. Put `form_group`s in `body`.
 @inline
@@ -66,7 +67,7 @@ priv fn close_group<Msg>(mut v: ui.View<Msg>, move g: OpenGroup, footer: str, p:
             "note", footer, .Fill, .Hug,
             v.style(ui.Style {
                 font: ui.Font.sized(p.size(.Subheadline) + 0.5, p.metrics.type.regular), color: .Some(p.secondary),
-                pad: ui.Insets { left: FORM_INSET, top: SPACE_S, right: FORM_INSET, bottom: 1.0 }
+                pad: ui.Insets { left: FORM_INSET, top: 10.0, right: FORM_INSET, bottom: 1.0 }
             })
         )
     }
@@ -104,9 +105,16 @@ pub struct FormRow {
     pub is_top_aligned: bool = false
     /// It has no words: what is otherwise at the end has the whole width.
     pub is_led_by_control: bool = false
+    /// What a row with this control is at least. The title stays where it is in a usual row.
+    pub min_h: f32 = 0.0
     /// The width of the group.
     pub w: f32
 }
+
+/// What is half a point off the middle goes up to a whole one, as SwiftUI rounds it. Ours would go down.
+priv const ROUNDS_UP: f32 = 0.1
+/// In a taller row the rest goes under them.
+priv const MAX_ROOM_OVER_TWO_LINES: f32 = 10.5
 
 /// The most of a row that its end may take, as in Settings on the Mac. The title wraps in the rest.
 priv const MAX_CONTROL_SHARE: f32 = 0.55
@@ -138,7 +146,9 @@ pub fn form_row<Msg>(
     let pad = v.style(ui.Style { pad: ui.Insets.xy(FORM_INSET, 0.0) })
     // A row with a detail has as much room above and below as one without.
     let around = std.num.max(6.0, (p.metrics.form_row_height - p.line_height(.Body)) / 2.0)
-    let least = if r.lead is .Portrait(_) { FORM_PORTRAIT_ROW_HEIGHT } else { p.metrics.form_row_height }
+    let least = if r.lead is .Portrait(_) { FORM_PORTRAIT_ROW_HEIGHT } else {
+        std.num.max(p.metrics.form_row_height, r.min_h)
+    }
     let g = v.open_stack(key, ui.Box { h: .Hug, min_h: least })
     if !r.is_first { form_separator(mut v, p) }
     // What is at the end has this around it. With `is_top_aligned` that centers its first control in a row for one.
@@ -147,12 +157,17 @@ pub fn form_row<Msg>(
     } else { SPACE_XS }
     if r.is_top_aligned { around = std.num.max(around, beside + (p.height(.Regular) - p.line_height(.Body)) / 2.0) }
     // Two lines are on whole points, as AppKit puts them. What is left over goes under them.
-    let (above, below) = if r.detail.is_empty() { (around, around) } else {
-        (std.f32.floor(around), std.f32.ceil(around))
+    let (above, below) = if r.detail.is_empty() { 
+        (around - ROUNDS_UP, around - ROUNDS_UP + std.num.max(r.min_h - p.metrics.form_row_height, 0.0))
+    } else {
+        let above = std.f32.floor(std.num.min(around, MAX_ROOM_OVER_TWO_LINES))
+        (above, around * 2.0 - above)
     }
     if !r.detail.is_empty() { beside = std.f32.floor(beside) }
     let align: ui.Align = if r.is_top_aligned { .Start } else { .Center }
-    let line = v.open_row("line", ui.Box { h: .Hug, min_h: least, gap: SPACE_M, align, style: pad })
+    let line = v.open_row("line", ui.Box {
+        h: .Hug, min_h: least - ROUNDS_UP * 2.0, gap: SPACE_M, align, style: pad
+    })
     if !r.is_led_by_control { draw_row_words(r, above, below, p, mut v) }
     let room = if r.is_led_by_control { ui.Box { w: .Fill } } else {
         ui.Box { w: .Hug, max_w: max_form_control_width(r.w) }

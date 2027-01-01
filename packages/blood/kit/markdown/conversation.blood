@@ -55,7 +55,7 @@ fn draw_conversation_bar<M: std.Clone>(
     }
     let done = a.copied_block == .Some(panel.key)
     let copy = kit.Button {
-        role: .Ghost, size: .Mini, symbol: if done { .Checkmark } else { .DocOnDoc }
+        role: .Ghost, size: .Mini, symbol: if done { .Checkmark } else { .DocOnDoc }, symbol_gap: 5.0
         font: .Some(a.p.font(.CaptionStrong)), accessibility_label: if done { "Copied" } else { "Copy code" }
     }
     kit.button(mut v, "copy", if done { "Copied" } else { "Copy" }, copy, a.p,

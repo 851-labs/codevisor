@@ -192,9 +192,11 @@ fn preview_focus_ring<Msg>(mut v: ui.View<Msg>, f: Interaction, at: ui.Rect, rad
 }
 
 /// Paints one line of text, centered on the open group's height.
-fn paint_line<Msg>(mut v: ui.View<Msg>, text: str, x: f32, w: f32, font: ui.Font, color: ui.Color) {
+fn paint_line<Msg>(
+    mut v: ui.View<Msg>, text: str, x: f32, w: f32, font: ui.Font, color: ui.Color, dy: f32 = 0.0
+) {
     let _ = v.paint_text(
-        text, ui.PaintText { at: ui.Rect.new(x, 0.0, w, font.size_pt * 16.0 / 13.0), color, font, pin_y: .Center }
+        text, ui.PaintText { at: ui.Rect.new(x, dy, w, font.size_pt * 16.0 / 13.0), color, font, pin_y: .Center }
     )
 }
 

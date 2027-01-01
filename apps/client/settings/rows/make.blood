@@ -6,7 +6,14 @@ pub fn Row.new<M>(id: str, title: str, move control: Control<M>) -> Row<M> {
     Row { id: id.clone(), title: title.clone(), control, words }
 }
 pub fn Row.switch<M>(id: str, title: str, is_on: bool, move msg: M) -> Row<M> {
-    Row.new(id, title, .Switch { is_on, msg })
+    Row.new(id, title, .Switch { is_on, size: .Mini, msg })
+}
+/// For one that decides about the rows after it.
+pub fn Row.with_large_switch<M>(move r: Row<M>) -> Row<M> {
+    match move r.control {
+        .Switch { is_on, msg, .. } => Row { control: .Switch { is_on, size: .Small, msg }, ..r }
+        other => Row { control: move other, ..r }
+    }
 }
 pub fn Row.choice<M>(id: str, title: str, move options: Vec<Choice>, selected: str, move msg: M) -> Row<M> {
     Row.new(id, title, .Choice { options, selected: selected.clone(), msg, more: [], picker: .PopUp })
@@ -138,7 +145,7 @@ priv fn map_row<A, B>(move r: Row<A>, wrap: (move A) -> B) -> Row<B> {
 priv fn map_control<A, B>(move c: Control<A>, wrap: (move A) -> B) -> Control<B> {
     match move c {
         .Copyable { display, value, label } => .Copyable { display, value, label }
-        .Switch { is_on, msg } => .Switch { is_on, msg: wrap(move msg) }
+        .Switch { is_on, size, msg } => .Switch { is_on, size, msg: wrap(move msg) }
         .Choice { options, selected, msg, more, picker } => .Choice {
             options, selected, picker, msg: wrap(move msg), more: [map_button(move b, wrap) for b in move more]
         }

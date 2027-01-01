@@ -100,7 +100,6 @@ priv fn draw_notice<M: std.Clone + std.Storable>(
     kit.callout(mut v, "notice ${n.id}", look, p, press(n.button), .None)
 }
 
-priv const SECTION_TITLE_HEIGHT: f32 = 27.0
 /// The words around a group begin where those in its rows do.
 priv const WORDS_INSET: f32 = 10.0
 
@@ -155,7 +154,8 @@ priv fn draw_link<M: std.Clone + std.Storable>(
 priv fn draw_section_title<M, Msg>(section: client.settings.rows.Section<M>, p: kit.Palette, mut v: ui.View<Msg>) {
     let pad = ui.Insets { left: WORDS_INSET, right: WORDS_INSET }
     if !section.title.is_empty() || section.scope is .Some(_) {
-        let bottom = SECTION_TITLE_HEIGHT - p.line_height(.Body)
+        let height = kit.FORM_TITLE_HEIGHT + if section.symbol.is_none() { 0.0 } else { 1.0 }
+        let bottom = height - p.line_height(.Body)
         let gap = if section.symbol.is_none() { kit.SPACE_M } else { kit.SPACE_S }
         v.row("title", ui.Box { gap, pad: ui.Insets { bottom, ..pad } }) { mut v =>
             if !section.symbol.is_none() {

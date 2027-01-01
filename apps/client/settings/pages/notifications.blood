@@ -9,7 +9,7 @@ fn notifications(k: Known) -> client.settings.rows.Page<Msg> {
     ]
     let delivery: Vec<client.settings.rows.Row<Msg>> = [
         k.switch("banners", "Show notifications when Codevisor isn't active", .Banners)
-            .found_by("banner system alert background")
+            .found_by("banner system alert background").with_large_switch()
     ]
     let access = k.device.access(.Notifications)
     if !(access is .NotNeeded) {
@@ -31,7 +31,7 @@ fn notifications(k: Known) -> client.settings.rows.Page<Msg> {
         }).about(detail).in_state(move state))
     }
     let sounds: Vec<client.settings.rows.Row<Msg>> = [
-        k.switch("play-sounds", "Play sounds", .Sounds).found_by("audio mute quiet")
+        k.switch("play-sounds", "Play sounds", .Sounds).found_by("audio mute quiet").with_large_switch()
         sound_choice(k, "finished-sound", "Chat finished", .FinishedSound)
         sound_choice(k, "question-sound", "Action required", .QuestionSound)
     ]
