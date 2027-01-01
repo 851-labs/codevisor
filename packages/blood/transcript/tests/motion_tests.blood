@@ -205,3 +205,15 @@ test "opening full output while writing holds its button through a late end sign
     d.advance_ms(1000)
     assert d.page.view.is_at_end()
 }
+
+test "the image panel paints its caption with the wheel and both stationary marks" {
+    let s = State.new()
+    s.push(Row.generation(.Generating))
+    s.push(Row.generation(.Failed))
+    s.push(Row.generation(.Cancelled))
+    let d = desk_of(move s)
+    d.advance_ms(500)
+    assert paints(d, "Generating image…")
+    assert paints(d, "Image generation failed")
+    assert paints(d, "Image generation cancelled")
+}

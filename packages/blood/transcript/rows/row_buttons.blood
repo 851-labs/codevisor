@@ -142,3 +142,40 @@ fn draw_scroll_to_end(mut v: ui.View<Msg>, g: DrawContext) {
         tooltip(mut v, g, "button", "Jump to latest")
     }
 }
+
+const IMAGE_ACTIVITY_HEIGHT: f32 = 180.0
+@derive(Copy, Eq, Show) pub enum ImageActivity { Generating, Failed, Cancelled }
+
+pub fn Row.generation(state: ImageActivity) -> Row {
+    let text = match state {
+        .Generating => "Generating image…", .Failed => "Image generation failed"
+        .Cancelled => "Image generation cancelled"
+    }
+    Row { shape: .Generation(state), text }
+}
+
+fn draw_generation(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, state: ImageActivity) {
+    let w = g.plan.page_size.column
+    let fill = g.p.quaternary.with_alpha(g.p.quaternary.alpha() * 0.35)
+    let style = v.style(ui.Style { bg: .Some(fill), radius: g.p.clamped_radius(12.0) })
+    let ink = kit.markdown.TextColor.Secondary.color(g.p)
+    let font = g.p.font(.Callout)
+    let words = kit.truncate(mut v, r.row.text, font, w, .Tail)
+    let width = v.measure_text(words, font)
+    let h = IMAGE_ACTIVITY_HEIGHT
+    let side: f32 = 16.0
+    let top = (h - side - 12.0 - 20.0) / 2.0
+    kit.place_at(mut v, "generation", r.x, r.y) { mut v =>
+        v.stack("panel", ui.Box { w: .Fixed(w), h: .Fixed(h), style }) { mut v =>
+            let at = ui.Rect.new((w - width) / 2.0, top + side + 12.0, width + 1.0, 20.0)
+            let _ = v.paint_text(words, ui.PaintText { at, font, color: ink })
+            let x = (w - side) / 2.0
+            if state is .Generating {
+                kit.place_at(mut v, "wheel", x, top) { mut v => kit.spinner(mut v, "spin", r.row.text, side, g.p) }
+            } else {
+                let symbol: kit.Symbol = if state is .Failed { .ExclamationmarkTriangle } else { .Photo }
+                kit.Glyph { symbol, color: ink }.draw(mut v, "mark", x, top)
+            }
+        }
+    }
+}

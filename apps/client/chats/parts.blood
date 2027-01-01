@@ -27,9 +27,10 @@ namespace client.chats
     pub bodies: Vec<Body> = []
     pub children: Vec<Step> = []
 }
-@derive(Eq, Show) pub enum StepKind { Command, Read, ReadFile(str), Write, Search, Agent, Other(str) }
+@derive(Eq, Show) pub enum StepKind { Command, Read, ReadFile(str), Write, Search, Agent, ImageGeneration, Other(str) }
 @derive(Eq, Show) pub enum StepStage {
-    Waiting, Running, Blocked(str), Done { exit: Option<i64> }, Failed { reason: str, exit: Option<i64> }, Cancelled
+    Waiting, Running, Blocked(str), Done { exit: Option<i64> }
+    Generated(Attachment), Failed { reason: str, exit: Option<i64> }, Cancelled
 }
 
 @derive(Eq, Show, std.Json) @std.Json(rename_all: "camelCase") pub struct Attachment {

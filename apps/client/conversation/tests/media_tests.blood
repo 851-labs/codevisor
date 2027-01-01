@@ -40,3 +40,34 @@ test "the original picture in an answer can open even after the thumbnail failed
         assert d.page.out is .Some(.Preview(files, 0, _)) && files[0].file_id == "result"
     }
 }
+
+test "opening work keeps the generated picture once, even when it is the entire answer" {
+    let picture = client.chats.Attachment {
+        file_id: "one", name: "Wave.png", mime_type: "image/png", size_bytes: 25, kind: .Image
+    }
+    let step = client.chats.Step {
+        kind: .ImageGeneration, id: "g", title: "Generated image"
+        stage: .Generated(picture.clone())
+    }
+    let t = client.chats.Turn { id: "t", parts: [.Did(step.clone())], progress: .Ended { seconds: 2 } }
+    assert separate_files(t) && file_row(t, []).attachments.len() == 1
+    t.parts.push(.Said(client.chats.Message { id: "m", text: "Done.", attachments: [picture.clone()] }))
+    assert answer_files(t) == [picture.clone()]
+    t.parts.push(.Did(move step))
+    assert answer_files(t) == [picture.clone()]
+    assert separate_files(t) && file_row(t, []).attachments.len() == 1
+}
+
+test "the image panel stays outside the work and stops spinning after an interruption" {
+    let step = client.chats.Step {
+        kind: .ImageGeneration, id: "g", title: "Generating image", stage: .Running
+    }
+    assert generation(step, .Running(.Thinking)) == .Some(.Generating)
+    assert generation(step, .Stopped) == .Some(.Cancelled)
+    step.stage = .Failed { reason: "Offline", exit: .None }
+    let t = client.chats.Turn { id: "t", progress: .Ended { seconds: 4 }, parts: [.Did(step.clone())] }
+    let rows = rows_of(client.chats.Chat { items: [.Turn(t.clone())] }, .All, [])
+    assert rows.len() == 2 && rows[1] is .Changed(r) && r.text == "Image generation failed"
+    step.stage = .Cancelled
+    assert generation(step, t.progress) == .Some(.Cancelled)
+}

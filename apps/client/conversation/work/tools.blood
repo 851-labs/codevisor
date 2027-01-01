@@ -4,7 +4,7 @@ namespace client.conversation
 fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transcript.WorkStep {
     let icon: client.icons.Icon = match step.kind {
         .Command => .Terminal, .Read | .ReadFile(_) => .File, .Write => .Changes, .Search => .Search
-        .Agent => .Chat, .Other(_) => .Working
+        .Agent => .Chat, .ImageGeneration => .Image, .Other(_) => .Working
     }
     let file = if step.kind is .ReadFile(path) && step.stage is .Done { .. } {
         let assets = kit.markdown.Assets { workspace_files: true }
@@ -13,6 +13,7 @@ fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transc
     let status = match step.stage {
         .Waiting => "Waiting", .Running => "Running", .Cancelled => "Cancelled"
         .Blocked(reason) => if reason.is_empty() { "Blocked" } else { "Blocked — $reason" }
+        .Generated(_) => "Success"
         .Done { exit } => if exit is .Some(code) { "Exit $code" } else { "Success" }
         .Failed { reason, exit } => {
             let text = if exit is .Some(code) { "Failed · Exit $code" } else { "Failed" }
@@ -30,7 +31,7 @@ fn tool_step(turn: str, step: client.chats.Step, bodies: Vec<Reading>) -> transc
     detail.push(status)
     let title = match step.stage {
         .Failed { .. } | .Blocked(_) | .Cancelled => "${step.title} · $status"
-        .Running | .Waiting | .Done { .. } => step.title.clone()
+        .Running | .Waiting | .Done { .. } | .Generated(_) => step.title.clone()
     }
     if !file.is_empty() {
         let name = file.split("/")
