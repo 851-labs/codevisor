@@ -1,0 +1,13 @@
+namespace server.elements
+
+test "zero rereads an existing snapshot while omission captures a new one" {
+    assert (try snapshot_request(.None)) is .Ok(.Capture)
+    assert (try snapshot_request(.Some(server.values.number(0)))) is .Ok(.Read { line: 0 })
+    assert (try snapshot_request(.Some(server.values.number(2000)))) is .Ok(.Read { line: 2000 })
+}
+
+test "invalid offsets cannot trigger capture" {
+    for invalid in [server.values.text("0"), server.values.real(-2.0), server.values.real(0.5)] {
+        assert (try snapshot_request(.Some(invalid.clone()))) is .Err(_)
+    }
+}

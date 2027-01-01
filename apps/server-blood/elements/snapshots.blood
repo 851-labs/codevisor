@@ -6,8 +6,13 @@ priv const PDF_NOTE: str = "[This tab shows a PDF, so the outline above is only 
 priv struct Start { session: str, node: u64 }
 
 pub fn snapshot(browser: server.tabs.Browser, page: server.tabs.Page, depth: u64, root: Option<server.values.Value>, offset: Option<server.values.Value>) -> server.values.Value needs { std.sys.Clock, std.sys.Random } fails { server.thrown.Thrown } {
-    if offset is .None { browser.keep_snapshot(page, take(browser, page, depth, root)?) }
-    let start = if offset is .Some(given) { line_offset(given)? } else { 0 }
+    let start = match snapshot_request(offset)? {
+        .Capture => {
+            browser.keep_snapshot(page, take(browser, page, depth, root)?)
+            0
+        },
+        .Read { line } => line,
+    }
     let window = browser.snapshot_window(page, start, WINDOW_LINES) ?? fail plain("The page changed since the last snapshot, so there is nothing to read on from. Take a new one with tab.getAXState().")
     if start > 0 && start >= window.total { fail plain("offset $start is past the end of the snapshot, which has ${window.total} lines") }
     let info = browser.information(page)?
@@ -78,10 +83,14 @@ priv fn Outline.visit_from(mut outline: Outline, tree: Tree, start: Start) -> bo
     false
 }
 
-priv fn line_offset(given: server.values.Value) -> u64 fails { server.thrown.Thrown } {
-    let number = given.as_number() ?? -1.0
-    if number < 0.0 || number.trunc() != number { fail plain("offset must be a line count from a snapshot's own note, such as 2000") }
-    number.to_u64()
+enum SnapshotRequest { Capture, Read { line: u64 } }
+
+fn snapshot_request(offset: Option<server.values.Value>) -> SnapshotRequest fails { server.thrown.Thrown } {
+    let given = offset ?? return .Capture
+    if given.as_number() is .Some(number) && number >= 0.0 && number.trunc() == number {
+        return .Read { line: number.to_u64() }
+    }
+    fail plain("offset must be a line count from a snapshot's own note, such as 2000")
 }
 
 priv fn notes(window: server.tabs.SnapshotWindow, start: u64) -> Vec<str> {
