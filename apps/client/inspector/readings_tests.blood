@@ -74,13 +74,18 @@ test "usage fallback keeps zero counts, avoids double counting categories and bo
 
 test "the focused chat owns the session usage even when another session changed last" {
     let s = State.new()
-    let _ = s.totals.insert("other", .Some(api.SessionUsage { used: .Some(50) }))
-    let _ = s.totals.insert("active", .Some(api.SessionUsage { used: .Some(10) }))
+    let here = client.workspaces.MachineId { text: "here" }
+    let away = client.workspaces.MachineId { text: "away" }
+    let other = UsageKey { machine: away.clone(), chat: "active" }
+    let _ = s.totals.insert(move other, .Some(api.SessionUsage { used: .Some(50) }))
+    let key = UsageKey { machine: here.clone(), chat: "active" }
+    let _ = s.totals.insert(move key, .Some(api.SessionUsage { used: .Some(10) }))
     let id = client.workspaces.ChatId { text: "ACTIVE" }
     s.follow(.Some(id))
-    assert s.usage() is .Some(u) && u.used == .Some(10)
+    assert s.usage(here) is .Some(u) && u.used == .Some(10)
+    assert s.usage(away) is .Some(remote) && remote.used == .Some(50)
     s.follow(.None)
-    assert s.usage().is_none()
+    assert s.usage(here).is_none()
 }
 
 test "the Swift photos key opens Media and sections from newer clients survive changes" {

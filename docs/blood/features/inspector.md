@@ -8,9 +8,6 @@ Items checked only with sample data stay here until they work against a real ser
 - [ ] (M) Open the pull request from Info and see its status change on a connected repository. waits for a scratch repository with a pull request
 - [ ] (S) Check that upgrading a Swift profile keeps my inspector visibility, selected tab and independently collapsed sections. waits for a Swift test profile
 - [ ] (S) See the same glass rim and symbol shapes on selected tabs as in Swift. waits for client-look
-- [ ] (S) Check my weekly reset and the time my allowance will run out against a connected provider, including a change of time zone. waits for a connected test provider
-- [ ] (M) See my account, plan, credits and both short and weekly limits for the selected chat. Check unlimited credit, exhausted credit and spending ahead of, on or behind pace with a connected provider. waits for a connected test provider
-- [ ] (M) See how much context is used, free or reserved for compaction in an active chat. Check messages, input, cached input, output, reasoning, memory, prompts, tools, agents, skills and instructions against the provider’s counts. waits for a connected test provider
 - [ ] (S) Retry a failed usage or context request without losing the other card. waits for a scratch provider that fails one request
 - [ ] (M) See how a missing graphics reading differs from zero load. waits for a scratch machine without a graphics reading
 - [ ] (M) Jump from a task to the exact tool in the chat or to its terminal, even when the turn is folded or the chat is not open.
@@ -30,6 +27,7 @@ Items checked only with sample data stay here until they work against a real ser
 
 ## Inspect the active workspace
 
+- Keep usage with its machine and chat, since another machine can report the same chat ID. Put reset times on their own line so the sections below stay put when the pace changes. Show exhausted credits explicitly so they are distinct from an absent balance. The context meter also works when only the session totals are available.
 - Keep a stopping task visible until the server confirms the stop. Follow new output only while the reader is at the bottom. Copy Output is also a button so a keyboard user can copy every line the server returned without selecting text across a scrolling region.
 - Show each section only when it has rows. An empty, waiting or failed list has no card. Keep cached rows when a machine goes away and say so once per tab. The Linux sample is `inspector-offline`. Mark a paused automation in its row and show the reason in place of its next wake, because the service can retain a scheduled date while paused.
 - Reserve the size row during a checkout measurement so the machine stays in place. Switching chats dismisses archive and automation confirmations and retries from the previous chat. The checkout’s tasks and mirrors stay available.

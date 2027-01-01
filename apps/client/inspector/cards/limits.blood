@@ -11,7 +11,7 @@ fn draw_limit(
     let over = phase is .Deficit(_, _) | .Exhausted
     let hint = phase.label(fetched, clock)
     if seconds is .Some(t) {
-        if !hint.is_empty() { hint.push(" · ") }
+        if !hint.is_empty() { hint.push("\n") }
         hint.push(if t > 0.0 { "Resets ${deadline(fetched, t, clock)}" } else { "Resets soon" })
     }
     v.col("window-$i", ui.Box { w: .Fixed(w) }) { mut v =>

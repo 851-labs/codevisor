@@ -1,20 +1,23 @@
 namespace client.inspector
 
+@derive(Eq, Hash) struct UsageKey { machine: client.workspaces.MachineId, chat: str }
+
 /// The newest session totals arrive with the machine snapshots, even before a window selects a chat.
 pub fn State.remember(mut s: State, update: client.workspaces.MachineUpdate) {
-    let .Sessions { sessions, .. } = update else { return }
+    let .Sessions { machine, sessions, .. } = update else { return }
     for session in sessions {
-        let id = std.text.lower(session.id)
+        let id = UsageKey { machine: machine.clone(), chat: std.text.lower(session.id) }
         let _ = s.totals.insert(id, session.usage.clone())
     }
 }
-fn State.usage(s: State) -> Option<api.SessionUsage> {
+fn State.usage(s: State, machine: client.workspaces.MachineId) -> Option<api.SessionUsage> {
     let chat = match s.focus { .Chat(id) | .Awaiting(id, _) => id, .Other => return .None }
-    if (try s.totals.get(std.text.lower(chat.text))) is .Ok(item) { return item.clone() }
+    let key = UsageKey { machine: machine.clone(), chat: std.text.lower(chat.text) }
+    if (try s.totals.get(key)) is .Ok(item) { return item.clone() }
     .None
 }
-fn add_totals(u: api.SessionUsage, has_context: bool, mut rows: Vec<kit.Description>) {
-    if !has_context && u.used is .Some(used) && u.size is .Some(size) && size > 0 {
+fn add_totals(u: api.SessionUsage, detailed: bool, mut rows: Vec<kit.Description>) {
+    if !detailed && u.used is .Some(used) && u.size is .Some(size) && size > 0 {
         rows.push(row("Used", token_label(used)))
         rows.push(row("Free", token_label(std.num.max(0, size - used))))
     }

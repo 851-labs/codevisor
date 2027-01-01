@@ -129,7 +129,8 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
         let r = s.readings
         let cached = match s.section {
             .Info => !r.info(of).is_empty()
-            .Harness => r.limits.data().is_some() || r.context.data() is .Some(.Some(_)) || s.usage().is_some()
+            .Harness => r.limits.data().is_some() || r.context.data() is .Some(.Some(_))
+                || s.usage(of.workspace.machine).is_some()
             .Machine => r.stats.data().is_some() || r.latency.data().is_some()
             .Links | .Media | .Files => false
         }
@@ -137,7 +138,7 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
         tab_notice(mut v, if cached { "$state · Last known" } else { state }, w, p)
         if !cached && s.section is .Machine { return }
     }
-    if s.section is .Harness { s.draw_harness(online, w, p, mut v) }
+    if s.section is .Harness { s.draw_harness(of.workspace.machine, online, w, p, mut v) }
     else {
         if online && s.section is .Machine && of.machine is .Some(host) && host.desktop.available()
             && s.heading(.Desktop, w, p, mut v) {

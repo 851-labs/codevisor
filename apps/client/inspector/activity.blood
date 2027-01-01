@@ -98,7 +98,7 @@ fn Activity.start(mut a: Activity, work: Work, id: core.RequestId) {
         .Change => if a.operation is .Requested(op) { a.operation = .Sending(id, op.clone()) }
     }
 }
-fn Detail.close_task(mut d: Detail, task: client.inspections.Task) {
+priv fn Detail.close_task(mut d: Detail, task: client.inspections.Task) {
     if d is .Output(active, _, _) | .Task(active, _) && active == task { d = .Closed }
 }
 

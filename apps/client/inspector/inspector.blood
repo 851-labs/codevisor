@@ -40,7 +40,7 @@ pub struct State {
     priv reader: history.State = .Closed
     priv desktop: DesktopCard = .Idle
     priv cancel: Vec<core.RequestId> = []
-    priv totals: std.Map<str, Option<api.SessionUsage>> = std.Map.new()
+    priv totals: std.Map<UsageKey, Option<api.SessionUsage>> = std.Map.new()
     priv focus: Focus = .Other
     priv readings: Readings = Readings {}
     priv section: Section = .Info
