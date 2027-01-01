@@ -140,6 +140,11 @@ struct Open<WinId, Msg> {
     mail: Vec<Msg> = []
 }
 
+/// Where the keyboard was in a window that closed, for when it opens again.
+struct Left<WinId> { id: WinId, focus: ui.Id, texts: [Option<ui.engine.Selection>; 4] }
+/// An app whose windows all have names of their own forgets the oldest.
+const MOST_LEFT: u64 = 32
+
 /// The app itself. Its scene draws nothing.
 struct Alone<Msg> {
     /// 0 until the first turn.
@@ -175,6 +180,7 @@ struct Bar<Msg> { token: u32, wire: std.bytes.Bytes, offer: ui.engine.Offer<Msg>
 
 pub struct Runner<WinId, Msg> {
     priv open: Vec<Open<WinId, Msg>> = []
+    priv left: Vec<Left<WinId>> = []
     priv app: Alone<Msg>
     priv bar: Option<Bar<Msg>> = .None
     priv key: Option<WinId> = .None
@@ -342,11 +348,27 @@ priv fn Runner.set_item<WinId, Msg>(mut r: Runner<WinId, Msg>, move life: Life<M
     true
 }
 
-/// What a window that closes had yet to do. The app waits for its timers, not the window.
-priv fn Runner.leave_to_app<WinId, Msg: std.Storable>(mut r: Runner<WinId, Msg>, move w: Open<WinId, Msg>) needs { ui.WindowHost } {
+/// What a window that closes had yet to do, and where its keyboard was. The app waits for its timers, not the window.
+priv fn Runner.leave_to_app<WinId: std.Eq + std.Copy, Msg: std.Storable>(
+    mut r: Runner<WinId, Msg>, move w: Open<WinId, Msg>
+) needs { ui.WindowHost } {
     let w = move w
+    let (id, focus) = (w.id, w.scene.focused())
+    r.left.retain { one => one.id != id }
+    if !focus.is_none() {
+        w.scene.eph.keep_left(ui.Id.none())
+        if r.left.len() == MOST_LEFT { let _ = try r.left.remove(0) }
+        r.left.push(Left<WinId> { id, focus, texts: w.scene.eph.left })
+    }
     w.scene.rebase_clock(ui.WindowHost.now_ns())
     r.app.scene.later.append_move(std.mem.replace(mut w.scene.later, []))
+}
+
+/// The app can still say where the keyboard goes instead, and nothing happens when that control is gone.
+priv fn Runner.return_focus<WinId: std.Eq + std.Copy, Msg>(r: Runner<WinId, Msg>, id: WinId, mut w: ui.Scene<Msg>) {
+    let .Some(was) = r.left.find({ one => one.id == id }) else { return }
+    w.eph.left = was.texts
+    ui.engine.ask_focus(mut w, was.focus, .Back)
 }
 
 /// Opens, closes, names and raises windows until they are what the state asks for.
@@ -400,7 +422,7 @@ priv fn Runner.settle<WinId: std.Eq + std.Copy, Msg: std.Clone + std.Storable>(
     }
 }
 
-priv fn Runner.open_window<WinId: std.Copy, Msg: std.Clone>(
+priv fn Runner.open_window<WinId: std.Eq + std.Copy, Msg: std.Clone>(
     mut r: Runner<WinId, Msg>, id: WinId, title: str, spec: WindowSpec, move closes: Msg,
     move opens: Option<Msg>, raised: u64, revision: Option<u64>
 ) needs { ui.WindowHost } {
@@ -426,6 +448,7 @@ priv fn Runner.open_window<WinId: std.Copy, Msg: std.Clone>(
         floats: spec.role is .Floating { .. }, closes: move closes, opens: move opens, keyed: .None, raised, revision
     }
     if r.bar is .Some(b) { w.scene.menus.take_bar(b.token, b.wire, b.offer) }
+    r.return_focus(id, mut w.scene)
     r.open.push(move w)
 }
 

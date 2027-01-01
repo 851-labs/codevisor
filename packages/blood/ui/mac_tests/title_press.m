@@ -5,7 +5,7 @@
 
 enum { GOT_MOVE = UI_INBOX_EV_MOVE, GOT_DOWN = UI_INBOX_EV_DOWN };
 
-static int g_drags, g_zooms;
+static int g_drags, g_zooms, g_fills, g_minimizes;
 
 // Counts what macOS is asked to do instead of doing it: the real mouse isn't down.
 static void count_calls(SEL sel, int *calls) {
@@ -41,12 +41,25 @@ static void drag(CGFloat below_top, bool free) {
     CHECK(NSEqualRects(was, g_window.frame), "%g", below_top);
 }
 
+// Chooses what a double click does, only for this process, and gives one.
+static void double_click(NSDictionary *chosen) {
+    [NSUserDefaults.standardUserDefaults setVolatileDomain:chosen forName:NSArgumentDomain];
+    g_drags = g_zooms = g_fills = g_minimizes = 0;
+    post(NSEventTypeLeftMouseDown, 200.0, 20.0, 2);
+    post(NSEventTypeLeftMouseUp, 200.0, 20.0, 2);
+    take(GOT_DOWN);
+    CHECK(blood_ui_move_window(g_host) == 1u);
+    take(GOT_DOWN);
+    CHECK(g_drags == 0);
+}
+
 int main(void) {
     @autoreleasepool {
         start();
         count_calls(@selector(performWindowDragWithEvent:), &g_drags);
         count_calls(@selector(performZoom:), &g_zooms);
-        count_calls(@selector(performMiniaturize:), &g_zooms);
+        count_calls(NSSelectorFromString(@"_zoomFill:"), &g_fills);
+        count_calls(@selector(performMiniaturize:), &g_minimizes);
         NSView *content = g_window.contentView.subviews.firstObject;
         CHECK(!content.mouseDownCanMoveWindow, "WindowServer would move the window before the app hears of the press");
         for (CGFloat y = 8.0; y < 52.0; y += 14.0) {
@@ -63,14 +76,14 @@ int main(void) {
         post(NSEventTypeLeftMouseUp, 200.0, 20.0, 1);
         take(GOT_DOWN);
         CHECK(blood_ui_move_window(g_host) == 0u && g_drags == 0);
-        NSString *action = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
-        int zooms = [action isEqualToString:@"None"] ? 0 : 1;
-        post(NSEventTypeLeftMouseDown, 200.0, 20.0, 2);
-        post(NSEventTypeLeftMouseUp, 200.0, 20.0, 2);
-        take(GOT_DOWN);
-        CHECK(blood_ui_move_window(g_host) == 1u);
-        take(GOT_DOWN);
-        CHECK(g_zooms == zooms && g_drags == 0, "%d", g_zooms);
+        double_click(@{ @"AppleActionOnDoubleClick": @"Maximize" });
+        CHECK(g_zooms == 1 && g_fills == 0 && g_minimizes == 0);
+        double_click(@{ @"AppleActionOnDoubleClick": @"Fill" });
+        CHECK(g_zooms == 0 && g_fills == 1 && g_minimizes == 0);
+        double_click(@{ @"AppleActionOnDoubleClick": @"Minimize" });
+        CHECK(g_zooms == 0 && g_fills == 0 && g_minimizes == 1);
+        double_click(@{ @"AppleActionOnDoubleClick": @"None", @"AppleMiniaturizeOnDoubleClick": @YES });
+        CHECK(g_zooms == 0 && g_fills == 0 && g_minimizes == 0);
         blood_ui_close(g_host);
         puts("ok");
     }

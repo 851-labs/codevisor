@@ -237,6 +237,7 @@ What macOS does decides. We keep our side of a conflict in these places.
 - The messages about drags are structs in front of their texts: `LentFile` (`file_drop.blood`), `ParcelHead`, `CarriedHead` and `DraggedLine` (`drop.blood`), which C reads with `wire_struct`. They go to apps in panes as they are, so another layout needs a new `PANE_VERSION`. A test in `drop_host_tests.blood` has their bytes.
 
 **Windows**
+- A window that closed and opens again has the keyboard where it was, with the same text selected, unless the app gives it to something else (`Runner.return_focus`).
 - The host remembers where the windows of each `WindowSpec.kind` were (`mac/place_mac.inc`, `linux/desktop.c`), for the copies of `./b dev` by the worktree in their Info.plist. On the Mac there is a place for each set of displays, with the display, the size and whether the window filled the screen. So a window that had to move when a display was unplugged is back where it was once that returns. Without a place for these displays the newest one counts, made to fit. `WindowSpec.former_kind` is the name under which AppKit kept the frame for the Swift app, for the first start after the update.
 - With `MISO_OPEN_WITHOUT_FOCUS` the first window shows without taking the keyboard from another app (`mac/shell_mac.m`).
 - When another program or a logout asks the app to quit, it closes its windows and then says yes (`mac/quit_mac.inc`). With `Shell.on_quit` the app is asked first and can say no, which stops a logout. SIGTERM asks the same way.

@@ -345,7 +345,7 @@ static bool board_has_parcels(NSPasteboard *board);
 static void take_drops(NSView *view);
 static void run_popup(void);
 static void run_zoom(void);
-static void zoom_later(uint64_t host);
+static void zoom_later(uint64_t host, SEL how);
 static void draw_step_of_resize(uint64_t host);
 static bool menu_is_tracking(void);
 static bool loop_is_shared(void);
@@ -3943,10 +3943,19 @@ uint64_t blood_ui_toggle_fullscreen(uint64_t host) {
 
 // Does what a person chose for a double click on a title bar, as AppKit does.
 static void double_click_title(NSWindow *win, uint64_t host) {
-    NSString *action = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
+    NSUserDefaults *all = NSUserDefaults.standardUserDefaults;
+    NSString *action = [all stringForKey:@"AppleActionOnDoubleClick"];
     if ([action isEqualToString:@"None"]) return;
-    if ([action isEqualToString:@"Minimize"]) [win performMiniaturize:nil];
-    else zoom_later(host);
+    // A person who chose it long ago and nothing since has only the older setting.
+    bool minimizes = action ? [action isEqualToString:@"Minimize"] : [all boolForKey:@"AppleMiniaturizeOnDoubleClick"];
+    if (minimizes) {
+        [win performMiniaturize:nil];
+        return;
+    }
+    // Filling the screen is an action without a public name, of the item in the Window menu.
+    SEL fill = NSSelectorFromString(@"_zoomFill:");
+    bool fills = [action isEqualToString:@"Fill"] && [win respondsToSelector:fill];
+    zoom_later(host, fills ? fill : @selector(performZoom:));
 }
 
 uint64_t blood_ui_move_window(uint64_t host) {
