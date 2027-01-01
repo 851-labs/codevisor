@@ -1,0 +1,6 @@
+/// Adapter: chat notifications through the desktop of the window.
+Package {
+    name: "client.notifications.live"
+    caps: []
+    deps: [Dep { name: "client.notifications" }, Dep { name: "ui", allow_ffi: true }]
+}

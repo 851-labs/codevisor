@@ -116,7 +116,8 @@ static void send_choice(DBusMessage *call, dbus_uint32_t how) {
     dbus_message_unref(answer);
 }
 static void send_click(DBusMessage *call) {
-    const dbus_uint32_t number = 7u;
+    static dbus_uint32_t last = 6u;
+    const dbus_uint32_t number = ++last;
     const char *token = "token-of-the-click", *action = "default";
     DBusMessage *answer = dbus_message_new_method_return(call);
     (void)dbus_message_append_args(answer, DBUS_TYPE_UINT32, &number, DBUS_TYPE_INVALID);
@@ -139,6 +140,14 @@ static DBusHandlerResult serve(DBusConnection *bus, DBusMessage *call, void *con
     if (dbus_message_iter_init(call, &at)) write_down(&at, desk.heard, sizeof desk.heard);
     if (!strcmp(member, "ReadAll")) { send_settings(call); send_change(); }
     else if (!strcmp(member, "Notify")) send_click(call);
+    else if (!strcmp(member, "CloseNotification")) {
+        uint32_t number, reason = 3;
+        assert(dbus_message_get_args(call, NULL, DBUS_TYPE_UINT32, &number, DBUS_TYPE_INVALID));
+        DBusMessage *signal = dbus_message_new_signal("/org/freedesktop/Notifications", "org.freedesktop.Notifications", "NotificationClosed");
+        (void)dbus_message_append_args(signal, DBUS_TYPE_UINT32, &number, DBUS_TYPE_UINT32, &reason, DBUS_TYPE_INVALID);
+        (void)dbus_connection_send(bus, signal, NULL);
+        dbus_message_unref(signal);
+    }
     else if (desk.person == REFUSES) {
         DBusMessage *no = dbus_message_new_error(call, DBUS_ERROR_UNKNOWN_INTERFACE, "No such interface");
         (void)dbus_connection_send(bus, no, NULL);
@@ -259,6 +268,12 @@ static void test_files(uint64_t host) {
     e = ask(host, 4u, 43u, REFUSES);
     assert(e.a == 0 && e.b == 43 && heard("directory|1|"));
 }
+static bool heard_close(void) {
+    pthread_mutex_lock(&desk.mu);
+    const bool closed = strstr(desk.heard, "CloseNotification|") != NULL;
+    pthread_mutex_unlock(&desk.mu);
+    return closed;
+}
 static void test_notices(uint64_t host) {
     BORROW(w, host);
     w->focus = WINDOW_FOCUSED;
@@ -267,6 +282,27 @@ static void test_notices(uint64_t host) {
     assert(blood_ui_ask(host, 8u, 0u, (const uint8_t *)"Done", 4u));
     bus_wait(bus_session(), was_raised, blood_ui_probe_clock() + WAIT_NS);
     assert(!strcmp(raised, "token-of-the-click") && heard("|Done|") && heard("desktop-entry|" APP_ID "|"));
+    Bytes wire = {0};
+    assert(bytes_add_text(&wire, "Chat finished", 13) && bytes_add_text(&wire, "A & B < C", 9));
+    assert(bytes_add_text(&wire, "message", 7));
+    assert(!blood_ui_ask(host, ASK_BANNER, 30, wire.at, wire.len - 1));
+    for (uint64_t key = 30; key <= 31; ++key) {
+        raised[0] = 0;
+        assert(blood_ui_ask(host, ASK_BANNER, key, wire.at, wire.len));
+        bus_wait(bus_session(), was_raised, blood_ui_probe_clock() + WAIT_NS);
+        assert(was_raised() && heard("|Chat finished|A &amp; B &lt; C|") && heard("sound-name|message|"));
+    }
+    const uint64_t first = blood_ui_ask(host, ASK_OPENED, 0, NULL, 0);
+    const uint64_t second = blood_ui_ask(host, ASK_OPENED, 0, NULL, 0);
+    assert((first == 30 && second == 31) || (first == 31 && second == 30));
+    assert(!blood_ui_ask(host, ASK_OPENED, 0, NULL, 0));
+    // The desktop hasn't yet returned a number. Withdraw anyway and ignore even an immediate click.
+    raised[0] = 0;
+    assert(blood_ui_ask(host, ASK_BANNER, 32, wire.at, wire.len));
+    (void)blood_ui_ask(host, ASK_WITHDRAW, 32, NULL, 0);
+    bus_wait(bus_session(), heard_close, blood_ui_probe_clock() + WAIT_NS);
+    assert(heard_close() && !was_raised() && !blood_ui_ask(host, ASK_OPENED, 0, NULL, 0));
+    bytes_free(&wire);
 }
 static void test_uris(void) {
     char out[16];
