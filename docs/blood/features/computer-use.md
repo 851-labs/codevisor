@@ -95,6 +95,10 @@ Input belongs to the connection, session, process, window and most recent observ
 
 Stop cancels outstanding input. If a button or key is already down the host still releases it. Foreground requests require an explanation and the target to be frontmost. This keeps focus with the person when they have moved to another app.
 
+The agent can select a UTF-16 range, a whole field or a unique occurrence of text. A prefix and suffix can distinguish repeated words. A selection that would split a character is refused. When an element is specified for typing or pasting, the Mac first checks that the chosen control has focus. Changes to values, selection and expanded state report confirmation only after reading the same state back from Accessibility.
+
+Pasting requires foreground delivery and plain text, with optional HTML. The Mac preserves each clipboard representation locally and restores the original contents only while it still owns the change. To check this with a disposable editor, paste over selected text and check the resulting field. Copy something else during a second paste and confirm that the newer copy survives.
+
 ### The agent pointer
 
 Pointer positions come from matching native input events. The worker stores a position relative to the selected window and removes it when a turn ends, the session ends or the target changes. The Mac panel follows the original window across moves. It ignores mouse events and hides if the window disappears from the visible desktop.
@@ -103,8 +107,10 @@ The local preview samples a 64-pixel crop of that same pointer with its tip at t
 
 ## Verified on Mac
 
+- [x] Open a closed sample app by bundle ID, find its button by label and role, press it and change a field. A new read rejected both old control numbers. After quitting the app, asking for its old window left it closed.
+
 - [x] Keep existing Accessibility and Screen Recording grants when switching to the signed Mac build.
-- [x] Request Accessibility and Screen Recording from Settings on Mac, grant both in System Settings and see both marked Allowed after reopening the dev app.
+- [x] Request Accessibility and Screen Recording from Settings on Mac, grant both in System Settings and see both marked Allowed after reopening the dev app. A new ad hoc build required reselecting both entries. The signed upgrade preserved both grants.
 - [x] Read a disposable app’s controls and 540 × 342 window screenshot. Type into its draft while another app stays in front.
 - [x] See two labeled activities in the menu bar. Stop one, check that input to its old window is refused and keep typing in the other after reading its state.
 - [x] Record a window at 540 × 342 and a display at 640 × 400 with the cursor disabled. Stop both through the provider and decode the MP4 files.
@@ -120,13 +126,13 @@ For a Mac check, quit a disposable sample app, ask for its state by bundle ID an
 ## Left
 
 - [ ] (M) Grant or decline access on the Mac being controlled, see when a restart is needed and continue after restarting. Check the request in its chat turn. The inline card waits for client-transcript.
-- [ ] (L) Ask an agent to open an app, choose the right window and read its controls and screenshot, including long windows and dialogs. A running app already returns a screenshot. Check opening a closed app with client-mac.
-- [ ] (L) Check window search by name or role, pressing controls and changing their values with client-mac. Find menu and dialog controls. Refuse an old selection if the control moved, disappeared or became unavailable.
-- [ ] (L) Type, paste, use shortcuts, click, drag and scroll in the intended window without interrupting my work in another app. A background click can report delivery without pressing the button. The coordinate check waits for client-mac.
+- [ ] (M) Choose between several app windows and read long content and dialogs. Opening a closed app and reading a normal window passed on Mac.
+- [ ] (M) Find and operate menu and dialog controls. Check expansion, disabled controls and controls that moved. Button search, presses, field values and old selections passed on Mac.
+- [ ] (L) Select text, type, paste, use shortcuts, click, drag and scroll in the intended window without interrupting my work in another app. A background click can report delivery without pressing the button. The coordinate check waits for client-mac.
 - [ ] (M) See who controls each app in the Mac menu bar and stop just one activity. Stopping one of two activities works. Check icons, labels and colors, then quit one app and end the other chat.
 - [ ] (L) Watch the selected app and its agent cursor locally and remotely without sending input. Drop the old picture as soon as the target changes or stops. This waits for client-screen-host.
 - [ ] (M) Move, resize, expand and dismiss the live view while control continues. Check the placement above a growing composer and in splits. Pane bounds wait for client-layout. Linux samples cover all four corners, resizing and expansion.
 - [ ] (M) See why a preview is unavailable when no app is active, the host is old, all viewer slots are taken or the connection drops. Retry works with simulated host replies. Recovery against a real host waits for client-screen-host.
 - [ ] (S) Wait for a real app to change after an action and distinguish a quiet window from an app that cannot report changes.
-- [ ] (M) Record a window or display with my chosen cursor, frame rate, duration and size. Window recording produces an MP4. Check display capture and open the completed video from the right chat.
+- [ ] (M) Record a window or display with my chosen cursor, frame rate, duration and size. Both window and display recordings produced playable MP4 files. Check custom settings and open the completed video from the right chat.
 - [ ] (M) Refuse an ambiguous or missing recording target, cancel before capture or on chat closure, and discard unfinished video if the target disappears. Check the time and file size limits.

@@ -27,10 +27,17 @@ fn Host.input(mut h: Host, peer: u64, ticket: u64, session: str, tool: str, args
     for id in [target.element_index, target.element_id, named.element_index, named.element_id] {
         if id is .Some(index) { indices.push(index) }
     }
-    if indices.len() > 1 || (tool == "set_value" && indices.is_empty()) { fail bad.clone() }
-    if !indices.is_empty() && tool != "click" && tool != "set_value" { fail bad.clone() }
+    if indices.len() > 1 { fail bad.clone() }
+    match tool {
+        "set_value" | "set_expanded" | "select_text" => if indices.is_empty() { fail bad.clone() }
+        "click" | "type_text" | "paste_text" => {}
+        _ => if !indices.is_empty() { fail bad.clone() }
+    }
     let mode = named.delivery_mode ?? (target.delivery_mode ?? "background")
     if mode != "background" && mode != "foreground" { fail bad.clone() }
+    if tool == "paste_text" && mode != "foreground" {
+        fail client.computer.Refusal { message: "Pasting requires foreground delivery and foreground_reason." }
+    }
     if mode == "foreground" && std.text.trim(target.foreground_reason) == "" {
         fail client.computer.Refusal { message: "Foreground delivery requires foreground_reason." }
     }
@@ -88,12 +95,21 @@ fn Host.cancel_inputs(mut h: Host) {
     delivered: bool = true, status: str = "delivered", verified: bool = false, effect: str = "unverifiable"
     next: str = "Read the app state again to check the effect."
 }
-fn Host.delivered(mut h: Host, ticket: u64) { h.receipt(ticket, "cgevent_pid") }
-fn Host.receipt(mut h: Host, ticket: u64, path: str) {
+enum EffectCheck { Sent, Confirmed }
+enum Delivery { Posted, Accessibility(EffectCheck), Clipboard(EffectCheck) }
+fn Host.delivered(mut h: Host, ticket: u64) { h.receipt(ticket, .Posted) }
+fn Host.receipt(mut h: Host, ticket: u64, how: Delivery) {
     for i in 0..h.pending.len() {
         if h.pending[i].ticket != ticket || !(h.pending[i].reply is .Input(_)) { continue }
         let p = h.pending.remove(i) catch { std.NotFound => return }
         let .Input(action) = p.reply else { return }
+        let path = match how {
+            .Posted => "cgevent_pid", .Accessibility(_) => "accessibility", .Clipboard(_) => "clipboard"
+        }
+        if (action.tool == "paste_text") != (how is .Clipboard(_)) {
+            h.reject(ticket, "The Mac did not acknowledge the requested input.")
+            return
+        }
         for a in mut h.active {
             if a.ticket == action.owner && a.use is .Control(view) {
                 let updated = view.clone()
@@ -102,6 +118,11 @@ fn Host.receipt(mut h: Host, ticket: u64, path: str) {
             }
         }
         let answer = Delivered { kind: action.tool.clone(), path: path.clone(), delivery_mode: action.mode.clone() }
+        if how is .Accessibility(.Confirmed) | .Clipboard(.Confirmed) {
+            answer.verified = true
+            answer.effect = "confirmed"
+            answer.next = "The requested state was confirmed in the target accessibility object."
+        }
         h.text(ticket, std.json.encode(answer))
         return
     }

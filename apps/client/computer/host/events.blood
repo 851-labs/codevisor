@@ -8,7 +8,10 @@ namespace client.computer.host
 
 fn Host.update(mut h: Host, c: Callback) {
     if c.kind == "pointer" { h.point(c); return }
-    if c.kind == "accessibility" { h.receipt(c.ticket, "accessibility"); return }
+    if c.kind == "accessibility" { h.receipt(c.ticket, .Accessibility(.Sent)); return }
+    if c.kind == "confirmed" { h.receipt(c.ticket, .Accessibility(.Confirmed)); return }
+    if c.kind == "pasted" { h.receipt(c.ticket, .Clipboard(.Sent)); return }
+    if c.kind == "pasteConfirmed" { h.receipt(c.ticket, .Clipboard(.Confirmed)); return }
     if c.kind == "delivered" { h.delivered(c.ticket); return }
     if c.kind == "installed" || c.kind == "launched" { h.observed(c); return }
     if c.kind == "change" || c.kind == "apps" || c.kind == "candidates" || c.kind == "window" || c.kind == "denied" {
