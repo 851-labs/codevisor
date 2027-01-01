@@ -16,6 +16,7 @@ import { appVersion, latestAppVersion, machines } from "./world.mjs"
 const bundleId = "com.851labs.Codevisor.Reference"
 const run = promisify(execFile)
 const readyTimeoutSeconds = 90
+const streamRecoveryMilliseconds = 3000
 const settleMilliseconds = 2500
 const stepMilliseconds = 3000
 const lostMilliseconds = 12_000
@@ -74,15 +75,25 @@ async function takeTour(name, appearance) {
   const scratch = await mkdtemp(join(tmpdir(), "codevisor-reference-"))
   const bundle = await ownCopy(join(scratch, "Codevisor.app"))
   const missing = join(scratch, "missing.log")
-  const world = machines.map((machine) => ({ ...machine, ...tour.machines?.[machine.deviceId] }))
+  const world = machines.map((machine) => ({
+    ...machine,
+    fleet: tour.fleet,
+    ...tour.machines?.[machine.deviceId]
+  }))
   const servers = world.map((machine) => serveMachine(machine, missing))
   const app = await launch(bundle, tour, appearance, world, servers, scratch)
   try {
     await waitUntilReady(join(scratch, "ready"), app)
     await delay(settleMilliseconds)
     for (const [shot, steps] of shots.slice(0, last + 1)) {
+      if (tour.independent && !isWanted(name, shot)) continue
       await take(app, servers, world, steps)
-      if (isWanted(name, shot)) await picture(app, tour, `${shot}-${appearance}`)
+      if (!isWanted(name, shot)) continue
+      const checked = join(scratch, "ready.checked")
+      await rm(checked, { force: true })
+      await stage.run(app.pid, ["say", "check"])
+      await waitUntilReady(checked, app)
+      await picture(app, tour, `${shot}-${appearance}`)
     }
     await reportMissing(missing)
   } finally {
@@ -109,7 +120,14 @@ async function cutOff(deviceId, servers, world) {
 
 async function picture(app, tour, name) {
   const file = join(output, `${name}.png`)
-  await stage.picture(app.pid, file, options.scale, tour.window)
+  const capture = () => stage.picture(app.pid, file, options.scale, tour.window)
+  try {
+    await capture()
+  } catch (error) {
+    if (!error.stderr?.includes("SCStreamErrorDomain Code=-3811")) throw error
+    await delay(streamRecoveryMilliseconds)
+    await capture()
+  }
   console.log(file)
   if (options.tree) await writeFile(join(output, `${name}.txt`), await stage.tree(app.pid))
 }
@@ -130,6 +148,7 @@ async function launch(bundle, tour, appearance, world, servers, scratch) {
         online,
         url: `http://127.0.0.1:${servers[index].port}`
       })),
+      localMachine: tour.window === "second",
       preferences: tour.preferences ?? {},
       appearance,
       width,

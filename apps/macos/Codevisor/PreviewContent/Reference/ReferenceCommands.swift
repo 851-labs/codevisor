@@ -25,6 +25,12 @@
       let words = command.split(separator: " ", maxSplits: 1).map(String.init)
       let value = words.count > 1 ? words[1] : ""
       switch words.first {
+      case "check": ReferenceWindows.checkWindows()
+      case "sheet": ReferenceSheetState.shared.selection = ReferenceSheet(rawValue: value)
+      case "catalog": SettingsRouter.shared.panePath = [.pluginCatalog]
+      case "plugin": SettingsRouter.shared.panePath = [.plugin(value)]
+      case "profile": SettingsRouter.shared.panePath = [.sandbox(.editProfile(profileId: value))]
+      case "accounts": SettingsRouter.shared.showHarnessAccounts(machineId: "cloud:this-mac", harnessId: value)
       case "settings":
         guard let tab = SettingsTab(rawValue: value) else { return }
         SettingsRouter.shared.panePath = []

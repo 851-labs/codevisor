@@ -16,6 +16,7 @@ import {
   usageLimits,
   workspaceGit
 } from "./records.mjs"
+import { settingsRoutes, syncedSettings } from "./settings.mjs"
 import { detailsOf, transcriptOf } from "./transcripts.mjs"
 import { account, appVersion, latestAppVersion } from "./world.mjs"
 
@@ -25,8 +26,8 @@ const notFound = Symbol("not found")
 
 const same = (left, right) => left.toLowerCase() === right.toLowerCase()
 
-const accountRecords = (harnessId) =>
-  [account.email, account.other].map((email, index) => ({
+const accountRecords = (harnessId, emails) =>
+  emails.map((email, index) => ({
     id: email,
     harnessId,
     profileKind: index === 0 ? "default" : "managed",
@@ -70,8 +71,14 @@ const plainRoutes = {
   "/v1/cloud": (machine) => ({ connected: true, deviceId: machine.deviceId }),
   "/v1/bots": () => ({ bots: [] }),
   "/v1/feed": () => ({ threads: [] }),
-  "/v1/mcps": () => [],
-  "/v1/skills": () => ({ skills: [] }),
+  ...settingsRoutes,
+  "/v1/sync/harnesses/reconcile": () => ({
+    published: [],
+    applied: [],
+    removed: [],
+    installing: [],
+    blocked: []
+  }),
   "/v1/composer-skills": () => ({ skills: [] }),
   "/v1/plugins/events/subscriptions": () => ({ subscriptions: [] })
 }
@@ -99,10 +106,14 @@ const workspaceAnswer = (machine, path) => {
   return chat && answer ? answer(chat, machine) : notFound
 }
 
-const accountsAnswer = (path) => {
+const accountsAnswer = (machine, path) => {
   const match = path.match(/^\/v1\/harnesses\/([^/]+)\/(accounts|shared-accounts)$/)
   if (!match) return notFound
-  const accounts = accountRecords(match[1])
+  const emails = machine.fleet
+    ? ["robin@example.com", "robin.home@example.com", "old@example.com"]
+    : [account.email, account.other]
+  const accounts = accountRecords(match[1], emails)
+  if (machine.fleet) accounts[2].authState = "expired"
   return match[2] === "accounts" ? accounts : { accounts }
 }
 
@@ -115,7 +126,8 @@ const syncAnswer = async (path, request) => {
   const match = path.match(/^\/v1\/sync\/([^/]+)$/)
   if (!match) return notFound
   const body = await bodyOf(request)
-  return { namespace: match[1], entries: body.entries ?? [] }
+  const entries = body.entries ?? []
+  return { namespace: match[1], entries: syncedSettings(match[1], entries) }
 }
 
 const fileAnswer = (url) => {
@@ -126,13 +138,28 @@ const fileAnswer = (url) => {
 const answer = async (machine, url, request) => {
   const path = url.pathname
   if (path === "/v1/fs/entries") return fileEntries(url.searchParams.get("path"))
+  const guide = path.match(/^\/v1\/plugins\/notes\/accounts\/([^/]+)\/guide$/)
+  if (guide)
+    return {
+      accountId: guide[1],
+      title: "Connect Notebook",
+      summary: "Choose a workspace.",
+      steps: [
+        {
+          title: "Choose a workspace",
+          detail: "Use the name from Notebook.",
+          fields: ["workspace", "app"]
+        },
+        { title: "Connect", detail: "Save to use Notebook on your machines.", fields: [] }
+      ]
+    }
   const plain = plainRoutes[path]
   if (plain) return plain(machine)
   const answers = [
     chatRecordAnswer(machine, path),
     chatAnswer(machine, path),
     workspaceAnswer(machine, path),
-    accountsAnswer(path)
+    accountsAnswer(machine, path)
   ]
   for (const found of answers) {
     if (found !== notFound) return found

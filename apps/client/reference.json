@@ -39,5 +39,21 @@
     "move 620 110"
   ],
   "chat-question": ["press Fix search for flag emoji, waits for your answer", "move 620 110"],
-  "chat-failed": ["press Add an RSS feed to the blog, failed: The build broke", "move 620 110"]
+  "chat-failed": ["press Add an RSS feed to the blog, failed: The build broke", "move 620 110"],
+  "settings-general": ["key cmd+,", "move 600 22"],
+  "settings-notifications": ["key cmd+,", "press Notifications", "move 600 22"],
+  "settings-shortcuts": ["key cmd+,", "press Shortcuts", "move 600 22"],
+  "settings-developer": ["key cmd+,", "press Developer", "move 600 22"],
+  "settings-projects": ["key cmd+,", "press Projects", "move 600 22"],
+  "settings-sandboxes": ["key cmd+,", "press Sandboxes", "move 600 22"],
+  "settings-skills": ["key cmd+,", "press Skills", "move 600 22"],
+  "settings-skill-create": ["key cmd+,", "press Skills", "press Add Manually", "move 600 22"],
+  "settings-skill-import": ["key cmd+,", "press Skills", "press Add from URL…", "move 600 22"],
+  "settings-skill-edit": ["key cmd+,", "press Skills", "press Edit", "move 600 22"],
+  "settings-mcp-editor": ["key cmd+,", "press Plugins", "press Add MCP…", "move 600 22"],
+  "settings-plugin-catalog": ["key cmd+,", "press Plugins", "press Browse Plugins", "move 600 22"],
+  "settings-harnesses": ["key cmd+,", "press Harnesses", "move 600 22"],
+  "settings-plugins": ["key cmd+,", "press Plugins", "move 600 22"],
+  "settings-sandbox-new": ["key cmd+,", "press Sandboxes", "press Add Profile…", "move 600 22"],
+  "settings-provider-new": ["key cmd+,", "press Sandboxes", "press Add Provider…", "move 600 22"]
 }

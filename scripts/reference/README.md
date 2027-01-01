@@ -15,3 +15,32 @@ bun scripts/reference/publish.mjs                                # adds them to 
 - Take them on macOS 27. Glass looks different on 26. An app that another Mac built works too: `--app PATH`.
 
 The branch `swift-reference` has no history in common with main. Never merge it.
+
+## Finding a comparison
+
+Run `./b compare --list` for available names, then `./b compare settings-general` for both themes. For a Swift-only entry supply a window image with `--light --picture FILE` or `--dark --picture FILE`. Settings uses its own window size. The sheet pictures include the parent window.
+
+| Screen                               | Name                                                                          | Who uses it                            |
+| ------------------------------------ | ----------------------------------------------------------------------------- | -------------------------------------- |
+| Machines and Edit Machine            | `settings-machines`, `settings-machine-edit`                                  | Settings, connections, shared controls |
+| Cloud sign-in entry                  | `settings-account`                                                            | Settings, connections                  |
+| General and permissions              | `settings-general`                                                            | Settings, first launch                 |
+| Notifications, keyboard shortcuts    | `settings-notifications`, `settings-shortcuts`                                | Settings, keyboard                     |
+| Developer, including the Feed switch | `settings-developer`                                                          | Settings, feed                         |
+| Projects and storage                 | `settings-projects`                                                           | Projects                               |
+| Sandbox profiles                     | `settings-sandboxes`                                                          | Sandboxes                              |
+| Update Center                        | `settings-updates`                                                            | Updater                                |
+| Skill library                        | `settings-skills`                                                             | Plugins                                |
+| Empty lists                          | `settings-skills-empty`, `settings-plugins-empty`, `settings-sandboxes-empty` | Plugins, sandboxes                     |
+| Browse Plugins                       | `settings-plugin-catalog`                                                     | Plugins                                |
+| Linux profile                        | `settings-sandbox-profile`                                                    | Sandboxes                              |
+| Harness list                         | `settings-harnesses`                                                          | Settings                               |
+| Plugins and Notebook connection      | `settings-plugins`, `settings-plugin-notebook`                                | Plugins                                |
+| New sandbox profile, vendor choice   | `settings-sandbox-new`, `settings-provider-new`                               | Sandboxes                              |
+| New, edit and import a skill         | `settings-skill-create`, `settings-skill-edit`, `settings-skill-import`       | Plugins                                |
+| Add MCP under Plugins                | `settings-mcp-editor`                                                         | Plugins                                |
+| Email sign-in under Account          | `settings-cloud-email`                                                        | Connections, first launch              |
+
+General shows the permission grants of the capture Mac. Compare the layout independently of the grant values. Supply only inspected pairs to `publish.mjs --input FOLDER`. It preserves other pictures from the branch. Set `REFERENCE_COAUTHOR` to the model name to include it in the picture commit.
+
+Swift has no separate Appearance, Feed or Simulators page in its Settings sidebar. The Feed switch is on Developer. An empty Plugins list in Swift leaves the Built-in Tools header directly above the Plugins header. Keep the empty state legible in the client.
