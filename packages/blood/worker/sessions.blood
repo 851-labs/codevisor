@@ -12,7 +12,7 @@ enum Link<Job: std.Storable, Event: std.Storable> {
     Connected(ClientEnd<Job, Event>)
 }
 struct Session<Job: std.Storable, Event: std.Storable> { id: u64, link: Link<Job, Event> }
-pub linear struct Sessions<Job: std.Storable, Event: std.Storable> {
+pub struct Sessions<Job: std.Storable, Event: std.Storable> {
     priv starts: std.sync.Channel<Start<Job, Event>>
     priv all: std.sync.Mutex<Vec<Session<Job, Event>>>
 }
