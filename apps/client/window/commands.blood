@@ -199,6 +199,7 @@ priv fn State.can_run(s: State, c: Command) -> bool {
     if c is .Close { return true }
     if s.settings is .Some(_) && !c.place().is_empty() { return false }
     if c.page_action() is .Some(a) {
+        if s.side is .Bots { return s.bots.dock_command(a).is_some() }
         let i = s.page_index() ?? return false
         return s.pages[i].allows(a)
     }
@@ -236,6 +237,9 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     }
     if s.side is .Code && s.shown is .Archived(_) && (c is .NextTab | .PreviousTab) {
         return s.sidebar.cycle(s.known, c is .PreviousTab, now)
+    }
+    if s.side is .Bots && c.page_action() is .Some(a) && s.bots.dock_command(a) is .Some(m) {
+        return s.handle(.Bots(move m), mut cmds)
     }
     if c.page_action() is .Some(action) && s.page_index() is .Some(i) { return s.run_in_page(i, action, mut cmds) }
     match c {

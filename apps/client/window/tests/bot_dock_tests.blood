@@ -77,3 +77,18 @@ test "a bot thread and a hosted agent both cover and uncover the existing split"
         }
     }
 }
+
+test "the window sends split and close to the bot conversation without closing the window" {
+    provide { client.samples.Everything } {
+        let d = open_window(1540.0, client.samples.snapshot())
+        press(mut d, .Bots)
+        settle_bot_dock(mut d)
+        d.click("Message")
+        press(mut d, .SplitRight)
+        settle_bot_dock(mut d)
+        assert d.shows("Terminal") && d.shows("Message")
+        press(mut d, .Close)
+        settle_bot_dock(mut d)
+        assert d.shows("Message") && !d.shows("Terminal")
+    }
+}

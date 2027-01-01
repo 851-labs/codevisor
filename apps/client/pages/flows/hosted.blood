@@ -55,3 +55,5 @@ pub fn State.draw_hosted<M: std.Storable>(
         s.draw_dragged(p, mut v)
     }
 }
+
+pub fn State.has_split(s: State) -> bool { s.tabs[s.selected].leaves.len() > 1 }

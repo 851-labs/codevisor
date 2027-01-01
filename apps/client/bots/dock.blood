@@ -40,3 +40,19 @@ pub fn State.deliver_docks(s: State, mut events: Vec<client.contents.PaneEvent>)
     for (key, m) in move s.pages.deliver_docks(mut events) { out.push(.Talk(key, move m)) }
     out
 }
+
+/// Resolve the same page commands the window offers for Code. Tab stepping still visits bots.
+pub fn State.dock_command(s: State, action: client.pages.Action) -> Option<Msg> {
+    if s.sheet.is_open() || !(s.groups.prompt is .Closed) || !(s.editor is .Closed) { return .None }
+    let key = s.selected.clone() ?? return .None
+    let page = s.pages.current(key) ?? return .None
+    if !page.has_dock() { return .None }
+    let command = kit.dock.PaneCommand.Next
+    if action is .SplitRight { command = .Split(.Right) }
+    else if action is .SplitDown { command = .Split(.Bottom) }
+    else if !page.split_open() { return .None }
+    else if action is .Close { command = .Close }
+    else if action is .PreviousPane { command = .Previous }
+    else if !(action is .NextPane) { return .None }
+    .Some(.Talk(key, .Dock(.Panes(.Command(command)))))
+}
