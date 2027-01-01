@@ -1,0 +1,45 @@
+namespace client.conversation
+
+test "only attributed notices become task results" {
+    let p = client.chats.Prompt { id: "wake", text: "", source: .Event }
+    let body = r#"<codevisor-event type="execution.job_finished" status="failed">problem</codevisor-event>"#
+    assert notice_row(p, body, []) is .Some(row) && row.text == "Job failed"
+    p.source = .Written
+    assert notice_row(p, body, []) is .None
+}
+
+test "background tasks disclose separate results" {
+    let a = r#"<codevisor-event type="exec.task_finished" status="completed">done</codevisor-event>"#
+    let b = r#"<codevisor-event type="harness.task_finished" state="failed">error</codevisor-event>"#
+    let step = event_step("$a$b", "a", [])
+    assert step.children.len() == 2
+    assert step.children[0].title == "Background task finished" && step.children[0].detail == "done"
+    assert step.children[1].title == "Background task failed" && step.children[1].detail == "error"
+    assert step.children[0].id != step.children[1].id
+}
+
+test "a sender on another machine cannot borrow the local name" {
+    let child = Child {
+        server_id: "host", machine: client.workspaces.MachineId { text: "local" }, chat: client.workspaces.ChatId { text: "review" }
+        title: "Review", harness: "", attention: .None
+    }
+    let p = client.chats.Prompt { id: "p", text: "Hi", source: .Agent { chat: "review", machine: .Some("host") } }
+    assert notice_row(p, p.text, [child.clone()]) is .Some(row) && row.text == "Review sent a message"
+    p.source = .Agent { chat: "review", machine: .Some("elsewhere") }
+    assert notice_row(p, p.text, [child]) is .Some(row) && row.text == "Agent sent a message"
+}
+
+test "event labels stay distinct and a malformed envelope keeps its contents" {
+    let a = r#"<codevisor-event type="plugin.event" label="Plan &amp; build">deployed</codevisor-event>"#
+    assert event_step(a, "a", []).title == "Plan & build"
+    let pairs = [
+        ("question.answered", "Answer delivered"), ("thread.message", "Thread reply"), ("bot.created", "Bot created")
+    ]
+    for pair in pairs {
+        let (kind, title) = pair
+        let text = "<codevisor-event type=\"$kind\">Done</codevisor-event>"
+        assert event_step(text, "b", []).title == title
+    }
+    let partial = "<codevisor-event type="
+    assert event_step(partial, "c", []).detail == partial
+}

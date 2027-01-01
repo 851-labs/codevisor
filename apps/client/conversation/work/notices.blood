@@ -1,0 +1,119 @@
+/// Only server-attributed updates are notices. Pasting event markup in a prompt never changes its author.
+namespace client.conversation
+
+fn is_notice(p: client.chats.Prompt) -> bool {
+    p.source is .Agent { .. } | .App(_) | .Event | .ForkMarker
+}
+
+fn notice_row(p: client.chats.Prompt, text: str, senders: Vec<Child>) -> Option<transcript.Row> {
+    let id = row_id(p.id, "prompt")
+    let step = match p.source {
+        .Written | .External => return .None
+        .Event => event_step(text, p.id, senders)
+        .ForkMarker => transcript.WorkStep {
+            title: "Chat forked", symbol: client.icons.Icon.Chat.symbol(), detail: text.clone()
+        }
+        .Agent { chat, machine } => {
+            let from = sender_name(senders, chat, machine)
+            transcript.WorkStep {
+                title: "$from sent a message", symbol: client.icons.Icon.Chat.symbol(), note: text.clone()
+            }
+        }
+        .App(plugin) => transcript.WorkStep {
+            title: "$plugin sent a message", symbol: client.icons.Icon.Chat.symbol(), note: text.clone()
+        }
+    }
+    step.id = .Some(id)
+    .Some(transcript.Row.work(step).with_id(id))
+}
+
+priv fn sender_name(senders: Vec<Child>, chat: str, machine: Option<str>) -> str {
+    let title = ""
+    for child in senders {
+        if child.chat.text != chat { continue }
+        if machine is .Some(host) && host != child.machine.text && host != child.server_id { continue }
+        if !title.is_empty() { return "Agent" }
+        title = child.title.clone()
+    }
+    if title.is_empty() { "Agent" } else { title }
+}
+
+priv const OPEN_EVENT: str = "<codevisor-event "
+priv const END_EVENT: str = "</codevisor-event>"
+
+/// A single wake can report several independent tasks. Each detail has a stable disclosure.
+fn event_step(text: str, owner: str, senders: Vec<Child>) -> transcript.WorkStep {
+    let items: Vec<transcript.WorkStep> = []
+    let pos: u64 = 0
+    while pos < text.len() {
+        let start = text[pos..].find(OPEN_EVENT) ?? break
+        pos += start + OPEN_EVENT.len()
+        let stop = text[pos..].find(">") ?? break
+        let header = text[pos..pos + stop]
+        let body = pos + stop + 1
+        let end = text[body..].find(END_EVENT) ?? break
+        let (title, icon) = event_title(header, senders)
+        items.push(transcript.WorkStep {
+            id: .Some(row_id(owner, "event ${items.len()}")), title, symbol: icon.symbol()
+            detail: text[body..body + end].trim().clone()
+        })
+        pos = body + end + END_EVENT.len()
+    }
+    if items.is_empty() {
+        return transcript.WorkStep { title: "Update", detail: text.clone(), symbol: client.icons.Icon.Chat.symbol() }
+    }
+    if items.len() == 1 { return items.try_remove(0) ?? transcript.WorkStep {} }
+    transcript.WorkStep {
+        title: "${items[0].title} and ${items.len() - 1} more", symbol: items[0].symbol.clone(), children: move items
+    }
+}
+
+priv fn attribute(header: str, key: str) -> str {
+    let start: u64 = 0
+    while start < header.len() {
+        let eq = header[start..].find("=\"") ?? break
+        let name = header[start..start + eq].trim()
+        let body = start + eq + 2
+        let n = header[body..].find("\"") ?? break
+        if name == key {
+            let raw = header[body..body + n].clone()
+            return raw.replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+        }
+        start = body + n + 1
+    }
+    ""
+}
+
+priv fn event_title(header: str, senders: Vec<Child>) -> (str, client.icons.Icon) {
+    let kind = attribute(header, "type")
+    let failed = attribute(header, "status") == "failed" || attribute(header, "state") == "failed"
+    match kind {
+        "execution.job_finished" => (if failed { "Job failed" } else { "Job finished" }, .Terminal)
+        "exec.task_finished" | "harness.task_finished" => {
+            (if failed { "Background task failed" } else { "Background task finished" }, .Terminal)
+        }
+        "session.message" => {
+            let from = sender_name(senders, attribute(header, "fromAgentId"), .None)
+            ("$from sent a message", .Chat)
+        }
+        "session.turn_ended" => ("Agent finished", .Done)
+        "session.errored" => ("Agent hit an error", .Failed)
+        "session.waiting_for_user" => ("Agent asked a question", .NeedsAnswer)
+        "session.restarted" => ("Codevisor restarted", .Again)
+        "session.usage_limit_reset" => ("Usage limit reset", .Waiting)
+        "question.answered" => ("Answer delivered", .NeedsAnswer)
+        "bot.created" => ("Bot created", .Chat)
+        "thread.message" => ("Thread reply", .BotThreads)
+        "feed.post" => ("Feed post", .Chat)
+        "plugin.event" => {
+            let label = attribute(header, "label")
+            let title = if label.is_empty() { attribute(header, "eventTitle") } else { label }
+            (if title.is_empty() { "Plugin event" } else { title }, .Chat)
+        }
+        _ => ("Update", .Chat)
+    }
+}
+
+fn State.participants(s: State) -> Participants {
+    Participants { access: s.access, senders: s.children.items.clone() }
+}

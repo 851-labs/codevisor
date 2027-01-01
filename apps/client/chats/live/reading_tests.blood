@@ -351,3 +351,13 @@ test "reopening a chat recalls a complete inline prompt even when the server als
     assert h.shown.items[1] is .Prompt(p) && p.source == .External
     assert h.shown.items[2] is .Prompt(p) && p.source == .Event
 }
+
+test "the same sender is retained on history and live user messages" {
+    let extra = r#","sentByAgentId":"review","sentByAgentMachineId":"host""#
+    let h = hearing(page(1, [item("one", "user", "Ready", extra)], ""))?
+    let source = client.chats.PromptSource.Agent { chat: "review", machine: .Some("host") }
+    assert h.shown.items[0] is .Prompt(p) && p.source == source
+    let body = "{\"role\":\"user\",\"messageId\":\"two\",\"text\":\"Done\"$extra}"
+    let _ = h.hear("session.output", body)
+    assert h.shown.items[1] is .Prompt(p) && p.source == source
+}
