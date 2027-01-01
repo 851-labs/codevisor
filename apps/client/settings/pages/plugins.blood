@@ -27,7 +27,7 @@ pub enum PluginUpdate {
     Answer(client.workspaces.PluginEvent)
 }
 @derive(Eq) pub enum PluginAction {
-    Configure(str, client.workspaces.AccountMode), Answer(str), Write(str, str)
+    Earlier(u64), Configure(str, client.workspaces.AccountMode), Answer(str), Write(str, str)
     Check, CancelLogin, Home, Open(str), Inspect(str), Ask(client.workspaces.PluginRequest)
     Confirm(client.workspaces.PluginRequest)
     Toggle(str), Retry, Add, Edit(str), Keep(str, bool), Submit, Field(PluginField), Set(PluginField, str)
@@ -114,6 +114,12 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
             } else { why.message() }
             p.task = .Failed(q, reason)
         }
+        .Ok(.Opened) => {}
+        .Ok(.Guide(guide)) => if p.screen is .Account(d) && !guide.steps.is_empty() {
+            let draft = d.clone()
+            draft.setup = .Guide(guide, 0)
+            p.screen = .Account(draft)
+        }
         .Ok(.Saved) => if q is .SaveAccount(server, _, _) { p.task = .Queued(.Accounts(server.clone())) }
         .Ok(.Browser) => if q is .SignIn(server, login) | .Authorize(server, login, _) {
             p.screen = .SignIn(server.clone(), login.clone(), .Waiting(id))
@@ -126,7 +132,10 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
         }
         .Ok(.Catalog(list)) => p.screen = .Catalog("", list.entries)
         .Ok(.Details(entry)) => if q is .Configure(server, _, mode) {
-            if entry.accounts is .Some(spec) { p.screen = .Account(account_draft(server, mode, spec)) }
+            if entry.accounts is .Some(spec) {
+                p.screen = .Account(account_draft(server, mode, spec))
+                if mode is .New(_) && spec.guide is .Some(_) { p.task = .Queued(.Guide(server.clone())) }
+            }
             else { p.task = .Invalid("This plugin doesn’t use separate accounts.") }
         } else { p.screen = .Entry(entry, .Inspect) }
         .Ok(.Options(info)) => if p.screen is .Entry(entry, _) {
@@ -232,6 +241,11 @@ pub fn Plugins.on(mut p: Plugins, move a: PluginAction) {
             p.screen = .Add(draft)
         }
         .Add => p.screen = .Add(client.workspaces.ServerDraft {})
+        .Earlier(index) => if p.screen is .Account(d) && d.setup is .Guide(guide, current) && index < current {
+            let draft = d.clone()
+            draft.setup = .Guide(guide.clone(), index)
+            p.screen = .Account(draft)
+        }
         .Configure(id, mode) => for s in p.servers {
             if s.id == id && s.catalog_id is .Some(catalog) {
                 p.task = .Queued(.Configure(id.clone(), catalog.clone(), mode.clone()))
@@ -327,7 +341,7 @@ fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: u
             []
         }
         .Check | .CancelLogin | .Ask(_) | .Home | .Inspect(_) | .Open(_) | .Add | .Set(_, _)
-        | .Retry | .Write(_, _) | .Configure(_, _) | .Edit(_) | .Submit => [.Plugin(a.clone())]
+        | .Retry | .Earlier(_) | .Write(_, _) | .Configure(_, _) | .Edit(_) | .Submit => [.Plugin(a.clone())]
     }
 }
 

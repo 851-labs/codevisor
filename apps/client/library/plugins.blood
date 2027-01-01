@@ -19,6 +19,8 @@ impl client.calls.Question<client.workspaces.PluginEvent> for PluginQuestion {
             .Remove(id) => api.delete_mcp(id)
             .Enable(id, enabled) => api.put_mcp_machine_state(id, api.SetMachineMcpEnabledRequest { enabled })
             .Tools(id) => api.get_mcp_tools(id)
+            .Guide(id) => api.get_plugin_account_guide(id, "new")
+            .Visit(url) => api.Request { method: .Get, path: OPEN_PAGE.clone(), body: url.clone() }
             .Configure(_, catalog, _) => api.get_plugins_catalog_item(catalog)
             .SaveAccount(id, mode, body) => match mode {
                 .New(_) => api.post_plugin_accounts(id, body)
@@ -71,6 +73,11 @@ priv fn PluginQuestion.decode(
         .Servers => .Ok(.Servers(reply.read<Vec<api.McpServer>>()?))
         .Catalog => .Ok(.Catalog(reply.read<api.PluginCatalogResponse>()?))
         .Status(_) | .Enable(_, _) => .Ok(.Enabled(reply.read<api.MachineMcpState>()?))
+        .Guide(_) => .Ok(.Guide(reply.read<api.ResolvedPluginAccountGuide>()?))
+        .Visit(_) => {
+            let _ = reply.done()?
+            .Ok(.Opened)
+        }
         .SaveAccount(_, _, _) => {
             let _ = reply.done()?
             .Ok(.Saved)
